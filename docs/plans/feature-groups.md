@@ -80,13 +80,13 @@ A second view beside the decisions above; it changes none of them. **Factor** is
 | Group | Verdict | Evidence so far | What is missing or limited |
 |---|---|---|---|
 | Winding numbers | Robust | brute-force comparison (#3369); 600 models | the fast number can pick the wrong side within 1e-5 diagonals of a self-intersecting surface (WindingAgreementThingi) |
-| Plane cut with caps (`SolidPlaneCut`) | Passed, dedicated search running | 0 wrong on 265 closed models (#3366) | files up to 100,000 triangles |
+| Plane cut with caps (`SolidPlaneCut`) | Passed with an open finding (labels only) | 0 wrong on 265 closed models and no wrong shape in the dedicated search, 12,000 generated cuts and 400 on 10 real models (#3366) | cut faces can carry the outer surface's group when a corner layer lies a hair beside the plane (#3699); files up to 100,000 triangles |
 | Convex decomposition | Passed, dedicated search running | 150 of 150 models not used before (#3639) | 4 refusals, 17 of 600 above 20 s |
 | Sweep, Minkowski sum | Passed, dedicated search running | 40 and 20 real models (#3085, #3077) | small sample |
-| Reducer (guarded) | Passed, dedicated search running | 0 of 548 not clean (#3174) | the models are not shown to be held out; the search also judges shape |
+| Reducer (guarded) | Passed with an open finding | 0 of 548 not clean (#3174); dedicated search, 4,948 generated and 567 real reductions, none torn, self-crossing or beyond `MaxDeviation` (#2229) | a small hollow space or part can jump to the other side of the surface, nearly always at strong reduction (#3698); the 548 models are not shown to be held out |
 | 2D triangulation and polygons | Passed with an open finding, being checked | bug hunt (#3358, findings fixed); metamorphic hunt 2 | `Arrangement2d` leaves a split vertex with the colour of the middle of the edge (from the code, not run); the Clipper2 corpus was also the one it was fixed on |
 
-Of the groups marked "Limits", only the exact boolean would qualify with its documented limits left out: inside-out input gives a wrong solid with `Success`, and the 16 of 711,453 chain steps that stay crossed are reported as not clean (#3379, still open). It had its own hunt (#1786). The others lack a dedicated search, an unseen sample, or have an open finding (exact geodesics: #3626).
+Of the groups marked "Limits", none qualifies now. The exact boolean had its own hunt (#1786) and its wrong shapes are fixed or reported as not clean (#3379, still open; inside-out input giving a wrong solid with `Success` is documented), but triangle groups and provenance can be those of the wrong input (#3699). The others lack a dedicated search, an unseen sample, or have an open finding (exact geodesics: #3626).
 
 Order of the speed phase, by gap and by how often the slow case occurs:
 
