@@ -1,0 +1,1 @@
+SDK 11.0.101, runtime for net10.0 .NET 10.0.16, commit c7427e67e5150425c0c357e177dad4d5be9f9bea, base 3491e4fffcdc9dfe1d1db042d059263a7813d1a8
