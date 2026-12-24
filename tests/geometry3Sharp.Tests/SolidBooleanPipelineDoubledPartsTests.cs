@@ -406,6 +406,40 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AFinelyMeshedInnerEnd_DoesNotHideTheOuterOne()
+        {
+            // a bar of 2 x 1 x 1, half of it in the box; its inner end is a grid of n x n squares, stored first, the rest of it is coarse
+            const int n = 16;
+            var bar = new DMesh3();
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j)
+                    bar.AppendVertex(new Vector3d(2, 1 + j / (double)n, 1 + i / (double)n));
+            int At(int i, int j) => i * (n + 1) + j;
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    bar.AppendTriangle(At(i, j), At(i + 1, j + 1), At(i, j + 1));
+                    bar.AppendTriangle(At(i, j), At(i + 1, j), At(i + 1, j + 1));
+                }
+            // the four long sides as fans from the outer corners, and the outer end
+            int[] inner = { At(0, 0), At(0, n), At(n, n), At(n, 0) };
+            int[] outer = { bar.AppendVertex(new Vector3d(4, 1, 1)), bar.AppendVertex(new Vector3d(4, 2, 1)), bar.AppendVertex(new Vector3d(4, 2, 2)), bar.AppendVertex(new Vector3d(4, 1, 2)) };
+            Func<int, int>[] edge = { k => At(0, k), k => At(k, n), k => At(n, n - k), k => At(n - k, 0) };
+            for (int s = 0; s < 4; ++s) {
+                for (int k = 0; k < n; ++k)
+                    bar.AppendTriangle(edge[s](k), edge[s](k + 1), outer[s]);
+                bar.AppendTriangle(inner[(s + 1) % 4], outer[(s + 1) % 4], outer[s]);
+            }
+            bar.AppendTriangle(outer[0], outer[1], outer[2]);
+            bar.AppendTriangle(outer[0], outer[2], outer[3]);
+            Assert.True(bar.IsClosed());
+            Assert.Equal(2, Invariance.Volume(bar), 12);
+            foreach (bool repair in new[] { false, true }) {
+                SolidBooleanPipeline p = Run(Join(Box(0, 0, 0, 3, 3, 3), BothSides(bar)), Box(10, 0, 0, 11, 1, 1), Ops.Union, repair ? Modes.Report : Modes.ReadOneSide, repair);
+                AssertSolid(p, 27 + 1 + 1, 1e-9);
+            }
+        }
+
+        [Fact]
         public void SolidsThatTouch_AreOneBody()
         {
             // two or three solids that fill a block, each stored with both sides: the walls between them have to go. The first three are those of the review of PR 3742
