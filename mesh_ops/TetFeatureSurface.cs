@@ -1,4 +1,4 @@
-// P4(b), S1-F (docs/design/TET_MESHING.md 17.14): the featured wrap surface (AlphaWrapFeaturePass) as the boundary of the tet mesh.
+// P4(b), S1-F (docs/design/TET_MESHING.md): the featured wrap surface (AlphaWrapFeaturePass) as the boundary of the tet mesh.
 using System;
 using System.Collections.Generic;
 using g3;
@@ -7,8 +7,8 @@ namespace gs
 {
     /// <summary>
     /// A closed surface (the wrap after the feature pass) and a Delaunay3 of its vertices in which every surface triangle is a facet, so that
-    /// the cells inside it (label 1) are a tet mesh of exactly that surface (docs/design/TET_MESHING.md 14.2, 17.14). The raw featured surface
-    /// is not Delaunay conforming (1.3 to 3.7 % of its triangles are missing facets, section 13). They are recovered in two steps:
+    /// the cells inside it (label 1) are a tet mesh of exactly that surface (docs/design/TET_MESHING.md). The raw featured surface
+    /// is not Delaunay conforming (1.3 to 3.7 % of its triangles are missing facets). They are recovered in two steps:
     /// (1) flips of surface edges that are missing in the Delaunay3 whose flipped edge is present, only across convex, (nearly, within
     /// 20 degrees) flat quads, so the surface changes by at most a small fold, which the final check against the input covers; (2) Steiner points: the midpoint of a missing edge, else the circumcentre of a missing triangle in its plane
     /// (the midpoint of its longest edge if the circumcentre is outside), then flips again. A point never moves a surface vertex and lies on

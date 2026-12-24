@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The opt-in work cap over all improvement operations (MeshTetrahedralization.MaxImproveVisitsPerVertex, #1154, TET_MESHING.md 17.16): a count of visits of
+    /// The opt-in work cap over all improvement operations (MeshTetrahedralization.MaxImproveVisitsPerVertex, #1154, TET_MESHING.md): a count of visits of
     /// a bad tet, never wall-clock; off = bit for bit as before (pinned by golden digests).
     /// </summary>
     public class TetImproveVisitCapTests
