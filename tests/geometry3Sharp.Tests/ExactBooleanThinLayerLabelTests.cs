@@ -121,6 +121,60 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, InputOfNewTriangle(1e-3, Plate(1), Plate(1.8e-3), Plate(-2.5e-3)));
         }
 
+        // a slot whose floor lies in z = 0, and a cut 1e-11 below the floor: the floor looks up, the cut face of the removed half down
+        [Fact]
+        public void CutFacesKeepTheirGroup_SlotFloorBesideThePlane()
+        {
+            DMesh3 slot = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 2), new Vector3d(0.5, 4, 2)) }.Generate().MakeDMesh();
+            var op = new ExactMeshBoolean(GridBox(2), slot, ExactMeshBoolean.Operations.Difference);
+            Assert.True(op.Compute());
+            var solid = new DMesh3(op.Result, true);
+            solid.EnableTriangleGroups(1);
+            foreach (int t in solid.TriangleIndices())
+                solid.SetTriangleGroup(t, 1);
+            var cut = new SolidPlaneCut(solid, new Vector3d(0, 0, -1e-11), Vector3d.AxisZ);
+            Assert.True(cut.Compute(), cut.Error);
+            foreach (DMesh3 half in new[] { cut.Kept, cut.Removed })
+                Assert.Equal(4.0, half.TriangleIndices().Where(t => half.GetTriangleGroup(t) == cut.CutGroupID).Sum(half.GetTriArea), 6);
+        }
+
+        [Fact]
+        public void GroupsAlsoAskForAFaceThatFacesTheSameWay()
+        {
+            // at the vertex: a face 1e-13 away that looks down (group 1); elsewhere: the face itself (group 2)
+            var before = new[] {
+                new Vector3d(0, 0, 1e-13), new Vector3d(2, 0, 1e-13), new Vector3d(0, 2, 1e-13),
+                new Vector3d(0, 0, 0), new Vector3d(2, 0, 0), new Vector3d(0, 2, 0)
+            };
+            var tris = new[] { new Index3i(0, 2, 1), new Index3i(3, 4, 5) };
+            var res = new DMesh3();
+            res.EnableTriangleGroups(0);
+            foreach (Vector3d v in before)
+                res.AppendVertex(v);
+            int b = res.AppendVertex(new Vector3d(1, 0, 0)), c = res.AppendVertex(new Vector3d(0, 1, 0));
+            int t = res.AppendTriangle(0, b, c);
+            var op = new ExactMeshBoolean(new DMesh3(), new DMesh3(), ExactMeshBoolean.Operations.Union) { PreserveTriangleGroups = true, Result = res };
+            op.rederive_groups(tris, before, new[] { 1, 2 });
+            Assert.Equal(2, res.GetTriangleGroup(t));
+        }
+
+        [Fact]
+        public void AWallAtRightAnglesAtTheVerticesIsNotEnough()
+        {
+            // at the vertices: a wall through the centroid of the new triangle; elsewhere: the face itself, 1e-12 off
+            var wall = new DMesh3();
+            int a = wall.AppendVertex(new Vector3d(1.0 / 3, -1, -1)), b = wall.AppendVertex(new Vector3d(1.0 / 3, 2, -1)), c = wall.AppendVertex(new Vector3d(1.0 / 3, 0, 2));
+            wall.AppendTriangle(a, b, c);
+            Assert.Equal(0, InputOfNewTriangle(1e-9, wall, Plate(1e-12)));
+        }
+
+        [Fact]
+        public void TheSearchReachesTheDriftBeyondTheNearestAtTheVertices()
+        {
+            // at the vertices: input 1 at 1.8e-3, farther than the drift; input 0 at 2.5e-3, within the drift of it
+            Assert.Equal(0, InputOfNewTriangle(1e-3, Plate(1.8e-3), Plate(-2.5e-3)));
+        }
+
         static DMesh3 Moved(DMesh3 mesh, Similarity s)
         {
             var moved = new DMesh3(mesh);

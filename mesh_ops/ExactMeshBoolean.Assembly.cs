@@ -854,7 +854,7 @@ namespace g3
                         Vector3d sn = scaled_cross(new Vector3d(vb.x - va.x, vb.y - va.y, vb.z - va.z), new Vector3d(vc.x - va.x, vc.y - va.y, vc.z - va.z));
                         if (cands[i].Reversed)
                             sn = new Vector3d(-sn.x, -sn.y, -sn.z);
-                        aligned[i] = (rn.x * sn.x + rn.y * sn.y + rn.z * sn.z) >= 0;
+                        aligned[i] = faces_the_same_way(rn, sn);
                         found |= aligned[i] && d <= orientTol;
                     }
                     if (wide || found)
@@ -957,9 +957,11 @@ namespace g3
                 double scale1 = max_abs_vec(new Vector3d(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z));
                 double scale2 = max_abs_vec(new Vector3d(p2.x - p0.x, p2.y - p0.y, p2.z - p0.z));
                 double tol = label_tolerance(Rounding != null ? Rounding.MaxLength : 0.0, scale2 > scale1 ? scale2 : scale1);
+                Vector3d rn = scaled_cross(new Vector3d(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z), new Vector3d(p2.x - p0.x, p2.y - p0.y, p2.z - p0.z));
                 int bestIdx = -1;
-                double bestD = double.PositiveInfinity;
-                // (#3699: as in RederiveProvenance, all old triangles near it where none at its vertices is within the rounding drift)
+                double minDist = double.PositiveInfinity;
+                // (#3699: as in RederiveProvenance, all old triangles near it where none at its vertices that faces the same way is within
+                // the rounding drift, and among those within the drift of the nearest, the ones that face the same way go first)
                 for (bool wide = cands.Count == 0; ; wide = true) {
                     if (wide) {
                         if (allOld == null) {
@@ -978,24 +980,44 @@ namespace g3
                         }
                         if (allOld.Count == 0)
                             break;
-                        near_old(allTree, allCorners, p0, cRel, tol, bestD, hits);
+                        near_old(allTree, allCorners, p0, cRel, tol, minDist, hits);
                         cands.Clear();
                         for (int i = 0; i < hits.Count; ++i)
                             cands.Add(allOld[hits[i]]);
-                        bestIdx = -1;
-                        bestD = double.PositiveInfinity;
                     }
+                    if (cands.Count == 0)
+                        break;
+                    var dists = new double[cands.Count];
+                    var aligned = new bool[cands.Count];
+                    minDist = double.PositiveInfinity;
+                    bool found = false;
                     for (int i = 0; i < cands.Count; ++i) {
-                        double d = before_dist(beforeTris[cands[i]], beforeVerts, p0, cRel);
-                        if (double.IsNaN(d))
+                        Index3i bt = beforeTris[cands[i]];
+                        double d = before_dist(bt, beforeVerts, p0, cRel);
+                        dists[i] = d;
+                        if (d < minDist)
+                            minDist = d;
+                        Vector3d va = beforeVerts[bt.a], vb = beforeVerts[bt.b], vc = beforeVerts[bt.c];
+                        aligned[i] = faces_the_same_way(rn, scaled_cross(new Vector3d(vb.x - va.x, vb.y - va.y, vb.z - va.z), new Vector3d(vc.x - va.x, vc.y - va.y, vc.z - va.z)));
+                        found |= aligned[i] && d <= tol;
+                    }
+                    if (!wide && !found)
+                        continue;
+                    bool alignedNear = false;
+                    for (int i = 0; i < cands.Count; ++i)
+                        alignedNear |= aligned[i] && dists[i] <= minDist + tol;
+                    bestIdx = -1;
+                    double bestD = double.PositiveInfinity;
+                    for (int i = 0; i < cands.Count; ++i) {
+                        double d = dists[i];
+                        if (double.IsNaN(d) || (alignedNear && (aligned[i] == false || d > minDist + tol)))
                             continue;
                         if (bestIdx < 0 || d < bestD || (d == bestD && (beforeGroup[cands[i]] < beforeGroup[bestIdx] || (beforeGroup[cands[i]] == beforeGroup[bestIdx] && cands[i] < bestIdx)))) {
                             bestD = d;
                             bestIdx = cands[i];
                         }
                     }
-                    if (wide || bestD <= tol)
-                        break;
+                    break;
                 }
                 if (cands.Count == 0)
                     continue;
@@ -1010,6 +1032,15 @@ namespace g3
         {
             double scaleTol = (triScale > 0 && double.IsInfinity(triScale) == false) ? ldexp_exact(triScale, -40) : 0.0;
             return scaleTol > roundingMaxLength ? scaleTol : roundingMaxLength;
+        }
+
+        // whether two normals (of scaled_cross: of moderate size, or zero) are at most 60 degrees apart. A wall at right angles does not
+        // face the same way, whatever the sign of its rounding noise; a triangle without a normal faces every way
+        static bool faces_the_same_way(Vector3d a, Vector3d b)
+        {
+            double dot = a.x * b.x + a.y * b.y + a.z * b.z;
+            double aa = a.x * a.x + a.y * a.y + a.z * a.z, bb = b.x * b.x + b.y * b.y + b.z * b.z;
+            return dot >= 0 && dot * dot >= 0.25 * aa * bb;
         }
 
         static AxisAlignedBox3d label_box(Vector3d a, Vector3d b, Vector3d c)
