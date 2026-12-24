@@ -543,6 +543,7 @@ namespace gs
             if (CancelF()) return fail(Status.Cancelled);
 
             var tree = new DMeshAABBTree3(mesh, true);
+            UsedThinTriangleBounds = ThinTriangleBounds && tree.UseDirectionBoundsIfTheyPay(d);
             phase("setup");
             if (CancelF()) return fail(Status.Cancelled);
 
@@ -1179,6 +1180,7 @@ namespace gs
             public Vector3d C;
             public double ULo, ULoSq;
             public readonly DMeshAABBTree3.TreeTraversal Trav;
+            public readonly Func<double> Reach;
             public ExtraCertCollector Collector;
             public bool HasEvalBudget;
             public long EvalsRemaining;
@@ -1196,6 +1198,7 @@ namespace gs
                 Nearby = nearby;
                 ShareSigns = shareSigns;
                 Mesh = mesh;
+                Reach = () => ULoSq;
                 Trav = new DMeshAABBTree3.TreeTraversal {
                     NextBoxDF = (box, depth) => box_lower_sq(box, C) <= ULoSq,
                     NextTriangleF = (t) => {
@@ -1229,6 +1232,9 @@ namespace gs
 
         // the edge of a block of NearbyTriangles, in mean edges of the surface (its size changes the time only, not the result). (tests) 0: the tree alone
         internal static double NearbyBlockEdges = 4;
+        // (tests) false: never the bounds of DMeshAABBTree3.UseDirectionBoundsIfTheyPay (they change the time only, not the result)
+        internal bool ThinTriangleBounds = true;
+        internal bool UsedThinTriangleBounds;
 
         // the edge of the equilateral triangle with the mean area of the surface's triangles (0 or not finite: no blocks)
         static double mean_edge(DMesh3 surface, int[] tris)
@@ -1575,7 +1581,8 @@ namespace gs
                 st.C = c;
                 st.ULo = uHi;
                 st.ULoSq = ExactInterval.Up(uHi * uHi);
-                tree.DoTraversal(st.Trav);
+                if (tree.HasDirectionBounds) tree.DoTraversalNear(st.Trav, c, st.Reach);
+                else tree.DoTraversal(st.Trav);
                 uLo = st.ULo;
             }
             uLoOut = uLo;

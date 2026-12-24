@@ -347,6 +347,15 @@ band_deviation(mesh, tree, result, d, tol, depth):
 
 The numbers are those of the tree bit for bit. For several triangles at exactly the same distance (above an edge or a corner) `DMeshAABBTree3.NearestOrder` names the one the search visits first. The result triangles are taken in groups of 4 x 4 x 4 blocks, so a list is made about once. Measured on 11 real models (4-core cloud machine): 1.2 to 3.5 times faster (107 to 30 s on the largest, 8.0 M triangles), no different bit in any triangle's bound. A list of more than 384 triangles (the distance is large against the input's triangles) is no faster than the tree, and the tree is asked there: on wavy balls and gridded boxes with such inputs the certificate takes 0.9 to 1.2 times as long as with the tree alone.
 
+**Bounds in ten more directions** (`DMeshAABBTreeDirections.cs`, #3147). A long thin triangle that runs diagonally has a nearly empty axis-parallel box, so on a mesh of
+many of them a search tests hundreds of boxes and triangles that are far away. The tree then also keeps, for each box and triangle, the smallest and largest value along the six face
+diagonals and four space diagonals of a cube, and leaves out what is farther along one of them. Compared with a margin above the rounding of the values and of the squared distances, so
+the nearest triangle and the side of a point are those of the search without them, bit for bit. In the walk for the lower bound the margin is 0.1 %: the bound computed for a needle can
+lie some 1e-4 below its distance, and leaving the needle out would give another number. That margin is measured, not proven; a needle beyond it could only make the certificate tighter.
+
+On ordinary meshes the comparisons cost more than they save (up to 1.9 times the time per question). `Compute()` therefore counts, at 256 points at the offset distance, the boxes and
+triangles that a search visits, and uses the bounds only from 100 visits on and if they halve them. They help only where the triangles run near one of the directions.
+
 Counts: on real data each output triangle costs exactly 5 evaluations at first sight (the top always fails the first level and splits once into 4); one nearest-triangle query per evaluation; the queries are about a third of the phase CPU, the rest is interval arithmetic (#2724 probes). The phase runs at 3.9 of 4 cores (run 49678809570, core counts) [run].
 
 **The bound of one (sub-)triangle** (`triangle_deviation`; the corners are barycentric triples `l0, l1, l2` of `(v0, v1, v2)`, exact dyadic numbers):
