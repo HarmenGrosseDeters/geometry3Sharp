@@ -409,6 +409,42 @@ namespace geometry3Sharp.Tests
             Assert.Equal(4, Invariance.Volume(cut.Kept), 9);
         }
 
+        // a box of 4 x 4 x 4 cubes, some of them cut out as cubes inside out, and some of those filled again with a cube. A cut cube beside a filled one has walls that are there three times: two of the
+        // three are the two sides of the filled cube, not of a solid in the cut one
+        [Theory]
+        [InlineData(3, 63)] [InlineData(1, 61)]
+        public void ExactBoolean_ACutCubeBesideFilledOnes_StaysEmpty(int filled, double volume)
+        {
+            DMesh3 m = Cubes(0, 0, 0, 4, 4, 4);
+            var cut = new[] { new Vector3i(3, 3, 2), new Vector3i(2, 3, 3), new Vector3i(3, 2, 3), new Vector3i(3, 3, 3) };
+            for (int i = 0; i < cut.Length; ++i) {
+                DMesh3 cube = Cubes(cut[i].x, cut[i].y, cut[i].z, cut[i].x + 1, cut[i].y + 1, cut[i].z + 1);
+                if (i < filled)
+                    m = Join(m, cube);
+                cube = new DMesh3(cube);
+                cube.ReverseOrientation();
+                m = Join(m, cube);
+            }
+            var o = new ExactMeshBoolean(m, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(o.Compute(), o.Error);
+            Assert.Equal(volume + 1, Invariance.Volume(o.Result), 9);
+            Assert.True(o.DoubledInputs[0].UnclearSides);
+        }
+
+        // (IntersectEach reads its first mesh once: only for that mesh, and not for a later Compute() of an object that configure has kept)
+        [Fact]
+        public void IntersectEach_TheReadingIsForItsMeshOnly()
+        {
+            DMesh3 a = Join(First, BothSides(Second)), cutter = Box(-1, -1, -1, 9, 1, 9);
+            ExactMeshBoolean kept = null;
+            Assert.Equal(8, Invariance.Volume(ExactMeshBoolean.IntersectEach(a, new[] { cutter }, b => kept = b)[0]), 9);
+            foreach (int v in a.VertexIndices())
+                a.SetVertex(v, 0.5 * a.GetVertex(v));
+            Assert.True(kept.Compute(), kept.Error);
+            Assert.Equal(2, Invariance.Volume(kept.Result), 9);
+            Assert.Equal(4, Invariance.Volume(ExactMeshBoolean.IntersectEach(a, new[] { cutter }, b => b.MeshA = First)[0]), 9);
+        }
+
         [Fact]
         public void FractureSeeds_LieInADoubledSolid()
         {
