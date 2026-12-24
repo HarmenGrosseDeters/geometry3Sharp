@@ -655,9 +655,37 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a wall a little thicker than the spacing, in noise, is a Success with about half the signs wrong; the noise blurs the two sheets
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void SecondSheet_IsSuspected_OnANoisyThinWall(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            var rnd = new Random(1);
+            const int n = 6000;
+            const double wall = 0.08;
+            var pts = new List<Vector3d>();
+            var outward = new List<Vector3d>();
+            for (int i = 0; i < n; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                var d = new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z);
+                bool inner = rnd.NextDouble() < 0.47;
+                var p = (inner ? 1 - wall : 1) * d + 0.015 * new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1);
+                pts.Add(s.Apply(p));
+                outward.Add(s.Apply(inner ? -d : d) - s.Apply(Vector3d.Zero));
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            int wrong = 0;
+            for (int i = 0; i < n; ++i) if (pn.Normals[i].Dot(outward[i]) < 0) ++wrong;
+            Assert.True(wrong > n / 4, wrong + " wrong");
+            Assert.True(pn.SecondSheetSuspected);
+        }
+
         [Theory]
         [InlineData(0.0)]
         [InlineData(0.002)]
+        [InlineData(0.02)]     // about a third of the spacing
         public void SecondSheet_IsNotSuspected_OnASolid(double noise)
         {
             var rnd = new Random(3);
@@ -714,6 +742,45 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(pn.Compute(), pn.Status.ToString());
             for (int i = 0; i < pts.Count; ++i) Assert.True(pn.Normals[i].Dot(pts[i]) * (pts[i].Length > 1 - wall / 2 ? 1 : -1) > 0);
+            Assert.False(pn.SecondSheetSuspected);
+        }
+
+        // right results with a few such pairs stay unmarked: neighbours round a sharp edge are at a right angle, not opposite, and
+        // noise turns a few normals of a thick solid
+        [Theory]
+        [InlineData(0.0, 4000, 1.0)]
+        [InlineData(0.0, 12000, 0.2)]     // a thick plate
+        [InlineData(0.012, 12000, 0.2)]
+        [InlineData(0.02, 12000, 0.3)]
+        public void SecondSheet_IsNotSuspected_OnABox(double noise, int n, double height)
+        {
+            var rnd = new Random(2);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < n; ++i) {
+                double side = rnd.NextDouble() * (2 + 4 * height), u = rnd.NextDouble(), v = rnd.NextDouble();
+                Vector3d p = side < 2 ? new Vector3d(u, v, side < 1 ? 0 : height)
+                    : (int)((side - 2) / height) switch {
+                        0 => new Vector3d(0, u, v * height), 1 => new Vector3d(1, u, v * height),
+                        2 => new Vector3d(u, 0, v * height), _ => new Vector3d(u, 1, v * height) };
+                pts.Add(p + noise * new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1));
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
+            Assert.False(pn.SecondSheetSuspected);
+        }
+
+        // opposite normals across a narrow gap between two solids are right: the neighbour lies across, not beside
+        [Fact]
+        public void SecondSheet_IsNotSuspected_AcrossANarrowGap()
+        {
+            var rnd = new Random(1);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < 12000; ++i) {
+                double z = 2 * rnd.NextDouble() - 1, a = 2 * Math.PI * rnd.NextDouble(), r = Math.Sqrt(1 - z * z);
+                pts.Add(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z) + (i % 2 == 0 ? -1.02 : 1.02) * Vector3d.AxisX);
+            }
+            var pn = new PointCloudNormals(pts);
+            Assert.True(pn.Compute(), pn.Status.ToString());
             Assert.False(pn.SecondSheetSuspected);
         }
 
