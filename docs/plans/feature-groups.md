@@ -75,18 +75,18 @@ A second view beside the decisions above; it changes none of them. **Factor** is
 
 ### Which passed groups are robust (2026-12-24)
 
-**Robust** means passed on real models that were not used to build it, and a search by someone other than the author, with its own inputs, left no silently wrong result open. Exact reviews with their own inputs and judge count as such a search; most looked mainly at the changed code. Reading work only, no new runs.
+**Robust** means passed on real models that were not used to build it, and a dedicated search for silently wrong results, by someone other than the author and with its own inputs, left none open. Code reviews do not count, even with their own inputs: most look mainly at the changed code.
 
-| Group | Verdict | Independent search | What is missing or limited |
+| Group | Verdict | Evidence so far | What is missing or limited |
 |---|---|---|---|
-| Winding numbers | Robust | brute-force comparison (#3369) | the fast number can pick the wrong side within 1e-5 diagonals of a self-intersecting surface (WindingAgreementThingi) |
-| Plane cut with caps (`SolidPlaneCut`) | Robust | reviews with own judge (#3374, #3382); 12,772 cuts old against new (#3649) | files up to 100,000 triangles |
-| Convex decomposition | Robust | review's own judge, 600 generated solids (#3401); later reviews (#3576, #3639) | 4 refusals, 17 of 600 above 20 s |
-| Sweep, Minkowski sum | Robust, small sample | reviews with random inputs (#3386, #3400, #3417) | 40 and 20 real models; wrong points only for tool features of 2e-10 or less |
-| Reducer (guarded) | Passed, no independent search yet | only reviews of the change (#3174) | a search that judges shape as well as cleanliness; the 548 models are not shown to be held out; the two-sided certificate changed on 12-23 |
-| 2D triangulation and polygons | Passed with an open finding | bug hunt (#3358, findings fixed); Delaunay check (metamorphic hunt 2) | `Arrangement2d` leaves a split vertex with the colour of the middle of the edge (from the code, not run); the Clipper2 corpus was also the one it was fixed on |
+| Winding numbers | Robust | brute-force comparison (#3369); 600 models | the fast number can pick the wrong side within 1e-5 diagonals of a self-intersecting surface (WindingAgreementThingi) |
+| Plane cut with caps (`SolidPlaneCut`) | Passed, dedicated search running | 0 wrong on 265 closed models (#3366) | files up to 100,000 triangles |
+| Convex decomposition | Passed, dedicated search running | 150 of 150 models not used before (#3639) | 4 refusals, 17 of 600 above 20 s |
+| Sweep, Minkowski sum | Passed, dedicated search running | 40 and 20 real models (#3085, #3077) | small sample |
+| Reducer (guarded) | Passed, dedicated search running | 0 of 548 not clean (#3174) | the models are not shown to be held out; the search also judges shape |
+| 2D triangulation and polygons | Passed with an open finding, being checked | bug hunt (#3358, findings fixed); metamorphic hunt 2 | `Arrangement2d` leaves a split vertex with the colour of the middle of the edge (from the code, not run); the Clipper2 corpus was also the one it was fixed on |
 
-Of the groups marked "Limits", only the exact boolean would qualify with its documented limits left out: inside-out input gives a wrong solid with `Success`, and the 16 of 711,453 chain steps that stay crossed are reported as not clean (#3379, still open). The others lack an independent search, an unseen sample, or have an open finding (exact geodesics: #3626).
+Of the groups marked "Limits", only the exact boolean would qualify with its documented limits left out: inside-out input gives a wrong solid with `Success`, and the 16 of 711,453 chain steps that stay crossed are reported as not clean (#3379, still open). It had its own hunt (#1786). The others lack a dedicated search, an unseen sample, or have an open finding (exact geodesics: #3626).
 
 Order of the speed phase, by gap and by how often the slow case occurs:
 
