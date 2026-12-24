@@ -31,19 +31,22 @@ namespace gs
                 internal readonly int MinTerms;
                 internal bool Fast { get { return onSurface > 0; } }
 
-                public WindingNumber(DMesh3 m, int fastTerms = FastTerms)
+                public WindingNumber(DMesh3 m, int fastTerms = FastTerms) : this(m.TriangleCount == 0 ? null : new DMeshAABBTree3(m, true), fastTerms) { }
+
+                /// <summary> of the mesh of tree (null: no triangle), which nothing else may use: its FWNBeta is set here </summary>
+                public WindingNumber(DMeshAABBTree3 tree, int fastTerms = FastTerms)
                 {
                     MinTerms = fastTerms;
-                    if (m.TriangleCount == 0)
+                    if (tree == null || tree.Mesh.TriangleCount == 0)
                         return;
-                    tree = new DMeshAABBTree3(m, true);
+                    this.tree = tree;
                     // (builds its cache, before the parallel queries)
                     ExactWindingCache cache = tree.GetExactWindingCache();
                     if (!cache.UseDirectSum || cache.TriangleCount < fastTerms)
                         return;
                     tree.FWNBeta = Beta;
                     tree.EnsureFastWindingBoundCache();
-                    AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(m);
+                    AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(tree.Mesh);
                     onSurface = OnSurface * Math.Max(box.Min.MaxAbs, box.Max.MaxAbs);
                 }
 
@@ -56,20 +59,43 @@ namespace gs
                 /// <summary> bound: how far the value may be from the winding number, 0 if it is the full sum </summary>
                 public double At(Vector3d p, bool clear, out double bound)
                 {
-                    if (Fast) {
-                        // (an iso far away: the first bound is taken as it is)
-                        double w = tree.FastWindingNumberWithBound(p, 1e9, out _, out bound);
-                        if (Decided(w, bound, clear)) {
-                            // (on a triangle its part of the sum jumps by 1, and the full sum has a rule for it. At about 1e-9 of its size from a triangle, an edge or a corner the full sum itself hangs on
-                            // the last digits, and the two may differ)
-                            if (tree.FindNearestTriangle(p, onSurface) != DMesh3.InvalidID)
-                                w = NearByRule(p);
-                            if (Decided(w, bound, clear))
-                                return w;
-                        }
-                    }
+                    if (Fast && TryFast(p, (v, b) => Decided(v, b, clear), out double w, out bound))
+                        return w;
                     bound = 0;
                     return Exact(p);
+                }
+
+                /// <summary> 1: the winding number is above high, -1: below low (low is positive and at most high), 0: neither. As the full sum decides, also where that counts crossings and adds up the open edges </summary>
+                public int Side(Vector3d p, double low, double high)
+                {
+                    if (tree == null)
+                        return SideOf(0, low, high);
+                    // (the rounding of a sum of up to millions of terms is far below 1e-9)
+                    if (Fast && TryFast(p, (v, b) => Math.Abs(v - low) > b + 1e-9 && Math.Abs(v - high) > b + 1e-9, out double w, out _))
+                        return SideOf(w, low, high);
+                    // (once, as At: the certified boundary sum of ExactWindingCache.EvaluateAbove would need two questions, and saved nothing where many edges are open)
+                    if (tree.GetExactWindingCache().UseDirectSum)
+                        ++FullSumsOfSide;
+                    return SideOf(Exact(p), low, high);
+                }
+
+                // test hook: how often Side() took a term for every triangle on this thread
+                [ThreadStatic] internal static long FullSumsOfSide;
+
+                static int SideOf(double w, double low, double high) { return w > high ? 1 : w < low ? -1 : 0; }
+
+                // the fast sum, if its bound leaves no doubt by decided (value, bound)
+                bool TryFast(Vector3d p, Func<double, double, bool> decided, out double w, out double bound)
+                {
+                    // (an iso far away: the first bound is taken as it is)
+                    w = tree.FastWindingNumberWithBound(p, 1e9, out _, out bound);
+                    if (decided(w, bound) == false)
+                        return false;
+                    // (on a triangle its part of the sum jumps by 1, and the full sum has a rule for it. At about 1e-9 of its size from a triangle, an edge or a corner the full sum itself hangs on
+                    // the last digits, and the two may differ)
+                    if (tree.FindNearestTriangle(p, onSurface) != DMesh3.InvalidID)
+                        w = NearByRule(p);
+                    return decided(w, bound);
                 }
 
                 static bool Decided(double w, double bound, bool clear)
