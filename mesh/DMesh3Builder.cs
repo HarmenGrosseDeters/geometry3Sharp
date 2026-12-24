@@ -61,6 +61,13 @@ namespace g3
 
         int nActiveMesh;
 
+        /// <summary>
+        /// Number of triangles with three different vertices that AppendTriangle could not add to any mesh, because a vertex
+        /// already had 32,766 triangles (a vertex count is a short) or does not exist: their surface is missing from the mesh.
+        /// Triangles that name a vertex twice, duplicates and triangles discarded by NonManifoldTriBehavior are not counted.
+        /// </summary>
+        public int RefusedTriangles { get; private set; }
+
         public DMesh3Builder()
         {
             Meshes = new List<DMesh3>();
@@ -155,6 +162,8 @@ namespace g3
                 else
                     return DMesh3.NonManifoldID;
             }
+            if (tid == DMesh3.InvalidID && i != j && j != k && i != k)
+                ++RefusedTriangles;
             return tid;
         }
 
