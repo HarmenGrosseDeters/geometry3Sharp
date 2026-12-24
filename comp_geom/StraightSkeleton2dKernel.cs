@@ -237,8 +237,10 @@ namespace g3
             // Stage-2 exact dyadics (lazily populated on first exact fallback)
             bool hasExact;
             ExactDyadic eA, eB, eC;
-            // L = 2^eLShift * sqrt(qL), where qL > 0 is an exact positive BigInteger (or 0 for vertical plane)
+            // L = exactLScale * 2^eLShift * sqrt(qL), where qL > 0 is an exact odd/2-stripped primitive BigInteger
+            // (qL == 1 iff L is an exact dyadic/rational length; 0 for vertical plane).
             BigInteger qL;
+            BigInteger exactLScale;
             int eLShift;
 
             public RoofPlane(int id, Vector2d u, Vector2d v, bool isVertical)
@@ -252,10 +254,10 @@ namespace g3
                 ExactInterval dx = vx - ux;
                 ExactInterval dy = vy - uy;
                 if (!isVertical) {
-                    // A = -dy, B = dx, C = ux*vy - uy*vx, L = sqrt(A^2 + B^2)
+                    // A = -dy, B = dx, C = ux*vy - uy*vx == ux*dy - uy*dx (avoids cancellation on short edges), L = sqrt(A^2 + B^2)
                     iA = -dy;
                     iB = dx;
-                    iC = ux * vy - uy * vx;
+                    iC = ux * dy - uy * dx;
                     iL = ExactInterval.Sqrt(ExactInterval.Square(iA) + ExactInterval.Square(iB));
                 } else {
                     // Vertical plane through U perpendicular to (dx, dy):
@@ -281,6 +283,7 @@ namespace g3
                 eB = exactB;
                 eC = exactC;
                 qL = BigInteger.Zero;
+                exactLScale = BigInteger.Zero;
                 eLShift = 0;
                 hasExact = true;
                 iA = exactA.M.IsZero ? ExactInterval.Of(0.0) : CertifiedBigIntRatioInterval(exactA.M, exactA.M, BigInteger.One, -exactA.E);
@@ -300,19 +303,50 @@ namespace g3
                     eA = -dy;
                     eB = dx;
                     eC = ux * vy - uy * vx;
-                    ExactDyadic s = eA * eA + eB * eB;
-                    if ((s.E & 1) == 0) {
-                        qL = s.M;
-                        eLShift = s.E >> 1;
+
+                    // Factor out the exact primitive GCD of (eA, eB), strip powers of 4, and fold perfect squares
+                    // ONCE per input edge. Parallel, collinear, antiparallel, and perpendicular edges of arbitrary
+                    // lengths then share the exact same minimal qL (and axis-aligned / Pythagorean edges get qL == 1).
+                    if (eA.M.IsZero) {
+                        exactLScale = BigInteger.Abs(eB.M);
+                        eLShift = eB.E;
+                        qL = BigInteger.One;
+                    } else if (eB.M.IsZero) {
+                        exactLScale = BigInteger.Abs(eA.M);
+                        eLShift = eA.E;
+                        qL = BigInteger.One;
                     } else {
-                        qL = s.M << 1;
-                        eLShift = (s.E - 1) >> 1;
+                        int eMin = eA.E < eB.E ? eA.E : eB.E;
+                        BigInteger mA = eA.E == eMin ? BigInteger.Abs(eA.M) : (BigInteger.Abs(eA.M) << (eA.E - eMin));
+                        BigInteger mB = eB.E == eMin ? BigInteger.Abs(eB.M) : (BigInteger.Abs(eB.M) << (eB.E - eMin));
+                        BigInteger g = BigInteger.GreatestCommonDivisor(mA, mB);
+                        BigInteger pA = g > BigInteger.One ? mA / g : mA;
+                        BigInteger pB = g > BigInteger.One ? mB / g : mB;
+                        BigInteger q = pA * pA + pB * pB;
+                        int shift = eMin;
+                        while (q.IsEven) {
+                            BigInteger half = q >> 1;
+                            if (!half.IsEven) break;
+                            q = half >> 1;
+                            shift++;
+                        }
+                        BigInteger sq = IntegerSqrt(q);
+                        if (sq * sq == q) {
+                            exactLScale = g * sq;
+                            eLShift = shift;
+                            qL = BigInteger.One;
+                        } else {
+                            exactLScale = g;
+                            eLShift = shift;
+                            qL = q;
+                        }
                     }
                 } else {
                     eA = dx;
                     eB = dy;
                     eC = -(dx * ux + dy * uy);
                     qL = BigInteger.Zero;
+                    exactLScale = BigInteger.Zero;
                     eLShift = 0;
                 }
                 hasExact = true;
@@ -334,7 +368,7 @@ namespace g3
                 {
                     if (!hasSqrtP128) {
                         EnsureExact();
-                        sqrtP128 = qL.IsZero ? BigInteger.Zero : IntegerSqrt(qL << 256);
+                        sqrtP128 = qL.IsZero ? BigInteger.Zero : (qL.IsOne ? (BigInteger.One << 128) : IntegerSqrt(qL << 256));
                         hasSqrtP128 = true;
                     }
                     return sqrtP128;
@@ -342,7 +376,7 @@ namespace g3
             }
 
             /// <summary>
-            /// Exact dyadic coefficient of (coeff * L): returns (coeff * 2^eLShift, qL).
+            /// Exact dyadic coefficient of (coeff * L): returns (coeff * exactLScale * 2^eLShift, qL).
             /// If vertical (L == 0) or coeff == 0, returns zero term.
             /// </summary>
             public RadicalTerm ScaleL(ExactDyadic coeff)
@@ -350,7 +384,8 @@ namespace g3
                 EnsureExact();
                 if (IsVertical || coeff.Sign == 0)
                     return RadicalTerm.Zero;
-                return new RadicalTerm(new ExactDyadic(coeff.M, coeff.E + eLShift), qL, this);
+                BigInteger m = exactLScale.IsOne ? coeff.M : (coeff.M * exactLScale);
+                return new RadicalTerm(new ExactDyadic(m, coeff.E + eLShift), qL, this);
             }
         }
 
@@ -448,6 +483,61 @@ namespace g3
         }
 
         /// <summary>
+        /// Combines terms with identical normalized radicands in pure <see cref="ExactDyadic"/> arithmetic (zero GCD,
+        /// zero pairwise <see cref="IntegerSqrt"/>) and drops cancelled zero terms. Terms sourced from a
+        /// <see cref="RoofPlane"/> already have primitive, 4-stripped, square-folded radicands cached once per edge.
+        /// </summary>
+        static int CombineMatchingRadicandsDyadic(RadicalTerm[] terms, int count, RadicalTerm[] dst)
+        {
+            int n = 0;
+            for (int i = 0; i < count; ++i) {
+                RadicalTerm t = terms[i];
+                if (t.IsZero) continue;
+
+                BigInteger q = t.Radicand;
+                ExactDyadic coeff = t.Coeff;
+                RoofPlane src = t.SourcePlane;
+
+                if (src == null && !q.IsOne) {
+                    int shift2 = 0;
+                    while (q.IsEven) {
+                        BigInteger half = q >> 1;
+                        if (!half.IsEven) break;
+                        q = half >> 1;
+                        shift2++;
+                    }
+                    if (shift2 != 0)
+                        coeff = new ExactDyadic(coeff.M, coeff.E + shift2);
+                    BigInteger sq = IntegerSqrt(q);
+                    if (sq * sq == q) {
+                        coeff = new ExactDyadic(coeff.M * sq, coeff.E);
+                        q = BigInteger.One;
+                    }
+                }
+
+                bool merged = false;
+                for (int c = 0; c < n; ++c) {
+                    if (dst[c].Radicand == q) {
+                        ExactDyadic sum = dst[c].Coeff + coeff;
+                        RoofPlane keepSrc = dst[c].SourcePlane ?? src;
+                        dst[c] = new RadicalTerm(sum, q, keepSrc);
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged)
+                    dst[n++] = new RadicalTerm(coeff, q, src);
+            }
+
+            int outCount = 0;
+            for (int c = 0; c < n; ++c) {
+                if (!dst[c].IsZero)
+                    dst[outCount++] = dst[c];
+            }
+            return outCount;
+        }
+
+        /// <summary>
         /// Reduces a list of <see cref="RadicalTerm"/>s into pairwise Q-incommensurable non-zero classes:
         /// <c>sum_c (classCoeffs[c] * sqrt(classRads[c]))</c>, where every perfect square is folded into <c>q == 1</c>
         /// and any two terms with <c>q_a * q_b == w^2</c> are merged exactly.
@@ -456,44 +546,30 @@ namespace g3
             RadicalTerm[] terms, int count,
             out List<BigRat> classCoeffs, out List<BigInteger> classRads)
         {
-            var rawCoeffs = new List<BigRat>(count);
-            var rawRads = new List<BigInteger>(count);
+            var pre = new RadicalTerm[count];
+            int preCount = CombineMatchingRadicandsDyadic(terms, count, pre);
+            if (preCount == 0) {
+                classCoeffs = new List<BigRat>(0);
+                classRads = new List<BigInteger>(0);
+                return;
+            }
+            if (preCount == 1) {
+                classCoeffs = new List<BigRat>(1) { BigRat.FromDyadic(pre[0].Coeff) };
+                classRads = new List<BigInteger>(1) { pre[0].Radicand };
+                return;
+            }
 
-            for (int i = 0; i < count; ++i) {
-                RadicalTerm t = terms[i];
-                if (t.IsZero) continue;
+            var rawCoeffs = new List<BigRat>(preCount);
+            var rawRads = new List<BigInteger>(preCount);
 
-                // Strip factors of 4 from Radicand: sqrt(4^k * q') = 2^k * sqrt(q').
+            for (int i = 0; i < preCount; ++i) {
+                RadicalTerm t = pre[i];
                 BigInteger q = t.Radicand;
-                int shift2 = 0;
-                while (q.IsEven) {
-                    BigInteger half = q >> 1;
-                    if (!half.IsEven) break;
-                    q = half >> 1;
-                    shift2++;
-                }
-                ExactDyadic coeffDyadic = shift2 == 0
-                    ? t.Coeff
-                    : new ExactDyadic(t.Coeff.M, t.Coeff.E + shift2);
-
-                // Fold perfect squares into the rational class q == 1
-                BigInteger sq = IntegerSqrt(q);
-                BigRat cRat;
-                if (sq * sq == q) {
-                    cRat = BigRat.FromDyadic(new ExactDyadic(coeffDyadic.M * sq, coeffDyadic.E));
-                    q = BigInteger.One;
-                } else {
-                    cRat = BigRat.FromDyadic(coeffDyadic);
-                }
+                BigRat cRat = BigRat.FromDyadic(t.Coeff);
 
                 bool merged = false;
                 for (int c = 0; c < rawRads.Count; ++c) {
                     BigInteger qa = rawRads[c];
-                    if (q == qa) {
-                        rawCoeffs[c] = rawCoeffs[c] + cRat;
-                        merged = true;
-                        break;
-                    }
                     if (qa.IsOne || q.IsOne) continue;
                     BigInteger prod = qa * q;
                     BigInteger w = IntegerSqrt(prod);
@@ -569,9 +645,11 @@ namespace g3
         /// <summary>
         /// Decides the exact sign of <c>sum_{r} coeff_r * sqrt(radicand_r)</c>.
         /// <list type="number">
+        /// <item>Fast dyadic combine: merges matching radicands in pure <see cref="ExactDyadic"/> (zero GCD/ISqrt);
+        /// exact zeros, single surviving classes, and uniform-sign sums decide immediately.</item>
         /// <item>Stage 0 (when <paramref name="maxRadicalBits"/> &gt;= 128): evaluates certified 128-bit bounds directly on
-        /// raw terms using each plane's cached <see cref="RoofPlane.ExactSqrtP128"/>; non-overlapping bounds prove the
-        /// exact sign immediately without GCD or pairwise radical reduction.</item>
+        /// reduced terms using each plane's cached <see cref="RoofPlane.ExactSqrtP128"/>; non-overlapping bounds prove
+        /// the exact sign immediately without GCD or pairwise radical reduction.</item>
         /// <item>Stage 1: merges any two terms whose radicands have product equal to a perfect square (exact Q-commensurability)
         /// and drops zero-coefficient classes (0 classes remaining proves exact 0).</item>
         /// <item>1 class: sign of coefficient. 2 classes: exact integer squared comparison.</item>
@@ -582,14 +660,27 @@ namespace g3
         /// </summary>
         internal static ExactSignResult RadicalSumSign(RadicalTerm[] terms, int count, int maxRadicalBits)
         {
+            var pre = new RadicalTerm[count];
+            int preCount = CombineMatchingRadicandsDyadic(terms, count, pre);
+            if (preCount == 0) return ExactSignResult.Zero;
+            if (preCount == 1) return pre[0].Coeff.Sign > 0 ? ExactSignResult.Positive : ExactSignResult.Negative;
+
+            bool prePos = false, preNeg = false;
+            for (int c = 0; c < preCount; ++c) {
+                if (pre[c].Coeff.Sign > 0) prePos = true;
+                else preNeg = true;
+            }
+            if (!preNeg) return ExactSignResult.Positive;
+            if (!prePos) return ExactSignResult.Negative;
+
             if (maxRadicalBits >= 128) {
-                if (!EvalRawTermsP128(terms, count, out BigInteger rawLo, out BigInteger rawHi, out _))
+                if (!EvalRawTermsP128(pre, preCount, out BigInteger rawLo, out BigInteger rawHi, out _))
                     return ExactSignResult.Zero;
                 if (rawLo.Sign > 0) return ExactSignResult.Positive;
                 if (rawHi.Sign < 0) return ExactSignResult.Negative;
             }
 
-            ReduceRadicalClasses(terms, count, out List<BigRat> classCoeffs, out List<BigInteger> classRads);
+            ReduceRadicalClasses(pre, preCount, out List<BigRat> classCoeffs, out List<BigInteger> classRads);
 
             int m = classCoeffs.Count;
             if (m == 0) return ExactSignResult.Zero;
@@ -711,33 +802,15 @@ namespace g3
                 return true;
             }
 
-            // Fast exact path when both numerator and denominator reduce to a single matching radical class
-            // (e.g., pure rationals or c1*sqrt(q) / (c2*sqrt(q)) = c1 / c2, which cancels sqrt(q) completely!).
-            if (numCoeffs.Count == 1 && denCoeffs.Count == 1) {
-                BigInteger qn = numRads[0], qd = denRads[0];
-                BigInteger ratioNum = BigInteger.Zero, ratioDen = BigInteger.Zero;
-                bool exactRational = false;
-                if (qn == qd) {
-                    ratioNum = numCoeffs[0].Num * denCoeffs[0].Den;
-                    ratioDen = numCoeffs[0].Den * denCoeffs[0].Num;
-                    exactRational = true;
-                } else if (!qn.IsOne && !qd.IsOne) {
-                    BigInteger prod = qn * qd;
-                    BigInteger w = IntegerSqrt(prod);
-                    if (w * w == prod) {
-                        // sqrt(qn) / sqrt(qd) = w / qd
-                        ratioNum = numCoeffs[0].Num * denCoeffs[0].Den * w;
-                        ratioDen = numCoeffs[0].Den * denCoeffs[0].Num * qd;
-                        exactRational = true;
-                    }
-                }
-                if (exactRational) {
-                    if (ratioDen.Sign < 0) { ratioNum = -ratioNum; ratioDen = -ratioDen; }
-                    double exactVal = RoundRationalNearest(ratioNum, ratioDen, worldExp1, worldAddDy);
-                    if (!MathUtil.IsFinite(exactVal)) return false;
-                    result = exactVal == 0.0 ? 0.0 : exactVal;
-                    return true;
-                }
+            // Fast exact path when numerator and denominator are exact rational multiples of the same multi-class
+            // radical sum (e.g., c1*sqrt(q) / (c2*sqrt(q)) or (r * M_p*) / M_p* = r). Cancelling the common radical
+            // factor immediately rounds exact binary64 midpoints in one step without adaptive interval refinement.
+            if (numCoeffs.Count == denCoeffs.Count && numCoeffs.Count >= 1 &&
+                TryCancelExactRationalRatio(numCoeffs, numRads, denCoeffs, denRads, out BigInteger exactRatNum, out BigInteger exactRatDen)) {
+                double exactVal = RoundRationalNearest(exactRatNum, exactRatDen, worldExp1, worldAddDy);
+                if (!MathUtil.IsFinite(exactVal)) return false;
+                result = exactVal == 0.0 ? 0.0 : exactVal;
+                return true;
             }
 
             // Clear rational denominators of numCoeffs and denCoeffs:
@@ -785,6 +858,65 @@ namespace g3
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Checks whether two reduced radical sums <c>sum_i numCoeffs[i]*sqrt(numRads[i])</c> and
+        /// <c>sum_j denCoeffs[j]*sqrt(denRads[j])</c> of equal class count <c>k &gt;= 1</c> satisfy
+        /// <c>num == (ratioNum / ratioDen) * den</c> identically (with <c>ratioDen &gt; 0</c>).
+        /// </summary>
+        static bool TryCancelExactRationalRatio(
+            List<BigRat> numCoeffs, List<BigInteger> numRads,
+            List<BigRat> denCoeffs, List<BigInteger> denRads,
+            out BigInteger ratioNum, out BigInteger ratioDen)
+        {
+            ratioNum = BigInteger.Zero;
+            ratioDen = BigInteger.One;
+            int k = numCoeffs.Count;
+            if (k == 0 || k != denCoeffs.Count) return false;
+
+            var usedDen = new bool[k];
+            for (int i = 0; i < k; ++i) {
+                BigInteger qn = numRads[i];
+                int matchedJ = -1;
+                BigInteger rNum = BigInteger.Zero, rDen = BigInteger.Zero;
+
+                for (int j = 0; j < k; ++j) {
+                    if (usedDen[j]) continue;
+                    BigInteger qd = denRads[j];
+                    if (qn == qd) {
+                        rNum = numCoeffs[i].Num * denCoeffs[j].Den;
+                        rDen = numCoeffs[i].Den * denCoeffs[j].Num;
+                        matchedJ = j;
+                        break;
+                    }
+                    if (!qn.IsOne && !qd.IsOne) {
+                        BigInteger prod = qn * qd;
+                        BigInteger w = IntegerSqrt(prod);
+                        if (w * w == prod) {
+                            // sqrt(qn) / sqrt(qd) = w / qd
+                            rNum = numCoeffs[i].Num * denCoeffs[j].Den * w;
+                            rDen = numCoeffs[i].Den * denCoeffs[j].Num * qd;
+                            matchedJ = j;
+                            break;
+                        }
+                    }
+                }
+                if (matchedJ < 0 || rDen.IsZero) return false;
+                usedDen[matchedJ] = true;
+
+                if (rDen.Sign < 0) { rNum = -rNum; rDen = -rDen; }
+                BigInteger g = BigInteger.GreatestCommonDivisor(BigInteger.Abs(rNum), rDen);
+                if (g > BigInteger.One) { rNum /= g; rDen /= g; }
+
+                if (i == 0) {
+                    ratioNum = rNum;
+                    ratioDen = rDen;
+                } else if (rNum != ratioNum || rDen != ratioDen) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         static void ClearRationalDenominators(List<BigRat> rats, out BigInteger[] intCoeffs, out BigInteger commonDen)
@@ -916,41 +1048,153 @@ namespace g3
         /// </summary>
         internal readonly struct EventTriple
         {
+            const byte FlagTimeTightened = 1;
+            const byte FlagHasXY = 2;
+
             public readonly RoofPlane Pi, Pj, Pk;
             public readonly ExactInterval TimeInterval;
             public readonly ExactInterval XInterval;
             public readonly ExactInterval YInterval;
             public readonly int SignM; // +1 or -1 (never 0 for a valid event triple)
+            readonly byte flags;
+
+            public bool IsTimeTightened { get { return (flags & FlagTimeTightened) != 0; } }
+            public bool HasXY { get { return (flags & FlagHasXY) != 0; } }
 
             public EventTriple(RoofPlane pi, RoofPlane pj, RoofPlane pk,
-                ExactInterval timeIv, ExactInterval xIv, ExactInterval yIv, int signM)
+                ExactInterval timeIv, ExactInterval xIv, ExactInterval yIv, int signM,
+                bool isTimeTightened = false, bool hasXY = true)
             {
                 Pi = pi; Pj = pj; Pk = pk;
                 TimeInterval = timeIv;
                 XInterval = xIv;
                 YInterval = yIv;
                 SignM = signM;
+                flags = (byte)((isTimeTightened ? FlagTimeTightened : 0) | (hasXY ? FlagHasXY : 0));
             }
         }
 
         /// <summary>
-        /// Precomputed plane-pair coefficients for a fixed reflex vertex <c>v = (Pi, Pj)</c>, enabling O(1)
-        /// certified interval rejection of non-approaching and out-of-window split edges without division or BigInteger.
+        /// Precomputed plane-pair coefficients and certified 2D ray bounds for a fixed reflex vertex
+        /// <c>v = (Pi, Pj)</c>, enabling O(1) certified rejection of non-approaching and out-of-window split
+        /// edges and certified best-first dual-plane BVH pruning without false negatives.
         /// </summary>
         internal readonly struct SplitVertexPrecomp
         {
             public readonly RoofPlane Pi, Pj;
             public readonly ExactInterval Ux, Uy, UL;
             public readonly ExactInterval Wx, Wy;
+            public readonly ExactInterval X0, Y0, Vx, Vy;
+            public readonly bool HasFiniteRay;
+            public readonly double TRayExitHi;
 
             public SplitVertexPrecomp(RoofPlane pi, RoofPlane pj)
+                : this(pi, pj, double.NegativeInfinity, double.PositiveInfinity, double.NegativeInfinity, double.PositiveInfinity, 128)
+            {
+            }
+
+            public SplitVertexPrecomp(
+                RoofPlane pi, RoofPlane pj,
+                double bboxMinX, double bboxMaxX, double bboxMinY, double bboxMaxY,
+                int maxRadicalBits)
             {
                 Pi = pi; Pj = pj;
-                UL = Det2Interval(pi, pj);
-                Ux = pi.iB * pj.iL - pj.iB * pi.iL;
-                Uy = pj.iA * pi.iL - pi.iA * pj.iL;
-                Wx = pi.iB * pj.iC - pj.iB * pi.iC;
-                Wy = pj.iA * pi.iC - pi.iA * pj.iC;
+                ExactInterval ul = Det2Interval(pi, pj);
+                ExactInterval ux = pi.iB * pj.iL - pj.iB * pi.iL;
+                ExactInterval uy = pj.iA * pi.iL - pi.iA * pj.iL;
+                ExactInterval wx = pi.iB * pj.iC - pj.iB * pi.iC;
+                ExactInterval wy = pj.iA * pi.iC - pi.iA * pj.iC;
+
+                // On near-180-degree reflex corners (e.g. curved STL fillets), Stage-1 double subtraction loses bits.
+                // Refine UL, Wx, Wy, Ux, Uy once per reflex vertex using exact dyadics and cached 128-bit sqrts so
+                // the certified ray (X0, Y0) + t * (Vx, Vy) remains 1-ULP tight for BVH pruning and bbox exit bounds.
+                bool wideUl = ul.Hi >= 0.0 || !MathUtil.IsFinite(ul.Hi - ul.Lo) || (ul.Hi - ul.Lo) > 1e-10 * Math.Abs(ul.Lo);
+                if (wideUl) {
+                    ExactDyadic dEx = Det2Exact(pi, pj);
+                    if (dEx.Sign < 0) {
+                        ExactInterval ulTight = CertifiedBigIntRatioInterval(dEx.M, dEx.M, BigInteger.One, -dEx.E);
+                        if (ulTight.Hi < 0.0) ul = ulTight;
+                    }
+                    ExactDyadic wxEx = pi.ExactB * pj.ExactC - pj.ExactB * pi.ExactC;
+                    ExactDyadic wyEx = pj.ExactA * pi.ExactC - pi.ExactA * pj.ExactC;
+                    wx = wxEx.M.IsZero ? ExactInterval.Of(0.0) : CertifiedBigIntRatioInterval(wxEx.M, wxEx.M, BigInteger.One, -wxEx.E);
+                    wy = wyEx.M.IsZero ? ExactInterval.Of(0.0) : CertifiedBigIntRatioInterval(wyEx.M, wyEx.M, BigInteger.One, -wyEx.E);
+
+                    if (maxRadicalBits >= 128) {
+                        var uTerms = new RadicalTerm[2];
+                        uTerms[0] = pj.ScaleL(pi.ExactB);
+                        uTerms[1] = pi.ScaleL(-pj.ExactB);
+                        if (!EvalRawTermsP128(uTerms, 2, out BigInteger uxLo, out BigInteger uxHi, out int uxExp)) {
+                            ux = ExactInterval.Of(0.0);
+                        } else {
+                            ExactInterval uxTight = CertifiedBigIntRatioInterval(uxLo, uxHi, BigInteger.One, 128 - uxExp);
+                            double lo = Math.Max(ux.Lo, uxTight.Lo), hi = Math.Min(ux.Hi, uxTight.Hi);
+                            if (lo <= hi) ux = new ExactInterval(lo, hi);
+                        }
+
+                        uTerms[0] = pi.ScaleL(pj.ExactA);
+                        uTerms[1] = pj.ScaleL(-pi.ExactA);
+                        if (!EvalRawTermsP128(uTerms, 2, out BigInteger uyLo, out BigInteger uyHi, out int uyExp)) {
+                            uy = ExactInterval.Of(0.0);
+                        } else {
+                            ExactInterval uyTight = CertifiedBigIntRatioInterval(uyLo, uyHi, BigInteger.One, 128 - uyExp);
+                            double lo = Math.Max(uy.Lo, uyTight.Lo), hi = Math.Min(uy.Hi, uyTight.Hi);
+                            if (lo <= hi) uy = new ExactInterval(lo, hi);
+                        }
+                    }
+                }
+
+                UL = ul;
+                Ux = ux;
+                Uy = uy;
+                Wx = wx;
+                Wy = wy;
+
+                if (ul.Hi < 0.0) {
+                    if (!pi.IsVertical && !pj.IsVertical && pi.V.x == pj.U.x && pi.V.y == pj.U.y) {
+                        X0 = ExactInterval.Of(pi.V.x);
+                        Y0 = ExactInterval.Of(pi.V.y);
+                    } else {
+                        X0 = wx / ul;
+                        Y0 = wy / ul;
+                    }
+                    Vx = (-ux) / ul;
+                    Vy = (-uy) / ul;
+                    HasFiniteRay =
+                        MathUtil.IsFinite(X0.Lo) && MathUtil.IsFinite(X0.Hi) &&
+                        MathUtil.IsFinite(Y0.Lo) && MathUtil.IsFinite(Y0.Hi) &&
+                        MathUtil.IsFinite(Vx.Lo) && MathUtil.IsFinite(Vx.Hi) &&
+                        MathUtil.IsFinite(Vy.Lo) && MathUtil.IsFinite(Vy.Hi);
+                } else {
+                    X0 = Y0 = Vx = Vy = new ExactInterval(double.NegativeInfinity, double.PositiveInfinity);
+                    HasFiniteRay = false;
+                }
+
+                // Certified upper bound on time t when ray (X0, Y0) + t * (Vx, Vy) exits [bboxMinX, bboxMaxX] x [bboxMinY, bboxMaxY].
+                // Any split at t > TRayExitHi is proven strictly outside the outer polygon bounding box (zero false negatives).
+                double tExit = double.PositiveInfinity;
+                if (HasFiniteRay && MathUtil.IsFinite(bboxMinX) && MathUtil.IsFinite(bboxMaxX) &&
+                    MathUtil.IsFinite(bboxMinY) && MathUtil.IsFinite(bboxMaxY)) {
+                    if (Vx.Lo > 0.0) {
+                        double num = ExactInterval.Up(bboxMaxX - X0.Lo);
+                        double tx = num <= 0.0 ? 0.0 : ExactInterval.Up(num / Vx.Lo);
+                        if (MathUtil.IsFinite(tx) && tx < tExit) tExit = tx;
+                    } else if (Vx.Hi < 0.0) {
+                        double num = ExactInterval.Up(X0.Hi - bboxMinX);
+                        double tx = num <= 0.0 ? 0.0 : ExactInterval.Up(num / (-Vx.Hi));
+                        if (MathUtil.IsFinite(tx) && tx < tExit) tExit = tx;
+                    }
+                    if (Vy.Lo > 0.0) {
+                        double num = ExactInterval.Up(bboxMaxY - Y0.Lo);
+                        double ty = num <= 0.0 ? 0.0 : ExactInterval.Up(num / Vy.Lo);
+                        if (MathUtil.IsFinite(ty) && ty < tExit) tExit = ty;
+                    } else if (Vy.Hi < 0.0) {
+                        double num = ExactInterval.Up(Y0.Hi - bboxMinY);
+                        double ty = num <= 0.0 ? 0.0 : ExactInterval.Up(num / (-Vy.Hi));
+                        if (MathUtil.IsFinite(ty) && ty < tExit) tExit = ty;
+                    }
+                }
+                TRayExitHi = tExit;
             }
 
             /// <summary>
@@ -963,7 +1207,9 @@ namespace g3
                 ExactInterval iM = pk.iA * Ux + pk.iB * Uy + pk.iL * UL;
                 if (iM.Lo >= 0.0) return true;
                 if (iM.Hi < 0.0) {
-                    ExactInterval iN = pk.iA * Wx + pk.iB * Wy + pk.iC * UL;
+                    ExactInterval iN = (!pk.IsVertical && HasFiniteRay)
+                        ? UL * (pk.iA * (X0 - ExactInterval.Of(pk.U.x)) + pk.iB * (Y0 - ExactInterval.Of(pk.U.y)))
+                        : (pk.iA * Wx + pk.iB * Wy + pk.iC * UL);
                     if (tMinLo >= 0.0) {
                         ExactInterval rhsMin = new ExactInterval(tMinLo, tMinLo) * iM;
                         if (iN.Lo > rhsMin.Hi) return true;
@@ -975,6 +1221,106 @@ namespace g3
                 }
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Certified 2D motion ray <c>(X0, Y0) + t * (Vx, Vy)</c> for any non-antiparallel wavefront corner
+        /// defined by two incident planes <c>(p1, p2)</c> (convex, collinear, or reflex). Used by Idea A to compute
+        /// sound segment endpoint enclosures at candidate split times without false rejections.
+        /// </summary>
+        internal readonly struct CornerRay
+        {
+            public readonly ExactInterval X0, Y0, Vx, Vy;
+            public readonly bool HasFiniteRay;
+
+            public CornerRay(ExactInterval x0, ExactInterval y0, ExactInterval vx, ExactInterval vy, bool hasFiniteRay)
+            {
+                X0 = x0; Y0 = y0; Vx = vx; Vy = vy;
+                HasFiniteRay = hasFiniteRay;
+            }
+        }
+
+        /// <summary>
+        /// Computes a certified 2D ray <c>(X0, Y0) + t * (Vx, Vy)</c> enclosing the exact trajectory of the corner
+        /// <c>p1 cap p2</c>. Returns <c>HasFiniteRay == false</c> whenever <c>Det2(p1, p2)</c> cannot be separated
+        /// from zero or any endpoint is non-finite (conservative: caller skips rejection).
+        /// </summary>
+        internal static CornerRay ComputeCornerRay(RoofPlane p1, RoofPlane p2, int maxRadicalBits)
+        {
+            ExactInterval d = Det2Interval(p1, p2);
+            int dSign = d.Sign();
+            if (dSign == 0)
+                return default(CornerRay);
+
+            ExactInterval ux = p1.iB * p2.iL - p2.iB * p1.iL;
+            ExactInterval uy = p2.iA * p1.iL - p1.iA * p2.iL;
+            ExactInterval wx = p1.iB * p2.iC - p2.iB * p1.iC;
+            ExactInterval wy = p2.iA * p1.iC - p1.iA * p2.iC;
+
+            bool wideD = (dSign == 2) || !MathUtil.IsFinite(d.Hi - d.Lo) ||
+                         (d.Hi - d.Lo) > 1e-10 * Math.Max(Math.Abs(d.Lo), Math.Abs(d.Hi));
+            if (wideD) {
+                ExactDyadic dEx = Det2Exact(p1, p2);
+                if (dEx.Sign == 0)
+                    return default(CornerRay);
+                ExactInterval dTight = CertifiedBigIntRatioInterval(dEx.M, dEx.M, BigInteger.One, -dEx.E);
+                if (dTight.Sign() == dEx.Sign)
+                    d = dTight;
+                else if (dSign == 2)
+                    return default(CornerRay);
+
+                ExactDyadic wxEx = p1.ExactB * p2.ExactC - p2.ExactB * p1.ExactC;
+                ExactDyadic wyEx = p2.ExactA * p1.ExactC - p1.ExactA * p2.ExactC;
+                wx = wxEx.M.IsZero ? ExactInterval.Of(0.0) : CertifiedBigIntRatioInterval(wxEx.M, wxEx.M, BigInteger.One, -wxEx.E);
+                wy = wyEx.M.IsZero ? ExactInterval.Of(0.0) : CertifiedBigIntRatioInterval(wyEx.M, wyEx.M, BigInteger.One, -wyEx.E);
+
+                if (maxRadicalBits >= 128) {
+                    var uTerms = new RadicalTerm[2];
+                    uTerms[0] = p2.ScaleL(p1.ExactB);
+                    uTerms[1] = p1.ScaleL(-p2.ExactB);
+                    if (!EvalRawTermsP128(uTerms, 2, out BigInteger uxLo, out BigInteger uxHi, out int uxExp)) {
+                        ux = ExactInterval.Of(0.0);
+                    } else {
+                        ExactInterval uxTight = CertifiedBigIntRatioInterval(uxLo, uxHi, BigInteger.One, 128 - uxExp);
+                        double lo = Math.Max(ux.Lo, uxTight.Lo), hi = Math.Min(ux.Hi, uxTight.Hi);
+                        if (lo <= hi) ux = new ExactInterval(lo, hi);
+                    }
+
+                    uTerms[0] = p1.ScaleL(p2.ExactA);
+                    uTerms[1] = p2.ScaleL(-p1.ExactA);
+                    if (!EvalRawTermsP128(uTerms, 2, out BigInteger uyLo, out BigInteger uyHi, out int uyExp)) {
+                        uy = ExactInterval.Of(0.0);
+                    } else {
+                        ExactInterval uyTight = CertifiedBigIntRatioInterval(uyLo, uyHi, BigInteger.One, 128 - uyExp);
+                        double lo = Math.Max(uy.Lo, uyTight.Lo), hi = Math.Min(uy.Hi, uyTight.Hi);
+                        if (lo <= hi) uy = new ExactInterval(lo, hi);
+                    }
+                }
+            }
+
+            if (d.Sign() == 0 || d.Sign() == 2)
+                return default(CornerRay);
+
+            ExactInterval x0, y0;
+            if (!p1.IsVertical && !p2.IsVertical && p1.V.x == p2.U.x && p1.V.y == p2.U.y) {
+                x0 = ExactInterval.Of(p1.V.x);
+                y0 = ExactInterval.Of(p1.V.y);
+            } else if (p1.IsVertical && !p2.IsVertical && (p1.V.x != p1.U.x || p1.V.y != p1.U.y) &&
+                       p1.U.x == p2.U.x && p1.U.y == p2.U.y) {
+                x0 = ExactInterval.Of(p2.U.x);
+                y0 = ExactInterval.Of(p2.U.y);
+            } else {
+                x0 = wx / d;
+                y0 = wy / d;
+            }
+            ExactInterval vx = (-ux) / d;
+            ExactInterval vy = (-uy) / d;
+            bool finite =
+                MathUtil.IsFinite(x0.Lo) && MathUtil.IsFinite(x0.Hi) &&
+                MathUtil.IsFinite(y0.Lo) && MathUtil.IsFinite(y0.Hi) &&
+                MathUtil.IsFinite(vx.Lo) && MathUtil.IsFinite(vx.Hi) &&
+                MathUtil.IsFinite(vy.Lo) && MathUtil.IsFinite(vy.Hi);
+            return new CornerRay(x0, y0, vx, vy, finite);
         }
 
         /// <summary>
@@ -998,15 +1344,66 @@ namespace g3
         }
 
         /// <summary>
+        /// Refines a wide Stage-1 event time interval <paramref name="stage1T"/> to a certified 1-ULP enclosure
+        /// using exact <see cref="Det3NExact"/> and cached 128-bit <see cref="EvalRawTermsP128"/> bounds on <c>M_ijk</c>.
+        /// Always returns a mathematically sound enclosure containing exact <c>N_ijk / M_ijk</c>.
+        /// </summary>
+        internal static ExactInterval TryTightenEventTimeIntervalP128(
+            RoofPlane pi, RoofPlane pj, RoofPlane pk,
+            int signM,
+            ExactInterval stage1T,
+            bool hasP128M,
+            BigInteger mLo128,
+            BigInteger mHi128,
+            int mExp128)
+        {
+            ExactDyadic nEx = Det3NExact(pi, pj, pk);
+            if (nEx.M.IsZero)
+                return ExactInterval.Of(0.0);
+
+            if (!hasP128M) {
+                var mTerms = new RadicalTerm[3];
+                mTerms[0] = pi.ScaleL(Det2Exact(pj, pk));
+                mTerms[1] = pj.ScaleL(Det2Exact(pk, pi));
+                mTerms[2] = pk.ScaleL(Det2Exact(pi, pj));
+                if (!EvalRawTermsP128(mTerms, 3, out mLo128, out mHi128, out mExp128))
+                    return stage1T;
+            }
+
+            if (signM > 0) {
+                if (mLo128.Sign <= 0) return stage1T;
+            } else {
+                if (mHi128.Sign >= 0) return stage1T;
+            }
+
+            BigInteger mSmall = signM > 0 ? mLo128 : -mHi128;
+            BigInteger mLarge = signM > 0 ? mHi128 : -mLo128;
+            BigInteger absN = BigInteger.Abs(nEx.M);
+            // |N| / |M| = (absN * 2^nEx.E) / (|mScaled| * 2^(mExp128 - 128)) = (absN / |mScaled|) * 2^(nEx.E - mExp128 + 128)
+            int pow2Shift = mExp128 - 128 - nEx.E;
+            double absLo = CertifiedBigIntRatioInterval(absN, absN, mLarge, pow2Shift).Lo;
+            double absHi = CertifiedBigIntRatioInterval(absN, absN, mSmall, pow2Shift).Hi;
+            int tSign = nEx.Sign * signM;
+            ExactInterval tight = tSign > 0
+                ? new ExactInterval(absLo, absHi)
+                : new ExactInterval(-absHi, -absLo);
+
+            double lo = Math.Max(stage1T.Lo, tight.Lo);
+            double hi = Math.Min(stage1T.Hi, tight.Hi);
+            return lo <= hi ? new ExactInterval(lo, hi) : tight;
+        }
+
+        /// <summary>
         /// Computes the 3-plane intersection (Pi_i, Pi_j, Pi_k), deciding the exact sign of M_ijk = D_jk L_i + D_ki L_j + D_ij L_k.
         /// When the double interval <c>iM</c> straddles 0, refines <c>iM</c> via exact certified BigInteger radical
-        /// intervals so <c>TimeInterval</c>, <c>XInterval</c>, and <c>YInterval</c> remain finite and tight rather than
-        /// degenerating to <c>[-Infinity, +Infinity]</c>.
+        /// intervals; when <c>TimeInterval</c> suffers near-cancellation (width &gt; 1e-12 * scale), refines it once via
+        /// cached 128-bit bounds so downstream <see cref="CompareEventTimes(EventTriple, EventTriple, int)"/> calls resolve in O(1) doubles.
         /// </summary>
         internal static ExactSignResult TryCreateEventTriple(
             RoofPlane pi, RoofPlane pj, RoofPlane pk,
             int maxRadicalBits,
-            out EventTriple triple)
+            out EventTriple triple,
+            bool computeXY = true)
         {
             triple = default(EventTriple);
 
@@ -1016,6 +1413,10 @@ namespace g3
 
             ExactInterval iM = djk * pi.iL + dki * pj.iL + dij * pk.iL;
             int signM = iM.Sign();
+            bool hasP128M = false;
+            BigInteger mLo128 = BigInteger.Zero, mHi128 = BigInteger.Zero;
+            int mExp128 = 0;
+
             if (signM == 2) {
                 var mTerms = new RadicalTerm[3];
                 mTerms[0] = pi.ScaleL(Det2Exact(pj, pk));
@@ -1029,10 +1430,12 @@ namespace g3
                     if (rawLo.Sign > 0) {
                         signM = 1;
                         iM = CertifiedBigIntRatioInterval(rawLo, rawHi, BigInteger.One, 128 - rawExp);
+                        hasP128M = true; mLo128 = rawLo; mHi128 = rawHi; mExp128 = rawExp;
                         resolved = true;
                     } else if (rawHi.Sign < 0) {
                         signM = -1;
                         iM = CertifiedBigIntRatioInterval(rawLo, rawHi, BigInteger.One, 128 - rawExp);
+                        hasP128M = true; mLo128 = rawLo; mHi128 = rawHi; mExp128 = rawExp;
                         resolved = true;
                     }
                 }
@@ -1071,21 +1474,226 @@ namespace g3
                 return ExactSignResult.Zero;
             }
 
-            ExactInterval iN = pi.iC * djk + pj.iC * dki + pk.iC * dij;
+            // Shift Stage-1 origin to an exact vertex on one (or two) of the incident planes so
+            // C'_p = A_p*(ox - U_p.x) + B_p*(oy - U_p.y) vanishes identically on the anchored plane(s)
+            // and eliminates catastrophic cancellation in iN, iXNum, iYNum without changing any exact value.
+            double ox = 0.0, oy = 0.0;
+            bool ciZero = false, cjZero = false, ckZero = false;
+            if (!pi.IsVertical && !pj.IsVertical && pi.V.x == pj.U.x && pi.V.y == pj.U.y) {
+                ox = pi.V.x; oy = pi.V.y;
+                ciZero = true; cjZero = true;
+            } else if (!pj.IsVertical && !pk.IsVertical && pj.V.x == pk.U.x && pj.V.y == pk.U.y) {
+                ox = pj.V.x; oy = pj.V.y;
+                cjZero = true; ckZero = true;
+            } else if (!pi.IsVertical) {
+                ox = pi.V.x; oy = pi.V.y;
+                ciZero = true;
+            } else if (!pj.IsVertical) {
+                ox = pj.U.x; oy = pj.U.y;
+                cjZero = true;
+            } else if (!pk.IsVertical) {
+                ox = pk.U.x; oy = pk.U.y;
+                ckZero = true;
+            }
+
+            ExactInterval iN;
+            ExactInterval iXNum = default(ExactInterval), iYNum = default(ExactInterval);
+            if (ciZero && cjZero) {
+                ExactInterval ck = ShiftedPlaneC(pk, ox, oy);
+                iN = ck * dij;
+                if (computeXY) {
+                    iXNum = ck * (pj.iB * pi.iL - pi.iB * pj.iL);
+                    iYNum = ck * (pi.iA * pj.iL - pj.iA * pi.iL);
+                }
+            } else if (cjZero && ckZero) {
+                ExactInterval ci = ShiftedPlaneC(pi, ox, oy);
+                iN = ci * djk;
+                if (computeXY) {
+                    iXNum = ci * (pk.iB * pj.iL - pj.iB * pk.iL);
+                    iYNum = ci * (pj.iA * pk.iL - pk.iA * pj.iL);
+                }
+            } else {
+                ExactInterval ci = ciZero ? ExactInterval.Of(0.0) : ShiftedPlaneC(pi, ox, oy);
+                ExactInterval cj = cjZero ? ExactInterval.Of(0.0) : ShiftedPlaneC(pj, ox, oy);
+                ExactInterval ck = ckZero ? ExactInterval.Of(0.0) : ShiftedPlaneC(pk, ox, oy);
+                iN = ci * djk + cj * dki + ck * dij;
+                if (computeXY) {
+                    iXNum = (pj.iB * ck - pk.iB * cj) * pi.iL
+                          + (pk.iB * ci - pi.iB * ck) * pj.iL
+                          + (pi.iB * cj - pj.iB * ci) * pk.iL;
+                    iYNum = (cj * pk.iA - ck * pj.iA) * pi.iL
+                          + (ck * pi.iA - ci * pk.iA) * pj.iL
+                          + (ci * pj.iA - cj * pi.iA) * pk.iL;
+                }
+            }
+
             ExactInterval iT = iN / iM;
 
-            ExactInterval iXNum = (pj.iB * pk.iC - pk.iB * pj.iC) * pi.iL
-                                + (pk.iB * pi.iC - pi.iB * pk.iC) * pj.iL
-                                + (pi.iB * pj.iC - pj.iB * pi.iC) * pk.iL;
-            ExactInterval iYNum = (pj.iC * pk.iA - pk.iC * pj.iA) * pi.iL
-                                + (pk.iC * pi.iA - pi.iC * pk.iA) * pj.iL
-                                + (pi.iC * pj.iA - pj.iC * pi.iA) * pk.iL;
+            double widthT = iT.Hi - iT.Lo;
+            double scaleT = Math.Max(1.0, Math.Max(Math.Abs(iT.Lo), Math.Abs(iT.Hi)));
+            bool isTimeTightened = MathUtil.IsFinite(widthT) && widthT <= 1e-14 * scaleT;
+            if (!isTimeTightened && maxRadicalBits >= 128 && (hasP128M || !MathUtil.IsFinite(widthT))) {
+                iT = TryTightenEventTimeIntervalP128(pi, pj, pk, signM, iT, hasP128M, mLo128, mHi128, mExp128);
+                isTimeTightened = true;
+            }
 
-            ExactInterval iX = iXNum / iM;
-            ExactInterval iY = iYNum / iM;
-
-            triple = new EventTriple(pi, pj, pk, iT, iX, iY, signM);
+            if (computeXY) {
+                ExactInterval iX = ExactInterval.Of(ox) + (iXNum / iM);
+                ExactInterval iY = ExactInterval.Of(oy) + (iYNum / iM);
+                triple = new EventTriple(pi, pj, pk, iT, iX, iY, signM, isTimeTightened, hasXY: true);
+            } else {
+                triple = new EventTriple(pi, pj, pk, iT, default(ExactInterval), default(ExactInterval), signM, isTimeTightened, hasXY: false);
+            }
             return signM > 0 ? ExactSignResult.Positive : ExactSignResult.Negative;
+        }
+
+        /// <summary>
+        /// Fused certified split-candidate rejection and <see cref="EventTriple"/> creation reusing
+        /// <paramref name="pre"/> so <c>iM</c> and <c>iN</c> are computed once and <c>(XInterval, YInterval)</c>
+        /// divisions are deferred (B.1). Returns <see cref="ExactSignResult.Negative"/> iff <c>M &lt; 0</c> and the
+        /// event was not certified outside <c>[tMinLo, tMaxHi]</c>; returns <see cref="ExactSignResult.Positive"/>
+        /// or <see cref="ExactSignResult.Zero"/> on certified rejection; <see cref="ExactSignResult.Undecidable"/> on cap hit.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static ExactSignResult TryCreateSplitEventTriple(
+            in SplitVertexPrecomp pre,
+            RoofPlane pk,
+            double tMinLo,
+            double tMaxHi,
+            int maxRadicalBits,
+            out EventTriple triple)
+        {
+            triple = default(EventTriple);
+            ExactInterval iM = pk.iA * pre.Ux + pk.iB * pre.Uy + pk.iL * pre.UL;
+            if (iM.Lo >= 0.0)
+                return ExactSignResult.Positive;
+
+            if (iM.Hi < 0.0) {
+                ExactInterval iN = (!pk.IsVertical && pre.HasFiniteRay)
+                    ? pre.UL * (pk.iA * (pre.X0 - ExactInterval.Of(pk.U.x)) + pk.iB * (pre.Y0 - ExactInterval.Of(pk.U.y)))
+                    : (pk.iA * pre.Wx + pk.iB * pre.Wy + pk.iC * pre.UL);
+
+                if (tMinLo >= 0.0) {
+                    ExactInterval rhsMin = new ExactInterval(tMinLo, tMinLo) * iM;
+                    if (iN.Lo > rhsMin.Hi) return ExactSignResult.Positive;
+                }
+                if (MathUtil.IsFinite(tMaxHi)) {
+                    ExactInterval rhsMax = new ExactInterval(tMaxHi, tMaxHi) * iM;
+                    if (iN.Hi < rhsMax.Lo) return ExactSignResult.Positive;
+                }
+
+                ExactInterval iT = iN / iM;
+                double widthT = iT.Hi - iT.Lo;
+                double scaleT = Math.Max(1.0, Math.Max(Math.Abs(iT.Lo), Math.Abs(iT.Hi)));
+                bool isTimeTightened = MathUtil.IsFinite(widthT) && widthT <= 1e-14 * scaleT;
+                if (!isTimeTightened && maxRadicalBits >= 128 && !MathUtil.IsFinite(widthT)) {
+                    iT = TryTightenEventTimeIntervalP128(pre.Pi, pre.Pj, pk, -1, iT, false, BigInteger.Zero, BigInteger.Zero, 0);
+                    isTimeTightened = true;
+                }
+                triple = new EventTriple(pre.Pi, pre.Pj, pk, iT, default(ExactInterval), default(ExactInterval), -1, isTimeTightened, hasXY: false);
+                return ExactSignResult.Negative;
+            }
+
+            return TryCreateEventTriple(pre.Pi, pre.Pj, pk, maxRadicalBits, out triple, computeXY: false);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static EventTriple WithEventXY(in EventTriple e, in ExactInterval xIv, in ExactInterval yIv)
+        {
+            return new EventTriple(e.Pi, e.Pj, e.Pk, e.TimeInterval, xIv, yIv, e.SignM, e.IsTimeTightened, hasXY: true);
+        }
+
+        /// <summary>
+        /// Returns certified Stage-1 <c>(XInterval, YInterval)</c> for <paramref name="e"/>, computing them lazily
+        /// via the shifted local-anchor Cramer identity when <see cref="EventTriple.HasXY"/> is false.
+        /// </summary>
+        internal static void ComputeEventXY(in EventTriple e, out ExactInterval xIv, out ExactInterval yIv)
+        {
+            if (e.HasXY) {
+                xIv = e.XInterval;
+                yIv = e.YInterval;
+                return;
+            }
+            RoofPlane pi = e.Pi, pj = e.Pj, pk = e.Pk;
+            ExactInterval djk = Det2Interval(pj, pk);
+            ExactInterval dki = Det2Interval(pk, pi);
+            ExactInterval dij = Det2Interval(pi, pj);
+            ExactInterval iM = djk * pi.iL + dki * pj.iL + dij * pk.iL;
+            if (iM.Sign() == 2 || iM.Sign() == 0) {
+                // Stage-1 denominator straddles 0: fall back to whole interval (always sound for Stage-1 filters)
+                xIv = new ExactInterval(double.NegativeInfinity, double.PositiveInfinity);
+                yIv = new ExactInterval(double.NegativeInfinity, double.PositiveInfinity);
+                return;
+            }
+
+            double ox = 0.0, oy = 0.0;
+            bool ciZero = false, cjZero = false, ckZero = false;
+            if (!pi.IsVertical && !pj.IsVertical && pi.V.x == pj.U.x && pi.V.y == pj.U.y) {
+                ox = pi.V.x; oy = pi.V.y;
+                ciZero = true; cjZero = true;
+            } else if (!pj.IsVertical && !pk.IsVertical && pj.V.x == pk.U.x && pj.V.y == pk.U.y) {
+                ox = pj.V.x; oy = pj.V.y;
+                cjZero = true; ckZero = true;
+            } else if (!pi.IsVertical) {
+                ox = pi.V.x; oy = pi.V.y;
+                ciZero = true;
+            } else if (!pj.IsVertical) {
+                ox = pj.U.x; oy = pj.U.y;
+                cjZero = true;
+            } else if (!pk.IsVertical) {
+                ox = pk.U.x; oy = pk.U.y;
+                ckZero = true;
+            }
+
+            ExactInterval iXNum, iYNum;
+            if (ciZero && cjZero) {
+                ExactInterval ck = ShiftedPlaneC(pk, ox, oy);
+                iXNum = ck * (pj.iB * pi.iL - pi.iB * pj.iL);
+                iYNum = ck * (pi.iA * pj.iL - pj.iA * pi.iL);
+            } else if (cjZero && ckZero) {
+                ExactInterval ci = ShiftedPlaneC(pi, ox, oy);
+                iXNum = ci * (pk.iB * pj.iL - pj.iB * pk.iL);
+                iYNum = ci * (pj.iA * pk.iL - pk.iA * pj.iL);
+            } else {
+                ExactInterval ci = ciZero ? ExactInterval.Of(0.0) : ShiftedPlaneC(pi, ox, oy);
+                ExactInterval cj = cjZero ? ExactInterval.Of(0.0) : ShiftedPlaneC(pj, ox, oy);
+                ExactInterval ck = ckZero ? ExactInterval.Of(0.0) : ShiftedPlaneC(pk, ox, oy);
+                iXNum = (pj.iB * ck - pk.iB * cj) * pi.iL
+                      + (pk.iB * ci - pi.iB * ck) * pj.iL
+                      + (pi.iB * cj - pj.iB * ci) * pk.iL;
+                iYNum = (cj * pk.iA - ck * pj.iA) * pi.iL
+                      + (ck * pi.iA - ci * pk.iA) * pj.iL
+                      + (ci * pj.iA - cj * pi.iA) * pk.iL;
+            }
+
+            xIv = ExactInterval.Of(ox) + (iXNum / iM);
+            yIv = ExactInterval.Of(oy) + (iYNum / iM);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static ExactInterval ShiftedPlaneC(RoofPlane p, double ox, double oy)
+        {
+            if (!p.IsVertical) {
+                if ((ox == p.U.x && oy == p.U.y) || (ox == p.V.x && oy == p.V.y))
+                    return ExactInterval.Of(0.0);
+                return p.iA * (ExactInterval.Of(ox) - ExactInterval.Of(p.U.x))
+                     + p.iB * (ExactInterval.Of(oy) - ExactInterval.Of(p.U.y));
+            }
+            return p.iA * ExactInterval.Of(ox) + p.iB * ExactInterval.Of(oy) + p.iC;
+        }
+
+        /// <summary>
+        /// Lazily refines <see cref="EventTriple.TimeInterval"/> at most once using exact <see cref="Det3NExact"/>
+        /// and cached 128-bit <see cref="EvalRawTermsP128"/> bounds, marking <see cref="EventTriple.IsTimeTightened"/>.
+        /// </summary>
+        internal static EventTriple TightenEventTime(in EventTriple e, int maxRadicalBits)
+        {
+            if (e.IsTimeTightened || maxRadicalBits < 128)
+                return e;
+            ExactInterval tight = TryTightenEventTimeIntervalP128(
+                e.Pi, e.Pj, e.Pk, e.SignM, e.TimeInterval,
+                hasP128M: false, BigInteger.Zero, BigInteger.Zero, 0);
+            return new EventTriple(e.Pi, e.Pj, e.Pk, tight, e.XInterval, e.YInterval, e.SignM, isTimeTightened: true, hasXY: e.HasXY);
         }
 
         /// <summary>
@@ -1120,12 +1728,30 @@ namespace g3
         /// <summary>
         /// Exact comparison of two 3-plane event times: returns sign(a.t - b.t).
         /// Stage 1: disjoint <see cref="ExactInterval"/> check in O(1) doubles.
+        /// Stage 1b: lazy one-time 128-bit <see cref="TightenEventTime"/> refinement written back to <paramref name="a"/>
+        /// and/or <paramref name="b"/> on interval overlap.
         /// Stage 2: exact 6-term <see cref="RadicalSumSign"/> on <c>(N_a M_b - N_b M_a) / (M_a M_b)</c>.
         /// </summary>
-        internal static ExactSignResult CompareEventTimes(in EventTriple a, in EventTriple b, int maxRadicalBits)
+        internal static ExactSignResult CompareEventTimes(ref EventTriple a, ref EventTriple b, int maxRadicalBits)
         {
             if (a.TimeInterval.Hi < b.TimeInterval.Lo) return ExactSignResult.Negative;
             if (a.TimeInterval.Lo > b.TimeInterval.Hi) return ExactSignResult.Positive;
+
+            if (maxRadicalBits >= 128) {
+                if (!a.IsTimeTightened) {
+                    a = TightenEventTime(a, maxRadicalBits);
+                    if (a.TimeInterval.Hi < b.TimeInterval.Lo) return ExactSignResult.Negative;
+                    if (a.TimeInterval.Lo > b.TimeInterval.Hi) return ExactSignResult.Positive;
+                }
+                if (!b.IsTimeTightened) {
+                    b = TightenEventTime(b, maxRadicalBits);
+                    if (a.TimeInterval.Hi < b.TimeInterval.Lo) return ExactSignResult.Negative;
+                    if (a.TimeInterval.Lo > b.TimeInterval.Hi) return ExactSignResult.Positive;
+                }
+            }
+
+            if (a.Pi.Id == b.Pi.Id && a.Pj.Id == b.Pj.Id && a.Pk.Id == b.Pk.Id)
+                return ExactSignResult.Zero;
 
             ExactDyadic na = Det3NExact(a.Pi, a.Pj, a.Pk);
             ExactDyadic nb = Det3NExact(b.Pi, b.Pj, b.Pk);
@@ -1148,6 +1774,16 @@ namespace g3
         }
 
         /// <summary>
+        /// Exact comparison of two 3-plane event times (non-mutating overload).
+        /// </summary>
+        internal static ExactSignResult CompareEventTimes(EventTriple a, EventTriple b, int maxRadicalBits)
+        {
+            if (a.TimeInterval.Hi < b.TimeInterval.Lo) return ExactSignResult.Negative;
+            if (a.TimeInterval.Lo > b.TimeInterval.Hi) return ExactSignResult.Positive;
+            return CompareEventTimes(ref a, ref b, maxRadicalBits);
+        }
+
+        /// <summary>
         /// Exact sign of roof plane <paramref name="p"/> evaluated at the 3-plane event point <paramref name="e"/>:
         /// <c>Pi_p(x_e, y_e, t_e) = A_p x_e + B_p y_e + C_p - L_p t_e</c>.
         /// Uses identity <c>M_e * Pi_p(e) = N_pjk L_i + N_ipk L_j + N_ijp L_k - N_ijk L_p</c>.
@@ -1157,7 +1793,10 @@ namespace g3
             if (p.Id == e.Pi.Id || p.Id == e.Pj.Id || p.Id == e.Pk.Id)
                 return ExactSignResult.Zero;
 
-            ExactInterval val = p.iA * e.XInterval + p.iB * e.YInterval + p.iC - p.iL * e.TimeInterval;
+            ComputeEventXY(e, out ExactInterval ex, out ExactInterval ey);
+            ExactInterval val = !p.IsVertical
+                ? (p.iA * (ex - ExactInterval.Of(p.U.x)) + p.iB * (ey - ExactInterval.Of(p.U.y)) - p.iL * e.TimeInterval)
+                : (p.iA * ex + p.iB * ey + p.iC - p.iL * e.TimeInterval);
             int ivSign = val.Sign();
             if (ivSign != 2)
                 return ivSign > 0 ? ExactSignResult.Positive : ivSign < 0 ? ExactSignResult.Negative : ExactSignResult.Zero;
@@ -1182,19 +1821,22 @@ namespace g3
         /// </summary>
         internal static ExactSignResult SameEventPointAtEqualTime(in EventTriple a, in EventTriple b, int maxRadicalBits)
         {
-            if (a.XInterval.Hi < b.XInterval.Lo || b.XInterval.Hi < a.XInterval.Lo ||
-                a.YInterval.Hi < b.YInterval.Lo || b.YInterval.Hi < a.YInterval.Lo)
+            ComputeEventXY(a, out ExactInterval ax, out ExactInterval ay);
+            ComputeEventXY(b, out ExactInterval bx, out ExactInterval by);
+            if (ax.Hi < bx.Lo || bx.Hi < ax.Lo ||
+                ay.Hi < by.Lo || by.Hi < ay.Lo)
                 return ExactSignResult.Negative;
 
-            ExactSignResult s0 = EvaluatePlaneAtEvent(b.Pi, a, maxRadicalBits);
+            EventTriple aXY = a.HasXY ? a : WithEventXY(a, ax, ay);
+            ExactSignResult s0 = EvaluatePlaneAtEvent(b.Pi, aXY, maxRadicalBits);
             if (s0 == ExactSignResult.Undecidable) return ExactSignResult.Undecidable;
             if (s0 != ExactSignResult.Zero) return ExactSignResult.Negative;
 
-            ExactSignResult s1 = EvaluatePlaneAtEvent(b.Pj, a, maxRadicalBits);
+            ExactSignResult s1 = EvaluatePlaneAtEvent(b.Pj, aXY, maxRadicalBits);
             if (s1 == ExactSignResult.Undecidable) return ExactSignResult.Undecidable;
             if (s1 != ExactSignResult.Zero) return ExactSignResult.Negative;
 
-            ExactSignResult s2 = EvaluatePlaneAtEvent(b.Pk, a, maxRadicalBits);
+            ExactSignResult s2 = EvaluatePlaneAtEvent(b.Pk, aXY, maxRadicalBits);
             if (s2 == ExactSignResult.Undecidable) return ExactSignResult.Undecidable;
             if (s2 != ExactSignResult.Zero) return ExactSignResult.Negative;
 
@@ -1208,9 +1850,11 @@ namespace g3
         internal static ExactSignResult CompareEventPointsAlongEdge(
             in EventTriple a, in EventTriple b, RoofPlane edgeK, int maxRadicalBits)
         {
+            ComputeEventXY(a, out ExactInterval ax, out ExactInterval ay);
+            ComputeEventXY(b, out ExactInterval bx, out ExactInterval by);
             ExactInterval dx = edgeK.iB;
             ExactInterval dy = -edgeK.iA;
-            ExactInterval iv = (a.XInterval - b.XInterval) * dx + (a.YInterval - b.YInterval) * dy;
+            ExactInterval iv = (ax - bx) * dx + (ay - by) * dy;
             int sIv = iv.Sign();
             if (sIv != 2)
                 return sIv > 0 ? ExactSignResult.Positive : sIv < 0 ? ExactSignResult.Negative : ExactSignResult.Zero;
@@ -1571,6 +2215,605 @@ namespace g3
             if (sB == 2) sB = p.ExactB.Sign;
             int rxSign = s * sB;
             return rxSign > 0 ? 0 : 1;
+        }
+
+        // =========================================================================
+        // Exact deferred collinear merge ray-hit predicates & rounding (#3451)
+        // =========================================================================
+
+        internal enum ExactNodeKind : byte
+        {
+            Input = 0,
+            Event = 1,
+            Truncation = 2
+        }
+
+        /// <summary>
+        /// Exact algebraic provenance of a pre-compaction straight-skeleton node in normalized space.
+        /// Materialized lazily only when a coplanar collinear union requires post-propagation chord splitting (#3451).
+        /// </summary>
+        internal readonly struct ExactNodeRef
+        {
+            public readonly ExactNodeKind Kind;
+            public readonly Vector2d InputNormPos;
+            public readonly EventTriple Event;
+            public readonly RoofPlane TruncPlaneA;
+            public readonly RoofPlane TruncPlaneB;
+            public readonly double TruncTimeNorm;
+
+            ExactNodeRef(ExactNodeKind kind, Vector2d inputNormPos, in EventTriple ev, RoofPlane pA, RoofPlane pB, double tNorm)
+            {
+                Kind = kind;
+                InputNormPos = inputNormPos;
+                Event = ev;
+                TruncPlaneA = pA;
+                TruncPlaneB = pB;
+                TruncTimeNorm = tNorm;
+            }
+
+            public static ExactNodeRef FromInput(Vector2d normPos)
+                => new ExactNodeRef(ExactNodeKind.Input, normPos, default(EventTriple), null, null, 0.0);
+
+            public static ExactNodeRef FromEvent(in EventTriple ev)
+                => new ExactNodeRef(ExactNodeKind.Event, Vector2d.Zero, ev, null, null, 0.0);
+
+            public static ExactNodeRef FromTruncation(RoofPlane pA, RoofPlane pB, double tNorm)
+                => new ExactNodeRef(ExactNodeKind.Truncation, Vector2d.Zero, default(EventTriple), pA, pB, tNorm);
+        }
+
+        /// <summary>
+        /// Exact representation of the intersection of a vertical bisector ray <c>B_e x - A_e y = sigma(cutEvent)</c>
+        /// with a boundary arc of a coplanar union face (either a bisector/ridge arc with <see cref="OtherPlane"/>
+        /// or a bevel truncation edge at <see cref="TruncTimeNorm"/>). Zero nested square roots.
+        /// </summary>
+        internal readonly struct CutHitExact
+        {
+            public readonly bool IsTruncation;
+            public readonly EventTriple CutEvent;
+            public readonly RoofPlane EdgePlane;
+            public readonly RoofPlane OtherPlane;
+            public readonly double TruncTimeNorm;
+            public readonly ExactInterval TimeInterval;
+            public readonly int SignK; // sign of K_ek = dot_ek * L_e - L_e^2 * L_k (non-zero; +1 for truncation)
+
+            public CutHitExact(
+                bool isTruncation,
+                in EventTriple cutEvent,
+                RoofPlane edgePlane,
+                RoofPlane otherPlane,
+                double truncTimeNorm,
+                ExactInterval timeInterval,
+                int signK)
+            {
+                IsTruncation = isTruncation;
+                CutEvent = cutEvent;
+                EdgePlane = edgePlane;
+                OtherPlane = otherPlane;
+                TruncTimeNorm = truncTimeNorm;
+                TimeInterval = timeInterval;
+                SignK = signK;
+            }
+        }
+
+        /// <summary>
+        /// Exact comparison of <c>sigma(node)</c> against <c>sigma(cutEvent)</c> along <paramref name="edgePlane"/>
+        /// where <c>sigma(x, y) = B_e x - A_e y</c>.
+        /// Returns Negative if <c>sigma(node) &lt; sigma(cutEvent)</c>, Positive if greater, Zero if equal.
+        /// </summary>
+        internal static ExactSignResult CompareExactNodeAlongEdge(
+            in ExactNodeRef node,
+            in EventTriple cutEvent,
+            RoofPlane edgePlane,
+            int maxRadicalBits)
+        {
+            if (node.Kind == ExactNodeKind.Event)
+                return CompareEventPointsAlongEdge(node.Event, cutEvent, edgePlane, maxRadicalBits);
+
+            ComputeEventXY(cutEvent, out ExactInterval cutX, out ExactInterval cutY);
+            ExactInterval cutProjIv = cutX * edgePlane.iB - cutY * edgePlane.iA;
+
+            if (node.Kind == ExactNodeKind.Input) {
+                ExactInterval nodeProjIv = ExactInterval.Of(node.InputNormPos.x) * edgePlane.iB - ExactInterval.Of(node.InputNormPos.y) * edgePlane.iA;
+                int sIv = (nodeProjIv - cutProjIv).Sign();
+                if (sIv != 2)
+                    return sIv > 0 ? ExactSignResult.Positive : sIv < 0 ? ExactSignResult.Negative : ExactSignResult.Zero;
+
+                ExactDyadic ae = edgePlane.ExactA, be = edgePlane.ExactB;
+                ExactDyadic sigmaNode = be * ExactDyadic.Of(node.InputNormPos.x) - ae * ExactDyadic.Of(node.InputNormPos.y);
+                var pTerms = new RadicalTerm[3];
+                var mTerms = new RadicalTerm[3];
+                BuildProjectedAndM(cutEvent, ae, be, pTerms, mTerms);
+                var diff = new RadicalTerm[6];
+                for (int i = 0; i < 3; ++i) {
+                    diff[i] = mTerms[i].IsZero ? RadicalTerm.Zero : new RadicalTerm(sigmaNode * mTerms[i].Coeff, mTerms[i].Radicand, mTerms[i].SourcePlane);
+                    diff[3 + i] = pTerms[i].IsZero ? RadicalTerm.Zero : new RadicalTerm(-pTerms[i].Coeff, pTerms[i].Radicand, pTerms[i].SourcePlane);
+                }
+                ExactSignResult ns = RadicalSumSign(diff, 6, maxRadicalBits);
+                if (ns == ExactSignResult.Undecidable || ns == ExactSignResult.Zero) return ns;
+                return ((int)ns * cutEvent.SignM) > 0 ? ExactSignResult.Positive : ExactSignResult.Negative;
+            }
+
+            // node.Kind == ExactNodeKind.Truncation
+            ExactInterval truncProjIv = VertexProjectionAtTimeInterval(
+                node.TruncPlaneA, node.TruncPlaneB, ExactInterval.Of(node.TruncTimeNorm),
+                edgePlane.iA, edgePlane.iB, out int dSignIv);
+            if (dSignIv == 0) return ExactSignResult.Undecidable;
+            int sTrIv = (truncProjIv - cutProjIv).Sign();
+            if (sTrIv != 2)
+                return sTrIv > 0 ? ExactSignResult.Positive : sTrIv < 0 ? ExactSignResult.Negative : ExactSignResult.Zero;
+
+            ExactDyadic dAB = Det2Exact(node.TruncPlaneA, node.TruncPlaneB);
+            if (dAB.Sign == 0) return ExactSignResult.Undecidable;
+            BuildTruncationProjected(node.TruncPlaneA, node.TruncPlaneB, node.TruncTimeNorm, edgePlane.ExactA, edgePlane.ExactB, out RadicalTerm[] trProj);
+            var cP = new RadicalTerm[3];
+            var cM = new RadicalTerm[3];
+            BuildProjectedAndM(cutEvent, edgePlane.ExactA, edgePlane.ExactB, cP, cM);
+
+            // sigma(trunc) - sigma(cut) = (trProj * cM - dAB * cP) / (dAB * cM)
+            var terms = new RadicalTerm[12];
+            int idx = 0;
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    terms[idx++] = MultiplyTerms(trProj[i], cM[j]);
+            for (int j = 0; j < 3; ++j)
+                terms[idx++] = cP[j].IsZero ? RadicalTerm.Zero : new RadicalTerm(-(dAB * cP[j].Coeff), cP[j].Radicand, cP[j].SourcePlane);
+
+            ExactSignResult tSign = RadicalSumSign(terms, 12, maxRadicalBits);
+            if (tSign == ExactSignResult.Undecidable || tSign == ExactSignResult.Zero) return tSign;
+            int finalSign = (int)tSign * (dAB.Sign * cutEvent.SignM);
+            return finalSign > 0 ? ExactSignResult.Positive : ExactSignResult.Negative;
+        }
+
+        /// <summary>
+        /// Exact comparison of <c>sigma(a)</c> against <c>sigma(b)</c> along <paramref name="edgePlane"/>
+        /// for two arbitrary <see cref="ExactNodeRef"/> endpoints (used to determine orientation along horizontal ridges/truncation arcs).
+        /// </summary>
+        internal static ExactSignResult CompareExactNodesAlongEdge(
+            in ExactNodeRef a,
+            in ExactNodeRef b,
+            RoofPlane edgePlane,
+            int maxRadicalBits)
+        {
+            if (b.Kind == ExactNodeKind.Event)
+                return CompareExactNodeAlongEdge(a, b.Event, edgePlane, maxRadicalBits);
+            if (a.Kind == ExactNodeKind.Event) {
+                ExactSignResult r = CompareExactNodeAlongEdge(b, a.Event, edgePlane, maxRadicalBits);
+                return r == ExactSignResult.Positive ? ExactSignResult.Negative : r == ExactSignResult.Negative ? ExactSignResult.Positive : r;
+            }
+
+            ExactDyadic ae = edgePlane.ExactA, be = edgePlane.ExactB;
+            if (a.Kind == ExactNodeKind.Input && b.Kind == ExactNodeKind.Input) {
+                ExactDyadic sa = be * ExactDyadic.Of(a.InputNormPos.x) - ae * ExactDyadic.Of(a.InputNormPos.y);
+                ExactDyadic sb = be * ExactDyadic.Of(b.InputNormPos.x) - ae * ExactDyadic.Of(b.InputNormPos.y);
+                int s = (sa - sb).Sign;
+                return s > 0 ? ExactSignResult.Positive : s < 0 ? ExactSignResult.Negative : ExactSignResult.Zero;
+            }
+
+            ExactInterval ivA = a.Kind == ExactNodeKind.Input
+                ? ExactInterval.Of(a.InputNormPos.x) * edgePlane.iB - ExactInterval.Of(a.InputNormPos.y) * edgePlane.iA
+                : VertexProjectionAtTimeInterval(a.TruncPlaneA, a.TruncPlaneB, ExactInterval.Of(a.TruncTimeNorm), edgePlane.iA, edgePlane.iB, out _);
+            ExactInterval ivB = b.Kind == ExactNodeKind.Input
+                ? ExactInterval.Of(b.InputNormPos.x) * edgePlane.iB - ExactInterval.Of(b.InputNormPos.y) * edgePlane.iA
+                : VertexProjectionAtTimeInterval(b.TruncPlaneA, b.TruncPlaneB, ExactInterval.Of(b.TruncTimeNorm), edgePlane.iA, edgePlane.iB, out _);
+            int sIv = (ivA - ivB).Sign();
+            if (sIv != 2)
+                return sIv > 0 ? ExactSignResult.Positive : sIv < 0 ? ExactSignResult.Negative : ExactSignResult.Zero;
+
+            ExactDyadic denA = a.Kind == ExactNodeKind.Input ? new ExactDyadic(BigInteger.One, 0) : Det2Exact(a.TruncPlaneA, a.TruncPlaneB);
+            ExactDyadic denB = b.Kind == ExactNodeKind.Input ? new ExactDyadic(BigInteger.One, 0) : Det2Exact(b.TruncPlaneA, b.TruncPlaneB);
+            if (denA.Sign == 0 || denB.Sign == 0) return ExactSignResult.Undecidable;
+
+            RadicalTerm[] numA;
+            if (a.Kind == ExactNodeKind.Input)
+                numA = new[] { new RadicalTerm(be * ExactDyadic.Of(a.InputNormPos.x) - ae * ExactDyadic.Of(a.InputNormPos.y), BigInteger.One), RadicalTerm.Zero, RadicalTerm.Zero };
+            else
+                BuildTruncationProjected(a.TruncPlaneA, a.TruncPlaneB, a.TruncTimeNorm, ae, be, out numA);
+
+            RadicalTerm[] numB;
+            if (b.Kind == ExactNodeKind.Input)
+                numB = new[] { new RadicalTerm(be * ExactDyadic.Of(b.InputNormPos.x) - ae * ExactDyadic.Of(b.InputNormPos.y), BigInteger.One), RadicalTerm.Zero, RadicalTerm.Zero };
+            else
+                BuildTruncationProjected(b.TruncPlaneA, b.TruncPlaneB, b.TruncTimeNorm, ae, be, out numB);
+
+            var terms = new RadicalTerm[6];
+            for (int i = 0; i < 3; ++i) {
+                terms[i] = numA[i].IsZero ? RadicalTerm.Zero : new RadicalTerm(denB * numA[i].Coeff, numA[i].Radicand, numA[i].SourcePlane);
+                terms[3 + i] = numB[i].IsZero ? RadicalTerm.Zero : new RadicalTerm(-(denA * numB[i].Coeff), numB[i].Radicand, numB[i].SourcePlane);
+            }
+            ExactSignResult ns = RadicalSumSign(terms, 6, maxRadicalBits);
+            if (ns == ExactSignResult.Undecidable || ns == ExactSignResult.Zero) return ns;
+            return ((int)ns * (denA.Sign * denB.Sign)) > 0 ? ExactSignResult.Positive : ExactSignResult.Negative;
+        }
+
+        static void BuildTruncationProjected(
+            RoofPlane pA, RoofPlane pB, double tNorm,
+            ExactDyadic ae, ExactDyadic be,
+            out RadicalTerm[] projTerms)
+        {
+            ExactDyadic td = ExactDyadic.Of(tNorm);
+            ExactDyadic cA = td * (be * pB.ExactB + ae * pB.ExactA);
+            ExactDyadic cB = -(td * (be * pA.ExactB + ae * pA.ExactA));
+            ExactDyadic cConst = be * (pB.ExactC * pA.ExactB - pA.ExactC * pB.ExactB)
+                               - ae * (pA.ExactC * pB.ExactA - pB.ExactC * pA.ExactA);
+            projTerms = new RadicalTerm[3];
+            projTerms[0] = pA.ScaleL(cA);
+            projTerms[1] = pB.ScaleL(cB);
+            projTerms[2] = new RadicalTerm(cConst, BigInteger.One);
+        }
+
+        /// <summary>
+        /// Exact comparison of node time <c>t(node)</c> against <c>t(ev)</c>.
+        /// </summary>
+        internal static ExactSignResult CompareExactNodeTimeToEvent(
+            in ExactNodeRef node,
+            in EventTriple ev,
+            int maxRadicalBits)
+        {
+            if (node.Kind == ExactNodeKind.Event)
+                return CompareEventTimes(node.Event, ev, maxRadicalBits);
+            double tNode = node.Kind == ExactNodeKind.Input ? 0.0 : node.TruncTimeNorm;
+            ExactSignResult evVsNode = CompareEventTimeToDouble(ev, tNode, maxRadicalBits);
+            if (evVsNode == ExactSignResult.Positive) return ExactSignResult.Negative;
+            if (evVsNode == ExactSignResult.Negative) return ExactSignResult.Positive;
+            return evVsNode;
+        }
+
+        /// <summary>
+        /// Computes the exact intersection <see cref="CutHitExact"/> of the vertical ray <c>sigma = sigma(cutEvent)</c>
+        /// with a boundary arc of <paramref name="edgePlane"/> (either a truncation edge at <paramref name="truncTimeNorm"/>
+        /// or a bisector/ridge/vertical arc shared with <paramref name="otherPlane"/>), and certifies strictly that
+        /// <c>t_hit &gt; t(cutEvent)</c>.
+        /// </summary>
+        internal static bool TryCreateCutHitOnArc(
+            in EventTriple cutEvent,
+            RoofPlane edgePlane,
+            RoofPlane otherPlane,
+            bool isTruncation,
+            double truncTimeNorm,
+            int maxRadicalBits,
+            out CutHitExact hit,
+            out bool undecidable)
+        {
+            hit = default(CutHitExact);
+            undecidable = false;
+
+            if (isTruncation) {
+                ExactSignResult cmpCut = CompareEventTimeToDouble(cutEvent, truncTimeNorm, maxRadicalBits);
+                if (cmpCut == ExactSignResult.Undecidable) { undecidable = true; return false; }
+                if (cmpCut != ExactSignResult.Negative) return false;
+                hit = new CutHitExact(true, cutEvent, edgePlane, null, truncTimeNorm, ExactInterval.Of(truncTimeNorm), 1);
+                return true;
+            }
+
+            if (otherPlane == null) return false;
+
+            ExactDyadic ae = edgePlane.ExactA, be = edgePlane.ExactB, ce = edgePlane.ExactC;
+            ExactDyadic ak = otherPlane.ExactA, bk = otherPlane.ExactB, ck = otherPlane.ExactC;
+            ExactDyadic l2e = ae * ae + be * be;
+            ExactDyadic dotEK = ae * ak + be * bk;
+            ExactDyadic detEK = ae * bk - be * ak;
+
+            // K_ek = dot_ek * L_e - L_e^2 * L_k
+            var kTerms = new RadicalTerm[2];
+            kTerms[0] = edgePlane.ScaleL(dotEK);
+            kTerms[1] = otherPlane.ScaleL(-l2e);
+            ExactSignResult signK = RadicalSumSign(kTerms, 2, maxRadicalBits);
+            if (signK == ExactSignResult.Undecidable) { undecidable = true; return false; }
+            if (signK == ExactSignResult.Zero) return false;
+
+            ComputeEventXY(cutEvent, out ExactInterval cutX, out ExactInterval cutY);
+            ExactInterval iDot = edgePlane.iA * otherPlane.iA + edgePlane.iB * otherPlane.iB;
+            ExactInterval iL2 = ExactInterval.Square(edgePlane.iA) + ExactInterval.Square(edgePlane.iB);
+            ExactInterval iDet = edgePlane.iA * otherPlane.iB - edgePlane.iB * otherPlane.iA;
+            ExactInterval iK = iDot * edgePlane.iL - iL2 * otherPlane.iL;
+            ExactInterval iSigma = cutX * edgePlane.iB - cutY * edgePlane.iA;
+            ExactInterval tIv = (iDot * edgePlane.iC - iL2 * otherPlane.iC + iDet * iSigma) / iK;
+
+            // Certify strictly t_hit > t(cutEvent) via 5-term exact test:
+            //   t_hit - t(cutEvent) = (N_t - N_star * K_ek) / (K_ek * M_star)
+            int sIv = (tIv - cutEvent.TimeInterval).Sign();
+            if (sIv == -1 || sIv == 0) return false;
+            if (sIv != 1) {
+                var ntTerms = new RadicalTerm[3];
+                BuildCutHitNt(cutEvent, edgePlane, otherPlane, dotEK, l2e, detEK, ntTerms);
+                ExactDyadic nStar = Det3NExact(cutEvent.Pi, cutEvent.Pj, cutEvent.Pk);
+                var diffTerms = new RadicalTerm[5];
+                diffTerms[0] = ntTerms[0];
+                diffTerms[1] = ntTerms[1];
+                diffTerms[2] = ntTerms[2];
+                diffTerms[3] = edgePlane.ScaleL(-(nStar * dotEK));
+                diffTerms[4] = otherPlane.ScaleL(nStar * l2e);
+                ExactSignResult ds = RadicalSumSign(diffTerms, 5, maxRadicalBits);
+                if (ds == ExactSignResult.Undecidable) { undecidable = true; return false; }
+                if (ds == ExactSignResult.Zero) return false;
+                int finalSign = (int)ds * ((int)signK * cutEvent.SignM);
+                if (finalSign <= 0) return false;
+            }
+
+            hit = new CutHitExact(false, cutEvent, edgePlane, otherPlane, 0.0, tIv, (int)signK);
+            return true;
+        }
+
+        static void BuildCutHitNt(
+            in EventTriple cutEvent,
+            RoofPlane edgePlane,
+            RoofPlane otherPlane,
+            ExactDyadic dotEK, ExactDyadic l2e, ExactDyadic detEK,
+            RadicalTerm[] ntTerms)
+        {
+            ExactDyadic cScale = dotEK * edgePlane.ExactC - l2e * otherPlane.ExactC;
+            RoofPlane[] ps = { cutEvent.Pi, cutEvent.Pj, cutEvent.Pk };
+            for (int i = 0; i < 3; ++i) {
+                ExactDyadic dM = i == 0 ? Det2Exact(cutEvent.Pj, cutEvent.Pk)
+                               : i == 1 ? Det2Exact(cutEvent.Pk, cutEvent.Pi)
+                               : Det2Exact(cutEvent.Pi, cutEvent.Pj);
+                ExactDyadic xC = i == 0 ? (cutEvent.Pj.ExactB * cutEvent.Pk.ExactC - cutEvent.Pk.ExactB * cutEvent.Pj.ExactC)
+                               : i == 1 ? (cutEvent.Pk.ExactB * cutEvent.Pi.ExactC - cutEvent.Pi.ExactB * cutEvent.Pk.ExactC)
+                               : (cutEvent.Pi.ExactB * cutEvent.Pj.ExactC - cutEvent.Pj.ExactB * cutEvent.Pi.ExactC);
+                ExactDyadic yC = i == 0 ? (cutEvent.Pj.ExactC * cutEvent.Pk.ExactA - cutEvent.Pk.ExactC * cutEvent.Pj.ExactA)
+                               : i == 1 ? (cutEvent.Pk.ExactC * cutEvent.Pi.ExactA - cutEvent.Pi.ExactC * cutEvent.Pk.ExactA)
+                               : (cutEvent.Pi.ExactC * cutEvent.Pj.ExactA - cutEvent.Pj.ExactC * cutEvent.Pi.ExactA);
+                ExactDyadic pCoeff = edgePlane.ExactB * xC - edgePlane.ExactA * yC;
+                ntTerms[i] = ps[i].ScaleL(cScale * dM + detEK * pCoeff);
+            }
+        }
+
+        static void BuildCutHitKAndDen(
+            in CutHitExact hit,
+            out RadicalTerm[] kTerms,
+            out RadicalTerm[] ntTerms,
+            out RadicalTerm[] mTerms)
+        {
+            RoofPlane e = hit.EdgePlane, k = hit.OtherPlane;
+            ExactDyadic ae = e.ExactA, be = e.ExactB;
+            ExactDyadic l2e = ae * ae + be * be;
+            ExactDyadic dotEK = ae * k.ExactA + be * k.ExactB;
+            ExactDyadic detEK = ae * k.ExactB - be * k.ExactA;
+            kTerms = new RadicalTerm[2];
+            kTerms[0] = e.ScaleL(dotEK);
+            kTerms[1] = k.ScaleL(-l2e);
+            ntTerms = new RadicalTerm[3];
+            BuildCutHitNt(hit.CutEvent, e, k, dotEK, l2e, detEK, ntTerms);
+            var pDummy = new RadicalTerm[3];
+            mTerms = new RadicalTerm[3];
+            BuildProjectedAndM(hit.CutEvent, ae, be, pDummy, mTerms);
+        }
+
+        /// <summary>
+        /// Exact comparison of <c>t(hit)</c> against <c>t(node)</c>.
+        /// </summary>
+        internal static ExactSignResult CompareCutHitToNodeTime(
+            in CutHitExact hit,
+            in ExactNodeRef node,
+            int maxRadicalBits)
+        {
+            if (hit.IsTruncation) {
+                if (node.Kind == ExactNodeKind.Truncation) {
+                    int c = hit.TruncTimeNorm.CompareTo(node.TruncTimeNorm);
+                    return c > 0 ? ExactSignResult.Positive : c < 0 ? ExactSignResult.Negative : ExactSignResult.Zero;
+                }
+                if (node.Kind == ExactNodeKind.Input)
+                    return hit.TruncTimeNorm > 0.0 ? ExactSignResult.Positive : ExactSignResult.Zero;
+                ExactSignResult evVsT = CompareEventTimeToDouble(node.Event, hit.TruncTimeNorm, maxRadicalBits);
+                return evVsT == ExactSignResult.Positive ? ExactSignResult.Negative : evVsT == ExactSignResult.Negative ? ExactSignResult.Positive : evVsT;
+            }
+
+            ExactInterval nodeTIv = node.Kind == ExactNodeKind.Input ? ExactInterval.Of(0.0)
+                                  : node.Kind == ExactNodeKind.Truncation ? ExactInterval.Of(node.TruncTimeNorm)
+                                  : node.Event.TimeInterval;
+            int sIv = (hit.TimeInterval - nodeTIv).Sign();
+            if (sIv != 2)
+                return sIv > 0 ? ExactSignResult.Positive : sIv < 0 ? ExactSignResult.Negative : ExactSignResult.Zero;
+
+            BuildCutHitKAndDen(hit, out RadicalTerm[] kTerms, out RadicalTerm[] ntTerms, out RadicalTerm[] mTerms);
+            int denSign = hit.SignK * hit.CutEvent.SignM;
+
+            if (node.Kind == ExactNodeKind.Input || node.Kind == ExactNodeKind.Truncation) {
+                double tVal = node.Kind == ExactNodeKind.Input ? 0.0 : node.TruncTimeNorm;
+                ExactDyadic tDy = ExactDyadic.Of(tVal);
+                var terms = new RadicalTerm[9];
+                int idx = 0;
+                for (int i = 0; i < 3; ++i) terms[idx++] = ntTerms[i];
+                for (int i = 0; i < 2; ++i)
+                    for (int j = 0; j < 3; ++j) {
+                        RadicalTerm prod = MultiplyTerms(kTerms[i], mTerms[j]);
+                        terms[idx++] = prod.IsZero || tDy.Sign == 0
+                            ? RadicalTerm.Zero
+                            : new RadicalTerm(-(tDy * prod.Coeff), prod.Radicand);
+                    }
+                ExactSignResult ns = RadicalSumSign(terms, 9, maxRadicalBits);
+                if (ns == ExactSignResult.Undecidable || ns == ExactSignResult.Zero) return ns;
+                return ((int)ns * denSign) > 0 ? ExactSignResult.Positive : ExactSignResult.Negative;
+            }
+
+            ExactDyadic nV = Det3NExact(node.Event.Pi, node.Event.Pj, node.Event.Pk);
+            var mvTerms = new RadicalTerm[3];
+            mvTerms[0] = node.Event.Pi.ScaleL(Det2Exact(node.Event.Pj, node.Event.Pk));
+            mvTerms[1] = node.Event.Pj.ScaleL(Det2Exact(node.Event.Pk, node.Event.Pi));
+            mvTerms[2] = node.Event.Pk.ScaleL(Det2Exact(node.Event.Pi, node.Event.Pj));
+
+            var diff15 = new RadicalTerm[15];
+            int kIdx = 0;
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    diff15[kIdx++] = MultiplyTerms(ntTerms[i], mvTerms[j]);
+            for (int i = 0; i < 2; ++i)
+                for (int j = 0; j < 3; ++j) {
+                    RadicalTerm prod = MultiplyTerms(kTerms[i], mTerms[j]);
+                    diff15[kIdx++] = prod.IsZero || nV.Sign == 0
+                        ? RadicalTerm.Zero
+                        : new RadicalTerm(-(nV * prod.Coeff), prod.Radicand);
+                }
+            ExactSignResult evSign = RadicalSumSign(diff15, 15, maxRadicalBits);
+            if (evSign == ExactSignResult.Undecidable || evSign == ExactSignResult.Zero) return evSign;
+            return ((int)evSign * (denSign * node.Event.SignM)) > 0 ? ExactSignResult.Positive : ExactSignResult.Negative;
+        }
+
+        /// <summary>
+        /// Exact comparison of <c>t(a)</c> against <c>t(b)</c> for two <see cref="CutHitExact"/> hits
+        /// (handles both same-cutEvent 12-term fast path and distinct-cutEvent 36-term general path, plus truncation hits).
+        /// </summary>
+        internal static ExactSignResult CompareCutHitTimes(
+            in CutHitExact a,
+            in CutHitExact b,
+            int maxRadicalBits)
+        {
+            if (a.IsTruncation && b.IsTruncation) {
+                int c = a.TruncTimeNorm.CompareTo(b.TruncTimeNorm);
+                return c > 0 ? ExactSignResult.Positive : c < 0 ? ExactSignResult.Negative : ExactSignResult.Zero;
+            }
+            if (b.IsTruncation)
+                return CompareCutHitToNodeTime(a, ExactNodeRef.FromTruncation(null, null, b.TruncTimeNorm), maxRadicalBits);
+            if (a.IsTruncation) {
+                ExactSignResult r = CompareCutHitToNodeTime(b, ExactNodeRef.FromTruncation(null, null, a.TruncTimeNorm), maxRadicalBits);
+                return r == ExactSignResult.Positive ? ExactSignResult.Negative : r == ExactSignResult.Negative ? ExactSignResult.Positive : r;
+            }
+
+            int sIv = (a.TimeInterval - b.TimeInterval).Sign();
+            if (sIv != 2)
+                return sIv > 0 ? ExactSignResult.Positive : sIv < 0 ? ExactSignResult.Negative : ExactSignResult.Zero;
+
+            BuildCutHitKAndDen(a, out RadicalTerm[] kA, out RadicalTerm[] ntA, out RadicalTerm[] mA);
+            BuildCutHitKAndDen(b, out RadicalTerm[] kB, out RadicalTerm[] ntB, out RadicalTerm[] mB);
+
+            bool sameCut = a.CutEvent.Pi.Id == b.CutEvent.Pi.Id &&
+                           a.CutEvent.Pj.Id == b.CutEvent.Pj.Id &&
+                           a.CutEvent.Pk.Id == b.CutEvent.Pk.Id;
+            if (sameCut) {
+                var terms12 = new RadicalTerm[12];
+                int idx = 0;
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 2; ++j) {
+                        terms12[idx++] = MultiplyTerms(ntA[i], kB[j]);
+                        terms12[idx++] = MultiplyTermsNeg(ntB[i], kA[j]);
+                    }
+                ExactSignResult ns = RadicalSumSign(terms12, 12, maxRadicalBits);
+                if (ns == ExactSignResult.Undecidable || ns == ExactSignResult.Zero) return ns;
+                int dSign = a.SignK * b.SignK * a.CutEvent.SignM;
+                return ((int)ns * dSign) > 0 ? ExactSignResult.Positive : ExactSignResult.Negative;
+            }
+
+            var denA = new RadicalTerm[6];
+            var denB = new RadicalTerm[6];
+            int di = 0;
+            for (int i = 0; i < 2; ++i)
+                for (int j = 0; j < 3; ++j) {
+                    denA[di] = MultiplyTerms(kA[i], mA[j]);
+                    denB[di] = MultiplyTerms(kB[i], mB[j]);
+                    di++;
+                }
+
+            var terms36 = new RadicalTerm[36];
+            int ti = 0;
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 6; ++j) {
+                    terms36[ti++] = MultiplyTerms(ntA[i], denB[j]);
+                    terms36[ti++] = MultiplyTermsNeg(ntB[i], denA[j]);
+                }
+            ExactSignResult gSign = RadicalSumSign(terms36, 36, maxRadicalBits);
+            if (gSign == ExactSignResult.Undecidable || gSign == ExactSignResult.Zero) return gSign;
+            int gDenSign = (a.SignK * a.CutEvent.SignM) * (b.SignK * b.CutEvent.SignM);
+            return ((int)gSign * gDenSign) > 0 ? ExactSignResult.Positive : ExactSignResult.Negative;
+        }
+
+        /// <summary>
+        /// Rounds the exact world position <c>(x_q, y_q)</c> and time <c>t_q</c> of a <see cref="CutHitExact"/>
+        /// in a single IEEE-754 rounding directly at the world exponent (100% <c>2^k</c> bit-identical).
+        /// </summary>
+        internal static bool TryRoundCutHitPosition(
+            in CutHitExact hit,
+            in NormalizedFrame frame,
+            double maxTimeWorld,
+            int maxRadicalBits,
+            out Vector2d worldPos,
+            out double worldTime)
+        {
+            worldPos = Vector2d.Zero;
+            worldTime = double.NaN;
+
+            RoofPlane e = hit.EdgePlane;
+            ExactDyadic ae = e.ExactA, be = e.ExactB, ce = e.ExactC;
+            ExactDyadic l2e = ae * ae + be * be;
+
+            RoofPlane p0 = hit.CutEvent.Pi, p1 = hit.CutEvent.Pj, p2 = hit.CutEvent.Pk;
+            RoofPlane[] ps = { p0, p1, p2 };
+            ExactDyadic[] dM = { Det2Exact(p1, p2), Det2Exact(p2, p0), Det2Exact(p0, p1) };
+            ExactDyadic[] xC = {
+                p1.ExactB * p2.ExactC - p2.ExactB * p1.ExactC,
+                p2.ExactB * p0.ExactC - p0.ExactB * p2.ExactC,
+                p0.ExactB * p1.ExactC - p1.ExactB * p0.ExactC
+            };
+            ExactDyadic[] yC = {
+                p1.ExactC * p2.ExactA - p2.ExactC * p1.ExactA,
+                p2.ExactC * p0.ExactA - p0.ExactC * p2.ExactA,
+                p0.ExactC * p1.ExactA - p1.ExactC * p0.ExactA
+            };
+            ExactDyadic[] pCoeff = {
+                be * xC[0] - ae * yC[0],
+                be * xC[1] - ae * yC[1],
+                be * xC[2] - ae * yC[2]
+            };
+
+            if (hit.IsTruncation) {
+                worldTime = maxTimeWorld;
+                ExactDyadic tDy = ExactDyadic.Of(hit.TruncTimeNorm);
+                var denTerms = new RadicalTerm[3];
+                var xTerms = new RadicalTerm[6];
+                var yTerms = new RadicalTerm[6];
+                RadicalTerm eUnit = e.ScaleL(new ExactDyadic(BigInteger.One, 0));
+                for (int i = 0; i < 3; ++i) {
+                    denTerms[i] = ps[i].ScaleL(l2e * dM[i]);
+                    xTerms[i] = MultiplyTerms(eUnit, ps[i].ScaleL(ae * tDy * dM[i]));
+                    xTerms[3 + i] = ps[i].ScaleL(be * pCoeff[i] - ae * ce * dM[i]);
+                    yTerms[i] = MultiplyTerms(eUnit, ps[i].ScaleL(be * tDy * dM[i]));
+                    yTerms[3 + i] = ps[i].ScaleL(-(ae * pCoeff[i]) - be * ce * dM[i]);
+                }
+                if (!TryRoundRadicalRatioToDouble(xTerms, 6, denTerms, 3, frame.OriginX, frame.Exp1, frame.Exp0, maxRadicalBits, out double wx))
+                    return false;
+                if (!TryRoundRadicalRatioToDouble(yTerms, 6, denTerms, 3, frame.OriginY, frame.Exp1, frame.Exp0, maxRadicalBits, out double wy))
+                    return false;
+                worldPos = new Vector2d(wx, wy);
+                return true;
+            }
+
+            RoofPlane k = hit.OtherPlane;
+            ExactDyadic ak = k.ExactA, bk = k.ExactB, ck = k.ExactC;
+            ExactDyadic dotEK = ae * ak + be * bk;
+            ExactDyadic detEK = ae * bk - be * ak;
+
+            RadicalTerm eUnitL = e.ScaleL(new ExactDyadic(BigInteger.One, 0));
+            RadicalTerm kUnitL = k.ScaleL(new ExactDyadic(BigInteger.One, 0));
+            var kFactor = new RadicalTerm[] { e.ScaleL(dotEK), k.ScaleL(-l2e) };
+
+            var denQ = new RadicalTerm[6];
+            var ntQ = new RadicalTerm[3];
+            var xQ = new RadicalTerm[6];
+            var yQ = new RadicalTerm[6];
+
+            ExactDyadic cScale = dotEK * ce - l2e * ck;
+            for (int i = 0; i < 3; ++i) {
+                RadicalTerm mT = ps[i].ScaleL(dM[i]);
+                denQ[i] = MultiplyTerms(kFactor[0], mT);
+                denQ[3 + i] = MultiplyTerms(kFactor[1], mT);
+
+                ntQ[i] = ps[i].ScaleL(cScale * dM[i] + detEK * pCoeff[i]);
+
+                xQ[i] = MultiplyTerms(eUnitL, ps[i].ScaleL(bk * pCoeff[i] - ae * ck * dM[i]));
+                xQ[3 + i] = MultiplyTerms(kUnitL, ps[i].ScaleL(-(be * pCoeff[i] - ae * ce * dM[i])));
+
+                yQ[i] = MultiplyTerms(eUnitL, ps[i].ScaleL(-(ak * pCoeff[i]) - be * ck * dM[i]));
+                yQ[3 + i] = MultiplyTerms(kUnitL, ps[i].ScaleL(ae * pCoeff[i] + be * ce * dM[i]));
+            }
+
+            if (!TryRoundRadicalRatioToDouble(ntQ, 3, denQ, 6, 0.0, frame.Exp1, frame.Exp0, maxRadicalBits, out worldTime))
+                return false;
+            if (!TryRoundRadicalRatioToDouble(xQ, 6, denQ, 6, frame.OriginX, frame.Exp1, frame.Exp0, maxRadicalBits, out double rwx))
+                return false;
+            if (!TryRoundRadicalRatioToDouble(yQ, 6, denQ, 6, frame.OriginY, frame.Exp1, frame.Exp0, maxRadicalBits, out double rwy))
+                return false;
+
+            worldPos = new Vector2d(rwx, rwy);
+            return true;
         }
     }
 }

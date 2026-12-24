@@ -51,6 +51,35 @@ namespace geometry3Sharp.Tests
             Assert.InRange(f.MaxInputVertexToBoundary / s.Scale, -tol, tol);
         }
 
+        // tets as large as the input but beside it by an eighth of its width: the drift is 0, an eighth is extra and an eighth missing
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ExactVolumes_AddWhatIsExtraAndWhatIsMissing(string frame)
+        {
+            Similarity s = Similarity.ByName(frame); TetMesh3 tets = BoxTets(4, 2, 1);
+            for (int i = 0; i < tets.Vertices.Count; ++i) tets.Vertices[i] = s.Apply(tets.Vertices[i] + new Vector3d(1, 0, 0));
+            DMesh3 input = Invariance.Transformed(Box(new Vector3d(4, 2, 1)), s); double tol = s.IsExact ? 0 : 1e-6;
+            TetMeshFidelity f = TetMeshFidelity.Measure(tets, input); Assert.InRange(f.VolumeDrift, -tol, tol);
+            f.MeasureVolumesExactly(tets, input);
+            Assert.InRange(f.VolumeError, 0.25 - tol, 0.25 + tol); Assert.InRange(f.MissingVolume, 0.125 - tol, 0.125 + tol);
+            Assert.InRange(f.ExcessVolume, 1.0 / 7 - (s.IsExact ? 1e-15 : tol), 1.0 / 7 + (s.IsExact ? 1e-15 : tol));
+        }
+
+        [Fact]
+        public void ExactVolumes_OfHollowNestedAndInsideOutInputs()
+        {
+            (double, double, double) of(TetMesh3 t, DMesh3 m) { TetMeshFidelity f = TetMeshFidelity.Measure(t, m); f.MeasureVolumesExactly(t, m); return (f.VolumeError, f.ExcessVolume, f.MissingVolume); }
+            DMesh3 box(double half, bool inward, double x = 0) { DMesh3 m = Box(half * Vector3d.One); if (inward) m.ReverseOrientation(); MeshTransforms.Translate(m, x, 0, 0); return m; }
+            DMesh3 with(DMesh3 a, DMesh3 b) { MeshEditor.Append(a, b); return a; }
+            TetMesh3 cube = BoxTets(2, 2, 2);
+            Assert.Equal((0.0, 0.0, 0.0), of(cube, box(2, false)));
+            Assert.Equal((0.0, 0.0, 0.0), of(cube, box(2, true)));                                            // turned as a whole
+            Assert.Equal((0.0, 0.0, 0.0), of(cube, with(box(2, false), box(1, false))));                      // a part inside another one counts once
+            Assert.Equal((8.0 / 56, 8.0 / 56, 0.0), of(cube, with(box(2, false), box(1, true))));             // a hollow space that the tets fill
+            Assert.Equal((8.0 / 72, 0.0, 8.0 / 72), of(cube, with(box(2, false), box(1, true, 8))));          // a second part, inside out, without tets
+            (double error, double excess, double missing) = of(cube, box(1, false, 8)); Assert.True(double.IsNaN(error) && double.IsNaN(excess) && double.IsNaN(missing));   // nothing in common
+        }
+
         [Fact]
         public void SmallerBox_HasNegativeDrift()
         {
@@ -321,6 +350,34 @@ namespace geometry3Sharp.Tests
             f.Judge(tets, m);
             Assert.InRange(f.SurfaceDistance, 0.2499, 0.2501);          // (the vertices of the inner box are 0.75 from the boundary)
             Assert.Equal(name == "overlapping" || name == "open" ? TetMeshFidelity.TopologyResult.NotComparable : TetMeshFidelity.TopologyResult.Same, f.Topology);
+        }
+
+        [Theory]
+        [InlineData(1, 2, 0.25), InlineData(3, 6, 2), InlineData(5, 6, 2)]                    // inside: not surface; partly and all outside: surface
+        [InlineData(1, 1, 0.25), InlineData(6, 6, 2)]                                         // the same without area
+        [InlineData(1, 2, 1.25, 0, true), InlineData(1, 1, 1.25, 0, true)]                    // in a hollow of the solid: surface
+        [InlineData(1, 2, 0.501, 1.001), InlineData(1, 1, 0.501, 1.001)]                      // just above the top, farther from the (here lower) tets than the top itself
+        public void ASheetFoldedOntoItself_CountsOnlyOutsideTheSolid(double from, double to, double expected, double z = 0, bool hollow = false)
+        {
+            // two triangles back to back: the normals at their vertices cancel out (Thingi10K 37731 has one inside)
+            foreach (int exponent in new[] { 0, -40, 40 }) {
+                double s = Math.Pow(2, exponent); DMesh3 m = Box(new Vector3d(4, 2, 1) * s); if (hollow) { DMesh3 h = Box(new Vector3d(3, 1, 0.5) * s); h.ReverseOrientation(); MeshEditor.Append(m, h); }
+                int a = m.AppendVertex(new Vector3d(from, 0, z) * s), b = m.AppendVertex(new Vector3d(to, 0, z) * s), c = m.AppendVertex(new Vector3d(from, 0.5, z) * s);
+                m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, b);
+                TetMesh3 tets = BoxTets(4 * s, 2 * s, (z > 0 ? 0.5 : 1.25) * s); TetMeshFidelity f = TetMeshFidelity.Measure(tets, m); f.Judge(tets, m);
+                Assert.InRange(f.SurfaceDistance / s, expected - 1e-9, expected + 0.1);
+            }
+        }
+
+        [Theory, InlineData(0), InlineData(1), InlineData(2)]
+        public void ASheetAtAThinSlit_IsSurface(int axis)
+        {
+            // only one direction leads out of the solid: across a slit thinner than the way looked. The slit's own vertices are near the sides, 0.1 from the tets' boundary
+            Vector3d R(double x, double y, double z) => axis == 0 ? new Vector3d(z, x, y) : axis == 1 ? new Vector3d(y, z, x) : new Vector3d(x, y, z);
+            DMesh3 m = Box(R(4, 2, 1)), slit = Box(R(3.9, 1.9, 0.001)); slit.ReverseOrientation(); MeshEditor.Append(m, slit);
+            int a = m.AppendVertex(R(0, 0, 0.0015)), b = m.AppendVertex(R(1, 0, 0.0015)), c = m.AppendVertex(R(0, 0.5, 0.0015)); m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, b);
+            Vector3d t = R(4, 2, 1.25); TetMesh3 tets = BoxTets(t.x, t.y, t.z); TetMeshFidelity f = TetMeshFidelity.Measure(tets, m); f.Judge(tets, m);
+            Assert.InRange(f.SurfaceDistance, 1.24, 1.25);
         }
 
         [Fact]
