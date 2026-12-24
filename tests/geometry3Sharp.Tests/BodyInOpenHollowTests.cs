@@ -75,6 +75,49 @@ namespace geometry3Sharp.Tests
                 Assert.Empty(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(m, s), null));
         }
 
+        [Fact]
+        public void ABodyInTheHollowOfABodyInTheHollow_KeepsItsDirection()
+        {
+            DMesh3 m = OpenShell(2);
+            MeshEditor.Append(m, Box(Vector3d.Zero, 3, 4));
+            MeshEditor.Append(m, Box(Vector3d.Zero, 2.2, 4, true));
+            MeshEditor.Append(m, Box(Vector3d.Zero, 1, 4));
+            Assert.Empty(MeshPostRepairCleanup.OrientationFlips(m, null));
+        }
+
+        /// <summary> the hollow of a small body close to a wide opening: the winding number of the open shell is small there, the wall around the body is what is asked </summary>
+        [Fact]
+        public void TheHollowOfABodyNearTheOpening_KeepsItsDirection()
+        {
+            DMesh3 m = OpenShell(4.6);
+            var c = new Vector3d(-1.6, 1.1, 3);
+            MeshEditor.Append(m, Box(c, 0.6, 3));
+            MeshEditor.Append(m, Box(c, 0.5, 2, true));
+            foreach (Similarity s in Similarity.All())
+                Assert.Empty(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(m, s), null));
+        }
+
+        /// <summary> a body in the hollow that is stored inside out, with its own hollow: these two are turned, not the wall around them </summary>
+        [Theory]
+        [InlineData(1.5)]
+        [InlineData(3.5)]
+        public void AnInsideOutBodyInTheHollow_IsTurned(double radius)
+        {
+            DMesh3 m = OpenShell(radius);
+            int first = m.MaxTriangleID;
+            MeshEditor.Append(m, Box(new Vector3d(0, 0, 1), 1.5, 4, true));
+            MeshEditor.Append(m, Box(new Vector3d(0, 0, 1), 1, 3));
+            var flips = MeshPostRepairCleanup.OrientationFlips(m, null);
+            Assert.Equal(2, flips.Count);
+            Assert.True(flips.All(f => f.Min() >= first));
+            var r = new MeshRobustRepair(new DMesh3(m)) { SolidifyResolution = 48 };
+            Assert.True(r.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
+            Assert.InRange(Winding(r.Mesh, new Vector3d(1.25, 0.05, 1.1)), 0.99, 1.01);
+            Assert.InRange(Winding(r.Mesh, new Vector3d(0.1, 0.05, 1.1)), -0.01, 0.01);
+            Assert.InRange(Winding(r.Mesh, new Vector3d(3, 3, -3)), -0.01, 0.01);
+        }
+
         /// <summary> the inward shell around the body is an inside-out body where no open body is around it: nothing, a body beside it, a bowl. Then both are turned, as before </summary>
         [Theory]
         [InlineData(0)]

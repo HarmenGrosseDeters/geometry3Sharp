@@ -787,6 +787,7 @@ namespace gs
                     if (2 * votes > samples.Count)
                         (nestedIn ?? (nestedIn = new List<int>())).Add(j);
                 }
+                bool inOpenBody = false;      // (counted in the sum already)
                 if (nonzero) {
                     // (the sum of the signs of the enclosing shells: the winding number around the component as given; a component of volume 0 has no inside)
                     // (a cavity that pokes out of the box of the container it meets is no candidate above, and in another frame it would be: the same
@@ -799,10 +800,13 @@ namespace gs
                         foreach (int j in nestedIn)
                             around += signs[j];
                     bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
-                    // (#3513) the inward shell around an outward one can be the wall of a hollow in a nearly closed open body, which no closed component shows: then it is
-                    // no inverted body, and what lies in the hollow is solid (as below, this only takes a flag back)
-                    if (flag && inverted[i] == false && nestedIn.Any(j => inverted[j] && openBodies.Encloses(closed[j], vols[j], volAreas[j].y)))
-                        continue;
+                    // (#3513) an inward shell around this one can be the wall of a hollow in a nearly closed open body, which no closed component shows: then it is no inverted
+                    // body, and the open body counts as one more outward shell around. (Asked at that wall, not at this shell: the hollow of a body near the opening is hardly enclosed.
+                    // It takes a flag back, and sets one only for the hollow of an inside-out body in that hollow: around is -2 there)
+                    if ((flag || signs[i] > 0 && around == -2) && nestedIn != null && nestedIn.Any(j => inverted[j] && openBodies.Encloses(closed[j], vols[j], volAreas[j].y))) {
+                        flag = inverted[i] ? around + 1 != 1 : around + 1 == -1;
+                        inOpenBody = true;
+                    }
                     if (flag == false)
                         continue;
                 } else {
@@ -812,7 +816,7 @@ namespace gs
                 }
                 // an inside-out shell that the closed components leave flagged may be the cavity of a nearly
                 // closed open body: only that can take the flag back (never set one)
-                if (inverted[i] && openBodies.Encloses(closed[i], vols[i], volAreas[i].y))
+                if (inverted[i] && inOpenBody == false && openBodies.Encloses(closed[i], vols[i], volAreas[i].y))
                     continue;
                 // nested only if the surfaces do not meet: crossing components (their interiors overlap, neither
                 // encloses the other) have no nesting and keep their orientation. (Tested only for a component that

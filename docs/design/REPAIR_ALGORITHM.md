@@ -503,6 +503,16 @@ else:
 
 Two different lost-part checks exist and they have different semantics (winding solid versus sampled parts); a diagnostic on one says nothing about the other.
 
+### 7.0 Bodies that the grid loses
+
+`apply_reported_inner`, `MeshRobustRepairLostBodies`; only for results of `Solidify` or `AlphaWrap`, before the hollow spaces are looked at. `FirstLost` joins components whose boxes meet to one part and asks only whether anything of the part is there, so it is silent about a body in the hollow of another one.
+
+1. *Judge.* A body is a closed outward component of the welded, oriented copy. Up to 200 random points (at least 20, else points just below its surface) that are solid in it and in the whole input are asked for in the result. More than 5 % missing: damaged.
+2. *Put back.* The body with the walls of the hollow spaces directly in it replaces the components of the result whose triangles are nearest to its triangles (at least 90 % of 64 samples). All damaged bodies at once, else in halves (at most 24 tries), each kept only if `NotCleanReason` with the self-intersection test is empty.
+3. *Mark.* A body that lacks more than half and does not fit is counted in `BodiesLost` and sets `Losses.Body`.
+
+No guarantee that every loss is found: only closed components, the 1000 largest, by samples.
+
 ### 7.1 Filled hollow spaces
 
 The repair stage turns every closed part outward and the winding fallbacks read a wall with holes by its sign, so a hollow space can be filled in every stage. The check and the repair of it therefore run once, on the final result.

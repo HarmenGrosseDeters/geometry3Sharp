@@ -364,6 +364,8 @@ namespace g3cli
                         phases[kv.Key] = kv.Value;
                     o["phase_milliseconds"] = phases;
                     // (hollow spaces of the input that the repair had filled: their walls put back, still filled, and inner shells that run the same way as the solid)
+                    o["bodies_put_back"] = repair.BodiesPutBack;
+                    o["bodies_lost"] = repair.BodiesLost;
                     o["hollow_spaces_put_back"] = repair.HollowSpacesPutBack;
                     o["hollow_spaces_filled"] = repair.HollowSpacesFilled;
                     o["thin_hollow_spaces_filled"] = repair.ThinHollowSpacesFilled;
@@ -463,9 +465,10 @@ namespace g3cli
         internal static string LossWarning(MeshRobustRepair repair)
         {
             bool wall = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface), open = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OpenSurface);
+            string bodies = repair.BodiesLost == 0 ? "" : "the repair lost " + repair.BodiesLost + (repair.BodiesLost == 1 ? " closed body" : " closed bodies") + " of the input";
             if (!wall && !open)
-                return "";
-            return "the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
+                return bodies;
+            return (bodies == "" ? "" : bodies + "; ") + "the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
                 " of the input: " + (100 * repair.LostSurfaceShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of its area";
         }
 
