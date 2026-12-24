@@ -27,7 +27,7 @@ static partial class Program
             Vector3d v = mesh.GetVertex(vid);
             if (double.IsNaN(v.x + v.y + v.z) || double.IsInfinity(v.x + v.y + v.z)) { refused = "input has non-finite coordinates"; skipped = true; return; }   // (a status of the input, not a repair defect)
         }
-        var repair = new MeshRobustRepair(new DMesh3(mesh));
+        var repair = new MeshRobustRepair(new DMesh3(mesh)) { MeasureFilledSpace = true };     // (#3733, this branch only)
         var sw = Stopwatch.StartNew();
         bool ok = repair.Apply();
         double s = sw.Elapsed.TotalSeconds;
@@ -37,6 +37,20 @@ static partial class Program
         row["exact_reason"] = Head(repair.ExactResolveReason);
         row["used_input"] = repair.UsedInput;
         row["repair_iou"] = repair.RepairVolumeIoU;
+        row["filled_space"] = double.IsNaN(repair.FilledSpaceShare) ? -1 : repair.FilledSpaceShare; row["losses"] = repair.ResultLosses.ToString();
+        // (#3759, this branch only: the same repair with the wrap where the grid filled a space, for every such result and for one file in ten else, where nothing may change)
+        bool asked = ok && repair.ResultPath == MeshRobustRepair.ResultPaths.Solidify && repair.FilledSpaceShare > MeshRobustRepair.FilledSpaceLimit;
+        row["asked"] = asked;
+        if (asked || mesh.TriangleCount % 10 == 0) {
+            var cured = new MeshRobustRepair(new DMesh3(mesh)) { MeasureFilledSpace = true, WrapInput = MeshRobustRepair.InputWraps.GridFilledSpaces };
+            var sw2 = Stopwatch.StartNew();
+            bool okCured = cured.Apply();
+            row["c_s"] = sw2.Elapsed.TotalSeconds; row["c_apply"] = okCured; row["c_why"] = cured.InputWrapReason; row["c_path"] = cured.ResultPath.ToString(); row["c_losses"] = cured.ResultLosses.ToString();
+            row["c_filled"] = double.IsNaN(cured.FilledSpaceShare) ? -1 : cured.FilledSpaceShare; row["c_lost"] = double.IsNaN(cured.LostSurfaceShare) ? -1 : cured.LostSurfaceShare; row["lost"] = double.IsNaN(repair.LostSurfaceShare) ? -1 : repair.LostSurfaceShare;
+            row["c_tris"] = cured.Mesh.TriangleCount; row["c_same"] = okCured == ok && SameMeshBits(repair.Mesh, cured.Mesh);
+            string bad = okCured ? MeshRobustRepair.NotCleanReason(cured.Mesh, true) : ""; row["c_not_clean"] = Head(bad);
+            foreach (string k in new[] { "surface.wrap", "surface.simplify", "surface.reports" }) if (cured.PhaseMilliseconds.TryGetValue(k, out long ms)) row["c_ms_" + k.Substring(8)] = ms;
+        }
         foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
         DMesh3 result = repair.Mesh;
         row["tris_out"] = result?.TriangleCount ?? 0;
@@ -46,5 +60,13 @@ static partial class Program
         string notClean = MeshRobustRepair.NotCleanReason(result, true);
         if (!string.IsNullOrEmpty(notClean)) { row["not_clean"] = Head(notClean); Defect("apply_true_not_clean", 1); }
         row["vol_out"] = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x;
+    }
+
+    static bool SameMeshBits(DMesh3 a, DMesh3 b)
+    {
+        if (a.TriangleCount != b.TriangleCount || a.VertexCount != b.VertexCount || a.MaxVertexID != b.MaxVertexID || a.MaxTriangleID != b.MaxTriangleID) return false;
+        foreach (int v in a.VertexIndices()) if (!b.IsVertex(v) || a.GetVertex(v) != b.GetVertex(v)) return false;
+        foreach (int t in a.TriangleIndices()) if (!b.IsTriangle(t) || a.GetTriangle(t) != b.GetTriangle(t)) return false;
+        return true;
     }
 }
