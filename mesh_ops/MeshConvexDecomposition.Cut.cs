@@ -9,7 +9,7 @@ namespace gs
     public partial class MeshConvexDecomposition
     {
         /// <summary>
-        /// Direct exact general-plane cutter (Option 1B, issue #3084).
+        /// Direct exact general-plane cutter (Option 1B).
         /// Splits a closed, clean, outward-oriented solid along the exact plane <c>normal · x = offset</c>
         /// without constructing a 3D arrangement or running multi-sheet coupled rounding.
         /// Returns <c>true</c> iff both halves are non-empty and clean

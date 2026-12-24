@@ -80,7 +80,7 @@ namespace gs
         /// </summary>
         internal int StallStopAtTarget = 0;
         /// <summary>
-        /// (#3297) no more points are added once this many more were added than contracted away: a mesh that does not converge otherwise grows without end.
+        /// no more points are added once this many more were added than contracted away: a mesh that does not converge otherwise grows without end.
         /// Counted, not timed. 0 = no limit
         /// </summary>
         internal long MaxAddedPoints = 0;

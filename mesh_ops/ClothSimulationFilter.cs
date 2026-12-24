@@ -49,10 +49,10 @@ namespace gs
         /// face) is terrain. 0 = off. Default 1.5, a length in the units of the points (metres).
         /// </summary>
         public double SlopeStep = 1.5;
-        /// <summary> see SlopeStep: largest drop per ClothResolution that is still followed (steep faces); a length in the units of the points, like SlopeStep and ClassThreshold: the caller scales it with the cloud (#1854) </summary>
+        /// <summary> see SlopeStep: largest drop per ClothResolution that is still followed (steep faces); a length in the units of the points, like SlopeStep and ClassThreshold: the caller scales it with the cloud </summary>
         public double SlopeStepDown = 20;
         /// <summary>
-        /// Opt-in (#1786): ClothResolution, ClassThreshold, SlopeStep and SlopeStepDown are multiples of the point spacing
+        /// Opt-in: ClothResolution, ClassThreshold, SlopeStep and SlopeStepDown are multiples of the point spacing
         /// estimated from the cloud (PointSpacing: the median distance to the 6th nearest distinct point divided by sqrt(6 / pi), the side
         /// of the area per point, as PointCloudNormals.Spacing), not
         /// lengths: their defaults 1, 0.5, 1.5 and 20 then give the cloth the spacing of the points, and the classification

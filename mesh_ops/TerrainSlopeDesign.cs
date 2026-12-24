@@ -644,7 +644,7 @@ namespace gs
         List<InPiece> lastPieces;
 
         /// <summary>
-        /// compute, and for a refusal of the facets (#808) the named Tolerance as a fixed point of the whole run up to the facet
+        /// compute, and for a refusal of the facets the named Tolerance as a fixed point of the whole run up to the facet
         /// check: with a cap from the terrain the cap's estimate (CapEstimateRounds) grows with the Tolerance by more than the
         /// shift that build's search counts, so the run is repeated at the named Tolerance, only up to the check, until its
         /// facets fit (Direction Auto: in compute_auto, over both runs)
@@ -1021,7 +1021,7 @@ namespace gs
             return (r) => r >= maxReach ? top[bins] : top[BinOf(r, w, bins)];
         }
 
-        /// <summary> the bin of a distance d >= 0 in bins of width w, 0..bins: 0 for d &lt;= 0 and for NaN, on every runtime (#804) </summary>
+        /// <summary> the bin of a distance d >= 0 in bins of width w, 0..bins: 0 for d &lt;= 0 and for NaN, on every runtime </summary>
         internal static int BinOf(double d, double w, int bins)
         {
             return !(d > 0) ? 0 : (int)Math.Min(bins, Math.Ceiling(d / w));
@@ -1851,7 +1851,7 @@ namespace gs
 
         /// <summary> tests: build the map again for every new toe lowering instead of realizing it again </summary>
         internal bool RebuildForEachLowering;
-        /// <summary> tests: reuse the simplified SlopeMap across realizationMode reruns inside one attempts_modes call (default true; #2344) </summary>
+        /// <summary> tests: reuse the simplified SlopeMap across realizationMode reruns inside one attempts_modes call (default true) </summary>
         internal bool EnableModeMapCache = true;
         /// <summary> tests: number of simplified SlopeMap cache hits across realizationMode reruns in the last Compute </summary>
         internal int ModeMapCacheHits;
@@ -2477,7 +2477,7 @@ namespace gs
 
         /// <summary>
         /// the angle of a strip's slope to the plan direction, acos of the clamped ratio: the correctly rounded CoreMath.Acos
-        /// (the same bits everywhere, monotone over neighbouring doubles; the composed AcosByAtan2 was neither exact nor monotone, #1060)
+        /// (the same bits everywhere, monotone over neighbouring doubles; the composed AcosByAtan2 was neither exact nor monotone)
         /// </summary>
         internal static double FanAngle(double c) => CoreMath.Acos(c) / 0.75;
 
