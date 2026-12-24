@@ -798,7 +798,9 @@ namespace gs
                         NodeValuesAreStored = true
                     };
                     c.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d point, out Vector3d normal) =>
-                        hermite(tree, d, edgeSide, a, b, out point, out normal);
+                        hermite(tree, d, edgeSide, cap, a, b, double.NaN, double.NaN, out point, out normal);
+                    c.HermiteValuesF = (Vector3d a, Vector3d b, double fa, double fb, out Vector3d point, out Vector3d normal) =>
+                        hermite(tree, d, edgeSide, cap, a, b, fa, fb, out point, out normal);
                     return c;
                     };
                     DualContouring dc = contourOf(gridH, gridValue, 1, cells);
@@ -1101,35 +1103,38 @@ namespace gs
             }
         }
 
+        /// <summary> (tests) the number of ends of grid edges whose distance was asked again on this thread since it was last reset </summary>
+        [ThreadStatic] internal static long HermiteEndsAskedForTests;
+
         // the point of the offset surface on the grid edge from a (F > 0) to b (F < 0), by bracketed regula falsi with the
         // Illinois rule on F = d - side * u (u the unsigned distance; side is constant along the edge, see Compute), and the
         // outward normal of the offset solid there: side times the unit vector from the nearest input point
-        static bool hermite(DMeshAABBTree3 tree, double d, double side, Vector3d a, Vector3d b, out Vector3d point, out Vector3d normal)
+        // fa, fb: the values of the grid at a and b (NaN: not known); used where they are the field here, bit for bit (else asked again)
+        internal static bool hermite(DMeshAABBTree3 tree, double d, double side, double cap, Vector3d a, Vector3d b, double fa, double fb, out Vector3d point, out Vector3d normal)
         {
             DMesh3 mesh = tree.Mesh;
-            Func<Vector3d, double> field = (x) => {
-                double dsq;
-                tree.FindNearestTriangle(x, out dsq);
-                return d - side * Math.Sqrt(dsq);
-            };
-            double t0 = 0, t1 = 1, f0 = field(a), f1 = field(b);
+            double dsq;
+            int tid = DMesh3.InvalidID;
+            if (!is_field_value(fa, d, side, cap)) { HermiteEndsAskedForTests++; tree.FindNearestTriangle(a, out dsq); fa = d - side * Math.Sqrt(dsq); }
+            if (!is_field_value(fb, d, side, cap)) { HermiteEndsAskedForTests++; tree.FindNearestTriangle(b, out dsq); fb = d - side * Math.Sqrt(dsq); }
+            double t0 = 0, t1 = 1, f0 = fa, f1 = fb;
             double len = (b - a).Length;
             double t = 0.5;
+            point = Vector3d.Lerp(a, b, t);
             if (f0 > 0 && f1 < 0) {
                 int keep = 0;
                 for (int it = 0; it < 40; ++it) {
                     t = (f0 - f1 != 0) ? t0 + (t1 - t0) * f0 / (f0 - f1) : 0.5 * (t0 + t1);
                     if (!(t > t0 && t < t1)) t = 0.5 * (t0 + t1);
-                    double ft = field(Vector3d.Lerp(a, b, t));
+                    point = Vector3d.Lerp(a, b, t);
+                    tid = tree.FindNearestTriangle(point, out dsq);
+                    double ft = d - side * Math.Sqrt(dsq);
                     if (ft == 0 || (t1 - t0) * len <= 1e-9 * len) break;
                     if (ft > 0) { t0 = t; f0 = ft; if (keep == 1) f1 *= 0.5; keep = 1; }
                     else { t1 = t; f1 = ft; if (keep == -1) f0 *= 0.5; keep = -1; }
                     if (Math.Abs(ft) <= 1e-12 * Math.Abs(d)) break;
                 }
-            }
-            point = Vector3d.Lerp(a, b, t);
-            double dsq2;
-            int tid = tree.FindNearestTriangle(point, out dsq2);
+            } else tid = tree.FindNearestTriangle(point, out dsq);
             normal = Vector3d.Zero;
             if (tid == DMesh3.InvalidID) return false;
             DistPoint3Triangle3 dist = MeshQueries.TriangleDistance(mesh, tid, point);
@@ -1138,6 +1143,13 @@ namespace gs
             if (!(l > 0)) return false;
             normal = (side / l) * dir;
             return true;
+        }
+
+        // is the node value f = d - (+-u) (u: the distance to the input, at most cap) the field d - side u: the same side, and not cut off at cap
+        static bool is_field_value(double f, double d, double side, double cap)
+        {
+            double u = side * (d - f);
+            return u > 0 && u < 0.999 * cap;
         }
 
         /// <summary>
