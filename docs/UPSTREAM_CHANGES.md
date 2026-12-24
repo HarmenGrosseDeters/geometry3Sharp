@@ -513,3 +513,5 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
   - New public: `RepairLostSurface`, `LostSurfaceAttempts`, `LostSurfaceAttempt`, `Losses.NarrowSpace`.
 - `MeshRobustRepair` (fork-only; #3248): opt-in `MeasureAddedSurface` (default `false`) reports the share of the result's area that is far from the input. No output changes.
   - New public: `MeasureAddedSurface`, `AddedSurfaceShare`, `AddedSurfaceTolerance` (0.005 of the diagonal).
+- `MeshRobustRepair` (fork-only; #3248): opt-in `ExactResolveMaxPieces` (default 0) lets the exact resolve run above `ExactResolveMaxPairs` if its arrangement has at most that many pieces. No output changes while it is off.
+  - New public: `ExactResolveMaxPieces`; g3cli `repair --exact-resolve-max-pieces`.
