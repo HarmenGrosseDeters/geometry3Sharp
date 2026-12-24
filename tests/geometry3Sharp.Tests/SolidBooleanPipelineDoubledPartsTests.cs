@@ -132,9 +132,26 @@ namespace geometry3Sharp.Tests
             Assert.Null(p.Result);
             Assert.Contains("input 1", p.Error);
             Assert.Equal(1, Assert.Single(p.Report.DoubledInputs).Index);
+            Assert.Equal("ReadOneSide", Assert.Single(p.Report.Remediations).ParameterDelta["DoubledPartsMode"]);
+            // the check without a run says the same
+            Assert.False(p.Diagnose());
+            Assert.Equal(PS.DoubledInput, p.Status);
+            p.DoubledPartsMode = Modes.Report;
+            Assert.True(p.Diagnose());
+            Assert.Equal(1, Assert.Single(p.Report.DoubledInputs).Index);
+            p.DoubledPartsMode = Modes.Refuse;
             p.Inputs[1] = Tool();
             Assert.True(p.Compute());
             AssertSolid(p, 72, 0);
+            Assert.Empty(p.Report.DoubledInputs);
+        }
+
+        [Fact]
+        public void AStatedSheet_IsNotLookedAt()
+        {
+            var p = new SolidBooleanPipeline(Workpiece(), BothSides(Tool()), Ops.Difference) { DoubledPartsMode = Modes.Refuse, InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet } };
+            p.Compute();
+            Assert.NotEqual(PS.DoubledInput, p.Status);
             Assert.Empty(p.Report.DoubledInputs);
         }
 
