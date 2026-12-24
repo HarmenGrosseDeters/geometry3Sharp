@@ -20,18 +20,24 @@ namespace geometry3Sharp.Tests
 
         static bool Solid(DMesh3 m, double x, double y, double z) => new DMeshAABBTree3(m, true).WindingNumber(new Vector3d(x, y, z)) > 0.5;
 
+        [Fact]
+        public void TheGrid_FillsTheAttic()
+        {
+            MeshRobustRepair off = Grid(Attic(), MeshRobustRepair.InputWraps.None);
+            off.MeasureFilledSpace = true;
+            Assert.True(off.Apply(), off.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, off.ResultPath);
+            Assert.True(off.FilledSpaceShare > 0.02);
+            Assert.True(Solid(off.Mesh, 4, 3, 4.5));
+        }
+
         [Theory]
         [InlineData(MeshRobustRepair.InputWraps.GridFilledSpaces)]
         [InlineData(MeshRobustRepair.InputWraps.SurfaceFiles)]
         [InlineData(MeshRobustRepair.InputWraps.SurfaceFilesAndFailures)]
         public void AFilledAttic_IsReplacedByTheWrap(MeshRobustRepair.InputWraps wraps)
         {
-            MeshRobustRepair off = Grid(Attic(), MeshRobustRepair.InputWraps.None), on = Grid(Attic(), wraps);
-            off.MeasureFilledSpace = true;
-            Assert.True(off.Apply(), off.ResultReason);
-            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, off.ResultPath);
-            Assert.True(off.FilledSpaceShare > 0.02);
-            Assert.True(Solid(off.Mesh, 4, 3, 4.5));
+            MeshRobustRepair on = Grid(Attic(), wraps);
             for (int run = 0; run < 2; ++run) {
                 // (the second time on the same instance, with the number)
                 on.Mesh = Attic();
