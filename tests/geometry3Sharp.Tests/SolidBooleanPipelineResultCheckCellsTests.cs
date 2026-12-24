@@ -168,9 +168,9 @@ namespace geometry3Sharp.Tests
             Assert.True(asked[0] < 0.95 * asked[1], counts);
         }
 
-        // a first set that cannot decide even with all points ends early; one that has enough of them in the solid goes on to the last
+        // a first set that cannot decide even with all points ends early, and the cells give a second one. One with enough points in the solid goes on to the last, and that is all
         [Fact]
-        public void TooFewPointsInTheSolid_EndTheFirstSet()
+        public void TooFewPointsInTheSolid_EndTheFirstSet_EnoughOfThemAreAllThereIs()
         {
             DMesh3 a = Ball(Vector3d.Zero), b = Other(-0.03), lens = Exact(a, b, Ops.Intersection);
             Check few = Run(a, b, Ops.Intersection, lens);
@@ -178,14 +178,30 @@ namespace geometry3Sharp.Tests
             Assert.InRange(few.Sampled, Check.FirstSamples + 1, Check.MaxSamples);
             Assert.Equal(Check.MaxSamples, Run(a, b, Ops.Intersection, lens, false).Sampled);
             // (a cap of 1 % of the ball is missing: the share is too near to the limit for any number of points)
-            DMesh3 cut = new DMesh3(a);
+            DMesh3 cut = WithoutACap(a);
+            Check near = Run(a, Ball(new Vector3d(5, 0, 0)), Ops.Difference, cut);
+            Assert.Equal(Check.MaxSamples, near.Sampled);
+            Assert.True(near.Solid > Check.FirstSamples, All(near));
+            // (the same ball beside a much larger one that is taken away: some points hit it, not enough. The cells give more)
+            DMesh3 large = Ball(Vector3d.Zero);
+            MeshTransforms.Scale(large, 2);
+            MeshTransforms.Translate(large, new Vector3d(0, 0, 3.5));
+            DMesh3 both = new DMesh3(large);
+            new MeshEditor(both).AppendMesh(a);
+            Check small = Run(both, large, Ops.Difference, cut);
+            Assert.True(small.Sampled > Check.MaxSamples, small.Sampled + " points");
+            Assert.True(small.Solid > 1.5 * Run(both, large, Ops.Difference, cut, false).Solid, All(small) + " / " + All(Run(both, large, Ops.Difference, cut, false)));
+        }
+
+        static DMesh3 WithoutACap(DMesh3 ball)
+        {
+            DMesh3 cut = new DMesh3(ball);
             var plane = new MeshPlaneCut(cut, new Vector3d(0, 0, 0.88), Vector3d.AxisZ);
             Assert.True(plane.Cut());
             plane.FillHoles();
-            double missing = 1 - Invariance.Volume(cut) / Invariance.Volume(a);
+            double missing = 1 - Invariance.Volume(cut) / Invariance.Volume(ball);
             Assert.True(missing > 0.0095 && missing < 0.0105, missing.ToString());
-            Check near = Run(a, Ball(new Vector3d(5, 0, 0)), Ops.Difference, cut);
-            Assert.True(near.Sampled > Check.MaxSamples + Check.FirstSamples, near.Sampled + " points");
+            return cut;
         }
 
         [Theory]

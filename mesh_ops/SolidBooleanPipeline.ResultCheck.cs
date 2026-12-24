@@ -131,7 +131,8 @@ namespace gs
                 var region = new MeshRepairMetrics.SampleRegion(boxes, true);
                 if (!check.Sample(region.Next, given.Count, op, expected, resultInside, fileWindings, contradicts, maxShare, untilClear, cancel, serial, refine))
                     return null;
-                if (refine && check.LeavesOpen(maxShare)) {
+                // (with FirstSamples points or more in the solid the share is known well: it is near the limit, and more points say the same)
+                if (refine && check.LeavesOpen(maxShare) && check.Solid + check.Wrong < FirstSamples) {
                     var bodies = new List<Cells.Body>();
                     for (int i = 0; i < read.Count; ++i) {
                         WindingNumber w = windings[i], file = fileWindings[i];
