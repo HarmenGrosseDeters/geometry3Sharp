@@ -342,7 +342,7 @@ namespace geometry3Sharp.Tests
                 { "ExactMeshSweptVolume.Builder.cs", 2 },   // an unclean union is the failure of the call
                 { "MeshRobustRepairHollows.cs", 1 },        // an unclean cut is dropped, and the repair goes on with the result before it
                 { "SolidBooleanPipeline.Batch.cs", 2 },     // set after ConfigureBoolean
-                { "TetMeshFidelity.cs", 1 },                // only its volume is used; an unclean intersection gives NaN, and the wrap runs
+                { "TetMeshFidelity.cs", 2 },                // only its volume is used; an unclean intersection gives NaN, and the wrap runs. The other is ExactMeshBoolean.Resolve with a cancel, a direct call too
             };
             var found = new SortedDictionary<string, int>(StringComparer.Ordinal);
             var off = new List<string>();
