@@ -173,6 +173,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [WindingAgreementThingi](WindingAgreementThingi/README.md) | `FastWindingNumber` (beta 1.5 and 2.0) against the exact `WindingNumber` on seeded Thingi10K samples (clean and self-intersecting): inside/outside mismatch rates by point class and distance to the surface (manual workflow `winding-agreement-thingi.yml`) |
 | [HausdorffBenchmark](HausdorffBenchmark/README.md) | `MeshHausdorffDistance` default vs. certified upper bounds |
 | [CcdBenchmark](CcdBenchmark/README.md) | `ContinuousCollision` and `MeshSweepCollision` throughput and interval-path scaling |
+| [CollisionThingi](CollisionThingi/README.md) | Group B real-data success rates (`#3423`): `MeshSweepCollision` (conservative and `ExactCertification`), `ContinuousCollision` (`MinSeparation = 0` and `1e-3`), and `ExactContinuousCollision` on 100 unseen + 20 stress Thingi10K pairs against an independent exact/bounded algebraic judge |
 | [QuadtreeBenchmark](QuadtreeBenchmark/README.md) | `LooseQuadtree2d` / `PointQuadtree2d` / `SegmentQuadtree2d` / `TriangleQuadtree2d` queries |
 | [TerrainBenchmark](TerrainBenchmark/README.md) | Terrain slope design, DGM-to-TIN, offsets, safety lines, and cell volumes on open geodata |
 | [TerrainDigBenchmark](TerrainDigBenchmark/README.md) | Terrain cuts as a real-data class for `ExactMeshBoolean`: the lignite demo's excavator cuts replayed on the NRW DGM1 Hambach block, per-cut phase table (library phases, pairs, view update) |
