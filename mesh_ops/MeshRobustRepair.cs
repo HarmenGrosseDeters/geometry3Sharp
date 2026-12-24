@@ -546,7 +546,9 @@ namespace gs
             /// </summary>
             NarrowSpace = 32,
             /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), however small it is </summary>
-            Body = 64
+            Body = 64,
+            /// <summary> the file is mostly surfaces without thickness, and the result is a solid around them (only with WrapSurfaceInputs; see UsedSurfaceThickness) </summary>
+            ThickenedSurface = 256
         }
         /// <summary> the known losses of the result of the last Apply() </summary>
         public Losses ResultLosses { get; private set; }
@@ -1059,6 +1061,7 @@ namespace gs
             LostArea *= s * s;
             LostOutsideArea *= s * s;
             LostAreaMaxDistance *= s;
+            UsedSurfaceThickness *= s;
             var done = new HashSet<DMesh3>();
             Action<DMesh3> back = (m) => {
                 if (m != null && done.Add(m))
@@ -1533,6 +1536,8 @@ namespace gs
                 LostTriangleIds = new List<int>();
             LostSurfaceShare = LostOpenSurfaceShare = AddedSurfaceShare = double.NaN;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
+            SurfaceInputSolidShare = double.NaN;
+            UsedSurfaceThickness = 0;
             ResultLosses = Losses.None;
             BodiesPutBack = BodiesLost = 0;
             LostParts = new LostPart[0];
@@ -1919,6 +1924,7 @@ namespace gs
             c.MarkLostSurface = false;
             c.RepairLostSurface = false;
             c.MeasureAddedSurface = false;
+            c.WrapSurfaceInputs = false;
             c.LostTriangleIds = new List<int>();
             c.ExactResolveSelfIntersections = new List<int>();
             c.ExactRoundingEdits = new List<Index2i>();
