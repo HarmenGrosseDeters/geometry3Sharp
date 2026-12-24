@@ -249,7 +249,7 @@ namespace geometry3Sharp.Tests
             }
             TetMesh3 tets = BoxTets(4, 2, 1.25); TetMeshFidelity f = TetMeshFidelity.Measure(tets, m); Assert.True(double.IsNaN(f.VolumeError));
             f.Judge(tets, m);
-            Assert.InRange(f.VolumeError, 0.23, 0.27); Assert.InRange(f.ExcessVolume, 0.23, 0.27); Assert.InRange(f.MissingVolume, 0, 1e-3); if (name == "one box" || name == "inside out") Assert.Equal(Math.Abs(f.VolumeDrift), f.VolumeError);
+            Assert.InRange(f.VolumeError, 0.23, 0.27); Assert.InRange(f.ExcessVolume, 0.23, 0.27); Assert.InRange(f.MissingVolume, 0, 1e-3); if (name == "one box" || name == "inside out") Assert.Equal(Math.Abs(f.VolumeDrift), f.VolumeError); Assert.Equal(name != "one box" && name != "inside out", f.VolumeBySamples);
             if (name == "overlapping" || name.StartsWith("nested")) Assert.True(f.VolumeDrift < 0.1, "the signed volume was right: no case for this test");
         }
 
@@ -261,6 +261,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.True(tm.Fidelity.VolumeError > 1);
             // no finer try: it could not get closer
             MeshTetrahedralization again = Run(sheet, 0.05); Assert.DoesNotContain("fidelity_retries", again.Counts.Keys); AssertSameTets(tm.Result, again.Result);
+            // two of them, both sides: closed, and still no volume to measure exactly; the number of the samples stays
+            var other = new DMesh3(sheet); other.ReverseOrientation(); MeshEditor.Append(sheet, other); other = new DMesh3(sheet); MeshTransforms.Translate(other, 0, 0, 0.5); MeshEditor.Append(sheet, other);
+            Assert.True(Run(sheet, 0.05, t => t.FidelityRetries = 0).Fidelity.VolumeError > 1);
         }
 
         [Fact]
@@ -287,6 +290,76 @@ namespace geometry3Sharp.Tests
             int n = 0; MeshTetrahedralization tm = Run(plate, 0.05, t => t.CancelF = () => ++n > calls + 5);
             // the first try stays (as with TargetTetCount)
             Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); AssertSameTets(Run(plate, 0).Result, tm.Result); Assert.True(tm.Fidelity.VolumeError > 0.05); Assert.Equal(1, tm.Counts["fidelity_retries"]); Assert.Equal(40, tm.RelativeAlpha); Assert.Equal(600, tm.RelativeOffset);
+        }
+
+        // asked by the exact check itself (the only cancel of the judging)
+        static bool AskedByTheCheck() { string s = new System.Diagnostics.StackTrace().ToString(); return s.Contains("MeasureVolumesExactly") || s.Contains("Cancellable"); }
+
+        // the exact check of a large input takes seconds: a cancel stops it, before it starts and while a boolean runs
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void CancelledDuringTheExactCheck_IsCancelled(int at)
+        {
+            DMesh3 m = CubeWithTurnedTriangles(); if (at > 1) for (int k = 0; k < 4; ++k) MeshRefine(m);
+            int asked = 0; int thread = Environment.CurrentManagedThreadId; bool sameThread = true;
+            void set(MeshTetrahedralization t) { t.RelativeAlpha = 20; t.FidelityRetries = 2; t.Improve = false; }
+            MeshTetrahedralization tm = Run(m, 0.05, t => { set(t); t.CancelF = () => { sameThread &= Environment.CurrentManagedThreadId == thread; return t.Result != null && AskedByTheCheck() && ++asked >= at; }; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); Assert.Equal(at, asked); Assert.True(sameThread);
+            // the try stays, with the numbers of the samples, and no finer one starts
+            AssertSameTets(Run(m, 0, set).Result, tm.Result); Assert.True(tm.Fidelity.VolumeBySamples); Assert.False(tm.Counts.ContainsKey("fidelity_retries"));
+        }
+
+        // both sides are joined, one is cut with the tets: three booleans, and each of them asks (a slow one more than once)
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void EveryBooleanOfTheExactVolumesAsks(int at)
+        {
+            int asked = 0; var f = new TetMeshFidelity(); Assert.False(f.MeasureVolumesExactly(BoxTets(1, 1, 1), Box(new Vector3d(1, 1, 2)), () => ++asked >= at));
+            Assert.Equal(at, asked); Assert.True(double.IsNaN(f.VolumeError));
+        }
+
+        [Fact]
+        public void ACancelledBoolean_StopsAtOnce()
+        {
+            DMesh3 a = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 60 }.Generate().MakeDMesh(), b = new DMesh3(a); MeshTransforms.Translate(b, 0.3, 0.2, 0.1);
+            ExactMeshBoolean op() { return new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Intersection); }
+            ExactMeshBoolean plain = op(), never = op(), stopped = op(), before = op(); Assert.True(plain.Compute());
+            Assert.True(TetMeshFidelity.ComputeCancellable(never, () => false, out bool done)); Assert.True(done); Assert.Equal(plain.Result.Vertices(), never.Result.Vertices()); Assert.Equal(plain.Result.Triangles(), never.Result.Triangles());
+            int asked = 0; Assert.False(TetMeshFidelity.ComputeCancellable(stopped, () => ++asked > 1, out done)); Assert.False(done); Assert.Equal(2, asked);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, stopped.Status); Assert.Null(stopped.Result);
+            // cancelled before the start: it does not run at all
+            Assert.False(TetMeshFidelity.ComputeCancellable(before, () => true, out done)); Assert.False(done); Assert.Null(before.Result); Assert.NotEqual(ExactMeshBoolean.BooleanStatus.Cancelled, before.Status);
+            // an exception of the cancel function stops it too
+            var thrown = op(); asked = 0; Assert.Throws<TimeoutException>(() => TetMeshFidelity.ComputeCancellable(thrown, () => ++asked > 1 ? throw new TimeoutException() : false, out _));
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, thrown.Status);
+        }
+
+        static void MeshRefine(DMesh3 m) { foreach (int e in new System.Collections.Generic.List<int>(m.EdgeIndices())) m.SplitEdge(e, out _); }
+
+        [Fact]
+        public void CancelledDuringTheExactCheckOfAFinerTry_KeepsTheBestTry()
+        {
+            // the first try is measured exactly and misses, the cancel comes in the check of the second
+            DMesh3 m = CubeWithTurnedTriangles(); bool second = false; MeshTetrahedralization op = null;
+            void set(MeshTetrahedralization t) { t.RelativeAlpha = 8; t.RelativeOffset = 40; t.Improve = false; op = t; }
+            MeshTetrahedralization first = Run(m, 0, set);
+            MeshTetrahedralization tm = Run(m, 0.05, t => { set(t); t.CancelF = () => { second |= op.RelativeAlpha > 8; return second && op.Result != null && AskedByTheCheck(); }; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); AssertSameTets(first.Result, tm.Result);
+            Assert.Equal(1, tm.Counts["fidelity_retries"]); Assert.Equal(8, tm.RelativeAlpha); Assert.False(tm.Fidelity.VolumeBySamples); Assert.True(tm.Fidelity.VolumeError > 0.05);
+        }
+
+        [Fact]
+        public void ACancelFunctionThatNeverCancels_ChangesNothing()
+        {
+            DMesh3 m = CubeWithTurnedTriangles();
+            void set(MeshTetrahedralization t) { t.RelativeAlpha = 20; t.FidelityRetries = 0; t.Improve = false; }
+            MeshTetrahedralization without = Run(m, 0.05, set), with = Run(m, 0.05, t => { set(t); t.CancelF = () => false; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, with.Status); AssertSameTets(without.Result, with.Result); Assert.Equal(without.Fidelity.VolumeError, with.Fidelity.VolumeError);
+            // an exception of the cancel function reaches the caller
+            Assert.Throws<TimeoutException>(() => Run(m, 0.05, t => { set(t); t.CancelF = () => t.Result != null && AskedByTheCheck() ? throw new TimeoutException() : false; }));
         }
 
         // a plate with a through hole, narrower than the default alpha, whose volume is small
@@ -512,6 +585,73 @@ namespace geometry3Sharp.Tests
             Assert.True(real > 0.055); Assert.InRange(t.Fidelity.VolumeError, real - 0.012, real + 0.012); Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, t.Status);
         }
 
+        // a cube with 32 triangles in the middle of one side turned over (3 % of the surface): near them the winding number of the samples is wrong
+        static DMesh3 CubeWithTurnedTriangles()
+        {
+            DMesh3 m = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One), EdgeVertices = 6 }.Generate().MakeDMesh(); int turned = 0;
+            foreach (int t in new System.Collections.Generic.List<int>(m.TriangleIndices())) {
+                Vector3d p = m.GetTriCentroid(t);
+                if (p.z > 0.99 && Math.Abs(p.x) < 0.8 && Math.Abs(p.y) < 0.8) { m.ReverseTriOrientation(t); ++turned; }
+            }
+            Assert.Equal(32, turned); return m;
+        }
+
+        [Fact]
+        public void TurnedTriangles_DoNotRefuseARightMesh()
+        {
+            DMesh3 m = CubeWithTurnedTriangles(), whole = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One), EdgeVertices = 6 }.Generate().MakeDMesh();
+            void set(MeshTetrahedralization t) { t.RelativeAlpha = 20; t.FidelityRetries = 0; t.Improve = false; }
+            MeshTetrahedralization right = Run(whole, 0.05, set), first = null;
+            foreach (Similarity s in Similarity.All()) {
+                MeshTetrahedralization tm = Run(Invariance.Transformed(m, s), 0.05, set); first = first ?? tm;
+                Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); Assert.False(tm.Fidelity.VolumeBySamples);
+                Assert.InRange(tm.Fidelity.VolumeError, 0.01, 0.025); if (s.IsExact) Assert.Equal(first.Fidelity.VolumeError, tm.Fidelity.VolumeError);
+            }
+            Assert.InRange(first.Fidelity.VolumeError - right.Fidelity.VolumeError, -1e-9, 1e-9);
+            TetMeshFidelity f = TetMeshFidelity.Measure(first.Result, m); f.Judge(first.Result, m); Assert.True(f.VolumeError > 0.1); Assert.True(f.VolumeBySamples);
+        }
+
+        // every triangle with its own vertices, as in an STL file: no edge is shared by id, but the surface is closed
+        [Fact]
+        public void TurnedTrianglesOfATriangleSoup_DoNotRefuseARightMesh()
+        {
+            DMesh3 m = CubeWithTurnedTriangles(), soup = new DMesh3(); Vector3d a = Vector3d.Zero, b = a, c = a;
+            foreach (int t in m.TriangleIndices()) { m.GetTriVertices(t, ref a, ref b, ref c); soup.AppendTriangle(soup.AppendVertex(a), soup.AppendVertex(b), soup.AppendVertex(c)); }
+            Assert.False(soup.IsClosed());
+            MeshTetrahedralization tm = Run(soup, 0.05, t => { t.RelativeAlpha = 20; t.FidelityRetries = 0; t.Improve = false; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); Assert.False(tm.Fidelity.VolumeBySamples); Assert.InRange(tm.Fidelity.VolumeError, 0.01, 0.025);
+        }
+
+        // the exact measure takes the input without its filled cavities too: with them the error would be 10 %
+        [Fact]
+        public void TurnedTrianglesAndAFilledCavity_DoNotRefuseARightMesh()
+        {
+            DMesh3 m = CubeWithTurnedTriangles(), c = Box(new Vector3d(0.45, 0.45, 0.45)); c.ReverseOrientation(); MeshEditor.Append(m, c);
+            MeshTetrahedralization tm = Run(m, 0.05, t => { t.RelativeAlpha = 20; t.FidelityRetries = 0; t.Improve = false; t.FillEnclosedCavities = true; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); Assert.False(tm.Fidelity.VolumeBySamples); Assert.InRange(tm.Fidelity.VolumeError, 0.01, 0.025);
+        }
+
+        // two cubes 4.9 % too large: the samples say more than 5 %
+        [Theory, InlineData(327), InlineData(329)]
+        public void TheScatterOfTheSamples_DoesNotRefuseARightMesh(double offset)
+        {
+            DMesh3 m = Box(Vector3d.One), other = Box(Vector3d.One); MeshTransforms.Translate(other, 3, 0, 0); MeshEditor.Append(m, other);
+            MeshTetrahedralization tm = Run(m, 0.05, t => { t.RelativeAlpha = 20; t.RelativeOffset = offset; t.FidelityRetries = 0; t.Improve = false; });
+            TetMeshFidelity f = TetMeshFidelity.Measure(tm.Result, m); f.Judge(tm.Result, m); Assert.True(f.VolumeError > 0.05); Assert.True(f.VolumeBySamples);
+            Assert.InRange(tm.Fidelity.VolumeError, 0.045, 0.05); Assert.InRange(tm.Fidelity.VolumeError - Math.Abs(f.VolumeDrift), -1e-9, 1e-9);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status);
+        }
+
+        // an open input has no volume of its own: the samples decide, as before
+        [Fact]
+        public void AnOpenInput_IsNotMeasuredExactly()
+        {
+            DMesh3 m = OpenBox(0.5); TetMesh3 cube = BoxTets(2, 2, 2); var f = new TetMeshFidelity(); f.MeasureVolumesExactly(cube, m); Assert.True(double.IsNaN(f.VolumeError));
+            // a closed cube with an open one beside it
+            DMesh3 both = Box(Vector3d.One); MeshTransforms.Translate(m, 4, 0, 0); MeshEditor.Append(both, m);
+            f = new TetMeshFidelity(); f.MeasureVolumesExactly(BoxTets(1, 1, 1), both); Assert.True(double.IsNaN(f.VolumeError));
+        }
+
         // (second review) a closed cube of 2 and many open boxes of 0.5 far apart; the tets are the cube alone, so all the boxes are missing
         [Theory, InlineData(12, 50, false), InlineData(17, 50, false), InlineData(25, 50, false), InlineData(17, 2000, false), InlineData(1100, 3, true)]
         public void ManyOpenPartsFarApart_AreMeasuredOneByOne(int count, double spacing, bool cannotTell)
@@ -623,7 +763,7 @@ namespace geometry3Sharp.Tests
             // (the volume is sampled here, so the rule for openings has a volume to compare with)
             DMesh3 m = Box(new Vector3d(1, 1, 0.025)), b = Box(new Vector3d(1, 1, 0.025)); MeshTransforms.Translate(b, new Vector3d(0, 0, 1)); MeshEditor.Append(m, b);
             MeshTetrahedralization tm = Run(m, 0.05, t => t.Improve = false); Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status);
-            Assert.True(tm.Counts["fidelity_retries"] > 0); Assert.InRange(tm.Fidelity.ExcessVolume, 0, 0.05);
+            Assert.True(tm.Counts["fidelity_retries"] > 0); Assert.InRange(tm.Fidelity.ExcessVolume, 0, 0.05); Assert.True(tm.Fidelity.VolumeBySamples);
             // several parts: always the samples, the signed volumes of the parts can cancel
             Assert.Equal(tm.Fidelity.ExcessVolume * (1 - tm.Fidelity.MissingVolume) + tm.Fidelity.MissingVolume, tm.Fidelity.VolumeError);
             // the finer wrap has less than 0.9 of the first volume and is right: the rule compares with the part inside the input
