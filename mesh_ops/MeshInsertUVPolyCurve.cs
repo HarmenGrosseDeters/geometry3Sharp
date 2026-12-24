@@ -231,7 +231,7 @@ namespace g3
                     if (vid >= 0) {
                         CurveVertices[i] = vid;
                         // a ring's repeated vertex is no vertex the mesh had before, and must not count as one
-                        bool repeats = IsLoop && ((i > 0 && vid == CurveVertices[i - 1]) || (i == Curve.VertexCount - 1 && vid == CurveVertices[0]));
+                        bool repeats = IsLoop && i > 0 && vid == CurveVertices[i - 1];
                         if (is_existing_v && !repeats)
                             MeshVertsOnCurve.Add(vid);
                         inserted = true;
@@ -462,12 +462,14 @@ namespace g3
                     // [RMS] should we be using larger epsilon here? If we don't track OnCurveVerts explicitly, we 
                     // need to at least use same epsilon we passed to insert_corner_from_bary...do we still also
                     // need that to catch the edges we split in the poke?
+                    // (an end of the segment is on it by definition, also where a near-repeat snapped to a vertex up to the
+                    // merge distance away, beyond the end of the segment as given)
                     bool eva_in_segment = false;
                     if ( eva_sign == 0 ) 
-                        eva_in_segment = OnCurveVerts.Contains(ev.a) || Math.Abs(seg.Project(PointF(ev.a))) < (seg.Extent + segmentEpsilon);
+                        eva_in_segment = ev.a == i0_vid || ev.a == i1_vid || OnCurveVerts.Contains(ev.a) || Math.Abs(seg.Project(PointF(ev.a))) < (seg.Extent + segmentEpsilon);
                     bool evb_in_segment = false;
                     if (evb_sign == 0)
-                        evb_in_segment = OnCurveVerts.Contains(ev.b) || Math.Abs(seg.Project(PointF(ev.b))) < (seg.Extent + segmentEpsilon);
+                        evb_in_segment = ev.b == i0_vid || ev.b == i1_vid || OnCurveVerts.Contains(ev.b) || Math.Abs(seg.Project(PointF(ev.b))) < (seg.Extent + segmentEpsilon);
 
                     // If one or both vertices are on-segment, we have special case.
                     // If just one vertex is on the segment, we can skip this edge.

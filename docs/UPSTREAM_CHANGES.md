@@ -257,7 +257,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
-| `TriangulatedPolygonGenerator`, `MeshInsertPolygon`, `MeshInsertUVPolyCurve` loops (#3780) | A ring repeating a vertex could throw `find_cut_paths`, eg a last vertex equal to the first; a hole of fewer than three different vertices threw `ArgumentOutOfRangeException` | Repeats give the mesh of the ring without them; such a hole is left out; such an outer ring is refused with that message before the mesh is touched |
+| `TriangulatedPolygonGenerator`, `MeshInsertPolygon`, `MeshInsertUVPolyCurve` loops (#3780) | A ring repeating a vertex could throw `find_cut_paths`, eg a last vertex equal to the first; a hole of fewer than three different vertices threw `ArgumentOutOfRangeException` | Repeats give the area of the ring without them, usually the same mesh; a hole with fewer than three points further apart than 1e-6 of its size is left out; such an outer ring is refused with that message before the mesh is touched |
 | `DistSegment3Triangle3` with a segment of length 0 | The distance could be wrong (too large) | It is the point-triangle distance |
 | `DistLine2Segment2` with a segment of length 0, or nearly parallel (below about `1e-4` rad) | Distance `0` for a point off the line; near-parallel pairs counted as parallel | Point-line distance; the same near-parallel solver as `DistLine2Line2` |
 | `DistPoint3Circle3`, circle with a normal that is not exactly unit (`float` frame) | The closest point lay off the circle's plane by about `1e-7`, and far off for points near the axis | The closest point is on the circle; other results change in the last bits (axis-aligned normals: identical) |

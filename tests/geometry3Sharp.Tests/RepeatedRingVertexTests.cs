@@ -78,6 +78,24 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // the second of two nearly equal points takes the first one's mesh vertex, which then lies beyond the segment's end
+        [Fact]
+        public void NearRepeatThatSnapsPastTheSegmentsEnd_RightArea()
+        {
+            Vector2d[] ring = Ring(6, 8, -6, 7, 0.999995, -7, 1, -7);
+            double area = Math.Abs(new Polygon2d(ring).SignedArea);
+            Assert.True(Math.Abs(Area(Mesh(ring)) - area) < 1e-4, $"{Area(Mesh(ring))} vs {area}");
+        }
+
+        // far thinner than the ring, but above the merge distance: it is cut, not left out
+        [Fact]
+        public void ThinHole_IsCut()
+        {
+            Vector2d[] outer = Ring(0, 0, 10, 0, 10, 10, 0, 10);
+            Vector2d[] thin = Ring(3, 4, 3, 4.00004, 7, 4.00004, 7, 4);
+            Assert.Equal(100 - 4 * 4e-5, Area(Mesh(outer, thin)), 7);
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
         public void ClosedRings_AllSimilarities2D(string name)
