@@ -14,8 +14,8 @@ namespace gs
         /// </summary>
         internal static class TurnedParts
         {
-            /// <summary> the points taken in the box of a part and between points of its surface, and how many of them have to be inside it for a decision </summary>
-            internal const int Samples = 256, EnoughInside = 8;
+            /// <summary> the points taken in the box of a part and under its surface </summary>
+            internal const int Samples = 256;
 
             /// <summary> the triangles of the parts to turn (each part one list), null if there are none; volume: what they enclose </summary>
             public static List<List<int>> Find(DMesh3 mesh, out double volume)
@@ -109,28 +109,39 @@ namespace gs
                 var rng = new Random(31337);
                 int inside = 0, negative = 0;
                 for (int i = 0; i < Samples; ++i) {
-                    // (in the box, and in turn between two points of the surface: a thin part fills little of its box)
+                    // (in the box, and in turn half way through the part from a point of its surface: a thin part fills little of its box)
                     Vector3d p = i % 2 == 0
                         ? new Vector3d(box.Min.x + rng.NextDouble() * box.Width, box.Min.y + rng.NextDouble() * box.Height, box.Min.z + rng.NextDouble() * box.Depth)
-                        : Vector3d.Lerp(OnSurface(m, part, rng), OnSurface(m, part, rng), rng.NextDouble());
+                        : HalfWayThrough(m, part, rng);
                     if (Math.Abs(WindingOf(m, part, p)) < 0.5)
                         continue;
                     inside++;
                     if (file.At(p) < -0.5)
                         negative++;
                 }
-                return inside >= EnoughInside && 2 * negative > inside;
+                return 2 * negative > inside;
             }
 
-            static Vector3d OnSurface(DMesh3 m, List<int> part, Random rng)
+            // from a point of the surface against the way out, half way to the next triangle (the part is inside out, so the normals point inward)
+            static Vector3d HalfWayThrough(DMesh3 m, List<int> part, Random rng)
             {
-                Index3i i = m.GetTriangle(part[rng.Next(part.Count)]);
+                int from = part[rng.Next(part.Count)];
+                Index3i i = m.GetTriangle(from);
                 double a = rng.NextDouble(), b = rng.NextDouble();
                 if (a + b > 1) {
                     a = 1 - a;
                     b = 1 - b;
                 }
-                return m.GetVertex(i.a) * (1 - a - b) + m.GetVertex(i.b) * a + m.GetVertex(i.c) * b;
+                Vector3d p = m.GetVertex(i.a) * (1 - a - b) + m.GetVertex(i.b) * a + m.GetVertex(i.c) * b;
+                var ray = new Ray3d(p, m.GetTriNormal(from));
+                double nearest = double.MaxValue;
+                foreach (int t in part) {
+                    Index3i j = m.GetTriangle(t);
+                    Vector3d u = m.GetVertex(j.a), v = m.GetVertex(j.b), w = m.GetVertex(j.c);
+                    if (t != from && IntrRay3Triangle3.Intersects(ref ray, ref u, ref v, ref w, out double d) && d > 0 && d < nearest)
+                        nearest = d;
+                }
+                return nearest < double.MaxValue ? ray.PointAt(0.5 * nearest) : p;
             }
 
             static double WindingOf(DMesh3 m, List<int> part, Vector3d p)

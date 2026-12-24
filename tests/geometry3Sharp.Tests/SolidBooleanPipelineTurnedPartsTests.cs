@@ -128,6 +128,69 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AThinCurvedWall_IsTurned()
+        {
+            // a bowl with a wall of a hundred-thousandth of its size: no line between two points of its surface runs far in it
+            DMesh3 bowl = Bowl(1, 0.99999);
+            List<int> part = Assert.Single(Turned.Find(Join(Box(3, 0, 0, 7, 4, 4), Reversed(bowl)), out double volume));
+            Assert.Equal(bowl.TriangleCount, part.Count);
+            Assert.InRange(volume, 1e-5, 1e-3);
+        }
+
+        // the lower part of a sphere of flat triangles, with an inner copy and the rim between the two
+        static DMesh3 Bowl(double outer, double inner)
+        {
+            const int N = 24, Rows = 10;
+            var m = new DMesh3();
+            int V(int side, int row, int k) => 1 + side * (1 + Rows * N) + (row - 1) * N + (k + N) % N;
+            foreach (double r in new[] { outer, inner }) {
+                m.AppendVertex(new Vector3d(0, 0, -r));
+                for (int row = 1; row <= Rows; ++row)
+                    for (int k = 0; k < N; ++k) {
+                        double a = Math.PI * 0.6 * row / Rows, b = 2 * Math.PI * k / N;
+                        m.AppendVertex(new Vector3d(r * Math.Sin(a) * Math.Cos(b), r * Math.Sin(a) * Math.Sin(b), -r * Math.Cos(a)));
+                    }
+            }
+            void T(int side, int a, int b, int c) => m.AppendTriangle(a, side == 0 ? b : c, side == 0 ? c : b);
+            for (int side = 0; side < 2; ++side)
+                for (int k = 0; k < N; ++k) {
+                    T(side, side * (1 + Rows * N), V(side, 1, k + 1), V(side, 1, k));
+                    for (int row = 1; row < Rows; ++row) {
+                        T(side, V(side, row, k), V(side, row, k + 1), V(side, row + 1, k + 1));
+                        T(side, V(side, row, k), V(side, row + 1, k + 1), V(side, row + 1, k));
+                    }
+                }
+            for (int k = 0; k < N; ++k) {
+                T(0, V(0, Rows, k), V(0, Rows, k + 1), V(1, Rows, k + 1));
+                T(0, V(0, Rows, k), V(1, Rows, k + 1), V(1, Rows, k));
+            }
+            Assert.True(m.IsClosed());
+            Assert.True(MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x > 0);
+            return m;
+        }
+
+        [Fact]
+        public void APartThatFacesOut_IsLeftAlone()
+        {
+            // a plain cube in two boxes that are inside out: the winding number in it is 1 - 2, but it is no part to turn
+            DMesh3 file = Join(Join(Box(10, 0, 0, 20, 10, 10), Box(1, 1, 1, 2, 2, 2)), Join(Reversed(Box(0, 0, 0, 3, 3, 3)), Reversed(Box(0.5, 0.5, 0.5, 3.5, 3.5, 3.5))));
+            Assert.Null(Turned.Find(file, out double volume));
+            Assert.Equal(0, volume);
+        }
+
+        [Fact]
+        public void TheReport_NamesTheInput()
+        {
+            DMesh3 file = Join(Box(0, 0, 0, 4, 4, 4), Reversed(Box(3, 3, 3, 5.5, 3.5, 3.5)));
+            foreach (int at in new[] { 0, 1 }) {
+                DMesh3 other = Box(5, 2, 2, 7, 4, 4);
+                SolidBooleanPipeline p = at == 0 ? Run(file, other, Ops.Union, true) : Run(other, file, Ops.Union, true);
+                Assert.True(p.Status == PS.Success, p.Status + ": " + p.Error);
+                Assert.Equal(at, Assert.Single(p.Report.TurnedInputs).Index);
+            }
+        }
+
+        [Fact]
         public void TheCallersChoice_GoesFirst()
         {
             var given = new SolidBooleanPipeline(BodyWithFoot(true), Tool(), Ops.Union) { RepairOnRefusal = true, AllowInsideOutInputs = true };
