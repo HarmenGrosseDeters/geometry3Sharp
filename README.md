@@ -69,7 +69,7 @@ Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (
 
 ### Experimental
 
-`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, and every other new class without a rate on real data.
+`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, `MeshSkinWeights` (can put vertices on a wrong limb), and every other new class without a rate on real data.
 
 ---
 
@@ -86,7 +86,7 @@ Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (
 - **2D Delaunay & quality meshing:** `DelaunayMesh2`, `ConstrainedDelaunayMesh2` (segments, holes, crossing splits), and `QualityMesh2` (Ruppert/Shewchuk refinement with exact predicates and 2.5D `ToDMesh3()`).
 - **3D tetrahedral & quad remeshing:** `MeshTetrahedralization` (with `TetMeshMarkers` and Medit/Gmsh/VTK `TetMeshWriter`), `QuadRemesher` (`CrossField`, `PositionField`, optional `PureQuads`, `DPolyMesh`, `PolyMeshIO`).
 - **Isotropic remeshing, simplification & smoothing:** `Remesher` (`ApplySafePreset()`, `MaxDeviation`), `RemesherPro`, `RemeshQualityPass`, `CertifiedRemesher`, `RegionRemesher`, `EdgeLoopRemesher`, QEM `Reducer` (certified `MaxDeviation`, `PreventSelfIntersections`, `PreventFoldOver`), `MeshEnvelope`, `MeshIterativeSmooth`, `LaplacianMeshSmoother`.
-- **Mesh deformation:** `ArapMeshDeformer` (as-rigid-as-possible) and `BiharmonicMeshDeformer` (cotangent biharmonic handles), plus `LaplacianMeshDeformer`.
+- **Mesh deformation:** `ArapMeshDeformer` (as-rigid-as-possible) and `BiharmonicMeshDeformer` (cotangent biharmonic handles), plus `LaplacianMeshDeformer`. `MeshSkinWeights` finds which bones move which vertex, and bends the mesh by them.
 - **Contouring, offsets, lofting & lattices:** `MarchingCubes`, `DualContouring` (exact Hermite data, adaptive simplification, self-intersection resolution), `TwoLevelMarchingTetrahedra`, `MeshOffset` (certified offset/inset band), `MeshMiteredOffset` (sharp-feature offset & sheet thickening), `ContourLoft` / `ContourLoftStack`, and `TpmsLattice` (gyroid, Schwarz P/D, Neovius, I-WP, Lidinoid).
 
 ### Surface Processing, Geodesics & Parameterization
