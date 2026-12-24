@@ -284,6 +284,33 @@ namespace gs
             double six = 0; foreach (Index4i t in m.Tets) six += volume6(m, t);
             return six / 6 / (1 + excess);
         }
+        // the sum of the volumes of the parts of a mesh, each taken positive: at least the volume of its solid (where the winding number is not 0), unless a part winds both ways. NaN unless every
+        // edge is used equally often in both directions. Vertices at equal positions count as one (files with doubled vertices, edges used four times); a part is what hangs together by such edges
+        internal static double LargestVolume(DMesh3 m)
+        {
+            var ids = new Dictionary<Vector3d, int>(); var edges = new Dictionary<Index2i, Index2i>();       // (edge: uses forward minus backward, a triangle at it)
+            int id(int v) { Vector3d p = m.GetVertex(v) + Vector3d.Zero; if (!ids.TryGetValue(p, out int i)) ids[p] = i = ids.Count; return i; }
+            var up = new int[m.MaxTriangleID]; int first = -1;
+            for (int t = 0; t < up.Length; ++t) up[t] = t;
+            int part(int t) { while (up[t] != t) t = up[t] = up[up[t]]; return t; }
+            foreach (int t in m.TriangleIndices()) {
+                Index3i tv = m.GetTriangle(t); int a = id(tv.a), b = id(tv.b), c = id(tv.c);
+                if (a == b || b == c || a == c) continue;                       // (no volume)
+                if (first < 0) first = t;
+                for (int k = 0; k < 3; ++k) {
+                    int x = k == 0 ? a : k == 1 ? b : c, y = k == 0 ? b : k == 1 ? c : a; var key = new Index2i(Math.Min(x, y), Math.Max(x, y));
+                    bool known = edges.TryGetValue(key, out Index2i use);
+                    if (known) up[part(t)] = part(use.b);
+                    edges[key] = new Index2i((known ? use.a : 0) + (x < y ? 1 : -1), t);
+                }
+            }
+            if (first < 0) return double.NaN;
+            foreach (Index2i use in edges.Values) if (use.a != 0) return double.NaN;
+            var six = new double[m.MaxTriangleID]; Vector3d o = m.GetVertex(m.GetTriangle(first).a), p0 = o, q = o, r = o; double sum = 0;
+            foreach (int t in m.TriangleIndices()) { m.GetTriVertices(t, ref p0, ref q, ref r); six[part(t)] += (p0 - o).Dot((q - o).Cross(r - o)); }
+            foreach (double v in six) sum += Math.Abs(v);
+            return sum / 6;
+        }
         /// <summary> the signed volume a closed mesh encloses, relative to one of its vertices (coordinates far from the origin cancel) </summary>
         internal static double SignedVolume(DMesh3 m)
         {
@@ -317,6 +344,12 @@ namespace gs
                 }
             }
             return outside / Math.Max(1.0, next - outside);
+        }
+        // the excess by samples and its scatter (four standard errors); NaN without samples
+        internal static (double Excess, double Scatter) SampledExcess(TetMesh3 m, DMesh3 input, TetInputStructures shared)
+        {
+            double e = m == null ? double.NaN : excess_volume(m, input, shared, 1);
+            return (e, 4 * (1 + e) * Math.Sqrt(e / VolumeSamples));
         }
         static double fraction(double x) { return x - Math.Floor(x); }
         // point n in the unit cube. The first set is a low-discrepancy sequence (steps: powers of the inverse of the root of x^4 = x + 1): mostly closer than random points, but it lies in planes, and
