@@ -127,29 +127,43 @@ namespace LigniteDesktop
                 foreach (double factor in new[] { 0.9, 0.8, 0.7 }) {
                     double tanMax = Math.Tan(maxSlopeDeg * factor * Math.PI / 180.0);
                     var nodes = Search(s, from, to, tanMax, margin);
-                    if (nodes == null) continue;
-                    var raw = new List<Vector2> { from };
-                    foreach (var n in nodes) raw.Add(n);
-                    raw.Add(to);
-                    var candidates = new List<List<Vector2>>();
-                    var shortened = Shorten(s, raw, tanMax);
-                    candidates.Add(Resample(Chaikin(shortened, 2), 6f));
-                    candidates.Add(Resample(Chaikin(shortened, 1), 6f));
-                    candidates.Add(Resample(shortened, 6f));
-                    candidates.Add(Resample(Chaikin(raw, 1), 6f));
-                    candidates.Add(Resample(raw, 6f));
-                    foreach (var path in candidates) {
-                        double g = MaxGradeDeg(s, path);
-                        if (g <= limit) {
-                            status = $"Route {PathLength(path):F0} m, max. grade {g:F1}° (limit {maxSlopeDeg:F0}°)";
-                            return path;
-                        }
+                    if (nodes == null) break;   // every test of a move only gets stricter with a smaller factor: no route here either
+                    var path = FinishRoute(s, from, to, nodes, tanMax, limit, out double g);
+                    if (path != null) {
+                        status = $"Route {PathLength(path):F0} m, max. grade {g:F1}° (limit {maxSlopeDeg:F0}°)";
+                        return path;
                     }
                 }
                 if (!wide) break;
                 margin = 100000f;
             }
             status = $"No route within {maxSlopeDeg:F0}° (target behind a slope without a ramp).";
+            return null;
+        }
+
+        /// <summary>
+        /// Turns the grid nodes of a search into a route: shortening and corner rounding, the smoothest variant first; the first one that keeps
+        /// <paramref name="limitDeg"/> (<see cref="MaxGradeDeg"/>) is returned, null if none does.
+        /// </summary>
+        internal static List<Vector2> FinishRoute(DgmTileStore s, Vector2 from, Vector2 to, List<Vector2> nodes, double tanMax, double limitDeg, out double gradeDeg)
+        {
+            var raw = new List<Vector2> { from };
+            foreach (var n in nodes) raw.Add(n);
+            raw.Add(to);
+            var shortened = Shorten(s, raw, tanMax);
+            var candidates = new Func<List<Vector2>>[] {
+                () => Resample(Chaikin(shortened, 2), 6f),
+                () => Resample(Chaikin(shortened, 1), 6f),
+                () => Resample(shortened, 6f),
+                () => Resample(Chaikin(raw, 1), 6f),
+                () => Resample(raw, 6f),
+            };
+            foreach (var make in candidates) {
+                var path = make();
+                gradeDeg = MaxGradeDeg(s, path);
+                if (gradeDeg <= limitDeg) return path;
+            }
+            gradeDeg = 0.0;
             return null;
         }
 
@@ -715,12 +729,29 @@ namespace LigniteDesktop
             var res = new List<Vector2> { p[0] };
             int i = 0;
             while (i < p.Count - 1) {
-                int j = p.Count - 1;
-                while (j > i + 1 && !Passable(s, p[i], p[j], tanMax)) --j;
+                int j = FarthestPassable(s, p, i, tanMax);
                 res.Add(p[j]);
                 i = j;
             }
             return res;
+        }
+
+        /// <summary> The farthest point after <paramref name="i"/> that a straight line reaches, or i + 1. Long paths are tested in blocks on all cores, the far end first. </summary>
+        static int FarthestPassable(DgmTileStore s, List<Vector2> p, int i, double tanMax)
+        {
+            int j = p.Count - 1;
+            for (int serial = 0; serial < 8 && j > i + 1; ++serial, --j)
+                if (Passable(s, p[i], p[j], tanMax)) return j;
+            const int block = 64;
+            var ok = new bool[block];
+            while (j > i + 1) {
+                int top = j, count = Math.Min(block, top - i - 1);
+                System.Threading.Tasks.Parallel.For(0, count, k => ok[k] = Passable(s, p[i], p[top - k], tanMax));
+                for (int k = 0; k < count; ++k)
+                    if (ok[k]) return top - k;
+                j = top - count;
+            }
+            return j;
         }
 
         public static List<Vector2> Chaikin(List<Vector2> p, int iterations)
