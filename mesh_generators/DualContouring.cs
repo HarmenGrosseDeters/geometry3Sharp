@@ -798,7 +798,7 @@ namespace g3
                 Func<int, Vector3d> ring_target = (v) => {
                     Vector3d c = Vector3d.Zero;
                     int n = 0;
-                    foreach (int nb in Mesh.VtxVerticesItr(v)) { c += Mesh.GetVertex(nb); n++; }
+                    foreach (int nb in Mesh.VtxVerticesItr(v)) { c += resolve_position(nb); n++; }
                     if (n == 0)
                         return vertexMass[v];
                     c /= n;
