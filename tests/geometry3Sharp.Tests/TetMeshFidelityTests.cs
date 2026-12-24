@@ -743,10 +743,11 @@ namespace geometry3Sharp.Tests
 
         // a turned box without one triangle, and tets that lack an end of it (4.5 %): the points of the first set lie in planes along the cut and say 5.7 to 5.9 %, and so do more points of the same kind
         [Theory]
-        [InlineData(25)]
-        [InlineData(324)]
-        [InlineData(623)]
-        public void SamplesNearTheLimit_MissingVolumeOfATurnedOpenBox(int seed)
+        [InlineData(25, true)]
+        [InlineData(324, true)]
+        [InlineData(623, true)]
+        [InlineData(2659, false)]           // (the first 4,000 mixed points inside are 1.2 points off, the first 100,000 in the box 0.8: all of them are needed)
+        public void SamplesNearTheLimit_MissingVolumeOfATurnedOpenBox(int seed, bool alongThePlanes)
         {
             var r = new Random(seed); double l = 1 + r.NextDouble(), w = 0.3 + 0.5 * r.NextDouble(), h = 0.3 + 0.5 * r.NextDouble();
             double gone = 0.05 + (r.Next(2) == 0 ? 1 : -1) * (0.002 + 0.006 * r.NextDouble());
@@ -757,12 +758,24 @@ namespace geometry3Sharp.Tests
             TetMesh3 tets = Run(kept, 0, t => t.KeepInputSurface = true).Result;
 
             var shared = new TetInputStructures(); TetMeshFidelity f = TetMeshFidelity.Measure(tets, input, shared); f.Judge(tets, input, shared);
-            Assert.InRange(f.VolumeError - gone, 0.01, 0.02); Assert.True(f.VolumeInDoubt(0.05));
+            if (alongThePlanes) Assert.InRange(f.VolumeError - gone, 0.01, 0.02);
+            Assert.True(f.VolumeInDoubt(0.05));
             foreach (int times in new[] { 4, 16 }) {
                 f.SampleVolume(tets, input, shared, times);
                 Assert.InRange(f.VolumeError - gone, -TetMeshFidelity.SampleScatter(gone, f.SamplesTaken), TetMeshFidelity.SampleScatter(gone, f.SamplesTaken));
             }
-            Assert.False(f.VolumeError > 0.05);
+            if (alongThePlanes) Assert.False(f.VolumeError > 0.05);
+        }
+
+        [Fact]
+        public void Sample_OfTheLargerSetsHasIndependentCoordinates()
+        {
+            var seen = new System.Collections.Generic.HashSet<double>(); Vector3d sum = Vector3d.Zero; const int n = 10000;
+            for (int i = 0; i < n; ++i) {
+                Vector3d p = TetMeshFidelity.sample(i, 4); Assert.Equal(p, TetMeshFidelity.sample(i, 16)); sum += p;
+                for (int k = 0; k < 3; ++k) { Assert.InRange(p[k], 0, 1 - 1e-16); Assert.True(seen.Add(p[k])); }
+            }
+            for (int k = 0; k < 3; ++k) Assert.InRange(sum[k] / n, 0.488, 0.512);        // (four standard errors)
         }
 
         [Fact]
