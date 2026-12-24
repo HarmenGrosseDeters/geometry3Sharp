@@ -2156,7 +2156,7 @@ A window b that was propagated takes only a piece inside its interval, and only 
 - *The ends of the edge.* An end v whose path w covered now gets f_b(v), and `SetDist` only keeps a bound of the overshoot for values it accepts. So cov[v] is raised to Cover_b - (f_b(v) - dist[v]) where b reaches v. If v's last emission carried less (`sent`), v would have to emit again. Then the two windows are not joined: through a close neighbour the new windows come back to v with a little more each time, until no `Cover` is below the cap and nothing joins any more (review of #3597: 481 windows became more than 8,961).
 - P / 2 and the factor 4 are not needed for these steps. P / 2 keeps two images apart (at least an edge length, A.7 note 5). The factor keeps a good bound from being joined with a bad one, see the open step.
 
-**The open step.** The proof is not complete for the vertices that b reaches later: the third corner of the next triangle and all behind it. There f_b can be up to dp + ds above f_w. If the vertex already has a value in between, `SetDist` rejects b where it would have accepted w, and drops its `Cover`. This is the known gap #2244 (A.7), which joining makes larger: without it the lost `Cover` was about 1e-11, a joined window can carry up to `xiCap`. In the case found, a window with P = 1.3e-13 had been joined into one with P = 3.6e-8, and a vertex was 3.3e-10 of the extent too long while its own bound said 4e-12 (1 of 411,505 runs; 276 of 3,670 on meshes close to that one). With the factor on P there were 0 of 3,267 on those meshes. That removes this cause, it does not prove the step.
+**The open step (#3626).** The proof is not complete for the vertices that b reaches later: the third corner of the next triangle and all behind it. There f_b can be up to dp + ds above f_w. If the vertex already has a value in between, `SetDist` rejects b where it would have accepted w, and drops its `Cover`. This is the known gap #2244 (A.7), which joining makes larger: without it the lost `Cover` was about 1e-11, a joined window can carry up to `xiCap`. In the case found, a window with P = 1.3e-13 had been joined into one with P = 3.6e-8, and a vertex was 3.3e-10 of the extent too long while its own bound said 4e-12 (1 of 411,505 runs; 276 of 3,670 on meshes close to that one). With the factor on P there were 0 of 3,267 on those meshes. That removes this cause, it does not prove the step.
 
 The factor does not stop a second case: two windows with the same P = 1.1e-8 join over dp = 2.5e-9, and a later vertex already has exactly the value of the joined window. `SetDist` rejects it with its `Cover` of 2.3e-7, while the window that was taken in would have arrived 3.6e-10 lower. The vertex is 1.8e-10 too long, its own bound says 1.9e-12, and the error stated for the run is 1.2e-7 (1 of 323,349 runs; 3,700 of 50,275 on meshes close to that one).
 
@@ -2193,3 +2193,43 @@ Other factors on `Xi`: with 1.01 fewer bounds grow (858), but 3 runs are refused
 A run that reaches the window limit anyway takes longer than before (about 1.7 times in the review of #3597), because fewer blocks are skipped. With several sources, `SetDist` can raise cov[v] at an equal distance (a smaller source index) without a new emission; that is older than this rule and belongs to #2244.
 
 **Left.** Windows of one origin that really are about 25 different images along one needle row stay apart (1,008 vertices, `WindowLimit` after 12 s, the second attempt answers in 0.1 s). A run with `SecondAttempt` on waits for that first.
+
+### A.17 A window lost where the split rounds onto the end of the edge (#3424)
+
+`Propagate` splits a window w at the ray from its origin S to the third corner c. That ray crosses the edge at xc. The part from xc to the end vb goes on through the edge c-vb. If c is not flat, the clips are open (A.7, note 3): the right child exists only if w.B1 > xc.
+
+**What went wrong.** S can lie within 1e-9 of vb. Then xc can lie 4e-17 before vb, and it rounds to L. The condition fails and there is no right child. But seen from S, the rays between c and vb open to an angle of about 1e-7 and cover the whole edge c-vb. A vertex behind it loses its straight path and gets a longer one, with an error stated for the longer path's own windows only: 8e-10 of the extent too long, stated 5e-12.
+
+The end of w has the same problem: `MakeChild` clamps it to a length computed in the parent's frame, which can be 2e-16 below L. Then w.B1 = xc < L and there is no child either (review of #3630).
+
+**The rule.** The right child stays if all of this holds:
+
+- w.B1 >= L - `cEps` and xc <= L + `cEps`, with `cEps` = 16 Eps times the extent, the placement error of one hop;
+- vb does not emit;
+- the distance r = |S vb| is at most 1/64 of the extent.
+
+Its interval runs from c (the split end is mapped to c, as always) to vb.
+
+**Why.** Let t <= 2 `cEps` be the length on the edge that the rounding hides. The hidden rays pass vb within t, so they open to an angle of at most about t / r.
+
+- *vb emits:* the path over vb is at most 2 t longer than a hidden ray's, and every emission carries a slack of 1024 `cEps`. Nothing is lost.
+- *r above 1/64 of the extent:* the angle is at most 128 `cEps` / extent. The hidden rays then hug the ray to c and leave it by at most 128 `cEps`. This is the ordinary uncertainty of an open clip at a vertex that is not flat (A.7, note 3), and not larger than what the position error P makes there.
+- *S close to vb:* the angle can be large. The rule keeps the child.
+- *The end va:* positions are measured from va. With S close to va, xc is a sum of numbers of size r, with an error of a few Eps r, so the angle is a few Eps. The review compared 17,000 runs with such a crossing; none was wrong.
+- *w ends well before vb:* its end is a ray through an earlier vertex, again the general case of A.7, note 3.
+
+**What is not proven.** The position error P of S can exceed `cEps` after many hops. A ray to c that crosses more than `cEps` beyond vb, as stored, may in truth cross before it. No run that shows this was found. A tolerance of P in place of `cEps` loses 44 of 61,919 finished runs (without the limit on r).
+
+**Measured** (2026-12-24, second attempt off, against proven distances):
+
+| runs | before | now |
+|---|---|---|
+| 480,000 on meshes like the first one found, turned and scaled at random: `Ok` with a false stated error | 344 | 0 |
+| 204,000 on the closed body of the review, turned, scaled, and with its close points moved: the same | 1,358 | 0 |
+| both: `Ok` | 680,995 | 681,604, none lost |
+| 256,467 on other shapes with needle points: `Ok` | 164,988 | 164,997 (9 lost, 18 new; the second attempt proves the lost ones) |
+| the same: window visits | 4,855 million | 4,864 million |
+| 200 generated marching cubes meshes, 400 runs | all `Ok`, 53 s in sum | all `Ok`, 53 s; 0.01 % more windows |
+| 10 real models and their marching cubes surfaces, 60 runs | 58 `Ok`, 24 s in sum | the same 58, 24 s; 6 of them change in the last digits |
+
+Versions that were tried: only xc = L and w.B1 = L leaves 201 of 68,000 runs on the body wrong. With the child kept also where vb emits, 73 of the 164,988 are lost in place of 9. Without the limit on r, 1 of 61,919 runs loses its answer for good: a right angle at vb, r = 0.6, and a stated error that was just below the limit of 1e-4.
