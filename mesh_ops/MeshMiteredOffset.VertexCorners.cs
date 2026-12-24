@@ -678,6 +678,12 @@ namespace gs
                 }
             }
 
+            // 7. (#2363) No vertex of the corner lies farther from the faces around v than the envelope sqrt(3) * MiterLimit that the offset promises (the corner of three perpendicular cuts).
+            //    Neither step 5 nor the cap of step 3 ensures it: a long flat tip between two nearly opposite edges, which ends before it reaches the box, is almost perpendicular to the axis
+            //    of the cap. (The distance from v itself says nothing: a corner may rightly run along a ridge.)
+            if (!cut_beyond_envelope(poly, v, umbrella, tris, workVerts, d, miterLimit, clip_corner, clipEps, outerKind))
+                return false;
+
             if (absOps != null) {
                 var ab = ConvexPolyhedron.CreateBox(B * d, trackKinds: outTriKinds != null, initialKind: outerKind);
                 for (int i = 0; i < ab.Verts.Count; ++i) ab.Verts[i] = ab.Verts[i] + vPos;
@@ -881,6 +887,41 @@ namespace gs
                 if (!(len > reach * CutTipsTolerance))
                     return true;
                 if (!clip(tip / len, reach, eps, kind))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// (#2363) cuts the corner's vertices that lie farther than sqrt(3) * <paramref name="limit"/> from the triangles of the umbrella (in units of d, relative to v), the farthest first, each with
+        /// the plane at the distance limit (&gt;= 1) from its nearest point q, across the direction n from q. The nearest triangle is convex and v is one of its corners, so all of it lies
+        /// on the inner side of the plane through q: whatever is within the limit of that triangle is kept, and so is the ball of radius 1 around v that the corner has to cover
+        /// </summary>
+        static bool cut_beyond_envelope(ConvexPolyhedron poly, int v, List<int> umbrella, List<Index3i> tris, Vector3d[] workVerts, double d, double limit, ClipCorner clip, double eps, byte kind)
+        {
+            const int MaxTipCuts = 40;
+            double envelope = Math.Sqrt(3.0) * limit * CutTipsTolerance;
+            for (int k = 0; k < MaxTipCuts; ++k) {
+                var used = poly.CollectUsedVertexIndices();
+                double far = envelope;
+                Vector3d tip = Vector3d.Zero, foot = Vector3d.Zero;
+                for (int i = 0; i < used.Count; ++i) {
+                    Vector3d p = poly.Verts[used[i]];
+                    if (p.Length <= far) continue;      // (v is a point of the umbrella)
+                    double near = double.MaxValue;
+                    Vector3d q = Vector3d.Zero;
+                    for (int j = 0; j < umbrella.Count && near > far; ++j) {
+                        Index3i t = tris[umbrella[j]];
+                        var dist = new DistPoint3Triangle3(p, new Triangle3d((workVerts[t.a] - workVerts[v]) / d, (workVerts[t.b] - workVerts[v]) / d, (workVerts[t.c] - workVerts[v]) / d)).Compute();
+                        double r = p.Distance(dist.TriangleClosest);
+                        if (r < near) { near = r; q = dist.TriangleClosest; }
+                    }
+                    if (near > far) { far = near; tip = p; foot = q; }
+                }
+                if (far <= envelope)
+                    return true;
+                Vector3d n = (tip - foot) / far;
+                if (!clip(n, Math.Max(0, n.Dot(foot)) + limit, eps, kind))
                     return false;
             }
             return true;

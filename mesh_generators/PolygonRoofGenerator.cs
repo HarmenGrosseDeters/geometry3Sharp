@@ -190,6 +190,17 @@ namespace g3
             }
 
             Result = BuildRoofMesh(skel);
+
+            // Nodes a few ulps apart can leave a valid skeleton with a mesh that is not clean. Join them and build once more.
+            if (Result.Status == PolygonRoofStatus.TriangulationFailed || Result.Status == PolygonRoofStatus.MeshNotClean) {
+                skelOpts.JoinRoundedNodes = true;
+                StraightSkeleton2dResult joined = StraightSkeleton2d.Compute(Polygon, skelOpts);
+                if (joined.Ok && joined.Nodes.Count < skel.Nodes.Count) {
+                    PolygonRoofResult again = BuildRoofMesh(joined);
+                    if (again.Ok)
+                        Result = again;
+                }
+            }
             return Result;
         }
 
@@ -265,7 +276,17 @@ namespace g3
                     allowSubThresholdNonZeroArea: true);
                 if (exactRes.Ok)
                     return exactRes;
-                return exactRes;
+                directRes = exactRes;
+            }
+
+            // 6. Very flat roofs can need both: some micro-edges contract, while other slivers are true geometry that
+            // cannot move and only passes the exact gate.
+            if (directRes.Status == PolygonRoofStatus.TriangulationFailed ||
+                directRes.Status == PolygonRoofStatus.MeshNotClean) {
+                PolygonRoofResult both = TryBuildWithCertifiedMicroEdgeContraction(
+                    skel, pts2d, zVals, normPts3, normAreaEps, normExp, baseTris, keepSlivers: true);
+                if (both != null && both.Ok)
+                    return both;
             }
 
             return directRes;
@@ -456,9 +477,11 @@ namespace g3
             Vector3d[] normPts3,
             double normAreaEps,
             int normExp,
-            List<Index3i> baseTris)
+            List<Index3i> baseTris,
+            bool keepSlivers = false)
         {
             if (!(normAreaEps > 0.0)) return null;
+            var blocked = keepSlivers ? new HashSet<long>(EdgeKeyComparer.Instance) : null;
             int nodeCount = skel.Nodes.Count;
             int faceCount = skel.Faces.Count;
 
@@ -498,7 +521,8 @@ namespace g3
                 return u != v && !isInput[u] && !isInput[v] && isTrunc[u] == isTrunc[v];
             }
 
-            for (int iter = 0; iter < nodeCount; ++iter) {
+            // Each pass contracts a node away or, with keepSlivers, blocks one edge (there are fewer than 3 * nodeCount)
+            for (int iter = 0; iter < (keepSlivers ? 4 * nodeCount : nodeCount); ++iter) {
                 // Re-triangulate ONLY faces modified since the last contraction (O(1) faces per contraction)
                 for (int f = 0; f < faceCount; ++f) {
                     if (!faceDirty[f]) continue;
@@ -533,6 +557,7 @@ namespace g3
                 {
                     if (!IsContractibleInternalEdge(a, b)) return;
                     if (!boundaryEdges.Contains(UndirectedEdgeKey(a, b))) return;
+                    if (blocked != null && blocked.Contains(UndirectedEdgeKey(a, b))) return;
                     double l2 = (normPts3[b] - normPts3[a]).LengthSquared;
                     int lo = a < b ? a : b, hi = a < b ? b : a;
                     if (candU < 0 || l2 < candLen2 || (l2 == candLen2 && (lo < candU || (lo == candU && hi < candV)))) {
@@ -583,15 +608,19 @@ namespace g3
                 }
 
                 if (candU < 0) {
-                    if (anyTriFail) return null;
+                    if (anyTriFail && !keepSlivers) return null;
                     break; // All faces & flat top triangulate cleanly above normAreaEps!
                 }
 
                 // Evaluate both directions (candV -> candU and candU -> candV) under strict topology + exact J3 height certificates
                 bool okKeepU = CanSafelyContract(candU, candV, pts2d, zVals, faceLoops, truncLoops, faceInputU, faceInputV);
                 bool okKeepV = CanSafelyContract(candV, candU, pts2d, zVals, faceLoops, truncLoops, faceInputU, faceInputV);
-                if (!okKeepU && !okKeepV)
-                    return null; // Cannot contract without violating topology or exact J3 height envelope -> refuse cleanly!
+                if (!okKeepU && !okKeepV) {
+                    if (!keepSlivers)
+                        return null; // Cannot contract without violating topology or exact J3 height envelope -> refuse cleanly!
+                    blocked.Add(UndirectedEdgeKey(candU, candV));
+                    continue;
+                }
 
                 int keep, drop;
                 if (okKeepU && okKeepV) {
@@ -627,7 +656,7 @@ namespace g3
             for (int li = 0; li < truncLoops.Count; ++li)
                 finalTruncLoops.Add(truncLoops[li].ToArray());
 
-            return TryAssembleAndVerifyMesh(skel, pts2d, zVals, normPts3, normAreaEps, normExp, baseTris, finalFaceLoops, finalTruncLoops, 0.0, allowSubThresholdNonZeroArea: false);
+            return TryAssembleAndVerifyMesh(skel, pts2d, zVals, normPts3, normAreaEps, normExp, baseTris, finalFaceLoops, finalTruncLoops, 0.0, allowSubThresholdNonZeroArea: keepSlivers);
         }
 
         bool CanSafelyContract(
@@ -735,7 +764,7 @@ namespace g3
         /// Exact BigInteger verification that <c>|z - slope * dist_perp((x,y), line(u->v))| &lt;= 4*slope*ulp(maxCoord) + 2*ulp(|z|)</c>
         /// (strictly half the independent judge's single-rounding envelope; 100% 2^k scale-invariant).
         /// </summary>
-        static bool CheckExactHeightWithinTightBound(double x, double y, double z, double slope, Vector2d u, Vector2d v)
+        internal static bool CheckExactHeightWithinTightBound(double x, double y, double z, double slope, Vector2d u, Vector2d v)
         {
             if (!MathUtil.IsFinite(x) || !MathUtil.IsFinite(y) || !MathUtil.IsFinite(z) || z < 0.0)
                 return false;
