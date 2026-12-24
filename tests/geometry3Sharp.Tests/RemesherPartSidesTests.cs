@@ -325,6 +325,38 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a part and walls that move by hand along an axis; longest is exactly the longest move, and only along the axis
+        [Theory]
+        [InlineData(3.75, -3, false, 1)]        // the wall at 1 and the part move towards and past each other, both by the longest move
+        [InlineData(2, 0, true, 1)]             // both walls of a thin shell move past the part: +1 and -1, but it is in the hollow then
+        [InlineData(5, 0, true, 0)]             // beyond both
+        public void FindPassed_ByHand_LongestMoveAndShell(double start, double move, bool shell, int expected)
+        {
+            foreach (int axis in new[] { 0, 1, 2 }) {
+                DMesh3 m = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, 2 * Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh();
+                if (shell) {
+                    DMesh3 inner = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, 1.75 * Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh();
+                    inner.ReverseOrientation();
+                    ReducerPartJumpTests.Joined(m, inner);
+                }
+                int walls = m.MaxVertexID;
+                Vector3d center = Vector3d.Zero, longest = Vector3d.Zero;
+                center[axis] = start; center[(axis + 1) % 3] = 0.3; longest[axis] = 3;
+                ReducerPartJumpTests.Joined(m, ReducerPartJumpTests.Octahedron(center, 0.125, false));
+                Vector3d[] before = m.VertexIndices().Select(v => m.GetVertex(v)).ToArray();
+                foreach (int v in m.VertexIndices()) {
+                    Vector3d p = m.GetVertex(v);
+                    if (v >= walls) p[axis] += move;
+                    else if (p[axis] > 0) p[axis] += 3;
+                    m.SetVertex(v, p);
+                }
+                var grid = new TriangleHashGrid(m.CachedBounds.Min, 1);
+                foreach (int t in m.TriangleIndices())
+                    grid.Insert(t, m.GetTriBounds(t));
+                Assert.Equal(expected, PartSides.Of(m).FindPassed(before, v => m.GetVertex(v) != before[v], longest, grid, v => { }));
+            }
+        }
+
         // the wall at 1 moves to 4, over a small tetrahedron whose first triangle has the corners at the heights h0, h1, h2 (they are exact)
         [Theory]
         [InlineData(1.5, 1.5, 1.5, 1)]

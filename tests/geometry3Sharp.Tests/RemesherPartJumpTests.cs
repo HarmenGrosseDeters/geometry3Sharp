@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using g3;
 using gs;
 using Xunit;
@@ -120,7 +121,8 @@ namespace geometry3Sharp.Tests
         [InlineData(true)]
         public void LargerPartsStayOnTheirSide_WhenTheSurfaceIsSmoothed(bool pro)
         {
-            for (int seed = 100; seed < 220; ++seed) {
+            // (249, 542, 783: parts have to be looked for again after moves were taken back; 959: with the grid up to date)
+            foreach (int seed in Enumerable.Range(100, 120).Concat(new[] { 249, 542, 783, 959 })) {
                 DMesh3 m = LargerParts(seed, out double edge);
                 if (m == null)
                     continue;
