@@ -114,6 +114,34 @@ namespace geometry3Sharp.Tests
             Same(r.Mesh, lost.Mesh);
         }
 
+        // the mark of the refused result (the box is lost) goes when the box is back, on every run, and stays when the completion comes to nothing
+        [Fact]
+        public void TheMarkOfTheRefusedResult_IsNotThatOfTheCompletedOne()
+        {
+            DMesh3 input = Join(Ball(0, 1), Box(3, 0.6));
+            foreach (Similarity s in Similarity.All()) {
+                MeshRobustRepair before = Losing(input, false), r = Losing(input), failed = Losing(input);
+                before.MarkLostSurface = r.MarkLostSurface = failed.MarkLostSurface = true;
+                foreach (MeshRobustRepair m in new[] { before, r, failed }) {
+                    m.Mesh = Invariance.Transformed(input, s);
+                    m.RepairF = _ => Invariance.Transformed(Ball(0, 1), s);
+                }
+                failed.CompletionTestHook = (step, m) => { if (step == "whole") m.RemoveTriangle(0); };
+                Assert.False(before.Apply());
+                // (1e-3 in size at 5e6 from the origin, half of it counts as open: the step beside the surface is below the rounding there)
+                Assert.True(before.ResultLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface), s + " " + before.ResultLosses);
+                Assert.False(failed.Apply());
+                Assert.Equal((before.ResultLosses, before.LostSurfaceShare), (failed.ResultLosses, failed.LostSurfaceShare));
+                for (int run = 0; run < 2; ++run) {
+                    Assert.True(r.Apply(), s + ": " + r.ResultReason);
+                    Assert.Equal(1, r.LostPartsPutBack);
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+                    Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+                    r.Mesh = Invariance.Transformed(input, s);
+                }
+            }
+        }
+
         [Fact]
         public void EveryLostSolid_IsPutBack()
         {

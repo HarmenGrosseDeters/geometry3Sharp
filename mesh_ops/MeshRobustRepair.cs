@@ -1358,6 +1358,8 @@ namespace gs
             if (nested > 0 && nestedUnion != null)
                 applyCache?.StoreOrientedCopy(givenWelded ?? Mesh, nestedUnion);
             end_phase("pre_nesting_refs");
+            if (completing != null)
+                ResultLosses = Losses.None;         // (those of the refused result: the completed one is measured again)
             bool ok = completing != null ? take_refused() : apply_checked();
             // (#2432) the time after the stages' last phase, then the final checks, each a phase of its own when it runs
             end_phase("rest");
