@@ -206,6 +206,20 @@ namespace g3
 
         public bool Compute()
         {
+            // Large components are segmented by local growing (#3452), which is faster but can need more charts for the
+            // same limits. Where that does not give Success, everything is computed again with the whole mesh grown for
+            // every chart: only successful atlases differ from that way.
+            int localPasses = MeshChartSegmentation.LocalPasses;
+            if (compute(LocalFrom))
+                return true;
+            return MeshChartSegmentation.LocalPasses != localPasses && compute(int.MaxValue);
+        }
+
+        /// <summary> components of this many triangles or more are segmented by local growing (tests lower it) </summary>
+        internal int LocalFrom = MeshChartSegmentation.LocalFrom;
+
+        bool compute(int localFrom)
+        {
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null;
             ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
@@ -280,7 +294,7 @@ namespace g3
                     }
                 }
                 int used;
-                if (!flattenCharts(comp, budget, out used))
+                if (!flattenCharts(comp, budget, localFrom, out used))
                     return fail(UVAtlasStatus.Failed, Error);
                 firstPassCharts += used;
             }
@@ -293,39 +307,15 @@ namespace g3
         const double SecondPassShare = 0.25;
 
         // the charts of a component; used: the number of charts of the first pass
-        bool flattenCharts(List<int> comp, int budget, out int used)
-        {
-            List<Chart> result = chartsOf(comp, budget, LocalFrom);
-            // the segmentation of a large component regrows only around a split chart (#3452), which can need more
-            // charts: where some surface stays over the limits (at most the share for a second pass), the atlas of the
-            // whole-mesh growing is made too, and taken if it has less over them
-            if (result != null && comp.Count >= LocalFrom) {
-                double over = areaOverLimits(result);
-                if (over > 0 && over <= SecondPassShare * areaOf(comp)) {
-                    string error = Error;
-                    List<Chart> whole = chartsOf(comp, budget, int.MaxValue);
-                    if (whole != null && areaOverLimits(whole) < over)
-                        result = whole;
-                    Error = error;
-                }
-            }
-            used = result == null ? 0 : result.Count;
-            if (result != null)
-                charts.AddRange(result);
-            return result != null;
-        }
-
-        /// <summary> components of this many triangles or more are segmented by local growing (tests lower it) </summary>
-        internal int LocalFrom = MeshChartSegmentation.LocalFrom;
-
-        List<Chart> chartsOf(List<int> comp, int budget, int localFrom)
+        bool flattenCharts(List<int> comp, int budget, int localFrom, out int used)
         {
             // the segmentation of the second pass is the first one stopped at half: it is resumed from there
             MeshChartSegmentation.State half0 = null;
             List<Chart> result = splitCharts(comp, budget, budget, false, null, budget - budget / 2, out half0, localFrom);
+            used = 0;
             if (result == null)
-                return null;
-            int used = result.Count;
+                return false;
+            used = result.Count;
             double over = areaOverLimits(result);
             // where the limit stopped the splits, a second pass leaves half of the budget to them. Where most of the
             // surface is over the limits it cannot close the gap, at several times the work of the first
@@ -337,7 +327,8 @@ namespace g3
                     result = half;
                 Error = error;
             }
-            return result;
+            charts.AddRange(result);
+            return true;
         }
 
         // segmentation into at most firstCharts charts, each flattened; then charts over the limits split while there

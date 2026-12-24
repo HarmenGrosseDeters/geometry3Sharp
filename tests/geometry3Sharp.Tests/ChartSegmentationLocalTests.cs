@@ -25,6 +25,74 @@ namespace geometry3Sharp.Tests
             return mesh;
         }
 
+        // small meshes with the local path switched on
+        static UVAtlasGenerator Atlas(Similarity s, int localFrom, int maxCharts, double areaLimit)
+        {
+            var mesh = UVAtlasTests.Sphere(14);
+            foreach (int v in mesh.VertexIndices()) {
+                Vector3d p = mesh.GetVertex(v).Normalized;
+                double r = 1 + 0.25 * PortableMath.Sin(9 * p.x) * PortableMath.Sin(7 * p.y) * PortableMath.Sin(8 * p.z);
+                mesh.SetVertex(v, s.Apply(r * p));
+            }
+            var gen = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = maxCharts,
+                MaxAreaDistortion = areaLimit, LocalFrom = localFrom };
+            gen.Compute();
+            return gen;
+        }
+
+        static string Bits(UVAtlasGenerator gen)
+        {
+            var text = new System.Text.StringBuilder().Append(gen.Status).Append(' ').Append(gen.ChartCount);
+            foreach (var uv in gen.UV)
+                text.Append(' ').Append(BitConverter.DoubleToInt64Bits(uv.x)).Append(',').Append(BitConverter.DoubleToInt64Bits(uv.y));
+            return text.ToString();
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Atlas_WithLocalGrowing_UnderSimilarity(string name)
+        {
+            int before = MeshChartSegmentation.LocalPasses;
+            UVAtlasGenerator gen = Atlas(Similarity.ByName(name), 500, 200, 0.25);
+            Assert.True(MeshChartSegmentation.LocalPasses > before, "no local pass");
+            Assert.Equal(UVAtlasStatus.Success, gen.Status);
+            if (name.StartsWith("scale 2^"))
+                Assert.Equal(Bits(Atlas(Similarity.Identity, 500, 200, 0.25)), Bits(gen));
+        }
+
+        [Fact]
+        public void Atlas_WithLocalGrowing_ComputedTwice_IsTheSame()
+        {
+            UVAtlasGenerator gen = Atlas(Similarity.Identity, 500, 200, 0.25);
+            string first = Bits(gen);
+            gen.Compute();
+            Assert.Equal(first, Bits(gen));
+        }
+
+        // where the faster way misses the limits, the result is the former one, so no success is lost
+        [Fact]
+        public void Atlas_OverTheLimits_IsTheOneOfWholeMeshGrowing()
+        {
+            int before = MeshChartSegmentation.LocalPasses;
+            UVAtlasGenerator local = Atlas(Similarity.Identity, 500, 24, 1e-9);
+            Assert.True(MeshChartSegmentation.LocalPasses > before, "no local pass");
+            Assert.Equal(UVAtlasStatus.DistortionLimitExceeded, local.Status);
+            Assert.Equal(Bits(Atlas(Similarity.Identity, int.MaxValue, 24, 1e-9)), Bits(local));
+        }
+
+        // local passes happen on a large mesh, and need about as many charts as growing the whole mesh
+        [Fact]
+        public void LargeMesh_UsesLocalPasses_WithAboutAsManyCharts()
+        {
+            DMesh3 mesh = Bumpy(Similarity.Identity);
+            int before = MeshChartSegmentation.LocalPasses;
+            int n = Run(mesh, MaxCharts, out _, out _);
+            Assert.True(MeshChartSegmentation.LocalPasses - before > 10, "no local passes");
+            int whole = MeshChartSegmentation.Segment(mesh, mesh.TriangleIndices().ToArray(), Angle, MaxCharts, 0.1, 4, 1,
+                out _, out _, int.MaxValue);
+            Assert.InRange(n, whole * 4 / 5, whole * 6 / 5);
+        }
+
         static int Run(DMesh3 mesh, int maxCharts, out int[] labels, out double maxAngle)
         {
             return MeshChartSegmentation.Segment(mesh, mesh.TriangleIndices().ToArray(), Angle, maxCharts, 0.1, 4, 1,
