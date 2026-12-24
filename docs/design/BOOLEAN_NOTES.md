@@ -20,6 +20,27 @@ Traps, dead ends and a symptom table that the code does not show, for [BOOLEAN_A
 - Skipping the self-join needs a certified input, which would change the contract: an owner decision.
 - `System.Numerics.Tensors` for sums: the sum order depends on the vector width and breaks bit identity.
 
+## Measuring the floor and gap again (section 12 of the paper)
+
+- Phases: runner workflow `boolean-trace`. Manifold ratio: `thingi-pairs`. Floor probe: branch `claude/boolean-floor-probe` (`benchmarks/BooleanComparison/FloorProbe.cs`, tool only, never merged).
+- Compare ratios only within one job and with the CPU model logged: 2.6 to 3.2 on Intel, 3.0 to 4.1 on AMD. The 2x target is a median over both (owner 2026-12-21).
+- Warm-up matters: runs 1 to 3 of a fresh process take 1.3 to 1.6 times as long as later ones. The floor is on the later-run basis.
+- Each floor term is measured single-threaded in the same job and divided by the measured parallel ceiling (about 2x on 4 vCPUs). input: copy into flat arrays, against `input`, `setup`, `merge`. pairs: a float box tree per input and the A-B query, against the pair search. self-join: floor 0. exact tests: against their own count. rounding and output: the unavoidable pass over the result.
+
+## Behaviour that surprises
+
+- Open inputs are always oriented by area, also with `Orientation = Refuse`; `Refuse` refuses only a mesh that flips would close. `ByNesting` also turns a consistently inside-out mesh.
+- A touched triangle with `i` points inside and `e` on its sides gives exactly `2i + e + 1` pieces, so `predicted_pieces` and `pieces` must agree.
+- Topology is never changed to close a handle (owner, #1465): a degenerate triangle in a thin neck stays.
+
+## What is checked independently
+
+- The pair search is tested only path against path; there is no independent oracle for the set of pairs.
+- The cell graph is tested against the per-piece path.
+- `BooleanCertificate` is the only check of a whole result from the inputs alone.
+
+More dropped ideas are in [the reflection report](../research/BOOLEAN_REFLECTION.md). "s3" to "s8" in the speed ledger are section numbers of the long paper as of commit `0771d22c`.
+
 ## Open
 
 - Semantics of open inputs and sheets are read from comments, not proved.

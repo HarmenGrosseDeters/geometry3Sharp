@@ -59,7 +59,7 @@ P6 assemble           one mesh; remove helper points on flat faces
 P7 round and repair   nearest doubles, verified local edits
 ```
 
-The phase names are those of `PhaseMilliseconds`.
+`PhaseMilliseconds` has its own keys: `input`, `setup`, `intersections`, `merge`, `triangulation`, `classification`, `assembly`, `rounding`.
 
 ## 5. Inputs (P0, P1)
 
@@ -69,7 +69,7 @@ The given meshes are never changed. Positions that are equal across meshes becom
 
 ## 6. Intersections and triangulation (P2 to P4)
 
-A bounding-box tree finds candidate pairs; a filter drops pairs that cannot meet, and a self-join of each mesh finds its own crossings. For each meeting pair the segment or point of contact goes to both triangles. Triangles in the same plane are clipped against each other, with a separate path for very large coplanar regions. New points are stored as implicit constructions (an edge through a plane, or three planes) and evaluated in floating point with a certified error bound, exactly only when that is not enough (after Attene 2020 and Cherchi et al. 2020).
+A bounding-box tree finds candidate pairs; a filter drops pairs that cannot meet, and a self-join of each mesh finds its own crossings. For each meeting pair the segment or point of contact goes to both triangles. Triangles in the same plane are clipped against each other, with a separate path for very large coplanar regions. New points are stored as implicit constructions (an edge through a plane, three planes, or two edges crossing in one plane) and evaluated in floating point with a certified error bound, exactly only when that is not enough (after Attene 2020 and Cherchi et al. 2020).
 
 Equal points are then merged by exact comparison, crossings between segments on one triangle are added, and each touched triangle gets an exact constrained Delaunay triangulation. If the number of pieces would exceed `MaxPieces`, the boolean stops with `BudgetExceeded` before triangulating.
 
@@ -79,19 +79,20 @@ Following Zhou et al. 2016, the winding vector is found for a few pieces by coun
 
 ## 8. Assembly (P6)
 
-The kept pieces become a `DMesh3`. Where the exact result touches itself in a point or an edge, vertices are duplicated, because the mesh cannot hold four triangles on one edge; `Contacts` counts the places. Extra points on flat faces are removed without changing the covered surface (`SimplifyFlatRegions`).
+The kept pieces become a `DMesh3`. Where the exact result touches itself in a point or an edge, vertices are duplicated, because the mesh cannot hold four triangles on one edge; `Contacts` counts the places. Extra points on flat faces, and new points on straight edges between two flat faces, are removed without changing the covered surface (`SimplifyFlatRegions`).
 
 ## 9. Rounding and repair (P7)
 
-Each point is rounded to the nearest double. With `SafeRounding` (default) remaining defects are removed by edge collapses, flips, zips, vertex moves and the removal of tiny closed parts. An edit is accepted only if exact tests show fewer defects afterwards, and only if it moves the surface by at most a bound relative to the model (`RoundingMaxDisplacement` 1e-5, `RoundingUlpFactor` 256). The work is limited (`RoundingMaxPairTests` 5,000,000, more for many defects). `RoundingClean` and the `Rounding` report say what is left. If a few degenerate triangles remain, `RoundingRetryOrders` (default 0) retries the repair with other edit orders, up to three, for example with `RoundingRetryOrders` 3. With `StrictRounding` an unclean result is refused (`RoundingNotClean`).
+Each point is rounded to the nearest double. With `SafeRounding` (default) remaining defects are removed by edge collapses, flips, zips, vertex moves and the removal of tiny closed parts. An edit is accepted only if exact tests show fewer defects afterwards, and only if it moves the surface by at most a bound, except the removal of a tiny closed part. The bound is the largest of `RoundingMaxDisplacement` (1e-5) times the diagonal of the largest connected component, `RoundingUlpFactor` (256) ulps, and an absolute tolerance. The work is limited (`RoundingMaxPairTests` 5,000,000, more for many defects). `RoundingClean` and the `Rounding` report say what is left. If a few degenerate triangles remain, `RoundingRetryOrders` (default 0) retries the repair with other edit orders, up to three, for example with `RoundingRetryOrders` 3. `StrictRounding` drops the ulp and absolute terms of the bound, searches for conflicts, and refuses an unclean result (`RoundingNotClean`).
 
 ## 10. What is guaranteed and what is not
 
-**Guaranteed** for closed inputs and `Success`: the exact result is the point set of section 3 and is closed and consistently oriented. Untouched triangles of the rounded result are the exact ones rounded. Every repair edit keeps the displacement bound.
+**Guaranteed** for closed inputs and `Success`: the exact result is the point set of section 3 and is closed and consistently oriented. Untouched triangles of the rounded result are the exact ones rounded. Every repair edit keeps the displacement bound, except the removal of tiny closed parts.
 
 **Not guaranteed.**
 
-- That rounding always ends clean. A rare case needs an edit just above the bound; check `RoundingClean`, or use `StrictRounding`.
+- That rounding always ends clean. A case can need an edit above the bound, have crossings on a thin sheet that no single move removes, hit the work limit, or keep hundreds of crossings (#1047, open). Check `RoundingClean`, or use `StrictRounding`.
+- That `RoundingClean` implies every closed sliver is the right way round.
 - Exactness for open inputs: the classification is then thresholded in floating point.
 - A particular triangulation, vertex order or set of helper vertices.
 - A running time. Very many crossings or large coplanar stacks can make it slow.
@@ -99,33 +100,24 @@ Each point is rounded to the nearest double. With `SafeRounding` (default) remai
 ## 11. Limits and open questions
 
 - `DMesh3` cannot express edge and point contacts; they appear as duplicated vertices.
-- Input detail thinner than rounding can resolve (slabs of a few ulps) can end as `RoundingNotClean`.
+- Input detail thinner than rounding can resolve (slabs of a few ulps) can leave `RoundingClean` false, or end as `RoundingNotClean` with `StrictRounding`.
 - Open inputs with large holes give a guess near the holes (`OpenInputsWithoutEffect` names inputs that changed nothing).
 
 ## 12. Theoretical floor and current gap
 
-Measured on Thingi10K pairs on 2026-12-20, corrected 2026-12-21 (#2751). Against the Manifold library (not exact) the boolean takes about 2.6 to 4.1 times as long, depending on the runner's CPU: 3.36 times for union and 2.93 for difference as the median over two CPU-logged jobs. The target is 2 times.
+Measured on Thingi10K pairs (#2751, measured 2026-12-20, corrected 2026-12-21). "Normal" pairs have 1k to 100k triangles, "size" pairs 100k to 1M. Against the Manifold library (not exact) the boolean takes about 2.6 to 4.1 times as long, depending on the runner's CPU: 3.36 times for union and 2.93 for difference as the median over two CPU-logged jobs of normal pairs. The target is 2 times.
 
-An estimate of the unavoidable work of an exact boolean on inputs known to be free of self-intersections is 12 to 19 % of the measured time. The gap is not exact arithmetic (within 2 % of the total of its floor) but bookkeeping over all triangles:
+The floor, an estimate of the unavoidable work of an exact boolean on inputs known to be free of self-intersections, is 19 % of the measured time T for normal pairs and 16 % for size pairs. The gap above it is not exact arithmetic but bookkeeping over all triangles:
 
-**Per phase** (medians over the rows; gap = (actual − floor) / T, the whole boolean's time; p90 in brackets):
+| Gap, as a share of T | normal | size |
+|---|---:|---:|
+| self-join (needed because inputs may cross themselves) | 0.22 | 0.21 |
+| rounding (search and scans; the pair tests themselves are 1 to 3 % of T) | 0.21 | 0.30 |
+| output | 0.11 | 0.13 |
+| input | 0.06 | 0.10 |
+| pair search without the self-join | 0.07 | 0.07 |
 
-| phase | normal: actual ms | floor ms | actual / floor | gap | size: actual ms | floor ms | actual / floor | gap |
-|---|---:|---:|---:|---|---:|---:|---:|---|
-| input | 10 | 0.21 | 45 | 0.07 (0.13) | 99 | 3.4 | 34 | 0.10 (0.14) |
-| pairs without the self-join | 8.0 | 1.2 | 8 | 0.07 (0.13) | 108 | 15 | 6 | 0.09 (0.12) |
-| self-join | 32 | 0 | | 0.21 (0.39) | 253 | 0 | | 0.24 (0.30) |
-| exact tests | 2.0 | 0.47 | 6 | 0.02 (0.04) | 22 | 2.6 | 8 | 0.01 (0.03) |
-| cut, classification | 8.5 | (actual) | | 0 | 68 | (actual) | | 0 |
-| rounding | 42 | 3.1 | 13 | 0.32 (0.39) | 345 | 11 | 41 | 0.32 (0.37) |
-| output | 18 | 1.2 | 10 | 0.11 (0.18) | 157 | 19 | 7 | 0.12 (0.15) |
-| **T (all)** | **127** | | floor / T **0.128** | | **1028** | | floor / T **0.118** | |
-
-Reading: by the pre-registered rule (median gap of 10 % of T or more) the lever candidates are rounding, the self-join (only with a
-certified input: the result is bit-identical without it on all 72 rows), assembly, and on the size class input setup. The rounding gap
-is pair tests per box hit, not triangle count ([BOOLEAN_ROUNDING_SPEED.md](BOOLEAN_ROUNDING_SPEED.md), #2751 comment 7892741800).
-
-A change that affects the boolean's speed updates this section with a new run.
+How the terms are defined and measured again is in [the notes](BOOLEAN_NOTES.md). A change that affects the boolean's speed updates this section with a new run.
 
 ## Tests
 
