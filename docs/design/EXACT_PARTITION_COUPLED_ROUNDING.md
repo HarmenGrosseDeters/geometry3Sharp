@@ -2,7 +2,7 @@
 
 **Status:** Escalation implemented in `mesh_ops/ExactMeshPartitionCoupledRounding.cs` (enabled by default, with additive public opt-out `ExactMeshPartition.EnableCoupledEscalation`); Tier L design note, component ablation, blind verification, and soundness proofs.
 
-**Related documents:** [EXACT_MESH_PARTITION.md](EXACT_MESH_PARTITION.md) (Policy R2 & thin-cell absorption), [SAFE_ROUNDING.md](SAFE_ROUNDING.md), [SAFE_ROUNDING_D1_DRIFT.md](SAFE_ROUNDING_D1_DRIFT.md), [EXACT_VOLUME_SIGN.md](EXACT_VOLUME_SIGN.md), [DETERMINISM_PROOF.md](DETERMINISM_PROOF.md), [SNAP_ROUNDING_3D.md](SNAP_ROUNDING_3D.md).
+**Related documents:** [EXACT_MESH_PARTITION.md](EXACT_MESH_PARTITION.md) (Policy R2 & thin-cell absorption), [SAFE_ROUNDING.md](SAFE_ROUNDING.md), [SAFE_ROUNDING_D1_DRIFT.md](SAFE_ROUNDING_D1_DRIFT.md), [EXACT_VOLUME_SIGN.md](EXACT_VOLUME_SIGN.md), [DETERMINISM_PROOF.md](DETERMINISM_PROOF.md), [SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/SNAP_ROUNDING_3D.md).
 
 ---
 

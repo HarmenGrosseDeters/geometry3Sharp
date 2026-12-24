@@ -1,6 +1,6 @@
 # ExactHotspotsStudy: the two hot spots of the exact Boolean on the slow tail
 
-The probes of [docs/research/EXACT_HOTSPOTS_STUDY_2026-11.md](../../docs/research/EXACT_HOTSPOTS_STUDY_2026-11.md): the
+The probes of [docs/research/EXACT_HOTSPOTS_STUDY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/EXACT_HOTSPOTS_STUDY_2026-11.md): the
 sign-bearing exact stage of `orient3d` and the projected triangle-triangle filter (`TriangleTriangleFilter.by_projection`), on
 procedural degenerate inputs. Nothing here is library code, and nothing here is a gate. The note has the method, the tables
 and the options; this file has the commands and the layout.

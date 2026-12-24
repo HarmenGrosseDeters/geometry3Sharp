@@ -351,7 +351,7 @@ The per-query timeout is `--timeout-ms`, default `Z3_PILOT_TIMEOUT_MS` or 20 s
 
 Source: only Jacobson, *A Sharp Conservative Offset for Marching Cubes*,
 [arXiv:2609.13430v1](https://arxiv.org/html/2609.13430v1), sections 1, 3, 3.1.
-[Prerequisite audit and recipe](../../docs/design/CONSERVATIVE_MC_AUDIT.md).
+[Prerequisite audit and recipe](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/CONSERVATIVE_MC_AUDIT.md).
 The default gate is a **modular adapter certificate**, not the initially proposed
 monolithic `x`, eight samples and nonlinear inside query. It reuses the paper's
 continuous-function/convex-lift theorem. Every table row is checked, without a
@@ -443,7 +443,7 @@ and the existing absolute coordinate envelope. This removes the old
 `|sample| <= 1` and `sample gap >= 2^-20` conditions. There is no replacement
 sample-magnitude ceiling or positive gap floor. Samples and level must be finite;
 a sorted crossing still has a strictly positive exact gap, by definition.
-The [relative-error design](../../docs/design/CONSERVATIVE_MC_RELATIVE_ERROR.md)
+The [relative-error design](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/CONSERVATIVE_MC_RELATIVE_ERROR.md)
 gives the complete algebraic bridge and the scope of the independent bounds review.
 
 Let `u = 2^-53`, exact `n = sigma-fa`, `d = fb-fa > 0`, and `T = n/d` in [0,1].
@@ -998,7 +998,7 @@ python3 -m unittest discover -s tools/Z3Pilot -p 'test_step_loops.py' -v
   normal exponent bin and at the non-finite values. NaN classification is checked;
   payload propagation and x87 extended rounding are outside the model.
 * For `TriangleBoxTree.QuerySegment`, the pilot follows up on the L1 lead in the
-  [error-bound audit](../../docs/research/ERROR_BOUND_AUDIT_2026-11.md). The branch
+  [error-bound audit](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ERROR_BOUND_AUDIT_2026-11.md). The branch
   that treats a small direction as parallel rejects an actual intersection. With one box `[1e-310,1] × [0,1]²`, the endpoints
   `(0,0.5,0.5)` and `(2e-310,0.5,0.5)`, and zero padding, a .NET 10 run returned zero
   candidates even though the second endpoint is in the box (#1673). Scaling all coordinates
@@ -1395,7 +1395,7 @@ existing path before choosing a fast-path certification strategy. The exact dete
 ## The rounding oracle (`rounding_oracle.py`, #1465, 2026-11-25)
 
 A research spike, not a gate: can the degenerate triangles that `MeshRoundingRepair` leaves be removed by moving up to k
-vertices within their drift bounds, or is that provably impossible? Note: `docs/research/ROUNDING_Z3_ORACLE_2026-11.md`.
+vertices within their drift bounds, or is that provably impossible? Note: [docs/research/ROUNDING_Z3_ORACLE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_Z3_ORACLE_2026-11.md).
 
 ```sh
 dotnet run --project benchmarks/BooleanInputOrder -c Release -- oracle dump --case <spec> --out state.json [--nojoint]
@@ -1539,7 +1539,7 @@ python3 -m unittest discover -s tools/Z3Pilot -p test_stage5_path_choice.py -v
 
 ## Carried-volume medial axis pruning (`medial_pruning_flow.py`, [#2782](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2782))
 
-Pre-implementation `QF_NRA` / `QF_LRA` obligations supporting [MEDIAL_AXIS_PRUNING_2026-12.md](../../docs/research/MEDIAL_AXIS_PRUNING_2026-12.md) (11 `UNSAT` + 31 `SAT` = 42 obligations across six families; every `UNSAT` theorem has a `SAT` non-vacuity check and controlled `__control_*` mutant). Pinned to `z3-solver==4.15.4.0` (`pip install --require-hashes -r tools/Z3Pilot/requirements.txt`) and executed automatically by `.github/workflows/z3-pilot.yml` via the fast `test_*.py` glob (~`0.51 s` solver, `1.03 s` unittest); `--witnesses` emits 20 exact rational assignments for procedural C# fixture generation and skips/reports any `z3.unknown` result on `stderr` rather than treating it as `sat` (e.g., if run on other solver versions).
+Pre-implementation `QF_NRA` / `QF_LRA` obligations supporting [MEDIAL_AXIS_PRUNING_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/MEDIAL_AXIS_PRUNING_2026-12.md) (11 `UNSAT` + 31 `SAT` = 42 obligations across six families; every `UNSAT` theorem has a `SAT` non-vacuity check and controlled `__control_*` mutant). Pinned to `z3-solver==4.15.4.0` (`pip install --require-hashes -r tools/Z3Pilot/requirements.txt`) and executed automatically by `.github/workflows/z3-pilot.yml` via the fast `test_*.py` glob (~`0.51 s` solver, `1.03 s` unittest); `--witnesses` emits 20 exact rational assignments for procedural C# fixture generation and skips/reports any `z3.unknown` result on `stderr` rather than treating it as `sat` (e.g., if run on other solver versions).
 
 * **Classical counterexamples (`6 SAT`).** Concrete witnesses show branch length keeps `h <= delta` needle spikes while dropping `6 x 5/8` thick stubs; `lambda`-MA erases long thin `3.5*delta` ribs while keeping noise bump roots on thick slabs; `theta`-SMA keeps sharp needle spikes while dropping `90 deg` fillets; SAT at scale `s = 47/32 <= 1.5` swallows `4 x 3` 3D fins on a `R = 13` body; unnormalized volume flips under `2x` scaling; unweighted vertex counts invert branch order under `2x` mesh refinement.
 * **Desk-note refutations (`1 UNSAT + 5 SAT`).** Proves raw FT-inverse Voronoi volume conflates a `h <= delta` bump with `Theta(T)` slab thickness, while naive threshold `d <= delta` prunes `3*delta` 2D square ribs and universally prunes **all** `3*delta` 3D circular/square tubes of any length (`UNSAT`, paired with non-vacuity + `t >= 5*delta` control).
