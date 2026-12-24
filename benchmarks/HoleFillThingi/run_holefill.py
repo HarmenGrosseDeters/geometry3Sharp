@@ -1002,9 +1002,17 @@ def _load_raw_file_map(raw_tsv):
     fmap = {}
     with open(raw_tsv, "r", encoding="utf-8") as f:
         for ln in f:
-            parts = ln.strip().split("\t")
+            ln = ln.strip()
+            if not ln:
+                continue
+            parts = ln.split("\t")
             if len(parts) == 2:
                 fmap[parts[0]] = parts[1]
+            elif len(parts) == 1:
+                base = os.path.basename(parts[0])
+                fid = os.path.splitext(base)[0]
+                if fid.isdigit():
+                    fmap[fid] = parts[0]
     return fmap
 
 
