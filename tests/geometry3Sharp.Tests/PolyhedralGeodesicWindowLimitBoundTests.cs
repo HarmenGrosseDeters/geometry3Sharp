@@ -6,7 +6,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The keep test of GEODESICS.md A.11 (#1966) at its boundary, and why each of its terms is needed: (d + xi + X) (1 + 8 Eps) &lt; K.
+    /// The keep test of GEODESICS_PROOFS.md A.11 (#1966) at its boundary, and why each of its terms is needed: (d + xi + X) (1 + 8 Eps) &lt; K.
     /// The runs here turn the chord rule (#2208) off, so the keep test alone decides; PolyhedralGeodesicChordBoundTests has the two together.
     /// </summary>
     public class PolyhedralGeodesicWindowLimitBoundTests
@@ -59,7 +59,7 @@ namespace geometry3Sharp.Tests
         }
 
         // X takes the windows' covers too: at a stop right after the source's emission no vertex has more than cEps (the edges from the source),
-        // while each emission window carries PinSlack cEps in its cover (GEODESICS.md A.7 (d))
+        // while each emission window carries PinSlack cEps in its cover (GEODESICS_PROOFS.md A.7 (d))
         [Fact]
         public void StopMaxXi_IncludesTheWindowsCovers()
         {

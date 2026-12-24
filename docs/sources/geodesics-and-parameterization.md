@@ -6,7 +6,7 @@ Back to [Sources Index](../SOURCES.md) · [sources/README.md](README.md)
 
 ## Certified exact geodesic distance (`ExactMeshGeodesicDistance`, internal test oracle)
 
-Implemented from the papers and the own claims of [docs/design/GEODESICS.md](../design/GEODESICS.md) (Appendix A); no code
+Implemented from the papers and the own claims of [docs/design/GEODESICS_PROOFS.md](../design/GEODESICS_PROOFS.md); no code
 taken over (Kirsanov's `geodesic`, geometry-central, CGAL were not read for this class; Kirsanov's code was read and ported later for the second attempt below).
 
 | Part | Source |
@@ -22,14 +22,14 @@ taken over (Kirsanov's `geodesic`, geometry-central, CGAL were not read for this
 
 ## Polyhedral geodesic distance in plain doubles (`PolyhedralGeodesicDistance`, public, uncertified)
 
-Implemented from the papers and the own claims of [docs/design/GEODESICS.md](../design/GEODESICS.md) (section 6e, Appendix A.6 and
+Implemented from the papers and the own claims of [GEODESICS_PROOFS.md](../design/GEODESICS_PROOFS.md) (Appendix A.6 and
 A.7); no code taken over. No ICH (Xin and Wang) and no VTP filter is used; the certified oracle is the test reference.
 
 | Part | Source |
 |---|---|
 | Window propagation, pseudo-sources, the priority queue by window distance | J. S. B. Mitchell, D. M. Mount, C. H. Papadimitriou, *The discrete geodesic problem*, SIAM J. Comput. 16(4), 1987; V. Surazhsky, T. Surazhsky, D. Kirsanov, S. J. Gortler, H. Hoppe, *Fast exact and approximate geodesics on meshes*, ACM TOG 24(3), 2005 (as for the oracle above) |
 | The accumulated error of a window and merging of windows of one source within a tolerance | Surazhsky et al. 2005 (approximate variant), restated in own terms (A.7) |
-| The per-hop position model (`HopError`, the emission's and the collapse's position errors, the placement of a vertex by `Place`; GEODESICS.md A.10, #1965) | N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002 (the standard model, gamma_n, 2.2 and 3.1); C. F. Dunkl, K. S. Williams, *A simple norm inequality*, Amer. Math. Monthly 71(1), 53-54, 1964 (|x/|x| - y/|y|| <= 4 |x - y| / (|x| + |y|) in a normed space; the constant 2 in an inner-product space, as used, is the standard sharpening, checked against exact arithmetic in `PolyhedralGeodesicBoundTests`). The derivation is own |
+| The per-hop position model (`HopError`, the emission's and the collapse's position errors, the placement of a vertex by `Place`; GEODESICS_PROOFS.md A.10, #1965) | N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002 (the standard model, gamma_n, 2.2 and 3.1); C. F. Dunkl, K. S. Williams, *A simple norm inequality*, Amer. Math. Monthly 71(1), 53-54, 1964 (|x/|x| - y/|y|| <= 4 |x - y| / (|x| + |y|) in a normed space; the constant 2 in an inner-product space, as used, is the standard sharpening, checked against exact arithmetic in `PolyhedralGeodesicBoundTests`). The derivation is own |
 | Exactly flat vertices emit nothing; the ray through them is carried by the closed clips; the straight-fold and coplanar-fan test | own (A.5, A.6; the test is the oracle's `IsExactlyFlat`) |
 | Realisability and coverage of the windows, the margins, snapping of a clip end to a vertex, the pruning with errors | own (A.7) |
 | Exact subtraction of the local frame origin when an axis is within a factor of two (#2134) | P. H. Sterbenz, *Floating-Point Computation*, Prentice-Hall, 1974, p. 138 (Sterbenz's lemma). The choice of frame and the edge-side index that groups the existing dominance checks are repository implementations |
@@ -41,7 +41,7 @@ A.7); no code taken over. No ICH (Xin and Wang) and no VTP filter is used; the c
 | Part | Source |
 |---|---|
 | The candidate (`mesh_ops/PolyhedralGeodesicMmp.cs`): interval lists on the edges in about 106 bits | Ported and changed: D. Kirsanov, *Exact geodesic for triangular meshes*, MIT License, Copyright (C) 2008 Danil Kirsanov, files `geodesic_algorithm_exact.h` and `geodesic_algorithm_exact_elements.h` as distributed with [pygeodesic 0.1.11](https://github.com/mhogg/pygeodesic) (notice in the file and in `THIRD-PARTY-NOTICES.txt`); method: MMP 1987, Surazhsky et al. 2005 |
-| The two bounds that prove it (`mesh_ops/PolyhedralGeodesicCheck.cs`), the closed form of the largest violation in a triangle | own ([GEODESICS.md A.13](../design/GEODESICS.md#a13-a-second-attempt-with-proven-bounds-3387)); two web searches on 2026-12-22 found no earlier description of such a check for polyhedral distances |
+| The two bounds that prove it (`mesh_ops/PolyhedralGeodesicCheck.cs`), the closed form of the largest violation in a triangle | own ([GEODESICS_PROOFS.md A.13](../design/GEODESICS_PROOFS.md#a13-a-second-attempt-with-proven-bounds-3387)); two web searches on 2026-12-22 found no earlier description of such a check for polyhedral distances |
 
 ## Intrinsic triangulations and geodesics (`IntrinsicTriangulation`, `VectorHeatMethod`, `MeshGeodesicDistance`)
 
