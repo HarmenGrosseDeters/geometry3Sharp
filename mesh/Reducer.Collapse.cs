@@ -371,7 +371,7 @@ namespace g3
                 }
             }
             // (a whole part on the other side of the surface leaves no crossing)
-            if (partOfTri != null && (collapse_jumps_part(a, b, vNewPos) || (twinEdge >= 0 && collapse_jumps_part(ta, tb, vNewPos)))) {
+            if (parts != null && (collapse_jumps_part(a, b, vNewPos) || (twinEdge >= 0 && collapse_jumps_part(ta, tb, vNewPos)))) {
                 PartJumpsRefused++;
                 retVal = ProcessResult.Ignored_CreatesIntersection;
                 goto skip_to_end;
@@ -452,10 +452,10 @@ namespace g3
                     } else
                         update_triangle_grid(iKeep);
                 }
-                if (partOfTri != null) {
-                    update_parts(iKeep, t0, t1);
+                if (parts != null) {
+                    parts.AfterCollapse(iKeep, t0, t1);
                     if (twinEdge >= 0)
-                        update_parts(pairKeep2, tT0, tT1);
+                        parts.AfterCollapse(pairKeep2, tT0, tT1);
                 }
                 if (constraints != null) {
                     constraints.ClearEdgeConstraint(edgeID);

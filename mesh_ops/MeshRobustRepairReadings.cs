@@ -95,6 +95,7 @@ namespace gs
             c.MarkLostSurface = MarkLostSurface;
             c.MeasureAddedSurface = MeasureAddedSurface;
             c.RepairLostSurface = RepairLostSurface;     // (its attempts run once, on the reading that is taken)
+            c.ResolveLostParts = ResolveLostParts;
             c.FullReading = true;
             c.readings = null;
             return c;

@@ -700,6 +700,11 @@ uses the axes of the records alone (`MeetsWide`): with those of the taken triang
 out. A needle lower than 2^-20 of the target is measured as its longest side, with its height added. The radii of the lost records are widened by that height for it, so that a tip near a record is measured where its longest side is not. A round that ends at its limit but leaves
 fewer defects is followed by the next one, each with its own budget.
 
+**The list of records is a tree (#3697).** A turned solid leaves thousands of records, and every triangle of the surface and every part of it scanned them
+all. `NearList` keeps their boxes in a `TriangleBoxTree` and stops at the first record that is near. A part asks only the records that its whole triangle
+is near (`NearPart`), as before, so every answer, and so every repair, is the same. It saves 2 to 7 of 30 s in the slowest repair known; most of the rest is
+the edits themselves.
+
 **What it does not promise.** A vertex can now travel farther than the bound along the surface (at most one bound per round and record); the
 Hausdorff distance is what is bounded, as the class comment has always said. S0 is measured within the component, so a surface that moved onto
 another component does not count as close. A component is what hangs together by its vertices, so a tiny shell that

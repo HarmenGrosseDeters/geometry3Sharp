@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
+using gs;
 using Xunit;
 using Edit = g3.MeshRoundingRepair.ScriptEdit;
 using Kind = g3.MeshRoundingRepair.ScriptKind;
@@ -125,6 +126,33 @@ namespace geometry3Sharp.Tests
                 Assert.True(r.PartJumpsRefused > 0);
                 Assert.True(start.IsSameMesh(kept, true, Epsilon: 0), s.Name);
             }
+        }
+
+        // a ball with that many vertices inside the solid of Fan(-Depth), its top poking out into the dent
+        static DMesh3 DentedWithBall(int vertices)
+        {
+            var sphere = new Sphere3Generator_NormalizedCube { Radius = 0.4, EdgeVertices = 13 }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(sphere).Apply();
+            var ball = new DMesh3(sphere, true);
+            while (ball.VertexCount < vertices)
+                Assert.Equal(MeshResult.Ok, ball.SplitEdge(ball.EdgeIndices().First(), out _));
+            Assert.Equal(vertices, ball.VertexCount);
+            MeshTransforms.Translate(ball, new Vector3d(0.01, 0.02, -0.6));
+            DMesh3 m = Fan(-Depth);
+            MeshEditor.Append(m, ball);
+            return m;
+        }
+
+        // #2359: a part above the limit of no_corner_stays is not judged, and that is known before a ray is cast for its corners
+        [Theory]
+        [InlineData(999, true)] [InlineData(1000, true)] [InlineData(1001, false)] [InlineData(3000, false)]
+        public void ThePartsSizeIsKnownBeforeItsCornersAreJudged(int vertices, bool judged)
+        {
+            var edit = new Edit { Kind = Kind.Move, A = 5, P = Vector3d.Zero };
+            MeshRoundingRepair r = Apply(DentedWithBall(vertices), edit, false);
+            Assert.Equal(judged, r.CornersJudged > 0);
+            Assert.Equal(judged, r.PartJumpsRefused > 0);
+            Assert.Equal(!judged, r.ScriptAccepted[0]);
         }
 
         static MeshRoundingRepair Apply(DMesh3 mesh, Edit edit, bool allow)

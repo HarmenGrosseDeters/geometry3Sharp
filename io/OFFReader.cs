@@ -10,7 +10,7 @@ using System.Threading;
 namespace g3
 {
 	//
-	// Parse ascii OFF mesh format, into one mesh. Polygons are fan-triangulated, vertex colors are ignored.
+	// Parse ascii OFF mesh format, into one mesh. Polygons are fan-triangulated, one with an inward corner by ear clipping, vertex colors are ignored.
 	// https://en.wikipedia.org/wiki/OFF_(file_format)
 	// Internal; use StandardMeshReader with a .off file.
 	// 
@@ -141,7 +141,7 @@ namespace g3
                         || nV < 3 || nV > tokens.Length - 1 )      // (not nV + 1: overflows for nV = int.MaxValue)
                     return new IOReadResult(IOCode.FileParsingError, "OFF line " + nLines + ": invalid face line: " + line);
 
-                // polygons with more than 3 vertices are triangulated as a fan
+                // polygons with more than 3 vertices are triangulated as a fan, one with an inward corner by ears
                 int[] poly = new int[nV];
                 for (int j = 0; j < nV; ++j) {
                     if (int.TryParse(tokens[j + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out poly[j]) == false)
@@ -150,8 +150,23 @@ namespace g3
                         return new IOReadResult(IOCode.FileParsingError, string.Format(
                             "OFF line {0}: a face uses vertex {1}, the file has {2} vertices", nLines, poly[j], nVertexCount));
                 }
-                for (int j = 1; j + 1 < nV; ++j) {
-                    triangles.Add(poly[0]); triangles.Add(poly[j]); triangles.Add(poly[j + 1]);
+                List<Index3i> ears = null;
+                if (nV > 3) {
+                    var corners = new Vector3d[nV];
+                    for (int j = 0; j < nV; ++j)
+                        corners[j] = new Vector3d(vertices[3 * poly[j]], vertices[3 * poly[j] + 1], vertices[3 * poly[j] + 2]);
+                    ears = PolygonTriangles.Ears(corners, out bool overlaps);
+                    if (overlaps)
+                        emit_warning("OFF face with an inward corner could not be split (line " + nLines + "): its triangles overlap");
+                }
+                if (ears != null) {
+                    foreach (Index3i t in ears) {
+                        triangles.Add(poly[t.a]); triangles.Add(poly[t.b]); triangles.Add(poly[t.c]);
+                    }
+                } else {
+                    for (int j = 1; j + 1 < nV; ++j) {
+                        triangles.Add(poly[0]); triangles.Add(poly[j]); triangles.Add(poly[j + 1]);
+                    }
                 }
                 ti++;
             }
