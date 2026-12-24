@@ -60,7 +60,7 @@ namespace gs
                     DoubledParts parts = DoubledParts.Find(given[i], DoubledMaxOpenShare);
                     if (parts == null)
                         continue;
-                    d = new SolidBooleanDoubledInput { Parts = parts.Parts, OpenParts = parts.Open, NestedParts = parts.Nested, Triangles = parts.Drop.Count, Volume = parts.Volume, ReadOneSide = oneSide };
+                    d = entryOf(i, parts, oneSide);
                     if (oneSide) {
                         copy = parts.OneSide(given[i]);
                         RepairOnRefusalCache?.AddOneSide(given[i], copy, d);
@@ -105,8 +105,30 @@ namespace gs
             route = new List<SolidBooleanRouteStep>();
             Report = new SolidBooleanReport { Route = route };
             resetRemediationContext();
-            return fail(PipelineStatus.DoubledInput, "input " + found[0].Index + " has " + doubledText(found[0]) + (found.Count > 1 ? " (and " + (found.Count - 1) + " more input(s))" : "")
-                + ": the winding number of both sides is 0, so the boolean would take the part as empty (DoubledPartsMode)", total);
+            return fail(PipelineStatus.DoubledInput, doubledError(found), total);
+        }
+
+        // (Diagnose: which inputs, nothing is read)
+        List<SolidBooleanDoubledInput> findDoubled()
+        {
+            var found = new List<SolidBooleanDoubledInput>();
+            for (int i = 0; i < Inputs.Count && !Cancellation.IsCancellationRequested; ++i) {
+                DoubledParts parts = statedSheet(i) ? null : DoubledParts.Find(Inputs[i], DoubledMaxOpenShare);
+                if (parts != null)
+                    found.Add(entryOf(i, parts, false));
+            }
+            return found;
+        }
+
+        static SolidBooleanDoubledInput entryOf(int i, DoubledParts parts, bool oneSide)
+        {
+            return new SolidBooleanDoubledInput { Index = i, Parts = parts.Parts, OpenParts = parts.Open, NestedParts = parts.Nested, Triangles = parts.Drop.Count, Volume = parts.Volume, ReadOneSide = oneSide };
+        }
+
+        static string doubledError(List<SolidBooleanDoubledInput> found)
+        {
+            return "input " + found[0].Index + " has " + doubledText(found[0]) + (found.Count > 1 ? " (and " + (found.Count - 1) + " more input(s))" : "")
+                + ": the winding number of both sides is 0, so the boolean would take the part as empty (DoubledPartsMode)";
         }
 
         static string doubledText(SolidBooleanDoubledInput d)

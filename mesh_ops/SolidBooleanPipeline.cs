@@ -1652,6 +1652,15 @@ namespace gs
                 }
             }
 
+            // 6. Solids stored with both sides of every triangle (DoubledPartsMode)
+            Report.DoubledInputs = findDoubled();
+            if (DoubledPartsMode == DoubledPartsModes.Refuse && Report.DoubledInputs.Count > 0) {
+                fail(PipelineStatus.DoubledInput, doubledError(Report.DoubledInputs), total);
+                Report.ResultKind = SolidBooleanResultKind.None;
+                populateRemediations();
+                return false;
+            }
+
             Status = PipelineStatus.Success;
             Report.ResultKind = SolidBooleanResultKind.None;
             Report.TotalMilliseconds = total.ElapsedMilliseconds;
