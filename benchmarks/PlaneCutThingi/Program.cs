@@ -40,14 +40,18 @@ static class PlaneCutThingi
         var cells = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var bad = new List<string>();
         var times = new Dictionary<string, List<double>> { ["plain"] = new(), ["solid"] = new() };
-        int exact = 0, contacts = 0, done = 0;
+        int exact = 0, contacts = 0, done = 0, marked = 0;
+        var unmarked = new List<string>();
         foreach (Plane p in Planes(mesh, planes, 11)) {
             if (watch.Elapsed.TotalSeconds > budget) { row["truncated"] = true; break; }
             ++done;
             var t = Stopwatch.StartNew();
-            DMesh3 plain = Plain(mesh, p.O, p.N);
+            DMesh3 plain = Plain(mesh, p.O, p.N, out Defects marks);
             times["plain"].Add(t.Elapsed.TotalMilliseconds);
-            Count("plain", p.Kind, plain == null ? "refused" : judge.Half(plain, p.O, p.N));
+            string half = plain == null ? "refused" : judge.Half(plain, p.O, p.N);
+            Count("plain", p.Kind, half != "" && plain != null && marks != Defects.None ? "marked" : half);
+            if (half == "" && marks != Defects.None) ++marked;       // (right for the judge, eg parts that only touch)
+            if (half != "" && plain != null && marks == Defects.None && unmarked.Count < 20) unmarked.Add(p.Kind + " " + (done - 1) + ": " + half);
             t.Restart();
             var cut = new SolidPlaneCut(mesh, p.O, p.N);
             string verdict = "";
@@ -60,22 +64,30 @@ static class PlaneCutThingi
         }
         void Count(string arm, string kind, string verdict)
         {
-            string word = verdict == "" ? "right" : verdict.StartsWith("refused") ? "refused" : "wrong";
+            string word = verdict == "" ? "right" : verdict.StartsWith("refused") ? "refused" : verdict == "marked" ? "marked" : "wrong";
             string key = arm + " " + kind + " " + word;
             cells[key] = cells.GetValueOrDefault(key) + 1;
             if (word != "right" && arm == "solid" && bad.Count < 20) bad.Add(kind + " " + (done - 1) + ": " + verdict);
         }
-        row["cuts"] = done; row["cells"] = cells; row["bad"] = bad; row["exact"] = exact; row["contacts"] = contacts;
+        row["cuts"] = done; row["cells"] = cells; row["bad"] = bad; row["plain_unmarked"] = unmarked; row["plain_right_marked"] = marked; row["exact"] = exact; row["contacts"] = contacts;
         foreach (var kv in times)
             if (kv.Value.Count > 0) { kv.Value.Sort(); row[kv.Key + "_ms"] = Math.Round(kv.Value[kv.Value.Count / 2], 1); row[kv.Key + "_max_ms"] = Math.Round(kv.Value[^1], 1); }
         return row;
     }
 
-    static DMesh3 Plain(DMesh3 mesh, Vector3d o, Vector3d n)
+    static DMesh3 Plain(DMesh3 mesh, Vector3d o, Vector3d n) => Plain(mesh, o, n, out _);
+
+    // marks: what the cut itself says is not clean in a half that it does not refuse
+    static DMesh3 Plain(DMesh3 mesh, Vector3d o, Vector3d n, out Defects marks)
     {
+        marks = Defects.None;
         var copy = new DMesh3(mesh);
         var cut = new MeshPlaneCut(copy, o, n);
-        try { return cut.Cut() && !cut.CutLoopsFailed && !cut.FoundOpenSpans && cut.FillHoles() ? new DMesh3(copy, true) : null; } catch (Exception) { return null; }
+        try {
+            if (!cut.Cut() || cut.CutLoopsFailed || cut.FoundOpenSpans || !cut.FillHoles()) return null;
+            marks = cut.CutDefects;
+            return new DMesh3(copy, true);
+        } catch (Exception) { return null; }
     }
 
     sealed class Judge

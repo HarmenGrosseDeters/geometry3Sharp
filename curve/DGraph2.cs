@@ -325,6 +325,18 @@ namespace g3
         }
 
 
+        // moves the vertex that SplitEdge put at the middle of the edge (ends.a, ends.b) to pos; its colour follows the place along the edge
+        internal void SetSplitVertex(int vid, Vector2d pos, Index2i ends)
+        {
+            SetVertex(vid, pos);
+            if (!HasVertexColors)
+                return;
+            Vector2d a = GetVertex(ends.a), ab = GetVertex(ends.b) - a;
+            double len = ab.LengthSquared;
+            float t = len > 0 ? (float)MathUtil.Clamp((pos - a).Dot(ab) / len, 0, 1) : 0.5f;
+            SetVertexColor(vid, (1 - t) * GetVertexColor(ends.a) + t * GetVertexColor(ends.b));
+        }
+
         protected override void subclass_validity_checks(Action<bool> CheckOrFailF)
         {
             foreach (int vID in VertexIndices()) {

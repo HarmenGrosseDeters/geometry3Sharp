@@ -359,6 +359,8 @@ namespace geometry3Sharp.Tests
         // a cut through the tip of a cavity makes Compute() move the seeds; seeds near each other, or far away and side by
         // side, must not turn that small move into a cut in another place
         [Theory]
+        [InlineData(1e-2, 0)]    // a factor between 1e-3 and 1: one factor for all seeds
+        [InlineData(1e-3, 0)]
         [InlineData(1e-6, 0)]
         [InlineData(1e-9, 0)]
         [InlineData(1e-15, 0)]
@@ -494,6 +496,27 @@ namespace geometry3Sharp.Tests
             Assert.False(f.JoinedAsGiven);
             Assert.True(f.SeedsMoved);
             Assert.Equal(24, f.Pieces.Count);
+        }
+
+        // a seed almost on one of a circle's seeds: only these two are held back when the seeds are moved. With all seeds
+        // held back the moved cells were the cells as given, shifted, and both retries ran for a minute and failed (#3586)
+        [Theory]
+        [InlineData(7e-12)]
+        [InlineData(1e-9)]
+        public void ANearlyRepeatedSeedOnACircle_DoesNotHoldTheOthersBack(double gap)
+        {
+            var u = new Vector3d(1, 0, 0);
+            var w = u.UnitCross(new Vector3d(0, .1, 1));
+            var seeds = Enumerable.Range(0, 24).Select(i =>
+                .3 * (Math.Cos(Math.PI * i / 12) * u + Math.Sin(Math.PI * i / 12) * w)).ToList();
+            var random = new Random(1);
+            seeds.Add(seeds[random.Next(24)]
+                + gap * new Vector3d(random.NextDouble() - .5, random.NextDouble() - .5, random.NextDouble() - .5).Normalized);
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var f = Run(box, seeds);
+            CheckPieces(box, f, 1e-5, 1e-5);
+            Assert.True(f.SeedsMoved);
+            Assert.Equal(25, f.Pieces.Count);
         }
 
         [Fact]

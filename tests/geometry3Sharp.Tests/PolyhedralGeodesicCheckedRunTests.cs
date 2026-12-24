@@ -343,9 +343,10 @@ namespace geometry3Sharp.Tests
             for (int j = 0; j < 4; ++j) for (int i = 0; i + 1 < n; ++i) { int a = j * n + i; m.AppendTriangle(a, a + 1, a + n + 1); m.AppendTriangle(a, a + n + 1, a + n); }
             return m;
         }
-        static void SameBits(PolyhedralGeodesicDistance a, PolyhedralGeodesicDistance b)
+        static void SameBits(PolyhedralGeodesicDistance a, PolyhedralGeodesicDistance b, bool smallerError = false)
         {
-            Assert.Equal(a.Status, b.Status); Assert.Equal(a.NearestSource, b.NearestSource); Assert.Equal(BitConverter.DoubleToInt64Bits(a.MaxErrorBound), BitConverter.DoubleToInt64Bits(b.MaxErrorBound));
+            Assert.Equal(a.Status, b.Status); Assert.Equal(a.NearestSource, b.NearestSource);
+            if (smallerError) Assert.InRange(b.MaxErrorBound, 0, a.MaxErrorBound); else Assert.Equal(BitConverter.DoubleToInt64Bits(a.MaxErrorBound), BitConverter.DoubleToInt64Bits(b.MaxErrorBound));
             Assert.Equal(a.Distance.Select(BitConverter.DoubleToInt64Bits), b.Distance.Select(BitConverter.DoubleToInt64Bits));
         }
 
@@ -357,7 +358,7 @@ namespace geometry3Sharp.Tests
                 var a = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; if (a.Compute(new[] { s }) != Ok) continue;
                 var b = new PolyhedralGeodesicDistance(m); b.Compute(new[] { s });
                 Assert.False(b.Proven); Assert.False(b.FirstRunReplaced); Assert.True(b.SecondWork > 0); Assert.True(b.LastCheck.Bounded);
-                SameBits(a, b); ++asked;
+                SameBits(a, b, true); ++asked;       // (the check can show a smaller error, #3626)
                 int far = m.VertexIndices().OrderByDescending(v => a.Distance[v]).First();
                 PolyhedralGeodesicPath p = a.TracePath(far), q = b.TracePath(far);
                 Assert.Equal(PolyhedralGeodesicPathStatus.Ok, q.Status); Assert.Equal(p.Points, q.Points);

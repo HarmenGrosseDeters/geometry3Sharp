@@ -6,7 +6,7 @@ Follow [AGENTS.md](../AGENTS.md), which summarizes the rules of [CLAUDE.md](../C
 The rules that matter most:
 - Everything is in English: answers to the user, messages between sessions, code, comments, commits, PRs and docs.
 - Tests that fail on the old code; no numbers without the command that produced them.
-- Run the local CI steps from CLAUDE.md before every push.
+- Before every push, run the checks of CLAUDE.md, "Before every push" (affected tests only).
 - Upstream 1.0.324 API compatibility.
 - No mesh files in the repository; no GPL sources.
 - Never read or port Triangle / Triangle.NET code or the owner's existing quadtree (clean room).

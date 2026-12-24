@@ -13,7 +13,7 @@ namespace gs
     ///   - degenerate triangles (collapse needles onto a corner or the end that keeps the volume, bounded by MaxCollapseDisplacement and by the
     ///     volume guard below; flip caps and non-collapsible needles only when the new diagonal's midpoint stays within MaxCollapseDisplacement
     ///     of the old triangle pair and the flip fits in the same per-component volume budget)
-    ///   - folded edges (flip, only if it reduces the local fold count)
+    ///   - folded edges (flip, only if it reduces the local fold count; the sharp edge of a thin wedge or gap is no fold and stays)
     ///   - bowtie vertices
     ///   - inside-out closed components that are not cavities of another component
     /// Self-intersections are not handled, and holes are not filled (it does not close a mesh).
@@ -268,7 +268,7 @@ namespace gs
                     continue;
                 if (Mesh.GetTriNormal(et.a).Dot(Mesh.GetTriNormal(et.b)) >= foldCos)
                     continue;
-                if (try_flip(eid, false))
+                if (is_sharp_edge(et.a, et.b) == false && try_flip(eid, false))
                     nFixed++;
             }
             FixedFolds += nFixed;
@@ -352,6 +352,36 @@ namespace gs
         }
 
 
+        // Is the fold between triangles t0 and t1 the sharp edge of a thin wedge (or of a thin gap), and no fault of the surface? Where a triangle is turned over, the
+        // surface runs forth, back and forth again: it is folded against its other neighbours too, and the folds bend both ways. Along the edge of a wedge they all
+        // bend the same way, and a flip there cuts the wedge off and leaves a small wall. A fold flatter than sqrt(areaEps) bends neither way
+        bool is_sharp_edge(int t0, int t1)
+        {
+            int bends = 0;
+            Index3i e0 = Mesh.GetTriEdges(t0), e1 = Mesh.GetTriEdges(t1);
+            for (int j = 0; j < 6; ++j) {
+                int eid = j < 3 ? e0[j] : e1[j - 3];
+                if (is_fold(eid, 0) == false)       // (turned by more than 90 degrees: the second fold can be a blunter one)
+                    continue;
+                int bend = fold_bend(eid);
+                if (bend == 0 || bends * bend < 0)
+                    return false;
+                bends = bend;
+            }
+            return true;
+        }
+
+        // 1: the triangles of the edge enclose material (a wedge), -1: they enclose a gap, 0: flat, no nearer to one than to the other
+        int fold_bend(int eid)
+        {
+            Index2i et = Mesh.GetEdgeT(eid), ov = Mesh.GetEdgeOpposingV(eid);
+            Vector3d p = Mesh.GetVertex(Mesh.GetEdgeV(eid).a);
+            // (the height of each opposite corner over the plane of the other triangle: the smaller one counts)
+            double h0 = Mesh.GetTriNormal(et.a).Dot(Mesh.GetVertex(ov.b) - p), h1 = Mesh.GetTriNormal(et.b).Dot(Mesh.GetVertex(ov.a) - p);
+            double h = Math.Abs(h0) < Math.Abs(h1) ? h0 : h1;
+            return Math.Abs(h) <= Math.Sqrt(areaEps) ? 0 : h < 0 ? 1 : -1;
+        }
+
         // number of folded edges among the edges of triangles t0 and t1
         int local_folds(int t0, int t1)
         {
@@ -360,15 +390,17 @@ namespace gs
             for (int j = 0; j < 3; ++j) { edges.Add(e0[j]); edges.Add(e1[j]); }
             int n = 0;
             foreach (int eid in edges) {
-                Index2i et = Mesh.GetEdgeT(eid);
-                if (et.b == DMesh3.InvalidID)
-                    continue;
-                if (Mesh.GetTriArea(et.a) < areaEps || Mesh.GetTriArea(et.b) < areaEps)
-                    continue;
-                if (Mesh.GetTriNormal(et.a).Dot(Mesh.GetTriNormal(et.b)) < foldCos)
+                if (is_fold(eid, foldCos))
                     n++;
             }
             return n;
+        }
+
+        bool is_fold(int eid, double cos)
+        {
+            Index2i et = Mesh.GetEdgeT(eid);
+            return et.b != DMesh3.InvalidID && !(Mesh.GetTriArea(et.a) < areaEps) && !(Mesh.GetTriArea(et.b) < areaEps)
+                && Mesh.GetTriNormal(et.a).Dot(Mesh.GetTriNormal(et.b)) < cos;
         }
 
 
@@ -787,6 +819,7 @@ namespace gs
                     if (2 * votes > samples.Count)
                         (nestedIn ?? (nestedIn = new List<int>())).Add(j);
                 }
+                bool inOpenBody = false;      // (counted in the sum already)
                 if (nonzero) {
                     // (the sum of the signs of the enclosing shells: the winding number around the component as given; a component of volume 0 has no inside)
                     // (a cavity that pokes out of the box of the container it meets is no candidate above, and in another frame it would be: the same
@@ -799,10 +832,22 @@ namespace gs
                         foreach (int j in nestedIn)
                             around += signs[j];
                     bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
-                    // (#3513) the inward shell around an outward one can be the wall of a hollow in a nearly closed open body, which no closed component shows: then it is
-                    // no inverted body, and what lies in the hollow is solid (as below, this only takes a flag back)
-                    if (flag && inverted[i] == false && nestedIn.Any(j => inverted[j] && openBodies.Encloses(closed[j], vols[j], volAreas[j].y)))
-                        continue;
+                    // (#3513) an inward shell around this one can be the wall of a hollow in a nearly closed open body, which no closed component shows: then it is no inverted
+                    // body, and each such open body counts as one more outward shell around. (Asked at those walls and at an inward shell itself; not at an outward one: a body near the
+                    // opening is hardly enclosed. It takes a flag back, and sets one only for the hollow of an inside-out body in that hollow: around is below -1 there)
+                    if ((flag || signs[i] > 0 && around < -1) && nestedIn != null) {
+                        var openAround = new HashSet<int>();
+                        foreach (int j in nestedIn)
+                            if (inverted[j])
+                                openAround.UnionWith(openBodies.Enclosing(closed[j], vols[j], volAreas[j].y));
+                        if (openAround.Count > 0) {
+                            if (inverted[i])
+                                openAround.UnionWith(openBodies.Enclosing(closed[i], vols[i], volAreas[i].y));
+                            around += openAround.Count;
+                            flag = inverted[i] ? around != 1 : around == -1;
+                            inOpenBody = true;
+                        }
+                    }
                     if (flag == false)
                         continue;
                 } else {
@@ -812,7 +857,7 @@ namespace gs
                 }
                 // an inside-out shell that the closed components leave flagged may be the cavity of a nearly
                 // closed open body: only that can take the flag back (never set one)
-                if (inverted[i] && openBodies.Encloses(closed[i], vols[i], volAreas[i].y))
+                if (inverted[i] && inOpenBody == false && openBodies.Encloses(closed[i], vols[i], volAreas[i].y))
                     continue;
                 // nested only if the surfaces do not meet: crossing components (their interiors overlap, neither
                 // encloses the other) have no nesting and keep their orientation. (Tested only for a component that
@@ -1561,8 +1606,15 @@ namespace gs
             // or bowl around it (about 0.5 and below) does not. Only those whose box contains comp's are tested.
             public bool Encloses(int[] comp, double vol, double area, bool inverted = true, double minWinding = 0.75)
             {
+                return (Enclosing(comp, vol, area, inverted, minWinding).Count % 2) == 1;
+            }
+
+            // those that enclose it, by the same test
+            public List<int> Enclosing(int[] comp, double vol, double area, bool inverted = true, double minWinding = 0.75)
+            {
+                var enclosing = new List<int>();
                 if (open.Count == 0)
-                    return false;
+                    return enclosing;
                 if (boxes == null) {
                     boxes = new AxisAlignedBox3d[open.Count];
                     trees = new DMeshAABBTree3[open.Count];
@@ -1574,7 +1626,6 @@ namespace gs
                 var box = AxisAlignedBox3d.Empty;
                 foreach (int t in comp) box.Contain(mesh.GetTriBounds(t));
                 List<Vector3d> samples = null;
-                int n = 0;
                 for (int j = 0; j < open.Count; ++j) {
                     if (boxes[j].Contains(box) == false)
                         continue;
@@ -1583,9 +1634,10 @@ namespace gs
                     if (trees[j] == null)
                         trees[j] = new DMeshAABBTree3(new DSubmesh3(mesh, open[j]).SubMesh, true);
                     int votes = samples.Count(p => Math.Abs(trees[j].FastWindingNumber(p)) > minWinding);
-                    if (2 * votes > samples.Count) n++;
+                    if (2 * votes > samples.Count)
+                        enclosing.Add(j);
                 }
-                return (n % 2) == 1;
+                return enclosing;
             }
         }
 
