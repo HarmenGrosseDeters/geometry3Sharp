@@ -209,7 +209,9 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [QUAD_REMESHER_ALGORITHM.md](QUAD_REMESHER_ALGORITHM.md) | High-level algorithm of `QuadRemesher` (Q0–Q6: `CrossField`, `IntegrableFrames`, `PositionField`, extraction/repairs, `QuadFlowRepair`, `QuadHoleFill`, retry ladder, Thingi10K `#2535` limits) |
 | [QUAD_EXTRACTION_GUARANTEE.md](QUAD_EXTRACTION_GUARANTEE.md) | Quad extraction with a closure guarantee (#2338 R2): the embedded-graph invariant, a fallback extraction against a QEx-style integer-grid map extraction, upper bounds and recommendation (design, no code) |
 | [TMESH_BIMDF_QUAD.md](TMESH_BIMDF_QUAD.md) | Clean-room T-mesh / Bi-MDF pure-quad path (#2535, reflection Rank 1, papers only): staged architecture, `BiMdfQuantizer`, `TMeshTracer`, `TMeshQuadrangulator`, opt-in default-off API, kill rules, and 850-model Thingi10K census plan |
-| [GEODESICS.md](GEODESICS.md) | Geodesic distances with accuracy bounds (`PolyhedralGeodesicDistance`, exact oracle) |
+| [GEODESICS.md](GEODESICS.md) | Paper: geodesic distance on meshes (`PolyhedralGeodesicDistance`) |
+| [GEODESICS_PROOFS.md](GEODESICS_PROOFS.md) | The arguments behind the geodesic error bounds (A.1 to A.18) |
+| [GEODESICS_NOTES.md](GEODESICS_NOTES.md) | Geodesics: dead ends and traps |
 | [GRADE_LIMITED_GEODESICS.md](GRADE_LIMITED_GEODESICS.md) | Grade-limited geodesics on terrain meshes (#2971): anisotropic OUM vs grade-constrained visibility/switchback graphs vs grid A* + cached `MeshGeodesicPath` (study, docs only) |
 | [AFFINE_LOGMAP_GATE.md](AFFINE_LOGMAP_GATE.md) | Affine heat log map accuracy gate evaluation (closed) |
 | [FOLDOVER_FREE_MAPS.md](FOLDOVER_FREE_MAPS.md) | Fixed-boundary foldover-free UV untangling (`FoldoverFreeParameterization`) |
