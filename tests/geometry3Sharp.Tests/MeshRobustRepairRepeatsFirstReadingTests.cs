@@ -62,7 +62,7 @@ namespace geometry3Sharp.Tests
             return m.TriangleIndices().Select(t => {
                 Index3i v = m.GetTriangle(t);
                 string[] p = { m.GetVertex(v.a).ToString("R"), m.GetVertex(v.b).ToString("R"), m.GetVertex(v.c).ToString("R") };
-                int s = Array.IndexOf(p, p.Min(StringComparer.Ordinal));
+                int s = Array.IndexOf(p, p.OrderBy(x => x, StringComparer.Ordinal).First());
                 return p[s] + " | " + p[(s + 1) % 3] + " | " + p[(s + 2) % 3];
             }).OrderBy(s => s, StringComparer.Ordinal).ToList();
         }
