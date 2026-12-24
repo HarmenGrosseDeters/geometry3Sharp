@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using g3;
+using gs;
 using PrintPrep.Core.Checks;
 using PrintPrep.Core.Pipeline;
 using RepairDesktop.Core;
@@ -12,6 +13,8 @@ if (args.Length < 1)
     return 2;
 }
 
+const double MaxTimeoutSeconds = 4294967.0; // uint.MaxValue - 1 ms (CancellationTokenSource limit)
+
 string file = args[0];
 RepairMode mode = RepairMode.MeshRobustRepair;
 string? save3mf = null;
@@ -22,9 +25,11 @@ double timeoutSec = 0;
 
 for (int i = 1; i < args.Length; i++)
 {
-    switch (args[i])
+    string flag = args[i];
+    switch (flag)
     {
-        case "--mode" when i + 1 < args.Length:
+        case "--mode":
+            if (i + 1 >= args.Length) { Console.Error.WriteLine($"Missing value for {flag}."); return 2; }
             string m = args[++i];
             if (m.Equals("printprep", StringComparison.OrdinalIgnoreCase))
                 mode = RepairMode.PrintPrep;
@@ -36,29 +41,33 @@ for (int i = 1; i < args.Length; i++)
                 return 2;
             }
             break;
-        case "--save-3mf" when i + 1 < args.Length:
+        case "--save-3mf":
+            if (i + 1 >= args.Length) { Console.Error.WriteLine($"Missing value for {flag}."); return 2; }
             save3mf = args[++i];
             break;
         case "--allow-marked":
             allowMarked = true;
             break;
-        case "--out-obj-dir" when i + 1 < args.Length:
+        case "--out-obj-dir":
+            if (i + 1 >= args.Length) { Console.Error.WriteLine($"Missing value for {flag}."); return 2; }
             outObjDir = args[++i];
             break;
         case "--json":
             asJson = true;
             break;
-        case "--timeout" when i + 1 < args.Length:
+        case "--timeout":
+            if (i + 1 >= args.Length) { Console.Error.WriteLine($"Missing value for {flag}."); return 2; }
             string ts = args[++i];
-            if (!double.TryParse(ts, NumberStyles.Float, CultureInfo.InvariantCulture, out double t) || !double.IsFinite(t) || t <= 0)
+            if (!double.TryParse(ts, NumberStyles.Float, CultureInfo.InvariantCulture, out double t)
+                || !double.IsFinite(t) || t <= 0 || t > MaxTimeoutSeconds)
             {
-                Console.Error.WriteLine($"Invalid timeout '{ts}'. Expected a positive finite number of seconds.");
+                Console.Error.WriteLine($"Invalid timeout '{ts}'. Expected a finite number in (0, {MaxTimeoutSeconds:0}].");
                 return 2;
             }
             timeoutSec = t;
             break;
         default:
-            Console.Error.WriteLine($"Unknown argument: {args[i]}");
+            Console.Error.WriteLine($"Unknown argument: {flag}");
             return 2;
     }
 }
@@ -69,24 +78,34 @@ RepairOutcome outcome = RepairSession.RunFile(file, options, progress: null, cts
 
 string saveStatus = "";
 if (save3mf != null)
-    saveStatus = ThreeMfSaver.Save(outcome, save3mf, allowMarked);
+    saveStatus = ThreeMfSaver.Save(outcome, save3mf, allowMarked, inputPath: file);
 
+string? outObjError = null;
 if (outObjDir != null && outcome.InputMesh != null)
 {
-    Directory.CreateDirectory(outObjDir);
-    string stem = Path.GetFileNameWithoutExtension(file);
-    IOWriteResult wb = StandardMeshWriter.WriteFile(Path.Combine(outObjDir, $"{stem}_before.obj"), [new WriteMesh(outcome.InputMesh)], WriteOptions.Defaults);
-    if (wb.code != IOCode.Ok)
-        Console.Error.WriteLine($"Warning: failed to write before OBJ: {wb.message}");
-    if (outcome.ResultMesh != null && outcome.ResultMesh.TriangleCount > 0)
+    try
     {
-        IOWriteResult wa = StandardMeshWriter.WriteFile(Path.Combine(outObjDir, $"{stem}_after.obj"), [new WriteMesh(outcome.ResultMesh)], WriteOptions.Defaults);
-        if (wa.code != IOCode.Ok)
-            Console.Error.WriteLine($"Warning: failed to write after OBJ: {wa.message}");
+        Directory.CreateDirectory(outObjDir);
+        string stem = Path.GetFileNameWithoutExtension(file);
+        IOWriteResult wb = StandardMeshWriter.WriteFile(Path.Combine(outObjDir, $"{stem}_before.obj"), [new WriteMesh(outcome.InputMesh)], WriteOptions.Defaults);
+        if (wb.code != IOCode.Ok)
+            outObjError = $"failed to write before OBJ: {wb.message}";
+        if (outcome.ResultMesh != null && outcome.ResultMesh.TriangleCount > 0)
+        {
+            IOWriteResult wa = StandardMeshWriter.WriteFile(Path.Combine(outObjDir, $"{stem}_after.obj"), [new WriteMesh(outcome.ResultMesh)], WriteOptions.Defaults);
+            if (wa.code != IOCode.Ok)
+                outObjError = (outObjError == null ? "" : outObjError + "; ") + $"failed to write after OBJ: {wa.message}";
+        }
     }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+    {
+        outObjError = $"{ex.GetType().Name}: {ex.Message}";
+    }
+    if (outObjError != null)
+        Console.Error.WriteLine($"Warning: --out-obj-dir failed: {outObjError}");
 }
 
-// Independent PrintPrep cross-check numbers for spotting doubtful "clean" results.
+// Independent PrintPrep cross-check numbers for spotting doubtful "clean" results (skipped once timed out).
 double? visibleKept = null;
 double? visibleKeptFine = null;
 double? solidShare = null;
@@ -98,11 +117,11 @@ int? inputComponents = null;
 int? resultComponents = null;
 string? crossCheckError = null;
 
-if (outcome.InputMesh != null && outcome.ResultMesh != null && outcome.ResultMesh.TriangleCount > 0)
+if (!cts.IsCancellationRequested && outcome.InputMesh != null && outcome.ResultMesh != null && outcome.ResultMesh.TriangleCount > 0)
 {
     try
     {
-        double diag = outcome.InputMesh.GetBounds().DiagonalLength;
+        double diag = MeshRepairMetrics.TriangleBounds(outcome.InputMesh).DiagonalLength;
         double[] vis = VisibleSurface.Kept(outcome.InputMesh, outcome.ResultMesh, [0.01 * diag, 0.004 * diag]);
         visibleKept = FiniteOrNull(vis[0]);
         visibleKeptFine = FiniteOrNull(vis[1]);
@@ -111,7 +130,7 @@ if (outcome.InputMesh != null && outcome.ResultMesh != null && outcome.ResultMes
         resultAbsVol = FiniteOrNull(Math.Abs(MeshMeasurements.VolumeArea(outcome.ResultMesh, outcome.ResultMesh.TriangleIndices(), outcome.ResultMesh.GetVertex).x));
         var ci = new MeshConnectedComponents(outcome.InputMesh); ci.FindConnectedT(); inputComponents = ci.Count;
         var cr = new MeshConnectedComponents(outcome.ResultMesh); cr.FindConnectedT(); resultComponents = cr.Count;
-        if (outcome.OutputIsCleanByOracle)
+        if (!cts.IsCancellationRequested && outcome.OutputIsCleanByOracle)
         {
             LostVolume.Result lv = LostVolume.Measure(outcome.InputMesh, outcome.ResultMesh, verdictOnly: true);
             lostVolOfSolid = FiniteOrNull(lv.OfSolid);
@@ -144,6 +163,7 @@ if (asJson)
         fallbackReason = outcome.Refusal.FallbackReason,
         lostPartsCount = outcome.Refusal.LostParts.Count,
         componentsFlippedByNesting = outcome.ComponentsFlippedByNesting,
+        unclearShellsFilled = outcome.UnclearShellsFilled,
         hollowSpacesFilled = outcome.HollowSpacesFilled,
         thinHollowSpacesFilled = outcome.ThinHollowSpacesFilled,
         before = outcome.Before == null ? null : new
@@ -199,7 +219,8 @@ if (asJson)
         },
         oracleClean = outcome.OutputIsCleanByOracle,
         elapsedSec = Math.Round(outcome.TotalElapsedSeconds, 3),
-        saveStatus
+        saveStatus,
+        outObjError
     };
     Console.WriteLine(JsonSerializer.Serialize(payload));
 }
@@ -210,11 +231,15 @@ else
         Console.WriteLine($"  - {m}");
     if (crossCheckError != null)
         Console.WriteLine($"  Cross-check error: {crossCheckError}");
+    if (outObjError != null)
+        Console.WriteLine($"  OBJ export error: {outObjError}");
     if (save3mf != null)
         Console.WriteLine(saveStatus == "" ? $"  Saved 3MF: {save3mf}" : $"  Save failed: {saveStatus}");
 }
 
 if (save3mf != null && saveStatus != "")
+    return 1;
+if (outObjError != null)
     return 1;
 return outcome.Verdict is VerdictKind.Clean or VerdictKind.Marked ? 0 : 1;
 

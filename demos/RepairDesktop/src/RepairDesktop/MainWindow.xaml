@@ -17,27 +17,34 @@
 
         <!-- Top Toolbar -->
         <Border Grid.Row="0" Background="#262B33" CornerRadius="4" Padding="10,8" Margin="0,0,0,6">
-            <DockPanel LastChildFill="False">
-                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
-                    <Button x:Name="OpenButton" Content="Open..." Click="OnOpenClick" />
-                    <TextBlock x:Name="FileLabel" Text="Drop STL, OBJ, or 3MF file anywhere on this window"
-                               Margin="12,0,18,0" VerticalAlignment="Center" Foreground="#B8C2D0" FontWeight="SemiBold" />
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="OpenButton" Grid.Column="0" Content="Open..." Click="OnOpenClick" Margin="0" VerticalAlignment="Center" />
+                <TextBlock x:Name="FileLabel" Grid.Column="1" Text="Drop STL, OBJ, or 3MF file anywhere on this window"
+                           Margin="10,0,12,0" VerticalAlignment="Center" Foreground="#B8C2D0" FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
                     <TextBlock Text="Mode:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="#98A4B3" />
                     <RadioButton x:Name="ModeRobust" Content="MeshRobustRepair" IsChecked="True"
-                                 VerticalAlignment="Center" Margin="0,0,10,0" Foreground="#E6EAF0" />
+                                 VerticalAlignment="Center" Margin="0,0,8,0" Foreground="#E6EAF0" />
                     <RadioButton x:Name="ModePrintPrep" Content="PrintPrep"
-                                 VerticalAlignment="Center" Margin="0,0,14,0" Foreground="#E6EAF0" />
+                                 VerticalAlignment="Center" Margin="0,0,10,0" Foreground="#E6EAF0" />
                     <CheckBox x:Name="MeasureVolumeCheck" Content="Volume IoU" IsChecked="True"
-                              VerticalAlignment="Center" Margin="0,0,10,0" Foreground="#E6EAF0" />
-                    <CheckBox x:Name="MeasureLostAreaCheck" Content="Mark lost tris" IsChecked="True"
+                              VerticalAlignment="Center" Margin="0,0,8,0" Foreground="#E6EAF0" />
+                    <CheckBox x:Name="MeasureLostAreaCheck" Content="Lost tris" IsChecked="True"
                               VerticalAlignment="Center" Foreground="#E6EAF0" />
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="RepairButton" Content="Repair" Click="OnRepairClick" IsEnabled="False" FontWeight="SemiBold" />
                     <Button x:Name="CancelButton" Content="Cancel" Click="OnCancelClick" IsEnabled="False" />
                     <Button x:Name="SaveButton" Content="Save 3MF..." Click="OnSaveClick" IsEnabled="False" />
                 </StackPanel>
-            </DockPanel>
+            </Grid>
         </Border>
 
         <!-- Live Stage / Progress Bar (window stays usable while running) -->

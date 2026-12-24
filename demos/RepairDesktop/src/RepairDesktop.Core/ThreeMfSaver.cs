@@ -11,10 +11,11 @@ namespace RepairDesktop.Core;
 public static class ThreeMfSaver
 {
     /// <summary>
-    /// Writes outcome.ResultMesh to outputPath (.3mf only). Refuses refused/cancelled/error/empty outcomes.
+    /// Writes outcome.ResultMesh to outputPath (.3mf only). Uses an allowlist (Clean, or Marked with allowMarked = true)
+    /// and refuses to overwrite the opened input file (inputPath or outcome.SourcePath).
     /// Returns "" on success, or a human-readable error message.
     /// </summary>
-    public static string Save(RepairOutcome outcome, string outputPath, bool allowMarked = false)
+    public static string Save(RepairOutcome outcome, string outputPath, bool allowMarked = false, string? inputPath = null)
     {
         ArgumentNullException.ThrowIfNull(outcome);
         if (string.IsNullOrWhiteSpace(outputPath))
@@ -23,10 +24,16 @@ public static class ThreeMfSaver
             return "Only .3mf output is supported.";
         if (outcome.ResultMesh == null || outcome.ResultMesh.TriangleCount == 0)
             return "There is no repaired mesh to save.";
-        if (outcome.Verdict is VerdictKind.Refused or VerdictKind.Cancelled or VerdictKind.Error)
-            return $"Cannot save a {outcome.Verdict.ToString().ToLowerInvariant()} result as good output.";
-        if (outcome.Verdict == VerdictKind.Marked && !allowMarked)
-            return "Result is marked with warnings and saving marked results requires explicit confirmation.";
+
+        // Allowlist: only Clean, or Marked when explicitly confirmed. Unknown enum values are refused.
+        bool allowed = outcome.Verdict == VerdictKind.Clean
+            || (outcome.Verdict == VerdictKind.Marked && allowMarked);
+        if (!allowed)
+        {
+            return outcome.Verdict == VerdictKind.Marked
+                ? "Result is marked with warnings and saving marked results requires explicit confirmation."
+                : $"Cannot save a {outcome.Verdict} result as verified output.";
+        }
 
         string full;
         string dir;
@@ -34,6 +41,10 @@ public static class ThreeMfSaver
         try
         {
             full = Path.GetFullPath(outputPath);
+            string? effectiveInput = !string.IsNullOrWhiteSpace(inputPath) ? inputPath : outcome.SourcePath;
+            if (!string.IsNullOrWhiteSpace(effectiveInput) && IsSameFilePath(effectiveInput, full))
+                return "Refusing to overwrite the opened input file. Choose a different output path.";
+
             dir = Path.GetDirectoryName(full) ?? ".";
             Directory.CreateDirectory(dir);
             temporary = Path.Combine(dir, $".{Path.GetFileNameWithoutExtension(full)}-{Guid.NewGuid():N}.3mf");
@@ -77,5 +88,27 @@ public static class ThreeMfSaver
             {
             }
         }
+    }
+
+    private static bool IsSameFilePath(string a, string b)
+    {
+        string fullA = ResolvePath(a);
+        string fullB = ResolvePath(b);
+        return string.Equals(fullA, fullB, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string ResolvePath(string path)
+    {
+        string full = Path.GetFullPath(path);
+        try
+        {
+            FileSystemInfo? target = File.ResolveLinkTarget(full, returnFinalTarget: true);
+            if (target != null)
+                return Path.GetFullPath(target.FullName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+        }
+        return full;
     }
 }

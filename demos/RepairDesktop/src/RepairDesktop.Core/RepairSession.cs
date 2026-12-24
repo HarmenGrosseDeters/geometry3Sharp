@@ -34,7 +34,7 @@ public static class RepairSession
         }
         catch (OperationCanceledException)
         {
-            return MakeCancelled(Path.GetFileName(filePath), options.Mode, null, null, 0);
+            return MakeCancelled(Path.GetFileName(filePath), Path.GetFullPath(filePath), options.Mode, null, null, 0);
         }
     }
 
@@ -52,7 +52,7 @@ public static class RepairSession
         }
         catch (OperationCanceledException)
         {
-            return MakeCancelled(sourceName, options.Mode, input, null, 0);
+            return MakeCancelled(sourceName, sourcePath: null, options.Mode, input, null, 0);
         }
     }
 
@@ -64,6 +64,7 @@ public static class RepairSession
     {
         var sw = Stopwatch.StartNew();
         string name = Path.GetFileName(filePath);
+        string fullPath = Path.GetFullPath(filePath);
         progress?.Report(new ProgressUpdate("Loading file...", sw.Elapsed.TotalSeconds, name));
 
         LoadResult load = RepairPipeline.LoadMesh(filePath);
@@ -73,10 +74,10 @@ public static class RepairSession
             return MakeFailure(
                 name, options.Mode, VerdictKind.Error,
                 $"Could not load file: {load.Error}",
-                null, null, load.Error, sw.Elapsed.TotalSeconds);
+                null, null, load.Error, sw.Elapsed.TotalSeconds) with { SourcePath = fullPath };
         }
 
-        return Run(load.Mesh, options, progress, cancellationToken, name);
+        return RunCore(load.Mesh, options, progress, cancellationToken, name, fullPath, sw, precomputedBefore: null, onCancelPolled: null);
     }
 
     public static RepairOutcome Run(
@@ -84,16 +85,43 @@ public static class RepairSession
         RepairOptions options,
         IProgress<ProgressUpdate>? progress = null,
         CancellationToken cancellationToken = default,
+        string sourceName = "mesh",
+        DefectReport? precomputedBefore = null,
+        string? sourcePath = null)
+    {
+        return RunCore(input, options, progress, cancellationToken, sourceName, sourcePath, Stopwatch.StartNew(), precomputedBefore, onCancelPolled: null);
+    }
+
+    internal static RepairOutcome RunWithCancelProbe(
+        DMesh3 input,
+        RepairOptions options,
+        CancellationToken cancellationToken,
+        Action<bool> onCancelPolled,
         string sourceName = "mesh")
+    {
+        return RunCore(input, options, progress: null, cancellationToken, sourceName, sourcePath: null, Stopwatch.StartNew(), precomputedBefore: null, onCancelPolled);
+    }
+
+    private static RepairOutcome RunCore(
+        DMesh3 input,
+        RepairOptions options,
+        IProgress<ProgressUpdate>? progress,
+        CancellationToken cancellationToken,
+        string sourceName,
+        string? sourcePath,
+        Stopwatch sw,
+        DefectReport? precomputedBefore,
+        Action<bool>? onCancelPolled)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(options);
 
-        var sw = Stopwatch.StartNew();
         bool cancelFlagHit = false;
         Func<bool> cancelF = () =>
         {
-            if (cancellationToken.IsCancellationRequested)
+            bool cancel = cancellationToken.IsCancellationRequested;
+            onCancelPolled?.Invoke(cancel);
+            if (cancel)
             {
                 cancelFlagHit = true;
                 return true;
@@ -101,15 +129,18 @@ public static class RepairSession
             return false;
         };
 
-        DefectReport? before = null;
+        DefectReport? before = precomputedBefore;
         try
         {
-            // 1. Inspect input
-            progress?.Report(new ProgressUpdate("Inspecting input defects...", sw.Elapsed.TotalSeconds));
-            before = MeshInspector.Inspect(input, options.CheckSelfIntersections, cancellationToken);
+            // 1. Inspect input (reuse precomputed report from UI load when available and matching options)
+            if (before == null || before.SelfIntersectionsChecked != options.CheckSelfIntersections)
+            {
+                progress?.Report(new ProgressUpdate("Inspecting input defects...", sw.Elapsed.TotalSeconds));
+                before = MeshInspector.Inspect(input, options.CheckSelfIntersections, cancellationToken);
+            }
 
             if (cancellationToken.IsCancellationRequested)
-                return MakeCancelled(sourceName, options.Mode, input, before, sw.Elapsed.TotalSeconds);
+                return MakeCancelled(sourceName, sourcePath, options.Mode, input, before, sw.Elapsed.TotalSeconds);
 
             // 2. Repair using existing library calls on a copy so input stays untouched for comparison
             progress?.Report(new ProgressUpdate(
@@ -126,7 +157,7 @@ public static class RepairSession
                 MarkLostSurface = true,
                 MeasureAddedSurface = true,
                 MeasureFilledSpace = true,
-                MeasureResultVolumeIoU = true,
+                MeasureResultVolumeIoU = options.MeasureVolumeIoU,
                 MeasureLostArea = options.MeasureLostArea,
                 CancelF = cancelF
             };
@@ -136,7 +167,7 @@ public static class RepairSession
             IReadOnlyList<FilledHollows.Space> filledSpaces = [];
 
             if (cancelFlagHit || cancellationToken.IsCancellationRequested)
-                return MakeCancelled(sourceName, options.Mode, input, before, sw.Elapsed.TotalSeconds);
+                return MakeCancelled(sourceName, sourcePath, options.Mode, input, before, sw.Elapsed.TotalSeconds);
 
             if (options.Mode == RepairMode.PrintPrep && applied)
             {
@@ -152,19 +183,20 @@ public static class RepairSession
             DMesh3? result = repair.Mesh;
             bool hasResult = result != null && result.TriangleCount > 0;
 
-            string notCleanReason = hasResult
-                ? MeshRobustRepair.NotCleanReason(result!, checkSelfIntersections: options.CheckSelfIntersections)
-                : "empty";
-
-            // 3. Inspect output
+            // 3. Inspect output once (exact self-intersection search runs once inside MeshInspector.Inspect).
             DefectReport? after = null;
             bool oracleClean = false;
             string oracleReason = "empty";
+            string notCleanReason = "empty";
             if (hasResult)
             {
                 progress?.Report(new ProgressUpdate("Inspecting repaired mesh...", sw.Elapsed.TotalSeconds));
                 after = MeshInspector.Inspect(result!, options.CheckSelfIntersections, cancellationToken);
-                CleanlinessCheckResult oracle = MeshCleanlinessOracle.Check(result!, options.CheckSelfIntersections);
+                // Re-use MeshInspector's exact self-intersection result instead of running HasSelfIntersections 3-4 times.
+                notCleanReason = after.DefectSummary;
+                CleanlinessCheckResult oracle = MeshCleanlinessOracle.Check(result!, checkSelfIntersections: false);
+                if (oracle.Clean && options.CheckSelfIntersections && (after.Defects & MeshRobustRepair.Defects.SelfIntersections) != 0)
+                    oracle = new CleanlinessCheckResult(false, "self-intersections");
                 oracleClean = oracle.Clean;
                 oracleReason = oracle.Reason;
             }
@@ -222,7 +254,8 @@ public static class RepairSession
             (VerdictKind verdict, string headline, List<string> marks) = EvaluateVerdict(
                 options, applied, hasResult, oracleClean, oracleReason,
                 after, repair.ResultLosses, repair.HollowSpacesFilled, repair.ThinHollowSpacesFilled,
-                filledSpaces, volume, refusal, printable);
+                filledSpaces, volume, refusal, printable,
+                repair.UnclearShellsFilled, repair.ComponentsFlippedByNesting);
 
             sw.Stop();
             progress?.Report(new ProgressUpdate($"Done: {verdict}", sw.Elapsed.TotalSeconds, headline));
@@ -251,12 +284,16 @@ public static class RepairSession
                 volume,
                 refusal,
                 phases,
-                sw.Elapsed.TotalSeconds);
+                sw.Elapsed.TotalSeconds)
+            {
+                UnclearShellsFilled = repair.UnclearShellsFilled,
+                SourcePath = sourcePath
+            };
         }
         catch (OperationCanceledException)
         {
             sw.Stop();
-            return MakeCancelled(sourceName, options.Mode, input, before, sw.Elapsed.TotalSeconds);
+            return MakeCancelled(sourceName, sourcePath, options.Mode, input, before, sw.Elapsed.TotalSeconds);
         }
         catch (Exception ex)
         {
@@ -264,14 +301,14 @@ public static class RepairSession
             return MakeFailure(
                 sourceName, options.Mode, VerdictKind.Error,
                 $"Repair failed with exception: {ex.GetType().Name}: {ex.Message}",
-                input, before, $"{ex.GetType().Name}: {ex.Message}", sw.Elapsed.TotalSeconds);
+                input, before, $"{ex.GetType().Name}: {ex.Message}", sw.Elapsed.TotalSeconds) with { SourcePath = sourcePath };
         }
     }
 
     /// <summary>
     /// Strict verdict rule: never returns Clean if refused, unclean, missing checks,
-    /// carrying ResultLosses flags, filled hollows/spaces, notable lost/added volume,
-    /// or PrintPrep refusal.
+    /// carrying ResultLosses flags, filled hollows/unclear shells/spaces, flipped components by nesting,
+    /// any NaN required metric, notable lost/added volume, or missing/failed PrintPrep check.
     /// </summary>
     public static (VerdictKind Verdict, string Headline, List<string> Marks) EvaluateVerdict(
         RepairOptions options,
@@ -286,7 +323,9 @@ public static class RepairSession
         IReadOnlyList<FilledHollows.Space> filledSpaces,
         VolumeReport volume,
         RefusalReport refusal,
-        PrintableCheck.Result? printable)
+        PrintableCheck.Result? printable,
+        int unclearShellsFilled = 0,
+        int componentsFlippedByNesting = 0)
     {
         var marks = new List<string>();
 
@@ -342,6 +381,12 @@ public static class RepairSession
         if (resultLosses != MeshRobustRepair.Losses.None)
             marks.Add($"ResultLosses: {resultLosses}");
 
+        if (unclearShellsFilled > 0)
+            marks.Add($"Unclear inner shells filled as solid: {unclearShellsFilled}");
+
+        if (componentsFlippedByNesting > 0)
+            marks.Add($"Components flipped by nesting rule: {componentsFlippedByNesting}");
+
         if (!double.IsFinite(volume.LostSurfaceShare))
             marks.Add("LostSurfaceShare was not measured.");
         else if (volume.LostSurfaceShare > MeshRobustRepair.LostSurfaceMarkShare && resultLosses == MeshRobustRepair.Losses.None)
@@ -353,31 +398,45 @@ public static class RepairSession
         if (filledSpaces.Count > 0)
             marks.Add($"PrintPrep filled hollows recorded: {filledSpaces.Count}");
 
-        if (double.IsFinite(volume.FilledSpaceShare) && volume.FilledSpaceShare > FilledSpaceWarnShare)
+        if (!double.IsFinite(volume.FilledSpaceShare))
+            marks.Add("FilledSpaceShare was not measured.");
+        else if (volume.FilledSpaceShare > FilledSpaceWarnShare)
             marks.Add($"Filled open space share: {volume.FilledSpaceShare:P2}");
 
-        if (double.IsFinite(volume.AddedSurfaceShare) && volume.AddedSurfaceShare > AddedSurfaceWarnShare)
+        if (!double.IsFinite(volume.AddedSurfaceShare))
+            marks.Add("AddedSurfaceShare was not measured.");
+        else if (volume.AddedSurfaceShare > AddedSurfaceWarnShare)
             marks.Add($"Added surface share: {volume.AddedSurfaceShare:P2}");
 
-        if (double.IsFinite(volume.ResultVolumeIoU) && volume.ResultVolumeIoU < VolumeIoUWarnThreshold)
-            marks.Add($"Repair ResultVolumeIoU below {VolumeIoUWarnThreshold:F2}: {volume.ResultVolumeIoU:F4}");
+        if (options.MeasureVolumeIoU)
+        {
+            if (!double.IsFinite(volume.ResultVolumeIoU))
+                marks.Add("Repair ResultVolumeIoU was not measured.");
+            else if (volume.ResultVolumeIoU < VolumeIoUWarnThreshold)
+                marks.Add($"Repair ResultVolumeIoU below {VolumeIoUWarnThreshold:F2}: {volume.ResultVolumeIoU:F4}");
 
-        if (options.MeasureVolumeIoU && !double.IsFinite(volume.VolumeIoU) && !double.IsFinite(volume.ResultVolumeIoU))
-            marks.Add("Volume IoU could not be measured (input may enclose no solid).");
+            if (!double.IsFinite(volume.VolumeIoU))
+                marks.Add("Volume IoU was not measured (input may enclose no solid).");
+            else if (volume.VolumeIoU < VolumeIoUWarnThreshold)
+                marks.Add($"Volume IoU below {VolumeIoUWarnThreshold:F2}: {volume.VolumeIoU:F4}");
 
-        if (double.IsFinite(volume.VolumeIoU) && volume.VolumeIoU < VolumeIoUWarnThreshold)
-            marks.Add($"Volume IoU below {VolumeIoUWarnThreshold:F2}: {volume.VolumeIoU:F4}");
+            if (!double.IsFinite(volume.MissingVolumeShare))
+                marks.Add("Lost volume share was not measured.");
+            else if (volume.MissingVolumeShare > VolumeDeltaWarnShare)
+                marks.Add($"Lost volume share: {volume.MissingVolumeShare:P2}");
 
-        if (double.IsFinite(volume.MissingVolumeShare) && volume.MissingVolumeShare > VolumeDeltaWarnShare)
-            marks.Add($"Lost volume share: {volume.MissingVolumeShare:P2}");
-
-        if (double.IsFinite(volume.ExtraVolumeShare) && volume.ExtraVolumeShare > VolumeDeltaWarnShare)
-            marks.Add($"Added volume share: {volume.ExtraVolumeShare:P2}");
+            if (!double.IsFinite(volume.ExtraVolumeShare))
+                marks.Add("Added volume share was not measured (e.g., ClosedReference fallback).");
+            else if (volume.ExtraVolumeShare > VolumeDeltaWarnShare)
+                marks.Add($"Added volume share: {volume.ExtraVolumeShare:P2}");
+        }
 
         if (after.InsideOutParityDiffersFromNonZero)
             marks.Add($"Parity check ({after.InsideOutComponentCount}) differs from nonzero-winding rule (nested outward shell).");
 
-        if (printable != null && !printable.Printable)
+        if (options.Mode == RepairMode.PrintPrep && printable == null)
+            marks.Add("PrintPrep PrintableCheck was not run.");
+        else if (printable != null && !printable.Printable)
             marks.Add($"PrintPrep PrintableCheck failed: {printable.Reason}");
 
         if (marks.Count > 0)
@@ -389,7 +448,7 @@ public static class RepairSession
     }
 
     private static RepairOutcome MakeCancelled(
-        string sourceName, RepairMode mode, DMesh3? input, DefectReport? before, double elapsed)
+        string sourceName, string? sourcePath, RepairMode mode, DMesh3? input, DefectReport? before, double elapsed)
     {
         return new RepairOutcome(
             sourceName, mode, VerdictKind.Cancelled,
@@ -400,7 +459,10 @@ public static class RepairSession
             EmptyVolume(),
             new RefusalReport("cancelled", "", "", "", "", "", "", [], false),
             new Dictionary<string, long>(),
-            elapsed);
+            elapsed)
+        {
+            SourcePath = sourcePath
+        };
     }
 
     private static RepairOutcome MakeFailure(

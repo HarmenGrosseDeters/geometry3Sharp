@@ -8,6 +8,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="RepairDesktop.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\..\..\geometry3Sharp_netstandard.csproj" />
     <ProjectReference Include="..\..\..\PrintPrep\src\PrintPrep.Core\PrintPrep.Core.csproj" />
   </ItemGroup>

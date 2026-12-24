@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using g3;
 using gs;
 using PrintPrep.Core.Checks;
@@ -179,7 +180,27 @@ public class RepairDesktopTests
         Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
             opts, true, true, true, "", cleanAfter,
             MeshRobustRepair.Losses.None, 0, 0, [],
-            cleanVol with { ResultVolumeIoU = double.NaN, VolumeIoU = double.NaN }, cleanRef, null).Verdict);
+            cleanVol with { ResultVolumeIoU = double.NaN, VolumeIoU = 1.0 }, cleanRef, null).Verdict);
+        Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [],
+            cleanVol with { ResultVolumeIoU = 1.0, VolumeIoU = double.NaN }, cleanRef, null).Verdict);
+        Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [],
+            cleanVol with { MissingVolumeShare = double.NaN }, cleanRef, null).Verdict);
+        Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [],
+            cleanVol with { ExtraVolumeShare = double.NaN }, cleanRef, null).Verdict);
+        Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [],
+            cleanVol with { FilledSpaceShare = double.NaN }, cleanRef, null).Verdict);
+        Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [],
+            cleanVol with { AddedSurfaceShare = double.NaN }, cleanRef, null).Verdict);
         Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
             opts, true, true, true, "", cleanAfter,
             MeshRobustRepair.Losses.None, 0, 0, [],
@@ -195,6 +216,12 @@ public class RepairDesktopTests
         Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
             opts, true, true, true, "", cleanAfter,
             MeshRobustRepair.Losses.OuterSurface, 0, 0, [], cleanVol, cleanRef, null).Verdict);
+        Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [], cleanVol, cleanRef, null, unclearShellsFilled: 1).Verdict);
+        Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [], cleanVol, cleanRef, null, componentsFlippedByNesting: 1).Verdict);
         Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
             opts, true, true, true, "", cleanAfter,
             MeshRobustRepair.Losses.None, 1, 0, [], cleanVol, cleanRef, null).Verdict);
@@ -216,15 +243,63 @@ public class RepairDesktopTests
         Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
             opts, true, true, true, "", cleanAfter with { InsideOutParityDiffersFromNonZero = true, InsideOutComponentCount = 1 },
             MeshRobustRepair.Losses.None, 0, 0, [], cleanVol, cleanRef, null).Verdict);
+        Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
+            opts with { Mode = RepairMode.PrintPrep }, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [], cleanVol, cleanRef, null).Verdict);
         var failedPrint = new PrintableCheck.Result(
             false, "too_thin", 1, 1, 0, 1, false, 0.5, 0.5, 0.5, 10, false, 1, 0, 0, 0.1, 3, true, 17, 17, true, 1, 1, 0.1);
         Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
             opts, true, true, true, "", cleanAfter,
             MeshRobustRepair.Losses.None, 0, 0, [], cleanVol, cleanRef, failedPrint).Verdict);
+
+        // Exact threshold boundaries (Class 10a)
+        Assert.Equal(VerdictKind.Clean, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [], cleanVol with { VolumeIoU = 0.99 }, cleanRef, null).Verdict);
+        Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [], cleanVol with { VolumeIoU = 0.9899 }, cleanRef, null).Verdict);
+        Assert.Equal(VerdictKind.Clean, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [], cleanVol with { MissingVolumeShare = 0.01, ExtraVolumeShare = 0.01 }, cleanRef, null).Verdict);
+        Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [], cleanVol with { MissingVolumeShare = 0.0101 }, cleanRef, null).Verdict);
+        Assert.Equal(VerdictKind.Clean, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [], cleanVol with { FilledSpaceShare = 0.001 }, cleanRef, null).Verdict);
+        Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [], cleanVol with { FilledSpaceShare = 0.0011 }, cleanRef, null).Verdict);
+        Assert.Equal(VerdictKind.Clean, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [], cleanVol with { AddedSurfaceShare = 0.05 }, cleanRef, null).Verdict);
+        Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [], cleanVol with { AddedSurfaceShare = 0.0501 }, cleanRef, null).Verdict);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FilledInnerOutwardShell_NeverReportsClean(bool openInnerShell)
+    {
+        // Outer cube [-10,10]^3 + inner outward cube [-5,5]^3 + crossing tab [-2,2]^3 at (10,0,0).
+        DMesh3 outer = MakeCube(10.0, Vector3d.Zero);
+        DMesh3 inner = MakeCube(5.0, Vector3d.Zero);
+        if (openInnerShell)
+            inner.RemoveTriangle(inner.TriangleIndices().First(), bRemoveIsolatedVertices: false);
+        DMesh3 tab = MakeCube(2.0, new Vector3d(10.0, 0.0, 0.0));
+        MeshEditor.Append(outer, inner);
+        MeshEditor.Append(outer, tab);
+
+        RepairOutcome outcome = RepairSession.Run(outer, new RepairOptions(), sourceName: "inner_shell.stl");
+        Assert.NotEqual(VerdictKind.Clean, outcome.Verdict);
+        Assert.True(outcome.UnclearShellsFilled > 0 || outcome.ComponentsFlippedByNesting > 0 || outcome.VerdictMarks.Count > 0);
     }
 
     [Fact]
-    public void ThreeMfSaver_RefusesRefusedCancelledAndWrongExtension()
+    public void ThreeMfSaver_RefusesRefusedCancelledUnknownAndSameInputPath()
     {
         DMesh3 empty = new DMesh3();
         RepairOutcome emptyOutcome = RepairSession.Run(empty, new RepairOptions(), sourceName: "empty.stl");
@@ -234,33 +309,60 @@ public class RepairDesktopTests
         RepairOutcome nonEmptyRefused = clean with { Verdict = VerdictKind.Refused, VerdictMarks = ["refused"] };
         RepairOutcome nonEmptyCancelled = clean with { Verdict = VerdictKind.Cancelled, Cancelled = true };
         RepairOutcome nonEmptyError = clean with { Verdict = VerdictKind.Error };
+        RepairOutcome unknownVerdict = clean with { Verdict = (VerdictKind)99 };
         RepairOutcome marked = clean with { Verdict = VerdictKind.Marked, VerdictMarks = ["test mark"] };
 
-        string tmp3mf = Path.Combine(Path.GetTempPath(), $"repair_refused_{Guid.NewGuid():N}.3mf");
-        string tmpStl = Path.Combine(Path.GetTempPath(), $"repair_wrong_{Guid.NewGuid():N}.stl");
+        string dir = Path.Combine(Path.GetTempPath(), $"repair_saver_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        string tmp3mf = Path.Combine(dir, "out.3mf");
+        string tmpMarked = Path.Combine(dir, "marked.3mf");
+        string tmpStl = Path.Combine(dir, "wrong.stl");
+        string src3mf = Path.Combine(dir, "part.3mf");
         try
         {
             Assert.NotEqual("", ThreeMfSaver.Save(emptyOutcome, tmp3mf));
             Assert.NotEqual("", ThreeMfSaver.Save(nonEmptyRefused, tmp3mf));
             Assert.NotEqual("", ThreeMfSaver.Save(nonEmptyCancelled, tmp3mf));
             Assert.NotEqual("", ThreeMfSaver.Save(nonEmptyError, tmp3mf));
+            Assert.NotEqual("", ThreeMfSaver.Save(unknownVerdict, tmp3mf));
             Assert.NotEqual("", ThreeMfSaver.Save(marked, tmp3mf)); // default allowMarked is false
             Assert.False(File.Exists(tmp3mf));
+
+            // allowMarked: true succeeds explicitly for Marked.
+            Assert.Equal("", ThreeMfSaver.Save(marked, tmpMarked, allowMarked: true));
+            Assert.True(File.Exists(tmpMarked));
 
             Assert.NotEqual("", ThreeMfSaver.Save(clean, tmpStl));
             Assert.False(File.Exists(tmpStl));
 
             Assert.NotEqual("", ThreeMfSaver.Save(clean, "bad\0path.3mf"));
+
+            // Overwrite protection: part.3mf with an extra zip entry must not be overwritten.
+            Assert.Equal("", ThreeMfSaver.Save(clean, src3mf));
+            using (ZipArchive zip = ZipFile.Open(src3mf, ZipArchiveMode.Update))
+            {
+                ZipArchiveEntry extra = zip.CreateEntry("Metadata/custom_note.txt");
+                using var w = new StreamWriter(extra.Open());
+                w.Write("preserve-me");
+            }
+
+            RepairOutcome fromDisk = RepairSession.RunFile(src3mf, new RepairOptions());
+            Assert.NotEqual("", ThreeMfSaver.Save(fromDisk, src3mf));
+            Assert.NotEqual("", ThreeMfSaver.Save(clean, src3mf, inputPath: src3mf));
+
+            using (ZipArchive zip = ZipFile.OpenRead(src3mf))
+            {
+                Assert.NotNull(zip.GetEntry("Metadata/custom_note.txt"));
+            }
         }
         finally
         {
-            if (File.Exists(tmp3mf)) File.Delete(tmp3mf);
-            if (File.Exists(tmpStl)) File.Delete(tmpStl);
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         }
     }
 
     [Fact]
-    public async Task CancelMidRunAndPreCancelled_ReturnsCancelled_AndNextRunStillSucceeds()
+    public async Task CancelInsideApply_PollsCancelF_AndStopsEarly()
     {
         DMesh3 crossing = MakeCrossingBoxes(10.0);
         using (var preCancelled = new CancellationTokenSource())
@@ -271,20 +373,43 @@ public class RepairDesktopTests
             Assert.True(pre.Cancelled);
         }
 
+        // Cancel on the first CancelF poll inside MeshRobustRepair.Apply().
+        // Fails deterministically if CancelF is replaced with () => false.
         using var cts = new CancellationTokenSource();
-        var progress = new SyncProgress(u =>
-        {
-            if (u.Stage.Contains("Running", StringComparison.OrdinalIgnoreCase))
-                cts.Cancel();
-        });
+        int polls = 0;
+        bool sawCancelTrue = false;
+        RepairOutcome cancelled = RepairSession.RunWithCancelProbe(
+            crossing,
+            new RepairOptions(),
+            cts.Token,
+            returned =>
+            {
+                polls++;
+                if (returned) sawCancelTrue = true;
+                if (polls == 1) cts.Cancel();
+            },
+            "cancel_apply.stl");
 
-        RepairOutcome cancelled = RepairSession.Run(crossing, new RepairOptions(), progress, cts.Token, "cancel.stl");
+        Assert.True(polls >= 2, $"Expected MeshRobustRepair to poll CancelF at least twice (trigger + observe), saw {polls}.");
+        Assert.True(sawCancelTrue, "Expected CancelF to return true after CancellationToken was cancelled.");
         Assert.Equal(VerdictKind.Cancelled, cancelled.Verdict);
         Assert.True(cancelled.Cancelled);
         Assert.False(cancelled.CanSaveAs3Mf);
 
         RepairOutcome fresh = RepairSession.Run(MakeCube(10.0), new RepairOptions(), sourceName: "after_cancel.stl");
         Assert.Equal(VerdictKind.Clean, fresh.Verdict);
+    }
+
+    [Fact]
+    public void UnusedFarVertex_TriangleBoundsIgnoresOutlier()
+    {
+        DMesh3 cube = MakeCube(10.0);
+        double cleanDiag = MeshRepairMetrics.TriangleBounds(cube).DiagonalLength;
+        cube.AppendVertex(new Vector3d(1e6, 0, 0));
+        double withOutlierDiag = MeshRepairMetrics.TriangleBounds(cube).DiagonalLength;
+
+        Assert.Equal(cleanDiag, withOutlierDiag);
+        Assert.True(cube.GetBounds().DiagonalLength > 1000 * withOutlierDiag);
     }
 
     [Fact]
@@ -399,10 +524,5 @@ public class RepairDesktopTests
         Assert.False(outcome.CanSaveAs3Mf);
         Assert.NotNull(outcome.Before);
         Assert.Equal(MeshRobustRepair.Defects.Empty, outcome.Before!.Defects);
-    }
-
-    private sealed class SyncProgress(Action<ProgressUpdate> handler) : IProgress<ProgressUpdate>
-    {
-        public void Report(ProgressUpdate value) => handler(value);
     }
 }

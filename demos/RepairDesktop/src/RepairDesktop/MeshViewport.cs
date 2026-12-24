@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using g3;
+using gs;
 using RepairDesktop.Core;
 
 namespace RepairDesktop;
@@ -34,6 +36,7 @@ public sealed class MeshViewport : Border
     private double _yawRad = 0.7;
     private double _pitchRad = 0.45;
     private double _sceneDiagonal = 1.0;
+    private bool _hasBounds;
 
     private Point _lastMouse;
     private bool _orbiting;
@@ -96,6 +99,14 @@ public sealed class MeshViewport : Border
         CrossingTrianglesShown = CrossingTrianglesTotal = 0;
         InsideOutTrianglesShown = InsideOutTrianglesTotal = 0;
         LostTrianglesShown = LostTrianglesTotal = 0;
+        _hasBounds = false;
+        _sceneDiagonal = 1.0;
+        _displayOrigin = Vector3d.Zero;
+        _target = new Point3D(0, 0, 0);
+        _radius = 3.0;
+        _camera.NearPlaneDistance = 0.01;
+        _camera.FarPlaneDistance = 10000;
+        UpdateCamera(raiseEvent: false);
     }
 
     public void SetMesh(
@@ -106,14 +117,30 @@ public sealed class MeshViewport : Border
         bool fitCamera,
         Vector3d? sharedOrigin = null)
     {
+        // Preserve camera pose when refreshing an already-displayed mesh without re-fitting.
+        Point3D prevTarget = _target;
+        double prevRadius = _radius, prevYaw = _yawRad, prevPitch = _pitchRad;
+
         Clear();
         if (mesh == null || mesh.TriangleCount == 0)
             return;
 
-        AxisAlignedBox3d bounds = mesh.GetBounds();
-        _displayOrigin = sharedOrigin ?? bounds.Center;
+        AxisAlignedBox3d bounds = MeshRepairMetrics.TriangleBounds(mesh);
+        Vector3d rawOrigin = sharedOrigin ?? bounds.Center;
+        _displayOrigin = IsFiniteVec(rawOrigin) ? rawOrigin : Vector3d.Zero;
         double rawDiag = bounds.DiagonalLength;
         _sceneDiagonal = rawDiag > 0 && double.IsFinite(rawDiag) ? rawDiag : 1.0;
+        _hasBounds = rawDiag > 0 && double.IsFinite(rawDiag) && IsFiniteVec(bounds.Center);
+
+        if (!fitCamera)
+        {
+            _target = prevTarget;
+            _radius = prevRadius;
+            _yawRad = prevYaw;
+            _pitchRad = prevPitch;
+            UpdateClipPlanes();
+            UpdateCamera(raiseEvent: false);
+        }
 
         _meshGroup = new Model3DGroup();
         MeshGeometry3D solidGeo = BuildTriangles(mesh, null, 0, _displayOrigin, 0.0, out _);
@@ -173,13 +200,13 @@ public sealed class MeshViewport : Border
     {
         var parts = new List<string>();
         if (OpenEdgesTotal > OpenEdgesShown)
-            parts.Add($"open {OpenEdgesShown:N0}/{OpenEdgesTotal:N0}");
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"open {OpenEdgesShown:N0}/{OpenEdgesTotal:N0}"));
         if (CrossingTrianglesTotal > CrossingTrianglesShown)
-            parts.Add($"cross {CrossingTrianglesShown:N0}/{CrossingTrianglesTotal:N0}");
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"cross {CrossingTrianglesShown:N0}/{CrossingTrianglesTotal:N0}"));
         if (InsideOutTrianglesTotal > InsideOutTrianglesShown)
-            parts.Add($"flip {InsideOutTrianglesShown:N0}/{InsideOutTrianglesTotal:N0}");
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"flip {InsideOutTrianglesShown:N0}/{InsideOutTrianglesTotal:N0}"));
         if (LostTrianglesTotal > LostTrianglesShown)
-            parts.Add($"lost {LostTrianglesShown:N0}/{LostTrianglesTotal:N0}");
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"lost {LostTrianglesShown:N0}/{LostTrianglesTotal:N0}"));
         return parts.Count == 0 ? "" : "Capped: " + string.Join(", ", parts);
     }
 
@@ -191,16 +218,25 @@ public sealed class MeshViewport : Border
         ToggleGroup(_lostGroup, lostParts);
     }
 
+    public void SyncCameraFrom(MeshViewport other)
+    {
+        _sceneDiagonal = other._sceneDiagonal;
+        _hasBounds = other._hasBounds;
+        ApplyCamera(other._target, other._radius, other._yawRad, other._pitchRad);
+    }
+
     public void FitToBounds(AxisAlignedBox3d bounds, Vector3d? sharedOrigin = null)
     {
         Vector3d origin = sharedOrigin ?? _displayOrigin;
-        Vector3d localCenter = bounds.Center - origin;
+        if (!IsFiniteVec(origin)) origin = Vector3d.Zero;
+        Vector3d center = IsFiniteVec(bounds.Center) ? bounds.Center : Vector3d.Zero;
+        Vector3d localCenter = center - origin;
         _target = new Point3D(localCenter.x, localCenter.y, localCenter.z);
         double rawDiag = bounds.DiagonalLength;
         _sceneDiagonal = rawDiag > 0 && double.IsFinite(rawDiag) ? rawDiag : 1.0;
+        _hasBounds = rawDiag > 0 && double.IsFinite(rawDiag) && IsFiniteVec(bounds.Center);
         _radius = _sceneDiagonal * 1.45;
-        _camera.NearPlaneDistance = _sceneDiagonal * 0.001;
-        _camera.FarPlaneDistance = _sceneDiagonal * 100.0;
+        UpdateClipPlanes();
         UpdateCamera(raiseEvent: true);
     }
 
@@ -210,11 +246,11 @@ public sealed class MeshViewport : Border
         try
         {
             _target = target;
-            _radius = Math.Max(radius, _sceneDiagonal * 0.01);
+            double minRadius = _hasBounds ? _sceneDiagonal * 0.01 : double.Epsilon * 100;
+            _radius = Math.Max(double.IsFinite(radius) ? radius : _sceneDiagonal * 1.45, minRadius);
             _yawRad = yawRad;
             _pitchRad = Math.Clamp(pitchRad, -1.45, 1.45);
-            _camera.NearPlaneDistance = Math.Max(_radius * 0.001, double.Epsilon);
-            _camera.FarPlaneDistance = Math.Max(_radius * 100.0, _sceneDiagonal * 10.0);
+            UpdateClipPlanes();
             UpdateCamera(raiseEvent: false);
         }
         finally
@@ -222,6 +258,15 @@ public sealed class MeshViewport : Border
             _suppressCameraEvent = false;
         }
     }
+
+    private void UpdateClipPlanes()
+    {
+        _camera.NearPlaneDistance = Math.Max(_radius * 0.001, double.Epsilon);
+        _camera.FarPlaneDistance = Math.Max(_radius * 100.0, _sceneDiagonal * 10.0);
+    }
+
+    private static bool IsFiniteVec(Vector3d v) =>
+        double.IsFinite(v.x) && double.IsFinite(v.y) && double.IsFinite(v.z);
 
     private void ToggleGroup(Model3DGroup? group, bool visible)
     {
@@ -303,10 +348,8 @@ public sealed class MeshViewport : Border
         }
         else if (_panning)
         {
-            Vector3D forward = _camera.LookDirection;
-            forward.Normalize();
-            Vector3D right = Vector3D.CrossProduct(forward, _camera.UpDirection);
-            if (right.Length > 1e-9) right.Normalize();
+            Vector3D forward = SafeUnit3D(_camera.LookDirection);
+            Vector3D right = SafeUnit3D(Vector3D.CrossProduct(forward, _camera.UpDirection));
             Vector3D up = Vector3D.CrossProduct(right, forward);
             double scale = _radius * 0.0018;
             _target = _target - right * (dx * scale) + up * (dy * scale);
@@ -317,8 +360,18 @@ public sealed class MeshViewport : Border
     private void OnMouseWheel(object sender, MouseWheelEventArgs e)
     {
         double factor = e.Delta > 0 ? 0.85 : 1.18;
-        _radius = Math.Max(_radius * factor, _sceneDiagonal * 0.05);
+        _radius = Math.Clamp(_radius * factor, _sceneDiagonal * 0.05, _sceneDiagonal * 100.0);
+        UpdateClipPlanes();
         UpdateCamera(raiseEvent: true);
+    }
+
+    private static Vector3D SafeUnit3D(Vector3D v)
+    {
+        double m = Math.Max(Math.Abs(v.X), Math.Max(Math.Abs(v.Y), Math.Abs(v.Z)));
+        if (m <= 0 || !double.IsFinite(m)) return new Vector3D(0, 0, 1);
+        double x = v.X / m, y = v.Y / m, z = v.Z / m;
+        double len = Math.Sqrt(x * x + y * y + z * z);
+        return len > 0 ? new Vector3D(x / len, y / len, z / len) : new Vector3D(0, 0, 1);
     }
 
     private static Vector3d SafeUnit(Vector3d v)

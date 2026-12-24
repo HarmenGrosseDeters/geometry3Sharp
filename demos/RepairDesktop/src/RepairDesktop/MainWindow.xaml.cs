@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -7,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using System.Windows.Threading;
 using g3;
+using gs;
 using Microsoft.Win32;
 using PrintPrep.Core.Pipeline;
 using RepairDesktop.Core;
@@ -40,6 +42,14 @@ public partial class MainWindow : Window
 
         BeforeViewport.CameraChanged += OnBeforeCameraChanged;
         AfterViewport.CameraChanged += OnAfterCameraChanged;
+        Closing += OnWindowClosing;
+    }
+
+    private void OnWindowClosing(object? sender, CancelEventArgs e)
+    {
+        _elapsedTimer.Stop();
+        try { _cts?.Cancel(); }
+        catch (ObjectDisposedException) { }
     }
 
     private void OnBeforeCameraChanged(Point3D target, double radius, double yaw, double pitch)
@@ -79,7 +89,9 @@ public partial class MainWindow : Window
         string path = files[0];
         if (!SupportedExtensions.Contains(Path.GetExtension(path)))
         {
+            ClearLoadedState();
             SetVerdict(VerdictKind.Error, "UNSUPPORTED FILE", $"Expected .stl, .obj, or .3mf; got {Path.GetExtension(path)}.");
+            StageLabel.Text = "Unsupported file dropped.";
             return;
         }
 
@@ -147,6 +159,7 @@ public partial class MainWindow : Window
             FileLabel.Text = string.Create(CultureInfo.InvariantCulture, $"{Path.GetFileName(path)} ({report.TriangleCount:N0} tris, {report.VertexCount:N0} verts)");
 
             BeforeViewport.SetMesh(_loadedMesh, _loadedReport, null, Color.FromRgb(166, 178, 194), fitCamera: true);
+            AfterViewport.SyncCameraFrom(BeforeViewport);
             UpdateOverlayNote();
             ApplyOverlayVisibility();
 
@@ -203,17 +216,25 @@ public partial class MainWindow : Window
         try
         {
             string sourceName = _loadedPath != null ? Path.GetFileName(_loadedPath) : "mesh";
-            RepairOutcome outcome = await RepairSession.RunAsync(_loadedMesh, options, progress, cts.Token, sourceName);
+            DMesh3 inputMesh = _loadedMesh;
+            DefectReport? precomputedBefore = _loadedReport;
+            string? sourcePath = _loadedPath;
+            RepairOutcome outcome = await Task.Run(() =>
+                RepairSession.Run(inputMesh, options, progress, cts.Token, sourceName, precomputedBefore, sourcePath));
             _lastOutcome = outcome;
 
             Vector3d sharedOrigin = BeforeViewport.DisplayOrigin;
-            BeforeViewport.SetMesh(
-                outcome.InputMesh,
-                outcome.Before,
-                outcome.Volume.LostTriangleIds,
-                Color.FromRgb(166, 178, 194),
-                fitCamera: false,
-                sharedOrigin: sharedOrigin);
+            DefectReport? keepBefore = outcome.Before ?? _loadedReport;
+            if (keepBefore != null && outcome.InputMesh != null)
+            {
+                BeforeViewport.SetMesh(
+                    outcome.InputMesh,
+                    keepBefore,
+                    outcome.Volume.LostTriangleIds,
+                    Color.FromRgb(166, 178, 194),
+                    fitCamera: false,
+                    sharedOrigin: sharedOrigin);
+            }
 
             Color afterColor = outcome.Verdict switch
             {
@@ -229,6 +250,15 @@ public partial class MainWindow : Window
                 afterColor,
                 fitCamera: false,
                 sharedOrigin: sharedOrigin);
+
+            if (outcome.ResultMesh is { TriangleCount: > 0 } afterMesh)
+            {
+                if (SyncCameraCheck.IsChecked == true)
+                    AfterViewport.SyncCameraFrom(BeforeViewport);
+                else
+                    AfterViewport.FitToBounds(MeshRepairMetrics.TriangleBounds(afterMesh), sharedOrigin);
+            }
+
             UpdateOverlayNote();
             ApplyOverlayVisibility();
 
@@ -241,7 +271,7 @@ public partial class MainWindow : Window
                 _ => "ERROR"
             };
             SetVerdict(outcome.Verdict, badge, outcome.VerdictHeadline);
-            RenderOutcomeReport(outcome);
+            RenderOutcomeReport(outcome, keepBefore);
 
             SaveButton.IsEnabled = outcome.CanSaveAs3Mf;
             StageLabel.Text = string.Create(CultureInfo.InvariantCulture, $"Finished ({outcome.Verdict}) in {outcome.TotalElapsedSeconds:F2} s.");
@@ -308,11 +338,12 @@ public partial class MainWindow : Window
             return;
 
         string targetPath = dialog.FileName;
+        string? inputPath = _loadedPath;
         SetBusy(true, $"Saving and verifying {Path.GetFileName(targetPath)}...");
         CancelButton.IsEnabled = false; // StandardMeshWriter/NotCleanReason verify pass does not accept a token.
         try
         {
-            string err = await Task.Run(() => ThreeMfSaver.Save(outcome, targetPath, allowMarked));
+            string err = await Task.Run(() => ThreeMfSaver.Save(outcome, targetPath, allowMarked, inputPath));
             if (err.Length == 0)
                 StageLabel.Text = outcome.Verdict == VerdictKind.Clean
                     ? $"Saved verified clean .3mf to {Path.GetFileName(targetPath)}."
@@ -334,10 +365,12 @@ public partial class MainWindow : Window
     {
         if (_loadedMesh != null && _loadedMesh.TriangleCount > 0)
         {
-            AxisAlignedBox3d bounds = _loadedMesh.GetBounds();
+            AxisAlignedBox3d bounds = MeshRepairMetrics.TriangleBounds(_loadedMesh);
             BeforeViewport.FitToBounds(bounds, BeforeViewport.DisplayOrigin);
-            if (SyncCameraCheck.IsChecked != true && _lastOutcome?.ResultMesh is { TriangleCount: > 0 } afterMesh)
-                AfterViewport.FitToBounds(afterMesh.GetBounds(), AfterViewport.DisplayOrigin);
+            if (SyncCameraCheck.IsChecked == true)
+                AfterViewport.SyncCameraFrom(BeforeViewport);
+            else if (_lastOutcome?.ResultMesh is { TriangleCount: > 0 } afterMesh)
+                AfterViewport.FitToBounds(MeshRepairMetrics.TriangleBounds(afterMesh), AfterViewport.DisplayOrigin);
         }
     }
 
@@ -422,18 +455,19 @@ public partial class MainWindow : Window
         PhasesBox.Text = string.Create(CultureInfo.InvariantCulture, $"Inspection time: {r.ElapsedSeconds:F2} s");
     }
 
-    private void RenderOutcomeReport(RepairOutcome o)
+    private void RenderOutcomeReport(RepairOutcome o, DefectReport? fallbackBefore = null)
     {
+        DefectReport? before = o.Before ?? fallbackBefore;
         var m = new StringBuilder();
         string Pair(string label, int? b, int? a) =>
             $"{label,-21} {(b.HasValue ? b.Value.ToString("N0", CultureInfo.InvariantCulture) : "-"),8} -> {(a.HasValue ? a.Value.ToString("N0", CultureInfo.InvariantCulture) : "-"),8}";
 
-        m.AppendLine(Pair("Triangles:", o.Before?.TriangleCount, o.After?.TriangleCount));
-        m.AppendLine(Pair("Open edges:", o.Before?.OpenEdgeCount, o.After?.OpenEdgeCount));
-        m.AppendLine(Pair("Crossings (pairs):", o.Before?.SelfIntersectionPairCount, o.After?.SelfIntersectionPairCount));
-        m.AppendLine(Pair("Inside-out comps:", o.Before?.InsideOutComponentCount, o.After?.InsideOutComponentCount));
-        m.AppendLine(Pair("Inconsistent edges:", o.Before?.InconsistentEdgeCount, o.After?.InconsistentEdgeCount));
-        m.AppendLine(Pair("Bowtie vertices:", o.Before?.BowtieVertexCount, o.After?.BowtieVertexCount));
+        m.AppendLine(Pair("Triangles:", before?.TriangleCount, o.After?.TriangleCount));
+        m.AppendLine(Pair("Open edges:", before?.OpenEdgeCount, o.After?.OpenEdgeCount));
+        m.AppendLine(Pair("Crossings (pairs):", before?.SelfIntersectionPairCount, o.After?.SelfIntersectionPairCount));
+        m.AppendLine(Pair("Inside-out comps:", before?.InsideOutComponentCount, o.After?.InsideOutComponentCount));
+        m.AppendLine(Pair("Inconsistent edges:", before?.InconsistentEdgeCount, o.After?.InconsistentEdgeCount));
+        m.AppendLine(Pair("Bowtie vertices:", before?.BowtieVertexCount, o.After?.BowtieVertexCount));
         m.AppendLine($"ResultPath:           {o.ResultPath}");
         m.AppendLine($"Volume IoU:           {Fmt(o.Volume.VolumeIoU, "F4")} (repair: {Fmt(o.Volume.ResultVolumeIoU, "F4")})");
         m.AppendLine($"Lost volume share:    {FmtPct(o.Volume.MissingVolumeShare)}");
@@ -443,6 +477,7 @@ public partial class MainWindow : Window
         m.AppendLine($"Filled space share:   {FmtPct(o.Volume.FilledSpaceShare)}");
         m.AppendLine($"Lost area share:      {FmtPct(o.Volume.LostAreaShare)} (max d: {Fmt(o.Volume.LostAreaMaxDistance, "G4")})");
         m.AppendLine($"Flipped by nesting:   {o.ComponentsFlippedByNesting}");
+        m.AppendLine($"Unclear shells fill:  {o.UnclearShellsFilled}");
         m.AppendLine($"Hollows filled:       {o.HollowSpacesFilled} (thin: {o.ThinHollowSpacesFilled})");
         MetricsBox.Text = m.ToString();
 

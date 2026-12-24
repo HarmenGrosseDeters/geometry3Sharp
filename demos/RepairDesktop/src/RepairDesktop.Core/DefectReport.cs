@@ -108,6 +108,12 @@ public sealed record RepairOutcome(
     IReadOnlyDictionary<string, long> PhaseMilliseconds,
     double TotalElapsedSeconds)
 {
+    /// <summary>Shells of unclear orientation that MeshRobustRepair filled as solid (never silently Clean).</summary>
+    public int UnclearShellsFilled { get; init; }
+
+    /// <summary>Full path of the loaded input file, when loaded from disk (prevents overwriting input on save).</summary>
+    public string? SourcePath { get; init; }
+
     public bool CanSaveAs3Mf =>
         ResultMesh != null
         && ResultMesh.TriangleCount > 0
