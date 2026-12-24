@@ -182,11 +182,30 @@ namespace geometry3Sharp.Tests
                 sheet.AppendVertex(v);
             foreach (Index3i t in new[] { new Index3i(0, 1, 2), new Index3i(0, 2, 3), new Index3i(1, 4, 5), new Index3i(1, 5, 2) })
                 sheet.AppendTriangle(t);
-            var r = new MeshRobustRepair(sheet) { WrapSurfaceInputs = true, MeasureFilledSpace = true };
+            var r = new MeshRobustRepair(sheet) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles, MeasureFilledSpace = true };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
             Assert.True(r.MeasureFilledSpace);
             Assert.Equal(0.0, r.FilledSpaceShare);
+        }
+
+        // a repair that fills the attic and loses a sheet: the wrap that replaces it keeps the attic open, and the number is that of the wrap
+        [Fact]
+        public void TheWrapOfAReplacedRepair_IsMeasured_NotTheRepair()
+        {
+            DMesh3 m = Attic();
+            int a = m.AppendVertex(new Vector3d(9, 1, 0)), b = m.AppendVertex(new Vector3d(9, 5, 0)), c = m.AppendVertex(new Vector3d(9, 5, 5)), d = m.AppendVertex(new Vector3d(9, 1, 5));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(a, c, d);
+            var off = new MeshRobustRepair(new DMesh3(m)) { RepairF = given => FilledAttic(), MinVolumeIoU = 0, MeasureFilledSpace = true };
+            var on = new MeshRobustRepair(new DMesh3(m)) { RepairF = given => FilledAttic(), MinVolumeIoU = 0, MeasureFilledSpace = true,
+                WrapInput = MeshRobustRepair.InputWraps.SurfaceFilesAndFailures, SurfaceWrapAlpha = 0.01, SurfaceWrapOffset = 0.0025 };
+            Assert.True(off.Apply(), off.ResultReason);
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.InRange(off.FilledSpaceShare, 0.02, 0.6);
+            Assert.Equal(MeshRobustRepair.InputWrapLostSurface, on.InputWrapReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+            Assert.Equal(0.0, on.FilledSpaceShare);
         }
 
         // the result of the second reading comes from another instance too: a box with loose copies of a third of its triangles
