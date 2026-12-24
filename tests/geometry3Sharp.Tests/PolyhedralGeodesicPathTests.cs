@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// PolyhedralGeodesicDistance.TracePath (docs/design/GEODESICS.md A.8): the exact shortest path by backtracing. Checked against the distance of the run (the
+    /// PolyhedralGeodesicDistance.TracePath (docs/design/GEODESICS_PROOFS.md A.8): the exact shortest path by backtracing. Checked against the distance of the run (the
     /// length of the path must equal it to the tolerance of the class), against the geometry (every segment inside its triangle, the path bends only at
     /// vertices of angle >= 2 pi), against FlipOut (never shorter than the exact path), for invariance, reuse, determinism, the statuses, the guard and ties.
     /// </summary>
@@ -301,7 +301,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void LongPaths_On101Plane_LengthIsWithin1e14OfTheDistance_AndTheStraightLine()
         {
-            // paths of about 150 crossings: the error of the unfolding grows with the crossings (GEODESICS.md A.8): the class docs state 1e-14 relative
+            // paths of about 150 crossings: the error of the unfolding grows with the crossings (GEODESICS_PROOFS.md A.8): the class docs state 1e-14 relative
             var m = Grid(1, 101, (x, y) => 0); int src = 50 * 101 + 50; var g = Run(m, src); Vector3d s = m.GetVertex(src); int n = 0;
             foreach (int v in m.VertexIndices().Where(v => v % 53 == 7)) {
                 var r = g.TracePath(v); double d = s.Distance(m.GetVertex(v));
