@@ -3679,7 +3679,7 @@ namespace gs
                 // (what Apply() refuses at the end, where the fallback's result may pass)
                 parts = parts ?? (NoLostPartCheck ? new List<MeshRobustRepairLostParts.Part>() : MeshRobustRepairLostParts.Parts(input));
                 if (MeshRobustRepairLostParts.FirstLost(parts, c.Result) != null || (lostPartInput != null && lost_part(lostPartInput, c.Result))
-                    || (RefuseFilledHollows && fills_a_hollow(input, c.Result)) || digs_a_hollow(input, c.Result, fallback))
+                    || fills_more_hollows(input, c.Result, fallback) || digs_a_hollow(input, c.Result, fallback))
                     continue;
                 best = c;
                 bestLoss = loss;
@@ -3701,15 +3701,19 @@ namespace gs
             ThinComponentsRemoved = c.Thin;
             ThinComponentsArea = c.ThinArea * frameAreaBack();
         }
-        // the check for hollow spaces at the end of Apply(), with the walls put back as there
-        bool fills_a_hollow(DMesh3 input, DMesh3 result)
+        // the check for hollow spaces at the end of Apply(), with the walls put back as there. Without RefuseFilledHollows the result may fill as many as the fallback does
+        bool fills_more_hollows(DMesh3 input, DMesh3 result, DMesh3 fallback)
         {
             DMesh3 reading = (coreInputWasGiven ? givenWelded : null) ?? input;
             if (MeshRobustRepairHollows.HasInnerShell(reading) == false)
                 return false;
-            DMesh3 withWalls = NoHollowsPutBack ? null : MeshRobustRepairHollows.WithWalls(reading, input, result, CheckSelfIntersections, CancelF);
-            MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, withWalls ?? result);
-            return counts.Filled > counts.Thin;
+            Func<DMesh3, int> filled = m => {
+                DMesh3 withWalls = NoHollowsPutBack ? null : MeshRobustRepairHollows.WithWalls(reading, input, m, CheckSelfIntersections, CancelF);
+                MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, withWalls ?? m);
+                return counts.Filled - counts.Thin;
+            };
+            int byResult = filled(result);
+            return byResult > 0 && (RefuseFilledHollows || byResult > filled(fallback));
         }
         // is a loop of an open part that crosses itself empty in the result and solid in the fallback? (inside of a body, a loop that runs backwards)
         bool digs_a_hollow(DMesh3 input, DMesh3 result, DMesh3 fallback)

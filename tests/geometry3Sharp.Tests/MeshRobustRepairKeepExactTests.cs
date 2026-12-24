@@ -352,6 +352,68 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(seed == 5 ? MeshRobustRepair.Losses.OpenSpaceFilled : MeshRobustRepair.Losses.None, r.ResultLosses);
             }
         }
+        // boxes with small hollow spaces near their faces, in and through the walls of a torn box. An exact result that lacks least of the surface can fill a hollow space that the grid's result keeps: refused by
+        // default, but it was taken by programs that switch RefuseFilledHollows off (web model 7295efa6 of #3248: a bolt hole)
+        [Theory]
+        [InlineData(53)]
+        [InlineData(1030)]
+        [InlineData(1056)]
+        public void BoxesWithSmallHollows_NoMoreAreFilledThanWithoutTheOption(int seed)
+        {
+            Func<bool, MeshRobustRepair> repair = keep => {
+                var r = new MeshRobustRepair(BoxesWithSmallHollows(seed)) { KeepExactOnLoss = keep, RefuseFilledHollows = false, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
+                return r;
+            };
+            MeshRobustRepair without = repair(false), with = repair(true);
+            Assert.True(with.HollowSpacesFilled <= without.HollowSpacesFilled, with.HollowSpacesFilled + " and " + without.HollowSpacesFilled);
+        }
+        // ... and one that fills as many as the grid's result is still the better one
+        [Fact]
+        public void BoxesWithSmallHollows_AsManyFilled_TheExactResultStays()
+        {
+            var r = new MeshRobustRepair(BoxesWithSmallHollows(1020)) { KeepExactOnLoss = true, RefuseFilledHollows = false, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(r.ExactKeptOnLoss && r.HollowSpacesFilled > 0);
+        }
+        // ... but by default none that fills one, also where the grid's result fills as many
+        [Fact]
+        public void BoxesWithSmallHollows_AsManyFilled_RefusedByDefault()
+        {
+            var r = new MeshRobustRepair(BoxesWithSmallHollows(1005)) { KeepExactOnLoss = true, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+            Assert.False(r.Apply());
+            Assert.Equal(MeshRobustRepair.HollowFilled, r.ResultReason);
+            Assert.False(r.ExactKeptOnLoss);
+        }
+        static DMesh3 BoxesWithSmallHollows(int seed)
+        {
+            var rnd = new Random(seed);
+            Func<double, double> within = q => q * (2 * rnd.NextDouble() - 1);
+            DMesh3 m = Torn(Box(Vector3d.Zero, 1, 2 + seed % 3), 0.1 + 0.25 * rnd.NextDouble(), rnd);
+            Action<Vector3d, double> hollow = (at, half) => {
+                DMesh3 wall = Box(at, half, 1);
+                wall.ReverseOrientation();
+                MeshEditor.Append(m, wall);
+            };
+            int bodies = 1 + rnd.Next(3);
+            for (int b = 0; b < bodies; ++b) {
+                var c = new Vector3d(within(1.2), within(1.2), within(1.2));
+                double size = .2 + .3 * rnd.NextDouble();
+                MeshEditor.Append(m, Box(c, size, 1));
+                for (int k = 0; k < 4; ++k) {
+                    double half = 0.01 + 0.03 * rnd.NextDouble();
+                    var p = new Vector3d(within(size - half), within(size - half), within(size - half));
+                    int face = rnd.Next(4);
+                    if (face < 3) p[face] = size * (rnd.Next(2) * 2 - 1) + within(half);
+                    int more = rnd.Next(4);
+                    hollow(c + p, half);
+                    if (more == 0) MeshEditor.Append(m, Box(c + p, half * .6, 1));      // (a core in it)
+                    if (more == 1) hollow(c + p + new Vector3d(half, half, half) * .7, half);
+                }
+            }
+            return m;
+        }
         // what no rule sees: a wall one cell thick, thinner than the tolerance of the grid's result, with positive winding numbers behind it. The filled space is named (and in 407, a right result, is not)
         [Theory]
         [InlineData(62, true)]
