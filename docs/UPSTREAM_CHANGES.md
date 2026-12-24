@@ -257,6 +257,9 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
+| `TriangulatedPolygonGenerator` (#3816, #3780) | Cut the polygon into a rectangle with rounded tests; could throw, or return a wrong area without an error | Triangulates with `ConstrainedDelaunayMesh2`: other triangles, same orientation and UVs; fills by even-odd where rings cross or nest |
+| `TriangulatedPolygonGenerator`, new refusals and results | A hole in a hole or equal to the outer ring gave a wrong area or threw | Empty mesh where nothing is inside; a ring point lost because its ring comes within 2^-41 of the extent of itself throws |
+| `TriangulatedPolygonGenerator.ComputeResult` | `insertion` held the state of the cut | `insertion` holds the ring loops on the result, their edges and all triangles; loop vertices are the ring vertices |
 | `DistSegment3Triangle3` with a segment of length 0 | The distance could be wrong (too large) | It is the point-triangle distance |
 | `DistLine2Segment2` with a segment of length 0, or nearly parallel (below about `1e-4` rad) | Distance `0` for a point off the line; near-parallel pairs counted as parallel | Point-line distance; the same near-parallel solver as `DistLine2Line2` |
 | `DistPoint3Circle3`, circle with a normal that is not exactly unit (`float` frame) | The closest point lay off the circle's plane by about `1e-7`, and far off for points near the axis | The closest point is on the circle; other results change in the last bits (axis-aligned normals: identical) |
