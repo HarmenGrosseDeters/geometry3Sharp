@@ -105,16 +105,19 @@ namespace g3
         double decided_winding(ref Vector3d p, out double error)
         {
             error = double.PositiveInfinity;
-            if (WindingDecisionsOff || FastWindingForceScalar || FastWindingLeafKernel.Available == false || FWNApproxOrder != 2)
+            if (WindingDecisionsOff || FastWindingForceScalar || FastWindingLeafKernel.Available == false || FWNApproxOrder != 2 || !(FWNBeta >= 0))
+                return 0;
+            // (first: this timestamp is written last when another thread computes the expansions again, and the arrays below may be built only from finished ones)
+            if (fast_winding_cache_timestamp != mesh.ShapeTimestamp || mesh_timestamp != mesh.ShapeTimestamp)
                 return 0;
             WindingRuns runs = winding_runs;
             if (runs == null || runs.Cache != FastWindingCache || runs.Beta != FWNBeta) {
-                // (worth it only for a tree that is asked often; a query lost in a race of two threads does not matter)
+                // (worth it only for a tree that is asked often. The count is not exact when several threads ask, it decides only when the arrays are built)
                 if (FastWindingCache == null || ++winding_run_queries < 32 + mesh.TriangleCount / 1024)
                     return 0;
                 runs = build_winding_runs();
             }
-            if (fast_winding_cache_timestamp != mesh.ShapeTimestamp || mesh_timestamp != mesh.ShapeTimestamp || runs.Nodes == null)
+            if (runs.Nodes == null)
                 return 0;
             double reach = 8 * runs.MaxCoordinate;
             if (!(Math.Abs(p.x) <= reach && Math.Abs(p.y) <= reach && Math.Abs(p.z) <= reach))

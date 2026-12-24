@@ -33,7 +33,7 @@ The difference is rounded in both sums, so it adds `1e-15 (|w'| + |less| + 1)` t
   lengths is under 1e-87, and the fast sum gives up.
 - **Boxes.** The expansion is taken if the distance `d` is above `T = βR + 2^-48 (|p| + |c|)` and the point is not in the box. With the computed `d²`, the same number in both, `d² > High`
   implies `d > T` and `d² < Low` implies `d ≤ T`, as `High` takes the largest `|p|` allowed and both leave a margin of 1e-12. Between them `FastWindingNumber`'s own test is called. `High` is at least 1e-110, which keeps
-  `d⁵` in the range that test asks for.
+  `d⁵` in the range that test asks for. `T²` loses the sign of `β`, so a negative or undefined `FWNBeta` always asks `FastWindingNumber`.
 
 ## 3. Full turns
 
@@ -45,6 +45,7 @@ A turn is counted up if `Im z ≥ 0`, `Im t ≥ 0` and the computed `Im(zt) < 0`
 - Near 0 (both real parts positive) and near 2π (both negative) the two products in `Im(zt) = Re z Im t + Im z Re t` have the same sign, so nothing cancels and the computed sign is right.
 - With one angle of each sign the sum is in (-π, π), no turn is counted, and near the ends the two products again have the same sign.
 - A computed `Im(zt) = 0` that does not come from two zeros (underflow or exact cancellation) is given up.
+- The scaling multiplies by `f = 1 / s`, `s = |Re(zt)| + |Im(zt)|`. It keeps every sign that counts: with `s < 1e-250` (`f` could overflow) or `0 < |Im(zt)| < 1e-250 s` (`Im(zt) f` could round to a zero, and `-0` would be taken as the angle π in place of -π) the sum is given up. That happens only within about 1e-250 of the size of the numbers from the plane or an edge of a triangle.
 
 The second case is the mirror image.
 
@@ -68,3 +69,5 @@ The sum is below `(90 + A + m) u S`. The code uses `1.2e-16 (200 + A + m)(S + 1)
 ## 5. Cost
 
 The arrays take about 270 bytes per box and 72 per triangle. They are built when a tree has been asked 32 times and once more per 1,024 triangles, so a tree that is asked rarely pays nothing. A change of the mesh or of `FWNBeta` builds them again.
+
+Several threads may ask at once. The arrays are built under a lock, and only after the timestamp of the expansions is that of the mesh, which `FastWindingNumber` writes last. Until then a query is answered by `FastWindingNumber`.
