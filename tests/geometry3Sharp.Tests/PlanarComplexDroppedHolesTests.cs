@@ -63,6 +63,7 @@ namespace geometry3Sharp.Tests
             switch (kind) {
                 case "edge": return new[] { outer, Back(Square(0, 3, 4)) };
                 case "vertex": return new[] { outer, Back(new[] { new Vector2d(0, 5), new Vector2d(4, 3), new Vector2d(4, 7) }) };
+                case "vertex, missed by Intersects": return new[] { outer, new[] { new Vector2d(1, 10), new Vector2d(7, 3), new Vector2d(2, 4) } };   // (clockwise as written)
                 case "half outside": return new[] { outer, Back(Square(8, 3, 4)) };
                 case "the ring itself": return new[] { outer, Back(outer) };
                 case "two nested outers": return new[] { outer, Square(1, 1, 8), Back(Square(3, 3, 2)) };
@@ -72,7 +73,7 @@ namespace geometry3Sharp.Tests
         }
 
         public static IEnumerable<object[]> Misplaced() =>
-            from kind in new[] { "edge", "vertex", "half outside", "the ring itself", "two nested outers", "two crossing outers" }
+            from kind in new[] { "edge", "vertex", "vertex, missed by Intersects", "half outside", "the ring itself", "two nested outers", "two crossing outers" }
             from s in Similarity.All2D()
             select new object[] { kind, s.Name };
 
@@ -86,8 +87,14 @@ namespace geometry3Sharp.Tests
             foreach (Vector2d[] loop in MisplacedHole(kind))
                 elements.Add(complex.Add(new Polygon2d(loop.Select(p => { Vector3d q = s.Apply(new Vector3d(p.x, p.y, 0)); return new Vector2d(q.x, q.y); }))));
             var r = complex.FindSolidRegions(PlanarComplex.FindSolidsOptions.SortPolygons);
-            Assert.Same(elements[elements.Count - 1], Assert.Single(r.HolesAsSolids));
             Assert.Empty(r.DroppedHoles);
+            // (in a turned frame the rounding can put the touching vertex inside the ring: then the loop is a real hole, cut out)
+            if (kind == "vertex, missed by Intersects" && r.HolesAsSolids.Count == 0) {
+                Assert.False(s.IsExact);
+                Assert.Same(elements[1], Assert.Single(Assert.Single(r.PolygonsSources).Holes));
+                return;
+            }
+            Assert.Same(elements[elements.Count - 1], Assert.Single(r.HolesAsSolids));
         }
 
         [Fact]

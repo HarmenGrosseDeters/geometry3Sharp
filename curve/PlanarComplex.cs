@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics;
 
 namespace g3 
@@ -827,7 +828,8 @@ namespace g3
                     // (of two loops of the same area, the later one is taken as the hole)
                     if (area > outerArea || (area == outerArea && i < j))
                         continue;
-                    if (q.Contains(p) || q.Intersects(p)) {
+                    // (any vertex inside: a vertex on the ring counts as outside for Contains(p), and Intersects can miss the touch)
+                    if (p.VerticesItr(false).Any(v => q.Contains(v)) || q.Intersects(p)) {
                         result.Add(inner);
                         break;
                     }
