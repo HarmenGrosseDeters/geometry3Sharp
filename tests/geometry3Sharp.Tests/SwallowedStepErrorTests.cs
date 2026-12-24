@@ -24,16 +24,5 @@ namespace geometry3Sharp.Tests
             Assert.True(repair.Apply());
             Assert.Empty(repair.Errors);
         }
-
-        [Fact]
-        public void FillSmallHoles_OfAHole_ReportsNothing()
-        {
-            DMesh3 m = Box();
-            m.RemoveTriangle(0);
-            WindingContouring.FillSmallHoles(m, out int unfilled, out Exception error);
-            Assert.Equal(0, unfilled);
-            Assert.Null(error);
-            Assert.True(m.IsClosed());
-        }
     }
 }

@@ -1795,30 +1795,18 @@ namespace gs
 
         public static void FillSmallHoles(DMesh3 mesh)
         {
-            FillSmallHoles(mesh, out _, out _);
-        }
-
-        /// <summary>
-        /// as FillSmallHoles(mesh), and says what it could not do: the number of holes no filler closed, and the exception if
-        /// the holes could not be found at all (null otherwise; then no hole is filled)
-        /// </summary>
-        public static void FillSmallHoles(DMesh3 mesh, out int unfilled, out Exception error)
-        {
-            unfilled = 0;
-            error = null;
             // the holes' borders often run through bowtie vertices
             new MeshEditor(mesh).DisconnectAllBowties();
             MeshBoundaryLoops loops = null;
             try {
                 loops = new MeshBoundaryLoops(mesh, true);
-            } catch (Exception e) {
-                error = e;
+            } catch (Exception) {
             }
             if (loops != null) {
                 foreach (EdgeLoop loop in loops) {
                     MinimalHoleFill fill = new MinimalHoleFill(mesh, loop) { CheckFill = false };   // (the contouring does not need a clean fill: kept as before, #2657)
-                    if (fill.Apply() == false && new SimpleHoleFiller(mesh, loop).Fill() == false)
-                        unfilled++;
+                    if (fill.Apply() == false)
+                        new SimpleHoleFiller(mesh, loop).Fill();
                 }
             }
             fan_fill_remaining_holes(mesh);

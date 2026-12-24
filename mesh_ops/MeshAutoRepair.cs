@@ -274,8 +274,8 @@ namespace gs
             if (Mesh == null)
                 throw new ArgumentNullException(nameof(Mesh));
 
-			errors.Clear();
 			bool do_checks = false;
+			errors.Clear();
 
 			if ( do_checks ) Mesh.CheckValidity();
 
