@@ -53,8 +53,45 @@ namespace gs
         /// <summary> forget all repairs </summary>
         public void Clear()
         {
-            lock (entries)
+            lock (entries) {
                 entries.Clear();
+                oneSides.Clear();
+            }
+        }
+
+        // the copies with one side of doubled parts (SolidBooleanPipeline.DoubledPartsMode): the entries above are found by the mesh, so the copy has to be the same one in every run
+        sealed class OneSide
+        {
+            public DMesh3 Input, Copy;
+            public int Timestamp, CopyTimestamp;
+            public SolidBooleanDoubledInput Found;
+        }
+
+        readonly List<OneSide> oneSides = new List<OneSide>();
+
+        internal SolidBooleanDoubledInput FindOneSide(DMesh3 mesh, out DMesh3 copy)
+        {
+            lock (entries) {
+                OneSide e = oneSides.Find(x => ReferenceEquals(x.Input, mesh) && x.Timestamp == mesh.Timestamp && x.CopyTimestamp == x.Copy.Timestamp);
+                copy = e?.Copy;
+                return e == null ? null : clone(e.Found);
+            }
+        }
+
+        internal void AddOneSide(DMesh3 mesh, DMesh3 copy, SolidBooleanDoubledInput found)
+        {
+            lock (entries) {
+                oneSides.RemoveAll(x => ReferenceEquals(x.Input, mesh));
+                oneSides.Add(new OneSide { Input = mesh, Timestamp = mesh.Timestamp, Copy = copy, CopyTimestamp = copy.Timestamp, Found = clone(found) });
+                if (oneSides.Count > Capacity)
+                    oneSides.RemoveAt(0);
+            }
+        }
+
+        // (a report belongs to its run)
+        static SolidBooleanDoubledInput clone(SolidBooleanDoubledInput d)
+        {
+            return new SolidBooleanDoubledInput { Index = d.Index, Parts = d.Parts, OpenParts = d.OpenParts, NestedParts = d.NestedParts, Triangles = d.Triangles, Volume = d.Volume, ReadOneSide = d.ReadOneSide };
         }
 
         internal Entry Find(DMesh3 mesh)
