@@ -43,14 +43,14 @@ public static class FilledHollows
                 thickness = Math.Max(thickness, width);
             }
             if (points == 0 || 2 * filled < points) continue;
-            var others = new DMesh3(surface);
-            foreach (int t in pieces.Components[i].Indices) others.RemoveTriangle(t);
-            double outside = Outside(wall, others);
+            // (winding numbers add up, so the other surfaces need no mesh of their own: a file can have thousands of pieces)
+            bool InOthers(Vector3d p) => Math.Abs(before.FastWindingNumber(p) - own.FastWindingNumber(p)) >= 0.5;
+            double outside = Outside(wall, InOthers);
             if (outside > 0.5) continue;                              // it is around the space, not the space
             // (from its own middle, so that a wall with holes has about the right volume too)
             AxisAlignedBox3d box = boxes[i];
             double volume = Math.Abs(MeshMeasurements.VolumeArea(wall, wall.TriangleIndices(), v => wall.GetVertex(v) - box.Center).x);
-            found.Add(new Space(volume, box.Center, outside > 0 || OpensWhereItCrosses(wall, others), thickness));
+            found.Add(new Space(volume, box.Center, outside > 0 || OpensWhereItCrosses(wall, own, Beside(surface, before, boxes[i], pieces.Components[i].Indices), 1e-6 * all.DiagonalLength, InOthers), thickness));
         }
         return found;
     }
@@ -99,21 +99,30 @@ public static class FilledHollows
     }
 
     // the share of the wall's corners, edges and triangles that are not in what the other surfaces enclose
-    private static double Outside(DMesh3 wall, DMesh3 others)
+    private static double Outside(DMesh3 wall, Func<Vector3d, bool> inOthers)
     {
-        if (others.TriangleCount == 0) return 1;
-        DMeshAABBTree3 solid = Tree(new DMesh3(others, true));
         return wall.Vertices().Concat(wall.EdgeIndices().Select(e => wall.GetEdgePoint(e, 0.5))).Concat(wall.TriangleIndices().Select(wall.GetTriCentroid))
-            .Average(p => Math.Abs(solid.FastWindingNumber(p)) < 0.5 ? 1.0 : 0.0);
+            .Average(p => inOthers(p) ? 0.0 : 1.0);
+    }
+
+    // the triangles of the other pieces that may touch this one
+    private static DMesh3 Beside(DMesh3 surface, DMeshAABBTree3 all, AxisAlignedBox3d box, int[] piece)
+    {
+        var near = new List<int>();
+        all.DoTraversal(new DMeshAABBTree3.TreeTraversal
+        {
+            NextBoxDF = (b, _) => b.Intersects(box),
+            NextTriangleF = t => { if (surface.GetTriBounds(t).Intersects(box)) near.Add(t); }
+        });
+        return new DSubmesh3(surface, near.Except(piece).Order().ToArray()).SubMesh;
     }
 
     // A narrow opening lies between the points that Outside asks. Its rim is where the wall crosses the other surfaces, so the wall is outside the solid on one side of the rim.
     // Where only solids overlap at the space, both sides are inside.
-    private static bool OpensWhereItCrosses(DMesh3 wall, DMesh3 others)
+    private static bool OpensWhereItCrosses(DMesh3 wall, DMeshAABBTree3 own, DMesh3 beside, double step, Func<Vector3d, bool> inOthers)
     {
-        DMeshAABBTree3 solid = Tree(new DMesh3(others, true));
-        double step = 1e-6 * others.GetBounds().DiagonalLength;
-        foreach (DMeshAABBTree3.SegmentIntersection s in new DMeshAABBTree3(wall, true).FindAllIntersections(solid).Segments)
+        if (beside.TriangleCount == 0) return false;
+        foreach (DMeshAABBTree3.SegmentIntersection s in own.FindAllIntersections(new DMeshAABBTree3(beside, true)).Segments)
         {
             Vector3d along = s.point1 - s.point0, side = step * wall.GetTriNormal(s.t0).Cross(along).Normalized;
             if (!(side.LengthSquared > 0)) continue;
@@ -122,7 +131,7 @@ public static class FilledHollows
                 {
                     Vector3d p = s.point0 + at * along + d;
                     Vector3d b = MathUtil.BarycentricCoords(p, wall.GetTriVertex(s.t0, 0), wall.GetTriVertex(s.t0, 1), wall.GetTriVertex(s.t0, 2));
-                    if (b.x >= 0 && b.y >= 0 && b.z >= 0 && Math.Abs(solid.FastWindingNumber(p)) < 0.5) return true;
+                    if (b.x >= 0 && b.y >= 0 && b.z >= 0 && !inOthers(p)) return true;
                 }
         }
         return false;

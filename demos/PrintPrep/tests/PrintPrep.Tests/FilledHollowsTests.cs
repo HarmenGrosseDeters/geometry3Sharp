@@ -192,6 +192,27 @@ public class FilledHollowsTests
         Assert.Equal(tooMuch, FilledHollows.TooMuch(file, block));
     }
 
+    // a web file with 13,940 pieces took six minutes here, because the whole file was copied for each filled piece
+    [Fact]
+    public void ThousandsOfPiecesTakeNoCopyOfTheFileEach()
+    {
+        const int side = 10;
+        DMesh3 block = Block(-30, 30), file = new(block);
+        for (int i = 0; i < side * side * side; i++)
+        {
+            var at = 3.0 * new Vector3d(i % side - 4.5, i / side % side - 4.5, i / (side * side) - 4.5);
+            DMesh3 space = Outward(CanaryGenerators.CreateBox(at.x - 1, at.y - 1, at.z - 1, at.x + 1, at.y + 1, at.z + 1));
+            space.ReverseOrientation();
+            MeshEditor.Append(file, space);
+        }
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        List<FilledHollows.Space> found = FilledHollows.Find(file, block);
+        double seconds = clock.Elapsed.TotalSeconds;
+        Assert.Equal(side * side * side, found.Count);
+        Assert.All(found, s => Assert.True(!s.MayBeOpen && Math.Abs(s.Volume - 8) < 1e-9));
+        Assert.True(seconds < 10, $"{seconds:F1} s");
+    }
+
     // a thin plate with a flat hollow space: the walls grow through it, and the union of them closes it
     [Fact]
     public void AHollowThatTheThickeningClosesIsNamed()
