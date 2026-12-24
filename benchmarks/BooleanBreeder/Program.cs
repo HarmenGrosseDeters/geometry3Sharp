@@ -17,6 +17,7 @@ namespace BooleanBreeder
         {
             CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
             if (args.Length >= 5 && args[0] == "run") { Run(args[1], int.Parse(args[2]), double.Parse(args[3], CultureInfo.InvariantCulture), args[4]); return 0; }
+            if (args.Length == 4 && args[0] == "nightly") return Nightly(int.Parse(args[1]), double.Parse(args[2], CultureInfo.InvariantCulture), args[3]);
             if (args.Length == 2 && args[0] == "valid") {
                 foreach (string r in File.ReadAllLines(args[1])) {
                     if (r.StartsWith("today ")) { Console.WriteLine("valid"); continue; }
@@ -27,7 +28,7 @@ namespace BooleanBreeder
             if (args.Length == 3 && args[0] == "shrink") { Shrink(args[1], Recipe.Parse(args[2])); return 0; }
             if (args.Length == 2 && args[0] == "explain") { Explain(Recipe.Parse(args[1])); return 0; }
             if (args.Length >= 2 && args[0] == "replay") { foreach (string a in args.Skip(1)) Replay(a); return 0; }
-            Console.Error.WriteLine("run <breed|random|today> <seed> <seconds> <log> | replay <log>...");
+            Console.Error.WriteLine("run <breed|random|today> <seed> <seconds> <log> | replay <log>... | nightly <seed> <seconds> <log>");
             return 2;
         }
 
@@ -41,6 +42,33 @@ namespace BooleanBreeder
         {
             int ratio = x.Parts.Max(p => p.Scale + p.Thin) - x.Parts.Min(p => p.Scale + p.Thin);
             return (o.Kinds, Math.Min(4, (int)Math.Log2(1 + o.Defects)), o.Contacts > 0, o.NotClean, x.Parts.Count, ratio == 0 ? 0 : ratio < 12 ? 1 : 2);
+        }
+
+        // a scene that was wrong before #3618 (the wall of a hollow space stayed when the thin outer wall went, #3609)
+        const string Canary = "0,0,0,0,2,311315317,0,0,3,0,0,85072300,6,0,631932051,5,37084157,15,17,0,0,1,200512259,7,0,586445931";
+
+        /// <summary> the random arm as a report: exit code 2 only if a canary fails; a find does not change it </summary>
+        static int Nightly(int seed, double seconds, string log)
+        {
+            // the library gets the known scene right, and the judge still sees a wrong solid and a lost one
+            Recipe x = Recipe.Parse(Canary);
+            Outcome o = Judge.Run(x.Build(), x.Op, x.Chain == 1);
+            DMesh3 box = new Recipe { Parts = { Part.Of(new int[Part.Genes], 0) } }.Build()[0], inside = new DMesh3(box);
+            inside.ReverseOrientation();
+            if (!o.Ran || o.NotClean || o.Wrong != null || Judge.Check(box, CancellationToken.None) != null
+                || Judge.Check(inside, CancellationToken.None) == null || Judge.WrongWithoutSlivers(inside, CancellationToken.None) == null
+                || Judge.CheckVolume(new DMesh3(), box, null, 0) == null) {
+                Console.WriteLine($"CANARY FAILED: ran {o.Ran}, not clean {o.NotClean}, verdict {o.Wrong ?? "ok"}");
+                return 2;
+            }
+            Run("random", seed, seconds, log);
+            string[] lines = File.ReadAllLines(log);
+            string[] finds = lines.Where(l => l.StartsWith("find") || l.StartsWith("slow")).ToArray();
+            Console.WriteLine($"canary ok, seed {seed}, {lines.Last(l => l.StartsWith("end")).Split('\t')[2]}");
+            foreach (string find in finds.Take(20)) Console.WriteLine(find);
+            if (finds.Length > 0)
+                Console.WriteLine($"::warning::BooleanBreeder: {finds.Length} finds or slow cases with seed {seed}; replay them with the log of this run");
+            return 0;
         }
 
         static void Run(string arm, int seed, double seconds, string log)
@@ -86,6 +114,7 @@ namespace BooleanBreeder
                 if (o.NotClean) ++notClean;
                 if ((cases & 31) == 0 || o.Wrong != null || o.Slowest > 20000) { me.Refresh(); cpu = me.TotalProcessorTime.TotalSeconds - start; }
                 if (invalid) writer.WriteLine($"invalid\t{cpu:F1}\t{cases}\t{o.Wrong}\t{recipe}");
+                else if (o.KnownSliver) writer.WriteLine($"sliver\t{cpu:F1}\t{cases}\t{o.Wrong}\t{recipe}");
                 else if (o.Wrong != null) { ++finds; writer.WriteLine($"find\t{cpu:F1}\t{cases}\t{o.Wrong}\t{recipe}"); }
                 if (o.Slowest > 20000) { ++slow; writer.WriteLine($"slow\t{cpu:F1}\t{cases}\t{o.Slowest:F0} ms\t{recipe}"); }
                 if (cpu - told >= 60) { told = cpu; writer.WriteLine($"at\t{cpu:F0}\tcases {cases} ran {ran} booleans {booleans} notclean {notClean} finds {finds} slow {slow} cells {cells.Count}"); }

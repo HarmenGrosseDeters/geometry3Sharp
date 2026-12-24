@@ -1788,5 +1788,639 @@ namespace geometry3Sharp.Tests
             }), false, false);
             AssertFullAndBevelClean(reunitePoly, bevelFraction: 0.35);
         }
+
+        // =========================================================================
+        // #3451: Irrational Mid-Propagation Collinear Merges & #3594 Example B
+        // =========================================================================
+
+        static GeneralPolygon2d RotateOuterStart(GeneralPolygon2d poly, int shift)
+        {
+            int n = poly.Outer.VertexCount;
+            var pts = new Vector2d[n];
+            for (int i = 0; i < n; ++i)
+                pts[i] = poly.Outer[(i + shift) % n];
+            var gp = new GeneralPolygon2d(new Polygon2d(pts));
+            foreach (Polygon2d h in poly.Holes) {
+                var hpts = new Vector2d[h.VertexCount];
+                for (int i = 0; i < h.VertexCount; ++i) hpts[i] = h[i];
+                gp.AddHole(new Polygon2d(hpts), bCheckContainment: false, bCheckOrientation: false);
+            }
+            return gp;
+        }
+
+        static GeneralPolygon2d MirrorPolygonX(GeneralPolygon2d poly)
+        {
+            Polygon2d MirrorRing(Polygon2d r)
+            {
+                int n = r.VertexCount;
+                var pts = new Vector2d[n];
+                // Negate x and reverse order so CCW stays CCW and CW holes stay CW
+                for (int i = 0; i < n; ++i) {
+                    Vector2d p = r[n - 1 - i];
+                    pts[i] = new Vector2d(p.x == 0.0 ? 0.0 : -p.x, p.y);
+                }
+                return new Polygon2d(pts);
+            }
+            var gp = new GeneralPolygon2d(MirrorRing(poly.Outer));
+            foreach (Polygon2d h in poly.Holes)
+                gp.AddHole(MirrorRing(h), bCheckContainment: false, bCheckOrientation: false);
+            return gp;
+        }
+
+        static string CanonicalEdgeKey(Vector2d u, Vector2d v)
+        {
+            double ux = u.x == 0.0 ? 0.0 : u.x, uy = u.y == 0.0 ? 0.0 : u.y;
+            double vx = v.x == 0.0 ? 0.0 : v.x, vy = v.y == 0.0 ? 0.0 : v.y;
+            return $"{BitConverter.DoubleToInt64Bits(ux):X16},{BitConverter.DoubleToInt64Bits(uy):X16}->{BitConverter.DoubleToInt64Bits(vx):X16},{BitConverter.DoubleToInt64Bits(vy):X16}";
+        }
+
+        static List<(double x, double y, double t)> CanonicalFaceBoundary(
+            StraightSkeleton2dResult skel, StraightSkeleton2dFace face, bool unmirrorX)
+        {
+            int[] bn = face.BoundaryNodes;
+            var pts = new List<(double x, double y, double t)>(bn.Length);
+            for (int i = 0; i < bn.Length; ++i) {
+                int idx = unmirrorX ? (bn.Length - 1 - i) : i;
+                StraightSkeleton2dNode nd = skel.Nodes[bn[idx]];
+                double x = unmirrorX ? (nd.Position.x == 0.0 ? 0.0 : -nd.Position.x) : (nd.Position.x == 0.0 ? 0.0 : nd.Position.x);
+                double y = nd.Position.y == 0.0 ? 0.0 : nd.Position.y;
+                double t = nd.Time == 0.0 ? 0.0 : nd.Time;
+                pts.Add((x, y, t));
+            }
+            // Rotate so the lexicographically smallest (x, y, t) comes first
+            int best = 0;
+            for (int i = 1; i < pts.Count; ++i) {
+                var a = pts[i];
+                var b = pts[best];
+                if (a.x < b.x || (a.x == b.x && (a.y < b.y || (a.y == b.y && a.t < b.t))))
+                    best = i;
+            }
+            var rot = new List<(double x, double y, double t)>(pts.Count);
+            for (int i = 0; i < pts.Count; ++i)
+                rot.Add(pts[(best + i) % pts.Count]);
+            return rot;
+        }
+
+        static Dictionary<string, List<(double x, double y, double t)>> BuildCanonicalFaceMap(
+            GeneralPolygon2d poly, StraightSkeleton2dResult skel, bool unmirrorX)
+        {
+            var map = new Dictionary<string, List<(double x, double y, double t)>>(skel.Faces.Count);
+            for (int f = 0; f < skel.Faces.Count; ++f) {
+                StraightSkeleton2dFace face = skel.Faces[f];
+                Polygon2d ring = face.RingIndex < 0 ? poly.Outer : poly.Holes[face.RingIndex];
+                Vector2d u = ring[face.EdgeIndex];
+                Vector2d v = ring[(face.EdgeIndex + 1) % ring.VertexCount];
+                string key;
+                if (unmirrorX) {
+                    Vector2d mu = new Vector2d(v.x == 0.0 ? 0.0 : -v.x, v.y);
+                    Vector2d mv = new Vector2d(u.x == 0.0 ? 0.0 : -u.x, u.y);
+                    key = CanonicalEdgeKey(mu, mv);
+                } else {
+                    key = CanonicalEdgeKey(u, v);
+                }
+                map[key] = CanonicalFaceBoundary(skel, face, unmirrorX);
+            }
+            return map;
+        }
+
+        static void AssertFaceMapsEqual(
+            Dictionary<string, List<(double x, double y, double t)>> expected,
+            Dictionary<string, List<(double x, double y, double t)>> actual,
+            string context)
+        {
+            Assert.Equal(expected.Count, actual.Count);
+            foreach (var kv in expected) {
+                Assert.True(actual.TryGetValue(kv.Key, out var actPts), $"{context}: missing face for edge {kv.Key}");
+                Assert.Equal(kv.Value.Count, actPts.Count);
+                for (int i = 0; i < kv.Value.Count; ++i) {
+                    var e = kv.Value[i];
+                    var a = actPts[i];
+                    Assert.True(
+                        BitConverter.DoubleToInt64Bits(e.x) == BitConverter.DoubleToInt64Bits(a.x) &&
+                        BitConverter.DoubleToInt64Bits(e.y) == BitConverter.DoubleToInt64Bits(a.y) &&
+                        BitConverter.DoubleToInt64Bits(e.t) == BitConverter.DoubleToInt64Bits(a.t),
+                        $"{context}: face {kv.Key} vertex {i} mismatch: expected ({e.x:R},{e.y:R},{e.t:R}), actual ({a.x:R},{a.y:R},{a.t:R})");
+                }
+            }
+        }
+
+        static void AssertEveryStartCornerAndMirrorMatch(GeneralPolygon2d poly, double bevelFraction = 0.35, bool checkAllStarts = true)
+        {
+            PolygonRoofResult baseFull = PolygonRoofGenerator.GenerateFullRoof(poly);
+            Assert.True(baseFull.Ok, $"Base FullRoof refused ({baseFull.Status}): {baseFull.FailureReason}");
+            StraightSkeletonJudge.Verdict vBase = StraightSkeletonJudge.JudgeRoof(poly, baseFull, PolygonRoofMode.FullRoof, 0.0, 1.0);
+            Assert.True(vBase.Passed, $"Base FullRoof judge failed: {vBase.Summary()}");
+            var baseMap = BuildCanonicalFaceMap(poly, baseFull.Skeleton, unmirrorX: false);
+
+            double bevelW = baseFull.Skeleton.MaxSkeletonTime * bevelFraction;
+            PolygonRoofResult baseBevel = null;
+            Dictionary<string, List<(double x, double y, double t)>> baseBevelMap = null;
+            if (bevelW > 0.0) {
+                baseBevel = PolygonRoofGenerator.GenerateBevel(poly, bevelW);
+                Assert.True(baseBevel.Ok, $"Base Bevel refused ({baseBevel.Status}): {baseBevel.FailureReason}");
+                StraightSkeletonJudge.Verdict vBv = StraightSkeletonJudge.JudgeRoof(poly, baseBevel, PolygonRoofMode.Bevel, bevelW, 1.0);
+                Assert.True(vBv.Passed, $"Base Bevel judge failed: {vBv.Summary()}");
+                baseBevelMap = BuildCanonicalFaceMap(poly, baseBevel.Skeleton, unmirrorX: false);
+            }
+
+            // Every outer start corner
+            int n = poly.Outer.VertexCount;
+            int step = checkAllStarts ? 1 : Math.Max(1, n / 4);
+            for (int shift = step; shift < n; shift += step) {
+                GeneralPolygon2d rot = RotateOuterStart(poly, shift);
+                PolygonRoofResult rf = PolygonRoofGenerator.GenerateFullRoof(rot);
+                Assert.True(rf.Ok, $"Start corner {shift} FullRoof refused ({rf.Status}): {rf.FailureReason}");
+                StraightSkeletonJudge.Verdict vr = StraightSkeletonJudge.JudgeRoof(rot, rf, PolygonRoofMode.FullRoof, 0.0, 1.0);
+                Assert.True(vr.Passed, $"Start corner {shift} FullRoof judge failed: {vr.Summary()}");
+                AssertFaceMapsEqual(baseMap, BuildCanonicalFaceMap(rot, rf.Skeleton, unmirrorX: false), $"FullRoof shift={shift}");
+
+                if (baseBevel != null) {
+                    PolygonRoofResult rb = PolygonRoofGenerator.GenerateBevel(rot, bevelW);
+                    Assert.True(rb.Ok, $"Start corner {shift} Bevel refused ({rb.Status}): {rb.FailureReason}");
+                    StraightSkeletonJudge.Verdict vrb = StraightSkeletonJudge.JudgeRoof(rot, rb, PolygonRoofMode.Bevel, bevelW, 1.0);
+                    Assert.True(vrb.Passed, $"Start corner {shift} Bevel judge failed: {vrb.Summary()}");
+                    AssertFaceMapsEqual(baseBevelMap, BuildCanonicalFaceMap(rot, rb.Skeleton, unmirrorX: false), $"Bevel shift={shift}");
+                }
+            }
+
+            // Mirrored copy
+            GeneralPolygon2d mir = MirrorPolygonX(poly);
+            PolygonRoofResult mf = PolygonRoofGenerator.GenerateFullRoof(mir);
+            Assert.True(mf.Ok, $"Mirrored FullRoof refused ({mf.Status}): {mf.FailureReason}");
+            StraightSkeletonJudge.Verdict vmf = StraightSkeletonJudge.JudgeRoof(mir, mf, PolygonRoofMode.FullRoof, 0.0, 1.0);
+            Assert.True(vmf.Passed, $"Mirrored FullRoof judge failed: {vmf.Summary()}");
+            AssertFaceMapsEqual(baseMap, BuildCanonicalFaceMap(mir, mf.Skeleton, unmirrorX: true), "FullRoof mirrorX");
+
+            if (baseBevel != null) {
+                PolygonRoofResult mb = PolygonRoofGenerator.GenerateBevel(mir, bevelW);
+                Assert.True(mb.Ok, $"Mirrored Bevel refused ({mb.Status}): {mb.FailureReason}");
+                StraightSkeletonJudge.Verdict vmb = StraightSkeletonJudge.JudgeRoof(mir, mb, PolygonRoofMode.Bevel, bevelW, 1.0);
+                Assert.True(vmb.Passed, $"Mirrored Bevel judge failed: {vmb.Summary()}");
+                AssertFaceMapsEqual(baseBevelMap, BuildCanonicalFaceMap(mir, mb.Skeleton, unmirrorX: true), "Bevel mirrorX");
+            }
+        }
+
+        static void AssertPow2BitIdenticalRoof(GeneralPolygon2d poly, PolygonRoofMode mode, double bevelWidth, int k)
+        {
+            PolygonRoofResult r0 = mode == PolygonRoofMode.FullRoof
+                ? PolygonRoofGenerator.GenerateFullRoof(poly)
+                : PolygonRoofGenerator.GenerateBevel(poly, bevelWidth);
+            Assert.True(r0.Ok, $"Base roof failed: {r0.FailureReason}");
+
+            GeneralPolygon2d scaled = StraightSkeletonJudge.ScalePolygonPow2(poly, k);
+            double scaledW = ExactPoint3.ScaleB(bevelWidth, k);
+            PolygonRoofResult rk = mode == PolygonRoofMode.FullRoof
+                ? PolygonRoofGenerator.GenerateFullRoof(scaled)
+                : PolygonRoofGenerator.GenerateBevel(scaled, scaledW);
+            Assert.True(rk.Ok, $"Scaled 2^{k} roof failed ({rk.Status}): {rk.FailureReason}");
+
+            StraightSkeletonJudge.Verdict vk = StraightSkeletonJudge.JudgeRoof(scaled, rk, mode, scaledW, 1.0);
+            Assert.True(vk.Passed, $"Scaled 2^{k} judge failed: {vk.Summary()}");
+
+            Assert.Equal(r0.Skeleton.Nodes.Count, rk.Skeleton.Nodes.Count);
+            Assert.Equal(r0.Skeleton.Arcs.Count, rk.Skeleton.Arcs.Count);
+            Assert.Equal(r0.Skeleton.Faces.Count, rk.Skeleton.Faces.Count);
+            for (int i = 0; i < r0.Skeleton.Nodes.Count; ++i) {
+                StraightSkeleton2dNode a = r0.Skeleton.Nodes[i];
+                StraightSkeleton2dNode b = rk.Skeleton.Nodes[i];
+                Assert.Equal(BitConverter.DoubleToInt64Bits(ExactPoint3.ScaleB(a.Position.x, k)), BitConverter.DoubleToInt64Bits(b.Position.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(ExactPoint3.ScaleB(a.Position.y, k)), BitConverter.DoubleToInt64Bits(b.Position.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(ExactPoint3.ScaleB(a.Time, k)), BitConverter.DoubleToInt64Bits(b.Time));
+            }
+            for (int i = 0; i < r0.Skeleton.Arcs.Count; ++i) {
+                StraightSkeleton2dArc a = r0.Skeleton.Arcs[i];
+                StraightSkeleton2dArc b = rk.Skeleton.Arcs[i];
+                Assert.Equal(a.StartNode, b.StartNode);
+                Assert.Equal(a.EndNode, b.EndNode);
+                Assert.Equal(a.LeftFace, b.LeftFace);
+                Assert.Equal(a.RightFace, b.RightFace);
+                Assert.Equal(a.IsRidge, b.IsRidge);
+                Assert.Equal(a.IsTruncationEdge, b.IsTruncationEdge);
+            }
+            Assert.Equal(r0.Mesh.VertexCount, rk.Mesh.VertexCount);
+            Assert.Equal(r0.Mesh.TriangleCount, rk.Mesh.TriangleCount);
+            foreach (int vid in r0.Mesh.VertexIndices()) {
+                Vector3d a = r0.Mesh.GetVertex(vid);
+                Vector3d b = rk.Mesh.GetVertex(vid);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(ExactPoint3.ScaleB(a.x, k)), BitConverter.DoubleToInt64Bits(b.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(ExactPoint3.ScaleB(a.y, k)), BitConverter.DoubleToInt64Bits(b.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(ExactPoint3.ScaleB(a.z, k)), BitConverter.DoubleToInt64Bits(b.z));
+            }
+            foreach (int tid in r0.Mesh.TriangleIndices()) {
+                Assert.Equal(r0.Mesh.GetTriangle(tid), rk.Mesh.GetTriangle(tid));
+                Assert.Equal(r0.Mesh.GetTriangleGroup(tid), rk.Mesh.GetTriangleGroup(tid));
+            }
+        }
+
+        [Fact]
+        public void IrrationalCollinearMerge_OuterPocket_FullBevelStartCornersMirrorAndExtremePow2()
+        {
+            // Asymmetric outward triangular pocket on bottom wall y = 0:
+            //   left pocket wall (8,0)->(9,-2) has length sqrt(5), right pocket wall (9,-2)->(12,0) has length sqrt(13).
+            // Pocket closes at t_merge = 8 / (sqrt(5) + sqrt(13) - 4) ~ 4.344 at irrational x* ~ 10.685 in Q(sqrt(5), sqrt(13))
+            // where e0=[0,8] and e3=[12,20] merge, strictly below the ridge at t = 7.
+            GeneralPolygon2d poly = MakePoly(
+                (0, 0), (8, 0), (9, -2), (12, 0), (20, 0),
+                (20, 14), (0, 14));
+
+            AssertFullAndBevelClean(poly, bevelFraction: 0.80);
+            AssertEveryStartCornerAndMirrorMatch(poly, bevelFraction: 0.80, checkAllStarts: true);
+
+            // Bevel at t = 5.5 > t_merge ~ 4.344 cuts across the vertical chord into the flat-top truncation loop (kills M19)
+            PolygonRoofResult bevelMid = PolygonRoofGenerator.GenerateBevel(poly, 5.5);
+            Assert.True(bevelMid.Ok, $"Mid Bevel refused ({bevelMid.Status}): {bevelMid.FailureReason}");
+            Assert.True(StraightSkeletonJudge.JudgeRoof(poly, bevelMid, PolygonRoofMode.Bevel, 5.5, 1.0).Passed);
+
+            // Extreme 2^k bit-identity including k = -600 and k = +600 (both FullRoof and Bevel with irrational cut)
+            foreach (int k in new[] { -600, -10, 10, 600 }) {
+                AssertPow2BitIdenticalRoof(poly, PolygonRoofMode.FullRoof, 0.0, k);
+                AssertPow2BitIdenticalRoof(poly, PolygonRoofMode.Bevel, 5.5, k);
+            }
+
+            // Reuse check: repeated runs yield bit-identical results
+            StraightSkeleton2dResult s1 = StraightSkeleton2d.Compute(poly);
+            StraightSkeleton2dResult s2 = StraightSkeleton2d.Compute(poly);
+            Assert.True(s1.Ok && s2.Ok);
+            Assert.Equal(s1.Nodes.Count, s2.Nodes.Count);
+            Assert.Equal(s1.Arcs.Count, s2.Arcs.Count);
+            for (int i = 0; i < s1.Nodes.Count; ++i) {
+                Assert.Equal(BitConverter.DoubleToInt64Bits(s1.Nodes[i].Position.x), BitConverter.DoubleToInt64Bits(s2.Nodes[i].Position.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(s1.Nodes[i].Position.y), BitConverter.DoubleToInt64Bits(s2.Nodes[i].Position.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(s1.Nodes[i].Time), BitConverter.DoubleToInt64Bits(s2.Nodes[i].Time));
+            }
+        }
+
+        [Fact]
+        public void IrrationalCollinearMerge_TiltedWall_OuterWithHole_AndHoleWithHole()
+        {
+            // 1. Non-axis-aligned (tilted 3-4-5 slope) wall with asymmetric irrational outward pocket:
+            //    Apply exact dyadic integer rotation (4x - 3y, 3x + 4y) to the outward pocket shape so the collinear
+            //    supporting line is 3x - 4y = 0 (non-axis-aligned) and the pocket closes at irrational sigma*.
+            (double x, double y) Tilt(double u, double v) => (4.0 * u - 3.0 * v, 3.0 * u + 4.0 * v);
+            GeneralPolygon2d tilted = MakePoly(
+                Tilt(0, 0), Tilt(8, 0), Tilt(9, -2), Tilt(12, 0), Tilt(20, 0),
+                Tilt(20, 14), Tilt(0, 14));
+            AssertFullAndBevelClean(tilted, bevelFraction: 0.80);
+            AssertEveryStartCornerAndMirrorMatch(tilted, bevelFraction: 0.80, checkAllStarts: true);
+
+            // 2. Outer-with-hole irrational collinear merge:
+            //    An outer ledge on y = 10 (interior above y = 10) merges with the top edge of a CW hole
+            //    also lying on y = 10 across an asymmetric irrational gap (sqrt(17) vs 2*sqrt(5), t_merge ~ 1.67).
+            GeneralPolygon2d outerWithHole = MakePoly(
+                (0, 10), (8, 10), (9, 6), (8, 0), (26, 0), (26, 24), (0, 24));
+            outerWithHole.AddHole(MakeRing((12, 10), (20, 10), (20, 6), (14, 6)), bCheckContainment: false, bCheckOrientation: false);
+            AssertFullAndBevelClean(outerWithHole, bevelFraction: 0.50);
+            AssertEveryStartCornerAndMirrorMatch(outerWithHole, bevelFraction: 0.50, checkAllStarts: true);
+
+            // 3. Hole-with-hole irrational collinear merge (as in Thingi10K 267663):
+            //    Two CW holes whose top edges both lie on y = 6 (outward normal +y) separated by an
+            //    asymmetric irrational pocket (sqrt(10) vs 1.5*sqrt(5), t_merge ~ 1.50).
+            GeneralPolygon2d holeWithHole = MakePoly((0, 0), (30, 0), (30, 24), (0, 24));
+            holeWithHole.AddHole(MakeRing((3, 6), (11, 6), (10, 3), (3, 3)), bCheckContainment: false, bCheckOrientation: false);
+            holeWithHole.AddHole(MakeRing((14, 6), (25, 6), (25, 3), (12.5, 3)), bCheckContainment: false, bCheckOrientation: false);
+            AssertFullAndBevelClean(holeWithHole, bevelFraction: 0.50);
+            AssertEveryStartCornerAndMirrorMatch(holeWithHole, bevelFraction: 0.50, checkAllStarts: true);
+        }
+
+        [Fact]
+        public void IrrationalCollinearMerge_ThreeChainedEdges_SharedHorizontalAndSlopedArcs_KillsM20()
+        {
+            // 1. Three collinear edges on y = 0 separated by TWO asymmetric outward irrational pockets;
+            //    both vertical cuts hit the SAME horizontal top ridge (in FullRoof) and SAME truncation edge (in Bevel).
+            //    Reversing multi-hit sort order along the shared arc (M20) breaks face ordering (J2/J6).
+            GeneralPolygon2d threeHoriz = MakePoly(
+                (0, 0), (6, 0), (7, -2), (10, 0), (16, 0), (17.5, -2), (21, 0), (28, 0),
+                (28, 16), (0, 16));
+            AssertFullAndBevelClean(threeHoriz, bevelFraction: 0.75);
+            AssertEveryStartCornerAndMirrorMatch(threeHoriz, bevelFraction: 0.75, checkAllStarts: true);
+
+            // 2. Same 3 chained collinear bottom edges with a SLOPED top roof wall (28, 15) -> (0, 21),
+            //    so both vertical cuts hit the SAME non-horizontal bisector arc at distinct times (exercises
+            //    CompareCutHitTimes sorting on non-horizontal arcs and kills M20 on the sloped branch).
+            GeneralPolygon2d threeSloped = MakePoly(
+                (0, 0), (6, 0), (7, -2), (10, 0), (16, 0), (17.5, -2), (21, 0), (28, 0),
+                (28, 15), (0, 21));
+            AssertFullAndBevelClean(threeSloped, bevelFraction: 0.75);
+            AssertEveryStartCornerAndMirrorMatch(threeSloped, bevelFraction: 0.75, checkAllStarts: true);
+        }
+
+        [Fact]
+        public void IrrationalCollinearMerge_OppositeCoincidentRidgeHits_AndMirroredSpikesTipToTipAboveMergedEdge()
+        {
+            // 1. Symmetric top and bottom walls each with an identical outward irrational pocket at the same x* ~ 10.685:
+            //    both opposite vertical cuts hit the central horizontal ridge y = 7 at the EXACT same irrational point
+            //    (exercises cmpPrev == Zero hit deduplication with zero orphan nodes; equivalent, see step 2b).
+            GeneralPolygon2d oppCoincident = MakePoly(
+                (0, 0), (8, 0), (9, -2), (12, 0), (20, 0),
+                (20, 14), (12, 14), (9, 16), (8, 14), (0, 14));
+            AssertFullAndBevelClean(oppCoincident, bevelFraction: 0.80);
+            AssertEveryStartCornerAndMirrorMatch(oppCoincident, bevelFraction: 0.80, checkAllStarts: true);
+
+            // 2. Two mirrored spikes meeting tip-to-tip directly above a merged irrational collinear edge:
+            //    Bottom wall has outward irrational pocket (-1,0)->(-0.75,-1)->(0.5,0) closing at t_merge ~ 1.325.
+            //    Above y = 0, two symmetric side spikes from x = +-14 meet tip-to-tip at t_tip ~ 3.64 > t_merge.
+            GeneralPolygon2d mirroredSpikes = MakePoly(
+                (-14, 0), (-1, 0), (-0.75, -1), (0.5, 0), (14, 0),
+                (14, 6), (8, 9), (14, 13), (14, 22),
+                (-14, 22), (-14, 13), (-8, 9), (-14, 6));
+            AssertFullAndBevelClean(mirroredSpikes, bevelFraction: 0.65);
+            AssertEveryStartCornerAndMirrorMatch(mirroredSpikes, bevelFraction: 0.65, checkAllStarts: true);
+
+            // 3. Variant with deeper pocket and closer side spikes meeting above the merged wall
+            GeneralPolygon2d mirroredSpikesClose = MakePoly(
+                (-12, 0), (-2, 0), (-1.5, -1), (0.5, 0), (12, 0),
+                (12, 5), (6, 8), (12, 11), (12, 18),
+                (-12, 18), (-12, 11), (-6, 8), (-12, 5));
+            AssertFullAndBevelClean(mirroredSpikesClose, bevelFraction: 0.65);
+            AssertEveryStartCornerAndMirrorMatch(mirroredSpikesClose, bevelFraction: 0.65, checkAllStarts: true);
+        }
+
+        [Fact]
+        public void Issue3594_ExampleB_SymmetricTrapezoid_AndMultiClassExactRationalRounding_KillsM17()
+        {
+            // Issue #3594 Example B: exact y lies halfway between two binary64 doubles while numerator and denominator
+            // carry >= 2 square classes with a common rational ratio (handled by TryCancelExactRationalRatio).
+            GeneralPolygon2d exampleB = MakePoly(
+                (-1.0, 0.006),
+                (-1.0, 0.024),
+                (-1.625, 0.02),
+                (-1.625, 0.01));
+
+            AssertFullAndBevelClean(exampleB, bevelFraction: 0.35);
+            AssertEveryStartCornerAndMirrorMatch(exampleB, bevelFraction: 0.35, checkAllStarts: true);
+            foreach (int k in new[] { -600, -10, 10, 600 })
+                AssertPow2BitIdenticalRoof(exampleB, PolygonRoofMode.FullRoof, 0.0, k);
+
+            // Direct kernel check (kills M17): exact binary64 midpoint (2^53 + 1) / 2^54 multiplied by a 2-class
+            // irrational sum (sqrt(2) + sqrt(3)) in numerator and denominator. Adaptive interval refinement cannot
+            // bracket an exact binary64 midpoint at any finite precision; only multi-class cancellation decides it.
+            BigInteger midNum = (BigInteger.One << 53) + BigInteger.One;
+            ExactDyadic midDy = new ExactDyadic(midNum, -54);
+            var numTerms = new[] {
+                new RadicalTerm(midDy, new BigInteger(2)),
+                new RadicalTerm(midDy, new BigInteger(3))
+            };
+            var denTerms = new[] {
+                new RadicalTerm(ExactDyadic.Of(1.0), new BigInteger(2)),
+                new RadicalTerm(ExactDyadic.Of(1.0), new BigInteger(3))
+            };
+            bool ok = TryRoundRadicalRatioToDouble(numTerms, 2, denTerms, 2, 0.0, 0, 0, 256, out double rounded);
+            Assert.True(ok, "Multi-class exact rational binary64 midpoint must round cleanly via TryCancelExactRationalRatio.");
+            // (2^53 + 1) / 2^54 = 0.5 + 2^-54 ties to even -> 0.5
+            Assert.Equal(0.5, rounded);
+        }
+
+        [Fact]
+        public void IdeaA_CollinearMergeWakeup_ExactTimeTie_KillsM21()
+        {
+            // Exercises BOTH:
+            //   (1) exact-time wake-up tie branch in WakeDeferredSplitsForChangedEdges (kills M21):
+            //       cmpCur == ExactSignResult.Zero && edgeId <= v.SplitCursorEdgeId
+            //   (2) Idea A.1 birth-slab endpoint lookup for a merged collinear edge carrying an initial input vertex
+            //       from the absorbed edge e3 != e0 (kills M24 / unseen:139765 regression).
+            // Construction:
+            // - Edge 0 = (0,0)->(8,0) and Edge 3 = (9.5,0)->(22,0) lie on the exact same plane y = t (0 < 3).
+            // - Asymmetric outward irrational pocket (8,0)->(8.25,-1)->(9.5,0) closes at t_merge ~ 1.325, unifying
+            //   Edge 3 into Edge 0 (with initial endpoint (22, 0) still having HasBirthEvent == false).
+            // - Downward reflex spike v at (15, 14) sits strictly over Edge 3 (outside Edge 0's initial [0, 8]):
+            //   at t = 0, Idea A certifies (v, Edge 0) misses Edge 0 and parks it in DeferredSplits[0], while
+            //   (v, Edge 3) hits at exact time t_hit ~ 2.733 > t_merge and sets v.SplitCursor = (t_hit, Edge 3).
+            // - When Edge 0 absorbs Edge 3 at t_merge, Edge 3 dies and WakeDeferredSplitsForChangedEdges wakes (v, Edge 0)
+            //   with cmpCur == Zero and 0 <= 3. Without the tie branch (M21), (v, Edge 0) is skipped by the cursor;
+            //   without the A.1 endpoint lookup (M24), (v, Edge 0) is falsely re-parked against s(V_0) = 64.
+            GeneralPolygon2d poly = MakePoly(
+                (0, 0),
+                (8, 0),
+                (8.25, -1),
+                (9.5, 0),
+                (22, 0),
+                (22, 22),
+                (17, 22),
+                (15, 14),
+                (13, 22),
+                (0, 22));
+
+            PolygonRoofResult full = PolygonRoofGenerator.GenerateFullRoof(poly);
+            Assert.True(full.Ok, $"FullRoof failed ({full.Status}): {full.FailureReason}");
+            StraightSkeletonJudge.Verdict vFull = StraightSkeletonJudge.JudgeRoof(poly, full, PolygonRoofMode.FullRoof, 0.0, 1.0);
+            Assert.True(vFull.Passed, $"FullRoof judge failed: {vFull.Summary()}");
+
+            // Confirm the downward spike (edges 6 & 7) actually split the merged bottom wall (edge 3 after Phase 3b relabeling)
+            bool spikeHitBottom = false;
+            foreach (StraightSkeleton2dArc a in full.Skeleton.Arcs) {
+                if (((a.LeftFace == 0 || a.LeftFace == 3) && (a.RightFace == 6 || a.RightFace == 7)) ||
+                    ((a.RightFace == 0 || a.RightFace == 3) && (a.LeftFace == 6 || a.LeftFace == 7))) {
+                    spikeHitBottom = true;
+                    break;
+                }
+            }
+            Assert.True(spikeHitBottom, "Expected woken reflex spike to split the merged bottom wall.");
+
+            AssertFullAndBevelClean(poly, bevelFraction: 0.45);
+            AssertEveryStartCornerAndMirrorMatch(poly, bevelFraction: 0.45, checkAllStarts: true);
+        }
+
+        [Fact]
+        public void Kernel_DeferredCollinearCutPredicates_KillsM18()
+        {
+            // Direct exact kernel checks for #3451 deferred collinear cut predicates:
+            // Bottom edge e0 on y = 0, outward irrational pocket walls e1 = (8,0)->(9,-2) (sqrt(5)) and
+            // e2 = (9,-2)->(12,0) (sqrt(13)) meeting e0 at irrational cutEvent (x* ~ 10.685, y* = t* ~ 4.344).
+            var pts = new[] {
+                new Vector2d(0, 0), new Vector2d(8, 0), new Vector2d(9, -2),
+                new Vector2d(12, 0), new Vector2d(20, 0), new Vector2d(20, 14), new Vector2d(0, 14)
+            };
+            Assert.True(TryBuildFrame(pts, out NormalizedFrame frame, out _));
+            Vector2d N(double x, double y) => frame.ToNormalized(new Vector2d(x, y));
+
+            var pBot = new RoofPlane(0, N(0, 0), N(8, 0), isVertical: false);
+            var pL = new RoofPlane(1, N(8, 0), N(9, -2), isVertical: false);
+            var pR = new RoofPlane(2, N(9, -2), N(12, 0), isVertical: false);
+            var pTop = new RoofPlane(3, N(20, 14), N(0, 14), isVertical: false);
+            var pLowTop = new RoofPlane(4, N(20, 6), N(0, 6), isVertical: false);      // ridge at y = 3 < t* ~ 4.344
+            var pSlope = new RoofPlane(5, N(20, 12), N(0, 18), isVertical: false);    // sloped roof above t*
+
+            Assert.NotEqual(ExactSignResult.Zero, TryCreateEventTriple(pBot, pL, pR, 512, out EventTriple cutEv, computeXY: true));
+
+            // 1. Future-time guard (kills M18): a plane intersecting pBot at sigma* with t_hit <= t(cutEv) MUST be rejected
+            Assert.False(TryCreateCutHitOnArc(cutEv, pBot, pLowTop, isTruncation: false, 0.0, 512, out _, out bool undecLow));
+            Assert.False(undecLow);
+            Assert.False(TryCreateCutHitOnArc(cutEv, pBot, pL, isTruncation: false, 0.0, 512, out _, out bool undecEq));
+            Assert.False(undecEq);
+
+            // Truncation at t <= t(cutEv) rejected; truncation at t = 5.5 > t(cutEv) accepted
+            double tLowNorm = frame.ScaleTimeToNormalized(3.0);
+            double tMidNorm = frame.ScaleTimeToNormalized(5.5);
+            Assert.False(TryCreateCutHitOnArc(cutEv, pBot, null, isTruncation: true, tLowNorm, 512, out _, out _));
+            Assert.True(TryCreateCutHitOnArc(cutEv, pBot, null, isTruncation: true, tMidNorm, 512, out CutHitExact hitTrunc, out _));
+
+            // 2. Valid hits above t(cutEv): pTop (ridge at y = 7) and pSlope (sloped arc strictly above y = 7 at x* ~ 10.685)
+            Assert.True(TryCreateCutHitOnArc(cutEv, pBot, pTop, isTruncation: false, 0.0, 512, out CutHitExact hitTop, out _));
+            Assert.True(TryCreateCutHitOnArc(cutEv, pBot, pSlope, isTruncation: false, 0.0, 512, out CutHitExact hitSlope, out _));
+
+            // Ordering: hitTrunc (t=5.5) < hitTop (t=7.0) < hitSlope (t~7.35)
+            Assert.Equal(ExactSignResult.Negative, CompareCutHitTimes(hitTrunc, hitTop, 512));
+            Assert.Equal(ExactSignResult.Positive, CompareCutHitTimes(hitTop, hitTrunc, 512));
+            Assert.Equal(ExactSignResult.Negative, CompareCutHitTimes(hitTop, hitSlope, 512));
+            Assert.Equal(ExactSignResult.Positive, CompareCutHitTimes(hitSlope, hitTop, 512));
+            Assert.Equal(ExactSignResult.Zero, CompareCutHitTimes(hitTop, hitTop, 512));
+
+            // 3. Single-rounding world coordinates satisfy exact plane equations to <= 2 ulp
+            Assert.True(TryRoundEventPosition(cutEv, frame, 512, out Vector2d cutPos, out double cutTime));
+            Assert.True(TryRoundCutHitPosition(hitTop, frame, 0.0, 512, out Vector2d topPos, out double topTime));
+            Assert.Equal(7.0, topTime);
+            Assert.Equal(7.0, topPos.y);
+            Assert.True(Math.Abs(topPos.x - cutPos.x) <= 2.0 * StraightSkeletonJudge.DoubleUlp(16.0));
+
+            Assert.True(TryRoundCutHitPosition(hitTrunc, frame, 5.5, 512, out Vector2d truncPos, out double truncTime));
+            Assert.Equal(5.5, truncTime);
+            Assert.Equal(5.5, truncPos.y);
+            Assert.True(Math.Abs(truncPos.x - cutPos.x) <= 2.0 * StraightSkeletonJudge.DoubleUlp(16.0));
+
+            // 4. CompareExactNodeAlongEdge for Input nodes left/right of x* ~ 10.685
+            Assert.Equal(ExactSignResult.Negative, CompareExactNodeAlongEdge(ExactNodeRef.FromInput(N(8, 0)), cutEv, pBot, 512));
+            Assert.Equal(ExactSignResult.Positive, CompareExactNodeAlongEdge(ExactNodeRef.FromInput(N(12, 0)), cutEv, pBot, 512));
+            Assert.Equal(ExactSignResult.Zero, CompareExactNodeAlongEdge(ExactNodeRef.FromEvent(cutEv), cutEv, pBot, 512));
+        }
+
+        [Fact]
+        public void IrrationalCollinearMerge_CutEndsInExistingNode()
+        {
+            // The two pockets lie opposite each other, so the cut meets the end node of an existing arc
+            // instead of the inside of an arc.
+            GeneralPolygon2d poly = MakePoly(
+                (0, 0), (6, 6), (10, 4), (8, 8), (14, 14),
+                (-5, 33), (-11, 27), (-15, 29), (-13, 25), (-19, 19));
+            AssertFullAndBevelClean(poly, bevelFraction: 0.5);
+            AssertEveryStartCornerAndMirrorMatch(poly, bevelFraction: 0.5, checkAllStarts: true);
+        }
+
+        /// <summary>Lines through nearly coinciding points (coordinates times 2^-46): the interval filters cannot decide.</summary>
+        static RoofPlane[] NearTiePlanes(out NormalizedFrame frame, out Vector2d[] normalized, params long[] c)
+        {
+            var pts = new Vector2d[c.Length / 2];
+            for (int i = 0; i < pts.Length; ++i)
+                pts[i] = new Vector2d(ExactPoint3.ScaleB(c[2 * i], -46), ExactPoint3.ScaleB(c[2 * i + 1], -46));
+            Assert.True(TryBuildFrame(pts, out frame, out _));
+            normalized = new Vector2d[pts.Length];
+            for (int i = 0; i < pts.Length; ++i) normalized[i] = frame.ToNormalized(pts[i]);
+            var planes = new RoofPlane[pts.Length / 2];
+            for (int i = 0; i < planes.Length; ++i)
+                planes[i] = new RoofPlane(i, normalized[2 * i], normalized[2 * i + 1], isVertical: false);
+            return planes;
+        }
+
+        static EventTriple NearTieEvent(RoofPlane[] p, int i, int j, int k)
+        {
+            ExactSignResult s = TryCreateEventTriple(p[i], p[j], p[k], 4096, out EventTriple ev, computeXY: true);
+            Assert.True(s == ExactSignResult.Positive || s == ExactSignResult.Negative);
+            return ev;
+        }
+
+        static CutHitExact NearTieHit(RoofPlane[] p, in EventTriple ev, int edge, int other)
+        {
+            Assert.True(TryCreateCutHitOnArc(ev, p[edge], p[other], isTruncation: false, 0.0, 4096, out CutHitExact hit, out _));
+            return hit;
+        }
+
+        [Fact]
+        public void Kernel_CollinearCutPredicates_ExactStageDecidesNearTies()
+        {
+            // Expected signs come from a separate 1400-bit integer reference.
+            const ExactSignResult Neg = ExactSignResult.Negative, Pos = ExactSignResult.Positive;
+
+            // the hit is not later than the merge
+            RoofPlane[] p = NearTiePlanes(out NormalizedFrame f, out Vector2d[] n,
+                17592186043675, -105553116267077, 35184372089244, -52776558133831,
+                -52776558134050, -105553116265509, -363, 52776558133356,
+                70368744178206, -105553116266133, 87960930221219, -139,
+                17592186043869, 52776558132521, 35184372089520, 450,
+                -78, -52776558133365, -87960930221233, -105553116265673);
+            Assert.False(TryCreateCutHitOnArc(NearTieEvent(p, 0, 2, 3), p[0], p[1], false, 0.0, 4096, out _, out bool undecidable));
+            Assert.False(undecidable);
+            // two hits of different merges
+            Assert.Equal(Neg, CompareCutHitTimes(
+                NearTieHit(p, NearTieEvent(p, 0, 1, 4), 4, 2), NearTieHit(p, NearTieEvent(p, 1, 3, 4), 1, 0), 4096));
+
+            // hit against event
+            p = NearTiePlanes(out f, out n,
+                35184372088367, 17592186044975, -17592186044512, -17592186043967,
+                -105553116266983, -52776558132900, -70368744178341, -52776558132512,
+                -17592186043845, -96, 52776558132903, 239,
+                52776558133090, 17592186043527, -105553116265645, -898,
+                105553116267422, 657, -308, 52776558133379);
+            Assert.Equal(Neg, CompareCutHitToNodeTime(
+                NearTieHit(p, NearTieEvent(p, 1, 2, 4), 1, 0), ExactNodeRef.FromEvent(NearTieEvent(p, 0, 1, 2)), 4096));
+            Assert.Equal(Neg, CompareCutHitToNodeTime(
+                NearTieHit(p, NearTieEvent(p, 1, 2, 4), 1, 3), ExactNodeRef.FromEvent(NearTieEvent(p, 1, 2, 3)), 4096));
+            Assert.Equal(Pos, CompareCutHitToNodeTime(
+                NearTieHit(p, NearTieEvent(p, 0, 2, 4), 2, 1), ExactNodeRef.FromEvent(NearTieEvent(p, 0, 1, 2)), 4096));
+
+            // two hits of one merge
+            p = NearTiePlanes(out f, out n,
+                105553116265837, 70368744178316, 70368744178517, -69,
+                -52776558134031, 70368744177840, 52776558133600, -17592186045359,
+                -70368744177021, 87960930221371, -140737488355406, 52776558134051,
+                -545, 52776558132541, -17592186043903, 17592186043936,
+                87960930221126, 52776558132716, 17592186042741, 17592186045396);
+            EventTriple merge = NearTieEvent(p, 0, 1, 3);
+            Assert.Equal(Neg, CompareCutHitTimes(NearTieHit(p, merge, 3, 4), NearTieHit(p, merge, 3, 2), 4096));
+
+            // input vertex along the wall
+            p = NearTiePlanes(out f, out n,
+                35184372089539, 35184372088079, 87960930221622, 35184372089319,
+                105553116266951, -17592186045320, 105553116267429, -17592186043515,
+                -105553116267359, 52776558132355, 35184372089294, 52776558133333,
+                -17592186044512, -27, 87960930221506, 35184372087900,
+                17592186044765, -70368744177317, 70368744177345, -70368744177816);
+            Assert.Equal(Neg, CompareExactNodeAlongEdge(ExactNodeRef.FromInput(n[4]), NearTieEvent(p, 0, 2, 4), p[0], 4096));
+
+            // truncation vertex along the wall, against an event and against another truncation vertex
+            p = NearTiePlanes(out f, out n,
+                -938, -17592186044584, 87960930221878, 70368744177907,
+                52776558133398, -35184372089520, -35184372089093, 52776558133296,
+                17592186045200, 52776558133905, -87960930222850, -52776558132901,
+                -87960930222999, 70368744177795, -183, 158329674400286,
+                -17592186043904, -17592186043622, 35184372089189, -35184372089008);
+            double t = f.ScaleTimeToNormalized(0.02485949780096996);
+            Assert.Equal(Pos, CompareExactNodeAlongEdge(
+                ExactNodeRef.FromTruncation(p[2], p[3], t), NearTieEvent(p, 1, 2, 3), p[1], 4096));
+            Assert.Equal(Pos, CompareExactNodesAlongEdge(
+                ExactNodeRef.FromTruncation(p[2], p[3], t), ExactNodeRef.FromTruncation(p[2], p[4], t), p[1], 4096));
+
+            // the merge point lies on its own three planes: a hit there is never later than the merge
+            for (int i = 0; i < 5; ++i)
+                for (int j = i + 1; j < 5; ++j)
+                    for (int k = j + 1; k < 5; ++k) {
+                        if (TryCreateEventTriple(p[i], p[j], p[k], 4096, out EventTriple ev, computeXY: true) == ExactSignResult.Zero) continue;
+                        foreach ((int a, int b) in new[] { (i, j), (j, i), (i, k), (k, i), (j, k), (k, j) }) {
+                            Assert.False(TryCreateCutHitOnArc(ev, p[a], p[b], false, 0.0, 4096, out _, out undecidable));
+                            Assert.False(undecidable);
+                        }
+                    }
+        }
+
+        [Fact]
+        public void Kernel_RationalCancellation_NeedsTheSameRatioInEveryRadicalClass()
+        {
+            var half = new ExactDyadic((BigInteger.One << 53) + BigInteger.One, -54);   // midpoint of 0.5 and its successor
+            ExactDyadic above = half + new ExactDyadic(BigInteger.One, -300);
+            ExactDyadic one = ExactDyadic.Of(1.0);
+            RadicalTerm[] den = { new RadicalTerm(one, new BigInteger(2)), new RadicalTerm(one, new BigInteger(3)) };
+
+            // a different ratio in the second class: just above the midpoint, so it rounds up
+            RadicalTerm[] num = { new RadicalTerm(half, new BigInteger(2)), new RadicalTerm(above, new BigInteger(3)) };
+            Assert.True(TryRoundRadicalRatioToDouble(num, 2, den, 2, 0.0, 0, 0, 4096, out double r));
+            Assert.Equal(0.5 + ExactPoint3.ScaleB(1.0, -53), r);
+
+            // sqrt(2 P^2) / sqrt(2) = P for a large prime P that the square extraction does not find: P * u is a midpoint again
+            BigInteger prime = 1000003, u = (BigInteger.One << 34) + 1, mid = prime * u;
+            var c = new ExactDyadic(u, -54);
+            num = new[] { new RadicalTerm(c, 2 * prime * prime), new RadicalTerm(c, 3 * prime * prime) };
+            Assert.True(TryRoundRadicalRatioToDouble(num, 2, den, 2, 0.0, 0, 0, 4096, out r));
+            BigInteger even = mid >> 1;
+            if (!even.IsEven) even += 1;
+            Assert.Equal(ExactPoint3.ScaleB((double)even, -53), r);
+        }
     }
 }

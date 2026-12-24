@@ -45,7 +45,7 @@ namespace g3
             var removeInfos = new List<RemovedComponentInfo>();
             int triangles = 0;
             for (int i = 0; i < thin.Count; ++i)
-                if (is_misplaced(thin[i])) {
+                if (is_misplaced(thin[i], null)) {
                     remove.Add(thin[i]);
                     removeInfos.Add(infos[i]);
                     triangles += thin[i].Length;
@@ -59,7 +59,14 @@ namespace g3
         // what is reported of a component if it is thinner than ResolutionUlps units in the last place, else null
         RemovedComponentInfo below_resolution(List<int> comp)
         {
-            double area = 0, volume = 0, largest = 0, tripleNorms = 0;
+            RemovedComponentInfo info = info_of(comp, RemovalReasons.WrongSide, out double largest, out double tripleNorms);
+            return numerically_zero_volume(Mesh, comp, info.Volume, info.Area, largest, tripleNorms, ResolutionUlps) ? info : null;
+        }
+
+        RemovedComponentInfo info_of(IReadOnlyList<int> comp, RemovalReasons reason, out double largest, out double tripleNorms)
+        {
+            double area = 0, volume = 0;
+            largest = tripleNorms = 0;
             AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
             Vector3d o = Mesh.GetVertex(Mesh.GetTriangle(comp[0]).a);
             foreach (int t in comp) {
@@ -71,13 +78,13 @@ namespace g3
                 tripleNorms += (a - o).Length * (b - o).Length * (c - o).Length;
                 largest = Math.Max(largest, Math.Max(a.MaxAbs, Math.Max(b.MaxAbs, c.MaxAbs)));
             }
-            return numerically_zero_volume(Mesh, comp, volume, area, largest, tripleNorms, ResolutionUlps)
-                ? removed_info(comp.Count, area, volume, largest, bounds, RemovalReasons.WrongSide) : null;
+            return removed_info(comp.Count, area, volume, largest, bounds, reason);
         }
 
         // a solid part (positive volume) belongs where the winding number of the rest is 0 or less, a hollow space where it is 1 or more: is no corner
-        // there, and one certainly elsewhere? A corner on the surface tells nothing; if all lie there, the middles of the triangles are asked
-        bool is_misplaced(int[] tris)
+        // there, and one certainly elsewhere? A corner on the surface tells nothing; if all lie there, the middles of the triangles are asked.
+        // The rest: without the triangles of gone, if there are any
+        bool is_misplaced(int[] tris, HashSet<int> gone)
         {
             int sign = gs.MeshPostRepairCleanup.volume_sign(Mesh, tris);
             if (sign == 0)
@@ -89,7 +96,7 @@ namespace g3
             foreach (int t in tris) {
                 Index3i tv = Mesh.GetTriangle(t);
                 for (int k = 0; k < 3; ++k)
-                    if (seen.Add(tv[k]) && winding_without(own, Mesh.GetVertex(tv[k]), out n)) {
+                    if (seen.Add(tv[k]) && winding_without(own, gone, Mesh.GetVertex(tv[k]), out n)) {
                         if (sign > 0 ? n <= 0 : n > 0)
                             return false;
                         known = true;
@@ -98,7 +105,7 @@ namespace g3
             if (known)
                 return true;
             foreach (int t in tris)
-                if (winding_without(own, Mesh.GetTriCentroid(t), out n)) {
+                if (winding_without(own, gone, Mesh.GetTriCentroid(t), out n)) {
                     if (sign > 0 ? n <= 0 : n > 0)
                         return false;
                     known = true;
@@ -106,8 +113,8 @@ namespace g3
             return known;
         }
 
-        // the winding number at p of all triangles but those of own. False if p may lie on one of them
-        bool winding_without(HashSet<int> own, Vector3d p, out int winding)
+        // the winding number at p of all triangles but those of own and gone. False if p may lie on one of them
+        bool winding_without(HashSet<int> own, HashSet<int> gone, Vector3d p, out int winding)
         {
             var above = new AxisAlignedBox3d(p);
             above.Max.z = double.MaxValue;
@@ -115,7 +122,7 @@ namespace g3
             winding = 0;
             foreach (int t in sweptNear) {
                 Index3i tv = Mesh.GetTriangle(t);
-                if (own.Contains(t) == false && AddCrossing(p, Mesh.GetVertex(tv.a), Mesh.GetVertex(tv.b), Mesh.GetVertex(tv.c), ref winding) == false)
+                if (own.Contains(t) == false && (gone == null || gone.Contains(t) == false) && AddCrossing(p, Mesh.GetVertex(tv.a), Mesh.GetVertex(tv.b), Mesh.GetVertex(tv.c), ref winding) == false)
                     return false;
             }
             return true;
