@@ -1,6 +1,6 @@
 # OpenCuttingSurface
 
-Prototype for the study [OPEN_CUTTING_SURFACE_2026-11.md](../../docs/research/OPEN_CUTTING_SURFACE_2026-11.md) (#1211): what a
+Prototype for the study [OPEN_CUTTING_SURFACE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/OPEN_CUTTING_SURFACE_2026-11.md) (#1211): what a
 Difference whose tool is an open cutting surface (a sheet) gives today, and what the candidate semantics would give. Public API
 only, procedural inputs, no library code. The workpiece is the cube `[0,4]^3` (13 sheets) or a sphere (cost).
 

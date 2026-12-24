@@ -44,7 +44,7 @@ A second view beside the decisions above; it changes none of them. **Factor** is
 
 | Group | Robustness | Factor | Speed source |
 |---|---|---|---|
-| Exact boolean | Limits: #3379 (thin hollow #3609 fixed) | 5 to 6, parked | [audit](../perf/RUNTIME_FACTOR_AUDIT_2026-12.md), 12-21 |
+| Exact boolean | Limits: #3379 (thin hollow #3609 fixed) | 5 to 6, parked | [audit](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/RUNTIME_FACTOR_AUDIT_2026-12.md), 12-21 |
 | `SolidBooleanPipeline` | Limits: 2.9 % no answer on known web pairs, which the cures were made on (#1786) | its long times are the repair's | run 51443829667 |
 | `MeshRobustRepair` | Not yet on web models. Printable after repair alone: 41.0 % of 300 web, 93.2 % of 9,997 Thingi10K; after PrintPrep's corrections 66.7 % and 98.65 % (ae3f7981, #3248) | 2 to 7 | 10 slow web pairs, cloud machine, before #3625 |
 | `MeshAutoRepair` | No rate; open finding #3724 | unknown, under 0.5 s | 10 models, pilot |
