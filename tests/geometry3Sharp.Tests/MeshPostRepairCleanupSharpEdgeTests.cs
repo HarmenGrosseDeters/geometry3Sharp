@@ -207,13 +207,83 @@ namespace geometry3Sharp.Tests
             Assert.Equal(before, Surface(m));
         }
 
+        // a thin slit into the vertical edge of a box, or a thin shelf across its inner corner; lean: how far the walls lean against the slit (1: by 45 degrees).
+        // The tip of the slit is one edge with one triangle on each side, and all four others meet the walls
+        static DMesh3 AcrossACorner(bool shelf, double lean, Random r)
+        {
+            DMesh3 box(Vector3d half) { return new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, half), NoSharedVertices = false }.Generate().MakeDMesh(); }
+            DMesh3 body = box(Vector3d.One);
+            if (shelf) {
+                DMesh3 corner = box(new Vector3d(1, 1, 2));
+                MeshTransforms.Translate(corner, new Vector3d(1, 1, 0));
+                var notch = new ExactMeshBoolean(body, corner, ExactMeshBoolean.Operations.Difference);
+                Assert.True(notch.Compute());
+                body = new DMesh3(notch.Result, true);
+            }
+            double c = shelf ? 0 : 1, s = shelf ? 1 : -1, h = r.Next(2, 9) / 1024.0, d = r.Next(400, 900) / 1024.0, e = r.Next(400, 900) / 1024.0;       // (exact, so that the slit begins on the walls)
+            var slit = new DMesh3();
+            slit.AppendVertex(new Vector3d(c + s * d, c, 0));
+            slit.AppendVertex(new Vector3d(c, c + s * e, 0));
+            slit.AppendVertex(new Vector3d(c, c, h));
+            slit.AppendVertex(new Vector3d(c, c, -h));
+            slit.AppendTriangle(0, 1, 2); slit.AppendTriangle(1, 0, 3); slit.AppendTriangle(0, 2, 3); slit.AppendTriangle(2, 1, 3);
+            foreach (DMesh3 m in new[] { body, slit })
+                foreach (int v in m.VertexIndices()) {
+                    Vector3d p = m.GetVertex(v);
+                    m.SetVertex(v, new Vector3d(p.x + lean * p.z, p.y + lean * p.z, p.z));
+                }
+            var cut = new ExactMeshBoolean(body, slit, shelf ? ExactMeshBoolean.Operations.Union : ExactMeshBoolean.Operations.Difference);
+            Assert.True(cut.Compute());
+            var result = new DMesh3(cut.Result, true);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result));
+            Assert.True(Folds(result) >= 1);
+            return result;
+        }
+
+        /// <summary> a slit across a corner loses more turn by a flip than a turned triangle (its tip and four right angles), but has no second fold </summary>
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void AThinSlitAcrossACorner_Stays(string frame)
+        {
+            var r = new Random(5);
+            foreach (bool shelf in new[] { false, true })
+                foreach (double lean in new[] { 0, 0.25, 0.5, 1 })
+                    for (int k = 0; k < 4; ++k) {
+                        DMesh3 m = Invariance.Transformed(AcrossACorner(shelf, lean, r), Similarity.ByName(frame));
+                        List<string> before = Surface(m);
+                        var cleanup = new MeshPostRepairCleanup(m);
+                        cleanup.Apply();
+                        Assert.True(cleanup.FixedFolds == 0, "shelf " + shelf + ", lean " + lean);
+                        Assert.Equal(before, Surface(m));
+                    }
+        }
+
+        /// <summary> a box with such a slit that lacks a triangle elsewhere: the repair closes the hole and keeps the slit </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ARepairedBox_KeepsItsSlit(bool shelf)
+        {
+            var r = new Random(7);
+            for (int k = 0; k < 5; ++k) {
+                DMesh3 good = AcrossACorner(shelf, 0, r), input = new DMesh3(good);
+                input.RemoveTriangle(input.TriangleIndices().First(t => input.GetTriNormal(t).x < -0.9), false);
+                var repair = new MeshRobustRepair(input);
+                Assert.True(repair.Apply(), repair.ResultReason);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+                double volume(DMesh3 m) { return MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x; }
+                Assert.Equal(volume(good), volume(repair.Mesh), 9);
+                Assert.True(Folds(repair.Mesh) >= 1);
+            }
+        }
+
         /// <summary> undamaged solids with thin wedges: none of their edges is flipped as a fold </summary>
         [Fact]
         public void UndamagedSolids_KeepTheirWedges()
         {
             int nThin = 0;
-            // (the last four have a blunt notch or a gap beside the wedge, turned well beyond 90 degrees)
-            foreach (int seed in Enumerable.Range(0, 400).Concat(new[] { 4259, 4642, 5982, 7209 })) {
+            // (the last ones have a blunt notch or a thin gap beside the wedge, turned well beyond 90 degrees)
+            foreach (int seed in Enumerable.Range(0, 400).Concat(new[] { 4259, 4642, 5982, 7209, 8072, 13339 })) {
                 DMesh3 m = BoxesTurnedAFewDegrees(seed);
                 if (m.TriangleCount == 0 || Folds(m) == 0 || MeshRobustRepair.NotCleanReason(m) != "")
                     continue;

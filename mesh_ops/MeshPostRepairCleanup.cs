@@ -13,7 +13,8 @@ namespace gs
     ///   - degenerate triangles (collapse needles onto a corner or the end that keeps the volume, bounded by MaxCollapseDisplacement and by the
     ///     volume guard below; flip caps and non-collapsible needles only when the new diagonal's midpoint stays within MaxCollapseDisplacement
     ///     of the old triangle pair and the flip fits in the same per-component volume budget)
-    ///   - folded edges (flip, only if it reduces the local fold count and unfolds the surface; the sharp edge of a thin wedge or gap stays)
+    ///   - folded edges (flip, only if it reduces the local fold count and unfolds the surface; the sharp edge of a thin wedge or gap stays,
+    ///     but a thin zigzag whose middle layer is one triangle counts as a turned triangle)
     ///   - bowtie vertices
     ///   - inside-out closed components that are not cavities of another component
     /// Self-intersections are not handled, and holes are not filled (it does not close a mesh).
@@ -332,7 +333,10 @@ namespace gs
 
             int foldsBefore = local_folds(et.a, et.b);
             // (a fold with something between its triangles is flipped only if that unfolds the surface)
-            double minUnfolded = bOldDegenerate || is_flat_fold(eid) ? double.NegativeInfinity : MinUnfolded, turnBefore = total_turn(et.a, et.b);
+            bool bMustUnfold = bOldDegenerate == false && is_flat_fold(eid) == false;
+            if (bMustUnfold && has_second_fold(eid, et.a, et.b) == false)
+                return false;
+            double turnBefore = total_turn(et.a, et.b);
             DMesh3.EdgeFlipInfo info;
             if (Mesh.FlipEdge(eid, out info) != MeshResult.Ok)
                 return false;
@@ -341,7 +345,7 @@ namespace gs
             bool bFacingAgainst = oldN.Length > 0 && (Mesh.GetTriNormal(info.t0).Dot(oldN) < 0 || Mesh.GetTriNormal(info.t1).Dot(oldN) < 0);
             int foldsAfter = local_folds(info.t0, info.t1);
             if (bFacingAgainst || foldsAfter > foldsBefore || (!bOldDegenerate && foldsAfter == foldsBefore)
-                || turnBefore - total_turn(info.t0, info.t1) < minUnfolded) {
+                || (bMustUnfold && turnBefore - total_turn(info.t0, info.t1) < MinUnfolded)) {
                 Mesh.FlipEdge(info.eID, out info);
                 return false;
             }
@@ -356,10 +360,23 @@ namespace gs
 
 
         // Where a triangle is turned over, the surface runs forth, back and forth again: two folds, each turned by almost 2 in total_turn, and the flip of one makes both vanish. At the sharp
-        // edge of a thin wedge (or of a thin gap) a flip cuts the wedge off and leaves a small wall: the edge vanishes, but the wall stands at right angles to both sides (#3658, #3724). What lies
-        // beside the edge, eg a notch, does not matter for that. On 8,900 generated solids with thin wedges no flip
-        // took 3.5 off (at most 3.1 in the 3,666 where it was recorded), for a triangle turned over it is nearly always 4 or more
-        const double MinUnfolded = 3.5;
+        // edge of a thin wedge (or of a thin gap) a flip cuts the wedge off, and one of the two is missing (#3658, #3724):
+        //   - along a face the flip leaves a small wall at right angles to both sides, so the sum falls by about 2, even if another thin gap lies beside the edge
+        //   - across a corner (a thin slit into the edge of a box) the sum can fall by 5, for the tip and four right angles, but there is no second fold
+        // A limit: a real thin zigzag whose middle layer is one triangle has the shape of a turned triangle and is unfolded
+        const double MinUnfolded = 2.5;
+        // the second fold is turned by more than 136 degrees: a slit into the edge of a box whose walls lean by 45 degrees has edges turned by 135 (cos -0.707)
+        const double SecondFoldCos = -0.72;
+
+        // is another edge of triangles t0 and t1 turned far, too?
+        bool has_second_fold(int eid, int t0, int t1)
+        {
+            foreach (int e in edges_of(t0, t1)) {
+                if (e != eid && is_fold(e, SecondFoldCos))
+                    return true;
+            }
+            return false;
+        }
 
         // how much the surface turns at the edges of triangles t0 and t1: the sum of 1 - cos (0: flat, 1: a right angle, 2: folded back on itself)
         double total_turn(int t0, int t1)
