@@ -32,17 +32,16 @@ public static class LostVolume
         public string Verdict => TooMuch ? "hollow" : Unclear ? "unclear" : "kept";
     }
 
-    /// <summary>verdictOnly: it stops as soon as more points could not change the verdict (six standard deviations), which was 3 to 13 times faster on 7 of 9 web models. The shares are rougher then, and ByRays is not measured.</summary>
-    public static Result Measure(DMesh3 input, DMesh3 skin, bool verdictOnly = false)
+    /// <summary>verdictOnly: it stops as soon as more points could not change the verdict (six standard deviations), which was 3 to 13 times faster on 7 of 9 web models. The shares are rougher then, and ByRays is not measured.
+    /// openIsFine: a place that is empty in the skin is lost only if it lies behind a gap there. The solid stays the same. It is one part of <see cref="OpenShell"/> and no verdict alone: a flat body with a hole passes.</summary>
+    public static Result Measure(DMesh3 input, DMesh3 skin, bool verdictOnly = false, OpenSpace? openIsFine = null)
     {
-        DMesh3 welded = VisibleSurface.Weld(input);
-        new MeshRepairOrientation(welded).OrientComponents();
-        DMesh3 outward = Outward(welded);
-        DMeshAABBTree3 file = Tree(welded), turned = Tree(outward), part = Tree(skin), hits = new(input, true);
+        (DMeshAABBTree3 file, DMeshAABBTree3 turned) = Windings(input);
+        DMeshAABBTree3 part = Tree(skin), hits = new(input, true);
         Vector3d[] dirs = VisibleSurface.Sphere(Rays);
         AxisAlignedBox3d box = skin.GetBounds();
         double eps = 1e-9 * box.DiagonalLength;
-        bool Lost(Vector3d p) => Math.Abs(part.FastWindingNumber(p)) < 0.5;
+        bool Lost(Vector3d p) => Math.Abs(part.FastWindingNumber(p)) < 0.5 && (openIsFine == null || openIsFine.IsBehindAGap(p));
         // how many of the rays hit; it stops when fewer than atLeast can
         int Hits(Vector3d p, int atLeast)
         {
@@ -55,7 +54,7 @@ public static class LostVolume
         double own = Math.Abs(MeshMeasurements.VolumeArea(skin, skin.TriangleIndices(), skin.GetVertex).x);
         // evenly spread points, one at a random place of each cell; more of them while the solid is only a small part of the box,
         // until the part itself has so many that 5 % of it are 1,000: a solid with fewer than that cannot decide
-        long solid = 0, lost = 0, possible = 0, open = 0, points = 0;
+        long solid = 0, lost = 0, possible = 0, halfOpen = 0, points = 0;
         for (int batch = 0; batch < MaxBatches && solid < EnoughSolid && points * own < EnoughOfPart * box.Volume; batch++)
         {
             Vector3d[] at = Points(box, BatchSide, seed: batch + 1);
@@ -76,7 +75,7 @@ public static class LostVolume
                 }
                 else if (!isLost) return;
                 else if (rays >= MinHits || w >= Solid && rays >= SomeHits) Interlocked.Increment(ref possible);
-                else if (w >= 0.5 && rays >= FewHits) Interlocked.Increment(ref open);
+                else if (w >= 0.5 && rays >= FewHits) Interlocked.Increment(ref halfOpen);
             });
             if (verdictOnly && IsSure(lost, possible, solid, points * own / box.Volume)) break;
         }
@@ -89,7 +88,15 @@ public static class LostVolume
             if (Lost(few[i])) Interlocked.Increment(ref rayLost);
         });
         double each = box.Volume / points;
-        return new Result(Share(lost, solid), lost * each / own, Share(lost + possible, solid + possible), (lost + possible) * each / own, solid * each / own, Share(rayLost, rayInside), (int)solid, open * each / own);
+        return new Result(Share(lost, solid), lost * each / own, Share(lost + possible, solid + possible), (lost + possible) * each / own, solid * each / own, Share(rayLost, rayInside), (int)solid, halfOpen * each / own);
+    }
+
+    // for winding numbers: the triangles of each piece agree, and in the second one the pieces face outward too
+    internal static (DMeshAABBTree3 File, DMeshAABBTree3 Turned) Windings(DMesh3 input)
+    {
+        DMesh3 welded = VisibleSurface.Weld(input);
+        new MeshRepairOrientation(welded).OrientComponents();
+        return (Tree(welded), Tree(Outward(welded)));
     }
 
     // ofPart: how many of the points a part of that volume has
@@ -153,7 +160,7 @@ public static class LostVolume
 
     private static double Share(long part, long all) => all == 0 ? 0 : part / (double)all;
 
-    private static DMeshAABBTree3 Tree(DMesh3 mesh)
+    internal static DMeshAABBTree3 Tree(DMesh3 mesh)
     {
         var tree = new DMeshAABBTree3(mesh, true);
         tree.FastWindingNumber(Vector3d.Zero);   // builds its cache before the parallel use

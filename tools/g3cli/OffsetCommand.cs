@@ -47,7 +47,8 @@ namespace g3cli
                 "(about 17 bytes each: 16 million nodes are about 270 MB; MeshOffset's own limit of 2^28 nodes applies above)"));
             c.Params.Add(new Param("refine_uncertified", ParamType.Boolean, "method mesh_offset: contour the cells around uncertified triangles again at finer cells (MeshOffset.RefineUncertified); changes only results that are not certified") { Default = false });
             c.Params.Add(new Param("fallback_to_finer_cell", ParamType.Boolean, "method mesh_offset: compute a result that is still not certified once more at half the cell (MeshOffset.FallbackToFinerCell, up to 8 times the grid nodes, within max_cells)") { Default = false });
-            c.Params.Add(new Param("refine_missing_surface", ParamType.Boolean, "method mesh_offset: where a part of the offset surface is missing (thinner than about a cell), contour the cells around it again at finer cells (MeshOffset.RefineMissingSurface); changes only results with surface_complete false") { Default = false });
+            c.Params.Add(new Param("refine_missing_surface", ParamType.Boolean, "method mesh_offset: where a part of the offset surface is missing (thinner than about a cell), contour the cells around it again at finer cells (MeshOffset.RefineMissingSurface); on unless false is given; changes only results that lack surface; max_missing_refine_cells limits its work"));
+            c.Params.Add(new Param("max_missing_refine_cells", ParamType.Integer, "method mesh_offset: limit on the work of refine_missing_surface in contoured cells (MeshOffset.MaxMissingRefineCells; default 300000, about 10 s on 4 cores; 0: no limit, single results take minutes); what is still missing at the limit is reported"));
             c.Params.Add(new Param("parallel", ParamType.Boolean, "use all cores (the result does not depend on it)") { Default = true });
             c.Params.Add(SelfIntersections());
             c.Params.Add(Binary());
@@ -66,8 +67,8 @@ namespace g3cli
                 bool meshOffset = args.String("method") == "mesh_offset";
                 if (meshOffset && (rootMode != "single_lerp" || args.Has("root_steps")))
                     throw new CommandException(ResultCodes.InvalidArguments, "root_mode and root_steps are options of method sdf_mc (mesh_offset places its vertices by dual contouring)");
-                if (!meshOffset && (args.Bool("refine_uncertified") || args.Bool("fallback_to_finer_cell") || args.Bool("refine_missing_surface")))
-                    throw new CommandException(ResultCodes.InvalidArguments, "refine_uncertified, fallback_to_finer_cell and refine_missing_surface are options of method mesh_offset");
+                if (!meshOffset && (args.Bool("refine_uncertified") || args.Bool("fallback_to_finer_cell") || args.Has("refine_missing_surface") || args.Has("max_missing_refine_cells")))
+                    throw new CommandException(ResultCodes.InvalidArguments, "refine_uncertified, fallback_to_finer_cell, refine_missing_surface and max_missing_refine_cells are options of method mesh_offset");
                 if (args.Has("root_steps")) {
                     if (rootMode != "lerp_steps" && rootMode != "bisection")
                         throw new CommandException(ResultCodes.InvalidArguments, "'root_steps' is an option of root_mode lerp_steps and bisection");
@@ -173,7 +174,8 @@ namespace g3cli
             long maxNodes = Math.Min(maxCells, 1L << 28);   // MeshOffset refuses grids above 2^28 nodes whatever MaxGridNodes says
             var o = new gs.MeshOffset(input, distance) { CellSize = cell, MaxGridNodes = maxNodes, UseParallel = args.Bool("parallel"),
                 RefineUncertified = args.Bool("refine_uncertified"), FallbackToFinerCell = args.Bool("fallback_to_finer_cell"),
-                RefineMissingSurface = args.Bool("refine_missing_surface") };
+                RefineMissingSurface = !args.Has("refine_missing_surface") || args.Bool("refine_missing_surface") };
+            if (args.Has("max_missing_refine_cells")) o.MaxMissingRefineCells = args.Integer("max_missing_refine_cells");
             o.MaxStoredNodes = Math.Min(o.MaxStoredNodes, maxNodes);   // the sparse grid (where the dense one exceeds the limit) is bounded by the same --max-cells
             try {
                 o.Compute();
@@ -232,7 +234,7 @@ namespace g3cli
             if (!o.SurfaceComplete && (!thinPart || o.MissingPoints > 0))
                 warnings.Add((o.MissingPoints > 0 ? "a part of the offset surface is missing in the result (thinner than about a cell): it is up to missing_bound away"
                         : "the result is not proven to hold all of the offset surface: a part of it can be up to missing_bound away")
-                    + (args.Bool("refine_missing_surface") ? "; a smaller cell_size can bring it back" : "; refine_missing_surface brings most such parts back (slower)"));
+                    + (o.RefineRejectReason == "work limit" ? "; max_missing_refine_cells 0 can bring it back (slower)" : o.RefineMissingSurface ? "; a smaller cell_size can bring it back" : "; refine_missing_surface brings most such parts back (slower)"));
             MeshFiles.Write(args.String("output"), o.Result, args.Bool("binary"), warnings: warnings);
             var r = new JsonObject() {
                 ["input"] = args.String("input"), ["output"] = args.String("output"), ["offset_status"] = "ok", ["method"] = "mesh_offset",

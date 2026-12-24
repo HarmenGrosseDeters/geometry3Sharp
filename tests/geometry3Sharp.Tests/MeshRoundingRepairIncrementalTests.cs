@@ -271,7 +271,7 @@ namespace geometry3Sharp.Tests
             // SmallestRejectedDrift), every similarity the same counts of what is left; serial equals parallel, repeated
             DMesh3 m = SafeRoundingDegenerateInputTests.Make(Family.Cluster, 36, 1);
             Func<DMesh3, bool, MeshRoundingRepair> repair = (mesh, serial) => {
-                var r = new MeshRoundingRepair(mesh) { SharedPositionsTouch = true, MaxPairTests = 2000 };
+                var r = new MeshRoundingRepair(mesh) { SharedPositionsTouch = true, MaxPairTests = 1200 };      // (it needs 1730 since #2764)
                 bool was = gParallel.SerialOnThisThread;
                 gParallel.SerialOnThisThread = serial;
                 try { r.Apply(); } finally { gParallel.SerialOnThisThread = was; }

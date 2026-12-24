@@ -82,6 +82,19 @@ namespace g3.Examples
         }
 
         /// <summary>
+        /// Repair of a file that may be no solid at all but only surfaces, eg a stage set or a scanned terrain (WrapSurfaceInputs, opt-in): such a file becomes a solid
+        /// around its surfaces. thickness says about how far it reaches beyond them, 0 for a file that was repaired as a solid.
+        /// </summary>
+        public static DMesh3 RepairSurfaces(DMesh3 input, out double thickness)
+        {
+            var repair = new MeshRobustRepair(new DMesh3(input)) { WrapSurfaceInputs = true };
+            bool ok = repair.Apply();
+            bool thickened = (repair.ResultLosses & MeshRobustRepair.Losses.ThickenedSurface) != 0;
+            thickness = thickened ? repair.UsedSurfaceThickness : 0;    // (the same units as the input)
+            return ok ? repair.Mesh : null;
+        }
+
+        /// <summary>
         /// Repair of a broken triangle soup that keeps its sharp edges if the repair ends in the alpha wrap: the sharp-feature
         /// pass on the wrap, with the creases taken from the soup's varifold (no welded edges needed). wrapped says whether the
         /// wrap was used (otherwise the switches change nothing). wrapRelativeAlpha: the wrap's alpha is the diagonal over it
