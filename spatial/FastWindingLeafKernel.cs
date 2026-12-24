@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 #if NET8_0_OR_GREATER
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 #endif
 
@@ -88,6 +89,71 @@ namespace g3
             if (n > 2) sum += term.GetElement(2);
             if (n > 3) sum += term.GetElement(3);
             return true;
+        }
+
+        /// <summary>
+        /// the product of the complex numbers (bottom, top) of many triangles, in four lanes: its angle, with the full turns, is the sum of their angles, half the solid angles
+        /// (docs/design/FAST_WINDING_DECISIONS.md)
+        /// </summary>
+        internal struct Product
+        {
+            public Vector256<double> Re, Im, Count, Bad;
+            public static Product One()
+            {
+                return new Product { Re = Vector256.Create(1.0), Im = Vector256<double>.Zero, Count = Vector256<double>.Zero, Bad = Vector256<double>.Zero };
+            }
+            /// <summary> a term that this sum can't take as MathUtil.TriSolidAngle does: the point lies on the triangle, or the numbers are too small </summary>
+            public bool IsBad { get { return Vector256.EqualsAll(Bad.AsInt64(), Vector256<long>.Zero) == false; } }
+            /// <summary> the sum of the terms, in turns of the solid angle (4 pi) </summary>
+            public double Turns()
+            {
+                double angle = 0;
+                for (int k = 0; k < 4; ++k)
+                    angle += CoreMathPort.CoreMath.Atan2(Im.GetElement(k), Re.GetElement(k)) + 2 * Math.PI * Count.GetElement(k);
+                return angle / (2 * Math.PI);
+            }
+        }
+
+        /// <summary> multiplies z by the numbers of the triangles start .. end - 1; corners: as DMeshAABBTree3.WindingRuns has them </summary>
+        internal static void Multiply(double[][] corners, int start, int end, ref Vector3d p, ref Product z)
+        {
+            Vector256<double> px = Vector256.Create(p.x), py = Vector256.Create(p.y), pz = Vector256.Create(p.z);
+            Vector256<double> zero = Vector256<double>.Zero, one = Vector256.Create(1.0), tiny = Vector256.Create(1e-87);
+            ref double Ax = ref MemoryMarshal.GetArrayDataReference(corners[0]), Ay = ref MemoryMarshal.GetArrayDataReference(corners[1]), Az = ref MemoryMarshal.GetArrayDataReference(corners[2]);
+            ref double Bx = ref MemoryMarshal.GetArrayDataReference(corners[3]), By = ref MemoryMarshal.GetArrayDataReference(corners[4]), Bz = ref MemoryMarshal.GetArrayDataReference(corners[5]);
+            ref double Cx = ref MemoryMarshal.GetArrayDataReference(corners[6]), Cy = ref MemoryMarshal.GetArrayDataReference(corners[7]), Cz = ref MemoryMarshal.GetArrayDataReference(corners[8]);
+            Vector256<double> zre = z.Re, zim = z.Im, count = z.Count, bad = z.Bad;
+            for (int s = start; s < end; s += 4) {
+                nuint o = (nuint)s;
+                Vector256<double> ax = Vector256.LoadUnsafe(ref Ax, o) - px, ay = Vector256.LoadUnsafe(ref Ay, o) - py, az = Vector256.LoadUnsafe(ref Az, o) - pz;
+                Vector256<double> bx = Vector256.LoadUnsafe(ref Bx, o) - px, by = Vector256.LoadUnsafe(ref By, o) - py, bz = Vector256.LoadUnsafe(ref Bz, o) - pz;
+                Vector256<double> cx = Vector256.LoadUnsafe(ref Cx, o) - px, cy = Vector256.LoadUnsafe(ref Cy, o) - py, cz = Vector256.LoadUnsafe(ref Cz, o) - pz;
+                // (the operations of MathUtil.TriSolidAngle in its order: re and im are its bottom and top bit for bit)
+                Vector256<double> la = Vector256.Sqrt(ax * ax + ay * ay + az * az), lb = Vector256.Sqrt(bx * bx + by * by + bz * bz), lc = Vector256.Sqrt(cx * cx + cy * cy + cz * cz);
+                Vector256<double> all = la * lb * lc;
+                Vector256<double> re = all + (ax * bx + ay * by + az * bz) * lc + (bx * cx + by * cy + bz * cz) * la + (cx * ax + cy * ay + cz * az) * lb;
+                Vector256<double> im = ax * (by * cz - cy * bz) - ay * (bx * cz - cx * bz) + az * (bx * cy - cx * by);
+                if (end - s < 4) {
+                    Vector256<double> used = Vector256.LessThan(Vector256.Create(0.0, 1.0, 2.0, 3.0), Vector256.Create((double)(end - s)));
+                    all = Vector256.ConditionalSelect(used, all, one);
+                    re = Vector256.ConditionalSelect(used, re, one);
+                    im = Vector256.ConditionalSelect(used, im, zero);
+                }
+                // (- 0 + 0 is 0: the angle of a negative number is pi here, never - pi)
+                Vector256<double> r = zre * re - zim * im, i = zre * im + zim * re + zero;
+                Vector256<double> flat = Vector256.Equals(im, zero);
+                bad |= Vector256.LessThan(all, tiny) | (flat & Vector256.LessThanOrEqual(re, zero)) | Vector256.AndNot(Vector256.Equals(i, zero), flat & Vector256.Equals(zim, zero));
+                Vector256<double> up = Vector256.GreaterThanOrEqual(zim, zero) & Vector256.GreaterThanOrEqual(im, zero) & Vector256.LessThan(i, zero);
+                Vector256<double> down = Vector256.LessThan(zim, zero) & Vector256.LessThan(im, zero) & Vector256.GreaterThanOrEqual(i, zero);
+                count = count + (up & one) - (down & one);
+                Vector256<double> f = one / (Vector256.Abs(r) + Vector256.Abs(i));
+                zre = r * f;
+                zim = i * f;
+            }
+            z.Re = zre;
+            z.Im = zim;
+            z.Count = count;
+            z.Bad = bad;
         }
 #endif
     }

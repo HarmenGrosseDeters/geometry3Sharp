@@ -322,7 +322,7 @@ namespace gs
                 for (int j = 0; j < n; ++j)
                     for (int k = 0; k < n; ++k) {
                         Vector3d q = new Vector3d(box.Min.x + (i + 0.5) * box.Width / n, box.Min.y + (j + 0.5) * box.Height / n, box.Min.z + (k + 0.5) * box.Depth / n);
-                        if (!(inside.FastWindingNumber(q) > 0.5))
+                        if (!(inside.FastWindingFor(q, 0.5) > 0.5))
                             continue;
                         solid[i]++;
                         int c = (i * n + j) * n + k;
@@ -354,7 +354,7 @@ namespace gs
                 if (exposed[i] < 0)
                     return;
                 double d2;
-                if (solid.FindNearestTriangle(points[i], out d2, depth) != DMesh3.InvalidID || !(solid.FastWindingNumber(points[i]) > 0.5))
+                if (solid.FindNearestTriangle(points[i], out d2, depth) != DMesh3.InvalidID || !(solid.FastWindingFor(points[i], 0.5) > 0.5))
                     return;
                 if (exposed[i] == 0)
                     exposed[i] = is_exposed(i) ? (sbyte)1 : (sbyte)-1;
@@ -421,7 +421,7 @@ namespace gs
         // the space at q is empty: in the file as given and in the oriented reference
         internal bool IsLow(Vector3d q, double limit)
         {
-            return Math.Abs(tree.FastWindingNumber(q)) <= limit && (referenceTree == tree || Math.Abs(referenceTree.FastWindingNumber(q)) <= limit);
+            return Math.Abs(tree.FastWindingFor(q, limit)) <= limit && (referenceTree == tree || Math.Abs(referenceTree.FastWindingFor(q, limit)) <= limit);
         }
 
         // most rays from q cross the input an odd number of times: solid, whatever way its triangles are turned
@@ -511,10 +511,10 @@ namespace gs
                 right[i] = input.IsLow(points[i] + 1e-4 * diagonal * normals[i], MeshRobustRepairFilledSpace.Winding);
                 Vector3d behind = points[i] - depth * normals[i];
                 // (winding numbers say nothing where triangles are turned both ways: there the rays decide. They are slow, so Keeps asks them, and only where it matters)
-                if (tree.FastWindingNumber(behind) > 0.5)
+                if (tree.FastWindingFor(behind, 0.5) > 0.5)
                     solid[i] = right[i] && !input.IsLow(behind, 0.5) ? (sbyte)1 : (sbyte)0;
                 Vector3d before = points[i] + depth * normals[i];
-                open[i] = right[i] && !(tree.FastWindingNumber(before) > 0.5) && input.IsLow(before, MeshRobustRepairFilledSpace.Winding);
+                open[i] = right[i] && !(tree.FastWindingFor(before, 0.5) > 0.5) && input.IsLow(before, MeshRobustRepairFilledSpace.Winding);
             });
         }
 
@@ -530,12 +530,12 @@ namespace gs
                 double d2;
                 gone[i] = right[i] && tree.FindNearestTriangle(points[i], out d2, maxDistance) == DMesh3.InvalidID;
                 Vector3d behind = points[i] - depth * normals[i];
-                if (solid[i] >= 0 && !(tree.FastWindingNumber(behind) > 0.5)) {
+                if (solid[i] >= 0 && !(tree.FastWindingFor(behind, 0.5) > 0.5)) {
                     if (solid[i] == 0)
                         solid[i] = input.IsLeftOddly(behind) ? (sbyte)1 : (sbyte)-1;
                     emptied[i] = solid[i] > 0;
                 }
-                filled[i] = open[i] && tree.FastWindingNumber(points[i] + depth * normals[i]) > 0.5;
+                filled[i] = open[i] && tree.FastWindingFor(points[i] + depth * normals[i], 0.5) > 0.5;
             });
             var all = new double[parts];
             var lost = new double[parts];

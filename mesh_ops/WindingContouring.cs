@@ -337,6 +337,12 @@ namespace gs
             return copy;
         }
 
+        // Field(p) > Iso
+        bool inside(Vector3d p)
+        {
+            return (Meshes.Length == 1 && UseExactWinding == false ? Spatials[0].FastWindingFor(p, Iso) : Field(p)) > Iso;
+        }
+
         public double Field(Vector3d p)
         {
             if (Meshes.Length == 1)
@@ -1348,7 +1354,7 @@ namespace gs
                 double tp = (p - origin).Dot(dir);
                 for (int i = 0; i < hits.Count; ++i) {
                     bool insideAfter = (i == hits.Count - 1) ? false
-                        : Field(origin + 0.5 * (hits[i].T + hits[i + 1].T) * dir) > Iso;
+                        : inside(origin + 0.5 * (hits[i].T + hits[i + 1].T) * dir);
                     if (insideBefore != insideAfter) {
                         double d = Math.Abs(hits[i].T - tp);
                         if (d < bestDist) { bestDist = d; best = i; }
@@ -1455,7 +1461,7 @@ namespace gs
                 if (Math.Abs(n0.Dot(n1)) < GapParallelCos)
                     continue;
                 Vector3d p0 = origin + hits[i].T * dir, p1 = origin + hits[i + 1].T * dir, m = 0.5 * (p0 + p1);
-                if ((Field(m) > Iso) != wall)
+                if (inside(m) != wall)
                     continue;
                 if (surfaces_meet(hits[i].Mesh, p0, n0, hits[i + 1].Mesh, p1, n1, m, cellSize))
                     continue;
@@ -1502,7 +1508,7 @@ namespace gs
         bool is_boundary(Vector3d q, Vector3d n, double cellSize)
         {
             double eps = 0.05 * cellSize;
-            return (Field(q + eps * n) > Iso) != (Field(q - eps * n) > Iso);
+            return inside(q + eps * n) != inside(q - eps * n);
         }
 
 

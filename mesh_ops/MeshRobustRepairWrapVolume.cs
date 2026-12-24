@@ -80,13 +80,13 @@ namespace gs
                             continue;
                         Vector3d q = origin;
                         q[axis] += 0.5 * (cuts[c] + cuts[c - 1]);
-                        double w = Math.Abs(givenTree.FastWindingNumber(q));
+                        double w = Math.Abs(givenTree.FastWindingFor(q, Winding, NestedWinding));
                         if (!(w > Winding))
                             continue;
-                        if (referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingNumber(q)) > Winding))
+                        if (referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingFor(q, Winding)) > Winding))
                             continue;
                         double weight = 1 / (size[axis] / length + size[u] / piece_length(givenTree, q, u, box) + size[v] / piece_length(givenTree, q, v, box));
-                        if (wrapTree.FastWindingNumber(q) > 0.5)
+                        if (wrapTree.FastWindingFor(q, 0.5) > 0.5)
                             kept[i] += weight;
                         else if (w >= NestedWinding || crossed_oddly(givenTree, q, rays))
                             missing[i] += weight;
