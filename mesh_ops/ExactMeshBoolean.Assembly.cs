@@ -750,6 +750,9 @@ namespace g3
                 prov[i] = TriangleProvenance.None;
             Dictionary<int, List<TriangleProvenance>> atVertex = null;
             List<TriangleProvenance> allUniqueBefore = null;
+            TriangleBoxTree allTree = null;
+            var allCorners = new List<Vector3d>();
+            var hits = new List<int>();
             var cands = new List<TriangleProvenance>();
             for (int tid = 0; tid < maxT; ++tid) {
                 if (mesh.IsTriangle(tid) == false)
@@ -788,20 +791,6 @@ namespace g3
                         for (int j = 0; j < list.Count; ++j)
                             add_unique_prov(cands, list[j]);
                 }
-                if (cands.Count == 0) {
-                    if (allUniqueBefore == null) {
-                        allUniqueBefore = new List<TriangleProvenance>();
-                        var seen = new HashSet<TriangleProvenance>();
-                        for (int b = 0; b < beforeProv.Length; ++b)
-                            if (beforeProv[b].IsValid && seen.Add(beforeProv[b]))
-                                allUniqueBefore.Add(beforeProv[b]);
-                    }
-                    for (int i = 0; i < allUniqueBefore.Count; ++i)
-                        cands.Add(allUniqueBefore[i]);
-                }
-                if (cands.Count == 0)
-                    continue;
-
                 Vector3d p0 = mesh.GetVertex(tv.a), p1 = mesh.GetVertex(tv.b), p2 = mesh.GetVertex(tv.c);
                 Vector3d e1 = new Vector3d(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z);
                 Vector3d e2 = new Vector3d(p2.x - p0.x, p2.y - p0.y, p2.z - p0.z);
@@ -810,30 +799,71 @@ namespace g3
                 double e2Scale = max_abs_vec(e2);
                 if (e2Scale > triScale) triScale = e2Scale;
                 Vector3d rn = scaled_cross(e1, e2);
+                double orientTol = label_tolerance(roundingMaxLength, triScale);
 
-                double[] dists = new double[cands.Count];
-                bool[] aligned = new bool[cands.Count];
+                double[] dists = null;
+                bool[] aligned = null;
                 double minDist = double.PositiveInfinity;
-                for (int i = 0; i < cands.Count; ++i) {
-                    Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
-                    sources[cands[i].MeshIndex].GetTriVertices(cands[i].SourceTriangle, ref va, ref vb, ref vc);
-                    Vector3d sa = new Vector3d(va.x - p0.x, va.y - p0.y, va.z - p0.z);
-                    Vector3d sb = new Vector3d(vb.x - p0.x, vb.y - p0.y, vb.z - p0.z);
-                    Vector3d sc = new Vector3d(vc.x - p0.x, vc.y - p0.y, vc.z - p0.z);
-                    double d = cand_point_triangle_dist(cRel, sa, sb, sc);
-                    dists[i] = d;
-                    if (d < minDist)
-                        minDist = d;
-                    Vector3d sn = scaled_cross(new Vector3d(vb.x - va.x, vb.y - va.y, vb.z - va.z), new Vector3d(vc.x - va.x, vc.y - va.y, vc.z - va.z));
-                    if (cands[i].Reversed)
-                        sn = new Vector3d(-sn.x, -sn.y, -sn.z);
-                    aligned[i] = (rn.x * sn.x + rn.y * sn.y + rn.z * sn.z) >= 0;
+                // (#3699: first the triangles that were at the vertices. Where none of them, facing the same way, is within the
+                // rounding drift, the rounding has removed the vertices of the triangle this one stands for, eg a thin layer beside a cut:
+                // then all old triangles near it)
+                for (bool wide = cands.Count == 0; ; wide = true) {
+                    if (wide) {
+                        if (allUniqueBefore == null) {
+                            allUniqueBefore = new List<TriangleProvenance>();
+                            var seen = new HashSet<TriangleProvenance>();
+                            var boxes = new List<AxisAlignedBox3d>();
+                            for (int b = 0; b < beforeProv.Length; ++b)
+                                if (beforeProv[b].IsValid && seen.Add(beforeProv[b])) {
+                                    allUniqueBefore.Add(beforeProv[b]);
+                                    Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
+                                    sources[beforeProv[b].MeshIndex].GetTriVertices(beforeProv[b].SourceTriangle, ref va, ref vb, ref vc);
+                                    boxes.Add(label_box(va, vb, vc));
+                                    allCorners.Add(va);
+                                    allCorners.Add(vb);
+                                    allCorners.Add(vc);
+                                }
+                            allTree = new TriangleBoxTree(boxes);
+                        }
+                        if (allUniqueBefore.Count == 0)
+                            break;
+                        double atMost = double.PositiveInfinity;
+                        for (int i = 0; i < cands.Count; ++i) {
+                            double d = prov_dist(sources, cands[i], p0, cRel);
+                            if (d < atMost)
+                                atMost = d;
+                        }
+                        near_old(allTree, allCorners, p0, cRel, orientTol, atMost, hits);
+                        cands.Clear();
+                        for (int i = 0; i < hits.Count; ++i)
+                            cands.Add(allUniqueBefore[hits[i]]);
+                    }
+                    if (cands.Count == 0)
+                        break;
+                    dists = new double[cands.Count];
+                    aligned = new bool[cands.Count];
+                    minDist = double.PositiveInfinity;
+                    bool found = false;
+                    for (int i = 0; i < cands.Count; ++i) {
+                        Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
+                        sources[cands[i].MeshIndex].GetTriVertices(cands[i].SourceTriangle, ref va, ref vb, ref vc);
+                        double d = prov_dist(sources, cands[i], p0, cRel);
+                        dists[i] = d;
+                        if (d < minDist)
+                            minDist = d;
+                        Vector3d sn = scaled_cross(new Vector3d(vb.x - va.x, vb.y - va.y, vb.z - va.z), new Vector3d(vc.x - va.x, vc.y - va.y, vc.z - va.z));
+                        if (cands[i].Reversed)
+                            sn = new Vector3d(-sn.x, -sn.y, -sn.z);
+                        aligned[i] = (rn.x * sn.x + rn.y * sn.y + rn.z * sn.z) >= 0;
+                        found |= aligned[i] && d <= orientTol;
+                    }
+                    if (wide || found)
+                        break;
                 }
+                if (cands.Count == 0)
+                    continue;
 
                 // Prefer candidates with matching orientation when near-coincident opposite-facing faces tie within rounding drift.
-                double orientTol = roundingMaxLength;
-                double scaleTol = (triScale > 0 && double.IsInfinity(triScale) == false) ? ldexp_exact(triScale, -40) : 0.0;
-                if (scaleTol > orientTol) orientTol = scaleTol;
                 double alignCeiling = double.IsInfinity(minDist) ? double.PositiveInfinity : minDist + orientTol;
                 bool hasAlignedNear = false;
                 for (int i = 0; i < cands.Count; ++i)
@@ -884,6 +914,10 @@ namespace g3
             int maxT = Result.MaxTriangleID;
             Dictionary<int, List<int>> atVertex = null;
             var cands = new List<int>();
+            List<int> allOld = null;
+            TriangleBoxTree allTree = null;
+            var allCorners = new List<Vector3d>();
+            var hits = new List<int>();
             for (int tid = 0; tid < maxT; ++tid) {
                 if (Result.IsTriangle(tid) == false)
                     continue;
@@ -918,34 +952,113 @@ namespace g3
                         for (int j = 0; j < list.Count; ++j)
                             add_unique_int(cands, list[j]);
                 }
-                if (cands.Count == 0) {
-                    for (int b = 0; b < beforeTris.Length; ++b)
-                        if (beforeTris[b].a >= 0)
-                            cands.Add(b);
+                Vector3d p0 = Result.GetVertex(tv.a), p1 = Result.GetVertex(tv.b), p2 = Result.GetVertex(tv.c);
+                Vector3d cRel = new Vector3d(((p1.x - p0.x) + (p2.x - p0.x)) / 3.0, ((p1.y - p0.y) + (p2.y - p0.y)) / 3.0, ((p1.z - p0.z) + (p2.z - p0.z)) / 3.0);
+                double scale1 = max_abs_vec(new Vector3d(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z));
+                double scale2 = max_abs_vec(new Vector3d(p2.x - p0.x, p2.y - p0.y, p2.z - p0.z));
+                double tol = label_tolerance(Rounding != null ? Rounding.MaxLength : 0.0, scale2 > scale1 ? scale2 : scale1);
+                int bestIdx = -1;
+                double bestD = double.PositiveInfinity;
+                // (#3699: as in RederiveProvenance, all old triangles near it where none at its vertices is within the rounding drift)
+                for (bool wide = cands.Count == 0; ; wide = true) {
+                    if (wide) {
+                        if (allOld == null) {
+                            allOld = new List<int>();
+                            var boxes = new List<AxisAlignedBox3d>();
+                            for (int b = 0; b < beforeTris.Length; ++b)
+                                if (beforeTris[b].a >= 0) {
+                                    allOld.Add(b);
+                                    Vector3d va = beforeVerts[beforeTris[b].a], vb = beforeVerts[beforeTris[b].b], vc = beforeVerts[beforeTris[b].c];
+                                    boxes.Add(label_box(va, vb, vc));
+                                    allCorners.Add(va);
+                                    allCorners.Add(vb);
+                                    allCorners.Add(vc);
+                                }
+                            allTree = new TriangleBoxTree(boxes);
+                        }
+                        if (allOld.Count == 0)
+                            break;
+                        near_old(allTree, allCorners, p0, cRel, tol, bestD, hits);
+                        cands.Clear();
+                        for (int i = 0; i < hits.Count; ++i)
+                            cands.Add(allOld[hits[i]]);
+                        bestIdx = -1;
+                        bestD = double.PositiveInfinity;
+                    }
+                    for (int i = 0; i < cands.Count; ++i) {
+                        double d = before_dist(beforeTris[cands[i]], beforeVerts, p0, cRel);
+                        if (double.IsNaN(d))
+                            continue;
+                        if (bestIdx < 0 || d < bestD || (d == bestD && (beforeGroup[cands[i]] < beforeGroup[bestIdx] || (beforeGroup[cands[i]] == beforeGroup[bestIdx] && cands[i] < bestIdx)))) {
+                            bestD = d;
+                            bestIdx = cands[i];
+                        }
+                    }
+                    if (wide || bestD <= tol)
+                        break;
                 }
                 if (cands.Count == 0)
                     continue;
-                Vector3d p0 = Result.GetVertex(tv.a), p1 = Result.GetVertex(tv.b), p2 = Result.GetVertex(tv.c);
-                Vector3d cRel = new Vector3d(((p1.x - p0.x) + (p2.x - p0.x)) / 3.0, ((p1.y - p0.y) + (p2.y - p0.y)) / 3.0, ((p1.z - p0.z) + (p2.z - p0.z)) / 3.0);
-                int bestIdx = -1;
-                double bestD = double.PositiveInfinity;
-                for (int i = 0; i < cands.Count; ++i) {
-                    Index3i bt = beforeTris[cands[i]];
-                    Vector3d va = beforeVerts[bt.a], vb = beforeVerts[bt.b], vc = beforeVerts[bt.c];
-                    Vector3d sa = new Vector3d(va.x - p0.x, va.y - p0.y, va.z - p0.z);
-                    Vector3d sb = new Vector3d(vb.x - p0.x, vb.y - p0.y, vb.z - p0.z);
-                    Vector3d sc = new Vector3d(vc.x - p0.x, vc.y - p0.y, vc.z - p0.z);
-                    double d = cand_point_triangle_dist(cRel, sa, sb, sc);
-                    if (double.IsNaN(d))
-                        continue;
-                    if (bestIdx < 0 || d < bestD || (d == bestD && (beforeGroup[cands[i]] < beforeGroup[bestIdx] || (beforeGroup[cands[i]] == beforeGroup[bestIdx] && cands[i] < bestIdx)))) {
-                        bestD = d;
-                        bestIdx = cands[i];
-                    }
-                }
                 if (bestIdx < 0)
                     bestIdx = cands[0];
                 Result.SetTriangleGroup(tid, beforeGroup[bestIdx]);
+            }
+        }
+
+        // the distance by which a triangle's centroid may lie off the old triangle it stands for: the rounding's bound, or 2^-40 of its size
+        static double label_tolerance(double roundingMaxLength, double triScale)
+        {
+            double scaleTol = (triScale > 0 && double.IsInfinity(triScale) == false) ? ldexp_exact(triScale, -40) : 0.0;
+            return scaleTol > roundingMaxLength ? scaleTol : roundingMaxLength;
+        }
+
+        static AxisAlignedBox3d label_box(Vector3d a, Vector3d b, Vector3d c)
+        {
+            var box = new AxisAlignedBox3d(a);
+            box.Contain(b);
+            box.Contain(c);
+            return box;
+        }
+
+        // the distance from p0 + cRel to the triangle (va, vb, vc), in coordinates relative to p0
+        static double relative_dist(Vector3d va, Vector3d vb, Vector3d vc, Vector3d p0, Vector3d cRel)
+        {
+            return cand_point_triangle_dist(cRel, new Vector3d(va.x - p0.x, va.y - p0.y, va.z - p0.z),
+                new Vector3d(vb.x - p0.x, vb.y - p0.y, vb.z - p0.z), new Vector3d(vc.x - p0.x, vc.y - p0.y, vc.z - p0.z));
+        }
+
+        static double prov_dist(IReadOnlyList<DMesh3> sources, TriangleProvenance p, Vector3d p0, Vector3d cRel)
+        {
+            Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
+            sources[p.MeshIndex].GetTriVertices(p.SourceTriangle, ref va, ref vb, ref vc);
+            return relative_dist(va, vb, vc, p0, cRel);
+        }
+
+        static double before_dist(Index3i t, Vector3d[] verts, Vector3d p0, Vector3d cRel)
+        {
+            return relative_dist(verts[t.a], verts[t.b], verts[t.c], p0, cRel);
+        }
+
+        // into hits: the old triangles (indices of the tree's boxes, three corners each) that include all within tol of the nearest to
+        // p0 + cRel, where the nearest is at most atMost away: those whose box is within r of the point, r growing until one of them is
+        // within r - tol
+        static void near_old(TriangleBoxTree tree, List<Vector3d> corners, Vector3d p0, Vector3d cRel, double tol, double atMost, List<int> hits)
+        {
+            Vector3d p = new Vector3d(p0.x + cRel.x, p0.y + cRel.y, p0.z + cRel.z);
+            // (p and the box of a query are rounded sums of coordinates)
+            double slack = ldexp_exact(max_abs_vec(p), -48);
+            for (double r = 2 * tol; ; r *= 16) {
+                bool last = (r > 0 && r < atMost + tol) == false;
+                if (last)
+                    r = atMost + tol;
+                double w = r + slack;
+                hits.Clear();
+                tree.Query(new AxisAlignedBox3d(p.x - w, p.y - w, p.z - w, p.x + w, p.y + w, p.z + w), hits);
+                if (last)
+                    return;
+                for (int i = 0; i < hits.Count; ++i)
+                    if (relative_dist(corners[3 * hits[i]], corners[3 * hits[i] + 1], corners[3 * hits[i] + 2], p0, cRel) <= r - tol)
+                        return;
             }
         }
 
