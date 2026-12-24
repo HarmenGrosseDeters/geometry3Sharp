@@ -271,7 +271,7 @@ namespace geometry3Sharp.Tests
         public void GatePairReuse_MultiRound_RoundGreaterThanZero_BitIdentical()
         {
             // NearlyCoincidentBoxes(22, 9) with reduced rounding budget takes >= 2 exact resolve rounds
-            // (10000 since #2402 / #2380 b2, matching MeshRobustRepairTests).
+            // (5500 since #2764, matching MeshRobustRepairTests).
             // Reusing Round 0's gatePairs on Round 1 would pass stale triangle IDs and miss Round 1's intersections.
             DMesh3 m1 = MakeNearlyCoincidentBoxes(22, 9);
             DMesh3 m2 = new DMesh3(m1);
@@ -280,14 +280,14 @@ namespace geometry3Sharp.Tests
                 RepairF = (x) => new DMesh3(x),
                 AlphaWrapFallback = false,
                 SkipSolidifyForTests = true,
-                RoundingMaxPairTests = 10000
+                RoundingMaxPairTests = 5500
             };
             var withoutGate = new MeshRobustRepair(m2) {
                 RepairF = (x) => new DMesh3(x),
                 ExactResolveMaxPairs = 0,
                 AlphaWrapFallback = false,
                 SkipSolidifyForTests = true,
-                RoundingMaxPairTests = 10000
+                RoundingMaxPairTests = 5500
             };
             Assert.True(withGate.Apply(), withGate.ExactResolveReason);
             Assert.True(withoutGate.Apply(), withoutGate.ExactResolveReason);

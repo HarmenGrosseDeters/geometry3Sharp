@@ -114,6 +114,34 @@ namespace geometry3Sharp.Tests
             Same(r.Mesh, lost.Mesh);
         }
 
+        // the mark of the refused result (the box is lost) goes when the box is back, on every run, and stays when the completion comes to nothing
+        [Fact]
+        public void TheMarkOfTheRefusedResult_IsNotThatOfTheCompletedOne()
+        {
+            DMesh3 input = Join(Ball(0, 1), Box(3, 0.6));
+            foreach (Similarity s in Similarity.All()) {
+                MeshRobustRepair before = Losing(input, false), r = Losing(input), failed = Losing(input);
+                before.MarkLostSurface = r.MarkLostSurface = failed.MarkLostSurface = true;
+                foreach (MeshRobustRepair m in new[] { before, r, failed }) {
+                    m.Mesh = Invariance.Transformed(input, s);
+                    m.RepairF = _ => Invariance.Transformed(Ball(0, 1), s);
+                }
+                failed.CompletionTestHook = (step, m) => { if (step == "whole") m.RemoveTriangle(0); };
+                Assert.False(before.Apply());
+                // (1e-3 in size at 5e6 from the origin, half of it counts as open: the step beside the surface is below the rounding there)
+                Assert.True(before.ResultLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface), s + " " + before.ResultLosses);
+                Assert.False(failed.Apply());
+                Assert.Equal((before.ResultLosses, before.LostSurfaceShare), (failed.ResultLosses, failed.LostSurfaceShare));
+                for (int run = 0; run < 2; ++run) {
+                    Assert.True(r.Apply(), s + ": " + r.ResultReason);
+                    Assert.Equal(1, r.LostPartsPutBack);
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+                    Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+                    r.Mesh = Invariance.Transformed(input, s);
+                }
+            }
+        }
+
         [Fact]
         public void EveryLostSolid_IsPutBack()
         {
@@ -320,6 +348,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Join(Plates(), Box(2.5, 0.01));
             MeshRobustRepair before = Crossing(input, false), r = Crossing(input);
             before.SolidifyResolution = r.SolidifyResolution = 24;
+            before.NoBodiesPutBack = r.NoBodiesPutBack = true;      // (that step would have the solid back before: TheStepForLostBodies_GivesTheSameResult)
             Assert.False(Applied(before));
             Assert.True(Applied(r), before.ResultReason + " / " + r.ResultReason);
             Assert.True(r.SolidifyResolved);
@@ -414,13 +443,13 @@ namespace geometry3Sharp.Tests
         }
 
         // two boxes with a common edge as loose triangles, and a small one that the grid does not see: both readings are refused for it. Completed, the first one lacks a box where the file is
-        // inside out (its volume is 1), so the second one is the result
-        static MeshRobustRepair TwoReadings(bool insideOut, bool completion = true)
+        // inside out (its volume is 1), so the second one is the result. (The step for lost bodies has the small box back before the completion is asked, so it is off here)
+        static MeshRobustRepair TwoReadings(bool insideOut, bool completion = true, bool bodies = false)
         {
             DMesh3 a = Box(Vector3d.Zero, 0.5 * Vector3d.One), b = Box(new Vector3d(1, 1, 0), 0.5 * Vector3d.One), input = Soup(Join(a, b, Box(6, 0.05)));
             if (insideOut)
                 input.ReverseOrientation();
-            return new MeshRobustRepair(input) { ExactResolve = false, AlphaWrapFallback = false, SolidifyResolution = 32, NoCompletion = completion == false };
+            return new MeshRobustRepair(input) { ExactResolve = false, AlphaWrapFallback = false, SolidifyResolution = 32, NoCompletion = completion == false, NoBodiesPutBack = bodies == false };
         }
 
         [Theory]
@@ -443,6 +472,22 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Apply());
             Same(first, r.Mesh);
             Assert.True(r.UsedFullReading);
+        }
+
+        // the step for lost bodies (#3513) comes before the completion: what it has back needs none, and the result is the same one
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void TheStepForLostBodies_GivesTheSameResult(bool insideOut)
+        {
+            MeshRobustRepair completed = TwoReadings(insideOut), back = TwoReadings(insideOut, bodies: true), alone = TwoReadings(insideOut, false, true);
+            foreach (MeshRobustRepair r in new[] { completed, back, alone }) {
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.True(r.UsedFullReading);
+                Assert.Equal(r == completed ? (0, 1) : (1, 0), (r.BodiesPutBack, r.LostPartsPutBack));
+                Assert.InRange(Invariance.Volume(r.Mesh), 1.97, 2.01);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            }
+            Assert.Equal(Invariance.Volume(completed.Mesh), Invariance.Volume(back.Mesh), 9);
         }
 
         [Fact]
@@ -491,7 +536,7 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair r = Losing(input), before = Losing(input, false), completed = Losing(input);
             foreach (MeshRobustRepair m in new[] { r, before, completed }) {
                 m.ExactResolve = m.AlphaWrapFallback = false;
-                m.NoClusterRepair = true;
+                m.NoClusterRepair = m.NoBodiesPutBack = true;
                 m.SolidifyResolution = 16;
             }
             bool whole = false;

@@ -63,10 +63,10 @@ namespace geometry3Sharp.Tests
             Assert.False(l.LimitReached);
             Assert.True(l.Clean);
             Assert.Equal(480, l.Evaluations);
-            Assert.Equal(11528, l.Exact);
+            Assert.Equal(10176, l.Exact);     // (11528 with the pairs proven apart, #2764: they are neighbours only)
             Assert.Equal(10539, l.Neighbours);
             Assert.Equal(4L * 240 * 240, l.ScanUnits);
-            Assert.Equal(12411, l.Effort);
+            Assert.Equal(11059, l.Effort);
             AssertTheLaw(l);
         }
 
@@ -227,10 +227,10 @@ namespace geometry3Sharp.Tests
         public void TheLedger_OfAShiftedCylinder_WithBatchIndexAndFallbacks_IsPinned()
         {
             Ledger l = Union(PortableShiftedCylinder(240));
-            Assert.Equal(24678, l.Exact);
+            Assert.Equal(20394, l.Exact);     // (24678 with the pairs proven apart, #2764)
             Assert.Equal(23298, l.Neighbours);
             Assert.Equal(45392, l.ScanUnits);
-            Assert.Equal(26178, l.Effort);
+            Assert.Equal(21894, l.Effort);
             Assert.True(l.BatchQueries > 0 && l.IndexQueries > 0);
             AssertTheLaw(l);
         }
