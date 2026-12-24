@@ -131,7 +131,7 @@ namespace gs
                 Vector3d p = Result.Vertices[i];
                 Result.Vertices[i] = new Vector3d(ExactPoint3.ScaleB(p.x, exponent), ExactPoint3.ScaleB(p.y, exponent), ExactPoint3.ScaleB(p.z, exponent));
             }
-            Fidelity = TetMeshFidelity.Measure(Result, Mesh);
+            Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
             Judge(); Fidelity.TakeVolumes(volumes);
             List<string> misses = Misses(Fidelity);
             if (misses.Count > 0) return refuse("the tets do not follow the input: " + string.Join("; ", misses));

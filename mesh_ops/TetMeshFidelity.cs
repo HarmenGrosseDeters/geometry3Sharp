@@ -72,7 +72,8 @@ namespace gs
         public double MaxInputVertexToBoundary { get; private set; }
 
         /// <summary> measures result against input (the mesh given to MeshTetrahedralization); neither is changed </summary>
-        public static TetMeshFidelity Measure(TetMesh3 result, DMesh3 input)
+        public static TetMeshFidelity Measure(TetMesh3 result, DMesh3 input) { return Measure(result, input, new TetInputStructures()); }
+        internal static TetMeshFidelity Measure(TetMesh3 result, DMesh3 input, TetInputStructures shared)
         {
             if (result == null) throw new ArgumentNullException(nameof(result));
             if (input == null) throw new ArgumentNullException(nameof(input));
@@ -82,8 +83,8 @@ namespace gs
             DMesh3 boundary = result.ToSurfaceMesh();
             if (input.TriangleCount == 0 || boundary.TriangleCount == 0 || result.Tets.Count == 0)
                 return fidelity;
-            fidelity.MaxBoundaryVertexToInput = max_vertex_distance(boundary, input);
-            fidelity.MaxInputVertexToBoundary = max_vertex_distance(input, boundary);
+            fidelity.MaxBoundaryVertexToInput = max_distance(VertexDistances(boundary, shared.Tree(input)));
+            fidelity.MaxInputVertexToBoundary = max_distance(shared.Distances(input, result, boundary));
             if (input.IsClosed() && MeshRepairMetrics.InconsistentlyOrientedEdges(input) == 0) {
                 // (relative to a vertex, so that coordinates far from the origin cancel)
                 Vector3d o = result.Vertices[result.Tets[0].a];
@@ -108,24 +109,25 @@ namespace gs
         /// sets VolumeError, ExcessVolume, MissingVolume, SurfaceDistance and Topology; result and input as given to Measure. For tets that cover a closed input or have its surface, as the wrap and
         /// KeepInputSurface give: with SurfaceTolerance the volumes that Compute() measured are right, and these are too low
         /// </summary>
-        public void Judge(TetMesh3 result, DMesh3 input)
+        public void Judge(TetMesh3 result, DMesh3 input) { Judge(result, input, new TetInputStructures()); }
+        internal void Judge(TetMesh3 result, DMesh3 input, TetInputStructures shared)
         {
             if (result == null) throw new ArgumentNullException(nameof(result));
             if (input == null) throw new ArgumentNullException(nameof(input));
             var parts = new MeshConnectedComponents(input); parts.FindConnectedT();
             DMesh3 boundary = result.ToSurfaceMesh();
-            ExcessVolume = excess_volume(result, input);
+            ExcessVolume = excess_volume(result, input, shared);
             double within = VolumeInside(result, ExcessVolume), drift = Math.Abs(VolumeDrift);
             bool closed = input.IsClosed();
             // (a wrap covers a closed input, so there the samples are needed only for other tets, or where a part crosses itself: the signed volume is above the solid)
-            double gone = closed && !(VolumeDrift < -0.015) ? 0 : missing_volume(boundary, input, parts, within);
+            double gone = closed && !(VolumeDrift < -0.015) ? 0 : missing_volume(boundary, input, parts, within, shared);
             MissingVolume = gone > 0 ? gone / (within + gone) : gone;
             VolumeError = ExcessVolume * (1 - MissingVolume) + MissingVolume;
             SampledInputVolume = closed ? double.NaN : within + gone;
             // the signed volume is exact where it is the volume of the solid; a part that crosses itself counts some of it twice or as negative
             if (parts.Count == 1 && !double.IsNaN(drift) && !crosses(input)) VolumeError = drift;
             if (input.TriangleCount == 0 || boundary.TriangleCount == 0) return;
-            SurfaceDistance = Math.Max(MaxBoundaryVertexToInput, exposed_distance(input, boundary));
+            SurfaceDistance = Math.Max(MaxBoundaryVertexToInput, exposed_distance(input, shared.Distances(input, result, boundary), shared));
             Topology = compare_topology(input, parts, boundary);
         }
 
@@ -156,27 +158,22 @@ namespace gs
         // Judge against another solid than the input (FillEnclosedCavities: the input without its cavities)
         internal void JudgeAgainst(TetMesh3 result, DMesh3 solid)
         {
-            TetMeshFidelity f = Measure(result, solid); f.Judge(result, solid);
+            var shared = new TetInputStructures(); TetMeshFidelity f = Measure(result, solid, shared); f.Judge(result, solid, shared);
             TakeVolumes(f); SurfaceDistance = f.SurfaceDistance; Topology = f.Topology;
         }
 
         // MaxInputVertexToBoundary over the vertices with the outside of the input on one side at least
-        static double exposed_distance(DMesh3 input, DMesh3 boundary)
+        static double exposed_distance(DMesh3 input, List<(double distance, int v)> distances, TetInputStructures shared)
         {
-            var to = new DMeshAABBTree3(boundary, autoBuild: true); DMeshAABBTree3 own = null;
-            var far = new List<(double distance, int v)>();
-            foreach (int v in input.VertexIndices()) {
-                if (input.GetVtxTriangleCount(v) == 0) continue;
-                if (to.FindNearestTriangleByClosestPoint(input.GetVertex(v), out double d) == DMesh3.InvalidID) return double.NaN;
-                far.Add((d, v));
-            }
+            if (distances == null) return double.NaN;
+            DMeshAABBTree3 own = null; var far = new List<(double distance, int v)>(distances);
             far.Sort((x, y) => x.distance != y.distance ? y.distance.CompareTo(x.distance) : x.v.CompareTo(y.v));
             double step = 1e-4 * input.GetBounds().DiagonalLength;
             foreach (var (d, v) in far) {
                 Vector3d n = Vector3d.Zero, p = input.GetVertex(v);
                 foreach (int t in input.VtxTrianglesItr(v)) { Index3i i = input.GetTriangle(t); n += (input.GetVertex(i.b) - input.GetVertex(i.a)).Cross(input.GetVertex(i.c) - input.GetVertex(i.a)); }
                 double l = n.Length;
-                own = own ?? new DMeshAABBTree3(input, autoBuild: true);
+                own = own ?? shared.Tree(input);
                 if (l > 0) n *= step / l;
                 // no normal (a sheet folded onto itself, triangles without area): the three axes instead, so that such a sheet inside the solid does not count as surface
                 for (int k = 0; k < (l > 0 ? 1 : 3); ++k) {
@@ -239,10 +236,10 @@ namespace gs
         }
 
         // systematic samples in the volume of the tets (equal steps of the running volume), the place in the tet by a low-discrepancy sequence: no random numbers, no threads
-        static double excess_volume(TetMesh3 m, DMesh3 input)
+        static double excess_volume(TetMesh3 m, DMesh3 input, TetInputStructures shared)
         {
             if (m.Tets.Count == 0 || input.TriangleCount == 0) return double.NaN;
-            var tree = new DMeshAABBTree3(input, autoBuild: true);
+            DMeshAABBTree3 tree = shared.Tree(input);
             double total = 0, sum = 0; int next = 0, outside = 0;
             foreach (Index4i t in m.Tets) total += volume6(m, t);
             if (!(total > 0)) return double.NaN;
@@ -263,7 +260,7 @@ namespace gs
         // low-discrepancy points in the boxes of the open parts, as many as their share of the volume; boxes that overlap count once. NaN = the points cannot tell: with no missing
         // point found in a box the missing volume there is, with 95 % certainty, below that of three points, and that is more than MissingUnseen of the solid (parts that fill
         // very little of their boxes)
-        static double missing_volume(DMesh3 boundary, DMesh3 input, MeshConnectedComponents parts, double within)
+        static double missing_volume(DMesh3 boundary, DMesh3 input, MeshConnectedComponents parts, double within, TetInputStructures shared)
         {
             if (boundary.TriangleCount == 0 || input.TriangleCount == 0) return double.NaN;
             var boxes = new List<AxisAlignedBox3d>(); bool all = input.IsClosed();
@@ -275,7 +272,7 @@ namespace gs
             // the largest boxes first; those beyond the limit are not sampled and count as unseen with their whole volume
             var order = new List<int>(); for (int k = 0; k < boxes.Count; ++k) order.Add(k);
             order.Sort((x, y) => boxes[x].Volume != boxes[y].Volume ? boxes[y].Volume.CompareTo(boxes[x].Volume) : x.CompareTo(y));
-            var tree = new DMeshAABBTree3(input, autoBuild: true); var tets = new DMeshAABBTree3(boundary, autoBuild: true);
+            DMeshAABBTree3 tree = shared.Tree(input); var tets = new DMeshAABBTree3(boundary, autoBuild: true);
             double missing = 0, unseen = 0, step = 0, sum = 0; int count = Math.Min(boxes.Count, MissingBoxes);
             for (int k = 0; k < order.Count; ++k) if (k < count) sum += boxes[order[k]].Volume; else unseen += boxes[order[k]].Volume;
             var over = new List<AxisAlignedBox3d>();
@@ -295,19 +292,22 @@ namespace gs
             return unseen + 3 * step > MissingUnseen * (within + missing) ? double.NaN : missing;
         }
 
-        // the largest distance of a vertex of a triangle of from to the surface of to
-        static double max_vertex_distance(DMesh3 from, DMesh3 to)
+        // the distances of the vertices of the triangles of from to the surface of to; null: a vertex has no nearest triangle (non-finite coordinates)
+        internal static List<(double distance, int v)> VertexDistances(DMesh3 from, DMesh3 to) { return VertexDistances(from, new DMeshAABBTree3(to, autoBuild: true)); }
+        static List<(double distance, int v)> VertexDistances(DMesh3 from, DMeshAABBTree3 to)
         {
-            var tree = new DMeshAABBTree3(to, autoBuild: true);
-            double max = 0;
-            foreach (int vid in from.VertexIndices()) {
-                if (from.GetVtxTriangleCount(vid) == 0) continue;
-                Vector3d v = from.GetVertex(vid);
-                int tid = tree.FindNearestTriangleByClosestPoint(v, out double distance);
-                if (tid == DMesh3.InvalidID)
-                    return double.NaN;
-                if (distance > max) max = distance;
+            var distances = new List<(double distance, int v)>(from.VertexCount);
+            foreach (int v in from.VertexIndices()) {
+                if (from.GetVtxTriangleCount(v) == 0) continue;
+                if (to.FindNearestTriangleByClosestPoint(from.GetVertex(v), out double d) == DMesh3.InvalidID) return null;
+                distances.Add((d, v));
             }
+            return distances;
+        }
+        static double max_distance(List<(double distance, int v)> distances)
+        {
+            if (distances == null) return double.NaN;
+            double max = 0; foreach (var (d, _) in distances) if (d > max) max = d;
             return max;
         }
     }
