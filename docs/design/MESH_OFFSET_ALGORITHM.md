@@ -481,7 +481,9 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
       the added cells are contoured, joined to its mesh and certified, with its finer cells that reach into them. Where the parts do not fit (a quad at the seam split along its
       other diagonal, where triangles were moved apart), once more with the cells there, then from the beginning. The triangles are those of the round from the beginning
   - `MaxMissingRefineCells` limits the work: the finer cells of each round (of a repeated one: the added ones) and a sixteenth of the result's triangles, summed over the rounds.
-      It is asked while the cells of a round are counted, before its contour. Over it: "work limit", and the result of the rounds before stays, as with "node limit"
+      It is asked while the cells of a round are counted, before its contour. Over it: "work limit", and the result of the rounds before stays, as with "node limit".
+      A round after a kept one of twice the cell size is not even searched where 3 times the finer cells of that one are over the limit (the least growth seen is 4.3): the search
+      of a round that is then thrown away took 14 to 22 % of the time on three slow real models
   an attempt of M6 that is not free with the finer cells also checks its contour without them (`unrepaired`). After two such attempts (or all) the first grid whose contour
     without finer cells is free is the result, bit for bit that with the option off (`RefineRejectReason` "self-intersecting"); else the first attempt
   CancelF during the repair or a later attempt: the last round that was kept, or a contour without finer cells that is free (`Success`, "cancelled"); `Cancelled` if there is no

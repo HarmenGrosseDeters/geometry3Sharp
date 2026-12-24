@@ -39,6 +39,11 @@ namespace gs
         internal long MissingRefineCells { get { return missingRefineCells; } }
         // cells of the finer grid that take the time of a round for each triangle of the result, whose mesh is copied, joined and checked
         const int TrianglesPerCell = 16;
+        // Cells half as large: a surface crosses about 4 times as many of them, 4.3 to 6.4 times in the rounds of 5 real models (a new round also has the cells of what was missing).
+        // A kept round with so many cells that 3 times as many are over the limit is the last one: the search for the cells of the next would only find that out
+        const int LeastGrowth = 3;
+        internal bool ForeseeWork = true;                       // (tests) false: always search
+        internal int RoundsForeseen { get; private set; }       // rounds given up without a search
         bool over_work_limit(long cells) { return MaxMissingRefineCells > 0 && missingRefineCells + cells > MaxMissingRefineCells; }
         static bool at_limit(string reason) { return reason == "node limit" || reason == "work limit"; }
         bool RepairsMissing { get { return CheckMissingSurface && RefineMissingSurface; } }
@@ -544,6 +549,11 @@ namespace gs
             List<Vector3d> missing, List<Vector3i> badCells, double d, double tol, int F, ref List<Vector3i> region, ref double dev, ref int unc, ref bool free, out Func<Vector3d, bool> nearby, MissingRound round, MissingRound previous = null)
         {
             nearby = null;
+            if (ForeseeWork && previous != null && region != null && ReferenceEquals(region, previous.Cells) && F == 2 * previous.F
+                && over_work_limit(first.TriangleCount / TrianglesPerCell + LeastGrowth * (long)previous.FineCells.Count)) {
+                RefineRejectReason = "work limit"; ++RoundsForeseen;
+                return null;
+            }
             double ad = Math.Abs(d), hf = h / F;
             int log2F = log2(F);
             Func<Vector3i, double> fine = fine_node_value(tree, nodeValue, origin, h, d, F);

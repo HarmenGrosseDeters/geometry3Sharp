@@ -253,6 +253,43 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a round that is sure to be over the limit is left without the search for its cells, with the result that the search gives; one that fits is not left
+        [Fact]
+        public void ARoundFarOverTheWorkLimit_IsLeftWithoutASearch_WithTheSameResult()
+        {
+            DMesh3 m = TiltedLid(1.5797709692641027, 1.1309211456826522, 0.14198283784183807, 0.02511861146666045, 6);
+            Func<long, bool, MeshOffset> run = (limit, foresee) => {
+                var o = new MeshOffset(m, -Ad) { BandTolerance = 0.1 * Ad, MaxMissingRefineCells = limit, RefineMissingSurface = true, ForeseeWork = foresee };
+                Assert.True(o.Compute(), o.ResultStatus.ToString());
+                return o;
+            };
+            long spent = run(0, true).MissingRefineCells;
+            int left = 0;
+            for (int k = 1; k <= 8; ++k) {
+                MeshOffset a = run(spent * k / 8, true), b = run(spent * k / 8, false);
+                Assert.Equal(0, b.RoundsForeseen);
+                Assert.Equal((b.RefineRejectReason, b.MissingRefineCells, b.MissingBound, b.MissingPoints, b.MissingRefineFactor, b.SurfaceComplete, b.BandCertified),
+                    (a.RefineRejectReason, a.MissingRefineCells, a.MissingBound, a.MissingPoints, a.MissingRefineFactor, a.SurfaceComplete, a.BandCertified));
+                Assert.Equal("", Invariance.Difference(a.Result, b.Result));
+                if (k == 8) Assert.True(a.SurfaceComplete && a.RoundsForeseen == 0);
+                int foreseen = a.RoundsForeseen;
+                Assert.True(a.Compute());       // (counted from 0 again)
+                Assert.Equal(foreseen, a.RoundsForeseen);
+                left += foreseen;
+            }
+            Assert.InRange(left, 1, 7);
+        }
+
+        // the forecast asks a kept round: one that was rejected can have cells that the next one does not need (growth 3.3 on a real model), so that is searched
+        [Fact]
+        public void ARoundAfterARejectedOne_IsSearched()
+        {
+            var o = new MeshOffset(TiltedLid(1.874283366452103, 1.2389866506862393, 0.09677948748542903, 0.07983128409824859, 157), -Ad)
+                { BandTolerance = 0.1 * Ad, MaxMissingRefineCells = 12000, RefineMissingSurface = true };
+            Assert.True(o.Compute(), o.ResultStatus.ToString());
+            Assert.Equal(("work limit", 2, 0), (o.RefineRejectReason, o.MissingRefineFactor, o.RoundsForeseen));
+        }
+
         // the limit reaches the second run with a finer and with a coarser cell
         [Theory]
         [InlineData(true, 2.4103336554534422, 0.8566625561829017, 0.156012344330555, 0.007931903082845687, 143)]
