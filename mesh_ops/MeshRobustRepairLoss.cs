@@ -110,7 +110,7 @@ namespace gs
             tree.FastWindingNumber(box.Center);       // (builds its cache before the parallel queries)
             Func<Vector3d, bool> solid = MeshRepairMetrics.SolidInside(result);
             solid(box.Center);
-            Vector3d[] rays = directions();
+            Vector3d[] rays = Directions();
             var wrong = new int[Points / Block];
             var all = new int[Points / Block];
             var emptied = new int[Points / Block];
@@ -205,6 +205,8 @@ namespace gs
             return false;
         }
 
+        /// <summary> KeepExactOnLoss: the share of OpenSpace up to which it does not count against a kept result (made-up shapes: at most 0.04 in a better result, from 0.07 on with a filled hollow space) </summary>
+        internal const double MaxOpen = 0.05;
         /// <summary>
         /// KeepExactOnLoss: the solid of the result that fallback does not have, where the winding number of the input decides nothing (between -1/2 and 1/2) and its surface is not near (as in FillsEmpty): a hollow space with a badly
         /// damaged wall, or an opening closed another way. The share of the result's solid, and the largest share of one of its parts
@@ -250,7 +252,7 @@ namespace gs
         {
             var tree = new DMeshAABBTree3(given, true);
             Func<Vector3d, bool> inResult = MeshRepairMetrics.SolidInside(result), inFallback = MeshRepairMetrics.SolidInside(fallback);
-            Vector3d[] rays = directions();
+            Vector3d[] rays = Directions();
             foreach (AxisAlignedBox3d box in part_bounds(fallback)) {
                 Vector3d[] p = points_in(box, PartPoints, 1);
                 var solid = new bool[p.Length];
@@ -297,7 +299,7 @@ namespace gs
         }
 
         // evenly spread directions (Fibonacci sphere), none along an axis
-        static Vector3d[] directions()
+        internal static Vector3d[] Directions()
         {
             var d = new Vector3d[Rays];
             for (int i = 0; i < d.Length; ++i) {

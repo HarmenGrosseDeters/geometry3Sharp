@@ -58,7 +58,7 @@ namespace gs
             const double MaxWorse = 0.01;
         }
 
-        // after a successful apply_reported, in the working frame. false if cancelled
+        // after a success of apply_reported or its completion, in the working frame. false if cancelled
         bool repair_lost_surface(DMesh3 given)
         {
             if (ResultLosses == Losses.None)
@@ -167,7 +167,11 @@ namespace gs
             ResultPath = c.ResultPath;
             UsedInput = c.UsedInput;
             UsedSolidify = c.UsedSolidify;
+            SolidifyResolved = c.SolidifyResolved;
+            LostPartsPutBack = c.LostPartsPutBack;
             UsedExactResolve = c.UsedExactResolve;
+            ExactKeptOnLoss = c.ExactKeptOnLoss;
+            filledOpenSpace = c.filledOpenSpace;
             UsedAlphaWrap = c.UsedAlphaWrap;
             AlphaWrap = c.AlphaWrap;
             WrapReason = c.WrapReason;

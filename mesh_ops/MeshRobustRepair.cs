@@ -702,7 +702,7 @@ namespace gs
         /// "solidify", "solidify." + the phases of MeshWindingNumberSolidify, "solidify.check" (cleanness of
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
-        /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "result_iou" (ResultVolumeIoU), "nesting" (the check of
+        /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
         /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea) and "lost_surface" (MarkLostSurface) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
@@ -812,7 +812,7 @@ namespace gs
             // (a tiny extent far from the origin).
             double s = RepairF == null && NoWorkingFrame == false && Mesh.TriangleCount > 0 && repair_settings_allow_frame() ? MeshRepairMetrics.unit_scale_for_mesh(Mesh, false, 0, 0) : 1;
             if (s == 1)
-                return apply_reported();
+                return apply_or_complete();
             frameScale = s;
             double roundingAbsolute = RoundingAbsoluteTolerance;
             DMesh3 callersMesh = Mesh;
@@ -820,7 +820,7 @@ namespace gs
             RoundingAbsoluteTolerance = roundingAbsolute * s;
             bool ok = false;
             try {
-                ok = apply_reported();
+                ok = apply_or_complete();
             } finally {
                 RoundingAbsoluteTolerance = roundingAbsolute;
                 map_back(1 / s, callersMesh);
@@ -1146,22 +1146,6 @@ namespace gs
         // (MeshRobustRepairLoss). Only else the full reading runs, on a copy, and its result is taken if it is the better one
         bool apply_reported()
         {
-            DMesh3 lossInput = RepairLostSurface || MeasureAddedSurface ? new DMesh3(Mesh) : null;
-            bool ok = apply_keeping_resolves();
-            if (ok && RepairLostSurface)
-                repair_lost_surface(lossInput);     // (a cancel ends the attempts only: the first result is complete)
-            if (ExactKeptOnLoss && filledOpenSpace)
-                ResultLosses |= Losses.OpenSpaceFilled;
-            if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
-                AddedSurfaceShare = added_surface_share(lossInput, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(lossInput).DiagonalLength);
-                end_phase("added_surface");
-            }
-            return ok;
-        }
-
-        // (the attempts of RepairLostSurface run after it, each with its own resolves)
-        bool apply_keeping_resolves()
-        {
             if (resolves != null || DisableApplyCacheOnThisThread)
                 return apply_readings();
             resolves = new MeshRobustRepairResolves();
@@ -1239,10 +1223,11 @@ namespace gs
                 take = MeshRobustRepairLoss.IsBetter(ok, kept, lossAgain) || far_surface(given, Mesh, tol) > far_surface(given, c.Mesh, tol) + MeshRobustRepairLoss.MaxShare;
                 if (take == false)
                     MeshRobustRepairLoss.OpenSpace(given, Mesh, c.Mesh, tol, out open);
-                take |= open > MeshRobustRepairLoss.MaxShare && lossAgain - kept < open;
+                take |= open > MeshRobustRepairLoss.MaxOpen && lossAgain - kept < open;
             }
             foreach (var kv in c.PhaseMilliseconds)
                 add_phase("full_" + kv.Key, kv.Value);
+            secondRefused = again ? null : c;
             if (take == false) {
                 RetryCountedWork += c.counted_work();
                 return ok;
@@ -1419,7 +1404,7 @@ namespace gs
             if (nested > 0 && nestedUnion != null)
                 applyCache?.StoreOrientedCopy(givenWelded ?? Mesh, nestedUnion);
             end_phase("pre_nesting_refs");
-            bool ok = apply_checked();
+            bool ok = completing != null ? take_refused() : apply_checked();
             // (#2432) the time after the stages' last phase, then the final checks, each a phase of its own when it runs
             end_phase("rest");
             if (ok == false && parts != null)
@@ -1436,6 +1421,11 @@ namespace gs
                 // (a cancel during the step is a cancel: false, as in every stage; the result stays in Mesh)
                 ok = CancelF() == false;
                 end_phase("hollows");
+            }
+            if (ok && completing != null) {
+                if (parts != null)
+                    put_back_lost_parts(parts, partsInput, partKind);
+                ok = CancelF() == false && (farPartInput == null || final_lost_part(farPartInput, Mesh) == false);
             }
             MeshRobustRepairLostParts.Part lost = ok ? MeshRobustRepairLostParts.FirstLost(parts, Mesh) : null;
             // (the wall of a gap at rounding level is no lost part: such a gap is counted, not refused. The reading does not have it where the weld has joined its two sides)
@@ -2283,8 +2273,9 @@ namespace gs
         void reset_outputs()
         {
             WrapAlphaEscalation = 1;
+            UsedSolidify = SolidifyResolved = false;
+            LostPartsPutBack = 0;
             WrapMissingVolumeShare = double.NaN;
-            UsedSolidify = false;
             ResultReason = "not repaired";
             UsedInput = false;
             AcceptedAsGiven = false;
@@ -2415,7 +2406,7 @@ namespace gs
             List<AsGivenCandidate> refused = asGivenCandidates;
             bool ok = c.apply_core();
             take_over_scene_limits(c);
-            asGivenCandidates.InsertRange(0, refused);     // (for keep_exact_on_loss)
+            asGivenCandidates.InsertRange(0, refused);     // (for keep_exact_on_loss, which asks each the same questions: those with the finer limits may lack less)
             return ok;
         }
 
@@ -2503,7 +2494,7 @@ namespace gs
             // open pieces that are no separate parts: its tolerances stay relative to the whole)
             farParts = disparity && BypassEarlyLostPartChecks == false && input.IsClosed() && few_parts(input);
             if (MinVolumeIoU > 0 && disparity)
-                lostPartInput = input;
+                farPartInput = lostPartInput = input;
             // the share of the scene's diagonal that its largest part has (1: one part): the lengths by which the cleanups may move or remove surface
             // are fractions of the part, not of the empty space between parts
             double wholeDiagonal = MeshRepairMetrics.TriangleBounds(input).DiagonalLength, partDiagonal = MeshRepairMetrics.LargestPartDiagonal(input);
@@ -2740,6 +2731,7 @@ namespace gs
             string guardSkipped = "no volume checks";
             MeshRobustRepairSolidifyGuard.Input solidifyParts = MinVolumeIoU > 0 ? MeshRobustRepairSolidifyGuard.Parts(solidifyFrom, out guardSkipped) : null;
             PartGuardSkipped = guardSkipped;
+            guardParts = solidifyParts;
             bool solidifyCoarse = solidified && solidify_too_coarse(solidifyParts);
             end_phase("solidify.check");
             if (SolidifyReason != "" && AlphaWrapFallback) {

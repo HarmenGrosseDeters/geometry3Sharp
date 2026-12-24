@@ -90,7 +90,8 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual(MeshRobustRepair.ResultPaths.Solidify, on.ResultPath);
             Assert.Equal(8, Invariance.Volume(on.Mesh), 6);
             Assert.Equal(0, on.LostSurfaceShare, 6);
-            Assert.Equal(MeshRobustRepair.Losses.None, on.ResultLosses);
+            // (12 triangles, 8 of them left: inside of so open a cube the winding number says nothing, and the grid's result is empty there)
+            Assert.Equal(n == 2 && seed == 5 ? MeshRobustRepair.Losses.OpenSpaceFilled : MeshRobustRepair.Losses.None, on.ResultLosses);
         }
 
         // where the step before the grid closes the input, the option asks nothing
@@ -158,6 +159,8 @@ namespace geometry3Sharp.Tests
         [InlineData(435, 0.80)]
         [InlineData(124, 0.99)]     // the first reading keeps an exact result, and the second one's is that of the grid: better than what the kept one replaced, but worse than it
         [InlineData(172, 0.84)]
+        [InlineData(319, 0.96)]     // the exact result has more surface that is not the input's than the grid's result, and would be the worse one (0.91, 0.93)
+        [InlineData(77, 0.96)]
         public void DamagedShape_IsAsGoodAsWithoutTheOption(int seed, double minIoU)
         {
             List<(DMesh3 outer, DMesh3 hollow)> shapes;
@@ -168,10 +171,20 @@ namespace geometry3Sharp.Tests
             Assert.True(1 - wrong >= minIoU, $"{1 - wrong:F4} {r.ResultPath}");
         }
 
-        // the result of the grid is refused: 25 as the exact result closes more than it does (an overlap of 0.4 with the solid), 291 as the grid lacks a part, which the exact result would hide
+        // the grid's result lacks a part, which the exact result would hide: not kept. The part is put back (without that step the repair is refused)
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void DamagedShape_WhoseGridResultLacksAPart(bool completed)
+        {
+            var r = new MeshRobustRepair(DamagedShapes(291, out _)) { SolidifyResolution = 48, WrapRelativeAlpha = 20, NoCompletion = completed == false };
+            Assert.Equal(completed, r.Apply());
+            Assert.Equal(completed, r.LostPartsPutBack > 0);
+            Assert.False(r.ExactKeptOnLoss);
+        }
+        // the result of the grid is refused, and the exact one closes more than it does (an overlap of 0.4 with the solid)
         [Theory]
         [InlineData(25)]
-        [InlineData(291)]
         public void DamagedShape_ThatStaysRefused(int seed)
         {
             DMesh3 input = DamagedShapes(seed, out _);
@@ -220,6 +233,53 @@ namespace geometry3Sharp.Tests
         {
             MeshRobustRepair r = RepairAt32(Joined(HollowBox(seed, inner, n, size), Torn(Box(new Vector3d(2.7, 0, 0), 2), 0.15, 1)), 64);
             Assert.False(MeshRepairMetrics.SolidInside(r.Mesh)(Vector3d.Zero));
+        }
+        // a hollow box and a larger box that is inside out over its corner, both with holes: the exact result of the first reading fills the hollow space (winding number -0.3 to -0.5, but the file runs inward as a
+        // whole), and the good grid result of the second reading lacks hardly more surface. It was filled, without a mark
+        [Theory]
+        [InlineData(1, 0.04)]
+        [InlineData(8, 0.05)]
+        [InlineData(10, 0.05)]     // (the second reading lacks 1.2 % of the surface, the kept one 0.9 %)
+        [InlineData(33, 0.06)]
+        public void HollowBox_WithAnInsideOutBoxOverItsCorner_StaysHollow(int seed, double mostWrong)
+        {
+            var rnd = new Random(seed);
+            int n = 2 + seed % 3;
+            double inner = seed % 2 == 0 ? 0.8 : 0.7;
+            var m = new DMesh3();
+            Action<DMesh3, double, double, bool> add = (box, missing, twice, turned) => {
+                if (turned) box.ReverseOrientation();
+                foreach (int t in box.TriangleIndices()) {
+                    if (rnd.NextDouble() < missing) continue;
+                    for (int k = rnd.NextDouble() < twice ? 2 : 1; k > 0; --k) AppendTriangle(m, box, t);
+                }
+            };
+            add(Box(Vector3d.Zero, 1, n), 0.2, 0, false);
+            add(Box(Vector3d.Zero, inner, n), 0.2, 0.35, true);
+            add(Box(new Vector3d(1.5, 1.5, 1.5), 1.2, n), 0.1, 0, true);
+            MeshRobustRepair r = RepairAt32(m);
+            Func<Vector3d, double, double, bool> within = (p, c, half) => (p - c * Vector3d.One).Abs.Max < half;
+            var bounds = Joined(Box(Vector3d.Zero, 1), Box(new Vector3d(1.5, 1.5, 1.5), 1.2));
+            double wrong = Wrong(r.Mesh, p => (within(p, 0, 1) && within(p, 0, inner) == false) || within(p, 1.5, 1.2), bounds);
+            Assert.True(wrong <= mostWrong, wrong.ToString());
+        }
+        // what no rule sees: a wall one cell thick, thinner than the tolerance of the grid's result, with positive winding numbers behind it. The filled space is named (and in 407, a right result, is not)
+        [Theory]
+        [InlineData(62, true)]
+        [InlineData(384, true)]
+        [InlineData(407, false)]
+        public void HollowCells_FilledWithoutARule_AreMarked(int seed, bool marked)
+        {
+            var r = new MeshRobustRepair(HollowCells(seed, out _, out _)) { SolidifyResolution = seed % 2 == 0 ? 32 : 48 };
+            if (seed % 2 != 0)
+                r.WrapRelativeAlpha = 20;
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(r.ExactKeptOnLoss);
+            Assert.Equal(marked, (r.ResultLosses & MeshRobustRepair.Losses.OpenSpaceFilled) != 0);
+            // (not left over)
+            r.Mesh = Box(Vector3d.Zero, 1);
+            Assert.True(r.Apply());
+            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
         }
         // A cube of cells around a hollow space of cells, each wall with its own share of missing, doubled and turned triangles: both walls are known cell by cell
         [Theory]

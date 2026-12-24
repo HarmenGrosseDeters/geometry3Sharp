@@ -75,6 +75,7 @@ When `ExactCertification == true` (requires `Options.MinSeparation == 0`, else `
 - If Stage 2 proves `NoCollision`, the pair is converted to `CcdStatus.NoCollision`.
 - If Stage 2 proves `Collision`, the pair reports `CcdStatus.Collision`, `TimeOfImpact = exact.TimeLo`, `NearContactTime = exact.TimeHi`, `ToleranceReached = exact.TimeHi - exact.TimeLo`, `ErrorBound = 0`, and stores `ExactTime = exact.Time`.
 - Because `NearContactTime = exact.TimeHi >= t*`, the existing chunked `bound = Math.Min(bound, res[k].NearContactTime)` update remains sound and schedule-independent (parallel == serial).
+- Surfaces that cross at `t = 0` ([CCD.md](CCD.md) 10.14) give `ExactEarliestTimeOfImpact = 0` with `EdgeTriangle` contacts: the first contact of a vertex and a triangle, or of two edges, does not see them.
 - The final serial reduction takes the exact minimum using `ExactCcdTime.CompareTo`, sets `EarliestTimeOfImpact = min.TimeLo`, `EarliestNearContactTime = min.TimeHi`, and keeps exact simultaneous ties when `CollectAll == false`.
 
 - **MeshSweepCollision notes:** `ExactCcdTime` is stored inline on `SweepContact` (no extra heap indirection on exact sweeps; enlarges `SweepContact` even when `ExactCertification` is false, accepted as negligible for typical contact lists).
