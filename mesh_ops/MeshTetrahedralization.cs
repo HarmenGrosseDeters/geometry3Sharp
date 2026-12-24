@@ -595,12 +595,27 @@ namespace gs
                 Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
             if (Fidelity == null || Mesh.TriangleCount == 0) return ok;
             if (!LimitsOnTheInput) return ok && ImproveFinalAngle();
-            if (!Judge()) { Status = TetStatus.Cancelled; return false; }       // (Result stays, as in a finer try)
+            inTets = true; bool j0 = Judge(); inTets = false; if (!j0) { Status = TetStatus.Cancelled; return false; }       // (Result stays, as in a finer try)
             return ok && FollowInput() && ImproveFinalAngle();        // (PointLimitReached keeps its status; Fidelity has the numbers)
         }
         // (cavities that are to be filled are no error; KeepInputSurface never fills them)
         // false: cancelled during the exact volumes (Fidelity then has the numbers of the samples)
-        bool Judge()
+        public static List<string> Log = new List<string>(); static double last;
+        static void Mark(string what) { double t = System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds; Log.Add(what + "," + (t - last).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)); last = t; }
+        string Verdict(string who) { return who + "," + Fidelity.Topology + "," + Fidelity.VolumeError.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "," + (Fidelity.VolumeBySamples ? "s" + Fidelity.SamplesTaken : "exact") + "," + Fidelity.ExcessVolume.ToString("G5", System.Globalization.CultureInfo.InvariantCulture) + "," + Fidelity.MissingVolume.ToString("G5", System.Globalization.CultureInfo.InvariantCulture) + ",vol," + TetMeshFidelity.SignedVolume(Result.ToSurfaceMesh()).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ",tets," + Result.Tets.Count + ",tris," + Result.BoundaryTriangles.Count + Shape(); }
+        // parts and Euler number of the result and of the input, the offset times area over volume of the result's boundary
+        string Shape() { DMesh3 b = Result.ToSurfaceMesh(); string of(DMesh3 m) { var c = new MeshConnectedComponents(m); c.FindConnectedT(); return c.Count + "," + (m.VertexCount - m.EdgeCount + m.TriangleCount); } Vector2d va = MeshMeasurements.VolumeArea(b, b.TriangleIndices(), b.GetVertex); return ",parts," + of(b) + ",of," + of(Mesh) + ",byoffset," + (UsedOffset * va.y / Math.Abs(va.x) * (1 + Fidelity.VolumeError)).ToString("G5", System.Globalization.CultureInfo.InvariantCulture); }
+        void WrapProbe(Refiner r, MeshAlphaWrap wrap)
+        {
+            Mark("setup");
+            var f = Fidelity; Result = r.Extract();
+            Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
+            Judge();
+            Log.Add(Verdict("WRAP")); Fidelity = f; Result = null; Mark("judgewrap");
+        }
+        bool Judge() { bool b = Judge0(); if (inTets) { Log.Add(Verdict("TETS")); Mark("judgetets"); } return b; }
+        bool inTets = false;
+        bool Judge0()
         {
             List<(int[] Cavity, int[] Encloser)> cavities = FillEnclosedCavities && !KeepInputSurface ? MeshPostRepairCleanup.FindEnclosedCavities(Mesh) : null;
             DMesh3 solid = Mesh;
@@ -680,7 +695,7 @@ namespace gs
                     if (finerTryStopped != null) break;
                     if (!ok || Result == null) continue;                // (the finer wrap or refinement did not finish: the results before count)
                     Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared); Fidelity.InputCrosses = best.Fidelity.InputCrosses;
-                    if (!Judge()) return cancelled();
+                    inTets = true; bool j0 = Judge(); inTets = false; if (!j0) return cancelled();
                     List<string> now = Misses(Fidelity);
                     // the best try misses the fewest limits, then has the smallest volume error; the first of equals (fewer tets)
                     // (the third try is there for the volume alone: one that misses another limit instead, eg by a false handle, does not take the place of the second)
@@ -1042,8 +1057,10 @@ namespace gs
             bool local = MaxSurfaceDeviation > 0 && !double.IsInfinity(MaxSurfaceDeviation) && Mesh != null && Mesh.TriangleCount > 0;
             // (the surface angle refinement adds short edges where alpha changes: not with a local alpha, section 17.13)
             double surfaceAngle = local ? 0 : SurfaceMinAngleDegrees;
+            Mark("before");
             MeshAlphaWrap wrap = MakeWrap(null, surfaceAngle);
             bool ok = wrap.Compute();
+            Mark("wrap");
             Wrap = wrap;
             WrapStatus = wrap.Status;
             if (!ok || wrap.Status != MeshAlphaWrap.WrapStatus.Success) {
@@ -1103,7 +1120,9 @@ namespace gs
                 r.MinSize = (MinSizeFactor > 0 ? MinSizeFactor : 0.25) * Math.Max(UsedAlpha, firstAlpha);
                 if (workLimit < double.PositiveInfinity) r.TrialsPerSizeSplit = MaxTrialInsertionsPerWrapVertex;   // a point inserted for the size counts like a wrap vertex
             }
+            WrapProbe(r, wrap);
             TetStatus st = r.Run();
+            Mark("refine");
             LastWorkStats = r.WorkStats;
             Status = st;
             if (st == TetStatus.Cancelled) {
@@ -1126,6 +1145,7 @@ namespace gs
                 foreach (var kv in imp.Counts) Counts["improve_" + kv.Key] = kv.Value;
                 if (CancelF()) { Status = TetStatus.Cancelled; Result = null; return false; }
             }
+            Mark("improve");
             Targets = TetMeshQuality.CheckTargets(Result, SliverDihedralDegrees, MaxRadiusEdgeRatio);
             return st == TetStatus.Success;
         }
