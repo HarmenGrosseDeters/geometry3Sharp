@@ -66,6 +66,8 @@ namespace gs
             // (of the result that stands, completed or not. The attempts of RepairLostSurface have resolves of their own; a cancel ends the attempts only: the first result is complete)
             if (ok && wrapped == false && RepairLostSurface)
                 repair_lost_surface(given);
+            if (ExactKeptOnLoss && filledOpenSpace)
+                ResultLosses |= Losses.OpenSpaceFilled;
             if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
                 AddedSurfaceShare = added_surface_share(given, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength);
                 end_phase("added_surface");
