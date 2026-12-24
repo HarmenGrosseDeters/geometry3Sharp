@@ -194,6 +194,18 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // Where the second attempt fails too, the result of the run at the limit stays.
+        [Theory]
+        [InlineData(5)]
+        [InlineData(7)]
+        public void HingeChain_SecondAttemptFails_KeepsTheEarlierResult(int maxHulls)
+        {
+            var d = new MeshConvexDecomposition(HingeChain(3, 6)) { MaxHulls = maxHulls, MctsIterations = 0, SamplePointCount = 256 };
+            Assert.False(d.Compute());
+            Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, d.Status);
+            Assert.Equal(maxHulls, d.Hulls.Count);
+        }
+
         // A piece whose certification failed in the overlap step has only a sampled estimate: it is certified again, never returned with it.
         [Theory]
         [InlineData(1)]
