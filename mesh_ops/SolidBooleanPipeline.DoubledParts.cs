@@ -16,7 +16,7 @@ namespace gs
         public int NestedParts;
         /// <summary>
         /// a part with an opening consists of walls that meet in edges of more than two triangles, so it is a guess which side of a wall faces out; or a closed space between touching solids has walls
-        /// with both sides, but too few of them to take it for a solid, so it is left empty (also with Parts 0). A result with it is marked where one side is read
+        /// with both sides, but others that speak for a hollow space, so it stays empty as in the input as given (also with Parts 0): it can be a solid. A result with it is marked where one side is read
         /// (SolidBooleanReport.RepairVolumeNotConfirmed)
         /// </summary>
         public bool UnclearSides;

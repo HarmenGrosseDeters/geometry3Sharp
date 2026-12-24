@@ -67,27 +67,32 @@ namespace geometry3Sharp.Tests
             }
 
             // the cells where the reading is not what the scene says
-            public int Wrong(DMesh3 file, DoubledParts d)
+            public int Wrong(DMesh3 file, DoubledParts d) => WrongCells(file, d).Count;
+
+            // the cells that are right in the file as given and wrong in the reading
+            public int Harmed(DMesh3 file, DoubledParts d) => d == null ? 0 : WrongCells(file, d).Except(WrongCells(file, null)).Count();
+
+            HashSet<Vector3i> WrongCells(DMesh3 file, DoubledParts d)
             {
                 var winding = new SolidBooleanPipeline.ResultCheck.WindingNumber(new DMesh3(d == null ? file : d.OneSide(file)));
                 AxisAlignedBox3d box = file.GetBounds();
-                int wrong = 0;
+                var wrong = new HashSet<Vector3i>();
                 for (int x = (int)box.Min.x; x < box.Max.x; ++x)
                     for (int y = (int)box.Min.y; y < box.Max.y; ++y)
                         for (int z = (int)box.Min.z; z < box.Max.z; ++z)
                             if (Math.Abs(winding.At(new Vector3d(x + 0.5, y + 0.5, z + 0.5))) > 0.5 != Solid.Contains(new Vector3i(x, y, z)))
-                                wrong++;
+                                wrong.Add(new Vector3i(x, y, z));
                 return wrong;
             }
         }
 
         static HashSet<Vector3i> Set(params int[] xyz) => new HashSet<Vector3i>(Enumerable.Range(0, xyz.Length / 3).Select(i => new Vector3i(xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2])));
 
-        // every one of these is read right, and only the one that fills its space needs a mark (a space that is stored three times has the same triangles)
+        // every one of these is read right
         public static IEnumerable<object[]> Fixed => new[] {
             "one edge on the inner edge of an L-shaped space", "an edge of a plain post", "loose", "on the floor", "two on the floor, one on the other", "two that touch at a corner", "between two walls",
             "a block of 27 cubes on the edge of a post", "on a wall without thickness", "two back to back on a wall without thickness", "on the floor and on a wall without thickness",
-            "from the floor through a wall without thickness", "it fills the space, beside another one at an edge"
+            "from the floor through a wall without thickness"
         }.Select(n => new object[] { n });
 
         static Scene TwoRooms(Scene s, HashSet<Vector3i> room, int cut) => s.Hollow(room.Where(c => c.x < cut).ToHashSet()).Hollow(room.Where(c => c.x >= cut).ToHashSet());
@@ -120,7 +125,7 @@ namespace geometry3Sharp.Tests
                     foreach (Vector3i c in Block(1, 4))
                         s.Put(Set(c.x, c.y, c.z), true);
                     break;
-                default: s.Hollow(Set(2, 2, 1)).Hollow(Set(1, 1, 1)).Put(Set(1, 1, 1), true); break;
+                default: throw new ArgumentException(name);
             }
             foreach (bool insideOut in new[] { false, true }) {
                 DMesh3 file = s.File();
@@ -128,7 +133,7 @@ namespace geometry3Sharp.Tests
                     file.ReverseOrientation();
                 DoubledParts d = DoubledParts.Find(file, 0.45);
                 Assert.Equal(0, s.Wrong(file, d));
-                Assert.Equal(name.StartsWith("it fills"), d.Unclear);
+                Assert.False(d.Unclear);
                 if (insideOut)
                     continue;
                 var far = Surface(Set(20, 0, 0));
@@ -145,6 +150,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ASpaceStoredThreeTimes_StaysHollow_AndIsMarked()
         {
+            // also with another space at one of its edges
+            Scene two = new Scene(Block(-1, 5)).Hollow(Set(2, 2, 1)).Hollow(Set(1, 1, 1)).Put(Set(1, 1, 1), true);
+            DoubledParts r = DoubledParts.Find(two.File(), 0.45);
+            Assert.Equal((0, 0, true, 0), (r.Parts, r.Drop.Count, r.Unclear, two.Harmed(two.File(), r)));
             // twice inward and once outward: that is also a solid with both sides that fills the space. The winding number of the file as given is 0 there, so it stays as it is
             DMesh3 file = new Scene(Block(-1, 4)).Hollow(Set(1, 1, 1)).Put(Set(1, 1, 1), true).File(), far = Surface(Set(20, 0, 0));
             for (int turned = 0; turned < 2; ++turned) {
@@ -275,10 +284,12 @@ namespace geometry3Sharp.Tests
                 DoubledParts d = DoubledParts.Find(file, 0.45);
                 bool isWrong = s.Wrong(file, d) > 0, marked = d != null && d.Unclear;
                 Assert.True(isWrong == false || marked, "scene " + i + " is wrong without a mark");
+                Assert.True(s.Harmed(file, d) == 0, "scene " + i + ": a guess has made a right cell wrong");
                 right += isWrong || marked ? 0 : 1;
                 wrong += isWrong ? 1 : 0;
             }
-            Assert.InRange(wrong, 0, 4);
+            // (solids that the file does not tell from hollow cells stay missing, with a mark)
+            Assert.InRange(wrong, 0, spaces == 2 ? 23 : spaces == 1 ? 13 : 4);
             Assert.True(right >= rightWithoutMark, right + " right without a mark");
         }
     }
