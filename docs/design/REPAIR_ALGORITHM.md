@@ -8,9 +8,9 @@ Real triangle files are often broken: holes, triangles that cross each other, bo
 
 ## The idea
 
-A ladder of methods, from the one that changes least to the one that changes most. The first result that is clean *and* still looks like the input wins.
+A ladder of methods, from the one that changes least to the one that changes most. The first result that passes its checks wins. Those checks are not the same for every step.
 
-"Solid" means the points where the winding number of the mesh is above one half (Jacobson et al. 2013 generalise it to meshes with holes). "Looks like the input" is mainly a comparison of the two solids: their volume intersection over union must be at least `MinVolumeIoU` (0.99). It is estimated from random points, with a confidence bound that stops as soon as the answer is clear.
+"Solid" means the points where the winding number of the mesh is above one half (Jacobson et al. 2013 generalise it to meshes with holes). "Looks like the input" is mainly a comparison of the two solids: their volume intersection over union must be at least `MinVolumeIoU` (0.99). It is estimated from random points, with a confidence bound that stops as soon as the answer is clear. Only the topology-preserving repair and the exact resolve are held to it. The solidify and the wrap, which change the shape most, are accepted when clean and past their part guards.
 
 ## The steps
 
@@ -30,13 +30,13 @@ check       lost parts, filled hollows, nesting
 
 **2. Pass-through.** A wholly clean input is returned as it is. In a scene of 2 to 64 parts, closed clean parts whose boxes meet no other are set aside and returned bit for bit; only the rest is repaired. If the repaired rest then meets one of them, everything is repaired together.
 
-**3. Topology-preserving repair** (`MeshAutoRepair`, `MeshPostRepairCleanup`). Keeps the input's triangles where it can: removes inner triangles, welds cracks, fixes orientation, fills holes, splits pinched vertices, and removes needles and folds. All lengths are shares of the model's size.
+**3. Topology-preserving repair** (`MeshAutoRepair`, `MeshPostRepairCleanup`). Keeps the input's triangles where it can: welds cracks, fixes orientation, fills holes, splits pinched vertices, and removes needles and folds. All lengths are shares of the model's size.
 
 **4. Exact resolve.** A mesh that only crosses itself is cut exactly along all crossings by the [boolean engine](BOOLEAN_ALGORITHM.md) (a union with nothing). The result is rounded to doubles with `SafeRounding`, which repairs locally what rounding breaks. It is tried on the repaired mesh and, if needed, on the input itself. With more than 200,000 crossing pairs it gives up (`ExactResolveMaxPairs`). If all exact attempts fail against the reference, a result that agrees with the input as given is accepted (`AcceptInputAsGiven`).
 
 **5. Solidify.** The surface where the winding number is one half is contoured on an adaptive grid (128 cells across the diagonal), refined around thin gaps and walls, then reduced. The result is a new surface. Parts smaller than about 16 cells are checked; if one is merged with another or changes volume by more than a quarter, the result is refused.
 
-**6. Alpha wrap** (`MeshAlphaWrap`, after Portaneri et al. 2022), when the solidify fails. First, small holes are filled so that the wrap does not leak through them. Then a box around the input is filled with tetrahedra and carved from outside, as if a ball of radius `alpha` rolled in: it cannot pass openings narrower than the ball. Points are inserted at distance `offset` from the input until the surface wraps it. Defaults are `alpha` = diagonal / 300 and `offset` = diagonal / 3000 (chosen differently for inputs under 64 triangles). The carving runs in parallel rounds with the same result for any thread count (`RoundWindow = 0` selects the serial loop). The wrap is then simplified within half the offset. Guards refuse a wrap that is too coarse for small parts, that merges them, or that is only a thin shell around both sides of an open surface.
+**6. Alpha wrap** (`MeshAlphaWrap`, after Portaneri et al. 2022), when the solidify fails. First, small holes are filled so that the wrap does not leak through them. Then a box around the input is filled with tetrahedra and carved from outside, as if a ball of radius `alpha` rolled in: it cannot pass openings narrower than the ball's diameter, `2 alpha`. Points are inserted at distance `offset` from the input until the surface wraps it. Defaults are `alpha` = diagonal / 300 and `offset` = diagonal / 3000 (chosen differently for inputs under 64 triangles). The carving runs in parallel rounds with the same result for any thread count (the internal setting `RoundWindow = 0` selects the serial loop). The wrap is then simplified within half the offset. Guards refuse a wrap that is too coarse for small parts, that merges them, or that is only a thin shell around both sides of an open surface.
 
 **7. Final checks.** A success can still be turned into a refusal:
 
@@ -46,22 +46,22 @@ check       lost parts, filled hollows, nesting
 
 After a grid or wrap result, small bodies that the grid lost are put back where the mesh stays clean. If the whole scene fails and it falls into 2 to 64 far-apart groups, each group is repaired by itself and the results are joined.
 
-**Around the ladder.** A refused result that only crosses itself in a few places, or only misses separate solid parts, is completed and checked again. Options, off by default: `WrapSurfaceInputs` wraps a file that is mostly surfaces without thickness as it is, with a small added thickness; `RepairLostSurface` tries again where a success lost surface.
+**Around the ladder.** A refused solidify result that only crosses itself in a few places, or a refused result that only misses separate solid parts, is completed and checked again. Options, off by default: `WrapSurfaceInputs` wraps a file that is mostly surfaces without thickness as it is, with a small added thickness; `RepairLostSurface` tries again where a success lost surface.
 
 ## What is guaranteed and what is not
 
-**Guaranteed.** If `Apply()` returns true, `Mesh` is clean by `MeshRobustRepair.NotCleanReason`. If it returns false, `ResultReason` says why. Parts passed through are unchanged.
+**Guaranteed.** If `Apply()` returns true, `Mesh` is clean by `MeshRobustRepair.NotCleanReason` (self-intersections included, unless `CheckSelfIntersections` is turned off). If it returns false, `ResultReason` says why. Parts passed through are unchanged.
 
 **Not guaranteed.**
 
-- That the shape is right. The volume and part checks sample points, have thresholds, and judge against a reading of a file that may be ambiguous. Look at important results.
+- That the shape is right. A solidify or wrap result is not compared with the input by volume. The volume and part checks sample points, have thresholds, and judge against a reading of a file that may be ambiguous. Look at important results.
 - That triangles survive. The solidify and the wrap build a new surface, about a grid cell, or `offset` to `alpha`, from the input.
 - That nothing is lost. `ResultLosses` marks lost surface (on by default); `MeasureLostArea`, `MeasureAddedSurface` and `MeasureFilledSpace` measure more.
 - A running time. Large or badly damaged inputs can take from tens of seconds to minutes.
 
 ## Limits
 
-- A hole wider than `alpha` lets the wrap inside; an open surface then comes out as a shell or is refused.
+- A hole wider than `2 alpha` lets the wrap inside; an open surface then comes out as a shell or is refused.
 - Features below one grid cell are lost by the solidify.
 - The wrap's size can jump when `alpha` or the model's position changes very slightly.
 - Where a file stores triangles facing at random, or a body twice, whether a space is solid is not in the file.
@@ -70,10 +70,10 @@ After a grid or wrap result, small bodies that the grid lost are put back where 
 
 | Question | Result | Source |
 |---|---|---|
-| Clean results on 4476 Thingi10K models | 4449 clean, 24 refused, 2 not loaded, 1 timeout | run 49889522395, 2026-12-16 (#2430) |
+| Clean results on 4476 self-intersecting Thingi10K models | 4449 clean, 24 refused, 2 not loaded, 1 timeout | run 49889522395 (probe build `dcbe70e5`), 2026-12-16 (#2430) |
 | Models that needed the alpha wrap | 11, of which 2 refused | #3019, 2026-12-17 |
 | Distance to a closed input | median 5.6e-6 of the diagonal on 3187 models | run 48810325797 (#2602) |
-| Against MeshFix, 300 models up to 100k triangles | clean 299 vs 217; median time 1.1 s vs 0.19 s; total 569 s vs 1401 s | run 49691300534 (#2900) |
+| Against MeshFix, 300 self-intersecting models up to 100k triangles | clean 299 vs 217; median time 1.1 s vs 0.19 s; total 569 s vs 1401 s | run 49691300534 (#2900) |
 
 The numbers are from the dates shown and older than parts of the code described. "Clean" does not mean the shape was judged.
 
