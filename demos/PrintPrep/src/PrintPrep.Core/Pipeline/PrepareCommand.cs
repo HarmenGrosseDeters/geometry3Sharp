@@ -7,7 +7,7 @@ namespace PrintPrep.Core.Pipeline;
 /// <summary>The command `prepare`: reads a model, prepares it (<see cref="PartPreparation"/>) and writes the part. Exit codes: 0 written, 1 nothing written, 2 wrong usage.</summary>
 public static class PrepareCommand
 {
-    public const string Usage = "Usage: prepare <model file> --out <part.3mf or part.stl> [--size <largest extent in mm, 5 to 300>] [--open-shells]";
+    public const string Usage = "Usage: prepare <model file> --out <part.3mf or part.stl> [--size <largest extent in mm, 5 to 300>] [--no-shells]";
 
     /// <summary>args: what follows the word "prepare".</summary>
     public static int Run(string[] args, TextWriter output, TextWriter error)
@@ -20,7 +20,7 @@ public static class PrepareCommand
 
         string? model = null, outPath = null;
         double size = 0;
-        bool openShells = false;
+        bool openShells = true;
         for (int i = 0; i < args.Length; i++)
         {
             string? value = i + 1 < args.Length ? args[i + 1] : null;
@@ -34,8 +34,8 @@ public static class PrepareCommand
                         && size >= PrintableCheck.MinSizeMm && size <= PrintableCheck.MaxSizeMm:
                     i++;
                     break;
-                case "--open-shells" when !openShells:
-                    openShells = true;
+                case "--no-shells" when openShells:
+                    openShells = false;
                     break;
                 case var file when model == null && !file.StartsWith('-'):
                     model = file;

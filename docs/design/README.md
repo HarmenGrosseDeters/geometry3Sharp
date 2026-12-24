@@ -40,7 +40,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [BOOLEAN_BENCHMARK_STRATIFICATION.md](BOOLEAN_BENCHMARK_STRATIFICATION.md) | Stratified boolean benchmark (owner 2026-12-08): eight difficulty axes, cheap pre-run features, strata, selection, report rules (coverage header, tiers, shared-subset timing), pools, prior art; phase 1 report and the phase 2 plan (gap families) |
 | [BOOLEAN_UNTOUCHED_PASS_THROUGH.md](BOOLEAN_UNTOUCHED_PASS_THROUGH.md) | Pass-through of untouched triangles in the exact boolean (issue #2751, lever 1b): evidence, stages R/A, bit-identical protocol, kill rules, questions for the cross-check |
 | [BOOLEAN_ROUNDING_SPEED.md](BOOLEAN_ROUNDING_SPEED.md) | Speed of the boolean rounding phase P7 (issue #2751): where the time goes on both-clean pairs, why it serialises, levers R1-R3 with bounds, R1 (uncapped local first search) in detail |
-| [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) | Exact boolean as phases P0 to P7: contract, invariants, pseudocode, known failure modes, decisions and dropped ideas, symptom-to-phase table |
+| [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) | How `ExactMeshBoolean` works: result specification, steps, guarantees, limits, floor and gap |
+| [BOOLEAN_NOTES.md](BOOLEAN_NOTES.md) | Exact boolean: traps, dead ends and symptom table for maintainers |
 | [EXACT_BOOLEAN_30_PRESTUDY.md](EXACT_BOOLEAN_30_PRESTUDY.md) | Exact Boolean 3.0 pre-study (measurements, upper bounds, targets) |
 | [EXACT_BOOLEAN_40_DESIGN.md](EXACT_BOOLEAN_40_DESIGN.md) | Exact Boolean 4.0 design analysis (lazy `ExactMesh` chains) |
 | [EXACT_CHAINING_SPIKE.md](EXACT_CHAINING_SPIKE.md) | Chaining Booleans in exact coordinates (#2153 item 9): root causes of #1805 / #2145 / #2178 / #2148, bits and predicate cost along the 65-step S2 chain, options; no-go for a materialized exact form now |
@@ -59,7 +60,6 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [IMPRINT_SLIVER_CLEANUP.md](IMPRINT_SLIVER_CLEANUP.md) | Imprint sliver cleanup at near contact |
 | [INSIDE_OUTSIDE_OPEN_INPUTS.md](INSIDE_OUTSIDE_OPEN_INPUTS.md) | Inside/outside classification for open and broken inputs |
 | [LEVY_CLASSIFICATION.md](LEVY_CLASSIFICATION.md) | Lévy-style propagation classification (phase 1) |
-| [LEVY_CLASSIFICATION_HANDOVER.md](LEVY_CLASSIFICATION_HANDOVER.md) | Historical handover for propagation classification |
 | [LEVY_CLASSIFICATION_LITERATURE.md](LEVY_CLASSIFICATION_LITERATURE.md) | Literature and prior-art notes for mesh-boolean classification |
 | [LEVY_CLASSIFICATION_WINDING2026.md](LEVY_CLASSIFICATION_WINDING2026.md) | Generalized winding numbers (Antipodal method & FEWN) |
 | [SAFE_ROUNDING.md](SAFE_ROUNDING.md) | `SafeRounding`: guarantees, degenerate inputs, and snap-rounding comparison |
@@ -102,10 +102,10 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [VOLUME_EMPTY_REST_CERTIFICATE.md](VOLUME_EMPTY_REST_CERTIFICATE.md) | Certified empty-rest solid-angle cover (`VolumeEmptyRestCertificate`) and $O(\log C)$ component-box sampling for volume IoU checks (`#2142` lever 2a) |
 | [BOUNDED_SIMPLIFICATION.md](BOUNDED_SIMPLIFICATION.md) | Simplification with certified two-sided Hausdorff bounds |
 | [ENVELOPE.md](ENVELOPE.md) | Polyhedral envelope containment (`MeshEnvelope`) |
-| [REDUCER_REMESHER_ALGORITHM.md](REDUCER_REMESHER_ALGORITHM.md) | Reducer and Remesher algorithms by phase: contracts, invariants, pseudocode, SI guard, failure modes, decisions, measured shares |
+| [REDUCER_REMESHER_ALGORITHM.md](REDUCER_REMESHER_ALGORITHM.md) | Reducer and Remesher algorithms by phase: contracts, pseudocode, SI guard, pitfalls, decisions |
+| [REDUCER_REMESHER_NOTES.md](REDUCER_REMESHER_NOTES.md) | Reducer and Remesher: dead ends and traps for maintainers |
 | [REDUCER_REMESHER_20.md](REDUCER_REMESHER_20.md) | Reducer / Remesher 2.0 baseline and target proposal |
 | [REDUCER_SPECULATIVE_CERTIFICATION.md](REDUCER_SPECULATIVE_CERTIFICATION.md) | Speculative parallel `MaxDeviation` certification study (closed) |
-| [PARTITIONED_REDUCTION_HANDOVER.md](PARTITIONED_REDUCTION_HANDOVER.md) | Historical handover for `PartitionedReducer` |
 | [CERTIFIED_REMESHING.md](CERTIFIED_REMESHING.md) | Certified surface remeshing by restricted Delaunay refinement (study) |
 | [REMESHER_CREASE_SLIVERS.md](REMESHER_CREASE_SLIVERS.md) | Upper bounds for remesher crease slivers |
 | [REMESH_QUALITY_PASS.md](REMESH_QUALITY_PASS.md) | Worst-first remesh quality post-pass (`RemeshQualityPass`): operations, certificates (band, crease band, two-sided coverage), measurements and limits |
@@ -201,7 +201,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 
 | Document | Topic |
 |---|---|
-| [TET_MESHING.md](TET_MESHING.md) | Tetrahedral meshing (`MeshTetrahedralization`, `TetMeshWriter`, stages P1–P5) |
+| [TET_MESHING.md](TET_MESHING.md) | Short paper on `MeshTetrahedralization`: the problem, the steps, guarantees, limits, measured results |
+| [TET_MESHING_NOTES.md](TET_MESHING_NOTES.md) | For maintainers of tetrahedral meshing: traps, dead ends, old section numbers |
 | [TET_CDT_DESIGN.md](TET_CDT_DESIGN.md) | P4(c) design study (2026-12-13): input-conforming exact CDT after Diazzi et al. 2023, kernel gap, optional exact-resolve repair, quality after the CDT, cost, staged spike with stop rules (#2736) |
 | [TET_SURFACE_TOLERANCE.md](TET_SURFACE_TOLERANCE.md) | Tets of a simplified copy within a tolerance of the input, the wrap as fallback (`SurfaceTolerance`, opt-in, #2964): steps, limits, measurements |
 | [TET_KEEP_SURFACE.md](TET_KEEP_SURFACE.md) | Tet meshes that keep the input surface (`KeepInputSurface`, opt-in, #3297): steps, API, refusals, acceptance rule |
@@ -239,9 +240,6 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [BOX3_EXACT_FILTER.md](BOX3_EXACT_FILTER.md) | Exact line, ray and segment against box: the certified double filter, its error bounds and the exact route |
 | [QA20_INVENTORY.md](QA20_INVENTORY.md) | Historical QA 2.0 tools × areas inventory |
 | [QA20_STATUS.md](QA20_STATUS.md) | Historical QA 2.0 rollout status |
-| [RESEARCH_GATES_2026_11_03.md](RESEARCH_GATES_2026_11_03.md) | Historical effort gates for research items 1–3 |
-| [SLOW_TESTS_TRIAGE.md](SLOW_TESTS_TRIAGE.md) | Historical triage of slow tests (> 5 s) |
-| [TEST_IMPACT_ANALYSIS.md](TEST_IMPACT_ANALYSIS.md) | Historical PR CI test-impact study |
 | [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, boxes aligned to the mesh for tilted long thin triangles, measurements |
 | [LIGNITE_EXACT_DIG.md](LIGNITE_EXACT_DIG.md) | Exact Boolean digging in the lignite demo: chunk solids as the truth, why seams stay identical (no per-chunk repair of seam vertices, resync after grid edits), column booking, cost by chunk size (#2838) |
 | [LIGNITE_SURVEY_RECONCILIATION.md](LIGNITE_SURVEY_RECONCILIATION.md) | Survey reconciliation of the lignite demo: as-mined chunk solids against planned strips by exact Boolean, over/under-excavation per bench, checks, real-data result (#2958) |

@@ -37,7 +37,7 @@ Where surface is missing (`RefineMissingSurface`, on by default), the cells arou
 
 **7. Way back.** The result is shifted and scaled back. Scaling by a power of two is exact; the shift rounds each coordinate once, and that error is added to the bounds. If the rounding made triangles cross or become degenerate, the contour is made again with the grid shifted differently, four attempts in all (a degenerate triangle also starts one near the origin). If none is free, the first result is returned with the flag false.
 
-**Options**, off by default: `RefineUncertified` refines where the band proof failed; `FallbackToFinerCell` computes an uncertified result again at half the cell; `AllowCoarserCell` computes once more with the coarsest cell when the grid was too large; `ExtraCertifyDepth` splits more in the band proof; `EarlyRefusalVolThicknessFactor` returns `NotResolved` before any grid for insets deep against the thickness, a heuristic that proves nothing.
+**Options**, off by default: `RefineUncertified` refines where the band proof failed (only the cells around the failure are contoured, joined and checked again where that is possible; the triangles are those of a whole grid, in another order); `FallbackToFinerCell` computes an uncertified result again at half the cell; `AllowCoarserCell` computes once more with the coarsest cell when the grid was too large; `ExtraCertifyDepth` splits more in the band proof; `EarlyRefusalVolThicknessFactor` returns `NotResolved` before any grid for insets deep against the thickness, a heuristic that proves nothing.
 
 ## What is guaranteed and what is not
 

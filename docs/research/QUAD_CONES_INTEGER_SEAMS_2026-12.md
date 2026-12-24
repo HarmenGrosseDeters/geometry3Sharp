@@ -1,6 +1,6 @@
 # Cone placement and integer seams for quad remeshing (literature study and spike proposal)
 
-Status: literature and repository reading (2026-12-13, research track 5 of [the open-work plan](../plans/open-work-plan-2026-12-12.md)), plus the stage 0 census of section 8 (runs 49084735928 and 49090493494). No library change. Papers only; no GPL source was opened. Sources marked *(memory)* were cited from memory of the paper and need a check before they are quoted elsewhere; the others were opened (abstract or page text) on 2026-12-13. Claims marked *hypothesis* are untested.
+Status: literature and repository reading (2026-12-13, research track 5 of [the open-work plan](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/plans/open-work-plan-2026-12-12.md)), plus the stage 0 census of section 8 (runs 49084735928 and 49090493494). No library change. Papers only; no GPL source was opened. Sources marked *(memory)* were cited from memory of the paper and need a check before they are quoted elsewhere; the others were opened (abstract or page text) on 2026-12-13. Claims marked *hypothesis* are untested.
 
 ## Question
 

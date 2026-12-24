@@ -1,37 +1,115 @@
 # geometry3Sharp
 
-Boost-licensed C# library for 2D/3D geometric computing, exact mesh booleans, robust mesh repair, remeshing, meshing, parameterization, geodesics, and spatial queries.
+A C# library for working with triangle meshes and 2D/3D geometry: read and write mesh files, repair broken models,
+combine solids (union, difference, intersection), remesh, simplify, measure and query. It has no third-party runtime
+dependencies, runs on .NET 10 and on anything that supports `netstandard2.0` (including Unity), and is licensed under
+the permissive Boost license.
 
-This repository is an actively developed fork of [gradientspace/geometry3Sharp](https://github.com/gradientspace/geometry3Sharp) (`master`, NuGet `1.0.324`). It maintains public API compatibility with upstream `1.0.324` (enforced on `dotnet pack`) while targeting modern .NET (`net10.0` + `netstandard2.0`) and adding exact predicates, deterministic algorithms, tested examples, and a headless CLI/MCP layer.
+It is a fork of [gradientspace/geometry3Sharp](https://github.com/gradientspace/geometry3Sharp) `1.0.324` and keeps
+that version's public API. What it adds, above all: booleans and predicates computed exactly, deterministic
+algorithms, repair that reports whether its result is clean, and a command line tool.
+[All changes against 1.0.324](docs/UPSTREAM_CHANGES.md).
 
-> **Live demo:** [Browser demos (Blazor WebAssembly)](https://harmengrossedeters.github.io/geometry3Sharp/) — run the operations in your browser, no install ([source](demos/G3Demos/README.md))
->
-> **Start here:** [Documentation Hub](docs/README.md) · [Operations Guide & Tested Examples](docs/OPERATIONS.md) · [CLI & MCP (`g3cli`)](tools/g3cli/README.md) · [Changes vs. Upstream 1.0.324](docs/UPSTREAM_CHANGES.md) · [Roadmap](docs/ROADMAP.md)
+> **Try it without installing:** [browser demos](https://harmengrossedeters.github.io/geometry3Sharp/) ([source](demos/G3Demos/README.md))
 
 ---
 
-## Quickstart
+## What you can do with it
 
-Reference **`geometry3Sharp_netstandard.csproj`** (targets `net10.0` and `netstandard2.0`; the legacy `geometry3Sharp.csproj` is outdated and kept only for historical reference).
+| You want to | Main classes | Guide |
+|---|---|---|
+| Read or write OBJ, STL, PLY, 3MF, glTF and more | `StandardMeshReader`, `StandardMeshWriter` | [File formats](docs/guides/file-formats.md) |
+| Repair a model with holes, self-intersections or bad triangles | `MeshRobustRepair`, `MeshAutoRepair` | [Repair and wrapping](docs/guides/repair-and-wrapping.md) |
+| Unite, subtract or intersect solids | `ExactMeshBoolean`, `SolidBooleanPipeline` | [Booleans](docs/guides/booleans-and-imprint.md) |
+| Remesh, simplify or deform a mesh | `Remesher`, `Reducer`, `ArapMeshDeformer` | [Remeshing and deformation](docs/guides/remeshing-and-deformation.md) |
+| Triangulate 2D shapes or build tetrahedral meshes | `QualityMesh2`, `MeshTetrahedralization` | [2D and tet meshing](docs/guides/meshing-2d-and-tet.md) |
+| Offset a surface, extract iso-surfaces, build lattices | `MeshOffset`, `MarchingCubes`, `TpmsLattice` | [Contouring and offsets](docs/guides/contouring-and-offsets.md) |
+| Find nearest points, ray hits, inside or outside, collisions | `DMeshAABBTree3`, `ContinuousCollision` | [Analysis and queries](docs/guides/analysis-and-queries.md) |
+| Measure distances on a surface or make UV maps | `PolyhedralGeodesicDistance`, `UVAtlasGenerator` | [Geodesics and UV](docs/guides/geodesics-and-uv.md) |
+| Work with terrain or point clouds | `TerrainGridTin`, `TerrainSlopeDesign`, `PointCloudSurface` | [Terrain and point clouds](docs/guides/terrain-and-pointclouds.md) |
 
-Most core types live in namespace `g3`, while many mesh-processing operations live in `gs`. Include both:
+A task-by-task list of operations, with examples that the tests compile, is in the [operations index](docs/OPERATIONS.md).
+From the command line or from an AI agent, use [`g3cli`](tools/g3cli/README.md). For 2D polygon booleans and offsets
+there is an [optional Clipper2 add-on](addons/geometry3Sharp.Clipper2/README.md).
+
+Not every part is equally mature: see [what is supported](#what-is-supported) before you rely on one.
+
+---
+
+## Getting started
+
+There is no NuGet package of this fork yet (the `geometry3Sharp` package on nuget.org is the original 1.0.324), so
+reference the project. You need the .NET 10 SDK.
+
+```bash
+git clone https://github.com/HarmenGrosseDeters/geometry3Sharp.git
+dotnet new console -o MyApp
+dotnet add MyApp reference geometry3Sharp/geometry3Sharp_netstandard.csproj
+```
+
+Use `geometry3Sharp_netstandard.csproj`; the older `geometry3Sharp.csproj` is out of date. The core types, such as
+`DMesh3`, are in namespace `g3`; many operations are in `gs`.
+
+### A first program
+
+Put this into `MyApp/Program.cs` and run `dotnet run --project MyApp`. It builds two overlapping spheres, checks and
+repairs one, unites them, simplifies the result, asks two questions about it and writes `result.ply`:
 
 ```csharp
+using System;
 using g3;
 using gs;
 
-// Read a mesh (OBJ, STL, OFF, PLY, 3MF, glTF/GLB, XYZ, g3mesh), all parts of the file as one
-// (ReadMesh returns the first part only)
-DMesh3 a = StandardMeshReader.ReadMergedMesh("part_a.glb");
-DMesh3 b = StandardMeshReader.ReadMergedMesh("part_b.3mf");
+// Two solids to work with: spheres of radius 1, their centres 1 apart
+DMesh3 Sphere(double x)
+{
+    DMesh3 mesh = new Sphere3Generator_NormalizedCube { EdgeVertices = 30 }.Generate().MakeDMesh();
+    MeshTransforms.Translate(mesh, new Vector3d(x, 0, 0));
+    return mesh;
+}
+DMesh3 a = Sphere(0), b = Sphere(1);
+// From files instead: DMesh3 a = StandardMeshReader.ReadMergedMesh("a.stl");  (null if it cannot be read)
 
-// Exact mesh boolean with SafeRounding (closed, manifold, self-intersection-free except at contacts of the exact solid)
-var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Difference);
-if (op.Compute() && op.RoundingClean)
-    StandardMeshWriter.WriteMesh("result.ply", op.Result, WriteOptions.Defaults);
+// 1. Check: an empty string means closed, manifold, no self-intersections, no degenerate triangles
+Console.WriteLine($"problem: '{MeshRobustRepair.NotCleanReason(a)}'");
+
+// 2. Repair (it changes the mesh you give it, so pass a copy). Models from files often need this, b as well as a
+var repair = new MeshRobustRepair(new DMesh3(a));
+if (repair.Apply())
+    a = repair.Mesh;
+
+// 3. Boolean: both inputs must be closed, with triangles facing outward
+var boolean = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
+if (!boolean.Compute() || !boolean.RoundingClean) {
+    Console.WriteLine("the boolean failed");
+    return;
+}
+DMesh3 union = boolean.Result;
+
+// 4. Simplify to 2000 triangles, without creating self-intersections
+var reducer = new Reducer(union) { PreventSelfIntersections = true };
+reducer.ReduceToTriangleCount(2000);
+
+// 5. Queries: is a point inside, and how far is another one from the surface?
+var tree = new DMeshAABBTree3(union, autoBuild: true);
+bool inside = tree.IsInside(Vector3d.Zero);
+var point = new Vector3d(3, 0, 0);
+int nearest = tree.FindNearestTriangle(point);
+double distance = Math.Sqrt(MeshQueries.TriangleDistance(union, nearest, point).DistanceSquared);
+
+Console.WriteLine($"{union.TriangleCount} triangles, origin inside: {inside}, distance: {distance:F3}");
+StandardMeshWriter.WriteMesh("result.ply", union, WriteOptions.Defaults);
 ```
 
-See [docs/OPERATIONS.md](docs/OPERATIONS.md) for compiled, test-verified examples covering repair, booleans, remeshing, simplification, UV atlases, geodesics, spatial queries, and terrain tools.
+It prints:
+
+```text
+problem: ''
+2000 triangles, origin inside: True, distance: 0.999
+```
+
+Operations report failure through their return value and status fields, so check them before you use a result. More on
+the conventions: [getting started](docs/guides/getting-started.md). Longer walk-throughs: [tutorials](docs/guides/tutorials/README.md).
 
 ---
 
@@ -63,6 +141,8 @@ Sources:
 - 2D [#2743](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2743)
 - winding numbers [WindingAgreementThingi](benchmarks/WindingAgreementThingi/README.md#results)
 
+Exact boolean speed: about 2.6 to 4.1 times the time of Manifold on Thingi10K pairs, depending on the runner CPU (less above 100k triangles); see [the algorithm document](docs/design/BOOLEAN_ALGORITHM.md#12-theoretical-floor-and-current-gap).
+
 ### Usable with stated limits
 
 Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (use the guarded modes), deformation (a motion can cross the mesh over itself), tetrahedral meshing (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
@@ -70,57 +150,6 @@ Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (
 ### Experimental
 
 `MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, `MeshSkinWeights` (can put vertices on a wrong limb), and every other new class without a rate on real data.
-
----
-
-## Capabilities Overview
-
-### Exact Geometry, Booleans & Mesh Repair
-- **Exact predicates & arithmetic:** `ExactPredicates` (`Orient2d`, `Orient3d`, `InCircle`, `InSphere`) and fixed-width indirect predicates; bit-identical deterministic math (`math/CoreMath`).
-- **Exact mesh booleans, partitioning & imprinting:** `ExactMeshBoolean` (union, intersection, difference, n-ary winding predicates, `Resolve`, `SafeRounding`, optional exact rational coordinates), multi-material conformal partitioning (`ExactMeshPartition`), interval-solid booleans (`ToleranceBandBoolean`), lazy chains (`ExactMesh`), soup-to-solid pipeline (`SolidBooleanPipeline`, `MeshSheetExtension`), volumetric CSG gradients (`BooleanVolumeGradient`), and exact surface imprinting (`ExactMeshImprint`).
-- **Exact boolean speed:** about 2.6-4.1x Manifold on Thingi10K pairs, depending on the runner CPU (lower above 100k triangles); the per-phase gap to the theoretical floor is in [BOOLEAN_ALGORITHM.md section 12](docs/design/BOOLEAN_ALGORITHM.md#12-theoretical-floor-and-current-gap).
-- **Mesh repair & wrapping:** `MeshAutoRepair` + `MeshPostRepairCleanup`, guaranteed-clean `MeshRobustRepair`, `MeshWindingNumberSolidify`, `MeshWindingNumberBoolean`, `MeshAlphaWrap` (Portaneri et al. 2022, built on exact `Delaunay3`, optional `SnapToInput`), and clearance-certified `PassageWrap`.
-- **Hole filling & validation:** `MinimalHoleFill`, `SmoothedHoleFill`, `AutoHoleFill`, `PlanarHoleFiller`, `SimpleHoleFiller`, `MeshRepairMetrics`, `MeshRobustRepair.NotCleanReason`.
-
-### Meshing, Remeshing, Contouring & Deformation
-- **2D Delaunay & quality meshing:** `DelaunayMesh2`, `ConstrainedDelaunayMesh2` (segments, holes, crossing splits), and `QualityMesh2` (Ruppert/Shewchuk refinement with exact predicates and 2.5D `ToDMesh3()`).
-- **3D tetrahedral & quad remeshing:** `MeshTetrahedralization` (with `TetMeshMarkers` and Medit/Gmsh/VTK `TetMeshWriter`), `QuadRemesher` (`CrossField`, `PositionField`, optional `PureQuads`, `DPolyMesh`, `PolyMeshIO`).
-- **Isotropic remeshing, simplification & smoothing:** `Remesher` (`ApplySafePreset()`, `MaxDeviation`), `RemesherPro`, `RemeshQualityPass`, `CertifiedRemesher`, `RegionRemesher`, `EdgeLoopRemesher`, QEM `Reducer` (certified `MaxDeviation`, `PreventSelfIntersections`, `PreventFoldOver`), `MeshEnvelope`, `MeshIterativeSmooth`, `LaplacianMeshSmoother`.
-- **Mesh deformation:** `ArapMeshDeformer` (as-rigid-as-possible) and `BiharmonicMeshDeformer` (cotangent biharmonic handles), plus `LaplacianMeshDeformer`. `MeshSkinWeights` finds which bones move which vertex, and bends the mesh by them.
-- **Contouring, offsets, lofting & lattices:** `MarchingCubes`, `DualContouring` (exact Hermite data, adaptive simplification, self-intersection resolution), `TwoLevelMarchingTetrahedra`, `MeshOffset` (certified offset/inset band), `MeshMiteredOffset` (sharp-feature offset & sheet thickening), `ContourLoft` / `ContourLoftStack`, and `TpmsLattice` (gyroid, Schwarz P/D, Neovius, I-WP, Lidinoid).
-
-### Surface Processing, Geodesics & Parameterization
-- **Intrinsic triangulations & geodesics:** `IntrinsicTriangulation` (intrinsic Delaunay flips, signposts, refinement, `IntrinsicCommonSubdivision`), `MeshGeodesicDistance` (heat method), `PolyhedralGeodesicDistance` / `PolyhedralGeodesicPath` (exact polyhedral shortest paths), `VectorHeatMethod` (parallel transport, log map), `MeshGeodesicPath` (FlipOut), and `MeshGeodesicBezier`.
-- **UV atlases & parameterization:** `UVAtlasGenerator` (`MeshChartSegmentation`, `MeshDiscCut`, `ConeFlattening`, `UVOverlap`, `UVPacker`), `BoundaryFirstFlattening`, `LSCMParameterization`, `SpectralConformalParameterization`, `ARAPParameterization`, `SLIMParameterization`, `TutteEmbedding`, `FoldoverFreeParameterization`, and `ParameterizationDistortion`.
-
-### Analysis, Spatial Queries, Terrain & Point Clouds
-- **Spatial indexes & collision:** `DMeshAABBTree3` (watertight ray hits, exact `IsInside`, scale-free `FastWindingNumber`), `PointAABBTree3`, `MeshBatchQueries`, `LooseQuadtree2d` / `PointQuadtree2d` / `SegmentQuadtree2d` / `TriangleQuadtree2d`, `PointHashGrid2d/3d`, `DSparseGrid3`, `MeshSignedDistanceGrid`, `ContinuousCollision` / `MeshSweepCollision`.
-- **Analysis & quality metrics:** `MeshHausdorffDistance`, `MeshDeviation` (signed deviation maps with certified Hausdorff bounds), `MeshWallThickness` (ray, SDF, inscribed ball), `MeshFidelityMetrics` (F-score, normal consistency, edge Chamfer, volume IoU, curvature fidelity), `MeshCurvature`, `TriangleQualityStatistics`, `MeshTopologySummary`, `PrimitiveFit3` (plane, sphere, cylinder, cone via RANSAC + least squares).
-- **Terrain & point clouds:** `TerrainSlopeDesign`, `TerrainGridTin` + `HeightGridReader`/`HeightGridWriter` (DGM/DTM), `TerrainCellVolumes`, `TerrainVolumeDifference`, `TerrainDualContouring`, `TerrainSafetyLines`, `ClothSimulationFilter`, `PointCloudNormals`, and `PointCloudSurface`.
-
-### Core Math, Curves, Solvers & Add-ons
-- **Foundations:** `DMesh3`, `SimpleMesh`, `DSubmesh3`, `DPolyMesh`, `EdgeLoop`/`EdgeSpan`, `MeshEditor`, `MeshMeasurements`, `MeshTransforms`, vector/matrix/quaternion/frame structs (`Vector2d/3d`, `Frame3d/f`, `AxisAlignedBox2d/3d`, `Box2d/3d`), 2D/3D curves (`Polygon2d`, `GeneralPolygon2d`, `NURBSCurve2`, `PlanarComplex`, `DGraph2/3`), and direct/iterative linear solvers (`SparseCholesky`, `CholeskyDecomposition`, `SparseSymmetricCG`, `SingularValueDecomposition`, `SymmetricEigenSolver`).
-- **2D polygon booleans & offsets (optional add-on):** [`addons/geometry3Sharp.Clipper2`](addons/geometry3Sharp.Clipper2/README.md) — robust 2D union/intersection/difference/xor, polyline clipping, offsets, and Minkowski sums on top of vendored [Clipper2](https://github.com/AngusJohnson/Clipper2) (Boost-1.0), keeping the core package dependency-free.
-- **Headless CLI & MCP server:** [`tools/g3cli`](tools/g3cli/README.md) — exposes mesh, 2D, terrain, analysis, and conversion workflows as a JSON CLI and MCP server (`g3cli mcp`).
-
----
-
-## Build, Targets & Tests
-
-- **Project file:** `geometry3Sharp_netstandard.csproj`
-- **Target frameworks:** `net10.0` and `netstandard2.0` (compatible with .NET Framework 4.6.1+ / 4.8 and Unity); .NET 11 applications use the `net10.0` build
-- **SDK:** .NET 10, or .NET 11 where no .NET 10 SDK is installed
-- **Package outputs:** includes XML documentation (`.xml`) and symbol package (`.snupkg`); `dotnet pack` enforces public API compatibility against upstream `1.0.324`.
-
-```bash
-dotnet test tests/geometry3Sharp.Tests                      # full test suite on net10.0
-dotnet test tests/geometry3Sharp.Tests -f net48             # Windows: tests against netstandard2.0 build
-dotnet test tests/g3cli.Tests                               # CLI and MCP server integration tests
-dotnet test tests/geometry3Sharp.Clipper2.Tests             # optional Clipper2 add-on tests
-dotnet pack geometry3Sharp_netstandard.csproj -c Release -o artifacts
-```
-
-GitHub Actions (`.github/workflows/ci.yml`) runs Linux (`net10.0`) and Windows (`net48`) test suites, CLI tests, packaging, and `tests/PackageSmokeTest` on every PR and push to `master`. See [docs/QA.md](docs/QA.md#5-local-setup) for local SDK setup and test tiers.
 
 ---
 
@@ -149,17 +178,25 @@ Additional specialized I/O classes include `PolyMeshIO` (quad/polygon OBJ & PLY)
 
 ---
 
-## Documentation Map
+## Build and test
 
-- **[docs/README.md](docs/README.md)** — central documentation hub by role (users, CLI/MCP, contributors, architecture).
-- **[docs/OPERATIONS.md](docs/OPERATIONS.md)** — task-to-class guide, repair/boolean contracts, and compiled examples (`docs/examples/`).
-- **[docs/UPSTREAM_CHANGES.md](docs/UPSTREAM_CHANGES.md)** — behavioral changes and bug fixes relative to upstream `1.0.324`.
-- **[tools/g3cli/README.md](tools/g3cli/README.md)** — command-line tool and MCP server reference.
-- **[addons/geometry3Sharp.Clipper2/README.md](addons/geometry3Sharp.Clipper2/README.md)** — optional 2D polygon booleans/offsets package.
-- **[benchmarks/README.md](benchmarks/README.md)** — index of performance and quality benchmarks.
-- **[tools/README.md](tools/README.md)** — index of analyzers, fuzzers, verification pilots, and CI tools.
-- **[docs/ROADMAP.md](docs/ROADMAP.md)** & **[docs/OPEN_TOPICS.md](docs/OPEN_TOPICS.md)** — direction, milestones, and active open items.
-- **[CLAUDE.md](CLAUDE.md)** & **[AGENTS.md](AGENTS.md)** — engineering rules, test requirements, and coding-agent workflow.
+```bash
+dotnet test tests/geometry3Sharp.Tests                      # library tests on net10.0 (long)
+dotnet test tests/geometry3Sharp.Tests -f net48             # Windows: tests against the netstandard2.0 build
+dotnet test tests/g3cli.Tests                               # CLI and MCP server tests
+dotnet test tests/geometry3Sharp.Clipper2.Tests             # Clipper2 add-on tests
+dotnet pack geometry3Sharp_netstandard.csproj -c Release -o artifacts   # includes the API check against 1.0.324
+```
+
+Local SDK setup and test tiers: [docs/QA.md](docs/QA.md#5-local-setup). .NET 11 applications use the `net10.0` build.
+
+---
+
+## More documentation
+
+- [Documentation hub](docs/README.md), by reader: users, command line, contributors.
+- [Roadmap](docs/ROADMAP.md) and [open topics](docs/OPEN_TOPICS.md): where the project is going.
+- [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md): rules for contributors and coding agents.
 
 ---
 

@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class MeshRobustRepairFilledSpaceTests
     {
-        static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
+        internal static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
         {
             DMesh3 m = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(x0, y0, z0, x1, y1, z1)), NoSharedVertices = false }.Generate().MakeDMesh();
             if (Invariance.Volume(m) < 0)
@@ -27,7 +27,7 @@ namespace geometry3Sharp.Tests
             return new DMesh3(m, true);
         }
 
-        static DMesh3 Join(params DMesh3[] parts)
+        internal static DMesh3 Join(params DMesh3[] parts)
         {
             var m = new DMesh3();
             foreach (DMesh3 p in parts)
@@ -41,17 +41,17 @@ namespace geometry3Sharp.Tests
             Assert.True(op.Compute());
             return op.Result;
         }
-        static DMesh3 Minus(DMesh3 a, DMesh3 b) => Boolean(a, b, ExactMeshBoolean.Operations.Difference);
-        static DMesh3 Plus(DMesh3 a, DMesh3 b) => Boolean(a, b, ExactMeshBoolean.Operations.Union);
+        internal static DMesh3 Minus(DMesh3 a, DMesh3 b) => Boolean(a, b, ExactMeshBoolean.Operations.Difference);
+        internal static DMesh3 Plus(DMesh3 a, DMesh3 b) => Boolean(a, b, ExactMeshBoolean.Operations.Union);
 
         static double Share(DMesh3 given, DMesh3 result) => MeshRobustRepairFilledOpenings.Share(given, result, null);
 
         // a room with thick walls and a door
         static DMesh3 Room() => Minus(Minus(Box(0, 0, 0, 6, 5, 4), Box(.3, .3, .3, 5.7, 4.7, 3.7)), Box(-1, 2, .3, .5, 3, 2.5));
-        static DMesh3 Cup() => Minus(Box(0, 0, 0, 4, 4, 5), Box(.2, .2, .2, 3.8, 3.8, 6));
+        internal static DMesh3 Cup() => Minus(Box(0, 0, 0, 4, 4, 5), Box(.2, .2, .2, 3.8, 3.8, 6));
         // a roof of single sheets, open below, on thick walls that stand inside its edge: the way in lies between the walls
-        static DMesh3 Attic() => Join(WithoutBottom(Box(0, 0, 3, 8, 6, 5), 3), Minus(Box(1, 1, 0, 7, 5, 3.2), Box(1.3, 1.3, -1, 6.7, 4.7, 4)));
-        static DMesh3 FilledAttic() => Plus(Box(0, 0, 3, 8, 6, 5), Minus(Box(1, 1, 0, 7, 5, 3.2), Box(1.3, 1.3, -1, 6.7, 4.7, 4)));
+        internal static DMesh3 Attic() => Join(WithoutBottom(Box(0, 0, 3, 8, 6, 5), 3), Minus(Box(1, 1, 0, 7, 5, 3.2), Box(1.3, 1.3, -1, 6.7, 4.7, 4)));
+        internal static DMesh3 FilledAttic() => Plus(Box(0, 0, 3, 8, 6, 5), Minus(Box(1, 1, 0, 7, 5, 3.2), Box(1.3, 1.3, -1, 6.7, 4.7, 4)));
 
         [Theory]
         [InlineData("room filled", 0.005, 0.05)]
@@ -182,11 +182,30 @@ namespace geometry3Sharp.Tests
                 sheet.AppendVertex(v);
             foreach (Index3i t in new[] { new Index3i(0, 1, 2), new Index3i(0, 2, 3), new Index3i(1, 4, 5), new Index3i(1, 5, 2) })
                 sheet.AppendTriangle(t);
-            var r = new MeshRobustRepair(sheet) { WrapSurfaceInputs = true, MeasureFilledSpace = true };
+            var r = new MeshRobustRepair(sheet) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles, MeasureFilledSpace = true };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
             Assert.True(r.MeasureFilledSpace);
             Assert.Equal(0.0, r.FilledSpaceShare);
+        }
+
+        // a repair that fills the attic and loses a sheet: the wrap that replaces it keeps the attic open, and the number is that of the wrap
+        [Fact]
+        public void TheWrapOfAReplacedRepair_IsMeasured_NotTheRepair()
+        {
+            DMesh3 m = Attic();
+            int a = m.AppendVertex(new Vector3d(9, 1, 0)), b = m.AppendVertex(new Vector3d(9, 5, 0)), c = m.AppendVertex(new Vector3d(9, 5, 5)), d = m.AppendVertex(new Vector3d(9, 1, 5));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(a, c, d);
+            var off = new MeshRobustRepair(new DMesh3(m)) { RepairF = given => FilledAttic(), MinVolumeIoU = 0, MeasureFilledSpace = true };
+            var on = new MeshRobustRepair(new DMesh3(m)) { RepairF = given => FilledAttic(), MinVolumeIoU = 0, MeasureFilledSpace = true,
+                WrapInput = MeshRobustRepair.InputWraps.SurfaceFilesAndFailures, SurfaceWrapAlpha = 0.01, SurfaceWrapOffset = 0.0025 };
+            Assert.True(off.Apply(), off.ResultReason);
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.InRange(off.FilledSpaceShare, 0.02, 0.6);
+            Assert.Equal(MeshRobustRepair.InputWrapLostSurface, on.InputWrapReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+            Assert.Equal(0.0, on.FilledSpaceShare);
         }
 
         // the result of the second reading comes from another instance too: a box with loose copies of a third of its triangles
