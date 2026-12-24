@@ -68,6 +68,19 @@ class Exact2d(unittest.TestCase):
         r = self.row(checked=("canary",))
         self.assertEqual(("defects", {"canary": 1}), (r["verdict"], r["defects"]))
 
+class CanaryExit(unittest.TestCase):
+    def test_summary_fails_on_a_wrong_canary(self):
+        def code(row):
+            with tempfile.TemporaryDirectory() as d:
+                p = os.path.join(d, "r.jsonl")
+                with open(p, "w") as f:
+                    f.write(json.dumps(row) + "\n")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    return t.summary([p])
+        row = {"case": "1-exact2d", "id": "1", "module": "exact2d", "verdict": "ok", "defects": {}}
+        self.assertEqual(0, code(row))
+        self.assertEqual(1, code(dict(row, verdict="defects", defects={"canary": 1})))
+
 class Run(unittest.TestCase):
     def test_deadline_and_missing_model_become_rows(self):
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):

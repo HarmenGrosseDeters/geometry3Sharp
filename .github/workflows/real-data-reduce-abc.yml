@@ -147,7 +147,8 @@ jobs:
           canary = [r["case"] for r in rows if "canary" in (r.get("defects") or {})]
           several = [r for r in rows if r.get("parts", 0) >= 2]
           print(f"cases {len(cases)}, rows missing {len(missing)}, canary wrong {len(canary)}, clean models with several parts {len(several)}")
-          if missing or canary:
+          checked = sum(1 for r in rows if r.get("canary_new_right"))
+          if missing or canary or not checked:
               sys.exit("the run is invalid")
           PY
       - uses: actions/upload-artifact@v4
