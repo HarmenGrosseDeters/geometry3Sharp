@@ -184,32 +184,6 @@ namespace g3
             return t;
         }
 
-        // Subdivision.
-        Vector2d[] SubdivideByTime (int numPoints)
-        {
-            if (numPoints < 2)
-                throw new Exception("BaseCurve2.SubdivideByTime: Subdivision requires at least two points, requested " + numPoints);
-            Vector2d[] points = new Vector2d[numPoints];
-            double delta = (mTMax - mTMin)/(numPoints - 1);
-            for (int i = 0; i < numPoints; ++i) {
-                double t = mTMin + delta*i;
-                points[i] = GetPosition(t);
-            }
-            return points;
-        }
-        Vector2d[] SubdivieByLength (int numPoints)
-        {
-            if (numPoints < 2)
-                throw new Exception("BaseCurve2.SubdivideByTime: Subdivision requires at least two points, requested " + numPoints);
-            Vector2d[] points = new Vector2d[numPoints];
-            double delta = GetTotalLength()/(numPoints - 1);
-            for (int i = 0; i < numPoints; ++i) {
-                double length = delta*i;
-                double t = GetTime(length);
-                points[i] = GetPosition(t);
-            }
-            return points;
-        }
 
     }
 }

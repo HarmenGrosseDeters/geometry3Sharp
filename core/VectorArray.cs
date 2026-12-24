@@ -58,8 +58,6 @@ namespace g3
 
     public class VectorArray3d : VectorArray3<double>
     {
-        const double invalid_value = -99999999.0;
-
 #if DEBUG  
         bool __debug = false;
 #endif

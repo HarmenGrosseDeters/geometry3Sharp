@@ -235,11 +235,6 @@ namespace gs
         int edgeStampValue;
         readonly List<int> edgeX = new List<int>(), edgeN = new List<int>();
 
-        static long edge_key(int a, int b)
-        {
-            return a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
-        }
-
         // star of vertex v (w < 0) or of edge v-w: cells containing it, connected through facets containing it
         readonly List<int> local = new List<int>();
         // the position of cell c in local while localStamp[c] is the current star's (localStampValue)

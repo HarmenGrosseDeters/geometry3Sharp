@@ -394,7 +394,6 @@ namespace gs
         //
 
         Dictionary<long, double> corner_values = new Dictionary<long, double>(EdgeKeyComparer.Instance);
-        SpinLock corner_values_lock = new SpinLock();
 
         double corner_value(ref Vector3i idx)
         {
@@ -407,23 +406,6 @@ namespace gs
                 corner_values[hash] = value;
             } 
             return value;
-        }
-        void initialize_cell_values(GridCell cell, bool shift)
-        {
-            bool taken = false;
-            corner_values_lock.Enter(ref taken);
-
-            if ( shift ) {
-                cell.f[1] = corner_value(ref cell.i[1]);
-                cell.f[2] = corner_value(ref cell.i[2]);
-                cell.f[5] = corner_value(ref cell.i[5]);
-                cell.f[6] = corner_value(ref cell.i[6]);
-            } else {
-                for (int i = 0; i < 8; ++i)
-                    cell.f[i] = corner_value(ref cell.i[i]);
-            }
-
-            corner_values_lock.Exit();
         }
 
 

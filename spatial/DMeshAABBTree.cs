@@ -3963,20 +3963,6 @@ namespace g3
             double maxz = Math.Max(c0.z + e0.z, c1.z + e1.z);
             return (maxx - minx) * (maxy - miny) * (maxz - minz);
         }
-        double combined_box_length(int b0, int b1)
-        {
-            Vector3d c0 = box_centers[b0];
-            Vector3d e0 = box_extents[b0];
-            Vector3d c1 = box_centers[b1];
-            Vector3d e1 = box_extents[b1];
-            double minx = Math.Min(c0.x - e0.x, c1.x - e1.x);
-            double maxx = Math.Max(c0.x + e0.x, c1.x + e1.x);
-            double miny = Math.Min(c0.y - e0.y, c1.y - e1.y);
-            double maxy = Math.Max(c0.y + e0.y, c1.y + e1.y);
-            double minz = Math.Min(c0.z - e0.z, c1.z - e1.z);
-            double maxz = Math.Max(c0.z + e0.z, c1.z + e1.z);
-            return (maxx - minx)*(maxx - minx) + (maxy - miny)*(maxy - miny) + (maxz - minz)*(maxz - minz);
-        }
 
 
 
@@ -4038,22 +4024,6 @@ namespace g3
                     test_coverage(tri_counts, parent_indices, i1);
                 }
             }
-        }
-        // do full tree traversal below iBox and make sure that all triangles are further
-        // than box-distance-sqr
-        void debug_check_child_tri_distances(int iBox, Vector3d p)
-        {
-            double fBoxDistSqr = box_distance_sqr(iBox, p);
-
-            TreeTraversal t = new TreeTraversal() {
-                NextTriangleF = (tID) => {
-                    double fTriDistSqr = MeshQueries.TriDistanceSqr(mesh, tID, p);
-                    if (fTriDistSqr < fBoxDistSqr)
-                        if ( Math.Abs(fTriDistSqr - fBoxDistSqr) > MathUtil.ZeroTolerance*100 )
-                            Util.gBreakToDebugger();
-                }
-            };
-            tree_traversal(iBox, 0, t);
         }
 
         // do full tree traversal below iBox to make sure that all child triangles are contained

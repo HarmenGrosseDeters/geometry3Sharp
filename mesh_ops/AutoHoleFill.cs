@@ -305,24 +305,6 @@ namespace gs
                 poly.AppendVertex(polyFrame.ToFrameP(span.GetVertex(k)).xy);
             return poly;
         }
-        Polygon2d to_polygon(EdgeSpan span, Frame3d polyFrame)
-        {
-            int NV = span.VertexCount;
-            Polygon2d poly = new Polygon2d();
-            for (int k = 0; k < NV; ++k)
-                poly.AppendVertex(polyFrame.ToFrameP(span.GetVertex(k)).xy);
-            return poly;
-        }
-        bool self_intersects(PolyLine2d poly)
-        {
-            Segment2d seg = new Segment2d(poly.Start, poly.End);
-            int NS = poly.VertexCount - 2;
-            for ( int i = 1; i < NS; ++i ) { 
-                if (poly.Segment(i).Intersects(ref seg))
-                    return true;
-            }
-            return false;
-        }
 
 
 

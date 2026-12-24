@@ -70,8 +70,6 @@ namespace g3
 
     public class DVectorArray3d : DVectorArray3<double>
     {
-        const double invalid_value = -99999999.0;
-
         public DVectorArray3d(int nCount = 0) : base(nCount)
         {
         }

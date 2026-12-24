@@ -253,21 +253,5 @@ namespace g3
 		}
 
 
-		void sanity_check() {
-			if ( Quantity == 0 ) {
-				Util.gDevAssert(Type == IntersectionType.Empty);
-				Util.gDevAssert(Result == IntersectionResult.NoIntersection);
-			} else if (Quantity == 1) {
-				Util.gDevAssert(Type == IntersectionType.Point);
-				Util.gDevAssert( segment1.DistanceSquared(Point0) < MathUtil.ZeroTolerance );
-				Util.gDevAssert( segment2.DistanceSquared(Point0) < MathUtil.ZeroTolerance);
-			} else if ( Quantity == 2 ) {
-				Util.gDevAssert(Type == IntersectionType.Segment);
-				Util.gDevAssert( segment1.DistanceSquared(Point0) < MathUtil.ZeroTolerance );
-				Util.gDevAssert( segment1.DistanceSquared(Point1) < MathUtil.ZeroTolerance );
-				Util.gDevAssert( segment2.DistanceSquared(Point0) < MathUtil.ZeroTolerance);
-				Util.gDevAssert( segment2.DistanceSquared(Point1) < MathUtil.ZeroTolerance);
-			}
-		}
     }
 }

@@ -234,47 +234,6 @@ namespace g3
         }
 
 
-        /// <summary>
-        /// directly multiply the matrices. This is very slow as the matrix gets
-        /// larger because we are iterating over all indices to find nonzeros
-        /// </summary>
-        void multiply_slow(SymmetricSparseMatrix M2, ref SymmetricSparseMatrix R)
-        {
-            // this multiply is probably not ideal....
-
-            int N = Rows;
-            if (M2.Rows != N)
-                throw new Exception("SymmetricSparseMatrix.Multiply: matrices have incompatible dimensions");
-
-            if ( R == null )
-                R = new SymmetricSparseMatrix();
-
-            List<mval> row = new List<mval>(128);
-            for ( int r1i = 0; r1i < N; r1i++ ) {
-
-                row.Clear();
-                this.get_row_nonzeros(r1i, row);
-                int rN = row.Count;
-
-                for ( int c2i = r1i; c2i < N; c2i++ ) {
-                    double v = 0;
-
-                    // would it be faster to convert cols to mval lists??
-                    for (int ri = 0; ri < rN; ++ri) {
-                        int k = row[ri].k;
-                        v += row[ri].v * M2[k, c2i];
-                    }
-
-                    if (Math.Abs(v) > MathUtil.ZeroTolerance)
-                        R[r1i, c2i] = v;
-                }
-            }
-        }
-
-
-
-
-
         public IEnumerable<KeyValuePair<Index2i,double>> NonZeros()
         {
             return d;
