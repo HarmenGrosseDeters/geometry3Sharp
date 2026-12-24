@@ -244,6 +244,31 @@ def one_side(V, F):
         drop[np.isin(inv, inv[own])] = True; extra.append(H)
     return (V, np.vstack([F[~drop]] + extra)) if extra else (V, F)
 
+def turned_parts(V, F):
+    """a file in which single closed parts are inside out while the file as a whole is not (#3729, a mirrored copy of a foot under a body): these parts are turned. A part counts as one if
+    its own volume is negative, no other part has a corner in it, and more than half of the points in it have a negative winding number in the whole file (in the wall of a hollow space it is
+    0). Written apart from the library's own reading: inside is the ray parity of the part, and the points lie between points of its surface and in its box"""
+    import numpy as np
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    if len(F) == 0 or not file_volume(V, F) > 0: return V, F, 0
+    W = np.unique(V + 0.0, axis=0, return_inverse=True)[1].ravel()[F]; a, b = W.ravel(), W[:, [1, 2, 0]].ravel(); tri = np.repeat(np.arange(len(W)), 3); use = a != b
+    edge = np.unique(np.minimum(a, b) * (int(W.max()) + 1) + np.maximum(a, b), return_inverse=True)[1].ravel(); m = edge.max() + 1; net = np.bincount(edge, np.where(use, np.where(a < b, 1, -1), 0)) != 0
+    part = connected_components(coo_matrix((np.ones(len(tri)), (tri, len(W) + edge)), shape=(len(W) + m,) * 2), directed=False)[1]; bad = np.bincount(part[len(W):], net) > 0; part = part[:len(W)]; ids = np.unique(part)
+    if len(ids) < 2: return V, F, 0
+    rng = np.random.default_rng(23); some = np.array([V[F[np.flatnonzero(part == x)[0], 0]] for x in ids]) if len(ids) <= 20000 else None; out = F.copy(); n = 0
+    T = V[F]; mid = T.reshape(-1, 3).mean(0); vol = np.bincount(part, np.einsum("ij,ij->i", T[:, 0] - mid, np.cross(T[:, 1] - mid, T[:, 2] - mid)) / 6)
+    for x in ids[(vol[ids] < 0) & ~bad[ids]]:
+        own = F[part == x]; U = V[own]; lo, hi = U.reshape(-1, 3).min(0), U.reshape(-1, 3).max(0)
+        c = np.einsum("nkij,nki->nkj", U[rng.integers(len(own), size=(2000, 2))], rng.dirichlet((1, 1, 1), (2000, 2))); P = np.vstack([c.mean(1), rng.uniform(lo, hi, (2000, 3))]); P = P[parity(V, own, P)]
+        if len(P) == 0 or 2 * (winding(V, F, P) < -0.5).sum() <= len(P): continue
+        q = some[ids != x] if some is not None else np.zeros((0, 3)); q = q[((q >= lo) & (q <= hi)).all(1)]
+        if len(q) and parity(V, own, q).any(): continue
+        out[part == x] = own[:, ::-1]; n += len(own)
+    return V, out, n
+
+def read_as(V, F): return turned_parts(*one_side(V, F))[:2]
+
 class Truth:
     """what the two files mean: a point is in the solid where the winding number of the triangles as given is 1 or more (nonzero rule), outside where it is
     0; a mesh whose volume is negative is reversed first. A point whose winding number is not within 0.15 of an integer, or is negative, is not judged:
@@ -253,6 +278,8 @@ class Truth:
         rng = np.random.default_rng(seed); n = len(A[1]), len(B[1]); A, B = one_side(*A), one_side(*B)
         P, self.info, self.boxes = [], {}, []
         if (len(A[1]), len(B[1])) != n: self.info["doubled"] = [n[0] - len(A[1]), n[1] - len(B[1])]
+        (*A, j), (*B, k) = turned_parts(*A), turned_parts(*B)
+        if j or k: self.info["turned"] = [j, k]
         for V, F in (A, B):                       # uniform in both boxes, so that each solid gets its points
             U = V[np.unique(F)]; lo, hi = U.min(0), U.max(0); e = 0.02 * (hi - lo).max(); self.boxes.append((lo - e, hi + e))
             P.append(rng.uniform(lo - e, hi + e, (points // 2, 3)))
@@ -284,7 +311,7 @@ class ByVolume:
     of its volume. The judge takes half of its points from each file's box, so an error in the smaller file weighs more there"""
     def __init__(self, A, B, points=200000):
         import numpy as np
-        A, B = one_side(*A), one_side(*B); M = [(V, F[:, ::-1] if file_volume(V, F) < 0 else F) for V, F in (A, B)]; box = [(V[np.unique(F)].min(0), V[np.unique(F)].max(0)) for V, F in M]
+        A, B = read_as(*A), read_as(*B); M = [(V, F[:, ::-1] if file_volume(V, F) < 0 else F) for V, F in (A, B)]; box = [(V[np.unique(F)].min(0), V[np.unique(F)].max(0)) for V, F in M]
         rng = np.random.default_rng(7); self.op = {}; (la, ha), (lb, hb) = box
         for op, lo, hi in (("Union", np.minimum(la, lb), np.maximum(ha, hb)), ("Intersection", np.maximum(la, lb), np.minimum(ha, hb)), ("Difference", la, ha)):
             if not (hi > lo).all(): continue
@@ -304,7 +331,7 @@ class ByPart:
     hollow spaces that decide, lost (filled). Nonzero rule: a separate shell that faces inward (-1) is a solid, as in the library"""
     def __init__(self, A, B, points=200, most=400):
         import numpy as np
-        A, B = one_side(*A), one_side(*B); M = [(V, F[:, ::-1] if file_volume(V, F) < 0 else F) for V, F in (A, B)]; rng = np.random.default_rng(11); self.parts = []; P, own, src = [], [], []
+        A, B = read_as(*A), read_as(*B); M = [(V, F[:, ::-1] if file_volume(V, F) < 0 else F) for V, F in (A, B)]; rng = np.random.default_rng(11); self.parts = []; P, own, src = [], [], []
         ext = max(np.linalg.norm(V.max(0) - V.min(0)) for V, F in M)
         for i, (V, F) in enumerate(M):
             _, w = np.unique(V + 0.0, axis=0, return_inverse=True); w = np.asarray(w).ravel(); G = w[F]
@@ -603,7 +630,11 @@ def canary_judge(d, join, cube):
     both = lambda m: (m[0] + m[0], m[1] + [[i + len(m[0]) for i in t[::-1]] for t in m[1]]); leaf = both((cube[0], cube[1][:2])); pan = both((cube[0], cube[1][:-2]))      # (#3729: solids and a leaf stored with both sides)
     doubles = [(both(cube), small, "Union", cube, True, "right"), (both(cube), small, "Union", small, True, "silent: wrong solid"), (both(cube), small, "Intersection", small, True, "right"), (both(cube), small, "Intersection", empty, True, "silent: wrong solid"),
         (join(side, both(cube)), small, "Union", side, True, "silent: wrong solid"), (join(side, both(cube)), small, "Union", join(side, cube), True, "right"), (join(side, leaf), small, "Union", join(side, small), True, "right"), (join(side, pan), small, "Union", side, True, "not judged")]
-    plants = doubles + [      # A, B, operation, the result, its own flag, the verdict
+    foot = box((0.6, 0.6, 0.6), (1.6, 1, 1)); stand = join(cube, flip(foot)); near = box((1.4, 0.5, 0.5), (2, 1.1, 1.1)); body = join(box((0, 0, 0), (1, 1, 0.6)), box((0, 0, 0.6), (1, 0.6, 1)), box((0, 0.6, 0.6), (0.6, 1, 1))); lone = box((2, 0, 0), (2.8, 1, 1))      # (#3729: one part inside out)
+    turned = [(join(cube, flip(lone)), small, "Union", join(cube, lone), True, "right"), (join(cube, flip(lone)), small, "Union", cube, True, "silent: wrong solid"), (stand, near, "Union", join(body, near), True, "silent: wrong solid"),
+        (stand, near, "Intersection", box((1.4, 0.6, 0.6), (1.6, 1, 1)), True, "right"), (stand, near, "Intersection", empty, True, "silent: wrong solid"), (stand, far, "Difference", body, True, "silent: wrong solid"),
+        (join(cube, flip(small)), side, "Union", join(cube, flip(small), side), True, "right"), (join(cube, flip(small)), side, "Union", join(cube, side), True, "silent: wrong solid")]
+    plants = doubles + turned + [      # A, B, operation, the result, its own flag, the verdict
         (cube, small, "Union", cube, True, "right"), (cube, small, "Union", cube, False, "right"), (cube, small, "Intersection", small, True, "right"),
         (cube, small, "Difference", join(cube, flip(small)), True, "right"), (cube, small, "Difference", cube, True, "silent: wrong solid"),
         (cube, small, "Difference", cube, False, "flagged: wrong solid"), (cube, small, "Intersection", empty, True, "silent: wrong solid"),

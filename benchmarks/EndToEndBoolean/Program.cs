@@ -180,6 +180,7 @@ static class Program
                         if (step != null) { o["step"] = step.Reason.Split(':')[0]; if (!ok) { string sf = NoCoordinates(step.Change); o["step_failed"] = sf.Length > 300 ? sf.Substring(0, 300) : sf; } }
                         o["steps"] = p.Report.Route.Select(r => r.Name);
                         o["doubled"] = p.Report.DoubledInputs.Select(d => "AB"[d.Index] + " parts " + d.Parts + " open " + d.OpenParts + " nested " + d.NestedParts + " triangles " + d.Triangles + " v " + d.Volume.ToString("G4"));
+                        o["turned"] = p.Report.TurnedInputs.Select(d => "AB"[d.Index] + " parts " + d.Parts + " triangles " + d.Triangles + " v " + d.Volume.ToString("G4"));
                         o["lost_parts"] = p.Report.RepairLostParts;
                         o["open_lost"] = p.Report.RepairedInputs.Select(r => r.OpenPartsLost).ToArray();
                         o["result_error"] = p.Report.RepairResultError is double re && double.IsFinite(re) ? Math.Round(re, 5) : null;
