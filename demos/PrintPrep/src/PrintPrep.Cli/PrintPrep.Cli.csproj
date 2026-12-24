@@ -11,4 +11,8 @@
   <ItemGroup>
     <ProjectReference Include="..\PrintPrep.Core\PrintPrep.Core.csproj" />
   </ItemGroup>
+  <!-- measurement only: the same tool on master's library, built from a copy -->
+  <Target Name="AbMaster" AfterTargets="Build" Condition="'$(AB_INNER)' != '1'">
+    <Exec Command="bash &quot;$(MSBuildProjectDirectory)/../../../../ab/build_master.sh&quot;" />
+  </Target>
 </Project>

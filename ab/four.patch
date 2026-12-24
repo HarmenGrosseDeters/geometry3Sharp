@@ -1,0 +1,1175 @@
+diff --git a/geometry3Sharp.csproj b/geometry3Sharp.csproj
+index 5779f0444..8ee91f4a3 100644
+--- a/geometry3Sharp.csproj
++++ b/geometry3Sharp.csproj
+@@ -346,6 +346,7 @@
+     <Compile Include="curve\DGraph2.cs" />
+     <Compile Include="mesh\Reducer.cs" />
+     <Compile Include="mesh\Reducer.Localized.cs" />
++    <Compile Include="mesh\Reducer.Replay.cs" />
+     <Compile Include="mesh\Reducer.Driver.cs" />
+     <Compile Include="mesh\Reducer.Setup.cs" />
+     <Compile Include="mesh\Reducer.KeepClearOf.cs" />
+diff --git a/mesh/Reducer.Collapse.cs b/mesh/Reducer.Collapse.cs
+index c0c117ab4..1bc14da53 100644
+--- a/mesh/Reducer.Collapse.cs
++++ b/mesh/Reducer.Collapse.cs
+@@ -406,8 +406,10 @@ namespace g3
+ 			if ( result == MeshResult.Ok ) {
+ 				collapseToV = iKeep;
+ 				mesh.SetVertex(iKeep, vNewPos);
+-                if (collapseLog != null)
++                if (collapseLog != null) {
+                     collapseLog.Add(new Index2i(iKeep, iCollapse));
++                    collapsePositions.Add(vNewPos);
++                }
+                 if (localSiVerts != null && (uint)iCollapse < (uint)localSiVerts.Length && localSiVerts[iCollapse] && (uint)iKeep < (uint)localSiVerts.Length)
+                     localSiVerts[iKeep] = true;
+                 if (localDevVerts != null && (uint)iCollapse < (uint)localDevVerts.Length && localDevVerts[iCollapse] && (uint)iKeep < (uint)localDevVerts.Length)
+@@ -428,8 +430,10 @@ namespace g3
+                     if (mesh.CollapseEdge(iKeep2, iCollapse2, out info2) != MeshResult.Ok)
+                         throw new InvalidOperationException("Reducer.PairCoincidentVertices: the twin edge could not be collapsed after the edge (internal error)");
+                     mesh.SetVertex(iKeep2, vNewPos);
+-                    if (collapseLog != null)
++                    if (collapseLog != null) {
+                         collapseLog.Add(new Index2i(iKeep2, iCollapse2));
++                        collapsePositions.Add(vNewPos);
++                    }
+                     if (localSiVerts != null && (uint)iCollapse2 < (uint)localSiVerts.Length && localSiVerts[iCollapse2] && (uint)iKeep2 < (uint)localSiVerts.Length)
+                         localSiVerts[iKeep2] = true;
+                     if (localDevVerts != null && (uint)iCollapse2 < (uint)localDevVerts.Length && localDevVerts[iCollapse2] && (uint)iKeep2 < (uint)localDevVerts.Length)
+diff --git a/mesh/Reducer.Driver.cs b/mesh/Reducer.Driver.cs
+index 29507becd..64fd432c2 100644
+--- a/mesh/Reducer.Driver.cs
++++ b/mesh/Reducer.Driver.cs
+@@ -17,7 +17,15 @@ namespace g3
+ 
+             ensure_vertex_pairs();      // (first: it may throw, before any state of the pass is begun)
+             begin_pass();
+-            collapseLog = RecordCollapseLog ? new List<Index2i>() : null;
++            start_collapse_log();
++            bool replayed = ReplayLog != null && can_replay();
++            if (replayed) {
++                begin_setup();
++                replay_log();
++                end_setup();
++                if (Cancelled())
++                    return;
++            }
+             init_localized_masks();
+ 
+             begin_setup();
+@@ -25,11 +33,13 @@ namespace g3
+             ensure_triangle_grid();
+             ensure_parts();
+             ensure_obstacle_deg_cache();
+-            Precompute();
+-            ensure_reference_normals();
+-            if (Cancelled())
+-                return;
+-            InitializeVertexQuadrics();
++            if (replayed == false) {
++                Precompute();
++                ensure_reference_normals();
++                if (Cancelled())
++                    return;
++                InitializeVertexQuadrics();
++            }
+             if (Cancelled())
+                 return;
+             InitializeQueue();
+@@ -183,7 +193,7 @@ namespace g3
+                 return;
+ 
+             ensure_vertex_pairs();
+-            collapseLog = RecordCollapseLog ? new List<Index2i>() : null;
++            start_collapse_log();
+             init_localized_masks();
+             MinEdgeLength = fMinEdgeLength;
+             double min_sqr = MinEdgeLength * MinEdgeLength;
+diff --git a/mesh/Reducer.Localized.cs b/mesh/Reducer.Localized.cs
+index 2a35e6e44..58c74b5b5 100644
+--- a/mesh/Reducer.Localized.cs
++++ b/mesh/Reducer.Localized.cs
+@@ -16,6 +16,7 @@ namespace g3
+             public int FinalSelfIntersections;
+             public int MarkedVertices;
+             public bool UsedFullFallback;
++            public int ReplayedCollapses;       // of the last round, with replayLog
+             public long Pass1Ms;
+             public long DetectMs;
+             public long ReplayMs;
+@@ -116,6 +117,8 @@ namespace g3
+         ///    jumped over, or crossed and left again) has no triangle to mark: it goes to the full pass.
+         /// 3. Repeats up to maxReplayRounds (widening the marked region on any residual SI pair), falling back to a full
+         ///    PreventSelfIntersections pass if needed.
++        /// With <paramref name="replayLog"/> the replay applies the collapses of the pass before that do not touch the marked region, and only reduces what they leave
++        /// (<see cref="ReplayLog"/>), in place of a reduction of the whole mesh.
+         /// When <paramref name="cancelF"/> is non-null, it is also wired into each pass's <see cref="MeshRefinerBase.Progress"/>
+         /// (if not already set by <paramref name="configure"/>) so cancellation halts inside the reduction loop and
+         /// sets <see cref="LocalizedReplayStats.FinalSelfIntersections"/> to -1.
+@@ -129,7 +132,8 @@ namespace g3
+             int marginRings = 3,
+             int maxReplayRounds = 2,
+             Func<bool> cancelF = null,
+-            Func<DMesh3, Reducer> createReducer = null)
++            Func<DMesh3, Reducer> createReducer = null,
++            bool replayLog = false)
+         {
+             var stats = new LocalizedReplayStats();
+             if (mesh.TriangleCount == 0 || (cancelF != null && cancelF()))
+@@ -185,6 +189,7 @@ namespace g3
+             var swReplay = Stopwatch.StartNew();
+             bool[] marked = null;
+             List<Index2i> lastLog = pass1.CollapseLog;
++            List<Vector3d> lastPositions = pass1.CollapsePositions;
+             for (int round = 1; round <= maxReplayRounds && moved == false; ++round) {
+                 if (cancelF != null && cancelF()) {
+                     stats.FinalSelfIntersections = -1;
+@@ -205,8 +210,15 @@ namespace g3
+                 rep.PreventPartJumps = false;
+                 rep.LocalizedSelfIntersectionVertices = marked;
+                 rep.RecordCollapseLog = true;
++                if (replayLog) {
++                    rep.ReplayLog = lastLog;
++                    rep.ReplayPositions = lastPositions;
++                    rep.ReplayWithout = marked;
++                }
+                 rep.ReduceToMaxQuadricError(maxQuadricError);
++                stats.ReplayedCollapses = rep.ReplayedCollapses;
+                 lastLog = rep.CollapseLog;
++                lastPositions = rep.CollapsePositions;
+                 stats.FinalCollapseLog = lastLog;
+                 stats.FinalReducer = rep;
+                 if (cancelF != null && cancelF()) {
+diff --git a/mesh/Reducer.Queue.cs b/mesh/Reducer.Queue.cs
+index 395200456..873c7208f 100644
+--- a/mesh/Reducer.Queue.cs
++++ b/mesh/Reducer.Queue.cs
+@@ -62,7 +62,7 @@ namespace g3
+             // vertex quadrics can be computed in parallel
+             gParallel.BlockStartEndSmall(0, MaxEID-1, (start_eid, end_eid) => {
+                 for (int eid = start_eid; eid <= end_eid; eid++) {
+-                    if (mesh.IsEdge(eid)) {
++                    if (is_queued(eid)) {
+                         Index2i ev = mesh.GetEdgeV(eid);
+                         QuadricError Q = edge_quadric(ev.a, ev.b);
+                         Vector3d opt = OptimalPoint(eid, ref Q, ev.a, ev.b);
+@@ -86,7 +86,7 @@ namespace g3
+             // now do inserts
+             for ( int i = 0; i < edgeErrors.Length; ++i ) {
+                 int eid = indices[i];
+-                if ( mesh.IsEdge(eid) ) {
++                if (is_queued(eid)) {
+                     QEdge edge = EdgeQuadrics[eid];
+                     EdgeQueue.Insert(edge.eid, edgeErrors[i]);
+                 }
+diff --git a/mesh/Reducer.Replay.cs b/mesh/Reducer.Replay.cs
+new file mode 100644
+index 000000000..82d33972f
+--- /dev/null
++++ b/mesh/Reducer.Replay.cs
+@@ -0,0 +1,121 @@
++using System;
++using System.Collections.Generic;
++
++namespace g3
++{
++	public partial class Reducer
++	{
++        // A second reduction of the same mesh from the collapses of the first (#2429). A pass that ends with a few triangles through each other was repeated as a whole, on contours of a
++        // million triangles for a few dozen of them. Here the recorded collapses are applied in their order, without a queue, except those at the vertices ReplayWithout; DoReduce then
++        // goes on at the vertices where one was left out. The quadrics are added up as in the first pass, so every error is still that against the planes of the whole mesh.
++
++        /// <summary> the CollapseLog and CollapsePositions of an earlier pass over the same mesh with the same settings, to apply before the queue is built (null: none) </summary>
++        internal List<Index2i> ReplayLog = null;
++        internal List<Vector3d> ReplayPositions = null;
++        /// <summary> no recorded collapse that keeps or removes one of these vertices is applied </summary>
++        internal bool[] ReplayWithout = null;
++        /// <summary> how many recorded collapses the last pass applied </summary>
++        internal int ReplayedCollapses;
++
++        // the vertices at which the replay left something to do; the queue starts with their edges only: the first pass was done with all others, and they stay as it left them
++        bool[] replayRest;
++        bool is_queued(int eid)
++        {
++            if (mesh.IsEdge(eid) == false)
++                return false;
++            if (replayRest == null)
++                return true;
++            Index2i ev = mesh.GetEdgeV(eid);
++            return replayRest[ev.a] || replayRest[ev.b];
++        }
++
++        void start_collapse_log()
++        {
++            replayRest = null;
++            collapseLog = RecordCollapseLog ? new List<Index2i>() : null;
++            collapsePositions = RecordCollapseLog ? new List<Vector3d>() : null;
++            ReplayedCollapses = 0;
++        }
++
++        // (states that a collapse changes and replay_log doesn't: then the whole mesh is reduced, as without a log)
++        bool can_replay()
++        {
++            return ReplayPositions != null && ReplayPositions.Count == ReplayLog.Count && ReplayWithout != null && pairTwin == null && constraints == null
++                && !(MaxDeviation > 0) && !(SampleDeviation > 0) && KeepClearOf == null && PreventPartJumps == false;
++        }
++
++        // Precompute, the reference normals and the quadrics of the whole mesh, then the recorded collapses
++        void replay_log()
++        {
++            Precompute();
++            ensure_reference_normals();
++            if (Cancelled())
++                return;
++            InitializeVertexQuadrics();
++
++            // the vertices whose surroundings are not those of the first pass: there a recorded collapse goes through all checks again
++            bool[] other = replayRest = new bool[mesh.MaxVertexID];
++            Array.Copy(ReplayWithout, other, Math.Min(other.Length, ReplayWithout.Length));
++            bool prevent = PreventSelfIntersections;
++            PreventSelfIntersections = false;       // (its grid is built after the replay; the end result is checked)
++            localSiVerts = null; localDevVerts = null;
++            bowtieState = new sbyte[mesh.MaxVertexID];
++            bowtieStamp = mesh.ShapeTimestamp;
++            try {
++                for (int i = 0; i < ReplayLog.Count; ++i) {
++                    if ((i & 4095) == 0 && Cancelled())
++                        return;
++                    int keep = ReplayLog[i].a, remove = ReplayLog[i].b;
++                    bool applied = false;
++                    int eid = (is_marked(ReplayWithout, keep, remove, -1, -1) || mesh.IsVertex(keep) == false || mesh.IsVertex(remove) == false) ? DMesh3.InvalidID : mesh.FindEdge(keep, remove);
++                    if (eid != DMesh3.InvalidID) {
++                        if (near(other, keep) || near(other, remove)) {
++                            // (not the error: where collapses were left out, the vertices have fewer planes than in the first pass, never more)
++                            QuadricError q = edge_quadric(keep, remove);
++                            int kept;
++                            if (CollapseEdge(eid, ReplayPositions[i], out kept) == ProcessResult.Ok_Collapsed) {
++                                vertQuadrics[kept] = q;
++                                applied = kept == keep;
++                                ++ReplayedCollapses;
++                                if (applied == false)
++                                    other[kept] = true;
++                            }
++                        } else {
++                            DMesh3.EdgeCollapseInfo info;
++                            if (mesh.CollapseEdge(keep, remove, out info) == MeshResult.Ok) {
++                                mesh.SetVertex(keep, ReplayPositions[i]);
++                                vertQuadrics[keep] = new QuadricError(ref vertQuadrics[keep], ref vertQuadrics[remove]);
++                                if (refNormals != null) {
++                                    refNormals[keep] += refNormals[remove];
++                                    refLengths[keep] += refLengths[remove];
++                                }
++                                forget_bowtie_states(keep, remove);
++                                if (collapseLog != null) {
++                                    collapseLog.Add(ReplayLog[i]);
++                                    collapsePositions.Add(ReplayPositions[i]);
++                                }
++                                applied = true;
++                                ++ReplayedCollapses;
++                            }
++                        }
++                    }
++                    if (applied == false)
++                        other[keep] = other[remove] = true;
++                }
++            } finally {
++                PreventSelfIntersections = prevent;
++                bowtieState = null;
++            }
++        }
++
++        bool near(bool[] mask, int v)
++        {
++            if (mask[v])
++                return true;
++            foreach (int nb in mesh.VtxVerticesFast(v))
++                if (mask[nb])
++                    return true;
++            return false;
++        }
++	}
++}
+diff --git a/mesh/Reducer.cs b/mesh/Reducer.cs
+index 57cd87ee4..86691bd50 100644
+--- a/mesh/Reducer.cs
++++ b/mesh/Reducer.cs
+@@ -351,6 +351,9 @@ namespace g3
+         /// </summary>
+         internal List<Index2i> CollapseLog { get { return collapseLog; } }
+         List<Index2i> collapseLog;
++        /// <summary> where the kept vertex of each collapse in <see cref="CollapseLog"/> was put </summary>
++        internal List<Vector3d> CollapsePositions { get { return collapsePositions; } }
++        List<Vector3d> collapsePositions;
+ 
+         /// <summary>
+         /// (opt-in prototype, #2429 / #2226) When non-null and <see cref="PreventSelfIntersections"/> is true,
+diff --git a/mesh_generators/DualContouring.SelfIntersections.cs b/mesh_generators/DualContouring.SelfIntersections.cs
+index fabb24a27..158d3dd75 100644
+--- a/mesh_generators/DualContouring.SelfIntersections.cs
++++ b/mesh_generators/DualContouring.SelfIntersections.cs
+@@ -37,6 +37,19 @@ namespace g3
+         internal int MaxResolveRounds = 10;
+         /// <summary> (tests) the last resolve built a tree of its mesh </summary>
+         internal bool ResolveBuiltTree;
++        /// <summary> (tests) how many trees of all triangles the last resolve built </summary>
++        internal int ResolveTreesOfAll;
++        /// <summary> the share of the triangles at moved vertices above which the resolve builds the tree of all triangles again </summary>
++        internal double MaxMovedShare = 0.1;
++
++        // the vertices that the resolve under way has moved, not yet written to Mesh
++        Dictionary<int, Vector3d> resolveMoved;
++        // where the resolve under way has v (the fallback positions depend on those of the neighbours)
++        Vector3d resolve_position(int v)
++        {
++            Vector3d q;
++            return resolveMoved.TryGetValue(v, out q) ? q : Mesh.GetVertex(v);
++        }
+ 
+         // returns the time spent in the diagnostics (ms)
+         long resolve_self_intersections(Func<int, Vector3d> fallback, Func<int, Vector3d> lastResort)
+@@ -53,6 +66,21 @@ namespace g3
+             // of a MeshOffset run with millions of triangles (#3201)
+             var tree = (candidates.Count > 0 || Diagnostics != null) ? new DMeshAABBTree3(Mesh, true) : null;
+             ResolveBuiltTree = tree != null;
++            ResolveTreesOfAll = tree != null ? 1 : 0;
++            // the moved vertices, written to Mesh at the end: until then the tree above stays right for all other triangles, and only the triangles at moved vertices get a new one.
++            // (A tree of all triangles in every round took most of the time of this search on contours with a million triangles, where a few dozen vertices move, #2429)
++            var moved = resolveMoved = new Dictionary<int, Vector3d>();
++            var movedTris = new HashSet<int>();
++            int[] movedIDs = null;
++            DMeshAABBTree3 movedTree = null;
++            Func<int, Vector3d> position = resolve_position;
++            Action write_moved = () => {
++                foreach (var kv in moved)
++                    Mesh.SetVertex(kv.Key, kv.Value);
++                moved.Clear();
++                movedTris.Clear();
++                movedTree = null;
++            };
+             var moves = new Dictionary<int, int>();
+             for (int round = 0; round < MaxResolveRounds; ++round) {
+                 var moving = new HashSet<int>();
+@@ -63,20 +91,26 @@ namespace g3
+                 gParallel.ForIndex(cand.Length, (k) => {
+                     int ta = cand[k];
+                     Index3i ia = Mesh.GetTriangle(ta);
+-                    Triangle3d A = new Triangle3d(Mesh.GetVertex(ia.a), Mesh.GetVertex(ia.b), Mesh.GetVertex(ia.c));
++                    Triangle3d A = new Triangle3d(position(ia.a), position(ia.b), position(ia.c));
+                     if (ExactTriangleIntersection.IsDegenerate(ref A)) return;
+                     AxisAlignedBox3d box = new AxisAlignedBox3d(A.V0); box.Contain(A.V1); box.Contain(A.V2);
+                     var hits = new List<int>();
++                    Action<int> test = (tb) => {
++                        if (tb == ta || (tb < ta && candidates.Contains(tb))) return;
++                        Index3i ib = Mesh.GetTriangle(tb);
++                        Triangle3d B = new Triangle3d(position(ib.a), position(ib.b), position(ib.c));
++                        if (ExactTriangleIntersection.IsDegenerate(ref B) == false && ExactTriangleIntersection.IntersectsBeyondShared(ia, ref A, ib, ref B))
++                            hits.Add(tb);
++                    };
+                     tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
+                         NextBoxDF = (b, depth) => b.Intersects(box),
+-                        NextTriangleF = (tb) => {
+-                            if (tb == ta || (tb < ta && candidates.Contains(tb))) return;
+-                            Index3i ib = Mesh.GetTriangle(tb);
+-                            Triangle3d B = new Triangle3d(Mesh.GetVertex(ib.a), Mesh.GetVertex(ib.b), Mesh.GetVertex(ib.c));
+-                            if (ExactTriangleIntersection.IsDegenerate(ref B) == false && ExactTriangleIntersection.IntersectsBeyondShared(ia, ref A, ib, ref B))
+-                                hits.Add(tb);
+-                        }
++                        NextTriangleF = (tb) => { if (movedTris.Contains(tb) == false) test(tb); }
+                     });
++                    if (movedTree != null)
++                        movedTree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
++                            NextBoxDF = (b, depth) => b.Intersects(box),
++                            NextTriangleF = (k2) => { test(movedIDs[k2]); }
++                        });
+                     if (hits.Count > 0) {
+                         lock (lockObj) {
+                             pairs += hits.Count;
+@@ -127,6 +161,7 @@ namespace g3
+                 }
+                 SelfIntersectionsLeft = pairs;
+                 if (pairs == 0) {
++                    write_moved();
+                     SelfIntersectionFree = true;
+                     return diagnosticMs;
+                 }
+@@ -135,18 +170,33 @@ namespace g3
+                     int n;
+                     moves.TryGetValue(v, out n);
+                     moves[v] = n + 1;
+-                    Vector3d p = Mesh.GetVertex(v);
++                    Vector3d p = position(v);
+                     targets.Add(new KeyValuePair<int, Vector3d>(v,
+                         (n < 4) ? Vector3d.Lerp(p, fallback(v), 0.5) : (n < 6) ? fallback(v) : lastResort(v)));
+                 }
+                 foreach (var kv in targets)
+-                    Mesh.SetVertex(kv.Key, kv.Value);
+-                tree = new DMeshAABBTree3(Mesh, true);
++                    moved[kv.Key] = kv.Value;
+                 candidates.Clear();
+                 foreach (int v in moving)
+                     foreach (int tt in Mesh.VtxTrianglesItr(v))
+                         candidates.Add(tt);
++                movedTris.UnionWith(candidates);
++                if (movedTris.Count > MaxMovedShare * Mesh.TriangleCount) {
++                    write_moved();
++                    tree = new DMeshAABBTree3(Mesh, true);
++                    ++ResolveTreesOfAll;
++                    continue;
++                }
++                movedIDs = new int[movedTris.Count];
++                movedTris.CopyTo(movedIDs);
++                var part = new DMesh3();
++                foreach (int tt in movedIDs) {
++                    Index3i it = Mesh.GetTriangle(tt);
++                    part.AppendTriangle(part.AppendVertex(position(it.a)), part.AppendVertex(position(it.b)), part.AppendVertex(position(it.c)));
++                }
++                movedTree = new DMeshAABBTree3(part, true);
+             }
++            write_moved();
+             return diagnosticMs;
+         }
+     }
+diff --git a/mesh_generators/DualContouring.cs b/mesh_generators/DualContouring.cs
+index 38d07e97d..3431fbcd4 100644
+--- a/mesh_generators/DualContouring.cs
++++ b/mesh_generators/DualContouring.cs
+@@ -798,7 +798,7 @@ namespace g3
+                 Func<int, Vector3d> ring_target = (v) => {
+                     Vector3d c = Vector3d.Zero;
+                     int n = 0;
+-                    foreach (int nb in Mesh.VtxVerticesItr(v)) { c += Mesh.GetVertex(nb); n++; }
++                    foreach (int nb in Mesh.VtxVerticesItr(v)) { c += resolve_position(nb); n++; }
+                     if (n == 0)
+                         return vertexMass[v];
+                     c /= n;
+diff --git a/mesh_ops/MeshFidelityMetrics.cs b/mesh_ops/MeshFidelityMetrics.cs
+index cd8281780..f893a187e 100644
+--- a/mesh_ops/MeshFidelityMetrics.cs
++++ b/mesh_ops/MeshFidelityMetrics.cs
+@@ -447,7 +447,7 @@ namespace gs
+             refTree.FastWindingNumber(Vector3d.Zero);       // cache before parallel use
+             meshSurface.PrepareWinding();
+             Func<Vector3d, bool> inMesh = (p) => meshSurface.Winding(p) > 0.5;
+-            Func<Vector3d, bool> inRef = (p) => refTree.FastWindingNumber(p) > 0.5;
++            Func<Vector3d, bool> inRef = (p) => refTree.FastWindingFor(p, 0.5) > 0.5;
+             bool serial = Parallel == false;
+             // (the mesh's inside test is the same for both IoUs: where their sample points coincide, eg the same region and seed, its
+             // answers are taken from the first)
+@@ -463,7 +463,7 @@ namespace gs
+                 if (closed != null) {
+                     var closedTree = new DMeshAABBTree3(closed, true);
+                     closedTree.FastWindingNumber(Vector3d.Zero);
+-                    Func<Vector3d, bool> inClosed = (p) => closedTree.FastWindingNumber(p) > 0.5;
++                    Func<Vector3d, bool> inClosed = (p) => closedTree.FastWindingFor(p, 0.5) > 0.5;
+                     double share = MeshRepairMetrics.missing_share(inClosed, MeshRepairMetrics.closed_region(closed), inMesh, VolumeSamples, Seed, serial, double.NaN, 0);
+                     if (double.IsNaN(share) == false)
+                         VolumeMissing = share;
+@@ -483,7 +483,7 @@ namespace gs
+             outerTree.FastWindingNumber(Vector3d.Zero);
+             if (OuterFacesConverged == false)
+                 return;     // the faces of an unfinished classification: not stable (eg under rotation)
+-            OuterVolumeIoU = iou(outer, (p) => outerTree.FastWindingNumber(p) > 0.5, mesh, inMesh, serial, meshInside, out OuterVolumeMissing, out OuterVolumeExtra);
++            OuterVolumeIoU = iou(outer, (p) => outerTree.FastWindingFor(p, 0.5) > 0.5, mesh, inMesh, serial, meshInside, out OuterVolumeMissing, out OuterVolumeExtra);
+         }
+ 
+         // as MeshRepairMetrics.VolumeIoU: NaN (missing, extra NaN) if the reference encloses nothing, 0 (missing, extra
+diff --git a/mesh_ops/MeshRepairMetrics.cs b/mesh_ops/MeshRepairMetrics.cs
+index 8d269beff..90ff66bdf 100644
+--- a/mesh_ops/MeshRepairMetrics.cs
++++ b/mesh_ops/MeshRepairMetrics.cs
+@@ -2,6 +2,7 @@
+ using System;
+ using System.Collections.Generic;
+ using System.Linq;
++using System.Threading;
+ using g3;
+ using g3.CoreMathPort;
+ 
+@@ -892,7 +893,7 @@ namespace gs
+             if (scale != 1)
+                 return LosesInsideOutParts(reading.Scaled(scale), asGiven.Scaled(scale), result.Scaled(scale), maxShare, samples, seed, z);
+             Func<Vector3d, bool> solid = (p) => {
+-                double w = tree.FastWindingNumber(p);
++                double w = tree.FastWindingFor(p, 0.5);
+                 return w > 0.5 || (w < -0.5 && reading.Inside(p));
+             };
+             return missing_share(solid, sample_region(asGiven.Mesh, null), result.Inside, samples, seed, false, maxShare, z) > maxShare;
+@@ -916,7 +917,7 @@ namespace gs
+             if (scale != 1)
+                 return DecidedVolumeIoUAtLeast(reference.Scaled(scale), result.Scaled(scale), minIoU, out iou);
+             var decided = reference.With((p) => {
+-                double w = reference.Winding(p);
++                double w = reference.WindingFor(p, DecidedInside, DecidedOutside);
+                 return w >= DecidedInside || (w > DecidedOutside && result.Inside(p));
+             });
+             return VolumeIoUAtLeast(decided, result, minIoU, out iou);
+@@ -943,7 +944,7 @@ namespace gs
+         /// of the reading at least 3/4, without the part at most 1/4: between them the winding number of an open mesh does not decide) is sampled in the part's box until 64 of at most 2048 points lie in it; the
+         /// part is lost if fewer than half of them lie in the result. For the wall of a cavity it is the space that
+         /// is empty in the reading, solid without the wall, and lost if more than half of it is solid in the result. Parts with fewer than 8 such points (sheets, wide open parts, walls thin against their box, parts inside others) and parts below MinComponentDiagonal of the largest are not
+-        /// judged; at most maxParts, the largest boxes first. Deterministic (seed). Unlike LostComponents, which leaves open parts out.
++        /// judged; at most maxParts, the largest boxes first. Deterministic (seed); stops at the first lost part, and at each part where the rest of its points cannot change the answer. Unlike LostComponents, which leaves open parts out.
+         /// </summary>
+         internal static bool LosesAPartOrCavity(SolidReference reading, SolidReference result, int maxParts = 1000, int seed = 1)
+         {
+@@ -961,8 +962,11 @@ namespace gs
+             }
+             double min = MinComponentDiagonal * parts.Max(p => p.Key);
+             parts = parts.Where(p => p.Key > 0 && p.Key >= min).OrderByDescending(p => p.Key).Take(maxParts).ToList();
+-            var lost = new bool[parts.Count];
++            // (the first lost part decides: the others stop. No answer but this one leaves the loop, so it does not depend on their order)
++            bool found = false;
+             gParallel.ForEach(Interval1i.Range(parts.Count), (k) => {
++                if (Volatile.Read(ref found))
++                    return;
+                 var part = new DMesh3();
+                 var map = new Dictionary<int, int>();
+                 Func<int, int> vertex = (v) => {
+@@ -980,19 +984,24 @@ namespace gs
+                 AxisAlignedBox3d box = TriangleBounds(part);
+                 var rnd = new Random(seed + 7919 * k);
+                 int inside = 0, covered = 0;
+-                for (int tries = 0; tries < 2048 && inside < 64; ++tries) {
++                // (up to where half of the 64 points are covered, or more than half are not: the rest cannot change the answer)
++                for (int tries = 0; tries < 2048 && covered < 32 && inside - covered <= 32; ++tries) {
++                    if (Volatile.Read(ref found))
++                        return;
+                     var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+-                    double all = reading.Winding(p), without = all - reading.Counted(parts[k].Value[0], own.FastWindingNumber(p));
+-                    bool solid = all >= DecidedInside && without <= DecidedOutside;
+-                    if (solid == false && !(all <= DecidedOutside && without >= DecidedInside))
++                    double byPart = reading.Counted(parts[k].Value[0], own.FastWindingNumber(p));
++                    int side = reading.SolidByPart(p, byPart, DecidedInside, DecidedOutside);
++                    if (side == 0)
+                         continue;
++                    bool solid = side > 0;
+                     inside++;
+                     if (result.Inside(p) == solid)
+                         covered++;
+                 }
+-                lost[k] = inside >= 8 && 2 * covered < inside;
++                if (inside >= 8 && 2 * covered < inside)
++                    Volatile.Write(ref found, true);
+             });
+-            return lost.Any(l => l);
++            return found;
+         }
+ 
+         /// <summary>
+@@ -1223,6 +1232,22 @@ namespace gs
+                 double w = Tree.FastWindingNumber(p);
+                 return signs == null ? w : signs.Winding(p, w);
+             }
++            /// <summary> Winding(p), for comparisons with t and t2 only (DMeshAABBTree3.FastWindingFor) </summary>
++            internal double WindingFor(Vector3d p, double t, double t2)
++            {
++                return signs == null ? Tree.FastWindingFor(p, t, t2) : Winding(p);
++            }
++            /// <summary>
++            /// 1 if p is solid (Winding at least inside) only by a part that adds byPart to it (without it at most outside), -1 if it is empty only by that part, otherwise 0
++            /// </summary>
++            internal int SolidByPart(Vector3d p, double byPart, double inside, double outside)
++            {
++                // (both cases need this much of the part. The slack is far above the rounding of the difference below)
++                if (Math.Abs(byPart) < inside - outside - 1e-6)
++                    return 0;
++                double all = signs == null ? Tree.FastWindingBetween(p, inside, outside, byPart) : Winding(p), without = all - byPart;
++                return all >= inside && without <= outside ? 1 : all <= outside && without >= inside ? -1 : 0;
++            }
+             /// <summary> what the connected part that starts with this triangle adds to Winding, for its own winding number w </summary>
+             internal double Counted(int firstTriangle, double w)
+             {
+@@ -1847,7 +1872,7 @@ namespace gs
+             var t = new DMeshAABBTree3(mesh, true);
+             t.FastWindingNumber(Vector3d.Zero);    // cache before parallel use
+             tree = t;
+-            return (p) => t.FastWindingNumber(p) > 0.5;
++            return (p) => t.FastWindingFor(p, 0.5) > 0.5;
+         }
+ 
+         // Does the input (with no sample of the IoU in its solid) enclose a volume after all, too small to be hit?
+diff --git a/mesh_ops/MeshRobustRepair.cs b/mesh_ops/MeshRobustRepair.cs
+index 7989c048d..25be3df4b 100644
+--- a/mesh_ops/MeshRobustRepair.cs
++++ b/mesh_ops/MeshRobustRepair.cs
+@@ -4479,7 +4479,7 @@ namespace gs
+                 for (int j = 0; j < n; ++j)
+                     for (int k = 0; k < n; ++k) {
+                         Vector3d q = new Vector3d(box.Min.x + (i + 0.5) * d.x, box.Min.y + (j + 0.5) * d.y, box.Min.z + (k + 0.5) * d.z);
+-                        if (Math.Abs(tree.FastWindingNumber(q)) > tau)
++                        if (Math.Abs(tree.FastWindingFor(q, tau)) > tau)
+                             c++;
+                     }
+                 count[i] = c;
+@@ -5747,7 +5747,7 @@ namespace gs
+                     if (area <= 0 || n.IsNormalized == false)
+                         continue;
+                     double eps = 0.01 * Math.Sqrt(area);
+-                    bool sIn = tree.FastWindingNumber(c - eps * n) > 0.5, sOut = tree.FastWindingNumber(c + eps * n) > 0.5;
++                    bool sIn = tree.FastWindingFor(c - eps * n, 0.5) > 0.5, sOut = tree.FastWindingFor(c + eps * n, 0.5) > 0.5;
+                     total += area;
+                     if (sIn && sOut) both += area;
+                     else if (sIn) inner += area;
+diff --git a/mesh_ops/MeshRobustRepairLoss.cs b/mesh_ops/MeshRobustRepairLoss.cs
+index b20686f17..b56822ed4 100644
+--- a/mesh_ops/MeshRobustRepairLoss.cs
++++ b/mesh_ops/MeshRobustRepairLoss.cs
+@@ -67,7 +67,7 @@ namespace gs
+             var rnd = new Random(1);
+             int inward = 0, outward = 0;
+             for (int i = 0; i < Points / 4; ++i) {
+-                double w = tree.FastWindingNumber(box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth));
++                double w = tree.FastWindingFor(box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth), 0.5);
+                 if (w < -0.5) ++inward;
+                 if (w > 0.5) ++outward;
+             }
+@@ -119,7 +119,7 @@ namespace gs
+                 var rnd = new Random(1 + b);
+                 for (int i = 0; i < Block; ++i) {
+                     Vector3d p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+-                    double w = Math.Abs(tree.FastWindingNumber(p));
++                    double w = Math.Abs(tree.FastWindingFor(p, Winding, NestedWinding, Empty));
+                     bool inside = solid(p);
+                     if (w > Winding) {
+                         if (inside)
+diff --git a/mesh_ops/MeshRobustRepairLostSurface.cs b/mesh_ops/MeshRobustRepairLostSurface.cs
+index a2b36a8d0..3787bf510 100644
+--- a/mesh_ops/MeshRobustRepairLostSurface.cs
++++ b/mesh_ops/MeshRobustRepairLostSurface.cs
+@@ -324,7 +324,7 @@ namespace gs
+                 for (int j = 0; j < n; ++j)
+                     for (int k = 0; k < n; ++k) {
+                         Vector3d q = new Vector3d(box.Min.x + (i + 0.5) * box.Width / n, box.Min.y + (j + 0.5) * box.Height / n, box.Min.z + (k + 0.5) * box.Depth / n);
+-                        if (!(inside.FastWindingNumber(q) > 0.5))
++                        if (!(inside.FastWindingFor(q, 0.5) > 0.5))
+                             continue;
+                         solid[i]++;
+                         int c = (i * n + j) * n + k;
+@@ -356,7 +356,7 @@ namespace gs
+                 if (exposed[i] < 0)
+                     return;
+                 double d2;
+-                if (solid.FindNearestTriangle(points[i], out d2, depth) != DMesh3.InvalidID || !(solid.FastWindingNumber(points[i]) > 0.5))
++                if (solid.FindNearestTriangle(points[i], out d2, depth) != DMesh3.InvalidID || !(solid.FastWindingFor(points[i], 0.5) > 0.5))
+                     return;
+                 if (exposed[i] == 0)
+                     exposed[i] = is_exposed(i) ? (sbyte)1 : (sbyte)-1;
+@@ -423,7 +423,7 @@ namespace gs
+         // the space at q is empty: in the file as given and in the oriented reference
+         internal bool IsLow(Vector3d q, double limit)
+         {
+-            return Math.Abs(tree.FastWindingNumber(q)) <= limit && (referenceTree == tree || Math.Abs(referenceTree.FastWindingNumber(q)) <= limit);
++            return Math.Abs(tree.FastWindingFor(q, limit)) <= limit && (referenceTree == tree || Math.Abs(referenceTree.FastWindingFor(q, limit)) <= limit);
+         }
+ 
+         // most rays from q cross the input an odd number of times: solid, whatever way its triangles are turned
+@@ -513,10 +513,10 @@ namespace gs
+                 right[i] = input.IsLow(points[i] + 1e-4 * diagonal * normals[i], MeshRobustRepairFilledSpace.Winding);
+                 Vector3d behind = points[i] - depth * normals[i];
+                 // (winding numbers say nothing where triangles are turned both ways: there the rays decide. They are slow, so Keeps asks them, and only where it matters)
+-                if (tree.FastWindingNumber(behind) > 0.5)
++                if (tree.FastWindingFor(behind, 0.5) > 0.5)
+                     solid[i] = right[i] && !input.IsLow(behind, 0.5) ? (sbyte)1 : (sbyte)0;
+                 Vector3d before = points[i] + depth * normals[i];
+-                open[i] = right[i] && !(tree.FastWindingNumber(before) > 0.5) && input.IsLow(before, MeshRobustRepairFilledSpace.Winding);
++                open[i] = right[i] && !(tree.FastWindingFor(before, 0.5) > 0.5) && input.IsLow(before, MeshRobustRepairFilledSpace.Winding);
+             });
+         }
+ 
+@@ -532,12 +532,12 @@ namespace gs
+                 double d2;
+                 gone[i] = right[i] && tree.FindNearestTriangle(points[i], out d2, maxDistance) == DMesh3.InvalidID;
+                 Vector3d behind = points[i] - depth * normals[i];
+-                if (solid[i] >= 0 && !(tree.FastWindingNumber(behind) > 0.5)) {
++                if (solid[i] >= 0 && !(tree.FastWindingFor(behind, 0.5) > 0.5)) {
+                     if (solid[i] == 0)
+                         solid[i] = input.IsLeftOddly(behind) ? (sbyte)1 : (sbyte)-1;
+                     emptied[i] = solid[i] > 0;
+                 }
+-                filled[i] = open[i] && tree.FastWindingNumber(points[i] + depth * normals[i]) > 0.5;
++                filled[i] = open[i] && tree.FastWindingFor(points[i] + depth * normals[i], 0.5) > 0.5;
+             });
+             var all = new double[parts];
+             var lost = new double[parts];
+diff --git a/mesh_ops/MeshRobustRepairPatches.cs b/mesh_ops/MeshRobustRepairPatches.cs
+index 1673e6ee7..ca801e908 100644
+--- a/mesh_ops/MeshRobustRepairPatches.cs
++++ b/mesh_ops/MeshRobustRepairPatches.cs
+@@ -224,7 +224,7 @@ namespace gs
+                 var rnd = new Random(1 + b);
+                 for (int i = 0; i < Block; ++i) {
+                     Vector3d p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+-                    double w = tree.FastWindingNumber(p);
++                    double w = tree.FastWindingFor(p, 0.5);
+                     if (Math.Abs(w) <= 0.5)
+                         continue;
+                     all[b]++;
+@@ -275,7 +275,7 @@ namespace gs
+                     if (normal.LengthSquared < 0.5)
+                         continue;
+                     all += area[t];
+-                    if (tree.FastWindingNumber(c + off * normal) < -0.5 && Math.Abs(tree.FastWindingNumber(c - off * normal)) < 0.5)
++                    if (tree.FastWindingFor(c + off * normal, 0.5) < -0.5 && Math.Abs(tree.FastWindingFor(c - off * normal, 0.5)) < 0.5)
+                         inside += area[t];
+                 }
+                 turn[p] = inside > 0.5 * all;
+diff --git a/mesh_ops/MeshRobustRepairSurfaceInput.cs b/mesh_ops/MeshRobustRepairSurfaceInput.cs
+index f8fd77322..48f62aeea 100644
+--- a/mesh_ops/MeshRobustRepairSurfaceInput.cs
++++ b/mesh_ops/MeshRobustRepairSurfaceInput.cs
+@@ -229,7 +229,7 @@ namespace gs
+                 }
+                 if (visible[i] == false)
+                     return;
+-                double a = Math.Abs(tree.FastWindingNumber(points[i] + step * normals[i])), b = Math.Abs(tree.FastWindingNumber(points[i] - step * normals[i]));
++                double a = Math.Abs(tree.FastWindingFor(points[i] + step * normals[i], Empty, Solid)), b = Math.Abs(tree.FastWindingFor(points[i] - step * normals[i], Empty, Solid));
+                 bounds[i] = Math.Min(a, b) <= Empty && Math.Max(a, b) >= Solid;
+             });
+             if (cancelF != null && cancelF())
+diff --git a/mesh_ops/MeshRobustRepairWrapVolume.cs b/mesh_ops/MeshRobustRepairWrapVolume.cs
+index 558ee73fd..a0f1f6d5c 100644
+--- a/mesh_ops/MeshRobustRepairWrapVolume.cs
++++ b/mesh_ops/MeshRobustRepairWrapVolume.cs
+@@ -82,13 +82,13 @@ namespace gs
+                             continue;
+                         Vector3d q = origin;
+                         q[axis] += 0.5 * (cuts[c] + cuts[c - 1]);
+-                        double w = Math.Abs(givenTree.FastWindingNumber(q));
++                        double w = Math.Abs(givenTree.FastWindingFor(q, winding, NestedWinding));
+                         if (!(w > winding))
+                             continue;
+-                        if (referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingNumber(q)) > winding))
++                        if (referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingFor(q, winding)) > winding))
+                             continue;
+                         double weight = 1 / (size[axis] / length + size[u] / piece_length(givenTree, q, u, box) + size[v] / piece_length(givenTree, q, v, box));
+-                        if (wrapTree.FastWindingNumber(q) > 0.5)
++                        if (wrapTree.FastWindingFor(q, 0.5) > 0.5)
+                             kept[i] += weight;
+                         else if (w >= NestedWinding || crossed_oddly(givenTree, q, rays))
+                             missing[i] += weight;
+diff --git a/mesh_ops/WindingContouring.cs b/mesh_ops/WindingContouring.cs
+index f36991321..3a05aa4f8 100644
+--- a/mesh_ops/WindingContouring.cs
++++ b/mesh_ops/WindingContouring.cs
+@@ -337,6 +337,12 @@ namespace gs
+             return copy;
+         }
+ 
++        // Field(p) > Iso
++        bool inside(Vector3d p)
++        {
++            return (Meshes.Length == 1 && UseExactWinding == false ? Spatials[0].FastWindingFor(p, Iso) : Field(p)) > Iso;
++        }
++
+         public double Field(Vector3d p)
+         {
+             if (Meshes.Length == 1)
+@@ -1348,7 +1354,7 @@ namespace gs
+                 double tp = (p - origin).Dot(dir);
+                 for (int i = 0; i < hits.Count; ++i) {
+                     bool insideAfter = (i == hits.Count - 1) ? false
+-                        : Field(origin + 0.5 * (hits[i].T + hits[i + 1].T) * dir) > Iso;
++                        : inside(origin + 0.5 * (hits[i].T + hits[i + 1].T) * dir);
+                     if (insideBefore != insideAfter) {
+                         double d = Math.Abs(hits[i].T - tp);
+                         if (d < bestDist) { bestDist = d; best = i; }
+@@ -1455,7 +1461,7 @@ namespace gs
+                 if (Math.Abs(n0.Dot(n1)) < GapParallelCos)
+                     continue;
+                 Vector3d p0 = origin + hits[i].T * dir, p1 = origin + hits[i + 1].T * dir, m = 0.5 * (p0 + p1);
+-                if ((Field(m) > Iso) != wall)
++                if (inside(m) != wall)
+                     continue;
+                 if (surfaces_meet(hits[i].Mesh, p0, n0, hits[i + 1].Mesh, p1, n1, m, cellSize))
+                     continue;
+@@ -1502,7 +1508,7 @@ namespace gs
+         bool is_boundary(Vector3d q, Vector3d n, double cellSize)
+         {
+             double eps = 0.05 * cellSize;
+-            return (Field(q + eps * n) > Iso) != (Field(q - eps * n) > Iso);
++            return inside(q + eps * n) != inside(q - eps * n);
+         }
+ 
+ 
+@@ -1512,6 +1518,10 @@ namespace gs
+         [ThreadStatic]
+         static bool disableLocalizedReplay;
+ 
++        /// <summary> (#2429, tests and benchmarks: false on the current thread) the localized replay applies the collapses of the first pass away from the marked region in place of reducing the whole contour again </summary>
++        internal static bool ReplayReductionLog { get { return !reduceContourAgain; } set { reduceContourAgain = !value; } }
++        [ThreadStatic] static bool reduceContourAgain;
++
+         /// <summary>
+         /// (#2429, #2452) When true on the current thread (default), PostProcess uses Reducer's localized self-intersection
+         /// replay (mark ancestor vertices of Pass-1 SI pairs + margin rings, replay from contour with PreventSelfIntersections
+@@ -1578,7 +1588,8 @@ namespace gs
+                         baselineSelfIntersections: contourFree ? 0 : -1,
+                         marginRings: 3,
+                         maxReplayRounds: 2,
+-                        cancelF: cancelF);
++                        cancelF: cancelF,
++                        replayLog: ReplayReductionLog);
+                     if (contourFree && LastReplayStats.InitialSelfIntersections > 0)
+                         LastPostProcessContourSICheck = 1;
+                 } else {
+diff --git a/mesh_ops/WindingNumberOctree.cs b/mesh_ops/WindingNumberOctree.cs
+index 0d54190f8..e451841e6 100644
+--- a/mesh_ops/WindingNumberOctree.cs
++++ b/mesh_ops/WindingNumberOctree.cs
+@@ -465,7 +465,7 @@ namespace gs
+         float evaluate(Vector3d pos)
+         {
+             Interlocked.Increment(ref evaluations);
+-            return (float)Evaluate(pos);
++            return Meshes.Length == 1 && UseExactWinding == false ? Spatial.FastWindingFloat(pos) : (float)Evaluate(pos);
+         }
+ 
+         /// <summary> node value at an arbitrary point (single winding number, or CombineF of all) </summary>
+diff --git a/spatial/DMeshAABBTreeWindingDecisions.cs b/spatial/DMeshAABBTreeWindingDecisions.cs
+new file mode 100644
+index 000000000..8d4c05b61
+--- /dev/null
++++ b/spatial/DMeshAABBTreeWindingDecisions.cs
+@@ -0,0 +1,254 @@
++// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
++using System;
++using System.Collections.Generic;
++#if NET8_0_OR_GREATER
++using System.Runtime.CompilerServices;
++using System.Runtime.InteropServices;
++using System.Runtime.Intrinsics;
++#endif
++
++namespace g3
++{
++    // What a caller of FastWindingNumber does with the value (a comparison, a stored float), three to four times faster and with the same outcome bit for bit (#2429). Near a triangle most of the
++    // time of a query goes into one correctly rounded atan2 per exact term, about 1,000 of them. A term is the angle of the complex number (bottom, top) of MathUtil.TriSolidAngle: here these numbers
++    // are multiplied, the full turns counted, and one atan2 per lane is taken at the end. The sum differs from FastWindingNumber's in the last digits, by less than a proven bound; where that could
++    // matter, FastWindingNumber decides. Bound and proof: docs/design/FAST_WINDING_DECISIONS.md
++    public partial class DMeshAABBTree3
++    {
++        /// <summary> (tests) FastWindingFor and FastWindingFloat always take FastWindingNumber </summary>
++        [ThreadStatic] internal static bool WindingDecisionsOff;
++
++        /// <summary>
++        /// a number that compares with t and -t (greater, less, equal) as FastWindingNumber(p) does, and with t2, -t2, t3 and -t3 where they are given. For comparisons only: its value can differ in the last digits
++        /// </summary>
++        internal double FastWindingFor(Vector3d p, double t, double t2 = double.NaN, double t3 = double.NaN)
++        {
++#if NET8_0_OR_GREATER
++            double w = decided_winding(ref p, out double error);
++            double a = Math.Abs(w);
++            if (error < double.PositiveInfinity && Math.Abs(a - Math.Abs(t)) > error && !(Math.Abs(a - Math.Abs(t2)) <= error) && !(Math.Abs(a - Math.Abs(t3)) <= error))
++                return w;
++#endif
++            return FastWindingNumber(p);
++        }
++
++        /// <summary>
++        /// a number that compares with t and t2 as FastWindingNumber(p) does, and that minus less compares with them as FastWindingNumber(p) - less does. For comparisons only
++        /// </summary>
++        internal double FastWindingBetween(Vector3d p, double t, double t2, double less)
++        {
++#if NET8_0_OR_GREATER
++            double w = decided_winding(ref p, out double error);
++            // (the difference is rounded, by less than 1e-15 of its terms)
++            error += 1e-15 * (Math.Abs(w) + Math.Abs(less) + 1);
++            if (error < double.PositiveInfinity && Math.Abs(w - t) > error && Math.Abs(w - t2) > error && Math.Abs(w - less - t) > error && Math.Abs(w - less - t2) > error)
++                return w;
++#endif
++            return FastWindingNumber(p);
++        }
++
++        /// <summary> (float)FastWindingNumber(p), bit for bit </summary>
++        internal float FastWindingFloat(Vector3d p)
++        {
++#if NET8_0_OR_GREATER
++            double w = decided_winding(ref p, out double error);
++            float low = (float)(w - error);
++            // (0 and -0 are equal, but not the same)
++            if (low == (float)(w + error) && low != 0)
++                return low;
++#endif
++            return (float)FastWindingNumber(p);
++        }
++
++        /// <summary> (tests) the fast sum at p, and the bound of its distance from FastWindingNumber(p); infinite where it is not computed (always on targets without it) </summary>
++        internal double FastWindingSumForTests(Vector3d p, out double error)
++        {
++#if NET8_0_OR_GREATER
++            return decided_winding(ref p, out error);
++#else
++            error = double.PositiveInfinity;
++            return 0;
++#endif
++        }
++
++#if NET8_0_OR_GREATER
++        // the boxes in the order of the traversal (a box, then the boxes below it), and the triangles of the leaves in the same order, so that neighbouring leaves fill the vectors together
++        sealed class WindingRuns
++        {
++            public FWNInfo[] Cache;     // (of which these are)
++            public double Beta;
++            public Node[] Nodes;
++            public Far[] Fars;
++            public double[][] Corners;  // ax ay az bx by bz cx cy cz per triangle, and three triangles more
++            public double MaxCoordinate;
++            public int Additions;       // the longest chain of additions in FastWindingNumber
++        }
++        struct Node
++        {
++            public double CX, CY, CZ;
++            // squared distance from the centre: above High the expansion is taken, below Low it is not, between them FastWindingNumber's own test decides
++            public double Low, High;
++            // the next box after this one and all below it; the triangles of a leaf (else Start is -1)
++            public int Skip, Start, End, Box;
++        }
++        struct Far
++        {
++            public double MinX, MinY, MinZ, MaxX, MaxY, MaxZ;
++            public double X, Y, Z, XX, YY, ZZ, XY, XZ, YZ, Trace;
++            public double Largest;      // a bound of the sum of the absolute values of the parts of the expansion, wherever it is taken
++        }
++        volatile WindingRuns winding_runs;
++        int winding_run_queries;
++        readonly object winding_runs_lock = new object();
++
++        // the fast sum, and how far it can be from FastWindingNumber(p) (infinite: not computed)
++        double decided_winding(ref Vector3d p, out double error)
++        {
++            error = double.PositiveInfinity;
++            if (WindingDecisionsOff || FastWindingForceScalar || FastWindingLeafKernel.Available == false || FWNApproxOrder != 2 || !(FWNBeta >= 0))
++                return 0;
++            // (first: this timestamp is written last when another thread computes the expansions again, and the arrays below may be built only from finished ones)
++            if (fast_winding_cache_timestamp != mesh.ShapeTimestamp || mesh_timestamp != mesh.ShapeTimestamp)
++                return 0;
++            WindingRuns runs = winding_runs;
++            if (runs == null || runs.Cache != FastWindingCache || runs.Beta != FWNBeta) {
++                // (worth it only for a tree that is asked often. The count is not exact when several threads ask, it decides only when the arrays are built)
++                if (FastWindingCache == null || ++winding_run_queries < 32 + mesh.TriangleCount / 1024)
++                    return 0;
++                runs = build_winding_runs();
++            }
++            if (runs.Nodes == null)
++                return 0;
++            double reach = 8 * runs.MaxCoordinate;
++            if (!(Math.Abs(p.x) <= reach && Math.Abs(p.y) <= reach && Math.Abs(p.z) <= reach))
++                return 0;
++
++            Node[] nodes = runs.Nodes;
++            FastWindingLeafKernel.Product z = FastWindingLeafKernel.Product.One();
++            double far = 0, largest = 0;
++            int fars = 0, exact = 0, start = 0, end = 0;
++            for (int i = 0; i < nodes.Length; ) {
++                ref Node n = ref nodes[i];
++                double dx = p.x - n.CX, dy = p.y - n.CY, dz = p.z - n.CZ, d2 = dx * dx + dy * dy + dz * dz;
++                if (d2 >= n.Low) {
++                    if (d2 <= n.High && takes_expansion(n.Box, ref p, out bool tiny) == false) {
++                        if (tiny)
++                            return 0;
++                    } else {
++                        ref Far f = ref runs.Fars[i];
++                        if ((f.MinX <= p.x && f.MinY <= p.y && f.MinZ <= p.z && f.MaxX >= p.x && f.MaxY >= p.y && f.MaxZ >= p.z) == false) {
++                            // -o.d / r^3 + trace(M) / r^3 - 3 d.M.d / r^5, without the factor 1 / 4 pi
++                            double inv2 = 1 / d2, m = f.XX * dx * dx + f.YY * dy * dy + f.ZZ * dz * dz + f.XY * dx * dy + f.XZ * dx * dz + f.YZ * dy * dz;
++                            far += inv2 * Math.Sqrt(inv2) * (f.Trace - (f.X * dx + f.Y * dy + f.Z * dz) - 3 * inv2 * m);
++                            largest += f.Largest;
++                            ++fars;
++                            i = n.Skip;
++                            continue;
++                        }
++                    }
++                }
++                if (n.Start >= 0) {
++                    if (n.Start != end) {
++                        FastWindingLeafKernel.Multiply(runs.Corners, start, end, ref p, ref z);
++                        exact += end - start;
++                        start = n.Start;
++                    }
++                    end = n.End;
++                }
++                ++i;
++            }
++            FastWindingLeafKernel.Multiply(runs.Corners, start, end, ref p, ref z);
++            exact += end - start;
++            if (z.IsBad)
++                return 0;
++            error = 1.2e-16 * (200.0 + runs.Additions + fars) * (0.5 * exact + largest + 1);
++            return far / MathUtil.FourPI + z.Turns();
++        }
++
++        // FastWindingNumber's test for the expansion of a box, without that for a point in the box. tiny: the distance is one where the terms of the fast sum could leave the range of a double
++        bool takes_expansion(int iBox, ref Vector3d p, out bool tiny)
++        {
++            tiny = false;
++            if (can_use_fast_winding_cache(iBox, ref p) == false)
++                return false;
++            Vector3d d = p - FastWindingCache[iBox].Center;
++            tiny = d.LengthSquared < SmallestDistance;
++            return tiny == false;
++        }
++        const double SmallestDistance = 1e-110;
++
++        WindingRuns build_winding_runs()
++        {
++            lock (winding_runs_lock) {
++                WindingRuns runs = winding_runs;
++                if (runs != null && runs.Cache == FastWindingCache && runs.Beta == FWNBeta)
++                    return runs;
++                runs = new WindingRuns { Cache = FastWindingCache, Beta = FWNBeta };
++                AxisAlignedBox3d bounds = get_boxd(root_index);
++                runs.MaxCoordinate = Math.Max(Math.Max(Math.Max(Math.Abs(bounds.Min.x), Math.Abs(bounds.Min.y)), Math.Max(Math.Abs(bounds.Min.z), Math.Abs(bounds.Max.x))), Math.Max(Math.Abs(bounds.Max.y), Math.Abs(bounds.Max.z)));
++                // (2^95: the coordinates relative to a point in reach stay below 2^100, where MathUtil.TriSolidAngle starts to rescale)
++                if (runs.MaxCoordinate <= 3.9614081257132169e28 && fast_winding_flat != null && fast_winding_flat_padded == fast_winding_pads_boxes()) {
++                    var nodes = new List<Node>();
++                    var fars = new List<Far>();
++                    int triangles = 0;
++                    var corners = new double[9][];
++                    for (int k = 0; k < 9; ++k)
++                        corners[k] = new double[triangles_end + 3];
++                    add_winding_run(root_index, 0, runs, nodes, fars, corners, ref triangles);
++                    for (int k = 0; k < 9; ++k)
++                        Array.Resize(ref corners[k], triangles + 3);
++                    runs.Corners = corners;
++                    runs.Fars = fars.ToArray();
++                    runs.Nodes = nodes.ToArray();
++                }
++                winding_runs = runs;
++                return runs;
++            }
++        }
++
++        void add_winding_run(int iBox, int additions, WindingRuns runs, List<Node> nodes, List<Far> fars, double[][] corners, ref int triangles)
++        {
++            int me = nodes.Count;
++            FWFlatBox flat = fast_winding_flat[iBox];
++            var n = new Node { CX = flat.CX, CY = flat.CY, CZ = flat.CZ, Low = double.PositiveInfinity, High = double.PositiveInfinity, Start = -1, End = -1, Box = iBox };
++            var f = new Far { MinX = flat.MinX, MinY = flat.MinY, MinZ = flat.MinZ, MaxX = flat.MaxX, MaxY = flat.MaxY, MaxZ = flat.MaxZ };
++            if (flat.Cached) {       // (never the root)
++                double near = FWNBeta * flat.R, reach = near + 3.552713678800501e-15 * 9 * runs.MaxCoordinate;
++                n.Low = near * near * (1 - 1e-12);
++                n.High = Math.Max(reach * reach * (1 + 1e-12), SmallestDistance);
++                Vector3d o = FastWindingCache[iBox].Order1Vec;
++                Matrix3d m = FastWindingCache[iBox].Order2Mat;
++                f.X = o.x; f.Y = o.y; f.Z = o.z;
++                f.XX = m.Row0.x; f.YY = m.Row1.y; f.ZZ = m.Row2.z;
++                f.XY = m.Row0.y + m.Row1.x; f.XZ = m.Row0.z + m.Row2.x; f.YZ = m.Row1.z + m.Row2.y;
++                f.Trace = f.XX + f.YY + f.ZZ;
++                double sum = m.Row0.Abs.Dot(Vector3d.One) + m.Row1.Abs.Dot(Vector3d.One) + m.Row2.Abs.Dot(Vector3d.One);
++                f.Largest = (o.Length == 0 ? 0 : o.Length / (near * near)) + (sum == 0 ? 0 : 4 * sum / (near * near * near));
++            }
++            int idx = fast_winding_flat_to_index[iBox];
++            int[] list = fast_winding_flat_index_list;
++            nodes.Add(n);
++            fars.Add(f);
++            if (idx < triangles_end) {
++                n.Start = triangles;
++                for (int i = 1; i <= list[idx]; ++i, ++triangles)
++                    for (int v = 0; v < 3; ++v) {
++                        Vector3d q = fast_winding_leaf_vertices[3 * (idx + i) + v];
++                        corners[3 * v][triangles] = q.x;
++                        corners[3 * v + 1][triangles] = q.y;
++                        corners[3 * v + 2][triangles] = q.z;
++                    }
++                n.End = triangles;
++                runs.Additions = Math.Max(runs.Additions, additions + list[idx]);
++            } else if (list[idx] < 0) {
++                add_winding_run(-list[idx] - 1, additions + 1, runs, nodes, fars, corners, ref triangles);
++            } else {
++                add_winding_run(list[idx] - 1, additions + 2, runs, nodes, fars, corners, ref triangles);
++                add_winding_run(list[idx + 1] - 1, additions + 2, runs, nodes, fars, corners, ref triangles);
++            }
++            n.Skip = nodes.Count;
++            nodes[me] = n;
++        }
++#endif
++    }
++}
+diff --git a/spatial/FastWindingLeafKernel.cs b/spatial/FastWindingLeafKernel.cs
+index 2c1349326..5b5c12f34 100644
+--- a/spatial/FastWindingLeafKernel.cs
++++ b/spatial/FastWindingLeafKernel.cs
+@@ -1,6 +1,7 @@
+ // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+ using System;
+ #if NET8_0_OR_GREATER
++using System.Runtime.InteropServices;
+ using System.Runtime.Intrinsics;
+ #endif
+ 
+@@ -89,6 +90,73 @@ namespace g3
+             if (n > 3) sum += term.GetElement(3);
+             return true;
+         }
++
++        /// <summary>
++        /// the product of the complex numbers (bottom, top) of many triangles, in four lanes: its angle, with the full turns, is the sum of their angles, half the solid angles
++        /// (docs/design/FAST_WINDING_DECISIONS.md)
++        /// </summary>
++        internal struct Product
++        {
++            public Vector256<double> Re, Im, Count, Bad;
++            public static Product One()
++            {
++                return new Product { Re = Vector256.Create(1.0), Im = Vector256<double>.Zero, Count = Vector256<double>.Zero, Bad = Vector256<double>.Zero };
++            }
++            /// <summary> a term that this sum can't take as MathUtil.TriSolidAngle does: the point lies on the triangle, or the numbers are too small </summary>
++            public bool IsBad { get { return Vector256.EqualsAll(Bad.AsInt64(), Vector256<long>.Zero) == false; } }
++            /// <summary> the sum of the terms, in turns of the solid angle (4 pi) </summary>
++            public double Turns()
++            {
++                double angle = 0;
++                for (int k = 0; k < 4; ++k)
++                    angle += CoreMathPort.CoreMath.Atan2(Im.GetElement(k), Re.GetElement(k)) + 2 * Math.PI * Count.GetElement(k);
++                return angle / (2 * Math.PI);
++            }
++        }
++
++        /// <summary> multiplies z by the numbers of the triangles start .. end - 1; corners: as DMeshAABBTree3.WindingRuns has them </summary>
++        internal static void Multiply(double[][] corners, int start, int end, ref Vector3d p, ref Product z)
++        {
++            Vector256<double> px = Vector256.Create(p.x), py = Vector256.Create(p.y), pz = Vector256.Create(p.z);
++            Vector256<double> zero = Vector256<double>.Zero, one = Vector256.Create(1.0), tiny = Vector256.Create(1e-87), small = Vector256.Create(1e-250);
++            ref double Ax = ref MemoryMarshal.GetArrayDataReference(corners[0]), Ay = ref MemoryMarshal.GetArrayDataReference(corners[1]), Az = ref MemoryMarshal.GetArrayDataReference(corners[2]);
++            ref double Bx = ref MemoryMarshal.GetArrayDataReference(corners[3]), By = ref MemoryMarshal.GetArrayDataReference(corners[4]), Bz = ref MemoryMarshal.GetArrayDataReference(corners[5]);
++            ref double Cx = ref MemoryMarshal.GetArrayDataReference(corners[6]), Cy = ref MemoryMarshal.GetArrayDataReference(corners[7]), Cz = ref MemoryMarshal.GetArrayDataReference(corners[8]);
++            Vector256<double> zre = z.Re, zim = z.Im, count = z.Count, bad = z.Bad;
++            for (int s = start; s < end; s += 4) {
++                nuint o = (nuint)s;
++                Vector256<double> ax = Vector256.LoadUnsafe(ref Ax, o) - px, ay = Vector256.LoadUnsafe(ref Ay, o) - py, az = Vector256.LoadUnsafe(ref Az, o) - pz;
++                Vector256<double> bx = Vector256.LoadUnsafe(ref Bx, o) - px, by = Vector256.LoadUnsafe(ref By, o) - py, bz = Vector256.LoadUnsafe(ref Bz, o) - pz;
++                Vector256<double> cx = Vector256.LoadUnsafe(ref Cx, o) - px, cy = Vector256.LoadUnsafe(ref Cy, o) - py, cz = Vector256.LoadUnsafe(ref Cz, o) - pz;
++                // (the operations of MathUtil.TriSolidAngle in its order: re and im are its bottom and top bit for bit)
++                Vector256<double> la = Vector256.Sqrt(ax * ax + ay * ay + az * az), lb = Vector256.Sqrt(bx * bx + by * by + bz * bz), lc = Vector256.Sqrt(cx * cx + cy * cy + cz * cz);
++                Vector256<double> all = la * lb * lc;
++                Vector256<double> re = all + (ax * bx + ay * by + az * bz) * lc + (bx * cx + by * cy + bz * cz) * la + (cx * ax + cy * ay + cz * az) * lb;
++                Vector256<double> im = ax * (by * cz - cy * bz) - ay * (bx * cz - cx * bz) + az * (bx * cy - cx * by);
++                if (end - s < 4) {
++                    Vector256<double> used = Vector256.LessThan(Vector256.Create(0.0, 1.0, 2.0, 3.0), Vector256.Create((double)(end - s)));
++                    all = Vector256.ConditionalSelect(used, all, one);
++                    re = Vector256.ConditionalSelect(used, re, one);
++                    im = Vector256.ConditionalSelect(used, im, zero);
++                }
++                // (- 0 + 0 is 0: the angle of a negative number is pi here, never - pi)
++                Vector256<double> r = zre * re - zim * im, i = zre * im + zim * re + zero;
++                Vector256<double> flat = Vector256.Equals(im, zero);
++                bad |= Vector256.LessThan(all, tiny) | (flat & Vector256.LessThanOrEqual(re, zero)) | Vector256.AndNot(Vector256.Equals(i, zero), flat & Vector256.Equals(zim, zero));
++                Vector256<double> up = Vector256.GreaterThanOrEqual(zim, zero) & Vector256.GreaterThanOrEqual(im, zero) & Vector256.LessThan(i, zero);
++                Vector256<double> down = Vector256.LessThan(zim, zero) & Vector256.LessThan(im, zero) & Vector256.GreaterThanOrEqual(i, zero);
++                count = count + (up & one) - (down & one);
++                Vector256<double> size = Vector256.Abs(r) + Vector256.Abs(i), f = one / size;
++                // (given up: a product so small that f could overflow, and an imaginary part that isn't 0 but could become it, with the wrong sign, when it is scaled)
++                bad |= Vector256.LessThan(size, small) | Vector256.AndNot(Vector256.LessThan(Vector256.Abs(i), small * size), Vector256.Equals(i, zero));
++                zre = r * f;
++                zim = i * f;
++            }
++            z.Re = zre;
++            z.Im = zim;
++            z.Count = count;
++            z.Bad = bad;
++        }
+ #endif
+     }
+ }

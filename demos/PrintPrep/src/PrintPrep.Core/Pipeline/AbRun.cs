@@ -1,0 +1,36 @@
+#nullable disable
+using System.Diagnostics;using g3;using gs;
+namespace PrintPrep.Core.Pipeline;
+/// <summary>Measurement only, not for merging: one repair in its own process, or master and the four changes in turn.</summary>
+public static class AbRun {
+ static Vector3d[] dirs=Enumerable.Range(0,64).Select(k=>{double z=1-2*(k+.5)/64,f=k*2.39996323,r=Math.Sqrt(1-z*z);return new Vector3d(r*Math.Cos(f),r*Math.Sin(f),z);}).ToArray();
+ static double Dist(DMeshAABBTree3 t,Vector3d p){t.FindNearestTriangle(p,out double d);return Math.Sqrt(d);}
+ static Vector3d[] Sample(DMesh3 g,int N,int seed){ var rnd=new Random(seed); var tids=g.TriangleIndices().ToArray(); var cum=new double[tids.Length]; double s=0; for(int i=0;i<tids.Length;i++){double x=g.GetTriArea(tids[i]); s+=x>0?x:0;cum[i]=s;} var p=new Vector3d[N]; for(int i=0;i<N;i++){int k=Array.BinarySearch(cum,rnd.NextDouble()*s); if(k<0)k=~k;k=Math.Min(k,tids.Length-1); Vector3d A=default,B=default,C=default;g.GetTriVertices(tids[k],ref A,ref B,ref C); double u=rnd.NextDouble(),v=rnd.NextDouble(); if(u+v>1){u=1-u;v=1-v;} p[i]=A+u*(B-A)+v*(C-A);} return p; }
+ static bool[] Visible(DMeshAABBTree3 T,Vector3d[] p,double e){ var v=new bool[p.Length]; Parallel.For(0,p.Length,i=>{ foreach(var d in dirs) if(T.FindNearestHitTriangle(new Ray3d(p[i]+e*d,d))==DMesh3.InvalidID){v[i]=true;break;} }); return v; }
+ // args: file, name, judge (0 or 1)
+ public static int Child(string[] a){ string nm=a[1]; LoadResult load=RepairPipeline.LoadMesh(a[0]); if(!load.Ok){Console.WriteLine($"ab| {nm} RUN unreadable");return 0;}
+  DMesh3 g=load.Mesh; MeshRobustRepair r=null; var clock=Stopwatch.StartNew(); var cpu=Process.GetCurrentProcess().TotalProcessorTime;
+  RepairResult x=RepairPipeline.Repair(g,()=>clock.Elapsed.TotalSeconds>300,true,m=>r=m); double used=(Process.GetCurrentProcess().TotalProcessorTime-cpu).TotalSeconds;
+  ulong hash=14695981039346656037; if(x.Mesh!=null){ foreach(int v in x.Mesh.VertexIndices()){var q=x.Mesh.GetVertex(v);for(int k=0;k<3;++k)hash=(hash^(ulong)BitConverter.DoubleToInt64Bits(q[k]))*1099511628211;} foreach(int t in x.Mesh.TriangleIndices()){var q=x.Mesh.GetTriangle(t);for(int k=0;k<3;++k)hash=(hash^(ulong)q[k])*1099511628211;} }
+  string core=string.Join(" ",r.PhaseMilliseconds.OrderByDescending(y=>y.Value).Take(5).Select(y=>$"{y.Key}:{y.Value/1000.0:F1}"));
+  Console.WriteLine($"ab| {nm} RUN wall {x.ElapsedSeconds:F2} cpu {used:F2} in {g.TriangleCount} path {x.ResultPath} applied {x.Applied} cancelled {x.Cancelled} exception {(x.ExceptionMessage==null?"no":"yes")} losses [{r.ResultLosses}] lost {r.LostSurfaceShare:F5} hollows {x.HollowSpacesFilled} out {x.OutputTriangles} hash {hash:x} clean '{x.NotCleanReason}' reason '{x.ResultReason}' | {core}"); Console.Out.Flush();
+  if(a[2]=="1"&&!x.Cancelled&&x.Mesh!=null&&x.Mesh.TriangleCount>0)Judge(g,r,x.Applied,nm); return 0; }
+ static void Judge(DMesh3 g,MeshRobustRepair r,bool ok,string nm){ var b=g.CachedBounds; double D=b.DiagonalLength;
+  var G=new DMeshAABBTree3(g,true); G.FastWindingNumber(b.Center); var T=new DMeshAABBTree3(r.Mesh,true); T.FastWindingNumber(b.Center);
+  int N=20000; var p=Sample(g,N,7); var vis=Visible(G,p,1e-6*D); int V=vis.Count(x=>x); var dl=new double[N]; Parallel.For(0,N,i=>dl[i]=Dist(T,p[i]));
+  var outs=new bool[N]; Parallel.For(0,N,i=>outs[i]=vis[i]&&dl[i]>1e-3*D&&!(T.FastWindingNumber(p[i])>0.5)); double lo=outs.Count(x=>x)/(double)Math.Max(1,V), lof=Enumerable.Range(0,N).Count(i=>outs[i]&&dl[i]>5e-3*D)/(double)Math.Max(1,V); double lostV=Enumerable.Range(0,N).Count(i=>vis[i]&&dl[i]>1e-3*D)/(double)Math.Max(1,V), lostA=dl.Count(x=>x>1e-3*D)/(double)N, lost5=Enumerable.Range(0,N).Count(i=>vis[i]&&dl[i]>5e-3*D)/(double)Math.Max(1,V);
+  var q=Sample(r.Mesh,N,8); var vr=Visible(T,q,1e-6*D); int VR=vr.Count(x=>x); var da=new double[N]; Parallel.For(0,N,i=>da[i]=Dist(G,q[i])); double add=Enumerable.Range(0,N).Count(i=>vr[i]&&da[i]>5e-3*D)/(double)Math.Max(1,VR);
+  int Q=30000; var rnd=new Random(9); var c=new Vector3d[Q]; for(int i=0;i<Q;i++)c[i]=b.Min+new Vector3d(rnd.NextDouble()*b.Width,rnd.NextDouble()*b.Height,rnd.NextDouble()*b.Depth); int S=0,M=0,F=0;
+  Parallel.For(0,Q,i=>{ double wn=Math.Abs(G.FastWindingNumber(c[i])); bool sol=false; if(wn>=0.75){int h=dirs.Count(d=>G.FindNearestHitTriangle(new Ray3d(c[i],d))!=DMesh3.InvalidID); sol=h>=58;} bool res=T.FastWindingNumber(c[i])>0.5; if(sol){System.Threading.Interlocked.Increment(ref S); if(!res)System.Threading.Interlocked.Increment(ref M);} else if(res&&wn<0.5&&Dist(G,c[i])>5e-3*D)System.Threading.Interlocked.Increment(ref F); });
+  double miss=S<200?double.NaN:M/(double)S, fill=S<200?double.NaN:F/(double)S; string kind=lof>.01||miss>.05||fill>.05?"WRONG":lo>.01?"COARSE":add>.03?"CLOSED":"RIGHT";
+  { Func<double[],double,double> pc=(z,x)=>{var o=z.OrderBy(y=>y).ToArray(); return o.Length==0?0:o[(int)(x*(o.Length-1))]/D*1e4;}; var A=dl.Where((z,i)=>vis[i]).ToArray(); var B=da.Where((z,i)=>vr[i]).ToArray(); var va=MeshMeasurements.VolumeArea(r.Mesh,r.Mesh.TriangleIndices(),r.Mesh.GetVertex);
+  Console.WriteLine($"ab| {nm} DIST (1e-4 of the diagonal) input to result mean {A.Average()/D*1e4:F2} p95 {pc(A,.95):F2} p99 {pc(A,.99):F2} max {pc(A,1):F1} | result to input mean {B.Average()/D*1e4:F2} p95 {pc(B,.95):F2} p99 {pc(B,.99):F2} max {pc(B,1):F1} | volume {va.x/(D*D*D):E4} area {va.y/(D*D):F4} tris {r.Mesh.TriangleCount} clean '{MeshRobustRepair.NotCleanReason(r.Mesh)}'"); }
+  Console.WriteLine($"ab| {nm} VERDICT {(ok?"ok":"REFUSED")} {kind} {(r.ResultLosses.ToString()=="None"?"unmarked":"marked")} lost outside {lo:P2} (far {lof:P2}) visible lost {lostV:P2} all lost {lostA:P2} added {add:P2} solid pts {S} missing {miss:P1} filled {fill:P1}"); }
+ static string Run(string dll,string file,string nm,bool judge){ var p=new Process(); p.StartInfo=new ProcessStartInfo("dotnet"){RedirectStandardOutput=true,RedirectStandardError=true,UseShellExecute=false}; foreach(string s in new[]{dll,"ab-child",file,nm,judge?"1":"0"})p.StartInfo.ArgumentList.Add(s);
+  var o=new System.Text.StringBuilder(); p.OutputDataReceived+=(_,e)=>{if(e.Data!=null&&e.Data.StartsWith("ab| "))lock(o)o.AppendLine(e.Data);}; p.ErrorDataReceived+=(_,_)=>{}; p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine();
+  if(!p.WaitForExit(700_000)){p.Kill(true);p.WaitForExit();lock(o)o.AppendLine($"ab| {nm} KILLED");} else {p.WaitForExit(); if(p.ExitCode!=0)lock(o)o.AppendLine($"ab| {nm} EXIT {p.ExitCode}");} lock(o)return o.ToString(); }
+ static string Key(string s){ int i=s.IndexOf("hash "); return i<0?s:s.Substring(i,20); }
+ // master, four, four, master; the last two also judge the shape where the first two differ
+ public static void Compare(string file){ string nm=Path.GetFileNameWithoutExtension(file), old=Path.Combine(Path.GetTempPath(),"ab_master/demos/PrintPrep/src/PrintPrep.Cli/bin/Release/net10.0/PrintPrep.Cli.dll"), now=Path.Combine(AppContext.BaseDirectory,"PrintPrep.Cli.dll"); string[] res=new string[4]; bool[] four={false,true,true,false};
+  for(int i=0;i<4;++i){ bool judge=i>=2&&Key(res[0])!=Key(res[1]); res[i]=Run(four[i]?now:old,file,nm,judge); foreach(string l in res[i].Split('\n',StringSplitOptions.RemoveEmptyEntries))Console.WriteLine(l.TrimEnd().Replace("ab| ",$"ab| {(four[i]?"four":"master")} {i} ")); Console.Out.Flush(); } }
+}

@@ -30,6 +30,7 @@ public static class Stage2Runner
         };
 
         var totalSw = Stopwatch.StartNew();
+        AbRun.Compare(meshPath);   // measurement only
         LoadResult load = RepairPipeline.LoadMesh(meshPath);
         if (!load.Ok || load.Mesh == null)
         {

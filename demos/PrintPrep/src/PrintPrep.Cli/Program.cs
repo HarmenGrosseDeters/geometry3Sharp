@@ -10,6 +10,8 @@ using PrintPrep.Core.Reporting;
 using PrintPrep.Core.Slicing;
 
 string command = args.Length > 0 ? args[0].ToLowerInvariant() : "canary";
+if (command == "ab-child") return AbRun.Child(args[1..]);
+if (command == "ab") { AbRun.Compare(args[1]); return 0; }
 if (command == "prepare") return PrepareCommand.Run(args[1..], Console.Out, Console.Error);   // the tool itself: needs no registered run
 if (command == "compare") return CompareCommand.Run(args[1..], Console.Out, Console.Error);
 string? manifestPath = GetArg(args, "--manifest") ?? PreregistrationConfig.FindDefaultPath();
