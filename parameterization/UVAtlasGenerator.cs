@@ -441,14 +441,13 @@ namespace g3
             return sub;
         }
 
-        // cut the region into a disc, flatten with BFF (LSCM if BFF fails)
         // the regions flattened side by side (each on its own copy of the triangles; the mesh is only read). The charts,
         // and Error where a cut fails, are those of one region after the other
         Chart[] flattenAll(List<List<int>> regions)
         {
             var result = new Chart[regions.Count];
             var errors = new string[regions.Count];
-            gParallel.ForIndex(regions.Count, k => {
+            gParallel.ForRange(regions.Count, k => {
                 Chart c = flattenDisc(regions[k], out errors[k]);
                 // BFF is conformal; where it folds (eg at sliver triangles) the flip-free SLIM may be good enough
                 if (c != null && !c.Injective) {
@@ -463,6 +462,7 @@ namespace g3
             return result;
         }
 
+        // cut the region into a disc, flatten with BFF (LSCM if BFF fails)
         Chart flattenDisc(IList<int> tris, out string error)
         {
             error = null;
