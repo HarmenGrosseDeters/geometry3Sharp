@@ -292,6 +292,76 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); AssertSameTets(Run(plate, 0).Result, tm.Result); Assert.True(tm.Fidelity.VolumeError > 0.05); Assert.Equal(1, tm.Counts["fidelity_retries"]); Assert.Equal(40, tm.RelativeAlpha); Assert.Equal(600, tm.RelativeOffset);
         }
 
+        // asked by the exact check itself (the only cancel of the judging)
+        static bool AskedByTheCheck() { string s = new System.Diagnostics.StackTrace().ToString(); return s.Contains("MeasureVolumesExactly") || s.Contains("Cancellable"); }
+
+        // the exact check of a large input takes seconds: a cancel stops it, before it starts and while a boolean runs
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void CancelledDuringTheExactCheck_IsCancelled(int at)
+        {
+            DMesh3 m = CubeWithTurnedTriangles(); if (at > 1) for (int k = 0; k < 4; ++k) MeshRefine(m);
+            int asked = 0; int thread = Environment.CurrentManagedThreadId; bool sameThread = true;
+            void set(MeshTetrahedralization t) { t.RelativeAlpha = 20; t.FidelityRetries = 2; t.Improve = false; }
+            MeshTetrahedralization tm = Run(m, 0.05, t => { set(t); t.CancelF = () => { sameThread &= Environment.CurrentManagedThreadId == thread; return t.Result != null && AskedByTheCheck() && ++asked >= at; }; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); Assert.Equal(at, asked); Assert.True(sameThread);
+            // the try stays, with the numbers of the samples, and no finer one starts
+            AssertSameTets(Run(m, 0, set).Result, tm.Result); Assert.True(tm.Fidelity.VolumeBySamples); Assert.False(tm.Counts.ContainsKey("fidelity_retries"));
+        }
+
+        // both sides are joined, one is cut with the tets: three booleans, and each of them asks (a slow one more than once)
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void EveryBooleanOfTheExactVolumesAsks(int at)
+        {
+            int asked = 0; var f = new TetMeshFidelity(); Assert.False(f.MeasureVolumesExactly(BoxTets(1, 1, 1), Box(new Vector3d(1, 1, 2)), () => ++asked >= at));
+            Assert.Equal(at, asked); Assert.True(double.IsNaN(f.VolumeError));
+        }
+
+        [Fact]
+        public void ACancelledBoolean_StopsAtOnce()
+        {
+            DMesh3 a = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 60 }.Generate().MakeDMesh(), b = new DMesh3(a); MeshTransforms.Translate(b, 0.3, 0.2, 0.1);
+            ExactMeshBoolean op() { return new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Intersection); }
+            ExactMeshBoolean plain = op(), never = op(), stopped = op(), before = op(); Assert.True(plain.Compute());
+            Assert.True(TetMeshFidelity.ComputeCancellable(never, () => false, out bool done)); Assert.True(done); Assert.Equal(plain.Result.Vertices(), never.Result.Vertices()); Assert.Equal(plain.Result.Triangles(), never.Result.Triangles());
+            int asked = 0; Assert.False(TetMeshFidelity.ComputeCancellable(stopped, () => ++asked > 1, out done)); Assert.False(done); Assert.Equal(2, asked);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, stopped.Status); Assert.Null(stopped.Result);
+            // cancelled before the start: it does not run at all
+            Assert.False(TetMeshFidelity.ComputeCancellable(before, () => true, out done)); Assert.False(done); Assert.Null(before.Result); Assert.NotEqual(ExactMeshBoolean.BooleanStatus.Cancelled, before.Status);
+            // an exception of the cancel function stops it too
+            var thrown = op(); asked = 0; Assert.Throws<TimeoutException>(() => TetMeshFidelity.ComputeCancellable(thrown, () => ++asked > 1 ? throw new TimeoutException() : false, out _));
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, thrown.Status);
+        }
+
+        static void MeshRefine(DMesh3 m) { foreach (int e in new System.Collections.Generic.List<int>(m.EdgeIndices())) m.SplitEdge(e, out _); }
+
+        [Fact]
+        public void CancelledDuringTheExactCheckOfAFinerTry_KeepsTheBestTry()
+        {
+            // the first try is measured exactly and misses, the cancel comes in the check of the second
+            DMesh3 m = CubeWithTurnedTriangles(); bool second = false; MeshTetrahedralization op = null;
+            void set(MeshTetrahedralization t) { t.RelativeAlpha = 8; t.RelativeOffset = 40; t.Improve = false; op = t; }
+            MeshTetrahedralization first = Run(m, 0, set);
+            MeshTetrahedralization tm = Run(m, 0.05, t => { set(t); t.CancelF = () => { second |= op.RelativeAlpha > 8; return second && op.Result != null && AskedByTheCheck(); }; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); AssertSameTets(first.Result, tm.Result);
+            Assert.Equal(1, tm.Counts["fidelity_retries"]); Assert.Equal(8, tm.RelativeAlpha); Assert.False(tm.Fidelity.VolumeBySamples); Assert.True(tm.Fidelity.VolumeError > 0.05);
+        }
+
+        [Fact]
+        public void ACancelFunctionThatNeverCancels_ChangesNothing()
+        {
+            DMesh3 m = CubeWithTurnedTriangles();
+            void set(MeshTetrahedralization t) { t.RelativeAlpha = 20; t.FidelityRetries = 0; t.Improve = false; }
+            MeshTetrahedralization without = Run(m, 0.05, set), with = Run(m, 0.05, t => { set(t); t.CancelF = () => false; });
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, with.Status); AssertSameTets(without.Result, with.Result); Assert.Equal(without.Fidelity.VolumeError, with.Fidelity.VolumeError);
+            // an exception of the cancel function reaches the caller
+            Assert.Throws<TimeoutException>(() => Run(m, 0.05, t => { set(t); t.CancelF = () => t.Result != null && AskedByTheCheck() ? throw new TimeoutException() : false; }));
+        }
+
         // a plate with a through hole, narrower than the default alpha, whose volume is small
         static DMesh3 Drilled(double hole, double shift = 0)
         {
