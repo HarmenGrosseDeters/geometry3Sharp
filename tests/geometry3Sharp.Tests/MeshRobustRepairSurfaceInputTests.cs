@@ -7,7 +7,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> MeshRobustRepair.WrapSurfaceInputs (#3248): a file that is mostly surfaces without thickness becomes a marked solid around them; every other file is repaired as without the option </summary>
+    /// <summary> MeshRobustRepair.WrapInput (#3248): a file that is mostly surfaces without thickness becomes a marked solid around them; every other file is repaired as without the option </summary>
     public class MeshRobustRepairSurfaceInputTests
     {
         static DMesh3 Box(Vector3d c, Vector3d half) { return new TrivialBox3Generator() { Box = new Box3d(c, half) }.Generate().MakeDMesh(); }
@@ -59,14 +59,22 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        // (alpha 1 % and offset 0.25 %, for the time of the tests; TheFineSetting_KeepsNarrowGapsOpen has the real ones)
+        static MeshRobustRepair Coarse(MeshRobustRepair r)
+        {
+            r.SurfaceWrapAlpha = 0.01;
+            r.SurfaceWrapOffset = 0.0025;
+            return r;
+        }
+
         static MeshRobustRepair Run(DMesh3 m, bool on = true, Action<MeshRobustRepair> configure = null)
         {
-            var r = new MeshRobustRepair(new DMesh3(m)) { WrapSurfaceInputs = on };
+            var r = new MeshRobustRepair(new DMesh3(m)) { WrapInput = on ? MeshRobustRepair.InputWraps.SurfaceFiles : MeshRobustRepair.InputWraps.None };
+            Coarse(r);
             configure?.Invoke(r);
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
             Assert.True(r.Mesh.IsClosed());
-            Assert.Equal(on, r.WrapSurfaceInputs);
             return r;
         }
 
@@ -167,7 +175,7 @@ namespace geometry3Sharp.Tests
         [MemberData(nameof(Solids), DisableDiscoveryEnumeration = true)]
         public void Solids_AreRepairedAsWithoutTheOption(string name, DMesh3 m)
         {
-            var on = new MeshRobustRepair(new DMesh3(m)) { WrapSurfaceInputs = true };
+            var on = Coarse(new MeshRobustRepair(new DMesh3(m)) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles });
             var off = new MeshRobustRepair(new DMesh3(m));
             Assert.Equal(off.Apply(), on.Apply());
             Assert.True(name != "" && Bits(off.Mesh) == Bits(on.Mesh));
@@ -202,7 +210,7 @@ namespace geometry3Sharp.Tests
             DMesh3 far = Wavy();
             MeshTransforms.Translate(far, new Vector3d(300, 0, 0));
             DMesh3 m = Plus(Wavy(), far);
-            var on = new MeshRobustRepair(new DMesh3(m)) { WrapSurfaceInputs = true };
+            var on = Coarse(new MeshRobustRepair(new DMesh3(m)) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles });
             var off = new MeshRobustRepair(new DMesh3(m));
             Assert.Equal(off.Apply(), on.Apply());
             Assert.InRange(on.SurfaceInputSolidShare, 0, 0.05);
@@ -272,7 +280,7 @@ namespace geometry3Sharp.Tests
         public void Cancelled_IsFalse()
         {
             int calls = 0;
-            var r = new MeshRobustRepair(Wavy()) { WrapSurfaceInputs = true, CancelF = () => ++calls > 0 };
+            var r = Coarse(new MeshRobustRepair(Wavy()) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles, CancelF = () => ++calls > 0 });
             Assert.False(r.Apply());
             Assert.False(Thickened(r));
             Assert.Equal(0, r.UsedSurfaceThickness);
@@ -284,11 +292,11 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 sheet = FlatSheets(0.015);
             int asked = 0;
-            Assert.True(new MeshRobustRepair(new DMesh3(sheet)) { WrapSurfaceInputs = true, CancelF = () => { System.Threading.Interlocked.Increment(ref asked); return false; } }.Apply());
+            Assert.True(Coarse(new MeshRobustRepair(new DMesh3(sheet)) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles, CancelF = () => { System.Threading.Interlocked.Increment(ref asked); return false; } }).Apply());
             int last = 0;
             foreach (int back in new[] { 0, 1, 2, 3, 4, 5, 8, 20 }) {
                 int calls = 0;
-                var r = new MeshRobustRepair(new DMesh3(sheet)) { WrapSurfaceInputs = true, CancelF = () => System.Threading.Interlocked.Increment(ref calls) >= asked - back };
+                var r = Coarse(new MeshRobustRepair(new DMesh3(sheet)) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles, CancelF = () => System.Threading.Interlocked.Increment(ref calls) >= asked - back });
                 bool ok = r.Apply();
                 last += ok ? 1 : 0;
                 Assert.Equal(ok, Thickened(r));
@@ -299,11 +307,11 @@ namespace geometry3Sharp.Tests
         }
 
         // two flat sheets of 1 x 1 side by side, the gap a share of the diagonal: alpha is a radius, so the gap closes up to twice alpha
-        static DMesh3 FlatSheets(double gap)
+        static DMesh3 FlatSheets(double gap, double width = 1)
         {
             var m = new DMesh3();
-            foreach (double x in new[] { 0, 1 + gap * Math.Sqrt(5) }) {
-                int a = m.AppendVertex(new Vector3d(x, 0, 0)), b = m.AppendVertex(new Vector3d(x + 1, 0, 0)), c = m.AppendVertex(new Vector3d(x + 1, 1, 0)), d = m.AppendVertex(new Vector3d(x, 1, 0));
+            foreach (double x in new[] { 0, 1 + gap * Math.Sqrt(4 + width * width) }) {
+                int a = m.AppendVertex(new Vector3d(x, 0, 0)), b = m.AppendVertex(new Vector3d(x + 1, 0, 0)), c = m.AppendVertex(new Vector3d(x + 1, width, 0)), d = m.AppendVertex(new Vector3d(x, width, 0));
                 m.AppendTriangle(a, b, c);
                 m.AppendTriangle(a, c, d);
             }
@@ -347,10 +355,205 @@ namespace geometry3Sharp.Tests
             Assert.DoesNotContain(r.PhaseMilliseconds.Keys, k => k.StartsWith("lost"));
         }
 
+        // four walls 1 thick around 10 x 10, a roof of two single sheets, no floor: mostly solid, and the repair loses the edges of the roof
+        static DMesh3 House(double x = 0)
+        {
+            var m = new DMesh3();
+            foreach (Vector3d[] b in new[] { new[] { new Vector3d(0, 0, 0), new Vector3d(10, 1, 5) }, new[] { new Vector3d(0, 9, 0), new Vector3d(10, 10, 5) },
+                                             new[] { new Vector3d(0, 1, 0), new Vector3d(1, 9, 5) }, new[] { new Vector3d(9, 1, 0), new Vector3d(10, 9, 5) } })
+                MeshEditor.Append(m, Box(0.5 * (b[0] + b[1]) + x * Vector3d.AxisX, 0.5 * (b[1] - b[0])));
+            foreach (double y in new[] { 0, 10 }) {
+                int a = m.AppendVertex(new Vector3d(x, y, 5)), b = m.AppendVertex(new Vector3d(x + 10, y, 5)), c = m.AppendVertex(new Vector3d(x + 10, 5, 8)), d = m.AppendVertex(new Vector3d(x, 5, 8));
+                m.AppendTriangle(a, y == 0 ? b : c, y == 0 ? c : b);
+                m.AppendTriangle(a, y == 0 ? c : d, y == 0 ? d : c);
+            }
+            return m;
+        }
+
+        static MeshRobustRepair Failures(DMesh3 m, MeshRobustRepair.InputWraps wraps = MeshRobustRepair.InputWraps.SurfaceFilesAndFailures)
+        {
+            return Coarse(new MeshRobustRepair(new DMesh3(m)) { WrapInput = wraps, MarkLostSurface = true });
+        }
+
+        // a repair whose stages keep only the first of two boxes, which the volume check refuses
+        static MeshRobustRepair Refused(DMesh3 m, MeshRobustRepair.InputWraps wraps = MeshRobustRepair.InputWraps.SurfaceFilesAndFailures)
+        {
+            MeshRobustRepair r = Failures(m, wraps);
+            r.RepairF = given => FirstBox();
+            r.MarkLostSurface = false;
+            r.PassThroughCleanParts = false;
+            r.NoCompletion = true;
+            r.ExactResolve = r.AlphaWrapFallback = false;
+            r.SolidifyResolution = 0;
+            r.MinVolumeIoU = 0.9;
+            r.MeasureResultVolumeIoU = true;
+            return r;
+        }
+        static DMesh3 FirstBox()
+        {
+            DMesh3 m = Box(Vector3d.Zero, Vector3d.One);
+            if (Volume(m) < 0)
+                m.ReverseOrientation();
+            return m;
+        }
+        static DMesh3 TwoBoxes(double x = 3)
+        {
+            DMesh3 m = Plus(Box(Vector3d.Zero, Vector3d.One), Box(new Vector3d(x, 0, 0), Vector3d.One));
+            if (Volume(m) < 0)
+                m.ReverseOrientation();
+            return m;
+        }
+
+        [Fact]
+        public void ARepairThatLosesSurface_IsReplacedByTheWrap()
+        {
+            DMesh3 house = House();
+            MeshRobustRepair off = Failures(house, MeshRobustRepair.InputWraps.None), files = Failures(house, MeshRobustRepair.InputWraps.SurfaceFiles), on = Failures(house);
+            on.MeasureLostArea = on.MeasureAddedSurface = true;
+            Assert.True(off.Apply() && files.Apply() && on.Apply());
+            Assert.Equal(MeshRobustRepair.Losses.OpenSurface, off.ResultLosses);
+            Assert.InRange(off.LostSurfaceShare, 0.01, 0.1);
+            Assert.Equal("", off.InputWrapReason);
+            // (the walls are solid, so it is no file of surfaces)
+            Assert.Equal(Bits(off.Mesh), Bits(files.Mesh));
+            Assert.Equal(off.ResultLosses, files.ResultLosses);
+
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+            Assert.Equal(MeshRobustRepair.InputWrapLostSurface, on.InputWrapReason);
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
+            Assert.True(on.UsedAlphaWrap && on.UsedSurfaceThickness > 0);
+            Assert.InRange(on.LostSurfaceShare, 0, 1e-3);
+            Assert.InRange(on.AddedSurfaceShare, 0, 0.01);          // (the grid closes floor and gables with false surface)
+            Assert.Equal(0, on.LostOutsideShare);
+            var solid = new DMeshAABBTree3(on.Mesh, true);
+            Assert.True(solid.WindingNumber(new Vector3d(5, 2.5, 6.5)) > 0.5, "the roof is there");
+            Assert.True(solid.WindingNumber(new Vector3d(5, 5, 3)) < 0.5, "the room is empty");
+            Assert.True(solid.WindingNumber(new Vector3d(5, .5, 3)) > 0.5, "the wall is full");
+        }
+
+        [Fact]
+        public void ARefusedRepair_IsReplacedByTheWrap_AndSaysWhy()
+        {
+            MeshRobustRepair off = Refused(TwoBoxes(), MeshRobustRepair.InputWraps.SurfaceFiles), on = Refused(TwoBoxes());
+            Assert.False(off.Apply());
+            Assert.NotEqual("", off.ResultReason);
+            Assert.Equal("", off.InputWrapReason);
+            Assert.True(on.Apply());
+            Assert.Equal("", on.ResultReason);
+            Assert.Equal(off.ResultReason, on.InputWrapReason);
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
+            Assert.True(double.IsNaN(on.ResultVolumeIoU));
+            Assert.Empty(on.LostParts);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+            Assert.InRange(Volume(on.Mesh), 16, 17);
+            // the setting is as the caller set it, and nothing stays for the next run
+            Assert.Equal(MeshRobustRepair.InputWraps.SurfaceFilesAndFailures, on.WrapInput);
+            string bits = Bits(on.Mesh);
+            on.Mesh = FirstBox();
+            Assert.True(on.Apply());
+            Assert.Equal("", on.InputWrapReason);
+            Assert.False(Thickened(on));
+            Assert.Equal(0, on.UsedSurfaceThickness);
+            on.Mesh = TwoBoxes();
+            Assert.True(on.Apply());
+            Assert.Equal(bits, Bits(on.Mesh));
+        }
+
+        [Fact]
+        public void ACleanRepair_StaysAsItIs()
+        {
+            foreach (object[] solid in Solids()) {
+                MeshRobustRepair off = Failures((DMesh3)solid[1], MeshRobustRepair.InputWraps.None), on = Failures((DMesh3)solid[1]);
+                Assert.True(off.Apply() && on.Apply());
+                Assert.Equal(off.ResultLosses == MeshRobustRepair.Losses.None, on.InputWrapReason == "");
+                if (off.ResultLosses == MeshRobustRepair.Losses.None)
+                    Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+            }
+        }
+
+        [Fact]
+        public void PartsFarApart_StayRefused()
+        {
+            MeshRobustRepair r = Refused(TwoBoxes(300));
+            Assert.False(r.Apply());
+            Assert.NotEqual("", r.ResultReason);
+            Assert.Equal("", r.InputWrapReason);
+            Assert.False(Thickened(r));
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void AReplacedRefusal_IsTheSameInEveryFrame(string frame)
+        {
+            Similarity f = Similarity.ByName(frame);
+            MeshRobustRepair r = Refused(TwoBoxes()), q = Refused(Moved(TwoBoxes(), f));
+            q.RepairF = given => Moved(FirstBox(), f);
+            Assert.True(r.Apply() && q.Apply(), q.ResultReason);
+            Assert.True(Thickened(r) && Thickened(q));
+            Assert.Equal(r.InputWrapReason.Split(' ')[0], q.InputWrapReason.Split(' ')[0]);
+            Assert.InRange(Volume(q.Mesh) / (f.Scale * f.Scale * f.Scale) / Volume(r.Mesh), 0.98, 1.02);
+            if (f == Similarity.Pow2Small || f == Similarity.Pow2Large)
+                Assert.Equal(Bits(r.Mesh, f.Scale), Bits(q.Mesh));
+        }
+
+        [Fact]
+        public void AReplacedRefusal_IsTheSameInSerial()
+        {
+            MeshRobustRepair p = Refused(TwoBoxes()), s = Refused(TwoBoxes());
+            Assert.True(p.Apply() && Thickened(p));
+            bool parallel = gParallel.SerialOnThisThread;
+            gParallel.SerialOnThisThread = true;
+            try {
+                Assert.True(s.Apply());
+            } finally {
+                gParallel.SerialOnThisThread = parallel;
+            }
+            Assert.Equal(Bits(p.Mesh), Bits(s.Mesh));
+        }
+
+        // a yes at any question: refused as without the option, or replaced with every output set
+        [Fact]
+        public void CancelledDuringTheWrap_TheRefusalStays()
+        {
+            int asked = 0;
+            MeshRobustRepair whole = Refused(TwoBoxes());
+            whole.CancelF = () => { System.Threading.Interlocked.Increment(ref asked); return false; };
+            Assert.True(whole.Apply() && Thickened(whole));
+            int refused = 0;
+            foreach (int back in new[] { 0, 1, 2, 3, 5, 20, 100 }) {
+                int calls = 0;
+                MeshRobustRepair r = Refused(TwoBoxes());
+                r.CancelF = () => System.Threading.Interlocked.Increment(ref calls) >= asked - back;
+                bool ok = r.Apply();
+                refused += ok ? 0 : 1;
+                Assert.Equal(ok, Thickened(r));
+                Assert.Equal(ok, r.InputWrapReason != "");
+                Assert.Equal(ok, r.ResultReason == "");
+            }
+            Assert.True(refused > 0, "no yes came during the wrap");
+        }
+
+        // alpha 1/300 as it is without the tests' coarser one: gaps up to 0.7 % of the diagonal close
+        [Theory]
+        [InlineData(0.005, 1)]
+        [InlineData(0.01, 2)]
+        public void TheFineSetting_KeepsNarrowGapsOpen(double gap, int parts)
+        {
+            DMesh3 m = FlatSheets(gap, 0.1);
+            var r = new MeshRobustRepair(new DMesh3(m)) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.InputWrapSurfaceFile, r.InputWrapReason);
+            Assert.Equal(1.0 / 3000, r.UsedSurfaceThickness / m.GetBounds().DiagonalLength, 6);
+            var components = new MeshConnectedComponents(r.Mesh);
+            components.FindConnectedT();
+            Assert.Equal(parts, components.Count);
+        }
+
         [Fact]
         public void TheExample_SaysTheThickness()
         {
-            DMesh3 m = g3.Examples.MeshRepairExample.RepairSurfaces(Wavy(), out double thickness);
+            DMesh3 m = g3.Examples.MeshRepairExample.RepairSurfaces(FlatSheets(0.05, 0.1), out double thickness);
             Assert.True(m.IsClosed() && thickness > 0);
             Assert.NotNull(g3.Examples.MeshRepairExample.RepairSurfaces(SphereWithHole(), out thickness));
             Assert.Equal(0, thickness);

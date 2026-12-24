@@ -545,7 +545,7 @@ namespace gs
             /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it)
             /// </summary>
             NarrowSpace = 32,
-            /// <summary> the file is mostly surfaces without thickness, and the result is a solid around them (only with WrapSurfaceInputs; see UsedSurfaceThickness) </summary>
+            /// <summary> the result is no repair but a solid around the surfaces of the file, with some thickness (only with WrapInput; see InputWrapReason and UsedSurfaceThickness) </summary>
             ThickenedSurface = 64
         }
         /// <summary> the known losses of the result of the last Apply() </summary>
@@ -1503,6 +1503,7 @@ namespace gs
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             SurfaceInputSolidShare = double.NaN;
             UsedSurfaceThickness = 0;
+            InputWrapReason = "";
             ResultLosses = Losses.None;
             LostParts = new LostPart[0];
             LostPartsSearched = false;
@@ -1887,7 +1888,7 @@ namespace gs
             c.MarkLostSurface = false;
             c.RepairLostSurface = false;
             c.MeasureAddedSurface = false;
-            c.WrapSurfaceInputs = false;
+            c.WrapInput = InputWraps.None;
             c.LostTriangleIds = new List<int>();
             c.ExactResolveSelfIntersections = new List<int>();
             c.ExactRoundingEdits = new List<Index2i>();
