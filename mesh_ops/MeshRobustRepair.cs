@@ -253,7 +253,8 @@ namespace gs
         /// a mesh with more self-intersecting pairs than ExactResolveMaxPairs gets the exact resolve after all if its arrangement has
         /// at most this many pieces and it has at most this many such pairs: the time of the resolve grows with the pieces (about 8 to
         /// 25 us each on 4 cores), and the same number of pairs can give a hundred times as many of them in one mesh as in another. The
-        /// pieces are known before most of that time is spent. 0 = not tried above ExactResolveMaxPairs
+        /// pieces are known before most of that time is spent. 0 = not tried above ExactResolveMaxPairs. MeshRobustRepairCompletion does not
+        /// use it: its own resolve keeps to the limit of the pairs
         /// </summary>
         public long ExactResolveMaxPieces = 0;
         /// <summary> last resort: alpha wrap the mesh if the solidify fails or its result is not clean </summary>
@@ -713,7 +714,7 @@ namespace gs
         public bool UsedExactResolve;
         /// <summary> why the exact resolve was not used ("" if it was or was not tried) </summary>
         public string ExactResolveReason = "";
-        /// <summary> resolves done by the exact stage (0 if not tried) </summary>
+        /// <summary> resolves started by the exact stage (0 if not tried); one that ExactResolveMaxPieces stopped counts, too </summary>
         public int ExactResolveRoundsUsed;
         /// <summary> diagnostic for tests: number of meshes whose Round-0 self-pairs came from the ExactResolveMaxPairs gate list </summary>
         internal int ExactResolvePrecomputedSelfPairsUsed;

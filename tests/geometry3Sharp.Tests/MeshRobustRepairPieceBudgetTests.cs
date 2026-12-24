@@ -72,6 +72,25 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AStoppedRun_LeavesTheWholeRepairAsWithoutTheOption()
+        {
+            DMesh3 m = MeshRobustRepairTests.OverlappingSpheres();
+            (int pairs, long pieces) = Size(m);
+            MeshRobustRepair without = Repair(m, 10, 0), stopped = Repair(m, 10, pieces - 1);
+            without.SkipSolidifyForTests = stopped.SkipSolidifyForTests = false;
+            Assert.True(without.Apply(), without.FallbackReason);
+            Assert.True(stopped.Apply(), stopped.FallbackReason);
+            Assert.False(stopped.UsedExactResolve);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(stopped.Mesh, true));
+            AssertSameBits(without.Mesh, stopped.Mesh);
+            Assert.Equal(without.ExactResolveReason, stopped.ExactResolveReason);
+            Assert.Equal(without.ResultLosses, stopped.ResultLosses);
+            // (the resolve was started: the only difference)
+            Assert.Equal(0, without.ExactResolveRoundsUsed);
+            Assert.True(stopped.ExactResolveRoundsUsed > 0);
+        }
+
+        [Fact]
         public void WithinTheLimitOfThePairs_TheBudgetIsNotAsked()
         {
             DMesh3 m = MeshRobustRepairTests.OverlappingSpheres();
