@@ -245,6 +245,21 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void PartThatSeesNoBone_StaysRigidAcrossAJoint()
+        {
+            // a long buckle over the joint: its two ends are nearest to different bones
+            var bar = Bar();
+            double joint = bar.Bones[0].P1.x;
+            var mesh = Join(bar.Mesh, Box(new Vector3d(joint - 1, -0.1, 0.6), new Vector3d(joint + 1.2, 0.1, 0.7)));
+            var skin = new MeshSkinWeights(mesh, bar.Bones) { ClosedMesh = mesh };
+            Assert.True(skin.Compute());
+            AssertWellFormed(skin);
+            var buckle = mesh.VertexIndices().Where(v => mesh.GetVertex(v).z > 0.55).ToList();
+            Assert.Equal(8, buckle.Count);
+            Assert.All(buckle, v => Assert.Equal(Row(skin, buckle[0]), Row(skin, v)));
+        }
+
+        [Fact]
         public void MoreThanFourBones_KeepTheStrongest()
         {
             // six equal bones side by side in one cube: many vertices are warmed by all of them
