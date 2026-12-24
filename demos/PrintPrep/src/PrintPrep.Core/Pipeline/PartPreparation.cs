@@ -50,6 +50,8 @@ public static class PartPreparation
             asIs = Judge(file, part);
             if (asIs.Printable) return Repaired(file, part, "Printable without a correction.");
             if (FlatCap.IsAllThatIsWrong(file, part, asIs)) return Repaired(file, part, "One flat side, the bottom, was missing in the file. It was closed, so the part is solid.");
+            if (WrapCorrection.OnlyHiddenIsGone(file, part, asIs, mmPerUnit: 1))
+                return Repaired(file, part, "Printable without a correction. Surface that was hidden inside the model is gone, and small spaces behind it may be filled. Nothing that can be seen from outside is missing.");
             problem = Explain(asIs.Reason);
             if (Thicken(file, part, asIs) is { Part: { } thick } t)
             {
@@ -135,7 +137,7 @@ public static class PartPreparation
             : null;
     }
 
-    private static string Wrapped(WrapCorrection.Result w) => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep. An open surface becomes a wall {Text(2 * WrapCorrection.DistanceMm)} mm thick."
+    internal static string Wrapped(WrapCorrection.Result w) => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep. An open surface becomes a wall {Text(2 * WrapCorrection.DistanceMm)} mm thick."
         + (w.Reason == "" ? "" : " What was hidden inside is gone: hollow spaces and inner surfaces are filled.");
 
     // centred over the origin, lowest point at z = 0. repair: SizeCorrection.Clean, or a stand-in for the tests

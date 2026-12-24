@@ -272,7 +272,12 @@ namespace g3
         {
             Vector3d V0 = Vector3d.Zero, V1 = Vector3d.Zero, V2 = Vector3d.Zero;
             mesh.GetTriVertices(ti, ref V0, ref V1, ref V2);
+            return TriDistanceSqr(ref V0, ref V1, ref V2, ref point);
+        }
 
+        // the same for the corners of a triangle
+        internal static double TriDistanceSqr(ref Vector3d V0, ref Vector3d V1, ref Vector3d V2, ref Vector3d point)
+        {
             Vector3d diff = V0 - point;
             Vector3d edge0 = V1 - V0;
             Vector3d edge1 = V2 - V0;

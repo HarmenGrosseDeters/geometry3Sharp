@@ -482,7 +482,7 @@ cores (minimum separation 0), 2.1 s (0.01).
 
 ### 10.6 Known limits
 
-- Separation is tested along the axes and two directions per box; contact fronts with a minimum separation that none of
+- (Solved in 10.16.) Separation is tested along the axes and two directions per box; contact fronts with a minimum separation that none of
   them follows (around edges and vertices) still need many boxes. The tightening budget then stops with a correct, looser
   `TimeOfImpact` (`NearContactTime - TimeOfImpact` shows by how much; on the sphere sweeps up to 0.02 for single pairs,
   the sweep's earliest time within 1e-4 of its near time).
@@ -737,6 +737,8 @@ Tests:
 
 ### 10.12 Narrow-phase pre-filter (#940, 2026-11-16)
 
+(Part 1, `RootDiscards` and `PreFilter`, was removed in 10.15; the shortcut inside `Solve` and part 2 remain.)
+
 Upper bound (#940, puffer-ball, serial, instrumented run with a timestamp around `Set` and `Solve` of each of the 24 953 688
 candidates; the timers cost about 0.05 µs per pair, so the shares are upper estimates): `Solve` took 18.9 s and the gathers of
 the pair's points 1.7 s. Of the pairs 24 876 991 end in `NoCollision` and only 76 697 in `Collision`; 23 861 384 (95.6 %) are
@@ -808,7 +810,7 @@ Tests:
   `TimeLimit`, `MaxIterations`; CollectAll on and off; one job and small jobs, batches and chunks; serial and parallel),
   `PreFilter_FaceContactKeepsEveryContact` (faces that meet at one time, a chunk of one pair, large `TimeTolerance`),
   `PreFilter_ParallelEqualsSerial` (serial order, backwards and permuted orders, repeated parallel runs: contacts, times, counts of
-  skipped and abandoned pairs), `PreFilter_Reuse`. The invariance (`SelfSweep_Invariance`, `Invariance` over `Similarity.All()`),
+  skipped and abandoned pairs), `PreFilter_Reuse`. (Replaced in 10.15 by `TimeOrder_*`.) The invariance (`SelfSweep_Invariance`, `Invariance` over `Similarity.All()`),
   `Jobs_ParallelEqualsSerial` and the sub-step tests run the pre-filter by default.
 - Mutants, killed: the discard comparison of one side, one time end of the corners, one of the clipped corners, the abandon test
   non-strict (`>=`), the dive test without the queue, no range check in `RootDiscards`, the bound from the time of impact instead
@@ -864,3 +866,90 @@ checks), and `LinearBezierTClip_SoundDeterministicReusableAndCutsIterations` (20
 `NormalSqHi`, each of the 4 `UpdateTClip` `.Lo`/`.Hi` rounding directions, disabling `t`-clipping, and the three `Solve`
 post-clip guards for `TimeLimit`, `heap[0].t0`, and re-queue `push(b)`).
 
+### 10.14 Start position (#3527, 2026-12-24)
+
+The pairs of the narrow phase (a vertex and a triangle, two edges) have a first contact when surfaces that are apart meet. If the
+surfaces already cross at t = 0, an edge passes through the inside of a triangle, and neither kind of pair need ever touch: a sweep
+of two overlapping parts returned `NoCollision`, or the time of a later contact.
+
+`Compute` now tests the start position first (`edges_through_triangles`): for every edge and triangle whose closed boxes at t = 0
+overlap, the ends of the edge must lie strictly on the two sides of the triangle's plane and the line must pass strictly
+inside, by five exact `ExactPredicates.Orient3d` signs. That is complete: two closed triangles with a common point have one on an edge
+of one of them. That edge crosses the other triangle strictly inside (found here), or the point lies on an edge or a corner of the
+other triangle, or one end of the edge lies in it. All these are a contact at t = 0 of a vertex and a triangle or of two edges,
+which the narrow phase reports. In the self sweep an edge and a triangle with a common vertex cannot cross strictly.
+
+A crossing is a contact of the kind `EdgeTriangle` with the times 0; the sweep's times are then 0 and the status is `Collision`.
+Such a start is a fact, so another pair's `IterationLimit` does not change the status. A part that starts wholly inside the other
+mesh's solid touches nothing; whether that counts depends on the use, so it is an option (`SolidParts`, default false, closed and
+oriented meshes only). When nothing touches at t = 0, every connected part is wholly inside or outside, and the exact winding number of
+one vertex decides.
+
+### 10.15 The first contact in the order of time (#3528, 2026-12-24)
+
+With `CollectAll = false` the sweep looked at every pair whose boxes over the whole step (or a quarter of it) overlap. For a way of
+many times the parts' size every box spans the way, so nearly all pairs are candidates: over 60 s for 2 x 11,000 triangles, of which
+one pair is the answer.
+
+**Boxes.** `MovingBoxTree` holds for each primitive and node its box at t = 0 and at t = 1. A point of a primitive at time t is
+(1 - t) p0 + t p1, so each coordinate lies between the same combinations of the two boxes' bounds. Two such boxes are apart on one side
+of an axis while a function that is linear in t is positive; the times at which all six are at most the padding are one
+interval, and `Meet` returns its start. No sub-steps are needed, and the interval does not get longer with the way.
+
+**Rounding.** `Meet` errs towards meeting: the times are widened by 2^-50 (two rounded operations each give at most 2^-53), quotients
+below 2^-1000 are taken as 0, or as 2^-1000 where an upper bound is needed. `SafePad` adds m 2^-44 (m the largest coordinate) and a
+factor 1 + 2^-48 for the subtractions.
+
+**Padding.** The search must not leave out a pair with a near contact before that time, or the result would depend on the order. By
+G3 the solver reports a near contact only within `MinSeparation` + 2 e + tolerance on every axis; the padding is that plus e. A pair
+that is found still has to pass the exact box test of the whole step (`StepBoxesMeet`), so parts a rounding unit apart stay
+`NoCollision`.
+
+**Search.** A heap holds pairs of nodes by the time at which they first meet (then the deeper one). The first part runs on one
+thread, for a fixed amount of work: when parts collide it usually ends there. What is left is split into fixed jobs that run in the
+order of time, in groups; the bound (the smallest `NearContactTime` so far) is updated between groups and between fixed chunks of
+pairs. `reduce` then uses the pairs that meet up to the final bound only. All of them have been solved, whatever the order, so the
+result is a function of the input. It equals that of the reduction over all pairs, field for field (tests, and 22 of 22 sweeps of
+three pairs of real models that do not start overlapping). One difference: a pair at the iteration limit whose boxes meet after the first
+contact no longer lowers `EarliestTimeOfImpact`.
+
+`CandidatePairs` counts the pairs this search looks at. The pre-filter of 10.12 (`RootDiscards`, `PreFilter`) is gone: the moving
+boxes leave out what it left out. Its second part, `AbandonAfter`, stays. (10.12 argued that pairs cannot be dropped by the bound,
+because a time of impact can lie before the boxes meet. The padding and the first box's cut in t, 10.13, take care of that.)
+`CollectAll = true` returns every pair, so it keeps the tree of 10.11 and its cost.
+
+**Not solved:** `CollectAll = true` over a way of many times the parts' size still has a number of pairs that grows with the square.
+
+Measured: `benchmarks/CcdBenchmark/README.md` ("First contact in the order of time").
+
+### 10.16 Minimum separation near tilted edges (#3526, 2026-12-24)
+
+With a minimum separation ms > 0 the contact set at a time t is the triangle (or the parallelogram of two edges) widened by the
+cube [-ms, ms]^3. Its facets are normal to the axes, to the triangle, and to the cross products of an edge and an axis. The solver
+tested the first two kinds. A point beside a tilted edge at a distance between ms and about 1.7 ms was therefore separated by none of
+them, and the boxes shrank to the size of ms: a million boxes for a miss, and times of impact up to 1e-3 early when
+`MaxTighteningIterations` ended the search.
+
+- `separated_by_edge_facets` adds the third kind (3 per edge, at the box's middle time), through `separated_along`, for which any
+  direction is valid; so no new bound is needed.
+- `touches_at`: once a near box is known, the solver looks for a contact half a `TimeTolerance` after the earliest box that is
+  left. At a fixed t the contact parameters are a convex polygon (F is affine in u and v); it is cut out in doubles, which proves
+  nothing. Its middle, rounded to multiples of 2^-40 (so that u + v <= 1 is exact), counts only if its values pass the test that
+  `evaluate` uses to discard, with the same corner evaluation (B1 holds for all doubles in [0, 1], or intervals). The point is then
+  within ms + 2 e, or ms + the interval's width, as G3 says. It only moves the near contact earlier, so G1 and G2 are not
+  touched.
+- `choose_split` halves t first once a near box is known.
+
+Everything is behind `ms > 0`; queries without a minimum separation are unchanged bit for bit. The three misses of #3526 take one box
+each and the hit 91 (before: about a million, and 1,115). In 33,000 random queries of ours (ms 1e-2 to 1e-13)
+no time of impact was more than 1e-6 before its near contact and none took more than 139 boxes (before: up to 85,630). That is no
+bound: when a point moves along a needle in the needle's own plane, the time can still be far too early (the review found a vertex
+against a face, ms 1.17e-9: time 0.615, near contact 0.99999977, 1,087 boxes; 135 of its 120,000 queries were more than 1e-6 early,
+before 4,206). The time is still a lower bound, and the near contact is real. Some false contacts are gone.
+
+Tests and mutants for 10.14 to 10.16: `MeshSweepCollisionOrderTests` (start positions against an integer test of every triangle pair; the
+search against all pairs; the moving boxes against exact positions) and `ContinuousCollisionTests.MinSeparation_*`, `NearPoint_*`. 43 mutants by
+hand: 30 killed (the review's 25 others are all killed; one, an overlapping start next to a pair at its iteration limit, needed a new test). The other 13 cannot change a result, or only the speed: the common-vertex test and the zero signs of `passes_through`,
+the two paddings of the search one at a time (either is enough; both together are killed), `!(t0 >= t1)`, the bound 0 of an
+overlapping start, the box time in `reduce` (implied by the cut in t), the `Min` in `solve_timed`, and four in `touches_at` that the
+cuts imply.

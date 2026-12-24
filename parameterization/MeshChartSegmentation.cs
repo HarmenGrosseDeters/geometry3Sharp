@@ -206,7 +206,10 @@ namespace g3
                 bool needMore = seeds.Count < minCharts || worstAngle > maxNormalAngleDeg;
                 if (saved == null && seeds.Count == saveAt)
                     saved = new State { Seeds = seeds.ToArray(), Normals = pN.ToArray(), Centers = pC.ToArray() };
-                bool canAdd = seeds.Count < maxCharts && !seeds.Contains(worst) && !(seeds.Count >= minCharts && worstAngle < 1e-6);
+                // a chart that minCharts asks for is seeded even where the worst triangle is a seed already (the only
+                // one that is no sliver, or a central one that also deviates most): at the farthest triangle then
+                bool forced = seeds.Count < Math.Min(minCharts, n);
+                bool canAdd = seeds.Count < maxCharts && (forced || !seeds.Contains(worst)) && !(seeds.Count >= minCharts && worstAngle < 1e-6);
                 if (!needMore || !canAdd) {
                     if (final) break;
                     final = true;     // converge, then check again
@@ -214,7 +217,7 @@ namespace g3
                 }
                 final = false;
                 // in a flat region the deviation is about the same everywhere: seed at the farthest triangle
-                if (worstAngle < 1e-3) {
+                if (worstAngle < 1e-3 || seeds.Contains(worst)) {
                     double far = -1;
                     for (int pass = 0; pass < 2 && far < 0; ++pass)
                         for (int t = 0; t < n; ++t) {
