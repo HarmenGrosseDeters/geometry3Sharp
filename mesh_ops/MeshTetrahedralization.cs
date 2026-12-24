@@ -34,12 +34,12 @@ namespace gs
     /// The refinement has a work bound (MaxTrialInsertionsPerWrapVertex): below a radius-edge bound of 2 termination is not proven, and near 1 it does
     /// not end in practice; the run then stops with status PointLimitReached and Targets says what was reached (TET_MESHING.md).
     ///
-    /// Enclosed cavities (#2081): the wrap sees the outer surface only, so a hollow solid (a closed inward shell inside an outward one) would be
+    /// Enclosed cavities: the wrap sees the outer surface only, so a hollow solid (a closed inward shell inside an outward one) would be
     /// filled; such an input is refused with TetStatus.CavityInput (Error names the components) unless FillEnclosedCavities is true. Meshing the
     /// cavity as a hole is a roadmap item (docs/roadmap/alpha-wrap-and-repair.md).
     ///
     /// Success says that the tets are valid and, by default, that their volume is within 5 % of the input's and its through holes and parts are there: Fidelity gives the volume drift and the distances of a result, and
-    /// MaxVolumeError, MaxRelativeDistance and RequireSameTopology set limits (#2964).
+    /// MaxVolumeError, MaxRelativeDistance and RequireSameTopology set limits.
     ///
     /// Deterministic (bit-identical across MaxThreads); relative parameters only, so scaling the input by 2^k gives the scaled result bit for bit.
     /// </summary>
@@ -83,13 +83,13 @@ namespace gs
         /// _edges (before the recovery). An input without creases above the angle gives the S1-R output. Targets says whether a crease below about 20 degrees
         /// kept every tet above the minimum dihedral angle (it cannot: tets at a crease are bounded by its angle).
         /// With the option the run uses a copy of Mesh in a canonical numbering (vertices by coordinates, triangles by ids), so the result depends only on the
-        /// geometry of Mesh, not on its vertex and triangle ids (the wrap and the recovery are chaotic in that order, #2442); Mesh itself is not changed.
+        /// geometry of Mesh, not on its vertex and triangle ids (the wrap and the recovery are chaotic in that order); Mesh itself is not changed.
         /// </summary>
         public double CreaseAngleDegrees = 0;
         /// <summary> (tests) the Steiner points the crease recovery may insert; negative = the default budget </summary>
         internal int CreaseSteinerLimit = -1;
         /// <summary>
-        /// radius-edge bound rho (> 2 for the termination argument without the floor). Not checked (#1786): NaN, 0 or a negative value
+        /// radius-edge bound rho (> 2 for the termination argument without the floor). Not checked: NaN, 0 or a negative value
         /// marks every tet bad, so the refinement runs until the work bound (PointLimitReached; with a size bound until MaxSteinerPoints)
         /// </summary>
         public double MaxRadiusEdgeRatio = 2;
@@ -281,13 +281,13 @@ namespace gs
         /// stage 2: boundary vertices may move by at most this many offsets from their place on the wrap (each move checked exactly:
         /// no input triangle in the swept region, no boundary self-intersection, all tets positive); 0 = the boundary is fixed.
         /// The result's boundary then lies within this band around the wrap surface, and strictly around the input. A band around the surface after peeling:
-        /// where PeelBoundarySlivers moved it inwards, single points can be further from the wrap by the height of the peeled slivers (measured: 29 mm for a band of 19 mm, #3204).
+        /// where PeelBoundarySlivers moved it inwards, single points can be further from the wrap by the height of the peeled slivers (measured: 29 mm for a band of 19 mm).
         /// </summary>
         public double BoundarySlideFactor = 0.5;
         /// <summary> stage 2: boundary moves only in the tangent plane of the vertex's boundary fan (measured: 39 of 40 instead of 40 of 40 on the subset) </summary>
         public bool BoundaryMovesTangentOnly = false;
         /// <summary>
-        /// the floor in units of the wrap's vertex separation min(Offset, Alpha - Offset). Not checked (#1786): NaN, 0 or a negative value
+        /// the floor in units of the wrap's vertex separation min(Offset, Alpha - Offset). Not checked: NaN, 0 or a negative value
         /// turns the floor off (the termination argument below a radius-edge bound of 2 needs it; the work bound still holds), +infinity
         /// refuses every insertion (Success without refinement)
         /// </summary>
@@ -319,7 +319,7 @@ namespace gs
             PointLimitReached = 2,
             Cancelled = 3,
             /// <summary>
-            /// the input has an enclosed cavity (#2081): a closed shell nested inside another with the opposite orientation (a hollow solid). The
+            /// the input has an enclosed cavity: a closed shell nested inside another with the opposite orientation (a hollow solid). The
             /// wrap would fill it (one boundary shell around the outer one), so it is refused unless FillEnclosedCavities is true; Error names the
             /// components, Result is null (the wrap does not run: Wrap is null, WrapStatus says nothing). Checked before the wrap on a finite
             /// input (non-finite coordinates stay the wrap's InvalidInput), so it takes precedence over the wrap's other refusals (eg an input
@@ -337,7 +337,7 @@ namespace gs
         }
 
         /// <summary>
-        /// the largest volume error of a Success as a fraction of the input's volume (default 0.05 = 5 %, owner 2026-12-22, #2964); 0, a negative value, NaN or infinity = no limit
+        /// the largest volume error of a Success as a fraction of the input's volume (default 0.05 = 5 %, owner 2026-12-22); 0, a negative value, NaN or infinity = no limit
         /// (with RequireSameTopology = false too: the first try as it is, and Success then says nothing about the input). The tets fill the alpha wrap, which fills everything narrower than alpha and adds an offset on
         /// every side: at the default alpha most CAD parts are above 5 %. Above the limit Compute() tries again with a finer wrap (FidelityRetries) and, if no
         /// try is below it, returns false with InputNotFollowed and the try with the smallest error in Result. The error is TetMeshFidelity.VolumeError.
@@ -366,7 +366,7 @@ namespace gs
         public string Error;
         /// <summary>
         /// an input with an enclosed cavity (a closed inward shell inside an outward one, MeshPostRepairCleanup's nesting test) is refused with
-        /// CavityInput by default (#2081): the alpha wrap sees only the outer surface, so the tets would fill the cavity. true: it is meshed as
+        /// CavityInput by default: the alpha wrap sees only the outer surface, so the tets would fill the cavity. true: it is meshed as
         /// before, the cavity filled (the result is the solid of the outer shell)
         /// </summary>
         public bool FillEnclosedCavities = false;
@@ -385,7 +385,7 @@ namespace gs
         /// </summary>
         public TetTargetReport Targets;
         /// <summary>
-        /// how far Result is from the input (#2964): volume drift and vertex distances, see TetMeshFidelity. Success does not bound it.
+        /// how far Result is from the input: volume drift and vertex distances, see TetMeshFidelity. Success does not bound it.
         /// null if Compute() gave no Result.
         /// </summary>
         public TetMeshFidelity Fidelity { get; private set; }

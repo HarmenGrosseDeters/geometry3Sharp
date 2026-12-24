@@ -7,7 +7,7 @@ namespace gs
     public partial class MeshMiteredOffset
     {
         /// <summary>
-        /// Internal switch for shared-wall bisector-cap cells with bit-exact wall cancellation (#2299, #2464).
+        /// Internal switch for shared-wall bisector-cap cells with bit-exact wall cancellation.
         /// Enabled by default on qualifying closed DoubleSided meshes; setting to false forces the standard
         /// prism+wedge+corner path for A/B validation and benchmarking.
         /// </summary>
@@ -16,7 +16,7 @@ namespace gs
         /// <summary> (tests) bypasses the net-yield engagement gate so tiny border-transition regression domes can be exercised directly. </summary>
         internal bool BisectorCapsSkipYieldGate = false;
 
-        /// <summary> Per-vertex umbrella valence cap bounding local polytope-clip work to O(1) per vertex (#2299). </summary>
+        /// <summary> Per-vertex umbrella valence cap bounding local polytope-clip work to O(1) per vertex. </summary>
         internal const int MaxBisectorVertexValence = 32;
 
         /// <summary> Number of interior core vertices whose corners were replaced by shared-wall bisector-cap cells in the last Compute(). </summary>
@@ -264,7 +264,7 @@ namespace gs
 
         /// <summary>
         /// Builds shared-wall bisector-cap vertex chains with bit-exact wall cancellation for closed DoubleSided
-        /// meshes whose interior vertices do not trigger MiterLimit bevel clamping or endpoint-plane clipping (#2299, #2464).
+        /// meshes whose interior vertices do not trigger MiterLimit bevel clamping or endpoint-plane clipping.
         /// Only faces whose 3 vertices all have valid caps ("core faces") emit bisector cells (never extra standard
         /// prisms); any edge shared by two core faces cancels bit-for-bit and skips its edge wedge; any vertex
         /// surrounded purely by core faces skips its corner polyhedron. Non-core faces stay on the standard path.
@@ -529,7 +529,7 @@ namespace gs
         }
 
         /// <summary>
-        /// (#2363) The cell of a face ends at the bisector planes to its neighbours around a vertex. Behind such a plane the cell of the neighbour goes on, but where the core region ends the
+        /// The cell of a face ends at the bisector planes to its neighbours around a vertex. Behind such a plane the cell of the neighbour goes on, but where the core region ends the
         /// neighbour can be an ordinary face, whose prism ends at its own edges. If the vertex has only convex edges on a side, the cells contain the prisms and wedges there. If it has only
         /// concave ones, the nearest plane of a point near the vertex is also its nearest face, so nothing is missing either. With both, the nearest plane can belong to a face that does not
         /// reach there, and a hole down to the vertex stayed open. The corner polyhedron of the vertex was missing too when only one of its convex edges lies outside the core region, since the
