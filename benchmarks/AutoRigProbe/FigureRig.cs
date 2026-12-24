@@ -48,6 +48,7 @@ public sealed class FigureRig
         Notes.Add("ends " + ends.Count);
 
         var tips = new Dictionary<string, int>();
+        var armRings = new Dictionary<string, List<Ring>>();
         foreach (var (side, s) in new[] { ("Left", -1), ("Right", 1) }) {
             var feet = ends.Where(v => { var p = mesh.GetVertex(v); return p.z < z0 + 0.2 * h && s * (p.x - cx) > 0; }).ToList();
             var hands = ends.Where(v => { var p = mesh.GetVertex(v); return p.z > z0 + 0.2 * h && p.z < z0 + 0.75 * h && s * (p.x - cx) > 0.08 * h; }).ToList();
@@ -79,11 +80,13 @@ public sealed class FigureRig
             var ankle = new Vector3d(ankleRing.Centre.x, ankleRing.Centre.y, z0 + AnkleUp * h);
             bool hidden = crotch.Centre.z < z0 + 0.38 * h;
             if (hidden) Notes.Add(side + " leg hidden above " + ((crotch.Centre.z - z0) / h).ToString("0.00"));
-            double hipZ = hidden ? z0 + HipUp * h : crotch.Centre.z + (HipUp - 0.47) * h;
+            // a visible crotch is the height of the hip joints; under a skirt only the body share is left
+            double hipZ = hidden ? z0 + HipUp * h : crotch.Centre.z;
             var hip = new Vector3d(hidden ? ankle.x * 0.75 + cx * 0.25 : crotch.Centre.x, hidden ? ankle.y : crotch.Centre.y, hipZ);
             Joints[side + "Hip"] = hip;
             Joints[side + "Ankle"] = ankle;
-            Joints[side + "Knee"] = (hip + ankle) * 0.5;
+            Joints[side + "Knee"] = OnCentreLine((hip + ankle) * 0.5, leg);
+            armRings[side] = arm;
         }
         // an arm that touches the body joins it early and low: then the other side, mirrored, is the better shoulder
         var l = Joints["LeftShoulder"]; var rr = Joints["RightShoulder"];
@@ -98,9 +101,18 @@ public sealed class FigureRig
             l = Joints["LeftShoulder"]; rr = Joints["RightShoulder"];
         }
         foreach (var side in new[] { "Left", "Right" })
-            Joints[side + "Elbow"] = Joints[side + "Shoulder"] + (Joints[side + "Wrist"] - Joints[side + "Shoulder"]) * (UpperArm / (UpperArm + Forearm));
+            Joints[side + "Elbow"] = OnCentreLine(Joints[side + "Shoulder"] + (Joints[side + "Wrist"] - Joints[side + "Shoulder"]) * (UpperArm / (UpperArm + Forearm)), armRings[side]);
         Joints["NeckBase"] = new Vector3d((l.x + rr.x) / 2, (l.y + rr.y) / 2, (l.z + rr.z) / 2 + (0.85 - ShoulderUp) * h);
         return true;
+    }
+
+    /// <summary>A joint of a bent limb lies on the limb's centre line, not on the straight line between its neighbours: take the
+    /// line's x and y at the joint's height, unless the line passes too far from it to belong to this limb.</summary>
+    static Vector3d OnCentreLine(Vector3d joint, List<Ring> rings)
+    {
+        var at = rings.OrderBy(r => Math.Abs(r.Centre.z - joint.z)).First().Centre;
+        double length = rings[rings.Count - 1].S;
+        return (at - joint).Length < 0.2 * length ? new Vector3d(at.x, at.y, joint.z) : joint;
     }
 
     /// <summary>Maxima of d whose superlevel set lives at least the given height before it joins a higher one.</summary>
