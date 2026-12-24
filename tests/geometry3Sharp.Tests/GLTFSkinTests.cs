@@ -148,6 +148,20 @@ namespace geometry3Sharp.Tests
             AssertPlaced(m, p => p, 1e-6);
         }
 
+        // a skin number that no list holds, out of the int range or not a number: the file is read, with a warning
+        [Theory]
+        [InlineData("1e30")]
+        [InlineData("-1")]
+        [InlineData("\"x\"")]
+        public void BadSkinNumber_IsNoError(string skin)
+        {
+            string json = Skinned(Similarity.Identity, Joint0, Joint1, 1, 0).Replace("\"skin\":0", "\"skin\":" + skin);
+            var warnings = new List<string>();
+            DMesh3 m = Read(json, warnings);
+            Assert.Contains("skin", Assert.Single(warnings));
+            AssertPlaced(m, p => p + new Vector3d(100, 0, 0), 1e-6);
+        }
+
         // a skin that cannot be applied: read as before (at its node), with a warning
         [Theory]
         [InlineData(1, 0, true)]        // no joints attribute

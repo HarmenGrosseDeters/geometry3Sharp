@@ -202,7 +202,7 @@ namespace g3
                 if (ApplyNodeTransforms && instanceNodes.Count > 0) {
                     Dictionary<string, object> node = nodes[instanceNodes[ii]] as Dictionary<string, object>;
                     if (node.ContainsKey("skin")) {
-                        List<Primitive> posed = skins.Apply(prims, get_int(node, "skin", -1));
+                        List<Primitive> posed = skins.Apply(prims, node["skin"]);
                         if (posed != null) {
                             prims = posed;
                             xform = Affine3d.Identity;
@@ -721,10 +721,10 @@ namespace g3
             }
 
             // the primitives in world coordinates, or null if the skin cannot be applied to all of them (missing or bad data)
-            public List<Primitive> Apply(List<Primitive> prims, int skin)
+            public List<Primitive> Apply(List<Primitive> prims, object skin)
             {
                 try {
-                    Affine3d[] joints = joint_matrices(skin);
+                    Affine3d[] joints = joint_matrices(to_int(skin));      // (a bad number is a skin that cannot be applied)
                     var result = new List<Primitive>(prims.Count);
                     foreach (Primitive p in prims)
                         result.Add(pose(p, joints));
