@@ -1,0 +1,138 @@
+using System;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// #3413: MeshRobustRepair.ResolveLostParts: an exact result that is marked as lacking outside surface of a solid (half of a body whose other half is inside out) is replaced by the resolve
+    /// with the nonzero rule; every other result stays as it is, bit for bit
+    /// </summary>
+    public class MeshRobustRepairResolveLostPartsTests
+    {
+        const int Sections = 24;
+        const double Depth = 3;
+
+        // a closed body whose section is a figure eight: the lobe at x > 0 (scaled by large) has winding number 1, the one at x < 0 has -1
+        static DMesh3 ClosedEight(double large)
+        {
+            var m = new DMesh3();
+            int front = m.AppendVertex(Vector3d.Zero), back = m.AppendVertex(new Vector3d(0, Depth, 0));
+            for (int i = 0; i < Sections; ++i) {
+                double t = 2 * Math.PI * (i + 0.5) / Sections, x = 2 * Math.Cos(t);
+                for (int j = 0; j < 2; ++j)
+                    m.AppendVertex(new Vector3d(x > 0 ? large * x : x, j * Depth, Math.Sin(2 * t)));
+            }
+            for (int i = 0; i < Sections; ++i) {
+                int a = 2 + 2 * i, b = 2 + 2 * ((i + 1) % Sections);
+                m.AppendTriangle(a, a + 1, b + 1);
+                m.AppendTriangle(a, b + 1, b);
+                m.AppendTriangle(front, a, b);
+                m.AppendTriangle(back, b + 1, a + 1);
+            }
+            if (Invariance.Volume(m) < 0)
+                m.ReverseOrientation();
+            Assert.True(m.IsClosed());
+            return m;
+        }
+        static readonly Vector3d InLarge = new Vector3d(1.5, 1.4, 0.05), InSmall = new Vector3d(-1.2, 1.4, 0.05), Outside = new Vector3d(0.05, 1.4, 0.8);
+
+        static MeshRobustRepair Repair(DMesh3 m, bool on)
+        {
+            return new MeshRobustRepair(new DMesh3(m)) { ResolveLostParts = on };
+        }
+        static double Winding(DMesh3 m, Vector3d p) { return new DMeshAABBTree3(m, true).WindingNumber(p); }
+        static void AssertBothHalves(MeshRobustRepair r)
+        {
+            Assert.True(r.ResolvedOpenInput, r.ResultPath + " " + r.ResultLosses);
+            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, r.ResultPath);
+            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+            Assert.InRange(r.LostSurfaceShare, -1e-9, 1e-3);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
+            Assert.True(r.Mesh.IsClosed() && Invariance.AllFinite(r.Mesh));
+            Assert.InRange(Winding(r.Mesh, InLarge), 0.99, 1.01);
+            Assert.InRange(Winding(r.Mesh, InSmall), 0.99, 1.01);
+            Assert.InRange(Winding(r.Mesh, Outside), -0.01, 0.01);
+        }
+
+        [Fact]
+        public void TheHalfThatIsInsideOut_IsBack()
+        {
+            DMesh3 input = ClosedEight(1.5);
+            MeshRobustRepair off = Repair(input, false);
+            Assert.True(off.Apply());
+            Assert.False(off.ResolvedOpenInput);
+            Assert.True((off.ResultLosses & MeshRobustRepair.Losses.OuterSurface) != 0, off.ResultPath + " " + off.ResultLosses);
+            Assert.InRange(Winding(off.Mesh, InSmall), -0.01, 0.01);
+
+            // (twice on one instance)
+            MeshRobustRepair on = Repair(input, true);
+            DMesh3 first = null;
+            for (int run = 0; run < 2; ++run) {
+                on.Mesh = new DMesh3(input);
+                Assert.True(on.Apply());
+                AssertBothHalves(on);
+                first = first ?? on.Mesh;
+                Assert.Equal("", Invariance.Difference(first, on.Mesh));
+            }
+            // the flag does not outlive its run
+            on.Mesh = Invariance.Transformed(off.Mesh, Similarity.All().First());
+            Assert.True(on.Apply());
+            Assert.False(on.ResolvedOpenInput);
+        }
+
+        [Fact]
+        public void InEveryFrame_BothHalvesAreBack()
+        {
+            DMesh3 input = ClosedEight(1.5), first = null;
+            foreach (Similarity sim in Similarity.All()) {
+                MeshRobustRepair r = Repair(Invariance.Transformed(input, sim), true);
+                Assert.True(r.Apply(), sim.Name);
+                Assert.True(r.ResolvedOpenInput, sim.Name);
+                DMesh3 back = Invariance.MappedBack(r.Mesh, sim);
+                Assert.InRange(Winding(back, InSmall), 0.99, 1.01);
+                Assert.InRange(Winding(back, InLarge), 0.99, 1.01);
+                if (sim.IsExact) {
+                    first = first ?? back;
+                    Assert.Equal("", Invariance.Difference(first, back));
+                }
+            }
+        }
+
+        /// <summary> the measures of the result are those of the mesh that is returned </summary>
+        [Fact]
+        public void TheReport_IsThatOfTheNewResult()
+        {
+            MeshRobustRepair r = Repair(ClosedEight(1.5), true);
+            r.MeasureLostArea = r.MeasureResultVolumeIoU = true;
+            Assert.True(r.Apply());
+            AssertBothHalves(r);
+            Assert.InRange(r.LostOutsideShare, 0, 1e-3);
+            MeshRobustRepair off = Repair(ClosedEight(1.5), false);
+            off.MeasureLostArea = off.MeasureResultVolumeIoU = true;
+            Assert.True(off.Apply());
+            Assert.True(off.LostOutsideShare > 0.1);
+        }
+
+        /// <summary> nothing is marked: the same result, and no second repair </summary>
+        [Fact]
+        public void AResultWithoutTheMark_IsTheSame()
+        {
+            // (two boxes that overlap; and a large box beside a small eight: its lost half is below 1 % of the surface)
+            DMesh3 boxes = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, Vector3d.One) }.Generate().MakeDMesh();
+            MeshEditor.Append(boxes, new TrivialBox3Generator() { Box = new Box3d(new Vector3d(1.3, 0.1, 0.2), 0.7 * Vector3d.One) }.Generate().MakeDMesh());
+            DMesh3 small = ClosedEight(1.5);
+            MeshEditor.Append(small, new TrivialBox3Generator() { Box = new Box3d(new Vector3d(40, 0, 0), 20 * Vector3d.One) }.Generate().MakeDMesh());
+            foreach (DMesh3 input in new[] { boxes, small }) {
+                MeshRobustRepair off = Repair(input, false), on = Repair(input, true);
+                Assert.True(off.Apply() && on.Apply());
+                Assert.False(on.ResolvedOpenInput);
+                Assert.Equal(off.ResultPath, on.ResultPath);
+                Assert.Equal(off.ResultLosses, on.ResultLosses);
+                Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
+            }
+        }
+    }
+}
