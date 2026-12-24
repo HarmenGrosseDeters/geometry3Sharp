@@ -1,0 +1,150 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Numerics;
+using g3;
+using LigniteDesktop;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace geometry3Sharp.Tests
+{
+    public class GroundSectionTests
+    {
+        readonly ITestOutputHelper _out;
+        public GroundSectionTests(ITestOutputHelper output) => _out = output;
+
+        const double Depth = 480.0, Step = 5.0;
+
+        /// <summary> ground at 50 m over the whole depth table: the seam lies 347 to 417 m below the reference horizon </summary>
+        static DgmTileStore Flat() => DgmTileStore.CreateFlatForTest(-600, 150, 50, tiles: 1);
+
+        /// <summary> the flat ground with a pit of 40 m radius rings down to the seam and a heap on top, the original captured before </summary>
+        static DgmTileStore Dug()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-600, 150, 50, tiles: 1);
+            store.GeologyHorizonShiftM = 320.0;   // puts the seam 27 m below the ground
+            store.CaptureOriginal();
+            store.Carve(500, 500, 0.0, Math.PI, Math.PI, 0.0, 60.0, 0.0, 70.0, 1.0, out double removed);
+            Assert.True(removed > 0);
+            store.DumpHeap(750, 500, 60000, 0.6, out double height);
+            Assert.True(height > 5);
+            return store;
+        }
+
+        static (double s, double z) InPlane(Vector3d v, Vector2 a, Vector2 b)
+        {
+            double ux = b.X - a.X, uy = b.Y - a.Y, len = Math.Sqrt(ux * ux + uy * uy);
+            Assert.InRange(((v.x - a.X) * -uy + (v.y - a.Y) * ux) / len, -1e-6, 1e-6);   // every face vertex lies in the plane
+            return (((v.x - a.X) * ux + (v.y - a.Y) * uy) / len, v.z);
+        }
+
+        /// <summary>
+        /// Points of the plane against the store: below the ground every point is in exactly one face of its material class, above the ground in none.
+        /// Points within <c>margin</c> of a horizon or the ground are not judged (the faces are straight between two samples).
+        /// </summary>
+        static (int judged, Dictionary<int, int> byClass) Judge(GroundSection section, DgmTileStore store, Vector2 a, Vector2 b)
+        {
+            var tris = new List<(int cls, (double s, double z) p, (double s, double z) q, (double s, double z) r)>();
+            foreach (var f in section.Faces)
+                foreach (int t in f.Mesh.TriangleIndices()) {
+                    Vector3d p = default, q = default, r = default;
+                    f.Mesh.GetTriVertices(t, ref p, ref q, ref r);
+                    tris.Add((f.Class, InPlane(p, a, b), InPlane(q, a, b), InPlane(r, a, b)));
+                }
+            double Side((double s, double z) p, (double s, double z) q, double s, double z) => (q.s - p.s) * (z - p.z) - (q.z - p.z) * (s - p.s);
+            var original = store.Original;
+            var random = new Random(7);
+            double length = Vector2.Distance(a, b);
+            int judged = 0;
+            var byClass = new Dictionary<int, int>();
+            for (int n = 0; n < 6000; ++n) {
+                double s = random.NextDouble() * length, t = s / length;
+                double x = a.X + (b.X - a.X) * t, y = a.Y + (b.Y - a.Y) * t;
+                double ground = store.SampleHeight(x, y), floor = store.LocalHorizonZRef(x, y) - Depth;
+                double z = floor - 5 + random.NextDouble() * (ground + 15 - floor);
+                // margin: the ground between the neighbouring samples, and the dip of the horizons
+                double lo = ground, hi = ground;
+                for (double d = -Step; d <= Step; d += 0.5) {
+                    double g = store.SampleHeight(x + (b.X - a.X) / length * d, y + (b.Y - a.Y) / length * d);
+                    lo = Math.Min(lo, g); hi = Math.Max(hi, g);
+                }
+                if (z > lo - 0.3 && z < hi + 0.3 || Math.Abs(z - floor) < 0.3) continue;
+                if (original != null && Math.Abs(z - original.SampleHeight(x, y)) < 0.3 + (hi - lo)) continue;
+                bool nearHorizon = false;
+                for (int k = 0; k < store.LayerBandCount; ++k) {
+                    var band = store.LayerBand(k, x, y);
+                    nearHorizon |= Math.Abs(z - band.zTop) < 0.3 || Math.Abs(z - band.zBot) < 0.3;
+                }
+                if (nearHorizon) continue;
+                var hits = tris.Where(k => {
+                    double d0 = Side(k.p, k.q, s, z), d1 = Side(k.q, k.r, s, z), d2 = Side(k.r, k.p, s, z);
+                    return d0 > 0 && d1 > 0 && d2 > 0 || d0 < 0 && d1 < 0 && d2 < 0;
+                }).Select(k => k.cls).ToList();
+                ++judged;
+                if (z > hi || z < floor) {
+                    Assert.True(hits.Count == 0, $"face above the ground or below the floor at s={s:F2} z={z:F2}");
+                    continue;
+                }
+                int expected = original != null && z > original.SampleHeight(x, y) ? 4 : store.LayerClassAt(x, y, z);
+                Assert.True(hits.Count == 1 && hits[0] == expected, $"s={s:F2} z={z:F2}: expected class {expected}, got [{string.Join(",", hits)}]");
+                byClass[expected] = byClass.GetValueOrDefault(expected) + 1;
+            }
+            return (judged, byClass);
+        }
+
+        static double Area(GroundSection section)
+        {
+            double sum = 0;
+            foreach (var f in section.Faces)
+                foreach (int t in f.Mesh.TriangleIndices())
+                    sum += f.Mesh.GetTriArea(t);
+            return sum;
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void FlatGround_ShowsEveryLayerAtItsDepth(bool northSouth)
+        {
+            var store = Flat();
+            Vector2 a = northSouth ? new Vector2(400, 0) : new Vector2(0, 400), b = northSouth ? new Vector2(400, 1000) : new Vector2(1000, 400);
+            var section = GroundSection.Compute(store, store.Original, a, b, Step, Depth);
+            Assert.True(section.Refused == 0, section.Error);
+            var (judged, byClass) = Judge(section, store, a, b);
+            Assert.True(judged > 4000);
+            foreach (int cls in new[] { 0, 1, 2, 3 }) Assert.True(byClass.GetValueOrDefault(cls) > 20, "class " + cls + " is missing");
+            double expected = 0;
+            for (int i = 0; i < 2000; ++i) {
+                double t = (i + 0.5) / 2000, x = a.X + (b.X - a.X) * t, y = a.Y + (b.Y - a.Y) * t;
+                expected += (store.SampleHeight(x, y) - (store.LocalHorizonZRef(x, y) - Depth)) * 0.5;
+            }
+            Assert.InRange(Area(section) / expected, 0.999, 1.001);
+        }
+
+        [Fact]
+        public void DugPitAndHeap_AreCut_SeamOpenAndSpoilAboveTheOldGround()
+        {
+            var store = Dug();
+            Vector2 a = new Vector2(0, 500), b = new Vector2(1000, 500);
+            var watch = Stopwatch.StartNew();
+            var section = GroundSection.Compute(store, store.Original, a, b, Step, Depth);
+            _out.WriteLine($"{watch.ElapsedMilliseconds} ms, {section.Faces.Count} faces");
+            Assert.True(section.Refused == 0, section.Error);
+            var (judged, byClass) = Judge(section, store, a, b);
+            Assert.True(judged > 4000);
+            foreach (int cls in new[] { 1, 3, 4 }) Assert.True(byClass.GetValueOrDefault(cls) > 5, "class " + cls + " is missing");
+            // without the original ground nothing counts as dumped
+            Assert.DoesNotContain(GroundSection.Compute(store, null, a, b, Step, Depth).Faces, f => f.Class == 4);
+        }
+
+        [Fact]
+        public void SectionOfNothing_IsEmpty()
+        {
+            Assert.Empty(GroundSection.Compute(null, null, new Vector2(0, 0), new Vector2(1, 0)).Faces);
+            var store = Flat();
+            Assert.Empty(GroundSection.Compute(store, null, new Vector2(5, 5), new Vector2(5, 5)).Faces);
+        }
+    }
+}

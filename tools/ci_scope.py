@@ -92,6 +92,7 @@ SHARED = (
     "demos/LigniteDesktop/SurfaceTextures.cs",   # compiled into the tests (LigniteSurfaceTexturesTests)
     "demos/LigniteDesktop/ConveyorNetwork.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/DgmGeoTiffImport.cs",   # compiled into the tests (DgmGeoTiffImportTests)
+    "demos/LigniteDesktop/GroundSection.cs",   # compiled into the tests (GroundSectionTests)
     "demos/LigniteDesktop/DgmTileStore.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/ExactDigWorld.cs",   # compiled into the tests (ExactDigTests, MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/CutBlockPlan.cs",   # compiled into the tests (CutBlockPlanTests)
