@@ -141,6 +141,40 @@ A plane at a level also cuts the depressions that a rim keeps apart from the wat
 - **More:** design and the pre-registered check in [TERRAIN_BASINS.md](../design/TERRAIN_BASINS.md); benchmark `benchmarks/TerrainBasinsBench`.
 - **Example:** [TerrainBasinsExample.cs](../examples/TerrainBasinsExample.cs) (`TwoPits`)
 
+---
+
+## Contour Lines and Height Profiles (`TerrainContours`, `TerrainProfile`)
+
+Experimental additive APIs for extracting unsmoothed elevation contours and exact piecewise-linear height profiles on a terrain TIN (`DMesh3` height field along `UpAxis`).
+
+- **Namespace & classes:** `gs.TerrainContours`, `gs.TerrainContourLine`, `gs.TerrainContoursStatus`; `gs.TerrainProfile`, `gs.TerrainProfileSample`, `gs.TerrainProfileGap`, `gs.TerrainProfileStatus`.
+- **Example:** [TerrainContoursAndProfileExample.cs](../examples/TerrainContoursAndProfileExample.cs)
+- **CLI:** `g3cli contours`, `g3cli profile` ([2D & Terrain](../../tools/g3cli/docs/2d-and-terrain.md#contours--profile)).
+
+### Contours (`TerrainContours`)
+
+- **Topology rule:** A vertex with `height >= level` counts as above; only this comparison decides the topology, so lines are bit-identical under power-of-two scaling and independent of triangle or vertex order.
+- **Degenerate features:** A contour line is the boundary between `< level` and `>= level`. Flat triangles at the level count as above: a plateau produces a rim line next to lower ground, while a flat pit bottom at the level produces no line. A peak or 1D ridge crest touching the level from below produces no line; a saddle vertex at the level may be shared by lines that touch without crossing.
+- **Orientation & endpoints:** Open lines start and end on the mesh or hole boundary; closed lines repeat no point and connect last to first. Every line runs with higher ground on its left, with no junctions on a manifold height field and no zero-length segments. Edge crossings are interpolated from the lower to the higher endpoint, with height set to the exact level.
+- **Levels & limits:** Automatic levels use `Base + k * Interval` for integer `k` (never accumulated); explicit `Levels` override `Interval` and `Base`. Non-positive or non-finite intervals, non-finite vertices, non-height-fields (overlapping plan triangles), or requests exceeding `MaxLevels` (default `10,000`) fail cleanly via `Status` and `Message`. Smoothing and labels are out of scope (smoothed lines of neighbouring levels can cross).
+
+### Height Profiles (`TerrainProfile`)
+
+- **Exact crossings:** Samples every path vertex inside or on the terrain and every crossing of the path with a non-vertical triangle edge in plan view, decided by exact `ExactPredicates.Orient2d` with exact rational parameter ordering on ties. `Station` is the cumulative plan length along `Path`.
+- **Vertical walls & gaps:** A vertical wall emits two samples at the same `Station` (arrival height, then departure height). Portions of `Path` outside the terrain or over holes are reported in `Gaps` (`StartStation`, `EndStation`) and never guessed.
+
+```csharp
+using g3;
+using gs;
+
+var contours = new TerrainContours(tin) { Interval = 2.0, Base = 0.0, UpAxis = TerrainUpAxis.Z };
+if (contours.Compute())
+    foreach (TerrainContourLine line in contours.Lines) { /* line.Level, line.Points, line.Closed */ }
+
+var profile = new TerrainProfile(tin) { Path = new[] { new Vector2d(0, 8), new Vector2d(16, 8) } };
+if (profile.Compute()) { /* profile.Samples (Station, Point), profile.Gaps (StartStation, EndStation) */ }
+```
+
 ## Point Cloud Processing
 
 Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using `.xyz` (`x y z` or `x y z nx ny nz`) or face-less `.ply` (loads as a vertex-only `DMesh3`).
