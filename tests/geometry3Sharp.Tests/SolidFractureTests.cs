@@ -152,7 +152,7 @@ namespace geometry3Sharp.Tests
             var f = Run(box, RotatedGrid(nx, ny, nz, 0.9 / Math.Max(nz, 3), a, b), 0);
             CheckPieces(box, f);
             CheckNearestSeed(f);
-            Assert.False(f.EdgesStopped);
+            Assert.False(f.Joined);
         }
 
         [Theory]
@@ -423,39 +423,76 @@ namespace geometry3Sharp.Tests
             Assert.Equal(27, f.Pieces.Count);
         }
 
-        // all cells meet on the circle's axis and their edges lie on each other: seen before the split (#3586)
+        // all cells meet on the circle's axis: the faces there are slivers and edges lie on each other (#3586). The split of
+        // the cell surfaces as computed took up to 100 s or could not be rounded
+        [Theory]
+        [InlineData(12, 0, 0.0, 0.3)]
+        [InlineData(24, 1, 0.0, 0.3)]
+        [InlineData(16, 2, 0.0, 0.3)]
+        [InlineData(24, 1, 1e-10, 0.3)]
+        [InlineData(24, 1, 0.0, 2)]
+        [InlineData(24, 1, 0.0, 30)]
+        public void SeedsOnACircle_ArePartitionedAsGiven(int n, int tilt, double noise, double radius)
+        {
+            var u = new Vector3d(1, .3 * tilt, .2 * tilt).Normalized;
+            var w = u.UnitCross(new Vector3d(0, .1, 1));
+            var random = new Random(7);
+            var seeds = Enumerable.Range(0, n).Select(i =>
+                radius * (Math.Cos(2 * Math.PI * i / n) * u + Math.Sin(2 * Math.PI * i / n) * w)
+                + noise * new Vector3d(random.NextDouble() - .5, random.NextDouble() - .5, random.NextDouble() - .5)).ToList();
+            DMesh3 box = Box(Vector3d.Zero, 0.5);
+            var f = Run(box, seeds);
+            CheckPieces(box, f);
+            CheckNearestSeed(f);
+            Assert.True(f.Joined);
+            Assert.False(f.SeedsMoved);
+            Assert.Equal(n, f.Pieces.Count);
+            // ordinary seeds keep the cells as computed, also on the same instance
+            Assert.False(Run(box, SolidFracture.RandomSeeds(box, 200, 1)).Joined);
+        }
+
+        // joined cells that touch a cavity's tip: the seeds are moved, and moved seeds keep their cells as computed. Only
+        // where that fails too are the moved cells joined
+        [Theory]
+        [InlineData(9, -1, 2, 1, false)]
+        [InlineData(11, -2, 4, 5, true)]
+        public void SeedsOnACircle_ThroughTheTipOfACavity_AreMoved(int n, double x, double y, double z, bool joined)
+        {
+            DMesh3 solid = Box(Vector3d.Zero, 0.5);
+            var hole = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(.2, 0, 0), new Vector3d(0, 0, 0), new Vector3d(.1, .1, 0),
+                new Vector3d(.1, -.1, 0), new Vector3d(.1, 0, .1), new Vector3d(.1, 0, -.1) })
+                hole.AppendVertex(v);
+            foreach (var t in new[] { new Index3i(2, 0, 4), new Index3i(1, 2, 4), new Index3i(3, 1, 4), new Index3i(0, 3, 4),
+                new Index3i(0, 2, 5), new Index3i(2, 1, 5), new Index3i(1, 3, 5), new Index3i(3, 0, 5) })
+                hole.AppendTriangle(t);
+            MeshEditor.Append(solid, hole);
+            Vector3d axis = new Vector3d(x, y, z).Normalized, u = axis.UnitCross(new Vector3d(0, .1, 1)), w = axis.Cross(u);
+            var seeds = Enumerable.Range(0, n).Select(i =>
+                .3 * (Math.Cos(2 * Math.PI * i / n) * u + Math.Sin(2 * Math.PI * i / n) * w)).ToList();
+            var f = Run(solid, seeds, 0);
+            CheckPieces(solid, f, 1e-5, 1e-5);
+            Assert.True(f.SeedsMoved);
+            Assert.Equal(joined, f.Joined);
+            Assert.Equal(n, f.Pieces.Count);
+        }
+
+        // with a little more noise some corners stay just beyond the reach: the slivers have a width, and joining only
+        // part of them left the split running for minutes. The seeds are moved instead
         [Fact]
-        public void SeedsOnATiltedCircle_AreMovedAtOnce()
+        public void SeedsNearACircle_WithSliversThatHaveAWidth_AreMoved()
         {
             var u = new Vector3d(1, 0, 0);
             var w = u.UnitCross(new Vector3d(0, .1, 1));
-            var seeds = Enumerable.Range(0, 12).Select(i =>
-                .3 * (Math.Cos(Math.PI * i / 6) * u + Math.Sin(Math.PI * i / 6) * w)).ToList();
-            DMesh3 box = Box(Vector3d.Zero, 0.5);
-            var f = Run(box, seeds);
-            CheckPieces(box, f, 1e-5, 1e-5);
-            // without this the speed-up could be lost unseen: the split of the seeds as given also succeeds, only slowly
-            Assert.True(f.EdgesStopped);
-            Assert.True(f.SeedsMoved);
-            Assert.Equal(12, f.Pieces.Count);
-            // ordinary seeds are split as given, also on the same instance
-            Assert.False(Run(box, SolidFracture.RandomSeeds(box, 200, 1)).EdgesStopped);
-        }
-
-        // Nightly: the check is the run, about 80 s of rounding on the slivers (#3586). On this circle both moved attempts
-        // fail, so the given seeds are split after all; without that fallback the result is PartitionFailed.
-        [Fact]
-        [Trait("Category", "Nightly")]
-        public void SeedsOnATiltedCircle_WhereNoMoveHelps_AreSplitAsGiven()
-        {
-            var u = new Vector3d(1, .3, .2).Normalized;
-            var w = u.UnitCross(new Vector3d(0, .1, 1));
+            var random = new Random(7);
             var seeds = Enumerable.Range(0, 24).Select(i =>
-                .3 * (Math.Cos(Math.PI * i / 12) * u + Math.Sin(Math.PI * i / 12) * w)).ToList();
+                .3 * (Math.Cos(Math.PI * i / 12) * u + Math.Sin(Math.PI * i / 12) * w)
+                + 1e-8 * new Vector3d(random.NextDouble() - .5, random.NextDouble() - .5, random.NextDouble() - .5)).ToList();
             DMesh3 box = Box(Vector3d.Zero, 0.5);
             var f = Run(box, seeds);
             CheckPieces(box, f, 1e-5, 1e-5);
-            Assert.False(f.SeedsMoved);
+            Assert.False(f.JoinedAsGiven);
+            Assert.True(f.SeedsMoved);
             Assert.Equal(24, f.Pieces.Count);
         }
 

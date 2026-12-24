@@ -44,6 +44,12 @@ namespace g3
         /// rounding predicates. Default <c>4096</c>.
         /// </summary>
         public int MaxRadicalBits = 4096;
+
+        /// <summary>
+        /// Join nodes a few ulps apart even if the rounded faces are valid. Set by <see cref="PolygonRoofGenerator"/> for
+        /// its retry after the roof mesh of a valid skeleton is not clean.
+        /// </summary>
+        internal bool JoinRoundedNodes;
     }
 
     /// <summary> A node (input corner or internal skeleton event vertex) of a 2D straight skeleton. </summary>
@@ -3601,6 +3607,30 @@ namespace g3
                     }
                 }
 
+                StraightSkeleton2dResult verified = VerifyRoundedResult(outNodes, outArcs, truncLoops, maxTimeFound);
+                if (verified.Status != StraightSkeleton2dStatus.RoundingFailed && !(options.JoinRoundedNodes && verified.Ok))
+                    return verified;
+
+                // Rounding made a face invalid. Join the nodes that rounding can no longer tell apart and verify again;
+                // if that does not give a valid result either, report the first failure.
+                if (TryJoinRoundedNodes(outNodes, outArcs, truncLoops, out var joinedNodes, out var joinedArcs, out var joinedLoops)) {
+                    double joinedMaxTime = 0.0;     // the highest node may have been joined to a slightly lower one
+                    foreach (StraightSkeleton2dNode nd in joinedNodes) joinedMaxTime = Math.Max(joinedMaxTime, nd.Time);
+                    StraightSkeleton2dResult joined = VerifyRoundedResult(joinedNodes, joinedArcs, joinedLoops, joinedMaxTime);
+                    if (joined.Ok) return joined;
+                }
+                if (verified.Ok) return verified;
+                return StraightSkeleton2dResult.Failed(verified.Status,
+                    verified.FailureReason + " Part of the face is thinner than doubles resolve at these coordinates; " +
+                    "snapping the outline to a coarser grid (eg whole millimetres) usually avoids this.", workSteps);
+            }
+
+            /// <summary>
+            /// Steps 3 and 4 of the gate: traces every face and truncation loop on the rounded nodes and verifies them.
+            /// </summary>
+            StraightSkeleton2dResult VerifyRoundedResult(
+                List<StraightSkeleton2dNode> outNodes, List<StraightSkeleton2dArc> outArcs, List<int[]> truncLoops, double maxTimeFound)
+            {
                 // 3. Collect directed half-edges per face and verify arc time monotonicity
                 var faceEdges = new List<(int From, int To)>[totalInputEdges];
                 for (int e = 0; e < totalInputEdges; ++e) {
@@ -3713,6 +3743,209 @@ namespace g3
                     truncLoops.AsReadOnly(),
                     maxTimeFound,
                     workSteps);
+            }
+
+            /// <summary>
+            /// Largest distance, in units of the ulp of the largest input coordinate, between two nodes that may be joined.
+            /// </summary>
+            const double JoinUlps = 16.0;
+
+            /// <summary>
+            /// Several exact skeleton nodes can lie closer together than doubles resolve (three walls that almost meet in
+            /// one point, eg a plan typed in decimals or a round end built with sine and cosine). Rounded one by one they can
+            /// make a face cross itself or lose an edge. This joins nodes connected by an arc a few ulps long, shortest
+            /// first. A join is made only if one of the nodes keeps every incident face's height within
+            /// 4 ulp(coordinate) + 2 ulp(height) of the distance to that face's edge line, and no arc runs downwards.
+            /// Returns false if nothing was joined.
+            /// </summary>
+            bool TryJoinRoundedNodes(
+                List<StraightSkeleton2dNode> inNodes, List<StraightSkeleton2dArc> inArcs, List<int[]> inLoops,
+                out List<StraightSkeleton2dNode> outNodes, out List<StraightSkeleton2dArc> outArcs, out List<int[]> outLoops)
+            {
+                outNodes = null;
+                outArcs = null;
+                outLoops = null;
+
+                double maxAbs = 0.0;
+                for (int e = 0; e < totalInputEdges; ++e) {
+                    Vector2d p = inNodes[inputEdges[e].StartNodeId].Position;
+                    maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(p.x), Math.Abs(p.y)));
+                }
+                double maxGap = JoinUlps * PolygonRoofGenerator.DoubleUlp(maxAbs);
+
+                int n = inNodes.Count;
+                var onTruncation = new bool[n];
+                for (int li = 0; li < inLoops.Count; ++li) {
+                    for (int k = 0; k < inLoops[li].Length; ++k)
+                        onTruncation[inLoops[li][k]] = true;
+                }
+
+                var candidates = new List<int>();
+                for (int i = 0; i < inArcs.Count; ++i) {
+                    StraightSkeleton2dArc a = inArcs[i];
+                    StraightSkeleton2dNode u = inNodes[a.StartNode], v = inNodes[a.EndNode];
+                    if (u.IsInputVertex || v.IsInputVertex || onTruncation[a.StartNode] != onTruncation[a.EndNode])
+                        continue;
+                    if (Math.Abs(u.Position.x - v.Position.x) <= maxGap && Math.Abs(u.Position.y - v.Position.y) <= maxGap &&
+                        Math.Abs(u.Time - v.Time) <= maxGap)
+                        candidates.Add(i);
+                }
+                if (candidates.Count == 0)
+                    return false;
+
+                // Order by geometry, not by id: ids depend on the start vertex of the input rings.
+                double Gap(int arc)
+                {
+                    StraightSkeleton2dNode u = inNodes[inArcs[arc].StartNode], v = inNodes[inArcs[arc].EndNode];
+                    return Math.Max(Math.Max(Math.Abs(u.Position.x - v.Position.x), Math.Abs(u.Position.y - v.Position.y)), Math.Abs(u.Time - v.Time));
+                }
+                int CompareNodes(int i, int j)
+                {
+                    StraightSkeleton2dNode u = inNodes[i], v = inNodes[j];
+                    int c = u.Time.CompareTo(v.Time);
+                    if (c == 0) c = u.Position.x.CompareTo(v.Position.x);
+                    if (c == 0) c = u.Position.y.CompareTo(v.Position.y);
+                    return c != 0 ? c : i.CompareTo(j);
+                }
+                candidates.Sort((i, j) => {
+                    int c = Gap(i).CompareTo(Gap(j));
+                    if (c == 0) c = CompareNodes(inArcs[i].EndNode, inArcs[j].EndNode);
+                    if (c == 0) c = CompareNodes(inArcs[i].StartNode, inArcs[j].StartNode);
+                    return c != 0 ? c : i.CompareTo(j);
+                });
+
+                // groupOf[node] = representative; members, incident faces and arcs are kept per representative
+                var groupOf = new int[n];
+                var members = new List<int>[n];
+                var faceSets = new HashSet<int>[n];
+                var arcSets = new List<int>[n];
+                for (int i = 0; i < n; ++i) {
+                    groupOf[i] = i;
+                    members[i] = new List<int> { i };
+                    faceSets[i] = new HashSet<int>();
+                    arcSets[i] = new List<int>();
+                }
+                for (int i = 0; i < inArcs.Count; ++i) {
+                    StraightSkeleton2dArc a = inArcs[i];
+                    foreach (int node in new[] { a.StartNode, a.EndNode }) {
+                        if (a.LeftFace >= 0) faceSets[node].Add(a.LeftFace);
+                        faceSets[node].Add(a.RightFace);
+                        arcSets[node].Add(i);
+                    }
+                }
+
+                double HeightError(int node, HashSet<int> faceIds)
+                {
+                    StraightSkeleton2dNode nd = inNodes[node];
+                    double worst = 0.0;
+                    foreach (int e in faceIds) {
+                        Vector2d a = inNodes[inputEdges[e].StartNodeId].Position, b = inNodes[inputEdges[e].EndNodeId].Position;
+                        double dx = b.x - a.x, dy = b.y - a.y;
+                        double dist = (dx * (nd.Position.y - a.y) - dy * (nd.Position.x - a.x)) / Math.Sqrt(dx * dx + dy * dy);
+                        worst = Math.Max(worst, Math.Abs(dist - nd.Time));
+                    }
+                    return worst;
+                }
+
+                bool KeepsHeights(int node, HashSet<int> faceIds)
+                {
+                    StraightSkeleton2dNode nd = inNodes[node];
+                    foreach (int e in faceIds) {
+                        if (!PolygonRoofGenerator.CheckExactHeightWithinTightBound(nd.Position.x, nd.Position.y, nd.Time, 1.0,
+                                inNodes[inputEdges[e].StartNodeId].Position, inNodes[inputEdges[e].EndNodeId].Position))
+                            return false;
+                    }
+                    return true;
+                }
+                bool KeepsArcsRising(int node, int gu, int gv)
+                {
+                    double t = inNodes[node].Time;
+                    foreach (int g in new[] { gu, gv }) {
+                        foreach (int i in arcSets[g]) {
+                            StraightSkeleton2dArc a = inArcs[i];
+                            if (a.IsRidge || a.IsTruncationEdge) continue;
+                            int s = groupOf[a.StartNode], en = groupOf[a.EndNode];
+                            bool startIn = s == gu || s == gv, endIn = en == gu || en == gv;
+                            if (startIn && endIn) continue;
+                            // A neighbour a few ulps away may be joined next; the final gate still rejects a falling arc
+                            if (Gap(i) <= maxGap) continue;
+                            if (startIn && inNodes[en].Time < t) return false;
+                            if (endIn && inNodes[s].Time > t) return false;
+                        }
+                    }
+                    return true;
+                }
+
+                bool any = false;
+                foreach (int arc in candidates) {
+                    int gu = groupOf[inArcs[arc].StartNode], gv = groupOf[inArcs[arc].EndNode];
+                    if (gu == gv) continue;
+                    var faceIds = new HashSet<int>(faceSets[gu]);
+                    faceIds.UnionWith(faceSets[gv]);
+
+                    var pool = new List<int>(members[gu]);
+                    pool.AddRange(members[gv]);
+                    // Highest first; among equals the node that sits best on the cluster's faces, which mirroring and
+                    // quarter turns do not change
+                    pool.Sort((i, j) => {
+                        int c = inNodes[j].Time.CompareTo(inNodes[i].Time);
+                        if (c == 0) c = HeightError(i, faceIds).CompareTo(HeightError(j, faceIds));
+                        return c != 0 ? c : CompareNodes(i, j);
+                    });
+                    int keep = -1;
+                    foreach (int node in pool) {
+                        if (KeepsArcsRising(node, gu, gv) && KeepsHeights(node, faceIds)) { keep = node; break; }
+                    }
+                    if (keep < 0) continue;
+
+                    any = true;
+                    var allMembers = new List<int>(members[gu]);
+                    allMembers.AddRange(members[gv]);
+                    var allArcs = new List<int>(arcSets[gu]);
+                    allArcs.AddRange(arcSets[gv]);
+                    foreach (int node in allMembers) groupOf[node] = keep;
+                    members[gu] = members[gv] = arcSets[gu] = arcSets[gv] = null;
+                    faceSets[gu] = faceSets[gv] = null;
+                    members[keep] = allMembers;
+                    arcSets[keep] = allArcs;
+                    faceSets[keep] = faceIds;
+                }
+                if (!any)
+                    return false;
+
+                var remap = new int[n];
+                outNodes = new List<StraightSkeleton2dNode>(n);
+                for (int i = 0; i < n; ++i) {
+                    if (groupOf[i] != i) continue;
+                    StraightSkeleton2dNode nd = inNodes[i];
+                    remap[i] = outNodes.Count;
+                    outNodes.Add(new StraightSkeleton2dNode(remap[i], nd.Position, nd.Time, nd.IsInputVertex, nd.SourceRingIndex, nd.SourceVertexIndex));
+                }
+                for (int i = 0; i < n; ++i)
+                    remap[i] = remap[groupOf[i]];
+
+                outArcs = new List<StraightSkeleton2dArc>(inArcs.Count);
+                for (int i = 0; i < inArcs.Count; ++i) {
+                    StraightSkeleton2dArc a = inArcs[i];
+                    int s = remap[a.StartNode], en = remap[a.EndNode];
+                    if (s != en)
+                        outArcs.Add(new StraightSkeleton2dArc(outArcs.Count, s, en, a.LeftFace, a.RightFace, a.IsRidge, a.IsTruncationEdge));
+                }
+
+                outLoops = new List<int[]>(inLoops.Count);
+                for (int li = 0; li < inLoops.Count; ++li) {
+                    var compact = new List<int>(inLoops[li].Length);
+                    foreach (int node in inLoops[li]) {
+                        if (compact.Count == 0 || compact[compact.Count - 1] != remap[node])
+                            compact.Add(remap[node]);
+                    }
+                    while (compact.Count > 1 && compact[compact.Count - 1] == compact[0])
+                        compact.RemoveAt(compact.Count - 1);
+                    if (compact.Count < 3)
+                        return false;
+                    outLoops.Add(compact.ToArray());
+                }
+                return true;
             }
 
             static bool CycleSelfCrossesExact(List<StraightSkeleton2dNode> outNodes, int[] cycle)

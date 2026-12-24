@@ -126,9 +126,13 @@ jobs:
           fi
           set +e
           dotnet "${bin}TerrainDigBenchmark.dll" replay "$cuts" --out out/run --survey --survey-hours "$SURVEY_HOURS" 2>&1 | tee out/replay.log
-          echo "replay exit code ${PIPESTATUS[0]}" | tee -a out/replay.log
+          rc=${PIPESTATUS[0]}
+          echo "replay exit code $rc" | tee -a out/replay.log
           set -e
           grep -q 'canary: .*OK' out/replay.log || { echo "canary failed, the run is invalid"; exit 1; }
+          # the canary runs before the terrain is loaded: a crash after it would otherwise pass with "SURVEY FAILURE lines: 0"
+          if [ "$rc" != 0 ] && [ "$rc" != 3 ] && [ "$rc" != 4 ]; then echo "replay failed (exit code $rc), the run is invalid"; exit 1; fi
+          grep -q '^SURVEY after replay:' out/replay.log || { echo "no survey lines, the run is invalid"; exit 1; }
       - name: Summarise the survey (numbers only)
         shell: bash
         run: |
