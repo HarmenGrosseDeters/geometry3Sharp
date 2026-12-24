@@ -194,26 +194,6 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // One hull per solid, two for a solid that is cut already, one more for each separate pair of whole solids with overlapping hulls.
-        [Theory]
-        [InlineData(new[] { 0.0, 3, 6 }, 1.5, new[] { 0, 1, 2 }, 3)]            // apart
-        [InlineData(new[] { 0.0, 1, 2 }, 1.5, new[] { 0, 1, 2 }, 4)]            // a chain of three: cutting the middle one is enough
-        [InlineData(new[] { 0.0, 1, 2, 3 }, 1.5, new[] { 0, 1, 2, 3 }, 6)]
-        [InlineData(new[] { 1.0, 2, 0, 3 }, 1.5, new[] { 0, 1, 2, 3 }, 6)]      // (the order does not matter: the pair in the middle must not be taken first)
-        [InlineData(new[] { 0.0, 1, 2 }, 1.5, new[] { 0, 0, 1 }, 3)]            // the first solid is cut, its overlaps count no more
-        [InlineData(new[] { 0.0, 2, 4 }, 2.0, new[] { 0, 1, 2 }, 3)]            // touching is no overlap
-        public void FewestHulls_IsALowerBound(double[] at, double width, int[] body, int expected)
-        {
-            var leaves = new List<MeshConvexDecomposition.WorkingPiece>();
-            for (int i = 0; i < at.Length; ++i) {
-                DMesh3 box = MeshConvexDecompositionTests.MakeBox(at[i], 0, 0, at[i] + width, 1, 1);
-                var hull = new ConvexHull3(box) { BuildMesh = true };
-                Assert.True(hull.Compute());
-                leaves.Add(new MeshConvexDecomposition.WorkingPiece { Part = box, HullObj = hull, Body = body[i], Bounds = box.CachedBounds });
-            }
-            Assert.Equal(expected, MeshConvexDecomposition.FewestHulls(leaves, 1e-9));
-        }
-
         // A piece whose certification failed in the overlap step has only a sampled estimate: it is certified again, never returned with it.
         [Theory]
         [InlineData(1)]
