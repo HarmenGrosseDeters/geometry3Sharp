@@ -2007,7 +2007,7 @@ path is found in plain double arithmetic and may be any path. `Distance` is this
 
 **Result.** `Ok` with `Proven` if upper minus lower is at most 1e-6 of the extent at every vertex of the sources' components; `MaxErrorBound` is the largest difference.
 
-**Limits.** The work is counted (comparisons of intervals, pairs of intervals): at most 8000 per vertex and 2e8, and 32 for each window of an explicit `MaxWindows`. Above 10^6 vertices (less than 200 steps per vertex; the least a real mesh needed was 212) nothing is tried; the attempt needs about 8 kB per vertex. NaN, infinite or uncovered candidates are refused before any bound.
+**Limits.** The work is counted (comparisons of intervals, pairs of intervals): at most 8000 per vertex, but no less than 5e7 (about 4 s; long thin triangles make the work grow faster than the vertices: a real mesh of 890 vertices needed 4.6e7), and at most 2e8, and 32 for each window of an explicit `MaxWindows`. Above 10^6 vertices (less than 200 steps per vertex; the least a real mesh needed was 212) nothing is tried; the attempt needs about 8 kB per vertex. NaN, infinite or uncovered candidates are refused before any bound.
 
 **Measured** (2026-12-22). Generated sheets with gaps of 1e-12 to 1e-3, bent and flat, 100,000 runs with known distances: of 14,396 refused runs 14,377 are answered, of 1,774 stopped ones 1,770; no distance outside its bounds; the
 83,830 `Ok` runs are unchanged. 7 Thingi10K models, raw and as marching cubes output (514 to 27,082 vertices): the second attempt, forced on all 14 meshes, proves all of them within 2e-8 of the extent, in at most 13 s. Attempts that pass the limit took 19 s on 90,000 vertices and 19 to 44 s on 490,000 (one core).
