@@ -240,6 +240,8 @@ namespace g3
 
 				Vector3d newPos = (1 - t) * Mesh.GetVertex(ev.a) + (t) * Mesh.GetVertex(ev.b);
 				Mesh.SetVertex(splitInfo.vNew, newPos);
+				if (splitInfo.vNew < MaxVID)       // (a free id of the mesh was used again)
+					signs[splitInfo.vNew] = 0;
 
 				NewEdges.Add(splitInfo.eNewBN);
 				NewEdges.Add(splitInfo.eNewCN);  OnCutEdges.Add(splitInfo.eNewCN);
@@ -251,6 +253,7 @@ namespace g3
 
             bool OnPlane(int vid) => vid >= MaxVID || signs[vid] == 0;    // (a new vertex of an edge split is on the plane)
             on_plane = OnPlane;
+            CutDefects = gs.MeshRobustRepair.Defects.None;
             bool inward = closedInput && faces_inward(bounds);
 
             // remove one-rings of all positive-side vertices. 

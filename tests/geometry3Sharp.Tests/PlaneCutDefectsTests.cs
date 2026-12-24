@@ -50,9 +50,14 @@ namespace geometry3Sharp.Tests
         // the chamfer is shorter than the collapse length (1e-6 diagonals), and the collapse turns one of the walls into the box beside it
         static DMesh3 ChamferedCornerBesideBoxes()
         {
-            const double c = 8e-7, gap = 3e-7;
-            return Join(Prism(-1, 1, new Vector2d(-1, -1), new Vector2d(1, -1), new Vector2d(1, 0), new Vector2d(c, 0), new Vector2d(0, c), new Vector2d(0, 1), new Vector2d(-1, 1)),
-                Box(0.1, gap, -0.9, 0.5, 0.05, -0.1), Box(gap, 0.1, -0.9, 0.05, 0.5, -0.1));
+            const double gap = 3e-7;
+            return Join(ChamferedCorner(), Box(0.1, gap, -0.9, 0.5, 0.05, -0.1), Box(gap, 0.1, -0.9, 0.05, 0.5, -0.1));
+        }
+
+        static DMesh3 ChamferedCorner()
+        {
+            const double c = 8e-7;
+            return Prism(-1, 1, new Vector2d(-1, -1), new Vector2d(1, -1), new Vector2d(1, 0), new Vector2d(c, 0), new Vector2d(0, c), new Vector2d(0, 1), new Vector2d(-1, 1));
         }
 
         // a block whose top rises in the north and south and falls in the east and west: above the plane through the saddle two hills are left
@@ -175,6 +180,98 @@ namespace geometry3Sharp.Tests
             cut.Cut();
             Assert.True(cut.FillHoles());
             Assert.Equal(Found.None, cut.CutDefects);
+        }
+
+        // the same mesh with free vertex and triangle ids, which the cut uses again for its new points
+        static DMesh3 WithFreeIds(DMesh3 mesh)
+        {
+            var random = new Random(5);
+            var free = new DMesh3();
+            var ids = new int[mesh.MaxVertexID];
+            var unused = new List<int>();
+            foreach (int vid in mesh.VertexIndices()) {
+                for (int i = random.Next(3); i > 0; --i)
+                    unused.Add(free.AppendVertex(Vector3d.Zero));
+                ids[vid] = free.AppendVertex(mesh.GetVertex(vid));
+            }
+            int a = free.AppendVertex(Vector3d.Zero), b = free.AppendVertex(Vector3d.AxisX);
+            foreach (int vid in unused)
+                free.AppendTriangle(a, b, vid);
+            foreach (Index3i t in mesh.Triangles())
+                free.AppendTriangle(ids[t.a], ids[t.b], ids[t.c]);
+            // (the lowest id is free last, so it is used first)
+            foreach (int vid in Enumerable.Reverse(unused))
+                free.RemoveVertex(vid, true, false);
+            return free;
+        }
+
+        [Fact]
+        public void AMeshWithFreeIds_IsCutAsTheCompactOne()
+        {
+            int marked = 0, seed = 1;
+            foreach (DMesh3 solid in new[] { SolidPlaneCutTests.Plate(), SolidPlaneCutTests.TwoRidges(), Saddle(), ChamferedCornerBesideBoxes() }) {
+                DMesh3 free = WithFreeIds(solid);
+                Assert.True(free.MaxVertexID > free.VertexCount && free.TriangleCount == solid.TriangleCount);
+                foreach (var plane in SolidPlaneCutTests.DifficultPlanes(solid, 40, seed++)) {
+                    MeshPlaneCut cut = Cut(solid, plane.Key, plane.Value, out DMesh3 half, out bool filled);
+                    MeshPlaneCut other = Cut(free, plane.Key, plane.Value, out DMesh3 same, out bool filledToo);
+                    string at = $"solid {seed - 2}, plane {plane.Key} {plane.Value}";
+                    Assert.True(filled == filledToo && half.TriangleCount == same.TriangleCount, at);
+                    if (filled && same.TriangleCount > 0)
+                        Assert.True(other.CutDefects == MeshRobustRepair.FindDefects(same), $"{at}: {other.CutDefects}");
+                    marked += filled && other.CutDefects != Found.None ? 1 : 0;
+                }
+            }
+            Assert.True(marked >= 10, marked + " marked");
+        }
+
+        [Fact]
+        public void TheSecondCutOfOneMesh_IsMarked()
+        {
+            var mesh = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, Vector3d.One), EdgeVertices = 5, NoSharedVertices = false }.Generate().MakeDMesh();
+            var first = new MeshPlaneCut(mesh, new Vector3d(0, 0, 0.05), Vector3d.AxisZ);
+            first.Cut();
+            Assert.True(first.FillHoles());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh));
+            var second = new MeshPlaneCut(mesh, new Vector3d(0, 0, -1 + 1e-13), Vector3d.AxisZ);
+            second.Cut();
+            Assert.True(second.FillHoles());
+            Assert.Equal(Found.DegenerateTriangles, second.CutDefects);
+            // (the mark is that of the last FillHoles, not of the run before)
+            second.PlaneOrigin = new Vector3d(0, 0, -2);
+            second.Cut();
+            Assert.Equal(Found.None, second.CutDefects);
+        }
+
+        // slivers come first in the order of the vertices, and the crossing is with the first or a later moved triangle
+        [Fact]
+        public void SeveralDefects_AreAllNamed_InEveryOrder()
+        {
+            DMesh3 both = WithFreeIds(Join(Box(5, 0, -1, 6, 1, 1e-13), Saddle()));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(both));
+            MeshPlaneCut cut = Cut(both, Vector3d.Zero, -Vector3d.AxisZ, out DMesh3 half, out bool filled);
+            Assert.True(filled);
+            Assert.Equal(Found.DegenerateTriangles | Found.Bowties, cut.CutDefects);
+            Assert.Equal(MeshRobustRepair.FindDefects(half), cut.CutDefects);
+
+            var random = new Random(2);
+            var crossing = new int[2];
+            // (the small boxes are beside one triangle of each wall only)
+            DMesh3 large = ChamferedCornerBesideBoxes(), small = Join(ChamferedCorner(), Box(3e-7, 0.1, -0.12, 0.05, 0.12, -0.1), Box(0.1, 3e-7, -0.12, 0.12, 0.05, -0.1));
+            for (int i = 0; i < 80; ++i) {
+                DMesh3 scene = i % 2 == 0 ? large : small;
+                var mesh = new DMesh3();
+                int[] order = Enumerable.Range(0, scene.MaxVertexID).OrderBy(v => random.Next()).ToArray(), place = new int[order.Length];
+                foreach (int v in order)
+                    place[v] = mesh.AppendVertex(scene.GetVertex(v));
+                foreach (Index3i t in scene.Triangles().OrderBy(t => random.Next()))
+                    mesh.AppendTriangle(place[t.a], place[t.b], place[t.c]);
+                cut = Cut(mesh, new Vector3d(0, 0, 0.1), Vector3d.AxisZ, out half, out filled);
+                Assert.True(filled);
+                Assert.True(MeshRobustRepair.FindDefects(half) == cut.CutDefects, $"order {i}: {cut.CutDefects}");
+                crossing[i % 2] += cut.CutDefects == Found.SelfIntersections ? 1 : 0;
+            }
+            Assert.True(crossing[0] >= 10 && crossing[1] >= 10, crossing[0] + " " + crossing[1]);
         }
 
         [Fact]
