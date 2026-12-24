@@ -249,6 +249,14 @@ namespace gs
         /// grows with them; a heavily overlapping mesh is solidified instead); 0 = no limit
         /// </summary>
         public int ExactResolveMaxPairs = 200000;
+        /// <summary>
+        /// a mesh with more self-intersecting pairs than ExactResolveMaxPairs gets the exact resolve after all if its arrangement has
+        /// at most this many pieces and it has at most this many such pairs: the time of the resolve grows with the pieces (about 8 to
+        /// 25 us each on 4 cores), and the same number of pairs can give a hundred times as many of them in one mesh as in another. The
+        /// pieces are known before most of that time is spent. 0 = not tried above ExactResolveMaxPairs. MeshRobustRepairCompletion does not
+        /// use it: its own resolve keeps to the limit of the pairs
+        /// </summary>
+        public long ExactResolveMaxPieces = 0;
         /// <summary> last resort: alpha wrap the mesh if the solidify fails or its result is not clean </summary>
         public bool AlphaWrapFallback = true;
         /// <summary> alpha wrap fallback: alpha = bounding box diagonal / WrapRelativeAlpha </summary>
@@ -706,7 +714,7 @@ namespace gs
         public bool UsedExactResolve;
         /// <summary> why the exact resolve was not used ("" if it was or was not tried) </summary>
         public string ExactResolveReason = "";
-        /// <summary> resolves done by the exact stage (0 if not tried) </summary>
+        /// <summary> resolves started by the exact stage (0 if not tried); one that ExactResolveMaxPieces stopped counts, too </summary>
         public int ExactResolveRoundsUsed;
         /// <summary> diagnostic for tests: number of meshes whose Round-0 self-pairs came from the ExactResolveMaxPairs gate list </summary>
         internal int ExactResolvePrecomputedSelfPairsUsed;
@@ -4709,12 +4717,21 @@ namespace gs
                 return null;
             }
             List<Index2i> gatePairs = null;
+            long maxPieces = 0;     // (0: no limit)
             if (ExactResolveMaxPairs > 0) {
                 gatePairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(m, ExactResolveMaxPairs);
                 add_phase("exact.gate", timer.ElapsedMilliseconds); timer.Restart();
                 if (gatePairs.Count > ExactResolveMaxPairs) {
-                    ExactResolveReason = "too many self-intersections";
-                    return null;
+                    if (ExactResolveMaxPieces > ExactResolveMaxPairs) {
+                        int most = (int)Math.Min(ExactResolveMaxPieces, int.MaxValue - 2);
+                        gatePairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(m, most);
+                        add_phase("exact.gate", timer.ElapsedMilliseconds); timer.Restart();
+                        maxPieces = gatePairs.Count > most ? 0 : ExactResolveMaxPieces;
+                    }
+                    if (maxPieces == 0) {
+                        ExactResolveReason = "too many self-intersections";
+                        return null;
+                    }
                 }
             }
             for (int round = 0; round < ExactResolveRounds; ++round) {
@@ -4731,8 +4748,9 @@ namespace gs
                     // before continues only with a result whose NotCleanReason, without the self-intersection check, is empty. The
                     // opt-in is kept as a guard, as before the default of AllowOpenMeshes changed)
                     AllowOpenMeshes = true,
-                    // Round 0 only: gatePairs is the complete sorted superset G(m) of m's self-pairs (U(m) <= G(m)) when
-                    // gatePairs.Count <= ExactResolveMaxPairs; later rounds resolve modified res whose triangle IDs and pairs differ.
+                    MaxPieces = maxPieces, EnableEarlyPieceBudgetCheck = maxPieces > 0,
+                    // Round 0 only: gatePairs is the complete sorted superset G(m) of m's self-pairs (U(m) <= G(m)): the search for them
+                    // did not stop at its limit; later rounds resolve modified res whose triangle IDs and pairs differ.
                     PrecomputedSelfPairs = (round == 0 && gatePairs != null) ? new IReadOnlyList<Index2i>[] { gatePairs, null } : null
                 };
                 // (the first round only: its result is the boundary of that solid, outward, and a later round resolves what the rounding left)
@@ -4781,8 +4799,8 @@ namespace gs
                 // (a rounding that kept components only because their removal would have emptied a thin input's result,
                 // #985: not clean, as an empty result was before; the wrap fallback takes it, as it did then)
                 if (res == null || res.TriangleCount == 0 || (outcome.Rounding != null && outcome.Rounding.KeptWhenEmptied > 0)) {
-                    ExactResolveReason = outcome.Status == ExactMeshBoolean.BooleanStatus.RoundingNotClean
-                        ? "rounding not clean (StrictRounding)" : "resolve failed";
+                    ExactResolveReason = outcome.Status == ExactMeshBoolean.BooleanStatus.RoundingNotClean ? "rounding not clean (StrictRounding)"
+                        : outcome.Status == ExactMeshBoolean.BooleanStatus.BudgetExceeded ? "too many self-intersections" : "resolve failed";
                     return null;
                 }
                 // slivers where intersection curves nearly meet: collapsed or flipped by the cleanup

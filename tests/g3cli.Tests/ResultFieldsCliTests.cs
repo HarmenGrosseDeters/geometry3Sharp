@@ -278,6 +278,21 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Repair_ABudgetOfPieces_LetsTheExactResolveRunAboveThePairLimit()
+        {
+            string[] limit = { "--compact", "--exact-resolve-max-pairs", "1", "--solidify-resolution", "32" };
+            var (e0, r0) = Run(new[] { "repair", m.Overlapping, m.Path_("rep_pieces0.obj") }.Concat(limit).ToArray());
+            Assert.Equal(0, e0);
+            Assert.False(B(r0["used_exact_resolve"]));
+            Assert.Equal(0, I(r0["robust_options"]["exact_resolve_max_pieces"]));
+            var (e1, r1) = Run(new[] { "repair", m.Overlapping, m.Path_("rep_pieces1.obj"), "--exact-resolve-max-pieces", "100000" }.Concat(limit).ToArray());
+            Assert.Equal(0, e1);
+            Assert.True(B(r1["used_exact_resolve"]));
+            Assert.Equal(100000, I(r1["robust_options"]["exact_resolve_max_pieces"]));
+            Assert.NotEqual(0, Run("repair", m.Overlapping, m.Path_("rep_pieces2.obj"), "--compact", "--exact-resolve-max-pieces", "-1").Item1);
+        }
+
+        [Fact]
         public void Repair_NewResultFields_AreReported()
         {
             var (exit, r) = Run("repair", m.Overlapping, m.Path_("rep_fields.obj"), "--compact");
