@@ -589,8 +589,23 @@ namespace gs
         }
         bool ComputeJudged()
         {
-            Fidelity = null;
-            bool ok = ComputeCanonical();
+            far = SkipFarTries ? FarTries.Of(this) : null; FarTriesSkipped = FarTriesMadeUp = 0;
+            try {
+                bool ok = ComputeFollowing();
+                if (far == null || far.Skipped == 0) return ok;
+                FarTriesSkipped = far.Skipped;
+                if (ok || far.LastIsBest(this)) return ok;
+                // another try could be the one that is returned: the skipped ones are made up for, from their wraps, and the choice is made among all
+                FarTriesMadeUp = far.Skipped; far.MakeUp = true;
+                return ComputeFollowing();
+            }
+            finally { far = null; }
+        }
+        bool ComputeFollowing()
+        {
+            Fidelity = null; triesMissed = 0;
+            bool ok = ComputeTry(0);
+            if (far != null && far.Has(0) && !far.MakeUp) return FollowInput() && ImproveFinalAngle();
             if (Result != null && Mesh != null)
                 Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
             if (Fidelity == null || Mesh.TriangleCount == 0) return ok;
@@ -598,6 +613,51 @@ namespace gs
             if (!Judge()) { Status = TetStatus.Cancelled; return false; }       // (Result stays, as in a finer try)
             return ok && FollowInput() && ImproveFinalAngle();        // (PointLimitReached keeps its status; Fidelity has the numbers)
         }
+        // ComputeCanonical for the given try (0 = the first); a try that is certainly too far off (FarTries) gives false and no Result
+        bool ComputeTry(int number)
+        {
+            if (far == null) return ComputeCanonical();
+            far.Number = number;
+            return ComputeCanonical();
+        }
+        // Tries whose wrap alone proves that they miss MaxVolumeError are not meshed and not measured. The wrap encloses the input, whose edges are used equally often in both directions (TetMeshFidelity.LargestVolume). The volume of the solid (where the winding number is not 0) is at
+        // most the integral of the winding number's size, and that at most the sum of the parts' own volumes, taken positive, if no part winds both ways. So the wrap's volume over that sum is a lower
+        // bound of 1 + the error. The tets are smaller than the wrap by the peeled slivers (#2964, 100 models: 0.1 points at errors below 10 %, 2 points at 80 %), hence the margin. The last wrap size is always
+        // meshed and judged, so the bound decides no refusal and no success.
+        // A part that winds both ways (twisted through itself) makes the bound too high: samples of the wrap have to agree with it
+        internal bool SkipFarTries = true; internal int FarTriesSkipped, FarTriesMadeUp;       // (tests)
+        FarTries far; int triesMissed;
+        sealed class FarTries
+        {
+            const double Margin = 0.01, Loss = 0.1, MostError = 10;
+            readonly MeshAlphaWrap[] wraps = new MeshAlphaWrap[2]; readonly double largest, limit; readonly int tries; double least = double.PositiveInfinity;
+            public int Number, Skipped; public bool MakeUp; public readonly Attempt[] Finished = new Attempt[4];
+            FarTries(double largest, double limit, int tries) { this.largest = largest; this.limit = limit; this.tries = tries; }
+
+            // null: no try is skipped. With a cancel function none is, as a cancelled run keeps the best try before; nor with options that change the wrap or the size after it
+            public static FarTries Of(MeshTetrahedralization m)
+            {
+                bool on(double x) { return x > 0 && !double.IsInfinity(x); }
+                if (m.CancelF != NeverCancel || m.KeepInputSurface || m.TargetTetCount > 0 || m.FidelityRetries <= 0 || !LimitOn(m.MaxVolumeError) || m.Mesh == null || m.Mesh.TriangleCount == 0) return null;
+                if (on(m.CreaseAngleDegrees) || on(m.MaxSurfaceDeviation) || on(m.MaxCircumradius) || on(m.TargetEdgeLength) || on(m.CurvatureSizingFactor) || m.SizeFunction != null) return null;
+                double largest = TetMeshFidelity.LargestVolume(m.Mesh);
+                return largest > 0 && !double.IsInfinity(largest) ? new FarTries(largest, m.MaxVolumeError, m.FidelityRetries) : null;
+            }
+            public bool Has(int number) { return number < wraps.Length && wraps[number] != null; }
+            public MeshAlphaWrap Ready { get { return Has(Number) ? wraps[Number] : null; } }
+            public bool Skip(MeshAlphaWrap wrap, DMesh3 input, TetInputStructures shared)
+            {
+                if (MakeUp || Number >= Math.Min(wraps.Length, tries)) return false;
+                double error = Math.Abs(TetMeshFidelity.SignedVolume(wrap.Result)) / largest - 1;
+                // (far above every limit it is a sheet, which gets no finer try)
+                if (!(error > limit + Margin && error < MostError) || !TetMeshFidelity.ExcessReaches(error, wrap.ExtractTetMesh(), input, shared)) return false;
+                wraps[Number] = wrap; ++Skipped; least = Math.Min(least, error);
+                return true;
+            }
+            // a refused result that misses one limit only (each skipped try misses one at least) and has a smaller error than every skipped try is the best of all
+            public bool LastIsBest(MeshTetrahedralization m) { return m.Result != null && m.Fidelity != null && m.triesMissed == 1 && m.Fidelity.VolumeError < (1 - Loss) * least; }
+        }
+
         // (cavities that are to be filled are no error; KeepInputSurface never fills them)
         // false: cancelled during the exact volumes (Fidelity then has the numbers of the samples)
         bool Judge()
@@ -661,34 +721,41 @@ namespace gs
         {
             double alpha = RelativeAlpha, offset = RelativeOffset;
             // (an input that encloses nothing, eg a sheet, has no volume a finer wrap could match; KeepInputSurface has no wrap, it would only repeat the run)
-            int tries = KeepInputSurface || TargetTetCount > 0 || Fidelity.ExcessVolume > 50 ? 0 : Math.Min(3, FidelityRetries), ran = 0;
-            var best = new Attempt(this); List<string> misses = Misses(Fidelity);
-            double solid = Fidelity.SampledInputVolume;             // (NaN for a closed input: no wrap enters it)
+            int tries = KeepInputSurface || TargetTetCount > 0 || (Fidelity != null && Fidelity.ExcessVolume > 50) ? 0 : Math.Min(3, FidelityRetries), ran = 0;
+            // (null: the tries so far were skipped, FarTries)
+            Attempt best = Fidelity == null ? null : new Attempt(this); List<string> misses = Fidelity == null ? null : Misses(Fidelity);
+            double solid = Fidelity == null ? double.NaN : Fidelity.SampledInputVolume;             // (NaN for a closed input: no wrap enters it)
             finerTryStopped = null; firstAlpha = UsedAlpha;
             try {
-                while (misses.Count > 0 && ran < tries) {
+                while ((best == null || misses.Count > 0) && ran < tries) {
+                    if (ran == 2 && best == null) break;
                     double finer = ran == 2 ? FinerOffset(best, misses.Count) : 1;
                     if (!(finer >= 1)) break;                           // (a finer offset does not help)
                     ++ran;
                     RelativeAlpha = alpha * (ran == 1 ? 2.5 : 5); RelativeOffset = offset * (ran == 1 ? 4 : 25.0 / 3) * finer;
-                    Fidelity = null;
-                    // (asked in the first run of the try only: ComputeWithLocalRetry may run it again with a smoother alpha, and stopped there the first run would be lost)
-                    bool asked = false; stopFinerTry = w => { if (asked) return null; asked = true; return StopFinerTry(w, solid); };
-                    bool ok = ComputeCanonical();
-                    bool cancelled() { best.Restore(this); Status = TetStatus.Cancelled; Counts["fidelity_retries"] = ran; return false; }
-                    if (Status == TetStatus.Cancelled) return cancelled();
-                    if (finerTryStopped != null) break;
-                    if (!ok || Result == null) continue;                // (the finer wrap or refinement did not finish: the results before count)
-                    Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared); Fidelity.InputCrosses = best.Fidelity.InputCrosses;
-                    if (!Judge()) return cancelled();
+                    if (far != null && far.Finished[ran] != null) far.Finished[ran].Restore(this);       // (made up for: this one was meshed before)
+                    else {
+                        Fidelity = null;
+                        // (asked in the first run of the try only: ComputeWithLocalRetry may run it again with a smoother alpha, and stopped there the first run would be lost)
+                        bool asked = false; stopFinerTry = w => { if (asked) return null; asked = true; return StopFinerTry(w, solid); };
+                        bool ok = ComputeTry(ran);
+                        bool cancelled() { best.Restore(this); Status = TetStatus.Cancelled; Counts["fidelity_retries"] = ran; return false; }
+                        if (Status == TetStatus.Cancelled) return cancelled();
+                        if (finerTryStopped != null) break;
+                        if (!ok || Result == null) continue;                // (the finer wrap or refinement did not finish: the results before count)
+                        Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared); Fidelity.InputCrosses = best?.Fidelity.InputCrosses;
+                        if (!Judge()) return cancelled();
+                        if (far != null) far.Finished[ran] = new Attempt(this);
+                    }
                     List<string> now = Misses(Fidelity);
                     // the best try misses the fewest limits, then has the smallest volume error; the first of equals (fewer tets)
                     // (the third try is there for the volume alone: one that misses another limit instead, eg by a false handle, does not take the place of the second)
-                    if (!MissesAnother(ran, now.Count, Fidelity.VolumeError, MaxVolumeError) && Better(now.Count, Fidelity.VolumeError, misses.Count, best.Fidelity.VolumeError)) { best = new Attempt(this) { Ran = ran }; misses = now; }
+                    if (best == null || !MissesAnother(ran, now.Count, Fidelity.VolumeError, MaxVolumeError) && Better(now.Count, Fidelity.VolumeError, misses.Count, best.Fidelity.VolumeError)) { best = new Attempt(this) { Ran = ran }; misses = now; }
                 }
             }
             finally { RelativeAlpha = alpha; RelativeOffset = offset; stopFinerTry = null; firstAlpha = 0; }
-            best.Restore(this);
+            if (best == null) { Result = null; return false; }          // (ComputeJudged makes up for the skipped tries)
+            best.Restore(this); triesMissed = misses.Count;
             if (ran > 0) Counts["fidelity_retries"] = ran;
             if (misses.Count == 0) return true;
             Status = TetStatus.InputNotFollowed;
@@ -1042,8 +1109,8 @@ namespace gs
             bool local = MaxSurfaceDeviation > 0 && !double.IsInfinity(MaxSurfaceDeviation) && Mesh != null && Mesh.TriangleCount > 0;
             // (the surface angle refinement adds short edges where alpha changes: not with a local alpha, section 17.13)
             double surfaceAngle = local ? 0 : SurfaceMinAngleDegrees;
-            MeshAlphaWrap wrap = MakeWrap(null, surfaceAngle);
-            bool ok = wrap.Compute();
+            MeshAlphaWrap ready = far?.Ready, wrap = ready ?? MakeWrap(null, surfaceAngle);
+            bool ok = ready != null || wrap.Compute();
             Wrap = wrap;
             WrapStatus = wrap.Status;
             if (!ok || wrap.Status != MeshAlphaWrap.WrapStatus.Success) {
@@ -1075,6 +1142,7 @@ namespace gs
             UsedAlpha = wrap.UsedAlpha; UsedOffset = wrap.UsedOffset;
             UsedFloor = MinFeatureFactor * Math.Min(UsedOffset, UsedAlpha - UsedOffset);
             if (stopFinerTry != null && (finerTryStopped = stopFinerTry(wrap.Result)) != null) { Status = TetStatus.WrapFailed; return false; }     // (FollowInput keeps the try before)
+            if (far != null && far.Skip(wrap, Mesh, shared)) { Status = TetStatus.WrapFailed; return false; }
             Delaunay3 dt = null;
             bool creaseOn = CreaseAngleDegrees > 0 && !double.IsInfinity(CreaseAngleDegrees) && Mesh != null && Mesh.TriangleCount > 0;
             if (creaseOn) {
