@@ -254,8 +254,22 @@ namespace g3
                     }
                 }
 
-                // TODO: also case where curve point is right on mesh border edge,
-                // and so it ends up being outside all triangles?
+                // A point on an edge (or within rounding of one) can fail the rounded test of both triangles beside it. The
+                // exact test cannot: it takes the point as inside or on at least one of them. Only reached where the rounded
+                // tests found nothing, so it changes no other insertion.
+                if (inserted == false) {
+                    int tid = find_containing_triangle_exact(vInsert);
+                    if (tid != DMesh3.InvalidID) {
+                        Index3i tv = Mesh.GetTriangle(tid);
+                        Vector3d bary = MathUtil.BarycentricCoords(vInsert, PointF(tv.a), PointF(tv.b), PointF(tv.c));
+                        bool is_existing_v;
+                        int vid = insert_corner_from_bary(i, tid, bary, 0.01, 100 * spatialEpsilon, normalizationEpsilon, out is_existing_v);
+                        CurveVertices[i] = vid;
+                        if (is_existing_v)
+                            MeshVertsOnCurve.Add(vid);
+                        inserted = true;
+                    }
+                }
 
 
                 if (inserted == false) {
@@ -265,6 +279,29 @@ namespace g3
             }
         }
 
+
+
+        // the first triangle that has p inside or on it, decided exactly; degenerate triangles are passed over
+        int find_containing_triangle_exact(Vector2d p)
+        {
+            foreach (int tid in Mesh.TriangleIndices()) {
+                Index3i tv = Mesh.GetTriangle(tid);
+                if (InClosedTriangle(PointF(tv.a), PointF(tv.b), PointF(tv.c), p))
+                    return tid;
+            }
+            return DMesh3.InvalidID;
+        }
+
+
+        // p inside or on the triangle, of either orientation; false for a degenerate one
+        internal static bool InClosedTriangle(Vector2d a, Vector2d b, Vector2d c, Vector2d p)
+        {
+            int s0 = ExactPredicates.Orient2d(a, b, p);
+            int s1 = ExactPredicates.Orient2d(b, c, p);
+            int s2 = ExactPredicates.Orient2d(c, a, p);
+            bool inside = (s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 <= 0 && s1 <= 0 && s2 <= 0);
+            return inside && (s0 != 0 || s1 != 0 || s2 != 0);
+        }
 
 
         // insert point at bary_coords inside tid. If point is at vtx, just use that vtx.
