@@ -57,7 +57,7 @@ By default a segment's protected area is a narrow lens up to an angle bound of 2
 | All triangles meet the angle bound | **not** guaranteed: angles forced by the input remain; runs stop at the Steiner limit; they are listed in `BadTriangles` |
 | Refinement terminates | for angle bounds up to about 33 degrees on ordinary input it does; the classical proof does not cover off-centres, snap grids and small input angles, so this is measured. Every run is bounded by `SteinerLimit` (default 10 x (points + segments) + 100,000) |
 | `MaxAngle` | best effort only |
-| Bad input | a status (`InvalidInput`, `Failed`, `CrossingConstraints`), never an invalid mesh |
+| Bad input | invalid arguments throw; otherwise the status is `Empty` or `Failed` (with a failure kind such as `CrossingConstraints`), never an invalid mesh |
 
 ## Limits
 
