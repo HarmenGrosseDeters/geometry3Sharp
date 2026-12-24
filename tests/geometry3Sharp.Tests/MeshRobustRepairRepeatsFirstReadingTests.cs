@@ -192,6 +192,45 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2 * box.TriangleCount - missing, m.TriangleCount);
         }
 
+        /// <summary> also beside a larger body </summary>
+        [Fact]
+        public void ABodyStoredTwice_BesideALargerOne_StaysTwice()
+        {
+            DMesh3 box = BoxesWithOneCommonFace(3, -1), m = new DMesh3(box), other = new DMesh3(box), large = BoxesWithOneCommonFace(9, -1);
+            other.RemoveTriangle(0);
+            MeshEditor.Append(m, other);
+            MeshTransforms.Translate(large, 5, 0, 0);
+            MeshEditor.Append(m, large);
+            Assert.Equal(0, MeshRobustRepairRepeats.Drop(m, true));
+        }
+
+        /// <summary> a second square on a box, and walls on some of its sides: with two of four it is as much the foot of a damaged body as a mistake, and stays </summary>
+        [Theory]
+        [InlineData(1, 2)]
+        [InlineData(2, 0)]
+        [InlineData(3, 0)]
+        public void ASquareWithWalls_GoesOnlyIfMostSidesHaveNone(int walls, int dropped)
+        {
+            var m = BoxesWithOneCommonFace(3, -1);
+            double r = 1 / 3.0;
+            var top = m.TriangleIndices().Where(t => m.GetTriCentroid(t).z == 1 && Math.Abs(m.GetTriCentroid(t).x) < r && Math.Abs(m.GetTriCentroid(t).y) < r).ToList();
+            Assert.Equal(2, top.Count);
+            var sides = new List<Index2i>();
+            foreach (int t in top) {
+                Index3i v = m.GetTriangle(t);
+                m.AppendTriangle(m.AppendVertex(m.GetVertex(v.a)), m.AppendVertex(m.GetVertex(v.b)), m.AppendVertex(m.GetVertex(v.c)));
+                for (int j = 0; j < 3; ++j) {
+                    Vector3d a = m.GetVertex(v[j]), b = m.GetVertex(v[(j + 1) % 3]);
+                    if (Math.Abs(a.x - b.x) < 0.1 || Math.Abs(a.y - b.y) < 0.1)
+                        sides.Add(new Index2i(v[j], v[(j + 1) % 3]));
+                }
+            }
+            Assert.Equal(4, sides.Count);
+            foreach (Index2i s in sides.Take(walls))
+                m.AppendTriangle(m.AppendVertex(m.GetVertex(s.b)), m.AppendVertex(m.GetVertex(s.a)), m.AppendVertex(new Vector3d(0, 0, 3)));
+            Assert.Equal(dropped, MeshRobustRepairRepeats.Drop(m, true));
+        }
+
         /// <summary> the caller's mesh stays as given where the repair refuses it </summary>
         [Fact]
         public void ARefusedInput_KeepsItsCopies()
