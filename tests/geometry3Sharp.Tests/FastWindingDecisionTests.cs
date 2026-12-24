@@ -154,6 +154,66 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // numbers so small that a product or its imaginary part would vanish or overflow when it is scaled
+        [Fact]
+        public void NextToAPlaneOrAnEdge_ByTheSmallestNumbers()
+        {
+            var above = new DMesh3();
+            for (int i = 0; i < 8; ++i)
+                above.AppendTriangle(above.AppendVertex(new Vector3d(-1000, -1000, 0)), above.AppendVertex(new Vector3d(1000, -1000, 0)), above.AppendVertex(new Vector3d(0, 1000, 0)));
+            var edge = new DMesh3();
+            edge.AppendTriangle(edge.AppendVertex(new Vector3d(-1, 0, 0)), edge.AppendVertex(new Vector3d(1, 1e-310, 0)), edge.AppendVertex(new Vector3d(0, 1, 0)));
+            foreach (DMesh3 m in new[] { above, edge }) {
+                DMeshAABBTree3 tree = Asked(m, 2);
+                foreach (double z in new[] { double.Epsilon, 1e-320, 1e-311, 1e-309, 1e-300, 1e-260, 1e-250, 1e-240, 1e-200, 1e-100, 1e-20 }) {
+                    foreach (var p in new[] { new Vector3d(0, 0, z), new Vector3d(0, 0, -z), new Vector3d(0, z, z), new Vector3d(0.25, -z, -z) }) {
+                        SameDecisions(tree, p, p.x + " " + p.y + " " + p.z);
+                        WithinItsBound(tree, p);
+                    }
+                }
+            }
+        }
+        static bool WithinItsBound(DMeshAABBTree3 tree, Vector3d p)
+        {
+            double w = tree.FastWindingNumber(p), f = tree.FastWindingSumForTests(p, out double error);
+            Assert.True(error == double.PositiveInfinity || Math.Abs(w - f) <= error, p + ": " + w + " and " + f + ", bound " + error);
+            return error < double.PositiveInfinity;
+        }
+
+        // below sqrt(3) a point can be far enough from the centre of a box and still in it: FastWindingNumber then takes no expansion
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(1.2)]
+        [InlineData(1.6)]
+        public void InTheCornersOfTheBoxes_NoExpansion(double beta)
+        {
+            DMesh3 m = Damaged(Together(Sphere(1, 14, Vector3d.Zero), Sphere(0.5, 8, new Vector3d(0.8, 0.1, 0))), 3);
+            DMeshAABBTree3 tree = Asked(m, beta);
+            var rnd = new Random(5);
+            int computed = 0;
+            for (int i = 0; i < 4000; ++i) {
+                Func<double> r = () => (rnd.Next(2) == 0 ? -1 : 1) * (1 - 0.4 * rnd.NextDouble());
+                var p = new Vector3d(r(), r(), r());
+                SameDecisions(tree, p, "beta " + beta + " " + p);
+                if (WithinItsBound(tree, p)) ++computed;
+            }
+            Assert.True(FastWindingLeafKernel.Available == false || computed > 3900, computed + " computed");
+        }
+
+        // FWNBeta is a public field: any number in it
+        [Fact]
+        public void AnyBeta_SameAsTheWindingNumber()
+        {
+            DMesh3 m = Shape("damaged");
+            foreach (double beta in new[] { -3, -1, -0.5, 0, 0.01, 0.3, 5, 1e10, 1e200, double.PositiveInfinity, double.NaN }) {
+                DMeshAABBTree3 tree = Asked(m, beta);
+                foreach (Vector3d p in Points(m, 200, 6)) {
+                    SameDecisions(tree, p, "beta " + beta);
+                    WithinItsBound(tree, p);
+                }
+            }
+        }
+
         // the tree follows its mesh and its settings
         [Fact]
         public void AfterAChange_TheNewMeshAndSettingsCount()
@@ -190,6 +250,29 @@ namespace geometry3Sharp.Tests
                 var got = new float[points.Length];
                 Parallel.For(0, points.Length, i => { got[i] = tree.FastWindingFloat(points[i]); });
                 Assert.Equal(expected, got);
+            }
+        }
+
+        // the mesh changes, the tree is built again, and the first to ask it are many threads
+        [Fact]
+        public void RebuiltAndAskedInParallel_SameAsANewTree()
+        {
+            DMesh3 m = Shape("damaged");
+            Vector3d[] points = Points(m, 64, 7).ToArray();
+            DMeshAABBTree3 tree = Asked(m, 2);
+            var got = new double[points.Length];
+            var wide = new ParallelOptions() { MaxDegreeOfParallelism = 8 };
+            for (int run = 0; run < 150; ++run) {
+                // (other triangles, so that the boxes and their number differ)
+                m.RemoveTriangle(m.TriangleIndices().ElementAt(run));
+                tree.Build();
+                Parallel.For(0, points.Length, wide, i => { got[i] = tree.FastWindingFor(points[i], 0.5); });
+                for (int i = 0; i < points.Length; ++i)
+                    Assert.True(tree.FastWindingNumber(points[i]).CompareTo(0.5) == got[i].CompareTo(0.5), "run " + run);
+                bool computed = false;
+                for (int i = 0; i < points.Length; ++i)
+                    computed |= WithinItsBound(tree, points[i]);
+                Assert.True(computed || FastWindingLeafKernel.Available == false, "run " + run + ": no fast sum any more");
             }
         }
 

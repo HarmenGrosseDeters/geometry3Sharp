@@ -118,7 +118,7 @@ namespace g3
         internal static void Multiply(double[][] corners, int start, int end, ref Vector3d p, ref Product z)
         {
             Vector256<double> px = Vector256.Create(p.x), py = Vector256.Create(p.y), pz = Vector256.Create(p.z);
-            Vector256<double> zero = Vector256<double>.Zero, one = Vector256.Create(1.0), tiny = Vector256.Create(1e-87);
+            Vector256<double> zero = Vector256<double>.Zero, one = Vector256.Create(1.0), tiny = Vector256.Create(1e-87), small = Vector256.Create(1e-250);
             ref double Ax = ref MemoryMarshal.GetArrayDataReference(corners[0]), Ay = ref MemoryMarshal.GetArrayDataReference(corners[1]), Az = ref MemoryMarshal.GetArrayDataReference(corners[2]);
             ref double Bx = ref MemoryMarshal.GetArrayDataReference(corners[3]), By = ref MemoryMarshal.GetArrayDataReference(corners[4]), Bz = ref MemoryMarshal.GetArrayDataReference(corners[5]);
             ref double Cx = ref MemoryMarshal.GetArrayDataReference(corners[6]), Cy = ref MemoryMarshal.GetArrayDataReference(corners[7]), Cz = ref MemoryMarshal.GetArrayDataReference(corners[8]);
@@ -146,7 +146,9 @@ namespace g3
                 Vector256<double> up = Vector256.GreaterThanOrEqual(zim, zero) & Vector256.GreaterThanOrEqual(im, zero) & Vector256.LessThan(i, zero);
                 Vector256<double> down = Vector256.LessThan(zim, zero) & Vector256.LessThan(im, zero) & Vector256.GreaterThanOrEqual(i, zero);
                 count = count + (up & one) - (down & one);
-                Vector256<double> f = one / (Vector256.Abs(r) + Vector256.Abs(i));
+                Vector256<double> size = Vector256.Abs(r) + Vector256.Abs(i), f = one / size;
+                // (given up: a product so small that f could overflow, and an imaginary part that isn't 0 but could become it, with the wrong sign, when it is scaled)
+                bad |= Vector256.LessThan(size, small) | Vector256.AndNot(Vector256.LessThan(Vector256.Abs(i), small * size), Vector256.Equals(i, zero));
                 zre = r * f;
                 zim = i * f;
             }
