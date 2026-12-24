@@ -976,4 +976,7 @@ saved no time; it is not in the code. Data that a caller keeps between calls wou
 
 Tests: `MeshSweepCollisionOrderTests.FarPartsLeftOut_*`, `SmallPartAgainstLarge_*`. 22 mutants by hand: 18 killed. The others: an edge
 taken at its first triangle instead of the one with the smaller id (the same set; now the code), the two parts of the padding one at a
-time (10.16), and the larger mesh against all of the smaller one's bounds (speed only). Measured: `benchmarks/CcdBenchmark/README.md`.
+time (10.16), and the larger mesh against all of the smaller one's bounds (speed only). The exact review added 18 more; three that
+change results passed those tests and now have their own: boxes widened without outward rounding
+(`FarPartsLeftOut_GapOfTheSeparationUpToRounding`), the padding from one mesh's bounds only (`Padding_CoversTheLargerMesh`), and the
+range check of the second mesh (`BadPositionInEitherMesh_IsInvalidInput`). Measured: `benchmarks/CcdBenchmark/README.md`.

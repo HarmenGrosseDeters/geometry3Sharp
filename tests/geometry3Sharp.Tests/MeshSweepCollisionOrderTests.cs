@@ -946,5 +946,79 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        // the gap at the end is the minimum separation up to rounding: the choice widens its boxes with the outward rounding of
+        // StepBoxesMeet, so a contact that the search over everything reports is not left out
+        [Fact]
+        public void FarPartsLeftOut_GapOfTheSeparationUpToRounding()
+        {
+            var rnd = new Random(3761);
+            int hits = 0;
+            for (int round = 0; round < 400; ++round) {
+                double z = rnd.NextDouble(), ms = rnd.NextDouble();
+                DMesh3 plate = triangle(V(-1, -1, z), V(1, -1, z), V(0, 1, z)), a = triangle(V(0, 0, 0), V(0.25, 0, 1), V(0, 0.25, 1));
+                double reach = z + ms;
+                for (int k = round % 3; k > 0; --k) reach = ExactInterval.Up(reach);
+                Vector3d[] ea = moved(a, x => x + V(0, 0, reach)), eb = moved(plate, x => x);
+                a = map(a, x => x + V(0, 0, 3));
+                foreach (bool swap in new[] { false, true }) {
+                    MeshSweepCollision run(bool leaveOut)
+                    {
+                        var s = swap ? new MeshSweepCollision(plate, eb, a, ea) : new MeshSweepCollision(a, ea, plate, eb);
+                        s.LeaveOutFar = leaveOut;
+                        s.Options = new CcdOptions { MinSeparation = ms };
+                        s.Compute();
+                        return s;
+                    }
+                    MeshSweepCollision want = run(false);
+                    assert_same(want, run(true), $"round {round} swap {swap}");
+                    if (want.Status == MeshSweepStatus.Collision) ++hits;
+                }
+            }
+            Assert.True(hits > 400, $"{hits} hits");
+        }
+
+        // the padding comes from the bounds of both meshes: beside a very large plate the solver's tolerance is far above the size
+        // of the small part, and the pairs within it are contacts, as in the search over all pairs
+        [Fact]
+        public void Padding_CoversTheLargerMesh()
+        {
+            DMesh3 a = triangle(V(0, 0, -0.1), V(0.25, 0, 0.1), V(0, 0.25, 0.1)), plates = new DMesh3();
+            foreach (double z in new[] { 0, -1.15 }) {      // (the second comes within the separation at t = 0.05)
+                int v = plates.AppendVertex(V(-1e6, -1e6, z));
+                plates.AppendVertex(V(1e6, -1e6, z));
+                plates.AppendVertex(V(0, 1e6, z));
+                plates.AppendTriangle(v, v + 1, v + 2);
+            }
+            Vector3d[] ea = moved(a, x => x - V(0, 0, 1)), eb = moved(plates, x => x);
+            foreach (bool swap in new[] { false, true }) {
+                MeshSweepCollision run(bool all)
+                {
+                    var s = swap ? new MeshSweepCollision(plates, eb, a, ea) : new MeshSweepCollision(a, ea, plates, eb);
+                    s.Options = new CcdOptions { MinSeparation = 1 };
+                    s.CollectAll = all;
+                    s.Compute();
+                    return s;
+                }
+                MeshSweepCollision first = run(false);
+                Assert.Equal(0.0, first.EarliestNearContactTime);
+                Assert.Contains(first.Contacts, c => c.Kind == SweepContactKind.VertexTriangle && c.Second == 1);
+                Assert.Equal(run(true).Contacts.Where(c => c.Result.TimeOfImpact <= 0), first.Contacts);
+            }
+        }
+
+        // an end position that is not a number or out of the solver's range, in either mesh: no answer is given
+        [Theory]
+        [InlineData(double.NaN)]
+        [InlineData(double.PositiveInfinity)]
+        [InlineData(1e302)]
+        public void BadPositionInEitherMesh_IsInvalidInput(double x)
+        {
+            DMesh3 a = triangle(V(0, 0, 0), V(1, 0, 0), V(0, 1, 0)), b = triangle(V(0, 0, 1), V(1, 0, 1), V(0, 1, 1));
+            Vector3d[] ea = moved(a, p => p), eb = moved(b, p => p);
+            eb[1].x = x;
+            Assert.Equal(MeshSweepStatus.InvalidInput, new MeshSweepCollision(a, ea, b, eb).Compute());
+            Assert.Equal(MeshSweepStatus.InvalidInput, new MeshSweepCollision(b, eb, a, ea).Compute());
+        }
     }
 }
