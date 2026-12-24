@@ -729,6 +729,28 @@ namespace geometry3Sharp.Tests
             CheckInside(solid, f);
         }
 
+        // a pore smaller than a triangle of the rough face: the face must not jump over it (review of #3747)
+        [Theory]
+        [InlineData(0.001, 0.2, 1.05)]
+        [InlineData(0.001, 0.2, 2)]
+        [InlineData(0.001, 0.2, 4)]
+        [InlineData(0.004, 1.0, 2)]
+        public void RoughFaces_DoNotJumpOverAPore(double radius, double size, double radii)
+        {
+            for (int place = 0; place < 10; ++place) {
+                DMesh3 solid = Box(Vector3d.Zero, 0.5);
+                var pore = new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = 4 }.Generate().MakeDMesh();
+                if (Volume(pore) > 0)
+                    pore.ReverseOrientation();
+                MeshTransforms.Translate(pore, new Vector3d(radii * radius, -.4 + .083 * place, .35 - .071 * place));
+                MeshEditor.Append(solid, pore);
+                var f = Rough(solid, new[] { new Vector3d(-.25, 0, 0), new Vector3d(.25, 0, 0) }, 0.03, size);
+                Assert.True(f.Status == SolidFractureStatus.Success, place + ": " + f.Error);
+                CheckPieces(solid, f);
+                CheckInside(solid, f);
+            }
+        }
+
         [Fact]
         public void RoughFaces_AreTheSameAgainAndChangeWithTheSeed()
         {

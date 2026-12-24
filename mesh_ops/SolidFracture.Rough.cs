@@ -200,8 +200,8 @@ namespace g3
                 move[v] = length > most ? m * (most / length) : m;
             }
 
-            // where faces of a piece cross or a triangle of the surface turns over, the vertices move half as far, after a
-            // few rounds not at all (flat pieces are clean)
+            // where faces of a piece cross, a triangle of the surface turns over or a face jumps over a hollow, their vertices stay
+            // where they were (flat pieces are clean, so this ends with clean pieces)
             var positions = new Vector3d[soups.Count][];
             var soupIds = new int[soups.Count][];
             for (int s = 0; s < soups.Count; ++s) {
@@ -216,8 +216,15 @@ namespace g3
                 for (int k = 0; k < 3; ++k)
                     soupIds[tris[t].Soup][tris[t].S[k]] = tris[t].P[k];
             }
+            // (a hollow is a part of its own, and a face that passes it whole crosses nothing: the middle of a triangle
+            // may go farther than half its distance from a hollow smaller than the triangle)
+            var hollows = new List<int>[soups.Count];
+            var shells = new List<int>[soups.Count];
+            for (int s = 0; s < soups.Count; ++s)
+                find_hollows(positions[s], tris, trisOf[s], out hollows[s], out shells[s]);
+            double near = size / 6 + 4 * amplitude;
             var pending = Enumerable.Range(0, soups.Count).ToList();
-            for (int round = 0; pending.Count > 0 && !Cancellation.IsCancellationRequested; ++round) {
+            while (pending.Count > 0 && !Cancellation.IsCancellationRequested) {
                 foreach (int s in pending) {
                     for (int k = 0; k < positions[s].Length; ++k) {
                         if (soupIds[s][k] >= 0)
@@ -242,6 +249,23 @@ namespace g3
                         if ((b - a).Cross(c - a).Dot((b0 - a0).Cross(c0 - a0)) <= 0)
                             take_back(tri);
                     }
+                    if (hollows[s].Count > 0) {
+                        var outside = new DMeshAABBTree3(mesh_of(soups[s].V, tris, shells[s]), true);
+                        foreach (int k in hollows[s]) {
+                            Vector3d q = soups[s].V[k];
+                            if (outside.WindingNumber(q) > 0.5)
+                                continue;
+                            int before = back.Count;
+                            foreach (int t in trisOf[s]) {
+                                if (tris[t].Inner && soups[s].V[tris[t].S.a].Distance(q) <= near)
+                                    take_back(tris[t]);
+                            }
+                            if (back.Count == before) {
+                                foreach (int t in trisOf[s])
+                                    take_back(tris[t]);
+                            }
+                        }
+                    }
                     // (to_mesh keeps the order of the triangles)
                     foreach (Index2i pair in MeshRepairMetrics.SelfIntersectionPairs(to_mesh(soups[s]))) {
                         take_back(tris[trisOf[s][pair.a]]);
@@ -249,9 +273,49 @@ namespace g3
                     }
                 }
                 foreach (int v in back)
-                    move[v] = round < 4 ? 0.5 * move[v] : Vector3d.Zero;
+                    move[v] = Vector3d.Zero;
                 pending = Enumerable.Range(0, soups.Count).Where(s => trisOf[s].Any(t => back.Contains(tris[t].P.a) || back.Contains(tris[t].P.b) || back.Contains(tris[t].P.c))).ToList();
             }
+        }
+
+        // the parts of a piece that enclose a negative volume, one vertex of each (those that lie inside the rest), and
+        // the triangles of the rest
+        static void find_hollows(Vector3d[] positions, List<RoughTri> tris, List<int> own, out List<int> hollows, out List<int> shells)
+        {
+            var parent = Enumerable.Range(0, positions.Length).ToArray();
+            foreach (int t in own) {
+                join(parent, tris[t].S.a, tris[t].S.b);
+                join(parent, tris[t].S.a, tris[t].S.c);
+            }
+            var volume = new Dictionary<int, double>();
+            foreach (int t in own) {
+                Index3i f = tris[t].S;
+                int part = find(parent, f.a);
+                Vector3d origin = positions[part];
+                volume.TryGetValue(part, out double v);
+                volume[part] = v + (positions[f.a] - origin).Dot((positions[f.b] - origin).Cross(positions[f.c] - origin));
+            }
+            var rest = own.Where(t => volume[find(parent, tris[t].S.a)] >= 0).ToList();
+            shells = rest;
+            hollows = new List<int>();
+            if (rest.Count == own.Count)
+                return;
+            var tree = new DMeshAABBTree3(mesh_of(positions, tris, rest), true);
+            foreach (var part in volume) {
+                // (a hollow that touches the rest at that vertex is left to the search for crossings)
+                if (part.Value < 0 && tree.WindingNumber(positions[part.Key]) > 0.5)
+                    hollows.Add(part.Key);
+            }
+        }
+
+        static DMesh3 mesh_of(IReadOnlyList<Vector3d> positions, List<RoughTri> tris, List<int> which)
+        {
+            var mesh = new DMesh3(false, false, false, false);
+            foreach (int t in which) {
+                Index3i f = tris[t].S;
+                mesh.AppendTriangle(mesh.AppendVertex(positions[f.a]), mesh.AppendVertex(positions[f.b]), mesh.AppendVertex(positions[f.c]));
+            }
+            return mesh;
         }
 
         // value noise on the integer lattice, two octaves, each component in [-1, 1]; only + - * and floor, so the same on

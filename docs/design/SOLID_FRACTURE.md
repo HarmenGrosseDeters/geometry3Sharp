@@ -35,8 +35,11 @@ position. Positions decide everything, so both pieces at a face stay alike.
 
 - A vertex inside the solid moves at most half its distance from the surface, so it cannot cross it.
 - A vertex on the surface moves only if its surface triangles lie in one plane, and only within that plane.
-- Where faces of a piece cross, or a surface triangle turns over, their vertices move half as far, and after four
-  rounds not at all. The flat pieces are clean, so this ends with clean pieces.
+- Where faces of a piece cross, or a surface triangle turns over, their vertices stay where they were.
+- A face can pass a hollow smaller than its triangles without crossing anything (the first rule holds for vertices,
+  not for the middle of a triangle). So every hollow of a piece is tested to still lie inside it; where one does not,
+  the vertices near it stay where they were.
+- A vertex that stays is flat again, and the flat pieces are clean, so this ends with clean pieces.
 
 Tried first and dropped: moving the cell faces before the partition. It fits as well, but the many small triangles
 leave slivers, and rounding them moved cut points up to 3e-6 of the diagonal off the surface (1e-8 for flat faces).
@@ -47,7 +50,7 @@ almost flat, because of the first rule.
 
 ## Limits and open points
 
-- The inner faces are flat. Rough fracture surfaces (noise on the inner faces) are not done.
+- The inner faces are flat unless `Roughness` is set (below, "Rough break faces").
 - Many seeds on one circle make all cells meet on its axis. The faces there are slivers and cell corners lie on other cell edges, which the partition could not round, or only very slowly (issue #3586). Where a corner lies within `1e-9` of the diagonal on an edge, nearly equal corners (within `1e-7`) are one and every edge takes in the corners on it, in every face that has the edge, so the cell surfaces stay closed and cancel as before. A face that falls back onto a line disappears from both cells; a face with three corners on a line is triangulated from its middle. Joining moves the cuts by at most `2e-7` of the diagonal; rounding can add up to about `1e-5`, as for moved seeds. If the joined cells are refused, eg where a cut touches the tip of a cavity, the seeds are moved and their cells are tried as computed, and then joined.
 - Circle seeds with noise around `1e-8` of the diagonal give slivers with a width: corners within the solid's box are left between `1e-7` and `1e-6` of an edge. They are not joined; the first attempt is given up before the split and the seeds are moved (`SeedsMoved`). Where no moved attempt rounds, the status is `PartitionFailed` after a few seconds, with a seed nearly repeated on a circle within a few seconds.
 - Seeds farther than `1e6` diagonals are refused: a cell vertex is rounded to double, so a cut with only far vertices would be in the wrong place (error about `1e-16` times the distance).
