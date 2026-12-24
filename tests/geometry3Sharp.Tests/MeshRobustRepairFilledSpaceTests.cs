@@ -89,6 +89,27 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Share(Soup(given, false, 2e-7 * given.GetBounds().DiagonalLength), result), low, high);     // (corners of neighbours differ by rounding errors)
         }
 
+        // a lid that touches an open edge at a short stretch of its rim only is no closed hole
+        [Fact]
+        public void AnOpenEdgeAtAPartOfTheRim_MakesNoClosedHole()
+        {
+            DMesh3 given = Cup();
+            given.AppendTriangle(given.AppendVertex(new Vector3d(1.5, .2, 5)), given.AppendVertex(new Vector3d(2.5, .2, 5)), given.AppendVertex(new Vector3d(2, .2, 4.8)));
+            Assert.InRange(Share(given, Plus(Cup(), Box(0, 0, 4.9, 4, 4, 5))), 0.003, 0.02);
+        }
+
+        // the surface over gaps so narrow that all of it lies at the input is no new surface: a cup under a fine grating may be filled. The cup with a lid beside it counts as before
+        [Fact]
+        public void TheWayOutThroughAFineGrating_DoesNotCount()
+        {
+            DMesh3 grating = new DMesh3(), other = Cup(), lidded = Plus(Cup(), Box(0, 0, 4.9, 4, 4, 5));
+            for (double x = .2; x < 3.8; x += .04)
+                grating.AppendTriangle(grating.AppendVertex(new Vector3d(x, .1, 5)), grating.AppendVertex(new Vector3d(x + .01, .1, 5)), grating.AppendVertex(new Vector3d(x + .005, 3.9, 5)));
+            MeshTransforms.Translate(other, 6 * Vector3d.AxisX);
+            MeshTransforms.Translate(lidded, 6 * Vector3d.AxisX);
+            Assert.InRange(Share(Join(Cup(), grating, other), Join(Box(0, 0, 0, 4, 4, 5), lidded)), 0.001, 0.01);
+        }
+
         static DMesh3 Soup(DMesh3 m, bool twice, double noise = 0)
         {
             var s = new DMesh3();
