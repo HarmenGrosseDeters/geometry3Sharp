@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using g3;
 
 namespace gs
@@ -81,14 +83,14 @@ namespace gs
                 return 1;
             double surface = 0;
             if (tolerance > 0) {
-                MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(given, result, tolerance, parallel, cancelF);
+                MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(given, result, tolerance, parallel, cancelF, farthest: false);
                 if (rep == null)
                     return 0;
                 if (rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity)
                     surface = rep.LostOutsideArea / rep.InputArea;
                 // (asked only where it can matter: it takes longer)
                 if (surface > MaxShare && layer > tolerance) {
-                    rep = MeshRobustRepairLostArea.Measure(given, result, tolerance, parallel, cancelF, true, layer);
+                    rep = MeshRobustRepairLostArea.Measure(given, result, tolerance, parallel, cancelF, true, layer, farthest: false);
                     if (rep == null)
                         return 0;
                     surface = (rep.LostOutsideArea - rep.MovedArea - rep.LayerArea) / rep.InputArea;
@@ -147,6 +149,78 @@ namespace gs
             if (e >= MinPoints && e > MaxShare * m)
                 return 1;
             return n < MinPoints ? 0 : m == 0 ? 1 : n / (double)m;
+        }
+
+        // Winding numbers of the input, signed so that a solid has a positive one, that speak against a solid: below 0, but not of a part that is inside out (-1)
+        const double Reversed = -MeshRobustRepairLostArea.SolidWinding;
+        const int PartPoints = 1 << 10, MaxParts = 64;
+        // (the middle of a wall that a grid loses, thinner than its cell, lies nearer to the surface than this share of the tolerance; that of a small hollow space does not)
+        const double WallShare = 0.25;
+
+        /// <summary>
+        /// KeepExactOnLoss: does the result, or one of its parts, have more than MaxShare of its solid where fallback has none and the input's winding number speaks against one? A hollow space whose wall has holes and
+        /// repeated triangles: the winding number in it is some -0.3 there, neither empty (0) nor solid (1). Not near the input's surface, within a share of tolerance: there lies a thin wall that the fallback lost
+        /// </summary>
+        internal static bool FillsEmpty(DMesh3 given, DMesh3 result, DMesh3 fallback, double tolerance)
+        {
+            var tree = new DMeshAABBTree3(given, true);
+            tree.FastWindingNumber(Vector3d.Zero);
+            Func<Vector3d, bool> inResult = MeshRepairMetrics.SolidInside(result), inFallback = MeshRepairMetrics.SolidInside(fallback);
+            var boxes = new List<AxisAlignedBox3d>() { MeshRepairMetrics.TriangleBounds(result) };
+            var parts = new MeshConnectedComponents(result);
+            parts.FindConnectedT();
+            if (parts.Count > 1)
+                boxes.AddRange(parts.Components.Select(c => part_bounds(result, c.Indices)).OrderByDescending(b => b.DiagonalLength).Take(MaxParts));
+            // (an input that runs inward as a whole has solid at -1)
+            double sign = 0;
+            for (int k = 0; k < boxes.Count; ++k) {
+                Vector3d[] p = points_in(boxes[k], k == 0 ? Points / 4 : PartPoints, 1 + k);
+                var w = new double[p.Length];
+                var solid = new bool[p.Length];
+                var only = new bool[p.Length];
+                gParallel.ForEach(Interval1i.Range(p.Length), (i) => {
+                    solid[i] = inResult(p[i]);
+                    if (solid[i] == false)
+                        return;
+                    w[i] = tree.FastWindingNumber(p[i]);
+                    only[i] = inFallback(p[i]) == false;
+                });
+                int n = 0, filled = 0, reversed = 0;
+                double sum = 0;
+                for (int i = 0; i < p.Length; ++i) {
+                    n += solid[i] ? 1 : 0;
+                    sum += solid[i] && only[i] == false ? w[i] : 0;
+                }
+                if (k == 0)
+                    sign = sum < 0 ? -1 : 1;
+                for (int i = 0; i < p.Length; ++i) {
+                    if (only[i] && sign * w[i] <= Reversed)
+                        ++reversed;
+                    if (only[i] && sign * w[i] < 0 && sign * w[i] > Reversed && (tolerance > 0 == false || tree.FindNearestTriangle(p[i], WallShare * tolerance) == DMesh3.InvalidID))
+                        ++filled;
+                }
+                // (more of it at about -1: a part that is inside out, with less near its holes)
+                if (filled >= MinPoints && filled > MaxShare * n && filled > reversed)
+                    return true;
+            }
+            return false;
+        }
+
+        static AxisAlignedBox3d part_bounds(DMesh3 mesh, int[] triangles)
+        {
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int t in triangles)
+                box.Contain(mesh.GetTriBounds(t));
+            return box;
+        }
+
+        static Vector3d[] points_in(AxisAlignedBox3d box, int n, int seed)
+        {
+            var rnd = new Random(seed);
+            var p = new Vector3d[n];
+            for (int i = 0; i < n; ++i)
+                p[i] = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+            return p;
         }
 
         static int crossed_oddly(DMeshAABBTree3 tree, Vector3d p, Vector3d[] rays)

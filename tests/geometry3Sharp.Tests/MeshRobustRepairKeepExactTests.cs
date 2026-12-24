@@ -22,7 +22,10 @@ namespace geometry3Sharp.Tests
         // m without the share of its triangles that rnd takes
         static DMesh3 Torn(DMesh3 m, double share, int seed)
         {
-            var rnd = new Random(seed);
+            return Torn(m, share, new Random(seed));
+        }
+        static DMesh3 Torn(DMesh3 m, double share, Random rnd)
+        {
             var torn = new DMesh3(m);
             foreach (int t in m.TriangleIndices().ToArray())
                 if (rnd.NextDouble() < share) torn.RemoveTriangle(t);
@@ -142,12 +145,19 @@ namespace geometry3Sharp.Tests
         [InlineData(223, 0.93)]
         [InlineData(33, 0.94)]
         [InlineData(225, 0.94)]
+        [InlineData(54, 0.96)]      // the exact result fills a hollow space, and would be refused for it at the end
+        [InlineData(204, 0.99)]
+        [InlineData(201, 0.98)]     // only the second reading keeps an exact result
         [InlineData(140, 0.99)]     // the second reading's result passed every check, the kept one of the first did not
         [InlineData(209, 0.88)]
         [InlineData(425, 0.99)]
         [InlineData(48, 0.965)]     // better than the grid's result (0.959)
-        [InlineData(330, 0.995)]
+        [InlineData(330, 0.995)]    // inside out as a whole
         [InlineData(495, 0.995)]
+        [InlineData(159, 0.92)]     // a part that is inside out, with holes: not taken for a hollow space
+        [InlineData(435, 0.80)]
+        [InlineData(124, 0.99)]     // the first reading keeps an exact result, and the second one's is that of the grid: better than what the kept one replaced, but worse than it
+        [InlineData(172, 0.84)]
         public void DamagedShape_IsAsGoodAsWithoutTheOption(int seed, double minIoU)
         {
             List<(DMesh3 outer, DMesh3 hollow)> shapes;
@@ -156,6 +166,67 @@ namespace geometry3Sharp.Tests
             var solids = shapes.Select(p => (MeshRepairMetrics.SolidInside(p.outer), p.hollow == null ? null : MeshRepairMetrics.SolidInside(p.hollow))).ToList();
             double wrong = Wrong(r.Mesh, p => solids.Exists(z => z.Item1(p) && (z.Item2 == null || z.Item2(p) == false)), Joined(shapes.Select(p => p.outer).ToArray()));
             Assert.True(1 - wrong >= minIoU, $"{1 - wrong:F4} {r.ResultPath}");
+        }
+
+        // the result of the grid is refused: 25 as the exact result closes more than it does (an overlap of 0.4 with the solid), 291 as the grid lacks a part, which the exact result would hide
+        [Theory]
+        [InlineData(25)]
+        [InlineData(291)]
+        public void DamagedShape_ThatStaysRefused(int seed)
+        {
+            DMesh3 input = DamagedShapes(seed, out _);
+            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 48, WrapRelativeAlpha = 20 };
+            Assert.False(r.Apply());
+            Assert.NotEqual("", r.ResultReason);
+            Assert.False(r.ExactKeptOnLoss);
+        }
+
+        // a box without 35 % of its triangles around a hollow space, of the share inner of its size, whose wall lacks 30 % of its triangles and has 30 % of them twice. The winding number in the hollow space is about -0.4: neither
+        // empty nor solid
+        static DMesh3 HollowBox(int seed, double inner, int n, double size = 1)
+        {
+            var rnd = new Random(seed);
+            DMesh3 m = Torn(Box(Vector3d.Zero, size, n), 0.35, rnd), wall = Box(Vector3d.Zero, inner * size, n);
+            wall.ReverseOrientation();
+            foreach (int t in wall.TriangleIndices())
+                if (rnd.NextDouble() >= 0.3) AppendTriangle(m, wall, t);
+            foreach (int t in wall.TriangleIndices())
+                if (rnd.NextDouble() < 0.3) AppendTriangle(m, wall, t);
+            return m;
+        }
+        static void AppendTriangle(DMesh3 to, DMesh3 m, int t)
+        {
+            to.AppendTriangle(to.AppendVertex(m.GetTriVertex(t, 0)), to.AppendVertex(m.GetTriVertex(t, 1)), to.AppendVertex(m.GetTriVertex(t, 2)));
+        }
+
+        // without the question for empty space (FillsEmpty) the exact result fills the hollow space, without a mark
+        [Theory]
+        [InlineData(1, 3)]
+        [InlineData(30, 4)]
+        [InlineData(13, 3)]
+        public void HollowBox_WhoseWallHasHoles_StaysHollow(int seed, int n)
+        {
+            MeshRobustRepair r = RepairAt32(HollowBox(seed, 0.8, n));
+            Assert.False(MeshRepairMetrics.SolidInside(r.Mesh)(Vector3d.Zero));
+            Assert.True(Invariance.Volume(r.Mesh) < 8 * (1 - 0.8 * 0.8 * 0.8) + 0.2, Invariance.Volume(r.Mesh).ToString());
+        }
+        // ... beside a cube so large that the hollow space is less than 1 % of the whole
+        [Theory]
+        [InlineData(1, 3, 0.35, 0.8)]
+        [InlineData(4, 2, 0.5, 0.6)]
+        [InlineData(5, 3, 0.35, 0.6)]
+        [InlineData(16, 2, 0.35, 0.8)]     // (-0.55 in the hollow space)
+        public void SmallHollowBox_BesideALargeCube_StaysHollow(int seed, int n, double size, double inner)
+        {
+            MeshRobustRepair r = RepairAt32(Joined(HollowBox(seed, inner, n, size), Torn(Box(new Vector3d(2.7, 0, 0), 2), 0.15, 1)), 64);
+            Assert.False(MeshRepairMetrics.SolidInside(r.Mesh)(Vector3d.Zero));
+        }
+        static MeshRobustRepair RepairAt32(DMesh3 input, int resolution = 32)
+        {
+            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = resolution, WrapRelativeAlpha = 20 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
+            return r;
         }
 
         static DMesh3 DamagedShapes(int seed, out List<(DMesh3 outer, DMesh3 hollow)> shapes)

@@ -149,7 +149,7 @@ namespace gs
         /// On by default (#3248): the volume of an open input depends on how its holes are closed, so the volume check can refuse the right exact result, and the solidify that
         /// follows loses walls thinner than its cells. Therefore the refused exact results are compared with the result of the solidify or the wrap, and the one that lacks least of the input
         /// replaces it if it lacks at most 1 %, or at most half as much, has no more new surface (caps of holes) and keeps the walls inside that the other keeps. Never one that lacks a
-        /// separate part or fills a hollow space. ExactKeptOnLoss says that it happened; what the result still lacks is in LostSurfaceShare and ResultLosses. false: the result of the
+        /// separate part or fills a hollow space, also not one whose wall has holes, where the other result has none. ExactKeptOnLoss says that it happened; what the result still lacks is in LostSurfaceShare and ResultLosses. false: the result of the
         /// solidify or the wrap stays. Without effect with AcceptInputAsGiven false, RawInputReference or MinVolumeIoU &lt;= 0.
         /// </summary>
         public bool KeepExactOnLoss = true;
@@ -1220,6 +1220,9 @@ namespace gs
             // (only the second reading kept an exact result: is that one good enough?)
             if (take == false && again && c.replacedResult != null && replacedResult == null)
                 take = MeshRobustRepairLoss.IsBetter(ok, loss, c.result_loss(given, solidBefore));
+            // (only the first one did, and the second one is a fallback's: is it better than the kept one, not only than what that replaced?)
+            if (take && again && replacedResult != null && c.replacedResult == null && (c.UsedSolidify || c.UsedAlphaWrap))
+                take = MeshRobustRepairLoss.IsBetter(ok, result_loss(given), lossAgain);
             foreach (var kv in c.PhaseMilliseconds)
                 add_phase("full_" + kv.Key, kv.Value);
             if (take == false) {
@@ -1543,7 +1546,7 @@ namespace gs
             // (nothing to measure, or coordinates that are not finite: not marked, and LostSurfaceShare says that it was not measured)
             if (input.TriangleCount == 0 || !(tol > 0 && tol < double.PositiveInfinity))
                 return;
-            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, true, Math.Max(tol, stage_term()));
+            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, true, Math.Max(tol, stage_term()), farthest: false);
             if (rep == null || !(rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity))
                 return;
             LostSurfaceShare = (rep.LostOutsideArea - rep.MovedArea) / rep.InputArea;
@@ -3555,11 +3558,11 @@ namespace gs
                 if (judged.Exists(m => same_mesh(m, c.Result)))
                     continue;
                 judged.Add(c.Result);
-                double loss = MeshRobustRepairLoss.Share(input, c.Result, tol, CancelF, true, nested, layer);
-                if (loss > most || loss >= bestLoss || far_surface(c.Result, input, tolOff) > mostNew)
+                // (the fast questions first. The second: the wall of a hollow space with large holes: filled, all of its surface lies in the solid, and the winding number of the input does not decide in it)
+                if (far_surface(c.Result, input, tolOff) > mostNew || far_surface(input, c.Result, tolOff) > inner + InnerShare)
                     continue;
-                // (the wall of a hollow space with large holes: filled, all of its surface lies in the solid, and the winding number of the input does not decide in it)
-                if (far_surface(input, c.Result, tolOff) > inner + InnerShare)
+                double loss = MeshRobustRepairLoss.Share(input, c.Result, tol, CancelF, true, nested, layer);
+                if (loss > most || loss >= bestLoss || MeshRobustRepairLoss.FillsEmpty(input, c.Result, fallback, tolOff))
                     continue;
                 if (c.From != null && RejectTopologyChange && topology_changed(c.From, c.Result))
                     continue;
@@ -3609,7 +3612,7 @@ namespace gs
         // the share of the surface of a that lies farther than tol from b, wherever (1: not measured)
         double far_surface(DMesh3 a, DMesh3 b, double tol)
         {
-            MeshRobustRepairLostArea.Report rep = tol > 0 ? MeshRobustRepairLostArea.Measure(a, b, tol, true, CancelF) : null;
+            MeshRobustRepairLostArea.Report rep = tol > 0 ? MeshRobustRepairLostArea.Measure(a, b, tol, true, CancelF, outsideArea: false, farthest: false) : null;
             return rep != null && rep.InputArea > 0 ? rep.LostArea / rep.InputArea : 1;
         }
         // KeepExactOnLoss: the share of the input's surface, inside of the solid too, that a refused result may lack more than the fallback's
@@ -3642,11 +3645,11 @@ namespace gs
             double tol = lost_area_tolerance(input, 0);
             if (!(tol > 0))
                 return null;
-            MeshRobustRepairLostArea.Report lost = MeshRobustRepairLostArea.Measure(input, exact, tol, true, CancelF);
+            MeshRobustRepairLostArea.Report lost = MeshRobustRepairLostArea.Measure(input, exact, tol, true, CancelF, farthest: false);
             if (lost == null || !(lost.LostOutsideArea > OpenLostShare * lost.InputArea))
                 return null;
             return resolve_nonzero(input, from, reference, (res) => {
-                MeshRobustRepairLostArea.Report now = MeshRobustRepairLostArea.Measure(input, res, tol, true, CancelF);
+                MeshRobustRepairLostArea.Report now = MeshRobustRepairLostArea.Measure(input, res, tol, true, CancelF, farthest: false);
                 return now != null && now.LostOutsideArea <= 0.5 * lost.LostOutsideArea;
             });
         }
