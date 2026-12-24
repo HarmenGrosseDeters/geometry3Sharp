@@ -1382,7 +1382,7 @@ namespace gs
             // (#3513) bodies that the grid is too coarse for are put back, before the hollow spaces: a body that is back can have one of its own that was gone with it
             if (ok && (UsedSolidify || UsedAlphaWrap) && MinVolumeIoU > 0 && NoBodiesPutBack == false && (givenWelded ?? partsInput) != null) {
                 Mesh = MeshRobustRepairLostBodies.PutBack(oriented_copy(givenWelded ?? partsInput), Mesh, CancelF, out int back, out int missing) ?? Mesh;
-                BodiesPutBack = back;
+                BodiesPutBack += back;          // (with those of the clusters: the union is measured again, and finds them there)
                 BodiesLost = missing;
                 ok = CancelF() == false;
                 end_phase("bodies");
@@ -1731,6 +1731,7 @@ namespace gs
             ClusterStop = ClusterStops.None;
             ClusterWork = 0;
             clusterStageTerm = 0;
+            BodiesPutBack = 0;
             // (ClusterCountedWork is kept: it bounds the clusters of the whole Apply(), also across the pass-through's fallback; reset per Apply())
             coreInput = null;
             bool ok = apply_checked_whole_once();
@@ -1992,6 +1993,7 @@ namespace gs
                 UsedInput |= c.UsedInput;
                 AcceptedAsGiven |= c.AcceptedAsGiven;
                 ResolvedOpenInput |= c.ResolvedOpenInput;
+                BodiesPutBack += c.BodiesPutBack;
                 if (c.WrapMissingVolumeShare > worstShare || double.IsNaN(worstShare))
                     worstShare = c.WrapMissingVolumeShare;
             }

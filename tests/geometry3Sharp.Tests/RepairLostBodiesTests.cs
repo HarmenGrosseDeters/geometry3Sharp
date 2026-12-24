@@ -310,6 +310,43 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(with, true));
         }
 
+        /// <summary> two groups of parts far apart, repaired one by one: what went back in each is counted </summary>
+        [Fact]
+        public void BodiesThatAreBackInAClusterOfItsOwn_AreCounted()
+        {
+            DMesh3 m = OpenShell();
+            var c = new Vector3d(1.1, 0.7, 0.4);
+            MeshEditor.Append(m, Hollow(c, 0.8, 0.02));
+            var far = new DMesh3(m);
+            MeshTransforms.Scale(far, 0.05);
+            MeshTransforms.Translate(far, new Vector3d(400, 0, 0));
+            MeshEditor.Append(m, far);
+            var r = Repair(m);
+            for (int run = 0; run < 2; ++run) {
+                r.Mesh = new DMesh3(m);
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal(2, r.ClusterCount);
+                Assert.Equal((2, 0), (r.BodiesPutBack, r.BodiesLost));
+                AssertHollow(r.Mesh, c, 0.8, 0.02);
+                AssertHollow(r.Mesh, 0.05 * c + new Vector3d(400, 0, 0), 0.04, 0.001);
+            }
+        }
+
+        /// <summary> a lost body around a sound solid one, which fills most of its hollow: the points in that one are none of its own, and do not say that it is there </summary>
+        [Fact]
+        public void AThinBodyAroundASolidOne_IsBack()
+        {
+            DMesh3 m = Hollow(Vector3d.Zero, 5, 1);
+            MeshEditor.Append(m, Hollow(Vector3d.Zero, 2, 0.02));
+            MeshEditor.Append(m, Box(Vector3d.Zero, 1.7 * Vector3d.One, 6));
+            var r = Repair(m);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal((1, 0), (r.BodiesPutBack, r.BodiesLost));
+            Assert.InRange(Winding(r.Mesh, new Vector3d(1.99, 0.1, 0.2)), 0.99, 1.01);
+            Assert.InRange(Winding(r.Mesh, new Vector3d(1.85, 0.1, 0.2)), -0.01, 0.01);
+            Assert.InRange(Winding(r.Mesh, new Vector3d(0.1, 0.1, 0.2)), 0.99, 1.01);
+        }
+
         /// <summary> more parts than are judged, all larger than the hollow of the lost body: it still goes back with its hollow </summary>
         [Fact]
         public void ABodyAmongManyParts_KeepsItsHollow()
