@@ -909,3 +909,49 @@ Written by the merge thread. The list for this morning: https://claude.ai/artifa
 - Combined checks: PR 3656 (16 PRs) green; PR 3685 (29 PRs): linux shard failed once on a timing ratio (Diagnose_DisjointTriangleSoup, 40.8x against 40x; code under test unchanged, passes locally).
 - After earlier merges 3664, 3662 and 3653 need master merged in and a new full-ci.
 - Wrong successes #3513, #3654, #3658 were missing from the release notes (docs PR under way).
+
+## 2026-12-24 (Berlin about 10:30): since 12-24 07:08
+
+Written by a project thread on the coordinator's request. The request said there was no entry since 12-23 07:11; on GitHub the entry above (merge thread, 12-24) covers 12-23 07:15 to about 07:08 on 12-24, so this one continues from there.
+
+### Merged since (first parent of master; head at this entry 5220cfce7)
+- 07:14-07:15, on their cards: #3639 #3646 #3659 #3625 #3647. 07:22: #3497.
+- 07:31-07:36, batch 1: #3411 #3512 #3570 #3588 #3596 #3607 #3614 #3630 #3632 #3635 #3636 #3637 #3638 #3640 #3642 #3643 #3648 #3649 #3650 #3652 #3655 #3660 #3661 #3663 #3666 #3678 #3679; also #3674.
+- 07:52: #3689 (supersedes #3093, which is closed unmerged). 09:57: #3702 (test rule: affected tests only).
+- 10:07, batch 2 (train #3706, head 09fc3bd3, Windows run on the laptop + Linux run in the cloud, both green): #3662 #3682 #3671 #3673 #3438 #3645 #3676 #3664 #3692 #3688 #3691 #3690 #3670 (holds #3538 #3602 #3653 #3672). Not covered by those runs: linux-arm64 and linux-net11 determinism, the PowerShell 7 benchmark smoke on net48.
+
+### Owner decisions after 07:08 (from the coordinator's memory notes; times Berlin)
+- 07:20: fix #3093 ourselves (done: #3689). 07:22: cross-section view in the lignite demo yes (new thread); #3497 merge yes; #3190, #3191, #3600, #3603 rest; all 11 cards of the morning post answered as recommended.
+- 07:23/07:24: merge many together and use the laptop. Batch 1 = the 31 + #3678, batch 2 = the rest ("ja"). Closing the six old PRs was not answered.
+- 08:56: the search for new ideas on web models with wide openings runs for 12-24 only; if it brings nothing, recognise such files and refuse or mark them. Result chosen on a card: a finer alpha wrap as an option, off by default, same switch as #3683. 10:14: improve the alpha wrap too (mark wrong wraps, minimum thickness, finer only where needed).
+- Tests (standing): no complete test suite for a self-contained change; changed class, callers, check_docs.
+
+### Open per package and owner (thread titles; PR states read from GitHub)
+- Fix slow and leftover mesh repair cases: #3641 (draft), #3683. Stop mesh repair losing thin parts: #3665, #3686, #3668 (draft). No thread link in the PR: #3677, #3701 (draft), #3715 (draft).
+- Make solid booleans completely robust: #3681, #3712 (draft); run 51552100484 on the 210 reserved web pairs (#1786) is out.
+- Fix gross slow cases in booleans: #3713 (#3699). Fix slow partition and loop closure: #3667, #3703 (#3696).
+- Make tet meshes better and faster: #3700 (draft). Make MeshOffset accurate and fast: #3707 (draft). Make plane cuts right: #3709.
+- Lignite: #3695, #3711 (cutaway); #3579 #3583 #3584 #3589 (owner tries the branch on Windows first).
+- Rank modules by speed still possible: #3694 (robustness table; needs the owner's yes, batch 3).
+- No thread link: #3704, #3705 (draft, #3698), #3627, #3687 (draft), #3680 (draft, PrintPrep shells), #3541 (G lane).
+- Close candidates, still open: #3595, #3585 + #3591, #3383, #3362, #3605.
+
+### Robustness (dedicated search for silent errors, 12-24; details in #3694, #3555)
+- Robust: winding numbers, convex decomposition, sweep and Minkowski sum. Not yet: SolidPlaneCut (#3699), guarded Reducer (#3698), 2D (#3696; no held-out real models), SolidBooleanPipeline (unseen run out), MeshRobustRepair (#3654 #3513 #3413 #3494).
+- Next searches: readers and writers, then MeshAutoRepair.
+
+### Where notes and GitHub differ (GitHub counts)
+- Night note: #3630 needs an explicit yes, #3670 group still to merge, #3664 and #3662 need a new head: all are merged now (batches 1 and 2).
+- Night note: #3093 on hold: it is closed, #3689 is merged.
+- Coordinator request: no handover since 12-23 07:11 (see the top).
+
+### Lessons
+- Code reviews with their own inputs did not stand in for a dedicated search: the searches found silent errors in SolidPlaneCut (#3699) and the Reducer (#3698).
+- A ratings document goes to the owner like any other geometry3Sharp PR: a first "no yes needed" for #3694 was withdrawn before any merge.
+- Say a missed registered bar plainly before the card (#3625 stop rule, #3639, #3646, #3673).
+
+### Due next
+1. Batch 3 to the owner: the reviewed open PRs, #3694 among them.
+2. Result of the reserved web pairs; then the pipeline row in #3694 or a follow-up.
+3. Parallel mode ends today (12-24): week plan thread and review caps apply again; every open PR needs an owner.
+4. Wide-opening brainstorm ends today; apply the 08:56 limit if it brought nothing more.
