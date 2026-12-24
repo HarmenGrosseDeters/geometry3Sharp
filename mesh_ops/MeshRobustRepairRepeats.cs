@@ -87,8 +87,8 @@ namespace gs
 
         // Solids that share a face have its triangles twice as well, facing the same way, and each needs its own. Along an edge of closed surfaces as many triangles run
         // one way as the other, and copies stored by mistake break that at the border of the area they cover. So the repeated triangles are split into areas at the
-        // edges where the count is not balanced, and each area loses as many of its copies as leave the count along its border closest to balance (the most, if several
-        // do). Again until no area loses any: with the copies of its neighbours an area can look needed
+        // edges where the count is not balanced, and each area loses as many of its copies as leave the count along its border closest to balance, the fewest if several
+        // do (a closed body stored twice stays: the file may count it twice). Again until no area loses any: with the copies of its neighbours an area can look needed
         static void KeepNeeded(DMesh3 mesh, int[] pos, List<Group> groups)
         {
             // for every edge the triangles that run it from the smaller id to the larger one, minus those that run it the other way
@@ -181,7 +181,7 @@ namespace gs
                         long change = 0;
                         foreach (KeyValuePair<Index2i, int> e in without)
                             change += Math.Abs(balance[e.Key]) - Math.Abs(balance[e.Key] - e.Value);
-                        if (change >= bestChange) {
+                        if (change > bestChange) {
                             best = n;
                             bestChange = change;
                         }

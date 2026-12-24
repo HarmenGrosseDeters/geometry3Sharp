@@ -98,7 +98,7 @@ namespace geometry3Sharp.Tests
             var m = new DMesh3(sheet);
             foreach (int t in sheet.TriangleIndices()) {
                 Index3i v = sheet.GetTriangle(t);
-                foreach (bool turned in new[] { true, true, false }) {
+                foreach (bool turned in new[] { true, false, false }) {
                     int x = m.AppendVertex(sheet.GetVertex(v.a)), y = m.AppendVertex(sheet.GetVertex(v.b)), z = m.AppendVertex(sheet.GetVertex(v.c));
                     m.AppendTriangle(turned ? y : x, turned ? x : y, z);
                 }
