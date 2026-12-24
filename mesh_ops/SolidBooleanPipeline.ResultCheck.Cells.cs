@@ -15,8 +15,8 @@ namespace gs
             /// </summary>
             internal sealed class Cells
             {
-                /// <summary> no more halving where it would give more cubes, or more pairs of a cube and a triangle that may meet </summary>
-                internal const int MaxCells = 1 << 16, MaxPairs = 1 << 21;
+                /// <summary> no more halving from this many cubes on (one more would give about four times as many, and most of the work is in the last one), or pairs of a cube and a triangle that may meet </summary>
+                internal const int EnoughCells = 1 << 14, EnoughPairs = 1 << 20;
                 const int MaxLevels = 24;
 
                 public double Size;
@@ -30,9 +30,9 @@ namespace gs
                     return new Vector3d(c.x + Size * x, c.y + Size * y, c.z + Size * z);
                 }
 
-                // the last is the result. Inside: the solid as it is read by the check, any of the readings; Clear: nobody reads it in another way
-                public struct Body { public DMesh3 Mesh; public Func<Vector3d, bool> Inside, Clear; }
-                enum Kind : byte { Reached, Solid, Empty, Unclear }
+                // the last is the result. At: is a point in the solid by any of the readings, or not clear by one of them (then nobody can say)
+                public struct Body { public DMesh3 Mesh; public Func<Vector3d, Kind> At; }
+                public enum Kind : byte { Reached, Solid, Empty, Unclear }
                 sealed class Cell { public Vector3d Corner; public List<int>[] Triangles; public Kind[] Kinds; }
 
                 /// <summary> null for a cancel. No cubes: there is no solid, neither of the operation nor of the result </summary>
@@ -47,7 +47,9 @@ namespace gs
                         root.Triangles[i] = new List<int>(bodies[i].Mesh.TriangleIndices());
                     var cells = new List<Cell> { root };
                     int level = 0;
-                    for (; level < MaxLevels && cells.Count > 0; ++level) {
+                    long pairs = 0;
+                    // (the first halvings only spread the triangles)
+                    for (; level < MaxLevels && cells.Count > 0 && cells.Count < EnoughCells && (level < 3 || pairs < EnoughPairs); ++level) {
                         size *= 0.5;
                         var halved = new List<Cell>[cells.Count];
                         List<Cell> from = cells;
@@ -59,17 +61,12 @@ namespace gs
                         if (cancel.IsCancellationRequested)
                             return null;
                         var next = new List<Cell>();
-                        long pairs = 0;
+                        pairs = 0;
                         foreach (List<Cell> h in halved) {
                             next.AddRange(h);
                             foreach (Cell c in h)
                                 foreach (List<int> t in c.Triangles)
                                     pairs += t.Count;
-                        }
-                        // (the first halvings only spread the triangles)
-                        if (next.Count > MaxCells || (pairs > MaxPairs && level > 2)) {
-                            size *= 2;
-                            break;
                         }
                         cells = next;
                     }
@@ -82,17 +79,34 @@ namespace gs
                     for (int k = 0; k < 8; ++k) {
                         var c = new Cell { Corner = cell.Corner + size * new Vector3d(k & 1, (k >> 1) & 1, k >> 2), Triangles = new List<int>[bodies.Count], Kinds = new Kind[bodies.Count] };
                         Vector3d centre = c.Corner + 0.5 * size * Vector3d.One;
+                        var ask = new List<int>();
                         for (int i = 0; i < bodies.Count; ++i) {
                             c.Triangles[i] = cell.Triangles[i].FindAll(t => Reaches(bodies[i].Mesh, t, centre, 0.5 * size));
                             // (what was in it or outside as a whole stays so)
-                            c.Kinds[i] = c.Triangles[i].Count > 0 ? Kind.Reached
-                                : cell.Kinds[i] == Kind.Solid || cell.Kinds[i] == Kind.Empty ? cell.Kinds[i]
-                                : !bodies[i].Clear(centre) ? Kind.Unclear : bodies[i].Inside(centre) ? Kind.Solid : Kind.Empty;
+                            if (c.Triangles[i].Count == 0 && (cell.Kinds[i] == Kind.Solid || cell.Kinds[i] == Kind.Empty))
+                                c.Kinds[i] = cell.Kinds[i];
+                            else if (c.Triangles[i].Count == 0) {
+                                c.Kinds[i] = Kind.Unclear;
+                                ask.Add(i);
+                            }
                         }
-                        if (CanHaveSolid(c.Kinds, op))
+                        // (the winding numbers of a file with many open edges take nearly all of the time: the small ones first, and none for a cube that is out already)
+                        ask.Sort((i, j) => bodies[i].Mesh.TriangleCount != bodies[j].Mesh.TriangleCount ? bodies[i].Mesh.TriangleCount.CompareTo(bodies[j].Mesh.TriangleCount) : i.CompareTo(j));
+                        bool can = CanHaveSolid(c.Kinds, op);
+                        for (int n = 0; n < ask.Count && can; ++n) {
+                            c.Kinds[ask[n]] = bodies[ask[n]].At(centre);
+                            can = CanHaveSolid(c.Kinds, op);
+                        }
+                        if (can)
                             kept.Add(c);
                     }
                     return kept;
+                }
+
+                /// <summary> by the winding number of the file as it is read, and as given (0: the same) </summary>
+                public static Kind KindOf(double read, double given)
+                {
+                    return !Clear(read) || !Clear(given) ? Kind.Unclear : Math.Abs(read) >= 0.5 || Math.Abs(given) >= 0.5 ? Kind.Solid : Kind.Empty;
                 }
 
                 static bool CanHaveSolid(Kind[] kinds, ExactMeshBoolean.Operations op)
