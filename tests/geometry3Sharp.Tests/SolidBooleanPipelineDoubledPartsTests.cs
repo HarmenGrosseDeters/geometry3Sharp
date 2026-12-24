@@ -649,16 +649,31 @@ namespace geometry3Sharp.Tests
             Assert.InRange(right, 60, 80);
         }
 
-        [Fact]
-        public void ABoxWithTwoWallsStoredOnce_IsRead()
+        [Theory]
+        [InlineData(1, 1, false)] [InlineData(-1, 1, false)] [InlineData(1, -1, false)] [InlineData(-1, -1, false)] [InlineData(1, 1, true)] [InlineData(-1, 1, true)] [InlineData(1, -1, true)] [InlineData(-1, -1, true)]
+        public void ABoxWithTwoWallsStoredOnce_IsRead(int x, int y, bool onceLast)
         {
             // two sides next to each other are there once, the other four with both sides: read by one side it is closed
             DMesh3 box = Box(0, 0, 0, 1, 1, 1);
-            int[] once = box.TriangleIndices().Where(t => box.GetTriNormal(t).x + box.GetTriNormal(t).y > 0.5).ToArray(), both = box.TriangleIndices().Except(once).ToArray();
-            DMesh3 file = Join(Without(box, both), BothSides(Without(box, once)));
+            int[] once = box.TriangleIndices().Where(t => x * box.GetTriNormal(t).x + y * box.GetTriNormal(t).y > 0.5).ToArray(), both = box.TriangleIndices().Except(once).ToArray();
+            DMesh3 file = onceLast ? Join(BothSides(Without(box, once)), Without(box, both)) : Join(Without(box, both), BothSides(Without(box, once)));
             DoubledParts d = DoubledParts.Find(file, 0.45);
             Assert.Equal((1, 0, 8, false), (d.Parts, d.Open, d.Drop.Count, d.Unclear));
             AssertSolid(Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide), 2, 0);
+            // in another order of the triangles the first one of a wall, which gives the wall its side, can face in or out
+            var random = new Random(7);
+            for (int i = 0; i < 10; ++i) {
+                var mixed = new DMesh3();
+                foreach (Index3i t in file.TriangleIndices().OrderBy(_ => random.Next()).Select(file.GetTriangle))
+                    mixed.AppendTriangle(mixed.AppendVertex(file.GetVertex(t.a)), mixed.AppendVertex(file.GetVertex(t.b)), mixed.AppendVertex(file.GetVertex(t.c)));
+                d = DoubledParts.Find(mixed, 0.45);
+                Assert.Equal((1, 0, 8, false), (d.Parts, d.Open, d.Drop.Count, d.Unclear));
+            }
+            // inside out as a whole, with a larger plain box that says so
+            DMesh3 inward = Reversed(Join(file, Box(20, 0, 0, 22, 2, 2)));
+            d = DoubledParts.Find(inward, 0.45);
+            Assert.Equal((1, 0, 8, false), (d.Parts, d.Open, d.Drop.Count, d.Unclear));
+            Assert.Equal(-9, Invariance.Volume(d.OneSide(inward)), 9);
             // the same wall can be that of an inside-out solid next to it: then it cannot be right for both
             DMesh3 near = Cells(new[] { new Vector3i(1, 0, 0) });
             near.ReverseOrientation();

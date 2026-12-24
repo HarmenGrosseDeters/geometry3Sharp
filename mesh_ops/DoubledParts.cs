@@ -80,7 +80,7 @@ namespace gs
                     Vector3d o = points[groups[first].Corners.a];
                     given += g.Net * (points[g.Corners.a] - o).Dot((points[g.Corners.b] - o).Cross(points[g.Corners.c] - o)) / 6;
                 }
-            if (groups.Exists(g => g.Net == 0) == false)
+            if (groups.Exists(g => g.Both) == false)
                 return null;
 
             var edges = new Dictionary<Index2i, List<int>>();
@@ -104,40 +104,38 @@ namespace gs
             var solids = new List<Patch>();
             foreach (List<Patch> body in Bodies(patches, groups, edges)) {
                 List<Patch> open = body.FindAll(p => Cancels(p, groups));
-                if (open.Count == 0)
+                // (a solid that fills a hollow space: its wall and that of the space are the same triangles, there three times, so nothing cancels)
+                bool core = open.Count == 0 && body.Count == 1 && body[0].Closed && body[0].Oriented && body[0].Triangles.TrueForAll(i => groups[i].Both);
+                if (open.Count == 0 && core == false && body.Exists(p => p.Triangles.Exists(i => groups[i].Both)) == false)
                     continue;
                 DoubledPartChambers chambers = body.Count > 1 ? ChambersOf(body, groups, edges, points, face) : null;
                 if (chambers != null) {
-                    double[] sided = SidedShares(chambers, body, groups, points, face, given < 0 ? -1 : 1, out double[] ofAll);
+                    var evidence = new Evidence(chambers, body, groups, points, face, given < 0 ? -1 : 1);
                     for (int c = 0; c < chambers.Count; ++c) {
                         if (chambers.IsSolid(c, Flat) == false)
                             continue;
-                        double cancelling = 0;
                         bool enclosed = true;
                         var solid = new Patch { Triangles = new List<int>(), Closed = true, Volume = chambers.Volume[c], Area = chambers.Area[c], Turn = new List<int>() };
                         for (int k = 0; k < body.Count; ++k) {
                             int side = (chambers.Behind[k] == c ? 1 : 0) - (chambers.InFront[k] == c ? 1 : 0);
                             if (side == 0)
                                 continue;
-                            cancelling += Cancels(body[k], groups) ? body[k].Area : 0;
                             enclosed &= chambers.IsSolid(side > 0 ? chambers.InFront[k] : chambers.Behind[k], Flat);
                             foreach (int i in body[k].Triangles) {
                                 solid.Triangles.Add(i);
                                 solid.Turn.Add(side);
                             }
                         }
-                        if (cancelling == 0 || IsEmpty(solid, groups, points, given_at.Value) == false)
+                        if (evidence.Doubled(c) == false || IsEmpty(solid, groups, points, face, given_at.Value) == false)
                             continue;
-                        // (the rest of the walls belongs to solids that are stored once and touch this one. A flat lid over a pocket is never more than half of the walls around it. Below that it
-                        // can be a pocket with a lid: the file does not say, and where such walls are next to nothing it is a room. Partitions between closed spaces say nothing, because the walls
-                        // that hollow cells share have both sides too: so the walls at the outside of them have to say the same)
-                        if (cancelling > 0.5 * chambers.Area[c] && sided[c] > 0.5) {
+                        // (a flat lid over a pocket is never more than half of the walls around it. Below that it can be a pocket with a lid: the file does not say, and where such walls are next to
+                        // nothing it is a room)
+                        if (evidence.Share[c] > 0.5) {
                             solids.Add(solid);
                             solid.Enclosed = enclosed;
-                            // (solids side by side, or hollow cells behind the skin of a body, whose outer walls cancel with the skin: the same triangles)
-                            found.Unclear |= ofAll[c] < 1 - 1e-9;
-                        } else if (cancelling > UnclearShare * chambers.Area[c] && sided[c] > UnclearShare)
-                            found.Unclear = true;
+                            found.Unclear |= evidence.Mixed(c);
+                        } else
+                            found.Unclear |= evidence.Share[c] > UnclearShare;
                     }
                     var beside = new HashSet<Patch>();
                     for (int k = 0; k < body.Count; ++k)
@@ -147,6 +145,8 @@ namespace gs
                 }
                 var rest = new List<Patch>();
                 var read = new List<Patch>();
+                if (core && Math.Abs(body[0].Volume) > Flat * body[0].Area * Math.Sqrt(body[0].Area))
+                    read.Add(body[0]);
                 foreach (Patch p in open) {
                     if (p.Oriented && p.Closed == false)
                         rest.Add(p);
@@ -172,10 +172,10 @@ namespace gs
                     foreach (int i in p.Triangles)
                         p.Turn.Add(side);
                     p.Volume = Math.Abs(p.Volume);
-                    if (IsEmpty(p, groups, points, given_at.Value) == false)
+                    if (IsEmpty(p, groups, points, face, given_at.Value) == false)
                         continue;
                     solids.Add(p);
-                    found.Unclear |= body.Count > 1 && (p.Closed == false || p.Oriented == false);
+                    found.Unclear |= core || (body.Count > 1 && (p.Closed == false || p.Oriented == false));
                 }
             }
             foreach (Patch p in solids) {
@@ -228,6 +228,7 @@ namespace gs
             public Index3i Corners;
             public List<int> Copies;        // tid: runs in the order of Corners, ~tid: against it
             public int Net;
+            public bool Both { get { return Math.Abs(Net) < Copies.Count; } }       // it is there with both orientations
         }
 
         sealed class Patch
@@ -355,54 +356,108 @@ namespace gs
             return chambers;
         }
 
-        // for each chamber: the share of its walls that speak for a solid: they are there with both sides, or once and face out of it (with -1: into it, in a file that is inside out as a whole).
-        // Without the partitions between two chambers. A wall that a solid stored once shares with one with both sides counts as such (it is there three times). A chamber with partitions only has
-        // the share of all the chambers that hang together with it over partitions (ofAll)
-        static double[] SidedShares(DoubledPartChambers chambers, List<Patch> body, List<Group> groups, List<Vector3d> points, int[] face, int with, out double[] ofAll)
+        // What the walls of the chambers of a body say: is a chamber a solid stored with both sides, or a room (a hollow space, a pocket with a lid)?
+        //   both sides, nothing else beyond the wall: a solid (or a lid)
+        //   three times: a solid with both sides on one that is stored once
+        //   once, facing out of the chamber: a solid. Facing into it: a room
+        //   both sides, another chamber beyond it (a partition): nothing. The walls that hollow cells share look like this, and so do the walls of a solid that stands in a hollow space
+        sealed class Evidence
         {
-            int n = chambers.Count;
-            var next = new int[n];
-            for (int c = 0; c < n; ++c)
-                next[c] = c;
-            int root(int c) { while (next[c] != c) c = next[c] = next[next[c]]; return c; }
-            double[] both = new double[n], walls = new double[n], bothOfAll = new double[n], wallsOfAll = new double[n];
-            for (int k = 0; k < body.Count; ++k) {
-                int b = chambers.Behind[k], f = chambers.InFront[k];
-                if (b == f)
-                    continue;
-                bool solidB = chambers.IsSolid(b, Flat), solidF = chambers.IsSolid(f, Flat);
-                if (solidB && solidF && Cancels(body[k], groups)) {
-                    next[root(b)] = root(f);
-                    continue;
+            /// <summary> the share of the walls that speak for a solid </summary>
+            public readonly double[] Share;
+            readonly double[] walls, thrice, pairs, ofAll;
+            readonly bool[] inOne;
+
+            // with -1: a file that is inside out as a whole
+            public Evidence(DoubledPartChambers chambers, List<Patch> body, List<Group> groups, List<Vector3d> points, int[] face, int with)
+            {
+                int n = chambers.Count;
+                Share = new double[n];
+                walls = new double[n];
+                thrice = new double[n];
+                pairs = new double[n];
+                ofAll = new double[n];
+                inOne = new bool[n];
+                var solid = new double[n];
+                var partitions = new List<Index2i>();
+                for (int k = 0; k < body.Count; ++k) {
+                    int b = chambers.Behind[k], f = chambers.InFront[k];
+                    if (b == f)
+                        continue;
+                    if (Cancels(body[k], groups)) {
+                        pairs[b] += body[k].Area;
+                        pairs[f] += body[k].Area;
+                        if (chambers.IsSolid(b, Flat) && chambers.IsSolid(f, Flat)) {
+                            partitions.Add(new Index2i(b, f));
+                            continue;
+                        }
+                    }
+                    foreach (int i in body[k].Triangles) {
+                        Index3i t = groups[i].Corners;
+                        double area = (points[t.b] - points[t.a]).Cross(points[t.c] - points[t.a]).Length / 2;
+                        bool both = groups[i].Both;
+                        if (both && groups[i].Net != 0) {
+                            thrice[b] += area;
+                            thrice[f] += area;
+                        }
+                        // (behind: on the side that the face of the patch looks away from)
+                        int net = groups[i].Net * face[i] * with;
+                        solid[b] += both || net > 0 ? area : 0;
+                        solid[f] += both || net < 0 ? area : 0;
+                        walls[b] += area;
+                        walls[f] += area;
+                    }
                 }
-                double all = 0, sidedB = 0, sidedF = 0;
-                foreach (int i in body[k].Triangles) {
-                    Index3i t = groups[i].Corners;
-                    double area = (points[t.b] - points[t.a]).Cross(points[t.c] - points[t.a]).Length / 2;
-                    all += area;
-                    bool sided = groups[i].Copies.Exists(x => x >= 0) && groups[i].Copies.Exists(x => x < 0);
-                    // (behind: on the side that the face of the patch looks away from)
-                    int net = groups[i].Net * face[i] * with;
-                    sidedB += sided || net > 0 ? area : 0;
-                    sidedF += sided || net < 0 ? area : 0;
+
+                // the chambers that hang together over partitions, all of them and those with partitions only
+                int[] all = new int[n], loose = new int[n];
+                for (int c = 0; c < n; ++c)
+                    all[c] = loose[c] = c;
+                foreach (Index2i p in partitions) {
+                    all[root(all, p.a)] = root(all, p.b);
+                    if (walls[p.a] == 0 && walls[p.b] == 0)
+                        loose[root(loose, p.a)] = root(loose, p.b);
                 }
-                both[b] += sidedB;
-                both[f] += sidedF;
-                walls[b] += all;
-                walls[f] += all;
+                double[] solidOfAll = new double[n], wallsOfAll = new double[n];
+                for (int c = 0; c < n; ++c)
+                    if (chambers.IsSolid(c, Flat)) {
+                        solidOfAll[root(all, c)] += solid[c];
+                        wallsOfAll[root(all, c)] += walls[c];
+                    }
+                // the rooms around such loose chambers: -1 none, -2 more than one
+                var around = new int[n];
+                for (int c = 0; c < n; ++c)
+                    around[c] = -1;
+                foreach (Index2i p in partitions)
+                    foreach (Index2i q in new[] { p, new Index2i(p.b, p.a) })
+                        if (walls[q.a] == 0 && walls[q.b] > 0 && solid[q.b] <= 0.5 * walls[q.b]) {
+                            int l = root(loose, q.a);
+                            around[l] = around[l] == -1 || around[l] == q.b ? q.b : -2;
+                        }
+                for (int c = 0; c < n; ++c) {
+                    int l = root(all, c);
+                    ofAll[c] = wallsOfAll[l] > 0 ? solidOfAll[l] / wallsOfAll[l] : 1;
+                    // (hollow cells side by side have several others around them; what stands in one room is a solid)
+                    inOne[c] = walls[c] == 0 && around[root(loose, c)] >= 0;
+                    Share[c] = walls[c] > 0 ? solid[c] / walls[c] : inOne[c] ? 1 : ofAll[c];
+                }
             }
-            for (int c = 0; c < n; ++c)
-                if (chambers.IsSolid(c, Flat)) {
-                    bothOfAll[root(c)] += both[c];
-                    wallsOfAll[root(c)] += walls[c];
-                }
-            var share = new double[n];
-            ofAll = new double[n];
-            for (int c = 0; c < n; ++c) {
-                ofAll[c] = wallsOfAll[root(c)] > 0 ? bothOfAll[root(c)] / wallsOfAll[root(c)] : 1;
-                share[c] = walls[c] > 0 ? both[c] / walls[c] : ofAll[c];
+
+            static int root(int[] of, int c) { while (of[c] != c) c = of[c] = of[of[c]]; return c; }
+
+            /// <summary> some of its walls are there with both sides </summary>
+            public bool Doubled(int c) { return pairs[c] > 0 || thrice[c] > 0; }
+
+            /// <summary>
+            /// a chamber that is read as a solid may be a room: some of its walls say so, or those of the chambers that hang together with it (hollow cells behind the skin of a body, whose outer
+            /// walls cancel with the skin, are the same triangles as solids side by side), or all its walls are there three times (it fills a hollow space, or the body itself is stored three times)
+            /// </summary>
+            public bool Mixed(int c)
+            {
+                if (inOne[c])
+                    return false;
+                return Share[c] < 1 - 1e-9 || (thrice[c] > 0 ? pairs[c] == 0 : ofAll[c] < 1 - 1e-9);
             }
-            return share;
         }
 
         // a point close to the middle of a triangle, on the side of its normal (side 1) or on the other one (-1)
@@ -415,17 +470,18 @@ namespace gs
 
         // is the part missing from the file as given? Its two sides cancel, but other surfaces of the file can go around it: then it is solid (or a hollow space of the winding number 0, which a
         // boolean cannot see). By points beside its triangles
-        static bool IsEmpty(Patch part, List<Group> groups, List<Vector3d> points, SolidBooleanPipeline.ResultCheck.WindingNumber given)
+        static bool IsEmpty(Patch part, List<Group> groups, List<Vector3d> points, int[] face, SolidBooleanPipeline.ResultCheck.WindingNumber given)
         {
             // (one place that is empty is enough: a part that lies in another one for the most part, but looks out of it, is missing there. Every wall is asked, because a sample goes by the number
             // of triangles, and the end that looks out can be the one with few of them. Only a part that is full all over pays for all of its walls)
             bool any = false;
-            foreach (int i in part.Triangles) {
-                if (groups[i].Net != 0)
+            for (int k = 0; k < part.Triangles.Count; ++k) {
+                int i = part.Triangles[k];
+                if (groups[i].Both == false)
                     continue;
                 any = true;
-                // (either side will do: the two copies between them cancel)
-                if (Math.Abs(given.At(Beside(groups[i].Corners, points, 1))) <= 0.5)
+                // (inside the part. Where the copies cancel, the other side is the same)
+                if (Math.Abs(given.At(Beside(groups[i].Corners, points, -part.Turn[k] * face[i]))) <= 0.5)
                     return true;
             }
             return any == false;
