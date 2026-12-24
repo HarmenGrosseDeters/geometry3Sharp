@@ -60,9 +60,15 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Box(1, 1, 1); var tm = new MeshTetrahedralization(m) { RelativeAlpha = 10, RelativeOffset = 150 }; Assert.True(tm.Compute());
             MeshTransforms.Scale(m, 1, 1, 0.5); Assert.True(tm.Compute()); AssertSame(Run(m, false, null), tm);
 
-            var s = new TetInputStructures(); DMesh3 other = Box(1, 1, 1); DMeshAABBTree3 first = s.Tree(m);
+            // (two meshes made alike have the same timestamp)
+            var s = new TetInputStructures(); m = Box(1, 1, 1); DMesh3 other = Box(1, 1, 1); Assert.Equal(m.Timestamp, other.Timestamp); DMeshAABBTree3 first = s.Tree(m);
             Assert.Same(first, s.Tree(m)); Assert.NotSame(first, s.Tree(other)); first = s.Tree(m);
             m.SetVertex(0, m.GetVertex(0) * 1.5); Assert.NotSame(first, s.Tree(m)); Assert.Equal(4, s.Built);
+            AlphaWrapOracle make() { return new AlphaWrapOracle(new[] { Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY }, new Vector3d[0]); }
+            AlphaWrapOracle oracle = s.Oracle(m, make); Assert.Same(oracle, s.Oracle(m, make)); Assert.NotSame(oracle, s.Oracle(other, make));
+            // the distances to one result, for one input
+            DMesh3 boundary = tm.Result.ToSurfaceMesh(); var distances = s.Distances(m, tm.Result, boundary);
+            Assert.Same(distances, s.Distances(m, tm.Result, boundary)); Assert.NotSame(distances, s.Distances(other, tm.Result, boundary));
         }
     }
 }
