@@ -567,18 +567,34 @@ def classify_holefill_verdict(filler, driver_res, judge_res, expect_closed=True,
     if not isinstance(driver_res, dict) or not isinstance(judge_res, dict):
         return ("not_judged", "missing driver or judge payload")
 
-    if driver_res.get("loop_found") is False:
+    if driver_res.get("loop_found") is not True:
         return ("not_judged", "MeshBoundaryLoops did not match target loop")
 
     ok = driver_res.get("ok")
     if ok is not True and ok is not False:
         return ("not_judged", f"invalid ok flag: {ok!r}")
 
+    def _req_bool(key):
+        val = judge_res.get(key)
+        return val if isinstance(val, bool) else None
+
+    def _req_int(key):
+        val = judge_res.get(key)
+        return val if (isinstance(val, int) and not isinstance(val, bool)) else None
+
+    all_finite = _req_bool("all_finite")
+    valid_indices = _req_bool("valid_indices")
+    if all_finite is None or valid_indices is None:
+        return ("not_judged", "missing required judge finiteness/index keys")
+
     # Failed Apply(): must roll back cleanly to exact input mesh M_holed!
     if ok is False:
-        if not judge_res.get("all_finite", False) or not judge_res.get("valid_indices", False):
+        rollback_ok = _req_bool("rollback_exact_match")
+        if rollback_ok is None:
+            return ("not_judged", "missing required judge rollback_exact_match key")
+        if not all_finite or not valid_indices:
             return ("wrong_topology", "Apply() returned false and left non-finite/invalid mesh")
-        if not judge_res.get("rollback_exact_match", False):
+        if not rollback_ok:
             return (
                 "wrong_topology",
                 f"Apply() returned false but failed clean rollback "
@@ -587,46 +603,64 @@ def classify_holefill_verdict(filler, driver_res, judge_res, expect_closed=True,
         reason = driver_res.get("failure_reason") or "declined"
         return ("refused", reason)
 
-    # Apply() returned True: verify finiteness, topology, contract, exact SI, degeneracy, shape.
-    if not judge_res.get("all_finite", False):
+    # Apply() returned True: verify all required judge keys are present before judging.
+    req_int_keys = (
+        "out_duplicate_vertex_tris", "new_tris", "out_boundary_edges", "holed_boundary_edges",
+        "target_loop_edges", "out_non_manifold_edges", "holed_non_manifold_edges",
+        "out_orientation_mismatches", "holed_orientation_mismatches",
+        "out_bowtie_vertices", "holed_bowtie_vertices", "missing_holed_tris",
+        "si_pairs", "degen_zero_area",
+    )
+    vals = {}
+    for k in req_int_keys:
+        v = _req_int(k)
+        if v is None:
+            return ("not_judged", f"missing or invalid judge key: {k}")
+        vals[k] = v
+    target_loop_closed = _req_bool("target_loop_closed")
+    if target_loop_closed is None:
+        return ("not_judged", "missing or invalid judge key: target_loop_closed")
+
+    # Verify finiteness, topology, contract, exact SI, degeneracy, shape.
+    if not all_finite:
         return ("wrong_topology", "non-finite vertex coordinates in output")
-    if not judge_res.get("valid_indices", False):
+    if not valid_indices:
         return ("wrong_topology", "out-of-range triangle vertex indices in output")
-    if judge_res.get("out_duplicate_vertex_tris", 0) > 0:
-        return ("wrong_topology", f"duplicate-vertex triangles ({judge_res['out_duplicate_vertex_tris']})")
-    if judge_res.get("new_tris", 0) <= 0:
+    if vals["out_duplicate_vertex_tris"] > 0:
+        return ("wrong_topology", f"duplicate-vertex triangles ({vals['out_duplicate_vertex_tris']})")
+    if vals["new_tris"] <= 0:
         return ("wrong_topology", "Apply() returned true but added 0 triangles")
 
     surroundings_remeshed = bool(driver_res.get("surroundings_remeshed", False))
     used_fill = driver_res.get("used_fill") or ""
 
     if expect_closed:
-        if judge_res.get("out_boundary_edges", 1) != 0:
-            return ("wrong_topology", f"output still open ({judge_res.get('out_boundary_edges')} boundary edges)")
+        if vals["out_boundary_edges"] != 0:
+            return ("wrong_topology", f"output still open ({vals['out_boundary_edges']} boundary edges)")
     else:
-        holed_be = judge_res.get("holed_boundary_edges", 0)
-        out_be = judge_res.get("out_boundary_edges", 0)
-        loop_edges = judge_res.get("target_loop_edges", 0)
+        holed_be = vals["holed_boundary_edges"]
+        out_be = vals["out_boundary_edges"]
+        loop_edges = vals["target_loop_edges"]
         if surroundings_remeshed:
             if out_be > holed_be - loop_edges:
                 return ("wrong_topology", f"target loop not closed after remesh (out_be={out_be} > {holed_be - loop_edges})")
         else:
-            if not judge_res.get("target_loop_closed", False) or out_be != holed_be - loop_edges:
+            if not target_loop_closed or out_be != holed_be - loop_edges:
                 return (
                     "wrong_topology",
-                    f"target loop not cleanly closed (closed={judge_res.get('target_loop_closed')}, "
+                    f"target loop not cleanly closed (closed={target_loop_closed}, "
                     f"out_be={out_be}, expected={holed_be - loop_edges})",
                 )
 
-    if judge_res.get("out_non_manifold_edges", 0) > judge_res.get("holed_non_manifold_edges", 0):
-        return ("wrong_topology", f"introduced non-manifold edges ({judge_res['out_non_manifold_edges']})")
-    if judge_res.get("out_orientation_mismatches", 0) > judge_res.get("holed_orientation_mismatches", 0):
-        return ("wrong_topology", f"introduced inverted/mismatched edge orientation ({judge_res['out_orientation_mismatches']})")
-    if judge_res.get("out_bowtie_vertices", 0) > judge_res.get("holed_bowtie_vertices", 0):
-        return ("wrong_topology", f"introduced bowtie vertices ({judge_res['out_bowtie_vertices']})")
+    if vals["out_non_manifold_edges"] > vals["holed_non_manifold_edges"]:
+        return ("wrong_topology", f"introduced non-manifold edges ({vals['out_non_manifold_edges']})")
+    if vals["out_orientation_mismatches"] > vals["holed_orientation_mismatches"]:
+        return ("wrong_topology", f"introduced inverted/mismatched edge orientation ({vals['out_orientation_mismatches']})")
+    if vals["out_bowtie_vertices"] > vals["holed_bowtie_vertices"]:
+        return ("wrong_topology", f"introduced bowtie vertices ({vals['out_bowtie_vertices']})")
 
     # Surroundings-unchanged contract check
-    missing_holed = judge_res.get("missing_holed_tris", 0)
+    missing_holed = vals["missing_holed_tris"]
     must_keep_surroundings = (
         filler in ("liepa", "smoothed_rf", "biharmonic")
         or (filler == "smoothed" and not surroundings_remeshed)
@@ -636,18 +670,20 @@ def classify_holefill_verdict(filler, driver_res, judge_res, expect_closed=True,
         return ("wrong_topology", f"modified {missing_holed} non-hole triangles outside contract")
 
     # Exact self-intersection check (all 6 fillers promise CheckFill / no fill-mesh intersections!)
-    si_pairs = judge_res.get("si_pairs", 0)
+    si_pairs = vals["si_pairs"]
     if si_pairs > 0:
         return ("wrong_self_intersection", f"exact fill self-intersections: {si_pairs} pair(s)")
 
     # Degenerate zero-area fill triangle check
-    degen = judge_res.get("degen_zero_area", 0)
+    degen = vals["degen_zero_area"]
     if degen > 0:
         return ("wrong_degenerate", f"zero-area/degenerate fill triangles: {degen}")
 
     # Shape checks (pre-registered)
     fill_area = judge_res.get("fill_area")
-    if fill_area is None or not math.isfinite(fill_area) or fill_area <= 0.0:
+    if fill_area is None or isinstance(fill_area, bool) or not isinstance(fill_area, (int, float)):
+        return ("not_judged", "missing or invalid judge key: fill_area")
+    if not math.isfinite(fill_area) or fill_area <= 0.0:
         return ("wrong_shape", f"non-positive or non-finite fill area: {fill_area}")
 
     if has_removed_patch:
@@ -655,10 +691,10 @@ def classify_holefill_verdict(filler, driver_res, judge_res, expect_closed=True,
         area_ratio = judge_res.get("area_ratio")
         vol_orig = judge_res.get("vol_orig")
         vol_out = judge_res.get("vol_out")
-        if hd_hole is None or not math.isfinite(hd_hole):
-            return ("not_judged", "non-finite Hausdorff distance")
-        if area_ratio is None or not math.isfinite(area_ratio):
-            return ("not_judged", "non-finite area ratio")
+        if hd_hole is None or isinstance(hd_hole, bool) or not isinstance(hd_hole, (int, float)) or not math.isfinite(hd_hole):
+            return ("not_judged", "non-finite or missing Hausdorff distance")
+        if area_ratio is None or isinstance(area_ratio, bool) or not isinstance(area_ratio, (int, float)) or not math.isfinite(area_ratio):
+            return ("not_judged", "non-finite or missing area ratio")
         if expect_closed and vol_orig is not None and vol_orig > 0.0:
             if vol_out is None or not math.isfinite(vol_out) or vol_out <= 0.0:
                 return ("wrong_shape", f"inverted/non-positive signed volume (orig={vol_orig:.4g}, out={vol_out})")
@@ -668,8 +704,12 @@ def classify_holefill_verdict(filler, driver_res, judge_res, expect_closed=True,
             return ("wrong_shape", f"fill area ratio={area_ratio:.4f} outside [{MIN_AREA_RATIO}, {MAX_AREA_RATIO}]")
 
     if not surroundings_remeshed:
-        unprov_seam = judge_res.get("max_unprovoked_seam_dihedral_deg")
-        if unprov_seam is not None and math.isfinite(unprov_seam) and unprov_seam > MAX_UNPROVOKED_SEAM_DEG:
+        if "max_unprovoked_seam_dihedral_deg" not in judge_res:
+            return ("not_judged", "missing judge key: max_unprovoked_seam_dihedral_deg")
+        unprov_seam = judge_res["max_unprovoked_seam_dihedral_deg"]
+        if unprov_seam is None or isinstance(unprov_seam, bool) or not isinstance(unprov_seam, (int, float)) or not math.isfinite(unprov_seam):
+            return ("not_judged", "non-finite or missing max_unprovoked_seam_dihedral_deg")
+        if unprov_seam > MAX_UNPROVOKED_SEAM_DEG:
             return ("wrong_shape", f"unprovoked seam fold {unprov_seam:.2f} deg > {MAX_UNPROVOKED_SEAM_DEG} deg")
 
     return ("right", "ok")
@@ -1450,7 +1490,15 @@ def cmd_run(args):
     fillers_to_run = tuple(args.fillers) if args.fillers else FILLERS
     log_path = os.path.join(args.data_dir, f"holefill_{args.split}.jsonl")
 
-    done_rows, _ = _dedup_jsonl(log_path, lambda r: (r["idx"], r["filler"]), allow_mixed_commits=False)
+    done_rows, existing_prov = _dedup_jsonl(log_path, lambda r: (r["idx"], r["filler"]), allow_mixed_commits=False)
+    if existing_prov and existing_prov != prov:
+        sys.exit(
+            f"Refusing to resume {os.path.basename(log_path)}: existing provenance "
+            f"(commit={existing_prov.get('commit', '?')[:12]}, harness={existing_prov.get('harness_sha256', '?')[:12]}, "
+            f"dll={existing_prov.get('library_dll_sha256', '?')[:12]}) differs from current "
+            f"(commit={prov.get('commit', '?')[:12]}, harness={prov.get('harness_sha256', '?')[:12]}, "
+            f"dll={prov.get('library_dll_sha256', '?')[:12]})."
+        )
     done_keys = {(r["idx"], r["filler"]) for r in done_rows}
     t_start = time.monotonic()
     for r in rows:
@@ -1561,7 +1609,7 @@ def build_parser():
     p_run.add_argument("--allow-dirty", action="store_true")
     p_run.add_argument("--verbose", action="store_true")
 
-    p_sum = sub.add_parser("summary", help="Print verdict tables with 95% Wilson intervals and timings", allow_abbrev=False)
+    p_sum = sub.add_parser("summary", help="Print verdict tables with 95%% Wilson intervals and timings", allow_abbrev=False)
     p_sum.add_argument("--data-dir", required=True)
     p_sum.add_argument("--splits", nargs="+", choices=("pilot", "main", "natural_stress"), default=None)
     p_sum.add_argument("--allow-mixed-commits", action="store_true")

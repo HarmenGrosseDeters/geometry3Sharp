@@ -216,10 +216,64 @@ class HoleFillUnitTests(unittest.TestCase):
         self.assertEqual(hf.sanitize_text("err at /home/alice/mesh.stl ok"), "err at <path> ok")
         self.assertEqual(hf.sanitize_text(r"bad C:\Users\bob\a.obj here"), "bad <path> here")
         parser = hf.build_parser()
+        # --help formatting must never crash on unescaped % characters
+        help_text = parser.format_help()
+        self.assertIn("95% Wilson", help_text)
         with self.assertRaises(SystemExit):
             parser.parse_args(["run", "--data", "x", "--split", "pilot"])
         ns = parser.parse_args(["summary", "--data-dir", "d", "--splits", "main"])
         self.assertEqual(ns.splits, ["main"])
+
+    def test_verdict_fail_closed_on_missing_keys_and_resume_provenance_mismatch(self):
+        # Missing loop_found or missing required judge_res keys must fail closed to not_judged
+        self.assertEqual(
+            hf.classify_holefill_verdict("liepa", {"ok": True}, self._base_judge())[0],
+            "not_judged",
+        )
+        for drop_key in (
+            "all_finite", "valid_indices", "out_boundary_edges", "si_pairs",
+            "degen_zero_area", "missing_holed_tris", "out_non_manifold_edges",
+            "fill_area", "max_unprovoked_seam_dihedral_deg",
+        ):
+            j = self._base_judge()
+            del j[drop_key]
+            self.assertEqual(
+                hf.classify_holefill_verdict("liepa", self._base_driver(), j)[0],
+                "not_judged",
+                f"expected not_judged when {drop_key} is missing",
+            )
+        # Missing rollback_exact_match on ok=False -> not_judged
+        j_fail = self._base_judge()
+        del j_fail["rollback_exact_match"]
+        self.assertEqual(
+            hf.classify_holefill_verdict("liepa", self._base_driver(ok=False), j_fail)[0],
+            "not_judged",
+        )
+
+        # cmd_run must refuse resuming into a log whose provenance differs from current provenance
+        with tempfile.TemporaryDirectory() as tmp:
+            plan_path = os.path.join(tmp, "models_plan.csv")
+            with open(plan_path, "w", encoding="utf-8") as f:
+                f.write("idx,split,id,file,meta_faces,meta_boundary_edges,hole_stratum,target_hole_tris\n")
+                f.write("0,pilot,1,raw_meshes/1.stl,100,0,small,20\n")
+            log_path = os.path.join(tmp, "holefill_pilot.jsonl")
+            old_prov = {k: "old111" for k in hf._PROVENANCE_KEYS}
+            new_prov = dict(old_prov, harness_sha256="new222")
+            with open(log_path, "w", encoding="utf-8") as f:
+                f.write(json.dumps(dict(old_prov, idx=0, filler="minimal", verdict="right")) + "\n")
+            ns = hf.build_parser().parse_args(
+                ["run", "--data-dir", tmp, "--split", "pilot", "--skip-selfcheck", "--allow-dirty"]
+            )
+            with mock.patch.object(hf, "collect_provenance", return_value=new_prov):
+                with self.assertRaises(SystemExit):
+                    hf.cmd_run(ns)
+
+            # _load_raw_file_map supports both 1-column and 2-column TSV formats
+            tsv = os.path.join(tmp, "raw_files.tsv")
+            with open(tsv, "w", encoding="utf-8") as f:
+                f.write("raw_meshes/100026.stl\n200001\traw_meshes/200001.obj\n")
+            fmap = hf._load_raw_file_map(tsv)
+            self.assertEqual(fmap, {"100026": "raw_meshes/100026.stl", "200001": "raw_meshes/200001.obj"})
 
     @unittest.skipUnless(
         os.path.exists(hf.JUDGE_BIN) and os.path.exists(hf.DRIVER_DLL),

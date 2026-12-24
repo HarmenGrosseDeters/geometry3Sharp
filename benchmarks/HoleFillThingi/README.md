@@ -39,14 +39,14 @@ The judge shares zero code with `geometry3Sharp` and uses zero GPL/LGPL librarie
    - C++ exact predicate selftest (`selftest_predicates`).
    - **Canary (6/6 fillers):** procedural unit icosphere (`1,280` tris) with a `24`-tri cap hole; all 6 fillers pass as `right` (`hd_hole = 0.0014–0.0207`).
    - **13 planted wrong results** routed end-to-end through `judge_holefill` + `classify_holefill_verdict`: open hole (`P01`), non-manifold duplicate (`P02`), flipped triangle (`P03`), bowtie vertex (`P04`), failed rollback (`P05`), piercing SI (`P06`), coplanar fold SI (`P07`), vertex-sharing SI (`P08`), zero-area needle (`P09`), spike shape blow-up (`P10`), wrinkled area blow-up (`P11`), unprovoked `179.3°` seam fold (`P12`), and `NaN` vertex (`P13`).
-4. **Unit & verdict-path tests (`test_run_holefill.py`):** `6/6` passed in bare Python 3 stdlib (`2.1 s`, including full `selfcheck`).
+4. **Unit & verdict-path tests (`test_run_holefill.py`):** `7/7` passed in bare Python 3 stdlib (`2.2 s`, including full `selfcheck`, degenerate `point_tri_dist2` guards, fail-closed missing-key checks, resume provenance mismatch rejection, and `--help` formatting).
 5. **Hand-applied mutants (`18/18` killed, `0` survived):** `M01` unknown filler, `M02` broken rollback accepted, `M03` non-finite ignored, `M04` open output ignored, `M05` non-manifold ignored, `M06` orientation mismatch ignored, `M07` bowtie ignored, `M08` surroundings contract ignored, `M09` exact SI ignored, `M10` zero-area degenerate ignored, `M11` `hd_hole` threshold ignored, `M12` area ratio ignored, `M13` volume inversion ignored, `M14` seam fold ignored, `M15` `_CaseTimeout(Exception)` caught by `except Exception`, `M16` mixed provenance ignored, `M17` empty provenance ignored, `M18` `is_git_dirty` fails open.
 
 ---
 
 ## 3. Provenance & Sample
 
-All pilot (`10` models, `idx 0..9`), unseen `main` (`100` models, `idx 10..109`), and `natural_stress` (`20` models, `idx 110..129`) rows ran on one clean committed tree (`dirty = false`, single verified provenance tuple across every JSONL log; this README is committed in a subsequent docs-only commit so all four SHA-256 hashes match `HEAD` bit-for-bit):
+All pilot (`10` models, `idx 0..9`), unseen `main` (`100` models, `idx 10..109`), and `natural_stress` (`20` models, `idx 110..129`) rows ran on one clean committed tree (`0b1bbb0e`, `dirty = false`, single verified provenance tuple across every JSONL log). A subsequent review-hardening commit updated `run_holefill.py` and `judge_holefill.cpp` (`--help` `%`-escaping, zero-denominator guards in `point_tri_dist2`, resume mixed-provenance refusal, and fail-closed missing-key checks), which changes `harness_sha256` and `judge_cpp_sha256` on `HEAD` without affecting any recorded `0b1bbb0e` outcome (no measured mesh had zero-length edges in `R`/`P`, every JSON key was emitted, and all logs ran on single commit `0b1bbb0e`), so no rerun was needed:
 
 | Field | Value |
 |---|---|

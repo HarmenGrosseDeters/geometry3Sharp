@@ -666,6 +666,16 @@ inline Box3 tri_box(const Mesh& M, int tid) {
 }
 
 // Exact point-to-triangle squared distance (Ericson, Real-Time Collision Detection §5.1.5)
+// Guards zero denominators so coincident-vertex / collinear triangles never produce NaN.
+double point_seg_dist2(const Vec3& p, const Vec3& a, const Vec3& b) {
+    Vec3 ab = b - a;
+    double len2 = norm2(ab);
+    if (!(len2 > 0.0) || !std::isfinite(len2)) return norm2(p - a);
+    double t = dot(p - a, ab) / len2;
+    t = std::max(0.0, std::min(1.0, t));
+    return norm2(p - (a + t * ab));
+}
+
 double point_tri_dist2(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
     Vec3 ab = b - a, ac = c - a, ap = p - a;
     double d1 = dot(ab, ap), d2 = dot(ac, ap);
@@ -675,23 +685,39 @@ double point_tri_dist2(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& 
     if (d3 >= 0.0 && d4 <= d3) return norm2(bp);
     double vc = d1 * d4 - d3 * d2;
     if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
-        double v = d1 / (d1 - d3);
-        return norm2(p - (a + v * ab));
+        double denom_ab = d1 - d3;
+        if (denom_ab > 0.0) {
+            double v = d1 / denom_ab;
+            return norm2(p - (a + v * ab));
+        }
+        return std::min({point_seg_dist2(p, a, b), point_seg_dist2(p, b, c), point_seg_dist2(p, c, a)});
     }
     Vec3 cp = p - c;
     double d5 = dot(ab, cp), d6 = dot(ac, cp);
     if (d6 >= 0.0 && d5 <= d6) return norm2(cp);
     double vb = d5 * d2 - d1 * d6;
     if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
-        double w = d2 / (d2 - d6);
-        return norm2(p - (a + w * ac));
+        double denom_ac = d2 - d6;
+        if (denom_ac > 0.0) {
+            double w = d2 / denom_ac;
+            return norm2(p - (a + w * ac));
+        }
+        return std::min({point_seg_dist2(p, a, b), point_seg_dist2(p, b, c), point_seg_dist2(p, c, a)});
     }
     double va = d3 * d6 - d5 * d4;
     if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
-        double w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        return norm2(p - (b + w * (c - b)));
+        double denom_bc = (d4 - d3) + (d5 - d6);
+        if (denom_bc > 0.0) {
+            double w = (d4 - d3) / denom_bc;
+            return norm2(p - (b + w * (c - b)));
+        }
+        return std::min({point_seg_dist2(p, a, b), point_seg_dist2(p, b, c), point_seg_dist2(p, c, a)});
     }
-    double denom = 1.0 / (va + vb + vc);
+    double sum_bary = va + vb + vc;
+    if (!(sum_bary > 0.0) || !std::isfinite(sum_bary)) {
+        return std::min({point_seg_dist2(p, a, b), point_seg_dist2(p, b, c), point_seg_dist2(p, c, a)});
+    }
+    double denom = 1.0 / sum_bary;
     double v = vb * denom;
     double w = vc * denom;
     return norm2(p - (a + v * ab + w * ac));
@@ -985,16 +1011,10 @@ double mesh_diagonal(const Mesh& M) {
     return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
-// Centroid-shifted divergence-theorem signed volume
+// Vertex-shifted divergence-theorem signed volume (avoids coordinate sum overflow)
 double signed_volume(const Mesh& M) {
     if (M.F.empty()) return 0.0;
-    Vec3 origin = {0, 0, 0};
-    int cnt = 0;
-    for (const auto& t : M.F) {
-        origin = origin + M.V[t.a];
-        cnt++;
-    }
-    if (cnt > 0) origin = (1.0 / cnt) * origin;
+    Vec3 origin = M.V[M.F[0].a];
     double sum6 = 0.0;
     for (const auto& t : M.F) {
         Vec3 a = M.V[t.a] - origin;
@@ -1110,6 +1130,16 @@ int main(int argc, char** argv) {
         bool hit4 = tri_tri_improper_intersect(M, M.F[0], ok_adj);
         if (!hit1 || hit2 || !hit3 || hit4) {
             std::fprintf(stderr, "selftest failed: hit1=%d hit2=%d hit3=%d hit4=%d\n", hit1, hit2, hit3, hit4);
+            return 1;
+        }
+        // Degenerate / coincident-vertex point_tri_dist2 must never return NaN or inf
+        double d_coinc = point_tri_dist2({0.5, 1.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0});
+        double d_collin = point_tri_dist2({0.5, 2.0, 0.0}, {0.0, 0.0, 0.0}, {0.5, 0.0, 0.0}, {1.0, 0.0, 0.0});
+        double d_point = point_tri_dist2({3.0, 4.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0});
+        if (!std::isfinite(d_coinc) || std::fabs(d_coinc - 1.0) > 1e-12 ||
+            !std::isfinite(d_collin) || std::fabs(d_collin - 4.0) > 1e-12 ||
+            !std::isfinite(d_point) || std::fabs(d_point - 25.0) > 1e-12) {
+            std::fprintf(stderr, "point_tri_dist2 degenerate test failed: %g %g %g\n", d_coinc, d_collin, d_point);
             return 1;
         }
         std::printf("{\"ok\":true}\n");
@@ -1358,11 +1388,10 @@ int main(int argc, char** argv) {
         if (topo_o.all_finite && topo_o.valid_indices && !new_tris.empty() && d_hole > 0.0) {
             std::vector<int> rem_tids(Rem.F.size());
             std::iota(rem_tids.begin(), rem_tids.end(), 0);
-            TriBvh bvh_rem, bvh_fill;
-            bvh_rem.build(Rem, rem_tids);
+            TriBvh bvh_fill;
             bvh_fill.build(O, new_tris);
-            double d_pr = one_sided_hausdorff(O, new_tris, bvh_rem);
             double d_rp = one_sided_hausdorff(Rem, rem_tids, bvh_fill);
+            double d_pr = 0.0;
             // If surroundings were remeshed (missing_holed_tris > 0), new_tris includes remeshed
             // surroundings beyond R: compare P against full Orig for P->Orig so remeshed rings
             // lying on the original surface are not penalized against R alone!
@@ -1372,14 +1401,16 @@ int main(int argc, char** argv) {
                 TriBvh bvh_orig;
                 bvh_orig.build(Orig, orig_tids);
                 d_pr = one_sided_hausdorff(O, new_tris, bvh_orig);
-                // And for area_ratio when surroundings changed, compare total surface area change
-                // vs removed patch area: A_fill_equiv = A_new - (A_holed - A_kept) = A_out - A_holed
-                double orig_area = 0.0, holed_area = 0.0, out_area = 0.0;
-                for (const auto& t : Orig.F) orig_area += tri_area(Orig.V[t.a], Orig.V[t.b], Orig.V[t.c]);
+                // Compare net surface area change vs removed patch area: A_out - A_holed
+                double holed_area = 0.0, out_area = 0.0;
                 for (const auto& t : H.F) holed_area += tri_area(H.V[t.a], H.V[t.b], H.V[t.c]);
                 for (const auto& t : O.F) out_area += tri_area(O.V[t.a], O.V[t.b], O.V[t.c]);
                 double net_fill_area = out_area - holed_area;
                 if (rem_area > 0.0) area_ratio = net_fill_area / rem_area;
+            } else {
+                TriBvh bvh_rem;
+                bvh_rem.build(Rem, rem_tids);
+                d_pr = one_sided_hausdorff(O, new_tris, bvh_rem);
             }
             hd_p_to_r = d_pr / d_hole;
             hd_r_to_p = d_rp / d_hole;
