@@ -74,6 +74,8 @@ namespace gs
                 repair_lost_surface(given);
             if (wrapped == false && wrapInput == InputWraps.SurfaceFilesAndFailures && wrap_failed_input(given, ok))
                 ok = true;
+            if (ExactKeptOnLoss && filledOpenSpace)
+                ResultLosses |= Losses.OpenSpaceFilled;
             if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
                 AddedSurfaceShare = added_surface_share(given, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength);
                 end_phase("added_surface");

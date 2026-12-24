@@ -680,6 +680,32 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", string.Join(", ", left));
         }
 
+        // an exact result that KeepExactOnLoss kept, with its mark for open space, is replaced like any other. (Such a result seldom loses enough to be replaced: the last step is called by hand)
+        [Fact]
+        public void NothingOfAKeptExactResult_Stays()
+        {
+            // a cube without a third of its triangles, with a fin at one edge
+            var rnd = new Random(7);
+            DMesh3 m = Without(GridBox(Vector3d.Zero, 1, 2), t => rnd.NextDouble() < 0.3);
+            int a = m.AppendVertex(new Vector3d(1, 1, -1)), b = m.AppendVertex(new Vector3d(1, 1, 0)), c = m.AppendVertex(new Vector3d(1.6, 1.6, 0)), d = m.AppendVertex(new Vector3d(1.6, 1.6, -1));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(a, c, d);
+            MeshRobustRepair r = Failures(m);
+            r.KeepExactOnLoss = true;
+            r.SolidifyResolution = 48;
+            r.WrapRelativeAlpha = 20;
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(r.ExactKeptOnLoss);
+            Assert.Equal(MeshRobustRepair.Losses.OpenSpaceFilled, r.ResultLosses);
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            Assert.Equal(true, typeof(MeshRobustRepair).GetField("filledOpenSpace", flags).GetValue(r));
+            Assert.Equal(true, typeof(MeshRobustRepair).GetMethod("wrap_failed_input", flags).Invoke(r, new object[] { m, false }));
+            Assert.False(r.ExactKeptOnLoss);
+            Assert.Equal(false, typeof(MeshRobustRepair).GetField("filledOpenSpace", flags).GetValue(r));
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, r.ResultLosses);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+        }
+
         // a thin body that crosses the result cannot be put back: no surface is lost that counts, but the body is
         [Fact]
         public void ALostBodyAlone_IsReplacedByTheWrap()
