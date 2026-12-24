@@ -123,6 +123,7 @@ static class Program
             string notClean = result == null || result.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReason(result, true);
             if (!string.IsNullOrEmpty(notClean)) row["not_clean"] = Head(notClean);
             if (!ok || result == null || result.TriangleCount == 0) { Emit(row, ok ? "not clean" : "failed"); return 0; }
+            row["filled_space"] = double.IsNaN(repair.FilledSpaceShare) ? -1 : repair.FilledSpaceShare; row["losses"] = repair.ResultLosses.ToString(); row["wrap_why"] = repair.InputWrapReason;     // (#3759, this branch only)
             Measure(row, mesh, result, diag, budget);
             Emit(row, string.IsNullOrEmpty(notClean) ? "clean" : "not clean");
         } catch (Exception e) {
