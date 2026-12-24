@@ -1180,7 +1180,7 @@ namespace gs
             // (a file that is inside out as a whole is read as its mirror image in storage: the reading keeps the direction of the input, and one that runs inward throughout says less)
             bool inward = MeshRobustRepairLoss.RunsInward(given);
             // (the same mesh in both readings: the second repair would repeat the first one, and it is not better than itself. Only the check that is made in the full reading alone is left)
-            if (compared.Differ == false && inward == false && Clusters.Count == 0 && (repeats == false || MeshRobustRepairRepeats.Drop(new DMesh3(given)) == 0)
+            if (compared.Differ == false && inward == false && Clusters.Count == 0 && (repeats == false || same_repeats_dropped(given))
                 && (ok == false || inputTouching == false || lacks_inside_out(worked) == false)) {
                 RetryCountedWork += counted_work();
                 SecondReadingSkipped = true;
@@ -1225,6 +1225,13 @@ namespace gs
             take_over(c);
             UsedFullReading = true;
             return again;
+        }
+
+        // do both readings of the input leave out the same copies of repeated triangles? (none faces both ways where the full reading would drop it)
+        static bool same_repeats_dropped(DMesh3 given)
+        {
+            int all = MeshRobustRepairRepeats.Drop(new DMesh3(given));
+            return all == (KeepRepeatsForTests ? 0 : MeshRobustRepairRepeats.Drop(new DMesh3(given), true));
         }
 
         // the exact resolves of the running Apply(), shared by its attempts, clusters and readings
@@ -1294,15 +1301,20 @@ namespace gs
         /// <summary> (tests, benchmarks) result_loss without MeshRobustRepairLoss.Layer, as before </summary>
         internal bool LayersCountAsLost;
 
+        /// <summary> (tests, benchmarks) the plain reading keeps the copies of repeated triangles, as before #3654 </summary>
+        internal static bool KeepRepeatsForTests;
+
         bool apply_one_reading()
         {
             applyCache = DisableApplyCacheOnThisThread ? null : new RepairApplyCache();
             inputTouching = lacksInsideOut = false;
-            // (a triangle stored twice takes the edges of its real neighbours when the input is welded. Dropped from a copy: where the input stays in Mesh, it stays as given)
+            // (a triangle stored twice takes the edges of its real neighbours when the input is welded: they fall out, and the hole is filled with other triangles. A copy that faces the same
+            // way adds nothing and is dropped in both readings, #3654; one that faces the other way can be a sheet: only the full reading decides. Dropped from a copy: where the input
+            // stays in Mesh, it stays as given)
             DMesh3 given = Mesh, reduced = given;
-            if (FullReading && MeshRobustRepairRepeats.HasRepeats(given)) {
+            if ((FullReading || KeepRepeatsForTests == false) && MeshRobustRepairRepeats.HasRepeats(given)) {
                 reduced = new DMesh3(given);
-                RepeatedTrianglesDropped = MeshRobustRepairRepeats.Drop(reduced);
+                RepeatedTrianglesDropped = MeshRobustRepairRepeats.Drop(reduced, FullReading == false);
                 if (RepeatedTrianglesDropped > 0)
                     Mesh = reduced;
             }
@@ -3211,7 +3223,7 @@ namespace gs
 
         /// <summary>
         /// the triangles the last Apply() dropped from its input before it read it, because the file stores them more than once (the same three corner
-        /// positions, bit for bit). Copies that face the same way are dropped to one; copies that face opposite ways only where the closed surface
+        /// positions, bit for bit). Copies that face the same way are dropped to one; copies that face opposite ways only in the second reading (UsedFullReading), where the closed surface
         /// around them needs exactly one (a sheet without thickness and the face where two solids touch stay)
         /// </summary>
         public int RepeatedTrianglesDropped { get; private set; }

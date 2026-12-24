@@ -128,12 +128,27 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        /// <summary> the copies bit for bit the same: the second reading drops them, so it is another mesh, and is repaired </summary>
+        // every k-th triangle stored again, bit for bit, facing the other way
+        static DMesh3 TurnedCopies(DMesh3 m, int every)
+        {
+            var soup = new DMesh3();
+            int k = 0;
+            foreach (int t in m.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                m.GetTriVertices(t, ref a, ref b, ref c);
+                if (k++ % every == 0)
+                    soup.AppendTriangle(soup.AppendVertex(b), soup.AppendVertex(a), soup.AppendVertex(c));
+                soup.AppendTriangle(soup.AppendVertex(a), soup.AppendVertex(b), soup.AppendVertex(c));
+            }
+            return soup;
+        }
+
+        /// <summary> the copies bit for bit the same, but facing the other way: only the second reading drops them, so it is another mesh, and is repaired </summary>
         [Fact]
         public void AnotherReading_IsRepaired()
         {
-            Assert.False(AssertTheSame(Soup(Crossing(), 5, 0), "").SecondReadingSkipped);
-            MeshRobustRepair r = AssertTheSame(Soup(Joined(Box(Vector3d.Zero, 2), Sheet(4)), 5, 0), "");
+            Assert.False(AssertTheSame(TurnedCopies(Crossing(), 5), "").SecondReadingSkipped);
+            MeshRobustRepair r = AssertTheSame(TurnedCopies(Joined(Box(Vector3d.Zero, 2), Sheet(4)), 5), "");
             Assert.True(r.UsedFullReading);
             Assert.False(r.SecondReadingSkipped);
         }
@@ -221,7 +236,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(17)]
         [InlineData(26)]
-        [InlineData(77)]
+        [InlineData(115)]
         public void WhatWasComputedOrRefusedBefore_IsNotComputedAgain(int seed)
         {
             MeshRobustRepair r = AssertTheSame(Scene(seed), "seed " + seed);

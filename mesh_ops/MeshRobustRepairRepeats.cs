@@ -21,8 +21,8 @@ namespace gs
         /// <summary> does Drop have anything to look at? (two triangles of equal corners, or of an equal hash) </summary>
         public static bool HasRepeats(DMesh3 mesh) { return HasEqualKeys(mesh); }
 
-        /// <summary> drops the repeated triangles of mesh, returns how many (0: mesh is not touched) </summary>
-        public static int Drop(DMesh3 mesh)
+        /// <summary> drops the repeated triangles of mesh, returns how many (0: mesh is not touched). sameWayOnly: copies that face both ways stay </summary>
+        public static int Drop(DMesh3 mesh, bool sameWayOnly = false)
         {
             if (HasEqualKeys(mesh) == false)
                 return 0;
@@ -63,7 +63,7 @@ namespace gs
                 groups[gi] = g;
                 bothWays |= g.Even >= 0 && g.Odd >= 0;
             }
-            if (bothWays)
+            if (bothWays && sameWayOnly == false)
                 repeated |= DropOpposite(mesh, groups);
             if (repeated == false)
                 return 0;
