@@ -106,6 +106,29 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
         }
 
+        // copies of triangles a rounding apart: the edges are full, but both readings leave the copies out, so the second one is the same mesh and has nothing to choose
+        [Theory]
+        [InlineData(2)]
+        [InlineData(8)]
+        public void CopiesARoundingApart_ChooseNothing(int seed)
+        {
+            var rnd = new Random(seed);
+            double missing = 0.02 + 0.25 * rnd.NextDouble();
+            var m = new DMesh3();
+            Action<DMesh3, int, Vector3d> add = (from, t, d) => m.AppendTriangle(m.AppendVertex(from.GetTriVertex(t, 0) + d), m.AppendVertex(from.GetTriVertex(t, 1) + d), m.AppendVertex(from.GetTriVertex(t, 2) + d));
+            foreach (Vector3d center in new[] { Vector3d.Zero, new Vector3d(2, 2, 2) }) {
+                DMesh3 box = Box(center, 1, 1 + seed % 4);
+                foreach (int t in box.TriangleIndices())
+                    if (rnd.NextDouble() >= missing) add(box, t, Vector3d.Zero);
+            }
+            var once = new DMesh3(m);
+            foreach (int t in once.TriangleIndices().Where(t => t % 5 == 0)) add(once, t, 1e-11 * new Vector3d(1, 1, -1));
+            MeshRobustRepair off = Repair(m, false), on = Repair(m);
+            Assert.Equal(1, Grids(on));
+            Assert.DoesNotContain(on.PhaseMilliseconds.Keys, k => k.EndsWith("choose"));
+            Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+        }
+
         static MeshRobustRepair Damaged(int seed, bool choose, bool success)
         {
             var r = new MeshRobustRepair(MeshRobustRepairKeepExactTests.DamagedShapes(seed, out _)) { ChooseReadingFirst = choose, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
