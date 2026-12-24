@@ -177,7 +177,9 @@ namespace gs
         /// normals were all right, and 24 in which only the 2 % of the points on an inner side were wrong. A noisy surface can be
         /// marked too. With noise of 0.2 to 0.5 Spacing per coordinate the opposite neighbours marked 262 of 266 wrong results of
         /// thin shells and slabs from about 1.2 Spacing and 7 of 484 right results; noisy walls of about one Spacing or less come
-        /// out inside-out evenly and stay unmarked. false does not mean that the normals are right.
+        /// out inside-out evenly and stay unmarked. These numbers are for points spread at random. With evenly spaced or
+        /// voxel-filtered points the opposite neighbours find only about one wrong result in five, and on clouds of scan lines
+        /// they also mark about a quarter of the right results. false does not mean that the normals are right.
         /// </summary>
         public bool SecondSheetSuspected;
         /// <summary> estimated sampling spacing and noise (upper bound), see the class comment </summary>
