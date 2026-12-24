@@ -46,24 +46,38 @@ namespace gs
                 return double.NaN;
             if (Array.IndexOf(filled, true) < 0)
                 return 0;
+            // (the patches cost most, and few results have a filled place that saw the outside: parts that overlap fill each other)
+            Vector3d[] rays = directions();
+            int enough = (int)Math.Ceiling(MinRays * rays.Length);
+            var outside = new List<int>[middles.Length];
+            gParallel.ForEach(Interval1i.Range(middles.Length), (k) => {
+                if (filled[k] == false)
+                    return;
+                var free = new List<int>();
+                for (int r = 0; r < rays.Length; ++r)
+                    if (input.FindNearestHitTriangle(new Ray3d(middles[k], rays[r])) == DMesh3.InvalidID)
+                        free.Add(r);
+                if (free.Count >= enough)
+                    outside[k] = free;
+            });
+            if (cancelF != null && cancelF())
+                return double.NaN;
+            if (Array.TrueForAll(outside, free => free == null))
+                return 0;
             DMeshAABBTree3 edges = open_edges(given, diagonal);
             var patches = new Patches(result, input, edges, diagonal);
             if (cancelF != null && cancelF())
                 return double.NaN;
             if (patches.AllCloseHoles)
                 return 0;
-            Vector3d[] rays = directions();
-            int enough = (int)Math.Ceiling(MinRays * rays.Length);
             var counts = new bool[middles.Length];
             gParallel.ForEach(Interval1i.Range(middles.Length), (k) => {
-                if (filled[k] == false)
+                if (outside[k] == null)
                     return;
                 int through = 0;
-                foreach (Vector3d ray in rays) {
-                    if (input.FindNearestHitTriangle(new Ray3d(middles[k], ray)) != DMesh3.InvalidID)
-                        continue;
-                    double exit = hit(solid, middles[k], ray);
-                    if (exit < double.MaxValue && patches.ClosesNoHole(middles[k] + exit * ray) && ++through >= enough) {
+                foreach (int r in outside[k]) {
+                    double exit = hit(solid, middles[k], rays[r]);
+                    if (exit < double.MaxValue && patches.ClosesNoHole(middles[k] + exit * rays[r]) && ++through >= enough) {
                         counts[k] = true;
                         return;
                     }

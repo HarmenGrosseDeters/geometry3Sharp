@@ -568,7 +568,7 @@ namespace gs
         /// </summary>
         public double AddedSurfaceShare { get; private set; } = double.NaN;
         /// <summary>
-        /// opt-in (default false): measure FilledSpaceShare. Changes no result; costs ray and distance queries on both surfaces, about 1 to 3 % of the repair's time on real files
+        /// opt-in (default false): measure FilledSpaceShare. Changes no result; costs ray and distance queries on both surfaces, about 0.1 to 1.5 s on files of up to 50,000 triangles: little beside a grid or wrap, a good part of a quick repair
         /// </summary>
         public bool MeasureFilledSpace = false;
         /// <summary>
