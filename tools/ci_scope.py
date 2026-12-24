@@ -127,6 +127,7 @@ SHARED = (
     "demos/LigniteDesktop/SimulationWorker.cs",   # compiled into the tests (ConveyorSpreaderTests)
     "demos/LigniteDesktop/SpreaderAgent.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/TerrainPlanner.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/TerrainRouteGrid.cs",   # compiled into the tests (LigniteDriveRouteTests)
     "demos/G3Demos/Demos/ComplexShapes.cs",
     "demos/G3Demos/Demos/CorridorDemo.cs",                      # CorridorDemoTests (the road corridor demo)
     "tools/analyzers/",

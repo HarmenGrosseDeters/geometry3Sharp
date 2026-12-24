@@ -55,7 +55,7 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
 | Closed and manifold | Every `Success` result is closed and 2-manifold (checked, else `Failed`). |
 | `SelfIntersectionFree` | Decided exactly by the contouring stage; false if its repair could not remove every intersection or a degenerate triangle is left. True promises a clean solid as far as `MeshRobustRepair.NotCleanReason` checks. |
 | `BandDeviation` | A proven upper bound of `|sd(x) - d|` over every point of every result triangle (one-sided: result near surface). |
-| `BandCertified` | `BandDeviation <= tol` and `SurfaceComplete` (`MissingBound <= tol`). By default `tol` is half a cell, an owner decision (#2623). |
+| `BandCertified` | `BandDeviation <= tol`, `SurfaceComplete` (`MissingBound <= tol`) and `SelfIntersectionFree`. By default `tol` is half a cell, an owner decision (#2623). |
 | `UncertifiedTriangles` | The triangles whose own bound exceeds `tol` after the allowed splitting. |
 
 Not promised: triangle quality (a degenerate triangle is avoided, a `Success` result is not guaranteed free of them, M6); features narrower than about a cell (they can be lost or merged); exactness of any value (the band is a bound, not an equality). A far result is the near-origin result translated: the translation back rounds each coordinate once and `BandDeviation` includes it.
@@ -343,7 +343,11 @@ band_deviation(mesh, tree, result, d, tol, depth):
   uncertified = triangles with dev > tol;  BandDeviation = max dev, tightened for the failing ones
 ```
 
-On real data each output triangle costs exactly 5 evaluations at first sight (the top always fails the first level and splits once into 4); one nearest-triangle query per evaluation; the queries are about a third of the phase CPU, the rest is interval arithmetic (#2724 probes). The phase runs at 3.9 of 4 cores (run 49678809570, core counts) [run].
+**Shared lists** (`NearbyTriangles`, `MeshOffsetNearby.cs`, #3201). Neighbouring points need the same few input triangles, so the tree is walked once per block of space (4 mean edges of the result wide) instead of twice per evaluation. The list of a block with centre `c0` and radius `R` holds every triangle whose box can be within `Reach = U + 2 R` of `c0`, with `U` the proven upper bound of the distance at `c0`. A triangle outside the list is farther than `Reach - |p - c0|` from a point `p`, and that is checked to be more than the upper bound at `p`; else the tree is asked.
+
+The numbers are those of the tree bit for bit. For several triangles at exactly the same distance (above an edge or a corner) `DMeshAABBTree3.NearestOrder` names the one the search visits first. The result triangles are taken in groups of 4 x 4 x 4 blocks, so a list is made about once. Measured on 11 real models (4-core cloud machine): 1.2 to 3.5 times faster (107 to 30 s on the largest, 8.0 M triangles), no different bit in any triangle's bound. A list of more than 384 triangles (the distance is large against the input's triangles) is no faster than the tree, and the tree is asked there: on wavy balls and gridded boxes with such inputs the certificate takes 0.9 to 1.2 times as long as with the tree alone.
+
+Counts: on real data each output triangle costs exactly 5 evaluations at first sight (the top always fails the first level and splits once into 4); one nearest-triangle query per evaluation; the queries are about a third of the phase CPU, the rest is interval arithmetic (#2724 probes). The phase runs at 3.9 of 4 cores (run 49678809570, core counts) [run].
 
 **The bound of one (sub-)triangle** (`triangle_deviation`; the corners are barycentric triples `l0, l1, l2` of `(v0, v1, v2)`, exact dyadic numbers):
 
@@ -511,7 +515,7 @@ compute_once():   # the last part of one attempt, after M5 (and the refine of M5
   result = s^-1 * result                                                                    # exact
   if recentred and SelfIntersectionFree:  SelfIntersectionFree = not HasSelfIntersections(result);  wayBackBroke = not SelfIntersectionFree
   if SelfIntersectionFree and HasDegenerateTriangles(result):  SelfIntersectionFree = false;  wayBackBroke = true
-  BandDeviation = dev * s^-1;   MissingBound = (cover bound + way-back term) * s^-1;   BandCertified = dev <= tol and cover bound + way-back term <= tol
+  BandDeviation = dev * s^-1;   MissingBound = (cover bound + way-back term) * s^-1;   BandCertified = dev <= tol and cover bound + way-back term <= tol and SelfIntersectionFree
   status = Success iff NonManifoldTriangles == 0, finite, closed and no bowtie vertex, else Failed;  return status == Success
 
 compute_attempts():   # the loop around compute_once (M0 to M6) with GridShifts[attempt]

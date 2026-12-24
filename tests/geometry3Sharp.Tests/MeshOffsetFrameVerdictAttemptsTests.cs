@@ -25,6 +25,22 @@ namespace geometry3Sharp.Tests
             Assert.True(o.BandDeviation < double.PositiveInfinity);
         }
 
+        // near enough and complete, but it crosses itself: not certified, in each choice of the repair of missing surface
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AResultThatCrossesItself_IsNotCertified(bool repair)
+        {
+            DMesh3 input = MeshOffsetFrameVerdictTests.FuzzerInput(300245, out double d);
+            var o = new MeshOffset(Invariance.Transformed(input, Similarity.Utm), d) { RetryAtSuggestedCell = false, RelativeCellSize = 0.5, UseParallel = false, MaxAttempts = 1,
+                BandTolerance = 0.9 * Math.Abs(d), RefineMissingSurface = repair };
+            Assert.True(o.Compute());
+            Assert.True(o.BandDeviation <= o.BandTolerance && o.SurfaceComplete);
+            Assert.False(o.SelfIntersectionFree);
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(o.Result) || MeshRobustRepair.HasDegenerateTriangles(o.Result));
+            Assert.False(o.BandCertified);
+        }
+
         [Theory]
         [InlineData(300236, "rotated, scale 1e-3, utm")]      // (300399 in that frame and 300245 in utm: the Slow MeshOffsetFrameVerdictTests.Seed300399_FarFrame_VerdictAndRepeat and Seed300245_FarFrame_VerdictAndRepeat)
         public void FarFrame_RepeatsTheContouring_OriginDoesNot(int seed, string frame)
