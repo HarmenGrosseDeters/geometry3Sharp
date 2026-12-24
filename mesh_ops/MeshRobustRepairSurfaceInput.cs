@@ -14,7 +14,10 @@ namespace gs
             /// <summary> files that are mostly surfaces without thickness (a stage set, a room, a scanned terrain; see SurfaceInputSolidShare), before any repair </summary>
             SurfaceFiles,
             /// <summary> these, and every file that the repair refuses, or whose result has lost surface or a body (OuterSurface, OpenSurface or Body in ResultLosses, measured for this also without MarkLostSurface), after the repair </summary>
-            SurfaceFilesAndFailures
+            SurfaceFilesAndFailures,
+            /// <summary> only a file whose large open space the grid step (Solidify) has filled, eg the attic under a roof of single sheets: FilledSpaceShare above FilledSpaceLimit, measured for this
+            /// also without MeasureFilledSpace. Taken only if the wrap fills none, fills no room that the repair kept, and leaves out at most 1 % of the solid (#3759; a smaller body with a crack can become hollow). SurfaceFilesAndFailures includes this case </summary>
+            GridFilledSpaces
         }
         /// <summary>
         /// opt-in (default None, #3248): take the alpha wrap of the file as it is where a repair cannot work or did not. A file of surfaces has no solid that a repair could restore: Solidify keeps the
@@ -22,7 +25,7 @@ namespace gs
         /// UsedSurfaceThickness (0.033 % of the diagonal, too thin to print on most models), edges get rounded, OPENINGS AND GAPS UP TO ABOUT 0.7 % OF THE DIAGONAL CLOSE (twice alpha, which is a
         /// radius), a room or hollow without a wider opening becomes solid, and a body with a wider gap in its skin can become hollow. ResultLosses then has ThickenedSurface, and InputWrapReason says
         /// why the wrap was taken: do not take the result for the solid of the file, eg for its volume or in an exact boolean.
-        /// A repair that ends clean and unmarked stays, bit for bit, as does the outcome where the wrap is not clean, or where the parts lie so far apart that alpha, a share of the whole scene, is
+        /// A repair that ends clean and unmarked and filled no large space stays, bit for bit, as does the outcome where the wrap is not clean, or where the parts lie so far apart that alpha, a share of the whole scene, is
         /// large against them. A cancelled repair is not wrapped.
         /// Of the settings of the alpha wrap fallback only SimplifyAlphaWrap, WrapMaxThreads and the budget (WrapMaxEstimatedTriangles) apply (a budget can make the wrap coarser than the check of small parts far apart assumes). Filled hollow spaces are not counted (HollowSpacesFilled 0), and
         /// ResultVolumeIoU is NaN. Time of the wrap (4 cores): 4 to 15 s on web files of 455,000 to 870,000
@@ -35,6 +38,10 @@ namespace gs
         public const string InputWrapSurfaceFile = "the file is mostly surfaces without thickness";
         /// <summary> InputWrapReason: the result of the repair had lost surface of the file </summary>
         public const string InputWrapLostSurface = "the repair lost surface of the file";
+        /// <summary> InputWrapReason: the grid step of the repair had filled a large open space of the file </summary>
+        public const string InputWrapFilledSpace = "the repair filled a large open space of the file";
+        /// <summary> WrapInput: a result of the grid step with a larger FilledSpaceShare has filled an open space </summary>
+        public const double FilledSpaceLimit = 0.001;
         /// <summary> WrapInput: a file is mostly surface if less than this share of its visible surface bounds a solid </summary>
         public const double SurfaceInputMaxSolidShare = 0.5;
         // alpha and offset of the wrap, shares of the diagonal. (fields and not constants for the tests only: a coarser wrap of the same shape takes a tenth of the time)
@@ -79,6 +86,51 @@ namespace gs
                 return false;
             take_input_wrap(wrap, given, repaired ? InputWrapLostSurface : ResultReason);
             return true;
+        }
+
+        // WrapInput = GridFilledSpaces or SurfaceFilesAndFailures, after a success: true with the wrap in Mesh, else nothing has changed. filledShare: of the result in Mesh, NaN if not asked
+        bool wrap_filled_space(DMesh3 given, out double filledShare)
+        {
+            filledShare = double.NaN;
+            if (ResultPath != ResultPaths.Solidify || given.TriangleCount == 0 || inputWrapFailed || CancelF())
+                return false;
+            filledShare = filled_space_share(given, Mesh);
+            if (!(filledShare > FilledSpaceLimit))
+                return false;
+            MeshRobustRepair wrap = wrap_as_given(given);
+            if (wrap == null)
+                return false;
+            double wrapShare = filled_space_share(given, wrap.Mesh);
+            if (!(wrapShare <= FilledSpaceLimit) || CancelF())
+                return false;
+            // (a wrap goes in through a crack and empties the body behind it. The space under an open roof is no lost solid: it is closed in on one side)
+            double emptied = MeshRobustRepairWrapVolume.MissingShare(given, OrientedReference(given) ?? given, wrap.Mesh, winding: MeshRobustRepairWrapVolume.SureWinding);
+            if (emptied > MaxSolidLostByWrap || CancelF())
+                return false;
+            // (what the wrap cannot reach is solid in it: the hollow space of another body, which the grid keeps. It lies in the solid, so no mark for lost surface sees it)
+            DMesh3 reading = welded_reading(given, CancelF, false, out _) ?? given;
+            if (MeshRobustRepairHollows.HasInnerShell(reading)) {
+                MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, given, wrap.Mesh);
+                if (counts.Filled - counts.Thin > HollowSpacesFilled - ThinHollowSpacesFilled)
+                    return false;
+            }
+            // (a room with an opening narrower than the wrap's ball has no inner shell, and too few rays get out for the filled share)
+            if (MeshRobustRepairWrapVolume.FilledShare(given, Mesh, wrap.Mesh) > MaxSpaceFilledByWrap || CancelF())
+                return false;
+            take_input_wrap(wrap, given, InputWrapFilledSpace);
+            filledShare = wrapShare;
+            return true;
+        }
+        // (the noise of the samples, as in RepairLostSurface)
+        internal const double MaxSolidLostByWrap = 0.01, MaxSpaceFilledByWrap = 0.01;
+
+        double filled_space_share(DMesh3 given, DMesh3 result)
+        {
+            // (a clock of its own: the phase timer also holds the steps since the last phase)
+            var own = System.Diagnostics.Stopwatch.StartNew();
+            double share = MeshRobustRepairFilledOpenings.Share(given, result, CancelF);
+            add_phase("filled_space", own.ElapsedMilliseconds);
+            return share;
         }
 
         // the wrap of a mesh as it is, simplified and checked, in an instance of its own. null: too coarse for its parts, not clean, or cancelled

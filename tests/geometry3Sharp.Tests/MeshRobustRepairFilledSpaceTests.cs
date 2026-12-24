@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class MeshRobustRepairFilledSpaceTests
     {
-        static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
+        internal static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
         {
             DMesh3 m = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(x0, y0, z0, x1, y1, z1)), NoSharedVertices = false }.Generate().MakeDMesh();
             if (Invariance.Volume(m) < 0)
@@ -27,7 +27,7 @@ namespace geometry3Sharp.Tests
             return new DMesh3(m, true);
         }
 
-        static DMesh3 Join(params DMesh3[] parts)
+        internal static DMesh3 Join(params DMesh3[] parts)
         {
             var m = new DMesh3();
             foreach (DMesh3 p in parts)
@@ -41,17 +41,17 @@ namespace geometry3Sharp.Tests
             Assert.True(op.Compute());
             return op.Result;
         }
-        static DMesh3 Minus(DMesh3 a, DMesh3 b) => Boolean(a, b, ExactMeshBoolean.Operations.Difference);
-        static DMesh3 Plus(DMesh3 a, DMesh3 b) => Boolean(a, b, ExactMeshBoolean.Operations.Union);
+        internal static DMesh3 Minus(DMesh3 a, DMesh3 b) => Boolean(a, b, ExactMeshBoolean.Operations.Difference);
+        internal static DMesh3 Plus(DMesh3 a, DMesh3 b) => Boolean(a, b, ExactMeshBoolean.Operations.Union);
 
         static double Share(DMesh3 given, DMesh3 result) => MeshRobustRepairFilledOpenings.Share(given, result, null);
 
         // a room with thick walls and a door
         static DMesh3 Room() => Minus(Minus(Box(0, 0, 0, 6, 5, 4), Box(.3, .3, .3, 5.7, 4.7, 3.7)), Box(-1, 2, .3, .5, 3, 2.5));
-        static DMesh3 Cup() => Minus(Box(0, 0, 0, 4, 4, 5), Box(.2, .2, .2, 3.8, 3.8, 6));
+        internal static DMesh3 Cup() => Minus(Box(0, 0, 0, 4, 4, 5), Box(.2, .2, .2, 3.8, 3.8, 6));
         // a roof of single sheets, open below, on thick walls that stand inside its edge: the way in lies between the walls
-        static DMesh3 Attic() => Join(WithoutBottom(Box(0, 0, 3, 8, 6, 5), 3), Minus(Box(1, 1, 0, 7, 5, 3.2), Box(1.3, 1.3, -1, 6.7, 4.7, 4)));
-        static DMesh3 FilledAttic() => Plus(Box(0, 0, 3, 8, 6, 5), Minus(Box(1, 1, 0, 7, 5, 3.2), Box(1.3, 1.3, -1, 6.7, 4.7, 4)));
+        internal static DMesh3 Attic() => Join(WithoutBottom(Box(0, 0, 3, 8, 6, 5), 3), Minus(Box(1, 1, 0, 7, 5, 3.2), Box(1.3, 1.3, -1, 6.7, 4.7, 4)));
+        internal static DMesh3 FilledAttic() => Plus(Box(0, 0, 3, 8, 6, 5), Minus(Box(1, 1, 0, 7, 5, 3.2), Box(1.3, 1.3, -1, 6.7, 4.7, 4)));
 
         [Theory]
         [InlineData("room filled", 0.005, 0.05)]
