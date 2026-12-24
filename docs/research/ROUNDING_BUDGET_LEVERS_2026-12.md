@@ -108,7 +108,7 @@ This is the direction of Valque and Lazard 2025: move the vertices of a region a
 
 ## 3. Lever 3: rounding a cluster as a joint labelling
 
-`CLUSTER_ROUNDING_AS_LABELING_2026-12.md` treats a cluster's vertices as variables with candidate float positions, solved jointly by tree decomposition or ILP. That is feasible for about 5-15 vertices.
+[CLUSTER_ROUNDING_AS_LABELING_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CLUSTER_ROUNDING_AS_LABELING_2026-12.md) treats a cluster's vertices as variables with candidate float positions, solved jointly by tree decomposition or ILP. That is feasible for about 5-15 vertices.
 
 **What it fixes.** Clusters that local moves cannot fix but a joint move of 3-5 vertices can. It cannot fix the fans: their clusters are whole cap fans of about 4,900 vertices.
 
