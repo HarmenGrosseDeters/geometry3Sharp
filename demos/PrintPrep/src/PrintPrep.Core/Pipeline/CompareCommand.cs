@@ -66,7 +66,7 @@ public static class CompareCommand
         (DMesh3? result, string note, double[]? place) = way switch
         {
             "repair" => RepairPipeline.Repair(input) is { Applied: true } r ? (r.Mesh, r.ResultPath.ToString(), null) : (null, "refused", null),
-            "prepare" => PartPreparation.Prepare(input) is var p ? (p.Part, p.Message, [p.Scale, p.Moved.x, p.Moved.y, p.Moved.z]) : default,
+            "prepare" => PartPreparation.Prepare(input, openShells: false) is var p ? (p.Part, p.Message, [p.Scale, p.Moved.x, p.Moved.y, p.Moved.z]) : default,
             _ => Wrap(input)
         };
         double worked = sw.Elapsed.TotalSeconds;
