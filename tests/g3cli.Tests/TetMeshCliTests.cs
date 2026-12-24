@@ -321,8 +321,11 @@ namespace g3cli.Tests
             Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.True(D(r["fidelity"]["volume_drift"]) > 0.1); Assert.Equal(D(r["fidelity"]["volume_drift"]), D(r["fidelity"]["volume_error"]));
             Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("do not follow the input"));
             // the default: finer tries, and if they do not reach 5 % the best one with a status and a warning
-            (exit, r) = Run("tetmesh", plate, output, "--compact", "--relative-alpha", "5", "--relative-offset", "20");
+            (exit, r) = Run("tetmesh", plate, output, "--compact", "--relative-alpha", "5", "--relative-offset", "8");
             Assert.Equal(0, exit); Assert.Equal("input_not_followed", S(r["tet_status"])); Assert.True(File.Exists(output)); Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("do not follow the input"));
+            // the third try makes the offset as fine as needed, at most 20 times
+            (exit, r) = Run("tetmesh", plate, output, "--compact", "--relative-alpha", "5", "--relative-offset", "20");
+            Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.Equal(3, I(r["steps"]["fidelity_retries"]));
             (exit, r) = Run("tetmesh", plate, output, "--compact");
             Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.True(D(r["fidelity"]["volume_drift"]) <= 0.05);
             Assert.Equal(1, I(r["steps"]["fidelity_retries"])); Assert.DoesNotContain(r["warnings"].AsArray(), w => S(w).Contains("do not follow"));

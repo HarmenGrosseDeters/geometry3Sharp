@@ -201,24 +201,6 @@ namespace g3
         /// <summary> tests: false skips the shortcut of the first box (Solve then evaluates it in the queue, as before) </summary>
         internal bool RootShortcut = true;
 
-        /// <summary>
-        /// True if Solve would discard the first box [0, 1]^3 on an axis of the filter path (it then returns NoCollision
-        /// after one box; same corner values and comparisons). False says nothing. For the sweep's pairs that need no
-        /// result (CollectAll false): such a pair is dropped without a query.
-        /// </summary>
-        internal bool RootDiscards(bool vertexTriangle, CcdOptions o)
-        {
-            if (o.IsValid() == false)
-                return false;
-            for (int i = 0; i < 12; ++i)
-                if ((Math.Abs(start[i]) <= InputRange) == false || (Math.Abs(end[i]) <= InputRange) == false)
-                    return false;
-            vf = vertexTriangle;
-            ms = o.MinSeparation;
-            prepare_filter();
-            return useFilter && root_discarded();
-        }
-
         /// <summary> true if the last Solve stopped at AbandonAfter (its result then is a bound of the time of impact only) </summary>
         internal bool Abandoned;
 
@@ -281,6 +263,16 @@ namespace g3
                 Box b = heap[0];
                 if (haveNear && (b.t0 >= near.t0 - o.TimeTolerance || iterations - nearAt >= o.MaxTighteningIterations))
                     break;
+                if (haveNear && ms > 0 && NearPoints) {
+                    // no contact before b.t0 (more than TimeTolerance before the near box): a contact just after it ends the search
+                    double t = b.t0 + 0.5 * o.TimeTolerance;
+                    Box point;
+                    double pointWidth;
+                    if (touches_at(t, out point, out pointWidth)) {
+                        near = point; nearWidth = pointWidth;
+                        break;
+                    }
+                }
                 if (haveNear == false && b.t0 > o.TimeLimit)
                     break;
                 if (haveNear == false && b.t0 > AbandonAfter)
@@ -517,6 +509,8 @@ namespace g3
                 if (separated_along(nx, ny, nz))
                     return true;
             }
+            if (ms > 0 && EdgeFacetDirections && separated_by_edge_facets(0.5 * (b.t0 + b.t1)))
+                return true;
             // Nearly parallel edges: the cross product vanishes and the image is a thin strip along the edges'
             // direction, which no axis separates until the boxes are tiny (a query of the ToI sample needed 775 689
             // boxes). The value of F near the box's centre (the mean of the corner values; any accuracy will do) with
@@ -557,6 +551,108 @@ namespace g3
                     return true;
                 if (splitDirValid == false)
                     set_split_direction(nx, ny, nz);
+            }
+            return false;
+        }
+
+        /// <summary> tests: off leaves out the near points of touches_at </summary>
+        internal bool NearPoints = true;
+        readonly double[] polyU = new double[12], polyV = new double[12], nextU = new double[12], nextV = new double[12];
+
+        // With a minimum separation the parameters (u, v) in contact at a fixed time t form a convex polygon: the domain cut by
+        // -ms <= F_axis(t, u, v) <= ms on each axis, F being affine in (u, v). This finds a point of it, if there is one, and
+        // makes it the near box: cut in doubles, then the mean of the corners, rounded down to a grid on which u + v <= 1 is
+        // exact. The cuts prove nothing; the point counts only if evaluate would not discard it: its values, computed as those of
+        // a box corner (B1, or intervals of width width), are within the threshold, so the primitives are within ms + 2 e, or
+        // ms + width, of each other at t (G3).
+        bool touches_at(double t, out Box near, out double width)
+        {
+            near = default(Box);
+            width = 0;
+            int n = vf ? 3 : 4;
+            polyU[0] = 0; polyV[0] = 0; polyU[1] = 1; polyV[1] = 0;
+            if (vf) { polyU[2] = 0; polyV[2] = 1; }
+            else { polyU[2] = 1; polyV[2] = 1; polyU[3] = 0; polyV[3] = 1; }
+            for (int axis = 0; axis < 3; ++axis) {
+                double x0 = at(0, axis, t), x1 = at(1, axis, t), x2 = at(2, axis, t), x3 = at(3, axis, t);
+                double f0, fu, fv;
+                if (vf) { f0 = x0 - x1; fu = x1 - x2; fv = x1 - x3; }
+                else { f0 = x0 - x2; fu = x1 - x0; fv = x2 - x3; }
+                // threshold - F >= 0, then threshold + F >= 0
+                double threshold = useFilter ? thresholds[axis] : ms;
+                n = cut(n, threshold - f0, -fu, -fv);
+                if (n > 0) n = cut(n, threshold + f0, fu, fv);
+                if (n == 0) return false;
+            }
+            double u = 0, v = 0;
+            for (int i = 0; i < n; ++i) { u += polyU[i]; v += polyV[i]; }
+            const double grid = 1L << 40;
+            u = Math.Floor(u / n * grid) / grid;
+            v = Math.Floor(v / n * grid) / grid;
+            if ((u >= 0 && v >= 0 && u <= 1 && v <= 1) == false || (vf && u + v > 1))
+                return false;
+            near.t0 = near.t1 = t; near.u0 = near.u1 = u; near.v0 = near.v1 = v;
+            extraCount = 0;
+            for (int axis = 0; axis < 3; ++axis) {
+                if (useFilter) corners_filter(axis, ref near);
+                else corners_interval(vf, axis, ref near);
+                double lo = cornerLo[8 * axis], hi = cornerHi[8 * axis], threshold = useFilter ? thresholds[axis] : ms;
+                if ((lo <= threshold && hi >= -threshold) == false)
+                    return false;
+                double w = hi - lo;
+                width = Math.Max(width, w == 0 ? 0 : ExactInterval.Up(w));      // (an upper bound, as in evaluate)
+            }
+            return true;
+        }
+
+        /// <summary> tests: touches_at at the time t for the points of the last Set; the point found, and the bound of its distance (G3) </summary>
+        internal bool TouchesAtForTests(bool vertexTriangle, double minSeparation, double t, out double u, out double v, out double bound)
+        {
+            vf = vertexTriangle; ms = minSeparation;
+            prepare_filter();
+            Box near;
+            double width;
+            bool found = touches_at(t, out near, out width);
+            u = near.u0; v = near.v0; bound = ms + 2 * errorBound + width;
+            return found;
+        }
+
+        // cuts the polygon (polyU, polyV) of n corners by c + a u + b v >= 0; the number of corners left
+        int cut(int n, double c, double a, double b)
+        {
+            // (rounding can leave a polygon that is not quite convex; never past the arrays)
+            if (n + n / 2 > polyU.Length) return 0;
+            int m = 0;
+            double d0 = c + a * polyU[n - 1] + b * polyV[n - 1], u0 = polyU[n - 1], v0 = polyV[n - 1];
+            for (int i = 0; i < n; ++i) {
+                double u1 = polyU[i], v1 = polyV[i], d1 = c + a * u1 + b * v1;
+                if ((d0 >= 0) != (d1 >= 0)) {
+                    double s = d0 / (d0 - d1);
+                    nextU[m] = u0 + s * (u1 - u0);
+                    nextV[m++] = v0 + s * (v1 - v0);
+                }
+                if (d1 >= 0) { nextU[m] = u1; nextV[m++] = v1; }
+                d0 = d1; u0 = u1; v0 = v1;
+            }
+            Array.Copy(nextU, polyU, m);
+            Array.Copy(nextV, polyV, m);
+            return m;
+        }
+
+        /// <summary> tests: off leaves out the directions of separated_by_edge_facets </summary>
+        internal bool EdgeFacetDirections = true;
+
+        // With a minimum separation the contact set at a time t is the triangle (or the edges' parallelogram) widened by the
+        // cube [-ms, ms]^3. The facets of that polyhedron are normal to the axes, to the triangle and to the cross products of
+        // an edge with an axis, so without the last ones a point beside a tilted edge is separated by no direction and the boxes
+        // shrink to the size of ms (#3526). Any direction is valid (separated_by_normals), so the time only has to be near.
+        bool separated_by_edge_facets(double t)
+        {
+            for (int k = 0; k < (vf ? 3 : 2); ++k) {
+                int i = vf ? 1 + k : 2 * k, j = vf ? 1 + (k + 1) % 3 : 2 * k + 1;
+                double x = at(j, 0, t) - at(i, 0, t), y = at(j, 1, t) - at(i, 1, t), z = at(j, 2, t) - at(i, 2, t);
+                if (separated_along(0, z, -y) || separated_along(-z, 0, x) || separated_along(y, -x, 0))
+                    return true;
             }
             return false;
         }
@@ -980,6 +1076,10 @@ namespace g3
         int choose_split(ref Box b, double target)
         {
             if (b.t1 > target && b.t1 - b.t0 >= MinSplitWidth)
+                return 0;
+            // (with a minimum separation the directions of separated_by_edge_facets decide at a fixed time for the whole (u, v)
+            // domain, so parts of it that start at the same time would only have to be discarded one by one)
+            if (ms > 0 && EdgeFacetDirections && double.IsNaN(target) == false && b.t1 - b.t0 >= MinSplitWidth)
                 return 0;
             // the parameter that changes F most along the box's separating direction (the direction in which the box is
             // closest to being discarded: along the edges of nearly parallel edges F changes a lot, across them little)
