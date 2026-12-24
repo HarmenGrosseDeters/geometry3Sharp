@@ -295,37 +295,60 @@ namespace g3
         // the charts of a component; used: the number of charts of the first pass
         bool flattenCharts(List<int> comp, int budget, out int used)
         {
+            List<Chart> result = chartsOf(comp, budget, LocalFrom);
+            // the segmentation of a large component regrows only around a split chart (#3452), which can need more
+            // charts: where some surface stays over the limits (at most the share for a second pass), the atlas of the
+            // whole-mesh growing is made too, and taken if it has less over them
+            if (result != null && comp.Count >= LocalFrom) {
+                double over = areaOverLimits(result);
+                if (over > 0 && over <= SecondPassShare * areaOf(comp)) {
+                    string error = Error;
+                    List<Chart> whole = chartsOf(comp, budget, int.MaxValue);
+                    if (whole != null && areaOverLimits(whole) < over)
+                        result = whole;
+                    Error = error;
+                }
+            }
+            used = result == null ? 0 : result.Count;
+            if (result != null)
+                charts.AddRange(result);
+            return result != null;
+        }
+
+        /// <summary> components of this many triangles or more are segmented by local growing (tests lower it) </summary>
+        internal int LocalFrom = MeshChartSegmentation.LocalFrom;
+
+        List<Chart> chartsOf(List<int> comp, int budget, int localFrom)
+        {
             // the segmentation of the second pass is the first one stopped at half: it is resumed from there
             MeshChartSegmentation.State half0 = null;
-            List<Chart> result = splitCharts(comp, budget, budget, false, null, budget - budget / 2, out half0);
-            used = 0;
+            List<Chart> result = splitCharts(comp, budget, budget, false, null, budget - budget / 2, out half0, localFrom);
             if (result == null)
-                return false;
-            used = result.Count;
+                return null;
+            int used = result.Count;
             double over = areaOverLimits(result);
             // where the limit stopped the splits, a second pass leaves half of the budget to them. Where most of the
             // surface is over the limits it cannot close the gap, at several times the work of the first
             if (over > 0 && used >= budget && budget > 1 && over <= SecondPassShare * areaOf(comp)) {
                 string error = Error;
                 MeshChartSegmentation.State unused;
-                List<Chart> half = splitCharts(comp, budget, budget - budget / 2, true, half0, 0, out unused);
+                List<Chart> half = splitCharts(comp, budget, budget - budget / 2, true, half0, 0, out unused, localFrom);
                 if (half != null && areaOverLimits(half) < over)
                     result = half;
                 Error = error;
             }
-            charts.AddRange(result);
-            return true;
+            return result;
         }
 
         // segmentation into at most firstCharts charts, each flattened; then charts over the limits split while there
         // are fewer than budget, the worst first or breadth first. null if a chart has no injective flattening
         List<Chart> splitCharts(List<int> comp, int budget, int firstCharts, bool worstFirst,
-            MeshChartSegmentation.State from, int saveAt, out MeshChartSegmentation.State saved)
+            MeshChartSegmentation.State from, int saveAt, out MeshChartSegmentation.State saved, int localFrom)
         {
             int[] labels;
             double maxAngle;
             int n = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, firstCharts, 0.1, 4, 1, out labels, out maxAngle,
-                from, saveAt, out saved);
+                from, saveAt, out saved, localFrom);
             var regions = new List<int>[n];
             for (int k = 0; k < n; ++k) regions[k] = new List<int>();
             for (int i = 0; i < comp.Count; ++i) regions[labels[i]].Add(comp[i]);

@@ -76,11 +76,11 @@ namespace g3
         /// least minCharts (if there are that many triangles per connected part); returns the chart count
         /// </summary>
         internal static int Segment(DMesh3 mesh, IList<int> tris, double maxNormalAngleDeg, int maxCharts, double compactness,
-            int lloydIterations, int minCharts, out int[] labels, out double maxAngleDeg)
+            int lloydIterations, int minCharts, out int[] labels, out double maxAngleDeg, int localFrom = LocalFrom)
         {
             State saved;
             return Segment(mesh, tris, maxNormalAngleDeg, maxCharts, compactness, lloydIterations, minCharts, out labels, out maxAngleDeg,
-                null, 0, out saved);
+                null, 0, out saved, localFrom);
         }
 
         /// <summary> the seeds and chart proxies when a segmentation first had a given number of charts </summary>
@@ -96,7 +96,8 @@ namespace g3
         /// result of that call without repeating the passes up to there.
         /// </summary>
         internal static int Segment(DMesh3 mesh, IList<int> tris, double maxNormalAngleDeg, int maxCharts, double compactness,
-            int lloydIterations, int minCharts, out int[] labels, out double maxAngleDeg, State from, int saveAt, out State saved)
+            int lloydIterations, int minCharts, out int[] labels, out double maxAngleDeg, State from, int saveAt, out State saved,
+            int localFrom = LocalFrom)
         {
             saved = null;
             int n = tris.Count;
@@ -164,12 +165,14 @@ namespace g3
             bool final = from != null;      // a saved state is at its chart limit: only the converging is left
             var work = new GrowWork(n, n >= BucketQueueFrom);
             // large meshes: a new chart regrows only the split chart and its neighbours (local, #3452)
-            LocalGrowth regions = n >= LocalFrom ? new LocalGrowth(n) : null;
+            LocalGrowth regions = n >= localFrom ? new LocalGrowth(n) : null;
             List<int> near = null;
             int lastFull = 0;
             while (true) {
-                if (near != null)
+                if (near != null) {
+                    ++LocalPasses;
                     regions.Regrow(near, seeds, pN, pC, nbr, labels, cost, work, nrm, cen, area, minArea, sliverArea);
+                }
                 else for (int iter = 0; iter < (final ? Math.Max(1, lloydIterations) : 1); ++iter) {
                     grow(seeds, nbr, labels, cost, work);
                     // update the proxies, then the seeds (triangle of least cost in each chart)
@@ -252,6 +255,9 @@ namespace g3
         // charts are regrown when their number has grown by a quarter, and in the final converging
         internal const int LocalFrom = 50000, LocalCharts = 16;
 
+        /// <summary> for tests: the local passes on this thread so far </summary>
+        [ThreadStatic] internal static int LocalPasses;
+
         // the triangles and the worst triangle of each chart, kept up to date over local passes
         sealed class LocalGrowth
         {
@@ -263,7 +269,8 @@ namespace g3
 
             internal LocalGrowth(int n) { released = new int[n]; }
 
-            // the charts to regrow when chart c is split: c, its neighbours and the new one
+            // the charts to regrow when chart c is split: c, its neighbours and the new one; null where they hold more than half
+            // of the triangles (the whole mesh is grown then)
             internal List<int> Around(int c, List<int> seeds, int[][] nbr, int[] labels, Vector3d[] nrm, Vector3d[] cen, double[] area, double sliverArea)
             {
                 if (Stale) {
@@ -276,6 +283,12 @@ namespace g3
                 var set = new HashSet<int> { c };
                 foreach (int t in members[c])
                     foreach (int m in nbr[t]) set.Add(labels[m]);
+                // a large chart next to the split one (eg the flat part of a plate with bumps): regrowing around it costs
+                // about as much as the whole mesh and gives worse charts
+                int count = 0;
+                foreach (int k in set) count += members[k].Count;
+                if (2 * count > released.Length)
+                    return null;
                 var near = new List<int>(set);
                 near.Sort();
                 near.Add(seeds.Count);
