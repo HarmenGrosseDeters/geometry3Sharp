@@ -21,7 +21,7 @@ g3cli repair scan.obj scan_fixed.stl --rounding-max-displacement 1e-6
 
 ### Robust Repair Options (`--method robust` only)
 
-- **Pipeline switches & limits:** `--exact-resolve-max-pairs`, `--exact-resolve-rounds` (`1..64`), `--safe-rounding`, `--alpha-wrap`, `--simplify-alpha-wrap`, `--alpha-wrap-quality-pass`, `--wrap-relative-alpha` / `--wrap-relative-offset` (`1..1e6`), `--wrap-target-triangles` / `--wrap-target-factor` / `--wrap-target-max-distance`, `--check-lost-components`, `--reject-topology-change`, `--passthrough-clean-parts`, `--separate-fraction` (`(0, 1)`), `--measure-result-iou`.
+- **Pipeline switches & limits:** `--exact-resolve-max-pairs`, `--exact-resolve-max-pieces`, `--exact-resolve-rounds` (`1..64`), `--safe-rounding`, `--alpha-wrap`, `--simplify-alpha-wrap`, `--alpha-wrap-quality-pass`, `--wrap-relative-alpha` / `--wrap-relative-offset` (`1..1e6`), `--wrap-target-triangles` / `--wrap-target-factor` / `--wrap-target-max-distance`, `--check-lost-components`, `--reject-topology-change`, `--passthrough-clean-parts`, `--separate-fraction` (`(0, 1)`), `--measure-result-iou`.
 - **Exact-stage SafeRounding options:** Same 7 options as `boolean` (`--rounding-max-displacement`, `--rounding-ulp-factor`, `--rounding-absolute-tolerance`, `--rounding-max-pair-tests`, `--rounding-defect-scale`, `--rounding-max-growth`, `--strict-rounding`). A failing `--strict-rounding` rejects the exact stage (`exact_resolve_reason`) and continues to fallback stages; post-separation rounding uses the relative bound only.
 - **Scale disparity:** If far-apart parts make the clean-check degenerate threshold engulf real triangles, `repair` fails with `operation_failed` (`result_code: "scale_disparity"`) and writes nothing.
 
