@@ -251,6 +251,164 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Invariance.Volume(plain.Result), Invariance.Volume(o.Result), 9);
         }
 
+        // (every hash table is small enough to have collisions: each doubled tetrahedron has to be found between the other triangles)
+        [Fact]
+        public void NoRepeats_FindsOneRepeatedTriangle_AmongMany()
+        {
+            DMesh3 many = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One), EdgeVertices = 14, NoSharedVertices = false }.Generate().MakeDMesh();
+            Assert.True(DoubledParts.NoRepeats(many));
+            foreach (int t in many.TriangleIndices().ToList()) {
+                var m = new DMesh3(many);
+                m.AppendTriangle(m.AppendVertex(m.GetTriVertex(t, 1)), m.AppendVertex(m.GetTriVertex(t, 0)), m.AppendVertex(m.GetTriVertex(t, 2)));
+                Assert.False(DoubledParts.NoRepeats(m));
+            }
+        }
+
+        [Fact]
+        public void Resolve_TakesTheMeshAsGiven()
+        {
+            Assert.Equal(8, Invariance.Volume(ExactMeshBoolean.Resolve(Join(First, BothSides(Second)))), 9);
+        }
+
+        [Fact]
+        public void ExactBoolean_ARebateOfCubes_StaysOne()
+        {
+            var o = new ExactMeshBoolean(Rebate(), Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(o.Compute(), o.Error);
+            Assert.Equal(60 + 1, Invariance.Volume(o.Result), 9);
+            Assert.Equal((true, false), (o.DoubledInputs[0].UnclearSides, o.DoubledInputs[0].ReadOneSide));
+        }
+
+        [Fact]
+        public void IntersectEach_ReadsTheFirstMeshOnce_AndGivesTheSame()
+        {
+            DMesh3 a = Join(First, BothSides(Second));
+            var bodies = new List<DMesh3> { Box(1, 1, 1, 5, 3, 3), Box(3, 0, 0, 4.5, 1, 1), Second };
+            var readings = new List<DoubledPartsReading>();
+            List<DMesh3> each = ExactMeshBoolean.IntersectEach(a, bodies, b => { lock (readings) readings.Add(b.FirstReading); }).ToList();
+            Assert.Equal(3, readings.Count);
+            Assert.Single(readings.Distinct());
+            for (int i = 0; i < 3; ++i) {
+                var one = new ExactMeshBoolean(a, bodies[i], ExactMeshBoolean.Operations.Intersection);
+                Assert.True(one.Compute(), one.Error);
+                Assert.Equal(Invariance.Volume(one.Result), Invariance.Volume(each[i]));
+            }
+            // one that takes its inputs as given does not get the read one
+            each = ExactMeshBoolean.IntersectEach(a, bodies, b => b.ReadOneSide = false).ToList();
+            Assert.Equal(1, Invariance.Volume(each[0]), 9);
+            Assert.True(each[2] == null || each[2].TriangleCount == 0);
+        }
+
+        // a box of 4 x 4 x 4 cubes without the four along one edge, each stored as a cube inside out. The lids and the walls between the cubes cancel, as in solids with both sides. As given it is right,
+        // so a guess must not change it
+        static DMesh3 Rebate()
+        {
+            DMesh3 m = Cubes(0, 0, 0, 4, 4, 4);
+            for (int x = 0; x < 4; ++x) {
+                DMesh3 cube = Cubes(x, 3, 3, x + 1, 4, 4);
+                cube.ReverseOrientation();
+                m = Join(m, cube);
+            }
+            return m;
+        }
+
+        [Theory]
+        [InlineData("offset")] [InlineData("inset")] [InlineData("minkowski")] [InlineData("minkowski, second")] [InlineData("fracture")]
+        public void ARebateOfCubes_StaysOne(string operation)
+        {
+            Outcome read = Run(operation, Rebate(), true);
+            if (operation.StartsWith("minkowski"))      // (takes no mesh that touches itself)
+                Assert.Equal((false, Run(operation, Rebate(), false).Status), (read.Ok, read.Status));
+            else {
+                Assert.True(read.Ok, read.Status);
+                AssertSame(Run(operation, Rebate(), false), read);
+            }
+            Assert.Equal((0, true, false), (read.Doubled.Parts, read.Doubled.UnclearSides, read.Doubled.ReadOneSide));
+            if (operation == "fracture")
+                Assert.Equal(60, Volume(read), 9);
+        }
+
+        [Fact]
+        public void PlaneCut_ARebateOfCubes_StaysOne()
+        {
+            var cut = new SolidPlaneCut(Rebate(), new Vector3d(1.5, 0, 0), Vector3d.AxisX);
+            Assert.True(cut.Compute());
+            Assert.Equal(60, Invariance.Volume(cut.Kept) + (cut.Removed == null ? 37.5 : Invariance.Volume(cut.Removed)), 9);
+            Assert.True(cut.DoubledInput.UnclearSides);
+        }
+
+        // a box with two triangles per unit square, with the same diagonal on both sides of a square
+        static DMesh3 Cubes(int x0, int y0, int z0, int x1, int y1, int z1)
+        {
+            var m = new DMesh3();
+            var ids = new Dictionary<Vector3d, int>();
+            int[] lo = { x0, y0, z0 }, hi = { x1, y1, z1 };
+            for (int axis = 0; axis < 3; ++axis) {
+                int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                foreach (bool top in new[] { false, true })
+                    for (int i = lo[u]; i < hi[u]; ++i)
+                        for (int j = lo[v]; j < hi[v]; ++j) {
+                            int At(int di, int dj)
+                            {
+                                var p = new Vector3d();
+                                p[axis] = top ? hi[axis] : lo[axis];
+                                p[u] = i + di;
+                                p[v] = j + dj;
+                                return ids.TryGetValue(p, out int id) ? id : ids[p] = m.AppendVertex(p);
+                            }
+                            int a = At(0, 0), b = At(1, 0), c = At(1, 1), d = At(0, 1);
+                            m.AppendTriangle(a, top ? b : c, top ? c : b);
+                            m.AppendTriangle(a, top ? c : d, top ? d : c);
+                        }
+            }
+            return m;
+        }
+
+        [Fact]
+        public void Offset_AsGiven_StaysAsGiven_OnTheCoarserGrid()
+        {
+            MeshOffset Of(DMesh3 m)
+            {
+                var o = new MeshOffset(m, 0.2) { ReadOneSide = false, RelativeCellSize = 0.02, AllowCoarserCell = true, MaxGridNodes = 500000 };
+                Assert.True(o.Compute(), o.ResultStatus.ToString());
+                Assert.True(o.CoarserCellUsed);
+                return o;
+            }
+            // (without the inner part of the second solid)
+            Assert.Equal(Invariance.Volume(Of(Join(First, Second)).Result) - 1.6 * 1.6 * 1.6, Invariance.Volume(Of(Join(First, BothSides(Second))).Result), 1);
+        }
+
+        [Fact]
+        public void Minkowski_NamesTheSecondMeshAsTheSecond()
+        {
+            var o = new ExactMeshMinkowskiSum(Tool(), BothSides(Second));
+            Assert.True(o.Compute());
+            Assert.Equal(1, o.DoubledInputB.Index);
+        }
+
+        // (vertices that no triangle uses are dropped from a copy: it has to be a copy of the mesh as read)
+        [Fact]
+        public void Fracture_OfAFileWithALooseVertex_ReadsOneSideToo()
+        {
+            DMesh3 file = Join(First, BothSides(Second));
+            file.AppendVertex(new Vector3d(1, 1, 1));
+            Outcome want = Run("fracture", Join(First, Second), true), got = Run("fracture", file, true);
+            Assert.True(got.Ok, got.Status);
+            Assert.Equal(Volume(want), Volume(got), 9);
+        }
+
+        // (CutEach reads once for all its cuts; a cut it returned is an object like any other)
+        [Fact]
+        public void ACutOfCutEach_CanBeComputedAgain_WithAnotherMesh()
+        {
+            SolidPlaneCut cut = SolidPlaneCut.CutEach(Join(First, BothSides(Second)), new[] { new Vector3d(1, 1, 1) }, new[] { Vector3d.AxisZ })[0];
+            Assert.Equal(1, cut.DoubledInput.Parts);
+            cut.Mesh = First;
+            Assert.True(cut.Compute());
+            Assert.Null(cut.DoubledInput);
+            Assert.Equal(4, Invariance.Volume(cut.Kept), 9);
+        }
+
         [Fact]
         public void FractureSeeds_LieInADoubledSolid()
         {

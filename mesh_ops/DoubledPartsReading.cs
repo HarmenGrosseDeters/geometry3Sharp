@@ -8,6 +8,8 @@ namespace gs
     /// </summary>
     internal sealed class DoubledPartsReading
     {
+        /// <summary> the mesh that was read </summary>
+        public readonly DMesh3 Given;
         /// <summary> the mesh to work on. Triangles and vertices keep their ids </summary>
         public readonly DMesh3 Mesh;
         /// <summary> the parts, or null if there are none </summary>
@@ -16,6 +18,7 @@ namespace gs
         /// <summary> oneSide false: the parts are named only </summary>
         public DoubledPartsReading(DMesh3 mesh, bool oneSide, int index = 0)
         {
+            Given = mesh;
             DoubledParts parts = mesh == null || DoubledParts.NoRepeats(mesh) ? null : DoubledParts.Find(mesh, SolidBooleanPipeline.DoubledMaxOpenShare);
             Doubled = parts == null ? null : SolidBooleanPipeline.DoubledEntry(index, parts, oneSide && parts.Any);
             Mesh = Doubled != null && Doubled.ReadOneSide ? parts.OneSide(mesh) : mesh;

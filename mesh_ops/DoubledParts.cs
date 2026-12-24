@@ -26,7 +26,7 @@ namespace gs
         public int Nested;
         /// <summary>
         /// a part with an opening was read whose walls meet in edges of more than two triangles: the side of each wall is a guess then. Or a space whose walls are stored with both sides
-        /// in part only, less than a part needs, was left empty: it may be a solid
+        /// in part only, or that hangs together with such ones, was left empty: it may be a solid
         /// </summary>
         public bool Unclear;
 
@@ -133,9 +133,13 @@ namespace gs
                         // (a flat lid over a pocket is never more than half of the walls around it. Below that it can be a pocket with a lid: the file does not say, and where such walls are next to
                         // nothing it is a room)
                         if (evidence.Share[c] > 0.5) {
+                            // (a guess must not change what the winding numbers give: a hollow cell behind the skin would be filled)
+                            if (evidence.Mixed(c)) {
+                                found.Unclear = true;
+                                continue;
+                            }
                             solids.Add(solid);
                             solid.Enclosed = enclosed;
-                            found.Unclear |= evidence.Mixed(c);
                         } else
                             found.Unclear |= evidence.MayBeSolid(c);
                     }
@@ -520,7 +524,7 @@ namespace gs
             public bool MayBeSolid(int c) { return Share[c] > UnclearShare || (walls[c] == 0 && (few[c] || fourfold[c])); }
 
             /// <summary>
-            /// a chamber that is read as a solid may be a room: some of its walls say so, or those of the chambers that hang together with it (hollow cells behind the skin of a body, whose outer
+            /// a chamber whose walls speak for a solid may still be a room, so it is not read: some of its walls say so, or those of the chambers that hang together with it (hollow cells behind the skin of a body, whose outer
             /// walls cancel with the skin, are the same triangles as solids side by side), or all its walls are there three times (it fills a hollow space, or the body itself is stored three times)
             /// </summary>
             public bool Mixed(int c)

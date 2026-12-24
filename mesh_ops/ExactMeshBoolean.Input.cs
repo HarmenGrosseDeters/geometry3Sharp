@@ -16,8 +16,6 @@ namespace g3
         {
             public DMesh3 Source, Input;
             public bool Finite, Closed;
-            // no triangle of Source is there twice, so it has no part with both sides (read_one_side)
-            public bool NotDoubled;
             public int Reoriented;
             // of Reoriented, the triangles of components that are closed by themselves (oriented)
             public int ReorientedInClosed;
@@ -456,9 +454,9 @@ namespace g3
             List<DMesh3> read = null;
             List<gs.SolidBooleanDoubledInput> doubled = null;
             for (int m = 0; m < inputs.Count; ++m) {
-                if ((sheet != null && sheet[m]) || (m == 0 && PreparedFirst != null && PreparedFirst.Source == inputs[0] && PreparedFirst.NotDoubled))
+                if (sheet != null && sheet[m])
                     continue;
-                var reading = new gs.DoubledPartsReading(inputs[m], true, m);
+                gs.DoubledPartsReading reading = m == 0 && FirstReading != null && FirstReading.Given == inputs[0] ? FirstReading : new gs.DoubledPartsReading(inputs[m], true, m);
                 if (reading.Doubled == null)
                     continue;
                 (doubled ?? (doubled = new List<gs.SolidBooleanDoubledInput>())).Add(reading.Doubled);
@@ -509,6 +507,8 @@ namespace g3
 
         // for IntersectEach / DifferenceEach: the prepared first mesh, used by Compute when the first input is its Source
         internal PreparedInput PreparedFirst;
+        // IntersectEach / DifferenceEach: the reading of the first mesh (read_one_side), once for all
+        internal gs.DoubledPartsReading FirstReading;
 
         static bool finite(double x)
         {

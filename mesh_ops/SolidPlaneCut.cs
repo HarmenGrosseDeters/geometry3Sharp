@@ -84,7 +84,7 @@ namespace gs
         public bool IsExact { get; private set; }
         /// <summary> the triangle group of the cut faces in both halves, if Mesh has triangle groups (else -1): one that Mesh does not use. The other triangles keep theirs </summary>
         public int CutGroupID { get; private set; }
-        /// <summary> the parts of Mesh that are stored with both sides, or null if there are none. With UnclearSides look at the halves: it was a guess what is solid there </summary>
+        /// <summary> the parts of Mesh that are stored with both sides, or null if there are none. With UnclearSides look at the halves: a solid may be missing in them; with NestedParts a hollow space may be filled </summary>
         public SolidBooleanDoubledInput DoubledInput { get; private set; }
         /// <summary> the outcome </summary>
         public CutStatus Status { get; private set; }

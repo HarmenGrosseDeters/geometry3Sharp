@@ -999,18 +999,19 @@ namespace g3
                 throw new ArgumentException("status must have a slot per body", nameof(status));
             var results = new DMesh3[bodies.Count];
             var errors = new Exception[bodies.Count];
-            PreparedInput first = a == null ? null : prepare_input(a);
-            if (first != null)
-                first.NotDoubled = gs.DoubledParts.NoRepeats(a);
+            // (read once, as the booleans read it; one with ReadOneSide off prepares a doubled a itself)
+            gs.DoubledPartsReading reading = a == null ? null : new gs.DoubledPartsReading(a, true);
+            PreparedInput first = a == null ? null : prepare_input(reading.Mesh);
             Action<int> one = (i) => {
                 try {
-                    var b = new ExactMeshBoolean(a, bodies[i], op) { PreparedFirst = first };
+                    var b = new ExactMeshBoolean(a, bodies[i], op) { PreparedFirst = first, FirstReading = reading };
                     configure?.Invoke(b);
                     b.SkipMeshOutput = false;
                     b.Compute();
                     // (not kept on an instance that configure may have kept: a later Compute after a changed a must not
                     // use this preparation)
                     b.PreparedFirst = null;
+                    b.FirstReading = null;
                     results[i] = b.Result;
                     if (status != null)
                         status[i] = b.Status;
