@@ -165,8 +165,9 @@ namespace DeterminismHarness
             "Message", "Messages", "Error", "Reason", "Warning", "Warnings", "Log", "Description", "Diagnosis" };
 
         // counters documented as approximate: PointCloudSurface.BandNodes ("two threads may evaluate the same node, so it
-        // differs a little from run to run (the mesh does not)")
-        static readonly string[] ApproximateCounters = { "BandNodes" };
+        // differs a little from run to run (the mesh does not)"); the winding evaluation counters of Solidify and the winding Boolean
+        // likewise (two threads may evaluate one point; SolidifyWindingEvaluations is how the example of Tutorial 5 hands it on)
+        static readonly string[] ApproximateCounters = { "BandNodes", "WindingEvaluations", "SolidifyWindingEvaluations" };
 
         internal static List<string> Words(string member)
         {

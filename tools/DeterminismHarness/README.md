@@ -37,7 +37,7 @@ Added for the cross-runtime study ([DETERMINISM_CROSS_RUNTIME_2026-11.md](../../
   the order of their names, six levels deep; `BigInteger`, `decimal` and tuples are traced by value. A member is left out
   when a whole word of its name marks a timing or a counter of work (`Seconds`, `Elapsed`, `Stats`, `Bytes`, ..., or a last
   word `Time`), or when it is a string named like a message (`Error`, `Reason`, `Message`, ...); `Status`, `RMSError`,
-  `TimeOfImpact` and the like are results. `PointCloudSurface.BandNodes`, documented as approximate, is left out too. What
+  `TimeOfImpact` and the like are results. `PointCloudSurface.BandNodes` and the `WindingEvaluations` counters (also as `SolidifyWindingEvaluations`), documented as approximate, are left out too. What
   the trace cannot follow (another BCL object, a value below the depth limit) is counted in the section `not-traced` and
   named in a note of the run, so nothing is skipped silently.
 - **`generators.*`**: every public `MeshGenerator` with a parameterless constructor, with its defaults. Six of the 18 need
