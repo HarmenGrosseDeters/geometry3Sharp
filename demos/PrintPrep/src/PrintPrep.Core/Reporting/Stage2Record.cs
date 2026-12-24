@@ -289,6 +289,13 @@ public sealed class Stage2Record
     [JsonPropertyName("scaled_wrapped_volume")]
     public LostVolumeRow? ScaledWrappedVolume { get; set; }
 
+    // the same where a place in an opening of the file is no lost solid (OpenSpace); only where the verdict above is not "kept". No part of any rate but its own
+    [JsonPropertyName("wrapped_volume_behind_gaps")]
+    public LostVolumeRow? WrappedVolumeBehindGaps { get; set; }
+
+    [JsonPropertyName("scaled_wrapped_volume_behind_gaps")]
+    public LostVolumeRow? ScaledWrappedVolumeBehindGaps { get; set; }
+
     [JsonPropertyName("wrap_seconds")]
     public double? WrapSeconds { get; set; }
 

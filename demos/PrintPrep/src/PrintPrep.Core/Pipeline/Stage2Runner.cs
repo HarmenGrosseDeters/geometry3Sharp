@@ -155,7 +155,7 @@ public static class Stage2Runner
             var sw = Stopwatch.StartNew();
             WrapCorrection.Result wrapped = WrapCorrection.Try(input, r?.ThinWallMm ?? double.NaN);
             FillSkin(rec, wrapped, scaled: false);
-            if (wrapped.Part != null) rec.WrappedVolume = Volume(input, wrapped.Part);
+            if (wrapped.Part != null) (rec.WrappedVolume, rec.WrappedVolumeBehindGaps) = Volumes(input, wrapped.Part);
             rec.WrapSeconds = sw.Elapsed.TotalSeconds;
             double extent = input.GetBounds().MaxDim;
             if (TriedLarger(wrapped, extent))
@@ -163,7 +163,7 @@ public static class Stage2Runner
                 DMesh3 at100 = SizeCorrection.Scaled(input, WrapCorrection.SmallMm / extent);
                 WrapCorrection.Result larger = WrapCorrection.Try(at100);
                 FillSkin(rec, larger, scaled: true);
-                if (larger.Part != null) rec.ScaledWrappedVolume = Volume(at100, larger.Part);
+                if (larger.Part != null) (rec.ScaledWrappedVolume, rec.ScaledWrappedVolumeBehindGaps) = Volumes(at100, larger.Part);
             }
             rec.WrapSeconds = sw.Elapsed.TotalSeconds;
         }, reason =>
@@ -196,12 +196,19 @@ public static class Stage2Runner
                 = (skin.Reason == "", skin.Reason, skin.VisibleKept, skin.VisibleKeptStrict);
     }
 
+    // the second one only where the first refuses the skin
+    private static (LostVolumeRow?, LostVolumeRow?) Volumes(DMesh3 input, DMesh3 skin)
+    {
+        LostVolumeRow? all = Volume(input, skin);
+        return (all, all is { Verdict: not "kept" } ? Volume(input, skin, openIsFine: true) : null);
+    }
+
     // null: it could not be measured, which counts as "no trusted reference"
-    private static LostVolumeRow? Volume(DMesh3 input, DMesh3 skin)
+    private static LostVolumeRow? Volume(DMesh3 input, DMesh3 skin, bool openIsFine = false)
     {
         try
         {
-            LostVolume.Result v = LostVolume.Measure(input, skin);
+            LostVolume.Result v = LostVolume.Measure(input, skin, openIsFine: openIsFine);
             return new LostVolumeRow(v.Verdict, Math.Round(v.OfSolid, 4), Math.Round(v.ToPart, 4), Math.Round(v.OfPossible, 4), Math.Round(v.PossibleToPart, 4), Math.Round(v.SolidToPart, 4), Math.Round(v.ByRays, 4), v.SolidPoints, Math.Round(v.OpenToPart, 4));
         }
         catch (Exception) { return null; }
