@@ -598,6 +598,8 @@ namespace g3
         public bool? RoundingConflictSearch = null;
         // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
         internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
+        // (tests) the other orders of the last run that make no pass, one bit per number: so that a later one is the first clean one (#3697)
+        internal int LastOrdersWithoutPassForTests;
         internal double FirstRepairMaxDisplacementForTests = -1, RetryMaxDisplacementForTests = -1;
         // for tests (#2978): the orders of the retries as they ran, negative for a run with the conflict search; and the orders (bits 1..3) whose run without it counts as
         // one that left a crossing
@@ -1203,6 +1205,8 @@ namespace g3
                 r.JointSampleLong = true;
                 if (RetryMaxPassesForTests >= 0)
                     r.MaxPasses = RetryMaxPassesForTests;
+                if ((LastOrdersWithoutPassForTests >> (k + 1) & 1) != 0)
+                    r.MaxPasses = 0;
                 if (RetryMaxDisplacementForTests >= 0)
                     r.MaxDisplacement = RetryMaxDisplacementForTests;
                 return r;

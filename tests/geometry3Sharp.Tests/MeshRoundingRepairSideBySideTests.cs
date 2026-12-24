@@ -152,6 +152,25 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // every order has its own number: where the ones before it leave defects, order 2 or 3 is the result
+        [Theory]
+        [InlineData(1 << 1, 2, false)]
+        [InlineData(1 << 1, 2, true)]
+        [InlineData(1 << 1 | 1 << 2, 3, false)]
+        [InlineData(1 << 1 | 1 << 2, 3, true)]
+        [InlineData(1 << 2, 1, false)]
+        public void LastOrders_ALaterOne_WhereTheOnesBeforeFail(int withoutPass, int wins, bool serial)
+        {
+            ExactMeshBoolean on = Union(3);
+            on.LastOrdersWithoutPassForTests = withoutPass;
+            Assert.True(Exec(serial, on.Compute), on.Error);
+            Assert.Equal(wins, on.Rounding.OrderVariant);
+            Assert.Equal(wins, on.Counts["rounding_retries"]);
+            Assert.Equal(Enumerable.Range(1, wins), on.RetryOrdersForTests);
+            Assert.Same(on.Rounding.Mesh, on.Result);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, checkSelfIntersections: true));
+        }
+
         // none clean: the refusal and the repair of the first run stay
         [Theory]
         [InlineData(false)]

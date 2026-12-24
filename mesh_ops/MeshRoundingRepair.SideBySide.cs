@@ -6,7 +6,9 @@ namespace g3
     // Several repairs of the same mesh with other settings, of which the first clean one is wanted (#3697: the edit orders of the last run of a refused offset)
     public partial class MeshRoundingRepair
     {
-        // a setting of this thread that a repair on another thread would not see (the check mode, the diagnostics and the switches of the stages): then the repairs run here
+        // a setting of this thread that a repair on another thread would not see (the check mode, the diagnostics and the switches of the stages): then the repairs run here.
+        // Only the ones that tests use together with these repairs: the other settings of a thread (search for OnThisThread) are not seen by a repair on another one, so a test that
+        // needs one here adds it to this list
         static bool settings_on_this_thread()
         {
             return CheckOnThisThread || DiagnosticsOnThisThread || NoFarPairsOnThisThread || NoMeasuredDriftOnThisThread || NoJointSampleOnThisThread || NoConflictSearchOnThisThread
