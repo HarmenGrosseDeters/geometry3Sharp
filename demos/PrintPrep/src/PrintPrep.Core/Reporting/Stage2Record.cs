@@ -278,6 +278,10 @@ public sealed class Stage2Record
     [JsonPropertyName("printable_flat_cap")]
     public bool? PrintableFlatCap { get; set; }
 
+    // refused only for lost surface, and all of that was hidden inside (WrapCorrection.OnlyHiddenIsGone); absent for every other reason
+    [JsonPropertyName("printable_hidden_gone")]
+    public bool? PrintableHiddenGone { get; set; }
+
     // how much of the file's solid is empty in the skin (LostVolume); only for a skin that passed, no part of its verdict
     [JsonPropertyName("wrapped_volume")]
     public LostVolumeRow? WrappedVolume { get; set; }
@@ -324,6 +328,16 @@ public sealed class Stage2Record
 
     [JsonPropertyName("voids_in_solid")]
     public int? VoidsInSolid { get; set; }
+
+    /// <summary>Hollow spaces of the file that the repair filled, by the library's count; their volume in the units of the file; those that thickening filled.</summary>
+    [JsonPropertyName("hollow_spaces_filled")]
+    public int? HollowSpacesFilled { get; set; }
+
+    [JsonPropertyName("hollow_volume_filled")]
+    public double? HollowVolumeFilled { get; set; }
+
+    [JsonPropertyName("hollow_spaces_filled_thickened")]
+    public int? HollowSpacesFilledThickened { get; set; }
 
     [JsonPropertyName("repair_seconds")]
     public double RepairSeconds { get; set; }
