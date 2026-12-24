@@ -384,13 +384,13 @@ namespace g3
         protected virtual void BuildMesh(STLSolid solid, IMeshBuilder builder)
         {
             if (RebuildStrategy != Strategy.NoProcessing) {
-                refusedOfWeld = 0;
+                doubledOfWeld = 0;
                 DMesh3 result = RebuildStrategy == Strategy.AutoBestResult ? BuildMesh_Auto(solid)
                     : RebuildStrategy == Strategy.IdenticalVertexWeld ? BuildMesh_IdenticalWeld(solid) : BuildMesh_TolerantWeld(solid, WeldTolerance);
                 builder.AppendNewMesh(result);
                 // (the weld has a builder of its own)
                 if (builder is DMesh3Builder meshes)
-                    meshes.RefusedTriangles += refusedOfWeld;
+                    meshes.DoubledVertices += doubledOfWeld;
             } else {
                 BuildMesh_NoMerge(solid, builder);
             }
@@ -436,7 +436,7 @@ namespace g3
         protected virtual DMesh3 BuildMesh_Auto(STLSolid solid)
         {
             DMesh3 fastWeldMesh = BuildMesh_IdenticalWeld(solid);
-            int refusedOfFastWeld = refusedOfWeld;
+            int doubledOfFastWeld = doubledOfWeld;
             int fastWeldMesh_bdryCount;
             if (check_for_cracks(fastWeldMesh, out fastWeldMesh_bdryCount, WeldTolerance)) {
                 DMesh3 tolWeldMesh = BuildMesh_TolerantWeld(solid, WeldTolerance);
@@ -454,7 +454,7 @@ namespace g3
                     restore_vanished_parts(solid, tolWeldMesh);
                     return tolWeldMesh;
                 }
-                refusedOfWeld = refusedOfFastWeld;
+                doubledOfWeld = doubledOfFastWeld;
 
             }
 
@@ -749,8 +749,8 @@ namespace g3
             return collapsedMinLongestEdge > 10 * WeldTolerance && collapsedArea < 1e-3 * area;
         }
 
-        // the triangles that the last weld could not add because a vertex had too many (DMesh3Builder.RefusedTriangles)
-        int refusedOfWeld = 0;
+        // the vertices that the last weld doubled because they had too many triangles (DMesh3Builder.DoubledVertices)
+        int doubledOfWeld = 0;
 
         void append_mapped_triangles(STLSolid solid, DMesh3Builder builder, int[] mapV)
         {
@@ -778,7 +778,7 @@ namespace g3
                 }
                 builder.AppendTriangle(a, b, c);
             }
-            refusedOfWeld = builder.RefusedTriangles;
+            doubledOfWeld = builder.DoubledVertices;
         }
 
 
