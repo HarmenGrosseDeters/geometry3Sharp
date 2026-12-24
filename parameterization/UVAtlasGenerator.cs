@@ -206,6 +206,20 @@ namespace g3
 
         public bool Compute()
         {
+            // Large components are segmented by local growing (#3452), which is faster but can need more charts for the
+            // same limits. Where that does not give Success, everything is computed again with the whole mesh grown for
+            // every chart: only successful atlases differ from that way.
+            int localPasses = MeshChartSegmentation.LocalPasses;
+            if (compute(LocalFrom))
+                return true;
+            return MeshChartSegmentation.LocalPasses != localPasses && compute(int.MaxValue);
+        }
+
+        /// <summary> components of this many triangles or more are segmented by local growing (tests lower it) </summary>
+        internal int LocalFrom = MeshChartSegmentation.LocalFrom;
+
+        bool compute(int localFrom)
+        {
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null;
             ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
@@ -282,7 +296,7 @@ namespace g3
                     }
                 }
                 int used;
-                if (!flattenCharts(comp, budget, out used))
+                if (!flattenCharts(comp, budget, localFrom, out used))
                     return fail(UVAtlasStatus.Failed, Error);
                 firstPassCharts += used;
             }
@@ -295,11 +309,11 @@ namespace g3
         const double SecondPassShare = 0.25;
 
         // the charts of a component; used: the number of charts of the first pass
-        bool flattenCharts(List<int> comp, int budget, out int used)
+        bool flattenCharts(List<int> comp, int budget, int localFrom, out int used)
         {
             // the segmentation of the second pass is the first one stopped at half: it is resumed from there
             MeshChartSegmentation.State half0 = null;
-            List<Chart> result = splitCharts(comp, budget, budget, false, null, budget - budget / 2, out half0);
+            List<Chart> result = splitCharts(comp, budget, budget, false, null, budget - budget / 2, out half0, localFrom);
             used = 0;
             if (result == null)
                 return false;
@@ -310,7 +324,7 @@ namespace g3
             if (over > 0 && used >= budget && budget > 1 && over <= SecondPassShare * areaOf(comp)) {
                 string error = Error;
                 MeshChartSegmentation.State unused;
-                List<Chart> half = splitCharts(comp, budget, budget - budget / 2, true, half0, 0, out unused);
+                List<Chart> half = splitCharts(comp, budget, budget - budget / 2, true, half0, 0, out unused, localFrom);
                 if (half != null && areaOverLimits(half) < over)
                     result = half;
                 Error = error;
@@ -322,12 +336,12 @@ namespace g3
         // segmentation into at most firstCharts charts, each flattened; then charts over the limits split while there
         // are fewer than budget, the worst first or breadth first. null if a chart has no injective flattening
         List<Chart> splitCharts(List<int> comp, int budget, int firstCharts, bool worstFirst,
-            MeshChartSegmentation.State from, int saveAt, out MeshChartSegmentation.State saved)
+            MeshChartSegmentation.State from, int saveAt, out MeshChartSegmentation.State saved, int localFrom)
         {
             int[] labels;
             double maxAngle;
             int n = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, firstCharts, 0.1, 4, 1, out labels, out maxAngle,
-                from, saveAt, out saved);
+                from, saveAt, out saved, localFrom);
             var regions = new List<int>[n];
             for (int k = 0; k < n; ++k) regions[k] = new List<int>();
             for (int i = 0; i < comp.Count; ++i) regions[labels[i]].Add(comp[i]);
