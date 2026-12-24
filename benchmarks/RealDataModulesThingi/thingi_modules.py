@@ -269,7 +269,10 @@ def summary(paths):
                 print("| subset | cases | ok | max contacts | pure_touch | crossings=0 | oracle mismatches |")
                 print("|---|---:|---:|---:|---:|---:|---:|")
                 print(f"| contacts > 0 | {len(c_rows)} | {ok_c} | {max_c} | {pure_c} | {cr_zero}/{cr_chk} | {mis_c}/{chk_c} |\n")
-    return 0
+    wrong = [r for r in rs if "canary" in (r.get("defects") or {})]
+    if wrong:
+        print(f"**The run is invalid: a canary was wrong in {len(wrong)} of {len(rs)} rows.**")
+    return 1 if wrong else 0
 
 def main():
     ap = argparse.ArgumentParser()
