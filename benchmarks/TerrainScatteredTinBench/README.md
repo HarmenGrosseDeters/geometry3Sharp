@@ -92,37 +92,55 @@ Downloaded temporarily and never committed. Source: USGS 3DEP Lidar Point Cloud 
 
 | Tile | Points | Method | Triangles | Time | `p99` | `max` | `rmse` | `miss` | `viol` | `ok` / `rawOk` | `dup` / `spread` |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---|---|
-| `12TVK0085` (ground) | 1,838,021 | `dualcontour(rms=0.15)` | 388,806 | 15.91 s | 0.336 m | 8.606 m | 0.103 m | 1,716 | 83,349 | — | — |
-| `12TVK0085` (ground) | 1,838,021 | `scattered(0.2)` | 426,541 | 12.22 s | 0.182 m | 0.667 m | 0.070 m | 0 | 9 | `true` / **`false`** | 627 / 1.130 m |
-| `12TVK0085` (ground) | 1,838,021 | `scattered(0.4)` | 165,881 | 9.87 s | 0.346 m | 0.670 m | 0.134 m | 0 | 5 | `true` / **`false`** | 627 / 1.130 m |
-| `12TVK0086` (ground) | 2,062,717 | `dualcontour(rms=0.15)` | 383,817 | 15.58 s | 0.305 m | 2.715 m | 0.093 m | 2,167 | 71,768 | — | — |
-| `12TVK0086` (ground) | 2,062,717 | `scattered(0.2)` | 380,979 | 12.98 s | 0.181 m | 0.200 m | 0.070 m | 0 | 0 | `true` / **`false`** | 166 / 0.050 m |
-| `12TVK0086` (ground) | 2,062,717 | `scattered(0.4)` | 139,085 | 11.92 s | 0.340 m | 0.400 m | 0.132 m | 0 | 0 | `true` / `true` | 166 / 0.050 m |
-| `12TVK0088` (ground) | 1,832,933 | `dualcontour(rms=0.15)` | 325,681 | 14.41 s | 0.250 m | 1.239 m | 0.082 m | 1,895 | 50,133 | — | — |
-| `12TVK0088` (ground) | 1,832,933 | `scattered(0.2)` | 351,907 | 11.62 s | 0.183 m | 0.200 m | 0.071 m | 0 | 0 | `true` / `true` | 271 / 0.320 m |
-| `12TVK0088` (ground) | 1,832,933 | `scattered(0.4)` | 104,277 | 8.71 s | 0.342 m | 0.438 m | 0.135 m | 0 | 2 | `true` / **`false`** | 271 / 0.320 m |
-| `12TVK0085` (unfiltered) | 1,000,000 | `dualcontour(rms=0.15)` | 853,829 | 27.90 s | 4.599 m | 64.102 m | 1.179 m | 790 | 534,654 | — | — |
-| `12TVK0085` (unfiltered) | 1,000,000 | `scattered(0.2)` | 1,248,528 | 11.62 s | 0.185 m | 4.650 m | 0.059 m | 0 | 217 | `true` / **`false`** | 1,107 / 9.300 m |
-| `12TVK0085` (unfiltered) | 1,000,000 | `scattered(0.4)` | 1,029,697 | 10.09 s | 0.369 m | 4.650 m | 0.117 m | 0 | 180 | `true` / **`false`** | 1,107 / 9.300 m |
+| `12TVK0085` (ground) | 1,838,021 | `dualcontour(rms=0.15)` | 388,806 | 18.99 s | 0.336 m | 8.606 m | 0.103 m | 1,716 | 83,349 | — | — |
+| `12TVK0085` (ground) | 1,838,021 | `scattered(0.2)` | 426,541 | 9.48 s | 0.182 m | 0.667 m | 0.070 m | 0 | 9 | `true` / **`false`** | 627 / 1.130 m |
+| `12TVK0085` (ground) | 1,838,021 | `scattered(0.4)` | 165,881 | 7.72 s | 0.346 m | 0.670 m | 0.134 m | 0 | 5 | `true` / **`false`** | 627 / 1.130 m |
+| `12TVK0086` (ground) | 2,062,717 | `dualcontour(rms=0.15)` | 383,817 | 15.14 s | 0.305 m | 2.715 m | 0.093 m | 2,167 | 71,768 | — | — |
+| `12TVK0086` (ground) | 2,062,717 | `scattered(0.2)` | 380,979 | 9.45 s | 0.181 m | 0.200 m | 0.070 m | 0 | 0 | `true` / `true` | 166 / 0.050 m |
+| `12TVK0086` (ground) | 2,062,717 | `scattered(0.4)` | 139,085 | 6.76 s | 0.340 m | 0.400 m | 0.132 m | 0 | 0 | `true` / `true` | 166 / 0.050 m |
+| `12TVK0088` (ground) | 1,832,933 | `dualcontour(rms=0.15)` | 325,681 | 14.72 s | 0.250 m | 1.239 m | 0.082 m | 1,895 | 50,133 | — | — |
+| `12TVK0088` (ground) | 1,832,933 | `scattered(0.2)` | 351,907 | 7.76 s | 0.183 m | 0.200 m | 0.071 m | 0 | 0 | `true` / `true` | 271 / 0.320 m |
+| `12TVK0088` (ground) | 1,832,933 | `scattered(0.4)` | 104,277 | 7.52 s | 0.342 m | 0.438 m | 0.135 m | 0 | 2 | `true` / **`false`** | 271 / 0.320 m |
+| `12TVK0085` (unfiltered) | 1,000,000 | `dualcontour(rms=0.15)` | 853,829 | 26.84 s | 4.599 m | 64.102 m | 1.179 m | 790 | 534,654 | — | — |
+| `12TVK0085` (unfiltered) | 1,000,000 | `scattered(0.2)` | 1,248,528 | 9.68 s | 0.185 m | 4.650 m | 0.059 m | 0 | 217 | `true` / **`false`** | 1,107 / 9.300 m |
+| `12TVK0085` (unfiltered) | 1,000,000 | `scattered(0.4)` | 1,029,697 | 7.42 s | 0.369 m | 4.650 m | 0.117 m | 0 | 180 | `true` / **`false`** | 1,107 / 9.300 m |
 
-All real tiles had `flip = 0` and `miss = 0` for `TerrainScatteredTIN`. Real mm-precision ground returns contain exact `(x, y)` duplicates with different heights (up to `1.13 m` on `12TVK0085`, `0.32 m` on `12TVK0088`, and `9.30 m` unfiltered): `RawMaxErrorMet` flags these honestly, while `MaxErrorMet` certifies one representative height per unique `(x, y)` position.
+All real tiles had `flip = 0` and `miss = 0` for `TerrainScatteredTIN`. Real mm-precision ground returns contain exact `(x, y)` duplicates with different heights (up to `1.13 m` on `12TVK0085`, `0.32 m` on `12TVK0088`, and `9.30 m` unfiltered): `RawMaxErrorMet` flags true raw-bound failures honestly (and stays `true` on `12TVK0086` at `eps = 0.2`, where every duplicate truly meets `0.2`), while `MaxErrorMet` certifies one representative height per unique `(x, y)` position.
 
 ## Noisy / Adversarial Performance (Before vs After Optimization)
 
-Profiled on `1M` points (`324000+i, 5642000+j`, `noise = 2.0 m`, `MaxError = 0.2 m`, `960,014` inserted, `1,920,065` triangles) and `100k` circle (`50,000` hull + `50,000` inner):
+Profiled on `1M` / `2M` points (`324000+i, 5642000+j`, `noise = 2.0 m`, `MaxError = 0.2 m`) and `100k` circle (`50,000` hull + `50,000` inner):
 
-| Case | Before | After | Output identical? |
-|---|---:|---:|---|
-| `1M smooth, noise=0.06, eps=0.2` (`129,909` tris) | 10.67 s | 8.24 s | Yes (`129,909` tris, `64,936` ins) |
-| `250k noise=2.0, eps=0.2` (`480,199` tris) | 6.42 s | 3.34 s | Yes (`480,199` tris, `240,082` ins) |
-| `1M noise=2.0, eps=0.2` (`1,920,065` tris) | 22.77 s | 17.25 s | Yes (`1,920,065` tris, `960,014` ins) |
-| `100k circle + inner, eps=0.2` (`143,972` tris) | 22.43 s (max cancel gap ~21.3 s) | **0.92 s** (max cancel gap 193 ms) | Yes (`143,972` tris, `46,987` ins) |
+| Case | Round 1 | Indexed heap + bulk | + Hilbert order | Output vs Round 1 |
+|---|---:|---:|---:|---|
+| `1M smooth, noise=0.06, eps=0.2` (`129,909` tris) | 10.67 s | 8.24 s | **4.89 s** | Same except ties in large fans |
+| `250k noise=2.0, eps=0.2` (`480,199` tris) | 6.42 s | 3.34 s | **2.15 s** (8.95 µs/ins) | Same except ties in large fans |
+| `1M noise=2.0, eps=0.2` (`1,920,065` tris) | 22.77 s | 17.25 s | **14.25 s** (14.84 µs/ins) | Same except ties in large fans |
+| `2M noise=2.0, eps=0.2` (`3,838,927` tris) | — | — | **28.02 s** (14.60 µs/ins) | Expected 28.48 s (0.98× linear) |
+| `100k circle + inner, eps=0.2` (`143,972` tris) | 22.43 s (gap ~21.3 s) | 0.92 s (gap 193 ms) | **0.88 s** (gap 192 ms) | Same except ties in large fans |
 
-Root causes fixed: lazy max-heap (`61%` stale pops, 4 Gen-2 GCs, redundant `ExceedsMaxError` on pop) replaced by an indexed binary max-heap and packed `TriSlot`; `DMesh3.AppendTriangle` (`3.0 s`) replaced by `DMesh3.FromEdgeStructure`; quadratic `LocatePointFrom` walk on large cavities (`nd > 64`) replaced by an exact `O(log deg)` CCW star-fan locator; work-based `CancelF` polling added in inner loops.
+All counts (`tris`, `hull`, `ins`) match across rounds; per the independent review, output meshes are the same except for ties in large fans (`> 64` dirty triangles with points directly on fan edges).
+
+Post-Hilbert phase profile (`1M noise=2.0`, `960,014` inserted, instrumented run):
+
+| Phase | Pre-Hilbert (prof2) | Post-Hilbert (prof3) | Factor |
+|---|---:|---:|---:|
+| Total (instrumented) | 25.82 s | **15.51 s** | 1.66× |
+| `pre` (incl. `hilb = 0.75 s`) | 1.36 s | 1.61 s | 0.85× |
+| `heap` (`Pop`) | 0.79 s | **0.59 s** | 1.33× |
+| `ins` (`InsertPointLocated`) | 5.75 s | **2.59 s** | 2.22× |
+| `drain` | 2.30 s | **1.06 s** | 2.18× |
+| `prep` (`PrepareDirtyCache`) | 1.22 s | **0.93 s** | 1.31× |
+| `assign` (`AssignToDirty`) | 2.53 s | 2.42 s | 1.05× |
+| `eval` (`AddPointAndEvaluateCached`) | 3.79 s | **2.32 s** | 1.63× |
+| `push` | 0.34 s | **0.25 s** | 1.34× |
+| `mesh` (edge arrays, dummy `DMesh3`) | 3.05 s | **1.03 s** | 2.97× |
+
+Root causes fixed: lazy max-heap (`61%` stale pops, 4 Gen-2 GCs, redundant `ExceedsMaxError` on pop) replaced by an indexed binary max-heap and packed `TriSlot`; `DMesh3.AppendTriangle` replaced by `DMesh3.FromEdgeStructure`; quadratic `LocatePointFrom` walk on large cavities (`nd > 64`) replaced by an exact `O(log deg)` CCW star-fan locator; x-major memory order replaced by a `2^k`-scale-invariant 16-bit Hilbert curve (ties broken by pre-Hilbert lexicographic rank); work-based `CancelF` polling added in inner loops.
 
 ## Weakest points
 
 - Real NRW `3dm_l_las` tiles remain unmeasured here (`opengeodata.nrw.de` is unreachable from this VM); the three real tiles measured above are USGS 3DEP `LPC` (same open-pit/UTM terrain class, US Public Domain).
 - With point noise or outliers larger than `MaxError`, the exact `L_inf` guarantee inserts almost every point (set `MaxVertices` or filter ground returns first; `MaxError` below noise makes the output both larger and worse against the true surface).
 - On `12TVK0085` unfiltered, `1.25M` triangles are still produced at `eps = 0.2` without `MaxVertices`.
-- All three real tiles are from one USGS project (`UT_Central_QL2_2018_LAS_2019`); flat/forested/urban ground tiles with overlapping flight strips are not yet included.
+- All three real tiles measured locally are from one USGS project (`UT_Central_QL2_2018_LAS_2019`); broader city/farmland/forest tiles were measured in the PR #3800 re-review.

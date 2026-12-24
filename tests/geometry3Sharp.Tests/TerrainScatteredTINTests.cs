@@ -716,7 +716,7 @@ namespace geometry3Sharp.Tests
             Assert.True(baseTin.Compute(), baseTin.Message);
             int expectedTris = baseTin.Result.TriangleCount;
 
-            (int kxy, int kz)[] cases = { (-300, -800), (-440, -650), (-470, -600) };
+            (int kxy, int kz)[] cases = { (-300, -800), (-440, -650), (-470, -600), (215, -900) };
             foreach (var (kxy, kz) in cases) {
                 double sxy = Math.Pow(2.0, kxy);
                 double sz = Math.Pow(2.0, kz);
@@ -941,6 +941,147 @@ namespace geometry3Sharp.Tests
             Assert.True(tin.MaxErrorMet);
             Assert.True(tin.RawMaxErrorMet);
             Assert.True(tin.Result.TriangleCount > 0);
+        }
+
+        [Fact]
+        public void DuplicateFreeCloud_ReportsRawMaxErrorMetTrue_AndEmptyMessage()
+        {
+            // Flat 10x10 grid at z=5 with MaxError=0.
+            var flat = new List<Vector3d>(100);
+            for (int j = 0; j < 10; ++j)
+                for (int i = 0; i < 10; ++i)
+                    flat.Add(new Vector3d(i, j, 5.0));
+            var tinFlat = new TerrainScatteredTIN(flat) { MaxError = 0.0 };
+            Assert.True(tinFlat.Compute(), tinFlat.Message);
+            Assert.Equal(TerrainScatteredTINStatus.Ok, tinFlat.Status);
+            Assert.Equal(0, tinFlat.DuplicateCount);
+            Assert.True(tinFlat.MaxErrorMet);
+            Assert.True(tinFlat.RawMaxErrorMet);
+            Assert.Equal("", tinFlat.Message);
+
+            // Height steps of exactly 1 with MaxError=1 and MaxError=0.5 (no duplicates).
+            var steps = new List<Vector3d>(100);
+            for (int j = 0; j < 10; ++j)
+                for (int i = 0; i < 10; ++i)
+                    steps.Add(new Vector3d(i, j, (i >= 5 ? 1.0 : 0.0)));
+            foreach (double eps in new[] { 1.0, 0.5 }) {
+                var tinStep = new TerrainScatteredTIN(steps) { MaxError = eps };
+                Assert.True(tinStep.Compute(), tinStep.Message);
+                Assert.Equal(TerrainScatteredTINStatus.Ok, tinStep.Status);
+                Assert.Equal(0, tinStep.DuplicateCount);
+                Assert.True(tinStep.MaxErrorMet);
+                Assert.True(tinStep.RawMaxErrorMet);
+                Assert.Equal("", tinStep.Message);
+            }
+        }
+
+        [Fact]
+        public void ExactDupOverMax_KillsMutantOnBoundaryDuplicate()
+        {
+            // Corners at z=-10 guarantee the duplicate at (5, 4) is inserted (InsertedInteriorCount == 1),
+            // so exactDupOverMax is the sole check deciding RawMaxErrorMet.
+            var exactAt = new List<Vector3d> {
+                new Vector3d(0, 0, -10), new Vector3d(10, 0, -10),
+                new Vector3d(10, 10, -10), new Vector3d(0, 10, -10),
+                new Vector3d(5, 4, 0.0), new Vector3d(5, 4, 0.5),
+            };
+            var tinAt = new TerrainScatteredTIN(exactAt) { MaxError = 0.25, DuplicateMode = DuplicateHeightMode.Mean };
+            Assert.True(tinAt.Compute(), tinAt.Message);
+            Assert.Equal(1, tinAt.InsertedInteriorCount);
+            Assert.True(tinAt.MaxErrorMet);
+            Assert.True(tinAt.RawMaxErrorMet, $"expected exact boundary raw error to pass: {tinAt.Message}");
+            Assert.Equal("", tinAt.Message);
+
+            // Nudging zMax by 2^-48 pushes the exact half-spread strictly above MaxError=0.25 (kills removing exactDupOverMax).
+            var exactOver = new List<Vector3d> {
+                new Vector3d(0, 0, -10), new Vector3d(10, 0, -10),
+                new Vector3d(10, 10, -10), new Vector3d(0, 10, -10),
+                new Vector3d(5, 4, 0.0), new Vector3d(5, 4, 0.5 + Math.Pow(2.0, -48)),
+            };
+            var tinOver = new TerrainScatteredTIN(exactOver) { MaxError = 0.25, DuplicateMode = DuplicateHeightMode.Mean };
+            Assert.True(tinOver.Compute(), tinOver.Message);
+            Assert.Equal(1, tinOver.InsertedInteriorCount);
+            Assert.True(tinOver.MaxErrorMet);
+            Assert.False(tinOver.RawMaxErrorMet);
+            Assert.Contains("duplicates", tinOver.Message, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void IndexedMaxHeap_RandomizedOperations_MatchLinearScan()
+        {
+            const int nSlots = 512;
+            var slots = new TerrainScatteredTIN.RefineState.TriSlot[nSlots];
+            for (int i = 0; i < nSlots; ++i) slots[i].HeapPos = -1;
+            var heap = new TerrainScatteredTIN.IndexedMaxHeap(8);
+            var truth = new Dictionary<int, (double key, int cand)>();
+            var rng = new Random(20261224);
+
+            void CheckTop()
+            {
+                Assert.Equal(truth.Count, heap.Count);
+                if (truth.Count == 0) return;
+                int bt = -1, bc = 0;
+                double bk = double.NegativeInfinity;
+                foreach (var kv in truth) {
+                    int t = kv.Key;
+                    double k = kv.Value.key;
+                    int c = kv.Value.cand;
+                    bool better = bt < 0
+                        || k > bk
+                        || (k == bk && c < bc)
+                        || (k == bk && c == bc && t < bt);
+                    if (better) { bt = t; bk = k; bc = c; }
+                }
+                heap.Peek(out int ht, out int hc);
+                Assert.Equal(bt, ht);
+                Assert.Equal(bc, hc);
+            }
+
+            // Targeted check: removing a tiny-key element swapped with a large-key leaf must sift UP.
+            double[] keys = { 100.0, 90.0, 10.0, 1.0, 2.0, 5.0, 6.0, 0.5, 0.4, 0.3, 0.2, 80.0 };
+            for (int t = 0; t < keys.Length; ++t) {
+                heap.Push(slots, t, keys[t], t);
+                truth[t] = (keys[t], t);
+            }
+            heap.Remove(slots, 7);
+            truth.Remove(7);
+            CheckTop();
+
+            // 10,000 randomized push/update/remove/pop steps.
+            for (int step = 0; step < 10000; ++step) {
+                int op = rng.Next(100);
+                if (op < 35) {
+                    int t = rng.Next(nSlots);
+                    double k = rng.Next(200) * 0.5;
+                    int c = rng.Next(1000);
+                    if (slots[t].HeapPos >= 0) {
+                        heap.Update(slots, t, k, c);
+                    } else {
+                        heap.Push(slots, t, k, c);
+                    }
+                    truth[t] = (k, c);
+                } else if (op < 65) {
+                    int t = rng.Next(nSlots);
+                    if (slots[t].HeapPos >= 0) {
+                        heap.Remove(slots, t);
+                        truth.Remove(t);
+                    }
+                } else if (op < 85) {
+                    int t = rng.Next(nSlots);
+                    if (slots[t].HeapPos >= 0) {
+                        double k = rng.Next(200) * 0.5;
+                        int c = rng.Next(1000);
+                        heap.Update(slots, t, k, c);
+                        truth[t] = (k, c);
+                    }
+                } else if (heap.Count > 0) {
+                    heap.Peek(out int pt, out _);
+                    heap.Pop(slots);
+                    truth.Remove(pt);
+                    Assert.Equal(-1, slots[pt].HeapPos);
+                }
+                CheckTop();
+            }
         }
     }
 }

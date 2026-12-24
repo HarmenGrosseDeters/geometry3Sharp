@@ -166,6 +166,8 @@ namespace gs
             var uy = new double[fc];
             var uz = new double[fc];
             var uHalfSpread = new double[fc];
+            double[] uZMin = null;
+            double[] uZMax = null;
             double[] groupZ = null;
             int un = 0;
             int dups = 0;
@@ -214,8 +216,14 @@ namespace gs
                     double hs = Math.Max(Math.Abs(zMax - zRep), Math.Abs(zRep - zMin));
                     double hsUb = hs > 0 ? (zBound < SubnormalSafeFloor ? hs : hs + spreadSlack) : 0.0;
                     uHalfSpread[un] = hsUb;
-                    if (hs > 0 && !exactDupOverMax) {
-                        if (ExactDiffExceeds(zMax, zRep, MaxError) || ExactDiffExceeds(zRep, zMin, MaxError))
+                    if (hs > 0) {
+                        if (uZMin == null) {
+                            uZMin = new double[fc];
+                            uZMax = new double[fc];
+                        }
+                        uZMin[un] = zMin;
+                        uZMax[un] = zMax;
+                        if (!exactDupOverMax && (ExactDiffExceeds(zMax, zRep, MaxError) || ExactDiffExceeds(zRep, zMin, MaxError)))
                             exactDupOverMax = true;
                     }
                 }
@@ -239,6 +247,13 @@ namespace gs
                 return Fail(TerrainScatteredTINStatus.CollinearPoints, "all unique points are collinear");
             HullVertexCount = hull.Length;
             if (cancel())
+                return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
+
+            // 3b. Renumber unique points along a 16-bit-per-axis Hilbert curve derived from their bounding box
+            // (2^k scale-invariant) for 2D memory locality during greedy refinement. Break ties by uOrigRank
+            // to preserve the pre-Hilbert lexicographic tie-breaking order.
+            int[] uOrigRank = RenumberHilbert(ref ux, ref uy, ref uz, ref uHalfSpread, ref uZMin, ref uZMax, un, hull, cancel, out bool hilbertCancelled);
+            if (hilbertCancelled)
                 return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
 
             // 4. Seed DelaunayKernel2 with the strict convex hull corners.
@@ -273,10 +288,10 @@ namespace gs
             for (int i = 0; i < hn; ++i) kToU[i] = hull[i];
 
             // 5. Per-triangle unassigned point lists, best candidate tracking, and indexed binary max-heap.
-            var state = new RefineState(kernel, ux, uy, uz, kToU, MaxError);
+            var state = new RefineState(kernel, ux, uy, uz, uOrigRank, kToU, MaxError);
             state.EnsureTriCapacity(kernel.TriangleSlots);
 
-            // Assign all non-hull unique points (already sorted in x, y order for high walk locality!).
+            // Assign all non-hull unique points (ordered along the Hilbert curve for high 2D walk locality).
             int lastTri = -1;
             for (int t = 0; t < kernel.TriangleSlots; ++t) {
                 if (!kernel.IsGhost(t)) { lastTri = t; break; }
@@ -309,7 +324,7 @@ namespace gs
             }
 
             // Compute initial triangle errors and push violating triangles to indexed max-heap.
-            var heap = new IndexedMaxHeap(kernel.TriangleSlots);
+            var heap = new IndexedMaxHeap(kernel.TriangleSlots, uOrigRank);
             try {
                 for (int t = 0; t < kernel.TriangleSlots; ++t) {
                     if ((++workCounter & 4095) == 0 && cancel())
@@ -461,6 +476,7 @@ namespace gs
             double maxMargin = 0;
             double maxRawUpperErr = 0;
             bool boundViolated = false;
+            bool anyDupOverMax = exactDupOverMax;
 
             // Inserted vertices (hull + interior) interpolate their representative height exactly; include their duplicate spread.
             for (int kv = 0; kv < kernel.VertexCount; ++kv) {
@@ -489,6 +505,12 @@ namespace gs
                         double rawUb = hs > 0 ? ub + hs : ub;
                         if (hs > 0 && rawUb >= SubnormalSafeFloor) rawUb += 2.0 * UnitRoundoff * rawUb;
                         if (rawUb > maxRawUpperErr) maxRawUpperErr = rawUb;
+                        // Only points with exact (x, y) duplicates of different heights need the raw bound check;
+                        // unique points are already certified by the exact check behind MaxErrorMet.
+                        if (!hitLimit && hs > 0 && !anyDupOverMax && rawUb > MaxError) {
+                            if (state.ExactExceedsAtZ(t, p, uZMin[p]) || state.ExactExceedsAtZ(t, p, uZMax[p]))
+                                anyDupOverMax = true;
+                        }
                         p = state.Next[p];
                     }
                 }
@@ -496,6 +518,8 @@ namespace gs
                 return Fail(TerrainScatteredTINStatus.TriangulationFailed, ex.Message);
             }
 
+            // Defense-in-depth check: with the gx/gy ProdUnderflow guards in BuildTriCache, this check
+            // is no longer reachable by any known input.
             if (!hitLimit && (boundViolated || !IsFinite(maxUpperErr)))
                 return Fail(TerrainScatteredTINStatus.TriangulationFailed,
                     "internal error-bound violation: achieved error " + maxUpperErr + " exceeds MaxError " + MaxError);
@@ -528,7 +552,7 @@ namespace gs
 
             Status = TerrainScatteredTINStatus.Ok;
             MaxErrorMet = true;
-            bool rawMet = !exactDupOverMax && IsFinite(maxRawUpperErr) && maxRawUpperErr <= MaxError;
+            bool rawMet = !anyDupOverMax;
             RawMaxErrorMet = rawMet;
             if (!rawMet) {
                 string dupMsg = "Exact (x, y) duplicates have different heights (DuplicateCount=" + dups
@@ -731,6 +755,99 @@ namespace gs
             upper.RemoveAt(upper.Count - 1);
             lower.AddRange(upper);
             return lower.ToArray();
+        }
+
+        readonly struct HilbertEntry
+        {
+            public readonly uint Key;
+            public readonly int OldIdx;
+            public HilbertEntry(uint key, int oldIdx) { Key = key; OldIdx = oldIdx; }
+        }
+
+        sealed class HilbertEntryComparer : IComparer<HilbertEntry>
+        {
+            public static readonly HilbertEntryComparer Instance = new HilbertEntryComparer();
+            public int Compare(HilbertEntry a, HilbertEntry b)
+            {
+                int c = a.Key.CompareTo(b.Key);
+                return c != 0 ? c : a.OldIdx.CompareTo(b.OldIdx);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static uint HilbertKey(uint x, uint y)
+        {
+            uint d = 0;
+            for (uint s = 1u << 15; s > 0; s >>= 1) {
+                uint rx = (x & s) != 0 ? 1u : 0u;
+                uint ry = (y & s) != 0 ? 1u : 0u;
+                d += s * s * ((3u * rx) ^ ry);
+                if (ry == 0u) {
+                    if (rx == 1u) { x = ~x; y = ~y; }
+                    uint tmp = x; x = y; y = tmp;
+                }
+            }
+            return d;
+        }
+
+        static int[] RenumberHilbert(
+            ref double[] ux, ref double[] uy, ref double[] uz,
+            ref double[] uHalfSpread, ref double[] uZMin, ref double[] uZMax,
+            int un, int[] hull, Func<bool> cancel, out bool cancelled)
+        {
+            cancelled = false;
+            if (un < 256) return null;
+
+            double minX = ux[0], maxX = ux[0], minY = uy[0], maxY = uy[0];
+            for (int i = 1; i < un; ++i) {
+                double x = ux[i], y = uy[i];
+                if (x < minX) minX = x; else if (x > maxX) maxX = x;
+                if (y < minY) minY = y; else if (y > maxY) maxY = y;
+            }
+            double span = Math.Max(maxX - minX, maxY - minY);
+            if (!IsFinite(span) || span <= 0) return null;
+
+            double invSpan = 65535.0 / span;
+            var entries = new HilbertEntry[un];
+            for (int i = 0; i < un; ++i) {
+                if ((i & 32767) == 0 && cancel()) { cancelled = true; return null; }
+                double fx = (ux[i] - minX) * invSpan;
+                double fy = (uy[i] - minY) * invSpan;
+                uint hx = fx <= 0 ? 0u : (fx >= 65535.0 ? 65535u : (uint)fx);
+                uint hy = fy <= 0 ? 0u : (fy >= 65535.0 ? 65535u : (uint)fy);
+                entries[i] = new HilbertEntry(HilbertKey(hx, hy), i);
+            }
+            if (cancel()) { cancelled = true; return null; }
+            Array.Sort(entries, 0, un, HilbertEntryComparer.Instance);
+            if (cancel()) { cancelled = true; return null; }
+
+            var nux = new double[un];
+            var nuy = new double[un];
+            var nuz = new double[un];
+            var nHs = new double[un];
+            double[] nZMin = uZMin != null ? new double[un] : null;
+            double[] nZMax = uZMax != null ? new double[un] : null;
+            var origRank = new int[un];
+            var oldToNew = new int[un];
+            for (int i = 0; i < un; ++i) {
+                int old = entries[i].OldIdx;
+                oldToNew[old] = i;
+                origRank[i] = old;
+                nux[i] = ux[old];
+                nuy[i] = uy[old];
+                nuz[i] = uz[old];
+                nHs[i] = uHalfSpread[old];
+                if (nZMin != null) {
+                    nZMin[i] = uZMin[old];
+                    nZMax[i] = uZMax[old];
+                }
+            }
+            for (int i = 0; i < hull.Length; ++i)
+                hull[i] = oldToNew[hull[i]];
+
+            ux = nux; uy = nuy; uz = nuz; uHalfSpread = nHs;
+            uZMin = nZMin; uZMax = nZMax;
+            return origRank;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -974,8 +1091,13 @@ namespace gs
                 || ProdUnderflow(zc, bax, n3) || ProdUnderflow(zb, cax, n4))) {
                 exactOnly = true;
             }
-            double gx = exactOnly ? 0 : (n1 - n2) * invDet;
-            double gy = exactOnly ? 0 : (n3 - n4) * invDet;
+            double n12 = n1 - n2, n34 = n3 - n4;
+            double gx = exactOnly ? 0 : n12 * invDet;
+            double gy = exactOnly ? 0 : n34 * invDet;
+            if (!exactOnly && (ProdUnderflow(n12, invDet, gx) || ProdUnderflow(n34, invDet, gy))) {
+                exactOnly = true;
+                gx = gy = 0;
+            }
             double zMag = Math.Max(Math.Abs(az), Math.Max(Math.Abs(bz), Math.Abs(cz)));
             double slope = exactOnly ? 0 : Math.Abs(gx) + Math.Abs(gy);
             double cond = exactOnly ? 0 : detScale / det;
@@ -1024,7 +1146,7 @@ namespace gs
         }
 
         // Holds packed per-triangle state, point lists, cached dirty-triangle planes, and exact error comparisons.
-        sealed class RefineState
+        internal sealed class RefineState
         {
             public struct TriSlot
             {
@@ -1038,6 +1160,7 @@ namespace gs
 
             readonly DelaunayKernel2 kernel;
             readonly double[] ux, uy, uz;
+            readonly int[] origRank;
             readonly double maxError;
 
             public int[] KToU;
@@ -1048,12 +1171,13 @@ namespace gs
 
             TriCache[] cache = new TriCache[32];
 
-            public RefineState(DelaunayKernel2 kernel, double[] ux, double[] uy, double[] uz, int[] kToU, double maxError)
+            public RefineState(DelaunayKernel2 kernel, double[] ux, double[] uy, double[] uz, int[] origRank, int[] kToU, double maxError)
             {
                 this.kernel = kernel;
                 this.ux = ux;
                 this.uy = uy;
                 this.uz = uz;
+                this.origRank = origRank;
                 this.KToU = kToU;
                 this.maxError = maxError;
                 Next = new int[ux.Length];
@@ -1137,7 +1261,7 @@ namespace gs
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            static bool UpdateBest(ref TriSlot s, int p, double err, bool exceeds)
+            bool UpdateBest(ref TriSlot s, int p, double err, bool exceeds)
             {
                 if (s.BestPt < 0) {
                     s.BestPt = p;
@@ -1154,7 +1278,7 @@ namespace gs
                     }
                     return false;
                 }
-                if (err > s.BestErr || (err == s.BestErr && p < s.BestPt)) {
+                if (err > s.BestErr || (err == s.BestErr && (origRank != null ? origRank[p] < origRank[s.BestPt] : p < s.BestPt))) {
                     s.BestPt = p;
                     s.BestErr = err;
                     return true;
@@ -1295,6 +1419,18 @@ namespace gs
                     ux[ub], uy[ub], uz[ub],
                     ux[uc], uy[uc], uz[uc],
                     ux[p], uy[p], uz[p], maxError);
+            }
+
+            public bool ExactExceedsAtZ(int t, int p, double zVal)
+            {
+                int[] kV = kernel.V;
+                int b = 3 * t;
+                int ua = KToU[kV[b]], ub = KToU[kV[b + 1]], uc = KToU[kV[b + 2]];
+                return ExactExceeds(
+                    ux[ua], uy[ua], uz[ua],
+                    ux[ub], uy[ub], uz[ub],
+                    ux[uc], uy[uc], uz[uc],
+                    ux[p], uy[p], zVal, maxError);
             }
         }
 
@@ -1450,20 +1586,22 @@ namespace gs
             mantissa = new BigInteger(neg ? -m : m);
         }
 
-        // Indexed binary max-heap keyed by (error desc, cand asc, tri asc). Zero stale entries.
-        sealed class IndexedMaxHeap
+        // Indexed binary max-heap keyed by (error desc, origRank/cand asc, tri asc). Zero stale entries.
+        internal sealed class IndexedMaxHeap
         {
             double[] keys;
             int[] tris;
             int[] cands;
+            readonly int[] origRank;
             int count;
 
-            public IndexedMaxHeap(int initialCap)
+            public IndexedMaxHeap(int initialCap, int[] origRank = null)
             {
                 int cap = Math.Max(256, initialCap);
                 keys = new double[cap];
                 tris = new int[cap];
                 cands = new int[cap];
+                this.origRank = origRank;
             }
 
             public int Count => count;
@@ -1572,10 +1710,12 @@ namespace gs
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            static bool Greater(double k1, int t1, int c1, double k2, int t2, int c2)
+            bool Greater(double k1, int t1, int c1, double k2, int t2, int c2)
             {
                 if (k1 != k2) return k1 > k2;
-                if (c1 != c2) return c1 < c2;
+                int r1 = origRank != null ? origRank[c1] : c1;
+                int r2 = origRank != null ? origRank[c2] : c2;
+                if (r1 != r2) return r1 < r2;
                 return t1 < t2;
             }
         }
