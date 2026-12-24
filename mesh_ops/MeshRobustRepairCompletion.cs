@@ -85,7 +85,7 @@ namespace gs
                 end_phase("added_surface");
             }
             if (measureFilled && ResultPath != ResultPaths.None && CancelF() == false) {
-                FilledSpaceShare = double.IsNaN(filledShare) ? filled_space_share(given, Mesh) : filledShare;
+                FilledSpaceShare = double.IsNaN(filledShare) ? filled_space_share(given, Mesh, grid_cell()) : filledShare;
             }
             return ok;
         }

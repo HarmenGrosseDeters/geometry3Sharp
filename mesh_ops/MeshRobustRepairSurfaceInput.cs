@@ -94,7 +94,7 @@ namespace gs
             filledShare = double.NaN;
             if (ResultPath != ResultPaths.Solidify || given.TriangleCount == 0 || inputWrapFailed || CancelF())
                 return false;
-            filledShare = filled_space_share(given, Mesh);
+            filledShare = filled_space_share(given, Mesh, grid_cell());
             if (!(filledShare > FilledSpaceLimit))
                 return false;
             MeshRobustRepair wrap = wrap_as_given(given);
@@ -121,14 +121,16 @@ namespace gs
             filledShare = wrapShare;
             return true;
         }
+        double grid_cell() { return ResultPath == ResultPaths.Solidify && Solidify != null ? Solidify.UsedCellSize * Solidify.RefineFactor : 0; }
         // (the noise of the samples, as in RepairLostSurface)
         internal const double MaxSolidLostByWrap = 0.01, MaxSpaceFilledByWrap = 0.01;
 
-        double filled_space_share(DMesh3 given, DMesh3 result)
+        // cell: of the grid that made the result, 0 for any other
+        double filled_space_share(DMesh3 given, DMesh3 result, double cell = 0)
         {
             // (a clock of its own: the phase timer also holds the steps since the last phase)
             var own = System.Diagnostics.Stopwatch.StartNew();
-            double share = MeshRobustRepairFilledOpenings.Share(given, result, CancelF);
+            double share = MeshRobustRepairFilledOpenings.Share(given, result, CancelF, cell);
             add_phase("filled_space", own.ElapsedMilliseconds);
             return share;
         }
