@@ -3692,19 +3692,17 @@ namespace gs
             ThinComponentsRemoved = c.Thin;
             ThinComponentsArea = c.ThinArea * frameAreaBack();
         }
-        // the check for hollow spaces at the end of Apply(), with the walls put back as there. Without RefuseFilledHollows the result may fill as many as the fallback does
+        // the check for hollow spaces at the end of Apply(), with the walls put back as there. Without RefuseFilledHollows the result may fill those that the fallback fills, too
         bool fills_more_hollows(DMesh3 input, DMesh3 result, DMesh3 fallback)
         {
             DMesh3 reading = (coreInputWasGiven ? givenWelded : null) ?? input;
             if (MeshRobustRepairHollows.HasInnerShell(reading) == false)
                 return false;
-            Func<DMesh3, int> filled = m => {
-                DMesh3 withWalls = NoHollowsPutBack ? null : MeshRobustRepairHollows.WithWalls(reading, input, m, CheckSelfIntersections, CancelF);
-                MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, withWalls ?? m);
-                return counts.Filled - counts.Thin;
-            };
-            int byResult = filled(result);
-            return byResult > 0 && (RefuseFilledHollows || byResult > filled(fallback));
+            Func<DMesh3, DMesh3> withWalls = m => (NoHollowsPutBack ? null : MeshRobustRepairHollows.WithWalls(reading, input, m, CheckSelfIntersections, CancelF)) ?? m;
+            DMesh3 walled = withWalls(result);
+            MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, walled);
+            // (not by the number: one filled in exchange for another, smaller one is a loss)
+            return counts.Filled > counts.Thin && (RefuseFilledHollows || MeshRobustRepairHollows.FillsAnother(reading, input, walled, withWalls(fallback)));
         }
         // is a loop of an open part that crosses itself empty in the result and solid in the fallback? (inside of a body, a loop that runs backwards)
         bool digs_a_hollow(DMesh3 input, DMesh3 result, DMesh3 fallback)
