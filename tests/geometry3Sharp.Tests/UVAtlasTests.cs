@@ -662,6 +662,91 @@ namespace geometry3Sharp.Tests
             Assert.True(few.MaxAngle > 1);
         }
 
+        // #3452: the second chart was seeded at the worst triangle, and no split was made where that was the first seed:
+        // the only triangle that is no sliver (area below 5% of the mean), or a central one that also deviates most.
+        // Such a chart over the distortion limits then stayed over them
+        [Fact]
+        public void Segmentation_SplitInTwo_WhereTheWorstTriangleIsTheSeed()
+        {
+            var sliver = new DMesh3();
+            sliver.AppendVertex(new Vector3d(0, 0, 0)); sliver.AppendVertex(new Vector3d(1, 0, 0));
+            sliver.AppendVertex(new Vector3d(0, 1, 0)); sliver.AppendVertex(new Vector3d(0.505, 0.505, 0.008));
+            sliver.AppendVertex(new Vector3d(0.5, -0.012, 0.008));
+            sliver.AppendTriangle(0, 1, 2);
+            sliver.AppendTriangle(2, 1, 3);
+            sliver.AppendTriangle(1, 0, 4);
+            AssertSplitsInTwo(sliver, new List<int>(sliver.TriangleIndices()));
+            // one triangle cannot be split
+            Assert.Equal(1, MeshChartSegmentation.SplitInTwo(sliver, new List<int> { 0 }, 0.1, out _));
+
+            // every connected region grown in small random patches: the contract is two connected charts
+            var random = new Random(5);
+            for (int round = 0; round < 400; ++round) {
+                var mesh = new DMesh3();
+                double height = round % 2 == 0 ? 1e-7 : 0.5;
+                for (int j = 0; j <= 5; ++j)
+                    for (int i = 0; i <= 5; ++i)
+                        mesh.AppendVertex(new Vector3d(i + 0.9 * random.NextDouble(), j + 0.9 * random.NextDouble(), height * random.NextDouble()));
+                for (int j = 0; j < 5; ++j)
+                    for (int i = 0; i < 5; ++i) {
+                        int a = j * 6 + i;
+                        mesh.AppendTriangle(a, a + 1, a + 7);
+                        mesh.AppendTriangle(a, a + 7, a + 6);
+                    }
+                var region = new List<int> { random.Next(mesh.TriangleCount) };
+                for (int size = 2 + random.Next(12); region.Count < size; ) {
+                    int t = mesh.GetTriNeighbourTris(region[random.Next(region.Count)])[random.Next(3)];
+                    if (t != DMesh3.InvalidID && !region.Contains(t)) region.Add(t);
+                }
+                AssertSplitsInTwo(mesh, region);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Segmentation_SplitInTwo_ForcedSplit_UnderSimilarity(string name)
+        {
+            // a flat patch of one large triangle and slivers around it, where only the farthest triangle can be the
+            // second seed
+            var mesh = new DMesh3();
+            mesh.AppendVertex(new Vector3d(0, 0, 0)); mesh.AppendVertex(new Vector3d(1, 0, 0)); mesh.AppendVertex(new Vector3d(0, 1, 0));
+            mesh.AppendVertex(new Vector3d(0.51, 0.51, 0)); mesh.AppendVertex(new Vector3d(0.6, 0.62, 0));
+            mesh.AppendTriangle(0, 1, 2);
+            mesh.AppendTriangle(2, 1, 3);
+            mesh.AppendTriangle(2, 3, 4);
+            Similarity s = Similarity.ByName(name);
+            var moved = new DMesh3(mesh);
+            foreach (int v in moved.VertexIndices())
+                moved.SetVertex(v, s.Apply(moved.GetVertex(v)));
+            var region = new List<int>(moved.TriangleIndices());
+            AssertSplitsInTwo(moved, region);
+            if (s.IsExact) {
+                MeshChartSegmentation.SplitInTwo(mesh, region, 0.1, out int[] here);
+                MeshChartSegmentation.SplitInTwo(moved, region, 0.1, out int[] there);
+                Assert.Equal(here, there);
+            }
+        }
+
+        static void AssertSplitsInTwo(DMesh3 mesh, List<int> region)
+        {
+            Assert.Equal(2, MeshChartSegmentation.SplitInTwo(mesh, region, 0.1, out int[] labels));
+            for (int chart = 0; chart < 2; ++chart) {
+                var part = new HashSet<int>();
+                for (int k = 0; k < region.Count; ++k)
+                    if (labels[k] == chart) part.Add(region[k]);
+                Assert.NotEmpty(part);
+                var stack = new Stack<int>();
+                var seen = new HashSet<int>();
+                stack.Push(part.First()); seen.Add(part.First());
+                while (stack.Count > 0) {
+                    Index3i nb = mesh.GetTriNeighbourTris(stack.Pop());
+                    for (int j = 0; j < 3; ++j)
+                        if (part.Contains(nb[j]) && seen.Add(nb[j])) stack.Push(nb[j]);
+                }
+                Assert.Equal(part.Count, seen.Count);
+            }
+        }
+
         [Fact]
         public void Segmentation_SplitInTwo_FlatAndCurved()
         {
