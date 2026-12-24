@@ -7,7 +7,7 @@ namespace g3
     public sealed partial class PolyhedralGeodesicDistance
     {
         // A window that arrives at a vertex v with a value above dist[v] is rejected, and its Cover is forgotten there. If it was the one that covers v, dist[v] is too long by more than cov[v], and so
-        // is everything that v's own windows reach (GEODESICS.md A.18, #3626 and #2244). So it is counted after the run, from the windows that are left:
+        // is everything that v's own windows reach (GEODESICS_PROOFS.md A.18, #3626 and #2244). So it is counted after the run, from the windows that are left:
         // `lost` is how far a distance can be above the true one beyond the largest cov.
         double lost;                                            // (in the unit scale)
         internal double LostBound => Up(lost);                  // (for the tests)
