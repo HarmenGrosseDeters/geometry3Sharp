@@ -29,7 +29,7 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
    |
  M5a RefineUncertified    (opt-in) local finer cells, inside one attempt, before the way back
    |
- M5d missing surface      cover of the offset surface against the result (`CheckMissingSurface`, on), finer cells around what is missing (opt-in `RefineMissingSurface`), inside one attempt
+ M5d missing surface      cover of the offset surface against the result (`CheckMissingSurface`, on), finer cells around what is missing (`RefineMissingSurface`, on), inside one attempt
    |
  M6 way back              translate and unscale; if the way back broke self-intersection freedom or left a degenerate triangle, repeat M0 to M6 (`compute_once`) with another grid shift
    |
@@ -463,6 +463,8 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
       (one or two in a million of the finest triangles, and small groups at the edge of a tip; before, one of them rejected the round)
     contour, accept if as clean as before, band bound <= max(tolerance, bound before), and MissingBound lower (or about the same with fewer patches left)
     band bound larger: the round again with the cells of the triangles that were not certified, and the 26 around each, among the region (`RejectedCells`; at most 3 times, while cells are new)
+      the same number of them with the same deviation as the time before: the border only moved along an edge or a thin part that looks the same everywhere (a prismatic solid), and would at every
+      repeat. Then once all cells along that way, up to the end of the grid; if that changes nothing either, no more repeats
   still MissingBound > tol after F = 8 (the edge of a wedge of slope s misses a strip of about h / (8 s)): refine_tips (MeshOffsetTips.cs), F = 16, 32, 64
     the contour with the cells h/8 is the coarse one now, its cells of h/8 the grid, and a round as above runs on them at F/8, only as a part (never on the whole grid)
     region of a round = the h/8 cells of all patches that this coarse contour or the kept result still misses, and 2 around each. Patches farther than `covered_reach`
@@ -475,7 +477,18 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
     more than 100,000 such cells (a wide flat gap): 512 of them tell before anything is contoured whether these cells see a quarter of the gap (else the next factor) and whether the fine cells
       would exceed the limit (else stop); two plates with a gap of 0.05 h between their offsets are given up after 5 s instead of 66 s
     the repeat of a rejected round can keep a coarser round that was dropped before, and then need one factor more in the end (review of PR 3491: 1 of 120 solids, 103,018 triangles instead of 22,798)
-  no attempt of M6 free with the finer cells: the first grid without them, if that is free
+  - a round repeated at the same factor starts from the round before (`ReuseRounds`, `LocalBase.Previous`): its cells are all among the new ones, so only the rings around
+      the added cells are contoured, joined to its mesh and certified, with its finer cells that reach into them. Where the parts do not fit (a quad at the seam split along its
+      other diagonal, where triangles were moved apart), once more with the cells there, then from the beginning. The triangles are those of the round from the beginning
+  - `MaxMissingRefineCells` limits the work: the finer cells of each round (of a repeated one: the added ones) and a sixteenth of the result's triangles, summed over the rounds.
+      It is asked while the cells of a round are counted, before its contour. Over it: "work limit", and the result of the rounds before stays, as with "node limit".
+      A round after a kept one of twice the cell size is not searched where 3 times the finer cells of that one are over the limit, and a sample of every 16th of its cells says so
+      too (a surface has 4 times the cells at half the size, a thread thinner than a cell only 2 times). It is a forecast: the search of a round that is then thrown away took 14 to
+      22 % of the time on three slow real models
+  an attempt of M6 that is not free with the finer cells also checks its contour without them (`unrepaired`). After two such attempts (or all) the first grid whose contour
+    without finer cells is free is the result, bit for bit that with the option off (`RefineRejectReason` "self-intersecting"); else the first attempt
+  CancelF during the repair or a later attempt: the last round that was kept, or a contour without finer cells that is free (`Success`, "cancelled"); `Cancelled` if there is no
+    result free of crossings yet
 ```
 
 **Names**: `refine_uncertified`, `RefineUncertified`, `RefineRounds`, `RefineRejectReason`, `finer_cell_fallback`, `FallbackToFinerCell`, `FinerCellTried`, `FinerCellUsed`, `FinerCellStatus`, `AllowCoarserCell`, `CoarserCellUsed`, `CoarserCellTried`, `CoarserCellStatus`, `coarser_cell_retry`, `Snapshot` (the results of one attempt; `compute_attempts` restores the first attempt's snapshot when no later attempt is free of self-intersection; `finer_cell_fallback` copies the state into it on acceptance; carries the grid fields since PR 2995).
