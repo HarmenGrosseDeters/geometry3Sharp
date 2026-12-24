@@ -193,6 +193,8 @@ namespace g3 {
         /// when the mesh was changed outside the remesher. A vertex whose projection (AfterRefinement) is refused goes back to its position
         /// before the smoothing, so thin double sheets do not drift inwards. A mesh without self-intersections stays without them;
         /// intersections the mesh already has are not removed, and the operations and moves near them are blocked.
+        /// Collapses and flips that would leave a separate part of the mesh (a small hollow space, a loose shell) on the other side of the surface are refused
+        /// too, and moves of smoothing and projection that would are taken back (#3708, #3730). Parts that cross the surface already are not judged.
         /// Not guarded: EnableSmoothInPlace, and in RegionRemesher the rest of the base mesh (only the region is
         /// checked). The first round of the move check finds candidates with DMeshAABBTree3, whose boxes are padded
         /// by an absolute 6e-6: for coordinates beyond about 1e10 a touching pair can be missed there (the later

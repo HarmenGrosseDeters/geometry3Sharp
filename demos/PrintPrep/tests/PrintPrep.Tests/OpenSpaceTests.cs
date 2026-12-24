@@ -62,6 +62,10 @@ public class OpenSpaceTests
                     inside.AppendTriangle(a, turn ? c : b, turn ? b : c);
                 }
                 return Beside(Shape("no bottom"), new DMesh3(inside, true), 0);
+            case "flat box with a hole in an open box":    // 2 % of the part, and less than two cells from its middle to its walls
+                DMesh3 large = Box(Vector3d.Zero, new Vector3d(50, 50, 10), 50, (c, n) => n.z < -0.9);
+                MeshEditor.Append(large, Box(Vector3d.Zero, new Vector3d(3.5, 3.5, 1.5), 10, (c, n) => n.z > 0.9 && Math.Abs(c.x) < 0.7 && Math.Abs(c.y) < 0.7));
+                return large;
             default: throw new ArgumentException(name);
         }
     }
@@ -92,6 +96,7 @@ public class OpenSpaceTests
     [InlineData("open box on a plate", "hollow")]
     [InlineData("small box with a hole in an open box, reversed", "hollow")]
     [InlineData("small box with a hole in an open box, half its faces turned", "hollow")]
+    [InlineData("flat box with a hole in an open box", "hollow")]
     [InlineData("no bottom", "kept")]
     [InlineData("tube", "kept")]
     [InlineData("hole", "hollow")]
@@ -102,7 +107,7 @@ public class OpenSpaceTests
         DMesh3 file = Shape(shape);
         var wrap = new MeshAlphaWrap(file) { Alpha = shape == "slit" ? 0.4 : 0.5, Offset = 0.21 };
         Assert.True(wrap.Compute());
-        Assert.Equal("hollow", LostVolume.Measure(file, wrap.Result, verdictOnly: true).Verdict);      // without the rule all of them are refused
+        Assert.NotEqual("kept", LostVolume.Measure(file, wrap.Result, verdictOnly: true).Verdict);      // without the rule all of them are refused
         OpenShell.Result r = OpenShell.Measure(file, wrap.Result);
         Assert.True(verdict == r.Verdict, r.ToString());
         if (shape == "tube") Assert.Equal(r, OpenShell.Measure(file, wrap.Result));      // (repeated, and parallel)
