@@ -425,6 +425,13 @@ namespace g3
             // map from polygon solids back to element(s) they came from
             public List<GeneralSolid> PolygonsSources;
 
+            /// <summary>
+            /// Loops that lie inside an outer loop but could not be added to it as a hole, because they cross or touch another of its
+            /// holes (never with AllowOverlappingHoles). They are part of no polygon, so Area still includes the region they would cut
+            /// out: if this list is not empty, Polygons does not describe the input.
+            /// </summary>
+            public List<Element> DroppedHoles = new List<Element>();
+
             public AxisAlignedBox2d Bounds {
                 get {
                     AxisAlignedBox2d bounds = AxisAlignedBox2d.Empty;
@@ -598,6 +605,7 @@ namespace g3
             List<GeneralSolid> polySolidsInfo = new List<GeneralSolid>();
 
             List<PlanarSolid2d> solids = new List<PlanarSolid2d>();
+            List<Element> droppedHoles = new List<Element>();
 			HashSet<SmoothLoopElement> used = new HashSet<SmoothLoopElement>();
 
             Dictionary<SmoothLoopElement, int> LoopToOuterIndex = new Dictionary<SmoothLoopElement, int>();
@@ -685,8 +693,8 @@ namespace g3
                             if ( hole_loop != null )
                                 solids[outer_idx].AddHole(hole_loop);
                         } catch {
-                            // don't add this hole - must intersect or something?
-                            // We should have caught this earlier!
+                            // the hole crosses or touches another hole of this outer loop: reported, not dropped silently
+                            droppedHoles.Add(childLoop);
                         }
 
 					    used.Add(childLoop);
@@ -781,6 +789,7 @@ namespace g3
             return new SolidRegionInfo() {
                 Polygons = polysolids,
                 PolygonsSources = polySolidsInfo,
+                DroppedHoles = droppedHoles,
                 Solids = (bWantCurveSolids) ? solids : null
             };
 		}

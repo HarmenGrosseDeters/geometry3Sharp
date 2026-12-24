@@ -58,6 +58,11 @@ namespace g3
         public int FailedInsertions = 0;
         /// <summary> number of polygons whose fill boundary could not be fully merged with the hole loop </summary>
         public int FailedMerges = 0;
+        /// <summary>
+        /// number of hole loops that cross or touch another hole and were left out of the fill: the fill covers their area and they
+        /// stay open, although Fill() can return true
+        /// </summary>
+        public int DroppedHoleLoops = 0;
 
         // these will be computed if you don't set them
         Vector3d PlaneX, PlaneY;
@@ -157,6 +162,7 @@ namespace g3
             // sort into separate 2d solids
             PlanarComplex.SolidRegionInfo solids =
                 complex.FindSolidRegions(PlanarComplex.FindSolidsOptions.SortPolygons);
+            DroppedHoleLoops = solids.DroppedHoles.Count;
 
             // fill each 2d solid
             List<Index2i> failed_inserts = new List<Index2i>();
