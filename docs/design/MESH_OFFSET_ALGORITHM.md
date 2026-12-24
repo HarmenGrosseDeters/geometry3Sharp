@@ -8,7 +8,7 @@ Given a closed mesh and a distance `d`, build the surface at distance `|d|` outs
 
 ## The idea
 
-Sample the field `F = d - sd` on a regular grid and contour `F = 0` with dual contouring, which keeps creases sharp. Then do not trust the grid. Check the finished triangles against the input again: every point of the result must be near the offset surface, and every point of the offset surface must be near the result. Report what could not be proven, and refine there.
+Sample the field `F = d - sd` on a regular grid and contour `F = 0` with dual contouring, which keeps creases sharp. Then do not trust the grid. Check the finished triangles against the input again: at every point of the result the signed distance must be near `d`, and every point of the offset surface must be near the result. Report what could not be proven, and refine there.
 
 ## The steps
 
@@ -16,38 +16,38 @@ Sample the field `F = d - sd` on a regular grid and contour `F = 0` with dual co
 check      closed, outward, no overlapping itself; copy scaled by a power of two
 grid       distances and signs at the nodes; only the band near the offset if the grid is large
 contour    dual contouring of F = d - sd                      closed, manifold triangles
-band       prove: every point of the result is near the offset
+band       prove: sd is near d on every point of the result
 missing    prove: every point of the offset is near the result; refine where not
 way back   undo scaling and shift; repeat with another grid if rounding broke something
 ```
 
-**1. Input.** The mesh must be closed, face outward and not overlap itself: the winding number is 0 or 1 everywhere, so that "inside" is well defined. Parts that only touch, cavities and separate parts are accepted. The work runs on a copy scaled by a power of two to size about one, and shifted near the origin if the input is far from it (more than 16 sizes), so that position and unit do not change the rounding.
+**1. Input.** The mesh must be closed, face outward and not overlap itself: the winding number is 0 or 1 everywhere, so that "inside" is well defined. Parts that only touch, cavities and separate parts are accepted. The work runs on a copy scaled by a power of two to size about one, and shifted near the origin if the input is far from it (more than 16 sizes), so that the unit does not change the rounding, and the position does not for inputs that are shifted (nearer ones are computed where they are).
 
 **2. Grid.** The cell is `RelativeCellSize * |d|`, a quarter of the distance by default and at most half. Each node gets the distance to the nearest triangle. The sign comes from an exact ray-crossing test, done once per connected region of nodes away from the input and spread to the neighbours. Cells with a sign change are the candidates. Where the full grid would be large (more than 4 million nodes) or too large (`MaxGridNodes`), only the nodes near the offset are stored: a box of half-diagonal `R` around `c` can hold the surface only if `|u(c) - |d|| <= R`, with `u` the unsigned distance, because `u` cannot change faster than the position. Both ways give the same mesh.
 
 **3. Parts between the nodes.** An inset can leave a part thinner than a cell, with no node inside. So "no surface found" is not yet "empty". `Empty` is reported only when the node distances prove it, or a search on shrinking cubes proves that no point of the input lies deeper than `|d|`. Otherwise the grid is halved (up to `MaxCellRefinements` times), then tried once at a quarter of the last cell, and if that decides nothing the status is `NotResolved` with a suggested cell size.
 
-**4. Contour** (dual contouring, Ju et al. 2002). For every grid edge where the sign changes, find the point on it at distance `|d|` (bracketed regula falsi) and the surface normal there (the direction from the nearest input point). Each cell gets one vertex per surface sheet passing through it (Schaefer et al. 2007), placed where it best fits the tangent planes of those points; this puts vertices on creases. Each sign-changing edge gives one polygon between the cells around it. Extra vertices on faces and edges keep the mesh manifold where neighbouring cells are ambiguous (Ju and Udeshi 2006), the diagonal of a quad is chosen so that triangles stay near their grid edge (Wang's criterion), and the remaining triangles are tested exactly for crossings, moving vertices until none are left.
+**4. Contour** (dual contouring, Ju et al. 2002). For every grid edge where the sign changes, find the point on it at distance `|d|` (bracketed regula falsi) and the surface normal there (the direction from the nearest input point). Each cell gets one vertex per surface sheet passing through it (Schaefer et al. 2007), placed where it best fits the tangent planes of those points; this puts vertices on creases. Each sign-changing edge gives one polygon between the cells around it. Extra vertices on faces and edges keep the mesh manifold where neighbouring cells are ambiguous (Ju and Udeshi 2006), the diagonal of a quad is chosen so that triangles stay near their grid edge (Wang's criterion), and the remaining triangles are tested exactly for crossings, moving vertices for up to ten rounds; crossings that remain are reported.
 
-**5. Band proof.** For each result triangle, take its centre `c` and the radius `r` that holds the triangle. `sd` changes no faster than the position, so on the triangle it lies within `r` of `sd(c)`. `sd(c)` is computed with certified error bounds. A triangle whose bound is above the tolerance is split into four for the test (the mesh is not changed), up to six times. The largest bound is `BandDeviation`. This step shows that nothing in the result is far from the offset surface.
+**5. Band proof.** For each result triangle, take its centre `c` and the radius `r` that holds the triangle. `sd` changes no faster than the position, so on the triangle it lies within `r` of `sd(c)`. `sd(c)` is computed with certified error bounds. A triangle whose bound is above the tolerance is split into four for the test (the mesh is not changed), up to six times. The largest bound is `BandDeviation`. This step bounds `|sd(x) - d|` on the result. It is not the distance to the offset surface: in a gap slightly narrower than `2 |d|` the value can be right where no offset surface is.
 
 **6. Missing surface.** The other direction needs its own proof, because a thin part or gap without a grid node leaves no trace in the result. Every point of the offset surface is `|d|` away from a face, an edge or a vertex of the input, along its normals. So the shifted faces, the arcs around the edges and the sphere parts at the vertices contain the whole offset surface. They are cut into patches. Each patch is either proven near the result, or proven to hold no offset surface (the input is too near), or found missing, or split further. What stays undecided counts into `MissingBound`.
 
 Where surface is missing (`RefineMissingSurface`, on by default), the cells around it are contoured again at a half, a quarter and an eighth of the cell, and the thin edges of wedges that remain at down to a sixty-fourth. Only a neighbourhood is contoured and joined to the rest. A refined result is kept only if it is still closed and manifold, no less clean, not farther off, and less incomplete. The work is limited (`MaxMissingRefineCells`, counted in cells, so the same input gives the same result on every machine).
 
-**7. Way back.** The result is shifted and scaled back. Scaling by a power of two is exact; the shift rounds each coordinate once, and that error is added to the bounds. If the rounding made triangles cross or become degenerate, the contour is made again with the grid shifted differently, up to four times.
+**7. Way back.** The result is shifted and scaled back. Scaling by a power of two is exact; the shift rounds each coordinate once, and that error is added to the bounds. If the rounding made triangles cross or become degenerate, the contour is made again with the grid shifted differently, four attempts in all (a degenerate triangle also starts one near the origin). If none is free, the first result is returned with the flag false.
 
-**Options**, off by default: `RefineUncertified` refines where the band proof failed; `FallbackToFinerCell` computes an uncertified result again at half the cell; `AllowCoarserCell` computes once more with the coarsest cell when the grid was too large.
+**Options**, off by default: `RefineUncertified` refines where the band proof failed; `FallbackToFinerCell` computes an uncertified result again at half the cell; `AllowCoarserCell` computes once more with the coarsest cell when the grid was too large; `ExtraCertifyDepth` splits more in the band proof; `EarlyRefusalVolThicknessFactor` returns `NotResolved` before any grid for insets deep against the thickness, a heuristic that proves nothing.
 
 ## What is guaranteed and what is not
 
-**Guaranteed on `Success`.** The result is closed and manifold. `BandDeviation` is a proven bound on `|sd(x) - d|` over all of its points. `MissingBound`, if the check ran, is a proven bound on how far any point of the offset surface is from the result, except very thin parts (below). `SelfIntersectionFree` says whether the mesh has no crossings and no degenerate triangles. `BandCertified` means all of these within the tolerance (half a cell by default). The same input gives the same result with one thread or many, and scaling by 2^k scales it exactly.
+**Guaranteed on `Success`.** The result is closed and manifold. `BandDeviation` is a proven bound on `|sd(x) - d|` over all of its points. `MissingBound`, if the check ran, is a proven bound on how far any point of the offset surface is from the result, except very thin parts (below). `SelfIntersectionFree` says whether the mesh has no crossings and no degenerate triangles. `SurfaceComplete` says that `MissingBound` is within the tolerance. `BandCertified` means `BandDeviation`, `SurfaceComplete` and `SelfIntersectionFree` all hold, with the tolerance half a cell by default; with `CheckMissingSurface` off it is always false. The same input gives the same result with one thread or many, and scaling by 2^k scales it exactly.
 
 **Not guaranteed.**
 
 - `BandCertified` on every result. `Success` without it is a clean mesh with a known error or a known gap; read the flags.
 - Topology. Handles or parts smaller than a cell can be merged or lost; only the distances are proven.
-- Parts thinner than about 0.02 cells, such as the last bit of a wedge's tip. They are counted separately (`MissingThinPoints`, `MissingThinDistance`). A wall of exactly `2 |d|` leaves nothing.
+- Parts thinner than about 0.02 cells, such as the last bit of a wedge's tip. They are counted separately (`MissingThinPoints`, `MissingThinDistance`). Where such a part is farther than about a cell from the result, such as a thin sheet, `SurfaceComplete` and `BandCertified` are false; only nearer ones, such as the end of a tip, leave them true. A wall of exactly `2 |d|` leaves nothing.
 - Triangle quality, and a running time.
 
 ## Limits
@@ -62,9 +62,9 @@ Where surface is missing (`RefineMissingSurface`, on by default), the cells arou
 | Question | Result | Source |
 |---|---|---|
 | Results that lack surface, on 100 random Thingi10K models (505 offsets, insets and outward) | 214 lack surface without the repair; with it 177 of them are complete at the default limit, 209 with no limit | #2623, comment 8017845866, 2026-12-24 |
-| Time of the repair, same runs | +7 % in total at the default limit, longest single repair 18 s | same |
+| Time of the repair, same runs | at the default limit +7 % in total, longest repair 18 s; with no limit +24 %, longest 153 s | same |
 | Within the band with `RefineUncertified` and `FallbackToFinerCell` | 79 % to 98 % on 300 models (not counting missing surface) | [guide](../guides/contouring-and-offsets.md), PR 2995 |
-| Speed against OpenVDB at the same cell, 2 to 3 million triangles, 4 cores | about 20 to 29 s against about 3 s | #3201, comment 7938513231, 2026-12-22 |
+| Speed against OpenVDB at the same cell, two generated shapes (box, bumpy sphere), 2 to 3 million triangles, 4 cores | about 20 to 29 s against about 3 s | #3201, comment 7938513231, 2026-12-22 |
 
 The OpenVDB figure is older than later speed-ups. OpenVDB proves no band.
 
