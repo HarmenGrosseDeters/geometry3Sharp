@@ -159,6 +159,39 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Area(section) / expected, 0.999, 1.001);
         }
 
+        /// <summary> benches of 25 m at 59 degrees and one almost vertical wall: the top of the face follows the ground also where the samples are 10 m apart </summary>
+        [Fact]
+        public void SteepBenches_TheTopOfTheFaceFollowsTheGround()
+        {
+            const int n = DgmTileStore.TileSize;
+            var raw = new float[n * n];
+            for (int row = 0; row < n; ++row)
+                for (int x = 0; x < n; ++x)
+                    raw[row * n + x] = x < 500 ? 200f - 25f * Math.Min(5, x / 80) - (float)Math.Min(25.0, Math.Max(0, x % 80 - 65) * 1.664)
+                        : x < 700 ? 50f : 180f;
+            var store = DgmTileStore.FromRasterTiles(1, 1, new[] { raw }, 0, 0, "benches");
+            store.GeologyHorizonShiftM = 250.0 - store.LocalHorizonZRef(500, 500);
+            Vector2 a = new Vector2(3.3f, 500), b = new Vector2(996.1f, 500);
+            var section = GroundSection.Compute(store, null, a, b, 10.0, Depth);
+            Assert.True(section.Refused == 0, section.Error);
+            var tris = new List<(double s0, double z0, double s1, double z1)>();   // the edges of the face
+            foreach (var f in section.Faces)
+                foreach (int t in f.Mesh.TriangleIndices()) {
+                    var tv = f.Mesh.GetTriangle(t);
+                    foreach (var (i, j) in new[] { (tv.a, tv.b), (tv.b, tv.c), (tv.c, tv.a) }) {
+                        var (s0, z0) = InPlane(f.Mesh.GetVertex(i), a, b);
+                        var (s1, z1) = InPlane(f.Mesh.GetVertex(j), a, b);
+                        if (s0 < s1) tris.Add((s0, z0, s1, z1));
+                    }
+                }
+            double worst = 0;
+            for (double s = 0.2; s < b.X - a.X - 0.2; s += 0.37) {
+                double top = tris.Where(e => e.s0 <= s && s <= e.s1).Max(e => e.z0 + (e.z1 - e.z0) * (s - e.s0) / (e.s1 - e.s0));
+                worst = Math.Max(worst, Math.Abs(top - store.SampleHeight(a.X + s, 500)));
+            }
+            Assert.True(worst < 0.4, $"the face is {worst:F2} m off the ground");
+        }
+
         [Fact]
         public void SectionOfNothing_IsEmpty()
         {
