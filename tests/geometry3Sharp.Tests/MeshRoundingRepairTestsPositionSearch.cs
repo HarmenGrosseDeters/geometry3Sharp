@@ -124,7 +124,8 @@ namespace geometry3Sharp.Tests
             var raw = new ExactMeshBoolean(SafeRoundingDegenerateInputTests.Make(f, k, seed, count), new DMesh3(), Ops.Union) { SafeRounding = false };
             Assert.True(raw.Compute(), raw.Error);
             DMesh3 one = new DMesh3(raw.Result), all = new DMesh3(raw.Result);
-            var r1 = new MeshRoundingRepair(one) { SharedPositionsTouch = true, MaxSearchRounds = 1 };
+            // (without the measured drift, which repairs what one round leaves since #2764)
+            var r1 = new MeshRoundingRepair(one) { SharedPositionsTouch = true, MaxSearchRounds = 1, MeasuredPartsPerRound = 1 };
             Assert.False(r1.Apply());
             Assert.True(r1.RemainingDegenerate + r1.RemainingIntersections > 0 && r1.PositionSearchMoves > 0);
             var r = new MeshRoundingRepair(all) { SharedPositionsTouch = true };
@@ -147,16 +148,18 @@ namespace geometry3Sharp.Tests
             foreach (string name in new[] { "utm FoldedCluster 36 4 6", "utm FoldedCluster 36 4 4" }) {
                 // (without the joint sample stage, which repairs one of them; it reports no rejected edit either)
                 var strict = new ExactMeshBoolean(Leftover(name), new DMesh3(), Ops.Union) { StrictRounding = true };
-                MeshRoundingRepair.NoJointSampleOnThisThread = true;
+                // (nor the measured drift, whose passes have edits of their own rejected: 0.7 % above the bound in "36 4 6", #2764)
+                var sampled = new ExactMeshBoolean(Leftover(name), new DMesh3(), Ops.Union) { StrictRounding = true };
+                MeshRoundingRepair.NoJointSampleOnThisThread = MeshRoundingRepair.NoMeasuredDriftOnThisThread = true;
                 try {
                     Assert.False(strict.Compute());
-                } finally {
                     MeshRoundingRepair.NoJointSampleOnThisThread = false;
+                    sampled.Compute();
+                } finally {
+                    MeshRoundingRepair.NoJointSampleOnThisThread = MeshRoundingRepair.NoMeasuredDriftOnThisThread = false;
                 }
                 MeshRoundingRepair r = strict.Rounding;
                 Assert.True(r.PositionSearchProposals > 0);
-                var sampled = new ExactMeshBoolean(Leftover(name), new DMesh3(), Ops.Union) { StrictRounding = true };
-                sampled.Compute();
                 Assert.True(sampled.Rounding.JointSampleProposals > 0);
                 Assert.Equal(r.SmallestRejectedDrift, sampled.Rounding.SmallestRejectedDrift);
                 Assert.True(r.SmallestRejectedDrift / r.MaxLength > 1.01 && r.SmallestRejectedDrift < double.PositiveInfinity, name + ": " + r.SmallestRejectedDrift / r.MaxLength);

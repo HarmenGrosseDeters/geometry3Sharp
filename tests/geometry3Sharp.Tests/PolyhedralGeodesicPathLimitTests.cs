@@ -79,7 +79,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Grid(4, new Random(3)); double extent = m.CachedBounds.MaxDim;
             foreach (bool tooShort in new[] { true, false }) {
-                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
+                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, CountLost = false };
                 g.AroundLimit = (after, dist, xi, cov) => { if (after) (tooShort ? xi : cov)[5] = bound * extent * dist[1] / m.GetVertex(0).Distance(m.GetVertex(1)); };      // (in the units of the run)
                 Assert.Equal(answered ? PolyhedralGeodesicStatus.Ok : PolyhedralGeodesicStatus.DegenerateTriangles, g.Compute(new[] { 0 }));
                 if (answered) Assert.InRange(g.MaxErrorBound / extent, bound * (1 - 1e-9), bound * (1 + 1e-9));
