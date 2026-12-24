@@ -162,9 +162,9 @@ namespace g3
                 if (ReadInvariantCulture)
                     Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
 
-                int refused = refused_triangles();
+                Index2i counts = builder_counts();
                 var result = useReader.ReadFile(sFilename, MeshBuilder, options, on_warning);
-                report_refused_triangles(ref result, refused);
+                report_builder_changes(ref result, counts);
 
                 // restore culture
                 if (ReadInvariantCulture)
@@ -212,9 +212,9 @@ namespace g3
                 if (ReadInvariantCulture)
                     Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
 
-                int refused = refused_triangles();
+                Index2i counts = builder_counts();
                 var result = useReader.ReadFile(stream, MeshBuilder, options, on_warning);
-                report_refused_triangles(ref result, refused);
+                report_builder_changes(ref result, counts);
 
                 // restore culture
                 if (ReadInvariantCulture)
@@ -235,18 +235,26 @@ namespace g3
 
 
 
-        int refused_triangles()
+        // what the builder has counted so far: (triangles it left out, vertices it doubled)
+        Index2i builder_counts()
         {
-            return (MeshBuilder is DMesh3Builder b) ? b.RefusedTriangles : 0;
+            return (MeshBuilder is DMesh3Builder b) ? new Index2i(b.RefusedTriangles, b.DoubledVertices) : Index2i.Zero;
         }
 
-        // a read that left triangles out must not look like a complete one: warning and result message say how many
-        void report_refused_triangles(ref IOReadResult result, int before)
+        // a read whose mesh is not what the file says must not look like it: warning and result message say what differs
+        void report_builder_changes(ref IOReadResult result, Index2i before)
         {
-            int n = refused_triangles() - before;
-            if (n <= 0 || result.code != IOCode.Ok)
+            if (result.code != IOCode.Ok)
                 return;
-            string message = n + " triangles are missing from the mesh: a vertex can have at most 32766 triangles";
+            Index2i n = builder_counts();
+            if (n.a > before.a)
+                report(ref result, (n.a - before.a) + " triangles are missing from the mesh: they name a vertex that does not exist");
+            if (n.b > before.b)
+                report(ref result, (n.b - before.b) + " vertices were doubled: a vertex can have at most 32766 triangles, so the mesh has an open seam there");
+        }
+
+        void report(ref IOReadResult result, string message)
+        {
             on_warning(message, null);
             result.message = (result.message == "(no message)") ? message : result.message + "; " + message;
         }
@@ -307,7 +315,7 @@ namespace g3
         /// to get it). Throws ArgumentOutOfRangeException if the file was read successfully but contains no mesh.
         /// Other meshes in the file (eg further 3MF build items, glTF nodes, STL solids) are discarded without any message:
         /// use <see cref="ReadMergedMesh(string)"/> for the whole file or <see cref="ReadMeshes(string)"/> to see how many there are.
-        /// Warnings are not returned either, eg that triangles are missing at the 32,766-per-vertex limit.
+        /// Warnings are not returned either, eg that vertices were doubled at the 32,766-triangles-per-vertex limit.
         /// </summary>
         static public DMesh3 ReadMesh(string sFilename)
         {
