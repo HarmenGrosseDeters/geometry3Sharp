@@ -13,11 +13,12 @@ Modes: `canary`, `walls` (procedural timing case), `sweep`, `chain`, `mink`, `co
 `cut` (plane cut), `reduce`, `remesh`, `geodesic`, `hole`, `round` (`MeshOffset`), `deform`; with `-dry` (eg `cut-dry`) they
 run on a procedural ground.
 Third round: `tet` (`MeshTetrahedralization` on the block, default and `KeepInputSurface`), `missing` (offset surface that `MeshOffset` lacks), also with `-dry`.
+`G3_TERRAIN_SOURCE` is printed as given: do not put a tile name in it, the places come from fixed seeds, so it gives their position.
 With `G3_TERRAIN_RAW` (float32, 10,000 x 10,000, north row first) and `G3_TERRAIN_SOURCE`, the real modes run on 1 m heights from another
 source (tried with a USGS 3DEP tile, public domain); results on issue #3204.
 
 `tet` in the default mode also wants the boundary where the library says it is (limits written down on issue #3204 before the check ran):
-the wrap's vertices at the offset o from the ground, the ground inside, every tet boundary vertex within 0.5 o of the wrap and every
+the wrap's vertices at the offset o from the ground, the ground inside and crossed by neither surface, every tet boundary vertex within 0.5 o of the wrap and every
 wrap vertex within 0.5 o of the boundary, and boundary and ground nowhere farther apart than o + alpha + 0.5 o. On a 64 m block o is
 0.16 m. Mode `tet-limits` plants defects on procedural 64 m blocks and reports the smallest one caught: drops, lifts and sideways shifts
 from 0.05 m, dents and bumps from 0.1 m (0.05 m if the wrap has them too). Not seen: a fault that only fills or keeps space within

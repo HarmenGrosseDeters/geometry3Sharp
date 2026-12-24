@@ -131,6 +131,7 @@ static partial class Program
                 ("dropped 1 m", m => { for (int i = 0; i < m.V.Length; ++i) m.V[i] -= Vector3d.AxisZ; }), ("shifted 2 m sideways", m => { for (int i = 0; i < m.V.Length; ++i) m.V[i] += 2 * Vector3d.AxisX; }),
                 ("dented 3 m", m => { var dent = Dent(TopVertex(g, m.B.Select(f => m.V[f.a]).ToArray()), 3, -3); for (int i = 0; i < m.V.Length; ++i) m.V[i] = dent(m.V[i]); }),
                 ("larger", m => { for (int i = 0; i < m.V.Length; ++i) m.V[i] = centre + (m.V[i] - centre) * 1.03; }), ("empty", m => { m.T.Clear(); m.B.Clear(); }) };
+            if (!keep) { var m = result.Copy(); if (CutIntoGround(m, place.Soup, place.ToInput) && Why(m) == "") plants.Add("cut into the ground"); }
             foreach (var c in keep ? cases.Where(c => c.name is not ("dropped 1 m" or "shifted 2 m sideways" or "dented 3 m")) : cases) { var m = result.Copy(); c.change(m); if (Why(m) == "") plants.Add(c.name); }
         }
         // a hollow ground: the default refuses it by design
