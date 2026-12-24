@@ -75,6 +75,14 @@ def plan(out, dataset, modules, count, meta_shard, min_faces, max_faces, shard, 
     """the cases of this shard; meta/paths/names are only injected by the tests (no network)"""
     cases = []
     if dataset == "objaverse":
+        # probe of #3248: web models with more than 200000 crossing pairs, each repaired without and with the budget of pieces
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "piece_budget_ids.csv"), newline="", encoding="utf-8") as f:
+            for r in list(csv.DictReader(f))[:count or None]:
+                if not UID.fullmatch(r["uid"]) or not OBJAVERSE_PATH.fullmatch(r["path"]):
+                    sys.exit("bad row in piece_budget_ids.csv")
+                for m in ("repair", "repair_pieces"):
+                    cases.append({"case": f"{r['uid']}-{m}", "id": r["uid"], "module": m, "tris": int(r["tris"]), "path": r["path"]})
+    elif dataset == "objaverse":
         if meta is None:
             meta, paths = objaverse_source(meta_shard)
         sel = select_objaverse(meta, paths, min_faces, max_faces)
@@ -96,7 +104,7 @@ def plan(out, dataset, modules, count, meta_shard, min_faces, max_faces, shard, 
                 cases.append({"case": f"{safe_id(k)}-{m}", "id": safe_id(k), "module": m, "tris": 0, "name": k})
     else:
         sys.exit("dataset must be objaverse or gso")
-    cases = cases[shard::shards]
+    cases = [c for i, c in enumerate(cases) if i // 2 % shards == shard]   # (both arms of a model on one machine)
     if shard == 0:
         cases.insert(0, {"case": f"{CANARY}-repair", "id": CANARY, "module": "repair", "tris": 12})
     with open(out, "w") as w:

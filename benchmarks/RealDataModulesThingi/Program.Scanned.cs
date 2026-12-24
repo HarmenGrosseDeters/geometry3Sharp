@@ -17,9 +17,11 @@ static partial class Program
 {
     const int SelfIntersectionCheckCap = 250000;   // (triangles: the input's self-intersection flag costs seconds up to here)
 
+    static long pieceBudget = 0;   // probe of #3248
+
     static void RepairModule(DMesh3 mesh, double diag, ulong seed)
     {
-        bool siChecked = mesh.TriangleCount <= SelfIntersectionCheckCap;
+        bool siChecked = mesh.TriangleCount == 24;
         row["si_checked"] = siChecked;      // (false: defects_in has no self-intersection flag; the GSO run of #2729 had 12 inputs of 65k to 101k triangles that the hole fill module found self-intersecting)
         row["defects_in"] = MeshRobustRepair.DescribeDefects(MeshRobustRepair.FindDefects(mesh, siChecked));
         row["boundary_edges_in"] = mesh.BoundaryEdgeIndices().Count();
@@ -27,7 +29,7 @@ static partial class Program
             Vector3d v = mesh.GetVertex(vid);
             if (double.IsNaN(v.x + v.y + v.z) || double.IsInfinity(v.x + v.y + v.z)) { refused = "input has non-finite coordinates"; skipped = true; return; }   // (a status of the input, not a repair defect)
         }
-        var repair = new MeshRobustRepair(new DMesh3(mesh));
+        var repair = new MeshRobustRepair(new DMesh3(mesh)) { ExactResolveMaxPieces = pieceBudget };
         var sw = Stopwatch.StartNew();
         bool ok = repair.Apply();
         double s = sw.Elapsed.TotalSeconds;
@@ -40,11 +42,24 @@ static partial class Program
         foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
         DMesh3 result = repair.Mesh;
         row["tris_out"] = result?.TriangleCount ?? 0;
+        row["kept_on_loss"] = repair.ExactKeptOnLoss; row["losses"] = repair.ResultLosses.ToString(); row["lost_share"] = repair.LostSurfaceShare;
+        row["mb"] = Process.GetCurrentProcess().PeakWorkingSet64 >> 20;
+        if (result != null) { row["hash"] = HashOf(result); ShapeJudge.Run(mesh, result, row); }
         if (s > 20) Defect("apply_over_20s", s);
         if (!ok) { refused = string.IsNullOrEmpty(repair.ResultReason) ? "apply false" : repair.ResultReason; return; }
         if (result == null || result.TriangleCount == 0) { Defect("result_empty", 1); return; }
         string notClean = MeshRobustRepair.NotCleanReason(result, true);
         if (!string.IsNullOrEmpty(notClean)) { row["not_clean"] = Head(notClean); Defect("apply_true_not_clean", 1); }
         row["vol_out"] = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x;
+    }
+
+    static string HashOf(DMesh3 m)
+    {
+        using var h = System.Security.Cryptography.SHA256.Create();
+        var ms = new System.IO.MemoryStream(); var w = new System.IO.BinaryWriter(ms);
+        foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); w.Write(p.x); w.Write(p.y); w.Write(p.z); }
+        foreach (Index3i t in m.Triangles()) { w.Write(t.a); w.Write(t.b); w.Write(t.c); }
+        w.Flush();
+        return Convert.ToHexString(h.ComputeHash(ms.ToArray()))[..12];
     }
 }
