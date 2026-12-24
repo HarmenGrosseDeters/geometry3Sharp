@@ -111,6 +111,38 @@ namespace geometry3Sharp.Tests
             Assert.Empty(r.DroppedHoles);
         }
 
+        // loops turned as holes beside the outer loop: filled as pieces of their own, which is right unless area is covered twice
+        [Theory]
+        [InlineData(11, 2, 0)]        // apart
+        [InlineData(10, 2, 0)]        // shares part of a side, from outside
+        [InlineData(10, 10, 0)]       // touches a corner, from outside
+        [InlineData(7, 2, 1)]         // shares part of a side, from inside
+        [InlineData(7, 7, 1)]         // shares two sides, from inside
+        [InlineData(8, 2, 1)]         // half outside
+        public void PlanarHoleFiller_FailsOnlyWhereTheFillCoversAreaTwice(double x, double y, int dropped)
+        {
+            var mesh = new DMesh3();
+            var filler = new PlanarHoleFiller(mesh);
+            filler.AddFillLoop(Wall(mesh, Square(0, 0, 10).Reverse().ToArray()));
+            filler.AddFillLoop(Wall(mesh, Square(x, y, 3)));
+            filler.SetPlane(Vector3d.Zero, Vector3d.AxisZ);
+            Assert.Equal(dropped == 0, filler.Fill());
+            Assert.Equal(dropped, filler.DroppedHoleLoops);
+        }
+
+        // a short wall under the loop, so that the loop is a boundary loop of the mesh
+        static EdgeLoop Wall(DMesh3 mesh, Vector2d[] loop)
+        {
+            int[] top = loop.Select(p => mesh.AppendVertex(new Vector3d(p.x, p.y, 0))).ToArray();
+            int[] bottom = loop.Select(p => mesh.AppendVertex(new Vector3d(p.x, p.y, -1))).ToArray();
+            for (int i = 0; i < loop.Length; ++i) {
+                int j = (i + 1) % loop.Length;
+                mesh.AppendTriangle(top[i], bottom[i], bottom[j]);
+                mesh.AppendTriangle(top[i], bottom[j], top[j]);
+            }
+            return EdgeLoop.FromVertices(mesh, top);
+        }
+
         [Theory]
         [InlineData(3, 1)]
         [InlineData(6, 0)]
@@ -118,23 +150,11 @@ namespace geometry3Sharp.Tests
         public void PlanarHoleFiller_FailsAndCountsTheHolesItDoesNotCutOut(double at, int dropped)
         {
             var mesh = new DMesh3();
-            EdgeLoop Ring(Vector2d[] loop)
-            {
-                // a short wall under the loop, so that the loop is a boundary loop of the mesh
-                int[] top = loop.Select(p => mesh.AppendVertex(new Vector3d(p.x, p.y, 0))).ToArray();
-                int[] bottom = loop.Select(p => mesh.AppendVertex(new Vector3d(p.x, p.y, -1))).ToArray();
-                for (int i = 0; i < 4; ++i) {
-                    int j = (i + 1) % 4;
-                    mesh.AppendTriangle(top[i], bottom[i], bottom[j]);
-                    mesh.AppendTriangle(top[i], bottom[j], top[j]);
-                }
-                return EdgeLoop.FromVertices(mesh, top);
-            }
             var filler = new PlanarHoleFiller(mesh);
             // (the filler trusts orientations, as a plane cut gives them: the holes run the other way round than the outer loop)
-            filler.AddFillLoop(Ring(Square(0, 0, 10).Reverse().ToArray()));
-            filler.AddFillLoop(Ring(Square(1, 1, 4)));
-            filler.AddFillLoop(Ring(Square(at, at, at == 3 ? 4 : 3)));
+            filler.AddFillLoop(Wall(mesh, Square(0, 0, 10).Reverse().ToArray()));
+            filler.AddFillLoop(Wall(mesh, Square(1, 1, 4)));
+            filler.AddFillLoop(Wall(mesh, Square(at, at, at == 3 ? 4 : 3)));
             filler.SetPlane(Vector3d.Zero, Vector3d.AxisZ);
             // (a hole that is not cut out leaves the fill wrong: not a success)
             Assert.Equal(dropped == 0, filler.Fill());

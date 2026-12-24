@@ -59,9 +59,10 @@ namespace g3
         /// <summary> number of polygons whose fill boundary could not be fully merged with the hole loop </summary>
         public int FailedMerges = 0;
         /// <summary>
-        /// number of hole loops that are not cut out of the fill, because they cross or touch another hole or the outer loop, or
-        /// lie inside more than one outer loop: the fill covers their area (SolidRegionInfo.DroppedHoles and HolesAsSolids),
-        /// and Fill() returns false
+        /// number of hole loops that are not cut out of the fill, so that the fill covers area it should not: they cross or
+        /// touch another hole of their outer loop (SolidRegionInfo.DroppedHoles), or they were filled as pieces of their own
+        /// over area of another piece (HolesAsSolids, without the loops that only touch a piece from outside). Fill() returns
+        /// false then. Not counted: hole loops that cross each other outside every outer loop
         /// </summary>
         public int DroppedHoleLoops = 0;
 
@@ -163,7 +164,16 @@ namespace g3
             // sort into separate 2d solids
             PlanarComplex.SolidRegionInfo solids =
                 complex.FindSolidRegions(PlanarComplex.FindSolidsOptions.SortPolygons);
-            DroppedHoleLoops = solids.DroppedHoles.Count + solids.HolesAsSolids.Count;
+            DroppedHoleLoops = solids.DroppedHoles.Count;
+            foreach (PlanarComplex.Element hole in solids.HolesAsSolids) {
+                Polygon2d p = Loops[ElemToLoopMap[hole]].poly;
+                for (int i = 0; i < solids.Polygons.Count; ++i) {
+                    if (solids.PolygonsSources[i].Outer != hole && share_area(p, solids.Polygons[i])) {
+                        DroppedHoleLoops++;
+                        break;
+                    }
+                }
+            }
 
             // fill each 2d solid
             List<Index2i> failed_inserts = new List<Index2i>();
@@ -290,6 +300,81 @@ namespace g3
         }
 
 
+
+
+        // (in the unit box of Fill())
+        const double OnRing = 1e-9;
+
+        // is there area inside both? true if part of one boundary runs inside the other region, or p is the outer ring of other
+        static bool share_area(Polygon2d p, GeneralPolygon2d other)
+        {
+            var own = new GeneralPolygon2d(p);
+            bool allOnOuter = true;
+            foreach (Vector2d m in boundary_midpoints(p, other)) {
+                if (on_ring(m, other.Outer) == false)
+                    allOnOuter = false;
+                if (inside_region(m, other))
+                    return true;
+            }
+            foreach (Vector2d m in boundary_midpoints(other.Outer, own)) {
+                if (inside_region(m, own))
+                    return true;
+            }
+            return allOnOuter;
+        }
+
+        // the midpoints of the pieces into which the rings of 'by' cut the edges of p
+        static IEnumerable<Vector2d> boundary_midpoints(Polygon2d p, GeneralPolygon2d by)
+        {
+            var rings = new List<Polygon2d>(by.Holes) { by.Outer };
+            var cuts = new List<double>();
+            for (int i = 0; i < p.VertexCount; ++i) {
+                Segment2d edge = p.Segment(i);
+                Vector2d d = edge.P1 - edge.P0;
+                double lengthSqr = d.LengthSquared;
+                if (lengthSqr <= OnRing * OnRing)
+                    continue;
+                cuts.Clear();
+                cuts.Add(0);
+                cuts.Add(1);
+                foreach (Polygon2d ring in rings) {
+                    for (int j = 0; j < ring.VertexCount; ++j) {
+                        Segment2d cut = ring.Segment(j);
+                        Vector2d e = cut.P1 - cut.P0, w = cut.P0 - edge.P0;
+                        if (edge.DistanceSquared(cut.P0) <= OnRing * OnRing)
+                            cuts.Add(w.Dot(d) / lengthSqr);
+                        double cross = d.x * e.y - d.y * e.x;
+                        if (cross == 0)
+                            continue;
+                        double t = (w.x * e.y - w.y * e.x) / cross, u = (w.x * d.y - w.y * d.x) / cross;
+                        if (t > 0 && t < 1 && u >= 0 && u <= 1)
+                            cuts.Add(t);
+                    }
+                }
+                cuts.Sort();
+                for (int k = 1; k < cuts.Count; ++k) {
+                    double a = MathUtil.Clamp(cuts[k - 1], 0, 1), b = MathUtil.Clamp(cuts[k], 0, 1);
+                    if ((b - a) * (b - a) * lengthSqr > 4 * OnRing * OnRing)
+                        yield return edge.P0 + 0.5 * (a + b) * d;
+                }
+            }
+        }
+
+        static bool on_ring(Vector2d v, Polygon2d ring)
+        {
+            return ring.DistanceSquared(v) <= OnRing * OnRing;
+        }
+
+        static bool inside_region(Vector2d v, GeneralPolygon2d region)
+        {
+            if (on_ring(v, region.Outer) || region.Outer.Contains(v) == false)
+                return false;
+            foreach (Polygon2d hole in region.Holes) {
+                if (on_ring(v, hole) || hole.Contains(v))
+                    return false;
+            }
+            return true;
+        }
 
 
         /// <summary>
