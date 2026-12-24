@@ -345,11 +345,11 @@ namespace gs
             }
             return outside / Math.Max(1.0, next - outside);
         }
-        // do the samples agree with an excess of at least bound (within four standard errors); false without samples
-        internal static bool ExcessReaches(double bound, TetMesh3 m, DMesh3 input, TetInputStructures shared)
+        // the excess by samples and its scatter (four standard errors); NaN without samples
+        internal static (double Excess, double Scatter) SampledExcess(TetMesh3 m, DMesh3 input, TetInputStructures shared)
         {
             double e = m == null ? double.NaN : excess_volume(m, input, shared, 1);
-            return e + 4 * (1 + e) * Math.Sqrt(e / VolumeSamples) >= bound;
+            return (e, 4 * (1 + e) * Math.Sqrt(e / VolumeSamples));
         }
         static double fraction(double x) { return x - Math.Floor(x); }
         // point n in the unit cube. The first set is a low-discrepancy sequence (steps: powers of the inverse of the root of x^4 = x + 1): mostly closer than random points, but it lies in planes, and
