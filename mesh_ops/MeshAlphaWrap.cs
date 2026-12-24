@@ -564,6 +564,7 @@ namespace gs
                 return ok;
             } finally {
                 Mesh = meshWorld; Points = pointsWorld; AlphaField = fieldWorld;
+                Shared = null;          // (a caller may keep this wrap for long, and the structures with it)
                 team?.Dispose();
                 team = null;
             }

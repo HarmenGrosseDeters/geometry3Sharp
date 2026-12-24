@@ -52,6 +52,8 @@ namespace geometry3Sharp.Tests
             MeshTetrahedralization tm = Run(Input("plate"), true, null);
             // a tree, an oracle and the distances to the result of each try
             Assert.Equal(2, tm.Counts["fidelity_retries"]); Assert.Equal(2 + 3, tm.InputStructuresBuilt);
+            // the public wrap does not keep them alive
+            Assert.NotNull(tm.Wrap); Assert.Null(tm.Wrap.Shared);
         }
 
         [Fact]
