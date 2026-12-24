@@ -186,9 +186,10 @@ namespace geometry3Sharp.Tests
                 foreach (double rel in new[] { 1e-3, 1e-2 }) {
                     double eps = rel * input.CachedBounds.DiagonalLength;
                     var with = new DMesh3(input); var without = new DMesh3(input);
-                    var rw = new Reducer(with) { MaxDeviation = eps };
+                    // (without the flat regions, which decide the flat inputs before the patch bound is asked)
+                    var rw = new Reducer(with) { MaxDeviation = eps, DeviationFlatRegions = false };
                     rw.ReduceToTriangleCount(4);
-                    var ro = new Reducer(without) { MaxDeviation = eps, DeviationPatchBound = false };
+                    var ro = new Reducer(without) { MaxDeviation = eps, DeviationPatchBound = false, DeviationFlatRegions = false };
                     ro.ReduceToTriangleCount(4);
                     AssertSame(without, with);
                     // (the flat inputs: far fewer tree queries; the count varies a little between runs, the parallel loop over a
