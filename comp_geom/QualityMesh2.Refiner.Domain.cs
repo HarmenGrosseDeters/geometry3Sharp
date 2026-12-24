@@ -95,7 +95,7 @@ namespace g3
 
             /// <summary>
             /// Removes what lies outside the domain before refinement (spec Q7: a hole removes everything inside its ring; O2: the
-            /// output's triangles are judged against the output's vertices, owner 2026-11-03). A constraint with the outside on both
+            /// output's triangles are judged against the output's vertices). A constraint with the outside on both
             /// sides is lifted if it is a piece of free segments (rings stay), and the triangulation made constrained Delaunay again across
             /// it; then every made vertex (a crossing, a hot pixel centre that snap rounding added) whose triangles all lie outside is
             /// deleted. Input points stay. Left in place, such content
