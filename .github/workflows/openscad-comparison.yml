@@ -75,7 +75,7 @@ jobs:
     needs: guard
     if: github.repository == 'harmengrossedeters/geometry3Sharp'
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
-    timeout-minutes: 240
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
         with:
@@ -90,13 +90,20 @@ jobs:
           FN: ${{ inputs.fn }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
           MODELS: ${{ inputs.models }}
+          LIB_REF: ${{ inputs.library_ref }}
+          IDS: ${{ inputs.ids }}
         run: |
           python3 -I - <<'PY'
           import os, re
-          for name, lo, hi in (("FN", 3, 256), ("TIMEOUT_S", 10, 600), ("MODELS", 0, 50)):
+          for name, lo, hi in (("FN", 3, 256), ("TIMEOUT_S", 10, 180), ("MODELS", 0, 50)):
               v = os.environ[name]
               if not re.fullmatch(r"[0-9]+", v) or not lo <= int(v) <= hi:
                   raise SystemExit(f"input {name}={v!r} outside {lo}..{hi}")
+          if not re.fullmatch(r"[A-Za-z0-9._/-]+", os.environ["LIB_REF"]):
+              raise SystemExit(f"invalid library_ref={os.environ['LIB_REF']!r}")
+          ids = os.environ["IDS"]
+          if ids and not [x.strip() for x in ids.replace(" ", ",").split(",") if x.strip()]:
+              raise SystemExit("ids contains no valid model IDs")
           PY
       - name: Install OpenSCAD 2026.11-RC1 AppImage (black box, SHA256 pinned)
         run: |
@@ -134,7 +141,8 @@ jobs:
         run: |
           set -euo pipefail
           EXTRA=()
-          if [ -n "$IDS" ]; then
+          IDS_TRIM="$(printf '%s' "$IDS" | tr -d '[:space:]')"
+          if [ -n "$IDS_TRIM" ]; then
             EXTRA+=(--ids "$IDS")
           elif [ "$MODELS" -gt 0 ]; then
             EXTRA+=(--max-models "$MODELS")
