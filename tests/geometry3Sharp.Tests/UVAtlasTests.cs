@@ -177,6 +177,34 @@ namespace geometry3Sharp.Tests
 
         // ---- seams ----
 
+        // the charts are flattened side by side (#3452): the atlas is the one of a serial run, bit for bit, also over
+        // repeated runs
+        [Fact]
+        public void Atlas_ParallelFlattening_IsTheSerialOne()
+        {
+            var mesh = GenusTwo(0.2);
+            var r = new Random(7);
+            foreach (int v in mesh.VertexIndices())
+                mesh.SetVertex(v, mesh.GetVertex(v) + 0.04 * new Vector3d(r.NextDouble(), r.NextDouble(), r.NextDouble()));
+            Func<string> atlas = () => {
+                var gen = new UVAtlasGenerator(mesh) { MaxCharts = 200 };
+                gen.Compute();
+                var text = new System.Text.StringBuilder().Append(gen.Status).Append(' ').Append(gen.Error);
+                foreach (var c in gen.Charts)
+                    text.Append(' ').Append(c.Method).Append(c.Triangles);
+                foreach (var uv in gen.UV)
+                    text.Append(' ').Append(BitConverter.DoubleToInt64Bits(uv.x)).Append(',').Append(BitConverter.DoubleToInt64Bits(uv.y));
+                return text.ToString();
+            };
+            string serial;
+            gParallel.SerialOnThisThread = true;
+            try { serial = atlas(); }
+            finally { gParallel.SerialOnThisThread = false; }
+            Assert.Contains("slim", serial);
+            for (int k = 0; k < 3; ++k)
+                Assert.Equal(serial, atlas());
+        }
+
         [Fact]
         public void Meshes_HaveTheExpectedTopology()
         {
