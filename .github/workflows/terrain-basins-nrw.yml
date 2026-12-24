@@ -108,8 +108,11 @@ jobs:
           set -euo pipefail
           D="$RUNNER_TEMP/data"
           R=benchmarks/TerrainSlopesAndBasins/run_terrain.py
-          python3 $R plan --data-dir "$D"
-          python3 $R fetch --data-dir "$D" --splits main,stress
+          # the tile server resets connections at times: wait for it, up to an hour
+          until python3 $R plan --data-dir "$D" && python3 $R fetch --data-dir "$D" --splits main,stress; do
+            if [ "$SECONDS" -gt 3600 ]; then echo "tile server not reachable for an hour"; exit 1; fi
+            sleep 180
+          done
           for split in main stress; do
             python3 "$RUNNER_TEMP/base/$R" run --data-dir "$D" --split $split --modes auto_open,cut_pad,fill_pad --out "$RUNNER_TEMP/base-$split.jsonl"
             python3 $R run --data-dir "$D" --split $split --modes auto_open,cut_pad,fill_pad --out "$RUNNER_TEMP/new-$split.jsonl"
