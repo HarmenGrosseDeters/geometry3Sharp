@@ -1010,11 +1010,11 @@ namespace gs
             int unc2 = 0;
             double dev2 = 0;
             RefineRejectReason = "";
-            if (local != null) {
+            if (local != null && ExtraCertifyDepth == 0) {      // (what the extra levels pass depends on how many triangles fail in all, the kept ones that passed only by them too)
                 // only the cells around the region are contoured and certified again: the same triangles, in another order
                 var round = new MissingRound { F = F };
                 Func<Vector3d, bool> nearby;
-                DMesh3 joined = refine_local(local, origin, h, tree, input, first, region, region, fineCells, fine, d, tol, F, ref dev2, ref unc2, new List<Vector3d>(), out nearby, round, false);
+                DMesh3 joined = refine_local(local, origin, h, tree, input, first, region, region, fineCells, fine, d, tol, F, ref dev2, ref unc2, new List<Vector3d>(), out nearby, round, asWhole: true);
                 if (CancelF()) { RefineRejectReason = "not closed or non-manifold"; return null; }
                 if (joined != null) {
                     if (!(dev2 < dev || (dev2 == dev && unc2 < unc))) { RefineRejectReason = "bound not lower"; return null; }
@@ -1269,8 +1269,9 @@ namespace gs
             return (tris.Length == 0) ? 0 : Math.Sqrt(2.3094 * area / tris.Length);
         }
 
+        // limitFor: surface is a part of a mesh of so many triangles, which holds all that can fail: the limit of the tightening is that of the whole mesh
         internal static double band_deviation(DMesh3 input, DMeshAABBTree3 tree, DMesh3 surface, double d, double tol, int maxDepth, bool parallel,
-            out int uncertified, List<int> badTriangles = null, int extraCertDepth = 0, Func<bool> cancelF = null, double[] perTriangle = null)
+            out int uncertified, List<int> badTriangles = null, int extraCertDepth = 0, Func<bool> cancelF = null, double[] perTriangle = null, int limitFor = 0)
         {
             int[] tris = surface.TriangleIndices().ToArray();
             double[] dev = new double[tris.Length];
@@ -1416,7 +1417,7 @@ namespace gs
                 else if (dev[i] > nonBad) nonBad = dev[i];
             }
             order.Sort((a, b) => { int c = dev[b].CompareTo(dev[a]); return c != 0 ? c : a.CompareTo(b); });
-            int cap = 64 + tris.Length / 50;
+            int cap = 64 + Math.Max(limitFor, tris.Length) / 50;
             // (more failing triangles than the cap, and the first one beyond it as high as the highest: the cap cannot lower the maximum, nothing to do)
             if (order.Count > cap && dev[order[cap]] >= dev[order[0]]) cap = 0;
             int batch = parallel ? Math.Max(8, 4 * Environment.ProcessorCount) : 1;

@@ -431,7 +431,7 @@ RefineUncertified (up to 3 rounds, F = 2, 4, 8):
   region = candidate cells of the last grid among the 3x3x3 cells around each vertex of the uncertified triangles, plus the region of earlier rounds (sorted z, y, x: a fixed order); empty: the round is rejected without a result
   fine cells = the F^3 sub-cells of the region that have a sign change; the value at a fine node that is also a coarse node is the coarse value, else `d - (inside ? -u : u)` from a nearest-triangle query (cap `ad + 2h`, cached) with the parity test only where `u > 1.5 * hf` (`hf = h / F`), not the flood fill
   contour, join and certify only the cells around the region, as in the rounds of RefineMissingSurface below (`refine_local`, without its collapse of nearly flat triangles):
-     the triangles are those of the contour of the whole grid, in another order (#3147). Where that is not possible (the cells around the region are more than half of all, or intersecting triangles were moved):
+     the triangles are those of the contour of the whole grid, in another order (#3147). Where that is not possible (the cells around the region are more than half of all, intersecting triangles were moved, or ExtraCertifyDepth is above 0, whose limit needs all failing triangles):
   DualContouring.SetRefinement(F, region, fine cells, field);  Generate();  recompute the band
   accept by the rules above
   stitching in Generate (where a refined cell meets an unrefined one; `edge_decision`, `face_decision`):

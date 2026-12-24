@@ -106,6 +106,29 @@ namespace geometry3Sharp.Tests
             Assert.True(dev >= 0.006 - 1e-12, $"Bound dropped below true error: dev={dev:R}");
         }
 
+        // (#3147) the failing triangles alone, with the count of the whole mesh: its limit of the tightening (64 + 1/50 of the triangles), so its number
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void BandDeviation_OfAPart_WithTheLimitOfTheWhole(bool parallel)
+        {
+            DMesh3 input = UnitBox();
+            var tree = Tree(input);
+            const double d = 0.1, tol = 0.005;
+            DMesh3 part = AboveAt(1.11, 100), whole = AboveAt(1.11, 100);
+            for (int i = 0; i < 4900; ++i) {      // (certified at once)
+                double x = 0.2 + (i % 70) * 0.008, y = 0.2 + (i / 70) * 0.008;
+                whole.AppendTriangle(whole.AppendVertex(new Vector3d(x, y, 1.1)), whole.AppendVertex(new Vector3d(x + 0.004, y, 1.1)), whole.AppendVertex(new Vector3d(x, y + 0.004, 1.1)));
+            }
+            double all = MeshOffset.band_deviation(input, tree, whole, d, tol, 1, parallel, out int uncAll);
+            double same = MeshOffset.band_deviation(input, tree, part, d, tol, 1, parallel, out int unc, limitFor: whole.TriangleCount);
+            double alone = MeshOffset.band_deviation(input, tree, part, d, tol, 1, parallel, out int _);
+            Assert.Equal(100, uncAll);
+            Assert.Equal(100, unc);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(all), BitConverter.DoubleToInt64Bits(same));
+            Assert.True(alone > 1.5 * all, $"the limit of the part should matter here: {alone:R} against {all:R}");
+        }
+
         [Fact]
         public void BandDeviation_ExtraCertDepth_RespectsCertCap()
         {

@@ -37,10 +37,11 @@ namespace gs
         internal int LocalTriangles { get; private set; }      // (tests) of the last contour of a part
 
         // cells: the refined cells that b does not have yet, allCells: all of them, fineCells: those of allCells
-        // collapse: triangles that are nearly flat are collapsed (false: the triangles are those of the contour of the whole grid)
+        // asWhole: the triangles and the band are those of the contour of the whole grid (else triangles that are nearly flat are collapsed, and the limits of band_deviation
+        // count the triangles of the part)
         // null: rejected, with the reason in RefineRejectReason, or without one not possible (the contour of the whole grid is used)
         DMesh3 refine_local(LocalBase b, Vector3d origin, double h, DMeshAABBTree3 tree, DMesh3 input, DMesh3 first, List<Vector3i> cells, List<Vector3i> allCells, List<Vector3i> fineCells, Func<Vector3i, double> fine,
-            double d, double tol, int F, ref double dev, ref int unc, List<Vector3d> badCorners, out Func<Vector3d, bool> nearby, MissingRound round, bool collapse = true)
+            double d, double tol, int F, ref double dev, ref int unc, List<Vector3d> badCorners, out Func<Vector3d, bool> nearby, MissingRound round, bool asWhole = false)
         {
             nearby = null;
             if (!b.CoarseFree || (!b.Finest && (!LocalRefinement || tol > h))) return null;
@@ -125,7 +126,7 @@ namespace gs
                 }
                 if (result.AppendTriangle(at.a, at.b, at.c) < 0) return null;
             }
-            if (collapse) collapse_flat(result, joinedFrom);      // (never the kept triangles: their deviation is not measured again)
+            if (!asWhole) collapse_flat(result, joinedFrom);      // (never the kept triangles: their deviation is not measured again)
             string reject = refined_reject_reason(dc, first, result, false);
             if (reject == "degenerate triangle") RefineRejectReason = reject;      // (the contour of the whole grid has the same triangle)
             if (reject != "") {
@@ -156,20 +157,28 @@ namespace gs
                     added.AppendTriangle(added.AppendVertex(result.GetTriVertex(t, 0)), added.AppendVertex(result.GetTriVertex(t, 1)), added.AppendVertex(result.GetTriVertex(t, 2)));
                     addedAs.Add(t);
                 }
+            var again = new HashSet<int>(b.CoarseBad);
+            if (asWhole)       // (all that can fail in one call: the limit of the tightening counts them together)
+                for (int i = 0; i < stayed.Count; ++i)
+                    if (again.Contains(stayed[i])) {
+                        added.AppendTriangle(added.AppendVertex(result.GetTriVertex(i, 0)), added.AppendVertex(result.GetTriVertex(i, 1)), added.AppendVertex(result.GetTriVertex(i, 2)));
+                        addedAs.Add(i);
+                    }
             round.Bad = new List<int>();
             round.Dev = new double[result.MaxTriangleID];
             int uncAdded, uncKept = 0;
             var bad = new List<int>();
             var devs = new double[added.MaxTriangleID];
-            dev = band_deviation(input, tree, added, d, tol, MaxBandSplitDepth, UseParallel, out uncAdded, bad, ExtraCertifyDepth, CancelF, devs);
+            dev = band_deviation(input, tree, added, d, tol, MaxBandSplitDepth, UseParallel, out uncAdded, bad, ExtraCertifyDepth, CancelF, devs,
+                asWhole ? result.TriangleCount : 0);
             add_corners(added, bad, badCorners);
             for (int i = 0; i < devs.Length; ++i) round.Dev[addedAs[i]] = devs[i];
             foreach (int t in bad) round.Bad.Add(addedAs[t]);
-            var again = new HashSet<int>(b.CoarseBad);
             var kept = new DMesh3();
             var keptAs = new List<int>();
             for (int i = 0; i < stayed.Count; ++i) {
                 if (!again.Contains(stayed[i])) { round.Dev[i] = b.CoarseDev[stayed[i]]; dev = Math.Max(dev, round.Dev[i]); continue; }
+                if (asWhole) continue;
                 kept.AppendTriangle(kept.AppendVertex(result.GetTriVertex(i, 0)), kept.AppendVertex(result.GetTriVertex(i, 1)), kept.AppendVertex(result.GetTriVertex(i, 2)));
                 keptAs.Add(i);
             }
