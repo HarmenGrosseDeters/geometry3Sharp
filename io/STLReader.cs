@@ -645,9 +645,10 @@ namespace g3
         List<int> collapsed = new List<int>();
         int[] collapsedMap;
 
-        // A weld that closes cracks drops the slivers in them, which touch what stays. A part all of whose triangles it
-        // drops is not a crack: its triangles are put back, welded only where their corners are equal (#3737). The other
-        // dropped triangles are counted in a warning.
+        // A weld that closes cracks drops the slivers in them, which touch what stays. A closed part all of
+        // whose triangles it drops is not a crack: its triangles are put back, welded only where their corners are equal
+        // (#3737). An open part (a loose sliver) would open a model that the weld closed, and a tolerance that the caller
+        // set is used as it is: those and the other dropped triangles are counted in a warning.
         void restore_vanished_parts(STLSolid solid, DMesh3 mesh)
         {
             if (collapsed.Count == 0)
@@ -677,11 +678,38 @@ namespace g3
                     touching.Add(find(v));
 
             DVectorArray3d dv = double_vertices(solid);
-            Func<int, Vector3d> corner = (i) => dv != null ? dv[i] : (Vector3d)solid.Vertices[i];
+            Func<int, Vector3d> corner = (i) => (dv != null ? dv[i] : (Vector3d)solid.Vertices[i]) + Vector3d.Zero;    // (-0 is 0)
+            var skip = new HashSet<int>();          // parts that touch what stays, or are not closed
+            var idAt = new Dictionary<Vector3d, int>();
+            var edgeUses = new Dictionary<Index2i, int>();
+            var edgePart = new Dictionary<Index2i, int>();
+            foreach (int ti in collapsed) {
+                int part = find(mapV[3 * ti]);
+                if (WeldTolerance != MathUtil.ZeroTolerancef || touching.Contains(part)) {
+                    skip.Add(part);
+                    continue;
+                }
+                Index3i t = Index3i.Zero;
+                for (int j = 0; j < 3; ++j) {
+                    Vector3d p = corner(3 * ti + j);
+                    if (idAt.TryGetValue(p, out int id) == false)
+                        idAt[p] = id = idAt.Count;
+                    t[j] = id;
+                }
+                for (int j = 0; j < 3; ++j) {
+                    var e = new Index2i(Math.Min(t[j], t[(j + 1) % 3]), Math.Max(t[j], t[(j + 1) % 3]));
+                    edgeUses[e] = edgeUses.TryGetValue(e, out int n) ? n + 1 : 1;
+                    edgePart[e] = part;
+                }
+            }
+            foreach (var e in edgeUses)
+                if (e.Value != 2)
+                    skip.Add(edgePart[e.Key]);
+
             var vertexAt = new Dictionary<Vector3d, int>();
             var lost = new List<int>();
             foreach (int ti in collapsed) {
-                if (touching.Contains(find(mapV[3 * ti])))
+                if (skip.Contains(find(mapV[3 * ti])))
                     continue;
                 lost.Add(ti);
                 for (int j = 0; j < 3; ++j)

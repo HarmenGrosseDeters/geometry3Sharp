@@ -160,8 +160,8 @@ namespace geometry3Sharp.Tests
             var p = new Vector3d(300, 0, 0);
             soup.AddRange(new[] { p, p + new Vector3d(1e-7, 0, 0), p + new Vector3d(0, 1, 0) });
             DMesh3 read = Read(soup, false);
-            Assert.Equal(3, read.TriangleCount);     // the lone sliver is a part of its own and is kept (#3737)
-            Assert.Equal(9, read.BoundaryEdgeIndices().Count());
+            Assert.Equal(2, read.TriangleCount);
+            Assert.Equal(6, read.BoundaryEdgeIndices().Count());
         }
 
         [Fact]
@@ -270,6 +270,34 @@ namespace geometry3Sharp.Tests
             DMesh3 read = Read(soup, false, null, warnings);
             Assert.Equal(2, read.TriangleCount);
             Assert.Contains("dropped 1 triangles", Assert.Single(warnings));
+        }
+
+        // a loose sliver beside a closed box: the weld drops it as before, else the box would not read as closed
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void LooseSliverBesideAClosedModel_StaysClosed(bool needle)
+        {
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, 5 * Vector3d.One) }.Generate().MakeDMesh();
+            var soup = new List<Vector3d>();
+            foreach (Index3i t in box.Triangles())
+                soup.AddRange(new[] { box.GetVertex(t.a), box.GetVertex(t.b), box.GetVertex(t.c) });
+            var p = new Vector3d(20, 0, 0);
+            soup.AddRange(new[] { p, p + new Vector3d(5e-7, 0, 0), p + new Vector3d(0, needle ? 1 : 5e-7, 0) });
+            var warnings = new List<string>();
+            DMesh3 read = Read(soup, false, null, warnings);
+            Assert.Equal(12, read.TriangleCount);
+            Assert.True(read.IsClosed());
+            Assert.Contains("dropped 1 triangles", Assert.Single(warnings));
+        }
+
+        // a tolerance that the caller set is used as it is, also to drop small parts
+        [Fact]
+        public void TinyPart_CallersTolerance_IsDroppedWithAWarning()
+        {
+            var warnings = new List<string>();
+            Assert.Equal(2, Read(SquareAndTinyTetrahedron(), false, 1e-5, warnings).TriangleCount);
+            Assert.Contains("dropped 4 triangles", Assert.Single(warnings));
         }
     }
 }
