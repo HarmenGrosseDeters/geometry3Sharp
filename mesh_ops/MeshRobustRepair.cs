@@ -1141,7 +1141,27 @@ namespace gs
             }
         }
 
+        // An input whose only fault is triangles stored more than once is repaired without the copies (#3654): welded, they take the edges of their real neighbours, a square of the surface falls out
+        // and comes back with its other diagonal. Dropped from a copy: where the input stays in Mesh, it stays as given
         bool apply_readings()
+        {
+            DMesh3 given = Mesh;
+            if (FullReading || plainReadingOnly || KeepRepeatsForTests || MeshRobustRepairRepeats.HasRepeats(given) == false)
+                return apply_two_readings();
+            var reduced = new DMesh3(given);
+            int dropped = MeshRobustRepairRepeats.DropMistakes(reduced);
+            if (dropped == 0)
+                return apply_two_readings();
+            Mesh = reduced;
+            int stamp = reduced.ShapeTimestamp;
+            bool ok = apply_two_readings();
+            if (ok == false && (CancelF() || (ReferenceEquals(Mesh, reduced) && reduced.ShapeTimestamp == stamp)))
+                Mesh = given;
+            RepeatedTrianglesDropped += dropped;
+            return ok;
+        }
+
+        bool apply_two_readings()
         {
             SecondReadingSkipped = false;
             readings = null;
@@ -1280,6 +1300,9 @@ namespace gs
         }
         /// <summary> (tests, benchmarks) result_loss without MeshRobustRepairLoss.Layer, as before </summary>
         internal bool LayersCountAsLost;
+
+        /// <summary> (tests, benchmarks) the copies of repeated triangles stay for the readings, as before #3654 </summary>
+        internal bool KeepRepeatsForTests;
 
         bool apply_one_reading()
         {
