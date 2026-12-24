@@ -696,3 +696,11 @@ Implemented from published papers only; **no external code read or ported**. Reu
 |---|---|
 | Centre lines from level curves of the surface distance from each end | F. Lazarus, A. Verroust, *Level set diagrams of polyhedral objects*, Solid Modeling 1999 (idea; no code) |
 | Body segment lengths as shares of the height | R. Drillis, R. Contini, *Body segment parameters*, 1966 |
+
+## Walk on stars probe (`benchmarks/WalkOnStarsProbe`, not in the library)
+
+| Component | Source |
+|---|---|
+| Walk on stars for the Laplace equation, silhouette queries with normal cones (written from the paper, no code read) | R. Sawhney, B. Miller, I. Gkioulekas, K. Crane, *Walk on Stars*, ACM TOG 42(4), 2023 ([arXiv 2302.11815](https://arxiv.org/abs/2302.11815)) |
+| Red refinement of tets for the finite element reference | standard construction |
+| Comparison solver, built outside the repository, not ported | [Zombie](https://github.com/rohan-sawhney/zombie) and [FCPW](https://github.com/rohan-sawhney/fcpw), MIT |
