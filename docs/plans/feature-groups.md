@@ -73,6 +73,21 @@ A second view beside the decisions above; it changes none of them. **Factor** is
 | Point cloud to surface | Experiment: a very thin sparse wall goes unnoticed (documented) | about 2.4 | #3412 |
 | Partition, tolerance band, cells, loft, fit, wraps | Experiment | unknown | - |
 
+### Which passed groups are robust (2026-12-24)
+
+**Robust** means passed on real models that were not used to build it, and a search by someone other than the author, with its own inputs, left no silently wrong result open. Exact reviews with their own inputs and judge count as such a search; most looked mainly at the changed code. Reading work only, no new runs.
+
+| Group | Verdict | Independent search | What is missing or limited |
+|---|---|---|---|
+| Winding numbers | Robust | brute-force comparison (#3369) | the fast number can pick the wrong side within 1e-5 diagonals of a self-intersecting surface (WindingAgreementThingi) |
+| Plane cut with caps (`SolidPlaneCut`) | Robust | reviews with own judge (#3374, #3382); 12,772 cuts old against new (#3649) | files up to 100,000 triangles |
+| Convex decomposition | Robust | review's own judge, 600 generated solids (#3401); later reviews (#3576, #3639) | 4 refusals, 17 of 600 above 20 s |
+| Sweep, Minkowski sum | Robust, small sample | reviews with random inputs (#3386, #3400, #3417) | 40 and 20 real models; wrong points only for tool features of 2e-10 or less |
+| Reducer (guarded) | Passed, no independent search yet | only reviews of the change (#3174) | a search that judges shape as well as cleanliness; the 548 models are not shown to be held out; the two-sided certificate changed on 12-23 |
+| 2D triangulation and polygons | Passed with an open finding | bug hunt (#3358, findings fixed); Delaunay check (metamorphic hunt 2) | `Arrangement2d` leaves a split vertex with the colour of the middle of the edge (from the code, not run); the Clipper2 corpus was also the one it was fixed on |
+
+Of the groups marked "Limits", only the exact boolean would qualify with its documented limits left out: inside-out input gives a wrong solid with `Success`, and the 16 of 711,453 chain steps that stay crossed are reported as not clean (#3379, still open). The others lack an independent search, an unseen sample, or have an open finding (exact geodesics: #3626).
+
 Order of the speed phase, by gap and by how often the slow case occurs:
 
 1. `MeshRobustRepair`: in 88 of 196 repaired web pairs the repair takes more than 20 s. In the slow pairs 97 % of the time is repair.
