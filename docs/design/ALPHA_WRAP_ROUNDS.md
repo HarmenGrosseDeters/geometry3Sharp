@@ -4,7 +4,7 @@ Status: reviewed 2026-11-13 (independent review via the coordinator; its three a
 "Lever choice"; the owner required a guarantee argument for (B)). Builds on the AW3 probe (`aw3/B/` on runs/alpha-wrap-3:
 `GUARANTEE-NOTE.md`, `rounds_probe.patch`, `rounds_tail.txt`) and the performance study (`aw3study/REPORT.md` on
 runs/alpha-wrap-3-fable). Paper references are to Portaneri et al. 2022 as summarized in
-[ALPHA_WRAP_PAPER_NOTES.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ALPHA_WRAP_PAPER_NOTES.md) section 2.
+[ALPHA_WRAP_PAPER_NOTES.md](ALPHA_WRAP_PAPER_NOTES.md) section 2.
 
 Prior art: the scheme is a deterministic reservation (Blelloch, Fineman, Gibbons, Shun, *Internally deterministic
 parallel algorithms can be fast*, PPoPP 2012: the items of a round reserve the data they touch in priority order, the
@@ -27,7 +27,7 @@ serial (study, section 2a: queries, Delaunay and bookkeeping a third each).
    the existing stamp / label test are dropped as today (they count towards W). A gate whose inside cell c already has a gate in
    the round is deferred without an evaluation: after the first gate of c, c is carved or replaced in almost every case,
    so the second would be deferred after its evaluation anyway (deferring is always allowed: it only changes the queue
-   order). A gate postponed by the narrow-passage guard ([paper notes](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ALPHA_WRAP_PAPER_NOTES.md) section 9; key −1/Φ, below all others) goes back and
+   order). A gate postponed by the narrow-passage guard ([paper notes](ALPHA_WRAP_PAPER_NOTES.md) section 9; key −1/Φ, below all others) goes back and
    ends the pop if the round holds an ordinary gate, so a round has one kind only. A round of postponed gates (more than one only with 128 or
    more in the queue) decides all of them against the same state; the serial loop would first carve what the first one opens. (A key band, admitting a gate only while
    its key is at least a fraction of the round's first key, was measured and dropped: section 5.)

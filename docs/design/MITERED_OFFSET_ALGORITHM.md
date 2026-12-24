@@ -7,8 +7,8 @@ Audience: a geometry programmer who does not know the code. This text explains t
 to go wrong. It does not replace the code and it does not replace [MITERED_OFFSET_STRATEGY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MITERED_OFFSET_STRATEGY.md),
 which holds the corpus measurements and the ranked causes; this text is the map.
 
-It follows the format of [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) (phases with contract, invariants, algorithm, failure modes,
-decisions) and its **Names** lines, which `tools/check_docs.py` checks against the library sources. Phases are named by the function
+It is organised in phases, each with contract, invariants, algorithm, failure modes and
+decisions, and **Names** lines, which `tools/check_docs.py` checks against the library sources. Phases are named by the function
 that does the work; there are no line numbers. Issue numbers refer to the repository's issue tracker; "run" means a measurement
 quoted in that issue.
 

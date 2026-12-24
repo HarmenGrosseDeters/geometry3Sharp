@@ -1650,7 +1650,7 @@ Approved with this document. Phase 1 comes in three PRs, each usable and tested 
            (7.1e-7 → 1.0e-5 m, 7.3e-8 → 7.3e-7 m).
          - A step that covers that growth, or a bound from the clipped triangles' smallest altitude, would save the
            realization.
-   - **RoundToGrid, parked** (owner decision 2026-11-03, R1; the measurements are in `[TERRAIN_ROUND_TO_GRID.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_ROUND_TO_GRID.md)`).
+   - **RoundToGrid, parked** (owner decision 2026-11-03, R1; the measurements are in [`TERRAIN_ROUND_TO_GRID.md`](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_ROUND_TO_GRID.md)).
      - **The upper bound.** Rounding the outputs of the Hambach cases after the fact breaks about half the slope
        region's triangles at 1 mm and at 0.1 mm (steeper or unsupported). The margins follow the doubles'
        resolution, not a grid.

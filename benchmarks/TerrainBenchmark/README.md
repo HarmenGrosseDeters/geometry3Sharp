@@ -504,7 +504,7 @@ What the numbers show:
   - So the share stays.
 
 
-### RoundToGrid's upper bound (`slope ... round=w1,w2 zround=nearest|down margin=δ`, `[TERRAIN_ROUND_TO_GRID.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_ROUND_TO_GRID.md)`)
+### RoundToGrid's upper bound (`slope ... round=w1,w2 zround=nearest|down margin=δ`, [`TERRAIN_ROUND_TO_GRID.md`](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_ROUND_TO_GRID.md))
 
 - `round=`: after the run, the slope region's and the slope surface's coordinates are rounded to each grid width (at the
   origin 0), and the exact checks run again. Each width gives a line: the triangles that flip or degenerate, get

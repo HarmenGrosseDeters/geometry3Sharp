@@ -189,7 +189,7 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
   - **AlphaWrap:** `2 * AlphaWrap.UsedOffset` (or `max(2, 1 + WrapTargetMaxDistance) * UsedOffset` with `WrapTargetTriangles`).
   - **Rounding bound (all paths, `MeshRoundingRepair`):** `max(RoundingMaxDisplacement * largestCompDiag, RoundingUlpFactor * ulp(maxCoord), RoundingAbsoluteTolerance)`. Non-finite/negative rounding settings count as `0`.
 - **Blind band (lower bound):** Surface within the tolerance counts as present (~`1.6%` of `D` at `SolidifyResolution = 128`, ~`0.067%` of `D` at `WrapRelativeOffset = 3000`, `1e-5 * D` otherwise). Treat `LostArea` as a lower bound on removed surface.
-- **Lost outside the solid (`LostOutsideArea`, `LostOutsideShare`):** Subset of `LostArea` where the result's generalized winding number (`DMeshAABBTree3.WindingNumber`) is `<= 0.5`. Separates intentionally dropped interior walls (typically `<= 1.3%` outside share) from lost exterior geometry or protruding sheets (an earlier study).
+- **Lost outside the solid (`LostOutsideArea`, `LostOutsideShare`):** Subset of `LostArea` where the result's generalized winding number (`DMeshAABBTree3.WindingNumber`) is `<= 0.5`. Separates intentionally dropped interior walls (typically `<= 1.3%` outside share) from lost exterior geometry or protruding sheets ([ROBUST_REPAIR_AREA_LOSS_2026-11.md][o1]).
 - **Interpreting & cost:** A large `LostArea` alone does not imply damage (an interior wall removed by design reads as lost area); combine `LostOutsideShare`, `LostTriangleIds`, and `ResultVolumeIoU`. Off by default because it adds an input copy, AABB tree, and batch queries (~14–110% overhead in `benchmarks/LostAreaBenchmark`; slow on non-closed results because winding cannot shortcut).
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`LostAreaShare`).
 
@@ -354,7 +354,7 @@ The wrap enters an opening only if a ball of radius `Alpha` fits through it. Wit
 - **Limit:** a space behind a narrow gap that is itself thinner than `2 * Alpha` is not guarded.
 - **Counts:** `Counts["steiner_passage"]` is the number of points that closed a gap, `0` on most models.
 - **Off:** `GuardNarrowPassages = false` (`MeshRobustRepair.WrapGuardNarrowPassages = false`). It has no effect where `Alpha` is at most `2 * Offset`.
-- **Why it holds:** an earlier study section 9.
+- **Why it holds:** [ALPHA_WRAP_PAPER_NOTES.md](../design/ALPHA_WRAP_PAPER_NOTES.md) section 9.
 
 ### Position independence (`CenterInput`, default `true`)
 
@@ -373,13 +373,13 @@ The Steiner points of the wrap are computed in doubles, so a model at map coordi
 - **Estimate accuracy & limits:** Typically `0.5–1.3×` actual triangles on closed solids and `0.79–0.96×` on calibrated sheets/plates; thin rods/wires count as plates (conservative overestimate). Narrow holes between `~2 * Alpha` and `~2.7 * Alpha` are not doubled in the estimate, so set `MaxEstimatedTriangles` to ~half your acceptable raw count when such holes are expected.
   - `MaxEstimatedTriangles` caps the estimate (`3 * area / Alpha^2`), not the result: a budget of twice the closed shape's wrap coarsens `Alpha` by only about 1.0-1.1, and the result can stay up to about twice the budget (about the budget with holes alone, about twice it with other soup defects).
 - **Budget & safety caps:** `MaxEstimatedTriangles` (`MeshRobustRepair.WrapMaxEstimatedTriangles`, off by default) coarsens `Alpha` and `Offset` together up to `MaxAlphaCoarsening` (`WrapMaxAlphaCoarsening`) until `EstimatedTriangles` fits (`AlphaCoarsening` may be `+Infinity` on tiny requests; inspect `UsedAlpha`/`UsedOffset`). Note that coarser `Alpha` closes holes/cavities narrower than `~2 * UsedAlpha`. Bound runtime with `MaxSteinerPoints` (`Status = PointLimitReached`). `PassageWrap.MaxTriangles` uses its own bulk+open estimate without the offset band.
-  - `TwoPassBudget` (`WrapTwoPassBudget`, off by default; needs a budget) corrects the estimate with the real count: the coarsened wrap is a pilot, and a second wrap runs at the alpha its count and `AlphaCoarsening` predict for the budget (the requested alpha if within `BudgetPassTolerance` times the budget: the unbudgeted wrap bit for bit). A second wrap that is stopped or above that tolerance is rejected; one retry at the geometric mean of the pilot's and the predicted coarsening runs, and if that is rejected too the first wrap is kept (`Counts["budget_pass2"]`, `Counts["budget_pass3"]` 1 or 0). Costs up to the sum of the wraps; see the design note an earlier study.
+  - `TwoPassBudget` (`WrapTwoPassBudget`, off by default; needs a budget) corrects the estimate with the real count: the coarsened wrap is a pilot, and a second wrap runs at the alpha its count and `AlphaCoarsening` predict for the budget (the requested alpha if within `BudgetPassTolerance` times the budget: the unbudgeted wrap bit for bit). A second wrap that is stopped or above that tolerance is rejected; one retry at the geometric mean of the pilot's and the predicted coarsening runs, and if that is rejected too the first wrap is kept (`Counts["budget_pass2"]`, `Counts["budget_pass3"]` 1 or 0). Costs up to the sum of the wraps; see the design note [ALPHA_WRAP_BUDGET_CORRECTION.md][o3].
 
 ---
 
 ### Snap back onto the input (`SnapToInput`, opt-in)
 
-Because a standard alpha wrap sits at `Offset` outside the input, setting `SnapToInput = true` (default `false`; off is bit-identical) projects every wrap vertex onto its nearest point on the input triangles after wrapping (an earlier study).
+Because a standard alpha wrap sits at `Offset` outside the input, setting `SnapToInput = true` (default `false`; off is bit-identical) projects every wrap vertex onto its nearest point on the input triangles after wrapping ([ALPHA_WRAP_ACCURACY_2026-11.md][o2]).
 
 - **Exact safety checks:** Each move is kept only if no incident triangle becomes degenerate (`MeshRobustRepair.NotCleanReason` threshold), turns by `>= 90°`, or intersects any non-adjacent triangle (exact). Refused moves retry at `1/2`, `1/4`, `1/8` over up to four deterministic parallel independent-set rounds (`MaxThreads`; bit-identical across thread counts). Output remains closed, 2-manifold, consistently oriented, and self-intersection-free.
 - **Contract change:** The result touches the input and no longer strictly encloses it or maintains `Offset`. Do not use `SnapToInput` when a strict enclosing envelope is required; use `MeshRobustRepair.AlphaWrapSharpFeatures` instead.
@@ -406,3 +406,10 @@ If verification fails, `PassageWrap` tightens `Alpha` (`×0.8`, up to 3 retries)
 - **Example:** [RepairMetricsExample.cs](../examples/RepairMetricsExample.cs)
 
 `MeshRobustRepair.NotCleanReason(mesh)` returns `""` when the mesh is closed, manifold (no bowties), has no degenerate triangles, is consistently oriented with no inside-out components (by the nonzero rule: an outward shell inside an outward one is no defect, and a result may keep it as a redundant nested shell), and passes the exact self-intersection check. Call `NotCleanReasons(mesh)` or `FindDefects(mesh)` to inspect all failed checks at once. For a boolean result, what the check says and does not say (the point set, removed components, contacts) is in [Booleans & Imprint](booleans-and-imprint.md#what-notcleanreasonresult-covers).
+
+<!-- Removed documents, at an earlier commit -->
+[o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROBUST_REPAIR_AREA_LOSS_2026-11.md
+
+[o2]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ALPHA_WRAP_ACCURACY_2026-11.md
+
+[o3]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ALPHA_WRAP_BUDGET_CORRECTION.md

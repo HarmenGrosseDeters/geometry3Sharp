@@ -114,7 +114,7 @@ Literature (full references in [SOURCES.md](../SOURCES.md), section 2D meshing):
 
 ## `m2.snap`: `comp_geom/SnapRounding2.cs` and `SnapTolerance` on both meshers (#277)
 
-Implemented from the papers, after decision D14 (owner, 2026-11-01; `[MESHING2D_SNAP.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_SNAP.md)`):
+Implemented from the papers, after decision D14 (owner, 2026-11-01; [`MESHING2D_SNAP.md`](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_SNAP.md)):
 - **Snap rounding** on a grid of pixel width tol anchored at the origin, half-open pixels (closed left and bottom), hot pixels at input
   points and proper crossings, every segment routed through the centres of the hot pixels it touches in order along it: J. D. Hobby,
   *Practical segment intersection with finite precision output*, CGTA 1999; the properties (half a pixel per axis, topology up to

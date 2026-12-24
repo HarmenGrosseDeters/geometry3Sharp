@@ -16,7 +16,7 @@ traversable if Phi(f) > a).
   (rule 1, rule 2 and the narrow-passage guard insert on it, up to rounding; box corners are not on the result, see (P4)). With `PullPinchPoints` the pulled
   points are up to 2d from the input: use d_max = 2d.
 - **(P2)** At the end of the carving (and of every refinement that continues it) every facet between an inside and an outside cell has
-  Phi(f) <= a: a gate with Phi(f) > a is popped and carved, or replaced by a Steiner point (rule 1, rule 2 or the narrow-passage guard, [paper notes](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ALPHA_WRAP_PAPER_NOTES.md) section 9); the loop ends when none is left.
+  Phi(f) <= a: a gate with Phi(f) > a is popped and carved, or replaced by a Steiner point (rule 1, rule 2 or the narrow-passage guard, [paper notes](ALPHA_WRAP_PAPER_NOTES.md) section 9); the loop ends when none is left.
   (Paper notes section 2; `MeshAlphaWrap.Compute` loop.)
 - **(P3)** `MeshAlphaWrap.AlphaField` is not used (uniform alpha). (The proof needs only some ball through the three vertices with radius <= a: the smallest empty ball has R = Phi(f) <= a, and with `TraverseByEmptyBall` off, where gates use the circumradius, the circumball has R <= a: the bound holds for both.) The retry with another box (`RetryWithOtherBox`) starts a new run with fresh counts; the premises are those of the run that gave the result.
 - **(P4)** No rejected Steiner point (`Counts["rejected_points"]` = 0: a rejected point leaves a gate with Phi > a on the surface), no

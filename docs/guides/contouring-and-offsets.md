@@ -26,7 +26,7 @@ This guide covers implicit iso-surface extraction (`MarchingCubes`, `DualContour
 - **Input / mutability:** Evaluates a `BoundedImplicitFunction3d`; outputs a new `DMesh3` in `Mesh`.
 - **Guarantees & limits:** `MarchingCubes.Generate` evaluates slabs in parallel and publishes vertices/triangles in deterministic serial `z/y/x` order, matching serial output bit-for-bit for deterministic thread-safe fields. Validates finite positive `CubeSize` and `int`-representable axis counts (`ArgumentException` before evaluation).
 - **Example:** [OffsetSurfaceExample.cs](../examples/OffsetSurfaceExample.cs)
-- **Further reading:** an earlier study
+- **Further reading:** [CONSERVATIVE_MC_AUDIT.md][o1]
 
 ### Slivers at grid corners (`SingleLerp`, `LerpSteps`, `Bisection`)
 
@@ -37,11 +37,13 @@ A crossing within `1e-5` of the field change along an edge of a grid corner is p
 
 ### `RootMode = LinearEdges`
 
+The full recipe is in the section [Conservative Marching Cubes](../../tools/Z3Pilot/README.md#conservative-marching-cubes-source-coupled-adapter).
+
 Standard root modes (`SingleLerp`, `LerpSteps`, `Bisection`) pull a crossing within `1e-5` of the field change of a grid corner to `1e-6 * CubeSize` off that corner (see the slivers above). `RootMode = LinearEdges` performs a single unmodified linear interpolation per edge without nudges or skipped triangles:
 
 - Requires finite samples, no sample exactly on the iso-level, and crossings strictly inside grid edges.
 - Throws `InvalidOperationException` (or `ArgumentException` for non-finite values, an invalid `CubeSize`, or `MarchingCubesPro` grids above `65535` cells per axis, `65534` for `GenerateContinuation`, or seeds outside its grid) rather than silently repairing a violation.
-- Serves as the building block for conditional conservative enclosures (see an earlier study).
+- Serves as the building block for conditional conservative enclosures (see [CONSERVATIVE_MC_AUDIT.md][o1]).
 
 ---
 
@@ -98,7 +100,7 @@ Standard root modes (`SingleLerp`, `LerpSteps`, `Bisection`) pull a crossing wit
   - For open or broken inputs, repair first (`MeshRobustRepair`) or use `MeshAlphaWrap` (outward only).
   - **Self-overlapping input (#1832):** an input whose winding number is outside {0, 1} somewhere is refused with `Status.InvalidInput`: two overlapping solids appended into one mesh, a shell nested in another of the same orientation, or a component inside out next to a larger one (winding -1). Before, the ray-parity sign turned the overlap into a cavity, with `Status.Success`. Resolve such an input first (`ExactMeshBoolean.Resolve`). Touching parts, cavities (an inner shell facing inward) and separate parts are accepted. A closed input that is not orientable is refused too (`InvalidInput`, or `InsideOut` where its signed volume is negative). The check is exact: a self-intersection test, then, only if the mesh has self-intersections or more than one component, the one-mesh arrangement of `ExactMeshBoolean` (orientation by area majority, no rounding; skipped for separate positive parts whose boxes do not contain each other). Measured at 1-150 ms for the test and 0.2-0.4 s for the arrangement on 50k triangles, against 5-19 s for the offset itself. If the arrangement throws `InvalidOperationException`, the input is offset without the check.
 - **Example:** [DualContouringAndOffsetExample.cs](../examples/DualContouringAndOffsetExample.cs); on a MarchingCubes contour, with curvature and geodesics: [PipelineGeodesicsExample.cs](../examples/PipelineGeodesicsExample.cs)
-- **Further reading:** an earlier study, [MeshOffsetBenchmark README](../../benchmarks/MeshOffsetBenchmark/README.md), [Tutorial 4](tutorials/04-booleans-and-offsets.md)
+- **Further reading:** [MESH_OFFSET.md][o2], [MeshOffsetBenchmark README](../../benchmarks/MeshOffsetBenchmark/README.md), [Tutorial 4](tutorials/04-booleans-and-offsets.md)
 
 ### Closing at acute convex edges (`MeshOffset`, #2127)
 
@@ -170,7 +172,7 @@ A closing, `MeshOffset(MeshOffset(A, +d), -d)`, contains `A` in exact arithmetic
   - **Octree safety (#2363):** the inward proof runs after the winding pre-check, so inside-out and self-overlapping inputs keep their refusal and resolution; a thin-blade rim corner lost after a drop retries without drops, so a filler never hides the gap. The outward timeout cliff is not solved by it.
   - **Saddle contract (Contract A):** At saddle and mixed vertices, `MeshMiteredOffset` targets **Contract A** — *"the smallest valid miter fill that contains all prisms and wedges"* (in the Aurenhammer & Walzl 2016, *DCG* 56(3), Def. 3.1 / Thm. 3.3 lattice $[\Sigma^-, \Sigma^+]$: equal to $\Sigma^-$ wherever $\Sigma^-$ covers all prisms and clipped wedges, and the smallest valid fill containing them at alternating 3-ridge/3-valley saddles where $\Sigma^-$ trims prism corners).
     - *Conformance:* Closed `DoubleSided` interior vertices via `#2424` bisector caps already satisfy Contract A on all measured saddles.
-    - *Where today's output deviates:* Open-mesh saddles (e.g., `DoubleSided` open sheets) and non-`#2424` vertices on the legacy construction (`emit_vertex_corner_clipped`, intersecting $\bigcap_p H_p$) still deviate: on positive-Voronoi-ray saddles (`1.39e-8` to `1.17e-12` $q^3$ on `WaveSheet24`) and mixed convex/reflex vertices (`3.4e-7` to `1.1e-6` work volume on `CubeSphere16_Out` / `SeededSolid`), $\bigcap_p H_p$ omits the reflex-crease miter pockets above `Distance` belonging to $\Sigma^-$ (while still covering the $d$-band). Adding those pockets and aligning open-mesh saddles follow later (an earlier study §8.8.9).
+    - *Where today's output deviates:* Open-mesh saddles (e.g., `DoubleSided` open sheets) and non-`#2424` vertices on the legacy construction (`emit_vertex_corner_clipped`, intersecting $\bigcap_p H_p$) still deviate: on positive-Voronoi-ray saddles (`1.39e-8` to `1.17e-12` $q^3$ on `WaveSheet24`) and mixed convex/reflex vertices (`3.4e-7` to `1.1e-6` work volume on `CubeSphere16_Out` / `SeededSolid`), $\bigcap_p H_p$ omits the reflex-crease miter pockets above `Distance` belonging to $\Sigma^-$ (while still covering the $d$-band). Adding those pockets and aligning open-mesh saddles follow later ([MITERED_OFFSET_STRATEGY.md][o4] §8.8.9).
 - **Strictly-convex Voronoi-cone corners (C1):** Applies at Tier-1 vertices (strictly convex interior manifold vertices with multi-face patches planar within `64 * ulp(M)`, no reflex/intra-patch-reflex or non-manifold edges, and no bisector caps). Builds a Voronoi-cone cell (`P_v`) snapped to `ExactPosKey` with exact cap guard (`unsnapSlab == 0`), failing closed to legacy. Clip/snap accuracy is `clipEps * d`; unrounded `SymDiff <= 8 * ulp(M) * area` (default `SafeRounding <= 2.41e-11 * area`), oracle PASS, non-C1 paths bit-identical, and `CubeSphere8-16` / `N2114` pieces drop 25.7–37.1 % (1.43–1.77x faster).
 - **Empty result:** an `Inward` inset that consumes the whole solid gives `Status == Empty` with an empty `Result`, and `Compute()` returns **true** for it (a valid outcome of an inset). `MeshOffset` reports the same situation as `Empty` with `Compute()` **false**: test the status, not only the return value, when both are used (#1786).
 - **Example:** [MiteredOffsetExample.cs](../examples/MiteredOffsetExample.cs); comparison with SDF/certified offsets: [Tutorial 4](tutorials/04-booleans-and-offsets.md)
@@ -227,4 +229,13 @@ A closing, `MeshOffset(MeshOffset(A, +d), -d)`, contains `A` in exact arithmetic
 - **Guarantees:** In a tetrahedron the two sides are planes that cannot meet, so both are kept at any thickness above zero that the field's values can carry (a half width below their rounding throws); pieces of different tetrahedra have disjoint interiors, so the mesh has no self-intersections by construction; it is closed where the solid stays inside `Bounds` (with `SliverGuard` on). These are arguments about the construction; `MeshRobustRepair.NotCleanReason` is the certificate of a result. One field evaluation per grid node. Parallel field evaluation equals serial bit for bit; power-of-two scales give the same mesh bit for bit.
 - **Limits:** No topology guarantee against the true level sets (it sees what the grid resolves of g, not of the wall). Triangles can be slivers where the wall is thinner than about 1/500 of a cell at a rim; `SliverGuard` (planes kept off grid nodes) and `RimGuard` (the domain's cut kept off the wall's crossings on grid edges) remove the other cases by moving node values slightly, so check `MeshRobustRepair.NotCleanReason` where a clean mesh is required. About 2.5 times the triangles of marching cubes on the same grid.
 - **Example:** [TwoLevelMarchingTetrahedraExample.cs](../examples/TwoLevelMarchingTetrahedraExample.cs)
-- **Further reading:** an earlier study (measurements), [TPMS_LATTICE.md](../design/TPMS_LATTICE.md) section 10, [benchmarks/TpmsLattice](../../benchmarks/TpmsLattice/README.md)
+- **Further reading:** [CONTOURING_SDF_SUBGRID_2026-11.md][o3] (measurements), [TPMS_LATTICE.md](../design/TPMS_LATTICE.md) section 10, [benchmarks/TpmsLattice](../../benchmarks/TpmsLattice/README.md)
+
+<!-- Removed documents, at an earlier commit -->
+[o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/CONSERVATIVE_MC_AUDIT.md
+
+[o2]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET.md
+
+[o3]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CONTOURING_SDF_SUBGRID_2026-11.md
+
+[o4]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MITERED_OFFSET_STRATEGY.md

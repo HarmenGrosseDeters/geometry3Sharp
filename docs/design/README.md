@@ -33,7 +33,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [COPLANAR_REGION_CLIPPING.md](COPLANAR_REGION_CLIPPING.md) | Option E' of #1630: clip coplanar fans only against region boundaries (O(n) pieces, changes the cluster triangulation); profile, upper bounds, obligations, staged plan, owner decision |
 | [TRI3TRI3_DOUBLE_WORD.md](TRI3TRI3_DOUBLE_WORD.md) | Certified double-word arithmetic: correctly rounded end points of a triangle crossing (derived error bounds, certificate, fallback) |
 | [TRITRI_PREFILTER.md](TRITRI_PREFILTER.md) | Devillers-Guigue sign-based triangle-triangle prefilter |
-| [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) | Exact boolean as phases P0 to P7: contract, invariants, pseudocode, known failure modes, decisions and dropped ideas, symptom-to-phase table |
+| [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) | How `ExactMeshBoolean` works: result specification, steps, guarantees, limits, floor and gap |
+| [BOOLEAN_NOTES.md](BOOLEAN_NOTES.md) | Exact boolean: traps, dead ends and symptom table for maintainers |
 | [EXACT_BOOLEAN_ENDPOINT_BUDGET.md](EXACT_BOOLEAN_ENDPOINT_BUDGET.md) | Opt-in endpoint certificate for early piece-budget refusal |
 | [EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md](EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md) | Hierarchical Antipodal boundary sum for open inputs |
 | [EXACT_BOOLEAN_T5_CROSS_CARRY.md](EXACT_BOOLEAN_T5_CROSS_CARRY.md) | Carrying open winding numbers across input-triangle edges |
@@ -67,8 +68,10 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | Document | Topic |
 |---|---|
 | [ALPHA_WRAP_LOST_PART_RETRY.md](ALPHA_WRAP_LOST_PART_RETRY.md) | Opt-in retry of the alpha wrap at alpha x2, x4 after a lost-part refusal (#3019) |
+| [ALPHA_WRAP_PAPER_NOTES.md](ALPHA_WRAP_PAPER_NOTES.md) | Paper notes on Portaneri et al. (2022) alpha wrapping |
 | [ALPHA_WRAP_MANIFOLD_QUALITY.md](ALPHA_WRAP_MANIFOLD_QUALITY.md) | Quality-aware manifold step for `MeshAlphaWrap` |
-| [REPAIR_ALGORITHM.md](REPAIR_ALGORITHM.md) | Algorithm of the robust repair pipeline R0-R9 incl. the alpha wrap: contracts, invariants, failure modes, open problems |
+| [REPAIR_ALGORITHM.md](REPAIR_ALGORITHM.md) | How `MeshRobustRepair` works: idea, steps, guarantees, limits, measured rates |
+| [REPAIR_NOTES.md](REPAIR_NOTES.md) | Repair: traps and dead ends for maintainers |
 | [ALPHA_WRAP_ROUNDS.md](ALPHA_WRAP_ROUNDS.md) | Round-based parallel carving determinism and guarantees |
 | [ALPHA_WRAP_FEATURE_VALIDITY.md](ALPHA_WRAP_FEATURE_VALIDITY.md) | Validity theorem and proof for the sharp-feature pass (`AlphaWrapFeaturePass`): checked moves, splits and flips keep the wrap closed, manifold, intersection-free and enclosing |
 | [VARIFOLD_CREASE_INPUT.md](VARIFOLD_CREASE_INPUT.md) | Design (opt-in): varifold creases as the input of the sharp-feature pass on unwelded soups, where the dihedral finds none: a point query at the crease points replacing `near_miter`, radius in alphas; built: unwelded, T-junction, duplicated and flipped soups at the ceiling, jittered ones at the oracle (fitted vertex planes), 7-21 % of the wrap |
@@ -77,7 +80,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [VOLUME_CHECK_SAMPLING.md](VOLUME_CHECK_SAMPLING.md) | Tighter sampling region for repair volume checks |
 | [VOLUME_EMPTY_REST_CERTIFICATE.md](VOLUME_EMPTY_REST_CERTIFICATE.md) | Certified empty-rest solid-angle cover (`VolumeEmptyRestCertificate`) and $O(\log C)$ component-box sampling for volume IoU checks (`#2142` lever 2a) |
 | [ENVELOPE.md](ENVELOPE.md) | Polyhedral envelope containment (`MeshEnvelope`) |
-| [REDUCER_REMESHER_ALGORITHM.md](REDUCER_REMESHER_ALGORITHM.md) | Reducer and Remesher algorithms by phase: contracts, invariants, pseudocode, SI guard, failure modes, decisions, measured shares |
+| [REDUCER_REMESHER_ALGORITHM.md](REDUCER_REMESHER_ALGORITHM.md) | Reducer and Remesher algorithms by phase: contracts, pseudocode, SI guard, pitfalls, decisions |
+| [REDUCER_REMESHER_NOTES.md](REDUCER_REMESHER_NOTES.md) | Reducer and Remesher: dead ends and traps for maintainers |
 | [CERTIFIED_REMESHING.md](CERTIFIED_REMESHING.md) | Certified surface remeshing by restricted Delaunay refinement (study) |
 | [REMESH_QUALITY_PASS.md](REMESH_QUALITY_PASS.md) | Worst-first remesh quality post-pass (`RemeshQualityPass`): operations, certificates (band, crease band, two-sided coverage), measurements and limits |
 | [REMESH_SIZING.md](REMESH_SIZING.md) | Curvature-adaptive remesh sizing (`RemeshSizing.FromCurvature`, Dunyach et al. 2013): the formula, the crease rule, the upper bound and the measured gain |
@@ -95,6 +99,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [MESHING2D_SPEC.md](MESHING2D_SPEC.md) | Clean-room behavioral specification for 2D meshing |
 | [STRAIGHT_SKELETON_2D.md](STRAIGHT_SKELETON_2D.md) | Exact 2D straight skeleton (`StraightSkeleton2d`, `StraightSkeleton2dKernel`) and closed 3D roof / bevel generator (`PolygonRoofGenerator`): method, Felkel-Obdržálek bugs, exact radical bounds, independent judge, and 200-section Thingi10K results (#3421) |
 | [GAME_GEOMETRY_2D.md](GAME_GEOMETRY_2D.md) | 2D game features (convex partition, shortest paths, visibility polygon, Voronoi fracture): what was built, and the plan behind it with class map, oracles and real data |
+| [MESHING2D_ALGORITHM.md](MESHING2D_ALGORITHM.md) | Paper: 2D Delaunay, constrained and quality meshing |
+| [MESHING2D_NOTES.md](MESHING2D_NOTES.md) | 2D meshing: dead ends and traps |
 | [DELAUNAY2_DWYER_MERGE.md](DELAUNAY2_DWYER_MERGE.md) | Option C (#2220 Phase 2) Dwyer (1987) / Guibas & Stolfi (1985) seam merge proof note: Delaunay validity, Euler slot invariant, tie/degeneracy rules, worst-case guard, and determinism |
 | [CDT_M2_COVER_CERTIFICATE.md](CDT_M2_COVER_CERTIFICATE.md) | Cover certificate of `ConstrainedDelaunayMesh2` (#2220 PR 3): per-vertex near lists, the rule that skips `CoverSubsegment`, proof of equivalence |
 | [CDT_M2_INTERSECTION_FILTER.md](CDT_M2_INTERSECTION_FILTER.md) | Certified double-word crossing filter of `ConstrainedDelaunayMesh2.Builder.Intersection` (#2220 Lever A): error-bound chain, rounding certificate, bit-identity with `RatioToDouble` |
@@ -134,7 +140,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [DC_INTERSECTION_FREE.md](DC_INTERSECTION_FREE.md) | Intersection-free dual contouring (face-vertex fans) |
 | [FWN_OPEN_PROPAGATION_BOUND.md](FWN_OPEN_PROPAGATION_BOUND.md) | Certified order-3 / order-4 `FastWindingNumber` error bound (`B_signed3_split2`) and open-mesh sign propagation in `WindingNumberOctree` (`#2427`, PR #2712) |
 | [MESH_OFFSET_NARROW_BAND.md](MESH_OFFSET_NARROW_BAND.md) | Sparse band by hierarchical Lipschitz pruning for `MeshOffset` (#2624) |
-| [MESH_OFFSET_ALGORITHM.md](MESH_OFFSET_ALGORITHM.md) | High-level algorithm of `MeshOffset` and its dual contouring: phases, contracts, invariants, failure modes, decisions, open problems |
+| [MESH_OFFSET_ALGORITHM.md](MESH_OFFSET_ALGORITHM.md) | Short paper on `MeshOffset`: the problem, the steps, what is proven and what is not, limits, measured results |
+| [MESH_OFFSET_NOTES.md](MESH_OFFSET_NOTES.md) | For maintainers of `MeshOffset`: traps, dead ends and open items |
 | [MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md) | Distance-field enclosure proof for offset topology certification |
 | [CONTOUR_LOFT.md](CONTOUR_LOFT.md) | `ContourLoft` (stage 1) & `ContourLoftStack` (stage 2) specification |
 | [TUNNEL_DIGGER_GAME.md](TUNNEL_DIGGER_GAME.md) | Tunnel digger game idea: library search, dig-latency spike (native, browser AOT and interpreted; bits match), chunking plan and risks |
@@ -148,7 +155,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 
 | Document | Topic |
 |---|---|
-| [TET_MESHING.md](TET_MESHING.md) | Tetrahedral meshing (`MeshTetrahedralization`, `TetMeshWriter`, stages P1–P5) |
+| [TET_MESHING.md](TET_MESHING.md) | Short paper on `MeshTetrahedralization`: the problem, the steps, guarantees, limits, measured results |
+| [TET_MESHING_NOTES.md](TET_MESHING_NOTES.md) | For maintainers of tetrahedral meshing: traps, dead ends, old section numbers |
 | [TET_CDT_DESIGN.md](TET_CDT_DESIGN.md) | P4(c) design study (2026-12-13): input-conforming exact CDT after Diazzi et al. 2023, kernel gap, optional exact-resolve repair, quality after the CDT, cost, staged spike with stop rules (#2736) |
 | [TET_SURFACE_TOLERANCE.md](TET_SURFACE_TOLERANCE.md) | Tets of a simplified copy within a tolerance of the input, the wrap as fallback (`SurfaceTolerance`, opt-in, #2964): steps, limits, measurements |
 | [TET_KEEP_SURFACE.md](TET_KEEP_SURFACE.md) | Tet meshes that keep the input surface (`KeepInputSurface`, opt-in, #3297): steps, API, refusals, acceptance rule |
@@ -157,7 +165,11 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [QUAD_REMESHER_ALGORITHM.md](QUAD_REMESHER_ALGORITHM.md) | High-level algorithm of `QuadRemesher` (Q0–Q6: `CrossField`, `IntegrableFrames`, `PositionField`, extraction/repairs, `QuadFlowRepair`, `QuadHoleFill`, retry ladder, Thingi10K `#2535` limits) |
 | [QUAD_EXTRACTION_GUARANTEE.md](QUAD_EXTRACTION_GUARANTEE.md) | Quad extraction with a closure guarantee (#2338 R2): the embedded-graph invariant, a fallback extraction against a QEx-style integer-grid map extraction, upper bounds and recommendation (design, no code) |
 | [TMESH_BIMDF_QUAD.md](TMESH_BIMDF_QUAD.md) | Clean-room T-mesh / Bi-MDF pure-quad path (#2535, reflection Rank 1, papers only): staged architecture, `BiMdfQuantizer`, `TMeshTracer`, `TMeshQuadrangulator`, opt-in default-off API, kill rules, and 850-model Thingi10K census plan |
-| [GEODESICS.md](GEODESICS.md) | Geodesic distances with accuracy bounds (`PolyhedralGeodesicDistance`, exact oracle) |
+| [GEODESICS.md](GEODESICS.md) | Paper: geodesic distance on meshes (`PolyhedralGeodesicDistance`) |
+| [GEODESICS_PROOFS.md](GEODESICS_PROOFS.md) | The arguments behind the geodesic error bounds (A.1 to A.18) |
+| [GEODESICS_NOTES.md](GEODESICS_NOTES.md) | Geodesics: dead ends and traps |
+| [UV_ATLAS_ALGORITHM.md](UV_ATLAS_ALGORITHM.md) | Paper: how `UVAtlasGenerator` unwraps a mesh |
+| [UV_ATLAS_NOTES.md](UV_ATLAS_NOTES.md) | UV atlas: traps |
 | [FOLDOVER_FREE_MAPS.md](FOLDOVER_FREE_MAPS.md) | Fixed-boundary foldover-free UV untangling (`FoldoverFreeParameterization`) |
 | [ARAP_DEFORMATION.md](ARAP_DEFORMATION.md) | As-rigid-as-possible mesh deformation (`ArapMeshDeformer`) |
 | [BIHARMONIC_DEFORMATION.md](BIHARMONIC_DEFORMATION.md) | Biharmonic displacement deformation (`BiharmonicMeshDeformer`) |
@@ -193,6 +205,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [LIGNITE_MATERIAL_FLOW.md](LIGNITE_MATERIAL_FLOW.md) | Causal material flow of the lignite demo: belt buffers and interlocks, spoil kept in the spreader, availability, assay at the wheel (assumed values, `NON-CERTIFIED`) |
 | [LIGNITE_ANOMALY_TRACE.md](LIGNITE_ANOMALY_TRACE.md) | Per-machine trace and anomaly detectors for long lignite runs (headless Auto Mode as the UI runs it), pre-registered thresholds, canaries, weak points |
 | [LIGNITE_THREADING_ARCHITECTURE.md](LIGNITE_THREADING_ARCHITECTURE.md) | Lignite desktop threading: 60 Hz Ego kinematics on copy-on-write terrain snapshots, background route planning with fixed-order commit, sim-thread perf census and the slow-job fixes it found |
+| [LIGNITE_EGO_GODOT_NOTES.md](LIGNITE_EGO_GODOT_NOTES.md) | Lignite ego mode for a later Godot version: measured causes of the bad feel, engine-independent rules (speeds, dig rate, refusal reasons), what collisions need, what to do differently |
 | [LIGNITE_POINT_CLOUD_SURFACE.md](LIGNITE_POINT_CLOUD_SURFACE.md) | Lignite demo: scanned ground points to a closed solid with the alpha wrap and volumes from it; real NRW laser-scan runs, canary, frame and cost findings (#2959, #2965, #2969) |
 | [LIGNITE_SURFACE_TEXTURES.md](LIGNITE_SURFACE_TEXTURES.md) | Lignite demo: NRW aerial photos on untouched ground and CC0 triplanar material grain on strata, dug and dumped ground; sources, cost, limits |
 | [LIGNITE_DRIFT_RADAR.md](LIGNITE_DRIFT_RADAR.md) | Lignite demo surface change radar: 2022 `DGM1` vs 2025 `bDOM50` comparison with non-circular vegetation/building masking, robust quantiles, and compensated cut/fill volumes (#3133) |

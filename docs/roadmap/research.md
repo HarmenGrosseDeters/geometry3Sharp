@@ -407,7 +407,7 @@ Problems where the library already has a head start and that could be researched
   a conservative distance bound shows that a rounding move hits nothing nearby, so the exact check only runs where
   the ball is too small (the same pattern culls hot-pixel tests in 2D snap rounding and candidate pairs in the
   booleans). Monte Carlo stays a verification tool (as in the volume check), not a construction.
-  Correction (cross-field report #368, `[docs/research/CROSS_FIELD_GEOMETRY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CROSS_FIELD_GEOMETRY.md)`): a point returned by a closest-point
+  Correction (cross-field report #368, [`docs/research/CROSS_FIELD_GEOMETRY.md`](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CROSS_FIELD_GEOMETRY.md)): a point returned by a closest-point
   query only gives an *upper* distance bound; an empty ball needs a *lower* one, from a completed certified BVH search
   (conservative bounds on every unvisited node), and it must contain the whole moved primitive plus the motion of both
   sides (L > r + Δa + Δb). The report's idea 1 (a clearance certificate reused until the movement budget is spent,

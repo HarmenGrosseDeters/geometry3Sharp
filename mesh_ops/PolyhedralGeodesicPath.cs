@@ -51,7 +51,7 @@ namespace g3
         /// <summary> the distance of the target from the sources: Distance[v] of the run for a vertex, for a point in a triangle the smallest length of a straight segment
         /// from the point to a window of the triangle's edges or to a corner plus the corner's distance; NaN if there is no distance </summary>
         public double Distance { get; internal set; } = double.NaN;
-        /// <summary> the sum of the lengths of the segments between consecutive Points (in 3D); equals Distance up to the tolerance of the class (see the docs of the class and GEODESICS.md A.8); 0 unless Status is Ok </summary>
+        /// <summary> the sum of the lengths of the segments between consecutive Points (in 3D); equals Distance up to the tolerance of the class (see the docs of the class and GEODESICS_PROOFS.md A.8); 0 unless Status is Ok </summary>
         public double Length { get; internal set; }
         public List<SurfacePathPoint> Points { get; internal set; } = new List<SurfacePathPoint>();
         public List<int> Faces { get; internal set; } = new List<int>();
@@ -66,7 +66,7 @@ namespace g3
         /// The shortest path from the nearest source to the vertex <paramref name="targetVertex"/> (the vertex of the last <see cref="Compute"/>): backtracing through the
         /// windows (Mitchell, Mount and Papadimitriou 1987; Surazhsky et al. 2005): the run records at every vertex how its distance arose (the window and the unfolded
         /// image of its origin, or the edge from a pseudo-source), and the path is the straight line to that image, unfolded back across the triangles it crosses until it reaches
-        /// a vertex (a pseudo-source or a source), where it continues with that vertex's record. Valid until the next Compute; the mesh must not change in between. Only reads the instance: calls may run concurrently with each other, not with Compute. Assumes no edge much shorter than 1e-7 of the extent (GEODESICS.md A.8).
+        /// a vertex (a pseudo-source or a source), where it continues with that vertex's record. Valid until the next Compute; the mesh must not change in between. Only reads the instance: calls may run concurrently with each other, not with Compute. Assumes no edge much shorter than 1e-7 of the extent (GEODESICS_PROOFS.md A.8).
         /// Costs memory: 32 bytes per vertex are kept during Compute for this, and the run's windows stay in memory after it.
         /// </summary>
         public PolyhedralGeodesicPath TracePath(int targetVertex)
@@ -288,7 +288,7 @@ namespace g3
             }
         }
 
-        // The error of a distance that is too short is at most the length of any path on the surface less the distance (GEODESICS.md A.15, #3492). Next to a needle a window's Xi holds
+        // The error of a distance that is too short is at most the length of any path on the surface less the distance (GEODESICS_PROOFS.md A.15, #3492). Next to a needle a window's Xi holds
         // the detour of its whole opened interval, although the vertex it reaches is hit by a real ray. So where xiV is large, the path to the vertex is traced back to the next
         // vertex, whose own bound is known (ascending distances), and its length bounds the true distance. A trace that fails changes nothing. An edge bounds both errors: the true
         // distances of its ends differ by at most its length
