@@ -369,6 +369,12 @@ namespace g3
                     goto skip_to_end;
                 }
             }
+            // (a whole part on the other side of the surface leaves no crossing)
+            if (partOfTri != null && (collapse_jumps_part(a, b, vNewPos) || (twinEdge >= 0 && collapse_jumps_part(ta, tb, vNewPos)))) {
+                PartJumpsRefused++;
+                retVal = ProcessResult.Ignored_CreatesIntersection;
+                goto skip_to_end;
+            }
             // (last: the most expensive check)
             bool twoSided = two_sided_active;
             if (twoSided && reverseCoverage.Check(mesh, a, b, t0, t1, vNewPos, MaxDeviationDepth) == false) {
@@ -444,6 +450,11 @@ namespace g3
                         if (touchLocalGrid) update_triangle_grid_local(iKeep, -1);
                     } else
                         update_triangle_grid(iKeep);
+                }
+                if (partOfTri != null) {
+                    update_parts(iKeep, t0, t1);
+                    if (twinEdge >= 0)
+                        update_parts(pairKeep2, tT0, tT1);
                 }
                 if (constraints != null) {
                     constraints.ClearEdgeConstraint(edgeID);

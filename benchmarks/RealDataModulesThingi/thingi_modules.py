@@ -19,8 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SEED = 20261212
 DEFAULT_MODULES = ("geodesic", "arap", "biharmonic", "holefill", "tpms")   # (the default of plan; the second set is asked for by name)
-MODULES = DEFAULT_MODULES + ("remesh", "remesh_ext", "reduce_ext", "contour", "slice2d", "repair", "alphawrap_frame", "sweep", "sweep_planes", "convex")   # (repair: the scanned-sets workflow, scanned_sets.py)
-MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000, "remesh": 150000, "remesh_ext": 150000, "reduce_ext": 150000, "contour": 60000, "slice2d": 200000, "repair": 200000, "alphawrap_frame": 20000, "sweep": 15000, "sweep_planes": 15000, "convex": 15000}
+MODULES = DEFAULT_MODULES + ("remesh", "remesh_ext", "reduce_ext", "contour", "slice2d", "repair", "alphawrap_frame", "sweep", "sweep_planes", "convex", "reduce_parts")   # (repair: the scanned-sets workflow, scanned_sets.py)
+MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000, "remesh": 150000, "remesh_ext": 150000, "reduce_ext": 150000, "contour": 60000, "slice2d": 200000, "repair": 200000, "alphawrap_frame": 20000, "sweep": 15000, "sweep_planes": 15000, "convex": 15000, "reduce_parts": 60000}
 DEFAULT_MAX_TRIS = 60000
 
 def seeded(ids, seed):
@@ -99,7 +99,7 @@ def load_rows(paths):
 def case_env(module):
     """the remesh module is a timing measurement: without tiered compilation the first run of a process is not slower than the later ones (it ran the first mode at tier 0, run 49140476691)"""
     env = dict(os.environ)
-    if module in ("remesh", "remesh_ext", "reduce_ext"):
+    if module in ("remesh", "remesh_ext", "reduce_ext", "reduce_parts"):
         env["DOTNET_TieredCompilation"] = "0"
     return env
 
@@ -163,6 +163,7 @@ METRICS = {
     "convex": [r"convex_ms", r"hulls"],
     "sweep_planes": [r"sweep_ms", r"tris_out", r"vol_ratio", r"contacts"],
     "sweep": [r"sweep_ms", r"tris_out", r"vol_ratio", r"cancelled_pairs", r"contacts"],
+    "reduce_parts": [r"parts", r"nested", r"runs", r"wrong_old", r"wrong_new", r"changed", r"jumps_refused", r"time_factor", r"old_ms", r"new_ms"],
 }
 
 def summary(paths):

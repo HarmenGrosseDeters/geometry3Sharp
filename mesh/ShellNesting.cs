@@ -158,20 +158,33 @@ namespace g3
             {
                 Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
                 shell.GetTriVertices(t, ref a, ref b, ref c);
-                int s = side(ref a, ref b);
-                if (side(ref b, ref c) != s || side(ref c, ref a) != s)
-                    return;
-                // (seen from +x the triangle turns by s, so its normal points to s x)
-                if (s * ExactPredicates.Orient3d(a, b, c, p) < 0)
-                    winding += s;
+                RayCrossing(ref a, ref b, ref c, ref p, out int crossing);
+                winding += crossing;
             }
+        }
 
-            // the side of the edge u v in the yz plane on which the moved p lies (0 only for u and v at the same point there)
-            int side(ref Vector3d u, ref Vector3d v)
-            {
-                int s = ExactPredicates.Orient2d(new Vector2d(u.y, u.z), new Vector2d(v.y, v.z), new Vector2d(p.y, p.z));
-                return s != 0 ? s : v.z != u.z ? (v.z < u.z ? 1 : -1) : v.y.CompareTo(u.y);
-            }
+        /// <summary>
+        /// The signed crossing (0, 1 or -1) of the ray from p in +x with the triangle a b c, exact; a ray through an edge or a vertex counts as the one from a
+        /// point moved by (0, e, e^2) with e > 0 as small as needed. True: that ray starts on the triangle (p lies on it), the crossing is 0 then
+        /// </summary>
+        internal static bool RayCrossing(ref Vector3d a, ref Vector3d b, ref Vector3d c, ref Vector3d p, out int crossing)
+        {
+            crossing = 0;
+            int s = side(ref a, ref b, ref p);
+            if (s == 0 || side(ref b, ref c, ref p) != s || side(ref c, ref a, ref p) != s)
+                return false;
+            // (seen from +x the triangle turns by s, so its normal points to s x)
+            int o = s * ExactPredicates.Orient3d(a, b, c, p);
+            if (o < 0)
+                crossing = s;
+            return o == 0;
+        }
+
+        // the side of the edge u v in the yz plane on which the moved p lies (0 only for u and v at the same point there)
+        static int side(ref Vector3d u, ref Vector3d v, ref Vector3d p)
+        {
+            int s = ExactPredicates.Orient2d(new Vector2d(u.y, u.z), new Vector2d(v.y, v.z), new Vector2d(p.y, p.z));
+            return s != 0 ? s : v.z != u.z ? (v.z < u.z ? 1 : -1) : v.y.CompareTo(u.y);
         }
 
         static bool is_closed(DMesh3 mesh, int[] triangles)

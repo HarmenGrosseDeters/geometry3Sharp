@@ -38,6 +38,7 @@ namespace g3
             List<Index3i> newIds = siNewIds;
             List<Triangle3d> newTris = siNewTris;
             newIds.Clear(); newTris.Clear();
+            bool allNew = a2 < 0;
             foreach (int tid in gridRingTris) {
                 Index3i t = mesh.GetTriangle(tid);
                 bool hasA = t.a == a || t.b == a || t.c == a, hasB = t.a == b || t.b == b || t.c == b;
@@ -49,7 +50,7 @@ namespace g3
                     else if (a2 >= 0 && (nt[k] == a2 || nt[k] == b2)) nt[k] = vKeep2;
                 Triangle3d tri = new Triangle3d(
                     nt.a == vKeep || nt.a == vKeep2 ? newPos : mesh.GetVertex(nt.a), nt.b == vKeep || nt.b == vKeep2 ? newPos : mesh.GetVertex(nt.b), nt.c == vKeep || nt.c == vKeep2 ? newPos : mesh.GetVertex(nt.c));
-                if (is_finite(ref tri) == false || ExactTriangleIntersection.IsDegenerate(ref tri)) continue;
+                if (is_finite(ref tri) == false || ExactTriangleIntersection.IsDegenerate(ref tri)) { allNew = false; continue; }
                 newIds.Add(pair_ids(nt)); newTris.Add(tri);
             }
             if (KeepClearOf != null && collapse_meets_obstacle(a, b, newPos, newTris))
@@ -87,6 +88,8 @@ namespace g3
             siHit = false;
             if (siCandidate == null) siCandidate = si_candidate;
             triangleGrid.Query(union, siCandidate);
+            newRingBox = union;
+            newRingBoxValid = allNew && siHit == false;     // (collapse_jumps_part comes next)
             return siHit;
         }
 

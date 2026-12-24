@@ -141,6 +141,7 @@ namespace g3
             configure?.Invoke(pass1);
             if (cancelF != null && pass1.Progress == null) pass1.Progress = new ProgressCancel(cancelF);
             pass1.RecordCollapseLog = true;
+            pass1.KeepPartSides = true;     // (a jumped part leaves no crossing for the test below)
             if (pass1.KeepClearOf != null) {
                 pass1.PreventSelfIntersections = true;
                 pass1.LocalizedSelfIntersectionVertices = new bool[0];
