@@ -50,6 +50,18 @@ public class OpenSpaceTests
                 DMesh3 plate = Box(new Vector3d(0, 0, -1), new Vector3d(30, 30, 1), 30, (c, n) => n.z > 0.9 && Math.Abs(c.x - 15) < 1 && Math.Abs(c.y - 1) < 1);
                 MeshEditor.Append(plate, Box(new Vector3d(0, 0, 10), half, 10, (c, n) => n.z > 0.9));
                 return plate;
+            case "small box with a hole in an open box, reversed":
+            case "small box with a hole in an open box, half its faces turned":    // the winding numbers of the file alone take its inside for empty
+                DMesh3 small = Box(Vector3d.Zero, 4 * Vector3d.One, 8, (c, n) => n.z > 0.9 && Math.Abs(c.x) < 1 && Math.Abs(c.y) < 1);
+                DMesh3 inside = new();
+                foreach (int t in small.TriangleIndices())     // (as loose triangles, or two neighbours could not face both ways)
+                {
+                    Index3i f = small.GetTriangle(t);
+                    bool turn = name.EndsWith("reversed") || t % 2 == 0;
+                    int a = inside.AppendVertex(small.GetVertex(f.a)), b = inside.AppendVertex(small.GetVertex(f.b)), c = inside.AppendVertex(small.GetVertex(f.c));
+                    inside.AppendTriangle(a, turn ? c : b, turn ? b : c);
+                }
+                return Beside(Shape("no bottom"), new DMesh3(inside, true), 0);
             default: throw new ArgumentException(name);
         }
     }
@@ -78,6 +90,8 @@ public class OpenSpaceTests
     [InlineData("open box, closed box", "kept")]
     [InlineData("open box, head behind a neck", "hollow")]
     [InlineData("open box on a plate", "hollow")]
+    [InlineData("small box with a hole in an open box, reversed", "hollow")]
+    [InlineData("small box with a hole in an open box, half its faces turned", "hollow")]
     [InlineData("no bottom", "kept")]
     [InlineData("tube", "kept")]
     [InlineData("hole", "hollow")]
