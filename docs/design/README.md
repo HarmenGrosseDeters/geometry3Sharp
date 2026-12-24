@@ -59,7 +59,6 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [IMPRINT_SLIVER_CLEANUP.md](IMPRINT_SLIVER_CLEANUP.md) | Imprint sliver cleanup at near contact |
 | [INSIDE_OUTSIDE_OPEN_INPUTS.md](INSIDE_OUTSIDE_OPEN_INPUTS.md) | Inside/outside classification for open and broken inputs |
 | [LEVY_CLASSIFICATION.md](LEVY_CLASSIFICATION.md) | Lévy-style propagation classification (phase 1) |
-| [LEVY_CLASSIFICATION_HANDOVER.md](LEVY_CLASSIFICATION_HANDOVER.md) | Historical handover for propagation classification |
 | [LEVY_CLASSIFICATION_LITERATURE.md](LEVY_CLASSIFICATION_LITERATURE.md) | Literature and prior-art notes for mesh-boolean classification |
 | [LEVY_CLASSIFICATION_WINDING2026.md](LEVY_CLASSIFICATION_WINDING2026.md) | Generalized winding numbers (Antipodal method & FEWN) |
 | [SAFE_ROUNDING.md](SAFE_ROUNDING.md) | `SafeRounding`: guarantees, degenerate inputs, and snap-rounding comparison |
@@ -105,7 +104,6 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [REDUCER_REMESHER_ALGORITHM.md](REDUCER_REMESHER_ALGORITHM.md) | Reducer and Remesher algorithms by phase: contracts, invariants, pseudocode, SI guard, failure modes, decisions, measured shares |
 | [REDUCER_REMESHER_20.md](REDUCER_REMESHER_20.md) | Reducer / Remesher 2.0 baseline and target proposal |
 | [REDUCER_SPECULATIVE_CERTIFICATION.md](REDUCER_SPECULATIVE_CERTIFICATION.md) | Speculative parallel `MaxDeviation` certification study (closed) |
-| [PARTITIONED_REDUCTION_HANDOVER.md](PARTITIONED_REDUCTION_HANDOVER.md) | Historical handover for `PartitionedReducer` |
 | [CERTIFIED_REMESHING.md](CERTIFIED_REMESHING.md) | Certified surface remeshing by restricted Delaunay refinement (study) |
 | [REMESHER_CREASE_SLIVERS.md](REMESHER_CREASE_SLIVERS.md) | Upper bounds for remesher crease slivers |
 | [REMESH_QUALITY_PASS.md](REMESH_QUALITY_PASS.md) | Worst-first remesh quality post-pass (`RemeshQualityPass`): operations, certificates (band, crease band, two-sided coverage), measurements and limits |
@@ -238,9 +236,6 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [BOX3_EXACT_FILTER.md](BOX3_EXACT_FILTER.md) | Exact line, ray and segment against box: the certified double filter, its error bounds and the exact route |
 | [QA20_INVENTORY.md](QA20_INVENTORY.md) | Historical QA 2.0 tools × areas inventory |
 | [QA20_STATUS.md](QA20_STATUS.md) | Historical QA 2.0 rollout status |
-| [RESEARCH_GATES_2026_11_03.md](RESEARCH_GATES_2026_11_03.md) | Historical effort gates for research items 1–3 |
-| [SLOW_TESTS_TRIAGE.md](SLOW_TESTS_TRIAGE.md) | Historical triage of slow tests (> 5 s) |
-| [TEST_IMPACT_ANALYSIS.md](TEST_IMPACT_ANALYSIS.md) | Historical PR CI test-impact study |
 | [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, boxes aligned to the mesh for tilted long thin triangles, measurements |
 | [LIGNITE_EXACT_DIG.md](LIGNITE_EXACT_DIG.md) | Exact Boolean digging in the lignite demo: chunk solids as the truth, why seams stay identical (no per-chunk repair of seam vertices, resync after grid edits), column booking, cost by chunk size (#2838) |
 | [LIGNITE_SURVEY_RECONCILIATION.md](LIGNITE_SURVEY_RECONCILIATION.md) | Survey reconciliation of the lignite demo: as-mined chunk solids against planned strips by exact Boolean, over/under-excavation per bench, checks, real-data result (#2958) |

@@ -483,3 +483,10 @@ rule, case-list parsing, runner on stub commands) run in the PR tier without net
 Lever A/B (manual): `.github/workflows/benchmark-ab.yml` (`workflow_dispatch` only, no data pushed) builds `BooleanComparison` at two refs and runs
 `profile` on listed Thingi ids alternately (AB, BA, AB, ...) in one job on one runner, so runner speed cancels; with `switch` (`profile --ab <name>`) both sides run interleaved in one process. It prints medians, the B/A ratio and
 the result hashes; a case counts as a regression only if the ratio is above 1.02 and the ranges do not overlap, and a hash difference fails the run.
+
+## Test impact analysis (studied, not built)
+
+Running only the tests whose coverage touches a change was studied on 2026-11-13
+([study](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/design/TEST_IMPACT_ANALYSIS.md)). Owner decisions of that day: a miss that the master or nightly run
+catches is acceptable; measure first; 10 % of PRs run in full, at most 1 miss per 50 merges; 20 merges in shadow mode
+before anything gates; `linux` only. Nothing is built until a measurement on master data shows a saving worth having.
