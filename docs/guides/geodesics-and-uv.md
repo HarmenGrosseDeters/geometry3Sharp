@@ -155,6 +155,8 @@ if (cut.Compute())
 
 `Auto` abandons the cone attempt of a component once 12 cones are placed and the largest log scale factor is still above 6 * `MaxConeScaleFactor`, because the cones would not reach the limits within `MaxCones`; set `ConeEarlyStop = false` to run every attempt to its end. `ConeAttempts` lists each attempt (cones, trace of the scale factor, accepted, stopped early).
 
+**Large parts (50,000 triangles or more):** `Auto` computes the first segmentation beside the cone attempt, on one more processor, with the same atlas. A part of 370,000 triangles whose cone attempt is rejected takes about 35 s on 4 cores (57 s one after the other). Most of it is the segmentation; the cone placement solves a new sparse system for every cone, and whether it is rejected is only known from those solves. Set `Method = Charts` to skip the attempt where the surface is known not to flatten with a few cones. Parts that end over the distortion limits can take minutes.
+
 ---
 
 ## Single-Chart Parameterization & Fixed-Boundary Untangling
