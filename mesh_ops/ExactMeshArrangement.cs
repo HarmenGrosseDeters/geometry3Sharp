@@ -1385,6 +1385,7 @@ namespace g3
             ulong[] crossMask = (TrackCrossMeshTouch && Meshes.Count <= 64) ? new ulong[Triangles.Count] : null;
             crossMeshMask = crossMask;
             var pairs = new List<long>();
+            cornerContactPairs = 0;
             int self = 0;
             bool[] extraNeeded = null;
             List<Index2i> extraPoints = null;
@@ -1449,18 +1450,21 @@ namespace g3
                     for (int p = p0; p < p1; ++p)
                         offsets[p - p0 + 1] = offsets[p - p0] + MeshTriangles[meshPairs[p].a].Count;
                     var found = new List<long>[offsets[p1 - p0]];
+                    var dropped = new long[found.Length];
                     gParallel.ForRange(found.Length, () => new List<int>(), (j, hits) => {
                         int p = Array.BinarySearch(offsets, j);
                         if (p < 0)      // (the offsets increase strictly: every pair has triangles of its first mesh)
                             p = ~p - 1;
                         int ma = meshPairs[p0 + p].a, mb = meshPairs[p0 + p].b, ka = j - offsets[p];
-                        int s = candidates(ma, ka, mb, boxes[ma][ka], trees[mb], hits, useTighterBv, ref found[j]);
+                        int s = candidates(ma, ka, mb, boxes[ma][ka], trees[mb], hits, useTighterBv, ref found[j], ref dropped[j]);
                         if (s > 0)
                             System.Threading.Interlocked.Add(ref self, s);
                     });
                     foreach (var list in found)
                         if (list != null)
                             pairs.AddRange(list);
+                    foreach (long d in dropped)
+                        cornerContactPairs += d;
                 }
                 if (SelfIntersections) {
                     if (SelfJoin)
@@ -1553,6 +1557,8 @@ namespace g3
             });
             if (has_covers)
                 cut_coplanar_lines();
+            if (Cancellation.IsCancellationRequested == false)
+                IntersectingPairs = clamped(IntersectingPairs + cornerContactPairs);
             if (Cancellation.IsCancellationRequested == false) {
                 if (extraPoints != null)
                     foreach (Index2i ep in extraPoints)
@@ -1589,7 +1595,7 @@ namespace g3
                 }
             }
             clock.Lap("intersections.intersect");
-            CandidatePairs = pairs.Count;
+            CandidatePairs = clamped(pairs.Count + cornerContactPairs);
             if (KeepCandidatePairs) {
                 CandidatePairList = new List<long>(pairs);
                 NeededList = new List<int>();
@@ -1869,6 +1875,39 @@ namespace g3
             }
             return zero ? 0 : (side != 0) ? 1 : -1;
         }
+
+        // pairs of two meshes that meet in a common corner and nowhere else (#3669). Where two solids touch at a vertex with n and m
+        // triangles there are n * m of them, so they are counted and not kept as candidate pairs
+        long cornerContactPairs;
+
+        /// <summary> for tests: false keeps those pairs as candidate pairs </summary>
+        internal bool DropCornerContactPairs = true;
+        /// <summary> for tests: the pairs of the last Compute() that were not kept </summary>
+        internal long CornerContactPairs { get { return cornerContactPairs; } }
+
+        /// <summary>
+        /// true if the triangles ti and ui, of two meshes and neither degenerate, meet exactly in one corner of both (the same point id):
+        /// the two other corners of one lie strictly on one side of the other's plane, so that it meets that plane in the corner alone,
+        /// which the other holds. Of what intersect() does with such a pair only the count matters: the common corner as a point of each
+        /// triangle is removed again (prepare_touched), and the other mesh is marked as touching by the shared corner itself (Compute)
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        bool drop_corner_contact(int ti, int ui)
+        {
+            // (with covers, intersect() looks at covered cells and points)
+            if (has_covers || DropCornerContactPairs == false)
+                return false;
+            InputTriangle T = Triangles[ti], U = Triangles[ui];
+            int shared = 0;
+            for (int a = 0; a < 3; ++a)
+                for (int b = 0; b < 3; ++b)
+                    if (T.Corners[a] == U.Corners[b])
+                        shared++;
+            // (two shared corners: the pair can meet along the edge, which is recorded as a segment and as partners)
+            return shared == 1 && (one_side_except_shared(T, U) > 0 || one_side_except_shared(U, T) > 0);
+        }
+
+        static int clamped(long count) { return count < int.MaxValue ? (int)count : int.MaxValue; }
 
         [MethodImpl(JitHints.Optimize)]
         static AxisAlignedBox3d triangle_box(InputTriangle t)
