@@ -194,8 +194,9 @@ The search can take thin strips off the edge first when none of its plans of thr
 solved plans only. One of the last 150 models (227616) gets 11 hulls that way, 4 before. Applying the rule to every plan gave that model 5 hulls,
 but of 300 random models 5 others got more hulls, 7 fewer, and one was no longer solved (#3130), so the rule stays as it is.
 A chain of 42 linked parts (one of 153 random Thingi10K models) needs about 190 hulls and is refused with the default `MaxHulls` of 64.
-Chain mail of 32 frames (90980) and a tank track of 48 links (91013) are refused too, and a larger limit does not help: with `MaxHulls` 256 hulls
-still overlap when the overlap step ends.
+Chain mail of 32 frames (90980) is refused for the same reason: it succeeds with `MaxHulls` 400 (331 hulls), but not with 256. A tank track of 48 links
+(91013) is refused with 256 too. The overlap step looks at one pair at a time, and each cut of a link makes new overlaps with its other neighbours:
+512 pieces still have about 80 overlapping pairs. Choosing the cut with the fewest overlaps over all neighbours did not solve it and lost 85152 (#3130).
 Two wheels with spokes (178226, 702414) are refused for another reason: the search finds 67 and 104 hulls with a larger limit, where cuts by hand
 suggest about 25 to 40 for the first. Cuts through the axis at fixed angles helped or hurt depending on the number of angles (#3130).
 
