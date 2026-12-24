@@ -278,6 +278,10 @@ public sealed class Stage2Record
     [JsonPropertyName("printable_flat_cap")]
     public bool? PrintableFlatCap { get; set; }
 
+    // refused only for lost surface, and all of that was hidden inside (WrapCorrection.OnlyHiddenIsGone); absent for every other reason
+    [JsonPropertyName("printable_hidden_gone")]
+    public bool? PrintableHiddenGone { get; set; }
+
     // how much of the file's solid is empty in the skin (LostVolume); only for a skin that passed, no part of its verdict
     [JsonPropertyName("wrapped_volume")]
     public LostVolumeRow? WrappedVolume { get; set; }
