@@ -3499,7 +3499,7 @@ namespace g3
         // the box neighbours the evaluations are charged for (#2478 lever 2): per query of an added triangle, those the edit does not
         // remove and the star filter does not take (the box-tree path also counts the taken ones); the old side counts none
         long enumeratedNeighbours;
-        // the effort counted against the budget (#2380, owner 2026-12-07: option (b2) of docs/design/ROUNDING_HUB_STARS.md): the
+        // the effort counted against the budget (#2380, owner 2026-12-07: option (b2), see the design note in PR #2378): the
         // exact pair tests the evaluations made (ExactPairTests, without the tests of CheckOnThisThread) plus the box neighbours
         // they enumerated divided by NeighbourWeight. Before #2380 every enumerated neighbour counted as one pair test; most are
         // not tested since the partner lists and the star filters (O2, O3a, O3c), and the fan caps of #1630 reached the budget
@@ -3935,7 +3935,7 @@ namespace g3
                         throw new InvalidOperationException("MeshRoundingRepair: the star test took an intersecting pair of added triangles");
         }
 
-        // The star filter of the new side (#1630, O3a; docs/design/ROUNDING_HUB_STARS.md): an added triangle t and a current
+        // The star filter of the new side (#1630, O3a; design note in PR #2378): an added triangle t and a current
         // triangle u that share exactly one vertex id h, a hub (at least MeshRepairMetrics.HubDegree edges), meet beyond h only if
         // their azimuth ranges around an axis through h overlap (MeshStarIntersections, #2230: the ranges are widened by their
         // error bound, so there is no false negative, for any fixed axis). Sharing the id h, they share it canonically, which is
