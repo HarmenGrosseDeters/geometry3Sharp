@@ -683,20 +683,37 @@ namespace g3
         /// mesh: an open mesh is taken (AllowOpenMeshes is set here; its solid is where the generalized winding number is above 1/2,
         /// and the result is then generally open). Returns null if Compute() fails.
         /// The result is not guaranteed to be clean: where the rounding to doubles cannot remove a defect within its bound, it
-        /// stays, and this method does not say so. To know, check the result (MeshRobustRepair.NotCleanReason) or use an instance
-        /// and read RoundingClean, or set StrictRounding there.
+        /// stays, and this method does not say so. To know, use Resolve(mesh, out run) and read
+        /// run.RoundingClean, or use an instance with StrictRounding.
         /// </summary>
         public static DMesh3 Resolve(DMesh3 mesh)
         {
             return Resolve(mesh, true);
         }
 
+        /// <summary>
+        /// as Resolve(mesh), and hands out the run that made the result: run.RoundingClean says whether the rounding to doubles
+        /// left self-intersections or degenerate triangles (false: run.Rounding.NotCleanReason names them), and where null is
+        /// returned run.Error says why. RoundingClean does not ask whether the result is closed or has any triangle (an open
+        /// mesh gives an open result, a box turned inside out an empty one): MeshRobustRepair.NotCleanReason(result) checks that
+        /// </summary>
+        public static DMesh3 Resolve(DMesh3 mesh, out ExactMeshBoolean run)
+        {
+            run = resolve_operation(mesh, true);
+            return run.Compute() ? run.Result : null;
+        }
+
+        // (a repair of one mesh: an inconsistently oriented one is oriented by area, as before #1210)
+        static ExactMeshBoolean resolve_operation(DMesh3 mesh, bool safeRounding)
+        {
+            return new ExactMeshBoolean(mesh, new DMesh3(), Operations.Union) { SafeRounding = safeRounding, Orientation = OrientationModes.AreaMajority, AllowOpenMeshes = true };
+        }
+
         /// <summary> as Resolve(mesh), with SafeRounding of the result if safeRounding </summary>
         [MethodImpl(JitHints.Optimize)]
         public static DMesh3 Resolve(DMesh3 mesh, bool safeRounding)
         {
-            // (a repair of one mesh: an inconsistently oriented one is oriented by area, as before #1210)
-            var op = new ExactMeshBoolean(mesh, new DMesh3(), Operations.Union) { SafeRounding = safeRounding, Orientation = OrientationModes.AreaMajority, AllowOpenMeshes = true };
+            ExactMeshBoolean op = resolve_operation(mesh, safeRounding);
             return op.Compute() ? op.Result : null;
         }
 
