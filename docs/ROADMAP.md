@@ -68,7 +68,7 @@ Status of the bullets below: they were last rewritten on 2026-12-08, and later m
 
 ## Open decisions (owner)
 
-Checked on **2026-12-08**. The decisions below are the ones the coordinator has put to the owner, with the question; the week plan ([plans/week-2026-12-08.md](plans/week-2026-12-08.md) section 3) lists when each becomes ready.
+Checked on **2026-12-08**. The decisions below are the ones the coordinator has put to the owner, with the question; the week plan ([plans/week-2026-12-08.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/plans/week-2026-12-08.md) section 3) lists when each becomes ready.
 
 - **Branch deletion (decided, owner action pending; [plan #1252](plans/platform-delete-merged-branches.md)):** the coordinator lists merged/superseded remote branches and the owner deletes them (owner 2026-11-17; sessions cannot delete branches; `runs/*` data branches stay).
 - **Exact pipeline review ideas (`#2153`):** items 8-11 (rigid patch translation (`#2148` is merged), exact-coordinate chaining, small-cell agglomeration, Steiner-free tet export) are parked pending owner go / caller demand.
@@ -100,7 +100,7 @@ Standing rules (not pending): a Phase 5 item that is not small goes to the owner
   - **Lightweight part:** a procedural bracket shelled by an inward mitered offset, a TPMS lattice infill, exact booleans, a tet mesh for FEM, a quad remesh for CAD export and a reduced preview.
 - Tutorial series "then and now" (idea, owner 2026-12-09): our own tutorials in `docs/guides/tutorials/` on the topics of the upstream gradientspace g3Sharp posts (mesh creation and spatial queries, simplification, merging meshes with signed distance fields, voxels and winding numbers, `DMesh3`, implicit modelling, remeshing with constraints, point sets with fast winding numbers). Each runs the same input through the old and the new route (eg the SDF merge against exact booleans) with measured differences; own text and compiled examples, links to the originals, no copied text.
 - Game example (idea, owner 2026-12-09): a small "tunnel digger" in the browser demo stack (`demos/G3Demos`, Blazor WebAssembly + three.js): digging by boolean subtraction, lined tunnels (offset), a navigation mesh from 2D CDT, runtime LOD (`Reducer`). Measures what runs interactively in WebAssembly (AOT on/off, single-threaded) and whether results match the desktop bit for bit. A Unity integration example (`G3_USING_UNITY`) is a possible follow-up. Design note and dig-latency spike (2026-12-10, bits match native in the browser; whole-world digs need chunking): [TUNNEL_DIGGER_GAME.md](design/TUNNEL_DIGGER_GAME.md).
-- Game idea (owner 2026-12-12, not scheduled): a turn-based tactics prototype where exact booleans change the level (cut, add, combine, with elements such as freeze, flood and melt). Entry in [the open work plan](plans/open-work-plan-2026-12-12.md) section 12.6.
+- Game idea (owner 2026-12-12, not scheduled): a turn-based tactics prototype where exact booleans change the level (cut, add, combine, with elements such as freeze, flood and melt). Entry in [the open work plan](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/plans/open-work-plan-2026-12-12.md) section 12.6.
 - Hard open problems, Phase 5 research candidates, Z3 SMT checks, and unread permissive sources: [research.md](roadmap/research.md), [sources-surveys.md](roadmap/sources-surveys.md), [hotspots.md](roadmap/hotspots.md).
 
 ## Done

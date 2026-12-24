@@ -1,5 +1,5 @@
 #!/bin/bash
-# The local alpha (docs/design/TET_MESHING.md section 17.13) against uniform alpha on the 40-mesh subset (thingi-subset-ids.txt; meshes are fetched at run time
+# The local alpha (docs/design/TET_MESHING.md) against uniform alpha on the 40-mesh subset (thingi-subset-ids.txt; meshes are fetched at run time
 # from the Hugging Face mirror of Thingi10K, deleted after use, never committed). One process at a time, all configurations of a mesh on the same machine.
 # Usage: run_local_alpha.sh <TetMeshBenchmark dll> <mesh dir> <out csv> [max triangles-MB]
 # Rows: config,<refine row of TetMeshBenchmark>. Configurations: u40 u80 u160 (uniform RelativeAlpha), d250p1 / d250p2 / d150p1 (RelativeAlpha 40,

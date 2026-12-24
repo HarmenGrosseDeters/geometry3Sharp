@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summary and go / no-go of the tet-meshing runner sample (docs/design/TET_MESHING.md section 17.5, stage P1).
+"""Summary and go / no-go of the tet-meshing runner sample (docs/design/TET_MESHING.md, stage P1).
 
 Usage: summarize_sample.py <dir> [base_alpha=20] [candidate alphas, coarsest first; default 40 80]
 Reads <dir>/a<alpha>.csv (rows of `TetMeshBenchmark refine`, no header; failure rows <id>.stl,<time>,1,<STATUS>) and prints Markdown:
@@ -16,7 +16,7 @@ COLS = ("name,time_s,threads,tets,vertices,neg_tets,zero_tets,inverted,valid,bou
 
 GE10_SHARE = 0.99       # criterion 1: every tet >= 10 degrees on >= 99 % of the candidate's Success meshes
 DEV_RATIO = 0.85        # criterion 2: median over meshes of the per-mesh ratio candidate / base of dev_in_max_rel
-OWNER_BAND = 0.80       # criterion 2 between 0.80 and 0.85: passes, but the owner decides (17.5)
+OWNER_BAND = 0.80       # criterion 2 between 0.80 and 0.85: passes, but the owner decides
 TIME_RATIO = 2.0        # criterion 3: median time <= 2x the base's median time over the same meshes
 SLOW_S = 20.0           # criterion 3: a mesh above 20 s whose input has fewer than 1M triangles is a no-go
 BIG_TRIS = 1_000_000
@@ -85,7 +85,7 @@ def judge(alpha, cand, base):
     if not dr <= DEV_RATIO:
         fail.append("2")
     elif dr > OWNER_BAND:
-        lines.append(f"  - within {OWNER_BAND}-{DEV_RATIO}: the go goes to the owner with both candidates' rows (17.5)")
+        lines.append(f"  - within {OWNER_BAND}-{DEV_RATIO}: the go goes to the owner with both candidates' rows")
     tc, tb = med([float(cand[n]["time_s"]) for n in common]), med([float(base[n]["time_s"]) for n in common])
     lines.append(f"- criterion 3: median time {tc:.3g} s against {tb:.3g} s at the base, ratio {tc / tb:.2f} (need <= {TIME_RATIO})")
     if not tc <= TIME_RATIO * tb:
