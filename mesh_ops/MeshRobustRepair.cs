@@ -163,11 +163,13 @@ namespace gs
         /// </summary>
         public bool ResolveOpenInputs = false;
         /// <summary>
-        /// Opt-in (false, the default; #3413): the last case of ResolveOpenInputs alone, without its try after refused attempts: an accepted exact result that lacks more than 0.1 % of
-        /// the input's surface on the outside, eg half a body with an inside-out part joined to it, is replaced by the resolve with the nonzero rule if that lacks at most half as much
+        /// Opt-in (false, the default; #3413), for exact results that are already marked as lacking outside surface of a solid (Losses.OuterSurface, measured as with MarkLostSurface, which this
+        /// option includes), eg half a body with an inside-out part joined to it: the repair runs once more, with the exact resolve by the nonzero rule in the place of the accepted one, and that
+        /// result is taken if it passes the same checks and lacks at most half as much. Every other result stays bit for bit, and costs no time. ResolvedOpenInput says that it was taken. Without
+        /// effect with ResolveOpenInputs, which includes it, without ExactResolve or with MinVolumeIoU &lt;= 0.
         /// </summary>
         public bool ResolveLostParts = false;
-        /// <summary> the result is the exact resolve of ResolveOpenInputs; for a union of clusters: that of one of them is </summary>
+        /// <summary> the result is the exact resolve of ResolveOpenInputs or ResolveLostParts; for a union of clusters: that of one of them is </summary>
         public bool ResolvedOpenInput { get; private set; }
         /// <summary>
         /// also a result that lost a connected component of the input (MeshRepairMetrics.LostComponents: a part too small
@@ -1133,8 +1135,10 @@ namespace gs
         // (MeshRobustRepairLoss). Only else the full reading runs, on a copy, and its result is taken if it is the better one
         bool apply_reported()
         {
-            DMesh3 lossInput = RepairLostSurface || MeasureAddedSurface ? new DMesh3(Mesh) : null;
+            DMesh3 lossInput = RepairLostSurface || ResolveLostParts || MeasureAddedSurface ? new DMesh3(Mesh) : null;
             bool ok = apply_keeping_resolves();
+            if (ok && ResolveLostParts)
+                resolve_lost_parts(lossInput);      // (a cancel ends the attempt only, as below)
             if (ok && RepairLostSurface)
                 repair_lost_surface(lossInput);     // (a cancel ends the attempts only: the first result is complete)
             if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
@@ -1200,6 +1204,7 @@ namespace gs
             c.MarkLostSurface = MarkLostSurface;
             c.MeasureAddedSurface = MeasureAddedSurface;
             c.RepairLostSurface = RepairLostSurface;     // (its attempts run once, on the reading that is taken)
+            c.ResolveLostParts = ResolveLostParts;
             c.FullReading = true;
             bool again = c.apply_one_reading();
             double lossAgain = again ? c.result_loss(given, MeshRobustRepairLoss.HasToBeSolid(ok, Mesh)) : double.PositiveInfinity;
@@ -1894,6 +1899,7 @@ namespace gs
             c.MeasureLostArea = false;
             c.MarkLostSurface = false;
             c.RepairLostSurface = false;
+            c.ResolveLostParts = false;
             c.MeasureAddedSurface = false;
             c.LostTriangleIds = new List<int>();
             c.ExactResolveSelfIntersections = new List<int>();
@@ -2602,7 +2608,7 @@ namespace gs
                 if (exact != null) {
                     if (partShare < 1 && scene_limits_decide(input, exact, ReferenceEquals(exact, raisedResult), out bool sceneOk))
                         return sceneOk;
-                    if ((ResolveOpenInputs || ResolveLostParts) && MinVolumeIoU > 0) {
+                    if ((ResolveOpenInputs || resolvesLostParts) && MinVolumeIoU > 0) {
                         DMesh3 fuller = resolve_with_more_surface(input, fromResult ? result : solidifyFrom, reference, exact);
                         end_phase("open");
                         if (CancelF())

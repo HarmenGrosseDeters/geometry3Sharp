@@ -146,7 +146,7 @@ static class Program
             Outputs(row, "on_", on, okOn);
             bool acted = on.ResolvedOpenInput;
             row["acted"] = acted;
-            row["ms_open"] = on.PhaseMilliseconds.TryGetValue("open", out long msOpen) ? msOpen : 0;
+            row["ms_open"] = on.PhaseMilliseconds.TryGetValue("lost_parts_resolve", out long msOpen) ? msOpen : 0;
             bool sampled = int.TryParse((string)row["id"], out int number) && number % 20 == 0;
             if (acted == false && okOn && sampled == false) { Emit(row, "not acted"); return 0; }
             var off = new MeshRobustRepair(new DMesh3(mesh));

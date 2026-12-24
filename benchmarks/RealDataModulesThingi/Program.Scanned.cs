@@ -27,7 +27,7 @@ static partial class Program
             Vector3d v = mesh.GetVertex(vid);
             if (double.IsNaN(v.x + v.y + v.z) || double.IsInfinity(v.x + v.y + v.z)) { refused = "input has non-finite coordinates"; skipped = true; return; }   // (a status of the input, not a repair defect)
         }
-        var repair = new MeshRobustRepair(new DMesh3(mesh));
+        var repair = new MeshRobustRepair(new DMesh3(mesh)) { ResolveLostParts = true };     // (#3413, this branch only)
         var sw = Stopwatch.StartNew();
         bool ok = repair.Apply();
         double s = sw.Elapsed.TotalSeconds;
@@ -39,6 +39,8 @@ static partial class Program
         row["repair_iou"] = repair.RepairVolumeIoU;
         foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
         DMesh3 result = repair.Mesh;
+        if (repair.ResolvedOpenInput) CompareLostParts(mesh, repair, ok);
+        row["losses"] = repair.ResultLosses.ToString(); row["acted"] = repair.ResolvedOpenInput;
         row["tris_out"] = result?.TriangleCount ?? 0;
         if (s > 20) Defect("apply_over_20s", s);
         if (!ok) { refused = string.IsNullOrEmpty(repair.ResultReason) ? "apply false" : repair.ResultReason; return; }
@@ -46,5 +48,48 @@ static partial class Program
         string notClean = MeshRobustRepair.NotCleanReason(result, true);
         if (!string.IsNullOrEmpty(notClean)) { row["not_clean"] = Head(notClean); Defect("apply_true_not_clean", 1); }
         row["vol_out"] = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x;
+    }
+    static void CompareLostParts(DMesh3 mesh, MeshRobustRepair on, bool okOn)
+    {
+        var off = new MeshRobustRepair(new DMesh3(mesh));
+        var sw = Stopwatch.StartNew();
+        bool okOff = off.Apply();
+        row["off_ms"] = sw.ElapsedMilliseconds;
+        Outputs("on_", on, okOn); Outputs("off_", off, okOff);
+        if (!okOn || !okOff) return;
+        // points at which the two results differ, by the winding number of the file as given: 0, at least 3/4 either way round, or between
+        var tOn = new DMeshAABBTree3(on.Mesh, true); var tOff = new DMeshAABBTree3(off.Mesh, true); var tIn = new DMeshAABBTree3(mesh, true);
+        AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(mesh);
+        var rnd = new Random(3);
+        int solid = 0; var onlyOn = new int[3]; var onlyOff = new int[3];
+        for (int i = 0; i < 200000; ++i) {
+            var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+            bool a = tOn.FastWindingNumber(p) > 0.5, b = tOff.FastWindingNumber(p) > 0.5;
+            if (a || b) ++solid;
+            if (a == b) continue;
+            double w = Math.Abs(tIn.FastWindingNumber(p));
+            ++(a ? onlyOn : onlyOff)[w < 0.25 ? 0 : w > 0.75 ? 1 : 2];
+        }
+        row["solid_points"] = solid; row["only_on"] = string.Join(" ", onlyOn); row["only_off"] = string.Join(" ", onlyOff);
+    }
+    static void Outputs(string p, MeshRobustRepair r, bool ok)
+    {
+        row[p + "ok"] = ok; row[p + "path"] = r.ResultPath.ToString(); row[p + "reason"] = Head(r.ResultReason);
+        row[p + "lost"] = r.LostSurfaceShare; row[p + "lost_open"] = r.LostOpenSurfaceShare; row[p + "losses"] = r.ResultLosses.ToString();
+        row[p + "tris"] = r.Mesh?.TriangleCount ?? 0;
+        row[p + "clean"] = r.Mesh != null && r.Mesh.TriangleCount > 0 && MeshRobustRepair.NotCleanReason(r.Mesh, true) == "";
+    }
+    static ulong Hash(DMesh3 m)
+    {
+        ulong h = 1469598103934665603;
+        if (m == null) return h;
+        foreach (int t in m.TriangleIndices()) {
+            Index3i v = m.GetTriangle(t);
+            for (int j = 0; j < 3; ++j) {
+                Vector3d x = m.GetVertex(v[j]);
+                foreach (double z in new[] { x.x, x.y, x.z }) h = (h ^ (ulong)BitConverter.DoubleToInt64Bits(z)) * 1099511628211;
+            }
+        }
+        return h;
     }
 }

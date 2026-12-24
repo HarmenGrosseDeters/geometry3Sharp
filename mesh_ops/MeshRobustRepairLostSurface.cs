@@ -30,7 +30,7 @@ namespace gs
         /// <summary> RepairLostSurface: the attempt that gave the result in Mesh </summary>
         public LostSurfaceAttempts LostSurfaceAttempt { get; private set; }
 
-        bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface; } }
+        bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface || ResolveLostParts; } }
         // an attempt of RepairLostSurface: the stages up to the exact resolve only
         bool stopBeforeSolidify;
         // surface that the first result has right may lie this many alphas from the attempt's (a wrap rounds inner corners by up to one)
@@ -56,6 +56,40 @@ namespace gs
                 return Improves(today) && (best == null || Sum < best.Value.Sum);
             }
             const double MaxWorse = 0.01;
+        }
+
+        // the attempt of ResolveLostParts: an accepted exact result that lost surface is compared with the resolve by the nonzero rule, as with ResolveOpenInputs
+        bool resolvesLostParts;
+
+        // after a successful apply_reported, in the working frame
+        void resolve_lost_parts(DMesh3 given)
+        {
+            if ((ResultLosses & Losses.OuterSurface) == 0 || ResultPath != ResultPaths.ExactResolve || ResolveOpenInputs || MinVolumeIoU <= 0 || CancelF())
+                return;
+            MeshRobustRepair c = cluster_instance(new DMesh3(given));
+            c.FullReading = FullReading || UsedFullReading;     // (as the result that it is to replace)
+            c.resolvesLostParts = true;
+            c.phase_timer.Start();
+            bool ok = c.apply_reported();
+            c.UsedFullReading = UsedFullReading;
+            if (ok && c.ResolvedOpenInput && CancelF() == false) {
+                c.mark_lost_surface(given, c.Mesh);
+                if (CancelF() == false && c.LostSurfaceShare <= 0.5 * LostSurfaceShare) {
+                    take_attempt(c);
+                    ResolvedOpenInput = true;
+                    ExactResolveReason = c.ExactResolveReason;
+                    ExactResolveRounding = c.ExactResolveRounding;
+                    SeparatedRounding = c.SeparatedRounding;
+                    RepairVolumeIoU = c.RepairVolumeIoU;
+                    if (MeasureResultVolumeIoU)
+                        ResultVolumeIoU = final_volume_iou(OrientedReference(given) ?? given, Mesh);
+                    if (MeasureLostArea) {
+                        LostTriangleIds.Clear();
+                        measure_lost_area(given, Mesh);
+                    }
+                }
+            }
+            end_phase("lost_parts_resolve");
         }
 
         // after a successful apply_reported, in the working frame. false if cancelled
