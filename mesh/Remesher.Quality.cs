@@ -36,8 +36,8 @@ namespace g3 {
         const int RingMaxTriangles = 128;
 
         // (scratch of the ring checks, which run in ProcessEdge, serially: the triangles around the edge's two vertices
-        // with their corners and normals before the operation)
-        struct RingTriangle { public int tid; public Index3i t; public Vector3d a, b, c, n, unit; }
+        // with their corners and normals before the operation; nNew: after the collapse, set by collapse_creates_flat)
+        struct RingTriangle { public int tid; public Index3i t; public Vector3d a, b, c, n, unit, nNew; }
         RingTriangle[] ringTriangles = new RingTriangle[32];
         int ringCount = 0;
 
@@ -46,7 +46,7 @@ namespace g3 {
         {
             ringCount = 0;
             for (int k = 0; k < 2; ++k)
-                foreach (int tid in mesh.VtxTrianglesItr(k == 0 ? a : b)) {
+                foreach (int tid in mesh.VtxTrianglesFast(k == 0 ? a : b)) {
                     Index3i t = mesh.GetTriangle(tid);
                     if (k == 1 && (t.a == a || t.b == a || t.c == a))
                         continue;
@@ -98,14 +98,18 @@ namespace g3 {
         }
 
         // collapsing edge [a,b] (triangles t0, t1) to newPos turns a triangle of either one-ring away from its ring normal
-        internal bool collapse_turns_from_ring(int a, int b, ref Vector3d newPos, int t0, int t1)
+        internal bool collapse_turns_from_ring(int a, int b, ref Vector3d newPos, int t0, int t1, bool ringIsRead = false)
         {
             Vector3d pa = mesh.GetVertex(a), pb = mesh.GetVertex(b);
             Vector3d pc = mesh.GetVertex(IndexUtil.find_tri_other_vtx(a, b, mesh.GetTriangle(t0)));
             // (one factor for all normals, 1 for ordinary sizes: see collapse_creates_flip_or_invalid)
             double f = flip_edge_scale(ref pa, ref pb, ref pc);
-            collect_ring(a, b, f);
+            ringIsRead &= f == 1;
+            if (ringIsRead == false)
+                collect_ring(a, b, f);
             if (ringCount > RingMaxTriangles)
+                return false;
+            if (ringIsRead && ring_stays_in_cone(t0, t1))
                 return false;
             for (int i = 0; i < ringCount; ++i) {
                 if (ringTriangles[i].tid == t0 || ringTriangles[i].tid == t1)
@@ -205,22 +209,61 @@ namespace g3 {
         }
 
         // collapsing edge [a,b] (triangles t0, t1) to newPos leaves a triangle of either one-ring flat that was not
-        bool collapse_creates_flat(int a, int b, ref Vector3d newPos, int t0, int t1)
+        internal bool collapse_creates_flat(int a, int b, ref Vector3d newPos, int t0, int t1)
         {
-            for (int k = 0; k < 2; ++k)
-                foreach (int tid in mesh.VtxTrianglesItr(k == 0 ? a : b)) {
-                    if (tid == t0 || tid == t1)
-                        continue;
-                    Index3i t = mesh.GetTriangle(tid);
-                    Vector3d pa = mesh.GetVertex(t.a), pb = mesh.GetVertex(t.b), pc = mesh.GetVertex(t.c);
-                    if (TriangleQuality(ref pa, ref pb, ref pc) < DegenerateFlipQuality)
-                        continue;       // already flat
-                    if (t.a == a || t.a == b) pa = newPos;
-                    if (t.b == a || t.b == b) pb = newPos;
-                    if (t.c == a || t.c == b) pc = newPos;
-                    if (TriangleQuality(ref pa, ref pb, ref pc) < DegenerateFlipQuality)
-                        return true;
-                }
+            collect_ring(a, b, 1);
+            for (int i = 0; i < ringCount; ++i) {
+                ref RingTriangle r = ref ringTriangles[i];
+                if (r.tid == t0 || r.tid == t1)
+                    continue;
+                Vector3d pa = r.t.a == a || r.t.a == b ? newPos : r.a, pb = r.t.b == a || r.t.b == b ? newPos : r.b, pc = r.t.c == a || r.t.c == b ? newPos : r.c;
+                r.nNew = (pb - pa).Cross(pc - pa);
+                double l2 = pa.DistanceSquared(pb) + pb.DistanceSquared(pc) + pc.DistanceSquared(pa);
+                double q = l2 > 0 ? 4 * Math.Sqrt(3) * 0.5 * r.nNew.Length / l2 : 0;
+                if (q < DegenerateFlipQuality && !(TriangleQuality(ref r.a, ref r.b, ref r.c) < DegenerateFlipQuality))
+                    return true;
+            }
+            return false;
+        }
+
+        // All normals of the ring that collapse_creates_flat read, before and after the collapse, are within 34 degrees of one direction. The ring normal is a sum of
+        // the old ones with weights that are not negative, so it is in that cone too, and no new normal is 70 degrees from it (RingTurnCos): the answer of the
+        // quadratic test is known. False says nothing (also for a triangle without an area and for sizes whose squares leave the range of a double)
+        internal bool ring_stays_in_cone(int t0, int t1)
+        {
+            const double CosCone = 0.83;
+            if (ringCount == 0)
+                return false;
+            Vector3d axis = ringTriangles[0].unit;
+            for (int i = 0; i < ringCount; ++i) {
+                ref RingTriangle r = ref ringTriangles[i];
+                if (!(r.unit.Dot(axis) > CosCone))
+                    return false;
+                if (r.tid == t0 || r.tid == t1)
+                    continue;
+                double d = r.nNew.Dot(axis);
+                if (!(d > 0 && d * d > CosCone * CosCone * r.nNew.LengthSquared))
+                    return false;
+            }
+            return true;
+        }
+
+        // collapse_creates_flip_or_invalid for both ends, on the ring that collapse_creates_flat read (not for MinCollapseTriangleQuality and MinCollapseTriangleArea)
+        internal bool collapse_flips_in_ring(int a, int b, ref Vector3d newPos, int t0, int t1)
+        {
+            for (int i = 0; i < ringCount; ++i) {
+                ref RingTriangle r = ref ringTriangles[i];
+                if (r.tid == t0 || r.tid == t1)
+                    continue;
+                bool ha = r.t.a == a || r.t.b == a || r.t.c == a, hb = r.t.a == b || r.t.b == b || r.t.c == b;
+                if (ha && hb)
+                    return true;
+                double f = flip_edge_scale(ref r.a, ref r.b, ref r.c);
+                if (f != 1)
+                    return collapse_creates_flip_or_invalid(a, b, ref newPos, t0, t1) || collapse_creates_flip_or_invalid(b, a, ref newPos, t0, t1);
+                if (edge_flip_metric(ref r.n, ref r.nNew) <= edge_flip_tol)
+                    return true;
+            }
             return false;
         }
 

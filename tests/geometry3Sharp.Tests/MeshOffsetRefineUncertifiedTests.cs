@@ -21,9 +21,10 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        // (RefineUncertified alone: RefineMissingSurface, on by default, would bring back what is missing at the tilted corners)
         static MeshOffset Run(DMesh3 m, double d, bool refine, bool parallel = true, double tolOverD = TolOverD)
         {
-            var o = new MeshOffset(m, d) { RefineUncertified = refine, UseParallel = parallel, BandTolerance = tolOverD * Math.Abs(d) };
+            var o = new MeshOffset(m, d) { RefineMissingSurface = false, RefineUncertified = refine, UseParallel = parallel, BandTolerance = tolOverD * Math.Abs(d) };
             o.Compute();
             return o;
         }
@@ -100,7 +101,7 @@ namespace geometry3Sharp.Tests
         [Trait("Category", "Slow")]   // about 6 s: the 0.02 d tolerance flags 1162 cells over two rounds
         public void TiltedCube_ARejectedRound_KeepsTheRoundBefore_AndTheSnapshotRestoresItsReason()
         {
-            var c = new MeshOffset(TiltedCube(), D) { RefineUncertified = true, UseParallel = true, BandTolerance = 0.02 * Math.Abs(D), ForceRetryForTests = true };
+            var c = new MeshOffset(TiltedCube(), D) { RefineMissingSurface = false, RefineUncertified = true, UseParallel = true, BandTolerance = 0.02 * Math.Abs(D), ForceRetryForTests = true };
             Assert.True(c.Compute());
             Assert.Equal(4, c.Attempts);
             Assert.Equal(2, c.RefineRounds);

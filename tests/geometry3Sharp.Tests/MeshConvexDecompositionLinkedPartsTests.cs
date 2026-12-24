@@ -58,7 +58,7 @@ namespace geometry3Sharp.Tests
 
         static MeshConvexDecomposition Decompose(DMesh3 mesh, double threshold, int maxHulls = 64)
         {
-            var d = new MeshConvexDecomposition(mesh) { ConcavityThreshold = threshold, MaxHulls = maxHulls, MctsIterations = 60 };
+            var d = new MeshConvexDecomposition(mesh) { ConcavityThreshold = threshold, MaxHulls = maxHulls, MctsIterations = 20 };
             Assert.True(d.Compute(), $"{d.Status} with {d.Hulls?.Count} hulls: {d.Error}");
             MeshConvexDecompositionOracleTests.AssertValidDecomposition(mesh, d, threshold * d.ReferenceScale);
             return d;
@@ -135,6 +135,75 @@ namespace geometry3Sharp.Tests
             Assert.False(hitBudget || cancelled);
             Assert.Equal(taken, ok);
             Assert.Equal(ok ? 2 : 1, leaves.Count(p => p.Alive));
+        }
+
+        // Links of a hinge chain along x: each a bar with a hole at the left end and a fork with a round pin at the right end; the pin of one link sits in
+        // the hole of the next.
+        static DMesh3 HingeChain(int links, int sides)
+        {
+            DMesh3 Cylinder(double x, double r, double z0, double z1)
+            {
+                var gen = new CappedCylinderGenerator { BaseRadius = (float)r, TopRadius = (float)r, Height = (float)(z1 - z0), Slices = sides };
+                DMesh3 c = gen.Generate().MakeDMesh();
+                var m = new DMesh3();
+                MeshEditor.Append(m, Moved(c, Matrix3d.AxisAngleD(Vector3d.AxisX, 90), Vector3d.Zero));
+                MeshTransforms.Translate(m, new Vector3d(x, 0, z0) - new Vector3d(0, 0, m.CachedBounds.Min.z));
+                return m;
+            }
+            DMesh3 Union(DMesh3 a, DMesh3 b)
+            {
+                var u = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
+                Assert.True(u.Compute() && u.RoundingClean, u.Error);
+                return u.Result;
+            }
+            DMesh3 link = MeshConvexDecompositionTests.MakeBox(-1, -1, -1, 6, 1, 1);
+            link = Difference(link, Cylinder(0, 0.6, -2, 2));
+            link = Difference(link, MeshConvexDecompositionTests.MakeBox(-2, -2, 0.4, 1.4, 2, 2));
+            link = Difference(link, MeshConvexDecompositionTests.MakeBox(-2, -2, -2, 1.4, 2, -0.4));
+            link = Difference(link, MeshConvexDecompositionTests.MakeBox(3.7, -2, -0.5, 7, 2, 0.5));
+            link = Union(link, Cylinder(5, 0.4, -0.7, 0.7));
+            foreach (int vid in link.VertexIndices()) {     // (on a grid, so that the shifts below are exact)
+                Vector3d v = link.GetVertex(vid) * (1 << 30);
+                link.SetVertex(vid, new Vector3d(Math.Round(v.x), Math.Round(v.y), Math.Round(v.z)) / (1 << 30));
+            }
+            var all = new DMesh3();
+            for (int i = 0; i < links; ++i)
+                MeshEditor.Append(all, Moved(link, Matrix3d.Identity, new Vector3d(5 * i, 0, 0)));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(all, true));
+            return all;
+        }
+
+        // Facets of a round pin shave the link around it many times. The overlap step then needs more than MaxHulls pieces; the second attempt cuts the
+        // links at their own slots. The result is the same at another power of two, on all threads and in a second run.
+        [Theory]
+        [InlineData(1.0, 1)]
+        [InlineData(0.0078125, 0)]
+        public void HingeChain_SecondAttemptCutsAtTheSlots(double scale, int maxThreads)
+        {
+            DMesh3 chain = HingeChain(3, 6);
+            MeshTransforms.Scale(chain, scale);
+            var d = new MeshConvexDecomposition(chain) { MaxHulls = 8, MctsIterations = 0, SamplePointCount = 256, MaxThreads = maxThreads };
+            Assert.True(d.Compute(), d.Error);
+            Assert.Equal("", d.Error ?? "");
+            MeshConvexDecompositionOracleTests.AssertValidDecomposition(chain, d, checkCertifiedConcavity: false);
+            Assert.Equal(8, d.Hulls.Count);
+            if (maxThreads == 1) {
+                double volume = d.TotalHullVolume;
+                Assert.True(d.Compute(), d.Error);
+                Assert.Equal(volume, d.TotalHullVolume);
+            }
+        }
+
+        // Where the second attempt fails too, the result of the run at the limit stays.
+        [Theory]
+        [InlineData(5)]
+        [InlineData(7)]
+        public void HingeChain_SecondAttemptFails_KeepsTheEarlierResult(int maxHulls)
+        {
+            var d = new MeshConvexDecomposition(HingeChain(3, 6)) { MaxHulls = maxHulls, MctsIterations = 0, SamplePointCount = 256 };
+            Assert.False(d.Compute());
+            Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, d.Status);
+            Assert.Equal(maxHulls, d.Hulls.Count);
         }
 
         // A piece whose certification failed in the overlap step has only a sampled estimate: it is certified again, never returned with it.

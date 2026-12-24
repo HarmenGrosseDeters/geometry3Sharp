@@ -46,7 +46,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a plate with four square holes
-        static DMesh3 Plate()
+        internal static DMesh3 Plate()
         {
             DMesh3 plate = Box(0, 0, 0, 7, 7, 1);
             for (int i = 0; i < 4; ++i) {
@@ -57,7 +57,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a bar with a V notch in its top: two ridges of height 2, the valley and the ends at height 1
-        static DMesh3 TwoRidges()
+        internal static DMesh3 TwoRidges()
         {
             double[] top = { 1, 2, 1, 2, 1 };
             int n = top.Length;
@@ -401,6 +401,18 @@ namespace geometry3Sharp.Tests
             return mesh;
         }
 
+        // GridTop(4) with one long and three short edges on each side of the top
+        static DMesh3 LongAndShortWalls()
+        {
+            DMesh3 mesh = GridTop(4);
+            foreach (int vid in mesh.VertexIndices().ToArray()) {
+                Vector3d v = mesh.GetVertex(vid);
+                mesh.SetVertex(vid, new Vector3d(v.x == 4 ? 4 : 0.05 * v.x, v.y == 3 ? 3 : 0.05 / 0.75 * v.y, v.z));
+            }
+            Assert.InRange(Volume(mesh), 23.9, 24.1);
+            return mesh;
+        }
+
         static SolidPlaneCut WithoutShortcut(SolidPlaneCut cut)
         {
             var other = new SolidPlaneCut(cut.Mesh, cut.PlaneOrigin, cut.PlaneNormal) { ComputeRemoved = cut.ComputeRemoved, SkipVanishing = true };
@@ -414,24 +426,94 @@ namespace geometry3Sharp.Tests
         [InlineData(1, 1e-13)]
         [InlineData(8, 1e-13)]
         [InlineData(8, 1e-11)]
+        // (deep enough that the walls along the long edges are above the area of a degenerate triangle; the ones beside them are not)
+        [InlineData(0, 1e-11)]
+        [InlineData(0, 9e-11)]
         public void LayerThinnerThanItsWallsCanBe_IsEmpty(int n, double depth)
         {
-            DMesh3 body = GridTop(n);
+            DMesh3 body = n == 0 ? LongAndShortWalls() : GridTop(n);
             var origin = new Vector3d(1, 1, 2 - depth * 5.4);
             SolidPlaneCut above = Cut(body, origin, Vector3d.AxisZ), below = Cut(body, origin, -Vector3d.AxisZ);
-            Assert.True(above.IsExact && below.IsExact && above.UsedVanishing && below.UsedVanishing);
+            // the solid half needs no exact boolean: it is the one the cut gives where only that half is asked for
+            Assert.True(!above.IsExact && !below.IsExact && above.UsedVanishing && below.UsedVanishing);
+            Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(above.Kept));
+            Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(below.Removed));
             Assert.Equal(HalfKind.Empty, above.RemovedKind);
             Assert.Equal(HalfKind.Empty, below.KeptKind);
             AssertVolumes(24, 0, above);
             AssertVolumes(0, 24, below);
             SolidPlaneCut other = WithoutShortcut(above);
-            Assert.True(above.Kept.IsSameMesh(other.Kept, true));
-            Assert.True(below.Removed.IsSameMesh(WithoutShortcut(below).Removed, true));
+            Assert.True(other.IsExact);
+            AssertVolumes(24, 0, other);
+            var solid = new SolidPlaneCut(body, origin, Vector3d.AxisZ) { ComputeRemoved = false };
+            Assert.True(solid.Compute() && !solid.IsExact);
+            Assert.True(above.Kept.IsSameMesh(solid.Kept, true));
+            Assert.True(below.Removed.IsSameMesh(solid.Kept, true));
             // the same half where it is asked for alone
             var alone = new SolidPlaneCut(body, origin, -Vector3d.AxisZ) { ComputeRemoved = false };
             Assert.True(alone.Compute());
             Assert.Equal(HalfKind.Empty, alone.KeptKind);
             Assert.Null(alone.Removed);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ThinLayer_InEveryFrame_TheSolidHalfIsNotExact(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 body = LongAndShortWalls(), mesh = new DMesh3(body);
+            foreach (int vid in mesh.VertexIndices().ToArray())
+                mesh.SetVertex(vid, s.Apply(mesh.GetVertex(vid)));
+            var origin = new Vector3d(1, 1, 2 - 5e-11 * 5.4);
+            SolidPlaneCut first = Cut(body, origin, Vector3d.AxisZ), cut = Cut(mesh, s.Apply(origin), s.ApplyDirection(Vector3d.AxisZ));
+            // (far from the origin the coordinates are coarser than the layer is deep)
+            if (s.Resolution(5.4) < 1e-12)
+                Assert.Equal(HalfKind.Empty, cut.RemovedKind);
+            double cube = Math.Pow(s.Scale, 3);
+            Assert.InRange((cut.Removed.TriangleCount == 0 ? 0 : Volume(cut.Removed)) / cube, -1e-4, 1e-4);
+            Assert.InRange(Volume(cut.Kept) / cube, 24 - 1e-4, 24 + 1e-4);
+            if (!s.IsExact)
+                return;
+            Assert.False(cut.IsExact);
+            Assert.Equal(first.Kept.TriangleIndices().Select(t => first.Kept.GetTriangle(t)), cut.Kept.TriangleIndices().Select(t => cut.Kept.GetTriangle(t)));
+            foreach (int vid in first.Kept.VertexIndices())
+                Assert.Equal(s.Apply(first.Kept.GetVertex(vid)), cut.Kept.GetVertex(vid));
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(-1)]
+        public void ThinLayer_OverCrossingShells_TheSolidHalfIsExact(int side)
+        {
+            DMesh3 mesh = Join(GridTop(4), Box(-1, 1, 0.5, 1, 2, 1.5));
+            SolidPlaneCut cut = Cut(mesh, new Vector3d(1, 1, 2 - 1e-12), side * Vector3d.AxisZ);
+            Assert.True(cut.IsExact && cut.UsedVanishing);
+            DMesh3 solid = side > 0 ? cut.Kept : cut.Removed;
+            Assert.Equal(0, (side > 0 ? cut.Removed : cut.Kept).TriangleCount);
+            Assert.InRange(Volume(solid), 25 - 1e-6, 25 + 1e-6);      // (merged: 24 and the half of the box outside)
+            // (asked for alone, the empty half still needs the other one to be a solid)
+            var alone = new SolidPlaneCut(mesh, new Vector3d(1, 1, 2 - 1e-12), side * Vector3d.AxisZ) { ComputeRemoved = false };
+            Assert.True(alone.Compute() && alone.IsExact);
+        }
+
+        // a shell inside another that faces the same way: only the exact way merges them, so beside a face it still makes both halves
+        [Theory]
+        [InlineData(1, 1e-12)]
+        [InlineData(-1, 1e-12)]
+        [InlineData(1, 5e-11)]
+        [InlineData(-1, 5e-11)]
+        public void NestedShell_IsMerged_BesideTheFace(int side, double depth)
+        {
+            DMesh3 body = LongAndShortWalls();
+            var origin = new Vector3d(1, 1, 2 - depth);
+            SolidPlaneCut cut = Cut(Join(body, Box(1, 1, 0.5, 2, 2, 1.5)), origin, side * Vector3d.AxisZ);
+            Assert.True(cut.IsExact);
+            Assert.InRange(Volume(side > 0 ? cut.Kept : cut.Removed), 24 - 1e-6, 24 + 1e-6);
+            Assert.Equal(HalfKind.Empty, side > 0 ? cut.RemovedKind : cut.KeptKind);
+            // (a hollow and a part beside it are no reason for the exact way)
+            cut = Cut(Join(body, Inward(Box(1, 1, 0.5, 2, 2, 1.5)), Box(6, 0, 0, 7, 1, 1)), origin, side * Vector3d.AxisZ);
+            Assert.False(cut.IsExact);
+            Assert.InRange(Volume(side > 0 ? cut.Kept : cut.Removed), 24 - 1e-6, 24 + 1e-6);
         }
 
         [Fact]
@@ -475,7 +557,29 @@ namespace geometry3Sharp.Tests
             foreach (int vid in small.VertexIndices().ToArray())
                 if (small.GetVertex(vid).z > 1)
                     small.SetVertex(vid, new Vector3d(5e-4 * small.GetVertex(vid).x, 5e-4 * small.GetVertex(vid).y, 2));
-            var cases = new[] { (GridTop(4), 2 - 1e-8 * size), (small, 2 - 1e-9 * size), (GridTop(4, 1e-11 * size), 2.0), (plate, 2 - 1e-12 * size) };
+            // and beside a thin layer a tiny roof with its rim in the plane: no degenerate wall joins that one to the plane
+            DMesh3 tiny = GridTop(2, 1.5e-10 * 1e5);
+            foreach (int vid in tiny.VertexIndices().ToArray())
+                tiny.SetVertex(vid, new Vector3d(10, 1, 2) + 1e-5 * (tiny.GetVertex(vid) - new Vector3d(0, 0, 2)));
+            DMesh3 roofs = Join(GridTop(1, 0), tiny);
+            foreach (int vid in roofs.VertexIndices().ToArray())
+                if (vid < GridTop(1).VertexCount && roofs.GetVertex(vid).z == 2)
+                    roofs.SetVertex(vid, roofs.GetVertex(vid) + 1e-12 * size * Vector3d.AxisZ);
+            // and a top tilted by less than the depth, the plane across it: a wide flat part joins the layer to the plane
+            DMesh3 tilted = GridTop(4);
+            foreach (int vid in tilted.VertexIndices().ToArray()) {
+                Vector3d v = tilted.GetVertex(vid);
+                if (v.z == 2)
+                    tilted.SetVertex(vid, new Vector3d(v.x, v.y, 2 + 1e-11 * size * (v.x - 2.5)));
+            }
+            // and a steeper one: the flat part is a strip of about 1e-7 squared diagonals
+            DMesh3 strip = GridTop(4);
+            foreach (int vid in strip.VertexIndices().ToArray()) {
+                Vector3d v = strip.GetVertex(vid);
+                if (v.z == 2)
+                    strip.SetVertex(vid, new Vector3d(v.x, v.y, 2 + 1e-5 * size * (v.x - (4 - 1e-6))));
+            }
+            var cases = new[] { (roofs, 2.0), (tilted, 2.0), (strip, 2.0), (GridTop(4), 2 - 1e-8 * size), (small, 2 - 1e-9 * size), (GridTop(4, 1e-11 * size), 2.0), (plate, 2 - 1e-12 * size) };
             foreach (var (mesh, z) in cases) {
                 var cut = new SolidPlaneCut(mesh, new Vector3d(1, 1, z), Vector3d.AxisZ) { SkipFastPath = true };
                 bool ok = cut.Compute();
@@ -487,8 +591,8 @@ namespace geometry3Sharp.Tests
                 if (ok)
                     Assert.True(cut.Removed.IsSameMesh(other.Removed, true));
             }
-            // (the first is a solid, so the comparison is not of empty halves alone)
-            Assert.Equal(HalfKind.Solid, Cut(cases[0].Item1, new Vector3d(1, 1, cases[0].Item2), Vector3d.AxisZ).RemovedKind);
+            // (the fourth is a solid, so the comparison is not of empty halves alone)
+            Assert.Equal(HalfKind.Solid, Cut(cases[3].Item1, new Vector3d(1, 1, cases[3].Item2), Vector3d.AxisZ).RemovedKind);
         }
 
         [Fact]
@@ -530,7 +634,7 @@ namespace geometry3Sharp.Tests
         }
 
         // planes of the difficult kinds (through a vertex, along an edge, in a face, beside a face, nearly along an axis)
-        static List<KeyValuePair<Vector3d, Vector3d>> DifficultPlanes(DMesh3 mesh, int count, int seed)
+        internal static List<KeyValuePair<Vector3d, Vector3d>> DifficultPlanes(DMesh3 mesh, int count, int seed)
         {
             var random = new Random(seed);
             var planes = new List<KeyValuePair<Vector3d, Vector3d>>();

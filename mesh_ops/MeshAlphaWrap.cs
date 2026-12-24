@@ -462,6 +462,7 @@ namespace gs
         const double ContactTolerance = 1e-6;
 
         AlphaWrapOracle oracle;
+        internal TetInputStructures Shared;
         Delaunay3 dt;
         byte[] label = new byte[0];
         double alpha, offset, contact;
@@ -563,6 +564,7 @@ namespace gs
                 return ok;
             } finally {
                 Mesh = meshWorld; Points = pointsWorld; AlphaField = fieldWorld;
+                Shared = null;          // (a caller may keep this wrap for long, and the structures with it)
                 team?.Dispose();
                 team = null;
             }

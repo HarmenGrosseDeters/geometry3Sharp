@@ -48,6 +48,7 @@ namespace g3cli
             c.Params.Add(new Param("relative_alpha", ParamType.Number, "bounding box diagonal divided by this gives the wrap's alpha (library default 40; larger follows the input more closely at more tets)"));
             c.Params.Add(new Param("relative_offset", ParamType.Number, "bounding box diagonal divided by this gives the wrap's offset (library default 600)"));
             c.Params.Add(new Param("min_dihedral", ParamType.Number, "target for the smallest dihedral angle in degrees (0 = off; library default 10): tets below it are worked on by the refinement and improvement, and counted in targets"));
+            c.Params.Add(new Param("final_min_dihedral", ParamType.Number, "opt-in: the finished tets are improved once more until no dihedral angle is below this many degrees (15 suits most inputs, for about 10 % more time; 0 = off, the library default). Only above min_dihedral. The new tets are used only if they are no worse and still follow the input (steps.final_angle 1, else 0); the angle reached is in targets.worst_min_dihedral_degrees. More tets miss max_radius_edge then, and values above about 25 can take very long"));
             c.Params.Add(new Param("max_radius_edge", ParamType.Number, "target for the radius-edge ratio (library default 2): tets above it are refined where the fixed surface allows, and counted in targets"));
             c.Params.Add(new Param("max_circumradius", ParamType.Number, "size bound in mesh units: tets with a larger circumradius are refined (0 = none, the library default; at least 1/100 of the bounding box diagonal)"));
             c.Params.Add(new Param("target_edge_length", ParamType.Number, "interior size control, uniform target edge length in mesh units (0 = none, the library default; at least 1/200 of the bounding box diagonal). The boundary keeps the wrap's spacing (relative_alpha), so it takes effect for sizes below it; sizes below a quarter of alpha are clamped (steps.size_clamped_tets)"));
@@ -57,7 +58,7 @@ namespace g3cli
             c.Params.Add(new Param("boundary_follows_size", ParamType.Boolean, "opt-in boundary sizing: with target_edge_length or curvature_sizing_factor, re-wraps with a graded local alpha so boundary triangles match interior size (default false)") { Default = false });
             c.Params.Add(new Param("max_steiner_points", ParamType.Integer, "stop refining after this many inserted points (status point_limit_reached; library default 2000000; the library's work bound of the refinement gives the same status)"));
             c.Params.Add(new Param("fill_enclosed_cavities", ParamType.Boolean, "an input with an enclosed cavity (a closed inward shell inside an outward one: a hollow solid) fails with tet_status cavity_input by default, as the tets would fill the cavity; true meshes it with the cavity filled (the solid of the outer shell)") { Default = false });
-            c.Params.Add(new Param("max_volume_error", ParamType.Number, "largest volume error against the input as a fraction (0.05 = 5 %, the library default; 0 = no limit). Above it two finer wraps are tried (about 6 and 23 times the tets). If none is below it, the best one is written with tet_status input_not_followed and a warning; with this option given the command fails instead and writes nothing"));
+            c.Params.Add(new Param("max_volume_error", ParamType.Number, "largest volume error against the input as a fraction (0.05 = 5 %, the library default; 0 = no limit). Above it three finer wraps are tried (about 6 and 23 times the tets). If none is below it, the best one is written with tet_status input_not_followed and a warning; with this option given the command fails instead and writes nothing"));
             c.Params.Add(new Param("improve", ParamType.Boolean, "flips, smoothing, splits and contractions after the refinement (library default true)"));
             c.Params.Add(new Param("markers", ParamType.Boolean, "compute the boundary markers and region ids and write them as refs (false: every ref is 0)") { Default = true });
             c.Params.Add(Deviation());
@@ -73,6 +74,12 @@ namespace g3cli
                     if (!(a >= 0 && a <= 70))
                         throw new CommandException(ResultCodes.InvalidArguments, "'min_dihedral' must be in [0, 70] degrees");
                     tm.SliverDihedralDegrees = a;
+                }
+                if (args.Has("final_min_dihedral")) {
+                    double a = args.Number("final_min_dihedral");
+                    if (!(a >= 0 && a <= 70))
+                        throw new CommandException(ResultCodes.InvalidArguments, "'final_min_dihedral' must be in [0, 70] degrees");
+                    tm.FinalDihedralDegrees = a;
                 }
                 if (args.Has("max_radius_edge")) {
                     double r = args.Number("max_radius_edge");

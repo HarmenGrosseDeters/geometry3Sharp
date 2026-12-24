@@ -326,9 +326,19 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void CancelsInEveryStage_WithoutTheWrap()
         {
-            int calls = 0; Run(Shape("crossing small"), t => t.CancelF = () => { ++calls; return false; }); Assert.True(calls > 20, calls + " calls");
+            // the exact booleans: the joining, the search for lost parts, the volumes
+            foreach (string step in new[] { "the joining", "loses_inside_out", "MeasureVolumesExactly" }) {
+                int asked = 0;
+                MeshTetrahedralization tm = Run(Shape("crossing small"), t => t.CancelF = () => {
+                    string s = new System.Diagnostics.StackTrace().ToString();
+                    return s.Contains("Cancellable") && (step == "the joining" ? !s.Contains("loses_inside_out") && !s.Contains("MeasureVolumesExactly") : s.Contains(step)) && ++asked > 0; });
+                Assert.True(tm.Status == MeshTetrahedralization.TetStatus.Cancelled, step + ": " + tm.Status + ", asked " + asked); Assert.Equal(1, asked); Assert.Null(tm.Result);
+            }
+            // the other stages; how often a boolean asks depends on its time, so those calls do not count
+            static bool counts() { return !new System.Diagnostics.StackTrace().ToString().Contains("Cancellable"); }
+            int calls = 0; Run(Shape("crossing small"), t => t.CancelF = () => { if (counts()) ++calls; return false; }); Assert.True(calls > 20, calls + " calls");
             foreach (int at in Enumerable.Range(0, 12).Select(i => 1 + i * (calls - 1) / 11)) {
-                int n = 0; MeshTetrahedralization tm = Run(Shape("crossing small"), t => t.CancelF = () => ++n >= at);
+                int n = 0; MeshTetrahedralization tm = Run(Shape("crossing small"), t => t.CancelF = () => counts() && ++n >= at);
                 Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); Assert.Null(tm.Result); Assert.Null(tm.Targets); Assert.Null(tm.Wrap); Assert.Null(tm.SurfaceToleranceRefusal);
                 Assert.DoesNotContain("surface_tolerance_fallback", tm.Counts.Keys);
             }
