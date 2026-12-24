@@ -165,9 +165,13 @@ namespace geometry3Sharp.Tests
             // two boxes whose common face is stored once for each: the face cancels, and it has to
             DMesh3 touching = Join(Box(0, 0, 0, 1, 1, 1), Mirrored(Box(0, 0, 0, 1, 1, 1)));
             Assert.True(MeshRobustRepairRepeats.HasEqualKeys(touching));
+            // three faces around a corner of a box: it is bent, so it spans a volume with its boundary, but it holds nothing
+            DMesh3 bent = Box(6, 0, 0, 7, 1, 1);
+            bent = Without(bent, bent.TriangleIndices().Where(t => bent.GetTriNormal(t).Dot(Vector3d.One) < 0).ToArray());
+            Assert.Equal(6, bent.TriangleCount);
             // a closed surface without volume: a rectangle of two layers
             DMesh3 flat = Box(6, 0, 0, 7, 1, 0);
-            foreach (DMesh3 m in new[] { Join(Workpiece(), BothSides(leaf)), touching, Join(Workpiece(), BothSides(flat)), Workpiece() }) {
+            foreach (DMesh3 m in new[] { Join(Workpiece(), BothSides(leaf)), Join(Workpiece(), BothSides(bent)), touching, Join(Workpiece(), BothSides(flat)), Workpiece() }) {
                 Assert.Null(DoubledParts.Find(m, SolidBooleanPipeline.DoubledMaxOpenShare));
                 SolidBooleanPipeline read = Run(m, Tool(), Ops.Union, Modes.ReadOneSide), given = Run(m, Tool(), Ops.Union, Modes.Report);
                 Assert.Empty(read.Report.DoubledInputs);
@@ -216,9 +220,45 @@ namespace geometry3Sharp.Tests
             Vector3d p = body.GetVertex(tv[e]), q = body.GetVertex(tv[(e + 1) % 3]);
             var fin = new DMesh3();
             fin.AppendTriangle(fin.AppendVertex(p), fin.AppendVertex(q), fin.AppendVertex((p + q) / 2 + new Vector3d(0, 0, 0.5)));
-            DoubledParts d = DoubledParts.Find(BothSides(Join(body, fin)), 0.45);
-            Assert.True(d.Parts >= 1);
+            DMesh3 a = BothSides(Join(body, fin));
+            DoubledParts d = DoubledParts.Find(a, 0.45);
+            Assert.Equal((1, 0), (d.Parts, d.Open));
             Assert.Equal(64, d.Volume, 9);
+            // the fin keeps both sides, so it is nothing, and the body is a solid
+            AssertSolid(Run(a, Tool(), Ops.Union, Modes.ReadOneSide), 72, 0);
+        }
+
+        [Fact]
+        public void ABoxWithTwoFinsOnEveryEdge_IsReadAsAWhole()
+        {
+            // every edge of the box has four triangles, so each face is a patch of its own: flat and open
+            DMesh3 body = Workpiece(), all = new DMesh3(body);
+            Vector3d middle = new Vector3d(2, 2, 2);
+            foreach (int e in body.EdgeIndices()) {
+                Index2i ev = body.GetEdgeV(e);
+                Vector3d p = body.GetVertex(ev.a), q = body.GetVertex(ev.b), c = (p + q) / 2;
+                if ((p - q).Length < 5)
+                    foreach (double h in new[] { 0.1, 0.2 })
+                        all.AppendTriangle(all.AppendVertex(p), all.AppendVertex(q), all.AppendVertex(c + (c - middle).Normalized * h));
+            }
+            Assert.Equal(36, all.TriangleCount);
+            DMesh3 a = BothSides(all);
+            DoubledParts d = DoubledParts.Find(a, 0.45);
+            Assert.Equal(0, d.NotOriented);
+            Assert.InRange(d.Volume, 63.999, 72);
+            DMesh3 one = d.OneSide(a);
+            Assert.Equal(36, one.TriangleCount);
+            Assert.InRange(MeshWindingAt(one, middle), 0.9, 1.1);
+        }
+
+        static double MeshWindingAt(DMesh3 m, Vector3d p)
+        {
+            double w = 0;
+            foreach (int t in m.TriangleIndices()) {
+                Index3i v = m.GetTriangle(t);
+                w += MathUtil.TriSolidAngle(m.GetVertex(v.a), m.GetVertex(v.b), m.GetVertex(v.c), ref p);
+            }
+            return w / (4 * Math.PI);
         }
 
         [Fact]
@@ -230,6 +270,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal((2, 1), (p.Report.DoubledInputs[0].Parts, p.Report.DoubledInputs[0].NestedParts));
             // beside each other: not nested
             Assert.Equal(0, DoubledParts.Find(Join(BothSides(Workpiece()), BothSides(Box(5, 1, 1, 6, 2, 2))), 0.45).Nested);
+            // in the box of the other one, but not in it: a tetrahedron, and a box at its cut-off corner
+            var tet = new DMesh3();
+            foreach (Vector3d v in new[] { Vector3d.Zero, new Vector3d(4, 0, 0), new Vector3d(0, 4, 0), new Vector3d(0, 0, 4) })
+                tet.AppendVertex(v);
+            foreach (Index3i t in new[] { new Index3i(0, 2, 1), new Index3i(0, 1, 3), new Index3i(0, 3, 2), new Index3i(1, 2, 3) })
+                tet.AppendTriangle(t);
+            Assert.Equal(0, DoubledParts.Find(Join(BothSides(tet), BothSides(Box(3, 3, 3, 3.5, 3.5, 3.5))), 0.45).Nested);
         }
 
         [Fact]
