@@ -9,7 +9,7 @@ using RepairDesktop.Core;
 // Headless runner sharing RepairDesktop.Core for batch checks (no meshes committed).
 if (args.Length < 1)
 {
-    Console.Error.WriteLine("Usage: RepairDesktop.Cli <mesh-file> [--mode robust|printprep] [--save-3mf <out.3mf>] [--allow-marked] [--out-obj-dir <dir>] [--json] [--timeout <sec>]");
+    Console.Error.WriteLine("Usage: RepairDesktop.Cli <mesh-file> [--mode robust|printprep] [--save-3mf <out.3mf>] [--allow-marked] [--overwrite] [--out-obj-dir <dir>] [--json] [--timeout <sec>]");
     return 2;
 }
 
@@ -19,6 +19,7 @@ string file = args[0];
 RepairMode mode = RepairMode.MeshRobustRepair;
 string? save3mf = null;
 bool allowMarked = false;
+bool overwrite = false;
 string? outObjDir = null;
 bool asJson = false;
 double timeoutSec = 0;
@@ -47,6 +48,9 @@ for (int i = 1; i < args.Length; i++)
             break;
         case "--allow-marked":
             allowMarked = true;
+            break;
+        case "--overwrite":
+            overwrite = true;
             break;
         case "--out-obj-dir":
             if (i + 1 >= args.Length) { Console.Error.WriteLine($"Missing value for {flag}."); return 2; }
@@ -78,7 +82,7 @@ RepairOutcome outcome = RepairSession.RunFile(file, options, progress: null, cts
 
 string saveStatus = "";
 if (save3mf != null)
-    saveStatus = ThreeMfSaver.Save(outcome, save3mf, allowMarked, inputPath: file);
+    saveStatus = ThreeMfSaver.Save(outcome, save3mf, allowMarked, inputPath: file, overwrite: overwrite);
 
 string? outObjError = null;
 if (outObjDir != null && outcome.InputMesh != null)
@@ -87,14 +91,26 @@ if (outObjDir != null && outcome.InputMesh != null)
     {
         Directory.CreateDirectory(outObjDir);
         string stem = Path.GetFileNameWithoutExtension(file);
-        IOWriteResult wb = StandardMeshWriter.WriteFile(Path.Combine(outObjDir, $"{stem}_before.obj"), [new WriteMesh(outcome.InputMesh)], WriteOptions.Defaults);
-        if (wb.code != IOCode.Ok)
-            outObjError = $"failed to write before OBJ: {wb.message}";
+        string beforePath = Path.Combine(outObjDir, $"{stem}_before.obj");
+        string afterPath = Path.Combine(outObjDir, $"{stem}_after.obj");
+        if (!overwrite && File.Exists(beforePath))
+            outObjError = $"refusing to overwrite existing file '{Path.GetFileName(beforePath)}' (pass --overwrite to replace)";
+        else
+        {
+            IOWriteResult wb = StandardMeshWriter.WriteFile(beforePath, [new WriteMesh(outcome.InputMesh)], WriteOptions.Defaults);
+            if (wb.code != IOCode.Ok)
+                outObjError = $"failed to write before OBJ: {wb.message}";
+        }
         if (outcome.ResultMesh != null && outcome.ResultMesh.TriangleCount > 0)
         {
-            IOWriteResult wa = StandardMeshWriter.WriteFile(Path.Combine(outObjDir, $"{stem}_after.obj"), [new WriteMesh(outcome.ResultMesh)], WriteOptions.Defaults);
-            if (wa.code != IOCode.Ok)
-                outObjError = (outObjError == null ? "" : outObjError + "; ") + $"failed to write after OBJ: {wa.message}";
+            if (!overwrite && File.Exists(afterPath))
+                outObjError = (outObjError == null ? "" : outObjError + "; ") + $"refusing to overwrite existing file '{Path.GetFileName(afterPath)}' (pass --overwrite to replace)";
+            else
+            {
+                IOWriteResult wa = StandardMeshWriter.WriteFile(afterPath, [new WriteMesh(outcome.ResultMesh)], WriteOptions.Defaults);
+                if (wa.code != IOCode.Ok)
+                    outObjError = (outObjError == null ? "" : outObjError + "; ") + $"failed to write after OBJ: {wa.message}";
+            }
         }
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)

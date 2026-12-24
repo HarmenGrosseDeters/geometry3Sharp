@@ -332,7 +332,8 @@ public partial class MainWindow : Window
             Title = "Save Repaired Mesh as 3MF",
             Filter = "3MF files (*.3mf)|*.3mf",
             FileName = defaultName,
-            DefaultExt = ".3mf"
+            DefaultExt = ".3mf",
+            OverwritePrompt = true
         };
         if (dialog.ShowDialog(this) != true)
             return;
@@ -343,7 +344,7 @@ public partial class MainWindow : Window
         CancelButton.IsEnabled = false; // StandardMeshWriter/NotCleanReason verify pass does not accept a token.
         try
         {
-            string err = await Task.Run(() => ThreeMfSaver.Save(outcome, targetPath, allowMarked, inputPath));
+            string err = await Task.Run(() => ThreeMfSaver.Save(outcome, targetPath, allowMarked, inputPath, overwrite: true));
             if (err.Length == 0)
                 StageLabel.Text = outcome.Verdict == VerdictKind.Clean
                     ? $"Saved verified clean .3mf to {Path.GetFileName(targetPath)}."

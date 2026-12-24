@@ -11,11 +11,17 @@ namespace RepairDesktop.Core;
 public static class ThreeMfSaver
 {
     /// <summary>
-    /// Writes outcome.ResultMesh to outputPath (.3mf only). Uses an allowlist (Clean, or Marked with allowMarked = true)
-    /// and refuses to overwrite the opened input file (inputPath or outcome.SourcePath).
+    /// Writes outcome.ResultMesh to outputPath (.3mf only). Uses an allowlist (Clean, or Marked with allowMarked = true),
+    /// never overwrites the opened input file (even with overwrite = true, including through linked folders or
+    /// FileShare.Read locking on Windows), and refuses to replace any other existing file unless overwrite = true.
     /// Returns "" on success, or a human-readable error message.
     /// </summary>
-    public static string Save(RepairOutcome outcome, string outputPath, bool allowMarked = false, string? inputPath = null)
+    public static string Save(
+        RepairOutcome outcome,
+        string outputPath,
+        bool allowMarked = false,
+        string? inputPath = null,
+        bool overwrite = false)
     {
         ArgumentNullException.ThrowIfNull(outcome);
         if (string.IsNullOrWhiteSpace(outputPath))
@@ -36,14 +42,17 @@ public static class ThreeMfSaver
         }
 
         string full;
+        string? effectiveInput;
         string dir;
         string temporary;
         try
         {
             full = Path.GetFullPath(outputPath);
-            string? effectiveInput = !string.IsNullOrWhiteSpace(inputPath) ? inputPath : outcome.SourcePath;
+            effectiveInput = !string.IsNullOrWhiteSpace(inputPath) ? inputPath : outcome.SourcePath;
             if (!string.IsNullOrWhiteSpace(effectiveInput) && IsSameFilePath(effectiveInput, full))
                 return "Refusing to overwrite the opened input file. Choose a different output path.";
+            if (!overwrite && File.Exists(full))
+                return "Refusing to overwrite an existing file. Pass --overwrite (or choose another path) to replace it.";
 
             dir = Path.GetDirectoryName(full) ?? ".";
             Directory.CreateDirectory(dir);
@@ -70,7 +79,13 @@ public static class ThreeMfSaver
             if (notClean.Length > 0)
                 return $"The saved .3mf file did not verify clean after read-back: {notClean}.";
 
-            File.Move(temporary, full, overwrite: true);
+            // Hold the opened input file with FileShare.Read during the move so Windows also refuses
+            // replacing it through junctions, subst drives, or network paths pointing to the same file.
+            using FileStream? inputLock = TryLockInputForRead(effectiveInput);
+            if (!overwrite && File.Exists(full))
+                return "Refusing to overwrite an existing file. Pass --overwrite (or choose another path) to replace it.";
+
+            File.Move(temporary, full, overwrite: overwrite);
             return "";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -90,25 +105,85 @@ public static class ThreeMfSaver
         }
     }
 
-    private static bool IsSameFilePath(string a, string b)
+    internal static bool IsSameFilePath(string a, string b)
     {
-        string fullA = ResolvePath(a);
-        string fullB = ResolvePath(b);
+        string fullA = ResolveRealPath(a);
+        string fullB = ResolveRealPath(b);
         return string.Equals(fullA, fullB, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string ResolvePath(string path)
+    // Resolves symlinks on every directory and file segment from the root downward
+    // (handles linked parent folders, e.g. alias/part.3mf -> real/part.3mf, chained links,
+    // file symlinks, and non-existent target files inside linked folders).
+    internal static string ResolveRealPath(string path)
     {
-        string full = Path.GetFullPath(path);
+        string current = Path.GetFullPath(path);
+        const int MaxHops = 32;
+        for (int hop = 0; hop < MaxHops; hop++)
+        {
+            string? root = Path.GetPathRoot(current);
+            if (string.IsNullOrEmpty(root))
+                return current;
+
+            string rel = current.Substring(root.Length);
+            string[] parts = rel.Split(
+                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                StringSplitOptions.RemoveEmptyEntries);
+
+            string built = root;
+            bool changed = false;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                built = Path.Combine(built, parts[i]);
+                FileSystemInfo? target = TryResolveLink(built);
+                if (target != null)
+                {
+                    string next = Path.GetFullPath(target.FullName);
+                    for (int j = i + 1; j < parts.Length; j++)
+                        next = Path.Combine(next, parts[j]);
+                    if (!string.Equals(next, current, StringComparison.Ordinal))
+                    {
+                        current = next;
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if (!changed)
+                return built;
+        }
+        return current;
+    }
+
+    private static FileSystemInfo? TryResolveLink(string path)
+    {
         try
         {
-            FileSystemInfo? target = File.ResolveLinkTarget(full, returnFinalTarget: true);
-            if (target != null)
-                return Path.GetFullPath(target.FullName);
+            if (File.Exists(path))
+                return File.ResolveLinkTarget(path, returnFinalTarget: true);
+            if (Directory.Exists(path))
+                return Directory.ResolveLinkTarget(path, returnFinalTarget: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
         }
-        return full;
+        return null;
+    }
+
+    private static FileStream? TryLockInputForRead(string? inputPath)
+    {
+        if (string.IsNullOrWhiteSpace(inputPath))
+            return null;
+        try
+        {
+            string resolved = ResolveRealPath(inputPath);
+            if (!File.Exists(resolved))
+                return null;
+            return new FileStream(resolved, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
     }
 }

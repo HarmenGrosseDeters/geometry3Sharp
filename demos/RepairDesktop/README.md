@@ -26,7 +26,7 @@ Headless CLI runner (shares `RepairDesktop.Core`, used for scripted checks and T
 dotnet run --project demos/RepairDesktop/src/RepairDesktop.Cli -c Release -- model.stl --mode robust --save-3mf out.3mf --json
 ```
 
-(Pass `--allow-marked` to explicitly permit saving a `Marked` `.3mf` result.)
+(Pass `--allow-marked` to explicitly permit saving a `Marked` `.3mf` result, and `--overwrite` to allow replacing another existing `.3mf` or `_before.obj` / `_after.obj` file.)
 
 ## What it does
 
@@ -38,11 +38,11 @@ dotnet run --project demos/RepairDesktop/src/RepairDesktop.Cli -c Release -- mod
   - Amber triangles: lost surface reported by `MeshRobustRepair.LostTriangleIds` (populated when `MeasureLostArea` is enabled)
 - **Repairs** via either `MeshRobustRepair` (with `CheckSelfIntersections`, `MarkLostSurface`, `MeasureAddedSurface`, `MeasureFilledSpace`, `MeasureResultVolumeIoU`, `MeasureLostArea`, `RefuseFilledHollows`) or `PrintPrep` (`FilledHollows.MayStay` + `PrintableCheck.Judge` + `MeshCleanlinessOracle.Check`).
 - **Never shows a refused or marked result as good:**
-  - **Green (`CLEAN`):** `Apply()` succeeded, `ResultReason == ""`, `NotCleanReason == ""`, `FindDefects == None`, `MeshCleanlinessOracle` clean, `CheckSelfIntersections` and `MeasureVolumeIoU` enabled, `ResultLosses == None`, `UnclearShellsFilled == 0`, `ComponentsFlippedByNesting == 0`, `LostSurfaceShare`/`FilledSpaceShare`/`AddedSurfaceShare`/`VolumeIoU`/`ResultVolumeIoU`/`MissingVolumeShare`/`ExtraVolumeShare` all finite and within thresholds, no filled hollows/spaces, and (in PrintPrep mode) `PrintableCheck` ran and passed. (`LostAreaShare` and `LostTriangleIds` are shown as diagnostics and highlighted in amber because interior walls of overlapping solids are removed by design.)
-  - **Amber (`MARKED`):** geometry is clean, but any loss flag, filled unclear shell, nesting flip, unmeasured/`NaN` check, filled space/hollow, volume loss/addition warning, parity/nonzero note, or missing/failed PrintPrep check is present. Saving requires explicit confirmation (`allowMarked: true` / `--allow-marked`).
+  - **Green (`CLEAN`):** `Apply()` succeeded, `ResultPath` is neither `AlphaWrap` nor `Solidify`, `ResultReason == ""`, `NotCleanReason == ""`, `FindDefects == None`, `MeshCleanlinessOracle` clean, `CheckSelfIntersections` and `MeasureVolumeIoU` enabled, `ResultLosses == None`, `UnclearShellsFilled == 0`, `ComponentsFlippedByNesting == 0`, `LostSurfaceShare`/`FilledSpaceShare`/`AddedSurfaceShare`/`VolumeIoU`/`ResultVolumeIoU`/`MissingVolumeShare`/`ExtraVolumeShare` all finite and within thresholds, no filled hollows/spaces, and (in PrintPrep mode) `PrintableCheck` ran and passed. (`LostAreaShare` and `LostTriangleIds` are shown as diagnostics and highlighted in amber because interior walls of overlapping solids are removed by design.)
+  - **Amber (`MARKED`):** geometry is clean, but the result was rebuilt (`AlphaWrap` / `Solidify`), the input encloses no solid (e.g., an open sheet that may have become a thin plate), or any loss flag, filled unclear shell, nesting flip, unmeasured/`NaN` check, filled space/hollow, volume loss/addition warning, parity/nonzero note, or missing/failed PrintPrep check is present. Saving requires explicit confirmation (`allowMarked: true` / `--allow-marked`).
   - **Red (`REFUSED`):** refused, unclean, empty, cancelled, or failed. Displays `ResultReason`, `FallbackReason`, `SolidifyReason`, `WrapReason`, `ExactResolveReason`, and `LostParts` details. **Save 3MF** is disabled.
 - **Responsive during long repairs:** runs load/inspect/repair/save on background threads with live stage text, elapsed timer, indeterminate progress bar, and **Cancel** wired to `MeshRobustRepair.CancelF`.
-- **Save as `.3mf`:** allowlist check (`Clean`, or confirmed `Marked`), refuses to overwrite the opened input file (comparing full and symlink-resolved paths case-insensitively), atomic temp-file write and read-back verification via `StandardMeshWriter`, `RepairPipeline.LoadMesh`, and `MeshRobustRepair.NotCleanReason`.
+- **Save as `.3mf`:** allowlist check (`Clean`, or confirmed `Marked`), never overwrites the opened input file (resolves symlinks across parent directories, compares case-insensitively, and holds `FileShare.Read` on the input during `File.Move`), refuses to replace any other existing file unless `overwrite: true` (`--overwrite` in CLI; `SaveFileDialog.OverwritePrompt` in WPF), atomic temp-file write and read-back verification via `StandardMeshWriter`, `RepairPipeline.LoadMesh`, and `MeshRobustRepair.NotCleanReason`.
 
 ## Known limitations
 

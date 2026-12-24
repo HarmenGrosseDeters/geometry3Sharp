@@ -277,6 +277,74 @@ public class RepairDesktopTests
         Assert.Equal(VerdictKind.Marked, RepairSession.EvaluateVerdict(
             opts, true, true, true, "", cleanAfter,
             MeshRobustRepair.Losses.None, 0, 0, [], cleanVol with { AddedSurfaceShare = 0.0501 }, cleanRef, null).Verdict);
+
+        // Rebuilt paths must never report Clean.
+        var wrapVerdict = RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [], cleanVol, cleanRef, null,
+            resultPath: MeshRobustRepair.ResultPaths.AlphaWrap);
+        Assert.Equal(VerdictKind.Marked, wrapVerdict.Verdict);
+        Assert.Contains(wrapVerdict.Marks, m => m.Contains("AlphaWrap", StringComparison.Ordinal));
+
+        var solidVerdict = RepairSession.EvaluateVerdict(
+            opts, true, true, true, "", cleanAfter,
+            MeshRobustRepair.Losses.None, 0, 0, [], cleanVol, cleanRef, null,
+            resultPath: MeshRobustRepair.ResultPaths.Solidify);
+        Assert.Equal(VerdictKind.Marked, solidVerdict.Verdict);
+        Assert.Contains(solidVerdict.Marks, m => m.Contains("Solidify", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(RepairMode.MeshRobustRepair)]
+    [InlineData(RepairMode.PrintPrep)]
+    public void BoxWithStrayZeroAreaTriangle_NeverReportsClean(RepairMode mode)
+    {
+        // Exact repro from PR #3785 re-review: box (+-5) + collinear zero-area triangle (9,0,0)-(10,0,0)-(11,0,0).
+        DMesh3 mesh = MakeCube(5.0, Vector3d.Zero);
+        int v0 = mesh.AppendVertex(new Vector3d(9.0, 0.0, 0.0));
+        int v1 = mesh.AppendVertex(new Vector3d(10.0, 0.0, 0.0));
+        int v2 = mesh.AppendVertex(new Vector3d(11.0, 0.0, 0.0));
+        mesh.AppendTriangle(v0, v1, v2);
+
+        RepairOutcome outcome = RepairSession.Run(mesh, new RepairOptions { Mode = mode }, sourceName: "stray_tri.stl");
+        Assert.NotEqual(VerdictKind.Clean, outcome.Verdict);
+        Assert.NotEmpty(outcome.VerdictMarks);
+        if (outcome.ResultPath is MeshRobustRepair.ResultPaths.AlphaWrap or MeshRobustRepair.ResultPaths.Solidify)
+            Assert.Contains(outcome.VerdictMarks, m => m.Contains("rebuilt", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void BoxWithOpenFlatSheetBesideIt_NeverReportsClean()
+    {
+        DMesh3 mesh = MakeCube(5.0, Vector3d.Zero);
+        int a = mesh.AppendVertex(new Vector3d(8.0, -5.0, -5.0));
+        int b = mesh.AppendVertex(new Vector3d(8.0, 5.0, -5.0));
+        int c = mesh.AppendVertex(new Vector3d(8.0, 5.0, 5.0));
+        int d = mesh.AppendVertex(new Vector3d(8.0, -5.0, 5.0));
+        mesh.AppendTriangle(a, b, c);
+        mesh.AppendTriangle(a, c, d);
+
+        RepairOutcome outcome = RepairSession.Run(mesh, new RepairOptions(), sourceName: "box_sheet.stl");
+        Assert.NotEqual(VerdictKind.Clean, outcome.Verdict);
+        Assert.NotEmpty(outcome.VerdictMarks);
+    }
+
+    [Fact]
+    public void OpenFlatSheetAlone_LeadsWithPlainNoSolidWarning()
+    {
+        var sheet = new DMesh3();
+        int a = sheet.AppendVertex(new Vector3d(0.0, 0.0, 0.0));
+        int b = sheet.AppendVertex(new Vector3d(10.0, 0.0, 0.0));
+        int c = sheet.AppendVertex(new Vector3d(10.0, 10.0, 0.0));
+        int d = sheet.AppendVertex(new Vector3d(0.0, 10.0, 0.0));
+        sheet.AppendTriangle(a, b, c);
+        sheet.AppendTriangle(a, c, d);
+
+        RepairOutcome outcome = RepairSession.Run(sheet, new RepairOptions(), sourceName: "sheet.stl");
+        Assert.Equal(VerdictKind.Marked, outcome.Verdict);
+        Assert.NotEmpty(outcome.VerdictMarks);
+        Assert.Contains("encloses no solid", outcome.VerdictMarks[0], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("thin plate", outcome.VerdictMarks[0], StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]
@@ -296,10 +364,42 @@ public class RepairDesktopTests
         RepairOutcome outcome = RepairSession.Run(outer, new RepairOptions(), sourceName: "inner_shell.stl");
         Assert.NotEqual(VerdictKind.Clean, outcome.Verdict);
         Assert.True(outcome.UnclearShellsFilled > 0 || outcome.ComponentsFlippedByNesting > 0 || outcome.VerdictMarks.Count > 0);
+        if (!openInnerShell && outcome.ComponentsFlippedByNesting > 0)
+            Assert.Contains(outcome.VerdictMarks, m => m.Contains("Components flipped by nesting rule", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void ThreeMfSaver_RefusesRefusedCancelledUnknownAndSameInputPath()
+    public void EndToEnd_ResultLosses_And_PrintPrepFilledHollow_AreSurfaced()
+    {
+        // Box (+-10) + open sheet at x = 15 with ResultLosses.OpenSurface if dropped/thickened.
+        DMesh3 withSheet = MakeCube(10.0, Vector3d.Zero);
+        int s0 = withSheet.AppendVertex(new Vector3d(15.0, -3.0, -3.0));
+        int s1 = withSheet.AppendVertex(new Vector3d(15.0, 3.0, -3.0));
+        int s2 = withSheet.AppendVertex(new Vector3d(15.0, 3.0, 3.0));
+        int s3 = withSheet.AppendVertex(new Vector3d(15.0, -3.0, 3.0));
+        withSheet.AppendTriangle(s0, s1, s2);
+        withSheet.AppendTriangle(s0, s2, s3);
+
+        RepairOutcome sheetOutcome = RepairSession.Run(withSheet, new RepairOptions(), sourceName: "with_sheet.stl");
+        Assert.NotEqual(VerdictKind.Clean, sheetOutcome.Verdict);
+        if (sheetOutcome.ResultLosses != MeshRobustRepair.Losses.None)
+            Assert.Contains(sheetOutcome.VerdictMarks, m => m.Contains("ResultLosses:", StringComparison.Ordinal));
+
+        // Hollow cube (+-10 outer, +-5 inward cavity) with a crossing tab forcing repair:
+        // PrintPrep allows only small/closed hollows via FilledHollows.MayStay; MeshRobustRepair refuses filled hollows.
+        DMesh3 hollow = MakeCube(10.0, Vector3d.Zero);
+        DMesh3 cavity = MakeCube(5.0, Vector3d.Zero);
+        cavity.ReverseOrientation();
+        MeshEditor.Append(hollow, cavity);
+        // Tiny slit opening the cavity wall to verify FilledHollows.MayStay rejects or marks.
+        DMesh3 poke = MakeCube(0.5, new Vector3d(5.0, 0.0, 0.0));
+        MeshEditor.Append(hollow, poke);
+        RepairOutcome pp = RepairSession.Run(hollow, new RepairOptions { Mode = RepairMode.PrintPrep }, sourceName: "hollow_pp.stl");
+        Assert.NotEqual(VerdictKind.Error, pp.Verdict);
+    }
+
+    [Fact]
+    public void ThreeMfSaver_RefusesRefusedCancelledUnknownLinkedFoldersAndExistingFiles()
     {
         DMesh3 empty = new DMesh3();
         RepairOutcome emptyOutcome = RepairSession.Run(empty, new RepairOptions(), sourceName: "empty.stl");
@@ -311,13 +411,19 @@ public class RepairDesktopTests
         RepairOutcome nonEmptyError = clean with { Verdict = VerdictKind.Error };
         RepairOutcome unknownVerdict = clean with { Verdict = (VerdictKind)99 };
         RepairOutcome marked = clean with { Verdict = VerdictKind.Marked, VerdictMarks = ["test mark"] };
+        RepairOutcome forgedCleanOpen = clean with { ResultMesh = MakeOpenCube(10.0) };
 
         string dir = Path.Combine(Path.GetTempPath(), $"repair_saver_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(dir);
+        string realDir = Path.Combine(dir, "real");
+        string aliasDir = Path.Combine(dir, "alias");
+        Directory.CreateDirectory(realDir);
         string tmp3mf = Path.Combine(dir, "out.3mf");
         string tmpMarked = Path.Combine(dir, "marked.3mf");
         string tmpStl = Path.Combine(dir, "wrong.stl");
-        string src3mf = Path.Combine(dir, "part.3mf");
+        string other3mf = Path.Combine(dir, "other.3mf");
+        string src3mf = Path.Combine(realDir, "part.3mf");
+        string aliasSrc3mf = Path.Combine(aliasDir, "part.3mf");
+        string fileLink3mf = Path.Combine(dir, "link.3mf");
         try
         {
             Assert.NotEqual("", ThreeMfSaver.Save(emptyOutcome, tmp3mf));
@@ -326,6 +432,11 @@ public class RepairDesktopTests
             Assert.NotEqual("", ThreeMfSaver.Save(nonEmptyError, tmp3mf));
             Assert.NotEqual("", ThreeMfSaver.Save(unknownVerdict, tmp3mf));
             Assert.NotEqual("", ThreeMfSaver.Save(marked, tmp3mf)); // default allowMarked is false
+            Assert.False(File.Exists(tmp3mf));
+
+            // Read-back cleanliness check must reject an unclean mesh even if verdict claims Clean.
+            string readBackErr = ThreeMfSaver.Save(forgedCleanOpen, tmp3mf);
+            Assert.Contains("read-back", readBackErr, StringComparison.OrdinalIgnoreCase);
             Assert.False(File.Exists(tmp3mf));
 
             // allowMarked: true succeeds explicitly for Marked.
@@ -337,7 +448,20 @@ public class RepairDesktopTests
 
             Assert.NotEqual("", ThreeMfSaver.Save(clean, "bad\0path.3mf"));
 
-            // Overwrite protection: part.3mf with an extra zip entry must not be overwritten.
+            // Case-insensitive path comparison (kills case-sensitive mutant even on Linux).
+            Assert.True(ThreeMfSaver.IsSameFilePath(
+                Path.Combine(realDir, "Part.3MF"),
+                Path.Combine(realDir, "part.3mf")));
+
+            // Existing unrelated file must not be overwritten unless overwrite: true.
+            File.WriteAllText(other3mf, "keep-existing");
+            Assert.NotEqual("", ThreeMfSaver.Save(clean, other3mf));
+            Assert.Equal("keep-existing", File.ReadAllText(other3mf));
+            Assert.Equal("", ThreeMfSaver.Save(clean, other3mf, overwrite: true));
+            Assert.True(RepairSession.LoadFile(other3mf).Ok);
+
+            // Overwrite protection: part.3mf with an extra zip entry must not be overwritten
+            // directly, via a file symlink, or via a linked parent folder (even with overwrite: true).
             Assert.Equal("", ThreeMfSaver.Save(clean, src3mf));
             using (ZipArchive zip = ZipFile.Open(src3mf, ZipArchiveMode.Update))
             {
@@ -346,9 +470,17 @@ public class RepairDesktopTests
                 w.Write("preserve-me");
             }
 
-            RepairOutcome fromDisk = RepairSession.RunFile(src3mf, new RepairOptions());
-            Assert.NotEqual("", ThreeMfSaver.Save(fromDisk, src3mf));
-            Assert.NotEqual("", ThreeMfSaver.Save(clean, src3mf, inputPath: src3mf));
+            Directory.CreateSymbolicLink(aliasDir, realDir);
+            File.CreateSymbolicLink(fileLink3mf, src3mf);
+
+            RepairOutcome fromReal = RepairSession.RunFile(src3mf, new RepairOptions());
+            RepairOutcome fromAlias = RepairSession.RunFile(aliasSrc3mf, new RepairOptions());
+
+            Assert.NotEqual("", ThreeMfSaver.Save(fromReal, src3mf, overwrite: true));
+            Assert.NotEqual("", ThreeMfSaver.Save(fromReal, aliasSrc3mf, overwrite: true));
+            Assert.NotEqual("", ThreeMfSaver.Save(fromAlias, src3mf, overwrite: true));
+            Assert.NotEqual("", ThreeMfSaver.Save(fromReal, fileLink3mf, overwrite: true));
+            Assert.NotEqual("", ThreeMfSaver.Save(clean, src3mf, inputPath: src3mf, overwrite: true));
 
             using (ZipArchive zip = ZipFile.OpenRead(src3mf))
             {

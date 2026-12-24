@@ -255,7 +255,7 @@ public static class RepairSession
                 options, applied, hasResult, oracleClean, oracleReason,
                 after, repair.ResultLosses, repair.HollowSpacesFilled, repair.ThinHollowSpacesFilled,
                 filledSpaces, volume, refusal, printable,
-                repair.UnclearShellsFilled, repair.ComponentsFlippedByNesting);
+                repair.UnclearShellsFilled, repair.ComponentsFlippedByNesting, repair.ResultPath);
 
             sw.Stop();
             progress?.Report(new ProgressUpdate($"Done: {verdict}", sw.Elapsed.TotalSeconds, headline));
@@ -298,17 +298,22 @@ public static class RepairSession
         catch (Exception ex)
         {
             sw.Stop();
+            Exception root = ex is AggregateException agg && agg.Flatten().InnerExceptions.Count > 0
+                ? agg.Flatten().InnerExceptions[0]
+                : ex;
+            string detail = $"{root.GetType().Name}: {root.Message}";
             return MakeFailure(
                 sourceName, options.Mode, VerdictKind.Error,
-                $"Repair failed with exception: {ex.GetType().Name}: {ex.Message}",
-                input, before, $"{ex.GetType().Name}: {ex.Message}", sw.Elapsed.TotalSeconds) with { SourcePath = sourcePath };
+                $"Repair failed: {detail}",
+                input, before, detail, sw.Elapsed.TotalSeconds) with { SourcePath = sourcePath };
         }
     }
 
     /// <summary>
-    /// Strict verdict rule: never returns Clean if refused, unclean, missing checks,
-    /// carrying ResultLosses flags, filled hollows/unclear shells/spaces, flipped components by nesting,
-    /// any NaN required metric, notable lost/added volume, or missing/failed PrintPrep check.
+    /// Strict verdict rule: never returns Clean if refused, unclean, missing checks, rebuilt via
+    /// AlphaWrap/Solidify, carrying ResultLosses flags, filled hollows/unclear shells/spaces,
+    /// flipped components by nesting, any NaN required metric, notable lost/added volume,
+    /// or missing/failed PrintPrep check.
     /// </summary>
     public static (VerdictKind Verdict, string Headline, List<string> Marks) EvaluateVerdict(
         RepairOptions options,
@@ -325,7 +330,8 @@ public static class RepairSession
         RefusalReport refusal,
         PrintableCheck.Result? printable,
         int unclearShellsFilled = 0,
-        int componentsFlippedByNesting = 0)
+        int componentsFlippedByNesting = 0,
+        MeshRobustRepair.ResultPaths resultPath = MeshRobustRepair.ResultPaths.None)
     {
         var marks = new List<string>();
 
@@ -370,6 +376,15 @@ public static class RepairSession
             marks.Add($"Cleanliness oracle failed: {oracleReason}");
             return (VerdictKind.Refused, $"REFUSED (oracle): {oracleReason}", marks);
         }
+
+        // Plain-language headline warnings first for rebuilt / no-solid results
+        if (options.MeasureVolumeIoU && !double.IsFinite(volume.VolumeIoU) && !double.IsFinite(volume.ResultVolumeIoU))
+            marks.Add("The input encloses no solid (for example, an open sheet); the result may be a thin plate or shell invented by the repair. Compare the two views before saving.");
+
+        if (resultPath == MeshRobustRepair.ResultPaths.AlphaWrap)
+            marks.Add("The surface was rebuilt around the file (AlphaWrap); compare the two views before saving.");
+        else if (resultPath == MeshRobustRepair.ResultPaths.Solidify)
+            marks.Add("The surface was rebuilt on a grid (Solidify); compare the two views before saving.");
 
         // Marked / warning conditions (geometry is closed & manifold, but NOT blindly "good")
         if (!options.CheckSelfIntersections)
