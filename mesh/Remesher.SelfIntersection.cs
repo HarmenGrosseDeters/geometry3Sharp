@@ -18,6 +18,9 @@ namespace g3 {
         /// <summary> (tests, benchmarks) collapses and flips refused because they would have jumped over a separate part, summed over all passes </summary>
         internal long PartJumpsRefused;
 
+        /// <summary> (tests, benchmarks) moves of smoothing and projection taken back because the surface moved past a separate part with them </summary>
+        internal long PartMovesReverted;
+
         // the separate parts of the mesh, kept with the grid; null: at most one, or the check is off
         PartSides parts;
 
@@ -418,12 +421,15 @@ namespace g3 {
             // the positions before the moves (of every vertex), and the vertices that move
             var oldPos = new Vector3d[NV];
             var movedV = new List<int>();
+            Vector3d longest = Vector3d.Zero;
             for (int vid = 0; vid < NV; ++vid) {
                 if (mesh.IsVertex(vid) == false)
                     continue;
                 oldPos[vid] = mesh.GetVertex(vid);
                 if (vModifiedV[vid]) {
                     movedV.Add(vid);
+                    for (int k = 0; k < 3; ++k)
+                        longest[k] = Math.Max(longest[k], Math.Abs(vBufferV[vid][k] - oldPos[vid][k]));
                     mesh.SetVertex(vid, vBufferV[vid]);
                 }
             }
@@ -437,6 +443,27 @@ namespace g3 {
                         dirty.Add(tid);
             }
             var revert = new IdBitSet(mesh.MaxVertexID);
+            // no crossing is left: take back the moves that carried the surface past a separate part (issue #3730), and look for crossings again
+            bool parts_passed()
+            {
+                if (parts == null)
+                    return false;
+                revert.Clear();
+                if (parts.FindPassed(oldPos, is_moved, longest, triangleGrid, vid => revert.Add(vid)) == 0)
+                    return false;
+                foreach (int vid in revert) {
+                    vModifiedV[vid] = false;
+                    mesh.SetVertex(vid, oldPos[vid]);
+                    PartMovesReverted++;
+                    OnVertexMoveRejected(vid);
+                }
+                foreach (int vid in revert) {
+                    update_triangle_grid_around(vid);
+                    foreach (int tid in mesh.VtxTrianglesFast(vid))
+                        dirty.Add(tid);
+                }
+                return true;
+            }
             bool is_moved(int vid) { return vModifiedV[vid]; }
             void revert_moved_of(int tid) {
                 Index3i t = mesh.GetTriangle(tid);
@@ -465,7 +492,7 @@ namespace g3 {
             foreach (int vid in revert)
                 foreach (int tid in mesh.VtxTrianglesFast(vid))
                     dirty.Add(tid);
-            while (dirty.Count > 0) {
+            while (dirty.Count > 0 || parts_passed()) {
                 revert.Clear();
                 foreach (int tid in dirty) {
                     if (mesh.IsTriangle(tid) == false)
