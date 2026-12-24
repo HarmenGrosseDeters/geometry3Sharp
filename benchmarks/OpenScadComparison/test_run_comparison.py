@@ -213,7 +213,7 @@ class RunComparisonTests(unittest.TestCase):
             md = pathlib.Path(td) / "out.md"
             RC.write_markdown(str(md), "deadbeef", "OpenSCAD version 2026.11-RC1", 32, 120, canary, results)
             txt = md.read_text(encoding="utf-8")
-            self.assertIn("g3 `2/3`, Manifold `2/3`", txt)
+            self.assertIn("g3 `2/3` (not clean `1`, not judged `0`), Manifold `2/3` (not clean `1`, not judged `0`), CGAL `0/3` (not clean `0`, not judged `3`)", txt)
             self.assertIn("ref solved & g3 failed: `1`", txt)
             self.assertIn("`2/2` bounded (`1` converged)", txt)
 
@@ -366,6 +366,184 @@ print(json.dumps({"status": "ok", "clean": True, "elapsed_ms": 5, "volume": 1.0,
             self.assertIn("| m1 |", out_md.read_text(encoding="utf-8"))
             rows2 = [json.loads(line) for line in out_jsonl.read_text(encoding="utf-8").splitlines() if line.strip()]
             self.assertEqual(len(rows2), 2)
+
+    def test_three_models_g3_failure_judges_references_independently_through_main(self):
+        """Three supported models, g3 fails on b (no comparison emitted), OpenSCAD solves a & b cleanly and c uncleanly -> 2/3, not 1/3."""
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            scad_dir = root / "scad"
+            scad_dir.mkdir()
+            for name in ("a", "b", "c"):
+                (scad_dir / f"{name}.scad").write_text(f"cube([1,1,1]); // {name}\n", encoding="utf-8")
+            manifest = root / "manifest.csv"
+            manifest.write_text(
+                "id,local_path,license,stratum\n"
+                "a,a.scad,MIT,bool_only\n"
+                "b,b.scad,MIT,bool_only\n"
+                "c,c.scad,MIT,bool_only\n",
+                encoding="utf-8",
+            )
+
+            fake_scad = root / "fake_openscad.py"
+            _write_exec(fake_scad, """#!/usr/bin/env python3
+import pathlib, sys
+args = sys.argv[1:]
+if "--version" in args:
+    print("OpenSCAD version fake-1.0")
+    sys.exit(0)
+out = pathlib.Path(args[args.index("-o") + 1])
+inp = pathlib.Path(args[-1])
+if out.suffix == ".csg":
+    out.write_text(inp.read_text(encoding="utf-8"), encoding="utf-8")
+elif out.name.startswith("leaf_"):
+    out.write_text("OFF\\n0 0 0\\n", encoding="utf-8")
+else:
+    tag = "unclean" if "// c" in inp.read_text(encoding="utf-8") else "clean"
+    out.write_text(f"OFF\\n# {tag}\\n", encoding="utf-8")
+sys.exit(0)
+""")
+            fake_dotnet = root / "fake_dotnet.py"
+            _write_exec(fake_dotnet, """#!/usr/bin/env python3
+import json, pathlib, sys
+args = sys.argv[1:]
+if "--canary" in args:
+    print("CANARY OVERALL: PASS")
+    sys.exit(0)
+if args[1] == "--compare":
+    a_path, b_path = pathlib.Path(args[2]), pathlib.Path(args[3])
+    b_txt = b_path.read_text(encoding="utf-8")
+    b_clean = "# unclean" not in b_txt
+    print(json.dumps({
+        "g3_clean": True,
+        "ref_clean": b_clean,
+        "ref_not_clean_reason": None if b_clean else "self_intersection",
+        "volume_rel_diff": 0.0,
+        "hausdorff_lower": 0.0,
+        "hausdorff_upper": 0.0,
+        "hausdorff_converged": True,
+        "ref_triangles": 12,
+    }))
+    sys.exit(0)
+csg_txt = pathlib.Path(args[2]).read_text(encoding="utf-8")
+if "// b" in csg_txt:
+    # Behaves like Program.cs: on g3 failure, NO output mesh and NO comparison field.
+    print(json.dumps({"status": "failed", "message": "boom", "clean": None, "elapsed_ms": 7}))
+    sys.exit(1)
+out_mesh = pathlib.Path(args[args.index("--output") + 1])
+out_mesh.write_text("mesh", encoding="utf-8")
+cmp_ref = pathlib.Path(args[args.index("--compare") + 1])
+ref_clean = "# unclean" not in cmp_ref.read_text(encoding="utf-8")
+print(json.dumps({
+    "status": "ok",
+    "clean": True,
+    "elapsed_ms": 5,
+    "volume": 1.0,
+    "triangles": 12,
+    "comparison": {
+        "g3_clean": True,
+        "ref_clean": ref_clean,
+        "ref_not_clean_reason": None if ref_clean else "self_intersection",
+        "volume_rel_diff": 0.0,
+        "hausdorff_lower": 0.0,
+        "hausdorff_upper": 0.0,
+        "hausdorff_converged": True,
+        "ref_triangles": 12,
+    },
+}))
+""")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "dotnet").symlink_to(fake_dotnet)
+            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
+            out_jsonl = root / "out.jsonl"
+            out_md = root / "out.md"
+            cmd = [
+                sys.executable, str(MOD_PATH),
+                "--openscad", str(fake_scad),
+                "--manifest", str(manifest),
+                "--scad-dir", str(scad_dir),
+                "--dll", "unused.dll",
+                "--out-jsonl", str(out_jsonl),
+                "--out-md", str(out_md),
+            ]
+            r = subprocess.run(cmd, cwd=str(root), env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, msg=r.stderr + r.stdout)
+
+            rows = [json.loads(line) for line in out_jsonl.read_text(encoding="utf-8").splitlines() if line.strip()]
+            by_id = {row["id"]: row for row in rows if row.get("kind") != "canary"}
+            self.assertEqual(by_id["b"]["g3_status"], "failed")
+            self.assertTrue(by_id["b"]["manifold_ok"])
+            self.assertTrue(by_id["b"]["manifold_clean"])
+            self.assertTrue(by_id["b"]["cgal_ok"])
+            self.assertTrue(by_id["b"]["cgal_clean"])
+
+            md = out_md.read_text(encoding="utf-8")
+            self.assertIn("g3 `2/3` (not clean `1`, not judged `0`)", md)
+            self.assertIn("Manifold `2/3` (not clean `1`, not judged `0`)", md)
+            self.assertIn("CGAL `2/3` (not clean `1`, not judged `0`)", md)
+            self.assertIn("ref solved & g3 failed: `1` [M:`1`, C:`1`]", md)
+
+    def test_parse_error_and_unjudged_reference_never_count_as_not_clean(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            scad_dir = root / "scad"
+            scad_dir.mkdir()
+            (scad_dir / "bad.scad").write_text("cube([1,1,1]) cube([2,2,2]);\n", encoding="utf-8")
+            manifest = root / "manifest.csv"
+            manifest.write_text("id,local_path,license,stratum\nbad,bad.scad,MIT,bool_only\n", encoding="utf-8")
+
+            fake_scad = root / "fake_openscad.py"
+            _write_exec(fake_scad, """#!/usr/bin/env python3
+import pathlib, sys
+args = sys.argv[1:]
+if "--version" in args:
+    print("OpenSCAD version fake-1.0")
+    sys.exit(0)
+out = pathlib.Path(args[args.index("-o") + 1])
+if out.suffix == ".csg":
+    out.write_text("cube([1,1,1]) cube([2,2,2]);\\n", encoding="utf-8")
+else:
+    out.write_text("OFF\\n# clean\\n", encoding="utf-8")
+sys.exit(0)
+""")
+            fake_dotnet = root / "fake_dotnet.py"
+            _write_exec(fake_dotnet, """#!/usr/bin/env python3
+import sys
+if "--canary" in sys.argv[1:]:
+    print("CANARY OVERALL: PASS")
+    sys.exit(0)
+# Simulate --compare failing to judge the exported reference mesh.
+print("not json")
+sys.exit(1)
+""")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "dotnet").symlink_to(fake_dotnet)
+            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
+            out_jsonl = root / "out.jsonl"
+            out_md = root / "out.md"
+            cmd = [
+                sys.executable, str(MOD_PATH),
+                "--openscad", str(fake_scad),
+                "--manifest", str(manifest),
+                "--scad-dir", str(scad_dir),
+                "--dll", "unused.dll",
+                "--skip-cgal",
+                "--out-jsonl", str(out_jsonl),
+                "--out-md", str(out_md),
+            ]
+            r = subprocess.run(cmd, cwd=str(root), env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, msg=r.stderr + r.stdout)
+
+            rows = [json.loads(line) for line in out_jsonl.read_text(encoding="utf-8").splitlines() if line.strip()]
+            bad = rows[1]
+            self.assertEqual(bad["g3_status"], "parse_error")
+            self.assertTrue(bad["manifold_ok"])
+            self.assertIsNone(bad.get("manifold_clean"))
+            self.assertIn("manifold_judge_err", bad)
+            md = out_md.read_text(encoding="utf-8")
+            self.assertIn("g3 `0/1` (not clean `1`, not judged `0`)", md)
+            self.assertIn("Manifold `0/1` (not clean `0`, not judged `1`)", md)
 
     def test_load_existing_jsonl_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:

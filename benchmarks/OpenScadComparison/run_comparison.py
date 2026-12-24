@@ -527,6 +527,78 @@ def export_leaves_with_budget(
     return missing_leaves, leaf_export_ms
 
 
+def judge_ref_clean(dll: str, ref_path: pathlib.Path, prefix: str, rec: dict, timeout_s: float, sanitize_roots=()):
+    """Judge a single exported reference mesh for cleanliness independent of g3's result."""
+    rc, out, dt_ms, err, stderr = run_dotnet(
+        ["dotnet", dll, "--compare", str(ref_path), str(ref_path)],
+        timeout_s, sanitize_roots,
+    )
+    rec[f"{prefix}_judge_ms"] = dt_ms
+    if err == "timeout":
+        rec[f"{prefix}_judge_err"] = "timeout"
+        return
+    if rc != 0:
+        rec[f"{prefix}_judge_err"] = sanitize_text(stderr or out or f"rc={rc}", sanitize_roots) or f"rc={rc}"
+        return
+    try:
+        obj = json.loads(out)
+    except Exception:
+        rec[f"{prefix}_judge_err"] = "parse_error"
+        return
+    if not isinstance(obj, dict) or not isinstance(obj.get("ref_clean"), bool):
+        rec[f"{prefix}_judge_err"] = "invalid_output"
+        return
+    rec[f"{prefix}_clean"] = obj["ref_clean"]
+    rec[f"{prefix}_not_clean_reason"] = obj.get("ref_not_clean_reason")
+    if obj.get("ref_triangles") is not None:
+        rec[f"{prefix}_triangles"] = obj.get("ref_triangles")
+
+
+def export_references(
+    openscad_bin: str,
+    scad_file: pathlib.Path,
+    work: pathlib.Path,
+    openscad_fn: int,
+    timeout_s: float,
+    skip_cgal: bool,
+    rec: dict,
+    scad_cwd: str,
+    scad_env: dict,
+    sanitize_roots=(),
+) -> tuple:
+    """Export Manifold (and optionally CGAL) reference .off meshes and record ok/ms/err/stderr."""
+    ref_m = work / "ref_manifold.off"
+    ok_m, t_m, _, err_m, stderr_m = run_openscad(
+        openscad_bin, ["--backend=Manifold", "-D", f"$fn={openscad_fn}", "-o", str(ref_m), str(scad_file)],
+        timeout_s, cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots,
+    )
+    if ok_m and not has_nonempty_file(ref_m):
+        ok_m = False
+        err_m = err_m or "empty_output"
+    rec["manifold_ok"] = ok_m
+    rec["manifold_ms"] = t_m
+    rec["manifold_err"] = err_m
+    if not ok_m and stderr_m:
+        rec["manifold_stderr"] = stderr_m
+
+    ref_c = work / "ref_cgal.off"
+    ok_c = False
+    if not skip_cgal:
+        ok_c, t_c, _, err_c, stderr_c = run_openscad(
+            openscad_bin, ["--backend=CGAL", "-D", f"$fn={openscad_fn}", "-o", str(ref_c), str(scad_file)],
+            timeout_s, cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots,
+        )
+        if ok_c and not has_nonempty_file(ref_c):
+            ok_c = False
+            err_c = err_c or "empty_output"
+        rec["cgal_ok"] = ok_c
+        rec["cgal_ms"] = t_c
+        rec["cgal_err"] = err_c
+        if not ok_c and stderr_c:
+            rec["cgal_stderr"] = stderr_c
+    return ok_m, ref_m, ok_c, ref_c
+
+
 def ratio_or_none(num, den):
     if not is_finite_nonneg(num) or not is_finite_nonneg(den) or den <= 0:
         return None
@@ -547,9 +619,41 @@ def compute_summary(results: list) -> dict:
     m_cmp_rows = [r for r in ok_rows if r.get("manifold_ok")]
     c_cmp_rows = [r for r in ok_rows if r.get("cgal_ok")]
 
-    g3_clean_count = sum(1 for r in supported_rows if r.get("g3_status") == "ok" and r.get("g3_clean") is True)
-    m_clean_count = sum(1 for r in supported_rows if r.get("manifold_ok") is True and r.get("manifold_clean") is True)
-    c_clean_count = sum(1 for r in supported_rows if r.get("cgal_ok") is True and r.get("cgal_clean") is True)
+    g3_clean_count = 0
+    g3_not_clean_count = 0
+    g3_not_judged_count = 0
+    m_clean_count = 0
+    m_not_clean_count = 0
+    m_not_judged_count = 0
+    c_clean_count = 0
+    c_not_clean_count = 0
+    c_not_judged_count = 0
+    for r in supported_rows:
+        st = r.get("g3_status") or r.get("status")
+        if st == "ok":
+            if r.get("g3_clean") is True:
+                g3_clean_count += 1
+            elif r.get("g3_clean") is False:
+                g3_not_clean_count += 1
+            else:
+                g3_not_judged_count += 1
+        else:
+            g3_not_clean_count += 1
+
+        if r.get("manifold_ok") is True and r.get("manifold_clean") is True:
+            m_clean_count += 1
+        elif r.get("manifold_ok") is False or (r.get("manifold_ok") is True and r.get("manifold_clean") is False):
+            m_not_clean_count += 1
+        else:
+            m_not_judged_count += 1
+
+        if r.get("cgal_ok") is True and r.get("cgal_clean") is True:
+            c_clean_count += 1
+        elif r.get("cgal_ok") is False or (r.get("cgal_ok") is True and r.get("cgal_clean") is False):
+            c_not_clean_count += 1
+        else:
+            c_not_judged_count += 1
+
     m_solved_g3_failed = sum(1 for r in supported_rows if r.get("manifold_ok") is True and r.get("g3_status") != "ok")
     c_solved_g3_failed = sum(1 for r in supported_rows if r.get("cgal_ok") is True and r.get("g3_status") != "ok")
     ref_solved_g3_failed = sum(
@@ -571,11 +675,17 @@ def compute_summary(results: list) -> dict:
     for r in results:
         st = r.get("g3_status") or r.get("status") or "unknown"
         model_failed = st not in ("ok", "unsupported", "empty")
-        for k in ("csg_ms", "leaf_export_ms", "g3_wall_ms", "manifold_ms", "cgal_ms", "cgal_compare_ms"):
+        for k in ("csg_ms", "leaf_export_ms", "g3_wall_ms", "manifold_ms", "cgal_ms", "cgal_compare_ms", "manifold_judge_ms", "cgal_judge_ms"):
             v = r.get(k)
             if is_finite_nonneg(v):
                 total_ms += v
-                if model_failed:
+                if k == "manifold_judge_ms":
+                    if r.get("manifold_judge_err"):
+                        wasted_ms += v
+                elif k == "cgal_judge_ms":
+                    if r.get("cgal_judge_err"):
+                        wasted_ms += v
+                elif model_failed:
                     wasted_ms += v
                 elif k == "manifold_ms" and r.get("manifold_ok") is False:
                     wasted_ms += v
@@ -593,8 +703,14 @@ def compute_summary(results: list) -> dict:
         "m_cmp_count": len(m_cmp_rows),
         "c_cmp_count": len(c_cmp_rows),
         "g3_clean_count": g3_clean_count,
+        "g3_not_clean_count": g3_not_clean_count,
+        "g3_not_judged_count": g3_not_judged_count,
         "manifold_clean": m_clean_count,
+        "manifold_not_clean": m_not_clean_count,
+        "manifold_not_judged": m_not_judged_count,
         "cgal_clean": c_clean_count,
+        "cgal_not_clean": c_not_clean_count,
+        "cgal_not_judged": c_not_judged_count,
         "m_solved_g3_failed": m_solved_g3_failed,
         "c_solved_g3_failed": c_solved_g3_failed,
         "ref_solved_g3_failed": ref_solved_g3_failed,
@@ -639,7 +755,7 @@ def write_markdown(out_md: str, sha: str, scad_ver: str, fn: int, timeout_s: int
         f"- **Shared `$fn`:** `{fn}`, **timeout:** `{timeout_s} s`",
         f"- **Canary:** **{canary_status}** (`{canary.get('canary_wall_ms')} ms` wall)",
         f"- **Models:** `{s['total']}` — statuses: " + (", ".join(f"`{k}={v}`" for k, v in s["status_counts"].items()) or "none"),
-        f"- **Clean (over all supported models, excl. `unsupported`/`empty`):** g3 `{s['g3_clean_count']}/{s['supported_count']}`, Manifold `{s['manifold_clean']}/{s['supported_count']}`, CGAL `{s['cgal_clean']}/{s['supported_count']}` (g3 `ok`: `{s['ok_count']}`, ref solved & g3 failed: `{s['ref_solved_g3_failed']}` [M:`{s['m_solved_g3_failed']}`, C:`{s['c_solved_g3_failed']}`])",
+        f"- **Clean (over all supported models, excl. `unsupported`/`empty`):** g3 `{s['g3_clean_count']}/{s['supported_count']}` (not clean `{s['g3_not_clean_count']}`, not judged `{s['g3_not_judged_count']}`), Manifold `{s['manifold_clean']}/{s['supported_count']}` (not clean `{s['manifold_not_clean']}`, not judged `{s['manifold_not_judged']}`), CGAL `{s['cgal_clean']}/{s['supported_count']}` (not clean `{s['cgal_not_clean']}`, not judged `{s['cgal_not_judged']}`) (g3 `ok`: `{s['ok_count']}`, ref solved & g3 failed: `{s['ref_solved_g3_failed']}` [M:`{s['m_solved_g3_failed']}`, C:`{s['c_solved_g3_failed']}`])",
         f"- **Volume rel diff vs Manifold (among g3 `ok` & M `ok`):** `<= 1e-6`: `{s['vol_pass_1e6']}/{s['vol_compared']}`, median `{fmt_num(s['vol_median'], '.3e')}`, max `{fmt_num(s['vol_max'], '.3e')}`",
         f"- **Hausdorff upper vs Manifold:** `{s['h_compared']}/{s['m_cmp_count']}` bounded (`{s['h_converged']}` converged), median `{fmt_num(s['h_median'], '.3e')}`, max `{fmt_num(s['h_max'], '.3e')}`",
         f"- **Time ratio vs Manifold (`> 4x`):** eval median `{fmt_num(s['eval_ratio_median'], '.2f')}x` (max `{fmt_num(s['eval_ratio_max'], '.2f')}x`, `>4x`: `{s['eval_slow_gt4x']}`); wall median `{fmt_num(s['wall_ratio_median'], '.2f')}x` (max `{fmt_num(s['wall_ratio_max'], '.2f')}x`, `>4x`: `{s['wall_slow_gt4x']}`)",
@@ -892,9 +1008,20 @@ def main():
             rec["csg_bytes"] = csg_size
             if stderr_csg:
                 rec["openscad_stderr"] = stderr_csg
+            def export_and_judge_refs():
+                ok_m_loc, ref_m_loc, ok_c_loc, ref_c_loc = export_references(
+                    args.openscad, scad_file, work, args.fn, args.timeout, args.skip_cgal,
+                    rec, scad_cwd, scad_env, sanitize_roots,
+                )
+                if ok_m_loc and has_nonempty_file(ref_m_loc):
+                    judge_ref_clean(args.dll, ref_m_loc, "manifold", rec, args.timeout + 15, sanitize_roots)
+                if not args.skip_cgal and ok_c_loc and has_nonempty_file(ref_c_loc):
+                    judge_ref_clean(args.dll, ref_c_loc, "cgal", rec, args.timeout + 15, sanitize_roots)
+
             if csg_size > MAX_CSG_BYTES:
                 rec["g3_status"] = "csg_too_large"
                 rec["g3_message"] = f"exported .csg exceeds limit ({csg_size} > {MAX_CSG_BYTES} bytes)"
+                export_and_judge_refs()
                 record_and_flush(rec)
                 print(f"[{idx:02d}/{len(rows)}] {mid}: csg_too_large ({csg_size} bytes)", flush=True)
                 continue
@@ -912,6 +1039,7 @@ def main():
             except ValueError as ex:
                 rec["g3_status"] = "parse_error"
                 rec["g3_message"] = sanitize_text(str(ex), sanitize_roots)
+                export_and_judge_refs()
                 record_and_flush(rec)
                 print(f"[{idx:02d}/{len(rows)}] {mid}: parse_error ({rec['g3_message'][:120]})", flush=True)
                 continue
@@ -939,6 +1067,8 @@ def main():
                 rec["background_count"] = ev.get("background_count", 0)
                 rec["debug_count"] = ev.get("debug_count", 0)
                 rec["root_override_count"] = ev.get("root_override_count", 0)
+                if rec["g3_status"] not in ("unsupported", "empty"):
+                    export_and_judge_refs()
                 record_and_flush(rec)
                 print(f"[{idx:02d}/{len(rows)}] {mid}: {rec['g3_status']} {rec['unsupported_counts']}", flush=True)
                 continue
@@ -953,39 +1083,15 @@ def main():
                 timed_out = any(m["error"] in ("leaf_budget_timeout", "timeout") for m in missing_leaves)
                 rec["g3_status"] = "leaf_export_timeout" if timed_out else "leaf_export_failed"
                 rec["missing_leaf_details"] = missing_leaves[:10]
+                export_and_judge_refs()
                 record_and_flush(rec)
                 print(f"[{idx:02d}/{len(rows)}] {mid}: {rec['g3_status']} ({len(missing_leaves)}/{len(leaves)}, {leaf_export_ms}ms)", flush=True)
                 continue
 
-            ref_m = work / "ref_manifold.off"
-            ok_m, t_m, _, err_m, stderr_m = run_openscad(
-                args.openscad, ["--backend=Manifold", "-D", f"$fn={args.fn}", "-o", str(ref_m), str(scad_file)],
-                args.timeout, cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots,
+            ok_m, ref_m, ok_c, ref_c = export_references(
+                args.openscad, scad_file, work, args.fn, args.timeout, args.skip_cgal,
+                rec, scad_cwd, scad_env, sanitize_roots,
             )
-            if ok_m and not has_nonempty_file(ref_m):
-                ok_m = False
-                err_m = err_m or "empty_output"
-            rec["manifold_ok"] = ok_m
-            rec["manifold_ms"] = t_m
-            rec["manifold_err"] = err_m
-            if not ok_m and stderr_m:
-                rec["manifold_stderr"] = stderr_m
-
-            ref_c = work / "ref_cgal.off"
-            ok_c = False
-            if not args.skip_cgal:
-                ok_c, t_c, _, err_c, stderr_c = run_openscad(
-                    args.openscad, ["--backend=CGAL", "-D", f"$fn={args.fn}", "-o", str(ref_c), str(scad_file)],
-                    args.timeout, cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots,
-                )
-                if ok_c and not has_nonempty_file(ref_c):
-                    ok_c = False
-                    err_c = err_c or "empty_output"
-                rec["cgal_ok"] = ok_c
-                rec["cgal_ms"] = t_c
-                rec["cgal_err"] = err_c
-                if not ok_c and stderr_c:
-                    rec["cgal_stderr"] = stderr_c
 
             eval_cmd = [
                 "dotnet", args.dll, "--eval", str(csg_file),
@@ -1028,7 +1134,7 @@ def main():
             rec["warnings"] = [sanitize_text(w, sanitize_roots, 200) for w in (ev.get("warnings") or [])][:10]
 
             cmp_m = ev.get("comparison") or {}
-            rec["manifold_clean"] = cmp_m.get("ref_clean")
+            rec["manifold_clean"] = cmp_m.get("ref_clean") if isinstance(cmp_m.get("ref_clean"), bool) else None
             rec["manifold_not_clean_reason"] = cmp_m.get("ref_not_clean_reason")
             rec["manifold_vol_rel_diff"] = cmp_m.get("volume_rel_diff")
             rec["manifold_hausdorff_lower"] = cmp_m.get("hausdorff_lower")
@@ -1038,23 +1144,29 @@ def main():
             rec["time_ratio_eval"] = ratio_or_none(rec.get("g3_ms"), rec.get("manifold_ms")) if ok_m else None
             rec["time_ratio_wall"] = ratio_or_none(rec.get("g3_wall_ms"), rec.get("manifold_ms")) if ok_m else None
 
-            if not args.skip_cgal and ok_c and has_nonempty_file(ref_c) and has_nonempty_file(g3_mesh):
-                _, cp_out, cp_ms, err_cp, _ = run_dotnet(["dotnet", args.dll, "--compare", str(g3_mesh), str(ref_c)], args.timeout + 15, sanitize_roots)
-                rec["cgal_compare_ms"] = cp_ms
-                if err_cp == "timeout":
-                    rec["cgal_compare_err"] = "timeout"
+            if ok_m and has_nonempty_file(ref_m) and not isinstance(rec.get("manifold_clean"), bool):
+                judge_ref_clean(args.dll, ref_m, "manifold", rec, args.timeout + 15, sanitize_roots)
+
+            if not args.skip_cgal and ok_c and has_nonempty_file(ref_c):
+                if rec.get("g3_status") == "ok" and has_nonempty_file(g3_mesh):
+                    _, cp_out, cp_ms, err_cp, _ = run_dotnet(["dotnet", args.dll, "--compare", str(g3_mesh), str(ref_c)], args.timeout + 15, sanitize_roots)
+                    rec["cgal_compare_ms"] = cp_ms
+                    if err_cp == "timeout":
+                        rec["cgal_compare_err"] = "timeout"
+                    else:
+                        try:
+                            cj = json.loads(cp_out)
+                            rec["cgal_clean"] = cj.get("ref_clean") if isinstance(cj.get("ref_clean"), bool) else None
+                            rec["cgal_not_clean_reason"] = cj.get("ref_not_clean_reason")
+                            rec["cgal_vol_rel_diff"] = cj.get("volume_rel_diff")
+                            rec["cgal_hausdorff_lower"] = cj.get("hausdorff_lower")
+                            rec["cgal_hausdorff_upper"] = cj.get("hausdorff_upper")
+                            rec["cgal_hausdorff_converged"] = cj.get("hausdorff_converged")
+                            rec["cgal_triangles"] = cj.get("ref_triangles")
+                        except Exception:
+                            rec["cgal_compare_err"] = "parse_error"
                 else:
-                    try:
-                        cj = json.loads(cp_out)
-                        rec["cgal_clean"] = cj.get("ref_clean")
-                        rec["cgal_not_clean_reason"] = cj.get("ref_not_clean_reason")
-                        rec["cgal_vol_rel_diff"] = cj.get("volume_rel_diff")
-                        rec["cgal_hausdorff_lower"] = cj.get("hausdorff_lower")
-                        rec["cgal_hausdorff_upper"] = cj.get("hausdorff_upper")
-                        rec["cgal_hausdorff_converged"] = cj.get("hausdorff_converged")
-                        rec["cgal_triangles"] = cj.get("ref_triangles")
-                    except Exception:
-                        rec["cgal_compare_err"] = "parse_error"
+                    judge_ref_clean(args.dll, ref_c, "cgal", rec, args.timeout + 15, sanitize_roots)
 
             record_and_flush(rec)
             print(
