@@ -15,6 +15,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import signal
 import struct
@@ -22,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -58,6 +60,8 @@ WN_IOU_MIN = 0.90
 DEFAULT_DRIVER_TIMEOUT_S = 60.0
 DEFAULT_JUDGE_TIMEOUT_S = 120.0
 THINGI_BASE = "https://huggingface.co/datasets/Thingi10K/Thingi10K"
+THINGI_TREE_API = "https://huggingface.co/api/datasets/Thingi10K/Thingi10K/tree/main/raw_meshes?limit=1000"
+EXPECTED_THINGI_RAW_FILES = 10000
 
 REQUIRED_JUDGE_KEYS = (
     "in_n_tris",
@@ -137,6 +141,100 @@ def deterministic_shuffle(items, seed):
     return arr
 
 
+def _parse_next_link(link_header):
+    """Extract the URL for rel="next" from an HTTP Link header, or return None."""
+    if not link_header:
+        return None
+    for part in str(link_header).split(","):
+        m_url = re.search(r"<([^>]+)>", part)
+        m_rel = re.search(r';\s*rel=(?:"([^"]+)"|([^;\s,]+))', part, flags=re.IGNORECASE)
+        if m_url and m_rel:
+            rel = (m_rel.group(1) or m_rel.group(2) or "").strip().lower()
+            if rel == "next":
+                return m_url.group(1).strip()
+    return None
+
+
+def _fetch_thingi_raw_files(start_url=THINGI_TREE_API, expected_count=EXPECTED_THINGI_RAW_FILES, max_pages=50):
+    """Fetch the complete paginated Thingi10K raw_meshes listing, failing if count != expected_count."""
+    url = start_url
+    seen_urls = set()
+    by_id = {}
+    pages = 0
+    while url:
+        if url in seen_urls:
+            raise RuntimeError(f"Pagination cycle detected while fetching Thingi10K tree API: {url}")
+        if pages >= max_pages:
+            raise RuntimeError(f"Exceeded max_pages={max_pages} while fetching Thingi10K tree API")
+        seen_urls.add(url)
+        pages += 1
+        req = urllib.request.Request(url, headers={"User-Agent": "geometry3Sharp-bench/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            link_hdr = resp.headers.get("Link")
+            entries = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(entries, list):
+            raise RuntimeError(f"Unexpected Thingi10K tree API payload type on page {pages}: {type(entries).__name__}")
+        for e in entries:
+            if not isinstance(e, dict):
+                continue
+            p = e.get("path", "")
+            base = os.path.basename(p)
+            fid = os.path.splitext(base)[0]
+            if fid.isdigit():
+                by_id[fid] = (fid, p, int(e.get("size", 0)))
+        next_rel = _parse_next_link(link_hdr)
+        url = urllib.parse.urljoin(url, next_rel) if next_rel else None
+    if len(by_id) != expected_count:
+        raise RuntimeError(
+            f"Expected {expected_count} Thingi10K raw_meshes entries across {pages} page(s), got {len(by_id)}"
+        )
+    return [by_id[fid] for fid in sorted(by_id.keys(), key=int)]
+
+
+def _download_meta_file(url, dst_path):
+    tmp_path = dst_path + ".part"
+    for attempt in range(4):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "geometry3Sharp-bench/1.0"})
+            with urllib.request.urlopen(req, timeout=120) as resp, open(tmp_path, "wb") as out:
+                while True:
+                    chunk = resp.read(1 << 18)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+            os.replace(tmp_path, dst_path)
+            return
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            if attempt == 3:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def _ensure_metadata(data_dir):
+    os.makedirs(data_dir, exist_ok=True)
+    geom_path = os.path.join(data_dir, "geometry_data.csv")
+    summ_path = os.path.join(data_dir, "input_summary.csv")
+    tsv_path = os.path.join(data_dir, "raw_files.tsv")
+    for fname, dst in (("geometry_data.csv", geom_path), ("input_summary.csv", summ_path)):
+        if not os.path.exists(dst):
+            print(f"Downloading Thingi10K {fname} ...")
+            _download_meta_file(f"{THINGI_BASE}/resolve/main/metadata/{fname}", dst)
+    if not os.path.exists(tsv_path):
+        print("Fetching paginated Thingi10K raw_meshes file listing ...")
+        rows = _fetch_thingi_raw_files(THINGI_TREE_API, expected_count=EXPECTED_THINGI_RAW_FILES)
+        tmp_tsv = tsv_path + ".part"
+        with open(tmp_tsv, "w", encoding="utf-8") as f:
+            for _fid, p, sz in rows:
+                f.write(f"{p}\t{sz}\n")
+        os.replace(tmp_tsv, tsv_path)
+    return geom_path, summ_path, tsv_path
+
+
 def _load_raw_file_map(tsv_path):
     files = {}
     with open(tsv_path, "r", encoding="utf-8") as f:
@@ -145,12 +243,13 @@ def _load_raw_file_map(tsv_path):
             if not line:
                 continue
             parts = line.split("\t")
-            p = parts[0]
-            if "/" in p:
-                fid = p.split("/")[-1].split(".")[0]
+            if len(parts) >= 2 and parts[0].isdigit() and "/" in parts[1]:
+                fid, p = parts[0], parts[1]
             else:
-                fid = p.split(".")[0]
-            files[fid] = p
+                p = parts[0]
+                fid = os.path.splitext(os.path.basename(p))[0]
+            if fid.isdigit():
+                files[fid] = p
     return files
 
 
@@ -185,14 +284,17 @@ def _mrb_excluded_ids(geom_map, summ_map, files_map):
 
 
 def plan_cases(data_dir, seed=SEED_AUTOREPAIR):
-    geom_path = os.path.join(data_dir, "geometry_data.csv")
-    summ_path = os.path.join(data_dir, "input_summary.csv")
-    tsv_path = os.path.join(data_dir, "raw_files.tsv")
+    geom_path, summ_path, tsv_path = _ensure_metadata(data_dir)
     with open(geom_path, "r", encoding="utf-8") as f:
         geom_map = {r["file_id"]: r for r in csv.DictReader(f)}
     with open(summ_path, "r", encoding="utf-8") as f:
         summ_map = {r["ID"]: r for r in csv.DictReader(f)}
     files_map = _load_raw_file_map(tsv_path)
+    if len(files_map) != EXPECTED_THINGI_RAW_FILES:
+        raise RuntimeError(
+            f"Incomplete raw_files.tsv: expected {EXPECTED_THINGI_RAW_FILES} entries, got {len(files_map)}. "
+            "Remove raw_files.tsv and re-run plan."
+        )
 
     excluded = _mrb_excluded_ids(geom_map, summ_map, files_map)
     eligible = []

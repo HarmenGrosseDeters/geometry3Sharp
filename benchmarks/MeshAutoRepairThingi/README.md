@@ -36,20 +36,22 @@ No mesh files, geometry, or local paths are committed.
 
 ## Provenance
 
-All pilot (`30` rows), unseen `main` (`300` rows), and `stress` (`60` rows) measurements ran locally on one clean commit:
+All pilot (`30` rows), unseen `main` (`300` rows), and `stress` (`60` rows) measurements ran locally on one clean commit based on `master` `0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5`:
 
-- `library_commit`: `b7548c83282c7b0f14a5d8e86978d45474913c5a` (branched from `master` `0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5`)
+- `master_commit_measured`: `0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5`
+- `library_commit`: `b7548c83282c7b0f14a5d8e86978d45474913c5a` (branch commit adding the harness on top of `master` `0771d22c`)
 - `harness_sha256`: `43c0103e3a8595827b11c23a386156bfeef5824c1040bbab32f13d5c90d6b977`
 - `driver_sha256`: `3fff671ddebbd2bb159458cdaa20639d317e7d04a5c7a95c658dc77fb4e2aa86`
 - `judge_cpp_sha256`: `31db946c58f63b940c957724cfaa8e98bc6fe9e1e5a95666cfaafe17f88137e1`
 - `library_dll_sha256`: `1e191e50b99d8f992606561271004944d79bfbf4a0c084e07906968397c0e69e`
+- **Published per-model result rows (zero geometry, zero local paths):** [`results/rows_pilot.jsonl`](results/rows_pilot.jsonl) (`30` rows), [`results/rows_main.jsonl`](results/rows_main.jsonl) (`300` rows), [`results/rows_stress.jsonl`](results/rows_stress.jsonl) (`60` rows) — every table below recounts directly via `run_autorepair.py report`.
 
-A subsequent post-review hardening commit guards duplicate-vertex triangles in `tri_tri_improper_intersect`, enforces strict bool/int type checks in `classify_autorepair_verdict`, checks negative counts in `ReadG3ar`, and tracks judge-phase wall-clock timeouts and resume splits; none of the `390` recorded `b7548c83` rows triggered any of those paths (`0` duplicate-vertex triangles, `0` malformed judge records, `0` timeouts), so no rerun is needed.
+Subsequent hardening commits guarded duplicate-vertex triangles in `tri_tri_improper_intersect`, enforced strict bool/int type checks in `classify_autorepair_verdict`, checked negative counts in `ReadG3ar`, tracked judge-phase wall-clock timeouts and resume splits, and added paginated Hugging Face `Link`-header fetching (`10,000`-entry check) so `plan` draws the identical `cases_autorepair.jsonl` from a clean empty folder. After merging `origin/master` (`9ca7df4d`, post-`f30fc4b1` mesh-repair merge batch), re-running the full `10`-model (`30`-run) `pilot` split against `9ca7df4d` produced **`0/30` verdict diffs and `0/30` detail diffs** (`selfcheck` `15/15` + `3/3` canary OK), so no full sample rerun was needed.
 
 ## Selfcheck, Canary & Mutants
 
 - `selfcheck` passes C++ predicate/solid-angle/hollow-cavity selftest, `3/3` canary modes (4×4-subdivided broken unit cube repaired to exact `V = 1.0`, `hd_in_to_out_rel = 6.4e-17`, `wn_iou = 0.9936`, `0` SI), and `15/15` planted checks (`P01`–`P15`) through the real `judge_autorepair` binary and `classify_autorepair_verdict` (including hollow-cavity valid control `P14` and open balloon fill `P15`).
-- Bare-stdlib unit tests (`python3 -W default -m unittest benchmarks/MeshAutoRepairThingi/test_run_autorepair.py -v`): `6/6` passed (`1.09 s`).
+- Bare-stdlib unit tests (`python3 -W default -m unittest benchmarks/MeshAutoRepairThingi/test_run_autorepair.py -v`): `8/8` passed (`1.19 s`, zero warnings, including empty-folder Thingi10K `Link`-header pagination and `10,000`-entry count guard).
 - Hand-applied mutants on `run_autorepair.py`: `18/18` killed, `0` survived (`M01`–`M18`).
 
 ## Results (`b7548c83`)

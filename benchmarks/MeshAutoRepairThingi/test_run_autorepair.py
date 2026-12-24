@@ -176,6 +176,68 @@ class TestRunAutoRepair(unittest.TestCase):
         self.assertAlmostEqual(lo, 0.4038, places=3)
         self.assertAlmostEqual(hi, 0.5962, places=3)
 
+    def test_thingi_tree_pagination_and_count_guard(self):
+        from unittest import mock
+
+        self.assertEqual(
+            ra._parse_next_link('<https://example.test/p2?cursor=abc>; rel="next"'),
+            "https://example.test/p2?cursor=abc",
+        )
+        self.assertEqual(
+            ra._parse_next_link('<https://example.test/p1>; rel="prev", <https://example.test/p3>; rel="next"'),
+            "https://example.test/p3",
+        )
+        self.assertIsNone(ra._parse_next_link('<https://example.test/p1>; rel="prev"'))
+        self.assertIsNone(ra._parse_next_link(None))
+
+        class _FakeResp:
+            def __init__(self, payload, link=None):
+                self._payload = json.dumps(payload).encode("utf-8")
+                self.headers = {"Link": link} if link else {}
+
+            def read(self):
+                return self._payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        pages = {
+            "https://example.test/p1": _FakeResp(
+                [{"path": "raw_meshes/10.stl", "size": 100}, {"path": "raw_meshes/20.obj", "size": 200}],
+                '<https://example.test/p2>; rel="next"',
+            ),
+            "https://example.test/p2": _FakeResp(
+                [{"path": "raw_meshes/30.stl", "size": 300}, {"path": "raw_meshes/README.txt", "size": 10}],
+                None,
+            ),
+        }
+
+        with mock.patch.object(ra.urllib.request, "urlopen", side_effect=lambda req, timeout=60: pages[req.full_url]):
+            rows = ra._fetch_thingi_raw_files("https://example.test/p1", expected_count=3)
+            self.assertEqual(rows, [("10", "raw_meshes/10.stl", 100), ("20", "raw_meshes/20.obj", 200), ("30", "raw_meshes/30.stl", 300)])
+            with self.assertRaises(RuntimeError):
+                ra._fetch_thingi_raw_files("https://example.test/p1", expected_count=4)
+
+        cycle_fn = lambda req, timeout=60: _FakeResp(
+            [{"path": "raw_meshes/10.stl", "size": 1}], '<https://example.test/p1>; rel="next"'
+        )
+        with mock.patch.object(ra.urllib.request, "urlopen", side_effect=cycle_fn):
+            with self.assertRaises(RuntimeError):
+                ra._fetch_thingi_raw_files("https://example.test/p1", expected_count=2)
+
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "geometry_data.csv"), "w", encoding="utf-8") as f:
+                f.write("file_id,num_faces\n10,500\n")
+            with open(os.path.join(td, "input_summary.csv"), "w", encoding="utf-8") as f:
+                f.write("ID,Closed,Edge manifold,Vertex manifold,No degenerate faces,No duplicated faces,PWN,Single Component\n10,FALSE,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE\n")
+            with open(os.path.join(td, "raw_files.tsv"), "w", encoding="utf-8") as f:
+                f.write("raw_meshes/10.stl\t100\n")
+            with self.assertRaises(RuntimeError):
+                ra.plan_cases(td)
+
 
 if __name__ == "__main__":
     unittest.main()
