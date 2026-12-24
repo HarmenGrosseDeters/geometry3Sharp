@@ -193,6 +193,32 @@ namespace geometry3Sharp.Tests
             Assert.True(small.Solid > 1.5 * Run(both, large, Ops.Difference, cut, false).Solid, All(small) + " / " + All(Run(both, large, Ops.Difference, cut, false)));
         }
 
+        // the second set counts anew: its counts are those of its own points, although the first set had some in the solid
+        [Fact]
+        public void TheSecondSet_DoesNotAddToTheFirst()
+        {
+            DMesh3 a = Ball(Vector3d.Zero), large = Ball(Vector3d.Zero), cut = WithoutACap(a);
+            MeshTransforms.Scale(large, 2);
+            MeshTransforms.Translate(large, new Vector3d(0, 0, 3.5));
+            DMesh3 both = new DMesh3(large);
+            new MeshEditor(both).AppendMesh(a);
+            Assert.True(Run(both, large, Ops.Difference, cut, false).Solid > 1000);
+            Check c = Run(both, large, Ops.Difference, cut);
+            var region = new List<AxisAlignedBox3d>();
+            Check.AddBoxes(both, region);
+            Check.AddBoxes(cut, region);
+            var at = new List<Check.WindingNumber> { new Check.WindingNumber(both), new Check.WindingNumber(large), new Check.WindingNumber(cut) };
+            Check.Cells cells = Check.Cells.Of(new List<DMesh3> { both, large, cut }.Select((m, i) => new Check.Cells.Body { Mesh = m, At = p => Check.Cells.KindOf(at[i].At(p, true), 0) }).ToList(),
+                Ops.Difference, region, CancellationToken.None, false);
+            var rnd = new Random(1);
+            int solid = 0;
+            for (int k = c.Sampled - Check.MaxSamples; k > 0; --k) {
+                Vector3d p = cells.Next(rnd);
+                solid += Math.Abs(at[0].At(p)) >= 0.5 && Math.Abs(at[1].At(p)) < 0.5 ? 1 : 0;
+            }
+            Assert.Equal(solid, c.Solid);
+        }
+
         static DMesh3 WithoutACap(DMesh3 ball)
         {
             DMesh3 cut = new DMesh3(ball);
