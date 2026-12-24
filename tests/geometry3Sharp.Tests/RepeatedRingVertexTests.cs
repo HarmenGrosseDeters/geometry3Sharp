@@ -96,15 +96,25 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        static readonly Vector2d[][] Degenerate = {
+            Ring(), Ring(1, 1), Ring(1, 1, 1, 1, 1, 1), Ring(1, 1, 2, 2), Ring(1, 1, 2, 2, 1, 1), Ring(1, 1, 1, 1, 2, 2, 2, 2)
+        };
+
         [Fact]
-        public void FewerThanThreeDifferentVertices_IsRefused()
+        public void OuterRingOfFewerThanThreeDifferentVertices_IsRefused()
         {
-            Vector2d[][] degenerate = {
-                Ring(1, 1), Ring(1, 1, 1, 1, 1, 1), Ring(1, 1, 2, 2), Ring(1, 1, 2, 2, 1, 1), Ring(1, 1, 1, 1, 2, 2, 2, 2)
-            };
-            foreach (var ring in degenerate) {
+            // (an empty outer ring has no bounds to mesh)
+            foreach (var ring in Degenerate.Skip(1))
                 Assert.Contains("outer ring has fewer than three different vertices", Assert.Throws<Exception>(() => Mesh(ring)).Message);
-                Assert.Contains("hole 0 has fewer than three different vertices", Assert.Throws<Exception>(() => Mesh(Square, ring)).Message);
+        }
+
+        [Fact]
+        public void HoleOfFewerThanThreeDifferentVertices_IsLeftOut()
+        {
+            DMesh3 square = Mesh(Square), holed = Mesh(Square, Hole);
+            foreach (var ring in Degenerate) {
+                AssertSame(square, Mesh(Square, ring), $"hole of {ring.Length}");
+                AssertSame(holed, Mesh(Square, ring, Hole), $"hole of {ring.Length}, then a real one");
             }
         }
     }

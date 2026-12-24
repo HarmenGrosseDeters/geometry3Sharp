@@ -23,7 +23,7 @@ namespace g3
         public MeshFaceSelection InteriorTriangles;
 
         // Vertices closer than the insertion's merge distance (1e-6 of the ring's size) become one mesh vertex.
-        static void require_ring(Polygon2d polygon, string ring)
+        static bool is_ring(Polygon2d polygon)
         {
             AxisAlignedBox2d bounds = polygon.VertexCount > 0 ? polygon.GetBounds() : AxisAlignedBox2d.Zero;
             double size = bounds.MaxDim > 0 && !double.IsInfinity(bounds.MaxDim) ? bounds.MaxDim : 1;
@@ -34,16 +34,14 @@ namespace g3
                 if (different.TrueForAll(w => v.Distance(w) > merge))
                     different.Add(v);
             }
-            if (different.Count < 3)
-                throw new Exception("MeshInsertPolygon: " + ring + " has fewer than three different vertices");
+            return different.Count >= 3;
         }
 
         public bool Insert()
         {
             // before the mesh is touched
-            require_ring(Polygon.Outer, "the outer ring");
-            for (int hi = 0; hi < Polygon.Holes.Count; ++hi)
-                require_ring(Polygon.Holes[hi], "hole " + hi);
+            if (is_ring(Polygon.Outer) == false)
+                throw new Exception("MeshInsertPolygon: the outer ring has fewer than three different vertices");
 
             OuterInsert = new MeshInsertUVPolyCurve(Mesh, Polygon.Outer);
             // (a repeated vertex reports NearDenegerateInputGeometry, and Apply() takes it)
@@ -57,11 +55,17 @@ namespace g3
             HoleInserts = new List<MeshInsertUVPolyCurve>(Polygon.Holes.Count);
             for (int hi = 0; hi < Polygon.Holes.Count; ++hi) {
                 MeshInsertUVPolyCurve insert = new MeshInsertUVPolyCurve(Mesh, Polygon.Holes[hi]);
+                HoleInserts.Add(insert);
+                // such a hole has no area: it is left out of the mesh, and its entry has no loops
+                if (is_ring(Polygon.Holes[hi]) == false) {
+                    insert.Loops = new List<EdgeLoop>();
+                    insert.Spans = new List<EdgeSpan>();
+                    continue;
+                }
                 Util.gDevAssert(insert.Validate() != ValidationStatus.NearDegenerateMeshEdges);
                 insert.Apply();
                 if (SimplifyInsertion)
                     insert.Simplify();
-                HoleInserts.Add(insert);
             }
 
 
@@ -92,8 +96,10 @@ namespace g3
 
             // make list of all outer & hole edges
             InsertedPolygonEdges = new HashSet<int>(outer_loop.Edges);
-            foreach (var insertion in HoleInserts) {
-                foreach (int eid in insertion.Loops[0].Edges)
+            for (int hi = 0; hi < HoleInserts.Count; ++hi) {
+                if (is_ring(Polygon.Holes[hi]) == false)
+                    continue;
+                foreach (int eid in HoleInserts[hi].Loops[0].Edges)
                     InsertedPolygonEdges.Add(eid);
             }
 
