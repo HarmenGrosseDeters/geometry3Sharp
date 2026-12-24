@@ -11,7 +11,7 @@
   - At 1 thread, operand self-joins take 10.6 s of the 12.1 s pairs phase; skipping them has an extrapolated upper bound
     of **about −15 %** of total boolean time at 12 threads on chained booleans, and **0 %** on single booleans of raw
     untrusted inputs (such as T6).
-  - Re-confirmed in [PLANE_BASED_KERNEL_STUDY_2026-11.md](../research/PLANE_BASED_KERNEL_STUDY_2026-11.md) (2026-11-19):
+  - Re-confirmed in [PLANE_BASED_KERNEL_STUDY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/PLANE_BASED_KERNEL_STUDY_2026-11.md) (2026-11-19):
     self-join is ~19 % of the boolean under the quality bar.
   - Safety invariant (owner 2026-11-16): the "self-intersection-free" trust flag must **never** come from an unverified
     caller bool — only from the library's own certified output (`NotCleanReason == None`) or an explicit prepared-operand

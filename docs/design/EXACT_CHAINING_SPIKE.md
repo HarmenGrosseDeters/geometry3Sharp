@@ -5,7 +5,7 @@ throwaway scratch test that is not committed (method in [section 3](#3-measureme
 
 This note builds on [EXACT_BOOLEAN_40_DESIGN.md](EXACT_BOOLEAN_40_DESIGN.md) (stage 0: bit bounds, representations, abc-chained
 and procedural chains; stage 1: the lazy `ExactMesh`, built) and on
-[PLANE_BASED_KERNEL_STUDY_2026-11.md](../research/PLANE_BASED_KERNEL_STUDY_2026-11.md) (plane-based kernel: no-go, owner
+[PLANE_BASED_KERNEL_STUDY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/PLANE_BASED_KERNEL_STUDY_2026-11.md) (plane-based kernel: no-go, owner
 2026-11-19). It does not repeat their derivations. What is new here: a per-defect root cause for #1805, #2145, #2178 and #2148,
 measurements on the 65-step S2 chain in the rotated frame (stage 0 stopped at 8 steps), predicate cost on materialized
 vertices, the FromNominal split, and the literature items stage 0 did not cover (Nef polyhedra, the 2025 mesh-kernel paper).

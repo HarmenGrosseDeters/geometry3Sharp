@@ -1,7 +1,7 @@
 # Seamless parametrization as a seed for quad remeshing: research spike (2026-11-22)
 
 Owner go 2026-11-22 for a research spike (no implementation). Topic: item 5 of
-[SIGGRAPH_2025_2026_SURVEY_2026-11.md](SIGGRAPH_2025_2026_SURVEY_2026-11.md) section 1.6, against the quad pipeline of
+[SIGGRAPH_2025_2026_SURVEY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SIGGRAPH_2025_2026_SURVEY_2026-11.md) section 1.6, against the quad pipeline of
 [QUAD_REMESHING.md](../design/QUAD_REMESHING.md) (`CrossField`, `PositionField`, `IntegrableFrames`, `QuadRemesher`,
 `QuadFlowRepair`).
 

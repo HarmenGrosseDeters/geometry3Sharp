@@ -63,7 +63,7 @@ Baselines:
 | `gs.MinCostFlow` (solvers/MinCostFlow.cs) | integer successive shortest paths, `internal` (would need an `InternalsVisibleTo`, a library change) | no: EMD with uniform weights is an assignment, solved in the probe |
 | `MeshICP` | needs a correspondence or an initial alignment; not an invariant | no |
 | `MeshMeasurements.MassProperties` | volume, centroid and inertia tensor of a closed mesh (WildMagic5 port) | the building block for the moments lead of section 6 |
-| [ACE_DESCRIPTOR_STUDY.md](ACE_DESCRIPTOR_STUDY.md) | same verdict pattern for a local descriptor: the limit lies outside the descriptor | context |
+| [ACE_DESCRIPTOR_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ACE_DESCRIPTOR_STUDY.md) | same verdict pattern for a local descriptor: the limit lies outside the descriptor | context |
 
 Literature (prior art):
 

@@ -178,7 +178,7 @@ finer grid, or non-local motion; cf. [SNAP_ROUNDING_3D_GUARANTEE_2026-11.md](SNA
   12`, E2b), and forbids the non-zero environment flips required by every `NC`/`NC*`-feasible group on `42327`. Without
   the veto, greedy moves leave `6` groups stuck that *still* have a clean `box_1` 1-ring state (`NC*_1`) and `16` whose
   `box_1` `NC_1` state now clashes with 1-ring neighbours drifted up to `10^11` ulps
-  ([CLUSTER_ROUNDING_AS_LABELING_2026-12.md](CLUSTER_ROUNDING_AS_LABELING_2026-12.md)).
+  ([CLUSTER_ROUNDING_AS_LABELING_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CLUSTER_ROUNDING_AS_LABELING_2026-12.md)).
 - **P-L1 (`Br`-aware initial rounding).** Cannot guarantee sign preservation (C2, Lemma 1) or fix exact slivers (E2b);
   dominated by joint `NC` labelling on small clusters *before* large-drift moves tear their 1-ring from `round(v)`.
 - **Smallest well-defined change.** No ulp-local move or `1`-step Steiner split suffices (C2, H-Z2). Bounded-drift clean
