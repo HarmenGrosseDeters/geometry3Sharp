@@ -244,7 +244,7 @@ namespace gs
 
         // joins triangles at equal positions, whatever their direction: a file repeats vertices where the texture jumps. A triangle that would be a third one at an edge stays loose.
         // One that is stored twice counts once: a copy that is turned (a face to be seen from both sides) would cancel the winding number of the solid that it bounds
-        static DMesh3 weld(DMesh3 given)
+        internal static DMesh3 weld(DMesh3 given)
         {
             var m = new DMesh3();
             var at = new Dictionary<Vector3d, int>();
@@ -273,7 +273,7 @@ namespace gs
         }
 
         // Samples points, evenly over the area
-        static bool sample(DMesh3 m, out Vector3d[] points, out Vector3d[] normals)
+        internal static bool sample(DMesh3 m, out Vector3d[] points, out Vector3d[] normals)
         {
             points = normals = null;
             double total = 0;
