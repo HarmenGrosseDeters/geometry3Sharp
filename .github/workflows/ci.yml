@@ -115,6 +115,9 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           BATCH: ${{ inputs.batch }}
         run: |
+          # (pipefail: master_batch.py exits 1 to make a batch red instead of skipping over a failed result, and tee must not
+          # swallow that, nor a crash)
+          set -o pipefail
           # a batch dispatch decides like the scheduled run
           if [ "$EVENT" = workflow_dispatch ] && [ "$BATCH" = true ]; then EVENT=schedule; fi
           case "$EVENT" in

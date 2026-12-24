@@ -122,7 +122,7 @@ public static class Stage2Runner
     /// </summary>
     public static void Correct(Stage2Record rec, DMesh3 input, DMesh3? repaired, PrintableCheck.Result? r)
     {
-        if (repaired != null && r is { Reason: "large_cap" }) Guarded(() => rec.PrintableFlatCap = FlatCap.IsAllThatIsWrong(input, repaired, r), _ => rec.PrintableFlatCap = false);
+        AllThatIsWrong(rec, input, repaired, r);
         if (repaired != null && r is { Reason: "too_thin" })
         {
             Guarded(() =>
@@ -137,6 +137,7 @@ public static class Stage2Runner
                 ThinWallCorrection.Result? thickened = ThinWallCorrection.Try(input, repaired, r);
                 rec.PrintableThickened = thickened == null ? null : thickened.Part != null;
                 rec.ThickenedBy = thickened?.By;
+                rec.HollowSpacesFilledThickened = thickened?.Filled.Count;
                 rec.NotPrintableThickenedReason = thickened?.Reason;
             }, reason => (rec.PrintableThickened, rec.NotPrintableThickenedReason) = (false, reason));
             if (rec.PrintableScaled == false && rec.PrintableThickened == false && r.SizeMm < SizeCorrection.MaxSizeMm)
@@ -170,6 +171,15 @@ public static class Stage2Runner
             if (rec.PrintableWrapped == null) (rec.PrintableWrapped, rec.NotPrintableWrappedReason) = (false, reason);
             else (rec.PrintableScaledWrapped, rec.NotPrintableScaledWrappedReason) = (false, reason);
         });
+    }
+
+    // the repaired part counts although the verdict refuses it: a flat bottom that the file lacks, or lost surface that was hidden inside
+    internal static void AllThatIsWrong(Stage2Record rec, DMesh3 input, DMesh3? repaired, PrintableCheck.Result? r)
+    {
+        if (repaired == null) return;
+        if (r is { Reason: "large_cap" }) Guarded(() => rec.PrintableFlatCap = FlatCap.IsAllThatIsWrong(input, repaired, r), _ => rec.PrintableFlatCap = false);
+        if (r is { Reason: "shape_lost" or "detail_lost" })
+            Guarded(() => rec.PrintableHiddenGone = WrapCorrection.OnlyHiddenIsGone(input, repaired, r, WrapCorrection.Unit(input, 0)), _ => rec.PrintableHiddenGone = false);
     }
 
     // by the verdict too, not by Part: a skin that lacks only hidden surface is no pass in the rate by the rule before, which the larger size may give
@@ -249,9 +259,11 @@ public static class Stage2Runner
         bool TimedOut() => totalSw.Elapsed.TotalSeconds > timeoutSec;
 
         // Upstream: Repair
-        RepairResult repair = RepairPipeline.Repair(inputMesh, TimedOut);
+        RepairResult repair = RepairPipeline.RepairForPrint(inputMesh, TimedOut);
         rec.RepairSeconds = repair.ElapsedSeconds;
         rec.RepairPath = repair.ResultPath.ToString();
+        rec.HollowSpacesFilled = repair.HollowSpacesFilled;
+        if (repair.Filled.Count > 0) rec.HollowVolumeFilled = repair.Filled.Sum(s => s.Volume);
         rec.RepairReason = Short(repair.ResultReason);
         rec.RepairNotClean = Short(repair.NotCleanReason);
         rec.ExceptionMessage = repair.ExceptionMessage == null ? null : Short(repair.ExceptionMessage);

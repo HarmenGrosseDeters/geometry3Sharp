@@ -158,6 +158,10 @@ namespace g3cli
             return c;
         }
 
+        /// <summary> method mesh_offset: a point of the result can be farther from the offset distance than the tolerance (half the requested cell). The way back to an input far from
+        /// the origin adds its rounding after the triangles were counted, so the count alone does not say it </summary>
+        internal static bool BeyondTheBand(int uncertified, double deviation, double tolerance) { return uncertified > 0 || deviation > tolerance; }
+
         // method mesh_offset: gs.MeshOffset with the command's cell and node budget
         static JsonObject OffsetByMeshOffset(Args args, DMesh3 input, JsonObject inputMetrics, double distance, double cell, long maxCells, bool selfInt, List<string> warnings)
         {
@@ -208,7 +212,7 @@ namespace g3cli
             bool bandFinite = double.IsFinite(o.BandDeviation);
             if (!bandFinite)
                 warnings.Add("the band bound is not finite (a triangle bound was not finite): enclosure_claim none");
-            else if (o.UncertifiedTriangles > 0 || (!o.BandCertified && o.SurfaceComplete))
+            else if (!o.BandCertified && BeyondTheBand(o.UncertifiedTriangles, o.BandDeviation, (o.FinerCellUsed ? 1 : 0.5) * o.UsedCellSize))
             {
                 // name the options that bring most of these results within the band, as long as one is off
                 var options = new List<string>();
@@ -222,7 +226,10 @@ namespace g3cli
             }
             if (!o.SelfIntersectionFree)
                 warnings.Add("the result has self-intersections that the repair could not remove");
-            if (!o.SurfaceComplete)
+            bool thinPart = o.MissingThinDistance > 0 && o.MissingBound >= o.MissingThinDistance;       // (it alone makes the result incomplete: no refinement finds it)
+            if (!o.SurfaceComplete && thinPart)
+                warnings.Add("a part of the offset surface that is much thinner than a cell is missing in the result: it is up to missing_thin_distance away; only a much smaller cell_size can bring it back");
+            if (!o.SurfaceComplete && (!thinPart || o.MissingPoints > 0))
                 warnings.Add((o.MissingPoints > 0 ? "a part of the offset surface is missing in the result (thinner than about a cell): it is up to missing_bound away"
                         : "the result is not proven to hold all of the offset surface: a part of it can be up to missing_bound away")
                     + (args.Bool("refine_missing_surface") ? "; a smaller cell_size can bring it back" : "; refine_missing_surface brings most such parts back (slower)"));
@@ -232,6 +239,7 @@ namespace g3cli
                 ["distance"] = distance, ["cell_size"] = o.UsedCellSize,
                 ["band_deviation"] = MeshReport.Num(o.BandDeviation), ["band_certified"] = o.BandCertified, ["uncertified_triangles"] = o.UncertifiedTriangles,
                 ["surface_complete"] = o.SurfaceComplete, ["missing_bound"] = MeshReport.Num(o.MissingBound), ["missing_points"] = o.MissingPoints,
+                ["missing_thin_points"] = o.MissingThinPoints, ["missing_thin_distance"] = MeshReport.Num(o.MissingThinDistance),
                 ["self_intersection_free"] = o.SelfIntersectionFree, ["enclosure_claim"] = bandFinite ? "band" : "none",
             };
             r["input_mesh"] = inputMetrics;

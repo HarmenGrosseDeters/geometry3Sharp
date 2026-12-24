@@ -216,6 +216,33 @@ namespace g3cli.Tests
             Assert.Equal(I(r["mesh"]["triangles"]), StandardMeshReader.ReadMesh(output).TriangleCount);
         }
 
+        // the warning about the distance asks for the distance, not for the certificate: a result that crosses itself is not certified either, and can be beyond the tolerance too
+        [Theory]
+        [InlineData(0, 0.05, false)] [InlineData(0, 0.0500001, true)] [InlineData(3, 0.2, true)] [InlineData(1, 0.05, true)]
+        public void MeshOffset_TheDistanceWarning_AsksForTheDistance(int uncertified, double deviation, bool warns)
+        {
+            Assert.Equal(warns, Commands.BeyondTheBand(uncertified, deviation, 0.05));
+        }
+
+        // far from the origin the rounding on the way back takes the bound over half a cell, with no triangle counted
+        [Fact]
+        public void MeshOffset_FarFromTheOrigin_WarnsOfTheDistance()
+        {
+            const double Far = 1L << 45;
+            var g = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)) };
+            g.Generate();
+            DMesh3 box = g.MakeDMesh();
+            MeshTransforms.Rotate(box, Vector3d.Zero, new Quaterniond(Vector3d.AxisZ, 20));
+            MeshTransforms.Translate(box, Far, 0, 0);
+            string input = m.Path_("mo_far.obj");
+            StandardMeshWriter.WriteMesh(input, box, new WriteOptions { RealPrecisionDigits = 17 });
+            var (exit, r) = Run("offset", input, m.Path_("mo_far_out.obj"), "--distance", "0.3", "--cell-size", "0.1", "--method", "mesh_offset", "--compact");
+            Assert.Equal(0, exit);
+            Assert.Equal(0, I(r["uncertified_triangles"]));
+            Assert.True(D(r["band_deviation"]) > 0.05);
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("half a cell of the offset distance"));
+        }
+
         [Fact]
         public void MeshOffset_Inward_IsTheSharpSmallerCube()
         {
@@ -471,6 +498,22 @@ namespace g3cli.Tests
             Assert.Equal(0, on["missing_points"].GetValue<int>());
             Assert.True(on["missing_bound"].GetValue<double>() <= 0.5 * on["cell_size"].GetValue<double>() * (1 + 1e-9));
             Assert.DoesNotContain("missing", on["warnings"].ToJsonString());
+        }
+
+        // the same with a slit of 0.01 cells: no option finds it, so the option is not offered
+        [Fact]
+        public void MeshOffset_MissingThinPart_IsNamed()
+        {
+            DMesh3 two = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 0), new Vector3d(0.5, 1, 1)) }.Generate().MakeDMesh();
+            MeshEditor.Append(two, new TrivialBox3Generator { Box = new Box3d(new Vector3d(1.3004, 0, 0), new Vector3d(0.5, 1, 1)) }.Generate().MakeDMesh());
+            string input = m.Path_("off_thin_slit.obj");
+            Assert.True(StandardMeshWriter.WriteMesh(input, two, WriteOptions.Defaults).code == IOCode.Ok);
+            var (exit, r) = Run("offset", input, m.Path_("off_thin_slit_out.obj"), "--distance", "0.15", "--method", "mesh_offset", "--refine-missing-surface", "--compact");
+            Assert.Equal(0, exit);
+            Assert.False(r["surface_complete"].GetValue<bool>());
+            Assert.True(r["missing_thin_points"].GetValue<int>() > 0);
+            Assert.True(r["missing_thin_distance"].GetValue<double>() > 0.5);
+            Assert.Contains("only a much smaller cell_size can bring it back", r["warnings"].ToJsonString());
         }
 
         // sharper tips stay uncertified after refinement: the warning then names the fallback alone
