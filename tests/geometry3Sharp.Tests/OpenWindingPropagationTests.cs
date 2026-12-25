@@ -557,15 +557,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshHash(locRefMaster), MeshHash(locProp));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(locProp));
 
-            // 3. Pin exact origin/master (0ca496771) F = 2 ContourRefined hash & counts at default beta = 1.5
+            // 3. Pin F = 2 ContourRefined hash & counts at default beta = 1.5
             DMesh3 cupCopy = WindingContouring.OrientedCopy(cup);
             var wcCup = new WindingContouring(new[] { cupCopy }, null, 1.5, false) { LocalRefinement = true, Iso = 0.5, MaxEdgeHits = 8 };
             double cupCell = MeshRepairMetrics.TriangleBounds(cupCopy).DiagonalLength / 12.0;
             DMesh3 cupRefined = wcCup.ContourRefined(ref cupCell, maxLevels: 1, minEdges: 1);
             Assert.Equal(2, wcCup.RefineFactor);
+            // The hash is newer (#3898, exact distances to triangles): two crossings at the open rim lie exactly as near to one triangle as to
+            // its neighbour across an edge, and rounding decides whose normal counts. Six vertices depend on it, by up to 0.29. The old code gave
+            // both results too, when the input moved by single rounding steps
             Assert.Equal(1607, cupRefined.VertexCount);
             Assert.Equal(3394, cupRefined.TriangleCount);
-            Assert.Equal("C19098E52F1229D2B2306F89EBDAD978001DFBD1C45E39BFA0E88FA5D8BD380C", MeshHash(cupRefined));
+            Assert.Equal("AC56C758CDEA7ED7B63B54AD5C216657465596ED693143310EE0511F22947ACA", MeshHash(cupRefined));
 
             // 4. Production WindingContouring + MeshWindingNumberSolidify at default size gate (>= 32768 tris):
             //    (a) beta = 2.0 activates certified open propagation and matches PropagateValues = false bit-for-bit
