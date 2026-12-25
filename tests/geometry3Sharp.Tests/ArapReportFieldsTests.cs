@@ -149,5 +149,27 @@ namespace geometry3Sharp.Tests
                          (b.Iterations, b.QuasiNewtonLocalSteps, b.QuasiNewtonFallbacks, b.QuasiNewtonSkippedPairs, b.Energy));
             Assert.True(b.QuasiNewtonFallbacks > 0, b.QuasiNewtonFallbacks + " " + b.QuasiNewtonSkippedPairs);
         }
+
+        // the energy that is returned when the iterations run out is weighted like that of a converged solve
+        [Theory]
+        [InlineData(0)]
+        [InlineData(45)]
+        public void Energy_WhenTheIterationsRunOut_IsTheMeanToo(double angle)
+        {
+            Func<bool, double> energy = pair => {
+                var m = new DMesh3();
+                int[] a = AddSquare(m, p => p);
+                var h = new Dictionary<int, Vector3d>() { { a[0], V(0, 0, 0) }, { a[1], V(1.5, 0, 0) }, { a[2], V(1, 1, 0) } };
+                if (pair)
+                    foreach (int v in AddSquare(m, p => Turn(angle, p) + V(10, 0, 0)).Take(3)) h[v] = m.GetVertex(v);
+                var d = new ArapMeshDeformer(m);
+                d.Options.MaxIterations = 3; d.Options.EnergyTolerance = 0; d.Options.RelativeTolerance = 1e-15;
+                ArapMeshDeformer.ResultInfo r = d.Compute(h);
+                Assert.Equal(ArapMeshDeformer.Status.MaxIterations, r.Status);
+                return r.Energy;
+            };
+            double single = energy(false), both = energy(true);
+            Assert.True(single > 1e-3 && Math.Abs(both - 0.5 * single) < 1e-9 * single, both + " and " + single);
+        }
     }
 }
