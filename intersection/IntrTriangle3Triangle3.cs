@@ -81,6 +81,9 @@ namespace g3
         {
             if (Result != IntersectionResult.NotComputed)
                 return (Result != g3.IntersectionResult.NoIntersection);
+            // (no output of an earlier query of this instance stays, also where this one finds nothing or is invalid)
+            Quantity = 0;
+            Points = default(Vector3dTuple3);
 
 
             // in this code the results get initialized in subroutines, so we
