@@ -10,6 +10,9 @@ namespace g3
     /// new vertex at the centroid of the loop vertices. Fast and topologically simple, but the fan can be
     /// badly shaped or self-intersecting for non-convex or non-planar holes; prefer MinimalHoleFill,
     /// SmoothedHoleFill (both start from this fill) or PlanarHoleFiller for better geometry.
+    /// Nothing is checked against the surface: Fill() returns true also where the new triangles cross the mesh, reach
+    /// outside the loop or lie on top of the surface (eg on the boundary of a flat sheet). LiepaHoleFill checks its fill
+    /// (CheckFill, on by default) and refuses one that meets the mesh or folds back over the loop.
     /// </summary>
     public class SimpleHoleFiller
     {
