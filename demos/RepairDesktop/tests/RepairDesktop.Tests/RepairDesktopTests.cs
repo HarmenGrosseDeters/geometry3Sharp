@@ -368,34 +368,92 @@ public class RepairDesktopTests
             Assert.Contains(outcome.VerdictMarks, m => m.Contains("Components flipped by nesting rule", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public void EndToEnd_ResultLosses_And_PrintPrepFilledHollow_AreSurfaced()
+    private static DMesh3 MakeWavySheet10x10()
     {
-        // Box (+-10) + open sheet at x = 15 with ResultLosses.OpenSurface if dropped/thickened.
-        DMesh3 withSheet = MakeCube(10.0, Vector3d.Zero);
-        int s0 = withSheet.AppendVertex(new Vector3d(15.0, -3.0, -3.0));
-        int s1 = withSheet.AppendVertex(new Vector3d(15.0, 3.0, -3.0));
-        int s2 = withSheet.AppendVertex(new Vector3d(15.0, 3.0, 3.0));
-        int s3 = withSheet.AppendVertex(new Vector3d(15.0, -3.0, 3.0));
-        withSheet.AppendTriangle(s0, s1, s2);
-        withSheet.AppendTriangle(s0, s2, s3);
+        var mesh = new DMesh3();
+        const int n = 10;
+        int[,] vid = new int[n + 1, n + 1];
+        for (int iy = 0; iy <= n; iy++)
+            for (int ix = 0; ix <= n; ix++)
+                vid[ix, iy] = mesh.AppendVertex(new Vector3d(ix, iy, Math.Sin(ix)));
+        for (int iy = 0; iy < n; iy++)
+            for (int ix = 0; ix < n; ix++)
+            {
+                mesh.AppendTriangle(vid[ix, iy], vid[ix + 1, iy], vid[ix + 1, iy + 1]);
+                mesh.AppendTriangle(vid[ix, iy], vid[ix + 1, iy + 1], vid[ix, iy + 1]);
+            }
+        return mesh;
+    }
 
-        RepairOutcome sheetOutcome = RepairSession.Run(withSheet, new RepairOptions(), sourceName: "with_sheet.stl");
-        Assert.NotEqual(VerdictKind.Clean, sheetOutcome.Verdict);
-        if (sheetOutcome.ResultLosses != MeshRobustRepair.Losses.None)
-            Assert.Contains(sheetOutcome.VerdictMarks, m => m.Contains("ResultLosses:", StringComparison.Ordinal));
+    private static DMesh3 MakeBlockWithRoundingLevelHollowPocket()
+    {
+        // Tilted 60-unit block with a crossing bar on top and an interior flat inward pocket at rounding level.
+        var rnd = new Random(1);
+        DMesh3 file = MakeCube(30.0, new Vector3d(30.0, 30.0, 30.0));
+        DMesh3 bar = MakeCube(10.0, new Vector3d(30.0, 30.0, 60.0));
+        MeshTransforms.Scale(bar, new Vector3d(1.0, 1.0, 2.0), new Vector3d(30.0, 30.0, 60.0));
+        MeshEditor.Append(file, bar);
 
-        // Hollow cube (+-10 outer, +-5 inward cavity) with a crossing tab forcing repair:
-        // PrintPrep allows only small/closed hollows via FilledHollows.MayStay; MeshRobustRepair refuses filled hollows.
-        DMesh3 hollow = MakeCube(10.0, Vector3d.Zero);
-        DMesh3 cavity = MakeCube(5.0, Vector3d.Zero);
-        cavity.ReverseOrientation();
-        MeshEditor.Append(hollow, cavity);
-        // Tiny slit opening the cavity wall to verify FilledHollows.MayStay rejects or marks.
-        DMesh3 poke = MakeCube(0.5, new Vector3d(5.0, 0.0, 0.0));
-        MeshEditor.Append(hollow, poke);
-        RepairOutcome pp = RepairSession.Run(hollow, new RepairOptions { Mode = RepairMode.PrintPrep }, sourceName: "hollow_pp.stl");
-        Assert.NotEqual(VerdictKind.Error, pp.Verdict);
+        const double half = 0.0005;
+        const double flat = 0.01;
+        const double depth = 1.5;
+        var pocketGen = new TrivialBox3Generator
+        {
+            Box = new Box3d(Vector3d.Zero, new Vector3d(half, half, half * flat))
+        };
+        pocketGen.Generate();
+        DMesh3 pocket = pocketGen.MakeDMesh();
+        pocket.ReverseOrientation();
+        var turn = new Quaterniond(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5);
+        turn.Normalize();
+        MeshTransforms.Rotate(pocket, Vector3d.Zero, turn);
+        MeshTransforms.Translate(pocket, 10.0, 30.0, 60.0 - depth * pocket.GetBounds().Max.z);
+        MeshEditor.Append(file, pocket);
+
+        MeshTransforms.Rotate(file, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 10));
+        return file;
+    }
+
+    // Solidify + exact inspection of the 10x10 curved open sheet takes ~4-7 s alone (< 10 s).
+    [Trait("Category", "Slow")]
+    [Theory]
+    [InlineData(RepairMode.MeshRobustRepair)]
+    [InlineData(RepairMode.PrintPrep)]
+    public void EndToEnd_WavyOpenSheet_SurfacesResultLossesOpenSurface(RepairMode mode)
+    {
+        DMesh3 sheet = MakeWavySheet10x10();
+        Assert.Equal(200, sheet.TriangleCount);
+
+        RepairOutcome outcome = RepairSession.Run(sheet, new RepairOptions { Mode = mode }, sourceName: "wavy_sheet.stl");
+        Assert.True(outcome.ApplyReturnedTrue, outcome.VerdictHeadline);
+        Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, outcome.ResultPath);
+        Assert.Equal(VerdictKind.Marked, outcome.Verdict);
+        Assert.True((outcome.ResultLosses & MeshRobustRepair.Losses.OpenSurface) != 0,
+            $"Expected ResultLosses to include OpenSurface, got {outcome.ResultLosses}");
+        Assert.Contains(outcome.VerdictMarks,
+            m => m.Contains("ResultLosses:", StringComparison.Ordinal) && m.Contains("OpenSurface", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(RepairMode.MeshRobustRepair)]
+    [InlineData(RepairMode.PrintPrep)]
+    public void EndToEnd_RoundingLevelHollowPocket_SurfacesHollowSpacesFilledAndThinCount(RepairMode mode)
+    {
+        DMesh3 blockWithPocket = MakeBlockWithRoundingLevelHollowPocket();
+        RepairOutcome outcome = RepairSession.Run(blockWithPocket, new RepairOptions { Mode = mode }, sourceName: "hollow_pocket.stl");
+
+        Assert.True(outcome.ApplyReturnedTrue, outcome.VerdictHeadline);
+        Assert.Equal(VerdictKind.Marked, outcome.Verdict);
+        Assert.True(outcome.HollowSpacesFilled > 0, $"Expected HollowSpacesFilled > 0, got {outcome.HollowSpacesFilled}");
+        Assert.True(outcome.ThinHollowSpacesFilled > 0, $"Expected ThinHollowSpacesFilled > 0, got {outcome.ThinHollowSpacesFilled}");
+        Assert.Contains(outcome.VerdictMarks,
+            m => m.Contains($"Hollow spaces filled: {outcome.HollowSpacesFilled} (thin/rounding-level: {outcome.ThinHollowSpacesFilled})", StringComparison.Ordinal));
+        if (mode == RepairMode.PrintPrep)
+        {
+            Assert.NotEmpty(outcome.FilledSpaces);
+            Assert.Contains(outcome.VerdictMarks,
+                m => m.Contains($"PrintPrep filled hollows recorded: {outcome.FilledSpaces.Count}", StringComparison.Ordinal));
+        }
     }
 
     [Fact]
