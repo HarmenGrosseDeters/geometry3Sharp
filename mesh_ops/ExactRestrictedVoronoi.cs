@@ -6,7 +6,7 @@ namespace g3
 {
     /// <summary>
     /// The restricted Voronoi diagram of the vertices of a Delaunay3 (the sites, under its symbolic perturbation) on a clean
-    /// closed mesh S, by exact clipping (docs/design/CERTIFIED_REMESHING.md 14.4 deviation, 14.8 and 14.9). Each triangle t of S
+    /// closed mesh S, by exact clipping (docs/internal/design/CERTIFIED_REMESHING.md 14.4 deviation, 14.8 and 14.9). Each triangle t of S
     /// is clipped by the power bisectors of a site and its Delaunay neighbours. The polygon t ∩ V(p) has vertices of three
     /// kinds with symbolic keys: a mesh vertex (kind 1, key v), the crossing of a mesh edge with a bisector (kind 2, key the
     /// edge and the other site b), and a point of a Voronoi edge in the plane of t (kind 3, key t and the other two sites).

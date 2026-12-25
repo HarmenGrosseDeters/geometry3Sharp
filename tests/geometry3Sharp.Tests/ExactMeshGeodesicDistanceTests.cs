@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// ExactMeshGeodesicDistance, the certified test oracle of the polyhedral geodesic distance
-    /// (docs/design/GEODESICS.md): [Lower, Upper] must contain the exact polyhedral distance. Checked against
+    /// (docs/algorithms/GEODESICS.md): [Lower, Upper] must contain the exact polyhedral distance. Checked against
     /// closed forms (planes, developable surfaces, a convex sphere bracket), against properties every distance has,
     /// under similarities, and for reuse and determinism.
     /// </summary>

@@ -16,7 +16,7 @@ What is shown (the claims below match the rows):
 Formally verifies the star-shape cavity theorem, cospherical cavity blow-up bounds,
 Portaneri et al.'s cospherical ball-center breaker guarantee boundary, and extreme-scale
 Circumcenter / CellVolume / WithinSeparation invariants of comp_geom/Delaunay3.cs
-(docs/design/ALPHA_WRAP_PAPER_NOTES.md §1, docs/design/ALPHA_WRAP_ROUNDS.md §4.3 & §6):
+(docs/internal/design/ALPHA_WRAP_PAPER_NOTES.md §1, docs/internal/design/ALPHA_WRAP_ROUNDS.md §4.3 & §6):
 
 1. Exact Delaunay strict cavity is ALWAYS star-shaped (the growth loops of Delaunay3.Insert and PlanInsert):
    - WLOG by rigid motion + positive scaling, place a boundary facet (a, b, c) in z = 0 with

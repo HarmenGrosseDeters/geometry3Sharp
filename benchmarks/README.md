@@ -8,7 +8,7 @@ Run any benchmark in Release mode:
 dotnet run --project benchmarks/<BenchmarkName> -c Release
 ```
 
-For cross-cutting performance analyses and profiling write-ups, see [docs/perf/README.md](../docs/perf/README.md).
+For cross-cutting performance analyses and profiling write-ups, see [docs/internal/perf/README.md](../docs/internal/perf/README.md).
 
 ---
 
@@ -176,6 +176,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [CollisionThingi](CollisionThingi/README.md) | Group B real-data success rates (`#3423`): `MeshSweepCollision` (conservative and `ExactCertification`), `ContinuousCollision` (`MinSeparation = 0` and `1e-3`), and `ExactContinuousCollision` on 100 unseen + 20 stress Thingi10K pairs against an independent exact/bounded algebraic judge |
 | [QuadtreeBenchmark](QuadtreeBenchmark/README.md) | `LooseQuadtree2d` / `PointQuadtree2d` / `SegmentQuadtree2d` / `TriangleQuadtree2d` queries |
 | [TerrainBenchmark](TerrainBenchmark/README.md) | Terrain slope design, DGM-to-TIN, offsets, safety lines, and cell volumes on open geodata |
+| [TerrainScatteredTinBench](TerrainScatteredTinBench/README.md) | `TerrainScatteredTIN` (#2973) vs cell-mean / local-plane grid TINs and `TerrainDualContouring` up to 1M points, checked by an independent exact `Orient2d` + `BigInteger` oracle |
 | [TerrainDigBenchmark](TerrainDigBenchmark/README.md) | Terrain cuts as a real-data class for `ExactMeshBoolean`: the lignite demo's excavator cuts replayed on the NRW DGM1 Hambach block, per-cut phase table (library phases, pairs, view update) |
 | [TerrainSafetySlope](TerrainSafetySlope/README.md) | Safety lines on steep ramps: the longest-first refinement against the queue order, and the certificate's work budget (#2044) |
 | [Clipper2Benchmark](Clipper2Benchmark/README.md) | 2D polygon offsets and booleans via `addons/geometry3Sharp.Clipper2` |

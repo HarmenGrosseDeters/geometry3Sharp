@@ -9,8 +9,8 @@ using Rep = geometry3Sharp.Tests.BooleanOracle.Representation;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Metamorphic and oracle tests of ExactMeshBoolean on a fixed corpus of procedural solids (docs/QA.md 4a items
-    /// 9 and 10, docs/design/BOOLEAN_PROPERTY_TESTS.md): an analytic reference for boxes, inclusion-exclusion,
+    /// Metamorphic and oracle tests of ExactMeshBoolean on a fixed corpus of procedural solids (docs/internal/QA.md 4a items
+    /// 9 and 10, docs/internal/design/BOOLEAN_PROPERTY_TESTS.md): an analytic reference for boxes, inclusion-exclusion,
     /// (A-B) u (A n B) = A, commutativity, and invariance under triangle order, vertex ids, corner rotation and
     /// conforming subdivision. They run on net48 too; ExactBooleanPropertyTests.CsCheck.cs samples the same
     /// properties with shrinking (net10.0).

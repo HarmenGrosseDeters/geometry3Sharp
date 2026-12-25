@@ -97,7 +97,7 @@ namespace g3
 
     /// <summary>
     /// Computes conformal multi-material cellular complexes from <c>N</c> closed solid meshes and a winding-vector
-    /// material rule (Stage 3B / <c>docs/design/EXACT_MESH_PARTITION.md</c> §3). Exposes certified unrounded per-material
+    /// material rule (Stage 3B / <c>docs/internal/design/EXACT_MESH_PARTITION.md</c> §3). Exposes certified unrounded per-material
     /// volume enclosures (<see cref="ExactMaterialVolumes"/>), a conformal non-manifold <see cref="NTMesh3"/> complex
     /// (<see cref="Complex"/>), and closed 2-manifold per-material <see cref="DMesh3"/> extractions
     /// (<see cref="ExtractMaterial"/>) with bit-identical shared interfaces.
@@ -596,7 +596,7 @@ namespace g3
             // 2. Input preparation, exact arrangement, and 4A-1 cell-graph classification via ExactMeshBoolean.
             var ebInputs = new List<DMesh3>(nm);
             for (int m = 0; m < nm; ++m) ebInputs.Add(Inputs[m]);
-            var eb = new ExactMeshBoolean(ebInputs, ExactMeshBoolean.Operations.Union) {
+            var eb = new ExactMeshBoolean(ebInputs, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 Orientation = Orientation,
                 AllowOpenMeshes = false,
                 MaxPieces = MaxPieces,

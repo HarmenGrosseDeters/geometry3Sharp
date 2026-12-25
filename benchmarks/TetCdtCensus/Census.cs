@@ -1,4 +1,4 @@
-// Step 0 census of the P4(c) design study (docs/design/TET_CDT_DESIGN.md section 9, pre-registration #2736): per input mesh, what an exact
+// Step 0 census of the P4(c) design study (docs/internal/design/TET_CDT_DESIGN.md section 9, pre-registration #2736): per input mesh, what an exact
 // constrained Delaunay tetrahedralization would have to deal with. Measurement only; no library change. All angles in degrees.
 using System;
 using System.Collections.Generic;

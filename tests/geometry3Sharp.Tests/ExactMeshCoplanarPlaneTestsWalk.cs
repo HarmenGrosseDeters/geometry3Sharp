@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 5 (4B-1) Commit 2a (docs/design/COPLANAR_REGION_CLIPPING.md, 10.4 "Commit 2a addendum"): the boundary tree and the
+    /// Stage 5 (4B-1) Commit 2a (docs/internal/design/COPLANAR_REGION_CLIPPING.md, 10.4 "Commit 2a addendum"): the boundary tree and the
     /// closed-set walks of a segment, a point and a line through a certified (m, Pi), checked against an independent brute-force
     /// oracle (rational arithmetic over every triangle; it shares no predicate with the implementation).
     /// </summary>

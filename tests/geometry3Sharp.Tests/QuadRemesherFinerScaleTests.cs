@@ -200,10 +200,23 @@ namespace geometry3Sharp.Tests
         }
 
         // reuse (Compute twice on one instance), determinism (repeated runs) and serial equals parallel
-        // Slow: the finer run twice on one instance, repeated, serial and parallel: about 9 s alone, one remesh each (#1928)
+        // Slow: the finer run repeated, serial and parallel, and (below) twice on one instance; one remesh each (#1928)
         [Trait("Category", "Slow")]
         [Fact]
-        public void FinerRun_IsReusableDeterministicAndSerialEqualsParallel()
+        public void FinerRun_IsDeterministicAndSerialEqualsParallel()
+        {
+            DMesh3 m = BoxCyl200();
+            double edge = 0.05 * m.GetBounds().DiagonalLength;
+            QuadRemesher first = Run(new DMesh3(m), edge, finer: true);
+            Assert.Equal(0.85, first.FinerScale);
+            ulong h = HashOf(first);
+            Assert.Equal(h, HashOf(Run(new DMesh3(m), edge, finer: true)));
+            Assert.Equal(h, HashOf(Run(new DMesh3(m), edge, finer: true, parallel: false)));
+        }
+
+        [Trait("Category", "Slow")]
+        [Fact]
+        public void FinerRun_IsReusable()
         {
             DMesh3 m = BoxCyl200();
             double edge = 0.05 * m.GetBounds().DiagonalLength;
@@ -213,8 +226,6 @@ namespace geometry3Sharp.Tests
             first.Compute();
             Assert.Equal(0.85, first.FinerScale);
             Assert.Equal(h, HashOf(first));
-            Assert.Equal(h, HashOf(Run(new DMesh3(m), edge, finer: true)));
-            Assert.Equal(h, HashOf(Run(new DMesh3(m), edge, finer: true, parallel: false)));
             // a second Compute() with the option off gives the refusal again and the scale of the target as asked
             first.RetryFinerScales = false;
             first.Compute();
