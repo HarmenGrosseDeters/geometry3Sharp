@@ -38,6 +38,10 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `DistTriangle3Triangle3`, `DistLine3Triangle3`, `MeshQueries.TrianglesDistance` | Squared distances `<= 1e-8` returned `0`; triangles `< 1e-8` treated as parallel | `0` only within 16 ULPs of size/coordinates; `DistLine3Triangle3` handles tiny triangles without parallel cutoff |
 | `PointHashGrid2d/3d`, `SegmentHashGrid2d` (`FindNearestInRadius`) | Cell range cast to `int` looped forever or missed points beyond `2^31` cells; empty ranges scanned slowly | Range computed in `double`; large/out-of-range queries scan occupied cells in deterministic order |
 | `PlaneIntersectionTarget.RayIntersect` | Computed in `float` (up to `0.5` error at UTM); non-finite rays returned `true` | Computed in `double` (`PlaneFrame` remains `Frame3f`); non-finite hits return `false` |
+| `NormalHistogram.Count`, `SphericalFibonacciPointSet.NearestPoint` | A unit normal with z a rounding below -1 was counted at the north pole | Counted at its pole |
+| `NormalHistogram.CountFaceNormals` | Triangles of zero area voted in one bin (unweighted) or were listed in `UsedBins` | Not counted |
+| `LinearFalloff` with `ConstantRange` 1 | NaN at 1 | 1 |
+| `DenseGrid2i.sum()` | A sum beyond an int wrapped around | `OverflowException` |
 
 ### Notes on Spatial & Intersection Changes
 
