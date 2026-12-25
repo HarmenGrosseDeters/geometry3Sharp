@@ -541,7 +541,7 @@ namespace g3
                 // poke or split that we could flip to get edge AB. 
                 // this is much faster and we should do it where possible!
                 // HOWEVER we need to know which edges we can and cannot flip
-                // is_inserted_free_edge() should do this but not implemented yet
+                // telling an inserted free edge apart is not implemented yet
                 // possibly also requires that we do all these flips before any
                 // calls to insert_segment() !
 
@@ -584,6 +584,8 @@ namespace g3
 
             MeshVertexSelection cutVerts = new MeshVertexSelection(mesh);
             cutVerts.SelectEdgeVertices(insert.OnCutEdges);
+            // a segment within the tolerance of one point cuts no edge, but that point is on the cut
+            cutVerts.Select(insert.CurveVertices);
 
             MeshTransforms.PerVertexTransform(mesh, (v) => {
                 return c + v.x * e0 + v.y * e1;
@@ -688,19 +690,6 @@ namespace g3
             faces.Add(base_tid);
             return faces;
         }
-
-        bool is_inserted_free_edge(int eid)
-        {
-            Index2i et = Target.GetEdgeT(eid);
-            if (get_parent(et.a) != get_parent(et.b))
-                return false;
-            // TODO need to check if we need to save edge AB to connect vertices!
-            throw new Exception("not done yet!");
-            return true;
-        }
-
-
-
 
         protected int on_edge(ref Triangle3d tri, ref Vector3d v)
         {

@@ -135,14 +135,14 @@ namespace gs
         /// triangles at diagonal / 300). The budget is on the estimate, not a bound on the result. Measured (EstimateDensity): the estimate
         /// is about twice the size of a closed solid and about the size of a closed surface of zero volume, so the result is about half the
         /// budget or the budget. An open input is wrapped on both sides of every sheet, so the area of its open components counts twice
-        /// (issue #1113; a component is open if a chain of its boundary edges has a bounding box diagonal above 4 * alpha, see
+        /// (a component is open if a chain of its boundary edges has a bounding box diagonal above 4 * alpha, see
         /// AlphaWrapEstimate): the result is about the budget there too, where it was twice the budget before. Vertices are welded
         /// by the cells of Alpha / 8, so corners that differ by rounding are one vertex, and a crack wider than a cell is an opening of its own. The area counts every input triangle, also
         /// duplicated faces, nested shells and interior walls that the wrap does not follow: their estimate is higher still, and the wrap
         /// coarser than the budget needs. Input points and segments have no area: an input of only points or segments is not coarsened.
         /// A budget far below the input's detail gives an alpha up to the size of the input (MaxEstimatedTriangles = 1: about the
         /// bounding box diagonal), a wrap of a few triangles around it; there is no lower bound.
-        /// The estimate has an offset band (issue #1593; EstimatedRimTriangles, RimDensity, SharpDensity, SheetOffsetDensity): the rim of an open
+        /// The estimate has an offset band (EstimatedRimTriangles, RimDensity, SharpDensity, SheetOffsetDensity): the rim of an open
         /// sheet or thin plate, the sharp edges of a solid and a sheet at a small Offset need triangles of the offset's size, which no density of
         /// Alpha has. Measured at the defaults: result / EstimatedTriangles 0.79 for an open curved sheet (7.8 before the band), 0.84 for a plate
         /// 1 x 1 x 1e-4 (4.0), 0.96 for two cubes with a gap of 1e-2 at relative alpha 5 (6.7), 0.82 at alpha / offset = 50 (4.8 at 25); closed
@@ -153,7 +153,7 @@ namespace gs
         public int MaxEstimatedTriangles = 0;
         /// <summary>
         /// Correct the raw-size budget with the real count (false = off, the default; needs MaxEstimatedTriangles; design note
-        /// docs/design/ALPHA_WRAP_BUDGET_CORRECTION.md, option D2, issues #2430, #2226). The input-side estimate overshoots the real raw size by 1.35
+        /// docs/design/ALPHA_WRAP_BUDGET_CORRECTION.md, option D2, issues #2430). The input-side estimate overshoots the real raw size by 1.35
         /// to 6.85 times on the open inputs of the Thingi10K corpus, so a wrap that fits the budget is still coarsened. With this on, a wrap
         /// that MaxEstimatedTriangles coarsened is a pilot: from its real triangle count N1 and its coarsening k1 the factor of the budget is
         /// k2 = max(1, k1 * sqrt(N1 / MaxEstimatedTriangles)) (the count goes with 1 / alpha^2; 1 where the requested alpha is predicted within BudgetPassTolerance times the budget), and where k2 / k1 is below 0.9 the wrap runs
@@ -193,7 +193,7 @@ namespace gs
         /// </summary>
         public const double EstimateDensity = 3.0;
         /// <summary>
-        /// Triangles per unit of rim length / Offset (issue #1593): the wrap goes around the boundary of an open sheet (and the rim of a thin
+        /// Triangles per unit of rim length / Offset: the wrap goes around the boundary of an open sheet (and the rim of a thin
         /// plate) at the radius of the offset, with triangles of the offset's size. Measured on a curved sheet at alpha 0.012 to 0.12 and
         /// alpha / offset 4 to 50: 0.7 to 1.0 (the fit result = a / alpha^2 + b / alpha, b = 1.0 L / offset at ratio 50); 1.2 is above it.
         /// </summary>
@@ -291,7 +291,7 @@ namespace gs
         internal int RoundQueueDivisor = 64;
 
         /// <summary>
-        /// Do not carve through a gap of the input that is narrower than the alpha ball (default true; #2965, #3027). The paper's test
+        /// Do not carve through a gap of the input that is narrower than the alpha ball (default true). The paper's test
         /// measures the ball against the vertices inserted so far, not against the input, so the carving can slip through a gap that no
         /// vertex marks yet into a space the ball does not reach: up to 2.4 times the triangles, switching with the last bit of Alpha or a
         /// translation of the input. With the guard a space where the center of the ball keeps Alpha from the input is entered only on a way that
@@ -330,7 +330,7 @@ namespace gs
         bool forceRefineNonManifold;
 
         /// <summary>
-        /// Opt-in (default false; off, Compute() is the one before, bit for bit): snap the result back onto the input (issue #1478). After a
+        /// Opt-in (default false; off, Compute() is the one before, bit for bit): snap the result back onto the input. After a
         /// successful wrap, every result vertex moves to its nearest point on the input triangles, as far as an exact check of its one ring
         /// allows: no degenerate triangle (the threshold of MeshRobustRepair.NotCleanReason), no flipped triangle, no self-intersection
         /// (exact). A refused move is tried at 1/2, 1/4 and 1/8 of the way, up to four rounds, in deterministic independent-set sub-rounds
@@ -422,7 +422,7 @@ namespace gs
         /// </summary>
         public double EstimatedTriangles;
         /// <summary>
-        /// the part of EstimatedTriangles that is the offset band (issue #1593): the sheets close to the input and the rims and sharp edges, set
+        /// the part of EstimatedTriangles that is the offset band: the sheets close to the input and the rims and sharp edges, set
         /// by Compute() together with it; 0 for a closed solid without sharp edges and for a thick one at a small alpha / Offset
         /// </summary>
         public double EstimatedRimTriangles;

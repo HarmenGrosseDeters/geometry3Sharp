@@ -38,8 +38,8 @@ namespace g3
         {
             // First we construct "wedges", which are pairs of sequential edges around each vtx.
             // we then put all in a hash set, we will iterate until we use up all the available wedges.
-            // Edges are sorted by positive angle, so they are in clockwise order
-            // Hence, going from edge n to n+1 is a left-turn, and so "inside" cells are oriented clockwise
+            // Edges are sorted by positive angle, so they are in counter-clockwise order
+            // Hence, going from edge n to n+1 is a right-turn, and so "inside" cells are oriented clockwise
             int NV = Graph.MaxVertexID;
             Index2i[][] wedges = new Index2i[NV][];
             HashSet<Index2i> remaining = new HashSet<Index2i>();
@@ -71,7 +71,7 @@ namespace g3
                 int cur_v = start_vid;
                 int outgoing_e = e1;
 
-                // walk around loop taking immediate left-turns
+                // walk around loop taking immediate right-turns
                 bool done = false;
                 while (!done) {
                     // find outgoing edge and vtx at far end

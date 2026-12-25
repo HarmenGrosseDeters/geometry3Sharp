@@ -359,7 +359,6 @@ namespace g3
             public ExactDyadic ExactB { get { EnsureExact(); return eB; } }
             public ExactDyadic ExactC { get { EnsureExact(); return eC; } }
             public BigInteger ExactRadicand { get { EnsureExact(); return qL; } }
-            public int ExactSqrtShift { get { EnsureExact(); return eLShift; } }
 
             /// <summary> Cached <c>floor(sqrt(qL * 2^256))</c> computed lazily at most once per input edge. </summary>
             public BigInteger ExactSqrtP128

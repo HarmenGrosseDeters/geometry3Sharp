@@ -96,7 +96,7 @@ namespace geometry3Sharp.Tests
             o.WriteLine($"{off.ResultPath} {off.LostSurfaceShare} -> {on.ResultPath} {on.LostSurfaceShare} {on.Mesh.TriangleCount} triangles");
             Assert.Equal(MeshRobustRepair.LostSurfaceAttempts.WrapOfInput, on.LostSurfaceAttempt);
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
-            Assert.Equal(MeshRobustRepair.Losses.None, on.ResultLosses);
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);       // (kept as a thin plate)
             Assert.True(on.LostSurfaceShare < 0.001);
             Assert.True(DistanceSquaredTo(on.Mesh, onSheet) < 1e-4);
             Assert.True(Inside(on.Mesh, new Vector3d(0.5, 0.5, 0.5)), "the block is solid");

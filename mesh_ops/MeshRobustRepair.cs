@@ -249,6 +249,14 @@ namespace gs
         /// grows with them; a heavily overlapping mesh is solidified instead); 0 = no limit
         /// </summary>
         public int ExactResolveMaxPairs = 200000;
+        /// <summary>
+        /// a mesh with more self-intersecting pairs than ExactResolveMaxPairs gets the exact resolve after all if its arrangement has
+        /// at most this many pieces and it has at most this many such pairs: the time of the resolve grows with the pieces (about 8 to
+        /// 25 us each on 4 cores), and the same number of pairs can give a hundred times as many of them in one mesh as in another. The
+        /// pieces are known before most of that time is spent. 0 = not tried above ExactResolveMaxPairs. MeshRobustRepairCompletion does not
+        /// use it: its own resolve keeps to the limit of the pairs
+        /// </summary>
+        public long ExactResolveMaxPieces = 0;
         /// <summary> last resort: alpha wrap the mesh if the solidify fails or its result is not clean </summary>
         public bool AlphaWrapFallback = true;
         /// <summary> alpha wrap fallback: alpha = bounding box diagonal / WrapRelativeAlpha </summary>
@@ -571,7 +579,10 @@ namespace gs
             /// result of the solidify or the wrap was empty there. Usually an opening that the exact result closes in another way, sometimes a hollow space with a badly damaged wall (only with ExactKeptOnLoss)
             /// </summary>
             OpenSpaceFilled = 128,
-            /// <summary> the result is no repair but a solid around the surfaces of the file, with some thickness (only with WrapInput; see InputWrapReason and UsedSurfaceThickness) </summary>
+            /// <summary>
+            /// surfaces without thickness became thin plates. More than LostSurfaceMarkShare of the input's area, eg a flat sheet beside a solid, where the grid step or the alpha wrap made the result (with MarkLostSurface,
+            /// ThickenedSurfaceShare); or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
+            /// </summary>
             ThickenedSurface = 256
         }
         /// <summary> KeepExactOnLoss: the share of the result's solid above which ResultLosses has OpenSpaceFilled </summary>
@@ -606,7 +617,7 @@ namespace gs
         /// <summary> the stage that produced the result in Mesh (ResultPath) </summary>
         public enum ResultPaths
         {
-            /// <summary> no stage produced a result: Apply() was not run, or stopped before the stages (empty input, ScaleNotFinite, OutsideRange), or failed without a result. A false Apply() that leaves a result in Mesh (a lost part, ScaleDisparity) keeps the stage that made it </summary>
+            /// <summary> no stage produced a result: Apply() was not run, or stopped before the stages (empty input, ScaleNotFinite, OutsideRange, NoArea), or failed without a result. A false Apply() that leaves a result in Mesh (a lost part, ScaleDisparity) keeps the stage that made it </summary>
             None,
             /// <summary> every part of the input is clean and passed through untouched (PassThroughCleanParts), nothing was repaired </summary>
             PassThrough,
@@ -706,7 +717,7 @@ namespace gs
         public bool UsedExactResolve;
         /// <summary> why the exact resolve was not used ("" if it was or was not tried) </summary>
         public string ExactResolveReason = "";
-        /// <summary> resolves done by the exact stage (0 if not tried) </summary>
+        /// <summary> resolves started by the exact stage (0 if not tried); one that ExactResolveMaxPieces stopped counts, too </summary>
         public int ExactResolveRoundsUsed;
         /// <summary> diagnostic for tests: number of meshes whose Round-0 self-pairs came from the ExactResolveMaxPairs gate list </summary>
         internal int ExactResolvePrecomputedSelfPairsUsed;
@@ -725,7 +736,7 @@ namespace gs
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
         /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
-        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface" (MarkLostSurface) and "surface.share", ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
+        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface" and "thickened_surface" (MarkLostSurface) and "surface.share", ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
         /// the whole Apply(), up to a millisecond per phase (the "exact." and the solidify's own phases are parts of "exact" and "solidify";
@@ -765,7 +776,7 @@ namespace gs
         /// </summary>
         /// <returns>
         /// true only when ResultReason is "" and NotCleanReason(Mesh, CheckSelfIntersections) is "" (a clean repaired mesh in Mesh).
-        /// false if cancelled, if the input is empty, if its diagonal is not finite (ResultReason ScaleNotFinite) or coordinates are out of range (OutsideRange), if
+        /// false if cancelled, if the input is empty, if its diagonal is not finite (ResultReason ScaleNotFinite) or coordinates are out of range (OutsideRange), if no triangle has an area (NoArea), if
         /// both the solidify fallback (eg the grid would be too large) and the alpha wrap failed (Mesh is then not replaced), or if the fallback result stays unclean
         /// (an unclean solidify result when the alpha wrap is off, failed, or rejected, or an unclean alpha wrap: ResultReason names the defect, mesh kept in Mesh). Also false with
         /// LostFarPart, LostSeparatePart (a closed part), LostFarOpenPart (an open part) or LostHollowSpace, the result in Mesh, if a separable part of an input
@@ -825,6 +836,10 @@ namespace gs
             }
             if (Mesh.TriangleCount > 0 && !CoordinatesInRange(Mesh)) {
                 ResultReason = OutsideRange;
+                return false;
+            }
+            if (Mesh.TriangleCount > 0 && HasNoArea(Mesh)) {
+                ResultReason = NoArea;
                 return false;
             }
             // One working frame for the whole Apply(): the mesh scaled by a power of two (exact) to an extent in [1, 2), the result scaled back. Every
@@ -1056,6 +1071,7 @@ namespace gs
             reset_lost_area();
             ResultPath = ResultPaths.None;
             PassedThroughTriangles = 0;
+            LooseTrianglesLeftOut = 0;
             PassThroughFellBack = false;
             LostPartCheckSkipped = "not reached";
             PartGuardSkipped = "not reached";
@@ -1136,6 +1152,11 @@ namespace gs
         public bool PassThroughCleanParts = true;
         /// <summary> triangles of the clean parts the last Apply() passed through untouched (PassThroughCleanParts; 0 if none) </summary>
         public int PassedThroughTriangles { get; private set; }
+        /// <summary>
+        /// loose triangles of the input that the last Apply() left out of the result (#3824): everything beside the clean parts was triangles that enclose nothing. 0 if none, and also where the repair stage
+        /// removes loose triangles beside parts it repairs (their surface is then in LostSurfaceShare)
+        /// </summary>
+        public int LooseTrianglesLeftOut { get; private set; }
         /// <summary> (tests) the last Apply() split off clean parts, but the result of the others met one of them, so the input was repaired as a whole </summary>
         internal bool PassThroughFellBack { get; private set; }
         /// <summary> (tests) called with the result of the others before it is checked against the passed parts (the geometry of the solidify and the wrap grows by about a cell) </summary>
@@ -1613,6 +1634,7 @@ namespace gs
             UsedLostAreaTolerance = LostArea = LostAreaShare = LostAreaMaxDistance = LostOutsideArea = LostOutsideShare = double.NaN;
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
+            ThickenedSurfaceShare = double.NaN;
             LostSurfaceShare = LostOpenSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             SurfaceInputSolidShare = double.NaN;
@@ -1731,6 +1753,7 @@ namespace gs
             if (passThroughOff == false)
                 PassThroughFellBack = false;
             PassedThroughTriangles = 0;
+            LooseTrianglesLeftOut = 0;
             wholePassedThrough = false;
             DMesh3 passed = null, rest = null;
             List<AxisAlignedBox3d> passedBoxes = null;
@@ -1753,11 +1776,14 @@ namespace gs
             return apply_checked_whole();
         }
 
+        // the running attempt repairs what is left beside parts that pass through; it ended because these are loose triangles that the repair stage removed
+        bool besidePassed, looseTrianglesDropped;
+
         // the parts that pass through are put back into the result of the others
         bool apply_passing_through(DMesh3 passed, DMesh3 rest, List<AxisAlignedBox3d> passedBoxes)
         {
             DMesh3 original = Mesh;
-            int passedTriangles = passed.TriangleCount;
+            int passedTriangles = passed.TriangleCount, restTriangles = rest.TriangleCount;
             bool ok;
             if (rest.TriangleCount == 0) {
                 // every part is clean: nothing to repair
@@ -1768,12 +1794,22 @@ namespace gs
             } else {
                 Mesh = rest;
                 bool done = false;
+                besidePassed = true;
                 try {
                     ok = apply_checked_whole();
                     done = true;
                 } finally {
+                    besidePassed = false;
                     if (done == false)
                         Mesh = original;        // (an exception: the instance keeps the mesh it was given)
+                }
+                if (looseTrianglesDropped) {
+                    // (#3824) the repair stage removed all of the others, as it does in an input repaired as a whole: the clean parts are the result
+                    looseTrianglesDropped = false;
+                    LooseTrianglesLeftOut = restTriangles;
+                    Mesh = new DMesh3();
+                    ResultReason = FallbackReason = "";
+                    ok = true;
                 }
                 if (ok && PassThroughTestHook != null)
                     PassThroughTestHook(Mesh);
@@ -1782,6 +1818,7 @@ namespace gs
                     Mesh = original;
                     reset_outputs_keeping_attempt();
                     passThroughOff = true;
+                    LooseTrianglesLeftOut = 0;
                     PassThroughFellBack = true;
                     try { return apply_checked_whole(); } finally { passThroughOff = false; }
                 }
@@ -1807,6 +1844,8 @@ namespace gs
                         Mesh = original;
                         reset_outputs_keeping_attempt();
                         passThroughOff = true;
+                        int leftOut = LooseTrianglesLeftOut;
+                        LooseTrianglesLeftOut = 0;
                         PassThroughFellBack = true;
                         bool wholeOk;
                         try { wholeOk = apply_checked_whole(); } finally { passThroughOff = false; }
@@ -1816,6 +1855,7 @@ namespace gs
                         }
                         Mesh = union;       // (the diagnostics are those of the failed repair as a whole)
                         PassedThroughTriangles = passedTriangles;
+                        LooseTrianglesLeftOut = leftOut;
                         ResultReason = unionReason == "degenerate triangles" ? ScaleDisparity : unionReason;
                         return false;
                     }
@@ -1838,7 +1878,7 @@ namespace gs
             bool ok = apply_checked_whole_once();
             DMesh3 input = coreInput;
             coreInput = null;
-            if (ok || NoClusterRepair || input == null || CancelF())
+            if (ok || looseTrianglesDropped || NoClusterRepair || input == null || CancelF())
                 return ok;
             // (#1930) refused or failed as a whole: the clusters one by one
             List<DMesh3> clusters = MeshRobustRepairClusters.Split(input);
@@ -2000,6 +2040,7 @@ namespace gs
             var c = (MeshRobustRepair)MemberwiseClone();
             c.Mesh = cluster;
             c.passThroughOff = false;
+            c.besidePassed = c.looseTrianglesDropped = false;
             c.MeasureResultVolumeIoU = false;       // (measured on the union by this instance)
             c.MeasureLostArea = false;
             c.MarkLostSurface = false;
@@ -2589,7 +2630,7 @@ namespace gs
             if (RepairF != null) {
                 result = RepairF(Mesh);
             } else {
-                var repair = new MeshAutoRepair(Mesh) { PostRepairCleanup = true, InvertedCache = applyCache?.Inverted };
+                var repair = new MeshAutoRepair(Mesh) { PostRepairCleanup = true, KeepIntersectingFills = true, InvertedCache = applyCache?.Inverted };
                 ConfigureRepair?.Invoke(repair);
                 if (frameScale != 1) {
                     // lengths the caller set are in its units: into the frame (a default value stays the default, which is relative)
@@ -2659,6 +2700,11 @@ namespace gs
                 }
                 end_phase("volume");
             } else if (result.TriangleCount == 0) {
+                // (#3824) the fallbacks would make a body of a loose triangle
+                if (besidePassed && MeshRobustRepairPassThrough.AreLooseTriangles(input)) {
+                    looseTrianglesDropped = true;
+                    return false;
+                }
                 solidifyFrom = reference;
             } else if (ExactResolve == false || input.TriangleCount == 0) {
                 // (an empty input: the check sends the fallbacks to it, and Apply() stops below, as before)
@@ -3108,6 +3154,27 @@ namespace gs
         /// </summary>
         public const string OutsideRange = "outside the supported range: a nonzero coordinate has a magnitude outside [2^-200, 2^400], or the extent is below 2^-40 of the largest magnitude (or a coordinate is not finite); not repaired";
         const double RangeMin = 6.2230152778611417e-61, RangeMax = 2.5822498780869086e120;   // 2^-200, 2^400
+
+        /// <summary>
+        /// ResultReason when Apply() returns false because every triangle of the input has zero area: all its corners lie on one line, up to the rounding of the coordinates (#3838). There is no surface to
+        /// repair, so any body would be invented (before, the alpha wrap made a thin rod around the lines, a success). Mesh is not replaced. Triangles without area beside others do not matter here
+        /// </summary>
+        public const string NoArea = "no surface: every triangle of the input has zero area; not repaired";
+
+        // a triangle counts as without area where its height is within a few rounding steps of its coordinates, as a triangle on a slanted line that was turned or moved has it. The first real triangle ends the search
+        static bool HasNoArea(DMesh3 m)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            foreach (int t in m.TriangleIndices()) {
+                m.GetTriVertices(t, ref a, ref b, ref c);
+                double size = Math.Max(a.MaxAbs, Math.Max(b.MaxAbs, c.MaxAbs)), longest = Math.Max((b - a).Length, Math.Max((c - b).Length, (a - c).Length));
+                // (divided first: the square of the product overflows from about 2^280. Three equal corners give NaN: no area)
+                if (((b - a) / longest).Cross(c - a).Length > NoAreaUlps * MathUtil.Epsilon * size)
+                    return false;
+            }
+            return true;
+        }
+        const double NoAreaUlps = 8;
 
         /// <summary> the supported range of the class comment, for the used vertices </summary>
         static bool CoordinatesInRange(DMesh3 m)
@@ -4479,7 +4546,7 @@ namespace gs
                 for (int j = 0; j < n; ++j)
                     for (int k = 0; k < n; ++k) {
                         Vector3d q = new Vector3d(box.Min.x + (i + 0.5) * d.x, box.Min.y + (j + 0.5) * d.y, box.Min.z + (k + 0.5) * d.z);
-                        if (Math.Abs(tree.FastWindingNumber(q)) > tau)
+                        if (Math.Abs(tree.FastWindingFor(q, tau)) > tau)
                             c++;
                     }
                 count[i] = c;
@@ -4709,19 +4776,28 @@ namespace gs
                 return null;
             }
             List<Index2i> gatePairs = null;
+            long maxPieces = 0;     // (0: no limit)
             if (ExactResolveMaxPairs > 0) {
                 gatePairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(m, ExactResolveMaxPairs);
                 add_phase("exact.gate", timer.ElapsedMilliseconds); timer.Restart();
                 if (gatePairs.Count > ExactResolveMaxPairs) {
-                    ExactResolveReason = "too many self-intersections";
-                    return null;
+                    if (ExactResolveMaxPieces > ExactResolveMaxPairs) {
+                        int most = (int)Math.Min(ExactResolveMaxPieces, int.MaxValue - 2);
+                        gatePairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(m, most);
+                        add_phase("exact.gate", timer.ElapsedMilliseconds); timer.Restart();
+                        maxPieces = gatePairs.Count > most ? 0 : ExactResolveMaxPieces;
+                    }
+                    if (maxPieces == 0) {
+                        ExactResolveReason = "too many self-intersections";
+                        return null;
+                    }
                 }
             }
             for (int round = 0; round < ExactResolveRounds; ++round) {
                 if (CancelF())
                     return null;
                 timer.Restart();
-                var resolve = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                var resolve = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                     SafeRounding = SafeRounding, RoundingMaxDisplacement = RoundingMaxDisplacement, RoundingUlpFactor = RoundingUlpFactor,
                     RoundingAbsoluteTolerance = RoundingAbsoluteTolerance, StrictRounding = StrictRounding,
                     RoundingMaxPairTests = RoundingMaxPairTests, RoundingPairTestsDefectScale = RoundingPairTestsDefectScale,
@@ -4731,8 +4807,9 @@ namespace gs
                     // before continues only with a result whose NotCleanReason, without the self-intersection check, is empty. The
                     // opt-in is kept as a guard, as before the default of AllowOpenMeshes changed)
                     AllowOpenMeshes = true,
-                    // Round 0 only: gatePairs is the complete sorted superset G(m) of m's self-pairs (U(m) <= G(m)) when
-                    // gatePairs.Count <= ExactResolveMaxPairs; later rounds resolve modified res whose triangle IDs and pairs differ.
+                    MaxPieces = maxPieces, EnableEarlyPieceBudgetCheck = maxPieces > 0,
+                    // Round 0 only: gatePairs is the complete sorted superset G(m) of m's self-pairs (U(m) <= G(m)): the search for them
+                    // did not stop at its limit; later rounds resolve modified res whose triangle IDs and pairs differ.
                     PrecomputedSelfPairs = (round == 0 && gatePairs != null) ? new IReadOnlyList<Index2i>[] { gatePairs, null } : null
                 };
                 // (the first round only: its result is the boundary of that solid, outward, and a later round resolves what the rounding left)
@@ -4781,8 +4858,8 @@ namespace gs
                 // (a rounding that kept components only because their removal would have emptied a thin input's result,
                 // #985: not clean, as an empty result was before; the wrap fallback takes it, as it did then)
                 if (res == null || res.TriangleCount == 0 || (outcome.Rounding != null && outcome.Rounding.KeptWhenEmptied > 0)) {
-                    ExactResolveReason = outcome.Status == ExactMeshBoolean.BooleanStatus.RoundingNotClean
-                        ? "rounding not clean (StrictRounding)" : "resolve failed";
+                    ExactResolveReason = outcome.Status == ExactMeshBoolean.BooleanStatus.RoundingNotClean ? "rounding not clean (StrictRounding)"
+                        : outcome.Status == ExactMeshBoolean.BooleanStatus.BudgetExceeded ? "too many self-intersections" : "resolve failed";
                     return null;
                 }
                 // slivers where intersection curves nearly meet: collapsed or flipped by the cleanup
@@ -5747,7 +5824,7 @@ namespace gs
                     if (area <= 0 || n.IsNormalized == false)
                         continue;
                     double eps = 0.01 * Math.Sqrt(area);
-                    bool sIn = tree.FastWindingNumber(c - eps * n) > 0.5, sOut = tree.FastWindingNumber(c + eps * n) > 0.5;
+                    bool sIn = tree.FastWindingFor(c - eps * n, 0.5) > 0.5, sOut = tree.FastWindingFor(c + eps * n, 0.5) > 0.5;
                     total += area;
                     if (sIn && sOut) both += area;
                     else if (sIn) inner += area;
@@ -6142,7 +6219,7 @@ namespace gs
         // s * (p - q), exact for a power of two s unless subnormal: the difference first (it cannot overflow where the
         // scaled coordinates would, a tiny extent far from the origin), or, where the difference overflows (an extent
         // above 2^1024), the difference of the scaled coordinates
-        static Vector3d scaled_difference(Vector3d p, Vector3d q, double s)
+        internal static Vector3d scaled_difference(Vector3d p, Vector3d q, double s)
         {
             Vector3d d = p - q;
             if (Math.Abs(d.x) <= double.MaxValue && Math.Abs(d.y) <= double.MaxValue && Math.Abs(d.z) <= double.MaxValue)

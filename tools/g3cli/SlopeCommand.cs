@@ -448,6 +448,10 @@ namespace g3cli
                     ["tangential_segments"] = l.Item3["tangential_segments"].DeepClone() }).ToArray());
                 o["ill_conditioned_segments"] = d.IllConditionedCatchLine.Count;
                 o["tangential_contacts"] = d.TangentialContact.Count;
+                if (d.TerrainLeftAtToe.Count > 0) {
+                    o["terrain_left_at_toe"] = new JsonArray(d.TerrainLeftAtToe.Select(p => (JsonNode)new JsonArray(p.x, p.y, p.z)).ToArray());
+                    warnings.Add("terrain_left_at_toe: terrain next to the toe is beyond the slope and was not worked (no edge beyond the slope joins it to the toe): there is a step steeper than specified");
+                }
                 o["target_height_lines"] = d.TargetHeightLines.Count;
                 if (composite == "replacement") o["replaced_terrain_triangles"] = d.ReplacedTerrainTriangles.Count;
                 o["max_slope_ratio"] = MeshReport.Num(d.MaxSlopeRatio);

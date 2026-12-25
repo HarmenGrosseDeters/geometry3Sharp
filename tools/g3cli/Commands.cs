@@ -23,7 +23,7 @@ namespace g3cli
         public static readonly List<Command> All = new List<Command>() {
             Measure(), Repair(), Boolean(), Resolve(), Remesh(), Simplify(), Uv(), Convert(), Mesh2d(), Query2d(), Slope(), Dgm(), DgmTin(), CellVolumes(),
             Fidelity(), Quality(), DeviationCommand(), Thickness(), Fit(), Wrap(), Geodesic(), Query3d(), Polygon2dCommand(), PolygonSolidsCommand(), Curvature(), Offset(), Hull2d(), Tpms(), TetMesh(), Quad(),
-            SolidBoolean(), SolidBooleanDiagnose(), SheetExtend(), SheetExtendDiagnose(), PassageWrapCommand(), Sweep(), MiteredOffset(), TerrainBasinsCommand(), Hull3d(), PlaneCut(), Partition(), ToleranceBoolean(), Icp(), PointCloud(), RemeshQuality(), Deform(), Smooth(), SvgExport(), QaCommand(), ConvexDecompCommand()
+            SolidBoolean(), SolidBooleanDiagnose(), SheetExtend(), SheetExtendDiagnose(), PassageWrapCommand(), Sweep(), MiteredOffset(), TerrainBasinsCommand(), ContoursCommand(), ProfileCommand(), Hull3d(), PlaneCut(), Partition(), ToleranceBoolean(), Icp(), PointCloud(), RemeshQuality(), Deform(), Smooth(), SvgExport(), QaCommand(), ConvexDecompCommand()
         };
 
         public static Command Find(string name)
@@ -199,9 +199,10 @@ namespace g3cli
             c.Params.Add(new Param("min_volume_iou", ParamType.Number, "robust: minimum volume IoU of the repair with the input before falling back (0 = no check)") { Default = 0.99 });
             c.Params.Add(new Param("exact_resolve", ParamType.Boolean, "robust: before the solidify, resolve the self-intersections exactly (ExactMeshBoolean.Resolve)") { Default = true });
             c.Params.Add(new Param("exact_resolve_max_pairs", ParamType.Integer, "robust: skip the exact resolve for meshes with more self-intersecting triangle pairs than this (0 = no limit)") { Default = 200000 });
+            c.Params.Add(new Param("exact_resolve_max_pieces", ParamType.Integer, "robust: above exact_resolve_max_pairs, try the exact resolve after all if its arrangement has at most this many pieces, eg 2000000 (MeshRobustRepair.ExactResolveMaxPieces; can take minutes and several GB; 0 = not tried)") { Default = 0 });
             c.Params.Add(new Param("safe_rounding", ParamType.Boolean, "robust: the exact resolve repairs the self-intersections and slivers that rounding leaves (MeshRobustRepair.SafeRounding); " +
                 "false: the cleanup collapses slivers and the resolve is repeated") { Default = true });
-            c.Params.Add(new Param("alpha_wrap", ParamType.Boolean, "robust: last resort, alpha wrap the mesh if the solidify fails or is not clean (MeshRobustRepair.AlphaWrapFallback)") { Default = true });
+            c.Params.Add(new Param("alpha_wrap", ParamType.Boolean, "robust: last resort, alpha wrap the mesh if the solidify fails or is not clean (MeshRobustRepair.AlphaWrapFallback), or if the solidify filled a large open space such as an attic (WrapInput)") { Default = true });
             c.Params.Add(new Param("simplify_alpha_wrap", ParamType.Boolean, "robust: simplify the alpha wrap, kept only if clean and certified within half the wrap offset of the unsimplified wrap") { Default = true });
             c.Params.Add(new Param("exact_resolve_rounds", ParamType.Integer, "robust: resolves of the exact stage at most (rounding the new vertices to double can create tiny self-intersections: resolve again), 1..64") { Default = 4 });
             c.Params.Add(new Param("wrap_relative_alpha", ParamType.Number, "robust alpha wrap fallback: alpha = bounding box diagonal / this value, 1..1e6") { Default = 300.0 });
@@ -242,7 +243,8 @@ namespace g3cli
                 if (args.String("method") == "auto") {
                     var repair = new MeshAutoRepair(new DMesh3(mesh));
                     configure(repair);
-                    if (repair.Apply() == false)
+                    // (false also where nothing is left, which the check below says)
+                    if (repair.Apply() == false && repair.Mesh.TriangleCount > 0)
                         throw new CommandException(ResultCodes.OperationFailed, "MeshAutoRepair failed");
                     result = repair.Mesh;
                 } else {
@@ -251,6 +253,8 @@ namespace g3cli
                     var rounding = RoundingTolerances(args);
                     if (args.Integer("exact_resolve_max_pairs") < 0)
                         throw new CommandException(ResultCodes.InvalidArguments, "'exact_resolve_max_pairs' must be >= 0");
+                    if (args.Integer("exact_resolve_max_pieces") < 0)
+                        throw new CommandException(ResultCodes.InvalidArguments, "'exact_resolve_max_pieces' must be >= 0");
                     if (args.Bool("check_lost_components") && args.Number("min_volume_iou") <= 0)
                         throw new CommandException(ResultCodes.InvalidArguments, "'check_lost_components' needs min_volume_iou > 0");
                     int resolveRounds = args.Integer("exact_resolve_rounds");
@@ -281,6 +285,7 @@ namespace g3cli
                         CheckSelfIntersections = true,        // (the repair's own check; --self-intersections=false only skips the count in the reported metrics, #1834)
                         ExactResolve = args.Bool("exact_resolve"),
                         ExactResolveMaxPairs = args.Integer("exact_resolve_max_pairs"),
+                        ExactResolveMaxPieces = args.Integer("exact_resolve_max_pieces"),
                         SafeRounding = args.Bool("safe_rounding"),
                         AlphaWrapFallback = args.Bool("alpha_wrap"),
                         SimplifyAlphaWrap = args.Bool("simplify_alpha_wrap"),
@@ -330,6 +335,7 @@ namespace g3cli
                     AddLosses(o, repair);
                     string lost = LossWarning(repair);
                     if (lost != "") warnings.Add(lost);
+                    if (repair.InputWrapReason != "") warnings.Add(WrapWarning(repair));
                     o["solidify_reason"] = repair.SolidifyReason == "" ? null : repair.SolidifyReason;
                     o["used_alpha_wrap"] = repair.UsedAlphaWrap;
                     o["alpha_wrap_triangles"] = repair.AlphaWrapTriangles;
@@ -346,6 +352,7 @@ namespace g3cli
                     // the options as the library used them (for the options added to the command later, so a script can tell)
                     o["robust_options"] = new JsonObject() {
                         ["exact_resolve_rounds"] = repair.ExactResolveRounds,
+                        ["exact_resolve_max_pieces"] = repair.ExactResolveMaxPieces,
                         ["wrap_relative_alpha"] = repair.WrapRelativeAlpha,
                         ["wrap_relative_offset"] = repair.WrapRelativeOffset,
                         ["alpha_wrap_quality_pass"] = repair.AlphaWrapQualityPass,
@@ -359,6 +366,9 @@ namespace g3cli
                     };
                     o["exact_resolve_rounds_used"] = repair.ExactResolveRoundsUsed;
                     o["passed_through_triangles"] = repair.PassedThroughTriangles;
+                    o["loose_triangles_left_out"] = repair.LooseTrianglesLeftOut;
+                    if (repair.LooseTrianglesLeftOut > 0)
+                        warnings.Add(repair.LooseTrianglesLeftOut + " loose triangle(s) that enclose nothing are not in the result");
                     var phases = new JsonObject();
                     foreach (var kv in repair.PhaseMilliseconds.OrderBy(k => k.Key, StringComparer.Ordinal))
                         phases[kv.Key] = kv.Value;
@@ -462,10 +472,27 @@ namespace g3cli
             o["result_losses"] = losses;
             o["lost_surface_share"] = MeshReport.Num(repair.LostSurfaceShare);
             o["lost_open_surface_share"] = MeshReport.Num(repair.LostOpenSurfaceShare);
+            o["thickened_surface_share"] = MeshReport.Num(repair.ThickenedSurfaceShare);
+            o["input_wrap_reason"] = repair.InputWrapReason == "" ? null : repair.InputWrapReason;
         }
 
-        /// <summary> the warning for a result that lost surface of the input, "" if none is known </summary>
+        /// <summary> the warning for a result that is a wrap of the file as given (MeshRobustRepair.WrapInput) </summary>
+        internal static string WrapWarning(MeshRobustRepair repair)
+        {
+            return "the result is a solid with some thickness around the surfaces of the file, not its repair: " + repair.InputWrapReason;
+        }
+
+        /// <summary> the warning for a result that lost surface of the input or made plates of it, "" if none is known </summary>
         internal static string LossWarning(MeshRobustRepair repair)
+        {
+            string lost = LostWarning(repair);
+            if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.ThickenedSurface) == false || double.IsNaN(repair.ThickenedSurfaceShare))
+                return lost;
+            return (lost == "" ? "" : lost + "; ") + "the repair made thin plates of surface without thickness (eg a flat sheet): " +
+                (100 * repair.ThickenedSurfaceShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of the input's area";
+        }
+
+        static string LostWarning(MeshRobustRepair repair)
         {
             bool wall = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface), open = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OpenSurface);
             string bodies = repair.BodiesLost == 0 ? "" : "the repair lost " + repair.BodiesLost + (repair.BodiesLost == 1 ? " closed body" : " closed bodies") + " of the input";
@@ -503,7 +530,7 @@ namespace g3cli
             return list;
         }
 
-        /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, LostFarPart, LostFarOpenPart, LostSeparatePart, LostHollowSpace, WrapTooCoarse, NestingAmbiguous, HollowFilled, InsideOutPartLost, ThinShellWrap, WrapMissingVolume, SolidifyTooCoarse and WrapPartNotKept reasons, else null (a test checks that every reason constant has one) </summary>
+        /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, NoArea, LostFarPart, LostFarOpenPart, LostSeparatePart, LostHollowSpace, WrapTooCoarse, NestingAmbiguous, HollowFilled, InsideOutPartLost, ThinShellWrap, WrapMissingVolume, SolidifyTooCoarse and WrapPartNotKept reasons, else null (a test checks that every reason constant has one) </summary>
         internal static JsonNode ReasonCode(string reason)
         {
             // (MeshRobustRepair appends text to a reason: the code is set where the constant's text is part of it)
@@ -511,6 +538,7 @@ namespace g3cli
             if (reason.Contains(MeshRobustRepair.ScaleNotFinite)) return "scale_not_finite";
             if (reason.Contains(MeshRobustRepair.ScaleDisparity)) return "scale_disparity";
             if (reason.Contains(MeshRobustRepair.OutsideRange)) return "outside_range";
+            if (reason.Contains(MeshRobustRepair.NoArea)) return "no_area";
             if (reason.Contains(MeshRobustRepair.LostFarPart)) return "lost_far_part";
             if (reason.Contains(MeshRobustRepair.LostFarOpenPart)) return "lost_far_open_part";
             if (reason.Contains(MeshRobustRepair.LostSeparatePart)) return "lost_separate_part";

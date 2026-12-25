@@ -250,8 +250,23 @@ namespace g3
                     }
                 }
 
-                // TODO: also case where curve point is right on mesh border edge,
-                // and so it ends up being outside all triangles?
+                // A point on an edge can test outside the triangles on both sides of it, by the rounding of the
+                // test: take a triangle that has it within the tolerance.
+                if (inserted == false) {
+                    int near_tid = nearest_triangle(vInsert, spatialEpsilon);
+                    if (near_tid != DMesh3.InvalidID) {
+                        Index3i tv = Mesh.GetTriangle(near_tid);
+                        Vector3d bary = MathUtil.BarycentricCoords(vInsert, PointF(tv.a), PointF(tv.b), PointF(tv.c));
+                        bool is_existing_v;
+                        int vid = insert_corner_from_bary(i, near_tid, bary, 0.01, 100 * spatialEpsilon, normalizationEpsilon, out is_existing_v);
+                        if (vid >= 0) {
+                            CurveVertices[i] = vid;
+                            if (is_existing_v)
+                                MeshVertsOnCurve.Add(vid);
+                            inserted = true;
+                        }
+                    }
+                }
 
 
                 if (inserted == false) {
@@ -259,6 +274,29 @@ namespace g3
                         + i.ToString() + " is not inside or on any mesh triangle!");
                 }
             }
+        }
+
+
+
+        // the triangle whose edges come closest to a point outside of all of them, within the distance
+        int nearest_triangle(Vector2d p, double distance)
+        {
+            int nearest = DMesh3.InvalidID;
+            double best = distance * distance;
+            foreach (int tid in Mesh.TriangleIndices()) {
+                Index3i tv = Mesh.GetTriangle(tid);
+                for (int k = 0; k < 3; ++k) {
+                    Vector2d a = PointF(tv[k]), d = PointF(tv[(k + 1) % 3]) - a;
+                    double length2 = d.LengthSquared;
+                    double t = length2 > 0 ? MathUtil.Clamp((p - a).Dot(d) / length2, 0, 1) : 0;
+                    double distance2 = (a + t * d).DistanceSquared(p);
+                    if (distance2 <= best) {
+                        best = distance2;
+                        nearest = tid;
+                    }
+                }
+            }
+            return nearest;
         }
 
 
@@ -384,6 +422,10 @@ namespace g3
 
                 int i0_vid = CurveVertices[i0];
                 int i1_vid = CurveVertices[i1];
+
+                // both ends became one vertex (a repeated point, or points within the tolerance): nothing to cut
+                if (i0_vid == i1_vid)
+                    continue;
 
                 // If these vertices are already connected by an edge, we can just continue.
                 int existing_edge = Mesh.FindEdge(i0_vid, i1_vid);
@@ -567,6 +609,9 @@ namespace g3
 
 
 
+        // vertices of other inserted curves, which Simplify() leaves where they are
+        internal HashSet<int> KeepVertices;
+
         /// <summary>
         /// Generally after calling Apply(), we have over-triangulated the mesh, because we have split
         /// the original edges multiple times, etc. This function will walk the edges and collapse 
@@ -579,6 +624,32 @@ namespace g3
                 Loops[k] = newloop;
             }
         }
+
+        // would the collapse of the edge to that point turn a triangle over in x,y? (on a curved surface the normals in 3D
+        // do not show it)
+        bool turns_in_uv(int eid, Vector2d to)
+        {
+            Index2i ev = Mesh.GetEdgeV(eid), et = Mesh.GetEdgeT(eid);
+            for (int k = 0; k < 2; ++k) {
+                foreach (int tid in Mesh.VtxTrianglesItr(ev[k])) {
+                    if (tid == et.a || tid == et.b)
+                        continue;
+                    Index3i t = Mesh.GetTriangle(tid);
+                    Vector2d a = Mesh.GetVertex(t.a).xy, b = Mesh.GetVertex(t.b).xy, c = Mesh.GetVertex(t.c).xy;
+                    double before = (b - a).Cross(c - a);
+                    if (t.a == ev[k])
+                        a = to;
+                    else if (t.b == ev[k])
+                        b = to;
+                    else
+                        c = to;
+                    if (before * (b - a).Cross(c - a) < 0)
+                        return true;
+                }
+            }
+            return false;
+        }
+
 
         // Walk along edge loop and collapse to inserted curve vertices. 
         EdgeLoop simplify(EdgeLoop loop)
@@ -599,6 +670,7 @@ namespace g3
                 // if we have an original vert, we need to keep it (and its position!)
                 int keep = ev.a, discard = ev.b;
                 Vector3d set_to = Vector3d.Zero;
+                bool to_middle = false;
                 if (curve_verts.Contains(ev.b)) {
                     keep = ev.b;
                     discard = ev.a;
@@ -607,13 +679,14 @@ namespace g3
                     set_to = Mesh.GetVertex(ev.a);
                 } else {
                     set_to = 0.5 * (Mesh.GetVertex(ev.a) + Mesh.GetVertex(ev.b));
+                    to_middle = true;
                 }
                 
                 // make sure we are not going to flip any normals
                 // [OPTIMIZATION] May be possible to do this more efficiently because we know we are in
                 //   2D and each tri should have same cw/ccw orientation. But we don't quite "know" we
                 //   are in 2D here, as CollapseEdge function is operating on the mesh coordinates...
-                if (MeshUtil.CheckIfCollapseCreatesFlip(Mesh, eid, set_to)) {
+                if (MeshUtil.CheckIfCollapseCreatesFlip(Mesh, eid, set_to) || turns_in_uv(eid, set_to.xy)) {
                     remaining_edges.Add(eid);
                     continue;
                 }
@@ -622,19 +695,37 @@ namespace g3
                 // result in loop potentially being broken. bad!
                 Index4i einfo = Mesh.GetEdge(eid);
                 int c = IndexUtil.find_tri_other_vtx(keep, discard, Mesh.GetTriangle(einfo.c));
-                int d = IndexUtil.find_tri_other_vtx(keep, discard, Mesh.GetTriangle(einfo.d));
+                // (an edge on the border of the mesh has no second triangle)
+                int d = einfo.d == DMesh3.InvalidID ? DMesh3.InvalidID : IndexUtil.find_tri_other_vtx(keep, discard, Mesh.GetTriangle(einfo.d));
                 int ec = Mesh.FindEdge(discard, c);
-                int ed = Mesh.FindEdge(discard, d);
+                int ed = d == DMesh3.InvalidID ? DMesh3.InvalidID : Mesh.FindEdge(discard, d);
                 if (OnCutEdges.Contains(ec) || OnCutEdges.Contains(ed)) {
                     remaining_edges.Add(eid);
                     continue;
                 }
+
+                // another ring runs through these vertices: taking one away, or moving it, would bend that ring
+                if (KeepVertices != null && (KeepVertices.Contains(discard)
+                        || (KeepVertices.Contains(keep) && set_to != Mesh.GetVertex(keep)))) {
+                    remaining_edges.Add(eid);
+                    continue;
+                }
+
+                // a vertex that moves to the middle of the edge takes normal, color and UV from there too
+                NewVertexInfo first = to_middle ? Mesh.GetVertexAll(keep) : new NewVertexInfo();
+                NewVertexInfo second = to_middle ? Mesh.GetVertexAll(discard) : new NewVertexInfo();
 
                 // do collapse and update internal data structures
                 DMesh3.EdgeCollapseInfo collapse;
                 MeshResult result = Mesh.CollapseEdge(keep, discard, out collapse);
                 if ( result == MeshResult.Ok ) {
                     Mesh.SetVertex(collapse.vKept, set_to);
+                    if (to_middle && first.bHaveN)
+                        Mesh.SetVertexNormal(collapse.vKept, (first.n + second.n).Normalized);
+                    if (to_middle && first.bHaveC)
+                        Mesh.SetVertexColor(collapse.vKept, 0.5f * (first.c + second.c));
+                    if (to_middle && first.bHaveUV)
+                        Mesh.SetVertexUV(collapse.vKept, 0.5f * (first.uv + second.uv));
                     OnCutEdges.Remove(collapse.eCollapsed);
                 } else {
                     remaining_edges.Add(eid);

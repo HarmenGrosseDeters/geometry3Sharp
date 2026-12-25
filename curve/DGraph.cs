@@ -173,7 +173,7 @@ namespace g3
 
         /// <summary>
         /// Append the edge v0-v1 and return its id: InvalidID if a vertex is missing, v0 == v1, or a vertex would get more
-        /// than 32,766 edges (its count is a short: #1695, the graph is then unchanged); DuplicateEdgeID if the edge exists.
+        /// than 32,766 edges (its count is a short; the graph is then unchanged); DuplicateEdgeID if the edge exists.
         /// </summary>
         public int AppendEdge(int v0, int v1, int gid = -1)
         {
@@ -182,7 +182,7 @@ namespace g3
         /// <summary>
         /// A vertex count is a short (RefCountVector, part of the 1.0.324 API: 1 for the vertex and 1 for each edge at it),
         /// so a vertex has at most 32,766 edges. True if the count of vertex vid can take <paramref name="add"/> more without
-        /// passing short.MaxValue (it would wrap, and the vertex would no longer be one: #1695, as #1684 for DMesh3).
+        /// passing short.MaxValue (it would wrap, and the vertex would no longer be one, as for DMesh3).
         /// </summary>
         internal bool vertex_refs_fit(int vid, int add)
         {
@@ -286,6 +286,8 @@ namespace g3
 
         public int FindEdge(int vA, int vB)
         {
+            if (vA == vB)
+                return InvalidID;       // no edge has the same vertex twice, but every edge at vA has it
             int vO = Math.Max(vA, vB);
             List<int> e0 = vertex_edges[Math.Min(vA, vB)];
             int N = e0.Count;
@@ -337,13 +339,25 @@ namespace g3
 
 
 
+        /// <summary>
+        /// Removes the vertex and its edges. bRemoveIsolatedVertices also removes neighbours that have no other edge.
+        /// </summary>
         public MeshResult RemoveVertex(int vid, bool bRemoveIsolatedVertices)
         {
+            if (IsVertex(vid) == false)
+                return MeshResult.Failed_NotAVertex;
             List<int> edges = new List<int>(GetVtxEdges(vid));
             foreach (int eid in edges) {
                 MeshResult result = RemoveEdge(eid, bRemoveIsolatedVertices);
                 if (result != MeshResult.Ok)
                     return result;
+            }
+            // RemoveEdge took the vertex along only with its last edge and with bRemoveIsolatedVertices
+            if (IsVertex(vid)) {
+                vertices_refcount.decrement(vid);
+                Util.gDevAssert(vertices_refcount.isValid(vid) == false);
+                vertex_edges[vid] = null;
+                updateTimeStamp(true);
             }
             return MeshResult.Ok;
         }

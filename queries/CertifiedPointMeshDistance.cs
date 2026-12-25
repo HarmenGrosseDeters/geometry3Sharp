@@ -7,7 +7,7 @@ namespace gs
 {
     /// <summary>
     /// A certified lower bound of the distance from a point (a double vector, taken exactly) to a triangle mesh: never above the
-    /// exact distance, rounding included (#738). Every triangle is first bounded by the distance to its bounding box using a
+    /// exact distance, rounding included. Every triangle is first bounded by the distance to its bounding box using a
     /// range-guarded hardware-double fast path (CPM-1, falling back to outward-rounded ExactInterval outside (1e-290, 1e290)),
     /// and candidate triangles whose boxes pass are further filtered by a certified supporting-plane lower bound built from
     /// CertifiedDet3 and an upper-bounded cross product (CPM-2), so no triangle is dropped by rounding. Triangles that may still

@@ -32,6 +32,15 @@ namespace gs
         public bool RemoveFailed = false;
 
         /// <summary>
+        /// RayParity: holes of the last Apply() that could not be filled in the copy the inside test runs on. Not 0: what
+        /// counts as inside near them may be wrong
+        /// </summary>
+        public int UnfilledHoles { get; private set; }
+
+        /// <summary> (tests) every hole fill counts as failed </summary>
+        internal bool FailHoleFills;
+
+        /// <summary>
         /// if true, then we discard tris if any vertex is occluded.
         /// Otherwise we discard based on tri centroids
         /// </summary>
@@ -103,6 +112,7 @@ namespace gs
             EffectiveNormalOffset = double.IsNaN(NormalOffset)
                 ? MeshScaleTolerance.Relative(Mesh, MathUtil.ZeroTolerance) : NormalOffset;
             DMesh3 testAgainstMesh = Mesh;
+            UnfilledHoles = 0;
             if (InsideMode == CalculationMode.RayParity) {
                 MeshBoundaryLoops loops = new MeshBoundaryLoops(testAgainstMesh);
                 if (loops.Count > 0) {
@@ -111,7 +121,8 @@ namespace gs
                         if (Cancelled())
                             return false;
                         SimpleHoleFiller filler = new SimpleHoleFiller(testAgainstMesh, loop);
-                        filler.Fill();
+                        if (FailHoleFills || !filler.Fill())
+                            UnfilledHoles++;
                     }
                 }
             }
@@ -165,18 +176,16 @@ namespace gs
             if ( PerVertex ) {
                 vertices = new bool[Mesh.MaxVertexID];
 
-                MeshNormals normals = null;
-                if (Mesh.HasVertexNormals == false) {
-                    normals = new MeshNormals(Mesh);
-                    normals.Compute();
-                }
+                // (not the normals stored in the mesh: a reader gives a vertex without one the default (0, 1, 0), which can point inwards)
+                MeshNormals normals = new MeshNormals(Mesh);
+                normals.Compute();
 
                 gParallel.ForEach(Mesh.VertexIndices(), (vid) => {
                     if (cancel) return;
                     if (vid % 10 == 0) cancel = Cancelled();
 
                     Vector3d c = Mesh.GetVertex(vid);
-                    Vector3d n = (normals == null) ? Mesh.GetVertexNormal(vid) : normals[vid];
+                    Vector3d n = normals[vid];
                     c += n * EffectiveNormalOffset;
                     vertices[vid] = isOccludedF(c);
                 });

@@ -6,7 +6,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Finished runs whose stated error was too small, because a window was lost where the ray to the third corner of the next triangle crosses the edge at the edge's end, within the
-    /// rounding (#3424, GEODESICS.md A.17). Only the public API, so the tests also run against the library before the change, where they fail.
+    /// rounding (#3424, GEODESICS_PROOFS.md A.17). Only the public API, so the tests also run against the library before the change, where they fail.
     /// </summary>
     public class PolyhedralGeodesicLostChildTests
     {

@@ -127,7 +127,7 @@ namespace g3
         /// <summary> exact overlap test of the final UVs (double, as in UV) </summary>
         public UVOverlap Overlap;
         /// <summary> distortion of the final UVs (charts scaled to their surface area), measured on the input times a power of two with
-        /// edges of unit size (#2084): AreaScale is converted to the input's scale (0 or infinity if out of the double range); the
+        /// edges of unit size: AreaScale is converted to the input's scale (0 or infinity if out of the double range); the
         /// scale-free measures are as at any scale; SymmetricDirichlet and ARAPEnergy, which depend on the scale, are those at unit scale </summary>
         public ParameterizationDistortion Distortion;
         /// <summary> fraction of the unit square covered (after packing) </summary>
@@ -135,7 +135,7 @@ namespace g3
         /// <summary>
         /// the gap kept between the charts' bounding rectangles and to the border of the unit square after packing
         /// (UVPacker.AchievedPadding): at least Padding, within 1e-9 relative and the rounding of placing the charts, unless
-        /// PaddingLowered; 0 without Pack or when packing failed (#2085)
+        /// PaddingLowered; 0 without Pack or when packing failed
         /// </summary>
         public double AchievedPadding;
         /// <summary>

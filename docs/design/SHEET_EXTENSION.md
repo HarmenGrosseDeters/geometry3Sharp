@@ -237,7 +237,7 @@ Open:
 ## 10. Plan
 
 1. **Diagnosis (A):** built with the helper as `MeshSheetExtension.Diagnose()` (a caller reports the rim's depth and length inside for a refused cut). Not yet in the refusal's text of the boolean or the pipeline (that is C's business). No convention, no option.
-2. **Spike (no library change; done 2026-11-24, [SHEET_EXTENSION_SPIKE_2026-11.md](../research/SHEET_EXTENSION_SPIKE_2026-11.md), [benchmarks/SheetExtensionProbe](../../benchmarks/SheetExtensionProbe/README.md)):** a benchmark project that builds the strip of section 4 with public members only
+2. **Spike (no library change; done 2026-11-24, [SHEET_EXTENSION_SPIKE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SHEET_EXTENSION_SPIKE_2026-11.md), [benchmarks/SheetExtensionProbe](../../benchmarks/SheetExtensionProbe/README.md)):** a benchmark project that builds the strip of section 4 with public members only
    (`ExactMeshImprint` for the curve rule, the sheet cut, a winding query for the choice, since the verification is
    exact) on the procedural cases of section 8 and reports, per case, the outcome, the refusal reason, `g`, `U`, the
    cost of the imprint and the volume against the analytic value. The owner runs the same probe locally on private

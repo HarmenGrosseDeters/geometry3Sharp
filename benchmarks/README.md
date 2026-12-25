@@ -40,7 +40,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [BooleanBreeder](BooleanBreeder/README.md) | evolutionary search (MAP-Elites) for wrong results of `ExactMeshBoolean` and its rounding repair, against random scenes and the generators of the tests (#3569) |
 | [BooleanVolumeGradient](BooleanVolumeGradient/README.md) | `BooleanVolumeGradient`: its cost against the boolean, `RetainClassification`, and the default path before / after the change |
 | [Boolean30Prestudy](Boolean30Prestudy/README.md) | Stage profiling and measurement probes for Exact Boolean 3.0 |
-| [ExactHotspotsStudy](ExactHotspotsStudy/README.md) | Research probes of docs/research/EXACT_HOTSPOTS_STUDY_2026-11.md: the exact `orient3d` stage histogram, the repetition of the rounding repair's tri-tri tests, and a pair-cache spike (temporary library patch, not committed) |
+| [ExactHotspotsStudy](ExactHotspotsStudy/README.md) | Research probes of [docs/research/EXACT_HOTSPOTS_STUDY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/EXACT_HOTSPOTS_STUDY_2026-11.md): the exact `orient3d` stage histogram, the repetition of the rounding repair's tri-tri tests, and a pair-cache spike (temporary library patch, not committed) |
 | [ExactKernelCostTable](ExactKernelCostTable/README.md) | Per-operation exact-kernel cost table (#2153 item 7): `ExactPredicates` filter vs. exact, `ExactPoint3.Det3` vs. `FixedArith.Orient` by bit width, left-to-right vs. balanced rational & `BigInteger` summation, `VolumeSignFilter` vs. `VolumeSignExact`, `ExactPoint3` GCD/rounding, and `ExactInterval` |
 | [ExactImprint](ExactImprint/README.md) | Cost of `ExactMeshImprint` compared to `ExactMeshBoolean` on procedural pairs |
 | [ImprintSliverSweep](ImprintSliverSweep/README.md) | Unclean runs of `ExactMeshImprint` on ulp-shifted near-duplicates, per shape, axis and frame (far from the origin) (#1489) |
@@ -68,6 +68,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | Benchmark | Focus |
 |---|---|
 | [MeshRepairBenchmark](MeshRepairBenchmark/README.md) | `MeshAutoRepair` and `MeshRobustRepair` evaluation on Thingi10K and procedural failure cases |
+| [MeshAutoRepairThingi](MeshAutoRepairThingi/README.md) | Independent exact C++17 judge for `MeshAutoRepair` (`default`, `cleanup`, `cleanup_liepa`) on 100 unseen broken Thingi10K models + UTM/tiny stress (#3423) |
 | [TargetedMeshRegression](TargetedMeshRegression/README.md) | Procedural cases (and runtime-only ABC inputs on a hosted runner) for Alpha Wrap, robust repair, exact Boolean, and export fidelity |
 | [NotCleanBenchmark](NotCleanBenchmark/README.md) | Runtime of the checks behind `MeshRobustRepair.NotCleanReason` on large procedural meshes |
 | [OpenSoupWrapBenchmark](OpenSoupWrapBenchmark/README.md) | Alpha-wrap size estimation on open inputs and `WrapMaxEstimatedTriangles` budget |
@@ -77,6 +78,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [LostAreaBenchmark](LostAreaBenchmark/README.md) | Cost of the `MeshRobustRepair.MeasureLostArea` report against the repair on procedural inputs |
 | [LostSurfaceRun](LostSurfaceRun/README.md) | `MarkLostSurface` on real files: right results that are marked |
 | [HoleFillBenchmark](HoleFillBenchmark/README.md) | Hole fillers (`SimpleHoleFiller`, `MinimalHoleFill`, `SmoothedHoleFill`, `LiepaHoleFill`) on 35 procedural holes: folds, angles, deviation from the removed surface, time |
+| [HoleFillThingi](HoleFillThingi/README.md) | G2 real-data hole-filling success rates (`#3423`): `MinimalHoleFill`, `LiepaHoleFill`, `SmoothedHoleFill`, `SmoothedHoleFill(RefineAndFair)`, `BiharmonicHoleFill`, and `AutoHoleFill` on 100 unseen + 20 natural-hole Thingi10K models against an independent exact C++17 topology/intersection/shape judge |
 | [MeshTrimLoopBenchmark](MeshTrimLoopBenchmark/README.md) | `MeshTrimLoop.Trim` before/after timing and output-hash parity on ~100k-triangle and ~1.5k-triangle procedural spheres (R58) |
 | [CertifiedMedialAxisProbe](CertifiedMedialAxisProbe/README.md) | Why a certified lower bound on local feature size cannot replace SafeRounding's thin-solid criteria (crease witnesses, thin slabs) |
 | [MedialAxisPruningSpike](MedialAxisPruningSpike/README.md) | Research track 3 spike ([#2782](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2782), Round 4 real scans): stopped, cause understood — coverage+gap-guarded carried-flow fixes thin-wall collapse (`0/30` GSO-30, `0/50` Thingi50) and clears `<= 3x` runtime on GSO-30 (`2.96x` med), but fails matched-coverage branch reduction vs the fine `0.5x` `LengthPrune` oracle (`gm = 1.270 [1.049, 1.600]` GSO-30, `1.040 [0.958, 1.128]` noisy Thingi50; unguarded `0.749` GSO-30 with `3/30` collapses) |
@@ -101,7 +103,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [RealData2DBenchmark](RealData2DBenchmark/README.md) | Stratified Thingi10K 2D real-data harness (slices, silhouettes, offsets) and exact `BigInteger` oracles for `DelaunayMesh2`, `ConstrainedDelaunayMesh2`, `SnapRounding2`, and `Clipper2` |
 | [StraightSkeletonBenchmark](StraightSkeletonBenchmark/README.md) | `StraightSkeleton2d` and `PolygonRoofGenerator` (`FullRoof` and `Bevel`) on 200 Thingi10K plane sections judged independently by `StraightSkeletonJudge` (J1–J5, `2^k` bit-identity, right/refused/wrong breakdown, and time per vertex count) |
 | [OracleIndexPilot](OracleIndexPilot/README.md) | Certified STRtree spatial index performance for the independent 2D meshing oracle |
-| [HigherMathStudy](HigherMathStudy/README.md) | Research probes of docs/research/HIGHER_MATH_STUDY_2026-11.md: valuation identity on exact Boolean results, the BigInteger profile workload, triangle-soup orientation (Z2 synchronization vs the library) |
+| [HigherMathStudy](HigherMathStudy/README.md) | Research probes of [docs/research/HIGHER_MATH_STUDY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/HIGHER_MATH_STUDY_2026-11.md): valuation identity on exact Boolean results, the BigInteger profile workload, triangle-soup orientation (Z2 synchronization vs the library) |
 | [Meshing2HardProblems](Meshing2HardProblems/README.md) | Research spike prototypes: reference small-angle refinement rules (HP 6) and a certifying checker against the 2D meshing oracle (HP 7) |
 | [OracleSourcePilot](OracleSourcePilot/README.md) | Constrained-edge source coverage diagnostics for the 2D meshing oracle |
 | [TetMeshBenchmark](TetMeshBenchmark/README.md) | `MeshTetrahedralization` insertion rates, dihedral quality, size control, and crease recovery |
@@ -171,9 +173,11 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [WindingAgreementThingi](WindingAgreementThingi/README.md) | `FastWindingNumber` (beta 1.5 and 2.0) against the exact `WindingNumber` on seeded Thingi10K samples (clean and self-intersecting): inside/outside mismatch rates by point class and distance to the surface (manual workflow `winding-agreement-thingi.yml`) |
 | [HausdorffBenchmark](HausdorffBenchmark/README.md) | `MeshHausdorffDistance` default vs. certified upper bounds |
 | [CcdBenchmark](CcdBenchmark/README.md) | `ContinuousCollision` and `MeshSweepCollision` throughput and interval-path scaling |
+| [CollisionThingi](CollisionThingi/README.md) | Group B real-data success rates (`#3423`): `MeshSweepCollision` (conservative and `ExactCertification`), `ContinuousCollision` (`MinSeparation = 0` and `1e-3`), and `ExactContinuousCollision` on 100 unseen + 20 stress Thingi10K pairs against an independent exact/bounded algebraic judge |
 | [QuadtreeBenchmark](QuadtreeBenchmark/README.md) | `LooseQuadtree2d` / `PointQuadtree2d` / `SegmentQuadtree2d` / `TriangleQuadtree2d` queries |
 | [TerrainBenchmark](TerrainBenchmark/README.md) | Terrain slope design, DGM-to-TIN, offsets, safety lines, and cell volumes on open geodata |
 | [TerrainSlopesAndBasins](TerrainSlopesAndBasins/README.md) | Independent C++17 judge (sublevel-set merge tree + 2D Sutherland–Hodgman exact overlay) for `TerrainBasins` and `TerrainSlopeDesign` on 100 unseen NRW DGM1 tiles + flat/UTM stress (#3423, Group C) |
+| [TerrainScatteredTinBench](TerrainScatteredTinBench/README.md) | `TerrainScatteredTIN` (#2973) vs cell-mean / local-plane grid TINs and `TerrainDualContouring` up to 1M points, checked by an independent exact `Orient2d` + `BigInteger` oracle |
 | [TerrainDigBenchmark](TerrainDigBenchmark/README.md) | Terrain cuts as a real-data class for `ExactMeshBoolean`: the lignite demo's excavator cuts replayed on the NRW DGM1 Hambach block, per-cut phase table (library phases, pairs, view update) |
 | [TerrainSafetySlope](TerrainSafetySlope/README.md) | Safety lines on steep ramps: the longest-first refinement against the queue order, and the certificate's work budget (#2044) |
 | [Clipper2Benchmark](Clipper2Benchmark/README.md) | 2D polygon offsets and booleans via `addons/geometry3Sharp.Clipper2` |

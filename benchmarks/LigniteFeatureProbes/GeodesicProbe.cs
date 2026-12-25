@@ -141,7 +141,7 @@ static partial class Program
             if (t.Points[0].Position != m.GetVertex(src) || t.Points[^1].Position != m.GetVertex(v)) { why = "ends elsewhere"; return double.NaN; }
             double len = 0; for (int k = 0; k + 1 < t.Points.Count; ++k) { Vector3d x = t.Points[k].Position, y = t.Points[k + 1].Position; double e = Math.Max(OffTriangle(m, t.Faces[k], x), OffTriangle(m, t.Faces[k], y)); if (e > 1e-9 * (1 + x.Length)) { why = $"segment {k} of {t.Points.Count - 1}, {(y - x).Length:E1} long, {e:E1} off its triangle"; return double.NaN; } len += (y - x).Length; } return len;
         }
-        // (a traced path ends at a vertex that is within 1e-9 of the extent, GEODESICS.md A.8)
+        // (a traced path ends at a vertex that is within 1e-9 of the extent, GEODESICS_PROOFS.md A.8)
         double extent = m.GetBounds().DiagonalLength, worst = 0; bool Same(double d, double len) => Math.Abs(d - len) <= 1e-9 * extent; bool seen = ok, longerSeen = false; double farthest = 0; int far = src;
         if (ok) foreach (int v in m.VertexIndices()) {
             double d = p.Distance[v]; if (double.IsNaN(d)) continue; if (d > farthest) { farthest = d; far = v; }
