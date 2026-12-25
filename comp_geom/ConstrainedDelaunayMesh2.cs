@@ -1074,41 +1074,80 @@ namespace g3
                     }
                     return null;
                 }
+                // In input order until the insertions have crossed more edges than an ordinary input ever does; the rest then in random
+                // order (#4024). A ring with long parallel sides in their order along it, eg a sheared comb, inserts every side into a
+                // region that still holds all the points beyond it: n^2 / 8 crossed edges. In random order the expected number is
+                // O(n log^2 k) for k segments that do not cross (Agarwal, Arge and Yi, Theorem 10 in J. R. Shewchuk, B. C. Brown, Fast
+                // segment insertion and incremental construction of constrained Delaunay triangulations, 2015). The budget counts
+                // edges, so every run switches at the same segment.
+                crossedEdges = 0;
+                LastSegmentsInRandomOrderOnThisThread = 0;
+                List<Piece> rest = null;
+                foreach (Piece initial in InitialPieces(preloadOffset, segSourceStart)) {
+                    if (rest != null) { rest.Add(initial); continue; }
+                    var failure = Drain(initial);
+                    if (failure != null) return failure;
+                    if (crossedEdges > CrossedEdgeBudget(m + n + k.VertexCount - (k.N + 1)))
+                        rest = new List<Piece>();
+                }
+                if (rest != null) {
+                    LastSegmentsInRandomOrderOnThisThread = rest.Count;
+                    for (int i = rest.Count - 1; i >= 0; --i) {
+                        int j = (int)(DelaunayKernel2.Mix((ulong)i) % (ulong)(i + 1));
+                        Piece next = rest[j];
+                        rest[j] = rest[i];
+                        var failure = Drain(next);
+                        if (failure != null) return failure;
+                    }
+                }
+                LastCrossedEdgesOnThisThread = crossedEdges;
+                return null;
+            }
+
+            /// <summary> the edges the insertions may cross before the remaining segments are inserted in random order; size: input
+            /// points, segments and the vertices made so far </summary>
+            internal static long CrossedEdgeBudget(long size) => CrossedEdgeBudgetForTests != 0 ? CrossedEdgeBudgetForTests : 200000 + 4 * size;
+
+            long crossedEdges;      // (edges crossed by the walks of InsertPiece, also of those that ended in a split)
+
+            /// <summary> tests only: another budget (0: the default; long.MaxValue: input order throughout; -1: random order after the first segment) </summary>
+            [ThreadStatic] internal static long CrossedEdgeBudgetForTests;
+            /// <summary> for tests: the edges crossed by the last run, and the segments it inserted in random order </summary>
+            [ThreadStatic] internal static long LastCrossedEdgesOnThisThread;
+            [ThreadStatic] internal static int LastSegmentsInRandomOrderOnThisThread;
+
+            // the input constraints as pieces, in input order: the edges of the rings and the preloaded sources, then the segments
+            IEnumerable<Piece> InitialPieces(int preloadOffset, int segSourceStart)
+            {
                 var compact = sources.Items;
                 for (int srcId = 0; srcId < preloadOffset; ++srcId) {
                     var cs = compact[srcId];
-                    if (cs.VA == cs.VB) continue;
-                    var failure = Drain(new Piece { U = cs.VA, W = cs.VB, SingleSource = srcId });
-                    if (failure != null) return failure;
+                    if (cs.VA != cs.VB)
+                        yield return new Piece { U = cs.VA, W = cs.VB, SingleSource = srcId };
                 }
-                if (segs != null) {
-                    int segSrcId = segSourceStart;
-                    for (int si = 0; si < segmentCount; ++si) {
-                        if (SegmentSourceIds != null && si < SegmentSourceIds.Count && SegmentSourceIds[si] != null) {
-                            var s = segs[si];
-                            int u = KV(s.A), w = KV(s.B);
-                            if (u == w) continue;
-                            var ids = SegmentSourceIds[si];
-                            Piece initial;
-                            if (ids.Length == 1) {
-                                initial = new Piece { U = u, W = w, SingleSource = preloadOffset + ids[0] };
-                            } else {
-                                var list = new List<int>(ids.Length);
-                                for (int j = 0; j < ids.Length; ++j) list.Add(preloadOffset + ids[j]);
-                                initial = new Piece { U = u, W = w, Sources = list };
-                            }
-                            var failure = Drain(initial);
-                            if (failure != null) return failure;
+                var segs = input.Segments;
+                int segmentCount = segs != null ? segs.Count : 0;
+                int segSrcId = segSourceStart;
+                for (int si = 0; si < segmentCount; ++si) {
+                    if (SegmentSourceIds != null && si < SegmentSourceIds.Count && SegmentSourceIds[si] != null) {
+                        var s = segs[si];
+                        int u = KV(s.A), w = KV(s.B);
+                        if (u == w) continue;
+                        var ids = SegmentSourceIds[si];
+                        if (ids.Length == 1) {
+                            yield return new Piece { U = u, W = w, SingleSource = preloadOffset + ids[0] };
                         } else {
-                            int srcId = segSrcId++;
-                            var cs = compact[srcId];
-                            if (cs.VA == cs.VB) continue;
-                            var failure = Drain(new Piece { U = cs.VA, W = cs.VB, SingleSource = srcId });
-                            if (failure != null) return failure;
+                            var list = new List<int>(ids.Length);
+                            for (int j = 0; j < ids.Length; ++j) list.Add(preloadOffset + ids[j]);
+                            yield return new Piece { U = u, W = w, Sources = list };
                         }
+                    } else {
+                        int srcId = segSrcId++;
+                        var cs = compact[srcId];
+                        if (cs.VA != cs.VB)
+                            yield return new Piece { U = cs.VA, W = cs.VB, SingleSource = srcId };
                     }
                 }
-                return null;
             }
 
             long nodingCrosses, nodingConsecutiveSplits;
@@ -1345,7 +1384,7 @@ namespace g3
                 var crossed = crossedHalfEdges;
                 crossed.Clear();
                 while (true) {
-                    if (Seg[h] >= 0) return Cross(piece, h, pending);
+                    if (Seg[h] >= 0) { crossedEdges += crossed.Count; return Cross(piece, h, pending); }
                     crossed.Add(h);
                     int g = H[h];
                     int gt = (int)((uint)g / 3u), gtb = 3 * gt, gr = g - gtb;
@@ -1356,11 +1395,13 @@ namespace g3
                     var pv = Pts[v];
                     int ov = ExactPredicates.Orient2d(pu, pw, pv);
                     if (ov == 0 || (checkTol && WithinPieceTolerance(pv.x, pv.y, pu.x, pu.y, uwDx, uwDy, uwL2, tol2) && NearSources(pv.x, pv.y, piece) && Shortens(v, u, w))) {
+                        crossedEdges += crossed.Count;
                         Split(v, piece, pending);
                         return null;
                     }
                     h = ov > 0 ? g1 : g2;
                 }
+                crossedEdges += crossed.Count;
                 int edge = k.RecoverEdge(u, w, crossed);
                 k.SetConstraint(edge, piece.Sources == null ? k.NewConstraint(piece.SingleSource) : k.NewConstraint(piece.Sources));
                 nodingConsecutiveSplits = 0;
