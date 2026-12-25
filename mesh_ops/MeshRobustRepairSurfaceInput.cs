@@ -273,9 +273,11 @@ namespace gs
         }
 
         // Samples points, evenly over the area
-        internal static bool sample(DMesh3 m, out Vector3d[] points, out Vector3d[] normals)
+        internal static bool sample(DMesh3 m, out Vector3d[] points, out Vector3d[] normals) { return sample(m, out points, out normals, out _); }
+        internal static bool sample(DMesh3 m, out Vector3d[] points, out Vector3d[] normals, out int[] triangles)
         {
             points = normals = null;
+            triangles = null;
             double total = 0;
             foreach (int t in m.TriangleIndices())
                 total += m.GetTriArea(t);
@@ -283,6 +285,7 @@ namespace gs
                 return false;
             points = new Vector3d[Samples];
             normals = new Vector3d[Samples];
+            triangles = new int[Samples];
             var rnd = new Random(1);
             double sum = 0;
             int at = 0;
@@ -299,10 +302,12 @@ namespace gs
                     }
                     points[at] = a + u * (b - a) + v * (c - a);
                     normals[at] = m.GetTriNormal(t);
+                    triangles[at] = t;
                 }
             }
             Array.Resize(ref points, at);       // (the last sum can round below the total)
             Array.Resize(ref normals, at);
+            Array.Resize(ref triangles, at);
             return at > 0;
         }
     }

@@ -34,9 +34,10 @@ namespace gs
         internal const double MaxThickness = 0.02;
         /// <summary> and the plate itself this near: the contour of a grid can run a little beside the surface </summary>
         internal const double Beside = 0.005;
-        /// <summary> at least MinSheetAround of the parallel surface within this share of the diagonal is a sheet too </summary>
-        internal const double Around = 0.05;
-        const double MinSheetAround = 0.4;
+        /// <summary> a connected part is a sheet where at least this share of its area bounds no solid. In the wall of a thin solid with holes only the places behind a hole do not </summary>
+        internal const double SheetPart = 0.3;
+        /// <summary> or, for a sheet joined to a solid, this share of the surface around the point: in its plane, within this share of the diagonal </summary>
+        internal const double SheetAround = 0.8, Around = 0.05;
         // (a wall that bounds a solid has a winding number near 1 on one side, without its sign; an open sheet about 1/2 on both)
         const double Solid = 0.75, Step = 1e-5;
 
@@ -46,7 +47,8 @@ namespace gs
             DMesh3 m = MeshRobustRepairSurfaceInput.weld(given);
             new MeshRepairOrientation(m).OrientComponents();
             Vector3d[] points, normals;
-            if (result.TriangleCount == 0 || MeshRobustRepairSurfaceInput.sample(m, out points, out normals) == false)
+            int[] triangles;
+            if (result.TriangleCount == 0 || MeshRobustRepairSurfaceInput.sample(m, out points, out normals, out triangles) == false)
                 return 0;
             var tree = new DMeshAABBTree3(m, true);
             var made = new DMeshAABBTree3(result, true);
@@ -54,6 +56,8 @@ namespace gs
             double diagonal = box.DiagonalLength;
             tree.FastWindingNumber(box.Center);        // (builds its cache before the parallel queries)
             var plate = new bool[points.Length];
+            var sheet = new bool[points.Length];
+            double step = Step * diagonal;
             Action<int> ask = (i) => {
                 if (cancelF != null && (i & 63) == 0 && cancelF())
                     return;
@@ -61,11 +65,11 @@ namespace gs
                 // (triangles too small for a normal have none)
                 if (!(n.LengthSquared > 0.5))
                     return;
-                // (the plate first: most points have none, and the winding number costs more)
+                if (Math.Abs(tree.FastWindingNumber(points[i] + step * n)) >= Solid || Math.Abs(tree.FastWindingNumber(points[i] - step * n)) >= Solid)
+                    return;
                 double front, back;
-                plate[i] = in_plate(made, points[i], n, diagonal, out front, out back)
-                    && Math.Abs(tree.FastWindingNumber(points[i] + Step * diagonal * n)) < Solid && Math.Abs(tree.FastWindingNumber(points[i] - Step * diagonal * n)) < Solid
-                    && another_wall(tree, points[i], n, front, back, Step * diagonal) == false;
+                plate[i] = in_plate(made, points[i], n, diagonal, out front, out back) && another_wall(tree, points[i], n, front, back, step) == false;
+                sheet[i] = plate[i] || another_wall(tree, points[i], n, MaxThickness * diagonal, -MaxThickness * diagonal, step) == false;
             };
             if (parallel)
                 gParallel.ForEach(Interval1i.Range(points.Length), ask);
@@ -74,23 +78,47 @@ namespace gs
                     ask(i);
             if (cancelF != null && cancelF())
                 return double.NaN;
+            bool[] sheetPart = of_sheet_parts(m, triangles, sheet);
             int of = 0;
             for (int i = 0; i < points.Length; ++i)
-                of += plate[i] && is_sheet_around(points, normals, plate, i, Around * diagonal) ? 1 : 0;
+                of += plate[i] && (sheetPart[i] || is_sheet_around(points, normals, sheet, i, diagonal)) ? 1 : 0;
             return of / (double)points.Length;
         }
 
-        // the wall of a thin solid behind a small hole looks like a sheet, but the surface around it does not
-        static bool is_sheet_around(Vector3d[] points, Vector3d[] normals, bool[] plate, int i, double radius)
+        // for each point: is its connected part a sheet?
+        static bool[] of_sheet_parts(DMesh3 m, int[] triangles, bool[] sheet)
         {
-            int near = 0, sheet = 0;
+            var components = new MeshConnectedComponents(m);
+            components.FindConnectedT();
+            var part = new int[m.MaxTriangleID];
+            for (int c = 0; c < components.Count; ++c) {
+                foreach (int t in components[c].Indices)
+                    part[t] = c;
+            }
+            var all = new int[components.Count];
+            var sheets = new int[components.Count];
+            for (int i = 0; i < triangles.Length; ++i) {
+                ++all[part[triangles[i]]];
+                sheets[part[triangles[i]]] += sheet[i] ? 1 : 0;
+            }
+            var res = new bool[triangles.Length];
+            for (int i = 0; i < triangles.Length; ++i)
+                res[i] = sheets[part[triangles[i]]] >= SheetPart * all[part[triangles[i]]];
+            return res;
+        }
+
+        static bool is_sheet_around(Vector3d[] points, Vector3d[] normals, bool[] sheet, int i, double diagonal)
+        {
+            int near = 0, sheets = 0;
+            double radius = Around * diagonal;
             for (int j = 0; j < points.Length; ++j) {
-                if (points[i].DistanceSquared(points[j]) <= radius * radius && Math.Abs(normals[i].Dot(normals[j])) > 0.7) {
+                Vector3d d = points[j] - points[i];
+                if (d.LengthSquared <= radius * radius && Math.Abs(d.Dot(normals[i])) <= Beside * diagonal && Math.Abs(normals[i].Dot(normals[j])) > 0.7) {
                     ++near;
-                    sheet += plate[j] ? 1 : 0;
+                    sheets += sheet[j] ? 1 : 0;
                 }
             }
-            return sheet >= MinSheetAround * near;
+            return sheets >= SheetAround * near;
         }
 
         // a second wall of the input in the same plate: the two bound a thin solid. Beside a hole in one of them the winding number does not say so
