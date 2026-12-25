@@ -56,6 +56,8 @@ namespace TetInterleavedTest
         public bool Simplify = true;
         /// <summary> extra read-only measurements of the leak (winding at every tet centroid); does not change the result </summary>
         public bool Diagnose = false;
+        /// <summary> filter as fTW section 3.6: every tet by the winding number of its own centroid, not one decision per region (here against S) </summary>
+        public bool PerTetFilter = false;
         public MesherStats Stats = new MesherStats();
         public DMesh3 Surface => S;
         public double Eps => eps;
@@ -1042,6 +1044,16 @@ namespace TetInterleavedTest
                 if (inside[r]) Stats.InsideRegions++;
             }
             if (Diagnose) diagnose(ids, faces, region, regionTets);
+            if (PerTetFilter) {
+                // one "region" per tet, so the code below keeps single tets and takes the boundary between kept and dropped ones
+                region.Clear();
+                inside = new bool[ids.Count];
+                for (int i = 0; i < ids.Count; ++i) {
+                    Index4i tv = T[ids[i]];
+                    region[ids[i]] = i;
+                    inside[i] = tree.FastWindingNumber((P[tv.a] + P[tv.b] + P[tv.c] + P[tv.d]) * 0.25) > 0.5;
+                }
+            }
             var res = new TetMesh3();
             var map = new Dictionary<int, int>();
             int mv(int v) { if (!map.TryGetValue(v, out int m)) { m = res.Vertices.Count; res.Vertices.Add(P[v]); map[v] = m; } return m; }

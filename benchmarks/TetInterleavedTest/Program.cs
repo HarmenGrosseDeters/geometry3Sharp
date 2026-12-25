@@ -25,6 +25,19 @@ namespace TetInterleavedTest
                 case "procedural": return Procedural(args.Length > 1 ? args[1] : "all");
                 case "model": return RunModel(args[1], false);
                 case "default": return RunModel(args[1], true);
+                case "pertet": {
+                    bool proc = args.Length < 2;
+                    var list = proc ? new List<(string, Surf)> { ("cube", Cube()), ("thin_plate_0.003", Plate()), ("hollow_box", HollowBox()) } : null;
+                    if (proc) { foreach (var (n, sf) in list) run_pertet(n, sf, to_dmesh(sf)); return 0; }
+                    run_pertet(Path.GetFileNameWithoutExtension(args[1]), IndependentChecker.ReadStl(args[1]), StandardMeshReader.ReadMesh(args[1]));
+                    return 0;
+                }
+                case "keep": case "tol": return RunOption(args[0], args[1]);
+                case "tets": return CheckTets(args[1], args[2]);
+                case "export": {   // the checker's welded surface, so that the other program gets exactly what is judged
+                    Surf sf = args[1] == "hollow_box" ? HollowBox() : IndependentChecker.ReadStl(args[1]);
+                    write_surf(sf, args[2]); return 0;
+                }
                 case "diag": {
                     var m = new InterleavedMesher { Diagnose = true };
                     TetMesh3 res = m.Compute(StandardMeshReader.ReadMesh(args[1]));
@@ -211,6 +224,66 @@ namespace TetInterleavedTest
                 if (which != "default") run_method(name, s);
                 if (which == "all" || which == "default") run_default(name, s);
             }
+            return 0;
+        }
+
+        /// <summary> the registered bar: valid tets, closed manifold boundary, parts / hollows / Euler as the input, volume within 5 % </summary>
+        static string solved(CheckReport r) => r.NumTets > 0 && r.Inverted == 0 && r.FaceErrors == 0 && r.NonManifoldBoundary == 0 &&
+            r.Parts == r.InParts && r.Hollows == r.InHollows && r.Euler == r.InEuler && r.VolErr <= 0.05 ? "SOLVED" : "NOT-SOLVED";
+
+        static void run_pertet(string name, Surf input, DMesh3 mesh)
+        {
+            var m = new InterleavedMesher { PerTetFilter = true };
+            TetMesh3 res = m.Compute(mesh);
+            var rep = IndependentChecker.Check(input, to_tets(res));
+            Console.WriteLine($"{name} | G2-per-tet | {m.Stats.TTotal:F2}s | {solved(rep)} | " + rep.Line());
+            print_stats(m.Stats);
+        }
+
+        static int RunOption(string option, string path)
+        {
+            bool hb = path == "hollow_box";
+            Surf s = hb ? HollowBox() : IndependentChecker.ReadStl(path);
+            string name = hb ? path : Path.GetFileNameWithoutExtension(path);
+            var sw = Stopwatch.StartNew();
+            var mt = new MeshTetrahedralization(hb ? to_dmesh(s) : StandardMeshReader.ReadMesh(path));
+            if (option == "keep") { mt.KeepInputSurface = true; mt.KeepSurfaceMaxVertices = int.MaxValue; }
+            else mt.SurfaceTolerance = double.Parse(Environment.GetEnvironmentVariable("G2_TOL") ?? "0.001", System.Globalization.CultureInfo.InvariantCulture);
+            bool ok = mt.Compute();
+            double sec = sw.Elapsed.TotalSeconds;
+            string note = option == "tol" ? (mt.SurfaceToleranceRefusal == null ? "tolerance route used" : "fell back to wrap: " + mt.SurfaceToleranceRefusal) : "vertex limit lifted";
+            if (mt.Result == null) { Console.WriteLine($"{name} | {option} | {sec:F2}s | NOT-SOLVED | status {mt.Status} | no result | {mt.Error} | {note}"); return 0; }
+            var rep = IndependentChecker.Check(s, to_tets(mt.Result));
+            Console.WriteLine($"{name} | {option} | {sec:F2}s | {solved(rep)} | status {mt.Status} | {note} | " + rep.Line());
+            return 0;
+        }
+
+        static void write_surf(Surf s, string path)
+        {
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            using var w = new StreamWriter(path);
+            w.WriteLine($"{s.NV} {s.NF}");
+            for (int i = 0; i < s.NV; ++i) w.WriteLine(string.Join(" ", s.V[3 * i].ToString("R", ci), s.V[3 * i + 1].ToString("R", ci), s.V[3 * i + 2].ToString("R", ci)));
+            for (int t = 0; t < s.NF; ++t) w.WriteLine($"{s.F[3 * t]} {s.F[3 * t + 1]} {s.F[3 * t + 2]}");
+        }
+
+        static int CheckTets(string input, string tetPath)
+        {
+            bool hb = input == "hollow_box";
+            Surf s = hb ? HollowBox() : IndependentChecker.ReadStl(input);
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            string[] tok = File.ReadAllText(tetPath).Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            int nv = int.Parse(tok[0]), nt = int.Parse(tok[1]), k = 2;
+            var t = new Tets { V = new double[3 * nv], T = new int[4 * nt] };
+            for (int i = 0; i < 3 * nv; ++i) t.V[i] = double.Parse(tok[k++], ci);
+            for (int i = 0; i < 4 * nt; ++i) t.T[i] = int.Parse(tok[k++]);
+            // the other program's vertex order convention: swap all tets if most are negative (single inverted ones stay visible)
+            double[] P(int i) => new[] { t.V[3 * i], t.V[3 * i + 1], t.V[3 * i + 2] };
+            int neg = 0;
+            for (int i = 0; i < nt; ++i) if (IndependentChecker.OrientExact(P(t.T[4 * i]), P(t.T[4 * i + 1]), P(t.T[4 * i + 2]), P(t.T[4 * i + 3])) < 0) neg++;
+            if (2 * neg > nt) for (int i = 0; i < nt; ++i) (t.T[4 * i], t.T[4 * i + 1]) = (t.T[4 * i + 1], t.T[4 * i]);
+            var rep = IndependentChecker.Check(s, t);
+            Console.WriteLine($"{(hb ? input : Path.GetFileNameWithoutExtension(input))} | tets-from-file | {solved(rep)} | order swapped={2 * neg > nt} | " + rep.Line());
             return 0;
         }
 
