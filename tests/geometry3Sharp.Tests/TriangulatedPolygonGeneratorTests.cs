@@ -231,6 +231,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(16, Area(Mesh(Square, Ring(1, 1, 2, 2, 3, 3, 2, 2))), 9);
         }
 
+        // the second turn differs from the first by rounding, far below what the mesher keeps apart
+        [Fact]
+        public void RingThatRunsTwiceUpToRounding_CountsOnce()
+        {
+            Vector2d[] ring = Ring(0, 0, 4, 0.1, 4.2, 4, 0.1, 4.3);
+            Vector2d[] hole = ring.Select(p => new Vector2d(1 + 0.3 * p.x, 1 + 0.3 * p.y)).ToArray();
+            foreach (double d in new[] { 1e-15, 1e-12, 1e-11, 5e-11 }) {
+                Vector2d[] Moved(Vector2d[] a) => a.Concat(a.Select(p => p + new Vector2d(d, -d))).ToArray();
+                Assert.Equal(Area(Mesh(ring)), Area(Mesh(Moved(ring))), 8);
+                Assert.Equal(Area(Mesh(ring, hole)), Area(Mesh(ring, Moved(hole))), 8);
+                // backwards, the two turns cancel
+                Vector2d[] back = hole.Concat(Enumerable.Reverse(hole).Select(p => p + new Vector2d(d, -d))).ToArray();
+                Assert.Contains("runs over itself", Assert.Throws<Exception>(() => Mesh(ring, back)).Message);
+            }
+        }
+
+        // the outer ring's box reaches beyond the hole that surrounds all of its area
+        [Fact]
+        public void HoleAroundTheOuterRingWithASpike_LeavesNothing()
+        {
+            Vector2d[] outline = Ring(0, 0, 4, 0, 6, 0, 4, 0, 4, 4, 0, 4);
+            Assert.Equal(0, Mesh(outline, Ring(-1, -1, 5, -1, 5, 5, -1, 5)).TriangleCount);
+        }
+
         [Fact]
         public void OuterRingInALine_IsRefused()
         {
