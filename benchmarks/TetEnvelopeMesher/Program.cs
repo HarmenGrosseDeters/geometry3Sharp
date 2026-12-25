@@ -24,6 +24,7 @@ namespace TetEnvelopeMesher
                     Surf surf = Shapes.Get(name) ?? IndependentChecker.ReadStl(name); DMesh3 mesh = Shapes.Get(name) != null ? ToDMesh(surf) : StandardMeshReader.ReadMesh(name);
                     var sw = Stopwatch.StartNew(); TetMesh3 r = Judge.Run(names[0], mesh, out string note); double s = sw.Elapsed.TotalSeconds;
                     string arm = File.Exists(names[0]) ? "program" : names[0], id = Path.GetFileNameWithoutExtension(name);
+                    Console.WriteLine($"{id} | {arm} | {s:F1} s | computed, {(r == null ? 0 : r.Tets.Count)} tets");       // (kept if the judge is cut off)
                     Console.WriteLine($"{id} | {arm} | {s:F1} s | {Judge.Line(r, mesh, out _)} | {note}");
                     if (r != null && r.Tets.Count > 0) Console.WriteLine($"{id} | {arm} | independent: {IndependentChecker.Check(surf, ToTets(r)).Line()}");
                 }

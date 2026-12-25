@@ -88,7 +88,10 @@ namespace TetEnvelopeMesher
         public static TetMesh3 Run(string arm, DMesh3 mesh, out string note)
         {
             note = "";
-            if (arm == "envelope") { var m = new EnvelopeMesher(); TetMesh3 r = m.Compute(mesh); note = $"rounds {m.Rounds}, never inserted {m.NeverInserted}, bits {Program.Hash(r)}"; return r; }
+            if (arm == "envelope") {
+                var steps = new List<string>(); var m = new EnvelopeMesher { Log = l => { if (l.StartsWith("  ") && !l.StartsWith("   ") || l.Contains(" s  ")) steps.Add(l.Trim()); } }; TetMesh3 r = m.Compute(mesh);
+                note = $"rounds {m.Rounds}, never inserted {m.NeverInserted}, bits {Program.Hash(r)} | steps: {string.Join("; ", steps)}"; return r;
+            }
             if (arm == "default" || arm == "tolerance") {
                 var t = new MeshTetrahedralization(mesh) { FillEnclosedCavities = false, SurfaceTolerance = arm == "tolerance" ? 0.001 : 0 }; bool ok = t.Compute();
                 note = ok ? "" : $"refused: {t.Status} {t.Error}"; return ok ? t.Result : null;
