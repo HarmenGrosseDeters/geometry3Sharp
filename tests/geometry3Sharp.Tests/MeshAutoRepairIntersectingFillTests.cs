@@ -186,5 +186,29 @@ namespace geometry3Sharp.Tests
             Assert.False(p.Compute());
             Assert.Contains("self-intersecting", p.Error);
         }
+
+        // a coarse ring of 18 triangles with five removed: the minimal fill that cuts has a new vertex, which goes with it
+        [Fact]
+        public void FillWithANewVertex_IsReplaced_AndItsVertexRemoved()
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j) {
+                    double u = 2 * Math.PI * i / 3, v = 2 * Math.PI * j / 3, r = 1 + 0.4 * Math.Cos(v);
+                    m.AppendVertex(new Vector3d(r * Math.Cos(u), r * Math.Sin(u), 0.4 * Math.Sin(v)));
+                }
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j) {
+                    int a = i * 3 + j, b = (i + 1) % 3 * 3 + j, c = (i + 1) % 3 * 3 + (j + 1) % 3, d = i * 3 + (j + 1) % 3;
+                    m.AppendTriangle(a, b, c);
+                    m.AppendTriangle(a, c, d);
+                }
+            foreach (int t in new[] { 0, 1, 2, 3, 17 })
+                m.RemoveTriangle(t, false, false);
+            DMesh3 result = Repair(m, false);
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(result));
+            Assert.Equal(9, result.VertexCount);
+            Assert.All(result.VertexIndices(), v => Assert.True(result.GetVtxEdgeCount(v) > 0));
+        }
     }
 }
