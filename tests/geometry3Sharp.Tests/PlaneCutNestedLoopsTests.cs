@@ -98,19 +98,24 @@ namespace geometry3Sharp.Tests
         }
 
         // at large coordinates the mean is off the line by its rounding, more or less than the limit: no cap is refused, and both kinds come up
-        [Fact]
-        public void LoopWithItsMeanInLineWithAnEdge_LargeCoordinates()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void LoopWithItsMeanInLineWithAnEdge_LargeCoordinates(bool across)
         {
             int fans = 0, planar = 0;
             for (int i = 0; i < 40; ++i) {
                 foreach (double below in new[] { 0, 1e-9 }) {
-                    var move = new Vector3d(100, 632000 + 0.1 * i, 5712000 + 0.1 * i);
+                    var move = across ? new Vector3d((i % 2 == 0 ? 632000 : 5712000) + 0.1 * i, 100.1, 100.1) : new Vector3d(100, 632000 + 0.1 * i, 5712000 + 0.1 * i);
                     DMesh3 mesh = BlockWithBoss(1 - below);
                     MeshTransforms.Translate(mesh, move);
                     MeshPlaneCut cut = CutAt(mesh, move + new Vector3d(1.3, 0, 0), Vector3d.AxisX);
                     var fanned = new DMesh3(mesh);
                     var filler = new SimpleHoleFiller(fanned, cut.CutLoops[0]);
                     Assert.True(filler.Fill());
+                    Vector3d middle = fanned.GetVertex(filler.NewVertex);
+                    middle.x = cut.PlaneOrigin.x;      // (as FillHoles)
+                    fanned.SetVertex(filler.NewVertex, middle);
                     double smallest = filler.NewTriangles.Min(fanned.GetTriArea) * 2 / 21.69;      // (the squared diagonal of the kept part)
                     Assert.True(cut.FillHoles());
                     bool fan = cut.LoopFillTriangles[0].Length == cut.CutLoops[0].VertexCount;
@@ -123,6 +128,36 @@ namespace geometry3Sharp.Tests
                 }
             }
             Assert.True(fans > 0 && planar > 0);
+        }
+
+        // one edge in line with the mean, at each place of the loop: a strip of six triangles, the plane goes through the middles of their edges
+        [Fact]
+        public void LoopWithItsMeanInLineWithOneEdge_AtEachPlaceOfTheLoop()
+        {
+            var section = new[] { (-1.0, -1.0), (2, -1), (2, 0), (1, 0), (1, 1), (-1, 1) };
+            for (int first = 0; first < 6; ++first) {
+                foreach (double side in new[] { 1.0, -1.0 }) {
+                    // corners at x = -1 and 1 in turn, so that each middle of two neighbours is a point of the section
+                    var corners = new Vector3d[6];
+                    corners[0] = new Vector3d(-1, 0.1, 0.2);
+                    for (int i = 0; i < 5; ++i) {
+                        var (y, z) = section[(first + i) % 6];
+                        corners[i + 1] = new Vector3d(-corners[i].x, 2 * y - corners[i].y, 2 * z - corners[i].z);
+                    }
+                    var mesh = new DMesh3();
+                    foreach (Vector3d c in corners)
+                        mesh.AppendVertex(c);
+                    var (yl, zl) = section[(first + 5) % 6];
+                    // (the strip closes: the last middle belongs to the last and the first corner)
+                    Assert.Equal(0, (0.5 * (corners[5] + corners[0]) - new Vector3d(0, yl, zl)).Length, 12);
+                    for (int i = 0; i < 6; ++i)
+                        mesh.AppendTriangle(i % 2 == 0 ? new Index3i(i, (i + 1) % 6, (i + 2) % 6) : new Index3i((i + 1) % 6, i, (i + 2) % 6));
+                    MeshPlaneCut cut = CutAt(mesh, Vector3d.Zero, side * Vector3d.AxisX);
+                    Assert.Equal(6, cut.CutLoops.Single().VertexCount);
+                    Assert.True(cut.FillHoles());
+                    Assert.Equal(4, cut.LoopFillTriangles[0].Length);
+                }
+            }
         }
 
         [Theory]
@@ -170,8 +205,14 @@ namespace geometry3Sharp.Tests
             MeshPlaneCut cut = CutAt(mesh, new Vector3d(0.05, 0, 0), Vector3d.AxisX);
             Assert.Equal(2, cut.CutLoops.Count);
             var fanned = new DMesh3(mesh);
-            foreach (EdgeLoop loop in cut.CutLoops)
-                Assert.True(new SimpleHoleFiller(fanned, loop).Fill(fanned.AllocateTriangleGroup()));
+            foreach (EdgeLoop loop in cut.CutLoops) {
+                var filler = new SimpleHoleFiller(fanned, loop);
+                Assert.True(filler.Fill(fanned.AllocateTriangleGroup()));
+                // (the mean of equal coordinates is rounded; FillHoles puts the middle into a plane across an axis, #3922)
+                Vector3d middle = fanned.GetVertex(filler.NewVertex);
+                Assert.Equal(0.05, middle.x, 15);
+                fanned.SetVertex(filler.NewVertex, new Vector3d(0.05, middle.y, middle.z));
+            }
             Assert.True(cut.FillHoles());
             Assert.Equal(fanned.VertexIndices().Select(fanned.GetVertex), mesh.VertexIndices().Select(mesh.GetVertex));
             Assert.Equal(fanned.TriangleIndices().Select(fanned.GetTriangle), mesh.TriangleIndices().Select(mesh.GetTriangle));
