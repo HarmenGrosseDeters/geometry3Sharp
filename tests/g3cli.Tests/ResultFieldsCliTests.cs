@@ -580,6 +580,7 @@ namespace g3cli.Tests
             foreach (var f in reasons)
                 Assert.True(Commands.ReasonCode((string)f.GetRawConstantValue()) != null, "MeshRobustRepair." + f.Name + " has no code in Commands.ReasonCode");
             Assert.Equal("nesting_ambiguous", S(Commands.ReasonCode(MeshRobustRepair.NestingAmbiguous)));
+            Assert.Equal("new_surface_needed", S(Commands.ReasonCode(MeshRobustRepair.NewSurfaceNeeded + ": " + MeshRobustRepair.LostSeparatePart)));
             Assert.Equal("hollow_filled", S(Commands.ReasonCode(MeshRobustRepair.HollowFilled)));
             Assert.Equal("inside_out_part_lost", S(Commands.ReasonCode(MeshRobustRepair.InsideOutPartLost)));
             Assert.Equal("hollow_filled", S(Commands.ReasonCode(MeshRobustRepair.HollowFilled + "; " + MeshRobustRepair.LostHollowSpace)));
