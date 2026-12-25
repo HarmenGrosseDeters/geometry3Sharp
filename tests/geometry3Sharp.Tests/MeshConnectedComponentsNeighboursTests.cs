@@ -60,6 +60,8 @@ namespace geometry3Sharp.Tests
             for (int seed = 0; seed < 40; ++seed) {
                 DMesh3 m = Damaged(seed), given = new DMesh3(m, false, true);
                 int[] set = m.TriangleIndices().Where(t => t % 7 != seed % 7).Reverse().ToArray();
+                if (seed % 2 == 0)      // (a small part of the mesh, with ids given twice: looked up one by one)
+                    set = set.Take(set.Length / 20).Concat(set.Take(5)).ToArray();
                 Func<int, bool> filter = t => t % 5 != 0, seedFilter = t => t % 3 == 0;
                 foreach (int which in Enumerable.Range(0, 8)) {
                     var c = new MeshConnectedComponents(m);
@@ -73,6 +75,26 @@ namespace geometry3Sharp.Tests
                 }
                 Assert.True(m.IsSameMesh(given, true, Epsilon: 0));
             }
+        }
+
+        // the neighbours of the whole mesh are not read for a few triangles, or for the component of one triangle
+        [Theory]
+        [InlineData(false, false, true)]
+        [InlineData(true, false, false)]
+        [InlineData(false, true, false)]
+        public void SmallPartsAreLookedUpOneByOne(bool smallSet, bool seeds, bool readAll)
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube { EdgeVertices = 100 }.Generate().MakeDMesh();
+            long allocated = 0;
+            for (int run = 0; run < 2; ++run) {
+                var c = new MeshConnectedComponents(m);
+                if (smallSet) c.FilterSet = new[] { 1, 2, 3 };
+                if (seeds) c.SeedFilterF = t => t < 0;
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                c.FindConnectedT();
+                allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+            Assert.Equal(readAll, allocated > 12L * m.MaxTriangleID);
         }
 
         [Fact]

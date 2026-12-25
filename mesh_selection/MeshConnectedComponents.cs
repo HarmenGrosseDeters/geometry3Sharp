@@ -113,12 +113,14 @@ namespace g3
             // initial active set contains all valid triangles
             byte[] active = new byte[Mesh.MaxTriangleID];
             Interval1i activeRange = Interval1i.Empty;
+            int nActive = 0;
             if (FilterSet != null) {
                 for (int i = 0; i < NT; ++i)
                     active[i] = 255;
                 foreach (int tid in FilterSet) {
                     bool bValid = filter_func(tid);
                     if (bValid) {
+                        if (active[tid] != 0) ++nActive;
                         active[tid] = 0;
                         activeRange.Contain(tid);
                     }
@@ -128,6 +130,7 @@ namespace g3
                     bool bValid = filter_func(i);
                     if (bValid) {
                         active[i] = 0;
+                        ++nActive;
                         activeRange.Contain(i);
                     } else {
                         active[i] = 255;
@@ -136,7 +139,8 @@ namespace g3
             }
 
             // the neighbours of all active triangles in one array: the search below jumps from triangle to triangle, and on large meshes looking each one up in the mesh took most of its time
-            int[] nbrs = Mesh.neighbour_tris_of(active, 0);
+            // (not for a small part of the mesh, or where only some components are asked for: there the array costs more than the search)
+            int[] nbrs = (nActive > NT / 8 && SeedFilterF == null) ? Mesh.neighbour_tris_of(active, 0) : null;
 
             // temporary buffers
             List<int> queue = new List<int>(NT / 10);
@@ -164,8 +168,9 @@ namespace g3
                     active[cur_t] = 2;   // tri has been processed
                     cur_comp.Add(cur_t);
 
+                    Index3i nbr = (nbrs != null) ? new Index3i(nbrs[3 * cur_t], nbrs[3 * cur_t + 1], nbrs[3 * cur_t + 2]) : Mesh.GetTriNeighbourTris(cur_t);
                     for ( int j = 0; j < 3; ++j ) {
-                        int nbr_t = nbrs[3 * cur_t + j];
+                        int nbr_t = nbr[j];
                         if ( nbr_t != DMesh3.InvalidID && active[nbr_t] == 0 ) {
                             queue.Add(nbr_t);
                             active[nbr_t] = 1;           // in queue
