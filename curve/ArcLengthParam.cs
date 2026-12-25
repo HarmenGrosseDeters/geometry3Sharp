@@ -25,7 +25,7 @@ namespace g3
     /// <summary>
     /// The polyline through the samples (at least one) by its arc length. The tangent at an inner sample is the direction between its two
     /// neighbours, and is blended along the segments; where that has no direction, eg at the tip of a spike, it is the direction of the
-    /// segment. It always has unit length, or is zero if all samples are the same point (within MathUtil.Epsilon).
+    /// segment. It always has unit length, or is zero if all samples are the same point.
     /// </summary>
     public class SampledArcLengthParam : IArcLengthParam
     {
@@ -75,10 +75,19 @@ namespace g3
         }
 
 
+        // unit vector from a to b, zero only if they are equal (Normalized is zero below MathUtil.Epsilon)
+        static Vector3d direction(Vector3d a, Vector3d b)
+        {
+            Vector3d v = b - a, n = v.Normalized;
+            double largest = Math.Max(Math.Max(Math.Abs(v.x), Math.Abs(v.y)), Math.Abs(v.z));
+            return (n == Vector3d.Zero && largest > 0) ? (v / largest).Normalized : n;
+        }
+
+
         // the direction at fraction t of the segment from i to i+1, which has a length
         Vector3d blend_tangents(int i, double t)
         {
-            Vector3d along = (positions[i + 1] - positions[i]).Normalized;
+            Vector3d along = direction(positions[i], positions[i + 1]);
             Vector3d t0 = tangent(i), t1 = tangent(i + 1);
             if (t0 == Vector3d.Zero)
                 t0 = along;
@@ -97,14 +106,14 @@ namespace g3
                 int next = 1;
                 while (next < N && positions[next] == positions[0])
                     next++;
-                return (next < N) ? (positions[next] - positions[0]).Normalized : Vector3d.Zero;
+                return (next < N) ? direction(positions[0], positions[next]) : Vector3d.Zero;
             } else if (i == N - 1) {
                 int prev = N - 2;
                 while (prev >= 0 && positions[prev] == positions[N - 1])
                     prev--;
-                return (prev >= 0) ? (positions[N - 1] - positions[prev]).Normalized : Vector3d.Zero;
+                return (prev >= 0) ? direction(positions[prev], positions[N - 1]) : Vector3d.Zero;
             } else
-                return (positions[i + 1] - positions[i - 1]).Normalized;
+                return direction(positions[i - 1], positions[i + 1]);
         }
     }
 
@@ -134,7 +143,7 @@ namespace g3
     /// <summary>
     /// The polyline through the samples (at least one) by its arc length. The tangent at an inner sample is the direction between its two
     /// neighbours, and is blended along the segments; where that has no direction, eg at the tip of a spike, it is the direction of the
-    /// segment. It always has unit length, or is zero if all samples are the same point (within MathUtil.Epsilon).
+    /// segment. It always has unit length, or is zero if all samples are the same point.
     /// </summary>
     public class SampledArcLengthParam2d : IArcLengthParam2d
     {
@@ -182,10 +191,19 @@ namespace g3
         }
 
 
+        // unit vector from a to b, zero only if they are equal (Normalized is zero below MathUtil.Epsilon)
+        static Vector2d direction(Vector2d a, Vector2d b)
+        {
+            Vector2d v = b - a, n = v.Normalized;
+            double largest = Math.Max(Math.Abs(v.x), Math.Abs(v.y));
+            return (n == Vector2d.Zero && largest > 0) ? (v / largest).Normalized : n;
+        }
+
+
         // the direction at fraction t of the segment from i to i+1, which has a length
         Vector2d blend_tangents(int i, double t)
         {
-            Vector2d along = (positions[i + 1] - positions[i]).Normalized;
+            Vector2d along = direction(positions[i], positions[i + 1]);
             Vector2d t0 = tangent(i), t1 = tangent(i + 1);
             if (t0 == Vector2d.Zero)
                 t0 = along;
@@ -204,14 +222,14 @@ namespace g3
                 int next = 1;
                 while (next < N && positions[next] == positions[0])
                     next++;
-                return (next < N) ? (positions[next] - positions[0]).Normalized : Vector2d.Zero;
+                return (next < N) ? direction(positions[0], positions[next]) : Vector2d.Zero;
             } else if (i == N - 1) {
                 int prev = N - 2;
                 while (prev >= 0 && positions[prev] == positions[N - 1])
                     prev--;
-                return (prev >= 0) ? (positions[N - 1] - positions[prev]).Normalized : Vector2d.Zero;
+                return (prev >= 0) ? direction(positions[prev], positions[N - 1]) : Vector2d.Zero;
             } else
-                return (positions[i + 1] - positions[i - 1]).Normalized;
+                return direction(positions[i - 1], positions[i + 1]);
         }
     }
 

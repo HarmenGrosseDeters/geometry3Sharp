@@ -152,7 +152,8 @@ namespace g3
         /// vertices are only allowed to move at most max_dist from constraint
         /// if bAllowShrink == false, vertices are kept outside input polygon
         /// if bAllowGrow == false, vertices are kept inside input polygon
-        /// (a vertex is not moved in an iteration if the middle of its neighbours or its new position is on the wrong side)
+        /// (a vertex is not moved in an iteration if the middle of its neighbours or its new position is on the wrong side;
+        /// a new position on an edge, within rounding, is on neither side)
         /// 
         /// max_dist is measured from vertex[i] to original_vertex[i], unless
         /// you set bPerVertexDistances = false, then distance to original polygon
@@ -170,6 +171,10 @@ namespace g3
             Vector2d[] newV = new Vector2d[poly.VertexCount];
 
             double max_dist_sqr = max_dist * max_dist;
+
+            // a point this close to an edge is on it, up to rounding
+            AxisAlignedBox2d bounds = origPoly.GetBounds();
+            double on_edge = 8 * MathUtil.Epsilon * Math.Max(Math.Max(-bounds.Min.x, bounds.Max.x), Math.Max(-bounds.Min.y, bounds.Max.y));
 
             double beta = 1.0 - alpha;
             for (int ii = 0; ii < iterations; ++ii) {
@@ -199,7 +204,9 @@ namespace g3
                     }
 
                     // the way to smoothpos can cross the polygon, so the end of the step can be on the other side
-                    if (is_constrained && is_allowed(origPoly, newpos, bAllowShrink, bAllowGrow) == false)
+                    // (a step along an edge ends on it, and only rounding says on which side)
+                    if (is_constrained && is_allowed(origPoly, newpos, bAllowShrink, bAllowGrow) == false
+                         && origPoly.DistanceSquared(newpos) > on_edge * on_edge)
                         newpos = curpos;
                     newV[i] = newpos;
                 }
@@ -330,7 +337,7 @@ namespace g3
                 for ( int i = 0; i < poly.Holes.Count; ++i ) {
                     Polygon2d hole = poly.Holes[i];
                     double area = hole.Area;
-                    if (area >= minArea && area > 0)
+                    if (area > minArea || (area == minArea && area > 0))
                         filteredHoles.Add(hole);
                 }
                 if ( filteredHoles.Count != poly.Holes.Count ) {

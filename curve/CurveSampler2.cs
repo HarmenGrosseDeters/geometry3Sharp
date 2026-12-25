@@ -184,13 +184,21 @@ namespace g3 {
 
 
 
-		// the unique knots inside the time interval of the curve (see SetTimeInterval), and its two ends
+		// the unique knots inside the time interval of the curve (see SetTimeInterval), and its two ends. The interval can lie outside
+		// of [0,1], where a periodic curve repeats its knots
 		static List<double> GetParamIntervals(NURBSCurve2 curve)
 		{
 			double t0 = curve.GetMinTime(), t1 = curve.GetMaxTime();
-			List<double> intervals = curve.GetParamIntervals();
-			intervals.RemoveAll((t) => (t > t0 && t < t1) == false);
-			intervals.Insert(0, t0);
+			List<double> knots = curve.GetParamIntervals();
+			double first = (curve.IsPeriodic) ? Math.Floor(t0) : 0, last = (curve.IsPeriodic) ? Math.Floor(t1) : 0;
+			List<double> intervals = new List<double>() { t0 };
+			for ( double turn = first; turn <= last; ++turn ) {
+				foreach ( double knot in knots ) {
+					double t = turn + knot;
+					if ( t > intervals[intervals.Count-1] && t < t1 )
+						intervals.Add(t);
+				}
+			}
 			intervals.Add(t1);
 			return intervals;
 		}

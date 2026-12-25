@@ -46,6 +46,52 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary> "can call SampleT in range [0,ParamLength]": on a part of the curve this is the part, for a copy of it too. </summary>
+        [Fact]
+        public void SampleT_OnASubinterval_IsThePart()
+        {
+            var nurbs = new NURBSCurve2(3, new[] { V(0, 0), V(2, 4), V(4, 0) }, new double[] { 1, 1, 1 }, 2, false, true);
+            var bezier = new BezierCurve2(3, new[] { V(0, 0), V(1, 2), V(3, 2), V(4, 0) });
+            foreach (BaseCurve2 c in new BaseCurve2[] { nurbs, bezier }) {
+                c.SetTimeInterval(0.5, 1);
+                var part = (IParametricCurve2d)c;
+                foreach (IParametricCurve2d p in new[] { part, part.Clone() }) {
+                    Assert.Equal(0.5, p.ParamLength);
+                    Assert.Equal(new[] { c.GetPosition(0.5), c.GetPosition(0.75), c.GetPosition(1) }, Points(CurveSampler2.SampleT(p, 3)));
+                    Assert.Equal(c.GetFirstDerivative(0.75).Normalized, p.TangentT(0.25));
+                    Assert.Equal(Points(CurveSampler2.AutoSample(part, 0.1, 0.1)), Points(CurveSampler2.AutoSample(p, 0.1, 0.1)));
+                }
+            }
+        }
+
+        /// <summary> A periodic curve repeats: a part across or behind the seam has the corners there. </summary>
+        [Theory]
+        [InlineData(1.1, 1.9, 3)]
+        [InlineData(0.9, 1.1, 1)]
+        [InlineData(-0.1, 1.1, 5)]
+        [InlineData(-0.9, -0.1, 3)]
+        [InlineData(1, 2, 3)]
+        public void Nurbs_PeriodicPart_HasTheCornersInside(double t0, double t1, int inside)
+        {
+            Vector2d[] square = { V(0, 0), V(1, 0), V(1, 1), V(0, 1) };
+            var c = new NURBSCurve2(4, square, new double[] { 1, 1, 1, 1 }, 1, true, false);
+            c.SetTimeInterval(t0, t1);
+            List<Vector2d> v = Points(CurveSampler2.AutoSample(c, 100, 0.1));
+            Assert.Equal(inside, v.Skip(1).Take(v.Count - 2).Count(p => square.Any(q => q.Distance(p) < 1e-12)));
+            Assert.Equal(4 * (t1 - t0), new PolyLine2d(v).ArcLength, 12);
+        }
+
+        /// <summary> An open curve stays at its end behind it, and has no knots there. </summary>
+        [Fact]
+        public void Nurbs_OpenBehindItsEnd_HasNoKnotsThere()
+        {
+            var c = new NURBSCurve2(3, new[] { V(0, 0), V(1, 0), V(1, 1) }, new double[] { 1, 1, 1 }, 1, false, true);
+            c.SetTimeInterval(0, 3);
+            List<Vector2d> v = Points(CurveSampler2.AutoSample(c, 100, 0.1));
+            // (three spans with a point in the middle, 0 to 0.5 to 1 to 3)
+            Assert.Equal(new[] { V(0, 0), V(0.5, 0), V(1, 0), V(1, 0.5), V(1, 1), V(1, 1), V(1, 1) }, v);
+        }
+
         [Fact]
         public void OneSample_IsTheStart()
         {
@@ -161,6 +207,23 @@ namespace geometry3Sharp.Tests
             Near(V(0, 1), Sample(7, p).tangent);
         }
 
+        /// <summary> Samples that are almost one point have a direction too. </summary>
+        [Theory]
+        [InlineData(1e-17)]
+        [InlineData(1e-200)]
+        [InlineData(double.Epsilon)]
+        public void TinySegments_HaveATangent(double tiny)
+        {
+            foreach (Vector2d[] v in new[] { new[] { V(0, 0), V(tiny, 0), V(1, 0) }, new[] { V(-1, 0), V(-tiny, 0), V(0, 0) }, new[] { V(0, 0), V(tiny, 0) } }) {
+                var p = new SampledArcLengthParam2d(v);
+                var q = new SampledArcLengthParam(v.Select(To3));
+                foreach (double f in new[] { 0, 0.3, 1 }) {
+                    Assert.Equal(V(1, 0), p.Sample(f * p.ArcLength).tangent);
+                    Assert.Equal(V(1, 0, 0), q.Sample(f * q.ArcLength).tangent);
+                }
+            }
+        }
+
         [Fact]
         public void OnePoint_IsAllThereIs()
         {
@@ -235,6 +298,38 @@ namespace geometry3Sharp.Tests
             Assert.Equal(V(0, 0), p[0]);
         }
 
+        /// <summary> A vertex in the middle of an edge slides along it: rounding does not decide whether it may. </summary>
+        [Fact]
+        public void Smoothing_AlongAnEdge_IsAllowed()
+        {
+            var rnd = new Random(3);
+            int moved = 0, all = 0;
+            for (int k = 0; k < 300; ++k) {
+                double a = 7 * rnd.NextDouble();
+                Vector2d x = V(Math.Cos(a), Math.Sin(a)), y = x.Perp;
+                Vector2d[] corners = { V(0, 0), 10 * x, 10 * x + 5 * y, 5 * y };
+                var pts = new List<Vector2d>();
+                for (int e = 0; e < 4; ++e) {
+                    pts.Add(corners[e]);
+                    foreach (double t in new[] { 0.1 + 0.2 * rnd.NextDouble(), 0.4 + 0.2 * rnd.NextDouble(), 0.7 + 0.2 * rnd.NextDouble() })
+                        pts.Add(Vector2d.Lerp(corners[e], corners[(e + 1) % 4], t));
+                }
+                var input = new Polygon2d(pts);
+                var p = new Polygon2d(pts);
+                CurveUtils2.LaplacianSmoothConstrained(p, 0.5, 1, 100, false, true);
+                for (int i = 0; i < 16; ++i) {
+                    if (i % 4 == 0) continue;
+                    // (the middle of the neighbours counts as before)
+                    bool may = input.Contains(0.5 * (input[i - 1] + input[(i + 1) % 16])) == false;
+                    all += may ? 1 : 0;
+                    moved += (p[i] != input[i]) ? 1 : 0;
+                    Assert.Equal(may, p[i] != input[i]);
+                    Assert.True(input.DistanceSquared(p[i]) < 1e-28);
+                }
+            }
+            Assert.True(moved > 1000 && moved == all, moved + " " + all);
+        }
+
         /// <summary> As before, a vertex stays if the middle of its neighbours is on the wrong side, also where a short step would be allowed. </summary>
         [Fact]
         public void Smoothing_TowardsTheWrongSide_IsNotStarted()
@@ -305,6 +400,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1.0, Assert.Single(CurveUtils2.FilterDegenerate(new List<GeneralPolygon2d> { solid() }, 1.0)[0].Holes).Area);
             Assert.Equal(1.0, Assert.Single(CurveUtils2.FilterDegenerate(new List<GeneralPolygon2d> { solid() }, 0)[0].Holes).Area);
             Assert.Empty(CurveUtils2.FilterDegenerate(new List<GeneralPolygon2d> { solid() }, 1.0000001)[0].Holes);
+            Assert.Equal(2, CurveUtils2.FilterDegenerate(new List<GeneralPolygon2d> { solid() }, -1)[0].Holes.Count);
             Assert.Single(CurveUtils2.FilterDegenerate(new List<GeneralPolygon2d> { solid() }, 100));
             Assert.Empty(CurveUtils2.FilterDegenerate(new List<GeneralPolygon2d> { solid() }, 100.1));
         }
