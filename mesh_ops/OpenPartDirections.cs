@@ -24,7 +24,6 @@ namespace gs
         readonly List<int[]> parts;
         readonly bool[] open;
         readonly DMeshAABBTree3[] trees;
-        AxisAlignedBox3d[] boxes;
 
         OpenPartDirections(DMesh3 mesh)
         {
@@ -79,39 +78,23 @@ namespace gs
 
         static bool most(List<Vector3d> points, Func<Vector3d, bool> f) { return 2 * points.Count(f) > points.Count; }
 
-        // for each part with a clear direction the others with one whose boxes meet its box (a little larger, the points looked at lie at its surface), in order: a sweep along x, so that
-        // many parts beside each other do not ask all others
-        List<int>[] meeting_boxes(int[] sign)
+        // the winding number of part i at p: summed up for a small part (a tree of its own takes 0.2 MB, also for one triangle)
+        double winding_of(int i, Vector3d p)
         {
-            var result = new List<int>[parts.Count];
-            int[] order = Enumerable.Range(0, parts.Count).Where(i => sign[i] != 0).ToArray();
-            var wide = new AxisAlignedBox3d[parts.Count];
-            foreach (int i in order) {
-                result[i] = new List<int>();
-                wide[i] = boxes[i];
-                wide[i].Expand(1e-3 * boxes[i].DiagonalLength);
+            if (parts[i].Length > 256)
+                return tree_of(i).FastWindingNumber(p);
+            double sum = 0;
+            foreach (int t in parts[i]) {
+                Index3i tv = mesh.GetTriangle(t);
+                sum += MathUtil.TriSolidAngle(mesh.GetVertex(tv.a), mesh.GetVertex(tv.b), mesh.GetVertex(tv.c), ref p);
             }
-            order = order.OrderBy(i => wide[i].Min.x).ToArray();
-            var active = new List<int>();
-            foreach (int i in order) {
-                active.RemoveAll(j => wide[j].Max.x < wide[i].Min.x);
-                foreach (int j in active) {
-                    if (wide[i].Intersects(wide[j])) {
-                        result[i].Add(j);
-                        result[j].Add(i);
-                    }
-                }
-                active.Add(i);
-            }
-            foreach (int i in order)
-                result[i].Sort();
-            return result;
+            return sum / (4 * Math.PI);
         }
 
         List<int[]> find(bool whole)
         {
             int n = parts.Count;
-            boxes = parts.Select(c => {
+            AxisAlignedBox3d[] boxes = parts.Select(c => {
                 var box = AxisAlignedBox3d.Empty;
                 foreach (int t in c) box.Contain(mesh.GetTriBounds(t));
                 return box;
@@ -127,8 +110,7 @@ namespace gs
                     continue;
                 bool inward = va.x < 0;
                 List<Vector3d> points = MeshPostRepairCleanup.interior_samples(mesh, parts[i], inward, depth);
-                DMeshAABBTree3 tree = tree_of(i);
-                if (most(points, p => (inward ? -1 : 1) * tree.FastWindingNumber(p) > NearlyClosed)) {
+                if (most(points, p => (inward ? -1 : 1) * winding_of(i, p) > NearlyClosed)) {
                     sign[i] = inward ? -1 : 1;
                     inside[i] = points;
                 }
@@ -136,11 +118,8 @@ namespace gs
             if (whole == false && Enumerable.Range(0, n).Any(i => open[i] && sign[i] < 0) == false)
                 return new List<int[]>();
 
-            // the parts without a clear direction, all in one tree
-            DMeshAABBTree3 rest = null;
-            int[] unclear = Enumerable.Range(0, n).Where(i => sign[i] == 0).SelectMany(i => parts[i]).ToArray();
-            if (unclear.Length > 0)
-                rest = new DMeshAABBTree3(new DSubmesh3(mesh, unclear).SubMesh, true);
+            // all parts in one tree: what surrounds a part is asked of the whole, without the part itself (an open part also has a winding number outside its box)
+            var all = new DMeshAABBTree3(mesh, true);
 
             // the outermost open part around each part. (Of two parts that enclose each other, one body stored twice, the larger box or else the first is the outer one)
             var around = MeshPostRepairCleanup.enclosing_boxes(boxes.ToList());
@@ -153,23 +132,26 @@ namespace gs
                 if (sign[i] == 0)
                     continue;
                 foreach (int j in around[i])
-                    if (open[j] && sign[j] != 0 && rank[j] < rank[outer[i]] && most(inside[i], p => Math.Abs(trees[j].FastWindingNumber(p)) > NearlyClosed))
+                    if (open[j] && sign[j] != 0 && rank[j] < rank[outer[i]] && most(inside[i], p => Math.Abs(winding_of(j, p)) > NearlyClosed))
                         outer[i] = j;
             }
 
-            List<int>[] meeting = meeting_boxes(sign);
+            var within = new List<int>[n];
+            for (int i = 0; i < n; ++i)
+                if (outer[i] != i)
+                    (within[outer[i]] ?? (within[outer[i]] = new List<int>())).Add(i);
             var turn = new bool[n];
             foreach (int i in order) {          // (a part after the one it lies in)
                 bool alone = outer[i] == i;
                 turn[i] = alone ? whole : turn[outer[i]];
                 if (sign[i] != 0) {
                     // (as given; parts that lie in this one are no surroundings of it)
-                    List<int> near = meeting[i];
+                    int part = i;
                     Func<Vector3d, double> others = p => {
-                        double w = rest != null ? rest.FastWindingNumber(p) : 0;
-                        foreach (int j in near)
-                            if (outer[j] != i && boxes[j].Contains(p))
-                                w += trees[j].FastWindingNumber(p);
+                        double w = all.FastWindingNumber(p) - winding_of(part, p);
+                        if (within[part] != null)
+                            foreach (int j in within[part])
+                                w -= winding_of(j, p);
                         return w;
                     };
                     double[] at = inside[i].Select(others).ToArray();

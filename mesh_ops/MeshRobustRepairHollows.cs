@@ -132,7 +132,7 @@ namespace gs
                 var own = new DMeshAABBTree3(new DSubmesh3(reading, shells[k].Triangles).SubMesh, true);
                 AxisAlignedBox3d box = shells[k].Box;
                 var rnd = new Random(1 + 7919 * k);
-                int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0, solidAsGiven = 0;
+                int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0, solidAsGiven = 0, unsure = 0;
                 // (the file as given has a say against a hollow space only where it has another side of the wall. Asked when first needed: most walls never do)
                 int otherSide = -1;
                 Func<bool> twoSides = () => {
@@ -149,7 +149,7 @@ namespace gs
                     bool emptyAsGiven = Math.Abs(asGiven) <= 0.25;
                     if (Math.Abs(rest) < (emptyAsGiven ? 0.5 : 0.75)) {
                         // (between 1/2 and 3/4: near a hole of the body around it, which does not decide)
-                        if (Math.Abs(rest) < 0.5) ++outside;
+                        if (Math.Abs(rest) < 0.5) ++outside; else ++unsure;
                         return;
                     }
                     // (what the file as given has solid is no hollow space: the weld can keep only one of two sides)
@@ -172,12 +172,13 @@ namespace gs
                     look(box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth));
                 // (a gap much thinner than its box: random points miss it. Not where they lie in a solid of the file as given)
                 if (hollow < MinPoints && same < MinPoints && outside < MinPoints && solidAsGiven < MinPoints) {
-                    hollow = hollowFilled = hollowOutward = same = sameFilled = outside = 0;
+                    hollow = hollowFilled = hollowOutward = same = sameFilled = outside = unsure = 0;
                     foreach (Vector3d p in halfway(own))
                         look(p);
                 }
                 shells[k].Outward = 2 * hollowOutward > hollow;
-                if (hollow >= MinPoints && 4 * outside <= hollow && solidAsGiven <= hollow)
+                // (a few points deep in a wide open body are no hollow space where most do not decide)
+                if (hollow >= MinPoints && 4 * outside <= hollow && solidAsGiven <= hollow && unsure <= hollow)
                     shells[k].Kind = 2 * hollowFilled > hollow ? Kinds.HollowFilled : Kinds.HollowKept;
                 else if (same >= MinPoints && 4 * outside <= same && 2 * sameFilled > same)
                     shells[k].Kind = Kinds.SameFilled;

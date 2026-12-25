@@ -215,6 +215,8 @@ namespace geometry3Sharp.Tests
             DMesh3 body = Box(Vector3d.Zero, 1.5), part = Open(Box(Vector3d.Zero, 1)), large = Open(Box(8 * X, 3));
             SameTriangles(All(body, body, Rev(part), Rev(part), large), WindingContouring.OrientedCopy(All(body, body, part, part, Rev(large))), "whole turned");
             SameTriangles(All(body, body, part, part, large), WindingContouring.OrientedCopy(All(body, body, part, part, large)), "as given");
+            // alone at its place it stands free: the copy of a part is no surroundings of it
+            SameTriangles(All(part, part, large), WindingContouring.OrientedCopy(All(Rev(part), Rev(part), large)), "alone");
         }
 
         // the lower side of the box with the lowest row of triangles around it
@@ -253,5 +255,48 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, filled);
             }
         }
+
+        [Fact]
+        public void AWallInAWideOpenBodyIsNoHollowSpace()
+        {
+            // under the open side of a box: the winding number of the box is 1/2 to 3/4 at nearly all of the wall's points, a little more at its lower end. A web model lost its better result by those few
+            DMesh3 body = Box(Vector3d.Zero, 1), open = new DMesh3(body), wall = Box(new Vector3d(0, 0, 0.55), 0.25);
+            foreach (int t in body.TriangleIndices()) if (body.GetTriCentroid(t).z > 0.999) open.RemoveTriangle(t);
+            DMesh3 reading = All(new DMesh3(open, true), Rev(wall));
+            MeshRobustRepairHollows.Count(reading, Rev(reading), body, out int filled, out int unclear);
+            Assert.Equal(0, filled);
+            Assert.Equal(0, unclear);
+        }
+
+        [Theory]
+        [InlineData(0.0)]
+        [InlineData(0.2)]
+        [InlineData(0.4)]
+        public void AHollowThatSticksOutOfTheOpeningStaysAHollow(double z)
+        {
+            // (the winding number of the open body goes on outside its box)
+            DMesh3 body = Box(Vector3d.Zero, 1), open = new DMesh3(body), wall = Open(Box(new Vector3d(0, 0, z), 0.4));
+            foreach (int t in body.TriangleIndices()) if (body.GetTriCentroid(t).z > 0.34) open.RemoveTriangle(t);
+            DMesh3 meant = All(new DMesh3(open, true), Rev(wall));
+            SameTriangles(meant, WindingContouring.OrientedCopy(Rev(meant)), "z " + z);
+        }
+
+#if NET
+        [Fact]
+        public void ManyLoosePartsTakeLittleMemory()
+        {
+            // (one tree for each part took 0.2 MB: 60,000 loose triangles did not fit in 15 GB)
+            var m = new DMesh3(false, false, false, false);
+            for (int i = 0; i < 5000; ++i) {
+                var p = new Vector3d(3 * (i % 20), 3 * (i / 20 % 20), 3 * (i / 400));
+                m.AppendTriangle(m.AppendVertex(p), m.AppendVertex(p + new Vector3d(1, 0.1 * (i % 7), 0)), m.AppendVertex(p + new Vector3d(0, 1, 0.1 * (i % 5))));
+            }
+            DMesh3 boxes = All(Enumerable.Range(0, 300).Select(i => i % 7 == 3 ? Rev(Open(Box(new Vector3d(3 * i, -10, 0), 1, 2))) : Open(Box(new Vector3d(3 * i, -10, 0), 1, 2))).ToArray());
+            m = All(m, boxes);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            WindingContouring.OrientedCopy(m);
+            Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 1, 200_000_000);
+        }
+#endif
     }
 }
