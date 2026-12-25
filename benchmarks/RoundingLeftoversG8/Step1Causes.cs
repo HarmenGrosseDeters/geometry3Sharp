@@ -160,7 +160,7 @@ namespace RoundingLeftoversG8
         }
 
         /// <summary>The mesh before and after and the unrepaired rounded result, with all bits, for the separate audit (a temporary folder, never committed).</summary>
-        static void SaveForAudit(string path, RepairSnapshot snap, DMesh3 after, DMesh3 raw, Func<int, int> afterId = null)
+        internal static void SaveForAudit(string path, RepairSnapshot snap, DMesh3 after, DMesh3 raw, Func<int, int> afterId = null)
         {
             string H(Vector3d p) => $"{BitConverter.DoubleToInt64Bits(p.x):x} {BitConverter.DoubleToInt64Bits(p.y):x} {BitConverter.DoubleToInt64Bits(p.z):x}";
             using var w = new System.IO.StreamWriter(path);

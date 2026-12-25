@@ -17,6 +17,8 @@ namespace RoundingLeftoversG8
         public List<(Triangle3d Start, double Carry, double Limit)> Lost = new List<(Triangle3d, double, double)>();
         public double EditMs, MoveMs, GateMs, DriftRatio;
         public double TotalMs => EditMs + MoveMs + GateMs;
+        static double Area(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).y;
+        public string Describe() => $"{Stage} contract {Contractions} pass {Passes} pinch {Pinches} holes {Holes} crumbs {Crumbs} left {LeftAfterEdits} moved {Moved} evals {MoveEvals} drift {DriftRatio:G3} area {Area(Before.OrigMesh):G9}->{(Mesh == null ? 0 : Area(Mesh)):G9} | edits {EditMs:F0} moves {MoveMs:F0} gate {GateMs:F0} ms | hash {HybridCurePrototype.Hash(this)} {Why} {Refused}";
     }
 
     /// <summary>The cure for real rounding leftovers (#3913): SeamEdits first, then the prototype's search with vertex moves for what is left, with all
@@ -30,7 +32,7 @@ namespace RoundingLeftoversG8
         public static PrototypeLimits SeamMoveLimits() => new PrototypeLimits {
             LiftBoundaryLock = true, AllowContactSeparation = false, IgnoreContactOrderOfOpenSheets = true, Stage2MaxClusterActiveTris = 1500, Stage2MaxClusters = 200 };
 
-        public static SeamCureResult SeamCure(MeshRoundingRepair repair, bool edits = true, bool moves = true)
+        public static SeamCureResult SeamCure(MeshRoundingRepair repair, bool edits = true, bool moves = true, int levels = 3)
         {
             var res = new SeamCureResult { Before = RepairSnapshot.Extract(repair) }; var sw = Stopwatch.StartNew();
             RepairSnapshot snap = res.Before; bool copied = false;
@@ -38,7 +40,7 @@ namespace RoundingLeftoversG8
                 var scan = ScanDefects(snap.OrigMesh, snap, null); var tris = new HashSet<int>(scan.Degenerates);
                 foreach (var p in scan.Intersections) { tris.Add(p.a); tris.Add(p.b); }
                 foreach (int v in scan.FalseContactVerts) foreach (int t in snap.OrigMesh.VtxTrianglesItr(v)) tris.Add(t);
-                var e = new SeamEdits(snap, tris); e.Run(); if (Verbose) foreach (string l in e.Describe()) Console.WriteLine("  left " + l);
+                var e = new SeamEdits(snap, tris) { Levels = levels }; e.Run(); if (Verbose) foreach (string l in e.Describe()) Console.WriteLine("  left " + l);
                 snap = e.Result(out copied); res.Lost = e.Lost;
                 res.Contractions = e.Contractions; res.Passes = e.Passes; res.Pinches = e.Pinches; res.Holes = e.Holes; res.Crumbs = e.Crumbs;
                 res.Refused = string.Join(" ", e.Refused.OrderByDescending(x => x.Value).Select(x => $"[{x.Key} {x.Value}]")); res.Stage = "edits";
@@ -137,7 +139,7 @@ namespace RoundingLeftoversG8
         }
 
         /// <summary>Of the cured mesh at the scale of the model: equal for every power-of-two scale and every repeat.</summary>
-        static string Hash(SeamCureResult r)
+        internal static string Hash(SeamCureResult r)
         {
             if (r.Mesh == null) return "-";
             ulong h = 14695981039346656037UL; void Mix(ulong x) { h ^= x; h *= 1099511628211UL; h ^= h >> 29; }
@@ -148,7 +150,7 @@ namespace RoundingLeftoversG8
         /// <summary>seam-cure --specs f --thingi-dir d [--only id] [--save dir] [--no-edits] [--no-moves]</summary>
         public static int RunSeamCure(string[] args)
         {
-            string specs = null, dir = null, only = null, save = null; bool edits = true, moves = true;
+            string specs = null, dir = null, only = null, save = null; bool edits = true, moves = true; int levels = 3;
             for (int i = 0; i < args.Length; ++i) {
                 if (args[i] == "--specs") specs = args[++i];
                 else if (args[i] == "--thingi-dir") dir = args[++i];
@@ -156,15 +158,16 @@ namespace RoundingLeftoversG8
                 else if (args[i] == "--save") save = args[++i];
                 else if (args[i] == "--no-edits") edits = false;
                 else if (args[i] == "--no-moves") moves = false;
+                else if (args[i] == "--levels") levels = int.Parse(args[++i]);
                 else if (args[i] == "--verbose") Verbose = true;
                 else if (args[i] == "--scale-exp") Generators.InputScale = Math.Pow(2, int.Parse(args[++i]));
             }
             foreach (var (_, spec) in PrototypeBenchmarks.LoadSpecs(specs, null, only)) {
                 var o = Generators.Execute(spec, thingiDir: dir, computeRaw: save != null);
                 if (o.Repair == null) { Console.WriteLine($"{spec.Id} NO_REPAIR {o.Note}"); continue; }
-                var r = SeamCure(o.Repair, edits, moves);
+                var r = SeamCure(o.Repair, edits, moves, levels);
                 if (save != null && r.Cured) SaveForAudit(System.IO.Path.Combine(save, spec.Id + ".txt"), r.Before, r.Mesh, o.RawBeforeRepair, v => 1000000000 + r.After.PointIdF(v));
-                Console.WriteLine($"{spec.Id}: {(r.Cured ? "CURED" : "no")} I={o.Intersections} D={o.Degenerate} FC={o.FalseContacts} CC={o.CrossedContacts} closed={o.Repair.Mesh.IsClosed()} T={o.FullTriangles} | {r.Stage} contract {r.Contractions} pass {r.Passes} pinch {r.Pinches} holes {r.Holes} crumbs {r.Crumbs} left {r.LeftAfterEdits} moved {r.Moved} evals {r.MoveEvals} drift {r.DriftRatio:G3} | edits {r.EditMs:F0} moves {r.MoveMs:F0} gate {r.GateMs:F0} ms, boolean {o.BooleanWithRepairMs:F0} ms | hash {Hash(r)} {r.Why} {r.Refused}");
+                Console.WriteLine($"{spec.Id}: {(r.Cured ? "CURED" : "no")} I={o.Intersections} D={o.Degenerate} FC={o.FalseContacts} CC={o.CrossedContacts} closed={o.Repair.Mesh.IsClosed()} T={o.FullTriangles} | {r.Describe()}, boolean {o.BooleanWithRepairMs:F0} ms ");
                 Console.Out.Flush();
             }
             return 0;

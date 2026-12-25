@@ -32,6 +32,7 @@ namespace RoundingLeftoversG8
                 case "collect": return Step2Collect.Run(args);
                 case "seam-cure": return HybridCurePrototype.RunSeamCure(args.Skip(1).ToArray());
                 case "census": return HybridCurePrototype.RunCensus(args.Skip(1).ToArray());
+                case "evaluate": return Evaluate.Run(args.Skip(1).ToArray());
                 case "library-lifts": return HybridCurePrototype.RunLibraryLifts(args.Skip(1).ToArray());
                 case "prototype-lifts": return HybridCurePrototype.RunPrototypeLifts(args.Skip(1).ToArray());
                 case "dump-cluster": return HybridCurePrototype.RunDump(args.Skip(1).ToArray());

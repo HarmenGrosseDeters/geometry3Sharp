@@ -25,6 +25,13 @@ on:
         description: 'Jobs'
         default: '1'
 
+      set:
+        description: 'Evaluate this set instead of a draw: study_default, study_tight, heldout_default or heldout_tight'
+        default: ''
+      sets_run:
+        description: 'Run id of the draw that made the sets'
+        default: '51816168762'
+
 permissions:
   contents: read
 
@@ -63,8 +70,72 @@ jobs:
           SHARDS: ${{ inputs.shards }}
         run: python3 -c "import json,os; print('shards=' + json.dumps(list(range(int(os.environ['SHARDS'])))))" >> "$GITHUB_OUTPUT"
 
+  evaluate:
+    needs: plan
+    if: ${{ inputs.set != '' }}
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read          # the sets of the draw
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: sets
+          path: sets
+          run-id: ${{ inputs.sets_run }}
+          github-token: ${{ github.token }}
+      - name: Build
+        run: |
+          dotnet build benchmarks/RoundingLeftoversG8 -c Release -o "$RUNNER_TEMP/tool"
+          python3 -c "import numpy" || pip install numpy
+          git rev-parse HEAD
+      - name: Every case with all arms, canaries first
+        env:
+          SET: ${{ inputs.set }}
+          SHARDS: ${{ inputs.shards }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          p=$(find sets -name "$SET.json" | head -n 1)
+          python3 benchmarks/RoundingLeftoversG8/evaluate.py run --dll "$RUNNER_TEMP/tool/RoundingLeftoversG8.dll" --set "$p" --shards "$SHARDS" --shard "$SHARD" --out "eval-$SHARD.tsv"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-${{ matrix.shard }}
+          path: eval-*.tsv
+
+  total:
+    needs: evaluate
+    if: ${{ !cancelled() && inputs.set != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: eval-*
+          path: art
+      - run: |
+          set -o pipefail
+          python3 benchmarks/RoundingLeftoversG8/evaluate.py sum art/eval-*/eval-*.tsv | tee report.txt
+          { echo '```'; cat report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   measure:
     needs: plan
+    if: ${{ inputs.set == '' }}
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 150
     strategy:
@@ -98,7 +169,7 @@ jobs:
 
   split:
     needs: measure
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && inputs.set == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

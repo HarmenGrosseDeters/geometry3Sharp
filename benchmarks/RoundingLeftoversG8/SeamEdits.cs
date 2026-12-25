@@ -41,6 +41,7 @@ namespace RoundingLeftoversG8
         readonly List<List<int>> piecesOf = new List<List<int>>();
         readonly DMeshAABBTree3 tree;
         readonly double maxLimit;
+        readonly bool closed;                    // a closed result stays closed with the same Euler number: no hole closes
         readonly HashSet<int> bad = new HashSet<int>();
         readonly HashSet<(int, int, int)> passed = new HashSet<(int, int, int)>();
 
@@ -51,10 +52,12 @@ namespace RoundingLeftoversG8
         bool No(string why) { Refused.TryGetValue(why, out int n); Refused[why] = n + 1; return false; }
         /// <summary>Work limit: exact pair searches.</summary>
         public int MaxTests = 200000;
+        /// <summary>1: only edits that lower the number of defects; 2: also ones that keep it; 3: also ones that let a rim touch itself.</summary>
+        public int Levels = 3;
 
         public SeamEdits(RepairSnapshot snapshot, IEnumerable<int> defectTriangles)
         {
-            snap = snapshot; start = snap.OrigMesh; maxLimit = snap.MaxLengthC.Max();
+            snap = snapshot; start = snap.OrigMesh; maxLimit = snap.MaxLengthC.Max(); closed = start.IsClosed();
             tree = new DMeshAABBTree3(start, true);
             var point = new Dictionary<(int, Vector3d), int>(); var slot = new Dictionary<int, int>();
             int Slot(int v)
@@ -175,7 +178,7 @@ namespace RoundingLeftoversG8
             // (unless the three points are a hole smaller than the limit: it closes)
             double lim = all.Min(i => Limit(tris[i])); int holes = 0;
             foreach (int w in Neighbours(u)) if (w != v && nv.Contains(w) && !trisAt[u].Any(i => Alive(i) && Has(tris[i], v) && Has(tris[i], w))) {
-                if (!pinch || !(Math.Max(pos[u].Distance(pos[v]), Math.Max(pos[u].Distance(pos[w]), pos[v].Distance(pos[w]))) <= lim)) return No("link");
+                if (!pinch || closed || !(Math.Max(pos[u].Distance(pos[v]), Math.Max(pos[u].Distance(pos[w]), pos[v].Distance(pos[w]))) <= lim)) return No("link");
                 holes++;
             }
             bool pinches = EdgeUse(u, v) == 2 && Irregular(u) && Irregular(v);
@@ -298,7 +301,7 @@ namespace RoundingLeftoversG8
         public void Run()
         {
             int spare = 4 * bad.Count + 16;
-            for (int level = 0; level < 3 && bad.Count > 0 && Tests < MaxTests; ) {
+            for (int level = 0; level < Levels && bad.Count > 0 && Tests < MaxTests; ) {
                 bool any = false; Refused.Clear();
                 foreach (int i in bad.OrderBy(i => i).ToList()) {
                     if (!bad.Contains(i) || !Alive(i)) { bad.Remove(i); continue; }
