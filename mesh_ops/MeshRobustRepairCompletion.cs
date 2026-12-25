@@ -53,6 +53,8 @@ namespace gs
             inputWrapFailed = false;
             bool wrapsFilled = wrapInput != InputWraps.None && AlphaWrapFallback, wrapsSurfaces = wrapInput == InputWraps.SurfaceFiles || wrapInput == InputWraps.SurfaceFilesAndFailures;
             DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface || MeasureFilledSpace || wrapsFilled || wrapInput == InputWraps.SurfaceFilesAndFailures ? new DMesh3(Mesh) : null;
+            if (given == null && markLostSurface)
+                given = new DMesh3(Mesh);
             // (before any repair. A finished wrap is complete, as after the attempts below)
             bool wrapped = wrapsSurfaces && wrap_surface_input();
             if (wrapsSurfaces && wrapped == false && CancelF())
@@ -80,6 +82,9 @@ namespace gs
                 wrap_filled_space(given, out filledShare);
             if (ExactKeptOnLoss && filledOpenSpace)
                 ResultLosses |= Losses.OpenSpaceFilled;
+            // (a wrap of the file as given has the mark already)
+            if (ok && markLostSurface && (ResultLosses & Losses.ThickenedSurface) == 0 && (ResultPath == ResultPaths.Solidify || ResultPath == ResultPaths.AlphaWrap) && CancelF() == false)
+                mark_thickened_surface(given);
             if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
                 AddedSurfaceShare = added_surface_share(given, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength);
                 end_phase("added_surface");

@@ -208,6 +208,23 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void LossWarning_NamesASheetThatBecameAPlate()
+        {
+            // a cube and a flat sheet beside it: a closed result can only have it as a thin plate
+            DMesh3 a = TestMeshes.CubeMesh(Vector3d.Zero);
+            int i = a.AppendVertex(new Vector3d(2, 0, 0)), j = a.AppendVertex(new Vector3d(3, 0, 0)), k = a.AppendVertex(new Vector3d(3, 1, 0)), l = a.AppendVertex(new Vector3d(2, 1, 0));
+            a.AppendTriangle(i, j, k);
+            a.AppendTriangle(i, k, l);
+            var repair = new MeshRobustRepair(a) { WrapRelativeAlpha = 30, WrapRelativeOffset = 300 };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            var o = new JsonObject();
+            Commands.AddLosses(o, repair);
+            Assert.Equal(new[] { "thickened_surface" }, o["result_losses"].AsArray().Select(S));
+            Assert.InRange(D(o["thickened_surface_share"]), 0.035, 0.042);        // (1 of 25)
+            Assert.StartsWith("the repair made thin plates of surface without thickness (eg a flat sheet): ", Commands.LossWarning(repair));
+        }
+
+        [Fact]
         public void LossWarning_CountsLostBodies()
         {
             // a hollow cube, and in its hollow a plate far thinner than a cell that crosses itself (a vertex of its top pushed through its bottom): it cannot be put back

@@ -260,7 +260,7 @@ namespace gs
 
         // joins triangles at equal positions, whatever their direction: a file repeats vertices where the texture jumps. A triangle that would be a third one at an edge stays loose.
         // One that is stored twice counts once: a copy that is turned (a face to be seen from both sides) would cancel the winding number of the solid that it bounds
-        static DMesh3 weld(DMesh3 given)
+        internal static DMesh3 weld(DMesh3 given)
         {
             var m = new DMesh3();
             var at = new Dictionary<Vector3d, int>();
@@ -289,9 +289,11 @@ namespace gs
         }
 
         // Samples points, evenly over the area
-        static bool sample(DMesh3 m, out Vector3d[] points, out Vector3d[] normals)
+        internal static bool sample(DMesh3 m, out Vector3d[] points, out Vector3d[] normals) { return sample(m, out points, out normals, out _); }
+        internal static bool sample(DMesh3 m, out Vector3d[] points, out Vector3d[] normals, out int[] triangles)
         {
             points = normals = null;
+            triangles = null;
             double total = 0;
             foreach (int t in m.TriangleIndices())
                 total += m.GetTriArea(t);
@@ -299,6 +301,7 @@ namespace gs
                 return false;
             points = new Vector3d[Samples];
             normals = new Vector3d[Samples];
+            triangles = new int[Samples];
             var rnd = new Random(1);
             double sum = 0;
             int at = 0;
@@ -315,10 +318,12 @@ namespace gs
                     }
                     points[at] = a + u * (b - a) + v * (c - a);
                     normals[at] = m.GetTriNormal(t);
+                    triangles[at] = t;
                 }
             }
             Array.Resize(ref points, at);       // (the last sum can round below the total)
             Array.Resize(ref normals, at);
+            Array.Resize(ref triangles, at);
             return at > 0;
         }
     }

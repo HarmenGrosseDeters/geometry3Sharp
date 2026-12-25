@@ -77,7 +77,8 @@ namespace g3.Examples
             var repair = new MeshRobustRepair(new DMesh3(input)) { RepairLostSurface = true };
             bool ok = repair.Apply();
             triedAgain = repair.LostSurfaceAttempt != MeshRobustRepair.LostSurfaceAttempts.None;
-            stillLost = repair.ResultLosses != MeshRobustRepair.Losses.None;    // no attempt was better: look at it, or thicken the input
+            // (ThickenedSurface is no loss: a flat sheet was kept, as a thin plate)
+            stillLost = (repair.ResultLosses & ~MeshRobustRepair.Losses.ThickenedSurface) != MeshRobustRepair.Losses.None;    // no attempt was better: look at it, or thicken the input
             return ok ? repair.Mesh : null;
         }
 
