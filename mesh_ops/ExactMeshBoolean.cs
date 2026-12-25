@@ -604,6 +604,15 @@ namespace g3
         /// not clean with a step of their own (a grid, another run, another method) set it to false for that boolean, so that their results stay the same
         /// </summary>
         public bool? RoundingConflictSearch = null;
+        /// <summary>
+        /// SafeRounding's cure for a result that everything else leaves unclean, mostly one with open edges (MeshRoundingRepair.MovePointsAtOpenEdges, #3913): crossings, degenerate
+        /// triangles and crossed contacts are removed by moving points, also those at open edges, which the repair otherwise keeps, within RoundingMaxDisplacement. It switches
+        /// RoundingConflictSearch on. A result that is clean without it and with that search is the same with it, bit for bit; one that stays unclean can have fewer defects. With
+        /// RoundingRetryOrders it runs before the retries. false (the default): no point at an open edge moves
+        /// </summary>
+        public bool RoundingLeftoverCure = false;
+        /// <summary> the work limit of RoundingLeftoverCure (MeshRoundingRepair.OpenEdgeMaxPairTests), on top of RoundingMaxPairTests: most of the time of a cure that fails </summary>
+        public long RoundingLeftoverCureMaxPairTests = 12500000;
         // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
         internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
         // (tests) the other orders of the last run that make no pass, one bit per number: so that a later one is the first clean one (#3697)
@@ -1703,7 +1712,8 @@ namespace g3
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
                     RemoveMisplacedParts = true,
-                    PointIdF = (v) => v < pointId.Length ? pointId[v] : -1, ConflictSearch = RoundingConflictSearch ?? StrictRounding,
+                    PointIdF = (v) => v < pointId.Length ? pointId[v] : -1, ConflictSearch = (RoundingConflictSearch ?? StrictRounding) || RoundingLeftoverCure, MovePointsAtOpenEdges = RoundingLeftoverCure,
+                    OpenEdgeMaxPairTests = RoundingLeftoverCureMaxPairTests,
                     // (the input points are doubles, so the rounding leaves them where they are: the triangles with three
                     // of them are exact triangles of the arrangement)
                     ExactVertexF = (v) => v < fixedV.Length && fixedV[v],

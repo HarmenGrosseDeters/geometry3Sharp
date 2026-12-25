@@ -1243,7 +1243,8 @@ namespace g3
             JointSearchProposals = 0;
             ConflictMoves = 0;
             ConflictSearchProposals = 0;
-            JointSampleRepairs = JointSampleMoves = 0;
+            JointSampleRepairs = JointSampleMoves = PointWalkRepairs = 0;
+            OpenEdgePairTests = 0;
             JointSampleProposals = 0;
             JointSampleLastTry = -1;
             InitialCrossedContacts = RemainingCrossedContacts = CrossedAtOpenParts = ContactOrderMoves = 0;
@@ -1552,10 +1553,19 @@ namespace g3
             if (ConflictSearch && NoConflictSearchOnThisThread == false && NoJointSampleOnThisThread == false && MaxPasses > 0 && stopped == false
                 && (pairs.Count > 0 || (bad.Count > 0 && (JointSampleDegenerateOnly || (InitialFalseContacts > 0 && false_contacts().Count > 0)))))
                 joint_sample_stage(ref pairs, ref bad);
+            // the same with whole points, those at open edges too (only where asked for)
+            if (MovePointsAtOpenEdges && MaxPasses > 0 && atPosition != null && (pairs.Count > 0 || bad.Count > 0 || (PointIdF != null && false_contacts().Count > 0)))
+                open_edge_stage(ref pairs, ref bad, false);
             // edges where the solid touches itself with the sheets crossed in the edge: repaired in a result that is clean otherwise, only counted
             // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)
             if (PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
                 contact_order_stage(bad.Count == 0);
+            if (MovePointsAtOpenEdges && MaxPasses > 0 && pairs.Count == 0 && bad.Count == 0 && crossed_left() > 0) {
+                int before = InitialCrossedContacts;
+                open_edge_stage(ref pairs, ref bad, true);
+                contact_order_stage(false);
+                InitialCrossedContacts = before;
+            }
             // thin parts on the wrong side of the surface: also where nothing was found to repair, but not where parts still cross
             if (RemoveMisplacedParts && KeepMisplacedPartsOnThisThread == false && pairs.Count == 0 && crossed_left() == 0 && remove_misplaced_parts() > 0)
                 bad = degenerate_triangles();
