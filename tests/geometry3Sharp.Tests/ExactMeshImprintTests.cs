@@ -760,6 +760,37 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, found);
         }
 
+        // two corners of the degenerate triangle at one place: no intersecting pair is counted for the crack, which must not be excused (review of PR 4079)
+        [Fact]
+        public void CrackAtADegenerateTriangleWithTwoCornersAtOnePlace_StaysRefused()
+        {
+            DMesh3 target = Box(Vector3d.Zero, Vector3d.One, Matrix3d.Identity);
+            // a triangle (a, b, c) with an upright edge a-b
+            bool Upright(int u, int v) { Vector3d d = target.GetVertex(u) - target.GetVertex(v); return d.x == 0 && d.y == 0 && d.z != 0; }
+            int tid = -1; Index3i f = default;
+            foreach (int t in target.TriangleIndices()) {
+                Index3i i = target.GetTriangle(t);
+                for (int k = 0; k < 3 && tid < 0; ++k)
+                    if (Upright(i[k], i[(k + 1) % 3])) { tid = t; f = new Index3i(i[k], i[(k + 1) % 3], i[(k + 2) % 3]); }
+            }
+            Vector3d at = target.GetVertex(f.a), other = target.GetVertex(f.b);
+            target.RemoveTriangle(tid, false);
+            int n = target.AppendVertex(at);
+            Assert.True(target.AppendTriangle(f.a, n, f.c) >= 0 && target.AppendTriangle(n, f.b, f.c) >= 0 && target.AppendTriangle(f.a, f.b, n) >= 0);
+            Assert.True(target.IsClosed());
+
+            foreach (double height in new[] { 0.0, 0.2, -0.3, 0.4 }) {
+                DMesh3 cutter = Box(new Vector3d(at.x, at.y, height), 0.5 * Vector3d.One, Matrix3d.Identity);
+                var imprint = Run(target, cutter);
+                Assert.True(imprint.HasCracks, height.ToString());
+                Assert.False(imprint.RoundingClean, height.ToString());
+                var strict = new ExactMeshImprint { Target = target, Cutter = cutter, StrictRounding = true };
+                Assert.False(strict.Compute(), height.ToString());
+                Assert.Equal(ExactMeshImprint.ImprintStatus.RoundingNotClean, strict.Status);
+                Assert.Contains("crack", strict.Error);
+            }
+        }
+
         // #3930 T2 F10: without a cutter the outputs that were asked for were left out
         [Fact]
         public void NoCutter_GivesTheExactVerticesAndTheCountThatWereAskedFor()

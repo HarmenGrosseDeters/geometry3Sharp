@@ -119,7 +119,7 @@ namespace g3
         public MeshRoundingRepair Rounding;
         /// <summary>
         /// SafeRounding ran and its result has no new self-intersection or degenerate triangle, no contact made by the rounding and no sheets crossed in a contact edge.
-        /// A degenerate triangle of the target that is in the result as it was is not new (Counts["rounding_given_degenerate"]; Rounding.IsClean counts it)
+        /// A degenerate triangle of the target that is in the result as it was is not new (Counts["rounding_given_degenerate"]; Rounding.IsClean counts it), unless there is a crack (HasCracks)
         /// </summary>
         public bool RoundingClean { get { return Rounding != null && (Rounding.IsClean || onlyGivenDegenerates); } }
         // the only thing that keeps Rounding from IsClean are degenerate triangles the target had
@@ -540,14 +540,15 @@ namespace g3
                 edges.Add(ExactMeshArrangement.EdgeKey((int)(k >> 32), (int)(k & 0xFFFFFFFF)));
             CurveEdges = edges;
             Counts["curve_edges"] = edges.Count;
-            // (with a crack, HasCracks, the pieces touch the unsplit triangle: intersecting pairs, so that is not excused)
-            onlyGivenDegenerates = Rounding.CleanExceptAsGiven(target, out int given);
+            // (a crack at a degenerate target triangle is not excused; with two of its corners at one place no intersecting pair shows it)
+            onlyGivenDegenerates = Rounding.CleanExceptAsGiven(target, out int given) && HasCracks == false;
             if (given > 0)
                 Counts["rounding_given_degenerate"] = given;
             if (StrictRounding && RoundingClean == false)
                 return fail(ImprintStatus.RoundingNotClean, string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                    "rounding not clean within the bound {0:G3}: {1} intersecting pairs, {2} degenerate triangles, {3} contacts made by the rounding, {4} crossed contact edges left",
-                    Rounding.MaxLength, Rounding.RemainingIntersections, Rounding.RemainingDegenerate, Rounding.RemainingFalseContacts, Rounding.crossed_left()));
+                    "rounding not clean within the bound {0:G3}: {1} intersecting pairs, {2} degenerate triangles, {3} contacts made by the rounding, {4} crossed contact edges left{5}",
+                    Rounding.MaxLength, Rounding.RemainingIntersections, Rounding.RemainingDegenerate, Rounding.RemainingFalseContacts, Rounding.crossed_left(),
+                    HasCracks ? "; a crack at a degenerate target triangle (HasCracks)" : ""));
             rederive_sources(before, beforeSource);
             return true;
         }
