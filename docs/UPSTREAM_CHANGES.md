@@ -633,4 +633,9 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `OBJWriter` and `StandardMeshWriter` via `MeshIOUtil.CheckFinite` (#3926): check separate `WriteMesh.UVs` layers for non-finite coordinates when writing OBJ, refusing with `IOCode.WriterError` before writing.
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
-
+- `OBJReader` (`ReadOptions.ReadMaterials`, #3930): triangles keep their own material.
+  - A material name defined twice (eg in two files) made the next new material take its place, so faces of both came back with one of them. It is one material now, with the last definition.
+  - Faces without a material got the only material of the file; they are a mesh of their own now.
+  - Names of several words are read whole ("wood red" and "wood blue" were both "wood"), several files in one `mtllib` line are read, and a texture name with a blank whose first word occurs in its keyword (`map_Kd map 1.png`) no longer includes the keyword.
+- `OBJWriter` (#3930): a mesh without groups or materials after one that has them no longer continues the last group or material (`g default`, `usemtl default`). Different materials with one name get different names, `options.groupNamePrefix` and `GroupNameF` no longer stay for the next `Write`, and a separate UV layer with another number of triangles than its mesh is a `WriterError`. A layer with one entry per triangle left in a mesh with deleted triangles is written in that order. Other files are unchanged.
+- `PolyMeshIO.ReadOBJ` (fork-only; #3930): a `v` line that does not parse is `FileParsingError`, as in `OBJReader`. Before, it was skipped with `Ok`, and all later faces used other vertices.
