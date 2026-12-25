@@ -75,6 +75,22 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // thousands of faces at a thin tip: one walk round the tip for each guess, not one for each face and guess (that took half a minute, now 10 ms)
+        [Fact]
+        public void LevelSet_OfAPointedSolidWithManyFaces_IsDecidedFast()
+        {
+            foreach (bool cavity in new[] { false, true }) {
+                DMesh3 m = Needle(0.06, new Vector3d(1, 0.3, -0.2), 8000);
+                if (cavity) m.ReverseOrientation();
+                var tree = new DMeshAABBTree3(m, true);
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                int front;
+                Assert.True(ContouringLevelSet.FrontWinding(m, tree, 0, m.CachedBounds, out front));
+                Assert.True(watch.Elapsed.TotalSeconds < 5, "took " + watch.Elapsed);
+                Assert.Equal(cavity ? -1 : 0, front);
+            }
+        }
+
         // scaled, moved, turned: the same decision
         [Fact]
         public void LevelSet_OfAPointedSolid_IsInvariant()

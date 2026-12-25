@@ -1276,12 +1276,14 @@ namespace g3
             // opposite -d is not on the star: just beside d there is one side and just beyond it the other, while -d has the same side
             // for both. So one of the two lines pierces, for a thin tip as well, once "just" is small enough. The exact tests below
             // decide, the directions only have to be good guesses.
-            foreach (double beside in new[] { 1.0 / 8, 1.0 / 128, 1.0 / 4096, 1.0 / (1 << 20), 1.0 / (1 << 30) })
-                foreach (int s in mesh.VtxTrianglesItr(v)) {
-                    Index3i sv = mesh.GetTriangle(s);
-                    int k = sv.a == v ? 0 : sv.b == v ? 1 : 2;
-                    Vector3d e0 = (mesh.GetVertex(sv[(k + 1) % 3]) - p).Normalized, e1 = (mesh.GetVertex(sv[(k + 2) % 3]) - p).Normalized;
-                    Vector3d d = (e0 + e1).Normalized, n = e0.Cross(e1).Normalized;
+            // (each face with every distance before the next face: a vertex with thousands of faces at a thin tip fails at the first
+            // distances on all of them, and each try walks the whole star)
+            foreach (int s in mesh.VtxTrianglesItr(v)) {
+                Index3i sv = mesh.GetTriangle(s);
+                int k = sv.a == v ? 0 : sv.b == v ? 1 : 2;
+                Vector3d e0 = (mesh.GetVertex(sv[(k + 1) % 3]) - p).Normalized, e1 = (mesh.GetVertex(sv[(k + 2) % 3]) - p).Normalized;
+                Vector3d d = (e0 + e1).Normalized, n = e0.Cross(e1).Normalized;
+                foreach (double beside in new[] { 1.0 / 8, 1.0 / 128, 1.0 / 4096, 1.0 / (1 << 20), 1.0 / (1 << 30) })
                     for (int side = -1; side <= 1; side += 2) {
                         // a far point outside root (w = 0 there)
                         Vector3d q = p + ext * (d + side * beside * n);
