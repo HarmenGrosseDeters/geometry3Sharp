@@ -20,7 +20,7 @@ namespace geometry3Sharp.Tests
         // the lines, segments and rays: through the object, along its side, past it, far away, and invalid (no direction, not finite)
         static readonly (Vector3d o, Vector3d d)[] lines = {
             (inside - Vector3d.AxisX, Vector3d.AxisX), (inside - 3 * Vector3d.AxisZ, Vector3d.AxisZ), (Vector3d.Zero, Vector3d.AxisX), (new Vector3d(0, 7, 0), Vector3d.AxisX),
-            (inside, Vector3d.AxisY), (50 * Vector3d.One, Vector3d.AxisZ), (Vector3d.Zero, Vector3d.Zero), (new Vector3d(double.NaN, 0, 0), Vector3d.AxisX) };
+            (inside, Vector3d.AxisY), (inside - 2 * Vector3d.AxisY, Vector3d.AxisY), (50 * Vector3d.One, Vector3d.AxisZ), (Vector3d.Zero, Vector3d.Zero), (new Vector3d(double.NaN, 0, 0), Vector3d.AxisX) };
 
         public static IEnumerable<object[]> Classes()
         {
@@ -41,7 +41,7 @@ namespace geometry3Sharp.Tests
             yield return C("Segment", S3, s => new IntrSegment3Box3((Segment3d)s, box, false));
             yield return C("Ray", R3, r => new IntrRay3Box3((Ray3d)r, box));
             yield return C("Ray", R3, r => new IntrRay3AxisAlignedBox3((Ray3d)r, aab));
-            yield return C("Ray", R3.Take(6), r => new IntrRay3Triangle3((Ray3d)r, tri3));
+            yield return C("Ray", R3.Take(7), r => new IntrRay3Triangle3((Ray3d)r, tri3));
             yield return C("Triangle1", T3, t => new IntrTriangle3Triangle3(tri3, (Triangle3d)t) { ReportCoplanarIntersection = true });
         }
 
