@@ -537,6 +537,65 @@ def export_leaves_with_budget(
     return missing_leaves, leaf_export_ms
 
 
+def mesh_stats(path):
+    """Diagnosis only: numbers about a .off or .obj mesh (no coordinates)."""
+    tok = path.read_text(encoding="utf-8", errors="replace").split("\n")
+    verts, faces = [], []
+    if path.suffix == ".obj":
+        for ln in tok:
+            f = ln.split()
+            if f[:1] == ["v"]:
+                verts.append(tuple(float(x) for x in f[1:4]))
+            elif f[:1] == ["f"]:
+                faces.append([int(x.split("/")[0]) - 1 for x in f[1:]])
+    else:
+        flat = [w for ln in tok if not ln.startswith("#") for w in ln.split()]
+        k = 1 if flat[0] == "OFF" else 0
+        if flat[0].startswith("OFF") and flat[0] != "OFF":
+            flat[0] = flat[0][3:]
+            k = 0
+        nv, nf = int(flat[k]), int(flat[k + 1])
+        k += 3
+        for _ in range(nv):
+            verts.append(tuple(float(x) for x in flat[k:k + 3]))
+            k += 3
+        for _ in range(nf):
+            c = int(flat[k])
+            faces.append([int(x) for x in flat[k + 1:k + 1 + c]])
+            k += 1 + c
+    weld = {}
+    remap = [weld.setdefault(v, len(weld)) for v in verts]
+    pts = list(weld)
+    tris = [(remap[f[0]], remap[f[a]], remap[f[a + 1]]) for f in faces for a in range(1, len(f) - 1)]
+    parent = list(range(len(pts)))
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    edges = {}
+    for t in tris:
+        for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            edges[(a, b)] = edges.get((a, b), 0) + 1
+            parent[find(a)] = find(b)
+    bad_edges = sum(1 for (a, b), n in edges.items() if n != edges.get((b, a), 0))
+    multi = sum(1 for n in edges.values() if n > 1)
+    comp = {}
+    for t in tris:
+        p, q, r = (pts[i] for i in t)
+        u = [q[i] - p[i] for i in range(3)]
+        v = [r[i] - p[i] for i in range(3)]
+        cr = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        c = comp.setdefault(find(t[0]), [0.0, 0.0, 0])
+        c[0] += (p[0] * cr[0] + p[1] * cr[1] + p[2] * cr[2]) / 6.0
+        c[1] += 0.5 * (cr[0] ** 2 + cr[1] ** 2 + cr[2] ** 2) ** 0.5
+        c[2] += 1
+    parts = sorted(comp.values(), key=lambda c: -abs(c[0]))[:12]
+    return (f"tris={len(tris)} verts={len(pts)} unbalanced_edges={bad_edges} multi_edges={multi} parts={len(comp)} "
+            f"volume={sum(c[0] for c in comp.values()):.6f} area={sum(c[1] for c in comp.values()):.4f} "
+            + " ".join(f"[v={c[0]:.4g} a={c[1]:.4g} t={c[2]}]" for c in parts))
+
+
 def bisect_diagnosis(mid, csg_text, work, args, scad_cwd, scad_env, sanitize_roots):
     """Diagnosis only: find the lowest .csg nodes where g3 and OpenSCAD disagree. Prints node names and numbers."""
     tree = []
@@ -548,7 +607,7 @@ def bisect_diagnosis(mid, csg_text, work, args, scad_cwd, scad_env, sanitize_roo
         d = work / f"bisect_{budget[0]}"
         d.mkdir(parents=True, exist_ok=True)
         sub = to_source(node)
-        csg, ref, out = d / "n.csg", d / "ref.off", d / "g3.g3mesh"
+        csg, ref, out = d / "n.csg", d / "ref.off", d / "g3.obj"
         csg.write_text(sub, encoding="utf-8")
         ok = run_openscad(args.openscad, ["--backend=Manifold", "-o", str(ref), str(csg)],
                           args.timeout, cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots)[0]
@@ -563,6 +622,9 @@ def bisect_diagnosis(mid, csg_text, work, args, scad_cwd, scad_env, sanitize_roo
         except Exception:
             ev = {}
         cmp_ = ev.get("comparison") or {}
+        for label, m in (("g3", out), ("ref", ref)):
+            if has_nonempty_file(m):
+                print(f"BISECT STATS {mid} {node[1]}#{budget[0]} {label} {mesh_stats(m)}", flush=True)
         return ev.get("status"), cmp_.get("volume_rel_diff"), cmp_.get("hausdorff_upper"), ok, ev.get("triangles"), ev.get("volume")
 
     def visit(node, to_source, path):
@@ -576,6 +638,9 @@ def bisect_diagnosis(mid, csg_text, work, args, scad_cwd, scad_env, sanitize_roo
             for k, child in enumerate(node[4]):
                 visit(child, to_source, f"{path}.{k}")
 
+    if len(tree) > 1:
+        source = tree[0][1]
+        visit(("", "union", "()", True, [r for r, _ in tree]), source, "all")
     for k, (root, to_source) in enumerate(tree):
         visit(root, to_source, str(k))
 
