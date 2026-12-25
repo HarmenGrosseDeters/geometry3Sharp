@@ -695,9 +695,10 @@ namespace g3
                 // result in loop potentially being broken. bad!
                 Index4i einfo = Mesh.GetEdge(eid);
                 int c = IndexUtil.find_tri_other_vtx(keep, discard, Mesh.GetTriangle(einfo.c));
-                int d = IndexUtil.find_tri_other_vtx(keep, discard, Mesh.GetTriangle(einfo.d));
+                // (an edge on the border of the mesh has no second triangle)
+                int d = einfo.d == DMesh3.InvalidID ? DMesh3.InvalidID : IndexUtil.find_tri_other_vtx(keep, discard, Mesh.GetTriangle(einfo.d));
                 int ec = Mesh.FindEdge(discard, c);
-                int ed = Mesh.FindEdge(discard, d);
+                int ed = d == DMesh3.InvalidID ? DMesh3.InvalidID : Mesh.FindEdge(discard, d);
                 if (OnCutEdges.Contains(ec) || OnCutEdges.Contains(ed)) {
                     remaining_edges.Add(eid);
                     continue;

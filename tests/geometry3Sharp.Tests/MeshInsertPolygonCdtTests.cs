@@ -96,6 +96,22 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(Side(t), mesh.GetTriangleGroup(t));
         }
 
+        // a whole side of the ring on the border of the mesh: Simplify() asked for the second triangle of a border edge
+        [Theory]
+        [InlineData(true, -5, 5)]
+        [InlineData(false, -5, 5)]
+        [InlineData(true, -2.3, 1.7)]
+        public void RingSideOnTheMeshBorder_IsCut(bool simplify, double x0, double x1)
+        {
+            DMesh3 mesh = Grid(10, 6);
+            var insert = Insertion(mesh, Ring(x0, -5, x1, -5, x1, 1.3, x0, 1.3));
+            insert.SimplifyInsertion = simplify;
+            Assert.True(insert.Insert());
+            Assert.Equal((x1 - x0) * 6.3, Area(mesh, insert.InteriorTriangles), 5);
+            Assert.True(mesh.CheckValidity(false, FailMode.ReturnOnly));
+            AssertLoopsAreEdges(insert);
+        }
+
         [Fact]
         public void TrianglesAwayFromTheRings_KeepTheirIds()
         {
