@@ -389,12 +389,6 @@ namespace gs
                     q.TriangleBaryCoords.y, q.TriangleBaryCoords.z) : d;
             }
 
-            int add_point(Vector3d p)
-            {
-                double d, u; int t; Vector3d c;
-                query(p, out d, out t, out c, out u);
-                return add_point(p, d, t, c, 0, u);
-            }
             int add_point(Vector3d p, double d, int t, Vector3d c, double o, double u)
             {
                 pos.Add(p); dist.Add(d); up.Add(u); near.Add(t); closest.Add(c); off.Add(o);

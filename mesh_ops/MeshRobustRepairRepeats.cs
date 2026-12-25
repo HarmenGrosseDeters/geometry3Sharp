@@ -218,7 +218,7 @@ namespace gs
         }
 
         // are there two triangles with the same key (an order-free hash of the corner positions)? Almost every mesh has none and ends here
-        static bool HasEqualKeys(DMesh3 mesh)
+        internal static bool HasEqualKeys(DMesh3 mesh)
         {
             var h = new ulong[mesh.MaxVertexID];
             foreach (int vid in mesh.VertexIndices()) {
@@ -248,7 +248,7 @@ namespace gs
         }
 
         // (+ 0.0: -0.0 and 0.0 are one position)
-        static Vector3d Position(DMesh3 mesh, int vid)
+        internal static Vector3d Position(DMesh3 mesh, int vid)
         {
             Vector3d p = mesh.GetVertex(vid);
             return new Vector3d(p.x + 0.0, p.y + 0.0, p.z + 0.0);
@@ -260,13 +260,13 @@ namespace gs
             return (nbr.a >= 0 ? 1 : 0) + (nbr.b >= 0 ? 1 : 0) + (nbr.c >= 0 ? 1 : 0);
         }
 
-        static Index2i Edge(Index3i sorted, int j)
+        internal static Index2i Edge(Index3i sorted, int j)
         {
             return j == 0 ? new Index2i(sorted.a, sorted.b) : j == 1 ? new Index2i(sorted.b, sorted.c) : new Index2i(sorted.a, sorted.c);
         }
 
         // the corners in ascending order; even: a rotation of (a, b, c)
-        static Index3i Sorted(int a, int b, int c, out bool even)
+        internal static Index3i Sorted(int a, int b, int c, out bool even)
         {
             even = true;
             if (a > b) { int x = a; a = b; b = x; even = !even; }

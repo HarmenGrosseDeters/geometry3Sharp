@@ -4,7 +4,7 @@ using System;
 namespace g3
 {
     /// <summary>
-    /// Certified upper bounds for TriangleDeviationBounds in its certified mode (MeshHausdorffDistance.CertifiedUpper, #742): never
+    /// Certified upper bounds for TriangleDeviationBounds in its certified mode (MeshHausdorffDistance.CertifiedUpper): never
     /// below the exact value, rounding included. In the normal double range each hot bound uses a range-guarded hardware-double fast
     /// path with static forward error bounds (CTB-1..CTB-4 in tools/ErrorBoundAudit/bounds.py), falling back outside that range to an
     /// outward-rounded (ExactInterval) evaluation or a single rounded operation followed by one step up; a NaN anywhere gives

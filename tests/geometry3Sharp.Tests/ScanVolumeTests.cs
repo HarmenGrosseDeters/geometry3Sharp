@@ -174,7 +174,7 @@ namespace geometry3Sharp.Tests
             DMesh3 open = ScanVolume.DualContour(scan, w, 0.15, out double gapOpen, fillGaps: false);
             Assert.InRange(gapFilled, 32 * 32 - 4 * 4 * 8, 32 * 32 + 4 * 4 * 8);   // the patch edge is not cell aligned: 8 x 8 cells plus or minus one row
             Assert.Equal(gapFilled, gapOpen);
-            Assert.NotNull(ScanVolume.HeightLookup(filled, w)(mid.x, mid.y));
+            Assert.NotNull(ScanVolume.HeightLookup(filled)(mid.x, mid.y));
             Assert.NotNull(open);   // without the fill the library may or may not bridge a gap, depending on the cells around it (the real 500 m window left one uncovered): only the reported area is certain
             ScanVolume.HeightFieldVolume(filled, 0, out _, out int flipped);
             Assert.Equal(0, flipped);
@@ -199,8 +199,8 @@ namespace geometry3Sharp.Tests
             DMesh3 filled = ScanVolume.DualContour(scan, w, 0.15, out double gap);
             DMesh3 open = ScanVolume.DualContour(scan, w, 0.15, out double gapOpen, fillGaps: false);
             Assert.Equal(24 * 128, gap, 1e-9); Assert.Equal(gap, gapOpen);
-            Assert.NotNull(ScanVolume.HeightLookup(filled, w)(E0 + 8, N0 + 64));
-            Assert.Null(ScanVolume.HeightLookup(open, w)(E0 + 8, N0 + 64));
+            Assert.NotNull(ScanVolume.HeightLookup(filled)(E0 + 8, N0 + 64));
+            Assert.Null(ScanVolume.HeightLookup(open)(E0 + 8, N0 + 64));
         }
 
         [Fact]

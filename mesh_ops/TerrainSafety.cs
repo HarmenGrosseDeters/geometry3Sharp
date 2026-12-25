@@ -277,7 +277,7 @@ namespace gs
     ///     safe side). The lines are the border of the region within the distance: where the distance runs
     ///     along terrain edges (sources on grid lines, a distance of whole cells) a terrain point exactly at
     ///     the distance counts as outside, so an edge between two parts within the distance (two sources
-    ///     2 x SafetyDistance apart) is a line, and an edge that the region only touches from outside is not (#1793).
+    ///     2 x SafetyDistance apart) is a line, and an edge that the region only touches from outside is not.
     ///   - AlongSurface: the geodesic distance along the terrain (heat method), on the band within
     ///     3 x SafetyDistance of the sources, cut out and remeshed to EdgeLength (default SafetyDistance / 8)
     ///     with its boundary and break lines kept; RemeshedTerrain and Geodesic.Distance give the distance
@@ -311,7 +311,7 @@ namespace gs
     ///     means that no line exists and nothing was certified: check Lines.
     ///
     /// DistanceGuaranteed says in one flag whether Success comes with the distance guarantee of the mode: true for Horizontal, for Guaranteed
-    /// if Certified, never for AlongSurface (#1833).
+    /// if Certified, never for AlongSurface.
     ///
     /// NoData and outliers: an edge near the sources (within the reach of the mode) with an end at NoDataValue, or
     /// steeper than MaxTerrainSlope, makes Compute fail with Status NoDataVertex or OutlierVertex and the vertices in
@@ -355,7 +355,7 @@ namespace gs
             TooLarge,
             /// <summary>
             /// Guaranteed with RequireCertified: a line point is not certified. Also, whatever RequireCertified says, a line inside SafetyDistance
-            /// (MinLineDistance below it, an internal error: the refinement rules it out, #2037); the lines are kept for inspection
+            /// (MinLineDistance below it, an internal error: the refinement rules it out); the lines are kept for inspection
             /// </summary>
             NotCertified,
             /// <summary> AlongSurface: the geodesic distance failed; also after an exception in Compute </summary>
@@ -400,7 +400,7 @@ namespace gs
         /// only the edge length limit of SafetyDistance); Guaranteed: the line is drawn this much outside.
         /// An absolute length in the units of the terrain (the default 0.01 is 1 cm for a terrain in metres), not relative to
         /// SafetyDistance: for data in other units or at another scale set it (eg at 2^-10 of metres with the default, a Guaranteed line
-        /// is drawn about 6 SafetyDistances away, #1786), or use TolerancesRelativeToSafetyDistance
+        /// is drawn about 6 SafetyDistances away), or use TolerancesRelativeToSafetyDistance
         /// </summary>
         public double Tolerance = 0.01;
         /// <summary>
@@ -411,7 +411,7 @@ namespace gs
         /// </summary>
         public double ExcessTolerance = 0.2;
         /// <summary>
-        /// Opt-in (#1786): Tolerance and ExcessTolerance are taken relative to SafetyDistance, as SafetyDistance / 500 and
+        /// Opt-in: Tolerance and ExcessTolerance are taken relative to SafetyDistance, as SafetyDistance / 500 and
         /// SafetyDistance / 25 (at a SafetyDistance of 5 the defaults 0.01 and 0.2), and the two fields are not read. The lines then
         /// scale with the input: the same result in metres, millimetres or at any power-of-two scale. Off by default: the absolute
         /// fields apply. UsedTolerance and UsedExcessTolerance give the values of the last Compute.
@@ -487,9 +487,9 @@ namespace gs
         public DMesh3 RefinedTerrain;
         /// <summary>
         /// AlongSurface: the band around the sources, remeshed to EdgeLength, on which Geodesic is computed. The remesh refuses collapses that
-        /// leave a flat triangle (#1898), so it has no triangle of zero area on the inputs tested (PolyhedralGeodesicDistance accepts it); a model
+        /// leave a flat triangle, so it has no triangle of zero area on the inputs tested (PolyhedralGeodesicDistance accepts it); a model
         /// of millimetre cells far from the origin (coordinates of 5.7e6) can still keep a zero-length interior edge with two zero-area
-        /// triangles on it (#1921)
+        /// triangles on it
         /// </summary>
         public DMesh3 RemeshedTerrain;
         public MeshGeodesicDistance Geodesic;
@@ -515,7 +515,7 @@ namespace gs
         /// The lines keep the distance, certified, as far as the mode promises it: true after a successful Compute in Horizontal mode (at most Tolerance inside
         /// SafetyDistance) and in Guaranteed mode only if Certified (at least SafetyDistance, at most ExcessTolerance beyond it); false in AlongSurface
         /// mode always (no distance guarantee: a measurement by MeasureAlongSurface is not a certificate, so it does not set it) and after a Compute
-        /// that returned false. Success alone does not say it (#1833); with no lines (sources off the terrain, a distance beyond it) it is true
+        /// that returned false. Success alone does not say it; with no lines (sources off the terrain, a distance beyond it) it is true
         /// in Horizontal mode and, as Certified, in Guaranteed mode: there is nothing that could be wrong
         /// </summary>
         public bool DistanceGuaranteed;
@@ -535,7 +535,7 @@ namespace gs
         /// <summary>
         /// AlongSurface with MeasureAlongSurface: true if the measurement ran to the end for every line point. False if it was
         /// off, or failed: a source point could not be inserted, the distance computation stopped (eg WindowLimit, degenerate
-        /// triangles in the band, #1898), or a line point lies off the band or was not reached. Then MinLineGeodesic is NaN and
+        /// triangles in the band), or a line point lies off the band or was not reached. Then MinLineGeodesic is NaN and
         /// LinePointsBelowSafetyDistance means nothing: read them only when this is true
         /// </summary>
         public bool AlongSurfaceMeasured;

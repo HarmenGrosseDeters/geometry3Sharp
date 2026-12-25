@@ -9,7 +9,7 @@ namespace gs
     /// A copy of a mesh with a numbering that depends only on its geometry: compact ids, vertices in lexicographic (x, y, z) order
     /// (ties by the old id), triangles rotated to start at their smallest id (orientation kept) and sorted by their ids. Two meshes that
     /// differ only in vertex or triangle ids give the same copy bit for bit (when no two vertices share a position). Used where an
-    /// algorithm is chaotic in the id order (the alpha wrap's carving) and the result must not depend on it (#2442).
+    /// algorithm is chaotic in the id order (the alpha wrap's carving) and the result must not depend on it.
     /// </summary>
     internal static class MeshCanonicalOrder
     {

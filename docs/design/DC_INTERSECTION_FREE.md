@@ -25,6 +25,7 @@ the alpha wrap (lever 6 variant B) and so tet meshing stage 1.
   point, the ring centroid at refinement transitions, finally the cell centre or crossing centroid). It reports
   `SelfIntersectionsFound / Left` and `SelfIntersectionFree`. It is a check after the fact with a heuristic repair: no
   argument that 10 rounds suffice, and it moves sharp vertices.
+  The tree of all triangles is built once (#2429). Later rounds ask it for the triangles that stay and a small tree for those at moved vertices; above 10 % of the triangles it is built again.
 
 ## 2. Upper bound (measured, `benchmarks/DualContouringIntersections`)
 

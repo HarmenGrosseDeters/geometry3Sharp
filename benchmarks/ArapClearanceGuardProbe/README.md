@@ -1,6 +1,6 @@
 # ArapClearanceGuardProbe
 
-Spike of research track 4 ([note](../../docs/research/ARAP_CLEARANCE_GUARD_SPIKE_2026-12.md), not library code). Compares, for an ARAP drag of K frames,
+Spike of research track 4 ([note](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ARAP_CLEARANCE_GUARD_SPIKE_2026-12.md), not library code). Compares, for an ARAP drag of K frames,
 "solve, then `MeshSweepCollision` (serial) per frame" with a per-vertex clearance bound (the displacement lemma) that certifies a frame without a sweep,
 falling back to the sweep when a vertex used up its bound. The ARAP path is the same for both, so the final positions are identical by construction.
 

@@ -45,10 +45,6 @@ namespace g3
 		}
 
 
-		bool HasHoles {
-			get { return Holes.Count > 0; }
-		}
-
 		public ReadOnlyCollection<IParametricCurve2d> Holes {
 			get { return holes.AsReadOnly(); }
 		}

@@ -1,7 +1,7 @@
 # Design note: a canonical slope envelope, independent of the construction
 
 Status: **stage 1 done, stage 2 (b) done, (c) not started (2026-11-24); the owner's decision (b) of 2026-11-24.** Branch `terrain/slope-envelope-canonical`.
-Context: [roadmap/terrain.md](../roadmap/terrain.md) ("Slope envelope construction"), [TERRAIN_1C_PLAN.md](TERRAIN_1C_PLAN.md)
+Context: [roadmap/terrain.md](../roadmap/terrain.md) ("Slope envelope construction"), [TERRAIN_1C_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_1C_PLAN.md)
 section 9 (randomized insertion order with a canonical result), the earlier prototype
 [`claude/terrain-envelope-dc`](https://github.com/HarmenGrosseDeters/geometry3Sharp/tree/claude/terrain-envelope-dc)
 (`TERRAIN_SLOPE_ENVELOPE_DC.md` there, not merged).

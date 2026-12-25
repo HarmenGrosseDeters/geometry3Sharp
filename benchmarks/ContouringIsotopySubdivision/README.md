@@ -3,7 +3,7 @@
 Research spike (2026-11-22): a subdivision isotopy certificate for the `DualContouring` output of an implicit function,
 after Plantinga and Vegter (2004 / 2007) and Burr and Byrd (arXiv 2302.04908). Note with the proof sketch, the failure
 cases, the measurements and the options:
-[docs/research/CONTOURING_ISOTOPY_SUBDIVISION_2026-11.md](../../docs/research/CONTOURING_ISOTOPY_SUBDIVISION_2026-11.md).
+[docs/research/CONTOURING_ISOTOPY_SUBDIVISION_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CONTOURING_ISOTOPY_SUBDIVISION_2026-11.md).
 
 A measurement prototype. Public API only, no library change, procedural inputs, paper text only (no code of others).
 

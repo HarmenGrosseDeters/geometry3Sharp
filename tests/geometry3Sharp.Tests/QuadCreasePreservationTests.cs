@@ -126,9 +126,7 @@ namespace geometry3Sharp.Tests
 
         static DMesh3 ExtrudePolygon(Polygon2d poly, double height)
         {
-            var gen = new TriangulatedPolygonGenerator { Polygon = new GeneralPolygon2d(poly), Subdivisions = 2 };
-            gen.Generate();
-            DMesh3 m = gen.MakeDMesh();
+            DMesh3 m = CutPolygonFixture.Mesh(poly, 2);
             var ext = new MeshExtrudeMesh(m) {
                 ExtrudedPositionF = (v, n, id) => v + new Vector3d(0, 0, height),
                 IsPositiveOffset = true

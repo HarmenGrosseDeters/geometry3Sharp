@@ -51,10 +51,13 @@ namespace gs
             bool measureFilled = MeasureFilledSpace;
             bool markLostSurface = MarkLostSurface;
             inputWrapFailed = false;
-            DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface || MeasureFilledSpace || wrapInput == InputWraps.SurfaceFilesAndFailures || wrapInput == InputWraps.GridFilledSpaces ? new DMesh3(Mesh) : null;
+            bool wrapsFilled = wrapInput != InputWraps.None && AlphaWrapFallback, wrapsSurfaces = wrapInput == InputWraps.SurfaceFiles || wrapInput == InputWraps.SurfaceFilesAndFailures;
+            DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface || MeasureFilledSpace || wrapsFilled || wrapInput == InputWraps.SurfaceFilesAndFailures ? new DMesh3(Mesh) : null;
+            if (given == null && markLostSurface)
+                given = new DMesh3(Mesh);
             // (before any repair. A finished wrap is complete, as after the attempts below)
-            bool wrapped = (wrapInput == InputWraps.SurfaceFiles || wrapInput == InputWraps.SurfaceFilesAndFailures) && wrap_surface_input();
-            if (wrapInput != InputWraps.None && wrapped == false && CancelF())
+            bool wrapped = wrapsSurfaces && wrap_surface_input();
+            if (wrapsSurfaces && wrapped == false && CancelF())
                 return false;
             double solidShare = SurfaceInputSolidShare;
             try {
@@ -75,16 +78,19 @@ namespace gs
             if (wrapped == false && wrapInput == InputWraps.SurfaceFilesAndFailures && wrap_failed_input(given, ok))
                 ok = true;
             double filledShare = double.NaN;
-            if (ok && wrapped == false && (wrapInput == InputWraps.SurfaceFilesAndFailures || wrapInput == InputWraps.GridFilledSpaces))
+            if (ok && wrapped == false && wrapsFilled)
                 wrap_filled_space(given, out filledShare);
             if (ExactKeptOnLoss && filledOpenSpace)
                 ResultLosses |= Losses.OpenSpaceFilled;
+            // (a wrap of the file as given has the mark already)
+            if (ok && markLostSurface && (ResultLosses & Losses.ThickenedSurface) == 0 && (ResultPath == ResultPaths.Solidify || ResultPath == ResultPaths.AlphaWrap) && CancelF() == false)
+                mark_thickened_surface(given);
             if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
                 AddedSurfaceShare = added_surface_share(given, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength);
                 end_phase("added_surface");
             }
             if (measureFilled && ResultPath != ResultPaths.None && CancelF() == false) {
-                FilledSpaceShare = double.IsNaN(filledShare) ? filled_space_share(given, Mesh) : filledShare;
+                FilledSpaceShare = double.IsNaN(filledShare) ? filled_space_share(given, Mesh, grid_cell()) : filledShare;
             }
             return ok;
         }

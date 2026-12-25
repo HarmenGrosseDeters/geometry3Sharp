@@ -9,7 +9,7 @@ namespace g3
     ///
     /// The line is given by two double points o and p (a segment's line: LineCrossing, ClosedCrossing, RayHitClosed,
     /// RayHitPerturbed), or by a point o and an exact direction d (a ray: the *Direction methods with
-    /// LineDirection(origin, direction), the line o + t d of the supplied direction, #1672; the point o + d need not be
+    /// LineDirection(origin, direction), the line o + t d of the supplied direction; the point o + d need not be
     /// a double, and the second point SecondPoint rounds it). The line meets the triangle (a, b, c) iff the three edge
     /// signs Orient3d(o, p, a, b), (o, p, b, c), (o, p, c, a) (for a direction: det[d, a - o, b - o], ...,
     /// ExactPredicates.Orient3dDirection) do not have opposite signs (Plücker coordinates); all three are 0 iff the
@@ -49,7 +49,7 @@ namespace g3
         /// rounding of the subnormal sum differs from SSE2: docs/design/DETERMINISM_PROOF.md 5.3). Returns origin if
         /// the direction is 0 or a value is not finite (no hits then), and, as a last case, if p overflows (an origin
         /// within a factor 2 of double.MaxValue with the direction ahead of it). The ray queries no longer use it (they
-        /// decide on the exact direction, LineDirection, #1672); it stays for the point-form callers (tools, tests).
+        /// decide on the exact direction, LineDirection); it stays for the point-form callers (tools, tests).
         /// </summary>
         public static Vector3d SecondPoint(Vector3d origin, Vector3d direction)
         {

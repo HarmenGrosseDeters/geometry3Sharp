@@ -5,13 +5,13 @@ Dead ends and traps that the code does not show, for [REDUCER_REMESHER_ALGORITHM
 ## Dead ends
 
 - **Faster queue build** (Reducer): computing, scaling, sorting and inserting take about equal shares, so no one of them is worth tuning.
-- **Parallel top-K pre-certification for `MaxDeviation`** ([REDUCER_SPECULATIVE_CERTIFICATION.md](REDUCER_SPECULATIVE_CERTIFICATION.md)): built, slower, dropped.
+- **Parallel top-K pre-certification for `MaxDeviation`** ([REDUCER_SPECULATIVE_CERTIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_SPECULATIVE_CERTIFICATION.md)): built, slower, dropped.
 - **A candidate-pair filter for the guarded remesh**: no class of pairs was at least 30 % of the work.
 - **A guard against projecting onto the opposite side of a gap**: that was not the cause of filled gaps; collapses and smoothing were.
 - **`PreventTargetNormalFlips` against rim folds** (#2404): the fold count fell, but it measured the guard's own rule, and crossings barely changed.
 - **A guard at a split that looked only at normals**: no effect; the flat-ring test replaced it.
 - **Keeping the guard region across passes**: slower, the crossings appear at new places.
-- **Levers already tried or set aside**: `ScaleAwareCorners` (#2286), crease resampling ([REMESHER_CREASE_SLIVERS.md](REMESHER_CREASE_SLIVERS.md)), sliver overshoot ([REMESH_SLIVER_OVERSHOOT.md](REMESH_SLIVER_OVERSHOOT.md)), neighbour lists for the guard (#2669).
+- **Levers already tried or set aside**: `ScaleAwareCorners` (#2286), crease resampling ([REMESHER_CREASE_SLIVERS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESHER_CREASE_SLIVERS.md)), sliver overshoot ([REMESH_SLIVER_OVERSHOOT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESH_SLIVER_OVERSHOOT.md)), neighbour lists for the guard (#2669).
 
 ## Traps
 

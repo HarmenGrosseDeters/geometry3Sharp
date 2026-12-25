@@ -265,25 +265,6 @@ namespace g3
             ReleaseSlot(Math.Min(f1s, f2s));
         }
 
-        /// <summary>
-        /// Computes the exact Delaunay retriangulation of the star polygon of made vertex <paramref name="p"/> without
-        /// modifying the triangulation, passes the replacement triangles to <paramref name="accept"/>,
-        /// and commits the deletion only if <paramref name="accept"/> returns <c>true</c>.
-        /// <para>Arguments passed to <paramref name="accept"/>:
-        /// <c>tV</c> (<c>3*m</c> CCW vertex ids), <c>tH</c> (<c>3*m</c> local twin half-edges; <c>&lt; 0</c> encodes
-        /// polygon boundary edge <c>b = -tH[e] - 1</c>), <c>outer</c> (outside half-edge per boundary edge, <c>m + 2</c> entries
-        /// of an array that may be longer), <c>outerSeg</c> (constraint id per boundary edge), <c>m</c> (triangle count), <c>tag</c>
-        /// (star tag). The arrays are buffers of the kernel: valid only during the call.</para>
-        /// </summary>
-        internal bool DeleteVertexIf(int p, Func<int[], int[], int[], int[], int, int, bool> accept, int maxDegree = int.MaxValue)
-        {
-            var s = ownDeletionScratch;
-            if (!PrepareDeletion(p, maxDegree, s)) return false;
-            if (!accept(s.TV, s.TH, s.Outer, s.OuterSeg, s.M, s.Tag)) return false;
-            CommitDeletion(p, s);
-            return true;
-        }
-
         bool IsEar(List<int> ring, int[] next, int ia, int ib, int ic)
         {
             int a = ring[ia], b = ring[ib], c = ring[ic];

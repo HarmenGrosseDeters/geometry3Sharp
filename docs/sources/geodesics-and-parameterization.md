@@ -6,7 +6,7 @@ Back to [Sources Index](../SOURCES.md) · [sources/README.md](README.md)
 
 ## Certified exact geodesic distance (`ExactMeshGeodesicDistance`, internal test oracle)
 
-Implemented from the papers and the own claims of [docs/design/GEODESICS.md](../design/GEODESICS.md) (Appendix A); no code
+Implemented from the papers and the own claims of [docs/design/GEODESICS_PROOFS.md](../design/GEODESICS_PROOFS.md); no code
 taken over (Kirsanov's `geodesic`, geometry-central, CGAL were not read for this class; Kirsanov's code was read and ported later for the second attempt below).
 
 | Part | Source |
@@ -22,14 +22,14 @@ taken over (Kirsanov's `geodesic`, geometry-central, CGAL were not read for this
 
 ## Polyhedral geodesic distance in plain doubles (`PolyhedralGeodesicDistance`, public, uncertified)
 
-Implemented from the papers and the own claims of [docs/design/GEODESICS.md](../design/GEODESICS.md) (section 6e, Appendix A.6 and
+Implemented from the papers and the own claims of [GEODESICS_PROOFS.md](../design/GEODESICS_PROOFS.md) (Appendix A.6 and
 A.7); no code taken over. No ICH (Xin and Wang) and no VTP filter is used; the certified oracle is the test reference.
 
 | Part | Source |
 |---|---|
 | Window propagation, pseudo-sources, the priority queue by window distance | J. S. B. Mitchell, D. M. Mount, C. H. Papadimitriou, *The discrete geodesic problem*, SIAM J. Comput. 16(4), 1987; V. Surazhsky, T. Surazhsky, D. Kirsanov, S. J. Gortler, H. Hoppe, *Fast exact and approximate geodesics on meshes*, ACM TOG 24(3), 2005 (as for the oracle above) |
 | The accumulated error of a window and merging of windows of one source within a tolerance | Surazhsky et al. 2005 (approximate variant), restated in own terms (A.7) |
-| The per-hop position model (`HopError`, the emission's and the collapse's position errors, the placement of a vertex by `Place`; GEODESICS.md A.10, #1965) | N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002 (the standard model, gamma_n, 2.2 and 3.1); C. F. Dunkl, K. S. Williams, *A simple norm inequality*, Amer. Math. Monthly 71(1), 53-54, 1964 (|x/|x| - y/|y|| <= 4 |x - y| / (|x| + |y|) in a normed space; the constant 2 in an inner-product space, as used, is the standard sharpening, checked against exact arithmetic in `PolyhedralGeodesicBoundTests`). The derivation is own |
+| The per-hop position model (`HopError`, the emission's and the collapse's position errors, the placement of a vertex by `Place`; GEODESICS_PROOFS.md A.10, #1965) | N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002 (the standard model, gamma_n, 2.2 and 3.1); C. F. Dunkl, K. S. Williams, *A simple norm inequality*, Amer. Math. Monthly 71(1), 53-54, 1964 (|x/|x| - y/|y|| <= 4 |x - y| / (|x| + |y|) in a normed space; the constant 2 in an inner-product space, as used, is the standard sharpening, checked against exact arithmetic in `PolyhedralGeodesicBoundTests`). The derivation is own |
 | Exactly flat vertices emit nothing; the ray through them is carried by the closed clips; the straight-fold and coplanar-fan test | own (A.5, A.6; the test is the oracle's `IsExactlyFlat`) |
 | Realisability and coverage of the windows, the margins, snapping of a clip end to a vertex, the pruning with errors | own (A.7) |
 | Exact subtraction of the local frame origin when an axis is within a factor of two (#2134) | P. H. Sterbenz, *Floating-Point Computation*, Prentice-Hall, 1974, p. 138 (Sterbenz's lemma). The choice of frame and the edge-side index that groups the existing dominance checks are repository implementations |
@@ -41,7 +41,7 @@ A.7); no code taken over. No ICH (Xin and Wang) and no VTP filter is used; the c
 | Part | Source |
 |---|---|
 | The candidate (`mesh_ops/PolyhedralGeodesicMmp.cs`): interval lists on the edges in about 106 bits | Ported and changed: D. Kirsanov, *Exact geodesic for triangular meshes*, MIT License, Copyright (C) 2008 Danil Kirsanov, files `geodesic_algorithm_exact.h` and `geodesic_algorithm_exact_elements.h` as distributed with [pygeodesic 0.1.11](https://github.com/mhogg/pygeodesic) (notice in the file and in `THIRD-PARTY-NOTICES.txt`); method: MMP 1987, Surazhsky et al. 2005 |
-| The two bounds that prove it (`mesh_ops/PolyhedralGeodesicCheck.cs`), the closed form of the largest violation in a triangle | own ([GEODESICS.md A.13](../design/GEODESICS.md#a13-a-second-attempt-with-proven-bounds-3387)); two web searches on 2026-12-22 found no earlier description of such a check for polyhedral distances |
+| The two bounds that prove it (`mesh_ops/PolyhedralGeodesicCheck.cs`), the closed form of the largest violation in a triangle | own ([GEODESICS_PROOFS.md A.13](../design/GEODESICS_PROOFS.md#a13-a-second-attempt-with-proven-bounds-3387)); two web searches on 2026-12-22 found no earlier description of such a check for polyhedral distances |
 
 ## Intrinsic triangulations and geodesics (`IntrinsicTriangulation`, `VectorHeatMethod`, `MeshGeodesicDistance`)
 
@@ -60,9 +60,9 @@ Implemented from the papers, no code taken over (geometry-central, MIT, was not 
 | Off-centres: a triangle below the angle bound is split on the perpendicular bisector of its shortest edge pq, where the triangle of pq and the new point has the bound at the point (|pq| cot(theta/2) / 2 from the midpoint), or at its circumcentre if that is closer (`QualityMesh2.Refiner.OffCentre`) | A. Üngör, *Off-centers: A New Type of Steiner Points for Computing Size-Optimal Quality-Guaranteed Delaunay Triangulations*, LATIN 2004 |
 | Grading in `QualityMesh2` with an angle bound: the split point of a triangle bad by its angle chosen among candidates in the petal of its shortest edge (the circumcentres of nearby triangles inside it and seven points of its arc, `QualityMesh2.Refiner.PetalCandidates`; step 1's points on the bisector behind a switch) by the bad triangles it removes and creates, never with a smaller insertion radius than the off-centre or circumcentre (`QualityMesh2.Refiner.BestCandidate`); bad triangles split worst first (`TriangleQueue`, own) | H. Erten, A. Üngör, *Triangulations with Locally Optimal Steiner Points*, Eurographics Symposium on Geometry Processing 2007 (read 2026-11-04; the journal version, SIAM J. Sci. Comput. 2009, not read): the idea of choosing among points and the petal (Algorithm 1); the arc's rational parametrisation, the score and the floor own (`docs/design/MESHING2D_GRADING.md` 4.3) |
 | The Meshing2 oracle's fast path (test tool, `benchmarks/Meshing2Benchmark/Oracle`): a checker independent of and simpler than the mesher, its indexes and filters each with an equivalence argument and a check against the full scan (`docs/design/MESHING2D_FAST_ORACLE.md`). Source coverage reuses the existing tube boxes and BoxGrid, with a bounded query and exact scan fallback; diagnostics and full-report controls are in `benchmarks/OracleSourcePilot` | R. M. McConnell, K. Mehlhorn, S. Näher, P. Schweitzer, *Certifying algorithms*, Computer Science Review 2011 (the approach; the checks are own work) |
-| Integer coordinates for a robust common subdivision: normal coordinates and roundabouts, their update on an edge flip (eqs. 3, 4) and on the split of an edge on an input edge (eq. 6, used for boundary edges), tracing the input edges by integer comparisons (algorithm 1), positions by unfolding. `IntrinsicTriangulation.EnableIntegerCoordinates` (`mesh_ops/IntrinsicIntegerCoordinates.cs`), implemented from the paper's text (arXiv:2106.00220v1), no code read; insertion into faces is not implemented in the library (study prototype in `benchmarks/IntrinsicIntegerCoordinates`, see `docs/research/INTRINSIC_INTEGER_COORDINATES_2026-11.md`) | M. Gillespie, N. Sharp, K. Crane, *Integer Coordinates for Intrinsic Geometry Processing*, ACM TOG (SIGGRAPH Asia) 2021 |
+| Integer coordinates for a robust common subdivision: normal coordinates and roundabouts, their update on an edge flip (eqs. 3, 4) and on the split of an edge on an input edge (eq. 6, used for boundary edges), tracing the input edges by integer comparisons (algorithm 1), positions by unfolding. `IntrinsicTriangulation.EnableIntegerCoordinates` (`mesh_ops/IntrinsicIntegerCoordinates.cs`), implemented from the paper's text (arXiv:2106.00220v1), no code read; insertion into faces is not implemented in the library (study prototype in `benchmarks/IntrinsicIntegerCoordinates`, see [`docs/research/INTRINSIC_INTEGER_COORDINATES_2026-11.md`](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/INTRINSIC_INTEGER_COORDINATES_2026-11.md)) | M. Gillespie, N. Sharp, K. Crane, *Integer Coordinates for Intrinsic Geometry Processing*, ACM TOG (SIGGRAPH Asia) 2021 |
 | Intrinsic Delaunay triangulations, non-negative cotan weights, flip algorithm | A. I. Bobenko, B. A. Springborn, *A Discrete Laplace-Beltrami Operator for Simplicial Surfaces*, Discrete & Computational Geometry 2007; C. Indermitte, T. M. Liebling, M. Troyanov, H. Clémençon, *Voronoi diagrams on piecewise flat surfaces and an application to biological growth*, Theoretical Computer Science 2001 (termination of the flips) |
-| Scalar cotangent Laplacian oracle of the curvature study (`IntrinsicTriangulation.CotanLaplacian`): the stiffness matrix as a discrete Dirichlet pairing, and its difference from barycentric-mass pointwise estimates ([research/CURVATURE_CONVERGENCE_ORACLES.md](../research/CURVATURE_CONVERGENCE_ORACLES.md)) | M. Wardetzky, [*Convergence of the Cotangent Formula: An Overview*](https://ddg.math.uni-goettingen.de/pub/convergence_cotan.pdf), §§2-3 (paper text only) |
+| Scalar cotangent Laplacian oracle of the curvature study (`IntrinsicTriangulation.CotanLaplacian`): the stiffness matrix as a discrete Dirichlet pairing, and its difference from barycentric-mass pointwise estimates ([research/CURVATURE_CONVERGENCE_ORACLES.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CURVATURE_CONVERGENCE_ORACLES.md)) | M. Wardetzky, [*Convergence of the Cotangent Formula: An Overview*](https://ddg.math.uni-goettingen.de/pub/convergence_cotan.pdf), §§2-3 (paper text only) |
 | Intrinsic mollification of degenerate triangles | N. Sharp, K. Crane, *A Laplacian for Nonmanifold Triangle Meshes*, Computer Graphics Forum (SGP) 2020 |
 | Heat method for geodesic distance (also on the intrinsic triangulation). The cube-sphere distance oracle uses §4.2 and Fig. 19 of the 2013 paper. | K. Crane, C. Weischedel, M. Wardetzky, [*Geodesics in Heat*](https://arxiv.org/abs/1204.6216), ACM TOG 2013; *The Heat Method for Distance Computation*, CACM 2017 |
 | Vector heat method: connection Laplacian, parallel transport, scalar extension, log map | N. Sharp, Y. Soliman, K. Crane, [*The Vector Heat Method*](https://arxiv.org/abs/1805.09170), ACM TOG 2019 (§7.3 and Fig. 13 motivate the parallel-transport oracle) |
@@ -155,7 +155,7 @@ The solvers (`solvers/`, including `CholeskyNestedDissection`) have no Stryker m
 
 ### Preconditioner prototypes (`benchmarks/MultiscaleCholeskyProbe`, not in the library)
 
-Research probe of the spike [MULTISCALE_SPARSE_CHOLESKY_2026-11.md](../research/MULTISCALE_SPARSE_CHOLESKY_2026-11.md) (outcome: no build). Implemented from the papers only, no code read or taken over (the reference implementation of the multiscale incomplete Cholesky is GPL v3 and was never opened).
+Research probe of the spike [MULTISCALE_SPARSE_CHOLESKY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/MULTISCALE_SPARSE_CHOLESKY_2026-11.md) (outcome: no build). Implemented from the papers only, no code read or taken over (the reference implementation of the multiscale incomplete Cholesky is GPL v3 and was never opened).
 
 | Part | Source |
 |---|---|
@@ -166,7 +166,7 @@ Research probe of the spike [MULTISCALE_SPARSE_CHOLESKY_2026-11.md](../research/
 
 ## Discrete conformal annulus study
 
-The [annulus study](../research/DISCRETE_CONFORMAL_EQUIVALENCE_STUDY.md) uses the following papers. Its inputs are procedural meshes; the solver is implemented from the papers alone, and no external code was read or used.
+The [annulus study](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/DISCRETE_CONFORMAL_EQUIVALENCE_STUDY.md) uses the following papers. Its inputs are procedural meshes; the solver is implemented from the papers alone, and no external code was read or used.
 
 | Source | Use |
 |---|---|

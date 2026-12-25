@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The chord rule of GEODESICS.md A.11 (#2208): at WindowLimit a reached vertex whose value is at most cEps above the straight distance
+    /// The chord rule of GEODESICS_PROOFS.md A.11 (#2208): at WindowLimit a reached vertex whose value is at most cEps above the straight distance
     /// to the nearest source is kept, also where the keep test fails (thin strips, where the windows' xi grows to the strip's length).
     /// Only the public API here, so the tests also run against the base library (where the strips keep almost nothing).
     /// </summary>

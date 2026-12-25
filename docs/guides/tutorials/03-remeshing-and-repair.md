@@ -135,7 +135,7 @@ DMesh3 robustResult = robust.Mesh;
 
 ### Volumetric Solidify and Snapped Alpha Wrap (`MeshAlphaWrap.SnapToInput`)
 
-When an input cannot be closed by topology repair or resolved exactly — such as `CreateBrokenSoup`, an unwelded open channel with an internal box baffle where `MeshAutoRepair` leaves `151` self-intersecting pairs — `MeshRobustRepair` (`SolidifyResolution = 32`) escalates to `ResultPath = Solidify`, producing a clean closed solid of `714` triangles (`LostOutsideShare = 0.0000`, without a Hausdorff distance bound).
+When an input cannot be closed by topology repair or resolved exactly — such as `CreateBrokenSoup`, an unwelded open channel with an internal box baffle where `MeshAutoRepair` leaves `151` self-intersecting pairs — `MeshRobustRepair` (`SolidifyResolution = 32`) escalates to `ResultPath = Solidify`, producing a clean closed solid of `714` triangles (`LostOutsideShare = 0.0000`, without a Hausdorff distance bound). The grid fills the open channel. The example keeps that result with `WrapInput = None`; by default `MeshRobustRepair` notices the filled space and returns an alpha wrap of the file, in which the channel is open ([repair guide](../repair-and-wrapping.md)).
 
 For inputs where a provably enclosing surface is preferred over volumetric grid contouring, `MeshAlphaWrap` builds a closed manifold wrap strictly outside the input (`1,088` triangles at `Alpha = 0.6579`, `Offset = 0.0658`). Enabling opt-in `SnapToInput = true` projects `79.49%` of vertices onto input faces (`1,088` clean triangles, converged `HausdorffUpper = 1.3559` over the bridged channel, worst angle `0.12` degrees):
 

@@ -266,7 +266,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(r0.AssemblyRobustPath, robustAsmS.ResultPath);
             Assert.Equal("", Invariance.Difference(r0.AssemblyRobustRepair, Invariance.MappedBack(robustAsmS.Mesh, s)));
 
-            var robustSoupS = new MeshRobustRepair(Invariance.Transformed(r0.SoupInput, s)) { SolidifyResolution = 32 };
+            var robustSoupS = new MeshRobustRepair(Invariance.Transformed(r0.SoupInput, s)) { SolidifyResolution = 32, WrapInput = MeshRobustRepair.InputWraps.None };
             Assert.True(robustSoupS.Apply(), robustSoupS.ResultReason);
             Assert.Equal(r0.SoupSolidifyPath, robustSoupS.ResultPath);
             Assert.Equal("", Invariance.Difference(r0.SoupRobustSolidify, Invariance.MappedBack(robustSoupS.Mesh, s)));

@@ -1157,10 +1157,6 @@ namespace g3
                 vertex_edges.Clear(vid);
             vertex_edges.AllocateAt(vid);
         }
-        List<int> vertex_edges_list(int vid)
-        {
-            return new List<int>( vertex_edges.ValueItr(vid) );
-        }
 
 
         void allocate_edge_triangles_list(int eid)
@@ -1170,12 +1166,6 @@ namespace g3
             edge_triangles.AllocateAt(eid);
         }
 
-
-        void set_edge_vertices(int eID, int a, int b) {
-			int i = 2*eID;
-			edges[i] = Math.Min(a,b);
-			edges[i + 1] = Math.Max(a,b);
-		}
 
 		int replace_edge_vertex(int eID, int vOld, int vNew) {
 			int i = 2*eID;

@@ -304,7 +304,9 @@ namespace geometry3Sharp.Tests
             DMesh3 plain = CubeWithFlange(0.001), m = Invariance.Transformed(plain, s);
             MeshOffset one = Run(plain, -1, true, false), o = Run(m, -s.Scale, true, false), serial = Run(m, -s.Scale, true, false, parallel: false);
             Assert.False(o.SurfaceComplete);
-            Assert.True(o.MissingThinPoints > 100);
+            Assert.InRange(o.MissingThinPoints, 0.8 * one.MissingThinPoints, 1.25 * one.MissingThinPoints);
+            // (measured 8,908: a patch is not split further once its centre is a point of the offset surface, up to rounding. Else 30,000 to 530,000)
+            Assert.InRange(one.MissingThinPoints, 101, 15000);
             Assert.InRange(o.MissingThinDistance / s.Scale, one.MissingThinDistance - 0.3, one.MissingThinDistance + 0.3);
             Assert.Equal(o.MissingThinPoints, serial.MissingThinPoints);
             Assert.Equal(BitConverter.DoubleToInt64Bits(o.MissingThinDistance), BitConverter.DoubleToInt64Bits(serial.MissingThinDistance));
