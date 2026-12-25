@@ -2161,5 +2161,36 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.75, r.Bevel.MaxHeight, 12);
             Assert.True(Volume(r.Bevel.Mesh) > 0 && Volume(r.Bevel.Mesh) < Volume(r.FullRoof.Mesh));
         }
+
+        [Fact]
+        public void PathSectionExample_SectionsTerrainSolidAndOpenSheet()
+        {
+            PathSection section = PathSectionExample.Run();
+            Assert.Equal(PathSectionStatus.Ok, section.Status);
+            Assert.Equal(12.0, section.TotalLength, 12);
+            Assert.Equal(3, section.Results.Count);
+
+            // Terrain covers the entire L-shaped path with no gaps.
+            Assert.Equal(MeshPathSectionStatus.Ok, section.Results[0].Status);
+            Assert.Empty(section.Results[0].Gaps);
+            Assert.True(section.Results[0].Segments.Count > 0);
+
+            // Closed solid box spans station [3, 6] on panel 0 only -> 2 gaps [0, 3] and [6, 12], includes vertical walls.
+            Assert.Equal(MeshPathSectionStatus.Ok, section.Results[1].Status);
+            Assert.Equal(2, section.Results[1].Gaps.Count);
+            Assert.Equal(0.0, section.Results[1].Gaps[0].StartStation, 12);
+            Assert.Equal(3.0, section.Results[1].Gaps[0].EndStation, 12);
+            Assert.Equal(6.0, section.Results[1].Gaps[1].StartStation, 12);
+            Assert.Equal(12.0, section.Results[1].Gaps[1].EndStation, 12);
+            Assert.Contains(section.Results[1].Segments, s => s.Kind == PathSectionSegmentKind.VerticalCrossing);
+
+            // Open sheet covers [6, 8] on panel 0 and [8, 11] on panel 1 -> gaps [0, 6] and [11, 12].
+            Assert.Equal(MeshPathSectionStatus.Ok, section.Results[2].Status);
+            Assert.Equal(2, section.Results[2].Gaps.Count);
+            Assert.Equal(0.0, section.Results[2].Gaps[0].StartStation, 12);
+            Assert.Equal(6.0, section.Results[2].Gaps[0].EndStation, 12);
+            Assert.Equal(11.0, section.Results[2].Gaps[1].StartStation, 12);
+            Assert.Equal(12.0, section.Results[2].Gaps[1].EndStation, 12);
+        }
     }
 }
