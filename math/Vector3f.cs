@@ -159,20 +159,36 @@ namespace g3
                 y * v2.z - z * v2.y,
                 z * v2.x - x * v2.z,
                 x * v2.y - y * v2.x);
-            n.Normalize();
+            // (short vectors: their cross product is below the length that Normalize takes for zero, or underflows. In
+            // double the products of floats are exact, so it is zero only for parallel or zero vectors)
+            // (long ones: its square overflows the float)
+            float length = n.Normalize();
+            if (length == 0 || float.IsInfinity(length)) {
+                double cx = (double)y * v2.z - (double)z * v2.y, cy = (double)z * v2.x - (double)x * v2.z, cz = (double)x * v2.y - (double)y * v2.x;
+                double len = Math.Sqrt(cx * cx + cy * cy + cz * cz);
+                if (len > 0)
+                    n = new Vector3f((float)(cx / len), (float)(cy / len), (float)(cz / len));
+            }
             return n;
         }
 
+        // atan2 of the cross and dot product in double: acos of the float dot product lost angles up to about 3e-4 (0.02
+        // degrees) to the rounding next to 1. A zero vector gives a right angle, as acos(0) did
+        double angle_radians(Vector3f v2)
+        {
+            double cx = (double)y * v2.z - (double)z * v2.y, cy = (double)z * v2.x - (double)x * v2.z, cz = (double)x * v2.y - (double)y * v2.x;
+            double cross = Math.Sqrt(cx * cx + cy * cy + cz * cz), dot = (double)x * v2.x + (double)y * v2.y + (double)z * v2.z;
+            return cross == 0 && dot == 0 ? Math.PI / 2 : Math.Atan2(cross, dot);
+        }
+
         public float AngleD(Vector3f v2) {
-            float fDot = MathUtil.Clamp(Dot(v2), -1, 1);
-            return (float)(Math.Acos(fDot) * MathUtil.Rad2Deg);
+            return (float)(angle_radians(v2) * MathUtil.Rad2Deg);
         }
         public static float AngleD(Vector3f v1, Vector3f v2) {
             return v1.AngleD(v2);
         }
         public float AngleR(Vector3f v2) {
-            float fDot = MathUtil.Clamp(Dot(v2), -1, 1);
-            return (float)(Math.Acos(fDot));
+            return (float)(angle_radians(v2));
         }
         public static float AngleR(Vector3f v1, Vector3f v2) {
             return v1.AngleR(v2);

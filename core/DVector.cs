@@ -229,20 +229,29 @@ namespace g3
 
         public void copy(DVector<T> copyIn)
         {
-            if (this.Blocks != null && copyIn.Blocks.Count == this.Blocks.Count) {
-                int N = copyIn.Blocks.Count;
-                for (int k = 0; k < N; ++k)
-                    Array.Copy(copyIn.Blocks[k], this.Blocks[k], copyIn.Blocks[k].Length);
-                iCurBlock = copyIn.iCurBlock;
-                iCurBlockUsed = copyIn.iCurBlockUsed;
-            } else {
-                resize(copyIn.size);
-                int N = copyIn.Blocks.Count;
-                for (int k = 0; k < N; ++k)
-                    Array.Copy(copyIn.Blocks[k], this.Blocks[k], copyIn.Blocks[k].Length);
-                iCurBlock = copyIn.iCurBlock;
-                iCurBlockUsed = copyIn.iCurBlockUsed;
+            int len = copyIn.Length;
+            int fullBlocks = len >> nShiftBits;
+            int rem = len & nBlockIndexBitmask;
+            int neededBlocks = (len == 0) ? 1 : (rem == 0 ? fullBlocks : fullBlocks + 1);
+
+            if (this.Blocks == null)
+                this.Blocks = new List<T[]>(neededBlocks);
+            if (this.Blocks.Count > neededBlocks)
+                this.Blocks.RemoveRange(neededBlocks, this.Blocks.Count - neededBlocks);
+            else if (this.Blocks.Count < neededBlocks) {
+                if (this.Blocks.Capacity < neededBlocks)
+                    this.Blocks.Capacity = neededBlocks;
+                for (int k = this.Blocks.Count; k < neededBlocks; ++k)
+                    this.Blocks.Add(new T[nBlockSize]);
             }
+
+            for (int k = 0; k < fullBlocks; ++k)
+                Array.Copy(copyIn.Blocks[k], this.Blocks[k], nBlockSize);
+            if (rem > 0)
+                Array.Copy(copyIn.Blocks[fullBlocks], this.Blocks[fullBlocks], rem);
+
+            iCurBlock = neededBlocks - 1;
+            iCurBlockUsed = (len == 0) ? 0 : (rem == 0 ? nBlockSize : rem);
         }
 
 
@@ -268,13 +277,26 @@ namespace g3
 
 
         public T back {
-            get { return Blocks[iCurBlock][iCurBlockUsed-1]; }
-            set { Blocks[iCurBlock][iCurBlockUsed-1] = value; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get {
+                return (iCurBlockUsed == 0 && iCurBlock > 0)
+                    ? Blocks[iCurBlock - 1][nBlockSize - 1]
+                    : Blocks[iCurBlock][iCurBlockUsed - 1];
+            }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            set {
+                if (iCurBlockUsed == 0 && iCurBlock > 0)
+                    Blocks[iCurBlock - 1][nBlockSize - 1] = value;
+                else
+                    Blocks[iCurBlock][iCurBlockUsed - 1] = value;
+            }
         }
         public T front {
             get { return Blocks[0][0]; }
             set { Blocks[0][0] = value; }
         }
+
+        internal T[] RawBlock(int blockIndex) => Blocks[blockIndex];
 
 
 
