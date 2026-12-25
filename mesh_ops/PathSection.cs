@@ -182,6 +182,10 @@ namespace gs
         const double EpsUnit = 1.1102230246251565e-16; // 2^-53
         const double MinNormal = 2.2250738585072014e-308;
 
+        // Internal work counters for complexity and fast-path tests (reset on every Compute).
+        internal long LastCandidateTriangles { get; private set; }
+        internal long LastExactOrientFallbacks { get; private set; }
+
         /// <summary>Creates an unconfigured <see cref="PathSection"/> instance.</summary>
         public PathSection() { }
 
@@ -209,6 +213,8 @@ namespace gs
             TotalLength = 0.0;
             Status = PathSectionStatus.Ok;
             Message = "";
+            LastCandidateTriangles = 0;
+            LastExactOrientFallbacks = 0;
 
             Func<bool> cancel = CancelF ?? (() => false);
             if (cancel()) return FailGlobal(PathSectionStatus.Cancelled, "cancelled");
@@ -259,6 +265,9 @@ namespace gs
 
             var candidates = new List<int>();
             var panelRecords = new List<PendingSegment>();
+            var interiorGaps = new List<Index2i>();
+            long candidateTotal = 0;
+            long exactFallbacks = 0;
 
             for (int mi = 0; mi < meshCount; ++mi) {
                 if (cancel()) {
@@ -318,6 +327,7 @@ namespace gs
                     var visitor = new CurtainTreeVisitor(A, B, UpAxis, candidates);
                     if (visitor.NextBox(ref rootBox, 0))
                         prep.Tree.DoTraversal(ref visitor);
+                    candidateTotal += candidates.Count;
 
                     panelRecords.Clear();
                     for (int ci = 0; ci < candidates.Count; ++ci) {
@@ -326,7 +336,7 @@ namespace gs
                         Vector3d v0 = prep.VertsUvh[tri.a];
                         Vector3d v1 = prep.VertsUvh[tri.b];
                         Vector3d v2 = prep.VertsUvh[tri.c];
-                        IntersectTriangleWithPanel(tid, v0, v1, v2, k, A, B, panelRecords);
+                        IntersectTriangleWithPanel(tid, v0, v1, v2, k, A, B, panelRecords, ref exactFallbacks);
                     }
 
                     if (panelRecords.Count == 0) {
@@ -376,6 +386,37 @@ namespace gs
                         }
                     }
 
+                    // Discover exact rational coverage gaps and refine any near-touching gap endpoints before emitting segments.
+                    interiorGaps.Clear();
+                    bool startCovered = panelRecords[0].T0.Kind == 0;
+                    int curHiIdx = 0;
+                    CurtainParam curHi = panelRecords[0].T1;
+                    for (int i = 1; i < m; ++i) {
+                        CurtainParam nextLo = panelRecords[i].T0;
+                        int gapCmp = CompareParam(nextLo, curHi, A, B);
+                        if (gapCmp > 0) {
+                            if (t0Dbl[i] < t1Dbl[curHiIdx] || (t0Dbl[i] - t1Dbl[curHiIdx]) <= curHi.Err + nextLo.Err) {
+                                if (!t1Exact[curHiIdx]) {
+                                    t1Dbl[curHiIdx] = ResolveExactDoubleParam(curHi, A, B);
+                                    t1Exact[curHiIdx] = true;
+                                    if (panelRecords[curHiIdx].SameT) { t0Dbl[curHiIdx] = t1Dbl[curHiIdx]; t0Exact[curHiIdx] = true; }
+                                }
+                                if (!t0Exact[i]) {
+                                    t0Dbl[i] = ResolveExactDoubleParam(nextLo, A, B);
+                                    t0Exact[i] = true;
+                                    if (panelRecords[i].SameT) { t1Dbl[i] = t0Dbl[i]; t1Exact[i] = true; }
+                                }
+                            }
+                            interiorGaps.Add(new Index2i(curHiIdx, i));
+                            curHiIdx = i;
+                            curHi = panelRecords[i].T1;
+                        } else if (CompareParam(panelRecords[i].T1, curHi, A, B) > 0) {
+                            curHiIdx = i;
+                            curHi = panelRecords[i].T1;
+                        }
+                    }
+                    bool endCovered = curHi.Kind == 1;
+
                     // Ensure adjacent StartStation values are monotonically non-decreasing in double.
                     for (int i = 1; i < m; ++i) {
                         double margin = panelRecords[i - 1].T0.Err + panelRecords[i].T0.Err;
@@ -393,7 +434,7 @@ namespace gs
                         }
                     }
 
-                    // Emit segments and compute exact gaps in one sorted pass.
+                    // Emit segments and gaps from the same resolved station arrays so endpoints agree bit-for-bit.
                     var st0Arr = new double[m];
                     var st1Arr = new double[m];
                     for (int i = 0; i < m; ++i) {
@@ -406,55 +447,17 @@ namespace gs
                         allSegments.Add(new PathSectionSegment(k, rec.TriangleId, rec.Kind, st0, h0Dbl[i], st1, h1Dbl[i]));
                     }
 
-                    // Exact rational coverage union and uncovered gaps on panel k.
-                    bool startCovered = panelRecords[0].T0.Kind == 0;
-                    bool joinStartCovered = startCovered;
                     if (!startCovered)
-                        AppendGap(allGaps, segStart, st0Arr[0], prevEndCovered, joinStartCovered);
-                    joinStartCovered = true;
-
-                    CurtainParam curHi = panelRecords[0].T1;
-                    double curHiT = t1Dbl[0];
-                    bool curHiExact = t1Exact[0];
-                    double curHiSt = st1Arr[0];
-
-                    for (int i = 1; i < m; ++i) {
-                        CurtainParam nextLo = panelRecords[i].T0;
-                        int gapCmp = CompareParam(nextLo, curHi, A, B);
-                        if (gapCmp > 0) {
-                            // Strictly uncovered interval (curHi, nextLo); refine if close so curHiSt <= nextLoSt.
-                            double gStart = curHiSt;
-                            double gEnd = st0Arr[i];
-                            if (gEnd < gStart || (t0Dbl[i] - curHiT) <= curHi.Err + nextLo.Err) {
-                                if (!curHiExact) {
-                                    curHiT = ResolveExactDoubleParam(curHi, A, B);
-                                    curHiExact = true;
-                                    curHiSt = ParamToStation(curHi.Kind, curHiT, segStart, segLen, segEnd);
-                                    gStart = curHiSt;
-                                }
-                                if (!t0Exact[i]) {
-                                    t0Dbl[i] = ResolveExactDoubleParam(nextLo, A, B);
-                                    t0Exact[i] = true;
-                                    gEnd = ParamToStation(nextLo.Kind, t0Dbl[i], segStart, segLen, segEnd);
-                                }
-                                if (gEnd < gStart) gEnd = gStart;
-                            }
-                            AppendGap(allGaps, gStart, gEnd, prevEndCovered, joinStartCovered);
-                            curHi = panelRecords[i].T1;
-                            curHiT = t1Dbl[i];
-                            curHiExact = t1Exact[i];
-                            curHiSt = st1Arr[i];
-                        } else if (CompareParam(panelRecords[i].T1, curHi, A, B) > 0) {
-                            curHi = panelRecords[i].T1;
-                            curHiT = t1Dbl[i];
-                            curHiExact = t1Exact[i];
-                            curHiSt = st1Arr[i];
-                        }
+                        AppendGap(allGaps, segStart, st0Arr[0], prevEndCovered, false);
+                    for (int gi = 0; gi < interiorGaps.Count; ++gi) {
+                        Index2i pair = interiorGaps[gi];
+                        double gStart = st1Arr[pair.a];
+                        double gEnd = st0Arr[pair.b];
+                        if (gEnd < gStart) gEnd = gStart;
+                        AppendGap(allGaps, gStart, gEnd, prevEndCovered, true);
                     }
-
-                    bool endCovered = curHi.Kind == 1;
                     if (!endCovered)
-                        AppendGap(allGaps, curHiSt, segEnd, prevEndCovered, joinStartCovered);
+                        AppendGap(allGaps, st1Arr[curHiIdx], segEnd, prevEndCovered, true);
                     prevEndCovered = endCovered;
                 }
 
@@ -470,6 +473,8 @@ namespace gs
             }
 
             preparedCache = nextCache;
+            LastCandidateTriangles = candidateTotal;
+            LastExactOrientFallbacks = exactFallbacks;
             TotalLength = cumStation;
             Results = Array.AsReadOnly(results);
 
@@ -774,7 +779,8 @@ namespace gs
         static void IntersectTriangleWithPanel(
             int tid, Vector3d v0, Vector3d v1, Vector3d v2,
             int pathSegIndex, Vector2d A, Vector2d B,
-            List<PendingSegment> output)
+            List<PendingSegment> output,
+            ref long exactFallbacks)
         {
             Vector2d p0 = new Vector2d(v0.x, v0.y);
             Vector2d p1 = new Vector2d(v1.x, v1.y);
@@ -800,7 +806,7 @@ namespace gs
 
             // Case 1: transverse crossing (vertices strictly on both sides).
             if (hasPos && hasNeg) {
-                HandleTransverseCrossing(tid, v0, v1, v2, s0, s1, s2, A, B, output);
+                HandleTransverseCrossing(tid, v0, v1, v2, s0, s1, s2, A, B, output, ref exactFallbacks);
                 return;
             }
 
@@ -840,7 +846,8 @@ namespace gs
             Vector3d v0, Vector3d v1, Vector3d v2,
             int s0, int s1, int s2,
             Vector2d A, Vector2d B,
-            List<PendingSegment> output)
+            List<PendingSegment> output,
+            ref long exactFallbacks)
         {
             // Determine the two crossing points Qa and Qb on the vertical plane AB.
             int bucketA, bucketB;
@@ -862,7 +869,7 @@ namespace gs
                     heightA = CurtainHeight.FromExactDouble(zv.z);
                 }
 
-                ClassifyAndBuildEdgeCrossing(pv, sp, nv, sn, A, B, out bucketB, out paramB, out heightB);
+                ClassifyAndBuildEdgeCrossing(pv, sp, nv, sn, A, B, out bucketB, out paramB, out heightB, ref exactFallbacks);
             } else {
                 // (+1, +1, -1) or (-1, -1, +1): 1 alone vertex vs 2 vertices on the opposite side.
                 Vector3d alone, o1, o2;
@@ -875,8 +882,8 @@ namespace gs
                     alone = v2; sAlone = s2; o1 = v0; sO1 = s0; o2 = v1; sO2 = s1;
                 }
 
-                ClassifyAndBuildEdgeCrossing(alone, sAlone, o1, sO1, A, B, out bucketA, out paramA, out heightA);
-                ClassifyAndBuildEdgeCrossing(alone, sAlone, o2, sO2, A, B, out bucketB, out paramB, out heightB);
+                ClassifyAndBuildEdgeCrossing(alone, sAlone, o1, sO1, A, B, out bucketA, out paramA, out heightA, ref exactFallbacks);
+                ClassifyAndBuildEdgeCrossing(alone, sAlone, o2, sO2, A, B, out bucketB, out paramB, out heightB, ref exactFallbacks);
             }
 
             // Quick reject: both strictly below 0 or both strictly above 1.
@@ -1409,6 +1416,11 @@ namespace gs
             return B.y > A.y ? pa.y.CompareTo(pb.y) : pb.y.CompareTo(pa.y);
         }
 
+        static bool WouldUnderflowShift(double val, double minNormalThreshold)
+        {
+            return val != 0.0 && Math.Abs(val) < minNormalThreshold;
+        }
+
         static CurtainParam MakeVertexParam(Vector2d V, int bucket, Vector2d A, Vector2d B)
         {
             if (bucket == BucketZero) return CurtainParam.Zero;
@@ -1426,31 +1438,43 @@ namespace gs
             if (maxAbs == 0.0) {
                 approx = 0.5; err = 1.0; needsExact = true;
             } else {
-                int shift = -TerrainProfile.BinaryExponent(maxAbs);
-                double aS = TerrainProfile.ScalePow2(ac, shift);
-                double bS = TerrainProfile.ScalePow2(bc, shift);
-                double vS = TerrainProfile.ScalePow2(vc, shift);
-                double num = vS - aS;
-                double den = bS - aS;
-                double magNum = Math.Abs(vS) + Math.Abs(aS);
-                double magDen = Math.Abs(bS) + Math.Abs(aS);
-                approx = num / den;
-                bool ok = TerrainContours.IsFinite(approx) &&
-                          Math.Abs(den) > MinNormal * 1e16 &&
-                          Math.Abs(num) > 0.0;
-                if (!ok) {
+                int maxExp = TerrainProfile.BinaryExponent(maxAbs);
+                bool underflowRisk = false;
+                if (maxExp > 0) {
+                    double threshold = TerrainProfile.ScalePow2(MinNormal, maxExp);
+                    underflowRisk = WouldUnderflowShift(ac, threshold) ||
+                                    WouldUnderflowShift(bc, threshold) ||
+                                    WouldUnderflowShift(vc, threshold);
+                }
+                if (underflowRisk) {
                     approx = 0.5; err = 1.0; needsExact = true;
                 } else {
-                    double errNum = 2.0 * EpsUnit * magNum;
-                    double errDen = 2.0 * EpsUnit * magDen;
-                    double absNum = Math.Abs(num);
-                    double absDen = Math.Abs(den);
-                    if (errDen >= 0.25 * absDen) {
+                    int shift = -maxExp;
+                    double aS = TerrainProfile.ScalePow2(ac, shift);
+                    double bS = TerrainProfile.ScalePow2(bc, shift);
+                    double vS = TerrainProfile.ScalePow2(vc, shift);
+                    double num = vS - aS;
+                    double den = bS - aS;
+                    double magNum = Math.Abs(vS) + Math.Abs(aS);
+                    double magDen = Math.Abs(bS) + Math.Abs(aS);
+                    approx = num / den;
+                    bool ok = TerrainContours.IsFinite(approx) &&
+                              Math.Abs(den) > MinNormal * 1e16 &&
+                              Math.Abs(num) > 0.0;
+                    if (!ok) {
                         approx = 0.5; err = 1.0; needsExact = true;
                     } else {
-                        err = 2.0 * (errNum / absDen + Math.Abs(approx) * errDen / absDen) + 4.0 * EpsUnit;
-                        needsExact = (errNum > 2.842170943040401e-14 * absNum) ||
-                                     (errDen > 2.842170943040401e-14 * absDen);
+                        double errNum = 2.0 * EpsUnit * magNum;
+                        double errDen = 2.0 * EpsUnit * magDen;
+                        double absNum = Math.Abs(num);
+                        double absDen = Math.Abs(den);
+                        if (errDen >= 0.25 * absDen) {
+                            approx = 0.5; err = 1.0; needsExact = true;
+                        } else {
+                            err = 2.0 * (errNum / absDen + Math.Abs(approx) * errDen / absDen) + 4.0 * EpsUnit;
+                            needsExact = (errNum > 2.842170943040401e-14 * absNum) ||
+                                         (errDen > 2.842170943040401e-14 * absDen);
+                        }
                     }
                 }
             }
@@ -1468,7 +1492,8 @@ namespace gs
         static void ClassifyAndBuildEdgeCrossing(
             Vector3d vA, int sA, Vector3d vB, int sB,
             Vector2d A, Vector2d B,
-            out int bucket, out CurtainParam param, out CurtainHeight height)
+            out int bucket, out CurtainParam param, out CurtainHeight height,
+            ref long exactFallbacks)
         {
             // Canonicalize edge orientation by (u, v, h) so adjacent triangles execute identical math.
             if (CompareUVH(vA, vB) > 0) {
@@ -1485,13 +1510,13 @@ namespace gs
             if (oA == 0) {
                 bucket = BucketZero;
                 param = CurtainParam.Zero;
-                height = BuildEdgeCrossingHeight(vA, vB, A, B);
+                height = BuildEdgeCrossingHeight(vA, vB, A, B, ref exactFallbacks);
                 return;
             }
             if (oB == 0) {
                 bucket = BucketOne;
                 param = CurtainParam.One;
-                height = BuildEdgeCrossingHeight(vA, vB, A, B);
+                height = BuildEdgeCrossingHeight(vA, vB, A, B, ref exactFallbacks);
                 return;
             }
 
@@ -1507,7 +1532,7 @@ namespace gs
             bucket = BucketInside;
             double approx, err;
             bool needsExact;
-            ComputeOrientRatioFast(p0, p1, A, B, out approx, out err, out needsExact);
+            ComputeOrientRatioFast(p0, p1, A, B, out approx, out err, out needsExact, ref exactFallbacks);
             param = new CurtainParam {
                 Kind = 3,
                 P0 = p0,
@@ -1516,24 +1541,43 @@ namespace gs
                 Err = err,
                 NeedsExact = needsExact
             };
-            height = BuildEdgeCrossingHeight(vA, vB, A, B);
+            height = BuildEdgeCrossingHeight(vA, vB, A, B, ref exactFallbacks);
         }
 
         // Fast double filter (TerrainProfile.ComputeOrientRatio) -> zero-allocation certified DoubleWord -> BigInteger fallback.
-        // Pre-normalizes by TerrainProfile.BinaryExponent / ScalePow2 so all stages are bit-identical under 2^k scaling.
+        // Pre-normalizes by TerrainProfile.BinaryExponent / ScalePow2 so all stages are bit-identical under 2^k scaling,
+        // and bails directly to exact BigInteger if extreme mixed exponents (> 2^1022 spread) would subnormal-round on shift.
         static void ComputeOrientRatioFast(
             Vector2d e0, Vector2d e1, Vector2d p0, Vector2d p1,
-            out double approx, out double err, out bool needsExact)
+            out double approx, out double err, out bool needsExact,
+            ref long exactFallbacks)
         {
-            TerrainProfile.ComputeOrientRatio(e0, e1, p0, p1, out approx, out err, out needsExact);
-            if (!needsExact) return;
-
             double maxAbs = Math.Max(
                 Math.Max(Math.Max(Math.Abs(e0.x), Math.Abs(e0.y)), Math.Max(Math.Abs(e1.x), Math.Abs(e1.y))),
                 Math.Max(Math.Max(Math.Abs(p0.x), Math.Abs(p0.y)), Math.Max(Math.Abs(p1.x), Math.Abs(p1.y))));
-            if (maxAbs == 0.0) return;
+            if (maxAbs == 0.0) {
+                approx = 0.5; err = 1.0; needsExact = true;
+                exactFallbacks++;
+                return;
+            }
 
-            int shift = -TerrainProfile.BinaryExponent(maxAbs);
+            int maxExp = TerrainProfile.BinaryExponent(maxAbs);
+            if (maxExp > 0) {
+                double threshold = TerrainProfile.ScalePow2(MinNormal, maxExp);
+                if (WouldUnderflowShift(e0.x, threshold) || WouldUnderflowShift(e0.y, threshold) ||
+                    WouldUnderflowShift(e1.x, threshold) || WouldUnderflowShift(e1.y, threshold) ||
+                    WouldUnderflowShift(p0.x, threshold) || WouldUnderflowShift(p0.y, threshold) ||
+                    WouldUnderflowShift(p1.x, threshold) || WouldUnderflowShift(p1.y, threshold)) {
+                    approx = 0.5; err = 1.0; needsExact = true;
+                    exactFallbacks++;
+                    return;
+                }
+            }
+
+            TerrainProfile.ComputeOrientRatio(e0, e1, p0, p1, out approx, out err, out needsExact);
+            if (!needsExact) return;
+
+            int shift = -maxExp;
             double e0x = TerrainProfile.ScalePow2(e0.x, shift), e0y = TerrainProfile.ScalePow2(e0.y, shift);
             double e1x = TerrainProfile.ScalePow2(e1.x, shift), e1y = TerrainProfile.ScalePow2(e1.y, shift);
             double p0x = TerrainProfile.ScalePow2(p0.x, shift), p0y = TerrainProfile.ScalePow2(p0.y, shift);
@@ -1550,11 +1594,15 @@ namespace gs
                     approx = ratio.Hi;
                     err = dwErr;
                     needsExact = false;
+                    return;
                 }
             }
+            exactFallbacks++;
         }
 
-        static CurtainHeight BuildEdgeCrossingHeight(Vector3d v0, Vector3d v1, Vector2d A, Vector2d B)
+        static CurtainHeight BuildEdgeCrossingHeight(
+            Vector3d v0, Vector3d v1, Vector2d A, Vector2d B,
+            ref long exactFallbacks)
         {
             if (v0.z == v1.z)
                 return CurtainHeight.FromExactDouble(v0.z);
@@ -1563,7 +1611,7 @@ namespace gs
             Vector2d p1 = new Vector2d(v1.x, v1.y);
             double sApprox, sErr;
             bool sNeedsExact;
-            ComputeOrientRatioFast(A, B, p0, p1, out sApprox, out sErr, out sNeedsExact);
+            ComputeOrientRatioFast(A, B, p0, p1, out sApprox, out sErr, out sNeedsExact, ref exactFallbacks);
 
             double s;
             double hErr;
@@ -1581,7 +1629,7 @@ namespace gs
             double spanH = Math.Abs(v1.z - v0.z);
             if (!TerrainContours.IsFinite(spanH)) spanH = 2.0 * maxH;
             hErr = sErr * spanH + 8.0 * EpsUnit * maxH;
-            bool hNeedsExact = !TerrainContours.IsFinite(hApprox) || !TerrainContours.IsFinite(hErr);
+            bool hNeedsExact = !TerrainContours.IsFinite(hApprox) || !TerrainContours.IsFinite(hErr) || maxH < 1e-290;
 
             return new CurtainHeight {
                 Kind = 1,
@@ -1725,7 +1773,7 @@ namespace gs
 
             double diff = x.Approx - y.Approx;
             double bound = x.Err + y.Err;
-            if (Math.Abs(diff) > bound)
+            if (TerrainContours.IsFinite(diff) && TerrainContours.IsFinite(bound) && Math.Abs(diff) > bound)
                 return diff < 0.0 ? -1 : 1;
 
             BigInteger xn, xd, yn, yd;

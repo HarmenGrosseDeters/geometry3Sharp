@@ -16,10 +16,10 @@ dotnet run --project benchmarks/PathSectionBench/PathSectionBench.csproj -c Rele
 
 # 3. Real-data check on temporary USGS 3DEP DEM windows and public CC0/CC-BY Objaverse .glb models
 #    (downloaded strictly outside the repository and deleted immediately afterwards):
-python3 benchmarks/PathSectionBench/fetch_real_data.py --out /tmp/path_section_real --usgs-count 100 --web-count 10
+python3 benchmarks/PathSectionBench/fetch_real_data.py --out <temp-dir> --usgs-count 100 --web-count 10
 dotnet run --project benchmarks/PathSectionBench/PathSectionBench.csproj -c Release --no-build -- \
-    real tools/PathSectionJudge/judge.py /tmp/path_section_real
-rm -rf /tmp/path_section_real
+    real tools/PathSectionJudge/judge.py <temp-dir>
+rm -rf <temp-dir>
 ```
 
 ## Expected-Time Model (`docs/qa/benchmark-rules.md`)

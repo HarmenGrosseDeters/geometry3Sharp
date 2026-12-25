@@ -921,5 +921,140 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        [Fact]
+        public void Cancellation_MidComputeDuringPreparationAndPanels_ThenInstanceRecoversCleanly()
+        {
+            // Grid large enough (> 4096 triangles) to hit mid-loop cancel checks in TryGetOrPrepare and panel traversal.
+            DMesh3 grid = MakeTerrainGrid(70, 70, 0.0, 0.0, 1.0, (x, y) => 0.2 * x - 0.1 * y + 5.0);
+            var path = new[] {
+                new Vector2d(-1.0, 10.0), new Vector2d(20.0, 15.0), new Vector2d(40.0, 30.0),
+                new Vector2d(60.0, 45.0), new Vector2d(71.0, 55.0)
+            };
+
+            var freshRef = new PathSection(new[] { grid }, path);
+            Assert.True(freshRef.Compute());
+
+            // 1. Cancel mid-preparation (after initial entry checks pass, inside TryGetOrPrepare loop).
+            int prepPolls = 0;
+            var sec = new PathSection(new[] { grid }, path) {
+                CancelF = () => ++prepPolls >= 4
+            };
+            Assert.False(sec.Compute());
+            Assert.Equal(PathSectionStatus.Cancelled, sec.Status);
+            Assert.Empty(sec.Results);
+            Assert.True(prepPolls >= 4);
+
+            // 2. Recover cleanly on the same instance after clearing CancelF -> bit-identical to fresh instance.
+            sec.CancelF = () => false;
+            Assert.True(sec.Compute());
+            Assert.Equal(PathSectionStatus.Ok, sec.Status);
+            AssertSegmentsBitIdentical(freshRef.Results[0].Segments, sec.Results[0].Segments);
+            AssertGapsBitIdentical(freshRef.Results[0].Gaps, sec.Results[0].Gaps);
+
+            // 3. Cancel mid-panel loop (tree is now cached; cancels between panels k=1 and k=2).
+            int panelPolls = 0;
+            sec.CancelF = () => ++panelPolls >= 5;
+            Assert.False(sec.Compute());
+            Assert.Equal(PathSectionStatus.Cancelled, sec.Status);
+            Assert.Empty(sec.Results);
+            Assert.True(panelPolls >= 5);
+
+            // 4. Recover cleanly again -> bit-identical to fresh instance.
+            sec.CancelF = () => false;
+            Assert.True(sec.Compute());
+            AssertSegmentsBitIdentical(freshRef.Results[0].Segments, sec.Results[0].Segments);
+            AssertGapsBitIdentical(freshRef.Results[0].Gaps, sec.Results[0].Gaps);
+        }
+
+        [Fact]
+        public void FloatingPointRange_MixedExponents_AndSubnormalHeights_ExactAndFinite()
+        {
+            // 1. Subnormal heights (1e-315 .. 3e-315) on unit plan coordinates: must interpolate exactly without zero-error underflow.
+            double hLo = 1.0e-315;
+            double hHi = 3.0e-315;
+            var subMesh = new DMesh3();
+            int s0 = subMesh.AppendVertex(new Vector3d(0.0, -1.0, hLo));
+            int s1 = subMesh.AppendVertex(new Vector3d(2.0, -1.0, hLo));
+            int s2 = subMesh.AppendVertex(new Vector3d(1.0, 1.0, hHi));
+            subMesh.AppendTriangle(s0, s1, s2);
+
+            var subSec = new PathSection(
+                new[] { subMesh },
+                new[] { new Vector2d(-1.0, 0.0), new Vector2d(3.0, 0.0) });
+            Assert.True(subSec.Compute());
+            Assert.Single(subSec.Results[0].Segments);
+            PathSectionSegment seg = subSec.Results[0].Segments[0];
+            Assert.Equal(PathSectionSegmentKind.Crossing, seg.Kind);
+            Assert.Equal(1.5, seg.StartStation, 12);
+            Assert.Equal(2.5, seg.EndStation, 12);
+            double expectedMidH = 2.0e-315;
+            Assert.True(Math.Abs(seg.StartHeight - expectedMidH) <= 1.0e-320);
+            Assert.True(Math.Abs(seg.EndHeight - expectedMidH) <= 1.0e-320);
+
+            // 2. Extreme mixed plan exponents: path spans [0, 2^600] while a small triangle sits near x = 2^-450 (ratio > 2^1022).
+            double huge = Math.Pow(2.0, 600);
+            double tiny = Math.Pow(2.0, -450);
+            var mixedMesh = new DMesh3();
+            int m0 = mixedMesh.AppendVertex(new Vector3d(tiny, -1.0, 10.0));
+            int m1 = mixedMesh.AppendVertex(new Vector3d(2.0 * tiny, -1.0, 20.0));
+            int m2 = mixedMesh.AppendVertex(new Vector3d(1.5 * tiny, 1.0, 30.0));
+            mixedMesh.AppendTriangle(m0, m1, m2);
+
+            var mixedSec = new PathSection(
+                new[] { mixedMesh },
+                new[] { new Vector2d(0.0, 0.0), new Vector2d(huge, 0.0) });
+            Assert.True(mixedSec.Compute());
+            Assert.Equal(MeshPathSectionStatus.Ok, mixedSec.Results[0].Status);
+            Assert.Single(mixedSec.Results[0].Segments);
+            PathSectionSegment mSeg = mixedSec.Results[0].Segments[0];
+            Assert.Equal(PathSectionSegmentKind.Crossing, mSeg.Kind);
+            Assert.True(TerrainContours.IsFinite(mSeg.StartStation) && TerrainContours.IsFinite(mSeg.EndStation));
+            Assert.True(TerrainContours.IsFinite(mSeg.StartHeight) && TerrainContours.IsFinite(mSeg.EndHeight));
+            Assert.True(Math.Abs(mSeg.StartHeight - 20.0) <= 1e-12);
+            Assert.True(Math.Abs(mSeg.EndHeight - 25.0) <= 1e-12);
+            // Exact mixed-exponent guard must have routed this >2^1022-spread crossing to BigInteger fallback.
+            Assert.True(mixedSec.LastExactOrientFallbacks > 0);
+            // Uncovered prefix (0, 1.25*tiny) and suffix (1.75*tiny, huge) are both reported as exact gaps.
+            Assert.Equal(2, mixedSec.Results[0].Gaps.Count);
+        }
+
+        [Fact]
+        public void Complexity_AabbTreePrunesSubLinearly_IncludingFarOutlier_AndFastPathHandlesOrdinaryCrossings()
+        {
+            // Three-size series (4x triangle growth per step) with a far-away outlier triangle at (1e6, 1e6).
+            int[] sizes = new[] { 16, 32, 64 };
+            var candidates = new long[sizes.Length];
+            var triCounts = new int[sizes.Length];
+
+            for (int si = 0; si < sizes.Length; ++si) {
+                int n = sizes[si];
+                double step = 64.0 / n;
+                DMesh3 grid = MakeTerrainGrid(n, n, 0.0, 0.0, step, (x, y) => 0.3 * x - 0.2 * y + 1.0);
+                // Add a distant outlier triangle far from the grid to ensure AABB pruning does not degrade.
+                int o0 = grid.AppendVertex(new Vector3d(1e6, 1e6, 0.0));
+                int o1 = grid.AppendVertex(new Vector3d(1e6 + 1.0, 1e6, 0.0));
+                int o2 = grid.AppendVertex(new Vector3d(1e6, 1e6 + 1.0, 0.0));
+                grid.AppendTriangle(o0, o1, o2);
+
+                var path = new[] { new Vector2d(-2.0, 17.3), new Vector2d(66.0, 41.7) };
+                var sec = new PathSection(new[] { grid }, path);
+                Assert.True(sec.Compute());
+                Assert.Equal(MeshPathSectionStatus.Ok, sec.Results[0].Status);
+
+                triCounts[si] = grid.TriangleCount;
+                candidates[si] = sec.LastCandidateTriangles;
+
+                // Ordinary tilted crossings must be resolved by the float/DoubleWord fast paths without BigInteger fallback.
+                Assert.Equal(0, sec.LastExactOrientFallbacks);
+            }
+
+            // On the largest grid (8,193 triangles), AABB traversal must prune > 90% of triangles.
+            Assert.True(candidates[2] < triCounts[2] / 10,
+                "Expected AABB pruning (< 10% visited), got " + candidates[2] + " / " + triCounts[2]);
+            // Growth from 16x16 (513 tris) to 64x64 (8,193 tris, 16x tris) must be strictly sub-linear (~4x, well below 8x).
+            Assert.True(candidates[2] < 8 * candidates[0],
+                "Expected O(sqrt(N)) growth across 16x triangle increase, got " + candidates[0] + " -> " + candidates[2]);
+        }
     }
 }
