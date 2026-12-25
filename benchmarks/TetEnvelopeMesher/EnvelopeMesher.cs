@@ -227,9 +227,16 @@ namespace TetEnvelopeMesher
         double lost_distance(TetMesh3 r)
         {
             var border = new DMeshAABBTree3(r.ToSurfaceMesh(), true); var own = new DMeshAABBTree3(input, true); own.FastWindingNumber(Vector3d.Zero); double most = 0;
-            foreach (int t in S.TriangleIndices()) {        // (no edge is longer than EdgeLength)
-                Vector3d p = S.GetTriCentroid(t), x = scaled(p, exponent), n = 0.05 * eps * S.GetTriNormal(t); int near = border.FindNearestTriangle(x, out double d2); double d = Math.ScaleB(Math.Sqrt(d2), -exponent);
-                if (d > most && !(Math.Abs(own.FastWindingNumber(p + n)) >= 0.5 && Math.Abs(own.FastWindingNumber(p - n)) >= 0.5)) most = d;
+            foreach (int t in S.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = a, c = a; S.GetTriVertices(t, ref a, ref b, ref c); Vector3d m = (a + b + c) / 3, n = 0.05 * eps * S.GetTriNormal(t);
+                double distance(in Vector3d p) { border.FindNearestTriangle(scaled(p, exponent), out double d2); return Math.ScaleB(Math.Sqrt(d2), -exponent); }
+                double dm = distance(m), reach = Math.Max(m.Distance(a), Math.Max(m.Distance(b), m.Distance(c))); if (dm + reach <= Math.Max(most, 0.01 * diagonal)) { most = Math.Max(most, dm); continue; }
+                // (points 0.25 % of the diagonal apart, only where a point of the triangle can be more than 1 % away: a corner of 117682 was 2.4 % away and its middle was not)
+                int k = Math.Clamp((int)Math.Ceiling(2 * reach / (0.0025 * diagonal)), 1, 100);
+                for (int i = 0; i <= k; ++i) for (int j = 0; i + j <= k; ++j) {
+                    Vector3d p = a + (i / (double)k) * (b - a) + (j / (double)k) * (c - a); double d = distance(p);
+                    if (d > most && !(Math.Abs(own.FastWindingNumber(p + n)) >= 0.5 && Math.Abs(own.FastWindingNumber(p - n)) >= 0.5)) most = d;
+                }
             }
             return most;
         }
