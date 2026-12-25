@@ -226,7 +226,7 @@ namespace geometry3Sharp.Tests
             foreach (int vid in m.VertexIndices().ToArray())
                 m.SetVertex(vid, new Vector3d(m.GetVertex(vid).x, 0, 0));
             string before = Triangles(m);
-            var o = new MeshRepairOrientation(m, tree) { SplitLongTriangles = false };
+            var o = new MeshRepairOrientation(m, tree) { SplitLongTriangles = false, MinTrianglesOfRounds = 1 };
             o.OrientComponents();
             o.SolveGlobalOrientation();
             Assert.Equal(before, Triangles(m));
