@@ -404,7 +404,10 @@ namespace g3
 
 				// add two new triangles to close holes we just created
 				int t2 = add_triangle_only(f,b,c, InvalidID, InvalidID, InvalidID);
-				int t3 = add_triangle_only(f, d, b, InvalidID, InvalidID, InvalidID);
+				// (t3 runs as t1 did, which is the same way as t0 along the edge if one of the two is turned over)
+				bool t1_same_way = IndexUtil.is_ordered(a, b, ref T1tv);
+				int t3 = (t1_same_way) ? add_triangle_only(f, b, d, InvalidID, InvalidID, InvalidID)
+				                       : add_triangle_only(f, d, b, InvalidID, InvalidID, InvalidID);
 				if ( triangle_groups != null ) {
 					triangle_groups.insert(triangle_groups[t0], t2);
 					triangle_groups.insert(triangle_groups[t1], t3);
@@ -431,7 +434,10 @@ namespace g3
 				replace_triangle_edge(t0, ebc, efc);
 				replace_triangle_edge(t1, edb, edf);
 				set_triangle_edges(t2, efb, ebc, efc);
-				set_triangle_edges(t3, edf, edb, efb);
+				if (t1_same_way)
+					set_triangle_edges(t3, efb, edb, edf);
+				else
+					set_triangle_edges(t3, edf, edb, efb);
 
 				// update vertex refcounts
 				vertices_refcount.increment( c );
@@ -620,7 +626,6 @@ namespace g3
 			//  than c and d  (because then we will make a triangle [x b b].
 			//  Unfortunately I cannot see a way to do this more efficiently than brute-force search
 			//  [TODO] if we had tri iterator for a, couldn't we check each tri for b  (skipping t0 and t1) ?
-            int edges_a_count = vertex_edges.Count(a); 
             int eac = InvalidID, ead = InvalidID, ebc = InvalidID, ebd = InvalidID;
             foreach ( int eid_a in vertex_edges.Values(a) ) { 
 				int vax =  edge_other_v(eid_a, a);
@@ -640,13 +645,9 @@ namespace g3
 				}
 			}
 
-            // [RMS] I am not sure this tetrahedron case will detect bowtie vertices.
-            // But the single-triangle case does
-
-			// We cannot collapse if we have a tetrahedron. In this case a has 3 nbr edges,
-			//  and edge cd exists. But that is not conclusive, we also have to check that
-			//  cd is an internal edge, and that each of its tris contain a or b
-			if (edges_a_count == 3 && bIsBoundaryEdge == false) {
+			// We cannot collapse an edge of a tetrahedron, ie if the triangles [a,c,d] and [b,c,d] exist too: both
+			//  would become [b,c,d]. The number of edges at a says nothing: at a bowtie vertex a can have more than 3.
+			if (bIsBoundaryEdge == false) {
 				int edc = find_edge( d, c );
 				int edc_i = 4*edc;
 				if (edc != InvalidID && edges[edc_i+3] != InvalidID ) {
@@ -658,7 +659,7 @@ namespace g3
 					return MeshResult.Failed_CollapseTetrahedron;
 				}
 
-			} else if (bIsBoundaryEdge == true && IsBoundaryEdge(eac) ) {
+			} else if (IsBoundaryEdge(eac) ) {
                 // Cannot collapse edge if we are down to a single triangle
                 ebc = find_edge_from_tri(b, c, t0);
                 if ( IsBoundaryEdge(ebc) )
