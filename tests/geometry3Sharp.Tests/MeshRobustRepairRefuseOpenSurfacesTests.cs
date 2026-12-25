@@ -150,6 +150,26 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a cancel during the marks ends them, not the repair: no success without the check
+        [Fact]
+        public void CancelledAtTheMarks_IsNoSuccess()
+        {
+            MeshRobustRepair repair = null;
+            repair = new MeshRobustRepair(SphereWithHole()) { RefuseOpenSurfaces = true, CancelF = () => repair.PhaseMilliseconds.ContainsKey("lost_surface") };
+            Assert.False(repair.Apply());
+        }
+
+        // with a low share a file of surfaces is repaired, and even then no wrap of the file as given is taken
+        [Fact]
+        public void NoWrapOfTheFile_AlsoBelowTheUsualShare()
+        {
+            var repair = new MeshRobustRepair(CubeWithout(3)) { RefuseOpenSurfaces = true, MinSolidShare = 1e-9, WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles };
+            repair.Apply();
+            Assert.NotEqual(MeshRobustRepair.OpenSurfaceInput, repair.ResultReason);
+            Assert.True(repair.SurfaceInputSolidShare < MeshRobustRepair.SurfaceInputMaxSolidShare);
+            Assert.Equal("", repair.InputWrapReason);
+        }
+
         [Theory]
         [InlineData(0.0)]
         [InlineData(1.5)]
