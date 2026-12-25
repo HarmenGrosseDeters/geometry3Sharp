@@ -145,6 +145,12 @@ Exact boolean speed: about 2.6 to 4.1 times the time of Manifold on Thingi10K pa
 
 ### Usable with stated limits
 
+Measured on random Thingi10K samples, small ones:
+
+- sweep along a line: 120 of 120 sweeps of 20 models clean, at most 14.5 s ([#3085](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3085));
+- Minkowski sum with a cube or icosahedron: 40 of 40 sums of 20 models clean, at most 9.8 s; one operand must be convex ([#3077](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3077));
+- collision of moving meshes: no missed and no false hit on 100 pairs ([CollisionThingi](benchmarks/CollisionThingi/README.md)).
+
 Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (use the guarded modes), deformation (a motion can cross the mesh over itself), tetrahedral meshing (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
 
 ### Experimental
