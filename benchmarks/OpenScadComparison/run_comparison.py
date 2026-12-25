@@ -537,6 +537,30 @@ def export_leaves_with_budget(
     return missing_leaves, leaf_export_ms
 
 
+def shared_leaf_csg(csg_text: str, leaf_dir: pathlib.Path, ext: str) -> str:
+    """Diagnosis only: the .csg tree with every leaf replaced by an import of the leaf file g3 reads."""
+    tree = []
+    leaves, _ = extract_leaf_calls_from_csg(csg_text, tree)
+    used = []
+
+    def emit(node):
+        mod, name, args_src, is_block, children = node
+        if mod in ("*", "%"):
+            return ""
+        extrude = name in ("linear_extrude", "rotate_extrude") and os.environ.get("G3_EXTRUDE_AS_LEAF") == "1"
+        if extrude or (not is_block and name in SUPPORTED_LEAVES):
+            used.append(name)
+            return f'import(file = "{(leaf_dir / f"leaf_{len(used) - 1}.{ext}").as_posix()}");'
+        if is_block:
+            return name + args_src + "{ " + " ".join(emit(c) for c in children) + " }"
+        return name + args_src + ";"
+
+    text = "\n".join(emit(r) for r, _ in tree)
+    if used != [name for name, _ in leaves]:
+        raise ValueError("shared .csg: leaf order differs from the exported leaves")
+    return text + "\n"
+
+
 def mesh_stats(path):
     """Diagnosis only: numbers about a .off or .obj mesh (no coordinates)."""
     tok = path.read_text(encoding="utf-8", errors="replace").split("\n")
@@ -1252,7 +1276,7 @@ def main():
             _, stdout, g3_wall_ms, err_eval, g3_stderr = run_dotnet(eval_cmd, args.timeout + 15, sanitize_roots)
             rec["g3_wall_ms"] = g3_wall_ms
             for line in (g3_stderr or "").splitlines():
-                if "DIAGCLEAN" in line:
+                if "DIAGCLEAN" in line or "DIAGTIME" in line:
                     print(f"{mid} {line.strip()}", flush=True)
             if err_eval == "timeout":
                 ev = {"status": "cancelled", "message": "subprocess timeout"}
@@ -1297,6 +1321,24 @@ def main():
                             print(f"DIAG {mid} {label} unreadable", flush=True)
                     else:
                         print(f"DIAG {mid} {label} not available", flush=True)
+
+            if os.environ.get("G3_SHARED_LEAVES") == "1" and ok_m:
+                ext = "stl" if os.environ.get("G3_LEAF_STL") else "off"
+                shared, ref_s = work / "shared.csg", work / "ref_shared.off"
+                shared.write_text(shared_leaf_csg(csg_text, leaf_dir.resolve(), ext), encoding="utf-8")
+                ok_s = run_openscad(args.openscad, ["--backend=Manifold", "-o", str(ref_s), str(shared)],
+                                    args.timeout, cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots)[0]
+                c = {}
+                if ok_s and has_nonempty_file(ref_s) and has_nonempty_file(g3_mesh):
+                    out = run_dotnet(["dotnet", args.dll, "--compare", str(g3_mesh), str(ref_s)], args.timeout + 15, sanitize_roots)[1]
+                    try:
+                        c = json.loads(out)
+                    except Exception:
+                        c = {}
+                before = (ev.get("comparison") or {})
+                print(f"SHARED {mid} g3={ev.get('status')} ref={ok_s} own_vol_rel={before.get('volume_rel_diff')} "
+                      f"own_hausdorff={before.get('hausdorff_upper')} shared_vol_rel={c.get('volume_rel_diff')} "
+                      f"shared_hausdorff={c.get('hausdorff_upper')}", flush=True)
 
             cmp_m = ev.get("comparison") or {}
             rec["manifold_clean"] = cmp_m.get("ref_clean") if isinstance(cmp_m.get("ref_clean"), bool) else None

@@ -116,6 +116,17 @@ namespace OpenScadComparison
                     Cancellation = cts.Token,
                 };
                 EvalResult r = eval.Evaluate(roots);
+                if (Environment.GetEnvironmentVariable("G3_PROFILE") == "1") {
+                    for (int run = 1; run <= 3; ++run) {
+                        if (run > 1) {
+                            CsgEvaluator.Profile.Clear();
+                            eval = new CsgEvaluator { LeafDirectory = leavesDir, BaseDirectory = eval.BaseDirectory, DefaultFn = fn, Cancellation = cts.Token };
+                            r = eval.Evaluate(roots);
+                        }
+                        Console.Error.WriteLine($"DIAGTIME run={run} total={r.ElapsedMs} booleans={r.BooleanOps} " +
+                            string.Join(" ", CsgEvaluator.Profile.Where(kv => kv.Value >= 0.5 && !kv.Key.EndsWith("_us")).Select(kv => $"{kv.Key}={kv.Value:F0}")));
+                    }
+                }
 
                 var j = new JsonObject {
                     ["status"] = r.Status.ToString().ToLowerInvariant(),

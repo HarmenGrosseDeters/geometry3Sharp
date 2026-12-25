@@ -148,7 +148,9 @@ namespace OpenScadComparison
                 current.Mesh = mesh;
                 current.Vertices = mesh.VertexCount;
                 current.Triangles = mesh.TriangleCount;
+                var check = System.Diagnostics.Stopwatch.StartNew();
                 string notClean = MeshRobustRepair.NotCleanReason(mesh, true);
+                Add("check_clean", check.Elapsed.TotalMilliseconds);
                 current.NotCleanReason = notClean == "" ? null : notClean;
                 current.Clean = notClean == "";
 
@@ -370,6 +372,14 @@ namespace OpenScadComparison
             return RunBoolean(new[] { first, tools }, ExactMeshBoolean.Operations.Difference);
         }
 
+        // diagnosis only
+        public static readonly SortedDictionary<string, double> Profile = new SortedDictionary<string, double>();
+        static void Add(string key, double ms)
+        {
+            Profile.TryGetValue(key, out double v);
+            Profile[key] = v + ms;
+        }
+
         DMesh3 RunBoolean(IReadOnlyList<DMesh3> meshes, ExactMeshBoolean.Operations op)
         {
             Cancellation.ThrowIfCancellationRequested();
@@ -378,7 +388,11 @@ namespace OpenScadComparison
                 SafeRounding = SafeRounding,
                 Cancellation = Cancellation,
             };
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             bool ok = b.Compute();
+            Add("boolean_total", clock.Elapsed.TotalMilliseconds);
+            foreach (var kv in b.PhaseMilliseconds)
+                Add("phase_" + kv.Key, kv.Value);
             if (Cancellation.IsCancellationRequested || b.Status == ExactMeshBoolean.BooleanStatus.Cancelled)
                 throw new OperationCanceledException();
             if (!ok || b.Status != ExactMeshBoolean.BooleanStatus.Success) {
@@ -834,7 +848,9 @@ namespace OpenScadComparison
 
             DMesh3 mesh = null;
             if (!string.IsNullOrEmpty(LeafDirectory)) {
+                var read = System.Diagnostics.Stopwatch.StartNew();
                 mesh = TryLoadLeafByIndex(LeafDirectory, leafId);
+                Add("read_leaves", read.Elapsed.TotalMilliseconds);
                 if (mesh == null) {
                     current.MissingLeaves++;
                     Fail($"leaf_{leafId} missing in leaf directory for '{node.Name}'");
