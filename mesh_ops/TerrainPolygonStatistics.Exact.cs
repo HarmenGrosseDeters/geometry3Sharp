@@ -153,84 +153,88 @@ namespace gs
             public bool Misses(Edge o) { return MinX > o.MaxX || o.MinX > MaxX || MinY > o.MaxY || o.MinY > MaxY; }
         }
 
-        // the items of a list by the y range of their boxes: sorted by the lower end, read as a binary tree of halves, each with its
-        // largest upper end. A query costs about log n plus the items found, so long rings are not compared edge by edge with each other.
-        sealed class Bands
+        // the items of a list by their boxes: a binary tree that halves the longer side. An unbounded side finds what a ray can meet.
+        sealed class BoxTree
         {
             readonly int[] order;
-            readonly double[] low, high, reach;
+            readonly AxisAlignedBox2d[] boxes, nodes;       // of the items; of the ranges, stored at their middle
 
-            public Bands(int count, Func<int, double> min, Func<int, double> max)
+            public BoxTree(AxisAlignedBox2d[] boxes)
             {
-                order = new int[count];
-                low = new double[count];
-                high = new double[count];
-                reach = new double[count];
-                for (int i = 0; i < count; ++i) {
+                this.boxes = boxes;
+                nodes = new AxisAlignedBox2d[boxes.Length];
+                order = new int[boxes.Length];
+                for (int i = 0; i < order.Length; ++i)
                     order[i] = i;
-                    low[i] = double.IsNaN(min(i)) ? double.NegativeInfinity : min(i);    // an overflowed approximation is kept
-                    high[i] = double.IsNaN(max(i)) ? double.PositiveInfinity : max(i);
-                }
-                Array.Sort(low, order);
-                var upper = new double[count];
-                for (int i = 0; i < count; ++i)
-                    upper[i] = high[order[i]];
-                high = upper;
-                Reach(0, count);
+                Build(0, order.Length, new double[order.Length]);
             }
 
-            double Reach(int from, int to)
+            void Build(int from, int to, double[] key)
             {
                 if (from >= to)
-                    return double.NegativeInfinity;
+                    return;
+                var all = boxes[order[from]];
+                for (int i = from + 1; i < to; ++i) {
+                    var b = boxes[order[i]];
+                    all = new AxisAlignedBox2d(Math.Min(all.Min.x, b.Min.x), Math.Min(all.Min.y, b.Min.y), Math.Max(all.Max.x, b.Max.x), Math.Max(all.Max.y, b.Max.y));
+                }
+                bool wide = all.Max.x - all.Min.x > all.Max.y - all.Min.y;
+                for (int i = from; i < to; ++i)
+                    key[i] = wide ? boxes[order[i]].Min.x : boxes[order[i]].Min.y;
+                Array.Sort(key, order, from, to - from);
                 int mid = (from + to) / 2;
-                return reach[mid] = Math.Max(high[mid], Math.Max(Reach(from, mid), Reach(mid + 1, to)));
+                nodes[mid] = all;
+                Build(from, mid, key);
+                Build(mid + 1, to, key);
             }
 
-            /// <summary> the items whose y range meets [lo, hi], in ascending order </summary>
-            public List<int> Query(double lo, double hi)
+            static bool Apart(in AxisAlignedBox2d b, double x0, double y0, double x1, double y1)
+                => b.Min.x > x1 || b.Max.x < x0 || b.Min.y > y1 || b.Max.y < y0;
+
+            /// <summary> the items whose box meets the given one, in ascending order </summary>
+            public List<int> Query(double x0, double y0, double x1, double y1)
             {
                 var found = new List<int>();
-                Query(0, order.Length, lo, hi, found);
+                Query(0, order.Length, x0, y0, x1, y1, found);
                 found.Sort();
                 return found;
             }
 
-            void Query(int from, int to, double lo, double hi, List<int> found)
+            void Query(int from, int to, double x0, double y0, double x1, double y1, List<int> found)
             {
                 if (from >= to)
                     return;
                 int mid = (from + to) / 2;
-                if (reach[mid] < lo)
+                if (Apart(nodes[mid], x0, y0, x1, y1))
                     return;
-                Query(from, mid, lo, hi, found);
-                if (low[mid] > hi)
-                    return;
-                if (!(high[mid] < lo))
+                Query(from, mid, x0, y0, x1, y1, found);
+                if (!Apart(boxes[order[mid]], x0, y0, x1, y1))
                     found.Add(order[mid]);
-                Query(mid + 1, to, lo, hi, found);
+                Query(mid + 1, to, x0, y0, x1, y1, found);
             }
         }
 
-        // edges with their y band index
+        // edges with their box tree
         sealed class EdgeSet
         {
             public readonly List<Edge> All;
-            readonly Bands bands;
+            readonly BoxTree tree;
+            public readonly Chains Closed;                  // null if the edges are no rings in their order
 
-            public EdgeSet(List<Edge> edges)
+            public EdgeSet(List<Edge> edges, int[] ring = null)
             {
+                if (ring != null) Closed = new Chains(edges, ring);
                 All = edges;
                 if (edges.Count > 16)                       // a few edges are faster read one by one
-                    bands = new Bands(edges.Count, i => edges[i].MinY, i => edges[i].MaxY);
+                    tree = new BoxTree(edges.ConvertAll(e => new AxisAlignedBox2d(e.MinX, e.MinY, e.MaxX, e.MaxY)).ToArray());
             }
 
-            /// <summary> at least every edge whose y range meets [lo, hi], in the order of All; the caller still tests each </summary>
-            public List<Edge> Band(double lo, double hi)
+            /// <summary> at least every edge whose box meets the given one, in the order of All; the caller still tests each </summary>
+            public List<Edge> Near(double x0, double y0, double x1, double y1)
             {
-                if (bands == null || double.IsNaN(lo) || double.IsNaN(hi))
+                if (tree == null || double.IsNaN(x0 + y0) || double.IsNaN(y1))
                     return All;
-                var found = bands.Query(lo, hi);
+                var found = tree.Query(x0, y0, x1, y1);
                 var list = new List<Edge>(found.Count);
                 foreach (int i in found)
                     list.Add(All[i]);
@@ -251,17 +255,88 @@ namespace gs
             int winding = 0;
             double mx = m.ApproxX, my = m.ApproxY;
             double sx = 1e-9 * Math.Abs(mx), sy = 1e-9 * Math.Abs(my);
-            foreach (var e in region.Band(my - sy, my + sy)) {
-                if (e.MinY > my + sy || e.MaxY < my - sy || e.MaxX < mx - sx)
-                    continue;
-                int side = e.Line.Side(m);
-                if (side == 0 && e.Line.Order(e.U, m) >= 0 && e.Line.Order(m, e.V) >= 0)
-                    return e.Line.SameDirection(along) ? Where.OnSame : Where.OnOpposite;
-                bool uBelow = (e.U.Y * m.W - m.Y * e.U.W).Sign <= 0, vBelow = (e.V.Y * m.W - m.Y * e.V.W).Sign <= 0;
-                if (uBelow && !vBelow && side > 0) ++winding;
-                else if (!uBelow && vBelow && side < 0) --winding;
-            }
+            Edge on = null;
+            if (region.Closed != null)
+                region.Closed.Wind(m, ref winding, ref on);
+            else
+                foreach (var e in region.Near(mx - sx, my - sy, double.MaxValue, my + sy))
+                    if (!(e.MinY > my + sy || e.MaxY < my - sy || e.MaxX < mx - sx) && !Wind(e, m, ref winding)) {
+                        on = e;
+                        break;
+                    }
+            if (on != null)
+                return on.Line.SameDirection(along) ? Where.OnSame : Where.OnOpposite;
             return winding != 0 ? Where.Inside : Where.Outside;
+        }
+
+        static bool Below(in Point p, in Point m) { return (p.Y * m.W - m.Y * p.W).Sign <= 0; }
+
+        // the crossing of the ray from m to the right with e; false if m lies on e
+        static bool Wind(Edge e, in Point m, ref int winding)
+        {
+            int side = e.Line.Side(m);
+            if (side == 0 && e.Line.Order(e.U, m) >= 0 && e.Line.Order(m, e.V) >= 0)
+                return false;
+            bool uBelow = Below(e.U, m), vBelow = Below(e.V, m);
+            if (uBelow && !vBelow && side > 0) ++winding;
+            else if (!uBelow && vBelow && side < 0) --winding;
+            return true;
+        }
+
+        // Rings in their order, as a tree of halves. The crossings of a ray with a stretch that lies all to the right of its start add up to
+        // (first point below the ray) - (last point below the ray): the points between cancel. So only edges near the start are looked at.
+        sealed class Chains
+        {
+            readonly List<Edge> edges;
+            readonly int[] ring;                            // of each edge
+            readonly AxisAlignedBox2d[] boxes;              // of the ranges, stored at their middle
+
+            public Chains(List<Edge> edges, int[] ring)
+            {
+                this.edges = edges;
+                this.ring = ring;
+                boxes = new AxisAlignedBox2d[edges.Count];
+                Build(0, edges.Count);
+            }
+
+            AxisAlignedBox2d Build(int from, int to)
+            {
+                int mid = (from + to) / 2;
+                var e = edges[mid];
+                var box = new AxisAlignedBox2d(e.MinX, e.MinY, e.MaxX, e.MaxY);
+                for (int half = 0; half < 2; ++half) {
+                    int a = half == 0 ? from : mid + 1, b = half == 0 ? mid : to;
+                    if (a >= b) continue;
+                    var o = Build(a, b);
+                    box = new AxisAlignedBox2d(Math.Min(box.Min.x, o.Min.x), Math.Min(box.Min.y, o.Min.y), Math.Max(box.Max.x, o.Max.x), Math.Max(box.Max.y, o.Max.y));
+                }
+                return boxes[mid] = box;                    // (Math.Min and Max keep a NaN)
+            }
+
+            public void Wind(in Point m, ref int winding, ref Edge on) { Wind(0, edges.Count, m, ref winding, ref on); }
+
+            void Wind(int from, int to, in Point m, ref int winding, ref Edge on)
+            {
+                if (from >= to || on != null)
+                    return;
+                int mid = (from + to) / 2;
+                var box = boxes[mid];
+                double sx = 1e-9 * Math.Abs(m.ApproxX), sy = 1e-9 * Math.Abs(m.ApproxY);
+                if (box.Min.y > m.ApproxY + sy || box.Max.y < m.ApproxY - sy || box.Max.x < m.ApproxX - sx)
+                    return;
+                if (box.Min.x > m.ApproxX + sx && ring[from] == ring[to - 1]) {
+                    winding += (Below(edges[from].U, m) ? 1 : 0) - (Below(edges[to - 1].V, m) ? 1 : 0);
+                    return;
+                }
+                Wind(from, mid, m, ref winding, ref on);
+                if (on != null)
+                    return;
+                if (!TerrainPolygonStatistics.Wind(edges[mid], m, ref winding)) {
+                    on = edges[mid];
+                    return;
+                }
+                Wind(mid + 1, to, m, ref winding, ref on);
+            }
         }
 
         /// <summary>
@@ -280,7 +355,7 @@ namespace gs
                     cuts.Add(e.U);
                     for (int q = 0; q < split.Length; ++q) {
                         if (q == r) continue;
-                        foreach (var f in split[q].Band(e.MinY, e.MaxY)) {
+                        foreach (var f in split[q].Near(e.MinX, e.MinY, e.MaxX, e.MaxY)) {
                             if (e.Misses(f)) continue;
                             int t1 = e.Line.Side(f.U), t2 = e.Line.Side(f.V);
                             if (t1 == 0 && t2 == 0) {
@@ -597,7 +672,7 @@ namespace gs
                 x1 = Math.Max(x1, f.MaxX); y1 = Math.Max(y1, f.MaxY);
             }
             // every outline edge that can reach into the piece, also one that stays inside it (a small hole)
-            var near = polygon.Edges.Band(y0, y1).FindAll(e => !(e.MinX > x1 || e.MaxX < x0 || e.MinY > y1 || e.MaxY < y0));
+            var near = polygon.Edges.Near(x0, y0, x1, y1).FindAll(e => !(e.MinX > x1 || e.MaxX < x0 || e.MinY > y1 || e.MaxY < y0));
             var inside = new EdgeSet(convex);
             var pieces = Boundaries(new[] { new EdgeSet(near), inside }, new[] { polygon.Edges, inside }, new Func<int, bool>[] { bits => bits == 3 })[0];
             return pieces.Count > 0 ? pieces : null;
@@ -610,24 +685,21 @@ namespace gs
             public AxisAlignedBox2d Box;                    // in the coordinates of the input
             public AxisAlignedBox2d[] EdgeBoxes;            // of their edges, in the coordinates of the input
             public Vector2d[] From, To;                     // their ends, in the order of the boxes
-            public Bands EdgeBands;                         // over the boxes
+            public BoxTree EdgeTree;                         // over the boxes
 
             /// <summary> no edge of the outline comes near the box: what lies in it is all inside or all outside </summary>
             public bool Clear(in AxisAlignedBox2d box)
             {
                 if (!box.Intersects(Box))
                     return true;
-                foreach (int i in EdgeBands.Query(box.Min.y, box.Max.y))
-                    if (!(EdgeBoxes[i].Min.x > box.Max.x || EdgeBoxes[i].Max.x < box.Min.x))
-                        return false;
-                return true;
+                return EdgeTree.Query(box.Min.x, box.Min.y, box.Max.x, box.Max.y).Count == 0;
             }
 
             /// <summary> for a point that is not on the outline: exact winding number </summary>
             public bool Contains(Vector2d p)
             {
                 int winding = 0;
-                foreach (int i in EdgeBands.Query(p.y, p.y)) {
+                foreach (int i in EdgeTree.Query(p.x, p.y, double.MaxValue, p.y)) {
                     Vector2d a = From[i], b = To[i];
                     if (a.y <= p.y) {
                         if (b.y > p.y && ExactPredicates.Orient2d(a, b, p) > 0) ++winding;

@@ -583,6 +583,19 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < Numbers(a[0]).Length; ++k)
                 Assert.Equal(Numbers(a[0])[k], Numbers(b[0])[k], 9);
 
+            // without the hole, and with both rings split: long straight sides, where all edges of a side have the same height range
+            var holeSplit = new List<Vector2d>();
+            for (int c = 0; c < 4; ++c)
+                for (int i = 0; i < 64; ++i)
+                    holeSplit.Add(hole[c] + (i / 64.0) * (hole[(c + 1) % 4] - hole[c]));
+            var one = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(new Polygon2d(corners)) }));
+            var many = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(new Polygon2d(split)) }));
+            var both = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(new Polygon2d(split), new Polygon2d(holeSplit)) }));
+            for (int k = 0; k < Numbers(a[0]).Length; ++k) {
+                Assert.Equal(Numbers(one[0])[k], Numbers(many[0])[k], 9);
+                Assert.Equal(Numbers(a[0])[k], Numbers(both[0])[k], 9);
+            }
+
             var crossed = new List<Vector2d>(split);
             (crossed[700], crossed[1700]) = (crossed[1700], crossed[700]);
             var r = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(new Polygon2d(crossed)) }), TerrainPolygonStatisticsStatus.PartialFailure);
@@ -595,6 +608,15 @@ namespace geometry3Sharp.Tests
             var op = new TerrainPolygonStatistics(Grid(3, 3, 0, 0, 1, (x, y) => 0), new List<GeneralPolygon2d>());
             Assert.False(op.Compute());
             Assert.Equal(TerrainPolygonStatisticsStatus.InvalidInput, op.Status);
+        }
+
+        [Fact]
+        public void TheMessageNamesTheFirstPairOfEdgesThatCross()
+        {
+            // edge 0 crosses the edges 2 and 3; edge 3 lies further left, so the edge search meets it first
+            var r = Run(new TerrainPolygonStatistics(Grid(3, 3, 0, 0, 1, (x, y) => 0), new[] { Polygon(Ring(0, 0, 10, 0, 8, 2, 8, -2, 2, 2)) }),
+                TerrainPolygonStatisticsStatus.PartialFailure);
+            Assert.Equal("ring 0: edges 0 and 2 cross or touch", r[0].Message);
         }
     }
 }

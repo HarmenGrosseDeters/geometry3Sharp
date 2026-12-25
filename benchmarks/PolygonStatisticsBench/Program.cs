@@ -309,6 +309,42 @@ static class Program
 
     // ---- time
 
+    // rings of about n points over the 200 x 200 m ground at (1000.5, 2000.25); inside: triangles in them, length: of the ring
+    static List<Vector2d> LongRing(string shape, int n, out double inside, out double length)
+    {
+        var ring = new List<Vector2d>();
+        const double x = 1013.5, y = 2013.25;
+        if (shape == "circle") {
+            for (int i = 0; i < n; ++i)
+                ring.Add(new Vector2d(1100.5 + 87.4 * Math.Cos(i * 2 * Math.PI / n), 2100.25 + 87.4 * Math.Sin(i * 2 * Math.PI / n)));
+            inside = Math.PI * 87.4 * 87.4 * 2;
+            length = 2 * Math.PI * 87.4;
+        } else if (shape == "rectangle") {
+            var corners = new[] { new Vector2d(x, y), new Vector2d(x + 128, y), new Vector2d(x + 128, y + 128), new Vector2d(x, y + 128) };
+            for (int c = 0; c < 4; ++c)
+                for (int i = 0; i < n / 4; ++i)
+                    ring.Add(corners[c] + ((double)i / (n / 4)) * (corners[(c + 1) % 4] - corners[c]));
+            inside = 128.0 * 128 * 2;
+            length = 4 * 128;
+        } else {
+            int teeth = n / 4;
+            double width = 160.0 / teeth;
+            for (int i = 0; i < teeth; ++i) {
+                double u = x + width * i;
+                ring.Add(new Vector2d(u, y + 2));
+                ring.Add(new Vector2d(u, y + 100));
+                ring.Add(new Vector2d(u + width / 2, y + 100));
+                ring.Add(new Vector2d(u + width / 2, y + 2));
+            }
+            ring.Add(new Vector2d(x + 161, y + 2));
+            ring.Add(new Vector2d(x + 161, y));
+            ring.Add(new Vector2d(x, y));
+            inside = 160.0 * 100;
+            length = teeth * 2 * 98.0;
+        }
+        return ring;
+    }
+
     static int Time()
     {
         foreach (int n in new[] { 23, 79, 501 }) {
@@ -342,17 +378,20 @@ static class Program
         }
         // one long ring on 80,000 triangles: the checks and the clipping must not compare every edge with every other
         DMesh3 ground = Grid(201, 201, 1000.5, 2000.25, 1, (i, j) => Math.Round(100 + 7 * Math.Sin(i * 0.11) * Math.Cos(j * 0.13), 3));
-        foreach (int n in new[] { 1000, 10000, 100000 }) {
-            var ring = new List<Vector2d>();
-            for (int i = 0; i < n; ++i)
-                ring.Add(new Vector2d(1100.5 + 87.4 * Math.Cos(i * 2 * Math.PI / n), 2100.25 + 87.4 * Math.Sin(i * 2 * Math.PI / n)));
-            var op = new TerrainPolygonStatistics(ground, new[] { new GeneralPolygon2d(new Polygon2d(ring)) });
-            op.Compute();
-            var watch = Stopwatch.StartNew();
-            op.Compute();
-            double ms = watch.Elapsed.TotalMilliseconds, inside = Math.PI * 87.4 * 87.4 * 2, met = 2 * Math.PI * 87.4 * 2.5;
-            double expected = (1.5 * ground.TriangleCount + 0.3 * inside + 5 * met + n) / 1000;
-            Console.WriteLine($"N={ground.TriangleCount} ring={n} status={op.Status} time={ms:F1} ms expected={expected:F1} ms factor={ms / expected:F1}");
+        // a circle, a finely split rectangle (all edges of a side at one height), and a comb whose teeth every ray crosses
+        foreach (string shape in new[] { "circle", "rectangle", "comb" }) {
+            foreach (int n in new[] { 1000, 10000, 100000 }) {
+                if (shape == "comb" && n > 1000)
+                    continue;
+                List<Vector2d> ring = LongRing(shape, n, out double inside, out double length);
+                var op = new TerrainPolygonStatistics(ground, new[] { new GeneralPolygon2d(new Polygon2d(ring)) });
+                op.Compute();
+                var watch = Stopwatch.StartNew();
+                op.Compute();
+                double ms = watch.Elapsed.TotalMilliseconds;
+                double expected = (1.5 * ground.TriangleCount + 0.3 * inside + 5 * length * 2.5 + ring.Count) / 1000;
+                Console.WriteLine($"N={ground.TriangleCount} {shape} ring={ring.Count} status={op.Status} time={ms:F1} ms expected={expected:F1} ms factor={ms / expected:F1}");
+            }
         }
         return 0;
     }

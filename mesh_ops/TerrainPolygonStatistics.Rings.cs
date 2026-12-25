@@ -48,9 +48,9 @@ namespace gs
                 var edges = new Edge[n];
                 for (int i = 0; i < n; ++i)
                     edges[i] = new Edge(p[i], p[(i + 1) % n], Line.Through(p[i], p[(i + 1) % n]));
-                var bands = new Bands(n, i => edges[i].MinY, i => edges[i].MaxY);
+                var tree = new BoxTree(Array.ConvertAll(edges, e => new AxisAlignedBox2d(e.MinX, e.MinY, e.MaxX, e.MaxY)));
                 for (int i = 0; i < n; ++i)
-                    foreach (int j in bands.Query(edges[i].MinY, edges[i].MaxY))     // neighbours share a corner, so they are among them
+                    foreach (int j in tree.Query(edges[i].MinX, edges[i].MinY, edges[i].MaxX, edges[i].MaxY))     // neighbours share a corner, so they are among them
                         if (j > i && RingTouchesItself(edges[i], edges[j], j == i + 1, i == 0 && j == n - 1))
                             return Refuse(result, PolygonHeightStatisticsStatus.SelfCrossingRing, "ring " + r + ": edges " + i + " and " + j + " cross or touch");
 
@@ -67,7 +67,7 @@ namespace gs
                 }
                 points[r] = p;
                 areas[r] = BigInteger.Abs(twice);
-                all[r] = new EdgeSet(new List<Edge>(edges));
+                all[r] = new EdgeSet(new List<Edge>(edges), new int[n]);
             }
 
             // holes: no crossing, no shared piece, inside the outer ring and not inside each other
@@ -75,7 +75,7 @@ namespace gs
                 for (int q = 0; q < rings.Length; ++q) {
                     if (q == r) continue;
                     foreach (var e in all[r].All)
-                        foreach (var f in all[q].Band(e.MinY, e.MaxY))
+                        foreach (var f in all[q].Near(e.MinX, e.MinY, e.MaxX, e.MaxY))
                             if (!e.Misses(f) && CrossOrShare(e, f))
                                 return Refuse(result, PolygonHeightStatisticsStatus.HoleOutsideOrCrossing, "ring " + r + " crosses ring " + q + " or shares an edge with it");
                     if (!OnItsSide(all[r], all[q], q == 0))
@@ -90,9 +90,13 @@ namespace gs
                 return Refuse(result, PolygonHeightStatisticsStatus.NoArea, "the holes leave no area");
 
             var every = new List<Edge>();
-            foreach (var ring in all)
+            var ringOf = new List<int>();
+            foreach (var ring in all) {
                 every.AddRange(ring.All);
-            var polygon = new PlanPolygon { Edges = new EdgeSet(every), TwiceArea = area };
+                while (ringOf.Count < every.Count)
+                    ringOf.Add(every.Count);           // one number per ring
+            }
+            var polygon = new PlanPolygon { Edges = new EdgeSet(every, ringOf.ToArray()), TwiceArea = area };
             polygon.Box = new AxisAlignedBox2d(rings[0][0]);
             foreach (var v in rings[0])
                 polygon.Box.Contain(v);
@@ -111,7 +115,7 @@ namespace gs
             polygon.From = from.ToArray();
             polygon.To = to.ToArray();
             polygon.EdgeBoxes = boxes.ToArray();
-            polygon.EdgeBands = new Bands(boxes.Count, i => boxes[i].Min.y, i => boxes[i].Max.y);
+            polygon.EdgeTree = new BoxTree(polygon.EdgeBoxes);
             return polygon;
         }
 
@@ -159,7 +163,7 @@ namespace gs
             foreach (var e in ring.All) {
                 cuts.Clear();
                 cuts.Add(e.U);
-                var level = other.Band(e.MinY, e.MaxY);
+                var level = other.Near(e.MinX, e.MinY, e.MaxX, e.MaxY);
                 foreach (var f in level)
                     if (e.Line.Side(f.U) == 0 && e.Line.Between(e.U, e.V, f.U))
                         cuts.Add(f.U);
