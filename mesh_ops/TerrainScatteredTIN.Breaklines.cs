@@ -695,10 +695,11 @@ namespace gs
                 if ((i & 255) == 0 && cancel()) return run.Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
                 Index2i piece = plan.Border[i];
                 Vector2d a = plan.V[piece.a], b = plan.V[piece.b];
-                if (run.Profile(a, b, ref hint, places)) run.AddHullVertices(a, b, 4 * Unit(a, b), places);
+                if (plan.HullPieces.Contains(i)) run.PlacesAlongHull(a, b, 2 * plan.Tolerance, places);
+                else if (run.Profile(a, b, ref hint, places)) run.AddHullVertices(a, b, 4 * Unit(a, b), places);
                 LeaveWall(run, plan, piece, places, walls, maxError, ref hint);
                 LeaveWall(run, plan, new Index2i(piece.b, piece.a), places, walls, maxError, ref hint);
-                inside[i] = BorderPoints(plan, piece, height[piece.a], height[piece.b], places, neighbours, maxError);
+                inside[i] = BorderPoints(plan, piece, height[piece.a], height[piece.b], places, neighbours, maxError, plan.HullPieces.Contains(i));
                 foreach (Refinement.Place p in inside[i]) if (p.Vertex < 0) total++;
             }
 
@@ -770,26 +771,29 @@ namespace gs
         }
 
         // A rounded place is off its piece by up to 4 units in the last place. Two pieces that share an end could meet when both are bent like
-        // this, so a place must keep 16 units from the others at the end piece.a. Pieces without a common end are the mesher's business: it
+        // this, so a place must keep 16 units from the others at the end piece.a, and more by as much as it is off its own piece (a scan point behind
+        // the hull). Pieces without a common end are the mesher's business: it
         // keeps vertices 2048 units off segments, but a rounded crossing can come closer (18 units seen in 100 million pairs). Two bent
         // pieces need 8. Should they ever cross, FixSegment sees it exactly and the run ends with a status.
         static bool Apart(LinePlan plan, Index2i piece, Vector2d p, Dictionary<int, List<int>> neighbours, double unit)
         {
             Vector2d end = plan.V[piece.a];
-            double px = p.x - end.x, py = p.y - end.y;
+            double px = p.x - end.x, py = p.y - end.y, ex = plan.V[piece.b].x - end.x, ey = plan.V[piece.b].y - end.y;
+            double least = 16 * unit + Math.Abs(ex * py - ey * px) / Math.Sqrt(ex * ex + ey * ey);
             foreach (int x in neighbours[piece.a]) {
                 if (x == piece.b) continue;
                 double dx = plan.V[x].x - end.x, dy = plan.V[x].y - end.y;
                 double off = px * dx + py * dy <= 0 ? Math.Sqrt(px * px + py * py) : Math.Abs(dx * py - dy * px) / Math.Sqrt(dx * dx + dy * dy);
-                if (!(off >= 16 * unit)) return false;
+                if (!(off >= least)) return false;
             }
             return true;
         }
 
         // The vertices that the border piece needs between its ends (heights za, zb): those of the surface exactly on it, and as few of the
-        // other places of its profile as keep it within maxError of the surface.
+        // other places of its profile as keep it within maxError of the surface. Along the hull no point may end up on the other side of the
+        // border, which has the domain to its left: it would count as outside.
         static List<Refinement.Place> BorderPoints(LinePlan plan, Index2i piece, double za, double zb, List<Refinement.Place> places,
-                                              Dictionary<int, List<int>> neighbours, double maxError)
+                                              Dictionary<int, List<int>> neighbours, double maxError, bool alongHull)
         {
             Vector2d a = plan.V[piece.a], b = plan.V[piece.b];
             double unit = Unit(a, b);
@@ -806,7 +810,8 @@ namespace gs
             });
             var line = new List<Refinement.Place> { new Refinement.Place { P = a, Z = za, Vertex = -1 } };
             foreach (Refinement.Place q in places)
-                if (Before(line[line.Count - 1].P, q.P) && Before(q.P, b) && (q.Vertex >= 0 || Apart(plan, piece, q.P, neighbours, unit) && Apart(plan, back, q.P, neighbours, unit)))
+                if (Before(line[line.Count - 1].P, q.P) && Before(q.P, b)
+                    && (q.Vertex >= 0 && ExactPredicates.Orient2d(a, b, q.P) == 0 || Apart(plan, piece, q.P, neighbours, unit) && Apart(plan, back, q.P, neighbours, unit)))
                     line.Add(q);
             line.Add(new Refinement.Place { P = b, Z = zb, Vertex = -1 });
 
@@ -827,6 +832,7 @@ namespace gs
                 int worst = -1;
                 for (int i = r.a + 1; i < r.b; ++i) {
                     double d = Math.Abs(line[r.a].Z + (Along(i) - from) * rise - line[i].Z);
+                    if (alongHull && ExactPredicates.Orient2d(line[r.a].P, line[r.b].P, line[i].P) < 0) d = double.MaxValue;
                     if (d > most) { most = d; worst = i; }
                 }
                 if (worst < 0) continue;

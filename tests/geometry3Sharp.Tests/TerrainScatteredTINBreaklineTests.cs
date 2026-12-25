@@ -419,6 +419,125 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary>
+        /// The border along such a side goes through the points that the hull passes by, not straight from corner to corner above or below them:
+        /// every grid point on a side that is not cut away is within MaxError of the border there, and none counts as outside.
+        /// </summary>
+        [Theory]
+        [InlineData(0, 0, 0)]
+        [InlineData(0, 0, 0.1)]
+        [InlineData(E0, N0, 0)]
+        [InlineData(E0, N0, 0.1)]
+        public void SidesOfATurnedGrid_StayWithinTheBound(double x0, double y0, double maxError)
+        {
+            const int N = 12, M = 9;
+            for (int seed = 0; seed < 150; ++seed) {
+                var r = new Random(seed);
+                double turn = 2 * Math.PI * r.NextDouble(), c = Math.Cos(turn), s = Math.Sin(turn);
+                Vector2d P(double x, double y) => new Vector2d(x0 + c * x - s * y, y0 + s * x + c * y);
+                var grid = new Case { MaxError = maxError };
+                var z = new double[N + 1, M + 1];
+                for (int i = 0; i <= N; ++i)
+                    for (int j = 0; j <= M; ++j) {
+                        z[i, j] = 5 * Math.Sin(0.9 * i + seed) * Math.Cos(0.7 * j) + r.NextDouble();
+                        if (maxError > 0 && r.Next(3) == 0 && i > 0) z[i, j] = z[i - 1, j] + 0.05;   // some points need no vertex
+                        Vector2d p = P(i, j);
+                        grid.Points.Add(new Vector3d(p.x, p.y, z[i, j]));
+                    }
+                // a hole across the side y = 0, between the grid points 3 and 6, and on every other run a breakline that ends on another side
+                double left = 3.1 + 0.8 * r.NextDouble(), right = 5.1 + 0.8 * r.NextDouble(), deep = 0.1 + 2.5 * r.NextDouble();
+                grid.Holes.Add(new[] { P(left, -1), P(right, -1), P(right, deep), P(left, deep) });
+                if (seed % 2 == 1) {
+                    Vector2d end = P(N, 4.5), start = P(8.5, 4.5);
+                    grid.Lines.Add(new TerrainBreakline(new[] { new Vector3d(start.x, start.y, 0), new Vector3d(end.x, end.y, 1) }, TerrainBreaklineHeights.FromInput));
+                }
+                TerrainScatteredTIN tin = seed < 20 ? grid.Good() : grid.Make();
+                Assert.True(seed < 20 || tin.Compute(), tin.Message);
+
+                DMesh3 mesh = tin.Result;
+                var near = new int[N + 1, M + 1];
+                foreach (int e in mesh.BoundaryEdgeIndices()) {
+                    Vector3d a = mesh.GetVertex(mesh.GetEdgeV(e).a), b = mesh.GetVertex(mesh.GetEdgeV(e).b);
+                    for (int i = 0; i <= N; ++i)
+                        for (int j = 0; j <= M; ++j) {
+                            if (i > 0 && i < N && j > 0 && j < M) continue;
+                            Vector2d d = b.xy - a.xy, p = P(i, j);
+                            double t = (p - a.xy).Dot(d) / d.LengthSquared;
+                            if (t < -1e-7 || t > 1 + 1e-7 || (a.xy + t * d - p).Length > 1e-7) continue;
+                            near[i, j]++;
+                            double off = Math.Abs(a.z + t * (b.z - a.z) - z[i, j]);
+                            Assert.True(off <= maxError + 1e-6, seed + ": " + off + " at " + i + ", " + j);
+                        }
+                }
+                for (int i = 0; i <= N; ++i)
+                    Assert.True(i == 4 || i == 5 ? near[i, 0] == 0 : near[i, 0] > 0 && near[i, M] > 0, seed + ": point " + i);
+                Assert.True(tin.MaxErrorMet);
+                Assert.Equal(2 * ((int)deep + 1), tin.PointsOutsideDomain);   // the grid points 4 and 5 of the rows that the hole covers
+            }
+        }
+
+        /// <summary>
+        /// Rings against such a side in every way that could make them meet the bent border: corners some units in the last place beside it, right next
+        /// to its points, pieces at angles down to 1e-14, and points with others all around them inside the wall.
+        /// </summary>
+        [Fact]
+        public void RingsBesideThePointsOfASide_DoNotMeetTheBorder()
+        {
+            const double O = 1 << 20, U = 1.0 / (1L << 32);
+            for (int seed = 0; seed < 3000; ++seed) {
+                var r = new Random(seed);
+                double In(double a, double b) => a + (b - a) * r.NextDouble();
+                double turn = seed % 3 == 0 ? 0 : In(0, 2 * Math.PI), c = Math.Cos(turn), s = Math.Sin(turn);
+                Vector2d P(double x, double y) => new Vector2d(O + c * x - s * y, O + s * x + c * y);
+                var scene = new Case { MaxError = new[] { 0, 0.1, 1 }[r.Next(3)] };
+                var taken = new HashSet<Vector2d>();
+                void Add(double x, double y, double z)
+                {
+                    Vector2d p = P(x, y);
+                    if (taken.Add(p)) scene.Points.Add(new Vector3d(p.x, p.y, z));
+                }
+                Add(0, 0, 0);
+                Add(10, 0, 1);
+                Add(4, 8, 0);
+                for (int i = r.Next(5); i > 0; --i) Add(In(1, 9), In(0.5, 4), In(-5, 5));
+                double last = 5;
+                for (int i = r.Next(1, 14); i > 0; --i) {
+                    last = r.Next(3) > 0 ? In(0.5, 9.5) : last + U * r.Next(-40, 40) * (1 << r.Next(8));
+                    Add(last, U * r.Next(5), In(-5, 5));
+                }
+                double at = r.Next(2) == 0 ? In(1, 9) : last + r.Next(-30, 31) * U * (1 << r.Next(12)), length = In(0.1, 3) * (r.Next(2) * 2 - 1);
+                if (seed % 2 == 0) {
+                    scene.Holes.Add(new[] { P(at, -U * r.Next(4)), P(at + length, Math.Pow(10, -14 * r.NextDouble()) * Math.Abs(length)), P(at + In(0.2, 1) * length, r.Next(2) == 0 ? -1 : In(0.1, 3)) });
+                } else {
+                    scene.Holes.Add(new[] { P(at, U * r.Next(-60, 60)), P(at + length, U * r.Next(-3000, 3000) * (1 << r.Next(4))), P(at + In(0.5, 1) * length, -2048 * U * In(-3, 6)) });
+                    double beside = at + length * Math.Pow(10, -4 * r.NextDouble());
+                    if (beside > 0.2 && beside < 9.8) Add(beside, U * r.Next(5), In(-5, 5));
+                }
+                TerrainScatteredTIN tin = scene.Make();
+                Assert.True(tin.Compute() || tin.Status == TerrainScatteredTINStatus.EmptyDomain, seed + ": " + tin.Message);
+                if (tin.Status != TerrainScatteredTINStatus.Ok) continue;
+                if (seed % 10 < 2) Assert.Equal(new List<string>(), scene.Checker().Check(TerrainLineChecker.Snapshot.Of(tin)));
+
+                // the points of the side that have no other point and no ring close to them: the border passes them within MaxError
+                Vector2d Turned(Vector3d p) => new Vector2d(c * (p.x - O) + s * (p.y - O), c * (p.y - O) - s * (p.x - O));
+                List<Vector3d> side = scene.Points.Where(p => Turned(p).y < 5 * U).ToList();
+                Vector2d[] hole = scene.Holes[0];
+                side = side.Where(p => side.All(q => q == p || Math.Abs(Turned(q).x - Turned(p).x) > 4000 * U)
+                    && Enumerable.Range(0, 3).All(i => new Segment2d(hole[i], hole[(i + 1) % 3]).DistanceSquared(p.xy) > 4096.0 * 4096 * U * U)).ToList();   // (twice what the 2D mesher may move a ring)
+                DMesh3 mesh = tin.Result;
+                foreach (int e in mesh.BoundaryEdgeIndices()) {
+                    Vector3d a = mesh.GetVertex(mesh.GetEdgeV(e).a), b = mesh.GetVertex(mesh.GetEdgeV(e).b);
+                    Vector2d ta = Turned(a), tb = Turned(b);
+                    if (Math.Abs(ta.y) > 100 * U || Math.Abs(tb.y) > 100 * U) continue;
+                    foreach (Vector3d p in side) {
+                        double t = (Turned(p).x - ta.x) / (tb.x - ta.x);
+                        double margin = 1000 * U / Math.Abs(tb.x - ta.x);   // (its corners keep 16 units and more from the points)
+                        if (t > margin && t < 1 - margin) Assert.True(Math.Abs(a.z + t * (b.z - a.z) - p.z) <= scene.MaxError + 1e-3, seed + ": " + p);
+                    }
+                }
+            }
+        }
+
         /// <summary> Where no such wall is, a ring vertex has exactly the height of the surface at its place. </summary>
         [Fact]
         public void RingVertices_KeepTheHeightAtTheirPlace()

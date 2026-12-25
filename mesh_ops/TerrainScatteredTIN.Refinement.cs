@@ -543,7 +543,8 @@ namespace gs
 
             int[] seen = Array.Empty<int>();
             int seenStamp;
-            List<int> hullTriangles, hullVertices;
+            List<int> hullTriangles, hullVertices, hullEdges;
+            List<Place> behindHull;
             readonly Stack<int> sweep = new Stack<int>();
 
             /// <summary>
@@ -603,9 +604,11 @@ namespace gs
                 if (hullTriangles != null) return;
                 hullTriangles = new List<int>();
                 hullVertices = new List<int>();
+                hullEdges = new List<int>();
                 for (int e = 0; e < 3 * Kernel.TriangleSlots; ++e) {
                     if (!Kernel.IsGhost(e / 3) || Kernel.IsGhost(Kernel.H[e] / 3)) continue;
                     hullTriangles.Add(Kernel.H[e] / 3);
+                    hullEdges.Add(Kernel.H[e]);
                     hullVertices.Add(Kernel.V[e]);
                 }
             }
@@ -618,6 +621,50 @@ namespace gs
                 foreach (int v in hullVertices) {
                     Vector2d p = Kernel.Pts[v];
                     if (Math.Abs(Area(a, b, p)) <= limit) places.Add(new Place { Z = uz[State.KToU[v]], Vertex = -1, P = p });
+                }
+            }
+
+            /// <summary>
+            /// The places for a border piece a-b along the hull: all vertices and points of the surface at most 8 units in the last place behind a
+            /// side of the hull and <paramref name="distance"/> off the piece (a ring corner beside the hull is an end of a piece too). A side of
+            /// the hull passes by scan points on one straight line that are off it by rounding, so that the surface has a wall there, a few units
+            /// thin; a border through these points follows the terrain behind it.
+            /// </summary>
+            public void PlacesAlongHull(Vector2d a, Vector2d b, double distance, List<Place> places)
+            {
+                FindHull();
+                FindPlacesBehindHull();
+                places.Clear();
+                double limit = distance * (b - a).Length;
+                foreach (Place p in behindHull)
+                    if (Math.Abs(Area(a, b, p.P)) <= limit) places.Add(p);
+            }
+
+            // From every side c-d of the hull inwards, across the edges of thin triangles only: behind such an edge the next vertex can be as near.
+            void FindPlacesBehindHull()
+            {
+                if (behindHull != null) return;
+                behindHull = new List<Place>();
+                if (seen.Length < Kernel.TriangleSlots) { seen = new int[Kernel.TriangleSlots]; seenStamp = 0; }
+                foreach (int v in hullVertices) behindHull.Add(new Place { Z = uz[State.KToU[v]], Vertex = v, P = Kernel.Pts[v] });
+                foreach (int side in hullEdges) {
+                    Vector2d c = Kernel.Pts[Kernel.V[side]], d = Kernel.Pts[Kernel.V[NextEdge(side)]];
+                    double limit = 8 * Unit(c, d) * (d - c).Length;
+                    seenStamp++;
+                    sweep.Push(side);
+                    while (sweep.Count > 0) {
+                        int e = sweep.Pop(), t = e / 3, next = NextEdge(e), last = NextEdge(next), v = Kernel.V[last];
+                        if (seen[t] == seenStamp) continue;   // (a vertex can have thin triangles all around)
+                        seen[t] = seenStamp;
+                        for (int p = State.Slots[t].Head; p >= 0; p = State.Next[p])
+                            if (Math.Abs(Area(c, d, new Vector2d(ux[p], uy[p]))) <= limit)
+                                behindHull.Add(new Place { Z = uz[p], Vertex = -1, P = new Vector2d(ux[p], uy[p]) });
+                        if (Math.Abs(Area(c, d, Kernel.Pts[v])) > limit) continue;
+                        behindHull.Add(new Place { Z = uz[State.KToU[v]], Vertex = v, P = Kernel.Pts[v] });
+                        // (the two other edges, seen from the triangles behind them)
+                        if (!Kernel.IsGhost(Kernel.H[next] / 3)) sweep.Push(Kernel.H[next]);
+                        if (!Kernel.IsGhost(Kernel.H[last] / 3)) sweep.Push(Kernel.H[last]);
+                    }
                 }
             }
 
