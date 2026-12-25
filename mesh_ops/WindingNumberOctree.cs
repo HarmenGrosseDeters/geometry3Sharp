@@ -226,7 +226,8 @@ namespace gs
         // set by any thread of refine that saw CancelF return true (only ever set to true there, so the writes do not race in effect)
         volatile bool cancelled = false;
         double cacheIso, cacheMargin, cacheFwnBeta;
-        bool cacheExact, cacheFiltered;
+        bool cacheExact;
+        volatile bool cacheFiltered;        // the cache can hold values of a tree with a TriangleFilterF (set by any thread, also after build)
         int cacheOpenMinTris, cacheOpenMaxEdges, cacheFwnOrder;
 
         void build()
@@ -261,7 +262,7 @@ namespace gs
 
             // the cached values were computed with the same rules (rounded or not, exact or fast, closed or open propagation)
             // (a filter is a function: whether it lets the same triangles pass as last time is not known)
-            bool filtered = Spatials.Any(s => s.TriangleFilterF != null);
+            bool filtered = has_filter();
             keepCache = keepCache && !filtered && !cacheFiltered && prop == propagate && openProp == openPropagate
                 && WindingIso == cacheIso && PropagateMargin == cacheMargin && UseExactWinding == cacheExact
                 && OpenPropagateMinTriangles == cacheOpenMinTris && OpenPropagateMaxOpenEdges == cacheOpenMaxEdges
@@ -302,6 +303,15 @@ namespace gs
         }
 
 
+        bool has_filter()
+        {
+            foreach (DMeshAABBTree3 spatial in Spatials) {
+                if (spatial.TriangleFilterF != null)
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>
         /// winding number at leaf-grid node (i,j,k), computed (or copied from a neighbour) on first use. With
         /// closed-mesh propagation, values away from WindingIso (by more than PropagateMargin) are computed from the
@@ -321,6 +331,8 @@ namespace gs
             if (cache.TryGetValue(key, out value))
                 return value;
             Vector3d pos = Origin + LeafCellSize * new Vector3d(node.x, node.y, node.z);
+            if (has_filter())
+                cacheFiltered = true;
             if (propagate == false)
                 value = evaluate(pos);
             else if (try_copy_from_neighbour(node, pos, out value) == false)
@@ -363,6 +375,8 @@ namespace gs
             if (openNodes.TryGetValue(key, out existing) && existing.HasUnpropagated)
                 return existing.UnpropagatedValue;
             Vector3d pos = Origin + LeafCellSize * new Vector3d(node.x, node.y, node.z);
+            if (has_filter())
+                cacheFiltered = true;
             float fv = evaluate(pos);
             record_unpropagated_open_node(key, fv);
             return fv;
@@ -375,6 +389,8 @@ namespace gs
             if (openNodes.TryGetValue(key, out entry))
                 return (entry.Margin > 0.0) ? (entry.Inside ? openInsideSentinel : openOutsideSentinel) : entry.UnpropagatedValue;
 
+            if (has_filter())
+                cacheFiltered = true;       // (also for a copy: the edge to the neighbour is tested against the triangles that pass)
             Vector3d pos = Origin + LeafCellSize * new Vector3d(node.x, node.y, node.z);
             bool inside;
             double remMargin;

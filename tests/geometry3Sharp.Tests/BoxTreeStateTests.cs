@@ -206,6 +206,38 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // values read after the build, while a filter is set, are not kept either
+        [Theory]
+        [InlineData(false, 100000, false)]
+        [InlineData(true, 100000, false)]
+        [InlineData(false, 1, false)]       // (the open mesh: the other cache, with two ways to read it)
+        [InlineData(false, 1, true)]
+        public void WindingOctree_NodesReadWithAFilter_AreNotKept(bool exact, int openMinTriangles, bool unpropagated)
+        {
+            DMesh3 m = TwoSpheres(out int nFirst);
+            m.RemoveTriangle(0);
+            var tree = new DMeshAABBTree3(m, true);
+            var origin = new Vector3d(-2, -2, -2);
+            Func<WindingNumberOctree> create = () => new WindingNumberOctree(m, tree) { UseExactWinding = exact, OpenPropagateMinTriangles = openMinTriangles, RegionF = (min, size) => min.x < 6 };
+            WindingNumberOctree again = create(), fresh = create();
+            again.BuildOnGrid(origin, 0.625, 4);
+            tree.TriangleFilterF = t => t < nFirst;
+            foreach (int i in Enumerable.Range(0, 17)) {
+                foreach (var node in new[] { new Vector3i(i, 3, 4), new Vector3i(i, 4, 3) }) {
+                    if (unpropagated) again.UnpropagatedNodeValue(node); else again.NodeValue(node);
+                }
+            }
+            tree.TriangleFilterF = null;
+            again.BuildOnGrid(origin, 0.625, 4);
+            fresh.BuildOnGrid(origin, 0.625, 4);
+            for (int i = 0; i <= 16; ++i) {
+                foreach (var node in new[] { new Vector3i(i, 3, 4), new Vector3i(i, 4, 3) }) {
+                    Assert.Equal(fresh.NodeValue(node) > 0.5, again.NodeValue(node) > 0.5);
+                    Assert.Equal(fresh.UnpropagatedNodeValue(node), again.UnpropagatedNodeValue(node));
+                }
+            }
+        }
+
         // a triangle with a vertex that is not finite has no solid angle, with a filter as without
         [Theory]
         [InlineData(double.NaN)]
@@ -338,6 +370,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal((0.0, 0.0), (tree.TotalVolume(), tree.TotalExtentSum()));
             var points = new PointAABBTree3(new DMesh3(), true);
             Assert.Equal((0.0, 0.0), (points.TotalVolume(), points.TotalExtentSum()));
+            // not built, or built before the last change: refused, as every query
+            DMesh3 m = Sphere(1, Vector3d.Zero);
+            foreach (bool built in new[] { false, true }) {
+                tree = new DMeshAABBTree3(m, built);
+                points = new PointAABBTree3(m, built);
+                foreach (int t in m.TriangleIndices().ToArray())
+                    m.RemoveTriangle(t);
+                foreach (var measure in new Func<double>[] { tree.TotalVolume, tree.TotalExtentSum, points.TotalVolume, points.TotalExtentSum })
+                    Assert.Contains("mesh has been modified", Assert.Throws<Exception>(() => measure()).Message);
+                m = Sphere(1, Vector3d.Zero);
+            }
         }
 
         [Theory]

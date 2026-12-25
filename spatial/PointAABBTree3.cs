@@ -518,7 +518,7 @@ namespace g3
         /// </summary>
         public double TotalVolume()
         {
-            double volSum = Bounds.Volume;
+            double volSum = 0;
             TreeTraversal t = new TreeTraversal() {
                 NextBoxF = (box, depth) => {
                     volSum += box.Volume;
@@ -526,7 +526,7 @@ namespace g3
                 }
             };
             DoTraversal(t);
-            return volSum;
+            return volSum + Bounds.Volume;
         }
 
         /// <summary>
@@ -534,10 +534,7 @@ namespace g3
         /// </summary>
         public double TotalExtentSum()
         {
-            AxisAlignedBox3d root = Bounds;
-            if (root.Min.x > root.Max.x)
-                return 0;       // (no points: an empty root box)
-            double extSum = root.Extents.LengthL1;
+            double extSum = 0;
             TreeTraversal t = new TreeTraversal() {
                 NextBoxF = (box, depth) => {
                     extSum += box.Extents.LengthL1;
@@ -545,7 +542,8 @@ namespace g3
                 }
             };
             DoTraversal(t);
-            return extSum;
+            AxisAlignedBox3d root = Bounds;
+            return (root.Min.x > root.Max.x) ? 0 : extSum + root.Extents.LengthL1;
         }
 
 

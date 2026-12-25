@@ -1468,11 +1468,10 @@ namespace g3
         }
 
         // the winding number of the triangles that pass TriangleFilterF: their solid angles, added up in the order of their IDs
-        double filtered_winding_number(Vector3d p)
+        double filtered_winding_number(Vector3d p, Func<int, bool> filter)
         {
             if (p.IsFinite == false)
                 return 0;
-            Func<int, bool> filter = TriangleFilterF;
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             double sum = 0;
             int NT = mesh.MaxTriangleID;
@@ -1541,8 +1540,9 @@ namespace g3
             if (mesh_timestamp != mesh.ShapeTimestamp)
                 throw new Exception("DMeshAABBTree3.WindingNumber: mesh has been modified since tree construction");
 
-            if (TriangleFilterF != null)
-                return filtered_winding_number(p);
+            Func<int, bool> filter = TriangleFilterF;
+            if (filter != null)
+                return filtered_winding_number(p, filter);
             if (ForceLegacyWindingCache == false)
                 return GetExactWindingCache().Evaluate(p);
 
@@ -1819,8 +1819,9 @@ namespace g3
         {
             if (mesh_timestamp != mesh.ShapeTimestamp)
                 throw new Exception("DMeshAABBTree3.FastWindingNumber: mesh has been modified since tree construction");
-            if (TriangleFilterF != null)
-                return filtered_winding_number(p);
+            Func<int, bool> filter = TriangleFilterF;
+            if (filter != null)
+                return filtered_winding_number(p, filter);
 
             // the cache is built on first use, possibly by several threads at once, so build it under a
             // lock; the timestamp is set (volatile) only once the cache is complete
@@ -3117,7 +3118,7 @@ namespace g3
         /// </summary>
         public double TotalVolume()
         {
-            double volSum = Bounds.Volume;
+            double volSum = 0;
             TreeTraversal t = new TreeTraversal() {
                 NextBoxDF = (box, depth) => {
                     volSum += box.Volume;
@@ -3125,7 +3126,7 @@ namespace g3
                 }
             };
             DoTraversal(t);
-            return volSum;
+            return volSum + Bounds.Volume;
         }
 
         /// <summary>
@@ -3133,9 +3134,7 @@ namespace g3
         /// </summary>
         public double TotalExtentSum()
         {
-            if (mesh.TriangleCount == 0)
-                return 0;       // (an empty root box)
-            double extSum = Bounds.Extents.LengthL1;
+            double extSum = 0;
             TreeTraversal t = new TreeTraversal() {
                 NextBoxDF = (box, depth) => {
                     extSum += box.Extents.LengthL1;
@@ -3143,7 +3142,7 @@ namespace g3
                 }
             };
             DoTraversal(t);
-            return extSum;
+            return (mesh.TriangleCount == 0) ? 0 : extSum + Bounds.Extents.LengthL1;
         }
 
 
