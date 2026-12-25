@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using g3;
 
@@ -139,76 +140,10 @@ namespace gs
             }
             if (cancel()) return Fail(TerrainProfileStatus.Cancelled, "cancelled");
 
-            // 1. Validate used terrain vertices and extract (u, v, h).
-            int maxV = Terrain.MaxVertexID;
-            var used = new bool[maxV];
-            int triCount = Terrain.TriangleCount;
-            var triIds = new int[triCount];
-            int tPos = 0;
-            foreach (int tid in Terrain.TriangleIndices()) {
-                triIds[tPos++] = tid;
-                Index3i t = Terrain.GetTriangle(tid);
-                used[t.a] = used[t.b] = used[t.c] = true;
-            }
-
-            var u = new double[maxV];
-            var v = new double[maxV];
-            var h = new double[maxV];
-            for (int vid = 0; vid < maxV; ++vid) {
-                if (!used[vid] || !Terrain.IsVertex(vid)) continue;
-                Vector3d p = Terrain.GetVertex(vid);
-                if (!TerrainContours.IsFinite(p.x) || !TerrainContours.IsFinite(p.y) || !TerrainContours.IsFinite(p.z))
-                    return Fail(TerrainProfileStatus.NonFiniteCoordinate, "vertex " + vid + " has a non-finite coordinate");
-                double pu, pv, ph;
-                TerrainContours.ToPlanHeight(p, UpAxis, out pu, out pv, out ph);
-                u[vid] = pu;
-                v[vid] = pv;
-                h[vid] = ph;
-            }
-            if (cancel()) return Fail(TerrainProfileStatus.Cancelled, "cancelled");
-
-            // 2. Collect non-vertical triangles in canonical CCW vertex order and verify height-field property.
-            var triList = new List<Triangle3d>(triCount);
-            var vidList = new List<Index3i>(triCount);
-            for (int i = 0; i < triCount; ++i) {
-                Index3i t = Terrain.GetTriangle(triIds[i]);
-                Vector2d pa = new Vector2d(u[t.a], v[t.a]);
-                Vector2d pb = new Vector2d(u[t.b], v[t.b]);
-                Vector2d pc = new Vector2d(u[t.c], v[t.c]);
-                int o = ExactPredicates.Orient2d(pa, pb, pc);
-                if (o == 0) continue;
-
-                int a = t.a, b = (o > 0) ? t.b : t.c, c = (o > 0) ? t.c : t.b;
-                // Canonical cyclic CCW rotation starting at lexicographically smallest (u, v) vertex,
-                // so interior height interpolation is independent of triangle vertex ordering.
-                Vector2d p0 = new Vector2d(u[a], v[a]);
-                Vector2d p1 = new Vector2d(u[b], v[b]);
-                Vector2d p2 = new Vector2d(u[c], v[c]);
-                if (CompareUV(p1, p0) < 0 && CompareUV(p1, p2) <= 0) {
-                    int tmp = a; a = b; b = c; c = tmp;
-                } else if (CompareUV(p2, p0) < 0 && CompareUV(p2, p1) < 0) {
-                    int tmp = c; c = b; b = a; a = tmp;
-                }
-                triList.Add(new Triangle3d(
-                    new Vector3d(u[a], v[a], h[a]),
-                    new Vector3d(u[b], v[b], h[b]),
-                    new Vector3d(u[c], v[c], h[c])));
-                vidList.Add(new Index3i(a, b, c));
-            }
-            if (triList.Count == 0)
-                return Fail(TerrainProfileStatus.NotHeightField, "terrain has no non-vertical triangles in the plan projection");
-            if (cancel()) return Fail(TerrainProfileStatus.Cancelled, "cancelled");
-
-            Triangle3d[] tris = triList.ToArray();
-            Index3i[] triVids = vidList.ToArray();
-            TriangleQuadtree2d tree = TriangleQuadtree2d.Over(tris, parallelBuild: true);
-            if (cancel()) return Fail(TerrainProfileStatus.Cancelled, "cancelled");
-
-            bool cancelledOverlap;
-            if (HasPlanOverlap(tris, tree, cancel, out cancelledOverlap))
-                return Fail(TerrainProfileStatus.NotHeightField, "terrain has overlapping triangles in plan view");
-            if (cancelledOverlap || cancel())
-                return Fail(TerrainProfileStatus.Cancelled, "cancelled");
+            if (!Prepare(cancel)) return false;
+            Triangle3d[] tris = preparedTris;
+            Index3i[] triVids = preparedVids;
+            TriangleQuadtree2d tree = preparedTree;
 
             // 3. Sweep each path segment against the spatial index.
             var samples = new List<TerrainProfileSample>();
@@ -413,6 +348,106 @@ namespace gs
             TotalLength = cumStation;
             Samples = samples.AsReadOnly();
             Gaps = gaps.AsReadOnly();
+            return true;
+        }
+
+        // The checked triangles and their index, kept for the next Compute with another Path on the same unchanged terrain.
+        DMesh3 preparedTerrain;
+        int preparedStamp;
+        TerrainUpAxis preparedAxis;
+        Triangle3d[] preparedTris;
+        Index3i[] preparedVids;
+        TriangleQuadtree2d preparedTree;
+
+        bool Prepare(Func<bool> cancel)
+        {
+            if (preparedTree != null && preparedTerrain == Terrain && preparedStamp == Terrain.ShapeTimestamp && preparedAxis == UpAxis)
+                return true;
+            preparedTree = null;
+            int stamp = Terrain.ShapeTimestamp;
+            // 1. Validate used terrain vertices and extract (u, v, h).
+            int maxV = Terrain.MaxVertexID;
+            var used = new bool[maxV];
+            int triCount = Terrain.TriangleCount;
+            var triIds = new int[triCount];
+            int tPos = 0;
+            foreach (int tid in Terrain.TriangleIndices()) {
+                triIds[tPos++] = tid;
+                Index3i t = Terrain.GetTriangle(tid);
+                used[t.a] = used[t.b] = used[t.c] = true;
+            }
+
+            var u = new double[maxV];
+            var v = new double[maxV];
+            var h = new double[maxV];
+            for (int vid = 0; vid < maxV; ++vid) {
+                if (!used[vid] || !Terrain.IsVertex(vid)) continue;
+                Vector3d p = Terrain.GetVertex(vid);
+                if (!TerrainContours.IsFinite(p.x) || !TerrainContours.IsFinite(p.y) || !TerrainContours.IsFinite(p.z))
+                    return Fail(TerrainProfileStatus.NonFiniteCoordinate, "vertex " + vid + " has a non-finite coordinate");
+                double pu, pv, ph;
+                TerrainContours.ToPlanHeight(p, UpAxis, out pu, out pv, out ph);
+                u[vid] = pu;
+                v[vid] = pv;
+                h[vid] = ph;
+            }
+            if (cancel()) return Fail(TerrainProfileStatus.Cancelled, "cancelled");
+
+            // 2. Collect non-vertical triangles in canonical CCW vertex order and verify height-field property.
+            var triList = new List<Triangle3d>(triCount);
+            var vidList = new List<Index3i>(triCount);
+            var orientation = new sbyte[triCount];
+            for (int i = 0; i < triCount; ++i) {
+                Index3i t = Terrain.GetTriangle(triIds[i]);
+                Vector2d pa = new Vector2d(u[t.a], v[t.a]);
+                Vector2d pb = new Vector2d(u[t.b], v[t.b]);
+                Vector2d pc = new Vector2d(u[t.c], v[t.c]);
+                int o = ExactPredicates.Orient2d(pa, pb, pc);
+                orientation[i] = (sbyte)Math.Sign(o);
+                if (o == 0) continue;
+
+                int a = t.a, b = (o > 0) ? t.b : t.c, c = (o > 0) ? t.c : t.b;
+                // Canonical cyclic CCW rotation starting at lexicographically smallest (u, v) vertex,
+                // so interior height interpolation is independent of triangle vertex ordering.
+                Vector2d p0 = new Vector2d(u[a], v[a]);
+                Vector2d p1 = new Vector2d(u[b], v[b]);
+                Vector2d p2 = new Vector2d(u[c], v[c]);
+                if (CompareUV(p1, p0) < 0 && CompareUV(p1, p2) <= 0) {
+                    int tmp = a; a = b; b = c; c = tmp;
+                } else if (CompareUV(p2, p0) < 0 && CompareUV(p2, p1) < 0) {
+                    int tmp = c; c = b; b = a; a = tmp;
+                }
+                triList.Add(new Triangle3d(
+                    new Vector3d(u[a], v[a], h[a]),
+                    new Vector3d(u[b], v[b], h[b]),
+                    new Vector3d(u[c], v[c], h[c])));
+                vidList.Add(new Index3i(a, b, c));
+            }
+            if (triList.Count == 0)
+                return Fail(TerrainProfileStatus.NotHeightField, "terrain has no non-vertical triangles in the plan projection");
+            if (cancel()) return Fail(TerrainProfileStatus.Cancelled, "cancelled");
+
+            bool[] border;
+            if (!MarkBorders(Terrain, triIds, orientation, triList.Count, out border))
+                return Fail(TerrainProfileStatus.NotHeightField, "terrain has overlapping triangles in plan view");
+            Triangle3d[] tris = triList.ToArray();
+            Index3i[] triVids = vidList.ToArray();
+            TriangleQuadtree2d tree = TriangleQuadtree2d.Over(tris, parallelBuild: true);
+            if (cancel()) return Fail(TerrainProfileStatus.Cancelled, "cancelled");
+
+            int[] borderIds = Enumerable.Range(0, tris.Length).Where(k => border[k]).ToArray();
+            bool cancelledOverlap;
+            if (HasPlanOverlap(Array.ConvertAll(borderIds, k => tris[k]), tris, borderIds, tree, cancel, out cancelledOverlap))
+                return Fail(TerrainProfileStatus.NotHeightField, "terrain has overlapping triangles in plan view");
+            if (cancelledOverlap || cancel())
+                return Fail(TerrainProfileStatus.Cancelled, "cancelled");
+
+            preparedTris = tris;
+            preparedVids = triVids;
+            preparedTree = tree;
+            preparedTerrain = Terrain;
+            preparedStamp = stamp;
+            preparedAxis = UpAxis;
             return true;
         }
 
@@ -970,13 +1005,38 @@ namespace gs
             return a + t * d;
         }
 
+        // Marks the non-vertical triangles with an edge that has no non-vertical triangle on its other side. orientation: the sign of Orient2d of
+        // each triangle (0: vertical), planIndex: its index in border. False at a fold: two triangles that lie on the same side of a shared edge.
+        internal static bool MarkBorders(DMesh3 mesh, int[] triIds, sbyte[] orientation, int planCount, out bool[] border)
+        {
+            var side = new sbyte[mesh.MaxEdgeID];      // 0: no triangle yet, +-1: one, on that side, 2: one on each side
+            border = new bool[planCount];
+            for (int i = 0; i < triIds.Length; ++i) {
+                if (orientation[i] == 0) continue;
+                Index3i t = mesh.GetTriangle(triIds[i]), e = mesh.GetTriEdges(triIds[i]);
+                for (int k = 0; k < 3; ++k) {
+                    sbyte s = (t[k] < t[(k + 1) % 3]) ? orientation[i] : (sbyte)-orientation[i];
+                    if (side[e[k]] == s) return false;
+                    side[e[k]] = (side[e[k]] == 0) ? s : (sbyte)2;
+                }
+            }
+            for (int i = 0, n = 0; i < triIds.Length; ++i) {
+                if (orientation[i] == 0) continue;
+                Index3i e = mesh.GetTriEdges(triIds[i]);
+                border[n++] = side[e.a] != 2 || side[e.b] != 2 || side[e.c] != 2;
+            }
+            return true;
+        }
+
         // Exact 2D triangle-overlap check over CCW plan triangles using TriangleQuadtree2d (zero per-pair heap allocation,
         // early exit on first overlap or cancellation). Equivalent to TerrainVolumeDifference.XYOverlaps(mesh) > 0.
-        internal static bool HasPlanOverlap(Triangle3d[] ccwTris, TriangleQuadtree2d tree, Func<bool> cancel, out bool cancelled)
+        // One of queries and indexed holds all triangles, the other only those of MarkBorders. That is enough: the number of triangles that
+        // cover a plan point changes only across free borders (at an edge with two triangles one lies on each side, else it is a fold). So a region
+        // covered twice ends at a free border, and the triangle of that border overlaps another one there.
+        internal static bool HasPlanOverlap(Triangle3d[] queries, Triangle3d[] indexed, int[] self, TriangleQuadtree2d tree, Func<bool> cancel, out bool cancelled)
         {
             cancelled = false;
-            int n = ccwTris.Length;
-            if (n <= 1) return false;
+            int n = queries.Length;
 
             int found = 0;
             int wasCancelled = 0;
@@ -994,7 +1054,7 @@ namespace gs
                         return;
                     }
                 }
-                ref Triangle3d ta = ref ccwTris[i];
+                ref Triangle3d ta = ref queries[i];
                 var a0 = new Vector2d(ta.V0.x, ta.V0.y);
                 var a1 = new Vector2d(ta.V1.x, ta.V1.y);
                 var a2 = new Vector2d(ta.V2.x, ta.V2.y);
@@ -1004,8 +1064,8 @@ namespace gs
                     Math.Max(a0.x, Math.Max(a1.x, a2.x)),
                     Math.Max(a0.y, Math.Max(a1.y, a2.y)));
                 var visitor = new OverlapVisitor {
-                    Tris = ccwTris,
-                    SelfIdx = i,
+                    Tris = indexed,
+                    SelfIdx = self[i],      // (the same triangle in indexed, -1: not there)
                     A0 = a0, A1 = a1, A2 = a2,
                     Box = box
                 };
@@ -1033,7 +1093,7 @@ namespace gs
 
             public bool Visit(int id)
             {
-                if (id <= SelfIdx) return false;
+                if (id == SelfIdx) return false;
                 ref Triangle3d tb = ref Tris[id];
                 var b0 = new Vector2d(tb.V0.x, tb.V0.y);
                 var b1 = new Vector2d(tb.V1.x, tb.V1.y);

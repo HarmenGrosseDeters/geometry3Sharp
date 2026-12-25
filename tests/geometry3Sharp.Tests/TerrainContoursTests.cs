@@ -798,5 +798,107 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        // random terrain on a jittered grid, heights in tenths
+        static DMesh3 TenthsTerrain(int seed, out Random r)
+        {
+            r = new Random(seed);
+            const int N = 7;
+            var m = new DMesh3();
+            for (int j = 0; j < N; ++j)
+                for (int i = 0; i < N; ++i)
+                    m.AppendVertex(new Vector3d(8 * i + r.Next(-2, 3), 8 * j + r.Next(-2, 3), r.Next(1, 14) / 10.0));
+            for (int j = 0; j + 1 < N; ++j)
+                for (int i = 0; i + 1 < N; ++i) {
+                    int a = j * N + i;
+                    foreach (Index3i t in new[] { new Index3i(a, a + 1, a + N + 1), new Index3i(a, a + N + 1, a + N) }) {
+                        int k = r.Next(3);      // (any corner first)
+                        m.AppendTriangle(t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+                    }
+                }
+            return m;
+        }
+
+        [Theory]
+        [InlineData(0.1)]
+        [InlineData(0.3)]
+        public void LevelsNextToVertexHeights_NoLineRepeatsAPoint(double interval)
+        {
+            int lines = 0;
+            for (int seed = 0; seed < 60; ++seed) {
+                var c = new TerrainContours(TenthsTerrain(seed, out _)) { Interval = interval, Base = (interval == 0.3) ? 0.1 : 0 };
+                Assert.True(c.Compute(), c.Message);
+                foreach (TerrainContourLine line in c.Lines) {
+                    Assert.Equal(line.Points.Count, line.Points.Distinct().Count());
+                    lines++;
+                }
+            }
+            Assert.True(lines > 500);
+        }
+
+        [Fact]
+        public void TerraceAtADecimalLevel_CountsAsAbove()
+        {
+            foreach (double unit in new[] { 1.0, Math.Pow(2, -30), Math.Pow(2, 40) })
+                for (int k = 1; k <= 40; ++k) {
+                    double z = k / 10.0;
+                    var m = new DMesh3();      // rows at y = 0 (low), 1 and 2 (the terrace at z), 3 (high)
+                    foreach (double h in new[] { z - 0.05, z, z, z + 0.05 })
+                        for (int i = 0; i < 2; ++i) m.AppendVertex(new Vector3d(i * unit, (m.VertexCount / 2) * unit, h * unit));
+                    for (int a = 0; a < 6; a += 2) { m.AppendTriangle(a, a + 1, a + 3); m.AppendTriangle(a, a + 3, a + 2); }
+                    var c = new TerrainContours(m) { Interval = 0.1 * unit };
+                    Assert.True(c.Compute(), c.Message);
+                    TerrainContourLine line = Assert.Single(c.Lines);
+                    Assert.All(line.Points, p => Assert.Equal(unit, p.y));      // (the rim towards the lower ground)
+                }
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void ClosedRingThatWindsTwice_IsRefused_WhicheverEdgeIsFree(int first)
+        {
+            // every triangle has one free edge, at the same place in its corner order
+            const int N = 32;      // two turns
+            var m = new DMesh3();
+            for (int i = 0; i < N; ++i) {
+                double a = i * 4 * Math.PI / N;
+                m.AppendVertex(new Vector3d(Math.Cos(a), Math.Sin(a), i));
+                m.AppendVertex(new Vector3d(2 * Math.Cos(a), 2 * Math.Sin(a), i));
+            }
+            for (int i = 0; i < N; ++i) {
+                int j = (i + 1) % N;
+                foreach (Index3i t in new[] { new Index3i(2 * i + 1, 2 * j + 1, 2 * i), new Index3i(2 * j, 2 * i, 2 * j + 1) })
+                    m.AppendTriangle(t[first], t[(first + 1) % 3], t[(first + 2) % 3]);
+            }
+            var c = new TerrainContours(m);
+            Assert.False(c.Compute());
+            Assert.Equal(TerrainContoursStatus.NotHeightField, c.Status);
+            Assert.False(new TerrainProfile(m) { Path = new[] { new Vector2d(0, 0), new Vector2d(2, 1) } }.Compute());
+        }
+
+        [Fact]
+        public void OverlapCheck_AgreesWithAllPairs()
+        {
+            int over = 0, clean = 0;
+            for (int seed = 0; seed < 300; ++seed) {
+                DMesh3 m = TenthsTerrain(seed, out Random r);
+                if (seed % 3 == 0) m.RemoveTriangle(r.Next(m.TriangleCount));
+                if (seed % 2 == 0) {
+                    int v = r.Next(49);
+                    m.SetVertex(v, m.GetVertex(v) + new Vector3d(r.Next(-9, 10), r.Next(-9, 10), 0));
+                }
+                if (seed % 5 == 0) {      // a loose triangle, on, beside or inside the terrain
+                    Vector3d p = new Vector3d(r.Next(-20, 60), r.Next(-20, 60), 1);
+                    m.AppendTriangle(m.AppendVertex(p), m.AppendVertex(p + new Vector3d(2, 0, 0)), m.AppendVertex(p + new Vector3d(0, 2, 0)));
+                }
+                bool overlap = TerrainVolumeDifference.XYOverlaps(m) > 0;
+                if (overlap) over++; else clean++;
+                Assert.Equal(!overlap, new TerrainContours(m).Compute());
+                Assert.Equal(!overlap, new TerrainProfile(m) { Path = new[] { new Vector2d(0, 0), new Vector2d(9, 9) } }.Compute());
+            }
+            Assert.True(over > 60 && clean > 60);
+        }
     }
 }

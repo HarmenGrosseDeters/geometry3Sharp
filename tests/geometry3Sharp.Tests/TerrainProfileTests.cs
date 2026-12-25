@@ -553,5 +553,64 @@ namespace geometry3Sharp.Tests
                     BitConverter.DoubleToInt64Bits(b.Gaps[i].EndStation * invScale));
             }
         }
+
+        [Fact]
+        public void PathAlongAnEdgeWithATJunction_FollowsTheHigherSide()
+        {
+            // one triangle above the path with the edge (0, 0)-(4, 0), two below it that meet at (2, 0) and lie lower there
+            var m = new DMesh3();
+            foreach (var v in new[] { new Vector3d(0, 0, 0), new Vector3d(4, 0, 4), new Vector3d(2, 3, 1), new Vector3d(2, 0, 1), new Vector3d(2, -3, 0) }) m.AppendVertex(v);
+            m.AppendTriangle(0, 1, 2); m.AppendTriangle(0, 4, 3); m.AppendTriangle(3, 4, 1);
+            var p = new TerrainProfile(m) { Path = new[] { new Vector2d(0, 0), new Vector2d(4, 0) } };
+            Assert.True(p.Compute(), p.Message);
+            Assert.Equal(new[] { new Vector3d(0, 0, 0), new Vector3d(2, 0, 2), new Vector3d(4, 0, 4) }, p.Samples.Select(x => x.Point));
+        }
+
+        [Fact]
+        public void FurtherPaths_OnOneInstance_SeeEveryChangeOfTheTerrain()
+        {
+            var m = new DMesh3();
+            foreach (var v in new[] { new Vector3d(0, 0, 1), new Vector3d(4, 0, 2), new Vector3d(4, 4, 3), new Vector3d(0, 4, 5) }) m.AppendVertex(v);
+            m.AppendTriangle(0, 1, 2); m.AppendTriangle(0, 2, 3);
+            var kept = new TerrainProfile(m);
+            var paths = new[] { new[] { new Vector2d(-1, 1), new Vector2d(5, 2) }, new[] { new Vector2d(1, -1), new Vector2d(2, 5) } };
+            void Check(TerrainUpAxis up)
+            {
+                foreach (Vector2d[] path in paths) {
+                    kept.Path = path; kept.UpAxis = up;
+                    var fresh = new TerrainProfile(kept.Terrain) { Path = path, UpAxis = up };
+                    Assert.Equal(fresh.Compute(), kept.Compute());
+                    Assert.Equal(fresh.Status, kept.Status);
+                    Assert.Equal(fresh.Samples, kept.Samples);
+                    Assert.Equal(fresh.Gaps, kept.Gaps);
+                }
+            }
+            Check(TerrainUpAxis.Z);
+            Check(TerrainUpAxis.Y);
+            Check(TerrainUpAxis.Z);
+            m.SetVertex(2, new Vector3d(4, 4, 9));
+            Check(TerrainUpAxis.Z);
+            m.SetVertex(1, new Vector3d(1, 3, 2));       // folded over: not a height field
+            Check(TerrainUpAxis.Z);
+            Assert.Equal(TerrainProfileStatus.NotHeightField, kept.Status);
+            m.SetVertex(1, new Vector3d(4, 0, 2));
+            Check(TerrainUpAxis.Z);
+            Assert.NotEmpty(kept.Samples);
+            m.RemoveTriangle(1);
+            Check(TerrainUpAxis.Z);
+            // another terrain with the same time stamp
+            DMesh3 Triangle(double z)
+            {
+                var t = new DMesh3();
+                t.AppendTriangle(t.AppendVertex(new Vector3d(0, 0, z)), t.AppendVertex(new Vector3d(4, 0, 2)), t.AppendVertex(new Vector3d(0, 4, 3)));
+                return t;
+            }
+            DMesh3 low = Triangle(1), high = Triangle(7);
+            Assert.Equal(low.ShapeTimestamp, high.ShapeTimestamp);
+            kept.Terrain = low;
+            Check(TerrainUpAxis.Z);
+            kept.Terrain = high;
+            Check(TerrainUpAxis.Z);
+        }
     }
 }

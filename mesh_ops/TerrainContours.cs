@@ -172,6 +172,7 @@ namespace gs
             for (int i = 0; i < triTidToIdx.Length; ++i) triTidToIdx[i] = -1;
 
             var ccwTris = new List<Triangle3d>(triCount);
+            var orientation = new sbyte[triCount];
             int nonVerticalCount = 0;
             for (int idx = 0; idx < triCount; ++idx) {
                 int tid = triIds[idx];
@@ -181,6 +182,7 @@ namespace gs
                     new Vector2d(u[t.a], v[t.a]),
                     new Vector2d(u[t.b], v[t.b]),
                     new Vector2d(u[t.c], v[t.c]));
+                orientation[idx] = (sbyte)Math.Sign(o);
                 if (o > 0) {
                     triA[idx] = t.a; triB[idx] = t.b; triC[idx] = t.c;
                     triOriented[idx] = true;
@@ -206,11 +208,21 @@ namespace gs
                 return Fail(TerrainContoursStatus.NotHeightField, "terrain has no non-vertical triangles in the plan projection");
             if (cancel()) return Fail(TerrainContoursStatus.Cancelled, "cancelled");
 
+            bool[] border;
+            if (!TerrainProfile.MarkBorders(Terrain, triIds, orientation, ccwTris.Count, out border))
+                return Fail(TerrainContoursStatus.NotHeightField, "terrain has overlapping triangles in plan view");
             Triangle3d[] ccwArr = ccwTris.ToArray();
-            TriangleQuadtree2d planTree = TriangleQuadtree2d.Over(ccwArr, parallelBuild: true);
+            var self = new int[ccwArr.Length];
+            var borderTris = new List<Triangle3d>();
+            for (int i = 0; i < self.Length; ++i) {
+                self[i] = border[i] ? borderTris.Count : -1;
+                if (border[i]) borderTris.Add(ccwArr[i]);
+            }
+            Triangle3d[] borderArr = borderTris.ToArray();
+            TriangleQuadtree2d planTree = TriangleQuadtree2d.Over(borderArr, parallelBuild: true);
             if (cancel()) return Fail(TerrainContoursStatus.Cancelled, "cancelled");
             bool cancelledOverlap;
-            if (TerrainProfile.HasPlanOverlap(ccwArr, planTree, cancel, out cancelledOverlap))
+            if (TerrainProfile.HasPlanOverlap(ccwArr, borderArr, self, planTree, cancel, out cancelledOverlap))
                 return Fail(TerrainContoursStatus.NotHeightField, "terrain has overlapping triangles in plan view");
             if (cancelledOverlap || cancel())
                 return Fail(TerrainContoursStatus.Cancelled, "cancelled");
@@ -219,7 +231,7 @@ namespace gs
             if (nonVerticalCount < triCount) {
                 if (!OrientVerticalTriangles(triIds, triTidToIdx, triA, triB, triC, triOriented, h, cancel)) {
                     if (Status == TerrainContoursStatus.Cancelled) return false;
-                    return Fail(TerrainContoursStatus.NotHeightField, "vertical wall triangles cannot be consistently oriented as a height field");
+                    return Fail(TerrainContoursStatus.NotHeightField, "vertical wall triangles cannot be consistently oriented as a height field (contradictory winding or disconnected vertical wall)");
                 }
             }
 
@@ -291,7 +303,6 @@ namespace gs
             var nodePoints = new List<Vector3d>();
             var chainNodes = new List<int>();
             var rawPts = new List<Vector3d>();
-            var rawSaddleVids = new List<int>();
 
             for (int li = 0; li < levelCount; ++li) {
                 if (cancel()) return Fail(TerrainContoursStatus.Cancelled, "cancelled");
@@ -377,7 +388,7 @@ namespace gs
                         chainNodes.Add(cur);
                         cur = nodeNext[cur];
                     }
-                    EmitContoursFromChain(chainNodes, false, level, nodeHi, h, nodePoints, rawPts, rawSaddleVids, allLines);
+                    EmitContoursFromChain(chainNodes, false, level, nodePoints, rawPts, allLines);
                 }
 
                 // Trace closed cycles among remaining unvisited nodes.
@@ -391,7 +402,7 @@ namespace gs
                         cur = nodeNext[cur];
                     }
                     bool closed = (cur == start);
-                    EmitContoursFromChain(chainNodes, closed, level, nodeHi, h, nodePoints, rawPts, rawSaddleVids, allLines);
+                    EmitContoursFromChain(chainNodes, closed, level, nodePoints, rawPts, allLines);
                 }
             }
 
@@ -542,9 +553,23 @@ namespace gs
             return true;
         }
 
+        // k * interval, for an interval next to 1/n (0.1, 0.05, 0.25) computed as k / n: 3 * 0.1 is 0.30000000000000004, so a terrace at 0.3
+        // would lie below its own level. n = odd * 2^e, and only odd is divided by, so the result scales with a power of two.
+        static double Multiple(long k, double interval)
+        {
+            double n = 1.0 / interval;
+            if (!(n > 1e-280 && n < 1e280) || 1.0 / n != interval) return k * interval;
+            long bits = BitConverter.DoubleToInt64Bits(n);
+            int e = (int)((bits >> 52) & 0x7FF) - 1075;
+            long odd = (bits & 0xFFFFFFFFFFFFFL) | 0x10000000000000L;
+            while ((odd & 1) == 0) { odd >>= 1; ++e; }
+            if (odd > 1000000) return k * interval;
+            return (double)k / odd * Math.Pow(2.0, -e);
+        }
+
         static double ComputeLevel(double baseVal, long k, double interval)
         {
-            double prod = k * interval;
+            double prod = Multiple(k, interval);
             double lv;
             if (double.IsInfinity(prod)) {
                 lv = 2.0 * (baseVal * 0.5 + k * (interval * 0.5));
@@ -643,66 +668,54 @@ namespace gs
             List<int> chainNodes,
             bool closed,
             double level,
-            List<int> nodeHi,
-            double[] h,
             List<Vector3d> nodePoints,
             List<Vector3d> rawPts,
-            List<int> rawSaddleVids,
             List<TerrainContourLine> outLines)
         {
             rawPts.Clear();
-            rawSaddleVids.Clear();
 
             for (int i = 0; i < chainNodes.Count; ++i) {
                 int ni = chainNodes[i];
                 Vector3d pt = nodePoints[ni];
-                int hiVid = nodeHi[ni];
-                int saddleVid = (h[hiVid] == level) ? hiVid : -1;
                 if (rawPts.Count > 0 && rawPts[rawPts.Count - 1] == pt)
                     continue;
                 rawPts.Add(pt);
-                rawSaddleVids.Add(saddleVid);
             }
 
             if (closed) {
                 while (rawPts.Count > 1 && rawPts[rawPts.Count - 1] == rawPts[0]) {
                     rawPts.RemoveAt(rawPts.Count - 1);
-                    rawSaddleVids.RemoveAt(rawSaddleVids.Count - 1);
                 }
                 if (rawPts.Count < 3) return;
 
-                // Canonicalize raw cycle start before decomposing repeated saddle vertices so
-                // saddle decomposition is independent of starting triangle/edge order.
+                // Canonicalize raw cycle start before decomposing repeated points so
+                // loop decomposition is independent of starting triangle/edge order.
                 int rot = CanonicalCycleRotation(rawPts, UpAxis);
                 if (rot > 0) {
                     RotateInPlace(rawPts, rot);
-                    RotateInPlace(rawSaddleVids, rot);
                 }
             } else {
                 if (rawPts.Count < 2) return;
             }
 
-            // Decompose any pinched loop/chain at repeated saddle vertices (h[v] == level)
+            // Decompose any pinched loop/chain at repeated points: a saddle vertex at the level, two vertices of a wall at one point, or
+            // crossings of several edges that round to one point (a vertex next to the level, eg 0.3 and the level 3 * 0.1)
             // into simple closed cycles (and at most one simple open chain).
             var stackPts = new List<Vector3d>(rawPts.Count);
-            var stackVids = new List<int>(rawPts.Count);
-            var vidPos = new Dictionary<int, int>();
+            var pointPos = new Dictionary<Vector3d, int>();
 
             for (int i = 0; i < rawPts.Count; ++i) {
                 Vector3d pt = rawPts[i];
-                int vid = rawSaddleVids[i];
 
                 // Guard against immediate backtrack A -> B -> A (e.g. if a boundary knife-edge survived).
                 if (stackPts.Count >= 2 && stackPts[stackPts.Count - 2] == pt) {
-                    int poppedVid = stackVids[stackVids.Count - 1];
-                    if (poppedVid >= 0) vidPos.Remove(poppedVid);
+                    pointPos.Remove(Key(stackPts[stackPts.Count - 1]));
                     stackPts.RemoveAt(stackPts.Count - 1);
-                    stackVids.RemoveAt(stackVids.Count - 1);
                     continue;
                 }
 
                 int prevIdx;
-                if (vid >= 0 && vidPos.TryGetValue(vid, out prevIdx)) {
+                if (pointPos.TryGetValue(Key(pt), out prevIdx)) {
                     // Extract simple closed sub-cycle stackPts[prevIdx .. stackPts.Count - 1].
                     int subCount = stackPts.Count - prevIdx;
                     if (subCount >= 3) {
@@ -713,16 +726,12 @@ namespace gs
                         outLines.Add(new TerrainContourLine(level, subPts, true));
                     }
                     // Pop sub-cycle vertices above prevIdx, keeping prevIdx on the stack.
-                    for (int k = stackPts.Count - 1; k > prevIdx; --k) {
-                        int rv = stackVids[k];
-                        if (rv >= 0) vidPos.Remove(rv);
-                    }
+                    for (int k = stackPts.Count - 1; k > prevIdx; --k)
+                        pointPos.Remove(Key(stackPts[k]));
                     stackPts.RemoveRange(prevIdx + 1, stackPts.Count - (prevIdx + 1));
-                    stackVids.RemoveRange(prevIdx + 1, stackVids.Count - (prevIdx + 1));
                 } else {
-                    if (vid >= 0) vidPos[vid] = stackPts.Count;
+                    pointPos[Key(pt)] = stackPts.Count;
                     stackPts.Add(pt);
-                    stackVids.Add(vid);
                 }
             }
 
@@ -740,6 +749,9 @@ namespace gs
                 }
             }
         }
+
+        // (-0.0 equals 0.0 but has another hash code)
+        static Vector3d Key(Vector3d p) { return new Vector3d(p.x + 0.0, p.y + 0.0, p.z + 0.0); }
 
         static Vector3d ComputeCrossingPoint(DMesh3 mesh, int vLo, int vHi, double zLo, double zHi, double level, TerrainUpAxis up)
         {
