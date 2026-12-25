@@ -650,22 +650,24 @@ namespace g3
         }
 
 
-		//! fast cotangent between two normalized vectors 
-		//! cot = cos/sin, both of which can be computed from vector identities
-		//! returns zero if result would be unstable (eg infinity)
+		//! cotangent of the angle between two vectors: cot = cos/sin, from the dot and cross products
+		//! returns zero if there is no angle to measure (a zero vector, or vectors parallel to within 2^-40 rad)
 		// formula from http://www.geometry.caltech.edu/pubs/DMSB_III.pdf
 		public static double VectorCot( Vector3d v1, Vector3d v2 )
 		{
 			double fDot = v1.Dot(v2);
-			double lensqr1 = v1.LengthSquared;
-			double lensqr2 = v2.LengthSquared;
-			double d = MathUtil.Clamp(lensqr1 * lensqr2 - fDot*fDot, 0.0f, Double.MaxValue);
-			// relative to the lengths for short vectors (the cotangent does not depend on them), so that short edges do not give 0
-			if ( d < MathUtil.ZeroTolerance * Math.Min(1.0, lensqr1 * lensqr2) || d == 0 )
+			double product = v1.LengthSquared * v2.LengthSquared;
+			double d = product - fDot*fDot;		// (|v1|^2 |v2|^2 sin^2)
+			// the difference cancels near 0 and pi, the cross product does not. (Where the sine is above 0.1 both are
+			// accurate, and the difference keeps the bits of earlier results.)
+			if ( !(d > 0.01 * product) )
+				d = v1.Cross(v2).LengthSquared;
+			// (below this the cross product is rounding noise; also false for NaN)
+			if ( !(d > MinCotSinSqr * product) || d == 0 )
 				return 0;
-			else
-				return fDot / Math.Sqrt( d );
+			return fDot / Math.Sqrt( d );
 		}
+		const double MinCotSinSqr = 1.0 / (1L << 40) / (1L << 40);
 
 		public static double VectorTan( Vector3d v1, Vector3d v2 )
 		{

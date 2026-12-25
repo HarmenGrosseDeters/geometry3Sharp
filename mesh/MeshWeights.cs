@@ -292,7 +292,9 @@ namespace g3
 						areaSum += VoronoiTriangleAreaScaled(Vi, Vj, Vk);
 						continue;
 					}
-					if ( Vector3d.AngleR(Vij, Vik) > MathUtil.HalfPI )
+					// (obtuse at v_i by the test IsObtuse makes: an angle that only rounds to past a right one has half the area
+					//  as its region, not the quarter of an acute corner)
+					if ( Vi.DistanceSquared(Vj) + Vi.DistanceSquared(Vk) < Vj.DistanceSquared(Vk) )
 						areaSum += (areaT * 0.5);   // obtuse at v_i
 					else
 						areaSum += (areaT * 0.25);	// not obtuse
