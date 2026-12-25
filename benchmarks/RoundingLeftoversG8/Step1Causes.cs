@@ -58,7 +58,7 @@ namespace RoundingLeftoversG8
         /// <summary>The frozen prototype with one of its limits lifted; every cluster is tried, also after one that failed.</summary>
         public static int RunPrototypeLifts(string[] args)
         {
-            string specs = null, dir = null, only = null, lift = "none", save = null; bool verbose = false;
+            string specs = null, dir = null, only = null, lift = "none", save = null; bool verbose = false; int first = 0, last = int.MaxValue;
             for (int i = 0; i < args.Length; ++i) {
                 if (args[i] == "--specs") specs = args[++i];
                 else if (args[i] == "--thingi-dir") dir = args[++i];
@@ -66,12 +66,13 @@ namespace RoundingLeftoversG8
                 else if (args[i] == "--lift") lift = args[++i];
                 else if (args[i] == "--save") save = args[++i];
                 else if (args[i] == "--verbose") verbose = true;
+                else if (args[i] == "--clusters") { var r = args[++i].Split(':'); first = int.Parse(r[0]); last = int.Parse(r[1]); }
             }
             foreach (var (_, spec) in PrototypeBenchmarks.LoadSpecs(specs, null, only)) {
                 var o = Generators.Execute(spec, thingiDir: dir, computeRaw: save != null);
                 foreach (string l in lift.Split(',')) {
                     var rows = new List<ClusterReport>();
-                    var lim = new PrototypeLimits { KeepGoing = true, OnCluster = r => { rows.Add(r); if (rows.Count <= 60 && verbose) Console.Error.WriteLine($"  {spec.Id} {l} #{rows.Count} {r.Outcome} {r.Triangles}t {r.Locked}lk {r.Evals}ev"); } };
+                    var lim = new PrototypeLimits { KeepGoing = true, FirstCluster = first, LastCluster = last, OnCluster = r => { rows.Add(r); if (rows.Count <= 60 && verbose) Console.Error.WriteLine($"  {spec.Id} {l} #{rows.Count} {r.Outcome} {r.Triangles}t {r.Locked}lk {r.Evals}ev"); } };
                     // what the frozen prototype counts per mesh is counted per cluster here, so that a cluster does not starve the next
                     lim.Stage2MaxTotalEvalsPerMesh = int.MaxValue / 4;
                     RepairSnapshot.DistanceFactor = 1; ExactVerifier.OpenBoundaryFreedom = 0;

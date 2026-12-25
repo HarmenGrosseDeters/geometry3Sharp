@@ -39,6 +39,7 @@ namespace RoundingLeftoversG8
         public bool LiftBoundaryLock = false;
         public bool KeepGoing = false;
         public bool IgnoreContactOrderOfOpenSheets = false;
+        public int FirstCluster = 0, LastCluster = int.MaxValue;
         public Action<ClusterReport> OnCluster = null;
 
         public string Describe()
@@ -1911,6 +1912,7 @@ namespace RoundingLeftoversG8
             bool anyFailed = false;
             var openTris = limits.IgnoreContactOrderOfOpenSheets ? FindOpenComponentTris(work) : null;
             for (int ci = 0; ci < clusters.Count && usedEvals < evalBudget; ++ci) {
+                if (ci < limits.FirstCluster || ci > limits.LastCluster) { anyFailed = true; continue; }
                 var clTris = clusters[ci];
                 var prob = BuildClusterProblem(work, snap, compMap, lockedOpenBnd, posToVerts, ghostsByV, customAnchor, customCarry, clTris, scan, limits, openTris);
                 if (prob == null || prob.NT == 0) {
