@@ -115,6 +115,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(shells, op.InsideOutCells);
         }
 
+        // a body stored with both sides inside the doubled inverted box: its triangles share one ray (#3775), whose -2 counts for
+        // each of them
+        [Fact]
+        public void CancelledPairsInFrontOfMinusTwo_AreCounted_WithAndWithoutTheSharedRay()
+        {
+            DMesh3 mesh = Together(Stored(2), Box(0.5, 1.5), Inverted(Box(0.5, 1.5)));
+            var counts = new List<int>();
+            foreach (bool each in new[] { false, true }) {
+                var op = new ExactMeshBoolean(mesh, Apart(), Ops.Union) { CountInsideOutCells = true, ReadOneSide = false, NoCancelledPatches = each };
+                Assert.True(op.Compute(), op.Error);
+                counts.Add(op.InsideOutCells);
+            }
+            Assert.Equal(new[] { 48, 48 }, counts);
+        }
+
         // what is right stays accepted: a solid stored twice the right way round, and a hollow space
         [Fact]
         public void RightOnes_AreStillAccepted()

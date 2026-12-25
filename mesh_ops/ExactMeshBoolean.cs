@@ -432,9 +432,9 @@ namespace g3
         /// the number of components (triangles connected across edges with two triangles, by vertex position) of the closed inputs,
         /// as oriented for the boolean, that are inside-out: the winding number of their mesh just in front of a triangle of the
         /// component (the exact signed crossings of a ray from its centroid into its front side with the other triangles of the
-        /// mesh) is negative, so that neither side of that triangle is solid and the surface bounds nothing as given (a consistently
-        /// inverted cube: 1, and its solid is empty; several copies of it in one mesh meet in every edge, so that each of their
-        /// triangles is a component). Computed only with CountInsideOutCells (else 0), in every Orientation mode, also on success; 0 after Orientation = ByNesting of an
+        /// mesh) is negative, odd or even, so that the surface is inside out there (a consistently inverted cube: 1, and its solid is
+        /// empty; several copies of it in one mesh meet in every edge, so that each of their triangles is a component). Hollows
+        /// stored several times or overlapping each other can have such a triangle with solid behind it; it is counted too. Computed only with CountInsideOutCells (else 0), in every Orientation mode, also on success; 0 after Orientation = ByNesting of an
         /// embedded input (the solid is then what the surface encloses). ByNesting does not change it for an input that is not
         /// embedded (SelfIntersectingPairs of its own arrangement above 0): such an input keeps its given orientation, so a
         /// consistently oriented, self-intersecting input with an inside-out part (eg a box with a face pushed through the opposite
