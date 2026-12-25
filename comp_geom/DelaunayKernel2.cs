@@ -650,7 +650,7 @@ namespace g3
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static ulong Mix(ulong z)
+        internal static ulong Mix(ulong z)
         {
             // splitmix64 finalizer
             z += 0x9E3779B97F4A7C15UL;
