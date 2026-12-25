@@ -127,18 +127,25 @@ namespace gs
             refDiag = DisplacementDiagonal > 0 && DisplacementDiagonal < diag ? DisplacementDiagonal : diag;
 
             RemovedDuplicates = DisconnectedBowties = FixedDegenerate = FixedFolds = FlippedComponents = RefusedVolumeCollapses = 0;
+            Visited = 0;
             componentOfTriangle = null;
             componentArea = componentSpent = null;
             refusedNeedles.Clear();
             ModifiedTriangles?.Clear();
+            triangleVisits = edgeVisits = null;
 
             remove_duplicate_triangles();
+            if (FullScansForTests == false)
+                triangleVisits = new Visits(ids_where(Mesh.MaxTriangleID, tid => Mesh.IsTriangle(tid) && is_bad(tid)));
             for (int pass = 0; pass < MaxPasses; ++pass) {
                 int n = fix_degenerate_triangles();
+                if (pass == 0 && FullScansForTests == false)
+                    edgeVisits = new Visits(ids_where(Mesh.MaxEdgeID, eid => Mesh.IsEdge(eid) && looks_folded(eid)));
                 n += fix_folds();
                 if (n == 0)
                     break;
             }
+            triangleVisits = edgeVisits = null;
             MeshEditor.RemoveIsolatedTriangles(Mesh);
             if (ModifiedTriangles != null) {
                 int nBowties = 0;
@@ -154,6 +161,119 @@ namespace gs
             if (DisconnectedBowties > 0)
                 new MeshEditor(Mesh).DisconnectAllBowties();
             FlippedComponents = fix_inverted_components(Mesh, InvertedCache);
+        }
+
+        // The passes go over the triangles and the edges in the order of their ids. Whether a triangle is bad depends on its three corners in their order alone, and whether an edge is a fold
+        // on its two triangles alone: one that was neither is passed over until one of these has changed. So a pass visits only what was bad or a fold at its last visit (whether that can be
+        // fixed depends on the triangles around it and on the volume left to its component: it is tried again in every pass) and what changed since then (touched). It makes the
+        // same edits in the same order as a scan of the whole mesh
+        Visits triangleVisits, edgeVisits;
+        /// <summary> (tests, benchmarks) every pass scans the whole mesh </summary>
+        internal bool FullScansForTests;
+        /// <summary> (tests) triangles and edges the passes of the last Apply() looked at, after the first test of all of them </summary>
+        internal long Visited { get; private set; }
+
+        // ids still to visit. No id is created during the passes
+        sealed class Visits
+        {
+            int[] waiting;              // (in ascending order, with repeats)
+            int at = 0, last = -1;
+            readonly List<int> ahead = new List<int>();     // (a binary heap, the lowest id first: added to the running pass, beyond the last visited id)
+            readonly List<int> later = new List<int>();     // (of the next pass)
+
+            // ids: in ascending order
+            internal Visits(List<int> ids) { waiting = ids.ToArray(); }
+
+            // to be visited in this pass if the pass has not reached it yet, else in the next one
+            internal void Add(int id)
+            {
+                if (id <= last) {
+                    later.Add(id);
+                    return;
+                }
+                int k = ahead.Count;
+                ahead.Add(id);
+                while (k > 0 && ahead[(k - 1) / 2] > id) {
+                    ahead[k] = ahead[(k - 1) / 2];
+                    k = (k - 1) / 2;
+                }
+                ahead[k] = id;
+            }
+
+            // the next id of this pass, or -1 at its end
+            internal int Next()
+            {
+                while (at < waiting.Length || ahead.Count > 0) {
+                    int id = at < waiting.Length && (ahead.Count == 0 || waiting[at] <= ahead[0]) ? waiting[at++] : take_first();
+                    if (id > last)
+                        return last = id;
+                }
+                waiting = later.ToArray();
+                Array.Sort(waiting);
+                later.Clear();
+                at = 0;
+                last = -1;
+                return -1;
+            }
+
+            int take_first()
+            {
+                int first = ahead[0], n = ahead.Count - 1, moved = ahead[n], k = 0;
+                ahead.RemoveAt(n);
+                for (int child = 1; child < n; child = 2 * k + 1) {
+                    if (child + 1 < n && ahead[child + 1] < ahead[child])
+                        child++;
+                    if (ahead[child] >= moved)
+                        break;
+                    ahead[k] = ahead[child];
+                    k = child;
+                }
+                if (n > 0)
+                    ahead[k] = moved;
+                return first;
+            }
+        }
+
+        // the ids from 0 to n - 1 for which test is true (each thread writes only the flags of its own ids)
+        static List<int> ids_where(int n, Func<int, bool> test)
+        {
+            var flags = new bool[n];
+            const int block = 4096;
+            int blocks = (n + block - 1) / block;
+            Action<int> one = (b) => {
+                for (int i = b * block, end = Math.Min(n, i + block); i < end; ++i)
+                    flags[i] = test(i);
+            };
+            if (blocks > 4)
+                gParallel.ForEach(Interval1i.Range(blocks), one);
+            else
+                for (int b = 0; b < blocks; ++b) one(b);
+            var ids = new List<int>();
+            for (int i = 0; i < n; ++i)
+                if (flags[i]) ids.Add(i);
+            return ids;
+        }
+
+        // the corners of the triangle, their order or its neighbours have changed
+        void touched(int tid)
+        {
+            triangleVisits?.Add(tid);
+            if (edgeVisits != null) {
+                Index3i te = Mesh.GetTriEdges(tid);
+                edgeVisits.Add(te.a); edgeVisits.Add(te.b); edgeVisits.Add(te.c);
+            }
+        }
+
+        // the ids of a pass in turn: those that wait, or for the scan of the whole mesh all
+        static IEnumerable<int> in_turn(Visits visits, Func<IEnumerable<int>> all)
+        {
+            if (visits == null) {
+                foreach (int id in all().ToArray())
+                    yield return id;
+                yield break;
+            }
+            for (int id = visits.Next(); id >= 0; id = visits.Next())
+                yield return id;
         }
 
         double areaEps, foldCos, creaseCos, refDiag;
@@ -219,9 +339,11 @@ namespace gs
         int fix_degenerate_triangles()
         {
             int nFixed = 0;
-            foreach (int tid in Mesh.TriangleIndices().ToArray()) {
+            foreach (int tid in in_turn(triangleVisits, Mesh.TriangleIndices)) {
+                Visited++;
                 if (!Mesh.IsTriangle(tid) || refusedNeedles.Contains(tid) || !is_bad(tid))
                     continue;
+                triangleVisits?.Add(tid);           // (asked again in the next pass, even if nothing changes)
                 Index3i tv = Mesh.GetTriangle(tid);
                 Index3i te = Mesh.GetTriEdges(tid);
                 double[] len = new double[3];
@@ -258,17 +380,26 @@ namespace gs
             return true;
         }
 
+        // the sharp turn between two triangles that are not bad
+        bool looks_folded(int eid)
+        {
+            if (Mesh.IsBoundaryEdge(eid))
+                return false;
+            Index2i et = Mesh.GetEdgeT(eid);
+            if (is_bad(et.a) || is_bad(et.b))
+                return false;
+            // (written so that a NaN goes on to the flip)
+            return !(Mesh.GetTriNormal(et.a).Dot(Mesh.GetTriNormal(et.b)) >= foldCos);
+        }
+
         int fix_folds()
         {
             int nFixed = 0;
-            foreach (int eid in Mesh.EdgeIndices().ToArray()) {
-                if (!Mesh.IsEdge(eid) || Mesh.IsBoundaryEdge(eid))
+            foreach (int eid in in_turn(edgeVisits, Mesh.EdgeIndices)) {
+                Visited++;
+                if (!Mesh.IsEdge(eid) || looks_folded(eid) == false)
                     continue;
-                Index2i et = Mesh.GetEdgeT(eid);
-                if (is_bad(et.a) || is_bad(et.b))
-                    continue;
-                if (Mesh.GetTriNormal(et.a).Dot(Mesh.GetTriNormal(et.b)) >= foldCos)
-                    continue;
+                edgeVisits?.Add(eid);               // (asked again in the next pass, even if nothing changes)
                 if (try_flip(eid, false))
                     nFixed++;
             }
@@ -347,8 +478,13 @@ namespace gs
             if (bFacingAgainst || foldsAfter > foldsBefore || (!bOldDegenerate && foldsAfter == foldsBefore)
                 || (bMustUnfold && turnBefore - total_turn(info.t0, info.t1) < MinUnfolded)) {
                 Mesh.FlipEdge(info.eID, out info);
+                // (flipped back, the two triangles can have exchanged their ids, or start at another corner)
+                touched(info.t0);
+                touched(info.t1);
                 return false;
             }
+            touched(info.t0);
+            touched(info.t1);
             if (flipComp >= 0)
                 componentSpent[flipComp] += sixFlipDeltaV;
             if (ModifiedTriangles != null) {
@@ -455,6 +591,9 @@ namespace gs
             if (Mesh.CollapseEdge(keep, discard, out info) != MeshResult.Ok)
                 return false;
             Mesh.SetVertex(keep, newPos);
+            // (every edge that lost a triangle or got another one is an edge of these)
+            foreach (int tid in Mesh.VtxTrianglesItr(keep))
+                touched(tid);
             if (ModifiedTriangles != null) {
                 foreach (int tid in Mesh.VtxTrianglesItr(keep))
                     ModifiedTriangles.Add(tid);
