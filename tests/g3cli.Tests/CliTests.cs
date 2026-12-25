@@ -264,6 +264,18 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Repair_AutoSaysThatNothingIsLeft()
+        {
+            var mesh = new DMesh3();
+            mesh.AppendTriangle(mesh.AppendVertex(Vector3d.Zero), mesh.AppendVertex(Vector3d.AxisX), mesh.AppendVertex(Vector3d.AxisY));
+            string input = m.Path_("one_triangle.obj");
+            StandardMeshWriter.WriteMesh(input, mesh, WriteOptions.Defaults);
+            var (exit, r) = Run("repair", input, m.Path_("one_triangle_repaired.obj"), "--method", "auto");
+            Assert.NotEqual(0, exit);
+            Assert.Contains("repair removed all triangles", r.ToJsonString());
+        }
+
+        [Fact]
         public void Repair_RobustReportsFallback()
         {
             // overlapping shells: MeshAutoRepair keeps the self-intersections, so they are resolved exactly

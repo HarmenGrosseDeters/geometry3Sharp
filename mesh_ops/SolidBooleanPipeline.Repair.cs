@@ -95,7 +95,7 @@ namespace gs
             for (int k = 0; k < WeldDistances.Length && !lossyInputs.Contains(i) && !SkipAutoRepairForTests && !Cancellation.IsCancellationRequested; ++k) {
                 if (k > 0 && !HasNearBoundary(input, WeldDistances[k - 1], 4 * WeldDistances[k]))
                     continue;
-                var auto = new MeshAutoRepair(new DMesh3(input));
+                var auto = new MeshAutoRepair(new DMesh3(input)) { KeepIntersectingFills = true };
                 if (k > 0)
                     auto.RelativeRepairTolerance = WeldDistances[k];
                 auto.Apply();
@@ -212,7 +212,8 @@ namespace gs
         SolidBooleanInputRepair robustCopy(int i, DMesh3 input, Stopwatch clock, out DMesh3 repaired)
         {
             repaired = null;
-            var robust = new MeshRobustRepair(new DMesh3(input)) { MarkLostSurface = false };       // (the report of this class does not carry it)
+            // (the report of this class does not carry the mark; a wrap of the file as given has added thickness and is no solid to calculate with)
+            var robust = new MeshRobustRepair(new DMesh3(input)) { MarkLostSurface = false, WrapInput = MeshRobustRepair.InputWraps.None };
             robust.CancelF = () => Cancellation.IsCancellationRequested;
             RobustRepairSetupForTests?.Invoke(robust);
             // Apply() false: the mesh in robust.Mesh is not a repair of the input (a thin shell around a solid, a part lost, ambiguous nesting, a

@@ -929,9 +929,17 @@ namespace geometry3Sharp.Tests
             DMesh3 outA = WindingContouring.PostProcess(sA, true, 0.05, 0.25, () => false, _ => { }, contourSelfIntersectionFree: knownFree);
             Assert.Equal("EBE1F451345693F077FDFB3D164377435BD300825B7B4C154EAAA1982F6A8B23", MeshHash(outA));
 
-            DMesh3 sB = ReduceSelfIntersectingMesh();
-            DMesh3 outB = WindingContouring.PostProcess(sB, true, 0.5, 0.25, () => false, _ => { }, contourSelfIntersectionFree: knownFree);
-            Assert.Equal("0ECA584B7DC4F016F040583538B124473BA2BF7D26CC005699F8E62356528C77", MeshHash(outB));
+            // (crosses itself after the first reduction: the whole contour reduced again, as on master, and since #2429 only near the crossing)
+            foreach (bool replayLog in new[] { false, true }) {
+                bool before = WindingContouring.ReplayReductionLog;
+                WindingContouring.ReplayReductionLog = replayLog;
+                try {
+                    DMesh3 outB = WindingContouring.PostProcess(ReduceSelfIntersectingMesh(), true, 0.5, 0.25, () => false, _ => { }, contourSelfIntersectionFree: knownFree);
+                    Assert.Equal(replayLog ? "059E97EE4A21C8D3DDD37ED2641727F6ECA608F011E3D2B09AC0A44C4620FB71" : "0ECA584B7DC4F016F040583538B124473BA2BF7D26CC005699F8E62356528C77", MeshHash(outB));
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(outB));
+                    Assert.False(MeshRepairMetrics.HasSelfIntersections(outB));
+                } finally { WindingContouring.ReplayReductionLog = before; }
+            }
 
             DMesh3 sC = new Sphere3Generator_NormalizedCube() { Radius = 1.0, EdgeVertices = 6 }.Generate().MakeDMesh();
             AppendBowtieTetraPair(sC, new Vector3d(5, 0, 0), 0.3);

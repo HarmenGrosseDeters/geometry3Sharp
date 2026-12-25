@@ -5,7 +5,7 @@ namespace g3
     public static partial class GuardedRemesh
     {
         /// <summary>
-        /// Remeshes mesh in place to targetEdgeLength with the recipe that kept thin walls best in the measurements (#3454): the shape of the input is
+        /// Remeshes mesh in place to targetEdgeLength with the recipe that kept thin walls best in the measurements: the shape of the input is
         /// the projection target, borders and edges sharper than <paramref name="creaseAngle"/> degrees are held (MeshConstraintUtil.PreserveBoundaryAndFeatures),
         /// Remesher.KeepNarrowGaps is on, smoothing speed 0.5, and <see cref="Run(DMesh3, Func{DMesh3, Remesher}, Action{Remesher}, int)"/>
         /// removes crossings that the input did not have. A plain Remesher without held edges eats walls thinner than the edge length away from their rims.

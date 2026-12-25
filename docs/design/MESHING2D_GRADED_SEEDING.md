@@ -5,7 +5,7 @@ f-11/a, f-11/b and f-40 (33.75°), and on a corpus sample at the same angle boun
 ([roadmap/meshing2d.md](../roadmap/meshing2d.md), "Grading placement strategy"). Step 0, the measurement, is the benchmark `angles`
 (PR #1980, [MESHING2D_GRADING.md](MESHING2D_GRADING.md) section 5). This note records the step-1 probes and compares three routes.
 
-Comparison data are only the reference rows of [MESHING2D_REFERENCE_COMPARISON.md](MESHING2D_REFERENCE_COMPARISON.md) section 3
+Comparison data are only the reference rows of [MESHING2D_REFERENCE_COMPARISON.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_REFERENCE_COMPARISON.md) section 3
 and MESHING2D_GRADING.md section 1 (f-11/a 108, f-11/b 205 triangles at 20°; f-40 130 at 33.75°; no reference rows at other angles)
 and values stated in the papers below. Papers only; no Triangle material.
 

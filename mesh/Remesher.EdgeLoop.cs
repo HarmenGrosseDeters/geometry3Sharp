@@ -387,7 +387,7 @@ namespace g3 {
         /// Refuse a split whose midpoint, in doubles, is the position of an end of the edge or of an opposite vertex (default false: the split
         /// is made, as in 1.0.324, and leaves a zero-length edge that later collapses may or may not remove). Near a cap (the opposite vertex
         /// within rounding of the middle of the edge, eg 1e-3 m edges at coordinates of 5.7e6 m, an ulp of 1e-9) the midpoint rounds onto it,
-        /// and the split leaves a zero-length interior edge and two triangles of zero area that no later pass removes (#1921). The refused
+        /// and the split leaves a zero-length interior edge and two triangles of zero area that no later pass removes. The refused
         /// edge is tried again in the next pass, after flips and collapses. TerrainSafetyLines sets it.
         /// </summary>
         public bool PreventCoincidentSplits = false;

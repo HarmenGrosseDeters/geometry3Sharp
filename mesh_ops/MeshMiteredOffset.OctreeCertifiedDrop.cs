@@ -10,7 +10,7 @@ namespace gs
     {
         /// <summary>
         /// (tests) true (default): enable certified octree Inward empty proof and certified drop of fully buried
-        /// face prisms and convex edge wedges with disjoint 3D cuboid fillers (#2363).
+        /// face prisms and convex edge wedges with disjoint 3D cuboid fillers.
         /// </summary>
         internal bool OctreeCertifiedDropEnabled = true;
 
@@ -28,7 +28,7 @@ namespace gs
         internal bool OctreeSkippedNoBuriedCandidate;
         /// <summary> Outward: the octree drops were discarded because fewer than <see cref="OctreeMinDropsPerFiller"/> primitives were dropped per cuboid filler (the fillers cost more than the drops save). </summary>
         internal bool OctreeFellBackNoBenefit;
-        /// <summary> The octree drops were discarded because a thin-blade rim corner was lost (#2062). </summary>
+        /// <summary> The octree drops were discarded because a thin-blade rim corner was lost. </summary>
         internal bool OctreeFellBackThinRim;
 
         const double OctreeCertFraction = 0.992;

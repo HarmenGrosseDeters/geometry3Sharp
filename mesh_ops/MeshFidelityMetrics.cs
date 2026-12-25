@@ -447,7 +447,7 @@ namespace gs
             refTree.FastWindingNumber(Vector3d.Zero);       // cache before parallel use
             meshSurface.PrepareWinding();
             Func<Vector3d, bool> inMesh = (p) => meshSurface.Winding(p) > 0.5;
-            Func<Vector3d, bool> inRef = (p) => refTree.FastWindingNumber(p) > 0.5;
+            Func<Vector3d, bool> inRef = (p) => refTree.FastWindingFor(p, 0.5) > 0.5;
             bool serial = Parallel == false;
             // (the mesh's inside test is the same for both IoUs: where their sample points coincide, eg the same region and seed, its
             // answers are taken from the first)
@@ -463,7 +463,7 @@ namespace gs
                 if (closed != null) {
                     var closedTree = new DMeshAABBTree3(closed, true);
                     closedTree.FastWindingNumber(Vector3d.Zero);
-                    Func<Vector3d, bool> inClosed = (p) => closedTree.FastWindingNumber(p) > 0.5;
+                    Func<Vector3d, bool> inClosed = (p) => closedTree.FastWindingFor(p, 0.5) > 0.5;
                     double share = MeshRepairMetrics.missing_share(inClosed, MeshRepairMetrics.closed_region(closed), inMesh, VolumeSamples, Seed, serial, double.NaN, 0);
                     if (double.IsNaN(share) == false)
                         VolumeMissing = share;
@@ -483,7 +483,7 @@ namespace gs
             outerTree.FastWindingNumber(Vector3d.Zero);
             if (OuterFacesConverged == false)
                 return;     // the faces of an unfinished classification: not stable (eg under rotation)
-            OuterVolumeIoU = iou(outer, (p) => outerTree.FastWindingNumber(p) > 0.5, mesh, inMesh, serial, meshInside, out OuterVolumeMissing, out OuterVolumeExtra);
+            OuterVolumeIoU = iou(outer, (p) => outerTree.FastWindingFor(p, 0.5) > 0.5, mesh, inMesh, serial, meshInside, out OuterVolumeMissing, out OuterVolumeExtra);
         }
 
         // as MeshRepairMetrics.VolumeIoU: NaN (missing, extra NaN) if the reference encloses nothing, 0 (missing, extra

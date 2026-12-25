@@ -162,6 +162,9 @@ namespace g3
             Materials = new Dictionary<string, OBJMaterial>();
             UsedMaterials = new Dictionary<int, string>();
             HasComplexVertices = false;
+            warningCount.Clear();
+            normalBeforeFirstLines.Clear();
+            uvBeforeFirstLines.Clear();
 
             if (nWarningLevel >= 1)
                 emit_warning("[OBJReader] starting parse");
@@ -172,6 +175,7 @@ namespace g3
 
             // (after the whole file: a face may name a vertex that comes later)
             split_inward_polygons();
+            warn_invalid_attribute_indices();
 
             if (nWarningLevel >= 1)
                 emit_warning("[OBJReader] completed parse. building.");
@@ -567,15 +571,21 @@ namespace g3
         private int parse_n(string sToken)
         {
             int vi = int.Parse(sToken, CultureInfo.InvariantCulture);
-            if (vi < 0)
+            if (vi < 0) {
                 vi = (vNormals.Length / 3) + vi + 1;
+                if (vi == -1)
+                    normalBeforeFirstLines.Add(curLine);     // (stored, -1 reads as "no index": remembered for the warning)
+            }
             return vi;
         }
         private int parse_u(string sToken)
         {
             int vi = int.Parse(sToken, CultureInfo.InvariantCulture);
-            if (vi < 0)
+            if (vi < 0) {
                 vi = (vUVs.Length / 2) + vi + 1;
+                if (vi == -1)
+                    uvBeforeFirstLines.Add(curLine);     // (stored, -1 reads as "no index": remembered for the warning)
+            }
             return vi;
         }
 
@@ -917,6 +927,35 @@ namespace g3
         }
 
 
+
+
+        readonly HashSet<int> normalBeforeFirstLines = new HashSet<int>(), uvBeforeFirstLines = new HashSet<int>();
+
+        // A normal or UV index that names no entry of its list is read as if the corner had none. Said once per kind,
+        // after the whole file (a face may name an entry that comes later).
+        private void warn_invalid_attribute_indices()
+        {
+            int nNormals = vNormals.Length / 3, nUVs = vUVs.Length / 2;
+            int badNormals = 0, badUVs = 0, normalLine = 0, uvLine = 0;
+            for (int k = 0; k < vTriangles.Length; ++k) {
+                Triangle t = vTriangles[k];
+                bool bNormal = normalBeforeFirstLines.Contains(t.nLine), bUV = uvBeforeFirstLines.Contains(t.nLine);
+                for (int j = 0; j < 3; ++j) {
+                    bNormal |= t.vNormals[j] != -1 && (t.vNormals[j] < 1 || t.vNormals[j] > nNormals);
+                    bUV |= t.vUVs[j] != -1 && (t.vUVs[j] < 1 || t.vUVs[j] > nUVs);
+                }
+                if (bNormal && badNormals++ == 0)
+                    normalLine = t.nLine;
+                if (bUV && badUVs++ == 0)
+                    uvLine = t.nLine;
+            }
+            if (badNormals > 0)
+                emit_warning("[OBJReader] invalid normal index in " + badNormals + " triangles (first: line " + normalLine + "; the file has "
+                    + nNormals + " normals): those corners get no normal of the file");
+            if (badUVs > 0)
+                emit_warning("[OBJReader] invalid UV index in " + badUVs + " triangles (first: line " + uvLine + "; the file has "
+                    + nUVs + " UVs): those corners get no UV of the file");
+        }
 
 
         private void emit_warning(string sMessage)

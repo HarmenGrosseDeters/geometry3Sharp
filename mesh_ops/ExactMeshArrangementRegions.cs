@@ -106,7 +106,7 @@ namespace g3
 
         /// <summary>
         /// per input triangle, its region: the lowest triangle index of the set of triangles of one mesh that lie in one exact plane and are joined
-        /// through flat edges. A flat edge is an edge of exactly two triangles of the mesh by point id (DMesh3 holds no third triangle on an edge, but unwelded vertices at one position share a point id: an edge that a third triangle reaches is no flat edge, #3166) that traverse it in opposite directions (consistent
+        /// through flat edges. A flat edge is an edge of exactly two triangles of the mesh by point id (DMesh3 holds no third triangle on an edge, but unwelded vertices at one position share a point id: an edge that a third triangle reaches is no flat edge) that traverse it in opposite directions (consistent
         /// orientation; not "opposite normals"), lie in the same exact plane, and have their third corners strictly on opposite sides of it
         /// (exact in-plane Orient of input points, as meets_only_at_shared). A triangle with no flat edge is a region of its own. Null unless
         /// BuildRegions is set, and before the pair stage. Serial, a function of the triangles alone.
@@ -251,7 +251,7 @@ namespace g3
         /// <summary> the last Compute(): candidate planes, the planes selected, their triangles; fell back to every plane </summary>
         internal int PathChoiceCandidatePlanes, PathChoiceSelectedPlanes, PathChoiceSelectedTriangles;
         internal bool PathChoiceFallback;
-        /// <summary> the last Compute(): the fallback came from the hub triangles (more candidate planes than LinearProxyMaxCandidatePlanes among the planes of hub triangles), not from planes two meshes share (#2230) </summary>
+        /// <summary> the last Compute(): the fallback came from the hub triangles (more candidate planes than LinearProxyMaxCandidatePlanes among the planes of hub triangles), not from planes two meshes share </summary>
         internal bool PathChoiceFallbackHub;
         /// <summary> for tests: a fallback caused by hub triangles puts up every plane (the behaviour before #2230) instead of taking the legacy pair path </summary>
         [ThreadStatic] internal static bool NoHubFallbackToLegacyOnThisThread;

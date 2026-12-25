@@ -57,7 +57,6 @@ namespace gs
         internal long FastEntryCalls, FastEntryAncestorChecks, FastEntryFallbacks, FastTetCalls, FastTetFallbacks;
 
         public readonly AxisAlignedBox3d Bounds;
-        public int PrimitiveCount { get { return kind.Length; } }
         public int Triangles, Segments, Points;
 
         /// <summary> triangles as consecutive vertex triples, plus single points </summary>

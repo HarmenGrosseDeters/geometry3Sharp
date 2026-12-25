@@ -60,12 +60,6 @@ namespace g3
             /// <summary> the area of the scaled triangle of <see cref="Local"/> </summary>
             static double LocalArea(Vector2d q, Vector2d r) => 0.5 * (q.x * r.y - q.y * r.x);
 
-            double Area(int t)
-            {
-                Local(t, out var q, out var r, out int ex);
-                return ExactPoint3.ScaleB(LocalArea(q, r), 2 * ex);
-            }
-
             static Vector2d Corner(int j, Vector2d q0, Vector2d r0) { j %= 3; return j == 0 ? Vector2d.Zero : j == 1 ? q0 : r0; }
 
             /// <summary> sin^2 of the smallest angle </summary>

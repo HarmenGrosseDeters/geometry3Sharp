@@ -1,7 +1,7 @@
 # T4 rounding: final ledger section
 
 Scope: the whole rounding phase (P7: `MeshRoundingRepair`, option `SafeRounding`), its speed levers, quality levers, budget/charge, snap-rounding alternatives, #1047 stuck-cluster work, the 2.3x argument.
-Consolidated from rows-R/D/G/C/P (IDs in "Sources"). Primary sources re-read for this section: BOOLEAN_ROUNDING_SPEED.md (all), BOOLEAN_ALGORITHM.md s8, GitHub PR/issue records (`pulls/N` merged_at for 47 PRs; #1782, #1720, #2456, #3162 bodies; #2751 comments 7890362028, 7892365106, 7892741800, 7893016664, 7894318003, 7889286174; #1047 last comments), memory note boolean-rounding-speed.md, master code greps (checkout 90e1566dd). Everything else is as quoted by the extraction rows and marked "(extr.)".
+Consolidated from rows-R/D/G/C/P (IDs in "Sources"). Primary sources re-read for this section: [BOOLEAN_ROUNDING_SPEED.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOOLEAN_ROUNDING_SPEED.md) (all), BOOLEAN_ALGORITHM.md s8, GitHub PR/issue records (`pulls/N` merged_at for 47 PRs; #1782, #1720, #2456, #3162 bodies; #2751 comments 7890362028, 7892365106, 7892741800, 7893016664, 7894318003, 7889286174; #1047 last comments), memory note boolean-rounding-speed.md, master code greps (checkout 90e1566dd). Everything else is as quoted by the extraction rows and marked "(extr.)".
 Terms: "boolean" = one `ExactMeshBoolean.Compute`; T = phase sum; "normal class" = Thingi10K pairs 1k-100k tris; "size class" = 100k-1M. Master = local checkout 90e1566dd, 2026-12-20.
 
 ## 0. What rounding inside the pipeline does today (precise, for A3/A4)

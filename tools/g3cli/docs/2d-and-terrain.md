@@ -159,7 +159,7 @@ g3cli slope dgm_tin.ply pit_toe.geojson pit_local.g3mesh --tolerance 0.05 --loca
 - **Coordinates:** Used as given in terrain units (no WGS84 reprojection); `crs` is passed through to outputs.
 - **Properties:** `side` (`left`/`right` for `LineString`, `inside`/`outside` for `Polygon`; fallback `--side`), `slope` or `cut_slope`/`fill_slope` or `segment_slopes` (`n` for `1:n`, or `{"ratio":n}`, `{"percent":p}`, `{"degrees":a}`, `{"rise":s}`; fallback `--slope`).
 - **Outputs & options:** `--composite full|replacement`, `--surface`, `--region`, `--catch-lines`, `--target-heights`, `--target-lines`, `--max-fan-directions` (default `512`, range `16..4096`), `--local-frame` (computes and outputs in local origin `used_origin` for micrometer-scale feature precision at UTM).
-- **Result codes:** `success` and `no_daylight` (`complete: false` + warning) return `ok`. Uncertifiable designs fail with `operation_failed` (never writes violating slopes); bad toes/terrain fail with `read_error` (`invalid_arguments` for inline `--toes-geojson`). Error payloads include `design_status`, `status_kind`, `design_message`, `toe_problems`, and `problem_triangles`.
+- **Result codes:** `success` and `no_daylight` (`complete: false` + warning) return `ok`. Uncertifiable designs fail with `operation_failed` (never writes violating slopes); bad toes/terrain fail with `read_error` (`invalid_arguments` for inline `--toes-geojson`). Error payloads include `design_status`, `status_kind`, `design_message`, `toe_problems`, and `problem_triangles`. A success with `terrain_left_at_toe` (`[x, y, z]` points, plus a warning) left terrain next to the toe beyond the slope unworked: there is a step steeper than specified.
 
 ---
 

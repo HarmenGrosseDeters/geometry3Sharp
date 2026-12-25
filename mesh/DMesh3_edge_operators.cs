@@ -566,16 +566,6 @@ namespace g3
 		}
 
 
-		void check_tri(int t) {
-			Index3i tv = GetTriangle(t);
-			if ( tv[0] == tv[1] || tv[0] == tv[2] || tv[1] == tv[2] )
-				Debug.Assert(false);
-		}
-		void check_edge(int e) {
-			Index2i tv = GetEdgeT(e);
-			if ( tv[0] == -1 )
-				Debug.Assert(false);
-		}
 
 
 		public struct EdgeCollapseInfo {
@@ -1226,13 +1216,6 @@ namespace g3
         List<int> vertex_edges_list(int vid)
         {
             return new List<int>( vertex_edges.ValueItr(vid) );
-        }
-        List<int> vertex_vertices_list(int vid)
-        {
-            List<int> vnbrs = new List<int>();
-            foreach (int eid in vertex_edges.Values(vid))
-                vnbrs.Add(edge_other_v(eid, vid));
-            return vnbrs;
         }
 
 

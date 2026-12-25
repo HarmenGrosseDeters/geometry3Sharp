@@ -37,9 +37,13 @@ RN(n) = n (1 + dn), RN(d) = d (1 + dd), |dn|, |dd| <= u.
 ```
 
 There is no sample-magnitude ceiling or positive lower bound on d. The actual
-`LinearEdges` guards reject an infinite gap or nonfinite quotient; with finite
-inputs a successful crossing therefore also has a finite rounded numerator.
-An overflowing operation is a failed extraction, not a certified mesh.
+`LinearEdges` guards reject a nonfinite quotient. `MarchingCubes` also rejects an
+infinite gap. `MarchingCubesPro` then takes a quarter of every operand first, and the
+same model holds for the quartered `n` and `d`. `fb - fa` rounds to infinity only if it
+is at least `2^1024 - 2^970`, and no double is above `2^1024 - 2^971`, so `fa <= -2^970`
+and `fb >= 2^970`: both sample quarters are exact. The quarter of the level is inexact
+only below `2^-1020`, by at most `2^-1075`; then `n >= 2^968`, so that error is far below
+`u n`. `IsoValue - fa` overflows only where the gap does, because `IsoValue <= fb`.
 
 For division use a relative model with an absolute underflow allowance:
 

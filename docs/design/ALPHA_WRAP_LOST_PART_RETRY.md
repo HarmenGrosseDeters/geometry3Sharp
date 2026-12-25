@@ -1,7 +1,7 @@
 # Alpha wrap: retry at a coarser alpha after a lost-part refusal (#3019)
 
 Status: built opt-in (`MeshRobustRepair.WrapLostPartRetry`, default false); the default is decided after the real-data A/B below. Algorithm context:
-the repair algorithm note (REPAIR_ALGORITHM.md, PR 3037; R6 and R7).
+the repair algorithm paper (REPAIR_ALGORITHM.md; the alpha wrap and the final checks).
 
 ## 1. Problem
 

@@ -243,7 +243,7 @@ refinement with surface tests per facet): about 100 us per raw triangle (median 
 WP1), floating-point surface tests. RDR has fewer cells (points only on S, not in a volume band) but exact tests and
 the TBP counting per cell; estimate 50-300 us per output vertex (2 output triangles per vertex), so 100k output
 triangles in about 2.5-15 s. Against the `Remesher`: 11-23 us per triangle plain, about 280 us with
-`PreventSelfIntersections` (REDUCER_REMESHER_20.md section 2). So RDR is expected between the plain and the guarded
+`PreventSelfIntersections` ([REDUCER_REMESHER_20.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_REMESHER_20.md) section 2). So RDR is expected between the plain and the guarded
 Remesher, with stronger guarantees. Stage 1's first step is a float-predicate spike that replaces this estimate
 before any exact code is written (upper bound first, AGENT_WORKFLOW section 3).
 
@@ -366,7 +366,7 @@ pass:
 
 Open from the spike for stage 1b: the exact counting checks replace the proxies (the region proxy sees nothing smaller
 than the input's edges), the predicates of 14.4, SoS, and a corner test set. Measured 2026-11-17
-([GEOGRAM_MEASUREMENTS_2026-11.md](../research/GEOGRAM_MEASUREMENTS_2026-11.md), item 3): true restricted Voronoi cells
+([GEOGRAM_MEASUREMENTS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/GEOGRAM_MEASUREMENTS_2026-11.md), item 3): true restricted Voronoi cells
 (float, `RestrictedDelaunaySpike rvc`) against the region proxy: the proxy let 2 marginal R2 violations through on 31
 final states, does not check cells without an input vertex (up to 97 % on coarse inputs) and raised false alarms that
 cost extra samples; the float cells cost 0.003-0.28 s per check. So stage 1b checks (C') / R2 on true cells.
@@ -376,7 +376,7 @@ cost extra samples; the float cells cost 0.003-0.28 s per check. So stage 1b che
 - **T1 with rounded samples**: resolved by stage 0: the homeomorphism proof of section 14.2 does not use samples on S
   (only the TBP pattern and general position), so rounding the inserted points does not break it.
 - **Faceted real meshes are mostly creases**: on 30 degree creases, 35-94 % of the vertices of the Remesher's worst
-  meshes were feature vertices (REDUCER_REMESHER_20.md section 13); stage 1 alone may cover few real inputs, so stage 2
+  meshes were feature vertices ([REDUCER_REMESHER_20.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_REMESHER_20.md) section 13); stage 1 alone may cover few real inputs, so stage 2
   carries the practical value. The wedge threshold of 1a decides how much.
 - **Predicate degree and cost**: degree 6-8 with `BigInteger` fallbacks in degenerate CAD positions; the generator
   bounds them, but the slow tail may be large (as the boolean's rounding was). Stop rules of 1a / 1b.
@@ -626,7 +626,7 @@ ipredicate SideOfBisectorBTPI(a, b, c, t0, t1, t2, e) inputs xyz
 
 **Stage 1b deviation (2026-11-27, approved by the coordinator; [BISECTOR_PREDICATES.md](BISECTOR_PREDICATES.md)).**
 Stage 1b computes the restricted Voronoi diagram by exact clipping, the method of T14 (Yan, Lévy et al. 2009), as
-recommended by [GEOGRAM_MEASUREMENTS_2026-11.md](../research/GEOGRAM_MEASUREMENTS_2026-11.md) item 3. Each triangle t is
+recommended by [GEOGRAM_MEASUREMENTS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/GEOGRAM_MEASUREMENTS_2026-11.md) item 3. Each triangle t is
 clipped by the bisector half-spaces of a site and its Delaunay neighbours. The polygon vertices are of three kinds: mesh
 vertices, P4's crossing points and BTPI points. The only clipping decision is the side of a bisector at such a vertex,
 which is P3, P4 or P1.

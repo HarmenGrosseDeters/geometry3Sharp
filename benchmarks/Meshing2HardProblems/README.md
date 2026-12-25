@@ -1,7 +1,7 @@
 # Meshing2HardProblems: prototypes of the HP 6 / HP 7 research spike
 
 The prototypes and measurements of the research note
-[docs/research/MESHING2D_HP6_HP7_SPIKE_2026-11.md](../../docs/research/MESHING2D_HP6_HP7_SPIKE_2026-11.md) (plans #1282 and
+[docs/research/MESHING2D_HP6_HP7_SPIKE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/MESHING2D_HP6_HP7_SPIKE_2026-11.md) (plans #1282 and
 #1283). Nothing here is library code, and nothing here is a gate. The note has the method, the tables and the options; this
 file has the commands and the layout.
 
