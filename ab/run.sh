@@ -18,6 +18,7 @@ for id in $IDS; do
   for ((k = 1; k <= ROUNDS; ++k)); do
     order=("${names[@]}"); if ((k % 2 == 0)); then order=(); for ((i = ${#names[@]} - 1; i >= 0; --i)); do order+=("${names[i]}"); done; fi
     for n in "${order[@]}"; do
+      [ "$n" = sorted ] && export G3SORT=1 || export G3SORT=0
       out=$(timeout 1500 dotnet "$T/out_$n/AbLarge.dll" "$f" 2>&1); code=$?
       if [ $code -ne 0 ]; then echo "ROW $id round $k $n FAILED exit $code $(echo "$out" | grep -oE "OutOfMemory[A-Za-z]*|Out of memory" | head -1)"; else echo "ROW $id round $k $n $out"; fi
     done
