@@ -473,7 +473,8 @@ namespace g3
 
         /// <summary>
         /// Remove the added triangles, then the added vertices. Other vertices stay, also if no triangle is left at them. An added vertex
-        /// that another triangle uses (one added later and not recorded here) stays, too.
+        /// that another triangle uses (one added later and not recorded here) stays, too. The record knows ids only: if an added vertex was
+        /// removed and its id given to a new vertex since then, that one is removed.
         /// </summary>
         public void Revert(DMesh3 mesh)
         {

@@ -69,7 +69,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `DMesh3.GetEdge(int)` of an invalid ID, `GetVtxNbrhood` at a boundary edge | Old buffer contents or an exception; `oppV2` kept the caller's value | `Index4i.Max`, as documented; `oppV2` is `InvalidID` |
 | `DMesh3.IsCompact`, `IsCompactV`, `IsCompactT`, `CompactMetric` | `false` after an insert into the last free ID; NaN without triangles | `true` if there is no gap; a mesh without triangles or vertices counts as compact |
 | `gSerialization.Restore(DMesh3, ...)`: `MaxGroupID` without groups | 1 | 0, as in the stored mesh |
-| `DMesh3.CheckValidity(..., FailMode.ReturnOnly)` | Threw on some broken buffers (an ID out of range, a buffer too short); an edge listed twice at a vertex passed | Returns `false` |
+| `DMesh3.CheckValidity(..., FailMode.ReturnOnly)` | Threw on some broken buffers (an ID out of range), and passed others (a buffer too short, an edge listed twice at a vertex) | Returns `false` |
 | `NTMesh3.Copy`, `EnableTriangleGroups`, `GetVertex(..., ref NewVertexInfo, ...)`, `GetBounds` | Cached bounds stayed; the next allocated group was in use; normals were lost on a mesh without colors; an empty mesh had a box at the origin | As `DMesh3`; `Enable...` and `Discard...` change `Timestamp` |
 | `NTMesh3.IsBowtieVertex` | Counted triangles against edges: missed bowties, and reported a corner of a face between two solids | Whether the triangles at the vertex fall into several sets that share no edge there |
 | `NTMesh3.SplitEdge` with several triangles on the same three vertices | Made an edge to the opposite vertex for each of them (`CheckValidity` failed) | They share the new edge |
