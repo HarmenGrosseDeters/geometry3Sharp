@@ -357,6 +357,11 @@ namespace g3
 
 
 
+        // for code that writes into the vertex buffers itself
+        internal void BuffersChanged(bool bShapeChange) {
+            updateTimeStamp(bShapeChange);
+        }
+
 		void updateTimeStamp(bool bShapeChange) {
             timestamp++;
             if (bShapeChange)
