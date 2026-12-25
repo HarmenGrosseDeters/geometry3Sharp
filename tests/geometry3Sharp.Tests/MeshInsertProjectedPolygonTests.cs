@@ -167,5 +167,90 @@ namespace geometry3Sharp.Tests
             Assert.Equal(border, m.BoundaryEdgeIndices().Count());
             Assert.Equal(144, plane_area(m), 9);
         }
+
+        // a 12 x 12 plate with a block of height 2 on the squares 5..7: the walls are seen edge-on
+        static DMesh3 plate_with_block(double top_scale = 1)
+        {
+            DMesh3 m = BugHuntMeshes.Grid(12);
+            int[] square = m.TriangleIndices().Where(t => {
+                Vector3d c = m.GetTriCentroid(t);
+                return c.x > 5 && c.x < 7 && c.y > 5 && c.y < 7;
+            }).ToArray();
+            var extrude = new MeshExtrudeFaces(m, square) { ExtrudedPositionF = (p, n, v) =>
+                new Vector3d(6 + top_scale * (p.x - 6), 6 + top_scale * (p.y - 6), 2) };
+            Assert.True(extrude.Extrude());
+            return m;
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Insert_AroundABlock_TheBlockIsInside(bool remove)
+        {
+            DMesh3 m = plate_with_block();
+            var polygon = rect(3.3, 3.4, 8.7, 8.6);
+            int border = m.BoundaryEdgeIndices().Count();
+            int walls_and_top = m.TriangleIndices().Count(t => m.GetTriCentroid(t).z > 0);
+            var insert = new MeshInsertProjectedPolygon(m, polygon, new Frame3f(Vector3d.Zero), seed(m, 3.3, 3.4)) { RemovePolygonInterior = remove };
+
+            Assert.True(insert.Insert());
+
+            if (remove) {
+                Assert.DoesNotContain(m.VertexIndices(), v => m.GetVertex(v).z > 0);
+                Assert.Equal(144 - polygon.Area, plane_area(m), 9);
+            } else {
+                Assert.Equal(border, m.BoundaryEdgeIndices().Count());
+                Assert.Equal(walls_and_top, insert.InteriorTriangles.Count(t => m.GetTriCentroid(t).z > 0));
+                Assert.Equal(polygon.Area, insert.InteriorTriangles.Sum(t => {
+                    Index3i v = m.GetTriangle(t);
+                    return 0.5 * (m.GetVertex(v.b).xy - m.GetVertex(v.a).xy).Cross(m.GetVertex(v.c).xy - m.GetVertex(v.a).xy);
+                }), 9);
+            }
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+        }
+
+        [Fact]
+        public void Insert_AcrossABlock_ReturnsFalseAndChangesNothing()
+        {
+            DMesh3 m = plate_with_block();
+            var before = new DMesh3(m);
+            var insert = new MeshInsertProjectedPolygon(m, rect(3.3, 3.4, 6.5, 8.6), new Frame3f(Vector3d.Zero), seed(m, 3.3, 3.4));
+
+            Assert.False(insert.Insert());
+
+            Assert.True(m.IsSameMesh(before, true));
+        }
+
+        // the block's top is wider than its foot and reaches past the polygon
+        [Fact]
+        public void Insert_AroundTheFootOfAnOverhang_ReturnsFalseAndChangesNothing()
+        {
+            DMesh3 m = plate_with_block(3);
+            var before = new DMesh3(m);
+            var insert = new MeshInsertProjectedPolygon(m, rect(3.8, 3.9, 8.2, 8.1), new Frame3f(Vector3d.Zero), seed(m, 3.8, 3.9));
+
+            Assert.False(insert.Insert());
+
+            Assert.True(m.IsSameMesh(before, true));
+        }
+
+        // a corner or a side on the edge of the top of a box: the wall below still has the whole edge
+        [Theory]
+        [InlineData(1.0, 0.2, -0.3, 0.6, -0.4, -0.7)]
+        [InlineData(1.0, -0.4, 1.0, 0.5, -0.3, 0.1)]
+        [InlineData(1.0, -1.0, 1.0, 1.0, -0.3, 0.1)]
+        public void Insert_UpToTheEdgeOfABox_ChangesNothingOrKeepsItClosed(double x0, double y0, double x1, double y1, double x2, double y2)
+        {
+            DMesh3 m = BugHuntMeshes.Box(2);
+            var before = new DMesh3(m);
+            var polygon = new Polygon2d(new[] { new Vector2d(x0, y0), new Vector2d(x1, y1), new Vector2d(x2, y2) });
+            int top = m.TriangleIndices().First(t => m.GetTriNormal(t).z > 0.9);
+            var insert = new MeshInsertProjectedPolygon(m, polygon, new Frame3f(new Vector3d(0, 0, 1)), top) { RemovePolygonInterior = false };
+
+            if (insert.Insert())
+                Assert.True(m.IsClosed());
+            else
+                Assert.True(m.IsSameMesh(before, true));
+        }
     }
 }

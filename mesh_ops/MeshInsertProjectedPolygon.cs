@@ -16,8 +16,9 @@ namespace gs
     /// Currently you must also provide a seed triangle, that intersects the curve.
     /// From it we collect the triangles that the polygon touches and that face the same way in the projection,
     /// and hence the set of faces that are modified. They are retriangulated with <see cref="MeshInsertPolygon"/>.
-    /// Insert() returns false, and leaves the mesh as it is, where that fails: eg the polygon leaves the mesh, or the
-    /// surface under it folds over in the projection.
+    /// Surface inside the polygon that hangs on these, eg a block standing there, counts as inside too.
+    /// Insert() returns false, and leaves the mesh as it is, where that fails: eg the polygon leaves the mesh or reaches
+    /// the edge of a face of a solid, or the surface under it folds over in the projection.
     /// 
     /// The insertion operation splits the existing mesh edges, so the inserted polygon
     /// will have more segments than the input polygon, in general. If you set
@@ -154,6 +155,15 @@ namespace gs
                 }
             }
 
+            // the edges from the region to the rest of the mesh
+            var rim = new List<Index2i>();
+            foreach (int eid in roiMesh.BoundaryEdgeIndices()) {
+                Index2i ev = roiMesh.GetEdgeV(eid);
+                int base_eid = Mesh.FindEdge(regionOp.Region.MapVertexToBaseMesh(ev.a), regionOp.Region.MapVertexToBaseMesh(ev.b));
+                if (Mesh.IsBoundaryEdge(base_eid) == false)
+                    rim.Add(ev);
+            }
+
             var insert = new MeshInsertPolygon { Mesh = roiMesh, Polygon = new GeneralPolygon2d(new Polygon2d(Polygon)),
                 SimplifyInsertion = SimplifyInsertion };
             if (insert.Insert() == false)
@@ -161,6 +171,21 @@ namespace gs
 
             int[] insertedPolyVerts = (int[])insert.OuterInsert.CurveVertices.Clone();
             EdgeLoop insertedLoop = insert.OuterInsert.Loops.Count == 1 ? insert.OuterInsert.Loops[0] : null;
+
+            // The mesh outside of the region still has the whole of each of these edges: one that was cut or moved would
+            // open a crack. Where the inside of the polygon lies on one, the surface goes on behind it.
+            var inner = new HashSet<int>(insert.InteriorTriangles);
+            var onward = new List<int>();
+            foreach (Index2i ev in rim) {
+                int eid = roiMesh.IsVertex(ev.a) && roiMesh.IsVertex(ev.b) ? roiMesh.FindEdge(ev.a, ev.b) : DMesh3.InvalidID;
+                if (eid == DMesh3.InvalidID || roiMesh.GetVertex(ev.a).xy != initialUV[ev.a] || roiMesh.GetVertex(ev.b).xy != initialUV[ev.b])
+                    return false;
+                if (inner.Contains(roiMesh.GetEdgeT(eid).a) && insert.InsertedPolygonEdges.Contains(eid) == false)
+                    onward.Add(Mesh.FindEdge(regionOp.Region.MapVertexToBaseMesh(ev.a), regionOp.Region.MapVertexToBaseMesh(ev.b)));
+            }
+            List<int> beyond = find_beyond(onward, new HashSet<int>(regionOp.CurrentBaseTriangles));
+            if (beyond == null)
+                return false;
 
             // find interior triangles
             var interiorT = new List<int>(insert.InteriorTriangles);
@@ -194,13 +219,72 @@ namespace gs
 
             if (BackPropagate(regionOp, insertedPolyVerts, insertedLoop) == false)
                 return false;
-            if (RemovePolygonInterior == false) {
+            if (RemovePolygonInterior) {
+                new MeshEditor(Mesh).RemoveTriangles(beyond, true);
+            } else {
                 // (an override of BackPropagate need not write the submesh back: then the ids stay those of the submesh)
                 InteriorTriangles = interiorT.ToArray();
                 if (regionOp.ReinsertSubToBaseMapT != null)
                     IndexUtil.Apply(InteriorTriangles, regionOp.ReinsertSubToBaseMapT);
+                InteriorTriangles = InteriorTriangles.Concat(beyond).ToArray();
             }
             return true;
+        }
+
+
+        // The triangles behind those edges, outside of the region: eg the walls, seen edge-on, and the top of a block that
+        // stands inside the polygon. They belong to the inside. Null where that surface comes to the polygon or leaves it.
+        List<int> find_beyond(List<int> edges, HashSet<int> region)
+        {
+            var found = new List<int>();
+            var seen = new HashSet<int>(region);
+            foreach (int eid in edges) {
+                Index2i et = Mesh.GetEdgeT(eid);
+                for (int k = 0; k < 2; ++k) {
+                    if (seen.Add(et[k]))
+                        found.Add(et[k]);
+                }
+            }
+            if (found.Count == 0)
+                return found;
+            var segments = polygon_segments();
+            for (int i = 0; i < found.Count; ++i) {
+                Index3i t = Mesh.GetTriangle(found[i]);
+                Vector2d a = to_plane_uv(ProjectFrame, Mesh.GetVertex(t.a)), b = to_plane_uv(ProjectFrame, Mesh.GetVertex(t.b)),
+                    c = to_plane_uv(ProjectFrame, Mesh.GetVertex(t.c));
+                if (Polygon.Contains((a + b + c) / 3) == false || comes_to(a, b, c, segments))
+                    return null;
+                Index3i neighbors = Mesh.GetTriNeighbourTris(found[i]);
+                for (int k = 0; k < 3; ++k) {
+                    if (neighbors[k] != DMesh3.InvalidID && seen.Add(neighbors[k]))
+                        found.Add(neighbors[k]);
+                }
+            }
+            return found;
+        }
+
+
+        MeshInsertPolygon.Segment2dEnds[] polygon_segments()
+        {
+            var segments = new MeshInsertPolygon.Segment2dEnds[Polygon.VertexCount];
+            for (int i = 0; i < segments.Length; ++i)
+                segments[i] = new MeshInsertPolygon.Segment2dEnds { A = Polygon[i], B = Polygon[(i + 1) % Polygon.VertexCount] };
+            return segments;
+        }
+
+
+        static bool comes_to(Vector2d a, Vector2d b, Vector2d c, MeshInsertPolygon.Segment2dEnds[] segments)
+        {
+            var box = new AxisAlignedBox2d(a);
+            box.Contain(b);
+            box.Contain(c);
+            foreach (MeshInsertPolygon.Segment2dEnds segment in segments) {
+                var near = new AxisAlignedBox2d(segment.A);
+                near.Contain(segment.B);
+                if (box.Intersects(near) && MeshInsertPolygon.reaches(a, b, c, segment))
+                    return true;
+            }
+            return false;
         }
 
 
@@ -222,9 +306,7 @@ namespace gs
                 return (b - a).Cross(c - a).LengthSquared <= 1e-20 * longest2 * longest2;
             };
 
-            var segments = new MeshInsertPolygon.Segment2dEnds[Polygon.VertexCount];
-            for (int i = 0; i < segments.Length; ++i)
-                segments[i] = new MeshInsertPolygon.Segment2dEnds { A = Polygon[i], B = Polygon[(i + 1) % Polygon.VertexCount] };
+            var segments = polygon_segments();
             AxisAlignedBox2d bounds = Polygon.Bounds;
             Func<int, bool> touches = (tid) => {
                 Index3i t = Mesh.GetTriangle(tid);
@@ -235,15 +317,8 @@ namespace gs
                 box.Contain(c);
                 if (box.Intersects(bounds) == false)
                     return false;
-                if (Polygon.Contains(a) || Polygon.Contains(b) || Polygon.Contains(c) || Polygon.Contains((a + b + c) / 3))
-                    return true;
-                foreach (MeshInsertPolygon.Segment2dEnds segment in segments) {
-                    var near = new AxisAlignedBox2d(segment.A);
-                    near.Contain(segment.B);
-                    if (box.Intersects(near) && MeshInsertPolygon.reaches(a, b, c, segment))
-                        return true;
-                }
-                return false;
+                return Polygon.Contains(a) || Polygon.Contains(b) || Polygon.Contains(c) || Polygon.Contains((a + b + c) / 3)
+                    || comes_to(a, b, c, segments);
             };
 
             var region = new HashSet<int> { SeedTriangle };
