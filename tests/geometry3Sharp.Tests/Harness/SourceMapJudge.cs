@@ -178,32 +178,25 @@ namespace geometry3Sharp.Tests
             return 0.5 * Math.Abs(twice);
         }
 
-        // distance of a point to a triangle (Ericson, Real-Time Collision Detection 5.1.5)
+        // distance of a point to a triangle: the nearest edge, or the plane where the point is over the triangle. (The usual
+        // barycentric formula loses many digits on thin triangles)
         public static double Distance(Vector3d p, Vector3d[] t)
         {
-            Vector3d a = t[0], b = t[1], c = t[2], ab = b - a, ac = c - a, ap = p - a;
-            double d1 = ab.Dot(ap), d2 = ac.Dot(ap);
-            if (d1 <= 0 && d2 <= 0)
-                return ap.Length;
-            Vector3d bp = p - b;
-            double d3 = ab.Dot(bp), d4 = ac.Dot(bp);
-            if (d3 >= 0 && d4 <= d3)
-                return bp.Length;
-            double vc = d1 * d4 - d3 * d2;
-            if (vc <= 0 && d1 >= 0 && d3 <= 0)
-                return (p - (a + d1 / (d1 - d3) * ab)).Length;
-            Vector3d cp = p - c;
-            double d5 = ab.Dot(cp), d6 = ac.Dot(cp);
-            if (d6 >= 0 && d5 <= d6)
-                return cp.Length;
-            double vb = d5 * d2 - d1 * d6;
-            if (vb <= 0 && d2 >= 0 && d6 <= 0)
-                return (p - (a + d2 / (d2 - d6) * ac)).Length;
-            double va = d3 * d6 - d5 * d4;
-            if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0)
-                return (p - (b + (d4 - d3) / ((d4 - d3) + (d5 - d6)) * (c - b))).Length;
-            double den = 1.0 / (va + vb + vc);
-            return (p - (a + vb * den * ab + vc * den * ac)).Length;
+            double d = double.MaxValue;
+            for (int i = 0; i < 3; ++i) {
+                Vector3d u = t[(i + 1) % 3] - t[i], w = p - t[i];
+                double uu = u.Dot(u), s = uu > 0 ? Math.Max(0, Math.Min(1, w.Dot(u) / uu)) : 0;
+                d = Math.Min(d, (w - s * u).Length);
+            }
+            Vector3d n = (t[1] - t[0]).Cross(t[2] - t[0]);
+            if (n.Length > 0) {
+                bool over = true;
+                for (int i = 0; i < 3; ++i)
+                    over &= (t[(i + 1) % 3] - t[i]).Cross(p - t[i]).Dot(n) >= 0;
+                if (over)
+                    d = Math.Min(d, Math.Abs(n.Dot(p - t[0])) / n.Length);
+            }
+            return d;
         }
     }
 }
