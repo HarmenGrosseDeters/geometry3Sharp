@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// ReadOneSide of MeshOffset, ExactMeshMinkowskiSum and SolidFracture (#3729): solids stored with both sides of every triangle, which cancel to nothing in a winding number.
+    /// ReadOneSide of MeshOffset, ExactMeshMinkowskiSum, SolidFracture and ExactMeshBoolean (#3729): solids stored with both sides of every triangle, which cancel to nothing in a winding number.
     /// SolidPlaneCut has tests of its own
     /// </summary>
     public class DoubledPartsReadingTests
@@ -56,6 +56,14 @@ namespace geometry3Sharp.Tests
                     Assert.Null(second ? o.DoubledInputA : o.DoubledInputB);
                     return new Outcome { Ok = ok, Status = o.Status.ToString(), Meshes = new List<DMesh3> { o.Result }, Doubled = second ? o.DoubledInputB : o.DoubledInputA, Held = second ? o.MeshB : o.MeshA };
                 }
+                case "boolean": case "boolean, list": {
+                    ExactMeshBoolean o = operation == "boolean" ? new ExactMeshBoolean(m, tool, ExactMeshBoolean.Operations.Union) : new ExactMeshBoolean(new[] { tool, m }, ExactMeshBoolean.AtLeast(1));
+                    o.ReadOneSide = readOneSide;
+                    bool ok = o.Compute();
+                    SolidBooleanDoubledInput d = o.DoubledInputs?.Single();
+                    Assert.True(d == null || d.Index == (operation == "boolean" ? 0 : 1));
+                    return new Outcome { Ok = ok, Status = o.Status.ToString(), Meshes = new List<DMesh3> { o.Result }, Doubled = d, Held = operation == "boolean" ? o.MeshA : o.Meshes[1] };
+                }
                 default: {
                     var o = new SolidFracture(m, Seeds().ConvertAll(f.Apply)) { ReadOneSide = readOneSide };
                     bool ok = o.Compute();
@@ -75,7 +83,7 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        public static IEnumerable<object[]> Operations => new[] { "offset", "inset", "minkowski", "minkowski, second", "fracture" }.Select(o => new object[] { o });
+        public static IEnumerable<object[]> Operations => new[] { "offset", "inset", "minkowski", "minkowski, second", "fracture", "boolean", "boolean, list" }.Select(o => new object[] { o });
 
         [Theory]
         [MemberData(nameof(Operations))]
@@ -109,7 +117,11 @@ namespace geometry3Sharp.Tests
             Assert.True(given.Ok);
             // (nothing is left of it; outward the offset is a shell of 0.2 on both sides of its surface)
             Assert.Equal(operation == "offset" ? Volume(both) - 1.6 * 1.6 * 1.6 : Volume(both) / 2, Volume(given), 1);
-            Assert.Equal((1, false), (given.Doubled.Parts, given.Doubled.ReadOneSide));
+            // (the exact boolean does not look for such parts then)
+            if (operation.StartsWith("boolean"))
+                Assert.Null(given.Doubled);
+            else
+                Assert.Equal((1, false), (given.Doubled.Parts, given.Doubled.ReadOneSide));
         }
 
         [Theory]
@@ -131,6 +143,97 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, o.Doubled.OpenParts);
         }
 
+        static void AssertSame(DMesh3 a, DMesh3 b) { Assert.True(a.IsSameMesh(b, true)); }
+
+        [Fact]
+        public void ExactBoolean_SerialEqualsParallel_Repeated()
+        {
+            DMesh3 file = Join(First, BothSides(Second)), bar = Box(1, 1, 1, 5, 1.5, 1.5);
+            var o = new ExactMeshBoolean(file, bar, ExactMeshBoolean.Operations.Difference) { TrackFaceProvenance = true };
+            Assert.True(o.Compute());
+            DMesh3 first = o.Result;
+            Assert.Equal(16 - 0.5, Invariance.Volume(first), 12);
+            // (the triangles of the result name those of the caller's mesh)
+            Assert.All(o.ResultProvenance.Where(p => p.IsValid && p.MeshIndex == 0), p => Assert.True(file.IsTriangle(p.SourceTriangle)));
+            Assert.True(o.Compute());
+            AssertSame(first, o.Result);
+            bool serial = gParallel.SerialOnThisThread;
+            gParallel.SerialOnThisThread = true;
+            try {
+                Assert.True(o.Compute());
+            } finally {
+                gParallel.SerialOnThisThread = serial;
+            }
+            AssertSame(first, o.Result);
+            // the entries are those of the last run
+            o.ReadOneSide = false;
+            Assert.True(o.Compute());
+            Assert.Null(o.DoubledInputs);
+            Assert.Equal(8 - 0.25, Invariance.Volume(o.Result), 12);
+        }
+
+        [Fact]
+        public void ExactBoolean_OneAgainstMany_And_Expressions_ReadToo()
+        {
+            DMesh3 file = Join(First, BothSides(Second)), bar = Box(1, 1, 1, 5, 1.5, 1.5);
+            foreach (DMesh3 a in new[] { file, Join(First, Second) }) {
+                DMesh3[] cut = ExactMeshBoolean.IntersectEach(a, new[] { bar, BothSides(bar), Second }), left = ExactMeshBoolean.DifferenceEach(a, new[] { bar, BothSides(bar), Second });
+                Assert.Equal(new[] { 0.5, 0.5, 8 }, cut.Select(m => Math.Round(Invariance.Volume(m), 9)));
+                Assert.Equal(new[] { 15.5, 15.5, 8 }, left.Select(m => Math.Round(Invariance.Volume(m), 9)));
+                var alone = new ExactMeshBoolean(a, BothSides(bar), ExactMeshBoolean.Operations.Intersection);
+                Assert.True(alone.Compute());
+                AssertSame(alone.Result, cut[1]);
+                // with the switch off, one by one
+                Assert.Equal(a == file ? 0.25 : 0.5, Invariance.Volume(ExactMeshBoolean.IntersectEach(a, new[] { bar }, b => b.ReadOneSide = false)[0]), 9);
+            }
+            Assert.Equal(16, Invariance.Volume(ExactMeshBoolean.Union(new[] { file, BothSides(Box(4.5, 0.5, 0.5, 5, 1, 1)) })), 9);
+            Assert.Equal(15.5, Invariance.Volume(ExactMesh.FromDMesh(file).Difference(ExactMesh.FromDMesh(BothSides(bar))).Round()), 9);
+        }
+
+        [Fact]
+        public void ExactBoolean_ASheet_IsUsedAsGiven()
+        {
+            // a closed box as a sheet stays what it is: the role is the caller's statement
+            var o = new ExactMeshBoolean(First, BothSides(Second), ExactMeshBoolean.Operations.Difference) { Roles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet } };
+            o.Compute();
+            Assert.Null(o.DoubledInputs);
+        }
+
+        [Fact]
+        public void ExactBoolean_WithTriangleWeights_UsesTheInputAsGiven()
+        {
+            // the weights say how often each triangle counts
+            DMesh3 file = Join(First, BothSides(Second));
+            var o = new ExactMeshBoolean(file, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union) { TriangleWeights = Enumerable.Repeat(1, file.MaxTriangleID).ToArray() };
+            Assert.True(o.Compute(), o.Error);
+            Assert.Null(o.DoubledInputs);
+            Assert.Equal(8 + 1, Invariance.Volume(o.Result), 9);
+        }
+
+        [Fact]
+        public void NoRepeats_IsRight()
+        {
+            Assert.True(DoubledParts.NoRepeats(new DMesh3()));
+            Assert.True(DoubledParts.NoRepeats(Join(First, Second)));
+            Assert.False(DoubledParts.NoRepeats(Join(First, First)));
+            // -0 is the same place as 0
+            DMesh3 twice = new DMesh3();
+            foreach (double zero in new[] { 0.0, -0.0 }) {
+                int v = twice.AppendVertex(new Vector3d(zero, 1, 2));
+                twice.AppendVertex(new Vector3d(1, zero, 2));
+                twice.AppendVertex(new Vector3d(1, 2, zero));
+                twice.AppendTriangle(v, v + (1 / zero < 0 ? 2 : 1), v + (1 / zero < 0 ? 1 : 2));
+            }
+            Assert.False(DoubledParts.NoRepeats(twice));
+            // the same corner coordinates in other places are other triangles
+            DMesh3 m = new DMesh3();
+            foreach (Vector3d p in new[] { new Vector3d(1, 2, 3), new Vector3d(4, 5, 6), new Vector3d(7, 8, 10), new Vector3d(3, 2, 1), new Vector3d(6, 5, 4), new Vector3d(10, 8, 7) })
+                m.AppendVertex(p);
+            m.AppendTriangle(0, 1, 2);
+            m.AppendTriangle(3, 4, 5);
+            Assert.True(DoubledParts.NoRepeats(m));
+        }
+
         [Fact]
         public void Offset_ReadsOnce_ForItsRetries()
         {
@@ -146,6 +249,54 @@ namespace geometry3Sharp.Tests
             Assert.True(plain.Compute());
             Assert.Equal(plain.FinerCellUsed, o.FinerCellUsed);
             Assert.Equal(Invariance.Volume(plain.Result), Invariance.Volume(o.Result), 9);
+        }
+
+        // (every hash table is small enough to have collisions: each doubled tetrahedron has to be found between the other triangles)
+        [Fact]
+        public void NoRepeats_FindsOneRepeatedTriangle_AmongMany()
+        {
+            DMesh3 many = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One), EdgeVertices = 14, NoSharedVertices = false }.Generate().MakeDMesh();
+            Assert.True(DoubledParts.NoRepeats(many));
+            foreach (int t in many.TriangleIndices().ToList()) {
+                var m = new DMesh3(many);
+                m.AppendTriangle(m.AppendVertex(m.GetTriVertex(t, 1)), m.AppendVertex(m.GetTriVertex(t, 0)), m.AppendVertex(m.GetTriVertex(t, 2)));
+                Assert.False(DoubledParts.NoRepeats(m));
+            }
+        }
+
+        [Fact]
+        public void Resolve_TakesTheMeshAsGiven()
+        {
+            Assert.Equal(8, Invariance.Volume(ExactMeshBoolean.Resolve(Join(First, BothSides(Second)))), 9);
+        }
+
+        [Fact]
+        public void ExactBoolean_ARebateOfCubes_StaysOne()
+        {
+            var o = new ExactMeshBoolean(Rebate(), Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(o.Compute(), o.Error);
+            Assert.Equal(60 + 1, Invariance.Volume(o.Result), 9);
+            Assert.Equal((true, false), (o.DoubledInputs[0].UnclearSides, o.DoubledInputs[0].ReadOneSide));
+        }
+
+        [Fact]
+        public void IntersectEach_ReadsTheFirstMeshOnce_AndGivesTheSame()
+        {
+            DMesh3 a = Join(First, BothSides(Second));
+            var bodies = new List<DMesh3> { Box(1, 1, 1, 5, 3, 3), Box(3, 0, 0, 4.5, 1, 1), Second };
+            var readings = new List<DoubledPartsReading>();
+            List<DMesh3> each = ExactMeshBoolean.IntersectEach(a, bodies, b => { lock (readings) readings.Add(b.FirstReading); }).ToList();
+            Assert.Equal(3, readings.Count);
+            Assert.Single(readings.Distinct());
+            for (int i = 0; i < 3; ++i) {
+                var one = new ExactMeshBoolean(a, bodies[i], ExactMeshBoolean.Operations.Intersection);
+                Assert.True(one.Compute(), one.Error);
+                Assert.Equal(Invariance.Volume(one.Result), Invariance.Volume(each[i]));
+            }
+            // one that takes its inputs as given does not get the read one
+            each = ExactMeshBoolean.IntersectEach(a, bodies, b => b.ReadOneSide = false).ToList();
+            Assert.Equal(1, Invariance.Volume(each[0]), 9);
+            Assert.True(each[2] == null || each[2].TriangleCount == 0);
         }
 
         // a box of 4 x 4 x 4 cubes without the four along one edge, each stored as a cube inside out. The lids and the walls between the cubes cancel, as in solids with both sides. As given it is right,
@@ -256,6 +407,130 @@ namespace geometry3Sharp.Tests
             Assert.True(cut.Compute());
             Assert.Null(cut.DoubledInput);
             Assert.Equal(4, Invariance.Volume(cut.Kept), 9);
+        }
+
+        static DMesh3 Reversed(DMesh3 m) { var r = new DMesh3(m); r.ReverseOrientation(); return r; }
+
+        // a room cut out in two pieces, a cube in its middle and the rest around it, has the same triangles as a room with a solid in it that is stored with both sides: read as that solid, and named
+        [Fact]
+        public void ARoomCutOutInTwoPieces_IsNamedAsNested_InEveryOperation()
+        {
+            DMesh3 room = Cubes(1, 1, 1, 6, 6, 6), block = Cubes(3, 3, 3, 4, 4, 4);
+            // (the rest of the room has the walls of the room, and those of the block the other way round)
+            DMesh3 m = Join(Join(Cubes(0, 0, 0, 7, 7, 7), Reversed(room)), Join(block, Reversed(block)));
+            double volume = 343 - 125 + 1;
+            var o = new ExactMeshBoolean(m, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(o.Compute(), o.Error);
+            Assert.Equal(volume + 1, Invariance.Volume(o.Result), 9);
+            Assert.Equal((1, 1), (o.DoubledInputs[0].Parts, o.DoubledInputs[0].NestedParts));
+            var cut = new SolidPlaneCut(m, new Vector3d(0, 0, 20), Vector3d.AxisZ);
+            Assert.True(cut.Compute(), cut.Error);
+            Assert.Equal(1, cut.DoubledInput.NestedParts);
+        }
+
+        // a cube that was cut out of a box of 4 x 4 x 4 cubes, filled and cut out again: the same triangles as a hollow cell that a solid with both sides fills exactly. At a corner of the box, and beside another cut cube
+        [Theory]
+        [InlineData(3, 3, 3, false)] [InlineData(1, 1, 1, true)]
+        public void ExactBoolean_ACubeCutTwice_StaysEmpty(int x, int y, int z, bool beside)
+        {
+            DMesh3 cube = Cubes(x, y, z, x + 1, y + 1, z + 1), hole = new DMesh3(cube);
+            hole.ReverseOrientation();
+            DMesh3 m = Join(Join(Join(Cubes(0, 0, 0, 4, 4, 4), hole), cube), hole);
+            if (beside) {
+                DMesh3 next = Cubes(x + 1, y, z, x + 2, y + 1, z + 1);
+                next.ReverseOrientation();
+                m = Join(m, next);
+            }
+            var o = new ExactMeshBoolean(m, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(o.Compute(), o.Error);
+            Assert.Equal(beside ? 63 : 64, Invariance.Volume(o.Result), 9);
+            Assert.True(o.DoubledInputs[0].UnclearSides);
+        }
+
+        // a cube cut twice, over an edge beside one that was cut and filled: the file is right as given, and the mark says that it can be read in two ways
+        [Fact]
+        public void ExactBoolean_ACubeCutTwiceBesideAFilledOne_IsMarked()
+        {
+            DMesh3 a = Cubes(2, 1, 1, 3, 2, 2), b = Cubes(1, 2, 1, 2, 3, 2);
+            DMesh3 m = Join(Join(Cubes(0, 0, 0, 4, 4, 4), Join(Reversed(a), a)), Join(Join(Reversed(b), b), Reversed(b)));
+            var o = new ExactMeshBoolean(m, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(o.Compute(), o.Error);
+            Assert.Equal(64, Invariance.Volume(o.Result), 9);
+            Assert.True(o.DoubledInputs[0].UnclearSides);
+        }
+
+        // cells of a box cut out at random, some of them filled again: never another solid than as given
+        [Fact]
+        public void DoubledPartsReading_CutAndFilledCells_StayAsGiven()
+        {
+            for (int seed = 0; seed < 300; ++seed) {
+                var random = new Random(seed);
+                DMesh3 m = Cubes(0, 0, 0, 4, 4, 4);
+                int solid = 64;
+                double share = 0.05 + 0.6 * random.NextDouble();
+                for (int c = 0; c < 64; ++c) {
+                    if (random.NextDouble() > share)
+                        continue;
+                    int x = c % 4, y = c / 4 % 4, z = c / 16;
+                    DMesh3 cube = Cubes(x, y, z, x + 1, y + 1, z + 1);
+                    m = Join(m, Reversed(cube));
+                    if (random.Next(2) == 0)
+                        m = Join(m, cube);
+                    else
+                        solid--;
+                }
+                gs.DoubledParts d = gs.DoubledParts.Find(m, 0.45);
+                double volume = Invariance.Volume(d == null ? m : d.OneSide(m));
+                Assert.True(Math.Abs(volume - solid) < 1e-9, "seed " + seed + ": " + volume + " in place of " + solid);
+            }
+        }
+
+        // a cube with both sides on a slab that is stored three times: their common wall is there five times, two of the five are the cube's own
+        [Theory]
+        [InlineData(1)] [InlineData(3)]
+        public void ExactBoolean_ADoubledCubeOnASolidStoredThreeTimes_IsRead(int size)
+        {
+            DMesh3 slab = Cubes(0, 0, 0, size, size, 1), cube = Cubes(0, 0, 1, 1, 1, 2);
+            DMesh3 m = Join(Join(Join(slab, Reversed(slab)), slab), Join(cube, Reversed(cube)));
+            var o = new ExactMeshBoolean(m, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(o.Compute(), o.Error);
+            Assert.Equal(size * size + 2, Invariance.Volume(o.Result), 9);
+        }
+
+        // a box of 4 x 4 x 4 cubes, some of them cut out as cubes inside out, and some of those filled again with a cube. A cut cube beside a filled one has walls that are there three times: two of the
+        // three are the two sides of the filled cube, not of a solid in the cut one
+        [Theory]
+        [InlineData(3, 63)] [InlineData(1, 61)]
+        public void ExactBoolean_ACutCubeBesideFilledOnes_StaysEmpty(int filled, double volume)
+        {
+            DMesh3 m = Cubes(0, 0, 0, 4, 4, 4);
+            var cut = new[] { new Vector3i(3, 3, 2), new Vector3i(2, 3, 3), new Vector3i(3, 2, 3), new Vector3i(3, 3, 3) };
+            for (int i = 0; i < cut.Length; ++i) {
+                DMesh3 cube = Cubes(cut[i].x, cut[i].y, cut[i].z, cut[i].x + 1, cut[i].y + 1, cut[i].z + 1);
+                if (i < filled)
+                    m = Join(m, cube);
+                cube = new DMesh3(cube);
+                cube.ReverseOrientation();
+                m = Join(m, cube);
+            }
+            var o = new ExactMeshBoolean(m, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(o.Compute(), o.Error);
+            Assert.Equal(volume + 1, Invariance.Volume(o.Result), 9);
+            Assert.True(o.DoubledInputs[0].UnclearSides);
+        }
+
+        // (IntersectEach reads its first mesh once: only for that mesh, and not for a later Compute() of an object that configure has kept)
+        [Fact]
+        public void IntersectEach_TheReadingIsForItsMeshOnly()
+        {
+            DMesh3 a = Join(First, BothSides(Second)), cutter = Box(-1, -1, -1, 9, 1, 9);
+            ExactMeshBoolean kept = null;
+            Assert.Equal(8, Invariance.Volume(ExactMeshBoolean.IntersectEach(a, new[] { cutter }, b => kept = b)[0]), 9);
+            foreach (int v in a.VertexIndices())
+                a.SetVertex(v, 0.5 * a.GetVertex(v));
+            Assert.True(kept.Compute(), kept.Error);
+            Assert.Equal(2, Invariance.Volume(kept.Result), 9);
+            Assert.Equal(4, Invariance.Volume(ExactMeshBoolean.IntersectEach(a, new[] { cutter }, b => b.MeshA = First)[0]), 9);
         }
 
         [Fact]

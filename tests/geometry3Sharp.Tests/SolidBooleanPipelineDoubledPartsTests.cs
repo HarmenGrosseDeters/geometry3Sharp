@@ -110,7 +110,7 @@ namespace geometry3Sharp.Tests
             DMesh3 a = BothSides(Workpiece()), b = Tool();
             foreach (Ops op in AllOps) {
                 SolidBooleanPipeline p = Run(a, b, op, Modes.Report);
-                var raw = new ExactMeshBoolean(a, b, op);
+                var raw = new ExactMeshBoolean(a, b, op) { ReadOneSide = false };
                 Assert.True(raw.Compute());
                 Assert.Equal(PS.Success, p.Status);
                 AssertSameMesh(raw.Result, p.Result);
