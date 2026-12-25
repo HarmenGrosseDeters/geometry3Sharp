@@ -108,6 +108,8 @@ namespace g3
             edges = new DVector<int>(copy.edges);
             edges_refcount = new RefCountVector(copy.edges_refcount);
             edge_triangles = new SmallListSet(copy.edge_triangles);
+
+            updateTimeStamp(true);      // cached bounds etc. belong to the old contents
         }
 
 
@@ -267,7 +269,7 @@ namespace g3
                 return false;
             vinfo.v.Set(vertices[3 * vID], vertices[3 * vID + 1], vertices[3 * vID + 2]);
             vinfo.bHaveN = vinfo.bHaveUV = vinfo.bHaveC = false;
-            if (HasVertexColors && bWantNormals) {
+            if (HasVertexNormals && bWantNormals) {
                 vinfo.bHaveN = true;
                 vinfo.n.Set(normals[3 * vID], normals[3 * vID + 1], normals[3 * vID + 2]);
             }
@@ -544,7 +546,7 @@ namespace g3
         
 
         // a vertex count is a short (see DMesh3.vertex_refs_fit, #1684)
-        bool vertex_refs_fit(int vid, int add)
+        internal bool vertex_refs_fit(int vid, int add)
         {
             return vertices_refcount.rawRefCount(vid) + add <= short.MaxValue;
         }
@@ -627,9 +629,13 @@ namespace g3
                 normals[vi + 1] = initial_normal.y;
                 normals[vi + 2] = initial_normal.z;
             }
+            updateTimeStamp(false);
         }
         public void DiscardVertexNormals() {
+            if (HasVertexNormals == false)
+                return;
             normals = null;
+            updateTimeStamp(false);
         }
 
         public void EnableVertexColors(Vector3f initial_color)
@@ -645,9 +651,13 @@ namespace g3
                 colors[vi + 1] = initial_color.y;
                 colors[vi + 2] = initial_color.z;
             }
+            updateTimeStamp(false);
         }
         public void DiscardVertexColors() {
+            if (HasVertexColors == false)
+                return;
             colors= null;
+            updateTimeStamp(false);
         }
 
 
@@ -660,11 +670,15 @@ namespace g3
             triangle_groups.resize(NT);
             for (int i = 0; i < NT; ++i)
                 triangle_groups[i] = initial_group;
-            max_group_id = 0;
+            max_group_id = (NT > 0) ? Math.Max(0, initial_group + 1) : 0;
+            updateTimeStamp(false);
         }
         public void DiscardTriangleGroups() {
+            if (HasTriangleGroups == false)
+                return;
             triangle_groups = null;
             max_group_id = 0;
+            updateTimeStamp(false);
         }
 
 
@@ -982,24 +996,42 @@ namespace g3
 
 
         /// <summary>
-        /// returns true if vID is a "bowtie" vertex, ie multiple disjoint triangle sets in one-ring
+        /// returns true if vID is a "bowtie" vertex, ie multiple disjoint triangle sets in one-ring. Triangles belong to the same set if they
+        /// share an edge at vID, whatever the number of triangles on that edge; false for a vertex without triangles.
         /// </summary>
         public bool IsBowtieVertex(int vID)
         {
             if (vertices_refcount.isValid(vID)) {
-                int nTris = GetVtxTriangleCount(vID);
-                int vtx_edge_count = GetVtxEdgeCount(vID);
-                if (!(nTris == vtx_edge_count || nTris == vtx_edge_count - 1))
-                    return true;
-                return false;
+                if (vertex_edges.Count(vID) == 0)
+                    return false;
+
+                // walk from one edge over the triangles to all edges at vID that hang together (counting triangles and edges
+                // cannot tell sets apart where an edge has three or more triangles)
+                HashSet<int> seen = new HashSet<int>();
+                Stack<int> todo = new Stack<int>();
+                int start_eid = vertex_edges.First(vID);
+                seen.Add(start_eid);
+                todo.Push(start_eid);
+                while (todo.Count > 0) {
+                    foreach (int tid in edge_triangles.ValueItr(todo.Pop())) {
+                        for (int j = 0; j < 3; ++j) {
+                            int eid = triangle_edges[3 * tid + j];
+                            if (edge_has_v(eid, vID) && seen.Add(eid))
+                                todo.Push(eid);
+                        }
+                    }
+                }
+                return seen.Count != vertex_edges.Count(vID);
             } else
                 throw new Exception("NTMesh3.IsBowtieVertex: " + vID + " is not a valid vertex");
         }
 
 
-        // compute vertex bounding box
+        /// <summary> compute vertex bounding box; AxisAlignedBox3d.Empty if there are no vertices, as DMesh3 </summary>
         public AxisAlignedBox3d GetBounds()
         {
+            if (VertexCount == 0)
+                return AxisAlignedBox3d.Empty;
             double x = 0, y = 0, z = 0;
             foreach ( int vi in vertices_refcount ) {
                 x = vertices[3*vi]; y = vertices[3*vi + 1]; z = vertices[3*vi + 2];
@@ -1227,7 +1259,7 @@ namespace g3
 
         /// <summary>
         /// Remove a tID from the mesh. Also removes any unreferenced edges after tri is removed.
-        /// If bRemoveIsolatedVertices is false, then if you remove all tris from a vert, that vert is also removed.
+        /// If bRemoveIsolatedVertices is true, then if you remove all tris from a vert, that vert is also removed; if false, it stays.
         /// If bPreserveManifold, we check that you will not create a bowtie vertex (and return false).
         ///   If this check is not done, you have to make sure you don't create a bowtie, because other
         ///   code assumes we don't have bowties, and will not handle it properly
@@ -1287,7 +1319,7 @@ namespace g3
             public bool bIsBoundary;
             public int vNew;
             public int eNewBN;      // new edge [vNew,vB] (original was AB)
-            public List<int> NewEdges;   // new edges [vNew,vK] where vK was an 'other' vtx opposite split edge
+            public List<int> NewEdges;   // new edges [vNew,vK] where vK was an 'other' vtx opposite split edge (one for each different vK)
         }
         public MeshResult SplitEdge(int vA, int vB, out EdgeSplitInfo split)
         {
@@ -1301,6 +1333,7 @@ namespace g3
         /// <summary>
         /// Split the edge (and every triangle on it) at its midpoint. Returns Failed_HitValenceLimit, with the mesh unchanged, if the new vertex or an opposite vertex
         /// would get more than 32,766 triangles (its count is a short, #1684: a non-manifold edge with more than 16,383 triangles cannot be split).
+        /// Triangles with the same opposite vertex share the new edge to it.
         /// </summary>
         public MeshResult SplitEdge(int eab, out EdgeSplitInfo split)
         {
@@ -1365,6 +1398,7 @@ namespace g3
             // ok now we have split the edge but broken all the triangles
             // around edge [a,b], so fix them...
 
+            Dictionary<int, int> edgeToOpposite = triangles.Count > 1 ? new Dictionary<int, int>() : null;
             foreach ( int tid in triangles ) {
                 Index3i Ttv = GetTriangle(tid);
                 Index3i Tte = GetTriEdges(tid);
@@ -1389,9 +1423,17 @@ namespace g3
                 // attach new tri to edge [f,b]
                 add_edge_triangle(efb, tNew);
 
-                // create new edge [k,f], which is adjacent to tid and tNew
-                int ekf = add_edge(k, f, tid, tNew);
-                split.NewEdges.Add(ekf);
+                // create new edge [k,f], which is adjacent to tid and tNew (or take that of an earlier triangle with the same k)
+                int ekf;
+                if (edgeToOpposite != null && edgeToOpposite.TryGetValue(k, out ekf)) {
+                    add_edge_triangle(ekf, tid);
+                    add_edge_triangle(ekf, tNew);
+                } else {
+                    ekf = add_edge(k, f, tid, tNew);
+                    split.NewEdges.Add(ekf);
+                    if (edgeToOpposite != null)
+                        edgeToOpposite.Add(k, ekf);
+                }
 
                 // triangle tid is no longer adjacent to [b,k], replace with [k,f]
                 replace_triangle_edge(tid, ebk, ekf);

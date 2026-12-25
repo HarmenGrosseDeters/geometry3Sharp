@@ -227,16 +227,18 @@ namespace gs
         volatile bool cancelled = false;
         double cacheIso, cacheMargin, cacheFwnBeta;
         bool cacheExact;
+        volatile bool cacheFiltered;        // the cache can hold values of a tree with a TriangleFilterF (set by any thread, also after build)
         int cacheOpenMinTris, cacheOpenMaxEdges, cacheFwnOrder;
 
         void build()
         {
             bool prop = PropagateValues;
             for (int i = 0; i < Meshes.Length; ++i) {
+                prop = prop && Spatials[i].TriangleFilterF == null;     // (the triangles that pass need not be closed)
                 if (UseExactWinding) {
                     Spatials[i].WindingNumber(Vector3d.Zero);    // build the exact winding cache before parallel use
                     bool closed = is_closed_and_oriented(Meshes[i]) ||
-                        (Spatials[i].GetType() == typeof(DMeshAABBTree3) && !Spatials[i].ForceLegacyWindingCache &&
+                        (Spatials[i].WindingNumberIsExactCache &&
                          Spatials[i].GetExactWindingCache().BoundaryCount == 0);
                     prop = prop && closed;
                 } else {
@@ -248,7 +250,7 @@ namespace gs
             OpenEdge[] newOpenEdges = null;
             AxisAlignedBox3d newOpenBounds = AxisAlignedBox3d.Empty;
             double newOpenWeightedLen = 0, newOpenMaxEdgeScale = 0;
-            bool openProp = PropagateValues && !prop && !UseExactWinding && Meshes.Length == 1
+            bool openProp = PropagateValues && !prop && !UseExactWinding && Meshes.Length == 1 && Spatial.TriangleFilterF == null
                 && Spatial.FWNBeta >= 2.0 && !double.IsInfinity(Spatial.FWNBeta) && Spatial.FWNApproxOrder == 2
                 && !double.IsNaN(WindingIso) && !double.IsInfinity(WindingIso)
                 && Math.Abs(WindingIso) < 0.25 * float.MaxValue
@@ -259,7 +261,9 @@ namespace gs
                 Spatial.EnsureFastWindingBoundCache();
 
             // the cached values were computed with the same rules (rounded or not, exact or fast, closed or open propagation)
-            keepCache = keepCache && prop == propagate && openProp == openPropagate
+            // (a filter is a function: whether it lets the same triangles pass as last time is not known)
+            bool filtered = has_filter();
+            keepCache = keepCache && !filtered && !cacheFiltered && prop == propagate && openProp == openPropagate
                 && WindingIso == cacheIso && PropagateMargin == cacheMargin && UseExactWinding == cacheExact
                 && OpenPropagateMinTriangles == cacheOpenMinTris && OpenPropagateMaxOpenEdges == cacheOpenMaxEdges
                 && (!openProp || (Spatial.FWNBeta == cacheFwnBeta && Spatial.FWNApproxOrder == cacheFwnOrder));
@@ -284,6 +288,7 @@ namespace gs
             cacheIso = WindingIso;
             cacheMargin = PropagateMargin;
             cacheExact = UseExactWinding;
+            cacheFiltered = filtered;
             cacheOpenMinTris = OpenPropagateMinTriangles;
             cacheOpenMaxEdges = OpenPropagateMaxOpenEdges;
             cacheFwnBeta = Spatial.FWNBeta;
@@ -298,6 +303,15 @@ namespace gs
         }
 
 
+        bool has_filter()
+        {
+            foreach (DMeshAABBTree3 spatial in Spatials) {
+                if (spatial.TriangleFilterF != null)
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>
         /// winding number at leaf-grid node (i,j,k), computed (or copied from a neighbour) on first use. With
         /// closed-mesh propagation, values away from WindingIso (by more than PropagateMargin) are computed from the
@@ -307,6 +321,7 @@ namespace gs
         /// inside/outside sentinels while uncertified nodes return raw FastWindingNumber floats, so magnitudes over
         /// surface-cell corners can differ between thread schedules while signs agree. Callers needing raw
         /// magnitudes use PropagateValues = false (or internal UnpropagatedNodeValue near crossings).
+        /// Set a TriangleFilterF of the trees before the build: values read or copied after a later change can mix both filters.
         /// </summary>
         public double NodeValue(Vector3i node)
         {
@@ -317,6 +332,8 @@ namespace gs
             if (cache.TryGetValue(key, out value))
                 return value;
             Vector3d pos = Origin + LeafCellSize * new Vector3d(node.x, node.y, node.z);
+            if (has_filter())
+                cacheFiltered = true;
             if (propagate == false)
                 value = evaluate(pos);
             else if (try_copy_from_neighbour(node, pos, out value) == false)
@@ -359,6 +376,8 @@ namespace gs
             if (openNodes.TryGetValue(key, out existing) && existing.HasUnpropagated)
                 return existing.UnpropagatedValue;
             Vector3d pos = Origin + LeafCellSize * new Vector3d(node.x, node.y, node.z);
+            if (has_filter())
+                cacheFiltered = true;
             float fv = evaluate(pos);
             record_unpropagated_open_node(key, fv);
             return fv;
@@ -371,6 +390,8 @@ namespace gs
             if (openNodes.TryGetValue(key, out entry))
                 return (entry.Margin > 0.0) ? (entry.Inside ? openInsideSentinel : openOutsideSentinel) : entry.UnpropagatedValue;
 
+            if (has_filter())
+                cacheFiltered = true;       // (also for a copy: the edge to the neighbour is tested against the triangles that pass)
             Vector3d pos = Origin + LeafCellSize * new Vector3d(node.x, node.y, node.z);
             bool inside;
             double remMargin;

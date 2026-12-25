@@ -1,3 +1,4 @@
+using System.Globalization;
 using g3;
 using gs;
 using PrintPrep.Core.Checks;
@@ -69,7 +70,21 @@ public sealed record VolumeReport(
     double FilledSpaceShare,
     double LostAreaShare,
     double LostAreaMaxDistance,
-    IReadOnlyList<int> LostTriangleIds);
+    IReadOnlyList<int> LostTriangleIds)
+{
+    /// <summary>
+    /// The report line for LostAreaShare. It counts every area of the file that is not in the result, also inner walls between overlapping parts, which the repair removes on purpose: so it is no loss.
+    /// </summary>
+    public string AreaNotInResultLine()
+    {
+        if (!double.IsFinite(LostAreaShare))
+            return "File area not in result: not measured";
+        string line = string.Create(CultureInfo.InvariantCulture, $"File area not in result: {LostAreaShare:P2}");
+        return LostAreaShare > 0
+            ? line + string.Create(CultureInfo.InvariantCulture, $" (inner walls included, no loss by itself; up to {LostAreaMaxDistance:G4} away)")
+            : line;
+    }
+}
 
 public sealed record RefusalReport(
     string ResultReason,
@@ -110,6 +125,13 @@ public sealed record RepairOutcome(
 {
     /// <summary>Shells of unclear orientation that MeshRobustRepair filled as solid (never silently Clean).</summary>
     public int UnclearShellsFilled { get; init; }
+    public int LooseTrianglesLeftOut { get; init; }
+    /// <summary>Pieces without thickness (for example a loose sheet) that the exact step left out of the result.</summary>
+    public int ThinPiecesLeftOut { get; init; }
+    /// <summary>Connected open pieces of the file of which nothing is in the result (see <see cref="LeftoverPieces"/>).</summary>
+    public int OpenPiecesMissing { get; init; }
+    /// <summary>Triangles of the result with the opposite side directly behind them (see <see cref="LeftoverPieces"/>).</summary>
+    public int FlatTrianglesInResult { get; init; }
 
     /// <summary>Full path of the loaded input file, when loaded from disk (prevents overwriting input on save).</summary>
     public string? SourcePath { get; init; }

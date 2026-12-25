@@ -9,7 +9,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Lever 1 (docs/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md): the Antipodal boundary sum over a tree of the boundary
+    /// Lever 1 (docs/internal/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md): the Antipodal boundary sum over a tree of the boundary
     /// chains. Its value must be within its bound plus the full sum's of the full sum wherever it gives one; the cone test
     /// on -x1 is what keeps whole turns out; the classification is the same mesh, bit for bit, with and without the tree.
     /// (The class name keeps the mutation shards' test filter, FullyQualifiedName~ExactMeshBooleanTests.)

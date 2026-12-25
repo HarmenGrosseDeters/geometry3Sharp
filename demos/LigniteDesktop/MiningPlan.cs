@@ -35,7 +35,7 @@ namespace LigniteDesktop
         public float CutDepth = 6f;           // Schnitttiefe: thickness of the crescent at the middle of the swing (m)
         public float HighWindow = 30f;        // cut height above the standing level (m)
         /// <summary>
-        /// Planned cut blocks (docs/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md, option C step B): each terrace is checked once, before it is cut, against the exact
+        /// Planned cut blocks (docs/internal/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md, option C step B): each terrace is checked once, before it is cut, against the exact
         /// chunk solids (<see cref="CutBlockPlan.FootprintMaxZ"/>); a reachable terrace is cut with a column cutter whose top lies above all its ground, so no strip
         /// can leave a roof and none is pulled back; an unreachable terrace is skipped whole at plan time. Off: the reactive per-strip pullback.
         /// </summary>
@@ -183,6 +183,13 @@ namespace LigniteDesktop
     {
         En,
         De
+    }
+
+    /// <summary> the main window's size before it is maximized: the wanted size, cut to the work area of the screen (both in device independent units), so that un-maximizing leaves the title bar on screen </summary>
+    public static class WindowFit
+    {
+        public static (double Width, double Height) Size(double wantedWidth, double wantedHeight, double workWidth, double workHeight)
+            => (Math.Min(wantedWidth, workWidth), Math.Min(wantedHeight, workHeight));
     }
 
     /// <summary>

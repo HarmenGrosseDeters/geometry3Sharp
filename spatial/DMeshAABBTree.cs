@@ -36,7 +36,7 @@ namespace g3
     ///   - FastWindingNumber(point)
     ///   - DoTraversal(generic_traversal_object)
     /// 
-    /// Supported input range (docs/QA.md 2.5a): coordinate magnitudes up to 2^1000 (about 1e301) for the ray queries,
+    /// Supported input range (docs/internal/QA.md 2.5a): coordinate magnitudes up to 2^1000 (about 1e301) for the ray queries,
     /// IsInside and the winding numbers (fuzzed to there, MeshFuzzPilot); the squared distances of the nearest queries
     /// are representable for a mesh extent between 2^-450 and 2^450. Subnormal coordinates are fine for the queries, but
     /// a scaling by 2^k is exact only for normal numbers. Non-finite coordinates are outside.
@@ -66,6 +66,8 @@ namespace g3
         /// <summary>
         /// If non-null, only triangle IDs that pass this filter (ie filter is true) are considered
         /// by the queries. Can be changed between queries without rebuilding the tree.
+        /// WindingNumber and FastWindingNumber then add up the triangles that pass one by one: right, but as slow as the
+        /// number of triangles (their caches hold the whole mesh). For many such queries build a tree of a submesh.
         /// </summary>
         public Func<int, bool> TriangleFilterF = null;
 
@@ -80,7 +82,7 @@ namespace g3
         /// Bottom-up FastVolumeMetric cluster policy sorts available boxes along an axis
         /// and then proceeds from min to max, greedily grouping best-pairs. This value determines
         /// the range of the greedy search. Larger == slower but better bounding
-        /// (at least in theory...)
+        /// (at least in theory...). Values below 1 count as 1.
         /// </summary>
         public int BottomUpClusterLookahead = 10;
 
@@ -139,7 +141,8 @@ namespace g3
             mesh_timestamp = mesh.ShapeTimestamp;
             exact_winding_cache_timestamp = -1;
             exact_winding_cache = null;
-            fast_winding_cache_timestamp = -1;          // (a rebuild renumbers the boxes: the caches per box are stale)
+            winding_cache_timestamp = -1;               // (a rebuild renumbers the boxes: the caches per box are stale)
+            fast_winding_cache_timestamp = -1;
             fast_winding_bound_cache_timestamp = -1;
             box_eps = ComputeBoxPadding(mesh.TriangleCount == 0 ? Vector3d.Zero : box_centers[root_index],
                                         mesh.TriangleCount == 0 ? Vector3d.Zero : box_extents[root_index]);
@@ -148,9 +151,9 @@ namespace g3
 
         /// <summary>
         /// True if the tree was built for the current mesh shape (ShapeTimestamp unchanged since Build()).
-        /// If false, queries will throw.
+        /// If false (also before the first Build()), queries will throw.
         /// </summary>
-        public bool IsValid { get { return mesh_timestamp == mesh.ShapeTimestamp; } }
+        public bool IsValid { get { return box_to_index != null && mesh_timestamp == mesh.ShapeTimestamp; } }
 
 
         /// <summary>
@@ -169,7 +172,7 @@ namespace g3
             if (mesh_timestamp != mesh.ShapeTimestamp)
                 throw new Exception("DMeshAABBTree3.FindNearestTriangle: mesh has been modified since tree construction");
 
-            double fNearestSqr = (fMaxDist < double.MaxValue) ? fMaxDist * fMaxDist : double.MaxValue;
+            double fNearestSqr = squared_limit(fMaxDist);
             if (boxBounds != null) return find_nearest_bounded(p, ref fNearestSqr);
             int tNearID = DMesh3.InvalidID;
             find_nearest_tri(root_index, p, ref fNearestSqr, ref tNearID);
@@ -177,7 +180,7 @@ namespace g3
         }
         /// <summary>
         /// Find the triangle closest to p, strictly closer than fMaxDist, or return DMesh3.InvalidID.
-        /// fNearestDistSqr is the SQUARED distance to that triangle (fMaxDist^2, or double.MaxValue, if none was found).
+        /// fNearestDistSqr is the SQUARED distance to that triangle (fMaxDist^2, or double.MaxValue, if none was found; 0 for a negative fMaxDist).
         /// Use MeshQueries.TriangleDistance() to get more information
         /// </summary>
         public virtual int FindNearestTriangle(Vector3d p, out double fNearestDistSqr, double fMaxDist = double.MaxValue)
@@ -185,12 +188,20 @@ namespace g3
             if (mesh_timestamp != mesh.ShapeTimestamp)
                 throw new Exception("DMeshAABBTree3.FindNearestTriangle: mesh has been modified since tree construction");
 
-            fNearestDistSqr = (fMaxDist < double.MaxValue) ? fMaxDist * fMaxDist : double.MaxValue;
+            fNearestDistSqr = squared_limit(fMaxDist);
             if (boxBounds != null) return find_nearest_bounded(p, ref fNearestDistSqr);
             int tNearID = DMesh3.InvalidID;
             find_nearest_tri(root_index, p, ref fNearestDistSqr, ref tNearID);
             return tNearID;
         }
+        // the square of a distance limit; nothing is closer than a negative limit, as for 0 (its square would be a positive limit)
+        internal static double squared_limit(double maxDist)
+        {
+            if (maxDist < 0)
+                return 0;
+            return (maxDist < double.MaxValue) ? maxDist * maxDist : double.MaxValue;
+        }
+
         /// <summary>
         /// (internal, convex decomposition, #3130) FindNearestTriangle that stops at the first triangle within stopDistance of p: true
         /// if there is one, then tID is one of them. Else false, and nearestSqr is the squared distance of the nearest triangle below
@@ -243,9 +254,9 @@ namespace g3
 
         /// <summary>
         /// (internal, MeshHausdorffDistance, #873) the triangle nearest to p, comparing the distances as |p - c| to the closest point c
-        /// (DistPoint3Triangle3) instead of the square root of the squared-distance form, which cancels near the surface to about
+        /// (DistPoint3Triangle3) instead of the squared distances. (Until #3898 those were a form that cancels near the surface to about
         /// 2^-26 E (E the triangle's size) and so may pick a triangle that is farther by that much (eg two coplanar triangles that share
-        /// an edge p lies near). The traversal of FindNearestTriangle (on equal box distances it may visit a box more), deterministic;
+        /// an edge p lies near.) The traversal of FindNearestTriangle (on equal box distances it may visit a box more), deterministic;
         /// InvalidID if the tree has no triangle. distance: |p - c| of the triangle found (double.MaxValue if none, or if none is finite)
         /// </summary>
         internal int FindNearestTriangleByClosestPoint(Vector3d p, out double distance)
@@ -430,7 +441,7 @@ namespace g3
             if (mesh_timestamp != mesh.ShapeTimestamp)
                 throw new Exception("DMeshAABBTree3.FindNearestVertex: mesh has been modified since tree construction");
 
-            double fNearestSqr = (fMaxDist < double.MaxValue) ? fMaxDist * fMaxDist : double.MaxValue;
+            double fNearestSqr = squared_limit(fMaxDist);
             int vNearID = DMesh3.InvalidID;
             find_nearest_vtx(root_index, p, ref fNearestSqr, ref vNearID);
             return vNearID;
@@ -789,7 +800,8 @@ namespace g3
 
         /// <summary>
         /// Returns true if there is *any* intersection between our mesh and 'other' mesh.
-        /// TransformF takes vertices of otherTree into our tree - can be null if in same coord space.
+        /// TransformF takes vertices of otherTree into our tree - can be null if in same coord space. It must be an affine map
+        /// (rotation, scale, shear, translation): the boxes of otherTree are transformed by their corners.
         /// Both trees must be built and current with their meshes. Returns false if one mesh is entirely inside the other
         /// without the surfaces crossing.
         /// </summary>
@@ -955,7 +967,8 @@ namespace g3
 
         /// <summary>
         /// Compute all intersections between two Meshes. 
-        /// TransformF argument transforms vertices of otherTree to our tree (can be null if in same coord space)
+        /// TransformF argument transforms vertices of otherTree to our tree (can be null if in same coord space). It must be an
+        /// affine map: the boxes of otherTree are transformed by their corners.
         /// Returns pairs of intersecting triangles, which could intersect in either point or segment,
         /// in result.Points and result.Segments (points are in the coordinates of this tree).
         /// Currently *does not* return coplanar intersections. Both trees must be built and current with their meshes.
@@ -1103,9 +1116,10 @@ namespace g3
         /// <summary>
         /// Find nearest pair of triangles on this tree with otherTree, strictly closer than max_dist.
         /// Both trees must be built and current with their meshes.
-        /// TransformF transforms vertices of otherTree into our coordinates. can be null.
+        /// TransformF transforms vertices of otherTree into our coordinates. can be null. It must be an affine map: the boxes
+        /// of otherTree are transformed by their corners.
         /// Returns triangle-id pair (my_tri,other_tri), or Index2i.Max if there is none.
-        /// distance is the (unsquared) distance between the pair. If there is none: max_dist, up to the rounding of its square, and double.MaxValue if that square overflows.
+        /// distance is the (unsquared) distance between the pair. If there is none: max_dist (0 if it is negative), up to the rounding of its square, and double.MaxValue if that square overflows.
         /// Use MeshQueries.TrianglesDistance() to get more information
         /// </summary>
         public virtual Index2i FindNearestTriangles(DMeshAABBTree3 otherTree, Func<Vector3d, Vector3d> TransformF, out double distance, double max_dist = double.MaxValue)
@@ -1115,9 +1129,7 @@ namespace g3
 
             check_other_tree(otherTree, "FindNearestTriangles");
 
-            double nearest_sqr = double.MaxValue;
-            if (max_dist < double.MaxValue)
-                nearest_sqr = max_dist * max_dist;
+            double nearest_sqr = squared_limit(max_dist);
             Index2i nearest_pair = Index2i.Max;
 
             find_nearest_triangles(root_index, otherTree, TransformF, otherTree.root_index, 0, ref nearest_sqr, ref nearest_pair);
@@ -1317,7 +1329,8 @@ namespace g3
         /// <summary>
         /// Instances of this class can be passed in to the DoTraversal() function to implement your
         /// own tree-traversal queries.
-        /// NextBoxF() is called for each box node. Return false from this function to halt terminate 
+        /// NextBoxF() is called for each box node below the root (the root's box is Bounds; a mesh of a few triangles is one
+        /// node, so then there is no call). Return false from this function to halt terminate 
         /// that branch of the traversal, or true to descend into that box's children (boxes or triangles).
         /// NextTriangleF() is called for each triangle.
         /// </summary>
@@ -1448,6 +1461,31 @@ namespace g3
          */
 
 
+        // may a caller take GetExactWindingCache() instead of WindingNumber(p)? Not for a subclass (it can override WindingNumber), and
+        // not with a TriangleFilterF (the cache holds the whole mesh)
+        internal bool WindingNumberIsExactCache {
+            get { return GetType() == typeof(DMeshAABBTree3) && ForceLegacyWindingCache == false && TriangleFilterF == null; }
+        }
+
+        // the winding number of the triangles that pass TriangleFilterF: their solid angles, added up in the order of their IDs
+        double filtered_winding_number(Vector3d p, Func<int, bool> filter)
+        {
+            if (p.IsFinite == false)
+                return 0;
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            double sum = 0;
+            int NT = mesh.MaxTriangleID;
+            for (int tid = 0; tid < NT; ++tid) {
+                if (mesh.IsTriangle(tid) == false || filter(tid) == false)
+                    continue;
+                mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                if (a.IsFinite == false || b.IsFinite == false || c.IsFinite == false)
+                    continue;       // (as without a filter)
+                sum += ExactWindingCache.TriangleTerm(a, b, c, p);
+            }
+            return sum;
+        }
+
         // test / benchmark hook: run the legacy Jacobson hierarchical WindingCache instead of ExactWindingCache
         internal bool ForceLegacyWindingCache;
 
@@ -1494,12 +1532,17 @@ namespace g3
         /// the dihedral or solid-angle fraction (0.25 on a cube edge, 0.125 at its corner; 0.75 on a reflex edge), rounded within the
         /// bound of the edge angles; a flat sheet or a single triangle has 0 on it. However many planes of other bodies pass through a flat face point, the value is exactly n + 1/2. The value on the surface is independent of the order of the triangles and of the order of their corners bit for bit, also on creases, corners, cone apexes and open meshes, except on a disconnected triangle soup (|∂M| &gt;= F), where the direct solid-angle sum runs in the tree's triangle order, which depends on the input order (the triangles through the point are summed in a canonical order, grouped by the exact direction of their normal, O(n log n) for n triangles through the point), so a threshold exactly at such a value gives the same answer for every input order, and the same bits at every power-of-two scale, also across extreme exponents.
         /// The cache is built on first use (under a lock), so this can be called from multiple threads.
+        /// With a TriangleFilterF this is the rounded sum of the solid angles of the triangles that pass it (slow on a large mesh,
+        /// see there), and none of the exact values above is promised.
         /// </summary>
         public virtual double WindingNumber(Vector3d p)
         {
             if (mesh_timestamp != mesh.ShapeTimestamp)
                 throw new Exception("DMeshAABBTree3.WindingNumber: mesh has been modified since tree construction");
 
+            Func<int, bool> filter = TriangleFilterF;
+            if (filter != null)
+                return filtered_winding_number(p, filter);
             if (ForceLegacyWindingCache == false)
                 return GetExactWindingCache().Evaluate(p);
 
@@ -1770,11 +1813,15 @@ namespace g3
         /// part sizes and query distances between about 2^-200 (6e-61) and 2^200. Outside that the expansion of a box is
         /// not used where its fifth power of the distance leaves the normal range (exact sums: right, but slow), and the
         /// cache's own sums can lose the last bits.
+        /// With a TriangleFilterF this is the same sum as WindingNumber (slow on a large mesh, see there).
         /// </summary>
         public virtual double FastWindingNumber(Vector3d p)
         {
             if (mesh_timestamp != mesh.ShapeTimestamp)
                 throw new Exception("DMeshAABBTree3.FastWindingNumber: mesh has been modified since tree construction");
+            Func<int, bool> filter = TriangleFilterF;
+            if (filter != null)
+                return filtered_winding_number(p, filter);
 
             // the cache is built on first use, possibly by several threads at once, so build it under a
             // lock; the timestamp is set (volatile) only once the cache is complete
@@ -1804,25 +1851,7 @@ namespace g3
 
             int idx = box_to_index[iBox];
             if (idx < triangles_end) {            // triange-list case, array is [N t1 t2 ... tN]
-                int num_tris = index_list[idx];
-                Vector3d[] verts = fast_winding_leaf_vertices;
-                int i = 1;
-#if NET8_0_OR_GREATER
-                // (groups of four triangles in the lanes of a vector: the same terms, bit for bit, FastWindingLeafKernel)
-                double[] lanes = fast_winding_leaf_lanes;
-                if (lanes != null && num_tris >= 2 && FastWindingForceScalar == false) {
-                    int lane_o = fast_winding_leaf_lane_start[iBox];
-                    for (; i <= num_tris; i += 4, lane_o += FastWindingLeafKernel.GroupSize) {
-                        int n = Math.Min(4, num_tris - i + 1);
-                        if (FastWindingLeafKernel.TrySum(lanes, lane_o, ref p, n, ref branch_sum) == false)
-                            break;      // a triangle that needs the rescaled path: the scalar loop below, from this group on
-                    }
-                }
-#endif
-                for (; i <= num_tris; ++i) {
-                    int o = 3 * (idx + i);
-                    branch_sum += MathUtil.TriSolidAngle(verts[o], verts[o + 1], verts[o + 2], ref p) / MathUtil.FourPI;
-                }
+                add_leaf_terms(iBox, index_list[idx], ref p, ref branch_sum);
 
             } else {                                // internal node, either 1 or 2 child boxes
                 int iChild1 = index_list[idx];
@@ -1928,6 +1957,25 @@ namespace g3
         }
 
 
+        // adds the exact terms of the triangles of a leaf to sum, one after the other in the order of index_list
+        void add_leaf_terms(int iBox, int num_tris, ref Vector3d p, ref double sum)
+        {
+            double[][] corners = fast_winding_corners;
+            int t = fast_winding_leaf_start[iBox], end = t + num_tris;
+#if NET8_0_OR_GREATER
+            // (groups of four triangles in the lanes of a vector: the same terms, bit for bit, FastWindingLeafKernel)
+            if (num_tris >= 2 && FastWindingForceScalar == false && FastWindingLeafKernel.Available) {
+                for (; t < end; t += 4) {
+                    if (FastWindingLeafKernel.TrySum(corners, t, ref p, Math.Min(4, end - t), ref sum) == false)
+                        break;      // a triangle that needs the rescaled path: the scalar loop below, from this group on
+                }
+            }
+#endif
+            for (; t < end; ++t)
+                sum += MathUtil.TriSolidAngle(new Vector3d(corners[0][t], corners[1][t], corners[2][t]), new Vector3d(corners[3][t], corners[4][t], corners[5][t]),
+                    new Vector3d(corners[6][t], corners[7][t], corners[8][t]), ref p) / MathUtil.FourPI;
+        }
+
         // The traversal of FastWindingNumber on flat arrays: the DVector lookups of box_to_index, index_list, box_centers and
         // box_extents and the construction of a box per test were about half of the time of a query on a mesh whose queries sum
         // hundreds of exact terms. Per box: its bounds (centre -/+ extents, as AxisAlignedBox3d builds them, the extents
@@ -1955,10 +2003,11 @@ namespace g3
                 ref FWFlatBox f = ref flat[i];
                 f.MinX = c.x - e.x; f.MinY = c.y - e.y; f.MinZ = c.z - e.z;
                 f.MaxX = c.x + e.x; f.MaxY = c.y + e.y; f.MaxZ = c.z + e.z;
-                if (fast_winding_cached[i]) {
+                if (fast_winding_slot[i] >= 0) {
+                    ref FWNInfo info = ref FastWindingCache[fast_winding_slot[i]];
                     f.Cached = true;
-                    f.CX = FastWindingCache[i].Center.x; f.CY = FastWindingCache[i].Center.y; f.CZ = FastWindingCache[i].Center.z;
-                    f.R = FastWindingCache[i].R;
+                    f.CX = info.Center.x; f.CY = info.Center.y; f.CZ = info.Center.z;
+                    f.R = info.R;
                 }
             }
             var toIndex = new int[box_to_index.size];
@@ -1998,24 +2047,7 @@ namespace g3
             int idx = fast_winding_flat_to_index[iBox];
             int[] list = fast_winding_flat_index_list;
             if (idx < triangles_end) {
-                int num_tris = list[idx];
-                Vector3d[] verts = fast_winding_leaf_vertices;
-                int i = 1;
-#if NET8_0_OR_GREATER
-                double[] lanes = fast_winding_leaf_lanes;
-                if (lanes != null && num_tris >= 2) {
-                    int lane_o = fast_winding_leaf_lane_start[iBox];
-                    for (; i <= num_tris; i += 4, lane_o += FastWindingLeafKernel.GroupSize) {
-                        int n = Math.Min(4, num_tris - i + 1);
-                        if (FastWindingLeafKernel.TrySum(lanes, lane_o, ref p, n, ref branch_sum) == false)
-                            break;
-                    }
-                }
-#endif
-                for (; i <= num_tris; ++i) {
-                    int o = 3 * (idx + i);
-                    branch_sum += MathUtil.TriSolidAngle(verts[o], verts[o + 1], verts[o + 2], ref p) / MathUtil.FourPI;
-                }
+                add_leaf_terms(iBox, list[idx], ref p, ref branch_sum);
             } else {
                 int iChild1 = list[idx];
                 if (iChild1 < 0) {
@@ -2036,15 +2068,16 @@ namespace g3
             public Matrix3d Order2Mat;
         }
 
-        // per box (indexed by box id), valid where fast_winding_cached is set (arrays: the lookups are in the
-        // inner loop of every evaluation)
+        // the expansions, only of the boxes that have one, and the place of a box in them, negative where it has none (arrays: the
+        // lookups are in the inner loop of every evaluation)
         FWNInfo[] FastWindingCache;
-        bool[] fast_winding_cached;
-        Vector3d[] fast_winding_leaf_vertices;
-        // the leaves of two or more triangles as groups of four in vector lanes (FastWindingLeafKernel), and the start of the
-        // groups of each box; null without 256-bit vectors
-        double[] fast_winding_leaf_lanes;
-        int[] fast_winding_leaf_lane_start;
+        int[] fast_winding_slot;
+        // the corners of the triangles of the leaves: ax ay az bx by bz cx cy cz per triangle, the leaves in the order in which a traversal meets them (so that the leaves next
+        // to each other fill the vectors of the fast sum together), and three triangles more; and the first triangle of a leaf. Stored once: on a mesh of millions of triangles
+        // this structure is larger than the mesh (docs/internal/design/FAST_WINDING_DECISIONS.md)
+        double[][] fast_winding_corners;
+        int[] fast_winding_leaf_start;
+        int fast_winding_boxes;     // (how many boxes a traversal can meet)
         /// <summary> Test hook: FastWindingNumber on the reference path (the DVector traversal, the exact terms one triangle at a time with MathUtil.TriSolidAngle) instead of the flat traversal and FastWindingLeafKernel; the same value bit for bit </summary>
         internal bool FastWindingForceScalar;
         volatile int fast_winding_cache_timestamp = -1;
@@ -2055,8 +2088,8 @@ namespace g3
         internal bool TryGetFastWindingCoefficients(int iBox, out Vector3d center, out double radius, out Vector3d order1, out Matrix3d order2)
         {
             center = Vector3d.Zero; radius = 0; order1 = Vector3d.Zero; order2 = Matrix3d.Zero;
-            if (fast_winding_cached == null || !fast_winding_cached[iBox]) return false;
-            ref FWNInfo info = ref FastWindingCache[iBox];
+            if (fast_winding_slot == null || fast_winding_slot[iBox] < 0) return false;
+            ref FWNInfo info = ref FastWindingCache[fast_winding_slot[iBox]];
             center = info.Center; radius = info.R; order1 = info.Order1Vec; order2 = info.Order2Mat;
             return true;
         }
@@ -2073,51 +2106,56 @@ namespace g3
             // triangles, #693)
             MeshTriInfoCache triCache = new MeshTriInfoCache(mesh, true);
 
-            // the corners of the leaf triangles, in the order of index_list (contiguous for the leaf loop)
-            fast_winding_leaf_vertices = new Vector3d[3 * triangles_end];
-            for (int iBox = 0; iBox < box_to_index.size; ++iBox) {
+            store_leaf_corners();
+            // (a place for every box with two children except the root: build_fast_winding_cache_lists gives an expansion to these. ~place: not computed yet)
+            var slots = new int[box_centers.size];
+            int expansions = 0;
+            for (int iBox = 0; iBox < slots.Length; ++iBox) {
                 int idx = box_to_index[iBox];
-                if (idx >= triangles_end)
-                    continue;
-                int num_tris = index_list[idx];
-                for (int i = 1; i <= num_tris; ++i) {
-                    int o = 3 * (idx + i);
-                    mesh.GetTriVertices(index_list[idx + i], ref fast_winding_leaf_vertices[o], ref fast_winding_leaf_vertices[o + 1], ref fast_winding_leaf_vertices[o + 2]);
-                }
+                slots[iBox] = idx >= triangles_end && index_list[idx] > 0 && iBox != root_index ? ~expansions++ : int.MinValue;
             }
-            fast_winding_leaf_lanes = null;
-            fast_winding_leaf_lane_start = null;
-#if NET8_0_OR_GREATER
-            if (FastWindingLeafKernel.Available && (long)triangles_end * FastWindingLeafKernel.GroupSize < int.MaxValue / 2) {      // (beyond that, about 29M leaf triangles, the scalar path only)
-                int groups = 0;
-                for (int iBox = 0; iBox < box_to_index.size; ++iBox) {
-                    int idx = box_to_index[iBox];
-                    if (idx < triangles_end && index_list[idx] >= 2)
-                        groups += (index_list[idx] + 3) / 4;
-                }
-                var lanes = new double[FastWindingLeafKernel.GroupSize * groups];
-                var starts = new int[box_to_index.size];
-                int next = 0;
-                for (int iBox = 0; iBox < box_to_index.size; ++iBox) {
-                    int idx = box_to_index[iBox];
-                    if (idx >= triangles_end || index_list[idx] < 2)
-                        continue;
-                    int num_tris = index_list[idx];
-                    starts[iBox] = next;
-                    for (int i = 1; i <= num_tris; i += 4, next += FastWindingLeafKernel.GroupSize)
-                        FastWindingLeafKernel.StoreGroup(lanes, next, fast_winding_leaf_vertices, 3 * (idx + i), Math.Min(4, num_tris - i + 1));
-                }
-                fast_winding_leaf_lanes = lanes;
-                fast_winding_leaf_lane_start = starts;
-            }
-#endif
-            FastWindingCache = new FWNInfo[box_centers.size];
-            fast_winding_cached = new bool[box_centers.size];
+            fast_winding_slot = slots;
+            FastWindingCache = new FWNInfo[expansions];
             List<int> root_list;
             build_fast_winding_cache_lists(root_index, 0, WINDING_CACHE_THRESH, out root_list, triCache);
             fast_winding_flat = null;
             build_fast_winding_flat();
         }
+        void store_leaf_corners()
+        {
+            int triangles = 0;
+            for (int iBox = 0; iBox < box_to_index.size; ++iBox)
+                if (box_to_index[iBox] < triangles_end)
+                    triangles += index_list[box_to_index[iBox]];
+            var corners = new double[9][];
+            for (int k = 0; k < 9; ++k)
+                corners[k] = new double[triangles + 3];
+            var starts = new int[box_to_index.size];
+            triangles = 0;
+            fast_winding_boxes = 0;
+            store_leaf_corners(root_index, corners, starts, ref triangles);
+            fast_winding_corners = corners;
+            fast_winding_leaf_start = starts;
+        }
+        void store_leaf_corners(int iBox, double[][] corners, int[] starts, ref int triangles)
+        {
+            ++fast_winding_boxes;
+            int idx = box_to_index[iBox];
+            if (idx >= triangles_end) {
+                int child = index_list[idx];
+                store_leaf_corners(child < 0 ? -child - 1 : child - 1, corners, starts, ref triangles);
+                if (child > 0)
+                    store_leaf_corners(index_list[idx + 1] - 1, corners, starts, ref triangles);
+                return;
+            }
+            starts[iBox] = triangles;
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            for (int i = 1; i <= index_list[idx]; ++i, ++triangles) {
+                mesh.GetTriVertices(index_list[idx + i], ref a, ref b, ref c);
+                FastWindingLeafKernel.StoreTriangle(corners, triangles, a, b, c);
+            }
+        }
+
         // the levels of the tree whose two subtrees build their caches concurrently (2^3 = 8 tasks at most): each
         // subtree writes only the cache entries of its own boxes, its triangle set is its own, and the work per box and
         // the order of its sums are those of the serial build, so the cache is the same bit for bit (0: the plain
@@ -2264,9 +2302,10 @@ namespace g3
         // check if we can use fwn 
         protected bool can_use_fast_winding_cache(int iBox, ref Vector3d q)
         {
-            if (fast_winding_cached[iBox] == false)
+            int slot = fast_winding_slot[iBox];
+            if (slot < 0)
                 return false;
-            ref FWNInfo cacheInfo = ref FastWindingCache[iBox];
+            ref FWNInfo cacheInfo = ref FastWindingCache[slot];
 
             double dist_qp = cacheInfo.Center.Distance(ref q);
             // (a slack of the coordinates' rounding beside beta R, 2^-48 of their magnitude (exact under 2^k): a point on a
@@ -2293,20 +2332,20 @@ namespace g3
         // compute FWN cache for all triangles underneath this box
         protected void make_box_fast_winding_cache(int iBox, IEnumerable<int> triangles, MeshTriInfoCache triCache)
         {
-            Util.gDevAssert(fast_winding_cached[iBox] == false);
+            Util.gDevAssert(fast_winding_slot[iBox] < 0);
 
             // construct cache
             FWNInfo cacheInfo = new FWNInfo();
             FastTriWinding.ComputeCoeffs(Mesh, triangles, ref cacheInfo.Center, ref cacheInfo.R, ref cacheInfo.Order1Vec, ref cacheInfo.Order2Mat, triCache);
 
-            FastWindingCache[iBox] = cacheInfo;
-            fast_winding_cached[iBox] = true;
+            FastWindingCache[~fast_winding_slot[iBox]] = cacheInfo;
+            fast_winding_slot[iBox] = ~fast_winding_slot[iBox];
         }
 
         // evaluate the FWN cache for iBox
         protected double evaluate_box_fast_winding_cache(int iBox, ref Vector3d q)
         {
-            ref FWNInfo cacheInfo = ref FastWindingCache[iBox];
+            ref FWNInfo cacheInfo = ref FastWindingCache[fast_winding_slot[iBox]];
 
             if (FWNApproxOrder == 2)
                 return FastTriWinding.EvaluateOrder2Approx(ref cacheInfo.Center, ref cacheInfo.Order1Vec, ref cacheInfo.Order2Mat, ref q);
@@ -2315,7 +2354,7 @@ namespace g3
         }
 
         // Dimensionless signed order-3 octupole tensor and conservative cubic moment for
-        // fast-winding error certification (docs/design/FWN_OPEN_PROPAGATION_BOUND.md).
+        // fast-winding error certification (docs/internal/design/FWN_OPEN_PROPAGATION_BOUND.md).
         // Normalized by RBound = max(R, max_v |v - cen|) * (1 + 1e-12) so cache entries stay O(1) across 2^k scales.
         struct FWNBoundInfo
         {
@@ -2523,7 +2562,7 @@ namespace g3
                 num_tris_1 = build_fast_winding_bound_lists(iChild1, depth + 1, tri_count_thresh, cache, out tri_list);
                 num_tris_2 = build_fast_winding_bound_lists(iChild2, depth + 1, tri_count_thresh, cache, out child2_list);
             }
-            bool build_cache = fast_winding_cached[iBox] || (num_tris_1 + num_tris_2 > tri_count_thresh);
+            bool build_cache = fast_winding_slot[iBox] >= 0 || (num_tris_1 + num_tris_2 > tri_count_thresh);
             if (depth == 0)
                 return num_tris_1 + num_tris_2;
 
@@ -2542,7 +2581,7 @@ namespace g3
                     tri_list = merged;
                 }
             }
-            if (fast_winding_cached[iBox])
+            if (fast_winding_slot[iBox] >= 0)
                 cache[iBox] = compute_box_bound_info(iBox, tri_list);
             return num_tris_1 + num_tris_2;
         }
@@ -2550,7 +2589,7 @@ namespace g3
         FWNBoundInfo compute_box_bound_info(int iBox, List<int> triangles)
         {
             FWNBoundInfo info = new FWNBoundInfo();
-            ref FWNInfo baseInfo = ref FastWindingCache[iBox];
+            ref FWNInfo baseInfo = ref FastWindingCache[fast_winding_slot[iBox]];
             Vector3d cen = baseInfo.Center;
             if (!MathUtil.IsFinite(cen.x) || !MathUtil.IsFinite(cen.y) || !MathUtil.IsFinite(cen.z)) {
                 info.M3Norm = double.PositiveInfinity;
@@ -2729,24 +2768,7 @@ namespace g3
         double flat_leaf_sum(int iBox, int idx, ref Vector3d p)
         {
             double leafSum = 0.0;
-            int num_tris = fast_winding_flat_index_list[idx];
-            Vector3d[] verts = fast_winding_leaf_vertices;
-            int i = 1;
-#if NET8_0_OR_GREATER
-            double[] lanes = fast_winding_leaf_lanes;
-            if (lanes != null && num_tris >= 2 && FastWindingForceScalar == false) {
-                int lane_o = fast_winding_leaf_lane_start[iBox];
-                for (; i <= num_tris; i += 4, lane_o += FastWindingLeafKernel.GroupSize) {
-                    int n = Math.Min(4, num_tris - i + 1);
-                    if (FastWindingLeafKernel.TrySum(lanes, lane_o, ref p, n, ref leafSum) == false)
-                        break;
-                }
-            }
-#endif
-            for (; i <= num_tris; ++i) {
-                int o = 3 * (idx + i);
-                leafSum += MathUtil.TriSolidAngle(verts[o], verts[o + 1], verts[o + 2], ref p) / MathUtil.FourPI;
-            }
+            add_leaf_terms(iBox, fast_winding_flat_index_list[idx], ref p, ref leafSum);
             return leafSum;
         }
 
@@ -3067,35 +3089,35 @@ namespace g3
 
 
         /// <summary>
-        /// Total sum of volumes of all boxes in the tree. Mainly useful to evaluate tree quality.
+        /// Total sum of volumes of all boxes in the tree, the root included. Mainly useful to evaluate tree quality.
         /// </summary>
         public double TotalVolume()
         {
             double volSum = 0;
             TreeTraversal t = new TreeTraversal() {
-                NextBoxF = (box, depth) => {
+                NextBoxDF = (box, depth) => {
                     volSum += box.Volume;
                     return true;
                 }
             };
             DoTraversal(t);
-            return volSum;
+            return volSum + Bounds.Volume;
         }
 
         /// <summary>
-        /// Total sum-of-extents over all boxes in the tree. Mainly useful to evaluate tree quality.
+        /// Total sum-of-extents over all boxes in the tree, the root included. Mainly useful to evaluate tree quality.
         /// </summary>
         public double TotalExtentSum()
         {
             double extSum = 0;
             TreeTraversal t = new TreeTraversal() {
-                NextBoxF = (box, depth) => {
+                NextBoxDF = (box, depth) => {
                     extSum += box.Extents.LengthL1;
                     return true;
                 }
             };
             DoTraversal(t);
-            return extSum;
+            return (mesh.TriangleCount == 0) ? 0 : extSum + Bounds.Extents.LengthL1;
         }
 
 
@@ -3613,32 +3635,28 @@ namespace g3
             // bounded greedy clustering. 
             // Search ahead next N boxes in sorted-by-axis list, and find
             // the one that creates minimal box metric when combined with us.
-            int N = BottomUpClusterLookahead;
-            int[] nextNi = new int[N];
-            double[] nextNc = new double[N];
-            int pj;
+            int N = Math.Max(1, BottomUpClusterLookahead);
             for ( int pi = 0; pi < iCount-1; pi++ ) {
                 int i0 = indices[pi];
                 if (i0 < 0)
                     continue;
                 int nStop = Math.Min(N, iCount - pi - 1);
+                // the first of the cheapest boxes that are not paired yet (a volume can overflow to infinity: still a box to pair with)
+                int pj = -1;
+                double best = 0;
                 for ( int k = 0; k < nStop; ++k ) {
-                    pj = pi + k + 1;
-                    nextNi[k] = pj;
-                    int ik = indices[pj];
+                    int ik = indices[pi + k + 1];
                     if (ik < 0)
-                        nextNc[k] = double.MaxValue;
-                    else
-                        nextNc[k] =  boxMetric(i0, ik);
+                        continue;
+                    double cost = boxMetric(i0, ik);
+                    if (pj < 0 || cost < best) {
+                        pj = pi + k + 1;
+                        best = cost;
+                    }
                 }
-                Array.Sort(nextNc, nextNi, 0, nStop);
-                if (nextNc[0] == double.MaxValue)
+                if (pj < 0)
                     continue;
-
-                pj = nextNi[0];
                 int i1 = indices[pj];
-                if (i1 < 0)
-                    Util.gBreakToDebugger();
 
                 Vector3d center, extent;
                 get_combined_box(i0, i1, out center, out extent);
@@ -3677,21 +3695,23 @@ namespace g3
 
 
 
-        static double find_smallest_upper(double[,] m, ref int ii, ref int jj)
+        // the first of the smallest values above the diagonal, among the rows and columns with indices[i] >= 0 (the boxes that are
+        // not paired yet). A value can be infinite (a volume that overflows)
+        static void find_smallest_upper(double[,] m, int[] indices, out int ii, out int jj)
         {
-            double v = double.MaxValue;
-            int rows = m.GetLength(0);
-            int cols = m.GetLength(1);
-            for (int i = 0; i < rows; ++i) {
-                for (int j = i+1; j < cols; ++j) {
-                    if ( m[i,j] < v ) {
+            ii = jj = -1;
+            double v = 0;
+            for (int i = 0; i < indices.Length; ++i) {
+                if (indices[i] < 0)
+                    continue;
+                for (int j = i+1; j < indices.Length; ++j) {
+                    if (indices[j] >= 0 && (ii < 0 || m[i,j] < v)) {
                         v = m[i, j];
                         ii = i;
                         jj = j;
                     }
                 }
             }
-            return v;
         }
 
 
@@ -3710,8 +3730,6 @@ namespace g3
 
             double[,] matrix = new double[iCount, iCount];
             for (int i = 0; i < iCount; ++i) {
-                for (int j = 0; j <= i; ++j)
-                    matrix[i, j] = double.MaxValue;
                 for (int j = i + 1; j < iCount; ++j) {
                     matrix[i, j] = boxMetric(indices[i], indices[j]);
                 }
@@ -3721,14 +3739,8 @@ namespace g3
             int nLeft = iCount - 2 * nPairs;
 
             for (int k = 0; k < nPairs; ++k ) {
-                int si = 0, sj = 0;
-                bool bFound = false;
-                while (!bFound) {
-                    /*double s = */find_smallest_upper(matrix, ref si, ref sj);
-                    if (indices[si] >= 0 && indices[sj] >= 0)
-                        bFound = true;
-                    matrix[si, sj] = double.MaxValue;
-                }
+                int si, sj;
+                find_smallest_upper(matrix, indices, out si, out sj);
 
                 int i0 = indices[si];
                 int i1 = indices[sj];

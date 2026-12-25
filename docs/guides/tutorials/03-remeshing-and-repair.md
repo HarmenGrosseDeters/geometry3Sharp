@@ -14,7 +14,7 @@ In `1.0.324`, calling `Remesher` with `MinTriangleQuality = 0` and no feature co
 
 ### Then (1.0.324 defaults)
 
-Calling `Remesher` with `MinTriangleQuality = 0` and `PreventSelfIntersections = false` on a `340`-triangle procedural creased stepped plate (`CompareClassicVsSafeRemesh`, thin web thickness `0.8`, coarse target `1.15`) smooths edges across 90-degree corners, collapses the upright web, leaves `4` self-intersecting triangle pairs, drops the worst angle to `0.98` degrees, and reaches a two-sided Hausdorff distance near `3.22`:
+Calling `Remesher` with `MinTriangleQuality = 0` and `PreventSelfIntersections = false` on a `340`-triangle procedural creased stepped plate (`CompareClassicVsSafeRemesh`, thin web thickness `0.8`, coarse target `1.2`) smooths edges across 90-degree corners, collapses the upright web, leaves `6` self-intersecting triangle pairs, drops the worst angle to `1.45` degrees, and reaches a two-sided Hausdorff distance near `3.38`:
 
 <!-- snippet: Tutorial03RemeshingAndRepairExample.cs#t03-classic-remesh -->
 ```csharp
@@ -36,7 +36,7 @@ for (int k = 0; k < 10; ++k)
 
 The fork defaults already tighten `Remesher.MinTriangleQuality` to `0.2` (matching the quality threshold of `ApplySafePreset()`, while `PreventSelfIntersections` remains opt-in). Enabling `ApplySafePreset()`, `MaxDeviation = 0.16`, and `MeshConstraintUtil.PreserveBoundaryAndFeatures(..., 30.0)` keeps the vertical web sharp with `0` self-intersections across `778` triangles.
 
-Running `RemeshQualityPass` (`TwoSided = true`) then applies `72` local operations (`714` triangles, `Status = Improved`), lifts the minimum angle from `8.39` to `29.98` degrees and the worst-1% angle from `15.48` to `30.84` degrees. `RemeshCertificate` checks the result (`Passed = true`, `WithinBand = true`, `Hausdorff <= 1.60e-5` both ways, no topology change):
+Running `RemeshQualityPass` (`TwoSided = true`) then applies `74` local operations (`714` triangles, `Status = Improved`), lifts the minimum angle from `8.39` to `29.98` degrees and the worst-1% angle from `15.48` to `30.84` degrees. `RemeshCertificate` checks the result (`Passed = true`, `WithinBand = true`, `Hausdorff <= 1.60e-5` both ways, no topology change):
 
 <!-- snippet: Tutorial03RemeshingAndRepairExample.cs#t03-safe-remesh-quality -->
 ```csharp
@@ -67,7 +67,7 @@ RemeshCertificate cert = RemeshCertificate.Compute(input, qualityMesh, maxDeviat
 | Route (`CompareClassicVsSafeRemesh`) | Triangles | Worst Angle | Worst 1% Angle | Self-Intersections | Max Hausdorff | Certificate `Passed` |
 |---|---|---|---|---|---|---|
 | Input creased stepped plate | `340` | — | — | `0` | `0` | — |
-| Classic `1.0.324` (`MinQuality=0`, no constraints) | `134` | `0.98°` | `13.52°` | `4` | `3.224` | `false` |
+| Classic `1.0.324` (`MinQuality=0`, no constraints) | `142` | `1.45°` | `1.76°` | `6` | `3.383` | `false` |
 | Safe preset + constraints (`6` passes) | `778` | `8.39°` | `15.48°` | `0` | — | — |
 | Safe + `RemeshQualityPass` (`TwoSided`) | `714` | `29.98°` | `30.84°` | `0` | `1.60e-5` | `true` (`WithinBand = true`) |
 

@@ -205,7 +205,7 @@ namespace gs
         /// their ends); false with a reason if the sides of the toes do not agree
         /// </summary>
         public bool BuildDomain(List<List<Vector3d>> toes, List<bool> closed, List<SlopeToe.Sides> sides, AxisAlignedBox2d box,
-                                out string why, out Index2i where)
+                                out string why, out Index2i where, double tolerance = 0)
         {
             why = ""; where = new Index2i(-1, -1);
             var pts = new List<Vector2d>();
@@ -240,6 +240,17 @@ namespace gs
                 }
             }
             toeBarriers = barToe.Count;
+            // open toes whose two end limits are one line, run towards each other (a U with level ends and the slope inside):
+            // the limit is the segment between the ends
+            var mouth = new bool[toes.Count];
+            for (int t = 0; t < toes.Count; ++t) {
+                if (closed[t] || ends_face_each_other(toes, closed, t, domainSign[t], S, tolerance) == false) continue;
+                int a = toeIndex[t] + toes[t].Count - 1, b = toeIndex[t];
+                cdt.InsertConstraint(a, b);
+                segOf[key(a, b)] = barToe.Count;
+                barToe.Add(t); barSeg.Add(0); barDomainSign.Add(domainSign[t]);
+                mouth[t] = true;
+            }
             cdt.MakeDelaunay();
 
             // faces from the triangles inside the box
@@ -286,7 +297,7 @@ namespace gs
 
             // lateral limits: the normal rays at the ends of open toes
             for (int t = 0; t < toes.Count; ++t) {
-                if (closed[t]) continue;
+                if (closed[t] || mouth[t]) continue;
                 var p = toes[t];
                 int n = p.Count;
                 Vector2d u0 = (p[1].xy - p[0].xy).Normalized, u1 = (p[n - 1].xy - p[n - 2].xy).Normalized;
@@ -318,7 +329,7 @@ namespace gs
                             if (verdict == 0) verdict = v;
                             else if (verdict != v) {
                                 int b = hBar[h];
-                                why = $"the sides of the toes do not agree (toe {barToe[b]}): a region lies on the slope side of one toe and the design side of another";
+                                why = $"the sides of the toes do not agree (toe {barToe[b]}): a region lies on the slope side of one toe and the design side of another. Check the side of each toe; an open toe's slope is limited by the normals at its two ends, so where they run past each other (a U with the slope inside and ends that are not level) end both arms level or close the toe";
                                 where = new Index2i(barToe[b], barSeg[b]);
                                 return false;
                             }
@@ -338,6 +349,51 @@ namespace gs
             return true;
         }
 
+        // the normals at both ends of open toe t point along the segment between the ends, towards the other end (to within
+        // 1e-9 of the size, so that a turned or shifted U counts as the U it is), and no toe crosses that segment
+        bool ends_face_each_other(List<List<Vector3d>> toes, List<bool> closed, int t, int sign, double S, double tolerance)
+        {
+            var p = toes[t];
+            int n = p.Count;
+            if (n < 3) return false;
+            Vector2d a = p[0].xy, b = p[n - 1].xy, d = b - a;
+            // (and no finer than the rounding of the coordinates themselves, which a small design far from the origin has)
+            double far = Math.Max(Math.Max(Math.Abs(a.x), Math.Abs(a.y)), Math.Max(Math.Abs(b.x), Math.Abs(b.y)));
+            double length = d.Length, eps = Math.Max(1e-9 * S, 8 * MathUtil.Epsilon * far);
+            if (!(length > eps)) return false;
+            Vector2d u0 = (p[1].xy - a).Normalized, u1 = (b - p[n - 2].xy).Normalized;
+            // (the normals are perpendicular to the end segments, so they run along d where the segments are perpendicular to it; with each normal towards the other end, both end segments then lie on the
+            // slope side of the segment between the ends)
+            double past0 = d.Dot(u0), past1 = d.Dot(u1);      // how far each limit passes outside the other end (negative: it meets the toe)
+            // (coordinates rounded to millimetres miss by more than eps. Limits that both pass, or both meet the toe, bound the slope by
+            // themselves. Any other pair, also one with a limit exactly through the other end, does not, so a miss up to the tolerance is taken as level)
+            if (Math.Min(past0, past1) <= eps && Math.Max(past0, past1) >= -eps) eps = Math.Max(eps, tolerance);
+            if (Math.Abs(past0) > eps || Math.Abs(past1) > eps) return false;
+            Vector2d n0 = sign > 0 ? new Vector2d(-u0.y, u0.x) : new Vector2d(u0.y, -u0.x);
+            Vector2d n1 = sign > 0 ? new Vector2d(-u1.y, u1.x) : new Vector2d(u1.y, -u1.x);
+            if (!(d.Dot(n0) > 0 && d.Dot(n1) < 0)) return false;
+            // (nothing of any toe between the two ends)
+            for (int k = 0; k < toes.Count; ++k) {
+                int m = toes[k].Count, segments = closed[k] ? m : m - 1;
+                for (int i = 0; i < segments; ++i) {
+                    Vector2d c0 = toes[k][i].xy, c1 = toes[k][(i + 1) % m].xy;
+                    if (k == t && (i == 0 || i == n - 2)) continue;
+                    if (segments_meet(a, b, c0, c1)) return false;
+                }
+            }
+            return true;
+        }
+
+        static bool segments_meet(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
+        {
+            int c0 = ExactPredicates.Orient2d(a, b, c), c1 = ExactPredicates.Orient2d(a, b, d);
+            int a0 = ExactPredicates.Orient2d(c, d, a), a1 = ExactPredicates.Orient2d(c, d, b);
+            if (c0 == 0 && c1 == 0)
+                return Math.Max(Math.Min(a.x, b.x), Math.Min(c.x, d.x)) <= Math.Min(Math.Max(a.x, b.x), Math.Max(c.x, d.x))
+                    && Math.Max(Math.Min(a.y, b.y), Math.Min(c.y, d.y)) <= Math.Min(Math.Max(a.y, b.y), Math.Max(c.y, d.y));
+            return c0 * c1 <= 0 && a0 * a1 <= 0;
+        }
+
         // the distance along the ray from u0 (direction d, unit) to its first crossing with a toe segment that does not
         // end at u0, or with the other ray (from w, direction e); infinity if none (approximate: it only decides where a
         // lateral limit ends). Computed in kernel-local coordinates so w + e keeps full precision at large offsets and
@@ -346,8 +402,9 @@ namespace gs
         {
             Vector2d u0Loc = to_local(u0), wLoc = to_local(w);
             double best = double.PositiveInfinity;
+            // (b: the other end of a segment, or the direction of a ray. A point at distance 1 on the ray would depend on the scale)
             Func<Vector2d, Vector2d, bool, double> hit = (a, b, isRay) => {
-                Vector2d r = b - a;
+                Vector2d r = isRay ? b : b - a;
                 double den = d.x * r.y - d.y * r.x;
                 if (den == 0) return double.PositiveInfinity;
                 Vector2d q = a - u0Loc;
@@ -363,7 +420,7 @@ namespace gs
                     best = Math.Min(best, hit(a, b, false));
                 }
             }
-            best = Math.Min(best, hit(wLoc, wLoc + e, true));
+            best = Math.Min(best, hit(wLoc, e, true));
             return best;
         }
 
@@ -386,9 +443,9 @@ namespace gs
             barToe.Add(toe); barSeg.Add(seg);
             Vector2d far = u0 + R * dir;
             line = K.PointLine(u0, far);
-            barDomainSign.Add(ExactPredicates.Orient2d(u0, far, u0 + domainDir));
+            barDomainSign.Add(ExactPredicates.Orient2d(u0, far, u0 + R * domainDir));
             // ahead of u0: negative side of the line through u0 and u0 + perp(dir)
-            int ahead = K.PointLine(u0, u0 + new Vector2d(-dir.y, dir.x));
+            int ahead = K.PointLine(u0, u0 + R * new Vector2d(-dir.y, dir.x));
             int nf = fEdge.Count;
             for (int f = 0; f < nf; ++f) {
                 bool anyAhead = false;
@@ -510,7 +567,7 @@ namespace gs
         }
 
         /// <summary>
-        /// A convex polygon piece (a ramp's road part, docs/design/TERRAIN_RAMPS.md): F = max(the road plane, the walls'
+        /// A convex polygon piece (a ramp's road part, docs/internal/design/TERRAIN_RAMPS.md): F = max(the road plane, the walls'
         /// strip planes, the corner fans), which is the road plane on the polygon and its slope cone outside. The faces
         /// where F is lower than their label get its planes, as InsertPiece does; the road plane is owned by roadOwner,
         /// the wall planes by wallOwner. zmin, slb: F &gt;= zmin + slb * distance to the polygon (its box bounds the

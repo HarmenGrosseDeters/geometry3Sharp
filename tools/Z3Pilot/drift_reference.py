@@ -1,4 +1,4 @@
-"""Z3 pilot 2, step 1b: the reference rule for SafeRounding's drift (docs/design/SAFE_ROUNDING_D1_DRIFT.md), the
+"""Z3 pilot 2, step 1b: the reference rule for SafeRounding's drift (docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md), the
 tighter accounting for D1, checked before it was built; implemented in mesh_ops/MeshRoundingRepair.cs since Boolean
 2.1 (source_contract holds the code to the rule).
 
@@ -1175,6 +1175,15 @@ def source_contract():
     MeshRoundingRepairTestsDriftReference)."""
     text = (ROOT / 'mesh_ops/MeshRoundingRepair.cs').read_text(encoding='utf-8-sig')
     norm = lambda x: re.sub(r'\s+', '', re.sub(r'//[^\n]*', '', x))
+    # the further parts of the class hold no code that writes a position or a drift record, proposes a moved vertex or judges
+    # an edit: the facts below are read from the main file only
+    for part in ('PairTests', 'HubIndex', 'Components'):
+        code = re.sub(r'//[^\n]*', '', (ROOT / ('mesh_ops/MeshRoundingRepair.%s.cs' % part)).read_text(encoding='utf-8-sig'))
+        found = re.search(r'Mesh\.Set|\bset_vertex\(|\bmoved(V|V2|Pos|Pos2)\s*=[^=]|\bimproves(_core)?\(|\bcommit_drift\b|'
+                          r'\bproposed_drift\b|\bwithin_bound\b|\bAllowedPositionF\b|\btry_move_pair\b|\brefCarry\b|'
+                          r'\bapply\(|\broom_at\(|\btry_merge_zero_length\(|move_bound', code)
+        if found:
+            raise ValueError('MeshRoundingRepair.%s.cs: %s belongs in the main file; review drift_reference.py' % (part, found[0]))
     # one place writes positions
     if text.count('Mesh.SetVertex(') != 1 or 'Mesh.SetVertex(v, p);' not in _method(text, 'void set_vertex('):
         raise ValueError('positions are written outside set_vertex; review drift_reference.py')
