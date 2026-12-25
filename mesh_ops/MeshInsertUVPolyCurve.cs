@@ -644,6 +644,7 @@ namespace g3
                 // if we have an original vert, we need to keep it (and its position!)
                 int keep = ev.a, discard = ev.b;
                 Vector3d set_to = Vector3d.Zero;
+                bool to_middle = false;
                 if (curve_verts.Contains(ev.b)) {
                     keep = ev.b;
                     discard = ev.a;
@@ -652,6 +653,7 @@ namespace g3
                     set_to = Mesh.GetVertex(ev.a);
                 } else {
                     set_to = 0.5 * (Mesh.GetVertex(ev.a) + Mesh.GetVertex(ev.b));
+                    to_middle = true;
                 }
                 
                 // make sure we are not going to flip any normals
@@ -682,11 +684,21 @@ namespace g3
                     continue;
                 }
 
+                // a vertex that moves to the middle of the edge takes normal, color and UV from there too
+                NewVertexInfo first = to_middle ? Mesh.GetVertexAll(keep) : new NewVertexInfo();
+                NewVertexInfo second = to_middle ? Mesh.GetVertexAll(discard) : new NewVertexInfo();
+
                 // do collapse and update internal data structures
                 DMesh3.EdgeCollapseInfo collapse;
                 MeshResult result = Mesh.CollapseEdge(keep, discard, out collapse);
                 if ( result == MeshResult.Ok ) {
                     Mesh.SetVertex(collapse.vKept, set_to);
+                    if (to_middle && first.bHaveN)
+                        Mesh.SetVertexNormal(collapse.vKept, (first.n + second.n).Normalized);
+                    if (to_middle && first.bHaveC)
+                        Mesh.SetVertexColor(collapse.vKept, 0.5f * (first.c + second.c));
+                    if (to_middle && first.bHaveUV)
+                        Mesh.SetVertexUV(collapse.vKept, 0.5f * (first.uv + second.uv));
                     OnCutEdges.Remove(collapse.eCollapsed);
                 } else {
                     remaining_edges.Add(eid);
