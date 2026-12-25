@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.ObjectModel;
 using System.Collections.Generic;
@@ -2619,10 +2619,12 @@ namespace g3
                 vertices_refcount.increment(b);
                 vertices_refcount.increment(c);
 
-                if (has_groups)
-                    max_group_id = Math.Max(max_group_id, triangle_groups[tid]);
+                if (has_groups) {
+                    int gid = triangle_groups[tid];
+                    if (gid >= max_group_id)
+                        max_group_id = (gid < int.MaxValue) ? gid + 1 : int.MaxValue;
+                }
             }
-            max_group_id++;
 
             vertices_refcount.rebuild_free_list();
             triangles_refcount.rebuild_free_list();
