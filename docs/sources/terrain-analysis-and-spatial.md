@@ -449,3 +449,18 @@ Own implementation from standard triangle linear-interpolation rules and existin
 | Unsmoothed per-triangle linear contour extraction on TINs (prior art reference) | Esri ArcGIS Pro documentation, *How Surface Contour works* (<https://doc.esri.com/en/arcgis-pro/3.7/tool-reference/3d-analyst/how-surface-contour-works.html>) |
 | Exact `z >= level` half-edge orientation, 1D knife-edge cancellation, saddle simple-cycle split, and exact rational `Orient2d` segment-triangle profile clipping | Own construction using existing `ExactPredicates.Orient2d` (Shewchuk 1997) and `TriangleQuadtree2d` |
 | External real-data verification tiles (not committed; fetched to temp storage for testing only) | Copernicus DEM GLO-30 (ESA / DLR / Airbus, AWS Open Data Registry), Copernicus DEM Open Data Licence (<https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf>) |
+
+---
+
+## Multi-mesh vertical-curtain sections (`PathSection`)
+
+Own implementation from standard exact geometric predicates, half-plane clipping, and existing library structures (`ExactPredicates.Orient2d`, `ExactPoint3.ToDouble`, `DMeshAABBTree3`, and exact rational helpers from `TerrainProfile` / `TerrainContours`). No GPL code read or ported.
+
+| Part | Source |
+|---|---|
+| Multi-surface polyline profiling prior art (documentation only) | Esri ArcGIS Pro 3.6, *Stack Profile (3D Analyst)* (<https://pro.arcgis.com/en/pro-app/3.6/tool-reference/3d-analyst/stack-profile.htm>) |
+| Spatial-tree-accelerated mesh-plane slicing prior art (documentation only) | VTK `vtkPlaneCutter` (BSD-3-Clause, <https://vtk.org/doc/nightly/html/classvtkPlaneCutter.html>); `trimesh.intersections` (MIT, <https://trimesh.org/trimesh.intersections.html>) |
+| Exact 2D half-plane clipping for coplanar triangles in `(t, h)` strip `[0, 1]` | I. E. Sutherland, G. W. Hodgman, *Reentrant Polygon Clipping*, CACM 17(1), 1974, pp. 32–42; own exact `BigInteger` rational implementation |
+| Exact curtain side classification and exact rational rounding | Existing `ExactPredicates.Orient2d` (Shewchuk 1997) and `ExactPoint3.ToDouble` |
+| External real-data verification inputs (not committed; fetched to temp storage and deleted after runs) | USGS 3DEP Elevation Program DEM windows (US Government public domain, 17 U.S.C. § 105); public permissive (CC0 / CC-BY) web 3D models |
+

@@ -361,16 +361,19 @@ namespace g3
 
         /// <summary>
         /// Apply Transform to vertices and normals of mesh, in place
-        /// (normals are transformed with TransformV, they are not renormalized)
+        /// (normals stay perpendicular to the surface and keep their length, also under a scale)
         /// </summary>
         public static void PerVertexTransform(IDeformableMesh mesh, TransformSequence xform)
         {
             int NV = mesh.MaxVertexID;
             if (mesh.HasVertexNormals) {
+                bool scaled = xform.HasScale;
                 for (int vid = 0; vid < NV; ++vid) {
                     if (mesh.IsVertex(vid)) {
                         mesh.SetVertex(vid, xform.TransformP(mesh.GetVertex(vid)));
-                        mesh.SetVertexNormal(vid, (Vector3f)xform.TransformV(mesh.GetVertexNormal(vid)));
+                        Vector3d n = mesh.GetVertexNormal(vid);
+                        n = scaled ? n.Length * xform.TransformNormal(n).Normalized : xform.TransformV(n);
+                        mesh.SetVertexNormal(vid, (Vector3f)n);
                     }
                 }
             } else {
