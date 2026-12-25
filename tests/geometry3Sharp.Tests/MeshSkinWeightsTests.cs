@@ -122,6 +122,43 @@ namespace geometry3Sharp.Tests
             Assert.All(a.Zip(b, (x, y) => Math.Abs(x - y)), d => Assert.True(d < 0.05, d.ToString()));
         }
 
+        /// <summary>
+        /// Two bars, one of them stored inside out (the smaller, the larger, or one of two equal ones, whose volumes cancel): the weights of the bars that
+        /// both face outward, because each part of ClosedMesh is turned by itself.
+        /// </summary>
+        [Theory]
+        [InlineData(0.5, 0)]
+        [InlineData(0.5, 1)]
+        [InlineData(0.3, 0)]
+        [InlineData(0.3, 1)]
+        public void ClosedMesh_PartInsideOut_SameWeights(double half, int turned)
+        {
+            MeshSkinWeights Two(int inward)
+            {
+                var a = Box(new Vector3d(-5, -0.5, -0.5), new Vector3d(5, 0.5, 0.5), 20);
+                var b = Box(new Vector3d(-5, 3 - half, -half), new Vector3d(5, 3 + half, half), 20);
+                if (inward >= 0) (inward == 0 ? a : b).ReverseOrientation();
+                var mesh = Join(a, b);
+                var bones = new List<Segment3d>();
+                foreach (double y in new[] { 0.0, 3.0 }) {
+                    bones.Add(new Segment3d(new Vector3d(-4.8, y, 0), new Vector3d(0, y, 0)));
+                    bones.Add(new Segment3d(new Vector3d(0, y, 0), new Vector3d(4.8, y, 0)));
+                }
+                return new MeshSkinWeights(mesh, bones.ToArray()) { ClosedMesh = mesh };
+            }
+            MeshSkinWeights right = Two(-1), skin = Two(turned);
+            int[] before = skin.ClosedMesh.TriangleIndices().Select(t => skin.ClosedMesh.GetTriangle(t).a).ToArray();
+            Assert.True(right.Compute());
+            Assert.True(skin.Compute(), skin.ResultStatus.ToString());
+            AssertWellFormed(skin);
+            foreach (int v in skin.Mesh.VertexIndices()) {
+                double[] want = Row(right, v), got = Row(skin, v);
+                for (int b = 0; b < want.Length; b++)
+                    Assert.Equal(want[b], got[b], 9);
+            }
+            Assert.Equal(before, skin.ClosedMesh.TriangleIndices().Select(t => skin.ClosedMesh.GetTriangle(t).a));  // the given mesh stays as it is
+        }
+
         [Fact]
         public void Figure_NoVertexFollowsTwoLimbs()
         {

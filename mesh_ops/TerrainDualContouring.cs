@@ -54,7 +54,7 @@ namespace gs
         /// </summary>
         public DMesh3 FootprintMesh;
 
-        /// <summary> finest cell size in XY. If zero, uses the larger XY extent / GridResolution; NaN or infinite: Compute fails </summary>
+        /// <summary> finest cell size in XY. If zero or negative, uses the larger XY extent / GridResolution; NaN or infinite: Compute fails </summary>
         public double CellSize = 0;
         public int GridResolution = 256;
         /// <summary> vertical rays per cell along each axis (finest cells) </summary>
@@ -176,7 +176,7 @@ namespace gs
                     bounds.Contain(Mesh.GetTriBounds(tid));
             }
             cell = (CellSize > 0) ? CellSize : Math.Max(bounds.Width, bounds.Height) / GridResolution;
-            if (!(cell > 0) || SamplesPerCell < 1 || double.IsNaN(bounds.MaxDim) || double.IsInfinity(bounds.MaxDim))
+            if (!(cell > 0) || MathUtil.IsFinite(cell) == false || SamplesPerCell < 1 || double.IsNaN(bounds.MaxDim) || double.IsInfinity(bounds.MaxDim))
                 return false;
             if (!((bounds.Width / cell + 2) * (bounds.Height / cell + 2) <= MaxCells))
                 return false;

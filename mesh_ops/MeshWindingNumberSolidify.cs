@@ -43,7 +43,7 @@ namespace gs
         /// <summary> iso-surface extraction method; default DualContouring </summary>
         public Methods Method = Methods.DualContouring;
 
-        /// <summary> grid cell size. If zero, uses bounding box diagonal / GridResolution; NaN or infinite: Compute fails </summary>
+        /// <summary> grid cell size. If zero or negative, uses bounding box diagonal / GridResolution; NaN or infinite: Compute fails </summary>
         public double CellSize = 0;
         /// <summary> number of cells along the bounding box diagonal, used if CellSize is zero </summary>
         public int GridResolution = 128;
@@ -360,7 +360,17 @@ namespace gs
                 sum += (a - c).Dot((b - c).Cross(d - c));
             }
             double boxVolume = bounds.Width * bounds.Height * bounds.Depth;
-            return Math.Abs(sum) / 6 > 1e-9 * boxVolume;
+            if (Math.Abs(sum) / 6 > 1e-9 * boxVolume)
+                return true;
+            // (parts that face different ways cancel each other)
+            var parts = new MeshConnectedComponents(mesh);
+            parts.FindConnectedT();
+            if (parts.Count < 2)
+                return false;
+            sum = 0;
+            foreach (MeshConnectedComponents.Component part in parts)
+                sum += Math.Abs(MeshMeasurements.VolumeArea(mesh, part.Indices, vid => mesh.GetVertex(vid) - c).x);
+            return sum > 1e-9 * boxVolume;
         }
 
         bool compute_unit()
@@ -395,7 +405,7 @@ namespace gs
             // bounds of the triangles: CachedBounds includes unused vertices, which can lie far away
             AxisAlignedBox3d bounds = MeshRepairMetrics.TriangleBounds(Mesh);
             double cellSize = retryCell > 0 ? retryCell : (CellSize > 0) ? CellSize : bounds.DiagonalLength / GridResolution;
-            if (!(cellSize > 0) || Mesh.TriangleCount == 0)
+            if (!(cellSize > 0) || MathUtil.IsFinite(cellSize) == false || Mesh.TriangleCount == 0)
                 return false;
             if (Adaptive && Method == Methods.DualContouring) {
                 if (WindingNumberOctree.RequiredDepth(bounds, cellSize) > WindingNumberOctree.MaxSupportedDepth)
