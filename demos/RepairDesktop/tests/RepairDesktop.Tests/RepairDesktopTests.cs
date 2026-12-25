@@ -308,9 +308,10 @@ public class RepairDesktopTests
 
         RepairOutcome outcome = RepairSession.Run(mesh, new RepairOptions { Mode = mode }, sourceName: "stray_tri.stl");
         Assert.NotEqual(VerdictKind.Clean, outcome.Verdict);
-        Assert.NotEmpty(outcome.VerdictMarks);
-        if (outcome.ResultPath is MeshRobustRepair.ResultPaths.AlphaWrap or MeshRobustRepair.ResultPaths.Solidify)
-            Assert.Contains(outcome.VerdictMarks, m => m.Contains("rebuilt", StringComparison.OrdinalIgnoreCase));
+        // The box comes back unchanged; the triangle that is not in the result is named.
+        Assert.Equal(12, outcome.ResultMesh!.TriangleCount);
+        Assert.Equal(1, outcome.LooseTrianglesLeftOut);
+        Assert.Contains(outcome.VerdictMarks, m => m == "Loose triangles of the file left out of the result: 1");
     }
 
     [Fact]
@@ -414,24 +415,25 @@ public class RepairDesktopTests
         return file;
     }
 
-    // Solidify + exact inspection of the 10x10 curved open sheet takes ~4-7 s alone (< 10 s).
+    // Wrap + exact inspection of the 10x10 curved open sheet takes ~4-7 s alone (< 10 s).
     [Trait("Category", "Slow")]
     [Theory]
     [InlineData(RepairMode.MeshRobustRepair)]
     [InlineData(RepairMode.PrintPrep)]
-    public void EndToEnd_WavyOpenSheet_SurfacesResultLossesOpenSurface(RepairMode mode)
+    public void EndToEnd_WavyOpenSheet_SurfacesResultLossesThickenedSurface(RepairMode mode)
     {
         DMesh3 sheet = MakeWavySheet10x10();
         Assert.Equal(200, sheet.TriangleCount);
 
         RepairOutcome outcome = RepairSession.Run(sheet, new RepairOptions { Mode = mode }, sourceName: "wavy_sheet.stl");
         Assert.True(outcome.ApplyReturnedTrue, outcome.VerdictHeadline);
-        Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, outcome.ResultPath);
+        // (the grid would fill the open space under the sheet, so the library wraps the sheet as given)
+        Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, outcome.ResultPath);
         Assert.Equal(VerdictKind.Marked, outcome.Verdict);
-        Assert.True((outcome.ResultLosses & MeshRobustRepair.Losses.OpenSurface) != 0,
-            $"Expected ResultLosses to include OpenSurface, got {outcome.ResultLosses}");
+        Assert.True((outcome.ResultLosses & MeshRobustRepair.Losses.ThickenedSurface) != 0,
+            $"Expected ResultLosses to include ThickenedSurface, got {outcome.ResultLosses}");
         Assert.Contains(outcome.VerdictMarks,
-            m => m.Contains("ResultLosses:", StringComparison.Ordinal) && m.Contains("OpenSurface", StringComparison.Ordinal));
+            m => m.Contains("ResultLosses:", StringComparison.Ordinal) && m.Contains("ThickenedSurface", StringComparison.Ordinal));
     }
 
     [Theory]

@@ -255,7 +255,7 @@ public static class RepairSession
                 options, applied, hasResult, oracleClean, oracleReason,
                 after, repair.ResultLosses, repair.HollowSpacesFilled, repair.ThinHollowSpacesFilled,
                 filledSpaces, volume, refusal, printable,
-                repair.UnclearShellsFilled, repair.ComponentsFlippedByNesting, repair.ResultPath);
+                repair.UnclearShellsFilled, repair.ComponentsFlippedByNesting, repair.ResultPath, repair.LooseTrianglesLeftOut);
 
             sw.Stop();
             progress?.Report(new ProgressUpdate($"Done: {verdict}", sw.Elapsed.TotalSeconds, headline));
@@ -287,6 +287,7 @@ public static class RepairSession
                 sw.Elapsed.TotalSeconds)
             {
                 UnclearShellsFilled = repair.UnclearShellsFilled,
+                LooseTrianglesLeftOut = repair.LooseTrianglesLeftOut,
                 SourcePath = sourcePath
             };
         }
@@ -311,7 +312,7 @@ public static class RepairSession
 
     /// <summary>
     /// Strict verdict rule: never returns Clean if refused, unclean, missing checks, rebuilt via
-    /// AlphaWrap/Solidify, carrying ResultLosses flags, filled hollows/unclear shells/spaces,
+    /// AlphaWrap/Solidify, carrying ResultLosses flags, filled hollows/unclear shells/spaces, loose triangles left out,
     /// flipped components by nesting, any NaN required metric, notable lost/added volume,
     /// or missing/failed PrintPrep check.
     /// </summary>
@@ -331,7 +332,8 @@ public static class RepairSession
         PrintableCheck.Result? printable,
         int unclearShellsFilled = 0,
         int componentsFlippedByNesting = 0,
-        MeshRobustRepair.ResultPaths resultPath = MeshRobustRepair.ResultPaths.None)
+        MeshRobustRepair.ResultPaths resultPath = MeshRobustRepair.ResultPaths.None,
+        int looseTrianglesLeftOut = 0)
     {
         var marks = new List<string>();
 
@@ -395,6 +397,9 @@ public static class RepairSession
 
         if (resultLosses != MeshRobustRepair.Losses.None)
             marks.Add($"ResultLosses: {resultLosses}");
+
+        if (looseTrianglesLeftOut > 0)
+            marks.Add($"Loose triangles of the file left out of the result: {looseTrianglesLeftOut}");
 
         if (unclearShellsFilled > 0)
             marks.Add($"Unclear inner shells filled as solid: {unclearShellsFilled}");
