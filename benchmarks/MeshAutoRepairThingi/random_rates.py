@@ -33,7 +33,8 @@ MAX_ADDED = 0.001           # share of the result's surface that may be new and 
 CANARY = "canary-boxes"     # two overlapping unit boxes, union volume 1.5
 SOLID_SHARE = 0.5           # a file counts as a solid if at most this share of the seen surface is seen from both sides
 
-NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", "thickened_sheet")       # (only the first counts as right)
+LOOK = ("look_lid", "look_sheets")       # the judge cannot decide these; they are listed, never counted as right, and somebody looks at each
+NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
 def plan(out, source, first, count, shard=0, shards=1, ids=()):
@@ -71,12 +72,12 @@ def classify_robust(drv, j):
         return "not_judged", "no_visible_surface"
     if j["vis_lost_one"] > MAX_LOST:
         return "lost_surface", f"vis_lost_one={j['vis_lost_one']:.4f}"
-    # (a rim made of many pieces is no hole to the distance measure: there the winding number tells a lid from added surface)
-    lid = j["add_far"] > 0 and j["add_free"] <= MAX_ADDED
-    if (j["hd_out_to_in_outside_holes_rel"] > ra.HD_SYM_REL_MAX or j["hd_out_to_in_excess_rel"] > 0) and not lid:
-        return "added_surface", f"outside_holes={j['hd_out_to_in_outside_holes_rel']:.4f}, excess={j['hd_out_to_in_excess_rel']:.4f}, add_free={j['add_free']:.4f}"
+    if j["hd_out_to_in_outside_holes_rel"] > ra.HD_SYM_REL_MAX or j["hd_out_to_in_excess_rel"] > 0:
+        # (a rim made of many pieces is no hole to the distance measure. The winding number says whether a lid is possible, not that nothing else was added)
+        lid = j["in_boundary_edges"] > 0 and j["add_far"] > 0 and j["add_free"] <= MAX_ADDED
+        return "look_lid" if lid else "added_surface", f"outside_holes={j['hd_out_to_in_outside_holes_rel']:.4f}, excess={j['hd_out_to_in_excess_rel']:.4f}, add_free={j['add_free']:.4f}"
     if j["vis_two_sided"] > SOLID_SHARE and "ThickenedSurface" in str(drv.get("marks")) and j["vis_lost_two"] <= MAX_LOST:
-        return "thickened_sheet", f"vis_two_sided={j['vis_two_sided']:.4f}"      # (the file bounds no solid to compare with, and the result says that it made the sheets thick)
+        return "look_sheets", f"vis_two_sided={j['vis_two_sided']:.4f}"      # (the file bounds no solid to compare with, and the result says that it made the sheets thick)
     if j["wn_iou_valid"] and j["wn_iou"] < ra.WN_IOU_MIN:
         return "other_solid", f"wn_iou={j['wn_iou']:.4f}"
     if j["wn_iou_valid"] and j["lost_comp_area_frac"] > ra.LOST_COMP_AREA_FRAC_MAX:
@@ -174,8 +175,14 @@ def run(cases, out, data, modes):
             if state:
                 emit(w, {**head, "mode": "load", "verdict": state})
                 continue
+            measured = False
             for m in modes:
-                emit(w, {**head, "tris": load["tris"], **repair_and_judge(src, m, td)})
+                row = repair_and_judge(src, m, td)
+                measured = measured or bool(row.get("vis_samples"))
+                emit(w, {**head, "tris": load["tris"], **row})
+            if not measured:        # (no result to judge: the file is measured against itself, so that it is not missing among the solids)
+                j, ms, late, crashed, _ = ra._run_subprocess_json([ra.JUDGE_BIN, src, src], JUDGE_TIMEOUT_S)
+                emit(w, {**head, "tris": load["tris"], "mode": "input", "verdict": "measured" if j and not late and not crashed else "not_measured", "ms": round(ms), **(j if j and not late and not crashed else {})})
     return 0
 
 
@@ -208,6 +215,14 @@ def summary(paths, planned=0, shards=0, without=()):
     canary, rows = load_rows(paths)
     missing = [f"{planned - len({r['id'] for r in rows})} of {planned} files"] if planned and len({r["id"] for r in rows}) != planned else []
     missing += [f"{shards - len(canary)} of {shards} shards"] if shards and len(canary) != shards else []
+    modes = {}
+    for r in rows:
+        modes.setdefault(r["id"], set()).add(r["mode"])
+    ran = set().union(*modes.values()) & set(MODES)
+    cut = sorted(i for i, m in modes.items() if "load" not in m and not ran <= m)
+    missing += [f"some modes of {', '.join(cut)}"] if cut else []
+    if set(without) - set(modes):
+        sys.exit(f"--without names files that are not in the rows: {sorted(set(without) - set(modes))[:5]}")
     rows = [r for r in rows if r["id"] not in without]
     bad_canary = not canary or not all(canary_ok(r) for r in canary)
     print(f"canary {CANARY}: {'FAIL or missing, the run is invalid' if bad_canary else f'PASS in {len(canary)} shards'}; commits {sorted({r['library_commit'] for r in canary})}\n")
@@ -222,14 +237,15 @@ def summary(paths, planned=0, shards=0, without=()):
         facts = {r["id"]: r for r in rs if r.get("vis_samples")}      # (the measures of the input are the same in every mode)
         solid = {i for i, r in facts.items() if r["vis_two_sided"] <= SOLID_SHARE}
         broken = {i for i, r in facts.items() if defects_in(r)}
-        print(f"inputs that the judge could measure {len(facts)} (the other {len(files) - len(facts)} count as all files and as files with a defect, they are not in the lines on solids): with a defect {len(broken)}, solids (at least half of the seen surface is seen from one side only) {len(solid)}\n")
+        hidden = files - set(facts)
+        print(f"inputs that the judge could measure {len(facts)} (the other {len(hidden)} count as all files and as files with a defect): with a defect {len(broken)}, solids (at least half of the seen surface is seen from one side only) {len(solid)}\n")
         for mode in MODES:
             mr = [r for r in rs if r["mode"] == mode]
             if not mr:
                 continue
             print(f"### {source}, {mode}")
-            for name, sub in (("all files", mr + unread), ("files with a defect", [r for r in mr + unread if r["id"] in broken or r["id"] not in facts]), ("solids", [r for r in mr if r["id"] in solid]),
-                              ("solids with a defect", [r for r in mr if r["id"] in solid & broken])):
+            for name, sub in (("all files", mr + unread), ("files with a defect", [r for r in mr + unread if r["id"] in broken | hidden]), ("solids", [r for r in mr if r["id"] in solid]),
+                              ("solids and all files that could not be measured (the lowest value for solids)", [r for r in mr + unread if r["id"] in solid | hidden]), ("solids with a defect", [r for r in mr if r["id"] in solid & broken])):
                 print(f"- right, {name}: {share(sum(r['verdict'] == 'right' for r in sub), len(sub))}")
             ok = [r for r in mr if r["verdict"] == "right"]
             wrong = [r for r in mr if r["verdict"] not in NOT_WRONG]
@@ -242,6 +258,10 @@ def summary(paths, planned=0, shards=0, without=()):
                 print("- made by: " + ", ".join(f"{k} {v} ({sum(r['verdict'] == 'right' for r in mr if r.get('path') == k)} right)" for k, v in Counter(r.get("path", "no answer") for r in mr).most_common()))
             else:
                 print(f"- reported as a success but wrong: {share(len(wrong), len(mr + unread))}")
+            look = [r for r in mr if r["verdict"] in LOOK]
+            if look:
+                print(f"- to be looked at, not counted as right: {len(look)} of {len(mr + unread)}; if all of them are right, all files: {share(len(ok) + len(look), len(mr + unread))}. "
+                      + "; ".join(f"{r['id']} {r['verdict']}" + (" SILENT" if r.get("marks", "None") == "None" else "") for r in look))
             ms = sorted(r["ms"] for r in mr)
             lost = sum(r["ms"] for r in mr if r["verdict"] in ("timeout", "crash", "not_judged"))
             print(f"- time: median {ms[len(ms) // 2] / 1000:.2f} s, above 20 s {sum(m > 20000 for m in ms)}, share of the time without a result {100.0 * lost / max(1, sum(ms)):.0f} %\n")

@@ -108,6 +108,15 @@ def area(R):
     return float(ga.tri_areas_and_degen(R.reshape(-1, 3, 3))[0].sum())
 
 
+def height(R):
+    """the largest height of the triangles over their longest side"""
+    if len(R) == 0:
+        return 0.0
+    T = R.reshape(-1, 3, 3)
+    side = np.max([np.linalg.norm(T[:, i] - T[:, i - 1], axis=1) for i in range(3)], axis=0)
+    return float(np.max(2.0 * ga.tri_areas_and_degen(T)[0] / np.maximum(side, 1e-300)))
+
+
 def unmatched_within(A, B, tol):
     """the rows of A without a triangle of B whose corners, in the same direction, are within tol"""
     if len(A) == 0 or len(B) == 0:
@@ -165,6 +174,13 @@ def glb_features(path):
             g = json.loads(f.read(n))
     except (OSError, ValueError, struct.error):
         return []
+    try:
+        return _glb_features(g)
+    except (TypeError, AttributeError):     # (JSON of another shape than the format says)
+        return ["not_understood"]
+
+
+def _glb_features(g):
     out = [e for e in g.get("extensionsRequired", []) if isinstance(e, str) and ("mesh" in e or "draco" in e)]
     if any("skin" in x for x in g.get("nodes", [])):
         out.append("skin")
@@ -184,7 +200,10 @@ def compare(ours, ref):
         return {**out, "verdict": "wrong", "reason": "not_finite"}
     A, ra = distinct(ours)
     B, rb = distinct(ref)
+    flat, ref_flat = len(ours) - len(A) - ra, len(ref) - len(B) - rb       # (triangles with two equal corners)
     out.update(ref_repeats=rb, repeats=ra)
+    if len(B) and (ra > rb or flat > ref_flat):       # (they may go, but none may come)
+        return {**out, "verdict": "wrong", "reason": "repeats_added" if ra > rb else "flat_triangles_added"}
     if len(B) == 0:     # (nothing to compare with: we may have read what trimesh skips)
         return {**out, "verdict": "both_empty" if len(A) == 0 else "look", "reason": "no_triangles" if len(A) == 0 else "only_we_read_triangles"}
     ka, kb = row_keys(A), row_keys(B)
@@ -202,7 +221,7 @@ def compare(ours, ref):
                area_change=(area(A) - total) / total if total > 0 else 0.0)
     if len(lost) == 0 and len(extra) == 0:
         return {**out, "verdict": "right", "reason": "ok_within_1e-6_diagonal"}
-    if out["lost_area"] < 1e-9 and out["extra_area"] < 1e-9:
+    if out["lost_area"] < 1e-9 and out["extra_area"] < 1e-9 and max(height(lost), height(extra)) <= tol:
         return {**out, "verdict": "right", "reason": "only_slivers_differ"}
     return {**out, "verdict": "wrong", "reason": "triangles_lost" if len(extra) == 0 else "triangles_added" if len(lost) == 0 else "triangles_differ"}
 
@@ -356,19 +375,19 @@ def run(cases, out, data):
                     emit(w, {**head, **judge(path, fmt, td)})
 
 
-TEXTS = {"message", "our_msg", "load_error", "error", "warnings", "lib3mf_err", "ref_err", "exception"}
+TEXTS = {"message", "our_msg", "load_error", "error", "warnings", "lib3mf_err", "ref_err", "exception", "detail"}
 
 
 def clean_row(x, key=""):
-    """a row of run_group_a.py without the texts of readers, writers and programs, which can quote a file or name a folder: their first word stays if it is a name"""
+    """a row of run_group_a.py without the texts of readers, writers and programs, which can quote a file or name a folder: the type of an exception stays"""
     if isinstance(x, dict):
         crash = x.get("verdict") == "crash" or x.get("status") == "crash"
         return {k: clean_row(v, "error" if crash and k == "reason" else k) for k, v in x.items()}
     if key in TEXTS and x:
         if isinstance(x, list):
             return len(x)
-        words = re.match(r"((driver_crash|writer_exception|reader_exception):)?[A-Za-z_][A-Za-z0-9_.]*(?=:|$)", str(x))
-        return words.group(0) if words else "text"
+        words = re.match(r"(driver_crash|writer_exception|reader_exception)?:?([A-Za-z_.]*(Error|Exception|Expired))?(?=:|$)", str(x))
+        return words.group(0) if words and words.group(0) else "text"
     return [clean_row(v, key) for v in x] if isinstance(x, list) else x
 
 
@@ -389,8 +408,9 @@ def complete(cases, rows, shards):
     want, got = set(map(name, read(cases))), set(map(name, found))
     lost = sorted(want - got)
     bad = len(cases) != shards or len(rows) != shards or lost or not want
-    empty = sum("missing_input" in (r.get("status"), r.get("verdict")) for r in found)
-    print(f"{len(want)} cases planned in {len(cases)} of {shards} shards, {len(want & got)} have a row, {empty} of them only say that the file could not be fetched" + ("" if not bad else "\nINCOMPLETE, no rate may be taken from this run: " + ", ".join(" ".join(x) for x in lost[:20])))
+    none = ("missing_input", "input_unreadable", "ref_unsupported", "timeout", "crash")
+    empty = [f"{r['id']} {r.get('regime', '')} {r.get('status') or r.get('verdict')}" for r in found if r.get("status", "") in none or r.get("verdict") in none]
+    print(f"{len(want)} cases planned in {len(cases)} of {shards} shards, {len(want & got)} have a row. {len(empty)} of them without a result (the tables below leave some of these out of their totals; a rate of all files counts them as not right): {', '.join(empty) or 'none'}" + ("" if not bad else "\nINCOMPLETE, no rate may be taken from this run: " + ", ".join(" ".join(x) for x in lost[:20])))
     return 3 if bad else 0
 
 
@@ -410,6 +430,11 @@ def summary(paths, planned=0, shards=0):
             seen.setdefault((r["kind"], r["id"], r["format"]), r)
     rows = list(seen.values())
     files = {r["id"] for r in rows}
+    formats = {}
+    for r in rows:
+        if r["kind"] == "written":
+            formats.setdefault(r["id"], set()).add(r["format"])
+    cut = sorted(i for i, f in formats.items() if "" not in f and f != set(WRITTEN))
     no_file = [r for r in rows if r["verdict"] in ("not_fetched", "no_input")]
     print("| files | format | judged | right of the judged (95 % Wilson) | right of all files that hold triangles | wrong | refused | crash or time-out | look by hand | both refuse or empty | not judged | median ms | slowest ms |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for kind, fmt in sorted({(r["kind"], r["format"]) for r in rows if r["format"]}):
@@ -427,8 +452,8 @@ def summary(paths, planned=0, shards=0):
     for r in rows:
         if r["verdict"] not in ("right", "not_fetched", "no_input"):
             print("  " + json.dumps({k: v for k, v in r.items() if k not in ("source", "idx", "case_s")}))
-    if (planned and len(files) != planned) or (shards and len(canary) != shards):
-        print(f"\nINCOMPLETE, no rate may be taken from this run: {len(files)} of {planned} files, {len(canary)} of {shards} shards")
+    if (planned and len(files) != planned) or (shards and len(canary) != shards) or cut:
+        print(f"\nINCOMPLETE, no rate may be taken from this run: {len(files)} of {planned} files, {len(canary)} of {shards} shards, some formats missing: {', '.join(cut) or 'none'}")
         return 3
     return 0 if canary else 2
 

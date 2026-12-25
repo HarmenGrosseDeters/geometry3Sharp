@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import random_rates as rr
@@ -81,16 +82,19 @@ class Judge(unittest.TestCase):
         self.assertGreater(j["hd_out_to_in_outside_holes_rel"], 0.02)
         self.assertGreater(j["add_far"], 0.1)
         self.assertEqual(j["add_free"], 0)
-        self.assertEqual(rr.classify_robust(OK, j)[0], "right")
+        self.assertEqual(rr.classify_robust(OK, j)[0], "look_lid")
         self.assertEqual(self.verdict(cup, merge(*self.big, *box(12, 0, 0, 12.6, 0.6, 0.6))), "added_surface")
+        self.assertEqual(rr.classify_robust(OK, dict(j, add_free=0.0011))[0], "added_surface")
+        self.assertEqual(rr.classify_robust(OK, dict(j, in_boundary_edges=0))[0], "added_surface")
+        self.assertEqual(self.verdict(self.big, merge(*self.big, *box(12, 0, 0, 12.2, 0.2, 0.2))), "added_surface")         # (0.04 % of the surface, beside a closed box)
         self.assertEqual(self.verdict(self.big, merge(*self.big, *box(3, 3, 3, 7, 7, 7, invert=True))), "added_surface")
         self.assertEqual(rr.classify_robust(OK, dict(j, add_far=0))[0], "added_surface")
 
-    def test_sheets_made_thick_are_told_apart(self):
+    def test_sheets_made_thick_are_looked_at(self):
         plate = [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)], [(0, 1, 2), (0, 2, 3)]
         thick, thin = box(0, 0, -0.05, 10, 10, 0.05), box(0, 0, -0.05, 9, 10, 0.05)
         said = {"apply_ok": True, "marks": "OpenSurface, ThickenedSurface"}
-        self.assertEqual(self.verdict(plate, thick, said), "thickened_sheet")
+        self.assertEqual(self.verdict(plate, thick, said), "look_sheets")
         self.assertEqual(self.verdict(plate, thin, said), "lost_open_surface")
         self.assertEqual(self.verdict(merge(*self.big, [(12, 0, 0), (12, 3, 0), (12, 3, 3)], [(0, 1, 2)]), self.big, said), "lost_open_surface")
         hollow = merge(*self.big, *box(2, 2, 2, 8, 8, 8, invert=True))
@@ -178,6 +182,47 @@ class Script(unittest.TestCase):
                 rr.plan(f, "web", 1995, 10)
             with self.assertRaises(SystemExit):
                 rr.plan(f, "web", 0, 1, ids=["nothing"])
+
+    def test_a_file_that_no_run_could_judge_is_measured_itself(self):
+        with tempfile.TemporaryDirectory() as td, contextlib.redirect_stdout(io.StringIO()):
+            c, out = os.path.join(td, "c"), os.path.join(td, "r")
+            with open(c, "w") as w:
+                w.write(json.dumps({"id": "a", "idx": 0, "source": "web", "path": "x/a.stl"}))
+
+            def fetch(url, f):
+                with open(f, "w") as w:
+                    w.write("solid a\n" + "".join("facet normal 0 0 0\nouter loop\n" + "".join("vertex %g %g %g\n" % box(0, 0, 0, 1, 1, 1)[0][k] for k in t) + "endloop\nendfacet\n"
+                                                  for t in box(0, 0, 0, 1, 1, 1)[1]) + "endsolid a\n")
+                return True
+            real = rr.repair_and_judge
+            late = lambda src, mode, d: {"mode": mode, "verdict": "timeout", "detail": "", "ms": 9} if os.path.getsize(src) < 600 else real(src, mode, d)
+            with unittest.mock.patch.object(ra, "_download_one", fetch), unittest.mock.patch.object(rr, "repair_and_judge", late), unittest.mock.patch.object(rr, "canary_ok", lambda r: True):
+                self.assertEqual(rr.run(c, out, os.path.join(td, "d"), ["robust"]), 0)
+            with open(out) as f:
+                rows = [json.loads(x) for x in f][1:]
+            self.assertEqual([(r["mode"], r["verdict"]) for r in rows], [("robust", "timeout"), ("input", "measured")])
+            self.assertEqual((rows[1]["vis_two_sided"], rows[1]["in_n_tris"]), (0, 12))
+
+    def test_summary_lists_what_somebody_must_look_at(self):
+        base = {"source": "web", "tris": 9, "ms": 10, "vis_samples": 5, "vis_two_sided": 0.0, "detail": "d", "path": "Solidify"}
+        rows = [{"source": "canary", "id": rr.CANARY, "verdict": "right", "out_signed_volume": 1.5, "library_commit": "abc"}]
+        for i, v, m in (("a", "right", "None"), ("b", "look_lid", "None"), ("c", "look_sheets", "ThickenedSurface"), ("d", "added_body", "None")):
+            rows += [{**base, "id": i, "mode": "robust", "verdict": v, "marks": m}, {**base, "id": i, "mode": "default", "verdict": "right"}]
+        rows += [{**base, "id": "e", "mode": m, "verdict": "timeout", "vis_samples": None} for m in ("robust", "default")]
+
+        def text(rs, rc, **kw):
+            with tempfile.TemporaryDirectory() as td, contextlib.redirect_stdout(io.StringIO()) as out:
+                f = os.path.join(td, "r")
+                with open(f, "w") as w:
+                    w.write("".join(json.dumps(r) + "\n" for r in rs))
+                self.assertEqual(rr.summary([f], 5, 1, **kw), rc)
+            return out.getvalue()
+        t = text(rows, 0)
+        for part in ("right, all files: 1 of 5", "wrong: 1 of 5", "looked at, not counted as right: 2 of 5; if all of them are right, all files: 3 of 5", "b look_lid SILENT; c look_sheets\n", "lowest value for solids): 1 of 5"):
+            self.assertIn(part, t)
+        self.assertIn("some modes of e", text(rows[:-1], 3))
+        with self.assertRaises(SystemExit):
+            text(rows, 0, without={"nothing"})
 
     def test_summary_counts(self):
         base = {"source": "web", "tris": 9, "ms": 10, "vis_samples": 5, "vis_two_sided": 0.0, "mode": "robust", "detail": "d", "path": "Solidify"}

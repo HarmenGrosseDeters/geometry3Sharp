@@ -181,9 +181,9 @@ of Objaverse, CC BY and CC0), so its shares are rates. Every file goes through `
 - Files that could not be fetched, read or judged and time-outs count under "all files". A run with a missing file or shard gives no rate (`--planned`, `--shards`; exit code 3).
 - Inside: where more than 5 % of the edges join faces of contradicting directions, the inside of the file is unknown and only its surface is compared. A room that was filled there
   still counts as right; the summary names these files, so that somebody looks at them.
-- Surface far from the input counts as added (`added_surface`), unless it closes an opening: there the winding number of the input is between 0.15 and 0.85 (`add_far`, `add_free`).
-- `thickened_sheet`: more than half of the seen surface is seen from both sides, so the file bounds no solid to compare with; nothing is lost and the result says `ThickenedSurface`.
-  It counts neither as right nor as wrong.
+- Two verdicts are not decided by the judge. They never count as right, the summary lists their ids, and somebody looks at each. `look_lid`: surface far from an open input, where its
+  winding number is between 0.15 and 0.85 (`add_far`, `add_free`), so it can be a lid over a rim of loose pieces, or something else beside it. `look_sheets`: more than half
+  of the seen surface is seen from both sides, so the file bounds no solid to compare with; no surface is lost and the result says `ThickenedSurface`.
 - Not seen: a filled space behind an opening (an attic), and small bodies closer than 1 % of the diagonal to something that stays.
 
 ```bash

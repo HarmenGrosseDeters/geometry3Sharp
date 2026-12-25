@@ -27,6 +27,29 @@ class ReadFormats(unittest.TestCase):
         self.assertEqual(rf.compare(np.where(T == 1, np.inf, T), T)["verdict"], "wrong")
         self.assertEqual(rf.compare(T, np.where(T == 1, np.nan, T))["verdict"], "not_judged")
 
+    def test_nothing_may_be_added(self):
+        v, f = rf.box(0)
+        T = v[f]
+        flat = np.zeros((3, 3, 3))
+        self.assertEqual(rf.compare(np.concatenate([T, T]), T)["reason"], "repeats_added")
+        self.assertEqual(rf.compare(np.concatenate([T, flat]), T)["reason"], "flat_triangles_added")
+        self.assertEqual(rf.compare(T, np.concatenate([T, T[:3], flat]))["verdict"], "right")
+        self.assertEqual(rf.compare(np.concatenate([T, T[:3], flat]), np.concatenate([T, T[:3], flat]))["verdict"], "right")
+
+    def test_what_is_no_sliver(self):
+        v, f = rf.box(0)
+        T = v[f]
+        self.assertEqual(rf.compare(T, np.concatenate([T, T * 2e-5 + 3]))["verdict"], "wrong")                 # (a tiny closed body)
+        line = np.array([[[0, 0, 0], [1, 0, 0], [0.5, 0, 0]], [[0, 0, 0], [2, 0, 0], [0.5, 0, 0]]], float)
+        self.assertEqual(rf.compare(T, np.concatenate([T, [[[0, 0, 0], [1, 0, 0], [0.5, 1e-3, 0]]]]))["verdict"], "wrong")
+        self.assertEqual(rf.compare(T, np.concatenate([T, line]))["reason"], "only_slivers_differ")
+
+    def test_a_plain_difference_is_wrong_not_a_look(self):
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.object(rf, "compare", return_value={"verdict": "wrong", "reason": "x"}):
+            v, f = rf.box(0)
+            self.assertEqual(rf.judge(rf.write_with_trimesh(v, f, "obj", td), "obj", td)["verdict"], "wrong")
+            self.assertEqual(rf.judge(rf.write_with_trimesh(v, f, "glb", td), "glb", td)["verdict"], "wrong")
+
     def test_a_silently_cut_file_fails_the_selfcheck(self):
         real = rf.judge
         for verdict in ("not_judged", "refused_by_both"):
@@ -48,12 +71,12 @@ class ReadFormats(unittest.TestCase):
 
     def test_rows_lose_the_texts_of_programs(self):
         secret = "/home/x/secret file"
-        raw = {"id": "a", "verdict": "crash", "reason": "driver_crash:" + secret, "formats": {"obj": {"verdict": "crash", "reason": "writer_exception:IOException", "message": secret, "bytes": 5},
+        raw = {"id": "a", "verdict": "crash", "reason": "driver_crash:" + secret, "formats": {"obj": {"verdict": "crash", "reason": "writer_exception:IOException", "message": secret, "detail": "secretpart.stl", "our_msg": secret, "bytes": 5},
                "off": {"verdict": "wrong", "reason": "triangles 3"}}, "warnings": [secret, secret], "ref_err": "ValueError: " + secret, "load_error": secret, "error": ""}
         got = rf.clean_row(raw)
         self.assertNotIn("secret", json.dumps(got))
         self.assertEqual((got["reason"], got["warnings"], got["ref_err"], got["load_error"]), ("driver_crash", 2, "ValueError", "text"))
-        self.assertEqual(got["formats"], {"obj": {"verdict": "crash", "reason": "writer_exception:IOException", "message": "text", "bytes": 5}, "off": {"verdict": "wrong", "reason": "triangles 3"}})
+        self.assertEqual(got["formats"], {"obj": {"verdict": "crash", "reason": "writer_exception:IOException", "message": "text", "detail": "text", "our_msg": "text", "bytes": 5}, "off": {"verdict": "wrong", "reason": "triangles 3"}})
 
     def test_every_planned_case_needs_a_row(self):
         with tempfile.TemporaryDirectory() as td, contextlib.redirect_stdout(io.StringIO()) as out:
@@ -104,6 +127,11 @@ class ReadFormats(unittest.TestCase):
             with open(p, "wb") as w:
                 w.write(b"glTF" + struct.pack("<IIII", 2, 0, len(g), 0) + g)
             self.assertEqual(rf.glb_features(p), ["KHR_draco_mesh_compression", "skin", "not_only_triangles"])
+            for odd in ({"nodes": None}, {"extensionsRequired": None}, {"meshes": [{"primitives": None}]}, [1], {"nodes": [1]}):
+                g = json.dumps(odd).encode()
+                with open(p, "wb") as w:
+                    w.write(b"glTF" + struct.pack("<IIII", 2, 0, len(g), 0) + g)
+                self.assertEqual(rf.glb_features(p), ["not_understood"], odd)
 
     def test_plan_and_summary(self):
         with tempfile.TemporaryDirectory() as td:
@@ -124,9 +152,17 @@ class ReadFormats(unittest.TestCase):
                 self.assertEqual(rf.summary([f], 4, 1), 0)
                 with self.assertRaises(SystemExit):
                     rf.plan(f, "obj", 0, 45)
+                written = [{"kind": "canary", "id": "x", "commit": "abc"}] + [{"kind": "written", "id": i, "format": m, "verdict": "right" if i == "a" else "not_judged", "reason": "r"} for i in "ab" for m in rf.WRITTEN]
+                written += [{"kind": "written", "id": "c", "format": "", "verdict": "not_fetched", "reason": "x"}]
+                for rows, rc in ((written, 0), (written[:-2] + written[-1:], 3)):
+                    with open(f, "w") as w:
+                        w.write("".join(json.dumps(r) + "\n" for r in rows))
+                    self.assertEqual(rf.summary([f], 3, 1), rc)
             self.assertIn("| real | glb | 2 | 1 (", out.getvalue())
             self.assertIn("| 1 of 2 | 1 |", out.getvalue())
             self.assertIn("| 1 of 3 | 1 |", out.getvalue())
+            self.assertIn("| written by trimesh | off | 1 | 1 (20.7 to 100.0 %) | 1 of 3 |", out.getvalue())
+            self.assertIn("some formats missing: b", out.getvalue())
             self.assertIn("triangles_lost", out.getvalue())
 
 
