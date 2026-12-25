@@ -42,8 +42,30 @@ namespace TetEnvelopeMesher
             }
             if (!(error <= 0.05)) fails.Add("volume");
             double far = Farthest(border, solid) / solid.GetBounds().DiagonalLength; if (!(far <= 0.02)) fails.Add("part of the input lost");
+            // stricter, for the runs after gate 3: the parts and hollow spaces of the solid, also where the input crosses itself (against its exact union)
+            string strict = "not compared";
+            if (closed) {
+                sw.Restart(); double size = solid.GetBounds().DiagonalLength;
+                if (TetMeshFidelity.ResolveCancellable(solid, () => sw.Elapsed.TotalSeconds > 60, out DMesh3 union) && union != null && union.TriangleCount > 0) {
+                    var (n0, h0) = Shells(union, size); var (n1, h1) = Shells(border, size); var (n2, h2) = Shells(solid, size); strict = $"parts {n1} of {n0}, hollows {h1} of {h0} (input {n2}, {h2})";
+                    // (a hollow that touches the outside along a line is one shell in the union and two in the input: both counts are right)
+                    if ((n0 != n1 || h0 != h1) && (n2 != n1 || h2 != h1)) strict = "WRONG " + strict;
+                }
+            }
             solved = fails.Count == 0;
-            return $"{(solved ? "SOLVED" : "NOT SOLVED")} tets {result.Tets.Count}, volume error {100 * error:F2} % {how}, topology {fid.Topology}, angles: worst {worst:F2}, 1st percentile {p1:F2}, median {q.MinDihedral.Median:F1}, input at most {100 * far:F2} % away{(closed ? "" : ", input open")}{(cavities.Count > 0 ? $", {cavities.Count} hollow spaces" : "")}{(fails.Count > 0 ? "; " + string.Join(", ", fails) : "")}";
+            return $"{(solved ? "SOLVED" : "NOT SOLVED")} strict: {strict}; tets {result.Tets.Count}, volume error {100 * error:F2} % {how}, topology {fid.Topology}, angles: worst {worst:F2}, 1st percentile {p1:F2}, median {q.MinDihedral.Median:F1}, input at most {100 * far:F2} % away{(closed ? "" : ", input open")}{(cavities.Count > 0 ? $", {cavities.Count} hollow spaces" : "")}{(fails.Count > 0 ? "; " + string.Join(", ", fails) : "")}";
+        }
+        // outer and inner shells, without those smaller than 1 % of the diagonal (they may lie within the envelope)
+        static (int Parts, int Hollows) Shells(DMesh3 m, double diagonal)
+        {
+            var cc = new MeshConnectedComponents(m); cc.FindConnectedT(); int parts = 0, hollows = 0;
+            foreach (var c in cc) {
+                double v = 0; var b = AxisAlignedBox3d.Empty; Vector3d p = Vector3d.Zero, q = p, r = p; m.GetTriVertices(c.Indices[0], ref p, ref q, ref r); Vector3d o = p;
+                foreach (int t in c.Indices) { m.GetTriVertices(t, ref p, ref q, ref r); v += (p - o).Dot((q - o).Cross(r - o)); b.Contain(p); b.Contain(q); b.Contain(r); }
+                if (b.DiagonalLength < 0.01 * diagonal) continue;
+                if (v > 0) parts++; else if (v < 0) hollows++;
+            }
+            return (parts, hollows);
         }
         // the farthest point of the input from the solid (0 inside it), over points spaced 0.25 % of the diagonal apart or closer
         static double Farthest(DMesh3 border, DMesh3 input)

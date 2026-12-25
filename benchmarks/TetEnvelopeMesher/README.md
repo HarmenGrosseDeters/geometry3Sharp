@@ -27,7 +27,8 @@ stays in an envelope. Written from the paper; no code of the published program (
 2. **Background.** Delaunay tets of the surface points and a grid.
 3. **Insertion by edge splits only.** The edges that a triangle's plane cuts, in the tets the triangle passes *through*, are split one after the other, the longest first.
    Every new edge ends on the plane, so no table of subdivisions is needed and the mesh cannot get gaps. Touching does not count as passing through: an earlier prototype
-   counted it, had to refuse triangles for it, and leaked there.
+   counted it, had to refuse triangles for it, and leaked there. Where a tet that is flat up to rounding would turn over, the cuts through it move along their
+   edges by less than 0.0005 envelopes off the plane.
 4. **Labels.** Tets clearly off the surface take the side of the winding number. Slivers at the surface take the side of a neighbour, across the largest face that no
    triangle covers first, so that a pinhole does not let the inside leak out.
 5. **Border repair.** Where the border is not a surface (crossing parts), a tube of 0.2 envelopes around the place becomes inside.
@@ -61,11 +62,13 @@ Ten models cannot tell the success rates of the first three apart. What they sho
 
 Known shapes: cube, hollow box (volume 0.875, one hollow) and cube with an antenna are exact; plate 1 x 1 x 0.003: 27,487 tets, 0.6 % volume error. A result without the antenna is rejected.
 
+The judge of that comparison does not compare the topology of inputs that cross themselves. The `strict:` part of its output does (parts and hollow spaces against the exact
+union or the input's own count). By it the default is wrong on one of the ten (92417: two parts joined, a hollow space lost), this method on none of the closed ones.
+
 ## Limits
 
 - No success rate yet: ten fresh models only. The default solves 86 to 89 of 100, so 100 fresh models are the next test.
 - Slower than the default on eight of the ten. Most of the time goes into the envelope questions of the improvement, on large inputs into the simplification.
-  Many open edges are slow too (`InsertRims` looks at every tet for each of them).
 - Walls about as thin as the envelope lose volume (83852: 4.81 % at 0.1 % of the diagonal; with an envelope of 0.05 % it is 0.89 %, checked by volumes, with 56,300 tets).
 - Smallest angles of 7 to 14 degrees; the default stops at 10.
 - Parts that cross are united; gaps narrower than the envelope may close when the tets there cannot be made good otherwise.

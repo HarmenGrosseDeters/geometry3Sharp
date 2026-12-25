@@ -16,7 +16,7 @@ namespace TetEnvelopeMesher
     {
         readonly TetComplex M; readonly DMesh3 S; readonly int[] sv;      // surface vertex -> mesh vertex
         public double Delta, MinVol6; public Action<string> Log;
-        public int Inserted, Refused, Degenerate, EdgeSplits, RimSplits;
+        int refusedAt; public int Moved, Inserted, Refused, Degenerate, EdgeSplits, RimSplits;
         public List<int> NeverInserted = new List<int>();
 
         // sets of triangles that cover a face: 0 is the empty set
@@ -137,6 +137,17 @@ namespace TetEnvelopeMesher
             var touched = new HashSet<int>(through); touched.UnionWith(flush);
             List<int> made = Split(splits, out int firstNew);
             if (made == null) { splits.Reverse(); made = Split(splits, out firstNew); }
+            // a tet that is flat up to rounding (points on one face of the surface) can turn over by the rounding of the new points: the cuts through it are moved along their edges,
+            // by less than half of Delta off the plane, until the rounding is kind
+            for (int k = 0; made == null && k < 60; ++k) {
+                for (int i = 0; i < splits.Count; ++i) {
+                    var (p, q, at) = splits[i]; if (!M.Has(refusedAt, p) || !M.Has(refusedAt, q)) continue;
+                    double slope = Math.Abs(N.Dot(M.P[q] - M.P[p])), part = (((k * 7919L + i) * 2654435761L) & 0xffff) / 65536.0 - 0.5;
+                    Vector3d moved = cut(p, q) + (part * Delta / slope) * (M.P[q] - M.P[p]);
+                    if (slope > 2 * Delta) splits[i] = (p, q, moved);
+                }
+                made = Split(splits, out firstNew); if (made != null) Moved++;
+            }
             if (made == null) return false;
             EdgeSplits += splits.Count;
             for (int v = firstNew; v < M.NV; ++v) { if (v >= sideStamp.Length) { Array.Resize(ref sideStamp, M.P.Length); Array.Resize(ref side, M.P.Length); } sideStamp[v] = stamp; side[v] = 0; }
@@ -192,7 +203,7 @@ namespace TetEnvelopeMesher
                 foreach (var part in parts) {
                     Vector3d a = pos(part.v[0]), b = pos(part.v[1]), c = pos(part.v[2]), d = pos(part.v[3]);
                     int o3 = ExactPredicates.Orient3d(a, b, c, d);
-                    if (o3 <= 0 || !(TetComplex.Vol6(a, b, c, d) > MinVol6)) { Log?.Invoke($"    split refused: orientation {o3}, 6 volume {TetComplex.Vol6(a, b, c, d):G3} of {M.Vol6(t):G3}, corners {string.Join(" ", part.v)} of {M.V[4 * t]} {M.V[4 * t + 1]} {M.V[4 * t + 2]} {M.V[4 * t + 3]}, edges {a.Distance(b):G3} {a.Distance(c):G3} {a.Distance(d):G3} {b.Distance(c):G3} {b.Distance(d):G3} {c.Distance(d):G3}"); return null; }
+                    if (o3 <= 0 || !(TetComplex.Vol6(a, b, c, d) > MinVol6)) { Log?.Invoke($"    split refused: orientation {o3}, 6 volume {TetComplex.Vol6(a, b, c, d):G3} of {M.Vol6(t):G3}, corners {string.Join(" ", part.v)} of {M.V[4 * t]} {M.V[4 * t + 1]} {M.V[4 * t + 2]} {M.V[4 * t + 3]}, edges {a.Distance(b):G3} {a.Distance(c):G3} {a.Distance(d):G3} {b.Distance(c):G3} {b.Distance(d):G3} {c.Distance(d):G3}"); refusedAt = t; return null; }
                     result.Add((part.v, part.tag, M.Label[t]));
                 }
             }
@@ -235,6 +246,12 @@ namespace TetEnvelopeMesher
         /// </summary>
         public void InsertRims()
         {
+            // the tets with a face that covers a triangle at an open edge
+            var open = new HashSet<int>(); foreach (int e in S.EdgeIndices()) if (S.GetEdgeT(e).b < 0) open.Add(S.GetEdgeT(e).a);
+            if (open.Count == 0) return;
+            var at_tri = open.ToDictionary(t => t, t => new List<int>());
+            void index(int t) { for (int f = 0; f < 4; ++f) foreach (int tri in TagSets[M.Tag[4 * t + f]]) if (at_tri.TryGetValue(tri, out var l) && (l.Count == 0 || l[l.Count - 1] != t)) l.Add(t); }
+            for (int t = 0; t < M.NT; ++t) if (M.Alive(t)) index(t);
             foreach (int eid in S.EdgeIndices().ToList()) {
                 if (S.GetEdgeT(eid).b >= 0) continue;
                 Index2i ev = S.GetEdgeV(eid); int tri = S.GetEdgeT(eid).a; Index3i st = S.GetTriangle(tri);
@@ -245,7 +262,7 @@ namespace TetEnvelopeMesher
                 double off(int v) { if (v == p0 || v == p1) return 0; Vector2d w = flat(M.P[v]) - a; double s = dir.x * w.y - dir.y * w.x; return Math.Abs(s) < Delta ? 0 : s; }
                 double along(int v) { Vector2d w = flat(M.P[v]) - a; return dir.x * w.x + dir.y * w.y; }
                 var cuts = new Dictionary<(int, int), Vector3d>();
-                for (int t = 0; t < M.NT; ++t) {
+                foreach (int t in at_tri[tri]) {
                     if (!M.Alive(t)) continue;
                     for (int f = 0; f < 4; ++f) {
                         if (Array.IndexOf(TagSets[M.Tag[4 * t + f]], tri) < 0) continue;
@@ -260,7 +277,8 @@ namespace TetEnvelopeMesher
                 }
                 if (cuts.Count == 0) continue;
                 var list = cuts.Select(c => (c.Key.Item1, c.Key.Item2, c.Value)).OrderByDescending(c => M.P[c.Item1].DistanceSquared(M.P[c.Item2])).ThenBy(c => c.Item1).ThenBy(c => c.Item2).ToList();
-                if (Split(list, out _) != null) RimSplits += list.Count;
+                List<int> made = Split(list, out _); if (made == null) continue;
+                RimSplits += list.Count; foreach (int t in made) index(t);
             }
         }
 

@@ -35,7 +35,7 @@ namespace TetEnvelopeMesher
             ins.InsertRims();
             NeverInserted = ins.NeverInserted.Count;
             int tracked = ins.DropFins();
-            step($"inserted {ins.Inserted}, refused at first {ins.Refused}, never {NeverInserted}, degenerate {ins.Degenerate}; edge splits {ins.EdgeSplits}, at rims {ins.RimSplits}; {M.Count} tets, {tracked} covering faces");
+            step($"inserted {ins.Inserted}, cuts moved for {ins.Moved}, refused at first {ins.Refused}, never {NeverInserted}, degenerate {ins.Degenerate}; edge splits {ins.EdgeSplits}, at rims {ins.RimSplits}; {M.Count} tets, {tracked} covering faces");
             label();
             if (Improve) improve();
             return extract();
