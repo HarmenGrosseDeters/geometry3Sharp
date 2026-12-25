@@ -307,6 +307,13 @@ namespace gs
             return sideOf;
         }
 
+        /// <summary> (internal) the cells of a level that are tested before its kept cells are compared with the limit again </summary>
+        const int SparseTestSegment = 1 << 20;
+        /// <summary> (tests) a smaller segment on this thread (0: the default) </summary>
+        [ThreadStatic] internal static int SparseTestSegmentForTests;
+        /// <summary> (tests) the cells of all levels that the last sparse grid tested </summary>
+        internal long SparseCellsTested;
+
         // The sparse grid of the dense grid (origin, h, nx, ny, nz) of the offset d, nodes valued as the dense path (cap = |d| + 2 h)
         SparseBand build_sparse_band(DMeshAABBTree3 tree, double d, double h, Vector3d origin, int nx, int ny, int nz, double cap, long storedLimit)
         {
@@ -328,6 +335,7 @@ namespace gs
             int K = 0;
             while ((1L << K) < Math.Max(ncx, Math.Max(ncy, ncz))) ++K;
             double capFinest = maxStored;
+            SparseCellsTested = 0;
 
             // levels K .. 0: cells of 2^k fine cells per side, as packed (I, J, L)
             long[] cur = { pack(0, 0, 0) };
@@ -337,24 +345,32 @@ namespace gs
                 if (CancelF()) { band.Cancelled = true; return band; }
                 double side = h * (double)(1L << k);
                 double R = 0.5 * Math.Sqrt(3) * side + slack;
-                bool[] pass = new bool[curCount];
+                // in segments: a level over the limit is refused as soon as its kept cells are (the finest level of a band far too
+                // large has many times the cells of the limit; the same verdict as testing all of them first)
+                bool[] pass = new bool[Math.Min(curCount, SparseTestSegmentForTests > 0 ? SparseTestSegmentForTests : SparseTestSegment)];
                 long[] src = cur; int shift = k;
-                blocks(curCount, (a, b) => {
-                    for (int q = a; q < b; ++q) {
-                        long key = src[q];
-                        double cx = origin.x + h * (((double)unpackI(key) * (1L << shift)) + 0.5 * (1L << shift));
-                        double cy = origin.y + h * (((double)unpackJ(key) * (1L << shift)) + 0.5 * (1L << shift));
-                        double cz = origin.z + h * (((double)unpackL(key) * (1L << shift)) + 0.5 * (1L << shift));
-                        double dsq;
-                        int t = tree.FindNearestTriangle(new Vector3d(cx, cy, cz), out dsq, cap + R);
-                        double u = (t == DMesh3.InvalidID) ? cap + R : Math.Min(Math.Sqrt(dsq), cap + R);
-                        pass[q] = Math.Abs(u - ad) <= R;
-                    }
-                });
-                if (kept == null || kept.Length < curCount) kept = new long[curCount];
+                int room = (int)Math.Min(curCount, (long)capFinest + pass.Length);
+                if (kept == null || kept.Length < room) kept = new long[room];
                 keptCount = 0;
-                for (int q = 0; q < curCount; ++q)
-                    if (pass[q]) kept[keptCount++] = cur[q];
+                for (int from = 0; from < curCount && keptCount <= capFinest; from += pass.Length) {
+                    if (from > 0 && CancelF()) { band.Cancelled = true; return band; }
+                    int first = from, m = Math.Min(pass.Length, curCount - from);
+                    blocks(m, (a, b) => {
+                        for (int q = a; q < b; ++q) {
+                            long key = src[first + q];
+                            double cx = origin.x + h * (((double)unpackI(key) * (1L << shift)) + 0.5 * (1L << shift));
+                            double cy = origin.y + h * (((double)unpackJ(key) * (1L << shift)) + 0.5 * (1L << shift));
+                            double cz = origin.z + h * (((double)unpackL(key) * (1L << shift)) + 0.5 * (1L << shift));
+                            double dsq;
+                            int t = tree.FindNearestTriangle(new Vector3d(cx, cy, cz), out dsq, cap + R);
+                            double u = (t == DMesh3.InvalidID) ? cap + R : Math.Min(Math.Sqrt(dsq), cap + R);
+                            pass[q] = Math.Abs(u - ad) <= R;
+                        }
+                    });
+                    SparseCellsTested += m;
+                    for (int q = 0; q < m; ++q)
+                        if (pass[q]) kept[keptCount++] = src[first + q];
+                }
                 // memory guard only: no level may keep more cells than the stored nodes allowed. The finest level is an exact refusal (every kept cell has a node of its own,
                 // so the stored nodes are at least the kept cells); a coarser level is no bound on the stored nodes, so a level above the limit is refused too
                 // (12^3 scattered small cubes keep more cells at a coarse level than the finest needs nodes: a tighter rule per level refused a case that fits)
