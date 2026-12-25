@@ -395,5 +395,21 @@ namespace geometry3Sharp.Tests
                 Directory.Delete(dir, true);
             }
         }
+
+        [Theory]
+        [InlineData(257, IOCode.Ok)]                    // the deepest node has depth 256
+        [InlineData(258, IOCode.FileParsingError)]      // one level deeper: refused, so that the recursion stays bounded
+        public void NodeChain_IsReadUpToTheDepthLimit(int count, IOCode expected)
+        {
+            var nodes = new System.Text.StringBuilder();
+            for (int i = 0; i < count; ++i)
+                nodes.Append(i == 0 ? "" : ",").Append(i + 1 < count ? "{\"children\":[" + (i + 1) + "]}" : "{\"mesh\":0}");
+            // CountGlb's triangle, its one node replaced by the chain
+            Split(CountGlb("\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\""), out string json, out byte[] bin);
+            Assert.Contains("\"nodes\":[{\"mesh\":0}]", json);
+            string chain = json.Replace("\"nodes\":[{\"mesh\":0}]", "\"nodes\":[" + nodes + "]");
+            IOReadResult r = new GLTFReader().Read(new MemoryStream(Pack(chain, bin)), ReadOptions.Defaults, new DMesh3Builder());
+            Assert.Equal(expected, r.code);
+        }
     }
 }
