@@ -107,15 +107,31 @@ namespace geometry3Sharp.Tests
             Assert.Equal(TetMeshFidelity.TopologyResult.Same, f.SolidTopology); AssertShape(f.InputShape, 2, 1, 0);
 
             TetMeshFidelity g = Tets(Together(Box(0, 0, 0, 20, 20, 20), Box(20, 20, 0, 40, 40, 20))).Fidelity;
-            Assert.Equal(TetMeshFidelity.TopologyResult.NotComparable, g.SolidTopology); Assert.Contains("touches itself", g.ShapeNote); Assert.Equal(1, g.ResultShape.Value.Parts); Assert.Equal(2, g.InputShape.Value.Parts);
+            Assert.Equal(TetMeshFidelity.TopologyResult.NotComparable, g.SolidTopology); Assert.Contains("touch each other", g.ShapeNote); Assert.Equal(1, g.ResultShape.Value.Parts); Assert.Equal(2, g.InputShape.Value.Parts);
+        }
+
+        // a body that stands on another one: no common vertex, and the exact solid keeps two shells. Joined is right; across a gap it is not
+        [Theory]
+        [InlineData(1e-12, false)]
+        [InlineData(0.001, false)]
+        [InlineData(0.1, true)]
+        public void BodiesInContact_MayBeJoined(double gap, bool differs)
+        {
+            DMesh3 input = Together(Box(0, 0, 0, 40, 40, 10), Box(5, 5, -5, 12, 12, 5), Box(20, 20, 10 + gap, 30, 30, 20));
+            TetMeshFidelity f = Tets(input, t => t.RequireSameTopology = false).Fidelity;
+            Assert.Equal(1, f.ResultShape.Value.Parts); Assert.Equal(2, f.InputShape.Value.Parts);
+            Assert.Equal(differs ? TetMeshFidelity.TopologyResult.Different : TetMeshFidelity.TopologyResult.NotComparable, f.SolidTopology);
+            Assert.Contains(differs ? "1 parts instead of 2" : "touch each other", f.ShapeNote);
         }
 
         [Fact]
         public void RequireSameSolid_Refuses_AndPassesWhatAFinerTryKeeps()
         {
-            MeshTetrahedralization t = Tets(Together(Plate(0.05), Bar), x => x.RequireSameSolid = true);
+            MeshTetrahedralization t = Tets(Together(Plate(0.8), Bar), x => { x.RequireSameSolid = true; x.FidelityRetries = 0; });
             Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, t.Status); Assert.Contains("0 through holes instead of 1 (RequireSameSolid)", t.Error); Assert.NotNull(t.Result);
-            MeshTetrahedralization finer = Tets(Together(Plate(0.8), Bar), x => x.RequireSameSolid = true);
+            void coarse(MeshTetrahedralization x) { x.RelativeAlpha = 40; x.RelativeOffset = 1000; x.FidelityRetries = 1; }
+            Assert.Equal(TetMeshFidelity.TopologyResult.Different, Tets(Together(Plate(2), Bar), coarse).Fidelity.SolidTopology);
+            MeshTetrahedralization finer = Tets(Together(Plate(2), Bar), x => { coarse(x); x.RequireSameSolid = true; });
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, finer.Status); Assert.Equal(TetMeshFidelity.TopologyResult.Same, finer.Fidelity.SolidTopology); Assert.True(finer.Counts["fidelity_retries"] > 0);
         }
 

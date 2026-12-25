@@ -18,7 +18,7 @@ namespace gs
         /// <summary>
         /// do the tets have the parts, through holes and hollow spaces of the input's solid (where the winding number is not 0). The same as Topology for an input whose faces do not cross; where they do, or where
         /// Topology is NotComparable for another reason, both are counted on the solid that an exact boolean gives (InputShape, ResultShape). NotComparable: not checked, or it could not be (ShapeNote says why).
-        /// Not counted: pieces and hollow spaces smaller than 1 % of the input's diagonal, pieces thinner than 0.01 % of it, hollow spaces thinner than 0.2 %. Parts that touch may be joined
+        /// Not counted: pieces and hollow spaces smaller than 1 % of the input's diagonal, pieces thinner than 0.01 % of it, hollow spaces thinner than 0.2 %. Parts that touch (closer than 0.01 %) may be joined
         /// </summary>
         public TopologyResult SolidTopology { get; private set; }
         /// <summary> the counts behind SolidTopology for the solid of the input and for the tets; null if nothing was counted (the input's faces do not cross, or it could not be checked) </summary>
@@ -52,15 +52,15 @@ namespace gs
             double size = input.GetBounds().DiagonalLength;
             Shells want = count_shells(solid, size), got = count_shells(boundary, size);
             InputShape = want.Counted(); ResultShape = got.Counted();
-            // where the solid touches itself in an edge or a point, both readings are right: parts that touch are one or several, and a hollow space that touches the outside is one or none
-            bool touches = touches_itself(solid); int joinable = 0, apart = 0, opened = 0;
-            if (touches) { Shells raw = count_shells(input, size); joinable = touching_parts(solid); apart = Math.Max(0, raw.Parts - want.Parts); opened = Math.Max(0, raw.Hollows - want.Hollows); }
+            // where the solid touches itself, both readings are right: parts that touch are one or several, and a hollow space that touches the outside is one or none
+            int joinable = touching_parts(solid, ThinPart * size), apart = 0, opened = 0; bool touches = joinable > 0 || touches_itself(solid);
+            if (touches) { Shells raw = count_shells(input, size); apart = Math.Max(0, raw.Parts - want.Parts); opened = Math.Max(0, raw.Hollows - want.Hollows); }
             var differs = new List<string>();
             if (got.Parts < want.Parts - joinable || got.Parts > want.Parts + want.ThinParts + apart) differs.Add(got.Parts + " parts instead of " + want.Parts);
             if (!hollowsFilled && (got.Hollows < want.Hollows || got.Hollows > want.Hollows + want.ThinHollows + opened)) differs.Add(got.Hollows + " hollow spaces instead of " + want.Hollows);
             if (!touches && got.Holes != want.Holes && !(hollowsFilled && want.HollowHoles != 0 && got.Holes == want.Holes - want.HollowHoles)) differs.Add(got.Holes + " through holes instead of " + want.Holes);
             if (differs.Count > 0) { SolidTopology = TopologyResult.Different; ShapeNote = string.Join(", ", differs); return true; }
-            if (touches) return unknown("the solid of the input touches itself in an edge or a point, its through holes were not compared");
+            if (touches) return unknown("parts of the input touch each other or themselves: its through holes were not compared");
             SolidTopology = TopologyResult.Same; return true;
         }
 
@@ -116,22 +116,27 @@ namespace gs
             foreach (int v in m.VertexIndices()) if (m.GetVtxTriangleCount(v) > 0 && (!at.Add(m.GetVertex(v) + Vector3d.Zero) || m.IsBowtieVertex(v))) return true;
             return false;
         }
-        // how many parts fewer there are if those that touch in a vertex count as one
-        static int touching_parts(DMesh3 m)
+        // how many parts fewer there are if those closer than within count as one: bodies that lie on each other keep their own shells in an exact solid (contact on a face, or a gap of rounding), and
+        // a tet mesh that joins them is right as well
+        internal static int touching_parts(DMesh3 m, double within)
         {
-            var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); var up = new int[parts.Count]; for (int i = 0; i < up.Length; ++i) up[i] = i;
+            var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); if (parts.Count < 2) return 0;
+            var up = new int[parts.Count]; var boxes = new AxisAlignedBox3d[parts.Count]; var trees = new DMeshAABBTree3[parts.Count]; var outer = new bool[parts.Count];
             int root(int i) { while (up[i] != i) i = up[i] = up[up[i]]; return i; }
-            var at = new Dictionary<Vector3d, int>(); int joined = 0;
-            for (int c = 0; c < parts.Count; ++c) {
-                if (measure_shell(m, parts[c].Indices).Volume <= 0) continue;
-                foreach (int t in parts[c].Indices) {
-                    Index3i tv = m.GetTriangle(t);
-                    for (int k = 0; k < 3; ++k) {
-                        Vector3d p = m.GetVertex(tv[k]) + Vector3d.Zero;
-                        if (!at.TryGetValue(p, out int other)) { at[p] = c; continue; }
-                        int a = root(c), b = root(other); if (a != b) { up[a] = b; ++joined; }
-                    }
-                }
+            for (int i = 0; i < parts.Count; ++i) {
+                up[i] = i; outer[i] = measure_shell(m, parts[i].Indices).Volume > 0; boxes[i] = AxisAlignedBox3d.Empty;
+                foreach (int t in parts[i].Indices) boxes[i].Contain(m.GetTriBounds(t));
+                boxes[i].Expand(within);
+            }
+            DMeshAABBTree3 tree(int i) { return trees[i] = trees[i] ?? new DMeshAABBTree3(new DSubmesh3(m, parts[i].Indices).SubMesh, autoBuild: true); }
+            var order = new List<int>(); for (int i = 0; i < parts.Count; ++i) if (outer[i]) order.Add(i);
+            order.Sort((x, y) => boxes[x].Min.x != boxes[y].Min.x ? boxes[x].Min.x.CompareTo(boxes[y].Min.x) : x.CompareTo(y));
+            int joined = 0;
+            for (int i = 0; i < order.Count; ++i) for (int j = i + 1; j < order.Count && boxes[order[j]].Min.x <= boxes[order[i]].Max.x; ++j) {
+                int p = order[i], q = order[j], a = root(p), b = root(q);
+                if (a == b || !boxes[p].Intersects(boxes[q])) continue;
+                tree(p).FindNearestTriangles(tree(q), null, out double d, 2 * within);       // (none: 2 * within)
+                if (d <= within) { up[a] = b; ++joined; }
             }
             return joined;
         }
