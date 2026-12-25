@@ -31,13 +31,34 @@ namespace gs
         /// <summary>
         /// Limit on the work of RefineMissingSurface, in contoured cells: the finer cells that hold a part of the surface, over all rounds, and a share of the result's size for each
         /// round. A round that would exceed it is not contoured: the result is that of the rounds before, with what is still missing reported (SurfaceComplete) and RefineRejectReason
-        /// "work limit". The default takes about 10 s on a 4-core machine at the default BandTolerance; a tighter one makes the certificate of each cell far more costly (a
-        /// tolerance of a two-hundredth of the cell: 2 minutes on a plain box), so lower the limit to bound the time. It counts work, not time, so the same input gives the same result everywhere.
+        /// "work limit". The default takes about 10 s on a 4-core machine at the default BandTolerance. A tighter one makes the certificate and the check of
+        /// each cell far more costly: their work is counted beside the cells and has a limit of about the same time, so the repair takes at most about twice as long, and at a tight
+        /// tolerance it may stop with fewer rounds (raise the limit for more). It counts work, not time, so the same input gives the same result everywhere.
         /// It counts from 0 again for each grid that Compute() tries (another grid shift far from the origin, FallbackToFinerCell, AllowCoarserCell). 0 or less: no limit
         /// </summary>
         public long MaxMissingRefineCells = 300000;
         long missingRefineCells;      // spent, of the grid in work
         internal long MissingRefineCells { get { return missingRefineCells; } }
+        // The time of a round is that of its cells at a usual tolerance. A tight one makes the certificate ask thousands of distances for each cell and the check split its patches further, so
+        // the repair counts these too, beside the cells: as many distances, and patches, as take about as long as a cell. This count may get as high as that of the cells
+        // (at the default tolerance it gets to about a twentieth of it), so the repair takes at most about twice the time the limit on the cells allows
+        internal const int DistancesPerCell = 128, DistancesPerPatch = 4;
+        internal BandWork missingWork;         // what is left of it, in distances (null: no limit)
+        internal long MissingWorkLeft { get { return missingWork != null ? missingWork.Left : long.MaxValue; } }
+        internal long MissingWorkForTests = -1;      // (tests) from 0 on: this much, whatever the limit on the cells is
+        BandWork new_missing_work()
+        {
+            if (MissingWorkForTests >= 0) return new BandWork { Left = MissingWorkForTests };
+            return MaxMissingRefineCells > 0 && MaxMissingRefineCells < long.MaxValue / DistancesPerCell ? new BandWork { Left = MaxMissingRefineCells * DistancesPerCell } : null;
+        }
+        // the check of a repaired result: it has the patches that are left, and one for each first one; above that it proves less (MaxCoverPatches), and no further round starts
+        internal Cover cover_again(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double near, Func<Vector3d, bool> nearby)
+        {
+            if (missingWork == null) return cover_offset(input, tree, result, d, h, near, UseParallel, CancelF, nearby);
+            Cover cover = cover_offset(input, tree, result, d, h, near, UseParallel, CancelF, nearby, mostPatches: Math.Min(MaxCoverPatches, missingWork.Left / DistancesPerPatch));
+            missingWork.Left -= DistancesPerPatch * (cover.Patches + cover.ThinPatches);
+            return cover;
+        }
         // cells of the finer grid that take the time of a round for each triangle of the result, whose mesh is copied, joined and checked
         const int TrianglesPerCell = 16;
         // Cells half as large: a surface crosses about 4 times as many of them (4.3 to 6.4 times in the rounds of 5 real models: a new round also has the cells of what was missing), but a
@@ -46,7 +67,7 @@ namespace gs
         const int ExpectedGrowth = 3, ForecastSample = 16, LeastSample = 64;
         internal bool ForeseeWork = true;                       // (tests) false: always search
         internal int RoundsForeseen { get; private set; }       // rounds given up without a search
-        bool over_work_limit(long cells) { return MaxMissingRefineCells > 0 && missingRefineCells + cells > MaxMissingRefineCells; }
+        bool over_work_limit(long cells) { return MaxMissingRefineCells > 0 && (missingRefineCells + cells > MaxMissingRefineCells || (missingWork != null && missingWork.Left <= 0)); }
         static bool at_limit(string reason) { return reason == "node limit" || reason == "work limit"; }
         bool RepairsMissing { get { return CheckMissingSurface && RefineMissingSurface; } }
         /// <summary> with CheckMissingSurface: the patches tested (0: not tested) </summary>
@@ -102,7 +123,7 @@ namespace gs
             public List<Vector3d> Missing = new List<Vector3d>();
             public double Largest, Bound;       // the largest distance of a point known to be missing; every point of the offset surface is within Bound of the result
             public List<Vector3d> Open = new List<Vector3d>();
-            public long Patches;
+            public long Patches, ThinPatches;
             public int CappedBlocks;            // searched after MaxCoverPatches were used
             public List<ThinPatch> Thin = new List<ThinPatch>();        // points of parts thinner than MissingMinDepth that are not in this result
             // a lower bound, or (the farthest part still missing) about the same with fewer patches left
@@ -130,6 +151,7 @@ namespace gs
             public long Patches;
             public readonly List<ThinPatch> Thin = new List<ThinPatch>();
             long thinPatches;
+            public long ThinPatches { get { return thinPatches; } }
             public Func<Vector3d, bool> Nearby;      // (if set: only the patches there are searched, the others are known to be covered)
             public bool Cancelled;
             readonly long limit;
@@ -387,10 +409,13 @@ namespace gs
             foreach (PatchSearch s in done) {
                 if (s == null) { all.Bound = double.PositiveInfinity; continue; }      // (cancelled)
                 all.Missing.AddRange(s.Missing); all.Largest = Math.Max(all.Largest, s.Largest); all.Bound = Math.Max(all.Bound, s.Bound);
-                all.Open.AddRange(s.Open); all.Patches += s.Patches; all.Thin.AddRange(s.Thin);
+                all.Open.AddRange(s.Open); all.Patches += s.Patches; all.ThinPatches += s.ThinPatches; all.Thin.AddRange(s.Thin);
             }
+            CoverPatchesForTests += all.Patches + all.ThinPatches;
             return all;
         }
+        /// <summary> (tests) the patches that cover_offset tested, called on this thread, since it was last reset </summary>
+        [ThreadStatic] internal static long CoverPatchesForTests;
 
         static int turns_of(int blocks) { return Math.Max(1, Math.Min(MostTurns, blocks / LeastBlocksPerTurn)); }
 
@@ -671,7 +696,7 @@ namespace gs
                     foreach (Vector3i c in from.Misfit) if (c.x >= 0 && c.y >= 0 && c.z >= 0) newCells.Add(c);
                     RefineRejectReason = ""; bad.Clear(); dev2 = 0; unc2 = 0;
                     joined = refine_local(from, origin, h, tree, input, first, newCells, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
-                    if (CancelF()) return null;
+                    if (CancelF() || at_limit(RefineRejectReason)) return null;
                 }
                 if (joined != null) { free2 = true; ++ReusedRounds; }
                 else {      // (the parts do not fit, or a triangle is flat: as without the round before)
@@ -701,7 +726,8 @@ namespace gs
             string reject = refined_reject_reason(dc, first, second, SelfIntersectionFree);
             if (reject != "") { RefineRejectReason = reject; return null; }
             var badTids = new List<int>();
-            dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, badTids, ExtraCertifyDepth, CancelF, round.Dev = new double[second.MaxTriangleID]);
+            dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, badTids, ExtraCertifyDepth, CancelF, round.Dev = new double[second.MaxTriangleID], 0, missingWork);
+            if (missingWork != null && missingWork.Over) { RefineRejectReason = "work limit"; return null; }
             round.Bad = badTids; round.Mesh = second; round.Free = dc.SelfIntersectionFree;
             add_corners(second, badTids, bad);
             next_cells(bad, origin, h, badCells);

@@ -889,7 +889,7 @@ namespace gs
                 if (CancelF()) return fail(Status.Cancelled);
                 phase("missing");
                 beforeCover = cover;
-                bool repairing = false; missingRefineCells = 0;
+                bool repairing = false; missingRefineCells = 0; missingWork = new_missing_work();
                 if (RepairsMissing && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
                     repairing = cover.Bound > near;
                     var badCells = new List<Vector3i>();
@@ -908,7 +908,7 @@ namespace gs
                             if (RefineRejectReason == "bound not lower" && again.Add(badCells, F, rejectedUnc, rejectedDev)) F /= 2;
                             continue;
                         }
-                        Cover left = cover_offset(mesh, tree, refined, d, h, near, UseParallel, CancelF, nearby);
+                        Cover left = cover_again(mesh, tree, refined, d, h, near, nearby);
                         if (CancelF()) break;
                         if (!left.BetterThan(cover, h)) { RefineRejectReason = "not less missing"; continue; }
                         result = refined; cover = left; region = region2; dev = dev2; unc = unc2;
@@ -1236,6 +1236,7 @@ namespace gs
             public double FailedDev = double.NegativeInfinity;
             /// <summary> (the tightening) a sub-triangle whose bound is at most this cannot change the largest one: it is not split </summary>
             public double Floor = double.NegativeInfinity;
+            public long Evals;      // the distances asked, since it was last set to 0
             public ExtraCertCollector Collector;
             public bool HasEvalBudget;
             public long EvalsRemaining;
@@ -1313,9 +1314,13 @@ namespace gs
             return (tris.Length == 0) ? 0 : Math.Sqrt(2.3094 * area / tris.Length);
         }
 
+        // The distances band_deviation may still ask. Which triangles are done when it runs out depends on the threads, but whether it does not: the count is the same for any number of
+        // them (of the tightening, whose batches are larger with more cores, only the triangles that one thread would tighten count)
+        internal sealed class BandWork { public long Left; public bool Over; }
+
         // limitFor: surface is a part of a mesh of so many triangles, which holds all that can fail: the limit of the tightening is that of the whole mesh
         internal static double band_deviation(DMesh3 input, DMeshAABBTree3 tree, DMesh3 surface, double d, double tol, int maxDepth, bool parallel,
-            out int uncertified, List<int> badTriangles = null, int extraCertDepth = 0, Func<bool> cancelF = null, double[] perTriangle = null, int limitFor = 0)
+            out int uncertified, List<int> badTriangles = null, int extraCertDepth = 0, Func<bool> cancelF = null, double[] perTriangle = null, int limitFor = 0, BandWork work = null)
         {
             int[] tris = surface.TriangleIndices().ToArray();
             double[] dev = new double[tris.Length];
@@ -1324,6 +1329,7 @@ namespace gs
             int extra = (maxDepth >= 12 || extraCertDepth <= 0) ? 0 : Math.Min(extraCertDepth, 12 - maxDepth);
             bool closed = closed_and_finite(input);      // (always true in the library: Compute and CertifyBand refuse other inputs)
             bool cancelled = false;
+            long used = 0;
             double block = closed ? NearbyBlockEdges * mean_edge(surface, tris) : 0;
             var visitOrder = (block > 0) ? new DMeshAABBTree3.NearestOrder(tree) : null;
             Func<BandQueryState> newState = () => new BandQueryState(input, closed, (visitOrder != null) ? new NearbyTriangles(input, tree, visitOrder, block) : null);
@@ -1334,9 +1340,16 @@ namespace gs
                 Vector3d v0 = surface.GetVertex(t.a), v1 = surface.GetVertex(t.b), v2 = surface.GetVertex(t.c);
                 bool ok;
                 st.FailedDev = StopFailed ? 0 : double.NegativeInfinity;
+                st.Evals = 0;
                 dev[ti] = triangle_deviation(st, tree, v0, v1, v2, new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1),
                     d, tol, maxDepth, default(SignWitness), -2, out ok);
                 bad[ti] = !ok;
+                if (work != null && System.Threading.Interlocked.Add(ref used, st.Evals) > work.Left) cancelled = true;
+            };
+            Func<bool> over = () => {
+                if (work == null || used <= work.Left) return false;
+                work.Over = true; work.Left = 0;
+                return true;
             };
             // (each triangle's result is its own, so the order does not matter, except for the time)
             int[] byBlock = (visitOrder != null && visitOrder.Valid) ? NearbyTriangles.ByBlock(surface, tris, block) : null;
@@ -1347,7 +1360,7 @@ namespace gs
                 var st = newState();
                 for (int i = 0; i < tris.Length; ++i) inOrder(i, st);
             }
-            if (cancelled) {      // (not all triangles were measured: nothing is certified)
+            if (over() || cancelled) {      // (not all triangles were measured: nothing is certified)
                 uncertified = tris.Length;
                 return double.PositiveInfinity;
             }
@@ -1364,7 +1377,7 @@ namespace gs
                 if (bad[i]) uncertified++;
             }
             if (nan) return double.PositiveInfinity;
-            if (uncertified == 0) return m;
+            if (uncertified == 0) { if (work != null) work.Left -= used; return m; }
             // #3134 K4 Step 1 (acute-tip certificate looseness, AUROC 0.789; 8/8 Wave C1 defects had sampled error < tol):
             // when only a bounded count of triangles fail (<= 64 + tris/50), collect and continue only their depth-0 leaves
             // (where every leaf had centre <= tol) for up to `extra` more levels under the exact same proven stop rule (tighten = -2).
@@ -1424,6 +1437,8 @@ namespace gs
                             changed = true;
                         }
                     }
+                    used += MaxTotalExtraEvals - st.EvalsRemaining;
+                    if (over()) { uncertified = tris.Length; return double.PositiveInfinity; }
                     if (changed) {
                         keep();
                         m = 0; uncertified = 0;
@@ -1435,7 +1450,7 @@ namespace gs
                                 if (badTriangles != null) badTriangles.Add(tris[i]);
                             }
                         }
-                        if (uncertified == 0) return m;
+                        if (uncertified == 0) { if (work != null) work.Left -= used; return m; }
                     }
                 }
             }
@@ -1472,23 +1487,28 @@ namespace gs
                 if (pos >= cap) { unprocessed = dev[order[pos]]; break; }
                 int n = Math.Min(batch, Math.Min(order.Count - pos, cap - pos));
                 double[] t = new double[n];
+                long[] evals = new long[n];
                 int start = pos;
                 Action<int, BandQueryState> tightenOne = (k, st) => {
-                    st.Floor = floor;
+                    st.Floor = floor; st.Evals = 0;
                     int ti = order[start + k];
                     Index3i tr = surface.GetTriangle(tris[ti]);
                     bool ignored;
                     t[k] = triangle_deviation(st, tree, surface.GetVertex(tr.a), surface.GetVertex(tr.b), surface.GetVertex(tr.c),
                         new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1), d, tol, maxDepth, default(SignWitness), -1, out ignored);
+                    evals[k] = st.Evals;
                 };
                 if (parallel && n > 1) gParallel.ForRange(n, newState, tightenOne);
                 else { var st = newState(); for (int k = 0; k < n; ++k) tightenOne(k, st); }
                 for (int k = 0; k < n; ++k) {
+                    if (dev[order[start + k]] > tight) used += evals[k];
                     double tk = Math.Min(t[k], dev[order[start + k]]);
                     if (tk > tight) tight = tk;
                 }
                 pos += n;
+                if (over()) { uncertified = tris.Length; return double.PositiveInfinity; }
             }
+            if (work != null) work.Left -= used;
             m = Math.Max(nonBad, Math.Max(tight, unprocessed));
             // a failing triangle keeps BandDeviation above the tolerance (CertifyBand compares them): its tightened bound is at least about its centre's, which
             // is above it, up to rounding; raising a proven upper bound by an ulp is still one
@@ -1550,7 +1570,7 @@ namespace gs
                 if (st.EvalsRemaining <= 0) { st.BudgetExhausted = true; ok = false; return double.PositiveInfinity; }
                 st.EvalsRemaining--;
             }
-            BandEvaluationsForTests++;
+            BandEvaluationsForTests++; st.Evals++;
             // any finite point serves as the centre: the rounded barycentric centroid (falling back to box_of midpoints if non-finite)
             Vector3d p0 = l0.x * v0 + l0.y * v1 + l0.z * v2;
             Vector3d p1 = l1.x * v0 + l1.y * v1 + l1.z * v2;
