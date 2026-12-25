@@ -172,7 +172,6 @@ namespace gs
             int un = 0;
             int dups = 0;
             double maxSpread = 0;
-            bool exactDupOverMax = false;
 
             int gStart = 0;
             while (gStart < fc) {
@@ -223,8 +222,6 @@ namespace gs
                         }
                         uZMin[un] = zMin;
                         uZMax[un] = zMax;
-                        if (!exactDupOverMax && (ExactDiffExceeds(zMax, zRep, MaxError) || ExactDiffExceeds(zRep, zMin, MaxError)))
-                            exactDupOverMax = true;
                     }
                 }
                 ux[un] = gx;
@@ -476,13 +473,17 @@ namespace gs
             double maxMargin = 0;
             double maxRawUpperErr = 0;
             bool boundViolated = false;
-            bool anyDupOverMax = exactDupOverMax;
+            bool anyDupOverMax = false;
 
             // Inserted vertices (hull + interior) interpolate their representative height exactly; include their duplicate spread.
             for (int kv = 0; kv < kernel.VertexCount; ++kv) {
                 if (kv == kernel.Infinite) continue;
                 int u = state.KToU[kv];
-                if (u >= 0 && uHalfSpread[u] > maxRawUpperErr) maxRawUpperErr = uHalfSpread[u];
+                if (u < 0 || uHalfSpread[u] == 0) continue;
+                if (uHalfSpread[u] > maxRawUpperErr) maxRawUpperErr = uHalfSpread[u];
+                // (only here the surface passes through the representative height; elsewhere it can lie between the duplicates)
+                if (!anyDupOverMax && (ExactDiffExceeds(uZMax[u], uz[u], MaxError) || ExactDiffExceeds(uz[u], uZMin[u], MaxError)))
+                    anyDupOverMax = true;
             }
             try {
                 for (int t = 0; t < kernel.TriangleSlots; ++t) {
@@ -557,7 +558,7 @@ namespace gs
             if (!rawMet) {
                 string dupMsg = "Exact (x, y) duplicates have different heights (DuplicateCount=" + dups
                     + ", MaxDuplicateSpread=" + maxSpread + "); unique representative points meet MaxError ("
-                    + MaxError + "), but raw input points reach " + maxRawUpperErr + ".";
+                    + MaxError + "), but some of these duplicates exceed it (raw input points are at most " + maxRawUpperErr + " away).";
                 Message = skipNote.Length > 0 ? dupMsg + " " + skipNote : dupMsg;
             } else {
                 Message = skipNote;

@@ -1083,5 +1083,47 @@ namespace geometry3Sharp.Tests
                 CheckTop();
             }
         }
+
+        // the flag against a plain check of every raw point. All numbers are small multiples of 1/64, so the products below are exact in double
+        [Theory]
+        [InlineData(DuplicateHeightMode.Mean)]
+        [InlineData(DuplicateHeightMode.First)]
+        [InlineData(DuplicateHeightMode.Min)]
+        [InlineData(DuplicateHeightMode.Max)]
+        public void RawMaxErrorMet_IsTrueExactlyIfEveryRawPointMeetsIt(DuplicateHeightMode mode)
+        {
+            int met = 0, notMet = 0;
+            for (int seed = 0; seed < 150; ++seed) {
+                var rng = new Random(seed);
+                int size = rng.Next(5, 30), count = rng.Next(20, 700);
+                var pts = new List<Vector3d>();
+                for (int i = 0; i < count; ++i) {
+                    double x = rng.Next(8 * size) / 8.0, y = rng.Next(8 * size) / 8.0;
+                    if (rng.Next(3) == 0) { x = Math.Floor(x); y = Math.Floor(y); }
+                    pts.Add(new Vector3d(x, y, Math.Round(64 * (Math.Sin(x * 0.4) * Math.Cos(y * 0.3) + 0.4 * rng.NextDouble())) / 64));
+                }
+                double maxError = rng.Next(8, 33) / 64.0;
+                var tin = new TerrainScatteredTIN(pts) { MaxError = maxError, DuplicateMode = mode };
+                Assert.True(tin.Compute(), tin.Message);
+                DMesh3 m = tin.Result;
+                bool all = true;
+                foreach (Vector3d p in pts) {
+                    bool found = false;
+                    foreach (int t in m.TriangleIndices()) {
+                        Vector3d a = m.GetTriVertex(t, 0) - p, b = m.GetTriVertex(t, 1) - p, c = m.GetTriVertex(t, 2) - p;
+                        double wa = b.x * c.y - b.y * c.x, wb = c.x * a.y - c.y * a.x, wc = a.x * b.y - a.y * b.x;
+                        if (wa < 0 || wb < 0 || wc < 0)
+                            continue;
+                        found = true;
+                        all &= Math.Abs(wa * a.z + wb * b.z + wc * c.z) <= maxError * (wa + wb + wc);
+                        break;
+                    }
+                    Assert.True(found);
+                }
+                Assert.True(all == tin.RawMaxErrorMet, "seed " + seed + ": " + all + " " + tin.Message);
+                if (all) met++; else notMet++;
+            }
+            Assert.True(met > 10 && notMet > 10, met + " and " + notMet);
+        }
     }
 }
