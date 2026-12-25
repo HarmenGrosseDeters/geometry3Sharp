@@ -6,7 +6,7 @@ namespace g3
     /// <summary>
     /// The value of a 3x3 determinant of double rows, with a derived error bound: the exact determinant of the exact rows lies in
     /// [Det - E, Det + E]. The rows are rounded differences of input points (one rounding each) or inputs. Used by the certified
-    /// patch bound (TriangleDeviationBounds.certified_patch_bound, #848). Derivation and constants: docs/design/CERTIFIED_PATCH_BOUND.md
+    /// patch bound (TriangleDeviationBounds.certified_patch_bound). Derivation and constants: docs/design/CERTIFIED_PATCH_BOUND.md
     /// section 3. A result that is not finite is "undecided": Det = 0, E = +infinity.
     /// </summary>
     internal readonly struct CertifiedDet3

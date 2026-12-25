@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     // Copies of one window that neither merge nor rule each other out double at every column of needles. Marching cubes on a flat face makes such columns,
-    // and runs on these meshes did not finish in minutes (#3346, GEODESICS.md A.16)
+    // and runs on these meshes did not finish in minutes (#3346, GEODESICS_PROOFS.md A.16)
     public class PolyhedralGeodesicCopiesTests
     {
         const PolyhedralGeodesicStatus Ok = PolyhedralGeodesicStatus.Ok;
@@ -181,7 +181,7 @@ namespace geometry3Sharp.Tests
             Assert.True(PolyhedralGeodesicDistance.RaisedCover(0, 1, 1 + 2.220446049250313E-16, 1) > 1 - 2.220446049250313E-16);       // rounded up
         }
 
-        // A joined window is worth more at vertex 12 than the value 12 already has, so SetDist rejects it, and with it its Cover (GEODESICS.md A.16). 12 is then farther above the
+        // A joined window is worth more at vertex 12 than the value 12 already has, so SetDist rejects it, and with it its Cover (GEODESICS_PROOFS.md A.16). 12 is then farther above the
         // true distance than its own bound for "too long" says. Such windows do not join: one is known 100,000 times better than the other (found by the second exact review of #3597)
         [Fact]
         public void JoinedWindowThatAVertexRejects_DoesNotLoseAKnownError()
@@ -210,7 +210,7 @@ namespace geometry3Sharp.Tests
                 new[] { (0, 3, 4), (0, 4, 1), (1, 4, 2), (4, 5, 2), (3, 6, 7), (3, 7, 4), (4, 7, 8), (4, 8, 5), (6, 9, 10), (6, 10, 7), (7, 10, 8), (10, 11, 8), (9, 12, 10), (12, 13, 10), (10, 13, 11), (13, 14, 11), (12, 15, 16), (12, 16, 13), (13, 16, 14), (16, 17, 14), (15, 18, 16), (18, 19, 16), (16, 19, 17), (19, 20, 17), (18, 21, 19), (21, 22, 19), (19, 22, 20), (22, 23, 20), (21, 24, 22), (24, 25, 22), (22, 25, 23), (25, 26, 23), (24, 27, 28), (24, 28, 25), (25, 28, 29), (25, 29, 26) });
 
         // Every joined window keeps its bound for "too long" at the ends of its edge: the shortest path it covers is at least its value less its Cover there, and what the vertex says at the
-        // end of the run (value less bound) is not above that, nor is its value above the window's. (At other vertices the bound can still be lost: #2244, GEODESICS.md A.16)
+        // end of the run (value less bound) is not above that, nor is its value above the window's. (At other vertices the bound can still be lost: #2244, GEODESICS_PROOFS.md A.16)
         [Fact]
         public void JoinedWindows_KeepTheirCoverAtTheEndsOfTheEdge()
         {

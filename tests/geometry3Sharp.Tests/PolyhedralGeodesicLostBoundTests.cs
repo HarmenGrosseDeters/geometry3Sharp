@@ -6,7 +6,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// A vertex that rejects a window forgets the window's bound for "too long". What that can cost is counted after the run and added to the stated error (#3626, GEODESICS.md A.18)
+    /// A vertex that rejects a window forgets the window's bound for "too long". What that can cost is counted after the run and added to the stated error (#3626, GEODESICS_PROOFS.md A.18)
     /// </summary>
     public class PolyhedralGeodesicLostBoundTests
     {

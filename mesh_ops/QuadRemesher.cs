@@ -28,7 +28,7 @@ namespace gs
         /// closed and the extracted faces do not close up (a face was dropped; Result is then the open mesh, for diagnosis, and Error says so), or
         /// the extracted faces cover less than QuadRemesher.MinOpenCoverage of the input's total area (an open input, #2063; a closed one, #2227,
         /// eg with whole components missing; Result is then those faces, for diagnosis, and Error says so), or the input is closed and the closed
-        /// result does not match the input's Euler characteristic or connected-component count (#2535; Result is then those faces, and Error says so)
+        /// result does not match the input's Euler characteristic or connected-component count (Result is then those faces, and Error says so)
         /// </summary>
         NoFaces = 4,
         /// <summary> Compute() has not run (the initial value; also left by a Compute() that threw) </summary>
@@ -96,14 +96,14 @@ namespace gs
     /// mesh), neighbours with lattice points one step apart become an edge of the polygon graph, and the faces are traced in the
     /// tangent planes. See Cleanup for the repairs that follow.
     ///
-    /// Coarse input (#1797): the extraction needs mesh edges well below TargetEdgeLength. When Field and Frames are both null, a closed input
+    /// Coarse input: the extraction needs mesh edges well below TargetEdgeLength. When Field and Frames are both null, a closed input
     /// whose run gives no face or a result with a boundary (eg the long triangles of a cap fan or of a Boolean result) is run once more on a copy
     /// refined by midpoint splits to edges of at most half the target. A supplied Field or Frames belongs to the input mesh and prevents the retry.
     /// If that run reports NoFaces on a closed input, use a finer mesh or leave both Field and Frames null to allow the retry. A closed input
-    /// whose result still has a boundary reports NoFaces, and so does one whose closed result covers less than MinOpenCoverage of its area (#2227)
-    /// or does not match the input's Euler characteristic or connected-component count (#2535). So Success on a closed input means a closed result
+    /// whose result still has a boundary reports NoFaces, and so does one whose closed result covers less than MinOpenCoverage of its area
+    /// or does not match the input's Euler characteristic or connected-component count. So Success on a closed input means a closed result
     /// over at least half of it with the input's Euler characteristic and connected-component count.
-    /// An open input (#2063) whose run gives no face, or faces that cover less than 0.9 of a component of it, is run once more
+    /// An open input whose run gives no face, or faces that cover less than 0.9 of a component of it, is run once more
     /// the same way (the run that covers more is kept); if the faces cover less than MinOpenCoverage of its total area, the status is NoFaces.
     /// So Success on an open input means faces over at least half of it (a small component may stay uncovered). An
     /// input whose first run is closed, and an open input whose first run covers it, are not refined (the same result bit for bit as before).
@@ -129,7 +129,7 @@ namespace gs
         /// <summary>
         /// optional: a computed cross field of Mesh or of a copy of it. One that was not computed successfully is FieldFailed; one whose mesh
         /// has other vertex ids or other triangles (ids and vertex indices), or no mesh, is InvalidInput. The positions are not compared: a
-        /// copy with moved vertices carries the field. A supplied field disables the refined-copy retry for coarse inputs (#1797).
+        /// copy with moved vertices carries the field. A supplied field disables the refined-copy retry for coarse inputs.
         /// </summary>
         public CrossField Field;
         /// <summary> the edge length of the quads </summary>
@@ -162,7 +162,7 @@ namespace gs
         /// join consecutive vertices only, and an edge along a curved crease whose middle is more than 0.08 edge lengths from the crease is
         /// split at the crease (at most 3 % of the faces; each split turns the two faces at it into pentagons, so up to 6 % of the faces and a
         /// result with 90 % quads keeps 84 %): the feature Hausdorff distance of the stage 4 gate depends less on the lattice spacing along a
-        /// rim (issue #1452). Each step is kept only if it drops no more faces than the result before it. On a shape thinner than 0.25 edge
+        /// rim. Each step is kept only if it drops no more faces than the result before it. On a shape thinner than 0.25 edge
         /// lengths a vertex can snap to the crease of the other side. Not covered: a crease edge across a corner
         /// (a mesh triangle with all three edges creases, as the remesher can leave at a rim) is followed only by chance.
         /// </summary>
@@ -195,7 +195,7 @@ namespace gs
         /// <summary>
         /// optional: an IntegrableFrames for its solver settings (Iterations, Damping, BoundarySpacingWeight, SizeWeight, ...); the remesher sets
         /// its Mesh, Field, TargetEdgeLength, UseRotation (from SizeAdaptation) and SizeFunction and computes it, so after Compute() it holds
-        /// the spacing, the rotation and the curl. A supplied Frames instance disables the refined-copy retry for coarse inputs (#1797).
+        /// the spacing, the rotation and the curl. A supplied Frames instance disables the refined-copy retry for coarse inputs.
         /// </summary>
         public IntegrableFrames Frames;
         /// <summary> the size field is applied only if the curl (IntegrableFrames.CurlAfter) is at most (1 - this) times CurlBefore </summary>
@@ -226,7 +226,7 @@ namespace gs
         internal bool RemeshedRun;
 
         /// <summary>
-        /// Opt-in, off by default (#2535): a closed input that is still refused after the refined copy, the hole fallback and the remeshed copy is run again
+        /// Opt-in, off by default: a closed input that is still refused after the refined copy, the hole fallback and the remeshed copy is run again
         /// at a finer target, first 0.85 and then 0.7 times TargetEdgeLength (each run with its own fallbacks, no further level), and the first run that
         /// closes (closed as polygons and triangles, the input's Euler characteristic, covering MinOpenCoverage of its area) is the result, so the
         /// result then has about 1.4 to 2.1 times as many faces as TargetEdgeLength asks for; <see cref="FinerScale"/> tells which. A result that closes
@@ -238,7 +238,7 @@ namespace gs
         public double FinerScale { get; private set; } = 1;
 
         /// <summary>
-        /// Opt-in, off by default (#2535): a closed input that is still refused after everything above (and RetryFinerScales, if set) is run once more at a target
+        /// Opt-in, off by default: a closed input that is still refused after everything above (and RetryFinerScales, if set) is run once more at a target
         /// edge adapted to its walls: twice the area-weighted 5th percentile of the local wall thickness (MeshWallThickness, inscribed spheres), at most
         /// TargetEdgeLength and at least AdaptedEdgeFloor times the bounding box diagonal. A quad lattice cannot represent a wall thinner than a quad: 254 of the 283
         /// Thingi10K models that still failed at 0.04 of the diagonal tear at walls thinner than one edge, and the models whose walls are at least half an edge thick close
@@ -258,7 +258,7 @@ namespace gs
         /// <see cref="AlignCreasesLadder"/> (the crease angle in degrees) after the other, each a whole run with its own tiers; the first rung that closes as RemeshedRefusal judges it
         /// is the result. A result that closes without this tier is unchanged bit for bit; nothing runs if AlignCreases is already on.
         /// Slow: every rung is a whole run with its own tiers (median 43 s per closed model on the benchmark corpus, up to 144 s, ABC up to 199 s), over the 20 s per input
-        /// of the library rules, and there is no time budget yet (#2809).
+        /// of the library rules, and there is no time budget yet.
         /// </summary>
         public bool RetryAlignCreases = false;
         /// <summary> the crease angles of RetryAlignCreases, tried in this order (default 60, 45; 75 closed none of 72 unseen failures and 1 of 163 in sample) </summary>
@@ -320,7 +320,7 @@ namespace gs
         internal PureQuadStatus PureQuadFirstStatus = PureQuadStatus.NotRequested;
         internal bool PureQuadRetried;
 
-        /// <summary> the status of the last Compute(); NotComputed before the first (it started as Success, #1786) </summary>
+        /// <summary> the status of the last Compute(); NotComputed before the first (it started as Success) </summary>
         public QuadRemeshStatus Status = QuadRemeshStatus.NotComputed;
         public string Error;
         /// <summary> the status of the cross field of the last Compute(); NotComputed if no field was computed or given (a run refused before it) </summary>
@@ -355,7 +355,7 @@ namespace gs
         public bool Success { get { return Status == QuadRemeshStatus.Success; } }
 
         /// <summary>
-        /// Checks the result for folded faces and for its distance to the input (#2535), by default RefuseFolded: a mesh that closes with the input's topology can still have folded faces or lie far from
+        /// Checks the result for folded faces and for its distance to the input, by default RefuseFolded: a mesh that closes with the input's topology can still have folded faces or lie far from
         /// the input, eg at thin walls. Report measures both and says in NotCleanReason what is wrong; RefuseFolded turns a folded one, Refuse every one of them, into NotClean, with the mesh in Result. Off gives the
         /// results from before the check. It adds about 0.5 s for an input of 10^4 triangles and 3 to 4 s for one of 10^5 to 10^6 (PolyRemeshCheck: its limits; self-intersections without a fold are not counted).
         /// </summary>
@@ -363,7 +363,7 @@ namespace gs
         /// <summary> the largest two-sided Hausdorff distance to the input of a clean result, in units of TargetEdgeLength (used with ResultCheck only; with RefuseFolded a larger distance starts the second try and is reported, not refused) </summary>
         public double MaxResultDistance = 1.0;
         /// <summary>
-        /// On by default, used unless ResultCheck is Off (#2535; not with a given Field or Frames): a closed input whose result is not clean is run again at 0.85 and then 0.75 times the target edge (and SizeFunction); the first clean
+        /// On by default, used unless ResultCheck is Off (not with a given Field or Frames): a closed input whose result is not clean is run again at 0.85 and then 0.75 times the target edge (and SizeFunction); the first clean
         /// result (against TargetEdgeLength as asked) is taken, with <see cref="FinerScale"/> its factor and about 1.4 or 1.8 times the faces. A pure-quad first result (PureQuads) is replaced by a pure-quad one only, and one with degenerate faces only by a nearer one (except with Refuse). If neither is clean the first result stays, bit for bit; only with RefuseFolded a folded first result is replaced by the nearer one of the runs without folds. A clean
         /// first result starts no run. On Thingi10K models (edge 0.04 of the diagonal) it makes 53 of 111 unclean results clean (417 models the two scales were not chosen on; #2535, run 50971268092). Costs up to two more runs and checks
         /// </summary>
@@ -500,7 +500,7 @@ namespace gs
         }
 
         /// <summary>
-        /// Runs the remesher. The mesh is processed in a unit scale (#1377): a copy with the coordinates times 2^-k, k the binary
+        /// Runs the remesher. The mesh is processed in a unit scale: a copy with the coordinates times 2^-k, k the binary
         /// exponent of the longest edge, so that a mesh scaled by 2^j gives the same quads bit for bit at every scale and the fourth
         /// powers of the parameterization stay in the double range; Result, SizeFunction and TargetEdgeLength are in the units of the mesh.
         /// Not for a mesh with edge lengths more than 2^200 apart (InvalidInput), nor with a given Field or Frames (they belong to Mesh):
@@ -516,15 +516,15 @@ namespace gs
         /// triangulation (DPolyMesh.ToDMesh3), which also skips no face (#2338: a closed polygon mesh with a face folded over an edge of the mesh
         /// does not triangulate closed; its manifoldness is not judged otherwise).
         /// A closed input that is still refused after that run and after the hole fallback (QuadHoleFill) is run a last time on an isotropically
-        /// remeshed copy (#2535; Remesher, edges of half the target, projected onto the input; the input's triangulation, long thin triangles of a
+        /// remeshed copy (Remesher, edges of half the target, projected onto the input; the input's triangulation, long thin triangles of a
         /// CAD tessellation or a decimated mesh, is the usual cause of the refusal): the run is used if it closes as polygons and as triangles, has
         /// the input's Euler characteristic and connected-component count, and covers at least MinOpenCoverage of the input's area; otherwise nothing changes.
         /// With the opt-in RetryFinerScales, RetryAdaptedEdge and RetryAlignCreases the input is run again after that when still refused (see there).
-        /// Finally, at the closed-input backstop, a closed result that covers less than MinOpenCoverage of the input's area (#2227) or does not match
-        /// the input's Euler characteristic or connected-component count (#2535; owner-decision output change from silent wrong-genus or split/dropped-component
+        /// Finally, at the closed-input backstop, a closed result that covers less than MinOpenCoverage of the input's area or does not match
+        /// the input's Euler characteristic or connected-component count (owner-decision output change from silent wrong-genus or split/dropped-component
         /// Success to refusal, not retried) is refused as NoFaces with that mesh in Result. A result that closed with the input's topology and coverage before is not
         /// touched by these steps, bit for bit. It is then checked (ResultCheck, RetryNotClean): a clean result stays, an unclean one can be replaced by a finer run or refused as NotClean. Positions and the pure-quad repair then refer to the remeshed copy when that tier was taken.
-        /// An open input (#2063) is guarded by the area its faces cover (Coverage: per connected component of the input, the area of the faces
+        /// An open input is guarded by the area its faces cover (Coverage: per connected component of the input, the area of the faces
         /// nearest to it over its area, the least over the components; a ratio, so the same at every scale): a run that gives NoFaces or a
         /// coverage below OpenRetryCoverage (0.9) is run once more on the refined copy, under the same conditions (RefinedCopy makes no copy
         /// without an edge above half the target or above its size budget: then there is no second run), and the second run is used if it is a
@@ -899,7 +899,7 @@ namespace gs
         }
 
         /// <summary>
-        /// The least share of an open input's total area that the faces of a Success cover (#2063): one half (area-weighted over the components,
+        /// The least share of an open input's total area that the faces of a Success cover: one half (area-weighted over the components,
         /// so a small component below the lattice size may stay uncovered while the rest passes; the retry is triggered per component).
         /// Derivation: the boundary of an open input is a lattice constraint (PositionField), so a run whose mesh edges are well below the target
         /// covers the input except for the cells that the boundary cuts, a strip along it; on height grids (flat and curved, 4 to 32 cells
@@ -915,7 +915,7 @@ namespace gs
         internal static bool CoversEnough(double totalCoverage) { return totalCoverage >= MinOpenCoverage; }
 
         /// <summary>
-        /// An open input whose first run covers less than this share (of a component, see Compute) is run once more on the refined copy (#2063):
+        /// An open input whose first run covers less than this share (of a component, see Compute) is run once more on the refined copy:
         /// 0.9, below the 0.97 to 1.0 of the runs whose mesh edges are well below the target (where RefinedCopy makes no copy anyway: no edge
         /// above half the target) and above the 0.5 to 0.77 of the coarse runs that the refined copy covers (0.99 to 1.0)
         /// </summary>
@@ -983,7 +983,7 @@ namespace gs
         /// no edge is longer than maxEdge or the copy would exceed its size budget (4 times the input's triangles plus 250000; checked before
         /// the splits with an estimate of 8 triangles per maxEdge^2 of area, and during them, where the limit is 4 times the larger of that estimate and the input's triangles plus 4 per maxEdge of edge length, plus 1000: #2227). Midpoints are exact under power of two scalings, and the order of the splits depends on the lengths and ids only,
         /// so the copy is deterministic and the same at every 2^k scale up to the scaling. Vertex ids of the input are kept. Edges whose triangles are all degenerate stay. Null too if
-        /// the splits only give new edges as long (MaxStalledRounds, #3342): such a copy would grow over its size budget.
+        /// the splits only give new edges as long (MaxStalledRounds): such a copy would grow over its size budget.
         /// </summary>
         internal static DMesh3 RefinedCopy(DMesh3 mesh, double maxEdge, out int splits)
         {
@@ -1323,7 +1323,7 @@ namespace gs
 
         /// <summary>
         /// Why the closed result does not match the closed input's topology, or null if both Euler characteristic and edge-connected
-        /// component count match (#2535). Pure integer topological invariants (no tolerance).
+        /// component count match. Pure integer topological invariants (no tolerance).
         /// </summary>
         internal static string TopologyRefusal(DPolyMesh result, DMesh3 caller)
         {
@@ -1370,7 +1370,7 @@ namespace gs
         /// flips prevented, projected onto the input: the input the stage 2 gates always had), or null if the mesh is not closed, the copy would
         /// exceed the size budget of RefinedCopy (4 times the input's triangles plus 250000, estimated at 8 triangles per maxEdge^2 of area) or the
         /// remeshed copy is not closed. Deterministic (parallel: smoothing and projection on several threads, which gives the same bits); the same at every 2^k scale up to the scaling, as Compute() runs on the
-        /// normalized copy of the mesh. keepWalls: with Remesher.SeparateSweeps and KeepNarrowGaps, which keep walls thinner than maxEdge better (#3454).
+        /// normalized copy of the mesh. keepWalls: with Remesher.SeparateSweeps and KeepNarrowGaps, which keep walls thinner than maxEdge better.
         /// </summary>
         internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge, double featureAngle = -1, bool keepWalls = false, bool parallel = false, CancellationToken cancel = default(CancellationToken))
         {
@@ -1589,7 +1589,7 @@ namespace gs
         /// first), else the result before it stays. At most CreaseSplitBudget of the faces are split, the farthest edges first, so a result with
         /// 90 % quads keeps 84 % and more (up to 6 % of the faces become pentagons).
         /// </summary>
-        /// <summary> (tests) off: the crossing edges of the graph are not repaired (#1674) </summary>
+        /// <summary> (tests) off: the crossing edges of the graph are not repaired </summary>
         internal bool SkipCrossingRepair;
         /// <summary>Test switch: no surface-direction repair of the neighbour order at folds (see <see cref="SurfaceRotationRepair"/>); <see cref="SkipCrossingRepair"/> = true switches it off too.</summary>
         internal bool SkipSurfaceRepair;

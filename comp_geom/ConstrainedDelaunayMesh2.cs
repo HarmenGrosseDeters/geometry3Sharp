@@ -2855,7 +2855,6 @@ namespace g3
                 }
             }
 
-            double Dist2(double px, double py, Source q) => ScaledDist2(px, py, q.AX, q.AY, q.BX, q.BY, out _);
         }
     }
 }

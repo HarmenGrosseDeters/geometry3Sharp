@@ -164,7 +164,7 @@ Reading:
    refinement cannot remove, only isolate (Shewchuk 2002). The other 15 are in the column after it (11.99 to 14.55 for the default).
 2. **Noisy crease networks.** Most of the remaining worst triangles are needles whose short edge is a crease edge between junctions, or crosses a narrow
    strip between two creases (on one mesh: 129 of 171). Fixing them needs merging or dropping crease fragments, a fidelity decision
-   ([REMESHER_CREASE_SLIVERS.md](REMESHER_CREASE_SLIVERS.md)), or graded refinement of both creases (triangle count about strip length over width).
+   ([REMESHER_CREASE_SLIVERS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESHER_CREASE_SLIVERS.md)), or graded refinement of both creases (triangle count about strip length over width).
 3. **The band.** 8 of the 20 remesh outputs are 1 to 25 % of the diagonal off the input, and 14 already self-intersect, so a band of 0.5 % refuses most
    operations there. Without any creases the pass reaches 17.6 at this band (table), and 23.5 without creases and band (the plan's upper bound, a scratch probe).
 
@@ -177,7 +177,7 @@ short feature removal, sharp edge detection noise).
 1. **Out-of-band regions** (coordinator 2026-11-27): the pass takes the reference as given and certifies what it makes. Pulling regions that the remesh
    left outside the band back into it is not in this PR.
 2. **Crease-graph cleanup** (dropping or merging short crease spans before the remesh and the pass) changes fidelity. It is parked as an owner
-   decision, with REMESHER_CREASE_SLIVERS.md.
+   decision, with [REMESHER_CREASE_SLIVERS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESHER_CREASE_SLIVERS.md).
 3. **The crease variants are public** (owner 2026-11-29; defaults unchanged, so the default path is the same bit for bit).
    `PinCreaseCorners = false` moves corners, junctions and ends along the creases, each crease edge within the band. `MergeCreases = true`
    collapses strip edges between two creases. Measured in section 4. Tests: on a chamfer strip narrower than the band (0.001, band 2e-3 of

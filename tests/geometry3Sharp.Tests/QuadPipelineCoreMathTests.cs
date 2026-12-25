@@ -31,9 +31,7 @@ namespace geometry3Sharp.Tests
                 foreach (var (r, a) in new[] { (r0, a0), (r0, a0 + step), (r1, a0 + 1.4 * step), (r1, a0 + 2.6 * step) })
                     pts.Add(new Vector2d(r * CoreMath.Cos(a), r * CoreMath.Sin(a)));
             }
-            var gen = new TriangulatedPolygonGenerator { Polygon = new GeneralPolygon2d(new Polygon2d(pts.ToArray())), Subdivisions = 2 };
-            gen.Generate();
-            DMesh3 m = gen.MakeDMesh();
+            DMesh3 m = CutPolygonFixture.Mesh(new Polygon2d(pts.ToArray()), 2);
             var ext = new MeshExtrudeMesh(m) { ExtrudedPositionF = (v, n, id) => v + new Vector3d(0, 0, 0.4), IsPositiveOffset = true };
             ext.Extrude();
             m = new DMesh3(m, true);

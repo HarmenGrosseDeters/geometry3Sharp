@@ -438,7 +438,7 @@ namespace g3
         /// the proof in tools/Z3Pilot/slope_approx.py): tight intervals only (nearly parallel lines have a wide W).
         /// Besides err &lt;= 1e-12 (|x| + |y|) it needs |x| + |y| at least the smallest normal double and finite, and a
         /// narrow W ((W.Hi - W.Lo) 5e11 &lt;= |w|): below the normal range the acceptance is lost in the absolute
-        /// rounding errors, x = y = 0 by underflow accepted any W (issue #1586); an |x| + |y| that overflows makes
+        /// rounding errors, x = y = 0 by underflow accepted any W; an |x| + |y| that overflows makes
         /// err &lt;= inf true for any widths.
         /// Neither condition rejects a position that err accepts in the normal range without underflow (there err
         /// already bounds the width of W by about 1e-12 |w|). The exact origin (X = Y = [0, 0]) stays accepted: it is

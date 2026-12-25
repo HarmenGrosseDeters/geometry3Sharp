@@ -78,11 +78,11 @@ namespace g3
         /// order (the first is the one quality refinement computes split points on); an input constraint's id is its index in the
         /// input's Segments, then the edges of its Rings (edge i of a ring from vertex i to i + 1), then those of the Regions' rings, each
         /// in input order; -1 for a hull edge that refinement constrained. Null when not known (snap rounding, whose mesh is of the
-        /// snapped input) and for an empty result. Internal: the acceptance oracle reads it (#870) </summary>
+        /// snapped input) and for an empty result. Internal: the acceptance oracle reads it </summary>
         internal int[][] SubsegmentSources => subsegSourceOffsets == null ? null : MaterializeJagged(ref subsegmentSourcesCache, subsegSourceOffsets, subsegSourceInputs);
         /// <summary> per vertex: it existed before quality refinement (an input point, a wedge-collapse foot, or a crossing of constraints),
         /// which is where refinement puts concentric shells; true for every vertex without refinement. Null for an empty result. Internal:
-        /// the acceptance oracle reads it (#870) </summary>
+        /// the acceptance oracle reads it </summary>
         internal bool[] ExistedBeforeRefinement;
         /// <summary> Active input constraint sources (with Ring = -1; VA/VB in this mesh's vertex ids or -1) and per-subsegment indices into
         /// them, so <see cref="QualityMesh2.Refine(ConstrainedMesh2, IReadOnlyList{double?}, System.Threading.CancellationToken)"/> keeps original

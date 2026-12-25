@@ -47,7 +47,7 @@ namespace gs
         /// <summary>
         /// candidate operations refused because a new triangle would be below the degenerate area of
         /// MeshRobustRepair.NotCleanReason, or (only when the mesh has a triangle near that area) because a new vertex would
-        /// leave the mesh's bounds, which would raise the area for the old triangles (#2210)
+        /// leave the mesh's bounds, which would raise the area for the old triangles
         /// </summary>
         public int RejectedByDegenerateArea;
         /// <summary>
@@ -834,7 +834,7 @@ namespace gs
         /// <summary> split a crease edge only, or every edge, for a needle that the collapses left (false: caps only) </summary>
         internal bool SplitNeedles = true;
 
-        /// <summary> (tests) false: no degenerate-area guard (#2210), the pass as it was before it </summary>
+        /// <summary> (tests) false: no degenerate-area guard, the pass as it was before it </summary>
         internal bool DegenerateGuard = true;
 
         // the triangles below the target, by increasing smallest angle (ties by id)

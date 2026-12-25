@@ -403,9 +403,11 @@ namespace LigniteDesktop
                 allPts.Add(new Vector3d(p.x, p.y, zTop));
             }
 
-            DMesh3 hull = BuildExactConvexHull3D(allPts);
-            if (hull == null || hull.TriangleCount < 4)
-                return BuildSinglePoseWheelCutter(spec, segment.EndPose, topZOverride, semicircleSegments);
+            // a failed hull is an error of the cut: a single pose in its place would dig less than the wheel swept
+            var hullOp = new ConvexHull3(allPts);
+            if (!hullOp.Compute())
+                throw new InvalidOperationException($"wheel sweep hull failed ({hullOp.Status}): {hullOp.Error}");
+            DMesh3 hull = hullOp.Result;
 
             EnsureOutwardOrientation(hull);
             return hull;
@@ -594,7 +596,11 @@ namespace LigniteDesktop
             return UnionTwoSolids(left, right);
         }
 
-        static DMesh3 UnionTwoSolids(DMesh3 a, DMesh3 b)
+        /// <summary>
+        /// Union of two closed cutter pieces (disjoint boxes: appended). Throws if neither Boolean gives a closed solid: the two meshes side by side are
+        /// not their union, and a cut made with them would not be the sweep.
+        /// </summary>
+        internal static DMesh3 UnionTwoSolids(DMesh3 a, DMesh3 b)
         {
             if (a == null) return b;
             if (b == null) return a;
@@ -615,132 +621,8 @@ namespace LigniteDesktop
                 EnsureOutwardOrientation(op.Result);
                 return op.Result;
             }
-            // Disjoint append fallback should not happen for valid convex inputs, but keeps cutter closed
-            var fallback = new DMesh3(a);
-            MeshEditor.Append(fallback, b);
-            return fallback;
-        }
-
-        /// <summary>
-        /// Exact Beneath-Beyond 3D Convex Hull using <see cref="ExactPredicates.Orient3d"/>.
-        /// Produces a guaranteed closed, manifold, outward-oriented, zero-degenerate-triangle <see cref="DMesh3"/>.
-        /// </summary>
-        internal static DMesh3 BuildExactConvexHull3D(IReadOnlyList<Vector3d> inputPts)
-        {
-            if (inputPts == null || inputPts.Count < 4) return null;
-
-            // 1. Deduplicate near-identical points (1e-6 m tolerance)
-            var pts = new List<Vector3d>(inputPts.Count);
-            for (int i = 0; i < inputPts.Count; ++i) {
-                var p = inputPts[i];
-                if (!double.IsFinite(p.x) || !double.IsFinite(p.y) || !double.IsFinite(p.z)) continue;
-                bool dup = false;
-                for (int j = 0; j < pts.Count; ++j) {
-                    if ((p - pts[j]).LengthSquared <= 1e-12) { dup = true; break; }
-                }
-                if (!dup) pts.Add(p);
-            }
-            if (pts.Count < 4) return null;
-
-            // 2. Find an initial non-degenerate tetrahedron (i0, i1, i2, i3)
-            int i0 = 0;
-            for (int i = 1; i < pts.Count; ++i) {
-                if (pts[i].x < pts[i0].x || (pts[i].x == pts[i0].x && (pts[i].y < pts[i0].y || (pts[i].y == pts[i0].y && pts[i].z < pts[i0].z))))
-                    i0 = i;
-            }
-            int i1 = -1;
-            double bestD2 = -1.0;
-            for (int i = 0; i < pts.Count; ++i) {
-                if (i == i0) continue;
-                double d2 = (pts[i] - pts[i0]).LengthSquared;
-                if (d2 > bestD2) { bestD2 = d2; i1 = i; }
-            }
-            if (i1 < 0 || bestD2 < 1e-12) return null;
-
-            Vector3d e01 = pts[i1] - pts[i0];
-            int i2 = -1;
-            double bestArea2 = -1.0;
-            for (int i = 0; i < pts.Count; ++i) {
-                if (i == i0 || i == i1) continue;
-                double a2 = e01.Cross(pts[i] - pts[i0]).LengthSquared;
-                if (a2 > bestArea2) { bestArea2 = a2; i2 = i; }
-            }
-            if (i2 < 0 || bestArea2 < 1e-12) return null;
-
-            Vector3d n012 = e01.Cross(pts[i2] - pts[i0]);
-            int i3 = -1;
-            double bestVol = 0.0;
-            for (int i = 0; i < pts.Count; ++i) {
-                if (i == i0 || i == i1 || i == i2) continue;
-                int sgn = ExactPredicates.Orient3d(pts[i0], pts[i1], pts[i2], pts[i]);
-                if (sgn == 0) continue;
-                double v = Math.Abs(n012.Dot(pts[i] - pts[i0]));
-                if (v > bestVol) { bestVol = v; i3 = i; }
-            }
-            if (i3 < 0) return null;
-
-            // Ensure ExactPredicates.Orient3d(i0, i1, i2, i3) < 0 so i3 lies strictly inside CCW face (i0, i1, i2)
-            if (ExactPredicates.Orient3d(pts[i0], pts[i1], pts[i2], pts[i3]) > 0) {
-                (i1, i2) = (i2, i1);
-            }
-
-            var faces = new List<(int a, int b, int c)> {
-                (i0, i1, i2),
-                (i0, i3, i1),
-                (i1, i3, i2),
-                (i2, i3, i0)
-            };
-
-            // 3. Beneath-beyond incremental insertion using exact Orient3d (> 0 means p is strictly outside face)
-            var visible = new List<int>(64);
-            var visEdges = new HashSet<(int u, int v)>();
-            for (int pi = 0; pi < pts.Count; ++pi) {
-                if (pi == i0 || pi == i1 || pi == i2 || pi == i3) continue;
-                var p = pts[pi];
-                visible.Clear();
-                for (int fi = 0; fi < faces.Count; ++fi) {
-                    var (a, b, c) = faces[fi];
-                    if (ExactPredicates.Orient3d(pts[a], pts[b], pts[c], p) > 0) {
-                        visible.Add(fi);
-                    }
-                }
-                if (visible.Count == 0) continue;
-
-                visEdges.Clear();
-                for (int k = 0; k < visible.Count; ++k) {
-                    var (a, b, c) = faces[visible[k]];
-                    visEdges.Add((a, b));
-                    visEdges.Add((b, c));
-                    visEdges.Add((c, a));
-                }
-
-                // Remove visible faces in descending index order
-                for (int k = visible.Count - 1; k >= 0; --k)
-                    faces.RemoveAt(visible[k]);
-
-                // Horizon edges are directed edges (u, v) of visible faces whose reverse (v, u) is not in visEdges
-                foreach (var (u, v) in visEdges) {
-                    if (!visEdges.Contains((v, u)))
-                        faces.Add((u, v, pi));
-                }
-            }
-
-            // 4. Compact vertices into DMesh3
-            var mesh = new DMesh3();
-            var map = new Dictionary<int, int>(pts.Count);
-            int MapVert(int idx)
-            {
-                if (!map.TryGetValue(idx, out int vid)) {
-                    vid = mesh.AppendVertex(pts[idx]);
-                    map[idx] = vid;
-                }
-                return vid;
-            }
-            for (int fi = 0; fi < faces.Count; ++fi) {
-                var (a, b, c) = faces[fi];
-                mesh.AppendTriangle(MapVert(a), MapVert(b), MapVert(c));
-            }
-            return mesh;
+            throw new InvalidOperationException($"wheel cutter union failed ({op.Status}{(string.IsNullOrEmpty(op.Error) ? "" : ": " + op.Error)}), "
+                + $"inputs of {a.TriangleCount} and {b.TriangleCount} triangles");
         }
 
         static void ComputeDoubleWheelBasis(

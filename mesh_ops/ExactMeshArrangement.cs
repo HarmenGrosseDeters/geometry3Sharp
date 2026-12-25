@@ -1909,6 +1909,9 @@ namespace g3
 
         static int clamped(long count) { return count < int.MaxValue ? (int)count : int.MaxValue; }
 
+        // the box of the exact input coordinates of triangle ti, as Trees holds it
+        internal AxisAlignedBox3d InputBox(int ti) { return triangle_box(Triangles[ti]); }
+
         [MethodImpl(JitHints.Optimize)]
         static AxisAlignedBox3d triangle_box(InputTriangle t)
         {
@@ -3393,7 +3396,7 @@ namespace g3
                 int k = rand.Next(i + 1);
                 int t = order[i]; order[i] = order[k]; order[k] = t;
             }
-            PermutedTrees++;
+            System.Threading.Interlocked.Increment(ref PermutedTrees);      // (trees of several meshes are built in parallel)
         }
 
         // per box, the rank of its centre's coordinate on the axis among all centres, scaled to 0 .. 2^21 - 1

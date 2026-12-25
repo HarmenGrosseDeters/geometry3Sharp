@@ -11,7 +11,7 @@ namespace g3
     public partial class MeshRoundingRepair
     {
         /// <summary>
-        /// (diagnostics, #1047) collect RepairDiagnostics in the next Apply (Diagnostics); off by default. It changes no decision of the
+        /// (diagnostics) collect RepairDiagnostics in the next Apply (Diagnostics); off by default. It changes no decision of the
         /// repair, only what it records
         /// </summary>
         internal bool CollectDiagnostics;
@@ -246,7 +246,7 @@ namespace g3
     }
 
     /// <summary>
-    /// (diagnostics, #1047) why the defects that MeshRoundingRepair leaves were left: per defect it worked on (by the vertices of its
+    /// (diagnostics) why the defects that MeshRoundingRepair leaves were left: per defect it worked on (by the vertices of its
     /// triangles, or the position of a contact) the outcome of every evaluation made for it, and at the end, per defect left, one cause:
     ///   Undone (c): an edit made for it removed it, and it is back (the same triangles by their vertices; or the same contact position)
     ///   LimitReached (d): an evaluation for it hit the effort limit (MaxEvaluationsPerDefect, MaxPairTests, or the joint stage's own

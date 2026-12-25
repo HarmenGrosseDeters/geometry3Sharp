@@ -406,8 +406,10 @@ namespace g3
 			if ( result == MeshResult.Ok ) {
 				collapseToV = iKeep;
 				mesh.SetVertex(iKeep, vNewPos);
-                if (collapseLog != null)
+                if (collapseLog != null) {
                     collapseLog.Add(new Index2i(iKeep, iCollapse));
+                    collapsePositions.Add(vNewPos);
+                }
                 if (localSiVerts != null && (uint)iCollapse < (uint)localSiVerts.Length && localSiVerts[iCollapse] && (uint)iKeep < (uint)localSiVerts.Length)
                     localSiVerts[iKeep] = true;
                 if (localDevVerts != null && (uint)iCollapse < (uint)localDevVerts.Length && localDevVerts[iCollapse] && (uint)iKeep < (uint)localDevVerts.Length)
@@ -428,8 +430,10 @@ namespace g3
                     if (mesh.CollapseEdge(iKeep2, iCollapse2, out info2) != MeshResult.Ok)
                         throw new InvalidOperationException("Reducer.PairCoincidentVertices: the twin edge could not be collapsed after the edge (internal error)");
                     mesh.SetVertex(iKeep2, vNewPos);
-                    if (collapseLog != null)
+                    if (collapseLog != null) {
                         collapseLog.Add(new Index2i(iKeep2, iCollapse2));
+                        collapsePositions.Add(vNewPos);
+                    }
                     if (localSiVerts != null && (uint)iCollapse2 < (uint)localSiVerts.Length && localSiVerts[iCollapse2] && (uint)iKeep2 < (uint)localSiVerts.Length)
                         localSiVerts[iKeep2] = true;
                     if (localDevVerts != null && (uint)iCollapse2 < (uint)localDevVerts.Length && localDevVerts[iCollapse2] && (uint)iKeep2 < (uint)localDevVerts.Length)

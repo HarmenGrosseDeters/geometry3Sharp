@@ -86,11 +86,11 @@ namespace g3
             }
 
             /// <summary>
-            /// The small-angle rule (MESHING2D_SMALL_ANGLES.md, owner decision 2026-11-06; in the conforming mode with the Delaunay check of Encroached, MESHING2D_SMALL_ANGLES_CONFORMING.md, owner decision 2026-11-08): subsegment e is
+            /// The small-angle rule (MESHING2D_SMALL_ANGLES.md, in the conforming mode with the Delaunay check of Encroached, MESHING2D_SMALL_ANGLES_CONFORMING.md): subsegment e is
             /// not split for vertex v when all of these hold.
             /// - v is a vertex refinement made on exactly one source c: not an input vertex, not a crossing, no third source (Shewchuk 2002
             ///   section 6.2 applies its cure only then: not for a parent that "is an input vertex or lies on a nonincident segment").
-            /// - c and a source a of e make an input angle below 60 degrees (SmallPairSin2; the bound until 2026-11-09), their closed input segments meeting exactly (PairOf).
+            /// - c and a source a of e make an input angle below 60 degrees (SmallPairSin2), their closed input segments meeting exactly (PairOf).
             /// - (i) an end u of e is a vertex on c too (e starts at the apex, or at the crossing of a and c), and v lies on e's side of u;
             ///   or (ii) v and an end of e lie at distances from the apex within a factor of 1.5, on the same side (NearSmallAngle).
             /// Splitting e for such a v is the partner's follow-up in section 6.2's figure-eight cycle (a circumcentre halves a subsegment at

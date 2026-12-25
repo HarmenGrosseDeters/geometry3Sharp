@@ -99,14 +99,14 @@ namespace g3
         /// (internal, MeshHausdorffDistance.CertifiedUpper) UpperBound is certified: never below the largest exact distance over the
         /// exact triangle with the given double corners, rounding included, if d_i are certified upper bounds of the corners' distances
         /// to their triangles n_i (CertifiedTriangleBounds.PointTriangleUpper). With PatchBound the patch bound used is
-        /// certified_patch_bound (derived error bounds, no estimated slack; #848), not patch_bound. docs/design/HAUSDORFF_CERTIFIED_UPPER.md
+        /// certified_patch_bound (derived error bounds, no estimated slack), not patch_bound. docs/design/HAUSDORFF_CERTIFIED_UPPER.md
         /// </summary>
         internal bool Certified = false;
 
         /// <summary>
         /// (internal, MeshHausdorffDistance) the float cascade measures a corner's distance to a candidate triangle as the length to
         /// its closest point, |p - c|, instead of the square root of the squared-distance form, which cancels near the surface to about
-        /// 2^-26 E (#873). Off by default (other uses, eg IsWithin in the Reducer, keep their values bit for bit)
+        /// 2^-26 E. Off by default (other uses, eg IsWithin in the Reducer, keep their values bit for bit)
         /// </summary>
         internal bool PointDistance = false;
 
@@ -537,7 +537,7 @@ namespace g3
         }
 
         /// <summary>
-        /// The patch bound with every step certified (#848): never below the largest distance from a point of the exact triangle with the
+        /// The patch bound with every step certified: never below the largest distance from a point of the exact triangle with the
         /// given double corners to Target, rounding included, or +infinity. Same argument as patch_bound (points 1 and 2 of its comment,
         /// real arithmetic), with no frame and no margin: all orientation tests are signs of the 3x3 determinants T(p, q, r) =
         /// det[q - p, r - p, w] of input doubles, w = fl(e1 x e2) (any double vector would do), with a derived running error bound
@@ -845,7 +845,7 @@ namespace g3
         }
 
         /// <summary>
-        /// MaxDistance with a certified upper bound (#1814): upper is never below the exact largest distance to Target over the exact
+        /// MaxDistance with a certified upper bound: upper is never below the exact largest distance to Target over the exact
         /// triangle (a, b, c), rounding included. The scheme of MeshHausdorffDistance.OneSided, on one triangle: the corner bounds
         /// ua, ub, uc are certified upper bounds of the corners' distances to their triangles na, nb, nc
         /// (CertifiedTriangleBounds.PointTriangleUpper), a subdivision point is the rounded midpoint of its parents
@@ -1081,7 +1081,7 @@ namespace g3
         internal long FlatCertified;
 
         /// <summary>
-        /// finds the flat regions of Target (FlatRegions, #3738) for CoveredByFlatRegion with this eps, once per eps; false if there are none.
+        /// finds the flat regions of Target (FlatRegions) for CoveredByFlatRegion with this eps, once per eps; false if there are none.
         /// Not thread-safe
         /// </summary>
         internal bool PrepareFlatRegions(double eps)
@@ -1134,7 +1134,7 @@ namespace g3
         /// <summary>
         /// IsWithin looks once at the target triangles below a piece (patch_bound) before it tries the bounds that lead to a split, and asks the flat regions
         /// first (FlatFirst). The answers are those of the plain walk without PatchBound: a look accepts only what that walk surely accepts too
-        /// (subdivision_rest). For triangles larger than Target's, nearly all accepted: the Remesher's MaxDeviation (#3755)
+        /// (subdivision_rest). For triangles larger than Target's, nearly all accepted: the Remesher's MaxDeviation
         /// </summary>
         internal bool OneLook { get; private set; }
         /// <summary> switches OneLook on, for Target as it is now. Not thread-safe </summary>

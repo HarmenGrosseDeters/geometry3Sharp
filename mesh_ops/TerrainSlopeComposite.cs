@@ -177,11 +177,13 @@ namespace gs
         {
             // (a second call starts from scratch)
             facesOfA.Clear(); facesOfB.Clear(); noSnap.Clear(); catchOwn.Clear(); nudged.Clear();
+            alongEdge = false;
             RegionFailed = false; Builds = 0; RegionFailures = 0;
             if (Partner != null) {
                 Partner.partnerNoSnap.Clear();
                 if (Partner.B != B) throw new ArgumentException("SlopeComposite: the partner overlays another terrain");
                 Partner.facesOfA.Clear(); Partner.facesOfB.Clear(); Partner.noSnap.Clear(); Partner.catchOwn.Clear(); Partner.nudged.Clear();
+                Partner.alongEdge = false;
             }
             Thrown = null;
             try {
@@ -212,7 +214,13 @@ namespace gs
                 // (the partner's points moved onto this one's: not again; moved by their own snapping: not that again)
                 if (Partner != null)
                     foreach (long k in Partner.movedInFailure) (Partner.partnerSnapped.Contains(k) ? Partner.partnerNoSnap : Partner.noSnap).Add(k);
-                if (held() == before) return false;
+                if (held() != before) continue;
+                // (#3817: nothing left to hold: once more, from scratch, with the nudge along axis-parallel terrain edges)
+                if (alongEdge) return false;
+                foreach (SlopeComposite c in Partner != null ? new[] { this, Partner } : new[] { this }) {
+                    c.alongEdge = true;
+                    c.noSnap.Clear(); c.partnerNoSnap.Clear(); c.nudged.Clear(); c.catchOwn.Clear();
+                }
             }
         }
 
@@ -1699,9 +1707,42 @@ namespace gs
         {
             Vector2d r;
             if (nudged.TryGetValue(k, out r)) return r;
-            r = onto_slope_side(SlopeTerrainOverlay.vfirst(k), x, -1);
+            int ea = SlopeTerrainOverlay.vfirst(k);
+            if (alongEdge == false || nudge_along(ea, SlopeTerrainOverlay.vsecond(k), x, out r) == false)
+                r = onto_slope_side(ea, x, -1);
             nudged[k] = r;
             return r;
+        }
+
+        // (#3817) set for a build that failed otherwise: a nudged node stays on its terrain edge where that edge is
+        // parallel to an axis
+        bool alongEdge;
+
+        // the nudge of x, a crossing with terrain edge eb, off the slope side of boundary edge ea, along eb. The plain
+        // nudge steps both coordinates, so the node leaves eb. From a coordinate of exactly 0 (an edge along y = 0) that
+        // step is the ulp of the coordinates' scale, far larger than the gaps between the crossings there, and it can
+        // carry the node past the crossing with the next terrain edge at that vertex: the region's boundary then crosses
+        // itself. Along eb the crossings keep their order. False where eb is not parallel to an axis, or ea is parallel
+        // to eb, or 64 steps are not enough (the plain nudge then)
+        bool nudge_along(int ea, int eb, Vector2d x, out Vector2d r)
+        {
+            r = x;
+            Index2i bv = B.GetEdgeV(eb);
+            Vector2d b0 = B.GetVertex(bv.a).xy, b1 = B.GetVertex(bv.b).xy;
+            bool alongX = b0.y == b1.y;
+            if (alongX == false && b0.x != b1.x) return false;
+            Vector2d e0, e1;
+            slope_on_left(ea, out e0, out e1);
+            // (the outward normal of ea along eb; 0: parallel)
+            double nrm = alongX ? e1.y - e0.y : e0.x - e1.x;
+            if (nrm == 0) return false;
+            double u = UlpOfScale(Math.Max(Math.Max(Math.Max(Math.Abs(e0.x), Math.Abs(e0.y)), Math.Max(Math.Abs(e1.x), Math.Abs(e1.y))),
+                                             Math.Max(Math.Abs(x.x), Math.Abs(x.y))));
+            for (int it = 0; it < 64 && ExactPredicates.Orient2d(e0, e1, r) > 0; ++it) {
+                if (alongX) r.x = Step(r.x, nrm > 0, u);
+                else r.y = Step(r.y, nrm > 0, u);
+            }
+            return ExactPredicates.Orient2d(e0, e1, r) <= 0;
         }
 
         // x moved by ulps until it is not on the given side of the line of boundary edge ea of the slope surface:

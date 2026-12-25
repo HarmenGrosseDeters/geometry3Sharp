@@ -5,7 +5,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// How much of the input a remesh result has lost (#3454). A remesher without kept features and borders eats thin walls away from their
+    /// How much of the input a remesh result has lost. A remesher without kept features and borders eats thin walls away from their
     /// edges; the result is often still closed, manifold and free of crossings, so no check of the result alone can see it.
     ///   - SurfaceLost: every point of the input surface, not only samples, has to be shown to lie within one target edge length of the result
     ///     (TriangleDeviationBounds.IsWithin, up to the rounding of its distance queries); else the result is marked;

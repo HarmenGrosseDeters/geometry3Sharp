@@ -155,7 +155,7 @@ C2, delayed `exact_normal` (only for C3), and bitmask-filtered `in_closure_tpi`/
 
 ## Reduction driven by the exact envelope (`envelope`, November 2026)
 
-Research spike for HP 10 ([docs/research/ENVELOPE_GUARANTEED_SIMPLIFICATION_2026-11.md](../../docs/research/ENVELOPE_GUARANTEED_SIMPLIFICATION_2026-11.md)):
+Research spike for HP 10 ([docs/research/ENVELOPE_GUARANTEED_SIMPLIFICATION_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ENVELOPE_GUARANTEED_SIMPLIFICATION_2026-11.md)):
 a whole reduction with `PolyhedralEnvelope.ContainsTriangle` (Wang et al. 2020, internal) as the collapse check, in a
 `Reducer` subclass of the benchmark (`EnvelopeSimplification.cs`), against the built-in `MaxDeviation`.
 
@@ -350,7 +350,7 @@ Two reasons:
 - The existing parallel check over a collapse's new triangles already keeps 2.2 cores busy, while the speculation
   nearly doubles the CPU work.
 
-Design, numbers and the reasons: [docs/design/REDUCER_SPECULATIVE_CERTIFICATION.md](../../docs/design/REDUCER_SPECULATIVE_CERTIFICATION.md).
+Design, numbers and the reasons: [docs/design/REDUCER_SPECULATIVE_CERTIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_SPECULATIVE_CERTIFICATION.md).
 Code: branch `claude/reducer-speculative-archive`.
 
 ## Fold check (`folds`, `Reducer.PreventFoldOver`, finding S1, 2026-11-03)
@@ -385,7 +385,7 @@ Findings:
 
 ## Two-sided bound (`twosided`, November 2026)
 
-`Reducer.MaxDeviationTwoSided` ([BOUNDED_SIMPLIFICATION.md](../../docs/design/BOUNDED_SIMPLIFICATION.md), option O1):
+`Reducer.MaxDeviationTwoSided` ([BOUNDED_SIMPLIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOUNDED_SIMPLIFICATION.md), option O1):
 A is `MaxDeviation = eps` (one-sided, today), B adds `MaxDeviationTwoSided`; both reduce to 4 triangles (as far as the
 checks allow). Rounds alternate A and B; times are medians of 3. The distances are `MeshHausdorffDistance` upper bounds
 at a tolerance of 0.01 eps, in units of eps (A's lower bound in brackets: above 1 is a proven violation); M is the input,

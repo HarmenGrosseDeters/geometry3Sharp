@@ -159,7 +159,7 @@ g3cli slope dgm_tin.ply pit_toe.geojson pit_local.g3mesh --tolerance 0.05 --loca
 - **Coordinates:** Used as given in terrain units (no WGS84 reprojection); `crs` is passed through to outputs.
 - **Properties:** `side` (`left`/`right` for `LineString`, `inside`/`outside` for `Polygon`; fallback `--side`), `slope` or `cut_slope`/`fill_slope` or `segment_slopes` (`n` for `1:n`, or `{"ratio":n}`, `{"percent":p}`, `{"degrees":a}`, `{"rise":s}`; fallback `--slope`).
 - **Outputs & options:** `--composite full|replacement`, `--surface`, `--region`, `--catch-lines`, `--target-heights`, `--target-lines`, `--max-fan-directions` (default `512`, range `16..4096`), `--local-frame` (computes and outputs in local origin `used_origin` for micrometer-scale feature precision at UTM).
-- **Result codes:** `success` and `no_daylight` (`complete: false` + warning) return `ok`. Uncertifiable designs fail with `operation_failed` (never writes violating slopes); bad toes/terrain fail with `read_error` (`invalid_arguments` for inline `--toes-geojson`). Error payloads include `design_status`, `status_kind`, `design_message`, `toe_problems`, and `problem_triangles`.
+- **Result codes:** `success` and `no_daylight` (`complete: false` + warning) return `ok`. Uncertifiable designs fail with `operation_failed` (never writes violating slopes); bad toes/terrain fail with `read_error` (`invalid_arguments` for inline `--toes-geojson`). Error payloads include `design_status`, `status_kind`, `design_message`, `toe_problems`, and `problem_triangles`. A success with `terrain_left_at_toe` (`[x, y, z]` points, plus a warning) left terrain next to the toe beyond the slope unworked: there is a step steeper than specified.
 
 ---
 
@@ -205,6 +205,36 @@ g3cli terrain_basins terrain.ply --up-axis z --level 10.5 --closed-only --max-ba
 - **Flags:** `input`, `--up-axis` (`z` default, `y`, `x`), `--level` (optional finite water level evaluating `volume_below` and `area_below`), `--closed-only` (default `false`), `--max-basins` (default `128`, `0` = all).
 - **JSON fields:** `input`, `up_axis`, `node_count`, `leaf_count`, `closed_basin_count`, `roots[]`, `emitted_count`, `truncated`, `basins[]` (`id`, `parent`, `is_leaf`, `is_outside`, `is_open`, `min_height`, `level`, `spill_level`, `depth`, `capacity`, plus `query_level`, `volume_below`, `area_below` when `--level` is supplied).
 - **Errors:** returns `empty_mesh` on empty input, `cancelled` on cancellation, or `operation_failed` with `basins_status` on library failure.
+
+---
+
+## `contours` & `profile`
+
+### `contours` (`TerrainContours`)
+
+Extracts unsmoothed elevation contour lines from a terrain TIN (`gs.TerrainContours`, experimental) with higher ground on the left, writing RFC 7946 GeoJSON `LineString` features (`properties: { "level", "closed" }`) to `output` and/or inline as `result_geojson`.
+
+```bash
+g3cli contours terrain.ply contours.geojson --interval 2 --base 0 --up-axis z
+g3cli contours terrain.ply --levels "100,105,110" --return-geojson
+```
+
+- **Flags:** `input`, optional `output` (GeoJSON path), `--interval` (default `1.0`, finite `> 0`), `--base` (default `0.0`), `--levels` (comma-separated explicit levels, overriding `--interval`/`--base`), `--max-levels` (default `10000`, `>= 1`), `--up-axis` (`z` default, `y`, `x`), `--return-geojson`.
+- **JSON fields:** `input`, `up_axis`, `level_count`, `line_count`, `open_count`, `closed_count`, `point_count`, optional `output`, optional `result_geojson`, `warnings`.
+- **Errors:** `invalid_arguments` on bad interval/levels/max_levels, `empty_mesh` on empty input, `cancelled`, or `operation_failed` with `contours_status` (`non_finite_coordinate`, `not_height_field`).
+
+### `profile` (`TerrainProfile`)
+
+Extracts the exact piecewise-linear height profile of a terrain TIN along a plan-view polyline (`gs.TerrainProfile`, experimental). Emits a sample at every path vertex and triangle-edge crossing, two samples at one station on a vertical wall, and explicit station `gaps` outside the terrain or over holes.
+
+```bash
+g3cli profile terrain.ply route.geojson profile.geojson
+g3cli profile terrain.ply --points "0,8;16,8" --return-geojson
+```
+
+- **Flags:** `input`, give exactly one of `path` (GeoJSON `LineString`/`Feature`/`FeatureCollection` file), `--path-geojson` (inline GeoJSON), or `--points` (`"u,v;u,v;..."`); optional `output` (GeoJSON `FeatureCollection` split across gaps), `--up-axis` (`z` default, `y`, `x`), `--return-geojson`.
+- **JSON fields:** `input`, `up_axis`, `total_length`, `sample_count`, `gap_count`, `samples[]` (`station`, `point`), `gaps[]` (`start_station`, `end_station`), optional `output`, optional `result_geojson`, `warnings`.
+- **Errors:** `invalid_arguments` on missing/conflicting/malformed path input, `read_error` on unreadable path file, `empty_mesh`, `cancelled`, or `operation_failed` with `profile_status`.
 
 ---
 

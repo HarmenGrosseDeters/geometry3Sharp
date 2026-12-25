@@ -6,7 +6,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// The nonzero rule of <see cref="MeshRobustRepair.ResolveOpenInputs"/>, for each connected part on its own (#3248): a part that crosses itself, eg a figure eight, runs the
+    /// The nonzero rule of <see cref="MeshRobustRepair.ResolveOpenInputs"/>, for each connected part on its own: a part that crosses itself, eg a figure eight, runs the
     /// other way round in one lobe, and both lobes are solid. The sum of all parts cannot tell that: where two cavities overlap it is negative too, and empty. So each part has a
     /// sign, +1 for a body and -1 for the wall of a cavity, and counts with its sign times the absolute value of its own winding number; solid is where the sum is positive.
     /// The sign is where the part lies: a part inside the solid of the others that runs against it somewhere is a cavity. The parts whose own winding number has the other sign

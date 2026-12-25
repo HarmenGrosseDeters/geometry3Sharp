@@ -357,7 +357,7 @@ namespace geometry3Sharp.Tests
             // the defaults, but a solidify grid of 32 for the test time (the default 128 takes 4 to 5 s each): both panels are solidified, the
             // guard is not reached
             foreach (double angle in new[] { Math.PI / 2, Math.PI }) {
-                var r = new MeshRobustRepair(CylinderPanel(angle)) { SolidifyResolution = 32 };
+                var r = new MeshRobustRepair(CylinderPanel(angle)) { SolidifyResolution = 32, WrapInput = MeshRobustRepair.InputWraps.None };      // (else the wrap of the file replaces the filled panel)
                 Assert.True(r.Apply(), r.ResultReason);
                 Assert.NotEqual(MeshRobustRepair.ThinShellWrap, r.ResultReason);
                 Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);

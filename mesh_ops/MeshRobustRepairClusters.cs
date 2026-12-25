@@ -5,7 +5,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// The clusters of <see cref="MeshRobustRepair"/>'s per-cluster repair (#1930): the input split into its separable parts, components whose
+    /// The clusters of <see cref="MeshRobustRepair"/>'s per-cluster repair: the input split into its separable parts, components whose
     /// boxes, padded by 1e-3 of their own diagonals (relative to each component's size), meet (the grouping of MeshRobustRepairLostParts). Each
     /// cluster is a compact mesh of its triangles, the triangles in the order of their ids and the vertices in the order of their ids, so a part
     /// appended to a scene is extracted as the same mesh as the part on its own (compacted). Deterministic, no parallel loop.

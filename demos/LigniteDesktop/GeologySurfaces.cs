@@ -1034,20 +1034,26 @@ namespace LigniteDesktop
         public string Name = "";
         public DMesh3 Surface;
         public string Basis = "";
-        DMeshAABBTree3 _tree;
+        TriangleQuadtree2d _index;
 
-        /// <summary> Height of the horizon above (x, y); false outside the surface </summary>
+        /// <summary> Height of the horizon above (x, y), the highest where triangles lie above each other; false outside the surface </summary>
         public bool TryZ(double x, double y, out double z)
         {
             z = 0.0;
             if (Surface == null) return false;
-            _tree ??= new DMeshAABBTree3(Surface, true);
-            var ray = new Ray3d(new Vector3d(x, y, 1e7), new Vector3d(0, 0, -1));
-            int tid = _tree.FindNearestHitTriangle(ray);
-            if (tid == DMesh3.InvalidID) return false;
-            var hit = MeshQueries.TriangleIntersection(Surface, tid, ray);
-            if (hit.Result != IntersectionResult.Intersects) return false;
-            z = ray.PointAt(hit.RayParameter).z;
+            if (_index == null) {
+                var triangles = new List<Triangle3d>(Surface.TriangleCount);
+                foreach (int t in Surface.TriangleIndices()) {
+                    Index3i tri = Surface.GetTriangle(t);
+                    triangles.Add(new Triangle3d(Surface.GetVertex(tri.a), Surface.GetVertex(tri.b), Surface.GetVertex(tri.c)));
+                }
+                _index = new TriangleQuadtree2d(triangles);
+            }
+            var hits = new List<QuadtreeHeightHit2d>();
+            _index.QueryHeights(new Vector2d(x, y), hits, 1e-6);
+            if (hits.Count == 0) return false;
+            z = hits[0].Height;
+            foreach (var h in hits) z = Math.Max(z, h.Height);
             return true;
         }
 
