@@ -53,6 +53,8 @@ now be refused or differ.
 - `MeshRobustRepair` repairs a result that lost an inside-out part once more (`ResolveLostParts`).
 - `SmoothedHoleFill` fills inside the hole and leaves the surrounding triangles alone where it can (`KeepSurroundings`).
 - `PolyhedralGeodesicDistance` counts a run whose stated error is above 1e-4 of the mesh size as failed.
+- `Box3d.Contain(points)` keeps what the box held before, like `Contain(point)` and every other box type. In 1.0.324 it
+  fitted the box to the new points only; `Box3d.FitExtents(points)` does that now.
 
 ### Known limits
 
