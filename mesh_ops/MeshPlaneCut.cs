@@ -422,7 +422,12 @@ namespace g3
         // twice the area vector of the vertices a, b, c in units of diag
         Vector3d scaled_area_vector(int a, int b, int c, double diag)
         {
-            Vector3d o = Mesh.GetVertex(a), u = Mesh.GetVertex(b) - o, v = Mesh.GetVertex(c) - o;
+            return scaled_area_vector(Mesh.GetVertex(a), Mesh.GetVertex(b), Mesh.GetVertex(c), diag);
+        }
+
+        static Vector3d scaled_area_vector(Vector3d o, Vector3d b, Vector3d c, double diag)
+        {
+            Vector3d u = b - o, v = c - o;
             return new Vector3d(u.x / diag, u.y / diag, u.z / diag).Cross(new Vector3d(v.x / diag, v.y / diag, v.z / diag));
         }
 
@@ -502,8 +507,8 @@ namespace g3
 			bool bAllOk = true;
 
 			int n = CutLoops.Count;
-			Polygon2d[] polys = project_loops(out int exponent);
-			List<int>[] groups = find_planar_groups(polys, exponent);
+			Polygon2d[] polys = project_loops();
+			List<int>[] groups = find_planar_groups(polys);
 			var planar = new int[n][];
 			var tried = new bool[n];
 
@@ -549,6 +554,23 @@ namespace g3
 		} // FillHoles
 
 
+		// the bounds of the triangles whose corners are finite
+		AxisAlignedBox3d finite_bounds()
+		{
+			AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+			foreach (int tid in Mesh.TriangleIndices()) {
+				Index3i t = Mesh.GetTriangle(tid);
+				Vector3d a = Mesh.GetVertex(t.a), b = Mesh.GetVertex(t.b), c = Mesh.GetVertex(t.c);
+				if (!a.IsFinite || !b.IsFinite || !c.IsFinite)       // (a bad corner elsewhere does not switch the check off)
+					continue;
+				bounds.Contain(a);
+				bounds.Contain(b);
+				bounds.Contain(c);
+			}
+			return bounds;
+		}
+
+
 		// a cap triangle below the degenerate area, one that lies on another cap triangle, or one that another triangle of the mesh crosses. Two caps can be
 		// a rounding apart, so they are compared as they lie in the plane (projected); a crossing wall is possible only where a part of the mesh
 		// was not cut (CutFaceSet). Only triangles that reach the caps' range of distances from the plane can cross a cap, the others are left out
@@ -562,16 +584,7 @@ namespace g3
 					cap.UnionWith(tids);
 			if (cap.Count == 0)
 				return false;
-			AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
-			foreach (int tid in Mesh.TriangleIndices()) {
-				Index3i t = Mesh.GetTriangle(tid);
-				Vector3d a = Mesh.GetVertex(t.a), b = Mesh.GetVertex(t.b), c = Mesh.GetVertex(t.c);
-				if (!a.IsFinite || !b.IsFinite || !c.IsFinite)       // (a bad corner elsewhere does not switch the check off)
-					continue;
-				bounds.Contain(a);
-				bounds.Contain(b);
-				bounds.Contain(c);
-			}
+			AxisAlignedBox3d bounds = finite_bounds();
 			double diag = relative_to_diagonal(bounds, 1);
 			if (!(diag > 0 && diag <= double.MaxValue))
 				return false;
@@ -793,7 +806,7 @@ namespace g3
 
 
 		// the loops in plane coordinates, scaled by one power of two to about 1, so that 2^k sizes are treated alike
-		Polygon2d[] project_loops(out int exponent)
+		Polygon2d[] project_loops()
 		{
 			int n = CutLoops.Count;
 			Vector3d normal = PlaneNormal.Normalized, axisX = Vector3d.Zero, axisY = Vector3d.Zero;
@@ -810,7 +823,7 @@ namespace g3
 					max = Math.Max(max, Math.Max(Math.Abs(p.x), Math.Abs(p.y)));
 				}
 			}
-			exponent = 0;
+			int exponent = 0;
 			if (max > 0 && !double.IsInfinity(max)) {
 				int biased = (int)((BitConverter.DoubleToInt64Bits(max) >> 52) & 0x7FF);
 				exponent = biased - 1023;
@@ -826,7 +839,7 @@ namespace g3
 
 
 		// by loop, the group a planar fill takes it in (the outer loop first, then its holes), or null for a fan
-		List<int>[] find_planar_groups(Polygon2d[] polys, int exponent)
+		List<int>[] find_planar_groups(Polygon2d[] polys)
 		{
 			int n = polys.Length;
 			var area = new double[n];
@@ -873,10 +886,10 @@ namespace g3
 				if (parent[i] >= 0 && depth[i] % 2 != 0)
 					(holes[parent[i]] = holes[parent[i]] ?? new List<int>()).Add(i);
 			}
-			double diag = ExactPoint3.ScaleB(relative_to_diagonal(gs.MeshRepairMetrics.TriangleBounds(Mesh), 1), -exponent);
+			double diag = relative_to_diagonal(finite_bounds(), 1);
 			var groups = new List<int>[n];
 			for (int outer = 0; outer < n; ++outer) {
-				if (depth[outer] % 2 != 0 || (holes[outer] == null && is_fan_safe(polys[outer], area[outer], diag)))
+				if (depth[outer] % 2 != 0 || (holes[outer] == null && is_fan_safe(polys[outer], area[outer]) && !has_flat_fan(CutLoops[outer].Vertices, diag)))
 					continue;
 				var group = new List<int>() { outer };
 				if (holes[outer] != null)
@@ -888,9 +901,8 @@ namespace g3
 		}
 
 
-		// no triangle of the fan to the centroid turns against the loop, and none is below the degenerate area, as where the centroid lies in line with an
-		// edge of the loop (diag: that of the mesh in units of poly. A little under the limit of has_bad_cap, which refuses such a fan, so that a fan it accepts stays one)
-		static bool is_fan_safe(Polygon2d poly, double area, double diag)
+		// no triangle of the fan to the centroid turns against the loop (a triangle without area does not)
+		static bool is_fan_safe(Polygon2d poly, double area)
 		{
 			int n = poly.VertexCount;
 			Vector2d center = Vector2d.Zero;
@@ -903,10 +915,27 @@ namespace g3
 				double turn = a.x * b.y - a.y * b.x;
 				if (area > 0 ? turn < -tolerance : turn > tolerance)
 					return false;
-				if (Math.Abs((a.x / diag) * (b.y / diag) - (a.y / diag) * (b.x / diag)) < 0.99 * SliverArea)
-					return false;
 			}
 			return true;
+		}
+
+
+		// has_bad_cap would refuse the fan of SimpleHoleFiller for a triangle below the degenerate area, as where the centroid lies in line with an edge of the
+		// loop. The same points and the same numbers as there, so that a fan it accepts stays one
+		bool has_flat_fan(int[] loop, double diag)
+		{
+			int n = loop.Length;
+			if (n <= 3 || !(diag > 0 && diag <= double.MaxValue))
+				return false;
+			Vector3d center = Vector3d.Zero;
+			foreach (int vid in loop)
+				center += Mesh.GetVertex(vid);
+			center *= 1.0 / n;
+			for (int i = 0; i < n; ++i) {
+				if (scaled_area_vector(center, Mesh.GetVertex(loop[(i + 1) % n]), Mesh.GetVertex(loop[i]), diag).Length < SliverArea)
+					return true;
+			}
+			return false;
 		}
 
 

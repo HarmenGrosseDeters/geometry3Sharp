@@ -87,13 +87,42 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void LoopWithItsMeanNearlyInLineWithAnEdge_KeepsItsFan()
         {
-            foreach (var (below, fan) in new[] { (1e-9, true), (4.2e-10, true), (3.8e-10, false), (1e-10, false) }) {
+            foreach (var (below, fan) in new[] { (1e-9, true), (4.01e-10, true), (3.98e-10, false), (1e-10, false) }) {
                 DMesh3 mesh = BlockWithBoss(1 - below);
+                mesh.AppendVertex(new Vector3d(-5, 1e9, 3));      // (in no triangle: does not count for the size)
                 MeshPlaneCut cut = CutAt(mesh, new Vector3d(1.3, 0, 0), Vector3d.AxisX);
                 Assert.True(cut.FillHoles());
                 int n = cut.CutLoops[0].VertexCount;
                 Assert.Equal(fan ? n : n - 2, cut.LoopFillTriangles[0].Length);
             }
+        }
+
+        // at large coordinates the mean is off the line by its rounding, more or less than the limit: no cap is refused, and both kinds come up
+        [Fact]
+        public void LoopWithItsMeanInLineWithAnEdge_LargeCoordinates()
+        {
+            int fans = 0, planar = 0;
+            for (int i = 0; i < 40; ++i) {
+                foreach (double below in new[] { 0, 1e-9 }) {
+                    var move = new Vector3d(100, 632000 + 0.1 * i, 5712000 + 0.1 * i);
+                    DMesh3 mesh = BlockWithBoss(1 - below);
+                    MeshTransforms.Translate(mesh, move);
+                    MeshPlaneCut cut = CutAt(mesh, move + new Vector3d(1.3, 0, 0), Vector3d.AxisX);
+                    var fanned = new DMesh3(mesh);
+                    var filler = new SimpleHoleFiller(fanned, cut.CutLoops[0]);
+                    Assert.True(filler.Fill());
+                    double smallest = filler.NewTriangles.Min(fanned.GetTriArea) * 2 / 29;      // (the diagonal of the block is the root of 29)
+                    Assert.True(cut.FillHoles());
+                    bool fan = cut.LoopFillTriangles[0].Length == cut.CutLoops[0].VertexCount;
+                    // (a fan can touch a wall within the rounding: CutDefects says so)
+                    if (!fan || cut.CutDefects == MeshRobustRepair.Defects.None)
+                        Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh));
+                    Assert.True(!fan || smallest > 2e-12 * (1 - 1e-3));
+                    fans += fan ? 1 : 0;
+                    planar += fan ? 0 : 1;
+                }
+            }
+            Assert.True(fans > 0 && planar > 0);
         }
 
         [Theory]
