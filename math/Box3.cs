@@ -307,6 +307,10 @@ namespace g3 {
                 if (edge > longest || (edge == longest && scaled[i].Length > scaled[first].Length))
                     first = i;
             }
+            if (scaled[first].Length == 0) {        // (nothing is left of the axes: the box is a point)
+                this = new Box3d(Center);
+                return;
+            }
             Vector3d u = scaled[first] / scaled[first].Length;
 
             // second axis: the scaled one that is further from the line of the first; if both lie on it (up to rounding, two
@@ -319,6 +323,8 @@ namespace g3 {
             }
             int second = (r1.Length >= r2.Length) ? i1 : i2, third = 3 - first - second;
             Vector3d v = (second == i1) ? r1 : r2;
+            if (v.Length == 0)      // (axes of length 0)
+                v = (Math.Abs(u.x) < 0.9) ? u.Cross(Vector3d.AxisX) : u.Cross(Vector3d.AxisY);
             v /= v.Length;
             v -= v.Dot(u) * u;      // once more: r is short, and its rounding error not, where the scaled axes are nearly parallel
             v /= v.Length;

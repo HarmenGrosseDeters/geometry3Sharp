@@ -248,6 +248,33 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new Box3d(new Vector3d(0, 1, 0), new Vector3d(inf, 2, 1)), slab);
         }
 
+        // axes of any length, also 0: the box is Center + x AxisX + y AxisY + z AxisZ with |x| <= Extent.x and so on
+        [Fact]
+        public void AxesOfAnyLength_ScaleAndContain()
+        {
+            var random = new Random(39313);
+            double next() { return 2 * random.NextDouble() - 1; }
+            double[] lengths = { 0, 0.75, 1, 3 };
+            for (int k = 0; k < 2000; ++k) {
+                Box3d box = Turned(new Vector3d(next(), next(), next()), new Vector3d(1, 2, 3), new Vector3d(next(), next(), next()), 180 * next());
+                box.AxisX *= lengths[random.Next(4)]; box.AxisY *= lengths[random.Next(4)]; box.AxisZ *= lengths[random.Next(4)];
+                Vector3d s = (k % 4 == 0) ? new Vector3d(0, 0, 1) : (k % 4 == 1) ? new Vector3d(0, 2, 1) : new Vector3d(2 * next(), 2 * next(), 2 * next());
+                Box3d scaled = box;
+                scaled.Scale(s);
+                AssertValid(scaled, 1e-14, "case " + k);
+                Box3d larger = scaled;
+                larger.Expand(1e-12);
+                foreach (Vector3d v in box.ComputeVertices())
+                    Assert.True(larger.Contains(s * v), "case " + k + ": corner " + v);
+
+                Box3d grown = box;
+                var points = new List<Vector3d>() { box.Center + next() * box.AxisX, box.Center + 5 * box.AxisY };
+                grown.Contain(points);
+                foreach (Vector3d v in box.ComputeVertices().Concat(points))
+                    Assert.True(grown.DistanceSquared(v) < 1e-24, "case " + k + ": " + v);
+            }
+        }
+
         // flattened to a line: one axis lies along it, a second one is the old axis furthest from it, made perpendicular
         [Fact]
         public void Scale_ToALine_KeepsAnOldAxis()
