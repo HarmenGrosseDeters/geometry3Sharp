@@ -255,9 +255,12 @@ namespace geometry3Sharp.Tests
                 .Select(f => Path.GetRelativePath(root, f).Replace(Path.DirectorySeparatorChar, '/')).ToList();
             exact.AddRange(new[] { "math/AdaptivePredicates.cs", "math/FixedPoint3.cs", "mesh_ops/ExactTriangulation2.cs",
                 "mesh_ops/ExactPlanarSimplify.cs", "intersection/ExactTriangleIntersection.cs", "mesh_ops/PolyhedralEnvelope.cs",
-                "mesh_ops/PolyhedralCutCellMesher.cs", "mesh_ops/PolyhedralMesh3.cs", "mesh_ops/ToleranceBandBoolean.cs",
+                "mesh_ops/PolyhedralCutCellMesher.cs", "mesh_ops/PolyhedralCutCellMesher.Finalize.cs", "mesh_ops/PolyhedralCutCellMesher.Loops.cs", "mesh_ops/PolyhedralCutCellMesher.Setup.cs", "mesh_ops/PolyhedralCutCellMesher.Slicing.cs", "mesh_ops/PolyhedralMesh3.cs", "mesh_ops/ToleranceBandBoolean.cs",
                 "mesh_ops/ExactRestrictedVoronoi.cs", "mesh_ops/RestrictedDelaunayRefinement.cs",
-                "comp_geom/ConvexHull3.cs", "comp_geom/ConvexHull3.ExactGrid.cs", "mesh_ops/HexMeshQuality.cs",
+                "comp_geom/ConvexHull3.cs", "comp_geom/ConvexHull3.ExactGrid.cs", "comp_geom/ConvexHull3.Input.cs", "comp_geom/ConvexHull3.Kernel.cs",
+                "comp_geom/ConvexHull3.Measures.cs", "comp_geom/ConvexHull3.Quickhull.cs",
+                "comp_geom/StraightSkeleton2d.cs", "comp_geom/StraightSkeleton2d.Input.cs", "comp_geom/StraightSkeleton2d.Output.cs", "comp_geom/StraightSkeleton2d.SplitEvents.cs", "comp_geom/StraightSkeleton2d.Wavefront.cs", "comp_geom/StraightSkeleton2dKernel.cs", "comp_geom/StraightSkeleton2dKernel.CutHits.cs", "comp_geom/StraightSkeleton2dKernel.Events.cs", "comp_geom/StraightSkeleton2dKernel.Radicals.cs",
+                "mesh_ops/HexMeshQuality.cs",
                 "mesh_ops/MeshConvexDecomposition.Cut.cs" });
             Assert.True(exact.Count >= 9);
             Assert.Contains("math/Generated/IndirectPredicates.cs", exact);
