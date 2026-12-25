@@ -25,6 +25,10 @@ namespace gs
         // the box of each face in the quadtree (as of its last qt_update)
         readonly List<AxisAlignedBox2d> fBox = new List<AxisAlignedBox2d>();
         readonly List<bool> fDomain = new List<bool>(), fAlive = new List<bool>();
+        // several toes: those whose slope does not reach the face (it lies beyond the toe or its own end limits), as
+        // an index into excluded; 0: every toe reaches it
+        readonly List<int> fClip = new List<int>();
+        readonly List<HashSet<int>> excluded = new List<HashSet<int>>() { new HashSet<int>() };
         readonly List<bool> hAlive = new List<bool>();
         LooseQuadtree2d qt;
         readonly List<int> qtFace = new List<int>();
@@ -182,7 +186,7 @@ namespace gs
                 throw new InvalidOperationException("SlopeMap: face is not convex");
             int z1out = c[i1], z1in = c[(i1 + n - 1) % n], z2out = c[i2], z2in = c[(i2 + n - 1) % n];
             int g = fEdge.Count;
-            fEdge.Add(-1); fLabel.Add(fLabel[f]); fDomain.Add(fDomain[f]); fQt.Add(-1); fAlive.Add(true); fBox.Add(AxisAlignedBox2d.Empty);
+            fEdge.Add(-1); fLabel.Add(fLabel[f]); fDomain.Add(fDomain[f]); fClip.Add(fClip[f]); fQt.Add(-1); fAlive.Add(true); fBox.Add(AxisAlignedBox2d.Empty);
             int n1 = new_half_edge(hOrig[z1out], f, line);      // z1 -> z2, in neg (f)
             int n2 = new_half_edge(hOrig[z2out], g, line);      // z2 -> z1, in pos (g)
             hTwin[n1] = n2; hTwin[n2] = n1;
@@ -263,7 +267,7 @@ namespace gs
                 int[] v = { tri.a, tri.b, tri.c };
                 if (ExactPredicates.Orient2d(pts[v[0]], pts[v[1]], pts[v[2]]) < 0) { int x = v[1]; v[1] = v[2]; v[2] = x; }
                 int f = fEdge.Count;
-                fEdge.Add(-1); fLabel.Add(-1); fDomain.Add(false); fQt.Add(-1); fAlive.Add(true); fBox.Add(AxisAlignedBox2d.Empty);
+                fEdge.Add(-1); fLabel.Add(-1); fDomain.Add(false); fClip.Add(0); fQt.Add(-1); fAlive.Add(true); fBox.Add(AxisAlignedBox2d.Empty);
                 var hs = new int[3];
                 for (int k = 0; k < 3; ++k) {
                     int a = v[k], b = v[(k + 1) % 3];
@@ -296,18 +300,21 @@ namespace gs
             for (int f = 0; f < fEdge.Count; ++f) qt_update(f);
 
             // lateral limits: the normal rays at the ends of open toes
+            var limits = new List<OwnLimit>();
             for (int t = 0; t < toes.Count; ++t) {
                 if (closed[t] || mouth[t]) continue;
                 var p = toes[t];
                 int n = p.Count;
                 Vector2d u0 = (p[1].xy - p[0].xy).Normalized, u1 = (p[n - 1].xy - p[n - 2].xy).Normalized;
                 Func<Vector2d, Vector2d> normal = (u) => domainSign[t] > 0 ? new Vector2d(-u.y, u.x) : new Vector2d(u.y, -u.x);
-                int l0, l1;
+                int l0, l1, ahead0, ahead1;
                 Vector2d n0 = normal(u0), n1 = normal(u1);
-                int b0 = add_ray(p[0].xy, n0, u0, 4 * S, t, 0, out l0);
-                int b1 = add_ray(p[n - 1].xy, n1, -u1, 4 * S, t, n - 2, out l1);
+                int b0 = add_ray(p[0].xy, n0, u0, 4 * S, t, 0, out l0, out ahead0);
+                int b1 = add_ray(p[n - 1].xy, n1, -u1, 4 * S, t, n - 2, out l1, out ahead1);
                 // each ray ends where it first meets a toe or the other ray (normals that converge on the slope side)
                 trim_ray(b0, p[0].xy, n0, first_hit(p[0].xy, n0, p[n - 1].xy, n1, toes, closed));
+                limits.Add(new OwnLimit { Toe = t, Bar = b0, Line = l0, Ahead = ahead0 });
+                limits.Add(new OwnLimit { Toe = t, Bar = b1, Line = l1, Ahead = ahead1 });
                 trim_ray(b1, p[n - 1].xy, n1, first_hit(p[n - 1].xy, n1, p[0].xy, n0, toes, closed));
             }
 
@@ -346,7 +353,66 @@ namespace gs
                 why = "no slope region on the chosen sides";
                 return false;
             }
+            if (toes.Count > 1)
+                for (int t = 0; t < toes.Count; ++t)
+                    clip_to_own_limits(t, limits);
             return true;
+        }
+
+        struct OwnLimit
+        {
+            public int Toe, Bar, Line, Ahead;
+        }
+
+        // toe t's slope reaches the faces connected to its slope side without crossing the toe or, if it is open, its own end
+        // limits (other toes do not move those). The others are marked, and where such a face meets one the slope does
+        // reach, the edge becomes part of the limit: the surface may step there. (An end limit is the whole ray here, also
+        // past the toe itself: what lies on both sides there is next to the toe, so both are reached)
+        void clip_to_own_limits(int t, List<OwnLimit> limits)
+        {
+            var own = limits.Where(l => l.Toe == t).ToList();
+            Func<int, int> limit_at = (h) => {
+                int a = hOrig[h], b = hOrig[hTwin[h]];
+                foreach (var l in own)
+                    // (on the line, and not behind the toe's end, as add_ray sets the limit)
+                    if (K.Side(a, l.Line) == 0 && K.Side(b, l.Line) == 0 && K.Side(a, l.Ahead) <= 0 && K.Side(b, l.Ahead) <= 0) return l.Bar;
+                return -1;
+            };
+            // (toe segments and, for a mouth, the segment between the ends carry the toe's own bars)
+            Func<int, bool> own_bar = (h) => hBar[h] >= 0 && barToe[hBar[h]] == t && own.All(l => l.Bar != hBar[h]);
+            var reached = new bool[fEdge.Count];
+            var stack = new Stack<int>();
+            for (int f = 0; f < fEdge.Count; ++f)
+                foreach (int h in cycle(f))
+                    if (own_bar(h) && hBarSide[h] == barDomainSign[hBar[h]] && reached[f] == false) { reached[f] = true; stack.Push(f); }
+            while (stack.Count > 0) {
+                int f = stack.Pop();
+                foreach (int h in cycle(f)) {
+                    int g = hFace[hTwin[h]];
+                    if (g < 0 || reached[g] || own_bar(h) || own_bar(hTwin[h]) || limit_at(h) >= 0) continue;
+                    reached[g] = true; stack.Push(g);
+                }
+            }
+            var ids = new Dictionary<int, int>();
+            for (int f = 0; f < fEdge.Count; ++f) {
+                if (reached[f] || fDomain[f] == false) continue;
+                int old = fClip[f], id;
+                if (ids.TryGetValue(old, out id) == false) {
+                    id = excluded.Count;
+                    excluded.Add(new HashSet<int>(excluded[old]) { t });
+                    ids[old] = id;
+                }
+                fClip[f] = id;
+            }
+            for (int h = 0; h < hOrig.Count; ++h) {
+                if (hAlive[h] == false || hBar[h] >= 0) continue;
+                int f = hFace[h], g = hFace[hTwin[h]];
+                if (f < 0 || g < 0 || fDomain[f] == false || fDomain[g] == false || reached[f] == false || reached[g]) continue;
+                int bar = limit_at(h);
+                if (bar < 0) continue;
+                // (hBarSide is not needed here: only the check of the toes' sides above uses it, at the bars it set)
+                hBar[h] = hBar[hTwin[h]] = bar;
+            }
         }
 
         // the normals at both ends of open toe t point along the segment between the ends, towards the other end (to within
@@ -437,7 +503,7 @@ namespace gs
             }
         }
 
-        int add_ray(Vector2d u0, Vector2d dir, Vector2d domainDir, double R, int toe, int seg, out int line)
+        int add_ray(Vector2d u0, Vector2d dir, Vector2d domainDir, double R, int toe, int seg, out int line, out int ahead)
         {
             int bar = barToe.Count;
             barToe.Add(toe); barSeg.Add(seg);
@@ -445,7 +511,7 @@ namespace gs
             line = K.PointLine(u0, far);
             barDomainSign.Add(ExactPredicates.Orient2d(u0, far, u0 + R * domainDir));
             // ahead of u0: negative side of the line through u0 and u0 + perp(dir)
-            int ahead = K.PointLine(u0, u0 + R * new Vector2d(-dir.y, dir.x));
+            ahead = K.PointLine(u0, u0 + R * new Vector2d(-dir.y, dir.x));
             int nf = fEdge.Count;
             for (int f = 0; f < nf; ++f) {
                 bool anyAhead = false;
@@ -488,7 +554,7 @@ namespace gs
         /// to the segment (the prefilter); reach: no effect beyond it.
         /// </summary>
         public void InsertPiece(int k, List<int> strip, List<int> fanA, List<double> angA, List<int> fanB, List<double> angB,
-                                Vector3d A, Vector3d B, double zmin, double slb, AxisAlignedBox2d reach, double theta)
+                                Vector3d A, Vector3d B, double zmin, double slb, AxisAlignedBox2d reach, double theta, int toe = -1)
         {
             ordered = null;
             foreach (int p in strip) owner[p] = k;
@@ -508,7 +574,7 @@ namespace gs
             faces.Clear();
             foreach (int id in hits) {
                 int f = qtFace[id];
-                if (f >= 0 && fAlive[f] && fDomain[f] && faceStamp[f] != stampNow) { faceStamp[f] = stampNow; faces.Add(f); }
+                if (f >= 0 && fAlive[f] && fDomain[f] && faceStamp[f] != stampNow && excluded[fClip[f]].Contains(toe) == false) { faceStamp[f] = stampNow; faces.Add(f); }
             }
             faces.Sort();
             var relevant = new List<int>();
@@ -1526,6 +1592,17 @@ namespace gs
         /// <summary> Realize: the barriers (toe segments first, then the lateral limits) through each rounded position on one </summary>
         public readonly Dictionary<Vector2d, List<int>> BarriersAt = new Dictionary<Vector2d, List<int>>();
         public int ToeBarrierCount { get { return toeBarriers; } }
+        /// <summary> after collapses (kept end, removed end): the kept position is on the barriers of both </summary>
+        internal void JoinBarriers(List<Vector2d[]> made)
+        {
+            foreach (Vector2d[] m in made) {
+                List<int> kept, removed;
+                if (BarriersAt.TryGetValue(m[1], out removed) == false) continue;
+                if (BarriersAt.TryGetValue(m[0], out kept) == false) { kept = new List<int>(); BarriersAt[m[0]] = kept; }
+                foreach (int bar in removed) if (kept.Contains(bar) == false) kept.Add(bar);
+                kept.Sort();
+            }
+        }
         /// <summary> Realize: a triangle would make the mesh non-manifold (a merge can; caught to realize without it) </summary>
         public sealed class NonManifoldRealization : InvalidOperationException
         {

@@ -1960,7 +1960,7 @@ namespace gs
                         continue;
                     }
                     map.InsertPiece(k, pieces[k].Strip, pieces[k].FanA, pieces[k].AngA, pieces[k].FanB, pieces[k].AngB,
-                        pieces[k].A1, pieces[k].B1, Math.Min(pieces[k].A1.z, pieces[k].B1.z), pieces[k].Slb, pieces[k].Reach, theta);
+                        pieces[k].A1, pieces[k].B1, Math.Min(pieces[k].A1.z, pieces[k].B1.z), pieces[k].Slb, pieces[k].Reach, theta, pieces[k].Toe);
                     if (CompactDuringInsert) map.Compact();
                     if (AfterInsert != null) AfterInsert(map);
                 }
@@ -1979,7 +1979,7 @@ namespace gs
                     foreach (int k in order) {
                         if (pieces[k].Kind != 0) continue;
                         map.InsertPiece(k, pieces[k].Strip, pieces[k].FanA, pieces[k].AngA, pieces[k].FanB, pieces[k].AngB,
-                            pieces[k].A1, pieces[k].B1, Math.Min(pieces[k].A1.z, pieces[k].B1.z), pieces[k].Slb, pieces[k].Reach, theta);
+                            pieces[k].A1, pieces[k].B1, Math.Min(pieces[k].A1.z, pieces[k].B1.z), pieces[k].Slb, pieces[k].Reach, theta, pieces[k].Toe);
                     }
                     ReinsertSeconds = reSw.Elapsed.TotalSeconds; ReinsertSplits = map.SplitCalls - s0;
                     map.Simplify();
@@ -2221,6 +2221,8 @@ namespace gs
             } else {
                 SlopeMap.ReplayCollapses(mesh, collapsesMade.Made);
             }
+            // (a kept end stands for the removed one: it is on the barriers of both, or the edge along a toe whose end went would be no toe edge)
+            map.JoinBarriers(collapsesMade.Made);
             // (the targeted merge of the band, TERRAIN.md 5.4: the short edges of failing needles with different plane
             // sets, chains included, every position moved by at most the band radius; decided anew on each realization,
             // as which triangles fail depends on λ and δ, and the lowering need below is this realization's)
