@@ -176,14 +176,14 @@ namespace g3
         }
 
 
+        bool is_empty { get { return Max.x < Min.x || Max.y < Min.y || Max.z < Min.z; } }
+
         //! value is subtracted from min and added to max
         public void Expand(float fRadius)
         {
             Min.x -= fRadius; Min.y -= fRadius; Min.z -= fRadius;
             Max.x += fRadius; Max.y += fRadius; Max.z += fRadius;
         }
-        bool is_empty { get { return Max.x < Min.x || Max.y < Min.y || Max.z < Min.z; } }
-
         //! value is added to min and subtracted from max
         public void Contract(float fRadius)
         {
