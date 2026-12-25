@@ -48,6 +48,12 @@ namespace gs
         public EdgeSpan[] Spans;
 
         int topo_timestamp = -1;
+        DMesh3 topo_mesh = null;        // the mesh of the last computation
+        bool computed = false;
+        /// <summary>
+        /// keep the elements when the mesh is edited: those computed (a new Mesh or CreaseAngle still computes them again), or those that the
+        /// caller filled in before the first computation
+        /// </summary>
         public bool IgnoreTimestamp = false;
 
 
@@ -98,19 +104,20 @@ namespace gs
 
         void invalidate_topology()
         {
-            topo_timestamp = -1;
+            topo_mesh = null;
         }
 
 
         void validate_topology()
         {
-            if (IgnoreTimestamp && AllEdges != null)
+            if (IgnoreTimestamp && computed == false && AllEdges != null)
                 return;
-
-            if ( Mesh.ShapeTimestamp != topo_timestamp ) {
+            if ( topo_mesh != Mesh || (IgnoreTimestamp == false && Mesh.ShapeTimestamp != topo_timestamp) ) {
                 find_crease_edges(CreaseAngle);
                 extract_topology();
                 topo_timestamp = Mesh.ShapeTimestamp;
+                topo_mesh = Mesh;
+                computed = true;
             }
         }
 
@@ -242,11 +249,11 @@ namespace gs
                     continue;
 
                 // If the two triangles are inconsistently oriented, their normals point in opposite
-                // directions on a flat surface, so compare |dot|. Otherwise use the signed dot, so that
-                // edges folded back onto themselves (dot ~ -1) count as creases too.
+                // directions on a flat surface, so turn one of them. The sign of the dot counts, so that
+                // edges folded back onto themselves (dot ~ -1) are creases too.
                 double dot = n0.Dot(n1);
                 if (consistent_orientation(eid, et) == false)
-                    dot = Math.Abs(dot);
+                    dot = -dot;
                 if ( dot < dot_tol ) {
                     CreaseEdges.Add(eid);
                 }

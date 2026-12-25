@@ -228,12 +228,13 @@ namespace g3
 
         public static void cycle_indices_minfirst(ref Index3i tri)
         {
-            if (tri.b < tri.a && tri.b < tri.c) {
+            // (with an index twice, the order of the two equal ones is fixed too: (1,0,0) and (0,1,0) give (0,0,1))
+            if (tri.b < tri.a && tri.b <= tri.c) {
                 int a = tri.a, b = tri.b, c = tri.c;
                 tri.a = b;
                 tri.b = c;
                 tri.c = a;
-            } else if (tri.c < tri.a && tri.c < tri.b) {
+            } else if (tri.c < tri.b && (tri.c < tri.a || (tri.c == tri.a && tri.a < tri.b))) {
                 int a = tri.a, b = tri.b, c = tri.c;
                 tri.a = c;
                 tri.b = a;

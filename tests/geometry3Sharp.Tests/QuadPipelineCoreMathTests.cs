@@ -127,20 +127,20 @@ namespace geometry3Sharp.Tests
             // a platform libm call anywhere in the pipeline changes these bits for some of the thousands of angles (glibc differs from the correctly
             // rounded value in about 0.1 % of arguments, the Windows CRT in a few %)
             DMesh3 m = gear18.Value;
-            Assert.Equal("8F12E88272F2CC9F", MeshHash(m));          // the input (QuadFixtureInputTests pins the same)
+            Assert.Equal("FC1C645E0E6CB365", MeshHash(m));          // the input (QuadFixtureInputTests pins the same)
             CrossField cf = Field(m);
-            Assert.Equal("7E9B1EDA00A4165E", FieldHash(cf, m));
-            Assert.Equal("C606859E19E6F9CC", PositionHash(Positions(m, cf, true), m));
+            Assert.Equal("B93332FEFF0F1833", FieldHash(cf, m));
+            Assert.Equal("0ADA482C810B4ECD", PositionHash(Positions(m, cf, true), m));
             // the extraction without the repair of crossing edges drops one face (the defect of QuadRemesherCrossingTests gear/18), the repair closes it
             var without = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = Target, PreserveCreases = true, SkipCrossingRepair = true, ClosedOutputGuard = false };
             Assert.Equal(QuadRemeshStatus.Success, without.Compute());
             Assert.Equal(1, without.DroppedFaces);
-            Assert.Equal("A888E4408D38CE34", PolyHash(without.Result));
+            Assert.Equal("DB39C6FB4B1FAB87", PolyHash(without.Result));
             var with = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = Target, PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, with.Compute());
             Assert.Equal(0, with.DroppedFaces);
             Assert.Equal(0, PolyMeshMetrics.Compute(with.Result).BoundaryVertices);
-            Assert.Equal("3C7259DD02BD4D3E", PolyHash(with.Result));
+            Assert.Equal("5203AECF25A047EA", PolyHash(with.Result));
         }
 
         [Fact]
@@ -156,8 +156,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(QuadRemeshStatus.Success, q.Compute());
             Assert.True(q.SizeAdaptationApplied);
             AssertClosed(q, 0);
-            Assert.Equal("77EC9D999A322EAD", PositionHash(q.Positions, q.Positions.Mesh));
-            Assert.Equal("111B0BC3FA321647", PolyHash(q.Result));
+            Assert.Equal("C87F6C96A0E15B47", PositionHash(q.Positions, q.Positions.Mesh));
+            Assert.Equal("F49928C53965DBD2", PolyHash(q.Result));
         }
 
         // reuse: the edge factors of IntegrableFrames are built per Compute, a second Compute on the instance gives the same bits. On the first
@@ -170,11 +170,11 @@ namespace geometry3Sharp.Tests
             var q = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = 0.1, CurvatureAlignment = 1, SizeAdaptation = SizeAdaptationMode.ScaleAndRotation, ClosedOutputGuard = false };
             Assert.Equal(QuadRemeshStatus.Success, q.Compute());
             Assert.True(q.SizeAdaptationApplied);
-            Assert.Equal("1D68B78E2E664B23", PositionHash(q.Positions, m));
-            Assert.Equal("C29081FBD0D62480", PolyHash(q.Result));
+            Assert.Equal("12A1D8AB4B6EDA10", PositionHash(q.Positions, m));
+            Assert.Equal("BE62805D29033E7C", PolyHash(q.Result));
             q.Compute();
-            Assert.Equal("1D68B78E2E664B23", PositionHash(q.Positions, m));
-            Assert.Equal("C29081FBD0D62480", PolyHash(q.Result));
+            Assert.Equal("12A1D8AB4B6EDA10", PositionHash(q.Positions, m));
+            Assert.Equal("BE62805D29033E7C", PolyHash(q.Result));
         }
 
         [Fact]
@@ -187,8 +187,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(QuadRemeshStatus.Success, q.Compute());
             Assert.True(q.SizeAdaptationApplied);
             AssertClosed(q, 2);
-            Assert.Equal("01CB1E04C5C79F1C", PositionHash(q.Positions, q.Positions.Mesh));
-            Assert.Equal("A199C6CE718649D1", PolyHash(q.Result));
+            Assert.Equal("F5AD3C187BE27DB2", PositionHash(q.Positions, q.Positions.Mesh));
+            Assert.Equal("FBBB751A7C3073A8", PolyHash(q.Result));
         }
 
         [Fact]

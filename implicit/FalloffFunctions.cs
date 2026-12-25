@@ -36,7 +36,7 @@ namespace gs
             if (ConstantRange <= 0)
                 return 1.0 - t;
             else
-                return (t < ConstantRange) ? 1.0 : 1.0 - ((t - ConstantRange) / (1 - ConstantRange));
+                return (t < ConstantRange || ConstantRange >= 1) ? 1.0 : 1.0 - ((t - ConstantRange) / (1 - ConstantRange));
         }
 
 
