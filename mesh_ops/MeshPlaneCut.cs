@@ -422,7 +422,12 @@ namespace g3
         // twice the area vector of the vertices a, b, c in units of diag
         Vector3d scaled_area_vector(int a, int b, int c, double diag)
         {
-            Vector3d o = Mesh.GetVertex(a), u = Mesh.GetVertex(b) - o, v = Mesh.GetVertex(c) - o;
+            return scaled_area_vector(Mesh.GetVertex(a), Mesh.GetVertex(b), Mesh.GetVertex(c), diag);
+        }
+
+        static Vector3d scaled_area_vector(Vector3d o, Vector3d b, Vector3d c, double diag)
+        {
+            Vector3d u = b - o, v = c - o;
             return new Vector3d(u.x / diag, u.y / diag, u.z / diag).Cross(new Vector3d(v.x / diag, v.y / diag, v.z / diag));
         }
 
@@ -489,9 +494,9 @@ namespace g3
 
 
 		/// <summary>
-		/// Fill the closed loops in CutLoops. A loop gets a fan to its centroid where the fan cannot cross itself. The others are
+		/// Fill the closed loops in CutLoops. A loop gets a fan to its centroid where the fan cannot cross itself and has no triangle without area. The others are
 		/// triangulated in the plane (ConstrainedDelaunayMesh2, no new vertices): a loop that is not star-shaped seen from its
-		/// centroid, and nested loops of alternating orientation (a cut through a torus or a tube), where the outer loop and its
+		/// centroid or has an edge in line with it, and nested loops of alternating orientation (a cut through a torus or a tube), where the outer loop and its
 		/// holes are filled together. The triangles of such a fill are in the LoopFillTriangles entry of the outer loop (the
 		/// holes' entries are empty). Where it fails (eg a section that crosses itself), and for nested loops of equal
 		/// orientation, the loops get fans. CutSpans are not filled. Returns false if any loop could not be filled (see
@@ -549,6 +554,23 @@ namespace g3
 		} // FillHoles
 
 
+		// the bounds of the triangles whose corners are finite
+		AxisAlignedBox3d finite_bounds()
+		{
+			AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+			foreach (int tid in Mesh.TriangleIndices()) {
+				Index3i t = Mesh.GetTriangle(tid);
+				Vector3d a = Mesh.GetVertex(t.a), b = Mesh.GetVertex(t.b), c = Mesh.GetVertex(t.c);
+				if (!a.IsFinite || !b.IsFinite || !c.IsFinite)       // (a bad corner elsewhere does not switch the check off)
+					continue;
+				bounds.Contain(a);
+				bounds.Contain(b);
+				bounds.Contain(c);
+			}
+			return bounds;
+		}
+
+
 		// a cap triangle below the degenerate area, one that lies on another cap triangle, or one that another triangle of the mesh crosses. Two caps can be
 		// a rounding apart, so they are compared as they lie in the plane (projected); a crossing wall is possible only where a part of the mesh
 		// was not cut (CutFaceSet). Only triangles that reach the caps' range of distances from the plane can cross a cap, the others are left out
@@ -562,16 +584,7 @@ namespace g3
 					cap.UnionWith(tids);
 			if (cap.Count == 0)
 				return false;
-			AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
-			foreach (int tid in Mesh.TriangleIndices()) {
-				Index3i t = Mesh.GetTriangle(tid);
-				Vector3d a = Mesh.GetVertex(t.a), b = Mesh.GetVertex(t.b), c = Mesh.GetVertex(t.c);
-				if (!a.IsFinite || !b.IsFinite || !c.IsFinite)       // (a bad corner elsewhere does not switch the check off)
-					continue;
-				bounds.Contain(a);
-				bounds.Contain(b);
-				bounds.Contain(c);
-			}
+			AxisAlignedBox3d bounds = finite_bounds();
 			double diag = relative_to_diagonal(bounds, 1);
 			if (!(diag > 0 && diag <= double.MaxValue))
 				return false;
@@ -873,9 +886,10 @@ namespace g3
 				if (parent[i] >= 0 && depth[i] % 2 != 0)
 					(holes[parent[i]] = holes[parent[i]] ?? new List<int>()).Add(i);
 			}
+			double diag = relative_to_diagonal(finite_bounds(), 1);
 			var groups = new List<int>[n];
 			for (int outer = 0; outer < n; ++outer) {
-				if (depth[outer] % 2 != 0 || (holes[outer] == null && is_fan_safe(polys[outer], area[outer])))
+				if (depth[outer] % 2 != 0 || (holes[outer] == null && is_fan_safe(polys[outer], area[outer]) && !has_flat_fan(CutLoops[outer].Vertices, diag)))
 					continue;
 				var group = new List<int>() { outer };
 				if (holes[outer] != null)
@@ -903,6 +917,25 @@ namespace g3
 					return false;
 			}
 			return true;
+		}
+
+
+		// has_bad_cap would refuse the fan of SimpleHoleFiller for a triangle below the degenerate area, as where the centroid lies in line with an edge of the
+		// loop. The same points and the same numbers as there, so that a fan it accepts stays one
+		bool has_flat_fan(int[] loop, double diag)
+		{
+			int n = loop.Length;
+			if (n <= 3 || !(diag > 0 && diag <= double.MaxValue))
+				return false;
+			Vector3d center = Vector3d.Zero;
+			foreach (int vid in loop)
+				center += Mesh.GetVertex(vid);
+			center *= 1.0 / n;
+			for (int i = 0; i < n; ++i) {
+				if (scaled_area_vector(center, Mesh.GetVertex(loop[(i + 1) % n]), Mesh.GetVertex(loop[i]), diag).Length < SliverArea)
+					return true;
+			}
+			return false;
 		}
 
 
