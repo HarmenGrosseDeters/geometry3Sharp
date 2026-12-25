@@ -117,7 +117,7 @@ jobs:
           dotnet-version: 10.0.x
       - name: Base tree (master) with the same harness
         run: |
-          git worktree add "$RUNNER_TEMP/base" origin/master
+          git worktree add "$RUNNER_TEMP/base" origin/claude/project-thread-tm1i2u-autofill
           cp -r benchmarks/MeshAutoRepairThingi "$RUNNER_TEMP/base/benchmarks/"
           git -C "$RUNNER_TEMP/base" add benchmarks/MeshAutoRepairThingi
           git -C "$RUNNER_TEMP/base" -c user.name=probe -c user.email=probe@invalid commit -qm harness
