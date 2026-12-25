@@ -61,11 +61,12 @@ Circumcenter / CellVolume / WithinSeparation invariants of comp_geom/Delaunay3.c
    - Proves (QF_NRA), with the bounds read from the C# constants, that the largest Circumcenter term
      (<= 18 * M^4, M = FastScaleMax) stays below DBL_MAX (overflow only; underflow is not excluded, see replay 7);
      the control reruns on a source with FastScaleMax = 2^260 and is sat.
-   - 7 binary64 replays mirroring comp_geom/Delaunay3.cs 1-to-1: isotropic 2^±270 & 2^±600,
+   - 8 binary64 replays mirroring comp_geom/Delaunay3.cs 1-to-1: isotropic 2^±270 & 2^±600,
      mixed-exponent H1 ((1, 2^-600, 2^-600) and (2^520, 2^520, 2^-1000)), pre == 1 ([-9e307, 9e307]),
      large-offset H2 (|cc - a| > DBL_MAX while |cc| <= DBL_MAX), anisotropic CellVolume (corner,
      diagonal Kuhn cell, fast-path column-thin cell, and rotated anisotropic sliver via shortest-edge
-     anchor + combined row+column scaling), and WithinSeparation underflow/overflow; replay 7 shows the column-underflow hole of the plain Circumcenter path.
+     anchor + combined row+column scaling), and WithinSeparation underflow/overflow; replay 7 shows the column-underflow hole of the plain Circumcenter path;
+     replay 8 a needle-shaped cell, where LostBits > MaxLostBits sends both formulas to exact arithmetic.
 """
 from fractions import Fraction
 import math
@@ -80,7 +81,7 @@ DT_SOURCE = 'comp_geom/Delaunay3.cs'
 
 DT_ANCHORS = [
     ('const double MinNormal = 2.2250738585072014e-308;', 'int new_cell(',
-     'fcceb032e8d398e66d5c07346eb158644eee1d5da423e51f5ab70960cc07309c'),
+     '991510843785a4681f692cd06a1c672c1adcee6302fbdbd92323c4542b907c3c'),
     ('if (InCircumsphere(c0, p, vertices.Count) <= 0)', '// grow the cavity until p sees every boundary facet strictly from inside (star-shaped);',
      '888dae4cc09fc7c2cd21a83b6eb2488dc2581fda72b98318851327c64b746639'),
     ('// grow the cavity until p sees every boundary facet strictly from inside (star-shaped);', '// every vertex of the cavity must stay',
@@ -376,6 +377,7 @@ def code_tied_controls():
 
 _MIN_NORMAL = 2.2250738585072014e-308
 _FAST_MIN, _FAST_MAX = _fast_bounds(_source_text())
+_MAX_LOST_BITS = int(re.search(r'const int MaxLostBits = (\d+);', _source_text()).group(1))
 
 
 def _pow2_exp(v):
@@ -460,18 +462,63 @@ def _old_circumcenter(a, b, c, d):
     return _vadd(a, _vdiv(num, den))
 
 
+def _lost_bits(a, b, c, d):
+    """LostBits: the bits the plain formulas lose because of very different edge lengths; -1 if two vertices coincide."""
+    def edge(p, q):
+        diff, pre = _safe_diff(p, q)
+        m = _vmaxabs(diff)
+        return _pow2_exp(m) + pre if m > 0.0 else None
+    ab, ac, ad, bc, bd, cd = edge(a, b), edge(a, c), edge(a, d), edge(b, c), edge(b, d), edge(c, d)
+    if None in (ab, ac, ad, bc, bd, cd):
+        return -1
+    to_c, to_d = min(ac, bc), min(ad, bd)
+    return ac + ad - (min(to_c, to_d) + min(max(to_c, to_d), cd))
+
+
+def _similar_edges(u, v, w, lo, hi):
+    return 1024.0 * min(lo, _vmaxabs(_vsub(v, u)), _vmaxabs(_vsub(w, u)), _vmaxabs(_vsub(w, v))) >= hi
+
+
+def _round_once(x):
+    try:
+        return float(x)    # correctly rounded, like ExactPoint3.ToDouble
+    except OverflowError:
+        return float('inf') if x > 0 else float('-inf')
+
+
+def _exact_formula(a, b, c, d, circumcenter):
+    """ExactFormula: volume or circumcenter in exact arithmetic, each value rounded once."""
+    a, b, c, d = (tuple(Fraction(x) for x in p) for p in (a, b, c, d))
+    u, v, w = _vsub(b, a), _vsub(c, a), _vsub(d, a)
+    vw = _vcross(v, w)
+    det = _vdot(u, vw)
+    if not circumcenter:
+        return _round_once(det / 6)
+    if det == 0:
+        return (float('nan'),) * 3
+    wu, uv = _vcross(w, u), _vcross(u, v)
+    uu, vv, ww = _vlen2(u), _vlen2(v), _vlen2(w)
+    return tuple(_round_once(a[k] + (uu * vw[k] + vv * wu[k] + ww * uv[k]) / (2 * det)) for k in range(3))
+
+
 def _new_circumcenter(a, b, c, d):
     u, v, w = _vsub(b, a), _vsub(c, a), _vsub(d, a)
+    plain = False
     if _vfinite(u) and _vfinite(v) and _vfinite(w):
         mu, mv, mw = _vmaxabs(u), _vmaxabs(v), _vmaxabs(w)
         hi, lo = max(mu, mv, mw), min(mu, mv, mw)
-        if hi <= _FAST_MAX and lo >= _FAST_MIN:
-            vw, wu, uv = _vcross(v, w), _vcross(w, u), _vcross(u, v)
-            den = 2.0 * _vdot(u, vw)
-            num = _vadd(_vadd(_vmul(_vlen2(u), vw), _vmul(_vlen2(v), wu)), _vmul(_vlen2(w), uv))
-            return _vadd(a, _vdiv(num, den))
+        plain = hi <= _FAST_MAX and lo >= _FAST_MIN
+        if plain and _similar_edges(u, v, w, lo, hi):
+            return _old_circumcenter(a, b, c, d)
     if not (_vfinite(a) and _vfinite(b) and _vfinite(c) and _vfinite(d)):
         return (float('nan'), float('nan'), float('nan'))
+    lost = _lost_bits(a, b, c, d)
+    if lost < 0:
+        return (float('nan'), float('nan'), float('nan'))
+    if lost > _MAX_LOST_BITS:
+        return _exact_formula(a, b, c, d, True)
+    if plain:
+        return _old_circumcenter(a, b, c, d)
     u, pu = _safe_diff(b, a)
     v, pv = _safe_diff(c, a)
     w, pw = _safe_diff(d, a)
@@ -525,6 +572,7 @@ def _col_residual_exp(ux, eu, vx, ev, wx, ew):
 
 def _new_cell_volume(a, b, d, e):
     u, v, w = _vsub(b, a), _vsub(d, a), _vsub(e, a)
+    plain = False
     if _vfinite(u) and _vfinite(v) and _vfinite(w):
         mu, mv, mw = _vmaxabs(u), _vmaxabs(v), _vmaxabs(w)
         hi, lo = max(mu, mv, mw), min(mu, mv, mw)
@@ -532,10 +580,18 @@ def _new_cell_volume(a, b, d, e):
         my = max(abs(u[1]), abs(v[1]), abs(w[1]))
         mz = max(abs(u[2]), abs(v[2]), abs(w[2]))
         lo_col = min(mx, my, mz)
-        if hi <= _FAST_MAX and (hi == 0.0 or (lo >= _FAST_MIN and lo_col >= _FAST_MIN)):
+        plain = hi <= _FAST_MAX and lo >= _FAST_MIN and lo_col >= _FAST_MIN
+        if plain and _similar_edges(u, v, w, lo, hi):
             return _vdot(_vcross(u, v), w) / 6.0
     if not (_vfinite(a) and _vfinite(b) and _vfinite(d) and _vfinite(e)):
         return float('nan')
+    lost = _lost_bits(a, b, d, e)
+    if lost < 0:
+        return 0.0
+    if lost > _MAX_LOST_BITS:
+        return _exact_formula(a, b, d, e, False)
+    if plain:
+        return _vdot(_vcross(u, v), w) / 6.0
     u, pu = _safe_diff(b, a)
     v, pv = _safe_diff(d, a)
     w, pw = _safe_diff(e, a)
@@ -725,6 +781,20 @@ def replay_fp():
         name='circumcenter_column_underflow_known_hole_replay',
         nonfinite_scales=len(bad), finite_scales=len(good),
         passed=len(bad) == len(range(-150, 1, 10)) and len(good) == len(range(50, 151, 10)),
+    ))
+
+    # 8. Needle-shaped cells (one vertex far from three close ones): the plain formulas lose all digits, the exact branch none
+    needle = ((300.0, 200.0, 1000.0), (0.0, 0.0, 0.0), (1e-6, 0.0, 0.0), (0.0, 1e-6, 0.0))
+    plain_vol = _vdot(_vcross(_vsub(needle[1], needle[0]), _vsub(needle[2], needle[0])), _vsub(needle[3], needle[0])) / 6.0
+    true_vol, true_cc = _exact_formula(*needle, False), _exact_formula(*needle, True)
+    lost = _lost_bits(*needle)
+    replays.append(dict(
+        name='needle_cell_exact_branch_replay',
+        lost_bits=lost,
+        plain_volume_error=abs(plain_vol / true_vol - 1.0),
+        passed=(lost > _MAX_LOST_BITS and abs(plain_vol / true_vol - 1.0) > 1e-6
+                and _new_cell_volume(*needle) == true_vol and _new_circumcenter(*needle) == true_cc
+                and all(_new_circumcenter(*[_vscale(p, k) for p in needle]) == _vscale(true_cc, k) for k in (-300, -40, 40, 300))),
     ))
     return replays
 
