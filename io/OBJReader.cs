@@ -274,17 +274,35 @@ namespace g3
             if (vTriangles.Length == 0)
                 return new IOReadResult(IOCode.GarbageDataError, "No triangles in file");
 
-            // [TODO] support non-per-vertex normals/colors
-            bool bHaveNormals = (vNormals.Length == vPositions.Length);
-            bool bHaveColors = (vColors.Length == vPositions.Length);
-            bool bHaveUVs = (vUVs.Length/2 == vPositions.Length/3);
-
+            // [TODO] support non-per-vertex colors
             int nVertices = vPositions.Length / 3;
             int[] mapV = new int[nVertices];
 
+            // A face that reaches here names normal k and UV k at vertex k, or none (others are built by material). With one per
+            // vertex, every vertex takes its own; with another count, the vertices whose faces name one take it (#3876)
+            bool bNormalPerVertex = (vNormals.Length == vPositions.Length);
+            bool bUVPerVertex = (vUVs.Length/2 == nVertices);
+            bool[] namedN = null, namedUV = null;
+            for (int k = 0; k < vTriangles.Length; ++k) {
+                Triangle t = vTriangles[k];
+                for (int j = 0; j < 3; ++j) {
+                    int i = t.vIndices[j] - 1;
+                    if (i < 0 || i >= nVertices)
+                        continue;
+                    if (bNormalPerVertex == false && t.vNormals[j] == i + 1 && i < vNormals.Length / 3)
+                        (namedN ?? (namedN = new bool[nVertices]))[i] = true;
+                    if (bUVPerVertex == false && t.vUVs[j] == i + 1 && i < vUVs.Length / 2)
+                        (namedUV ?? (namedUV = new bool[nVertices]))[i] = true;
+                }
+            }
+            bool bHaveNormals = bNormalPerVertex || namedN != null;
+            bool bHaveColors = (vColors.Length == vPositions.Length);
+            bool bHaveUVs = bUVPerVertex || namedUV != null;
+
             int meshID = builder.AppendNewMesh(bHaveNormals, bHaveColors, bHaveUVs, m_bOBJHasTriangleGroups);
             for (int k = 0; k < nVertices; ++k) {
-				Index3i vk = new Index3i(k,k,k);
+				Index3i vk = new Index3i(k, (bNormalPerVertex || (namedN != null && namedN[k])) ? k : -1,
+                    (bUVPerVertex || (namedUV != null && namedUV[k])) ? k : -1);
                 mapV[k] = append_vertex(builder, vk, bHaveNormals, bHaveColors, bHaveUVs);
             }
 
