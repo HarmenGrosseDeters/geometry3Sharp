@@ -220,6 +220,67 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(plain.Result, o.Result));
         }
 
+        // a ball and a plate of which the inset by 0.3 leaves a sheet 0.02 thick. The half cell needs more cells than the plain grid to bring the missing sheet back,
+        // so there is a range of MaxMissingRefineCells where only the plain grid is complete (#3930)
+        static DMesh3 BallAndPlate()
+        {
+            var ball = new Sphere3Generator_NormalizedCube { Radius = 1.5, EdgeVertices = 5 };
+            DMesh3 m = ball.Generate().MakeDMesh();
+            MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(2.5, 0, 0), new Vector3d(5.5, 3, 0.62)));
+            return m;
+        }
+
+        static MeshOffset RunPlate(DMesh3 m, double d, int cells, bool fallback, bool parallel = true)
+        {
+            var o = new MeshOffset(m, d) { RelativeCellSize = 0.5, BandTolerance = 0.05 * Math.Abs(d), MaxMissingRefineCells = cells, FallbackToFinerCell = fallback, UseParallel = parallel };
+            o.Compute();
+            return o;
+        }
+
+        [Fact]
+        public void FinerCellThatLacksSurface_DoesNotReplaceACompleteResult()
+        {
+            DMesh3 m = BallAndPlate();
+            MeshOffset off = RunPlate(m, -0.3, 8000, false), on = RunPlate(m, -0.3, 8000, true), serial = RunPlate(m, -0.3, 8000, true, false);
+            Assert.True(off.SurfaceComplete);
+            Assert.False(off.BandCertified);
+            Assert.True(on.FinerCellTried);
+            Assert.False(on.FinerCellUsed);
+            Assert.True(on.SurfaceComplete);
+            Assert.Equal("", Invariance.Difference(off.Result, on.Result));
+            Assert.Equal("", Invariance.Difference(on.Result, serial.Result));
+            on.Compute();
+            Assert.False(on.FinerCellUsed);
+            Assert.Equal("", Invariance.Difference(off.Result, on.Result));
+        }
+
+        [Fact]
+        public void FinerCellThatLacksSurface_Pow2Frames_KeepTheFirstResult()
+        {
+            DMesh3 m = BallAndPlate();
+            MeshOffset off = RunPlate(m, -0.3, 8000, false);
+            foreach (Similarity sim in Similarity.All()) {
+                if (!sim.IsExact) continue;
+                MeshOffset r = RunPlate(Invariance.Transformed(m, sim), sim.ApplyLength(-0.3), 8000, true);
+                Assert.False(r.FinerCellUsed, sim.Name);
+                Assert.Equal("", Invariance.Difference(off.Result, Invariance.MappedBack(r.Result, sim)));
+            }
+        }
+
+        // both runs lack surface: the finer one, within the band and with the smaller bound, is still kept
+        [Fact]
+        public void FinerCellThatLacksLess_StillReplacesAnIncompleteResult()
+        {
+            DMesh3 m = BallAndPlate();
+            MeshOffset off = RunPlate(m, -0.3, 2000, false), on = RunPlate(m, -0.3, 2000, true);
+            Assert.False(off.SurfaceComplete);
+            Assert.True(on.FinerCellUsed);
+            Assert.False(on.SurfaceComplete);
+            Assert.False(on.BandCertified);
+            Assert.True(on.MissingBound <= off.MissingBound);
+            Assert.True(on.BandDeviation <= 0.015);
+        }
+
         [Fact]
         public void Fallback_Pow2Frames_BitIdentical()
         {
