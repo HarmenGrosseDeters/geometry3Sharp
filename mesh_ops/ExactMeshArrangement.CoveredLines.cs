@@ -6,7 +6,7 @@ using System.Runtime.CompilerServices;
 namespace g3
 {
     // Leaves out the parts of the cut lines that lie strictly inside a closed polyhedron of CoverMesh
-    // (docs/design/MITERED_COVERED_CUT_LINES.md; #2363, #1806). The caller guarantees that no point strictly inside such a
+    // (docs/internal/design/MITERED_COVERED_CUT_LINES.md; #2363, #1806). The caller guarantees that no point strictly inside such a
     // polyhedron is on the boundary of its result; every point outside keeps its vertices and constraints.
     internal partial class ExactMeshArrangement
     {
@@ -922,7 +922,7 @@ namespace g3
         /// <summary>
         /// A facet of component c: its triangles in one plane P (that of the cover triangle p). Just behind a point inside it everything is covered (c is closed and winds nowhere
         /// negatively, so its winding number is at least 1 there); what is in front of it, and which of the triangles in P stands for the result there, decides what is needed. The rule is that of
-        /// polyhedra grown by tiny amounts, a lower component by more (docs/design/MITERED_COVERED_CUT_LINES.md): the triangles x and y meet in P along a line or in a point, and
+        /// polyhedra grown by tiny amounts, a lower component by more (docs/internal/design/MITERED_COVERED_CUT_LINES.md): the triangles x and y meet in P along a line or in a point, and
         /// that needs no cut where it lies on the facet if
         /// - x and y are in P and y, whose edge it is, has the side of the facet and is behind it in the order: y stands for nothing there;
         /// - one of them is in P, has the side of the facet and is behind it in the order: the same;

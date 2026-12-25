@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Verification &amp; regression suite for internal complex-aware coupled rounding escalation in
-    /// <see cref="ExactMeshPartition"/> (see docs/design/EXACT_PARTITION_COUPLED_ROUNDING.md).
+    /// <see cref="ExactMeshPartition"/> (see docs/internal/design/EXACT_PARTITION_COUPLED_ROUNDING.md).
     /// Covers all 5 procedural stress families (A-E), strict <see cref="MeshRobustRepair.NotCleanReason"/> checks,
     /// nested-cavity area-floor propagation, B0-clean bit-identity, edge-collapse and anti-tunneling regressions,
     /// shell-based cross-material nesting audit, <see cref="Similarity.All"/> and extreme 2^k bit-identity,

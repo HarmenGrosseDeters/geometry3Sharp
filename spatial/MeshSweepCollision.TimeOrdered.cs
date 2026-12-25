@@ -5,7 +5,7 @@ using System.Collections.Generic;
 namespace g3
 {
     // The start position (edges through triangles, parts inside a solid) and the search in the order of time
-    // (docs/design/CCD.md 10.14 and 10.15).
+    // (docs/internal/design/CCD.md 10.14 and 10.15).
     public partial class MeshSweepCollision
     {
         // the moving boxes of one mesh's vertices, edges and triangles, and by primitive their ids and vertices
@@ -24,7 +24,7 @@ namespace g3
         // primitive of the other mesh over the step) without those whose box over the whole step, widened by half on both
         // sides, misses it. That is the test of StepBoxesMeet with a box that holds the other primitive, and all its roundings
         // are monotone: such a primitive meets none of the others in StepBoxesMeet, nor in the closed boxes at t = 0, so the
-        // search would find its pairs and leave them out (docs/design/CCD.md 10.17).
+        // search would find its pairs and leave them out (docs/internal/design/CCD.md 10.17).
         MovingParts moving_parts(DMesh3 m, Vector3d[] end, bool vertices, AxisAlignedBox3d? other, double half, bool parallel)
         {
             var p = new MovingParts { Mesh = m };

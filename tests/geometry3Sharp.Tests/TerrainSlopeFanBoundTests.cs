@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The bound on the cone facets (#808, TerrainSlopeDesign.MaxFanDirections, docs/design/TERRAIN.md 5.1): a Tolerance whose
+    /// The bound on the cone facets (#808, TerrainSlopeDesign.MaxFanDirections, docs/internal/design/TERRAIN.md 5.1): a Tolerance whose
     /// facet share needs more facets per turn is refused with InvalidInput, and the message names a Tolerance from which they
     /// fit (FanTolerance). The pit is the 7-gon of TerrainSlopeFanDirectionsTests
     /// </summary>
