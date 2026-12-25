@@ -678,7 +678,7 @@ namespace g3
         // distance of p to the path from a over corner to b
         static double corner_distance(Vector2d p, Vector2d a, Vector2d corner, Vector2d b)
         {
-            return Math.Sqrt(Math.Min(new Segment2d(a, corner).DistanceSquared(p), new Segment2d(corner, b).DistanceSquared(p)));
+            return Math.Sqrt(Math.Min(Segment2d.FastDistanceSquared(ref a, ref corner, ref p), Segment2d.FastDistanceSquared(ref corner, ref b, ref p)));
         }
 
 

@@ -65,14 +65,23 @@ namespace geometry3Sharp.Tests
             Assert.Contains(mesh.VertexIndices(), v => mesh.IsBoundaryVertex(v) && mesh.GetVertex(v) == new Vector3d(1, 1, 0));
         }
 
-        [Fact]
-        public void SideAlongAStraightOutline_IsSimplified()
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-60)]
+        [InlineData(-200)]
+        [InlineData(200)]
+        public void SideAlongAStraightOutline_IsSimplified(int power)
         {
             // the vertices between the corners go, also those on the border: it stays straight without them
+            double scale = Math.Pow(2, power);
             DMesh3 mesh = Cells(6, 6, (x, y) => true);
-            MeshInsertPolygon insert = Insertion(mesh, Ring(0.5, 0, 5.5, 0, 5.5, 3.5, 0.5, 3.5));
+            foreach (int v in mesh.VertexIndices())
+                mesh.SetVertex(v, scale * mesh.GetVertex(v));
+            MeshInsertPolygon insert = Insertion(mesh, new Polygon2d(Ring(0.5, 0, 5.5, 0, 5.5, 3.5, 0.5, 3.5).Vertices.Select(p => scale * p)));
             Assert.True(insert.Insert());
             Assert.Equal(4, insert.OuterInsert.Loops[0].VertexCount);
+            foreach (int v in mesh.VertexIndices())
+                mesh.SetVertex(v, mesh.GetVertex(v) / scale);
             Assert.Equal(17.5, Area(mesh, insert.InteriorTriangles), 12);
             Assert.Equal(36, Area(mesh, mesh.TriangleIndices()), 12);
         }
@@ -124,6 +133,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(new double[] { 0.25, 0.25, 0.75, 0.25, 0.75, 0.5, 2.5, 0.5, 0.75, 0.5, 0.75, 0.75, 0.25, 0.75 })]     // to the other part
         [InlineData(new double[] { 0.25, 0.25, 0.75, 0.25, 0.75, 0.5, 1.5, 0.5, 0.75, 0.5, 0.75, 0.75, 0.25, 0.75 })]     // into the gap
+        [InlineData(new double[] { 1, 0, 2, 0, 2, 0 })]     // nothing but the way over the gap and back
         public void SpikeOverAGapOfTheMesh_IsRefused(double[] ring)
         {
             DMesh3 mesh = Cells(3, 1, (x, y) => x != 1), before = new DMesh3(mesh);
