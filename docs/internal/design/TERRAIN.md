@@ -894,6 +894,10 @@ documentation says so.
        snap and the merge, which can add up to almost 2 × `MinFeatureSize` (numerics re-check H1: a point snapped to the
        end of a short slope edge and merged to its other end), the nudge onto the slope side, and the partner snap. **Claim:** every point of the true catch line in the footprint lies within U(σ) of some computed
        segment σ.
+       The lines returned with a composite are at the final positions (`SlopeComposite.PlacedCatchLines`), so they are the
+       edges that its slope part and its terrain part share. Each overlay segment σ then lies within that move of its placed
+       one. A segment whose two ends fall together goes, and a segment next to it takes the larger of the two U. A line that
+       falls together as a whole stays at the overlay's points: the composite has nothing there.
     6. *Pieces without a segment.* A band piece with no computed segment within its steps is a place where the
        slope and the terrain come within the band without the computed line there: a possible contact away from the
        line (a grazing contact, or a hill the cone passes just above). It is reported (`CatchLineBandWithoutLine`,
@@ -941,6 +945,19 @@ documentation says so.
     its own region first; a failure of the joint region stays a `SlopeViolation`);
   - the clipped part of an S̃ triangle is triangulated as a fan from its S̃ vertex farthest from the catch line, so
     altitudes stay large even where the catch-line vertices are nearly collinear (planar terrain at UTM).
+- **One vertex at a toe crossing** (#3907). In a mixed run the cut's and the fill's catch point at a toe crossing have
+  one XY, but each its own height, λ below the toe and λ above it. The exact check of each region needs that. The
+  terrain between the two catch lines has one height there, so the composite had a slit along one of the lines (up to
+  its first segments, about 2 λ high), and where the slit ended away from the toe, a bowtie vertex. In the composite the
+  heights at that XY within 4 (λ_cut + λ_fill) of each other are one vertex, at the terrain's height if a terrain vertex
+  is there, else the cut's. `SlopeRegion` keeps both.
+  - The slope triangles of the composite at such a vertex differ from those of `SlopeRegion` by that height. They still
+    get the exact check of steepness; where one fails (a needle a few nm wide), that crossing keeps its two vertices.
+    Within a triangle the surface moves by at most the change of height, 4 (λ_cut + λ_fill). Its plane, extended to the
+    ends of the toe segment, can pass them on the wrong side by more, as a short triangle's tilt grows with the
+    distance: 2.0e-4 m at most in 2,727 designs with such a crossing, without a proven bound. The check of the region
+    does not allow that.
+  - The largest change of a height is added to the snap certificate below.
 - **The move of the catch points and its certificate** (item (b) of section 11). The snap above, the merge of catch
   points nearer than `MinFeatureSize` and, in a mixed run, the snap of the fill run's points on the toe to the cut
   run's at a toe crossing each move a catch point in XY; each keeps its z on its own S̃ planes. The terrain triangles
@@ -1025,7 +1042,8 @@ documentation says so.
   toe** through face adjacency. Components of {D < 0} not connected to the toe, eg a hill behind a valley that
   the cone passes under, are not excavated. Final surface = design inside the toe, S̃ on the region, terrain
   outside, stitched along the catch line through the shared vertices.
-- **What the KO covers in `Composite`:** all slope triangles, including the clipped ones. Terrain triangles clipped at
+- **What the KO covers in `Composite`:** all slope triangles, including the clipped ones (at a joined toe crossing the
+  steepness only, see above). Terrain triangles clipped at
   the catch line are pieces of the terrain's own planes. They can be thin slivers, but their slope is the
   terrain's, not a generated one.
 - **Mixed cut and fill** (the toe crosses the terrain): build S_cut (min of rising cones, cut slopes) and S_fill
