@@ -17,8 +17,9 @@ TOOL = os.environ.get("E2E_TOOL", os.path.join(HERE, "bin/Release/net10.0/EndToE
 SEED = 20261222
 POSES = [x for x in os.environ.get("E2E_POSES", "").split(",") if x] or ["random", "flush", "near"]
 OPS = ["Union", "Intersection", "Difference"]
-OURS = ["exact", "pipeline", "pipeline_repair", "repair", "repair_raw"]      # (repair_raw: with MeshRobustRepair.RawInputReference)
-ORDER = OURS + ["pipeline_refusal", "repair_manifold", "manifold", "meshfix_manifold"]      # (pipeline_refusal: rows of PR #3268)
+OLD = ["pipeline_refusal_old", "repair_old"] if os.environ.get("E2E_TOOL_OLD") else []      # (run branch: the same paths with a second build of the library)
+OURS = OLD + ["exact", "pipeline", "pipeline_given", "pipeline_repair", "pipeline_refusal", "pipeline_strict", "pipeline_exactmarked", "repair", "repair_raw"]      # (repair_raw: with MeshRobustRepair.RawInputReference)
+ORDER = OURS + ["repair_manifold", "manifold", "meshfix_manifold"]
 ONLY = [x for x in os.environ.get("E2E_PATHS", "").split(",") if x]             # only these paths (empty: all)
 WRONG = 0.01          # a wrong solid: the points on the wrong side are more than this share of the solid the operation should give ...
 LEAST = 5             # ... and at least this many points
@@ -197,14 +198,93 @@ def solid_number(V, F, P):
         w[near] += np.where(parity(V, F[s], P[near]), -1.0 if own_volume(V, F[s]) < 0 else 1.0, 0.0)
     return w, len(parts)
 
+def alike(H, W):
+    """the triangles turned so that neighbours over an edge of two triangles run through it in opposite ways (W: H by position)"""
+    import collections
+    on = collections.defaultdict(list); turn = [None] * len(W)
+    for i, t in enumerate(W.tolist()):
+        for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])): on[min(a, b), max(a, b)].append((i, a < b))
+    near = [[] for _ in turn]
+    for x in on.values():
+        if len(x) == 2: (i, p), (j, q) = x; near[i].append((j, p == q)); near[j].append((i, p == q))
+    for s in range(len(turn)):
+        if turn[s] is not None: continue
+        turn[s] = False; todo = [s]
+        while todo:
+            i = todo.pop()
+            for j, x in near[i]:
+                if turn[j] is None: turn[j] = turn[i] != x; todo.append(j)
+    H = H.copy(); H[turn] = H[turn][:, ::-1]; return H
+
+def one_side(V, F):
+    """a file that stores solids with both sides of every triangle (#3729): the winding numbers of the sides cancel, but the file shows a solid. Triangles that are there as often one way
+    as the other are taken once, by connected part: closed ones (every edge an even number of times) face away from the ray parity of the part; an open one is taken only if it holds something
+    (winding number of one side above 0.7 in at least half of the volume that the sum over its triangles gives; a share of its box would miss thin plates, pair 141). The others stay. Written apart from the library's own reading"""
+    import numpy as np
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    if len(F) == 0: return V, F
+    W = np.unique(V + 0.0, axis=0, return_inverse=True)[1].ravel()[F]; S = np.sort(W, 1); good = (S[:, 0] != S[:, 1]) & (S[:, 1] != S[:, 2])
+    even = (W == S).all(1) | (W == S[:, [1, 2, 0]]).all(1) | (W == S[:, [2, 0, 1]]).all(1); _, first, inv = np.unique(S, axis=0, return_index=True, return_inverse=True); inv = np.asarray(inv).ravel()
+    gone = (np.bincount(inv, np.where(even, 1.0, -1.0)) == 0)[inv] & good
+    if not gone.any(): return V, F
+    one = np.zeros(len(F), bool); one[first] = True; k = np.flatnonzero(one & gone); G = S[k]; E = np.concatenate([G[:, [0, 1]], G[:, [1, 2]], G[:, [0, 2]]]); tri = np.tile(np.arange(len(k)), 3)
+    edge = np.asarray(np.unique(E, axis=0, return_inverse=True)[1]).ravel(); m = edge.max() + 1; part = connected_components(coo_matrix((np.ones(len(tri)), (tri, len(k) + edge)), shape=(len(k) + m,) * 2), directed=False)[1]
+    odd = np.bincount(edge) % 2 == 1; opened = np.bincount(part[len(k):], odd) > 0; rng = np.random.default_rng(5); drop = np.zeros(len(F), bool); extra = []
+    for x in np.unique(part[:len(k)]):
+        own = k[part[:len(k)] == x]; H = F[own]; T = V[H]; n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]); size = np.linalg.norm(n, axis=1); lo, hi = T.reshape(-1, 3).min(0), T.reshape(-1, 3).max(0); d = 1e-6 * np.linalg.norm(hi - lo)
+        if len(own) < 4 or not (hi - lo > 0).all(): continue
+        if not opened[x]:
+            inside = parity(V, H, T.mean(1) + d * n / np.where(size == 0, 1, size)[:, None]); H = np.where(inside[:, None], H[:, ::-1], H)
+            if abs(own_volume(V, H)) < 1e-9 * size.sum() ** 1.5: continue
+            q = T.mean(1) - d * n / np.where(size == 0, 1, size)[:, None] * np.where(inside, -1, 1)[:, None]; q = q[parity(V, H, q)]
+        else:
+            H = alike(H, W[own]); q = rng.uniform(lo, hi, (2000, 3)); w = winding(V, H, q)
+            if (abs(w) > 0.7).mean() * (hi - lo).prod() < 0.5 * abs(own_volume(V, H)) or not (abs(w) > 0.7).any(): continue      # (its volume is really there: a leaf that bends has a volume by the sum only)
+            if w[abs(w) > 0.7].mean() < 0: H = H[:, ::-1]
+            q = q[abs(w) > 0.7]
+        if len(q) and (abs(winding(V, F, q)) > 0.5).mean() > 0.98: continue      # (solid in the file as given: the walls between solids that touch, pair 135)
+        drop[np.isin(inv, inv[own])] = True; extra.append(H)
+    return (V, np.vstack([F[~drop]] + extra)) if extra else (V, F)
+
+def turned_parts(V, F):
+    """a file in which single closed parts are inside out while the file as a whole is not (#3729, a mirrored copy of a foot under a body): these parts are turned. A part counts as one if
+    its own volume is negative, no other part lies in it (one that is inside out too may), and more than half of the points in it have a negative winding number in the whole file (in the wall of a hollow space it is
+    0). Written apart from the library's own reading: inside is the ray parity of the part, and the points lie between points of its surface and in its box"""
+    import numpy as np
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    if len(F) == 0 or not file_volume(V, F) > 0: return V, F, 0
+    W = np.unique(V + 0.0, axis=0, return_inverse=True)[1].ravel()[F]; a, b = W.ravel(), W[:, [1, 2, 0]].ravel(); tri = np.repeat(np.arange(len(W)), 3); use = a != b
+    edge = np.unique(np.minimum(a, b) * (int(W.max()) + 1) + np.maximum(a, b), return_inverse=True)[1].ravel(); m = edge.max() + 1; net = np.bincount(edge, np.where(use, np.where(a < b, 1, -1), 0)) != 0
+    part = connected_components(coo_matrix((np.ones(len(tri)), (tri, len(W) + edge)), shape=(len(W) + m,) * 2), directed=False)[1]; bad = np.bincount(part[len(W):], net) > 0; part = part[:len(W)]; ids = np.unique(part)
+    if len(ids) < 2: return V, F, 0
+    rng = np.random.default_rng(23); out = F.copy(); n = 0
+    T = V[F]; mid = T.reshape(-1, 3).mean(0); vol = np.bincount(part, np.einsum("ij,ij->i", T[:, 0] - mid, np.cross(T[:, 1] - mid, T[:, 2] - mid)) / 6)
+    K = len(part) and part.max() + 1; low, high = np.full((K, 3), np.inf), np.full((K, 3), -np.inf); one = np.zeros((K, 3)); one[part] = T[:, 0]; other = ~((vol[ids] < 0) & ~bad[ids])
+    for i in range(3): np.minimum.at(low, part, T[:, i]); np.maximum.at(high, part, T[:, i])
+    for x in ids[(vol[ids] < 0) & ~bad[ids]]:
+        own = F[part == x]; U = V[own]; lo, hi = U.reshape(-1, 3).min(0), U.reshape(-1, 3).max(0)
+        c = np.einsum("nkij,nki->nkj", U[rng.integers(len(own), size=(2000, 2))], rng.dirichlet((1, 1, 1), (2000, 2))); P = np.vstack([c.mean(1), rng.uniform(lo, hi, (2000, 3))]); P = P[parity(V, own, P)]
+        if len(P) == 0 or 2 * (winding(V, F, P) < -0.5).sum() <= len(P): continue
+        q = one[ids[(ids != x) & other & ((low[ids] >= lo) & (high[ids] <= hi)).all(1)]]
+        if len(q) and parity(V, own, q).any(): continue
+        out[part == x] = own[:, ::-1]; n += len(own)
+    return V, out, n
+
+def read_as(V, F): return turned_parts(*one_side(V, F))[:2]
+
 class Truth:
     """what the two files mean: a point is in the solid where the winding number of the triangles as given is 1 or more (nonzero rule), outside where it is
     0; a mesh whose volume is negative is reversed first. A point whose winding number is not within 0.15 of an integer, or is negative, is not judged:
     the file does not say (a hole near it, flipped triangles in a part with holes). Closed parts with flipped triangles: see solid_number."""
     def __init__(self, A, B, seed=1, points=POINTS):
         import numpy as np
-        rng = np.random.default_rng(seed)
+        rng = np.random.default_rng(seed); n = len(A[1]), len(B[1]); A, B = one_side(*A), one_side(*B)
         P, self.info, self.boxes = [], {}, []
+        if (len(A[1]), len(B[1])) != n: self.info["doubled"] = [n[0] - len(A[1]), n[1] - len(B[1])]
+        (*A, j), (*B, k) = turned_parts(*A), turned_parts(*B)
+        if j or k: self.info["turned"] = [j, k]
         for V, F in (A, B):                       # uniform in both boxes, so that each solid gets its points
             U = V[np.unique(F)]; lo, hi = U.min(0), U.max(0); e = 0.02 * (hi - lo).max(); self.boxes.append((lo - e, hi + e))
             P.append(rng.uniform(lo - e, hi + e, (points // 2, 3)))
@@ -214,6 +294,8 @@ class Truth:
             w, k = solid_number(V, F, self.P); r = np.round(w)
             if k: self.info["mixed_" + n] = k
             sure.append((abs(w - r) <= 0.15) & (r >= 0)); inside.append(r >= 1)
+            # (the fourth count, asked for by the second reader of #1786: the file has surface, but no judged point is in a solid)
+            if not (inside[-1] & sure[-1]).any(): self.info["nothing_" + n] = True
             self.info["unsure_" + n] = round(float((~sure[-1]).mean()), 4); self.info["fill_" + n] = round(float(inside[-1].mean()), 4)
         self.sure = sure[0] & sure[1]; a, b = inside
         self.op = {"Union": a | b, "Intersection": a & b, "Difference": a & ~b}
@@ -229,11 +311,110 @@ class Truth:
         U = V[np.unique(F)] if len(F) else V[:0]
         return int((~np.any([np.all((U >= lo) & (U <= hi), axis=1) for lo, hi in self.boxes], axis=0)).sum())
 
+class ByVolume:
+    """run branch only, beside the judge, which it does not change: the same rule, but the points are uniform in the box where the solid of the operation can be, so the share is a share
+    of its volume. The judge takes half of its points from each file's box, so an error in the smaller file weighs more there"""
+    def __init__(self, A, B, points=200000):
+        import numpy as np
+        A, B = read_as(*A), read_as(*B); M = [(V, F[:, ::-1] if file_volume(V, F) < 0 else F) for V, F in (A, B)]; box = [(V[np.unique(F)].min(0), V[np.unique(F)].max(0)) for V, F in M]
+        rng = np.random.default_rng(7); self.op = {}; (la, ha), (lb, hb) = box
+        for op, lo, hi in (("Union", np.minimum(la, lb), np.maximum(ha, hb)), ("Intersection", np.maximum(la, lb), np.minimum(ha, hb)), ("Difference", la, ha)):
+            if not (hi > lo).all(): continue
+            P = rng.uniform(lo, hi, (points, 3)); k = [solid_number(V, F, P)[0] for V, F in M]; r = [np.round(x) for x in k]
+            sure = (abs(k[0] - r[0]) <= 0.15) & (abs(k[1] - r[1]) <= 0.15); a, b = r[0] != 0, r[1] != 0
+            self.op[op] = P, sure, {"Union": a | b, "Intersection": a & b, "Difference": a & ~b}[op]
+    def count(self, op, V, F):
+        """judged points in the solid, judged points on the wrong side, points on the wrong side that are not judged, all points in the box"""
+        import numpy as np
+        if op not in self.op: return None
+        P, sure, own = self.op[op]; bad = np.round(winding(V, F, P)) != own
+        return [int((own & sure).sum()), int((bad & sure).sum()), int((bad & ~sure).sum()), len(P)]
+
+class ByPart:
+    """run branch only, beside the judge: every part of the files (triangles connected over edges, by position) by itself. A part decides at a point inside it if the operation gives another
+    answer without the part; it is lost if most of the judged points where it decides are wrong in the result. A hollow space is a part that takes solid away. Counted: parts that decide, lost,
+    hollow spaces that decide, lost (filled). Nonzero rule: a separate shell that faces inward (-1) is a solid, as in the library"""
+    def __init__(self, A, B, points=200, most=400):
+        import numpy as np
+        A, B = read_as(*A), read_as(*B); M = [(V, F[:, ::-1] if file_volume(V, F) < 0 else F) for V, F in (A, B)]; rng = np.random.default_rng(11); self.parts = []; P, own, src = [], [], []
+        ext = max(np.linalg.norm(V.max(0) - V.min(0)) for V, F in M)
+        for i, (V, F) in enumerate(M):
+            _, w = np.unique(V + 0.0, axis=0, return_inverse=True); w = np.asarray(w).ravel(); G = w[F]
+            E = np.sort(np.stack([G[:, [0, 1]], G[:, [1, 2]], G[:, [2, 0]]], 1).reshape(-1, 2), axis=1); _, e = np.unique(E, axis=0, return_inverse=True); e = np.asarray(e).ravel()
+            root = np.arange(len(F))
+            def find(x):
+                while root[x] != x: root[x] = root[root[x]]; x = root[x]
+                return x
+            first = {}
+            for k, x in enumerate(e):
+                t = k // 3
+                if x in first: root[find(t)] = find(first[x])
+                else: first[x] = t
+            lab = np.array([find(t) for t in range(len(F))]); ids, n = np.unique(lab, return_counts=True)
+            for q in ids[np.argsort(-n)][:most]:
+                S = F[lab == q]; U = V[S].reshape(-1, 3); lo, hi = U.min(0), U.max(0)
+                if len(S) < 4 or np.linalg.norm(hi - lo) <= 2e-5 * ext: continue
+                p = rng.uniform(lo, hi, (points, 3)); T = V[S[rng.integers(len(S), size=(points, 2))]]; r = rng.dirichlet((1, 1, 1), (points, 2)); c = np.einsum("nkij,nki->nkj", T, r); t = rng.uniform(size=(points, 1))
+                p = np.vstack([p, c[:, 0] + t * (c[:, 1] - c[:, 0])]); P.append(p); own.append(solid_number(V, S, p)[0]); src.append(i)
+        self.P = np.vstack(P) if P else np.zeros((0, 3)); self.own, self.src, self.n = own, src, 2 * points
+        self.w = [solid_number(V, F, self.P)[0] if len(self.P) else np.zeros(0) for V, F in M]
+    def count(self, op, V, F):
+        import numpy as np
+        if not len(self.P): return [0, 0, 0, 0]
+        R = np.round(winding(V, F, self.P)) != 0; f = {"Union": lambda a, b: a | b, "Intersection": lambda a, b: a & b, "Difference": lambda a, b: a & ~b}[op]; out = [0, 0, 0, 0]
+        for k, (o, i) in enumerate(zip(self.own, self.src)):
+            s = slice(k * self.n, (k + 1) * self.n); w = [x[s] for x in self.w]; r = [np.round(x) for x in w]; sure = np.all([abs(x - y) <= 0.15 for x, y in zip(w, r)], axis=0) & (abs(o - np.round(o)) <= 0.15) & (np.round(o) != 0)
+            a = [y != 0 for y in r]; b = list(a); b[i] = np.round(w[i] - o) != 0; want = f(*a); d = sure & (want != f(*b))
+            if d.sum() < 5: continue
+            lost = (R[s] != want)[d].mean() > 0.5; hollow = (a[i] < b[i])[d].mean() > 0.5
+            out[0] += 1; out[1] += bool(lost); out[2] += bool(hollow); out[3] += bool(hollow and lost)
+        return out
+
 # ---- the paths
 
-def ours(work, path, timeout):
+class BySurface:
+    """run branch only, beside the judge: every part of the files as they are (triangles connected at corners, by position), open or closed. In a Union every surface of the files is at the surface of
+    the result or in its solid. A part is gone if more than half of its sample points are neither. Counted: parts looked at, gone, their share of the area, and their convex hulls together
+    as a share of the volume of the result (what they could enclose at most)"""
+    def __init__(self, A, B, points=100, most=2000):
+        import numpy as np, scipy.sparse as sp
+        from scipy.sparse.csgraph import connected_components
+        rng = np.random.default_rng(13); self.parts = []; self.size = max(np.linalg.norm(V[np.unique(F)].max(0) - V[np.unique(F)].min(0)) for V, F in (A, B)); self.area = 0
+        for V, F in (A, B):
+            _, w = np.unique(V + 0.0, axis=0, return_inverse=True); G = np.asarray(w).ravel()[F]; n = G.max() + 1
+            lab = connected_components(sp.coo_matrix((np.ones(2 * len(G)), (np.r_[G[:, 0], G[:, 1]], np.r_[G[:, 1], G[:, 2]])), shape=(n, n)), directed=False)[1][G[:, 0]]
+            a = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) / 2; self.area += a.sum(); ids, first = np.unique(lab, return_index=True); size = np.bincount(lab, a)
+            order = np.argsort(lab, kind="stable"); cut = np.searchsorted(lab[order], np.r_[ids, ids[-1] + 1])
+            for k in np.argsort(-size[ids])[:most]:
+                T = order[cut[k]:cut[k + 1]]; U = V[np.unique(F[T])]
+                if a[T].sum() <= 0 or np.linalg.norm(U.max(0) - U.min(0)) <= 1e-3 * self.size: continue
+                t = V[F[T[rng.choice(len(T), points, p=a[T] / a[T].sum())]]]; self.parts.append((np.einsum("nk,nkj->nj", rng.dirichlet((1, 1, 1), points), t), U, a[T].sum()))
+    def count(self, op, V, F):
+        import igl, numpy as np
+        from scipy.spatial import ConvexHull, QhullError
+        if op != "Union" or not self.parts or len(F) == 0: return None
+        P = np.vstack([p for p, _, _ in self.parts]); d = np.sqrt(np.asarray(igl.point_mesh_squared_distance(P, V, F.astype(np.int64))[0]).ravel()); far = d > 1e-3 * self.size
+        far[far] = np.round(winding(V, F, P[far])) == 0; at = 0; gone, area, hull = 0, 0.0, 0.0
+        for p, U, a in self.parts:
+            g = far[at:at + len(p)].mean(); at += len(p)
+            if g <= 0.5: continue
+            gone += 1; area += a
+            try: hull += ConvexHull(U).volume
+            except (QhullError, ValueError): pass       # (flat)
+        return [len(self.parts), gone, round(area / self.area, 5), round(hull / max(abs(volume(V, F)), 1e-300), 5)]
+
+def ours(work, path, timeout, tool=None):
+    if path in OLD:
+        row = ours(work, path[:-4], timeout, os.environ["E2E_TOOL_OLD"])
+        for o in OPS:
+            f = os.path.join(work, f"{path[:-4]}_{o}.off")
+            if os.path.exists(f): os.rename(f, os.path.join(work, f"{path}_{o}.off"))
+        for n in "AB":
+            f = os.path.join(work, f"{n}_repaired.off")
+            if os.path.exists(f): os.remove(f)
+        return row
     try:
-        q = subprocess.run(["dotnet", TOOL, "run", work, path], capture_output=True, text=True, timeout=timeout)
+        q = subprocess.run(["dotnet", tool or TOOL, "run", work, path], capture_output=True, text=True, timeout=timeout)
         return json.loads(q.stdout.strip().splitlines()[-1]) if q.returncode == 0 and q.stdout.strip() else {o: {"status": "crash", "why": q.stderr[-200:]} for o in OPS}
     except subprocess.TimeoutExpired:
         return {o: {"status": "timeout"} for o in OPS}
@@ -290,10 +471,22 @@ def measure(work, truth, paths, timeout):
             q = subprocess.run(["dotnet", TOOL, "check"] + files, capture_output=True, text=True, timeout=2 * timeout)
             chk = {j["file"]: j for j in map(json.loads, q.stdout.strip().splitlines())}
         except subprocess.TimeoutExpired: pass
+    try: dense = ByVolume(read_off(os.path.join(work, "A.off")), read_off(os.path.join(work, "B.off"))) if files else None
+    except FileNotFoundError: dense = None
+    except Exception as e: dense = None; print("by volume: not measured", repr(e)[:200])
+    try: part = ByPart(read_off(os.path.join(work, "A.off")), read_off(os.path.join(work, "B.off"))) if files else None
+    except FileNotFoundError: part = None
+    except Exception as e: part = None; print("by part: not measured", repr(e)[:200])
+    try: skin = BySurface(read_off(os.path.join(work, "A.off")), read_off(os.path.join(work, "B.off"))) if files else None
+    except FileNotFoundError: skin = None
+    except Exception as e: skin = None; print("by surface: not measured", repr(e)[:200])
     for f in files:
         n = os.path.basename(f)[:-4]; x, o = n.rsplit("_", 1)
         r = paths[x][o]; V, F = read_off(f); r["tris"] = len(F)
         r["bad"] = truth.wrong(o, V, F); r["wrong"] = round(r["bad"] / max(truth.size, 1), 5); r["outside"] = truth.outside(V, F)
+        if dense: r["by_volume"] = dense.count(o, V, F)
+        if part: r["by_part"] = part.count(o, V, F)
+        if skin: r["by_surface"] = skin.count(o, V, F)
         if n in chk: r["defects"] = chk[n]["defects"]
         if "crossing" in chk.get(n, {}): r["crossing"] = chk[n]["crossing"]
 
@@ -474,7 +667,19 @@ def canary_judge(d, join, cube):
     away = box((6, 0, 0), (7, 1, 1)); cave = join(cube, turn(flip(small), 0, 1), away)      # measured from the middle of the file the volume of the cavity has the wrong sign
     pull = join(cube, turn(away, 2, 3)); lap = join(mix, turn(box((0.5, 0, 0), (1.5, 1, 1)), 1, 6))      # the same for a whole file; two parts that overlap
     c = 0.5 ** 0.5; over = join(cube, ([[c * (x - y), c * (x + y), z] for x, y, z in cube[0]], cube[1])); inner = box((0.2, 0.6, 0.25), (0.3, 0.75, 0.75))      # one part, oriented alike, that overlaps itself: 2 is inside
-    plants = [      # A, B, operation, the result, its own flag, the verdict
+    both = lambda m: (m[0] + m[0], m[1] + [[i + len(m[0]) for i in t[::-1]] for t in m[1]]); leaf = both((cube[0], cube[1][:2])); pan = both((cube[0], cube[1][:-2]))      # (#3729: solids and a leaf stored with both sides)
+    tilt = lambda m: ([[0.6 * x - 0.8 * z, y, 0.8 * x + 0.6 * z] for x, y, z in m[0]], m[1]); slab = tilt(box((3, 0, 0), (6, 3, 0.03))); slit = (slab[0] + [[(slab[0][slab[1][0][0]][i] + slab[0][slab[1][0][1]][i]) / 2 for i in range(3)]], slab[1])
+    a, b, c = slab[1][0]; slit = (slit[0], [[a, 8, c]] + slab[1][1:])      # (half of one large triangle is open)
+    doubles = [(join(cube, both(slit)), small, "Union", join(cube, slab), True, "right"), (both(cube), small, "Union", cube, True, "right"), (both(cube), small, "Union", small, True, "silent: wrong solid"), (both(cube), small, "Intersection", small, True, "right"), (both(cube), small, "Intersection", empty, True, "silent: wrong solid"),
+        (join(side, both(cube)), small, "Union", side, True, "silent: wrong solid"), (join(side, both(cube)), small, "Union", join(side, cube), True, "right"), (join(side, leaf), small, "Union", join(side, small), True, "right"), (join(side, pan), small, "Union", side, True, "not judged")]
+    foot = box((0.6, 0.6, 0.6), (1.6, 1, 1)); stand = join(cube, flip(foot)); near = box((1.4, 0.5, 0.5), (2, 1.1, 1.1)); body = join(box((0, 0, 0), (1, 1, 0.6)), box((0, 0, 0.6), (1, 0.6, 1)), box((0, 0.6, 0.6), (0.6, 1, 1))); lone = box((2, 0, 0), (2.8, 1, 1))      # (#3729: one part inside out)
+    far2, in2 = box((3, 0, 0), (3.8, 0.8, 0.8)), box((3.05, 0.05, 0.05), (3.75, 0.75, 0.75))
+    turned = [(join(cube, flip(lone)), small, "Union", join(cube, lone), True, "right"), (join(cube, flip(lone)), small, "Union", cube, True, "silent: wrong solid"), (stand, near, "Union", join(body, near), True, "silent: wrong solid"),
+        (stand, near, "Intersection", box((1.4, 0.6, 0.6), (1.6, 1, 1)), True, "right"), (stand, near, "Intersection", empty, True, "silent: wrong solid"), (stand, far, "Difference", body, True, "silent: wrong solid"),
+        (join(cube, flip(small)), side, "Union", join(cube, flip(small), side), True, "right"), (join(cube, flip(small)), side, "Union", join(cube, side), True, "silent: wrong solid"),
+        # two inside-out boxes in each other: both are solid
+        (join(cube, flip(join(far2, in2))), small, "Union", join(cube, far2), True, "right"), (join(cube, flip(join(far2, in2))), small, "Union", join(cube, far2, flip(in2)), True, "silent: wrong solid")]
+    plants = doubles + turned + [      # A, B, operation, the result, its own flag, the verdict
         (cube, small, "Union", cube, True, "right"), (cube, small, "Union", cube, False, "right"), (cube, small, "Intersection", small, True, "right"),
         (cube, small, "Difference", join(cube, flip(small)), True, "right"), (cube, small, "Difference", cube, True, "silent: wrong solid"),
         (cube, small, "Difference", cube, False, "flagged: wrong solid"), (cube, small, "Intersection", empty, True, "silent: wrong solid"),
@@ -491,14 +696,14 @@ def canary_judge(d, join, cube):
         (join(cube, turn(small, *range(3, 12))), side, "Union", join(cube, flip(small), side), True, "right"), (holed, small, "Union", cube, True, "not judged"),
         (soup, small, "Union", cube, True, "right"), ((mix[0], mix[1] + [[0, 0, 1]]), small, "Union", cube, True, "right"), (turn(edge, 0, 5, 9, 14), small, "Union", edge, True, "right"),
         (join(mix, turn(side, 1, 2, 7)), small, "Union", join(cube, side), True, "right"), (join(cube, box((0, 0, 0), (0.5, 0.6, 1))), small, "Union", cube, True, "right"),
-        ((cube[0], lid * 2), small, "Union", small, True, "not judged"), ((cube[0], lid + other), small, "Union", small, True, "not judged"), ((cube[0], lid + [t[::-1] for t in lid]), small, "Union", small, True, "right"),
+        ((cube[0], lid * 2), small, "Union", small, True, "not judged"), ((cube[0], lid + other), small, "Union", small, True, "not judged"), ((cube[0], lid + [t[::-1] for t in lid]), small, "Union", small, True, "not judged"),
         (cave, away, "Union", join(cube, flip(small), away), True, "right"), (cave, away, "Union", join(cube, away), True, "silent: wrong solid"),
         (pull, small, "Union", join(cube, away), True, "right"), ((mix[0], mix[1] + [[0, 1, 7], [7, 1, 0]]), small, "Union", cube, True, "right"),
         ((mix[0], mix[1] + [[0, 1, 7], [7, 1, 0]] * 2), small, "Union", cube, True, "not judged"),
         ((mix[0] + [[0.9, 0.87, 1]], mix[1] + [[0, 1, 7], [7, 1, 0], [0, 1, 8], [8, 1, 0]]), small, "Union", cube, True, "right"),      # one degree between two sheets is no repetition
         (join(mix, (box((1.2, 0, 0), (1.25, 0.05, 0.05))[0], lid * 2)), small, "Union", cube, True, "right"), ((cube[0], lid + [[0, 0, 1]] + lid), small, "Union", small, True, "not judged"),
         (lap, small, "Union", box((0, 0, 0), (1.5, 1, 1)), True, "right"), (over, inner, "Intersection", inner, True, "right")]
-    bad = []
+    bad = [] if len(one_side(*map(np.array, both(slit)))[1]) == len(slit[1]) and len(one_side(*map(np.array, leaf))[1]) == len(leaf[1]) else ["thin plate or leaf"]
     for i, (A, B, op, m, clean, want) in enumerate(plants):
         T = Truth(*(tuple(map(np.array, x)) for x in (A, B))); p = {"plant": {op: {"status": "ok", "clean": clean}}}; f = os.path.join(d, f"plant_{op}.off")
         if os.path.exists(f): os.remove(f)
@@ -549,6 +754,8 @@ def canary(fix=None):
                 why = r["paths"][p][OPS[0]].get("why", "")
                 if "crash" in v[p]: print("canary crash", p, why)
             if v["repair"] != ["right"] * 3: bad.append(f"{n} {pose}: repair {v['repair']}")
+            for p in ("pipeline_refusal", "pipeline_strict", "pipeline_exactmarked"):
+                if v.get(p, ["right"] * 3) != ["right"] * 3: bad.append(f"{n} {pose}: {p} {v[p]}")
             if n == "clean" and any(x != ["right"] * 3 for x in v.values()): bad.append(f"clean {pose}: {v}")
     # a touch is no crossing: two cubes with a common edge are right on every path of ours and marked as touching; two overlapping shells handed on as they are cross
     edge = box((1, 1, 0), (2, 2, 1)); write_off(os.path.join(d, "edge.off"), *join(clean, edge))
@@ -556,6 +763,12 @@ def canary(fix=None):
         j = json.loads(subprocess.run(["dotnet", TOOL, "check", os.path.join(d, f + ".off")], capture_output=True, text=True).stdout)
         print("canary check", f, j)
         if ("self-intersections" not in j["defects"]) or (j["crossing"] == 0) != (f == "edge"): bad.append(f"touch or crossing: {j}")
+    # a corner of two walls beside a cube is gone from the cube alone, and could enclose half of a cube; in the result with it, or in the solid, nothing is gone
+    import numpy as np
+    V, F = map(np.array, clean); half = (np.array(clean[0], float) + [3, 0, 0], F[np.isin(np.arange(12), [0, 1, 4, 5])]); inner = (np.array(clean[0], float) * 0.5 + 0.2, half[1]); whole = join((V.tolist(), F.tolist()), (half[0].tolist(), half[1].tolist()))
+    for name, b, res, want in (("gone", half, (V, F), 1), ("there", half, tuple(map(np.array, whole)), 0), ("inside", inner, (V, F), 0)):
+        got = BySurface((V * 1.0, F), (b[0], b[1])).count("Union", res[0] * 1.0, res[1]); print("canary surface", name, got)
+        if got[:2] != [2, want] or want and not 0.1 < got[3] < 0.6: bad.append(f"surface {name}: {got}")
     bad += canary_judge(d, join, clean) + canary_summary(d)
     print("CANARY", "FAILED " + "; ".join(bad) if bad else "ok")
     shutil.rmtree(d, ignore_errors=True)

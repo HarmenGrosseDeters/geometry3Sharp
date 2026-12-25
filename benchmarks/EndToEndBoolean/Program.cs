@@ -1,7 +1,7 @@
 // End-to-end boolean on models as they are in the file (open, self-intersecting, inside-out, ...): import, repair, boolean. README.md.
 //   EndToEndBoolean prepare <A> <B> <outdir> <pose> qx qy qz qw tx ty tz    reads both files (all their meshes), writes A.off / B.off as every path gets them
 //   EndToEndBoolean read <A> <out.off>                                     the file as it is read, unscaled, for the import check
-//   EndToEndBoolean run <outdir> <path>                                    path: exact | pipeline | pipeline_repair | repair; writes <path>_<op>.off and prints a json row
+//   EndToEndBoolean run <outdir> <path>                                    path: exact | pipeline | pipeline_repair | pipeline_refusal | repair; writes <path>_<op>.off and prints a json row
 //   EndToEndBoolean check <mesh.off>...                                    one json line per mesh: every failed check of MeshRobustRepair
 using System;
 using System.Collections.Generic;
@@ -81,6 +81,25 @@ static class Program
     //   random: rotated by q, moved by t
     //   flush:  no rotation, lowest points in one plane (two parts on one build plate), moved by t in x and y
     //   near:   as flush, then tilted by 1e-7 rad about x and y: nearly coplanar faces
+    // (run branch only) what the library reads in a file: parts with both sides, parts that are turned. By reflection, because both classes are internal
+    static string Reads(DMesh3 m)
+    {
+        const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
+        Type P = typeof(SolidBooleanPipeline), D = P.GetNestedType("DoubledParts", all) ?? P.Assembly.GetType("gs.DoubledParts"), T = P.GetNestedType("TurnedParts", all);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        object d = D.GetMethod("Find", all).Invoke(null, new object[] { m, 0.45 });
+        string text = "";
+        if (d != null)
+            foreach (string f in new[] { "Parts", "Open", "Nested", "Unclear", "Volume" })
+                text += f + " " + (D.GetField(f, all)?.GetValue(d) ?? D.GetProperty(f, all)?.GetValue(d)) + " ";
+        var args = new object[] { d == null ? m : D.GetMethod("OneSide", all).Invoke(d, new object[] { m }), 0.0, 0, 0 };
+        if (T.GetMethods(all).First(x => x.Name == "Find" && x.GetParameters().Length == 4).Invoke(null, args) is List<List<int>> t)
+            text += "turned " + t.Count + " triangles " + t.Sum(x => x.Count) + " volume " + ((double)args[1]).ToString("G4") + " ";
+        if ((int)args[2] > 0)
+            text += "blocked " + args[2] + " between " + args[3] + " ";
+        return text + watch.ElapsedMilliseconds + " ms";
+    }
+
     static int Prepare(string[] a)
     {
         string pose = a[4];
@@ -116,9 +135,11 @@ static class Program
         for (int i = 0; i < 2; ++i) {
             string n = i == 0 ? "A" : "B";
             WriteOff(m[i], Path.Combine(a[3], n + ".off"));
+            info["open_share_" + n] = Math.Round(SolidBooleanPipeline.OpenShare(m[i]), 5);
             info["tris_" + n] = m[i].TriangleCount;
             info["defects_" + n] = MeshRobustRepair.NotCleanReasons(m[i]);
         }
+        for (int i = 0; i < 2; ++i) info["reads_" + "AB"[i]] = Reads(m[i]);
         Console.WriteLine(JsonSerializer.Serialize(info));
         return 0;
     }
@@ -139,7 +160,7 @@ static class Program
                 var rep = new MeshRobustRepair(new DMesh3(i == 0 ? A : B)) { RawInputReference = path == "repair_raw", MeasureResultVolumeIoU = true };
                 bool ok = false;
                 try { ok = rep.Apply(); } catch (Exception e) { row["exception"] = e.GetType().Name; }
-                row["repair_" + "AB"[i]] = ok ? rep.ResultPath.ToString() : "refused: " + rep.ResultReason;
+                row["repair_" + "AB"[i]] = ok ? rep.ResultPath + (rep.AcceptedAsGiven ? " as given" : "") : "refused: " + rep.ResultReason;
                 if (ok) r[i] = rep.Mesh;
                 if (rep.ResultLosses != MeshRobustRepair.Losses.None) row["losses_" + "AB"[i]] = rep.ResultLosses.ToString();      // (what the repair says it lost)
                 if (ok && !double.IsNaN(rep.ResultVolumeIoU)) row["iou_" + "AB"[i]] = Math.Round(rep.ResultVolumeIoU, 5);      // (what the repair itself could say about its result)
@@ -155,6 +176,7 @@ static class Program
             if (path == "repair") WriteOff(B, Path.Combine(dir, "B_repaired.off"));   // (for the path repair_manifold)
             sw.Restart();
         }
+        var repaired = new SolidBooleanRepairCache();
         foreach (var op in Ops) {
             var o = new Dictionary<string, object>();
             row[op.ToString()] = o;
@@ -167,8 +189,37 @@ static class Program
                         p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
                         p.Orientation = ExactMeshBoolean.OrientationModes.ByNesting;
                     }
+                    bool strict = path == "pipeline_strict", exact = strict || path == "pipeline_exactmarked", onRefusal = exact || path == "pipeline_refusal";      // (strict: the exact repair only, no result that is not confirmed)
+                    if (!strict) {      // (strict: the defaults of the library, nothing is set)
+                        p.RepairOnRefusal = onRefusal;
+                        p.RepairOnRefusalNewSurface = !exact;
+                        p.RepairOnRefusalRefuseNotConfirmed = false;
+                    }
+                    if (path == "pipeline_given") p.DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.Report;     // (solids stored with both sides are nothing, #3729)
+                    if (!strict) p.RepairOnRefusalCache = repaired;     // (the three operations repair each input once; strict: the pipeline does so by itself, RepairOnRefusalRemember)
                     ok = p.Compute(); result = p.Result; status = p.Status + " " + p.Report.ResultKind;
                     o["clean"] = p.Report.Clean || p.Report.OnlyContacts || p.Report.ResultKind == SolidBooleanResultKind.EmptyExact;
+                    o["not_confirmed"] = p.Report.RepairVolumeNotConfirmed;
+                    o["left_out"] = new object[] { p.Report.LeftOutParts.Count, Math.Round(p.Report.LeftOutParts.Sum(x => x.AreaShare), 5), Finite(p.Report.LeftOutVolumeShare) };
+                    o["openings"] = new object[] { p.Report.RepairedInputs.Select(r => Finite(r.AddedSurfaceShare)).ToArray(), Finite(p.Report.ClosedOpeningVolumeShare), p.Report.ClosedOpeningNotConfirmed };
+                    if (!onRefusal) o["one_side"] = p.Report.DoubledInputs.Count(d => d.ReadOneSide);
+                    if (onRefusal) {
+                        o["result_refused"] = p.Report.RepairResultRefused;
+                        o["repaired"] = p.Report.RepairedInputs.Select(r => "AB"[r.Index] + " " + r.RepairPath + " iou " + r.VolumeIoU.ToString("G4") + " " + r.TrianglesBefore + ">" + r.TrianglesAfter + " v " + r.VolumeBefore.ToString("G5") + ">" + r.VolumeAfter.ToString("G5") + " a " + r.AreaBefore.ToString("G5") + ">" + r.AreaAfter.ToString("G5")).ToArray();
+                        var step = p.Report.Route.LastOrDefault(r => r.Name == "RepairOnRefusal");
+                        if (step != null) { o["step"] = step.Reason.Split(':')[0]; if (!ok) { string sf = NoCoordinates(step.Change); o["step_failed"] = sf.Length > 300 ? sf.Substring(0, 300) : sf; } }
+                        o["steps"] = p.Report.Route.Select(r => r.Name);
+                        o["doubled"] = p.Report.DoubledInputs.Select(d => "AB"[d.Index] + " parts " + d.Parts + " open " + d.OpenParts + " nested " + d.NestedParts + " triangles " + d.Triangles + " v " + d.Volume.ToString("G4") + (d.UnclearSides ? " unclear" : ""));
+                        o["turned"] = p.Report.TurnedInputs.Select(d => "AB"[d.Index] + " parts " + d.Parts + " blocked " + d.UnclearParts + " triangles " + d.Triangles + " v " + d.Volume.ToString("G4"));
+                        o["lost_parts"] = p.Report.RepairLostParts;
+                        o["open_lost"] = p.Report.RepairedInputs.Select(r => r.OpenPartsLost).ToArray();
+                        o["result_error"] = p.Report.RepairResultError is double re && double.IsFinite(re) ? Math.Round(re, 5) : null;
+                        // (registration on #1786, U2: a refusal names the input and the reason)
+                        if (!ok) { string er = NoCoordinates(p.Error ?? ""); o["error"] = er.Length > 200 ? er.Substring(0, 200) : er; }
+                        o["repair_ms"] = p.Report.RepairMilliseconds;
+                        o["reused"] = p.Report.RepairedInputs.Count(r => r.Reused);
+                        o["check_ms"] = sw.ElapsedMilliseconds - p.Report.RepairMilliseconds - p.Report.BooleanMilliseconds;     // (an upper bound: all but repair and boolean)
+                    }
                 } else {
                     var b = new ExactMeshBoolean(A, B, op);
                     ok = b.Compute(); result = b.Result; status = b.Status.ToString();
@@ -178,10 +229,23 @@ static class Program
             o["ms"] = sw.ElapsedMilliseconds;
             o["status"] = ok ? "ok" : "refused";
             o["why"] = status;
-            if (ok && result != null) WriteOff(result, Path.Combine(dir, path + "_" + op + ".off"));
+            if (ok && result != null) {
+                string f = Path.Combine(dir, path + "_" + op + ".off");
+                WriteOff(result, f);
+                o["hash"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(f))).Substring(0, 16);
+            }
         }
         Console.WriteLine(JsonSerializer.Serialize(row));
         return 0;
+    }
+
+    static double? Finite(double d) => double.IsFinite(d) ? Math.Round(d, 5) : double.IsPositiveInfinity(d) ? 1e9 : null;
+
+    // rows hold no geometry: the points that the messages name are left out
+    static string NoCoordinates(string s)
+    {
+        const string n = @"-?\d+(\.\d+)?([eE][-+]?\d+)?";
+        return System.Text.RegularExpressions.Regex.Replace(s, "\\(?" + n + "[ ,]+" + n + "[ ,]+" + n + "\\)?", "(point)");
     }
 
     static void Check(string f)
