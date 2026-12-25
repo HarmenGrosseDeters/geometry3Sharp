@@ -70,11 +70,7 @@ namespace gs
 
         /// <summary>
         /// RepairOnRefusal: refuse a result of the repair that would be marked with Report.RepairVolumeNotConfirmed, so that every result with repaired copies is one that the check against the inputs as given
-<<<<<<< HEAD
-        /// confirms. The first refusal is the result then, Report.RepairResultRefused is set, and the step RepairOnRefusal of the route says what was not confirmed. Default false: such a result is returned, marked.
-=======
         /// confirms. An input that is open by more than RepairOnRefusalMarkOpenShare is not repaired at all. The first refusal is the result then, Report.RepairResultRefused is set, and the step RepairOnRefusal of the route says what was not confirmed. Default false: such a result is returned, marked.
->>>>>>> 2a3f257a649e57f9918da47bd32ee07fcff34ce2
         /// A result without a repair is not refused, also where it has a mark of its own (DoubledPartsMode, turned parts)
         /// </summary>
         public bool RepairOnRefusalRefuseNotConfirmed = false;
@@ -91,8 +87,6 @@ namespace gs
                 || readTurned.Exists(u => u.PartsBetween > 0 || (u.UnclearParts > 0 && !repairs.Exists(r => r.Index == u.Index)));
         }
 
-<<<<<<< HEAD
-=======
         // why a result with repaired copies of these inputs would be marked whatever the repair does (then it need not run), else null
         string neverConfirmed(List<DMesh3> given)
         {
@@ -110,7 +104,6 @@ namespace gs
             return null;
         }
 
->>>>>>> 2a3f257a649e57f9918da47bd32ee07fcff34ce2
         // why a result with repaired copies is marked
         string notConfirmedText(List<SolidBooleanInputRepair> repairs)
         {
@@ -119,18 +112,9 @@ namespace gs
                 why.Add("it lost " + Report.RepairLostParts + " part(s) of the inputs");
             if (Report.RepairResultError > 0)
                 why.Add("about " + (100 * Report.RepairResultError).ToString("G2", CultureInfo.InvariantCulture) + " % of the solid is on the wrong side");
-<<<<<<< HEAD
-            foreach (SolidBooleanInputRepair r in repairs) {
-                if (r.OpenShare > RepairOnRefusalMarkOpenShare)
-                    why.Add("input " + r.Index + " is wide open (OpenShare " + r.OpenShare.ToString("G3", CultureInfo.InvariantCulture) + ")");
-                if (r.OpenPartsLost > 0)
-                    why.Add("the copy of input " + r.Index + " lacks loose sheets");
-            }
-=======
             foreach (SolidBooleanInputRepair r in repairs)
                 if (r.OpenPartsLost > 0)
                     why.Add("the copy of input " + r.Index + " lacks loose sheets");
->>>>>>> 2a3f257a649e57f9918da47bd32ee07fcff34ce2
             if (readingNotConfirmed(repairs))
                 why.Add("a part of an input can be read in two ways");
             return why.Count > 0 ? string.Join(", ", why) : "it cannot be compared with them well enough";
@@ -453,11 +437,7 @@ namespace gs
             sheetExt = firstExt;
             sheetExtMs = firstExtMs;
             Report = firstReport;
-<<<<<<< HEAD
-            Report.RepairResultRefused = notConfirmed;
-=======
             Report.RepairResultRefused = notConfirmed || hopeless;
->>>>>>> 2a3f257a649e57f9918da47bd32ee07fcff34ce2
             Status = firstStatus;
             Error = firstError;
             BooleanStatus = firstBoolean;
