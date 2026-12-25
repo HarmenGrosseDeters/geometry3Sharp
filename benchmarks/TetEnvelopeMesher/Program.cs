@@ -1,0 +1,81 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using g3;
+using gs;
+
+namespace TetEnvelopeMesher
+{
+    /// <summary>
+    /// #2964. insertion &lt;files or shape names&gt;: gate 1, the mesh after insertion and labels, checked by IndependentChecker. mesh &lt;...&gt;: the whole method.
+    /// Shapes: cube, plate, hollow, antenna. Option -v: the log of the steps.
+    /// </summary>
+    public static class Program
+    {
+        public static int Main(string[] args)
+        {
+            bool verbose = args.Contains("-v"); var names = args.Where(a => a[0] != '-').Skip(1).ToList();
+            if (args.Length == 0) { Console.WriteLine("insertion | mesh <stl files or cube, plate, hollow, antenna> [-v]"); return 2; }
+            foreach (string name in names) {
+                Surf surf = Shapes.Get(name) ?? IndependentChecker.ReadStl(name);
+                DMesh3 mesh = Shapes.Get(name) != null ? ToDMesh(surf) : StandardMeshReader.ReadMesh(name);
+                var m = new EnvelopeMesher { Improve = args[0] != "insertion" }; if (verbose) m.Log = Console.WriteLine; m.Diagnose = args.Contains("-d");
+                var sw = Stopwatch.StartNew(); TetMesh3 r = m.Compute(mesh); double s = sw.Elapsed.TotalSeconds;
+                if (verbose) Console.WriteLine("  mesh check: " + (m.CheckMesh() ?? "ok"));
+                CheckReport rep = IndependentChecker.Check(surf, ToTets(r));
+                Console.WriteLine($"{Path.GetFileNameWithoutExtension(name)} | {args[0]} | {s:F1} s | never inserted {m.NeverInserted} | {rep.Line()}");
+            }
+            return 0;
+        }
+        internal static DMesh3 ToDMesh(Surf s)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < s.NV; ++i) m.AppendVertex(new Vector3d(s.V[3 * i], s.V[3 * i + 1], s.V[3 * i + 2]));
+            for (int t = 0; t < s.NF; ++t) m.AppendTriangle(s.F[3 * t], s.F[3 * t + 1], s.F[3 * t + 2]);
+            return m;
+        }
+        internal static Tets ToTets(TetMesh3 tm) => new Tets { V = tm.Vertices.SelectMany(p => new[] { p.x, p.y, p.z }).ToArray(), T = tm.Tets.SelectMany(t => new[] { t.a, t.b, t.c, t.d }).ToArray() };
+    }
+
+    static class Shapes
+    {
+        public static Surf Get(string name)
+        {
+            var s = new List<double>();
+            switch (name) {
+                case "cube": Box(s, 0, 0, 0, 1, 1, 1, false); break;
+                case "plate": Box(s, 0, 0, 0, 1, 1, 0.003, false); break;
+                case "hollow": Box(s, 0, 0, 0, 1, 1, 1, false); Box(s, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, true); break;
+                case "antenna": Antenna(s); break;
+                default: return null;
+            }
+            return IndependentChecker.Weld(s.ToArray());
+        }
+        static void Box(List<double> soup, double x0, double y0, double z0, double x1, double y1, double z1, bool inward)
+        {
+            int[] f = { 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6 };
+            for (int t = 0; t < 12; ++t) {
+                int a = f[3 * t], b = f[3 * t + 1], c = f[3 * t + 2]; if (inward) (b, c) = (c, b);
+                foreach (int i in new[] { a, b, c }) { soup.Add((i & 1) != 0 ? x1 : x0); soup.Add((i & 2) != 0 ? y1 : y0); soup.Add((i & 4) != 0 ? z1 : z0); }
+            }
+        }
+        // one shell: the unit cube with an antenna 0.1 x 0.1 x 0.5 on top, faces of a grid of cells of size 0.05
+        static void Antenna(List<double> soup)
+        {
+            const double h = 0.05;
+            bool occ(int i, int j, int k) => (i >= 0 && i < 20 && j >= 0 && j < 20 && k >= 0 && k < 20) || (i >= 9 && i <= 10 && j >= 9 && j <= 10 && k >= 20 && k < 30);
+            int[][] dirs = { new[] { -1, 0, 0 }, new[] { 1, 0, 0 }, new[] { 0, -1, 0 }, new[] { 0, 1, 0 }, new[] { 0, 0, -1 }, new[] { 0, 0, 1 } };
+            int[][] corners = { new[] { 0, 4, 6, 2 }, new[] { 1, 3, 7, 5 }, new[] { 0, 1, 5, 4 }, new[] { 2, 6, 7, 3 }, new[] { 0, 2, 3, 1 }, new[] { 4, 5, 7, 6 } };
+            for (int i = 0; i < 20; ++i) for (int j = 0; j < 20; ++j) for (int k = 0; k < 30; ++k) {
+                if (!occ(i, j, k)) continue;
+                for (int f = 0; f < 6; ++f) {
+                    if (occ(i + dirs[f][0], j + dirs[f][1], k + dirs[f][2])) continue;
+                    int[] q = corners[f];
+                    foreach (int c in new[] { q[0], q[1], q[2], q[0], q[2], q[3] }) { soup.Add((i + (c & 1)) * h); soup.Add((j + ((c >> 1) & 1)) * h); soup.Add((k + ((c >> 2) & 1)) * h); }
+                }
+            }
+        }
+    }
+}
