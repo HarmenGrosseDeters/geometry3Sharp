@@ -89,6 +89,8 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
+| `DMesh3.FindEdge(v, v)`, `NTMesh3.FindEdge(v, v)` | Returned some edge of `v`, so `EdgeSpan.FromVertices` and `EdgeLoop` accepted a repeated vertex | `InvalidID` |
+| `EdgeSpan.CheckValidity` of one vertex | Valid also after the vertex was removed | Invalid then |
 | `StandardMeshReader.ReadMesh` (#3266) | Returns the first mesh of a file and drops the others without a message | Unchanged; the new `ReadMergedMesh` returns the whole file as one mesh and `ReadMeshes` one mesh per part |
 | `DMesh3.CompactInPlace()` | Could throw on isolated live vertices above deletion holes | Preserves isolated vertices, attributes, and vertex mapping |
 | `DMesh3.RebuildFromEdgeRefcounts()` & `gSerialization.Restore(DMesh3, ...)` | Reused destinations kept stale refcounts/adjacency; truncated or corrupt streams filled zeros or corrupted state | Resets derived topology before rebuilding; throws on inconsistent counts/topology (`GenericReaderError`) or truncated arrays (`EndOfStreamException`) |
@@ -336,6 +338,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
+| `Segment2d.Intersects` with `intervalThresh`, segments on one line | Ignored the threshold: a gap of 0.0005 was no hit with a threshold of 0.001, but was at an angle | Each segment is extended by the threshold, as at an angle and as in `IntrSegment2Segment2` |
 | `TriangulatedPolygonGenerator` (#3816, #3780) | Cut the polygon into a rectangle with rounded tests; could throw, or return a wrong area without an error | Triangulates with `ConstrainedDelaunayMesh2`: other triangles, same orientation and UVs; inside the outer ring and in no hole, each ring by itself read by even-odd |
 | `TriangulatedPolygonGenerator`, new refusals and results | A hole in a hole or equal to the outer ring gave a wrong area or threw | Empty mesh where nothing is inside; a ring point lost because its ring comes within 2^-41 of the extent of itself throws |
 | `TriangulatedPolygonGenerator.ComputeResult` | `insertion` held the state of the cut | `insertion` holds the ring loops on the result, their edges and all triangles; loop vertices are the ring vertices |

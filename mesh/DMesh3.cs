@@ -1546,7 +1546,7 @@ namespace g3
         // queries
 
         /// <summary>
-        /// Find edgeid for edge [a,b]
+        /// Find edgeid for edge [a,b], or InvalidID if there is none (also if a and b are the same vertex)
         /// </summary>
         public int FindEdge(int vA, int vB) {
             debug_check_is_vertex(vA);
@@ -2121,6 +2121,8 @@ namespace g3
             //   commented out code is robust to incorrect ordering, but slower.
             int vO = Math.Max(vA, vB);
             int vI = Math.Min(vA, vB);
+            if (vI == vO)
+                return InvalidID;       // (the search below would find an edge from a smaller vertex to vO)
             // The list of a vertex of high degree is long: search the shorter one. An edge of vO whose smaller vertex is vI is the
             // edge (vI, vO), and a valid mesh has at most one, so both searches find the same edge.
             int n = vertex_edges.Count(vI);
