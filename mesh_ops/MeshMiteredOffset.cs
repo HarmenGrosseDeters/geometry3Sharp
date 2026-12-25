@@ -474,9 +474,15 @@ namespace gs
             PlainUnionRuns = 0;
             SheetTipRuns = 0;
             plainUnionCanHelp = false;
-            bool ok = compute_blade_runs();
-            if (!ok && Status == OffsetStatus.Failed && plainUnionCanHelp && !SkipExtraRunsForTests)
-                ok = plain_union_run();
+            ReusedExactSolids = 0;
+            bool ok;
+            try {
+                ok = compute_blade_runs();
+                if (!ok && Status == OffsetStatus.Failed && plainUnionCanHelp && !SkipExtraRunsForTests)
+                    ok = plain_union_run();
+            } finally {
+                keptBooleans.Clear();
+            }
             // (the accepted-removal report belongs to a Success only: a refusal, an Empty result or a failure after an acceptance leaves none, #2642)
             if (!ok || Status != OffsetStatus.Success) {
                 AcceptedRemovedVolume = 0;
@@ -581,6 +587,7 @@ namespace gs
             // contact made by the rounding (#3194) or a degenerate triangle (#2641: the joint sample of that stage repairs it) was left, once more with it. So every result they give is unchanged
             conflictRun = false;
             ConflictRuns = 0;
+            keptBooleans.Clear();
             if (compute_runs0())
                 return true;
             if (!conflictRunCanHelp || Status == OffsetStatus.Cancelled || !SafeRounding || SkipConflictRun)
@@ -668,6 +675,7 @@ namespace gs
             NeedleRuns = 1;
             bool collapsedOk = compute_with_fallbacks(compute_once);
             needleRun = false;
+            keptBooleans.RemoveAll(k => k.NeedleRun);
             if (collapsedOk && Status == OffsetStatus.Success)
                 return true;
             if (Status != OffsetStatus.Cancelled) {
@@ -883,6 +891,7 @@ namespace gs
 
         bool compute_once()
         {
+            release_kept_arrangements();
             refusedForDegenerate = false;
             refusedBySlivers = false;
             sheetTipCuts = 0;
