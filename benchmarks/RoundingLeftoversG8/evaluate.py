@@ -71,7 +71,7 @@ def case(a, spec, tmp, arms=None):
 
 
 def which(f):
-    return "audit" + next((x for x in ("_retry3", "_both", "_lib", "_false1", "_false2", "_false3", "_false4", "_false5", "_false6") if x + "." in f), "")
+    return "audit" + next((x for x in ("_retry3", "_both", "_lib", "_split", "_false1", "_false2", "_false3", "_false4", "_false5", "_false6") if x + "." in f), "")
 
 
 def result(rows):

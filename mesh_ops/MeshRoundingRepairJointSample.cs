@@ -357,6 +357,10 @@ namespace g3
                 var badSet = new HashSet<int>(bad);
                 List<ContactEdge> crossedEdges = samplePoints ? sample_find_contacts() : null;
                 // (first a few proposals at every defect: two defects at one place often go with a repair at one of them)
+                // (whole points: the search of the joint sample gets a share of what is left in each round, the walk the rest)
+                long end = samplePairTestsEnd;
+                if (samplePoints && OpenEdgeSampleShare > 0)
+                    samplePairTestsEnd = pairTests + (end - pairTests) / OpenEdgeSampleShare;
                 for (int pass = 0; pass < rounds.Length && any == false; ++pass) {
                     int from = pass == 0 ? 0 : samplePoints ? rounds[pass - 1] : JointSampleFirstTries, to = rounds[pass];
                     foreach (int t in bad)
@@ -374,6 +378,7 @@ namespace g3
                             if (any == false)
                                 any = sample_defect(sample_corners(e.Tris), crossed, badSet, from, to);
                 }
+                samplePairTestsEnd = end;
                 if (samplePoints && any == false && walk_stage(pairs, bad, crossedEdges))
                     any = true;
                 if (any) {
@@ -382,6 +387,9 @@ namespace g3
                 }
             }
         }
+
+        // measurement of #3913 only: 0 = no share (the first search may use all), 10 = a tenth of what is left per round
+        internal static int OpenEdgeSampleShare = 0;
 
         List<int> sample_corners(int a, int b) { return sample_corners(new List<int>() { a, b }); }
 

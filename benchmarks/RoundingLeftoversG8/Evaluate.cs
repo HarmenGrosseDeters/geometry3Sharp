@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using g3;
 using gs;
 using Ops = g3.ExactMeshBoolean.Operations;
@@ -62,6 +63,16 @@ namespace RoundingLeftoversG8
                     RunOutcome q = Generators.Execute(spec, thingiDir: dir); Generators.BeforeCompute = null;
                     Say(spec, "lib", q.Repair == null ? "none " + q.Note : $"{State(q)} boolean_ms={q.BooleanWithRepairMs:F0} sample_moves={q.Repair.JointSampleMoves} {q.Repair.NotCleanReason}");
                     if (q.IsClean && save != null) HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + "_lib.txt"), RepairSnapshot.Extract(o.Repair), q.Repair.Mesh, o.RawBeforeRepair, Ids(q.Repair));
+                }
+                if (on.Contains("split")) {
+                    // the same option, with a tenth of the remaining work per round for the first search
+                    Generators.BeforeCompute = b => b.RoundingLeftoverCure = true;
+                    FieldInfo share = typeof(MeshRoundingRepair).GetField("OpenEdgeSampleShare", BindingFlags.NonPublic | BindingFlags.Static);
+                    share.SetValue(null, 10);
+                    RunOutcome q = Generators.Execute(spec, thingiDir: dir); Generators.BeforeCompute = null;
+                    share.SetValue(null, 0);
+                    Say(spec, "split", q.Repair == null ? "none " + q.Note : $"{State(q)} boolean_ms={q.BooleanWithRepairMs:F0} sample_moves={q.Repair.JointSampleMoves} {q.Repair.NotCleanReason}");
+                    if (q.IsClean && save != null) HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + "_split.txt"), RepairSnapshot.Extract(o.Repair), q.Repair.Mesh, o.RawBeforeRepair, Ids(q.Repair));
                 }
                 if (on.Contains("both")) {
                     // the retries first, then the cure on what they leave
