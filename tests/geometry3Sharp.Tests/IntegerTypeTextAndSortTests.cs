@@ -33,10 +33,11 @@ namespace g3.Tests
         public void Index4i_Sort_OrdersByTheFirstDifferingMember()
         {
             var list = new List<Index4i> {
-                new Index4i(2, 0, 0, 0), new Index4i(1, 0, 0, 1), new Index4i(1, 0, 0, 0), new Index4i(1, -1, 5, 5) };
+                new Index4i(2, 0, 0, 0), new Index4i(1, 0, 0, 1), new Index4i(1, 0, 0, 0), new Index4i(1, -1, 5, 5), new Index4i(1, 0, 1, 0) };
             list.Sort();
             Assert.Equal(new[] {
-                new Index4i(1, -1, 5, 5), new Index4i(1, 0, 0, 0), new Index4i(1, 0, 0, 1), new Index4i(2, 0, 0, 0) }, list);
+                new Index4i(1, -1, 5, 5), new Index4i(1, 0, 0, 0), new Index4i(1, 0, 0, 1), new Index4i(1, 0, 1, 0),
+                new Index4i(2, 0, 0, 0) }, list);
             Assert.True(list.BinarySearch(new Index4i(1, 0, 0, 1)) == 2);
             Assert.IsAssignableFrom<System.IEquatable<Index4i>>(list[0]);
         }
