@@ -92,10 +92,10 @@ namespace gs
         /// </summary>
         public bool CutFacesMatch { get; private set; }
         /// <summary>
-        /// the largest distance over which a corner of the halves was moved, beyond the rounding of its coordinates: 0 in nearly all cuts. Where a corner of Mesh lies within about 1e-6 of the
-        /// diagonal of the bounds beside the plane, a half can have triangles too narrow for a clean solid. The points of the cut that are that close to each other then become one, also a corner of an
-        /// earlier cut face, whose other side no longer fits exactly. A plane through the corner, or farther beside it, avoids that. NaN where it is not known: IsExact is true (its coordinates are rounded once more), or
-        /// Compute() returned false
+        /// how far a corner of the halves can have moved, beyond the rounding of its coordinates: 0 in nearly all cuts. Where a corner of Mesh lies within about 1e-6 of the diagonal of the
+        /// bounds beside the plane, a half can have triangles too narrow for a clean solid. The points of the cut that are that close to each other then become one, also a corner of an earlier
+        /// cut face, whose other side no longer fits exactly. A plane through the corner, or farther beside it, avoids that. The largest distance of these points, also of those inside a flat
+        /// face, where the solid stays the same. NaN where it is not known: IsExact is true (its coordinates are rounded once more), or Compute() returned false
         /// </summary>
         public double LargestMove { get; private set; } = double.NaN;
         /// <summary> the triangle group of the cut faces in both halves, if Mesh has triangle groups or TagCutFaces is set (else -1, and the cut faces are not marked): one that Mesh does not use. The other triangles keep theirs </summary>
@@ -275,8 +275,10 @@ namespace gs
                         removed = empty_half();
                 } else if (kept == null && (keptVanishes = vanishes(n, bounds)) && !has_nested_shell() && (removed = fast_other_half(n, bounds)) != null) {
                     kept = empty_half();
-                    if (!ComputeRemoved)
+                    if (!ComputeRemoved) {
                         removed = null;
+                        LargestMove = 0;
+                    }
                 }
             }
             if (kept != null && (removed != null || !ComputeRemoved)) {

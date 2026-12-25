@@ -299,10 +299,14 @@ namespace g3
                 remove_faces_in_plane(OnPlane, bounds, inward ? -PlaneNormal : PlaneNormal);
 
             // collapse degenerate edges if we got em
-            HasShortCutEdges = OnCutEdges.Concat(ZeroEdges).Any(eid => Mesh.IsEdge(eid) && lies_on_plane(eid) && is_short(eid));
+            // (OnCutEdges also has the edge from a new vertex to the corner of the triangle that is beside the plane. Collapsed, it would take that corner to the
+            // plane, and the walls there could close the loop before the cap does)
+            HashSet<int> InPlane(HashSet<int> edges) => new HashSet<int>(edges.Where(eid => Mesh.IsEdge(eid) && OnPlane(Mesh.GetEdgeV(eid).a) && OnPlane(Mesh.GetEdgeV(eid).b)));
+            HashSet<int> cutInPlane = InPlane(OnCutEdges), zeroInPlane = InPlane(ZeroEdges);
+            HasShortCutEdges = cutInPlane.Any(is_short) || zeroInPlane.Any(is_short);
             LargestCollapseMove = 0;
             if (CollapseDegenerateEdgesOnCut) {
-                collapse_degenerate_edges(OnCutEdges, ZeroEdges);
+                collapse_degenerate_edges(cutInPlane, zeroInPlane);
             }
 
 
@@ -524,14 +528,6 @@ namespace g3
         // after Cut(): the largest distance from a point of the cut or a corner in the plane to the vertex that the collapse of short edges left for it
         internal double LargestCollapseMove { get; private set; }
 
-        // (OnCutEdges also has the edge from a new vertex to the corner of the triangle that is beside the plane. Collapsed, it takes that corner to the plane, and
-        // the walls there can close the loop before the cap does)
-        bool lies_on_plane(int eid)
-        {
-            Index2i ev = Mesh.GetEdgeV(eid);
-            return on_plane == null || (on_plane(ev.a) && on_plane(ev.b));
-        }
-
         bool is_short(int eid)
         {
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero;
@@ -553,7 +549,7 @@ namespace g3
                 collapsed = 0;
                 foreach (var edge_set in sets) {
                     foreach (int eid in edge_set) {
-                        if (Mesh.IsEdge(eid) == false || lies_on_plane(eid) == false)
+                        if (Mesh.IsEdge(eid) == false)
                             continue;
                         Mesh.GetEdgeV(eid, ref a, ref b);
                         if (longer_than(a, b, tol, tol2))

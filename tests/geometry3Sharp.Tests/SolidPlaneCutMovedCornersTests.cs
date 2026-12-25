@@ -193,6 +193,52 @@ namespace geometry3Sharp.Tests
             double missed = Missed(cut.Removed, new[] { new Vector3d(100, at, 80 - w), new Vector3d(100 - w, at, 80) });
             Assert.InRange(missed, w, 2 * w);
             Assert.InRange(cut.LargestMove, missed * (1 - 1e-6), 2 * w);
+            // (nothing is returned that has moved)
+            cut.ComputeRemoved = false;
+            Assert.True(cut.Compute());
+            Assert.Equal((0, 0.0), (cut.Kept.TriangleCount, cut.LargestMove));
+        }
+
+        // the layer above the plane counts as empty. The other half is clean with its corners in place, so the attempt that joins them is not taken for it (review of PR 4062)
+        [Fact]
+        public void AHalfThatIsCleanInPlace_IsKept()
+        {
+            double[] v = {
+                0, 0, 0,
+                100, 17.25049282761779, 0,
+                62.977352928601334, 62.268274041548565, 36.05957180060512,
+                0, 142.69189035431407, 36.05957180060512,
+                85.28651725560555, 157.4042348964173, 36.05957180060512,
+                100, 159.94238318193186, 36.05957180060512,
+                109.05337497642361, 49.03879412637619, 36.05957180060512,
+                10.490435434632522, 14.18435106801809, 36.05957180060512,
+                11.648344300428326, 0, 36.05957180060512,
+                67.08700667902666, 9.563442477347348, 36.05957180060512,
+                111.64834430042833, 17.25049282761779, 36.05957180060512,
+                71.58215341086708, 10.338877441914375, 36.05957180060512 };
+            int[] t = { 7, 3, 0, 9, 8, 1, 2, 3, 7, 2, 10, 6, 2, 4, 3, 4, 0, 3, 4, 1, 0, 5, 1, 4, 6, 1, 5, 2, 7, 8, 2, 8, 9, 2, 9, 11, 8, 0, 1, 8, 7, 0, 2, 11, 10, 2, 6, 5, 10, 1, 6, 2, 5, 4, 11, 1, 10, 11, 9, 1 };
+            var mesh = new DMesh3();
+            for (int i = 0; i < v.Length; i += 3)
+                mesh.AppendVertex(new Vector3d(v[i], v[i + 1], v[i + 2]));
+            for (int i = 0; i < t.Length; i += 3)
+                mesh.AppendTriangle(t[i], t[i + 1], t[i + 2]);
+            SolidPlaneCut cut = Cut(mesh, new Vector3d(109.05337497642361, 49.03879412637619, 36.05957178958164), Vector3d.AxisZ);
+            Assert.Equal((0.0, false), (cut.LargestMove, cut.IsExact));
+        }
+
+        // no point on the plane for an edge with an end that is not finite: no new vertex that is not finite, the finite ones stay on their side
+        [Theory]
+        [InlineData(double.NaN)] [InlineData(double.PositiveInfinity)] [InlineData(double.NegativeInfinity)]
+        public void AnEdgeWithAnEndThatIsNotFinite_IsNotSplit(double bad)
+        {
+            DMesh3 box = SolidPlaneCutSeamTests.Box(10, 10, 10, O, 0);
+            int corner = box.VertexIndices().First(v => box.GetVertex(v).x > 0);
+            box.SetVertex(corner, new Vector3d(bad, 5, 5));
+            int max = box.MaxVertexID;
+            var cut = new MeshPlaneCut(box, O, Vector3d.AxisX);
+            Assert.True(cut.Cut());
+            foreach (int v in box.VertexIndices())
+                Assert.True(v == corner || (box.GetVertex(v).IsFinite && box.GetVertex(v).x <= 0 && (v < max || box.GetVertex(v).x == 0)));
         }
 
         [Fact]
