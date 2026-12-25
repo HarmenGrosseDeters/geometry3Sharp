@@ -174,7 +174,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(Math.Abs(log[v].Length - m.GetVertex(2).Distance(m.GetVertex(v))) < 1e-9, v + ": " + log[v]);
         }
 
-        // two edges of the Delaunay triangulation lead to vertex 4, the long one (3.71) comes first round the source
+        // two edges of the Delaunay triangulation lead from vertex 2 to vertex 3, the long one (3.71) comes first round the source
         [Fact]
         public void LogMap_OfANeighbourByTwoEdges_TakesTheShorterOne()
         {
@@ -182,7 +182,15 @@ namespace geometry3Sharp.Tests
             foreach (Vector3d p in new[] { new Vector3d(0, 5, 4), new Vector3d(6, 0, 2), new Vector3d(1, 5, 1), new Vector3d(0, 4, 4), new Vector3d(1, 0, 3) })
                 m.AppendVertex(p);
             foreach (Index3i t in FiveVertices().Triangles()) m.AppendTriangle(t);
-            Assert.NotEqual(DMesh3.InvalidID, m.FindEdge(1, 4));
+            Assert.NotEqual(DMesh3.InvalidID, m.FindEdge(2, 3));
+            var vh = new VectorHeatMethod(m);
+            IntrinsicTriangulation T = vh.Triangulation;
+            var lengths = new List<double>();
+            for (int h = 0; h < T.HalfedgeCount; ++h)
+                if (T.VertexID(T.Tail(h)) == 2 && T.VertexID(T.Head(h)) == 3) lengths.Add(T.Length(h));
+            Assert.Equal(2, lengths.Count);
+            Assert.True(Math.Abs(lengths.Max() - 3.7077) < 1e-3 && Math.Abs(lengths.Min() - Math.Sqrt(11)) < 1e-9, string.Join(", ", lengths));
+            Assert.True(Math.Abs(vh.ComputeLogMap(2)[3].Length - Math.Sqrt(11)) < 1e-9);
         }
 
         // a flipped edge that is a shortest way stays exact
