@@ -181,7 +181,7 @@ namespace TetEnvelopeMesher
                 foreach (int t in M.VT[p].Span) if (M.Has(t, q) && visit(t)) affected.Add(t);
             }
             Vector3d pos(int v) => v < M.NV ? M.P[v] : splits[v - M.NV].at;
-            var result = new List<(int[] v, int[] tag, byte label)>();
+            var result = new List<(int[] v, int[] tag, byte label, int parent)>();
             var mine = new List<int>(); var parts = new List<(int[] v, int[] tag)>(); var next = new List<(int[] v, int[] tag)>();
             foreach (int t in affected) {
                 mine.Clear();
@@ -204,13 +204,13 @@ namespace TetEnvelopeMesher
                     Vector3d a = pos(part.v[0]), b = pos(part.v[1]), c = pos(part.v[2]), d = pos(part.v[3]);
                     int o3 = ExactPredicates.Orient3d(a, b, c, d);
                     if (o3 <= 0 || !(TetComplex.Vol6(a, b, c, d) > MinVol6)) { Log?.Invoke($"    split refused: orientation {o3}, 6 volume {TetComplex.Vol6(a, b, c, d):G3} of {M.Vol6(t):G3}, corners {string.Join(" ", part.v)} of {M.V[4 * t]} {M.V[4 * t + 1]} {M.V[4 * t + 2]} {M.V[4 * t + 3]}, edges {a.Distance(b):G3} {a.Distance(c):G3} {a.Distance(d):G3} {b.Distance(c):G3} {b.Distance(d):G3} {c.Distance(d):G3}"); refusedAt = t; return null; }
-                    result.Add((part.v, part.tag, M.Label[t]));
+                    result.Add((part.v, part.tag, M.Label[t], M.Parent[t]));
                 }
             }
             foreach (var (p, q, at) in splits) M.AddVertex(at, on_hull(p, q));
             foreach (int t in affected) M.RemoveTet(t);
             var made = new List<int>(result.Count);
-            foreach (var (v, tag, label) in result) made.Add(M.AddTet(v[0], v[1], v[2], v[3], label, tag[0], tag[1], tag[2], tag[3]));
+            foreach (var (v, tag, label, parent) in result) made.Add(M.AddTet(v[0], v[1], v[2], v[3], label, tag[0], tag[1], tag[2], tag[3], parent));
             return made;
         }
         bool on_hull(int p, int q)

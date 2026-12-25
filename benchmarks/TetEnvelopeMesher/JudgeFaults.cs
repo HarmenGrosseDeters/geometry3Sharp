@@ -70,6 +70,16 @@ namespace TetEnvelopeMesher
             test(false, "hollow space of an inside-out body lost", Turned(Surface(Less(Cube, room))), Cube, "hollows");
             test(false, "antenna lost", Surface(Or(Cube, spike)), Cube, "lost or filled");
             test(false, "nothing", Surface(Cube), Nothing);
+            // from the second review: more than 64 parts (the library compares no more), and what is added to an open input
+            Solid many = (x, y, z) => x >= 30 && x < 46 && y >= 26 && y < 42 && x % 2 == 0 && y % 2 == 0 && z == 0, flanged = Or(Cube, Box(24, 0, 0, 36, N, 1)), small = Box(28, 10, 0, 29, 11, 1); DMesh3 open = Opened(Surface(Cube));
+            test(true, "hole in a flange, 64 other bodies", Joined(Surface(Less(flanged, small)), Surface(many)), Or(Less(flanged, small), many));
+            test(false, "hole in a flange filled, 64 other bodies", Joined(Surface(Less(flanged, small)), Surface(many)), Or(flanged, many), "topology");
+            test(false, "sheet 20 x 20 x 0.05 lost, 64 other bodies", Joined(Joined(Surface(Cube), Moved(Surface(Box(2, 2, 25, 22, 22, 26)), z => z > 25 ? 24.55 : 24.5)), Surface(many)), Or(Cube, many), "parts");
+            test(true, "open", open, Cube, "input open");
+            test(false, "spike added, open", open, Or(Cube, Box(11, 11, N, 12, 12, N + 20)), "something added");
+            test(false, "hollow space added, open", open, Less(Cube, room), "something added");
+            test(false, "blind hole added, open", open, Less(Cube, Box(11, 11, 1, 12, 12, N)), "something added");
+            test(false, "body added, open", open, Or(Cube, far), "something added");
             // known limit, said in the README: what sticks out by less than 2 % of the diagonal
             Console.WriteLine($"limit      rib of 2.4 % of the diagonal lost: {Judge.Line(Tets(Cube), Surface(Or(Cube, rib)), out _)}");
             Console.WriteLine(bad == 0 ? "all cases judged right" : $"{bad} cases judged WRONG"); return bad;
@@ -103,6 +113,7 @@ namespace TetEnvelopeMesher
         }
         static DMesh3 Turned(DMesh3 m) { var r = new DMesh3(m); r.ReverseOrientation(); return r; }
         static DMesh3 Joined(DMesh3 a, DMesh3 b) { var r = new DMesh3(a); MeshEditor.Append(r, b); return r; }
+        static DMesh3 Moved(DMesh3 m, Func<double, double> z) { var r = new DMesh3(m); foreach (int v in r.VertexIndices()) { Vector3d p = r.GetVertex(v); r.SetVertex(v, new Vector3d(p.x, p.y, z(p.z))); } return r; }
         // the layer of cells 11 <= y < 12 is only 0.05 thick
         static DMesh3 Squeezed(DMesh3 m) { var r = new DMesh3(m); foreach (int v in r.VertexIndices()) { Vector3d p = r.GetVertex(v); if (p.y >= 12) r.SetVertex(v, new Vector3d(p.x, p.y - 0.95, p.z)); } return r; }
         // without the triangles of the side x = 0

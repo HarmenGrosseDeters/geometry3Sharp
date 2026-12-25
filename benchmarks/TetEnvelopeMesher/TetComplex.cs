@@ -27,6 +27,7 @@ namespace TetEnvelopeMesher
         public int[] V = new int[4096]; public int NT;          // V[4t] < 0: free slot
         public int[] Tag = new int[4096];
         public byte[] Label = new byte[1024];
+        public int[] Parent = new int[1024];                    // the background tet it was cut from (a number, that tet is gone)
         public IntList[] VT = new IntList[1024];
         public bool[] Hull = new bool[1024];                    // vertex on the border of the box
         readonly Stack<int> free = new Stack<int>();
@@ -56,18 +57,18 @@ namespace TetEnvelopeMesher
             P[NV] = p; Hull[NV] = hull; VT[NV] = default;
             return NV++;
         }
-        public int AddTet(int a, int b, int c, int d, byte label, int ta = 0, int tb = 0, int tc = 0, int td = 0)
+        public int AddTet(int a, int b, int c, int d, byte label, int ta = 0, int tb = 0, int tc = 0, int td = 0, int parent = -1)
         {
             int t;
             if (free.Count > 0) t = free.Pop();
             else {
                 t = NT++;
-                if (4 * t + 4 > V.Length) { Array.Resize(ref V, 2 * V.Length); Array.Resize(ref Tag, 2 * Tag.Length); Array.Resize(ref Label, 2 * Label.Length); }
+                if (4 * t + 4 > V.Length) { Array.Resize(ref V, 2 * V.Length); Array.Resize(ref Tag, 2 * Tag.Length); Array.Resize(ref Label, 2 * Label.Length); Array.Resize(ref Parent, 2 * Parent.Length); }
             }
             int o = 4 * t;
             V[o] = a; V[o + 1] = b; V[o + 2] = c; V[o + 3] = d;
             Tag[o] = ta; Tag[o + 1] = tb; Tag[o + 2] = tc; Tag[o + 3] = td;
-            Label[t] = label;
+            Label[t] = label; Parent[t] = parent < 0 ? t : parent;
             VT[a].Add(t); VT[b].Add(t); VT[c].Add(t); VT[d].Add(t);
             Count++;
             return t;

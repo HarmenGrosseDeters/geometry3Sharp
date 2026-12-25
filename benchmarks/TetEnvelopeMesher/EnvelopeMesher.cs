@@ -73,12 +73,17 @@ namespace TetEnvelopeMesher
             diagonal = input.GetBounds().DiagonalLength; eps = tolerance * diagonal;
             S = input;
             if (Simplify) {
-                var s = new DMesh3(input, true);
-                new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = 0.8 * eps, MaxDeviationTwoSided = true, PreventSelfIntersections = true }.ReduceToTriangleCount(4);
+                var s = new DMesh3(input, true); double rest = 0.8;
+                // a large input in two stages: first by quadrics, which are not certified but cost little (1772294: 0.28 envelopes of 0.2 asked for), then the rest with the certificate
+                if (input.TriangleCount > 20000) {
+                    new Reducer(s) { EdgeFlipTolerance = -1, AreaWeightedQuadrics = false, PreventSelfIntersections = true }.ReduceToMaxQuadricError(0.04 * eps * eps);
+                    s = new DMesh3(s, true); rest = 0.6; step($"first stage: {s.TriangleCount} triangles");
+                }
+                new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = rest * eps, MaxDeviationTwoSided = true, PreventSelfIntersections = true }.ReduceToTriangleCount(4);
                 s = new DMesh3(s, true);
                 if (shells_and_euler(s) == shells_and_euler(input)) S = s; else Log("  simplified surface dropped: other parts or holes");
             }
-            Plain = S; halve_long_edges(EdgeLength * diagonal);
+            Plain = new DMesh3(S, true); halve_long_edges(EdgeLength * diagonal);
             Inserted = new DMesh3(S, true);
             foreach (int v in Inserted.VertexIndices()) Inserted.SetVertex(v, scaled(Inserted.GetVertex(v), exponent));
         }
@@ -164,11 +169,29 @@ namespace TetEnvelopeMesher
                     queue.Enqueue(4 * t + f, (M.Tag[o + f] != 0 ? 1 / Math.Max(area, 1e-300) : -area, order++));       // (covered faces only when nothing else is left, the smallest first)
                 }
             }
-            System.Threading.Tasks.Parallel.For(0, M.NT, t => {        // (every tet by itself: the same answers on any number of threads)
-                if (!M.Alive(t)) return;
-                Vector3d c = M.Centroid(t);
-                if (tree.FindNearestTriangle(c, out _, sure) != DMesh3.InvalidID) return;
-                known[t] = true; M.Label[t] = (byte)(Math.Abs(tree.FastWindingNumber(c)) > 0.5 ? 1 : 0);      // (parts inside out too, as the library reads them)
+            // the pieces of one background tet that hang together away from the surface have one answer, which the largest of them gives (1772294: 1.9 million tets). With a closed input the winding number is
+            // the same in all of them, with an open one it hardly changes over so short a way
+            var clear = new bool[M.NT]; var group = new int[M.NT]; var asks = new List<int>();
+            System.Threading.Tasks.Parallel.For(0, M.NT, t => { if (M.Alive(t)) clear[t] = tree.FindNearestTriangle(M.Centroid(t), out _, sure) == DMesh3.InvalidID; });      // (every tet by itself: the same answers on any number of threads)
+            var apart = new bool[4 * M.NT];
+            System.Threading.Tasks.Parallel.For(0, M.NT, t => {
+                if (!clear[t]) return;
+                for (int f = 0; f < 4; ++f) { int o = 4 * t; apart[o + f] = M.Tag[o + f] != 0 || tree.FindNearestTriangle((M.P[M.V[o + TetComplex.F[3 * f]]] + M.P[M.V[o + TetComplex.F[3 * f + 1]]] + M.P[M.V[o + TetComplex.F[3 * f + 2]]]) / 3, out _, sure) != DMesh3.InvalidID; }
+            });
+            Array.Fill(group, -1); var todo = new Stack<int>();
+            for (int s = 0; s < M.NT; ++s) {
+                if (!clear[s] || group[s] >= 0) continue;
+                int largest = s; todo.Push(s); group[s] = asks.Count;
+                while (todo.Count > 0) {
+                    int t = todo.Pop(); if (M.Vol6(t) > M.Vol6(largest)) largest = t;
+                    for (int f = 0; f < 4; ++f) { if (apart[4 * t + f]) continue; int nb = M.Neighbour(t, f); if (nb >= 0 && clear[nb] && group[nb] < 0 && M.Parent[nb] == M.Parent[t]) { group[nb] = group[s]; todo.Push(nb); } }
+                }
+                asks.Add(largest);
+            }
+            var inside = new bool[asks.Count]; System.Threading.Tasks.Parallel.For(0, asks.Count, g => inside[g] = Math.Abs(tree.FastWindingNumber(M.Centroid(asks[g]))) > 0.5);
+            System.Threading.Tasks.Parallel.For(0, M.NT, t => {
+                if (!clear[t]) return;
+                known[t] = true; M.Label[t] = (byte)(inside[group[t]] ? 1 : 0);      // (parts inside out too, as the library reads them)
             });
             for (int t = 0; t < M.NT; ++t) if (known[t]) push(t); else if (M.Alive(t)) slivers++;
             while (queue.TryDequeue(out int face, out var key)) {
@@ -190,7 +213,7 @@ namespace TetEnvelopeMesher
                 var bc = tr.BarycentricCoords(g); double delta = 1e-3 * eps;
                 Log($"    gap: face {a} {b} {c} edges {M.P[a].Distance(M.P[b]) / delta:G3} {M.P[b].Distance(M.P[c]) / delta:G3} {M.P[c].Distance(M.P[a]) / delta:G3} delta, {Math.Sqrt(dd) / delta:G3} delta from triangle {nt} at ({bc.x:F4} {bc.y:F4} {bc.z:F4}), heights {M.Vol6(t) / (2 * new Triangle3d(M.P[a], M.P[b], M.P[c]).Area) / delta:G3} {M.Vol6(nb) / (2 * new Triangle3d(M.P[a], M.P[b], M.P[c]).Area) / delta:G3}, w {tree.FastWindingNumber(M.Centroid(t)):F2} {tree.FastWindingNumber(M.Centroid(nb)):F2}");
             }
-            step($"slivers at the surface {slivers}; border faces that nothing covers {gaps}, together {gapArea / (eps * eps):G3} eps^2, largest {widest / (eps * eps):G3}");
+            step($"inside asked for {asks.Count} groups; slivers at the surface {slivers}; border faces that nothing covers {gaps}, together {gapArea / (eps * eps):G3} eps^2, largest {widest / (eps * eps):G3}");
         }
 
         // where the input is open the border crosses the opening, away from the input: every step there would leave the envelope and the tets stayed as they came (an open box: 0.1 degrees). These border
@@ -226,19 +249,19 @@ namespace TetEnvelopeMesher
         // how far the input surface is from the border of the result, without the places that are buried in the solid
         double lost_distance(TetMesh3 r)
         {
-            var border = new DMeshAABBTree3(r.ToSurfaceMesh(), true); var own = new DMeshAABBTree3(input, true); own.FastWindingNumber(Vector3d.Zero); double most = 0;
-            foreach (int t in S.TriangleIndices()) {
-                Vector3d a = Vector3d.Zero, b = a, c = a; S.GetTriVertices(t, ref a, ref b, ref c); Vector3d m = (a + b + c) / 3, n = 0.05 * eps * S.GetTriNormal(t);
+            var border = new DMeshAABBTree3(r.ToSurfaceMesh(), true); var own = new DMeshAABBTree3(Plain, true); own.FastWindingNumber(Vector3d.Zero); int[] all = S.TriangleIndices().ToArray(); var most = new double[all.Length];      // (S lies on Plain, which has few triangles)
+            System.Threading.Tasks.Parallel.For(0, all.Length, x => {
+                Vector3d a = Vector3d.Zero, b = a, c = a; S.GetTriVertices(all[x], ref a, ref b, ref c); Vector3d m = (a + b + c) / 3, n = 0.05 * eps * S.GetTriNormal(all[x]);
                 double distance(in Vector3d p) { border.FindNearestTriangle(scaled(p, exponent), out double d2); return Math.ScaleB(Math.Sqrt(d2), -exponent); }
-                double dm = distance(m), reach = Math.Max(m.Distance(a), Math.Max(m.Distance(b), m.Distance(c))); if (dm + reach <= Math.Max(most, 0.01 * diagonal)) { most = Math.Max(most, dm); continue; }
-                // (points 0.25 % of the diagonal apart, only where a point of the triangle can be more than 1 % away: a corner of 117682 was 2.4 % away and its middle was not)
-                int k = Math.Clamp((int)Math.Ceiling(2 * reach / (0.0025 * diagonal)), 1, 100);
+                double dm = distance(m), reach = Math.Max(m.Distance(a), Math.Max(m.Distance(b), m.Distance(c))); if (dm + reach <= 0.01 * diagonal) return;
+                // (points 0.5 % of the diagonal apart, only where a point of the triangle can be more than 1 % away: a corner of 117682 was 2.4 % away and its middle was not)
+                int k = Math.Clamp((int)Math.Ceiling(2 * reach / (0.005 * diagonal)), 1, 100);
                 for (int i = 0; i <= k; ++i) for (int j = 0; i + j <= k; ++j) {
                     Vector3d p = a + (i / (double)k) * (b - a) + (j / (double)k) * (c - a); double d = distance(p);
-                    if (d > most && !(Math.Abs(own.FastWindingNumber(p + n)) >= 0.5 && Math.Abs(own.FastWindingNumber(p - n)) >= 0.5)) most = d;
+                    if (d > Math.Max(most[x], 0.01 * diagonal) && !(Math.Abs(own.FastWindingNumber(p + n)) >= 0.5 && Math.Abs(own.FastWindingNumber(p - n)) >= 0.5)) most[x] = d;
                 }
-            }
-            return most;
+            });
+            return most.Max();
         }
         // the library's own checks (MeshTetrahedralization), and what only this method can know
         string why_not(TetMesh3 r, DMesh3 given)
@@ -247,11 +270,11 @@ namespace TetEnvelopeMesher
             string invalid = TetMeshQuality.NotValidReason(r); if (invalid != null) return "not valid: " + invalid;
             var why = new List<string>(); TetQualityStatistics q = TetMeshQuality.Measure(r);
             if (!(q.MinDihedral.Worst >= 1) || !(q.MinDihedral.Worst1Percent >= 5)) why.Add($"flat tets: smallest angle {q.MinDihedral.Worst:F2}, 1st percentile {q.MinDihedral.Worst1Percent:F2} degrees");
-            double far = lost_distance(r); if (far > 0.02 * diagonal) why.Add($"a part of the input is {100 * far / diagonal:F1} % of the diagonal away from the result: lost, or a sheet that encloses nothing");
+            double far = lost_distance(r); step("checked for lost parts"); if (far > 0.02 * diagonal) why.Add($"a part of the input is {100 * far / diagonal:F1} % of the diagonal away from the result: lost, or a sheet that encloses nothing");
             int flat = why.Count;       // (what comes now is about the shape: a smaller tolerance may cure it)
             if (LostThin > 0) why.Add($"the rim of a thin wall or gap lost at {LostThin} places");
             var solid = new DMesh3(given, true); new MergeCoincidentEdges(solid) { MergeDistance = 0 }.Apply(); solid = new DMesh3(solid, true);
-            var shared = new TetInputStructures(); TetMeshFidelity f = TetMeshFidelity.Measure(r, solid, shared); f.Judge(r, solid, shared);
+            var shared = new TetInputStructures(); TetMeshFidelity f = TetMeshFidelity.Measure(r, solid, shared); f.Judge(r, solid, shared); step("volume sampled");
             // (exact for a closed input, as the library does for its own tolerance option; more and more samples took a minute on 83852)
             double off = f.VolumeError; var exact = new TetMeshFidelity(); if (solid.IsClosed() && exact.MeasureVolumesExactly(r, solid, null) && !double.IsNaN(exact.VolumeError)) off = exact.VolumeError; else if (f.VolumeInDoubt(0.05)) { f.SampleVolume(r, solid, shared, 4); off = f.VolumeError; }
             if (!(off <= 0.05)) why.Add($"volume {100 * off:F1} % off");

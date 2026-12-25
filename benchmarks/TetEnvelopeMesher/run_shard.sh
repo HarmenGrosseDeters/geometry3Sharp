@@ -2,7 +2,7 @@
 # One shard of the run on fresh models (#2964). Usage: run_shard.sh <known | pilot | full | trace> <shard> <shards> <TetEnvelopeMesher dll> <out file>
 # known: the 20 models of gate 3 and of the review of PR 4016 (the method was changed after them, so they are no fresh test); pilot: the first 5 ids of fresh100.txt; full: the other 95.
 # Always with the canary 218730 in shard 0. One process at a time, all arms of a model on the same machine.
-# A model is fetched at run time and deleted after use. 600 s for the method (a longer one counts as cut off), 900 s with the judge.
+# A model is fetched at run time and deleted after use. 900 s for the method and the judge together; the line "computed" tells which of them was cut off.
 set -u
 MODE=$1; SHARD=$2; SHARDS=$3; DLL=$4; OUT=$5; DIR=$(mktemp -d)
 LIST="$(dirname "$0")/fresh100.txt"

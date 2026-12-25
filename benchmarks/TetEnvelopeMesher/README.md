@@ -15,13 +15,18 @@ runs one method and applies the common judge:
 
 - valid tets, border without crossings, 1st percentile of the dihedral angles at least 5 degrees, no tet below 1 degree;
 - volume error at most 5 % (exact symmetric difference for closed inputs);
-- the exact union of a closed input and the result have the same parts, hollow spaces and through holes. Shells thinner than 0.2 % or smaller than 1 % of the diagonal may be
-  there or not. Bodies stored inside out are read as bodies;
-- neither surface is farther than 2 % of the diagonal from the other. Not counted: places buried in the solid, and gaps narrower than 0.2 %. For an open input only the way from
-  the input to the result counts, because the result has to close the opening; open inputs are listed separately.
+- the exact union of a closed input and the result have the same number of parts, hollow spaces and through holes. Shells smaller than 1 % of the diagonal, and hollows thinner than
+  0.2 %, may be there or not. Bodies stored inside out are read as bodies;
+- neither surface is farther than 2 % of the diagonal from the other. Not counted: places buried in the solid, and gaps narrower than 0.2 %. The result of an open input has to
+  close the opening: its border may be far from the input only where the winding number of the input is between 0.2 and 0.8.
 
-`judge-faults` checks the judge itself on 15 right and 22 wrong results with known answers (added spikes, filled pockets, slits and through holes, lost or joined parts, also
-where bodies cross or the input is open). The first version of the judge accepted seven such faults (review of PR 4016). Not seen: what sticks out by less than 2 % of the diagonal.
+Judged more weakly, and listed separately: *open* inputs (no count of parts and holes), a union that *touches itself* in an edge or a point (holes not compared, a hollow there may
+count or not) and a union that did not finish in 60 s.
+
+`judge-faults` checks the judge itself on right and wrong results with known answers (added spikes, filled pockets, slits and through holes, lost or joined parts, also where bodies
+cross, with more than 64 parts, or with an open input). Two reviews of PR 4016 planted most of them: the first version of the judge accepted seven, the second seven more. Still
+accepted, by intent: what changes by less than 2 % of the diagonal, and a hole or hollow moved by less than that within a thin plate, because only numbers are compared. Two bodies joined
+across a gap narrower than 0.2 % are refused.
 
 `tets.bin` is another program's result (two
 int32 counts, points as doubles, tets as int32).
@@ -34,7 +39,7 @@ stays in an envelope. Written from the paper; no code of the published program (
 
 ## Steps, and where they differ from the paper
 
-1. **Prepare.** Scale by a power of 2, weld, simplify within 0.8 envelopes. Edges longer than the target length are halved: the planes of long thin triangles side by side cut each
+1. **Prepare.** Scale by a power of 2, weld, simplify within 0.8 envelopes (above 20,000 triangles first by quadrics alone to 0.2 envelopes, which is cheap and not certified). Edges longer than the target length are halved: the planes of long thin triangles side by side cut each
    other's tets again and again (one model: 5,806 triangles gave 6.8 million tets, with halved edges 1.3 million).
 2. **Background.** Delaunay tets of the surface points and a grid.
 3. **Insertion by edge splits only.** The edges that a triangle's plane cuts, in the tets the triangle passes *through*, are split one after the other, the longest first.
@@ -42,7 +47,7 @@ stays in an envelope. Written from the paper; no code of the published program (
    counted it, had to refuse triangles for it, and leaked there. Where a tet that is flat up to rounding would turn over, the cuts through it move along their
    edges by less than 0.0005 envelopes off the plane.
 4. **Labels.** Tets clearly off the surface take the side of the winding number (inside from 1/2 up, or from -1/2 down: bodies stored inside out). Slivers at the surface take the side of a neighbour, across the largest face that no
-   triangle covers first, so that a pinhole does not let the inside leak out.
+   triangle covers first, so that a pinhole does not let the inside leak out. The pieces of one background tet that hang together share one question.
 5. **Border repair.** Where the border is not a surface (crossing parts), a tube of 0.2 envelopes around the place becomes inside.
 6. **Improvement.** Splits, collapses, swaps and Newton smoothing on the AMIPS energy until the worst tet is below 10, at most 80 rounds. Unlike the paper, every new border face
    is *certified* within the envelope (`TriangleDeviationBounds`), and the border keeps its topology. Gaps narrower than the envelope that keep tets bad are closed after 20 rounds.

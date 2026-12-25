@@ -32,15 +32,17 @@ namespace TetEnvelopeMesher
             var sw = Stopwatch.StartNew(); DMesh3 union = closed ? Union(solid, () => sw.Elapsed.TotalSeconds > 60) : null;
             var shared = new TetInputStructures(); TetMeshFidelity fid = TetMeshFidelity.Measure(result, solid, shared); fid.Judge(result, solid, shared); var topology = fid.Topology;
             if (topology == TetMeshFidelity.TopologyResult.NotComparable && union != null) topology = TopologyAgainst(union, result);
-            if (topology == TetMeshFidelity.TopologyResult.Different) fails.Add("topology different");
-            string counts = "parts and hollows not compared";
+            string counts = "parts and hollows not compared", kind = !closed ? "open" : union == null ? "closed, no union" : "closed";
             if (union != null) {
-                Shells got = Count(border, size), want = Count(union, size), raw = Count(solid, size); counts = $"parts {got.Parts} of {want.Parts}, hollows {got.Hollows} of {want.Hollows}";
+                Shells got = Count(border, size), want = Count(union, size), raw = Count(solid, size); bool touches = Touches(union); counts = $"parts {got.Parts} of {want.Parts}, hollows {got.Hollows} of {want.Hollows}, holes {got.Holes} of {want.Holes}";
                 if (want.ThinParts + want.ThinHollows > 0) counts += $" (and {want.ThinParts}, {want.ThinHollows} small or thin)";
-                bool same(Shells w) => got.Parts >= w.Parts && got.Parts <= w.Parts + w.ThinParts && got.Hollows >= w.Hollows && got.Hollows <= w.Hollows + w.ThinHollows;
                 // (a hollow that touches the outside along a line or in a point is one shell in the union and two in the input: both counts are right)
-                if (!same(want) && !(Touches(union) && same(raw))) fails.Add("parts or hollows different");
+                int parts = Math.Max(want.Parts, touches ? raw.Parts : 0) + want.ThinParts, hollows = Math.Max(want.Hollows, touches ? raw.Hollows : 0) + want.ThinHollows;
+                if (got.Parts < want.Parts || got.Parts > parts || got.Hollows < want.Hollows || got.Hollows > hollows) fails.Add("parts or hollows different");
+                // (the library compares no more than 64 parts)
+                if (topology == TetMeshFidelity.TopologyResult.NotComparable) { if (touches) kind = "closed, touches itself"; else if (got.Holes != want.Holes) topology = TetMeshFidelity.TopologyResult.Different; else topology = TetMeshFidelity.TopologyResult.Same; }
             }
+            if (topology == TetMeshFidelity.TopologyResult.Different) fails.Add("topology different");
             double error; string how; var exact = new TetMeshFidelity(); sw.Restart();
             if (closed && exact.MeasureVolumesExactly(result, solid, () => sw.Elapsed.TotalSeconds > 60) && !double.IsNaN(exact.VolumeError)) { error = exact.VolumeError; how = "exact"; }
             else {
@@ -48,11 +50,10 @@ namespace TetEnvelopeMesher
                 error = fid.VolumeError; how = "sampled";
             }
             if (!(error <= 0.05)) fails.Add("volume");
-            // both ways. An open input: tets that close an opening are far from it by right, so that way is only reported
+            // both ways. An open input: tets that close an opening are far from it by right, see AddedToOpen
             DMesh3 reference = union ?? solid; double lost = Farthest(reference, border, reference, union != null, size) / size, added = Farthest(border, reference, null, true, size) / size;
-            if (!(lost <= FarLimit)) fails.Add("part of the input lost or filled"); if (closed && !(added <= FarLimit)) fails.Add("something added");
+            if (!(lost <= FarLimit)) fails.Add("part of the input lost or filled"); if (closed ? !(added <= FarLimit) : AddedToOpen(border, solid, size)) fails.Add("something added");
             solved = fails.Count == 0;
-            string kind = !closed ? "open" : union == null ? "closed, no union" : "closed";
             return $"{(solved ? "SOLVED" : "NOT SOLVED")} input {kind}; tets {result.Tets.Count}, volume error {100 * error:F2} % {how}, topology {topology}, {counts}, angles: worst {worst:F2}, 1st percentile {p1:F2}, median {q.MinDihedral.Median:F1}, input at most {100 * lost:F2} % from the border, border {100 * added:F2} % from the input{(fails.Count > 0 ? "; " + string.Join(", ", fails) : "")}";
         }
         internal static TetMeshFidelity.TopologyResult TopologyAgainst(DMesh3 union, TetMesh3 result)
@@ -77,14 +78,16 @@ namespace TetEnvelopeMesher
             foreach (int v in m.VertexIndices()) if (m.GetVtxTriangleCount(v) > 0 && (!at.Add(m.GetVertex(v) + Vector3d.Zero) || m.IsBowtieVertex(v))) return true;
             return false;
         }
-        struct Shells { public int Parts, Hollows, ThinParts, ThinHollows; }
-        // outer and inner shells. Those smaller than 1 % of the diagonal or thinner than twice the tolerance may be there or not (a thin part that is lost shows in the distance)
+        struct Shells { public int Parts, Hollows, ThinParts, ThinHollows, Holes; }
+        // outer and inner shells, and the through holes of them all. Shells smaller than 1 % of the diagonal, parts thinner than 0.01 % (leftovers of rounding in the union) and hollows thinner than twice
+        // the tolerance may be there or not
         static Shells Count(DMesh3 m, double diagonal)
         {
             var cc = new MeshConnectedComponents(m); cc.FindConnectedT(); var n = new Shells();
             foreach (var c in cc) {
-                var (v, area, b) = Measure(m, c.Indices); bool thin = b.DiagonalLength < 0.01 * diagonal || 2 * Math.Abs(v) < Thin * diagonal * area;
+                var (v, area, b) = Measure(m, c.Indices); bool thin = b.DiagonalLength < 0.01 * diagonal || 2 * Math.Abs(v) < (v > 0 ? 1e-4 : Thin) * diagonal * area;
                 if (v > 0) { if (thin) n.ThinParts++; else n.Parts++; } else if (v < 0) { if (thin) n.ThinHollows++; else n.Hollows++; }
+                if (!thin) { var used = new HashSet<int>(); foreach (int t in c.Indices) { Index3i i = m.GetTriangle(t); used.Add(i.a); used.Add(i.b); used.Add(i.c); } n.Holes += 1 - (used.Count - c.Indices.Length / 2) / 2; }
             }
             return n;
         }
@@ -93,6 +96,20 @@ namespace TetEnvelopeMesher
             double v = 0, area = 0; var b = AxisAlignedBox3d.Empty; Vector3d p = Vector3d.Zero, q = p, r = p; m.GetTriVertices(triangles[0], ref p, ref q, ref r); Vector3d o = p;
             foreach (int t in triangles) { m.GetTriVertices(t, ref p, ref q, ref r); v += (p - o).Dot((q - o).Cross(r - o)) / 6; area += (q - p).Cross(r - p).Length / 2; b.Contain(p); b.Contain(q); b.Contain(r); }
             return (v, area, b);
+        }
+        // a border that closes an opening passes where the winding number of the input is about 1/2 (in a flat opening exactly). Where it is far from the input and the winding number says clearly inside or
+        // outside, the result has something that the input has not
+        static bool AddedToOpen(DMesh3 border, DMesh3 input, double diagonal)
+        {
+            var tree = new DMeshAABBTree3(input, true); tree.FastWindingNumber(Vector3d.Zero);
+            foreach (int t in border.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = a, c = a; border.GetTriVertices(t, ref a, ref b, ref c);
+                foreach (Vector3d p in new[] { (a + b + c) / 3, a, b, c }) {
+                    if (tree.FindNearestTriangle(p, out _, FarLimit * diagonal) != DMesh3.InvalidID) continue;
+                    double w = Math.Abs(tree.FastWindingNumber(p)); if (w < 0.2 || w > 0.8) return true;
+                }
+            }
+            return false;
         }
         // the farthest point of a surface from another, over points spaced 0.25 % of the diagonal apart or closer. With a solid, the points that are no matter of shape are left out: buried ones (the solid
         // on both sides; a union has none) and those in a gap narrower than Thin, where no ball that wide touches them from outside (so also the thin hollows of parts that nearly touch)
