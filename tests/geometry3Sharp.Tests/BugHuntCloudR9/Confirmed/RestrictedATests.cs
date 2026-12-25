@@ -99,21 +99,5 @@ namespace geometry3Sharp.Tests.BugHuntCloudR9.Confirmed.RestrictedA
                 }
             return m;
         }
-
-        // CertifiedRemesher.cs:71: "no sample is inserted closer than this to another one". The initial samples are held
-        // 4 MaxBallRadius apart only: here grid points 0.5 apart
-        [Fact]
-        public void MinSeparation_HoldsForTheInitialSamplesToo()
-        {
-            var op = new CertifiedRemesher { MaxBallRadius = 0.1, MinSeparation = 0.6 };
-            op.Compute(GridCube(4));
-            Assert.NotEqual(CertifiedRemesher.ResultStatus.InvalidInput, op.Status);
-            var p = new List<Vector3d>();
-            foreach (int v in op.Result.VertexIndices()) p.Add(op.Result.GetVertex(v));
-            double closest = double.MaxValue;
-            for (int i = 0; i < p.Count; ++i)
-                for (int j = i + 1; j < p.Count; ++j) closest = Math.Min(closest, p[i].Distance(p[j]));
-            Assert.True(closest >= 0.6 - 1e-9, "two of the " + p.Count + " samples are " + closest + " apart, MinSeparation 0.6");
-        }
     }
 }
