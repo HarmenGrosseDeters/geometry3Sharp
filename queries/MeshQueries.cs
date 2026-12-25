@@ -31,6 +31,12 @@ namespace g3
             return q;
         }
 
+        // the interpolated vertex normal at bary in the triangle, or the triangle's own normal
+        static Vector3d frame_normal(DMesh3 mesh, int tID, Vector3d bary, bool bForceFaceNormal)
+        {
+            return (mesh.HasVertexNormals && bForceFaceNormal == false) ? mesh.GetTriBaryNormal(tID, bary.x, bary.y, bary.z) : mesh.GetTriNormal(tID);
+        }
+
         /// <summary>
         /// Find point-normal(Z) frame at closest point to queryPoint on mesh, using spatial to find the nearest triangle.
         /// Returns interpolated vertex-normal frame if available (and bForceFaceNormal is false), otherwise tri-normal frame.
@@ -39,11 +45,8 @@ namespace g3
         public static Frame3f NearestPointFrame(DMesh3 mesh, ISpatial spatial, Vector3d queryPoint, bool bForceFaceNormal = false)
         {
             int tid = spatial.FindNearestTriangle(queryPoint);
-            Vector3d surfPt = TriangleDistance(mesh, tid, queryPoint).TriangleClosest;
-            if (mesh.HasVertexNormals && bForceFaceNormal == false)
-                return SurfaceFrame(mesh, tid, surfPt);
-            else
-                return new Frame3f(surfPt, mesh.GetTriNormal(tid));
+            DistPoint3Triangle3 near = TriangleDistance(mesh, tid, queryPoint);
+            return new Frame3f(near.TriangleClosest, frame_normal(mesh, tid, near.TriangleBaryCoords, bForceFaceNormal));
         }
 
 
@@ -54,11 +57,8 @@ namespace g3
         public static Frame3d NearestPointFrameD(DMesh3 mesh, ISpatial spatial, Vector3d queryPoint, bool bForceFaceNormal = false)
         {
             int tid = spatial.FindNearestTriangle(queryPoint);
-            Vector3d surfPt = TriangleDistance(mesh, tid, queryPoint).TriangleClosest;
-            if (mesh.HasVertexNormals && bForceFaceNormal == false)
-                return SurfaceFrameD(mesh, tid, surfPt);
-            else
-                return new Frame3d(surfPt, mesh.GetTriNormal(tid));
+            DistPoint3Triangle3 near = TriangleDistance(mesh, tid, queryPoint);
+            return new Frame3d(near.TriangleClosest, frame_normal(mesh, tid, near.TriangleBaryCoords, bForceFaceNormal));
         }
 
 
@@ -181,10 +181,7 @@ namespace g3
             if (isect.Result != IntersectionResult.Intersects)
                 return false;
             Vector3d surfPt = ray.PointAt(isect.RayParameter);
-            if (mesh.HasVertexNormals && bForceFaceNormal == false)
-                hitPosFrame = SurfaceFrame(mesh, tid, surfPt);      // TODO isect has bary-coords already!!
-            else
-                hitPosFrame = new Frame3f(surfPt, mesh.GetTriNormal(tid));
+            hitPosFrame = new Frame3f(surfPt, frame_normal(mesh, tid, isect.TriangleBaryCoords, bForceFaceNormal));
             return true;
         }
 
@@ -202,10 +199,7 @@ namespace g3
             if (isect.Result != IntersectionResult.Intersects)
                 return false;
             Vector3d surfPt = ray.PointAt(isect.RayParameter);
-            if (mesh.HasVertexNormals && bForceFaceNormal == false)
-                hitPosFrame = SurfaceFrameD(mesh, tid, surfPt);
-            else
-                hitPosFrame = new Frame3d(surfPt, mesh.GetTriNormal(tid));
+            hitPosFrame = new Frame3d(surfPt, frame_normal(mesh, tid, isect.TriangleBaryCoords, bForceFaceNormal));
             return true;
         }
 
@@ -257,7 +251,7 @@ namespace g3
         public static Vector3d BaryCoords(DMesh3 mesh, int tID, Vector3d point)
         {
             if (!mesh.IsTriangle(tID))
-                throw new Exception("MeshQueries.SurfaceFrame: triangle " + tID + " does not exist!");
+                throw new Exception("MeshQueries.BaryCoords: triangle " + tID + " does not exist!");
             Triangle3d tri = new Triangle3d();
             mesh.GetTriVertices(tID, ref tri.V0, ref tri.V1, ref tri.V2);
             return tri.BarycentricCoords(point);
@@ -292,8 +286,8 @@ namespace g3
             double t = a01 * b0 - a00 * b1;
             double sqrDistance;
             // degenerate (zero area, or nearly): the nearest of the three edges, instead of NaN; or products outside the range where the
-            // algorithm below is accurate (DistPoint3Triangle3.ProductsAreSafe): the scaled computation there
-            if (!(det > 1e-12 * a00 * a11) || a00 <= 0 || a11 <= 0 || !DistPoint3Triangle3.ProductsAreSafe(a00, a11)) {
+            // algorithm below is accurate (DistPoint3Triangle3.ProductsAreSafe): the scaled computation there; or a needle (NeedleDet)
+            if (!(det > DistPoint3Triangle3.NeedleDet * a00 * a11) || a00 <= 0 || a11 <= 0 || !DistPoint3Triangle3.ProductsAreSafe(a00, a11)) {
                 Triangle3d tri = new Triangle3d(V0, V1, V2);
                 return DistPoint3Triangle3.DistanceSqr(ref point, ref tri, out Vector3d cp, out Vector3d bc);
             }
@@ -560,7 +554,7 @@ namespace g3
 
         /// <summary>
         /// Compute min/max/average edge length of mesh. If samples &gt; 0, only about that many edges are visited
-        /// (in a deterministic stride order) to estimate the statistics. All values are 0 if the mesh has no edges.
+        /// (in a deterministic stride order over the edge IDs; all of them if no visited ID is an edge) to estimate the statistics. All values are 0 if the mesh has no edges.
         /// </summary>
         public static void EdgeLengthStats(DMesh3 mesh, out double minEdgeLen, out double maxEdgeLen, out double avgEdgeLen, int samples = 0)
         {
@@ -569,7 +563,7 @@ namespace g3
             avgEdgeLen = 0;
             int avg_count = 0;
             int MaxID = mesh.MaxEdgeID;
-            if (MaxID == 0) {       // no edges
+            if (mesh.EdgeCount == 0) {
                 minEdgeLen = maxEdgeLen = 0;
                 return;
             }
@@ -593,13 +587,18 @@ namespace g3
                 eid = (eid + nPrime) % MaxID;
             } while (eid != 0 && count++ < max_count);
 
+            // the samples can all fall into gaps of the IDs (a mesh with most of its triangles removed)
+            if (avg_count == 0) {
+                EdgeLengthStats(mesh, out minEdgeLen, out maxEdgeLen, out avgEdgeLen);
+                return;
+            }
             avgEdgeLen /= (double)avg_count;
         }
 
 
 
         /// <summary>
-        /// Compute min/max/average edge length over the given edges (invalid edge IDs are skipped).
+        /// Compute min/max/average edge length over the given edges (invalid edge IDs are skipped). All values are 0 if there are none.
         /// The samples parameter is currently ignored.
         /// </summary>
         public static void EdgeLengthStatsFromEdges(DMesh3 mesh, IEnumerable<int> EdgeItr, out double minEdgeLen, out double maxEdgeLen, out double avgEdgeLen, int samples = 0)
@@ -621,6 +620,10 @@ namespace g3
                     avg_count++;
                 }
             };
+            if (avg_count == 0) {
+                minEdgeLen = maxEdgeLen = 0;
+                return;
+            }
             avgEdgeLen /= (double)avg_count;
         }
 

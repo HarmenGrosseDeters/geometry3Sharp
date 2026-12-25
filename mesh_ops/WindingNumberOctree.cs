@@ -233,10 +233,11 @@ namespace gs
         {
             bool prop = PropagateValues;
             for (int i = 0; i < Meshes.Length; ++i) {
+                prop = prop && Spatials[i].TriangleFilterF == null;     // (the triangles that pass need not be closed)
                 if (UseExactWinding) {
                     Spatials[i].WindingNumber(Vector3d.Zero);    // build the exact winding cache before parallel use
                     bool closed = is_closed_and_oriented(Meshes[i]) ||
-                        (Spatials[i].GetType() == typeof(DMeshAABBTree3) && !Spatials[i].ForceLegacyWindingCache &&
+                        (Spatials[i].WindingNumberIsExactCache &&
                          Spatials[i].GetExactWindingCache().BoundaryCount == 0);
                     prop = prop && closed;
                 } else {
@@ -248,7 +249,7 @@ namespace gs
             OpenEdge[] newOpenEdges = null;
             AxisAlignedBox3d newOpenBounds = AxisAlignedBox3d.Empty;
             double newOpenWeightedLen = 0, newOpenMaxEdgeScale = 0;
-            bool openProp = PropagateValues && !prop && !UseExactWinding && Meshes.Length == 1
+            bool openProp = PropagateValues && !prop && !UseExactWinding && Meshes.Length == 1 && Spatial.TriangleFilterF == null
                 && Spatial.FWNBeta >= 2.0 && !double.IsInfinity(Spatial.FWNBeta) && Spatial.FWNApproxOrder == 2
                 && !double.IsNaN(WindingIso) && !double.IsInfinity(WindingIso)
                 && Math.Abs(WindingIso) < 0.25 * float.MaxValue

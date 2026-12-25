@@ -87,7 +87,7 @@ namespace g3
             if (points_timestamp != points.Timestamp)
                 throw new Exception("PointAABBTree3.FindNearestPoint: mesh has been modified since tree construction");
 
-            double fNearestSqr = (fMaxDist < double.MaxValue) ? fMaxDist * fMaxDist : double.MaxValue;
+            double fNearestSqr = DMeshAABBTree3.squared_limit(fMaxDist);
             int tNearID = DMesh3.InvalidID;
             find_nearest_point(root_index, p, ref fNearestSqr, ref tNearID);
             return tNearID;
@@ -147,7 +147,7 @@ namespace g3
         /// <summary>
         /// Instances of this class can be passed in to the DoTraversal() function to implement your
         /// own tree-traversal queries.
-        /// NextBoxF() is called for each box node. Return false from this function to halt terminate 
+        /// NextBoxF() is called for each box node below the root (the root's box is Bounds). Return false from this function to halt terminate 
         /// that branch of the traversal, or true to descend into that box's children (boxes or points).
         /// NextPointF() is called for each point.
         /// </summary>
@@ -514,11 +514,11 @@ namespace g3
 
 
         /// <summary>
-        /// Total sum of volumes of all boxes in the tree. Mainly useful to evaluate tree quality.
+        /// Total sum of volumes of all boxes in the tree, the root included. Mainly useful to evaluate tree quality.
         /// </summary>
         public double TotalVolume()
         {
-            double volSum = 0;
+            double volSum = Bounds.Volume;
             TreeTraversal t = new TreeTraversal() {
                 NextBoxF = (box, depth) => {
                     volSum += box.Volume;
@@ -530,11 +530,11 @@ namespace g3
         }
 
         /// <summary>
-        /// Total sum-of-extents over all boxes in the tree. Mainly useful to evaluate tree quality.
+        /// Total sum-of-extents over all boxes in the tree, the root included. Mainly useful to evaluate tree quality.
         /// </summary>
         public double TotalExtentSum()
         {
-            double extSum = 0;
+            double extSum = Bounds.Extents.LengthL1;
             TreeTraversal t = new TreeTraversal() {
                 NextBoxF = (box, depth) => {
                     extSum += box.Extents.LengthL1;

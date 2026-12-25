@@ -82,6 +82,11 @@ namespace g3
         // subnormal det gave NaN. Outside this range the triangle is scaled by a power of two (exact) first.
         internal const double SafeProductMin = 1e-135, SafeProductMax = 1e150;
 
+        // Needles: det of the algorithm is |e0|^2 |e1|^2 sin^2 of the angle at V0, a difference that keeps a relative error of about 2^-53 / sin^2.
+        // At an angle of 1.5e-6 the foot was off by 6e-5 of the edge length. Below NeedleDet (an angle of 3e-5) the nearest point of the three
+        // edges is taken where it is closer: it is off by half the width of the needle at most.
+        internal const double NeedleDet = 1e-9;
+
         /// <summary> the products of the algorithm are in the range where it is accurate (see SafeProductMin) </summary>
         internal static bool ProductsAreSafe(double a00, double a11)
         {
@@ -299,6 +304,14 @@ namespace g3
             }
             closestPoint = triangle.V0 + s * edge0 + t * edge1;
             baryCoords = new Vector3d(1 - s - t, s, t);
+            if (!(det > NeedleDet * a00 * a11)) {
+                double onEdge = degenerate_distance_sqr(ref point, ref triangle, out Vector3d edgePoint, out Vector3d edgeBary);
+                if (onEdge < closestPoint.DistanceSquared(point)) {
+                    closestPoint = edgePoint;
+                    baryCoords = edgeBary;
+                    return onEdge;
+                }
+            }
 
             // Account for numerical round-off error.
             return Math.Max(sqrDistance, 0);

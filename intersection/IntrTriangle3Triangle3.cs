@@ -77,11 +77,24 @@ namespace g3
         }
 
 
+        // of the last Find(): its Type (Test() overwrites Type) and the ReportCoplanarIntersection it ran with
+        IntersectionType foundType;
+        bool foundWithCoplanar;
+
         public bool Find()
         {
-            if (Result != IntersectionResult.NotComputed)
+            if (Result != IntersectionResult.NotComputed && foundWithCoplanar == ReportCoplanarIntersection) {
+                Type = foundType;
                 return (Result != g3.IntersectionResult.NoIntersection);
+            }
+            bool found = compute();
+            foundType = Type;
+            foundWithCoplanar = ReportCoplanarIntersection;
+            return found;
+        }
 
+        bool compute()
+        {
 
             // in this code the results get initialized in subroutines, so we
             // set the defautl value here...

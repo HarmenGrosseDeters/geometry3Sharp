@@ -518,7 +518,7 @@ namespace gs
         // (subclasses that override WindingNumber keep going through the virtual call).
         ExactWindingCache get_row_winding_cache()
         {
-            if (UseFastWindingNumber || MeshSpatial == null || MeshSpatial.GetType() != typeof(DMeshAABBTree3) || MeshSpatial.ForceLegacyWindingCache)
+            if (UseFastWindingNumber || MeshSpatial == null || MeshSpatial.WindingNumberIsExactCache == false)
                 return null;
             return MeshSpatial.GetExactWindingCache();
         }
