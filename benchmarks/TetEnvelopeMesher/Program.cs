@@ -10,13 +10,14 @@ namespace TetEnvelopeMesher
 {
     /// <summary>
     /// #2964. insertion &lt;files or shape names&gt;: gate 1, the mesh after insertion and labels, checked by IndependentChecker. mesh &lt;...&gt;: the whole method. judge &lt;arm&gt; &lt;...&gt;: an arm with the common judge of gate 3.
-    /// Shapes: cube, plate, hollow, antenna. Option -v: the log of the steps.
+    /// Shapes: cube, plate, hollow, antenna. Option -v: the log of the steps; -t=0.0005: the envelope, of the diagonal.
     /// </summary>
     public static class Program
     {
         public static int Main(string[] args)
         {
             bool verbose = args.Contains("-v"); var names = args.Where(a => a[0] != '-').Skip(1).ToList();
+            string tol = args.FirstOrDefault(a => a.StartsWith("-t=")); double tolerance = tol == null ? 1e-3 : double.Parse(tol.Substring(3), System.Globalization.CultureInfo.InvariantCulture);
             if (args.Length == 0) { Console.WriteLine("insertion | mesh <stl files or cube, plate, hollow, antenna> [-v]"); return 2; }
             if (args[0] == "judge") {       // judge <arm> <files or shapes>
                 foreach (string name in names.Skip(1)) {
@@ -31,7 +32,7 @@ namespace TetEnvelopeMesher
             foreach (string name in names) {
                 Surf surf = Shapes.Get(name) ?? IndependentChecker.ReadStl(name);
                 DMesh3 mesh = Shapes.Get(name) != null ? ToDMesh(surf) : StandardMeshReader.ReadMesh(name);
-                var m = new EnvelopeMesher { Improve = args[0] != "insertion" }; if (verbose) m.Log = Console.WriteLine; m.Diagnose = args.Contains("-d");
+                var m = new EnvelopeMesher { Improve = args[0] != "insertion", Tolerance = tolerance }; if (verbose) m.Log = Console.WriteLine; m.Diagnose = args.Contains("-d");
                 var sw = Stopwatch.StartNew(); TetMesh3 r = m.Compute(mesh); double s = sw.Elapsed.TotalSeconds;
                 if (verbose) Console.WriteLine("  mesh check: " + (m.CheckMesh() ?? "ok"));
                 CheckReport rep = IndependentChecker.Check(surf, ToTets(r)); string hash = Hash(r);
@@ -39,10 +40,12 @@ namespace TetEnvelopeMesher
             }
             return 0;
         }
+        // in the frame where the largest coordinate is in [1, 2): equal for inputs that differ by a power of 2
         internal static string Hash(TetMesh3 tm)
         {
+            int e = tm.Vertices.Count == 0 ? 0 : Math.ILogB(tm.Vertices.Max(p => p.MaxAbs));
             var b = new MemoryStream(); var w = new BinaryWriter(b);
-            foreach (Vector3d p in tm.Vertices) { w.Write(p.x); w.Write(p.y); w.Write(p.z); }
+            foreach (Vector3d p in tm.Vertices) { w.Write(Math.ScaleB(p.x, -e)); w.Write(Math.ScaleB(p.y, -e)); w.Write(Math.ScaleB(p.z, -e)); }
             foreach (Index4i t in tm.Tets) { w.Write(t.a); w.Write(t.b); w.Write(t.c); w.Write(t.d); }
             return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(b.ToArray())).Substring(0, 12);
         }
