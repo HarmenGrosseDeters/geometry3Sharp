@@ -219,7 +219,8 @@ namespace g3
         /// <summary>
         /// Transfer the vertex positions (and normals) of the submesh back to the base mesh: to the vertices the region was made of, or, after
         /// <see cref="BackPropropagate"/>, to those it inserted. Returns false if the submesh has vertices without a counterpart in the base
-        /// mesh, eg from an edge split since then (they are left out).
+        /// mesh, eg from an edge split since then (they are left out). Vertices are matched by their ID in the submesh: an ID that a collapse
+        /// freed and a later split used again still stands for the old vertex, so transfer the triangles after such edits.
         /// </summary>
         public bool BackPropropagateVertices(bool bRecomputeBoundaryNormals = false)
         {

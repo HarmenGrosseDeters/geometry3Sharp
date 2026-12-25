@@ -462,6 +462,7 @@ namespace g3
                 double size = v0.MaxAbs;
                 if ((size > 0 && size < 1.0 / 1024) || (size > 1024 && size <= double.MaxValue)) {
                     if (size < 1e-290) { v0 *= 18014398509481984.0; v0 *= 18014398509481984.0; size = v0.MaxAbs; }     // (2^54 twice: out of the subnormal range)
+                    if (size > 1e300) { v0 *= 0.25; size *= 0.25; }       // (the inverse of 2^1023 is subnormal)
                     v0 *= BitConverter.Int64BitsToDouble((2046L - ((BitConverter.DoubleToInt64Bits(size) >> 52) & 0x7FF)) << 52);
                 }
                 if (Math.Abs(v0[0]) > Math.Abs(v0[1])) {

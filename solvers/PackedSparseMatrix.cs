@@ -350,10 +350,13 @@ namespace g3
 
 
         // DotRowColumn, with a bound of its rounding error: 2 n u times the sum of the sizes of its n terms (the bound of a sum of products is
-        // n u / (1 - n u) times that, u = 2^-53). 0 for a single term, whose product is never taken for 0.
+        // n u / (1 - n u) times that, u = 2^-53). 0 for a single term, whose product is never taken for 0, and for a sum of 0.
         internal double DotRowColumn(int r, int c, PackedSparseMatrix MTranspose, out double error)
         {
             double sum = DotRowColumn(r, c, MTranspose);
+            error = 0;
+            if (sum == 0)               // (nearly every pair of a sparse matrix: the second walk is for the others)
+                return sum;
             nonzero[] Row = Rows[r], Col = MTranspose.Rows[c];
             double abs = 0;
             int n = 0;
@@ -367,7 +370,8 @@ namespace g3
                     ci++;
                 }
             }
-            error = (n > 1) ? n * MathUtil.Epsilon * abs : 0;
+            if (n > 1)
+                error = n * MathUtil.Epsilon * abs;
             return sum;
         }
 

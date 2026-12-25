@@ -228,6 +228,27 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Topology_IgnoreTimestamp_KeepsElementsFilledInByTheCaller()
+        {
+            DMesh3 m = Box(Vector3d.Zero, Vector3d.One);
+            var mine = new HashSet<int>() { m.EdgeIndices().First() };
+            foreach (bool ignore in new[] { false, true }) {
+                var t = new MeshTopology(m) { IgnoreTimestamp = ignore, CreaseEdges = mine, AllEdges = mine };
+                t.CreaseAngle = 40;
+                t.Compute();
+                Assert.Equal(ignore, ReferenceEquals(mine, t.AllEdges));
+                Assert.Equal(ignore ? 1 : 24, t.CreaseEdges.Count);
+                t.IgnoreTimestamp = false;          // (computed from now on)
+                t.Compute();
+                Assert.Equal(24, t.CreaseEdges.Count);
+                t.IgnoreTimestamp = true;
+                t.CreaseAngle = 100;
+                t.Compute();
+                Assert.Empty(t.CreaseEdges);
+            }
+        }
+
+        [Fact]
         public void Topology_FoldsOfTrianglesTurnedTheWrongWay()
         {
             foreach (bool turned in new[] { false, true }) {

@@ -38,12 +38,12 @@ namespace g3
         }
 
 
-        /// <summary> the squared length; wrong from 2^31 on (components of about 26,000 to 46,000), where it does not fit an int </summary>
+        /// <summary> the squared length; wrong from 2^31 on (components of about 23,000 to 46,000), where it does not fit an int </summary>
         public int LengthSquared
         {
             get { return a * a + b * b + c * c; }
         }
-        /// <summary> the length, rounded down </summary>
+        /// <summary> the length, rounded down (from about 9e7 on, where the squared length passes 2^53, it can be one more) </summary>
         public int Length
         {
             get { return MathUtil.ToIntSaturating(Math.Sqrt((double)a * a + (double)b * b + (double)c * c)); }
@@ -192,12 +192,12 @@ namespace g3
         }
 
 
-        /// <summary> the squared length; wrong from 2^31 on (components of about 26,000 to 46,000), where it does not fit an int </summary>
+        /// <summary> the squared length; wrong from 2^31 on (components of about 23,000 to 46,000), where it does not fit an int </summary>
         public int LengthSquared
         {
             get { return a * a + b * b; }
         }
-        /// <summary> the length, rounded down </summary>
+        /// <summary> the length, rounded down (from about 9e7 on, where the squared length passes 2^53, it can be one more) </summary>
         public int Length
         {
             get { return MathUtil.ToIntSaturating(Math.Sqrt((double)a * a + (double)b * b)); }
@@ -341,12 +341,12 @@ namespace g3
         }
 
 
-        /// <summary> the squared length; wrong from 2^31 on (components of about 26,000 to 46,000), where it does not fit an int </summary>
+        /// <summary> the squared length; wrong from 2^31 on (components of about 23,000 to 46,000), where it does not fit an int </summary>
         public int LengthSquared
         {
             get { return a * a + b * b + c * c + d*d; }
         }
-        /// <summary> the length, rounded down </summary>
+        /// <summary> the length, rounded down (from about 9e7 on, where the squared length passes 2^53, it can be one more) </summary>
         public int Length
         {
             get { return MathUtil.ToIntSaturating(Math.Sqrt((double)a * a + (double)b * b + (double)c * c + (double)d * d)); }

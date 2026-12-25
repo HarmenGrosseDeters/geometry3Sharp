@@ -117,7 +117,7 @@ namespace g3
                     double v = M.DotRowColumn(r1i, c2i, M2, out double error);
                     if (check != null && c2i != r1i)
                         check(r1i, c2i, v);
-                    if ((v == 0 || Math.Abs(v) < error) == false)
+                    if ((v == 0 || (Math.Abs(v) < error && error <= double.MaxValue)) == false)     // (a bound that overflows says nothing)
                         row.Add(new KeyValuePair<Index2i, double>(new Index2i(r1i, c2i), v));
                 }
                 found[r1i] = row;
@@ -184,6 +184,7 @@ namespace g3
             // (r,c) and (c,r) entries of the product must agree, as only one of them is stored. The tolerance is relative to the rows of the
             // factors where these are small (up to 1 it was absolute, and small matrices passed that do not commute)
             double[] sumA = A.AbsRowSums(), sumB = B.AbsRowSums();
+            double subnormal = N * double.Epsilon;       // the rounding of up to N products in the subnormal range, on both sides
             bool is_symmetric = true;
             Action<int, int, double> check = (r, c, v) => {
                 double vT = A.DotRowColumn(c, r, B);
@@ -191,7 +192,7 @@ namespace g3
                 double rows = Math.Max(sumA[r] * sumB[c], sumA[c] * sumB[r]);
                 if (rows < scale)
                     scale = rows;
-                if ((Math.Abs(v - vT) <= MathUtil.ZeroTolerance * scale) == false)
+                if ((Math.Abs(v - vT) <= MathUtil.ZeroTolerance * scale + subnormal) == false)
                     is_symmetric = false;
             };
 

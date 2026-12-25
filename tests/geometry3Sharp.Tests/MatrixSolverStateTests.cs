@@ -239,6 +239,45 @@ namespace geometry3Sharp.Tests
             Assert.Throws<Exception>(() => a.Multiply(new SymmetricSparseMatrix(3)));
         }
 
+        // B = 2A + s commutes with A, also where the products are subnormal and round differently on the two sides
+        [Fact]
+        public void Multiply_OfCommutingMatrices_WithSubnormalProducts()
+        {
+            var rand = new Random(8);
+            foreach (double s in new[] { 1e-150, 1e-157, 1e-159, 1e-160, 1e-162 }) {
+                for (int k = 0; k < 200; ++k) {
+                    double x = s * (1 + rand.NextDouble()), y = s * (1 + rand.NextDouble()), z = s * (1 + rand.NextDouble()), w = s * rand.NextDouble();
+                    var a = Sparse(2, (r, c) => r != c ? z : r == 0 ? x : y);
+                    var b = Sparse(2, (r, c) => r != c ? 2 * z : (r == 0 ? 2 * x : 2 * y) + w);
+                    Assert.Equal(z * (2 * x + w + 2 * y), a.Multiply(b)[0, 1], 1e-12 * s * s + 1e-323);
+                }
+            }
+        }
+
+        // an entry of the product whose terms cancel on one side of the diagonal and do not exist on the other: the tolerance is that of the larger rows
+        [Fact]
+        public void Multiply_ToleranceUsesTheRowsOfBothSides()
+        {
+            var rand = new Random(9);
+            for (int k = 0; k < 200; ++k) {
+                double a = 1 + rand.NextDouble(), b = 1 + rand.NextDouble(), c = 1 + rand.NextDouble();
+                var A = Sparse(4, (r, i) => (r, i) == (1, 2) || (r, i) == (2, 1) ? a : (r, i) == (1, 3) || (r, i) == (3, 1) ? b : 0);
+                var B = Sparse(4, (r, i) => (r, i) == (0, 2) || (r, i) == (2, 0) ? c : (r, i) == (0, 3) || (r, i) == (3, 0) ? -a * c / b : 0);
+                Assert.DoesNotContain(new Index2i(0, 1), A.Multiply(B).NonZeroIndices());
+                Assert.DoesNotContain(new Index2i(0, 1), B.Multiply(A).NonZeroIndices());
+            }
+        }
+
+        // the sum of the sizes of the terms overflows, the entry does not: it is no rounding error
+        [Fact]
+        public void Products_KeepALargeEntryWhoseTermsNearlyOverflow()
+        {
+            double[] row0 = { 0, 0, 1.2e154, 1.0e154 }, row1 = { 0, 0, 1.2e154, -0.8e154 };
+            var m = Sparse(4, (r, c) => r == 0 ? row0[c] : r == 1 ? row1[c] : 0);
+            Assert.InRange(m.Square()[0, 1], 6.39e307, 6.41e307);
+            Assert.InRange(m.Square(false)[0, 1], 6.39e307, 6.41e307);
+        }
+
         // a matrix and its inverse commute, up to the rounding of the inverse
         [Fact]
         public void Multiply_WithTheRoundedInverse()
@@ -386,6 +425,14 @@ namespace geometry3Sharp.Tests
                         Assert.True((a1 - b1).Length < 1e-3 && (a2 - b2).Length < 1e-3);      // (subnormal: few digits are left)
                         Assert.True(Math.Abs(b1.Length - 1) < 1e-14 && Math.Abs(b2.Length - 1) < 1e-14 && Math.Abs(b1.Dot(b2)) < 1e-14);
                     }
+                }
+            }
+            foreach (double size in new[] { 1e-323, 1e-290, 8.9e307, 8.99e307, 1e308, double.MaxValue }) {
+                foreach (var v in new[] { new Vector3d(0, 0, size), new Vector3d(-size, 0.5 * size, size), new Vector3d(size, size, -size), new Vector3d(0, size, 1) }) {
+                    Vector3d b1 = Vector3d.Zero, b2 = Vector3d.Zero, n = 0.25 * v / size;
+                    Assert.True(Vector3d.ComputeOrthogonalComplement(1, v, ref b1, ref b2) > 0, v.ToString());
+                    Assert.True(Math.Abs(b1.Length - 1) < 1e-14 && Math.Abs(b2.Length - 1) < 1e-14 && Math.Abs(b1.Dot(b2)) < 1e-14);
+                    if (size > 1e-300) Assert.True(Math.Abs(b1.Dot(n)) < 1e-14 && Math.Abs(b2.Dot(n)) < 1e-14);
                 }
             }
             Vector3d z1 = Vector3d.Zero, z2 = Vector3d.Zero;

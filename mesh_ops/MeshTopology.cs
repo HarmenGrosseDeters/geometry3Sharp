@@ -49,7 +49,11 @@ namespace gs
 
         int topo_timestamp = -1;
         DMesh3 topo_mesh = null;        // the mesh of the last computation
-        /// <summary> keep the computed elements when the mesh is edited (a new Mesh or CreaseAngle still computes them again) </summary>
+        bool computed = false;
+        /// <summary>
+        /// keep the elements when the mesh is edited: those computed (a new Mesh or CreaseAngle still computes them again), or those that the
+        /// caller filled in before the first computation
+        /// </summary>
         public bool IgnoreTimestamp = false;
 
 
@@ -106,11 +110,14 @@ namespace gs
 
         void validate_topology()
         {
+            if (IgnoreTimestamp && computed == false && AllEdges != null)
+                return;
             if ( topo_mesh != Mesh || (IgnoreTimestamp == false && Mesh.ShapeTimestamp != topo_timestamp) ) {
                 find_crease_edges(CreaseAngle);
                 extract_topology();
                 topo_timestamp = Mesh.ShapeTimestamp;
                 topo_mesh = Mesh;
+                computed = true;
             }
         }
 
