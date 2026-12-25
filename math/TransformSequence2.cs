@@ -1,9 +1,14 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 
 namespace g3
 {
+    /// <summary>
+    /// A transform of the plane. Segment2d, Circle2d, Ellipse2d and EllipseArc2d take the results of TransformN and TransformScalar for
+    /// their directions and sizes, so a self-written transform has to keep shapes near such a curve. Scales that differ in x and y
+    /// are known to these curves only from a TransformSequence2.
+    /// </summary>
     public interface ITransform2
     {
         Vector2d TransformP(Vector2d p);
@@ -13,62 +18,34 @@ namespace g3
 
 
     /// <summary>
-    /// The linear part of an ITransform2 at a curve: the images of the two axis directions, with their lengths.
+    /// The linear part of a TransformSequence2: what it does to directions and lengths. Of a self-written ITransform2, also inside a
+    /// sequence, only the methods are known: IsSimilarity is true then, and TransformN() and TransformScalar() are taken as they are.
     /// </summary>
     internal readonly struct LinearTransform2
     {
-        public readonly Vector2d AxisX, AxisY;
+        readonly Vector2d axisX, axisY;     // the images of (1,0) and (0,1)
+        readonly bool known;
 
         /// <summary>
-        /// The transform keeps shapes: it only moves, turns, mirrors and scales by the same factor in all directions (up to 1e-6 of that
-        /// factor). Also true for a curve of size 0: a point stays a point.
+        /// The transform keeps shapes: it only moves, turns, mirrors and scales by the same factor in all directions (up to 1.2e-7 of that
+        /// factor)
         /// </summary>
         public readonly bool IsSimilarity;
 
-        // the same factor in all directions, measured near and far; far is NaN if the transform is not affine
-        readonly double scale, farScale, rounding;
-
-        /// <summary> For a curve of this size at this place </summary>
-        public LinearTransform2(ITransform2 xform, Vector2d center, double size)
+        public LinearTransform2(ITransform2 xform)
         {
-            // Measure over the size of the curve (or 1/4096 of the coordinates, if that is longer: their rounding, also in a transform that
-            // calculates in float). A transform need not be affine, eg a map correction.
-            Vector2d moved = xform.TransformP(center);
-            double coordinates = Math.Max(Math.Max(Math.Abs(center.x), Math.Abs(center.y)), Math.Max(Math.Abs(moved.x), Math.Abs(moved.y)));
-            size = Math.Abs(size);
-            double step = Math.Max(size, coordinates / 4096);
-            measure(xform, center, moved, step, out AxisX, out AxisY);
-            scale = Math.Max(AxisX.Length, AxisY.Length);
-            rounding = 16 * MathUtil.Epsilon * coordinates / step;
-
-            // Rounding can make this look like a stretch: if the transform calculates in float, goes through large coordinates on the way, or
-            // scales down and then moves far. An affine transform shows its true factors over a long distance; it is one if both agree but
-            // for the rounding. So a stretch that is only local is not seen if it is below 1e-3, or 3e-3 for small curves far out.
-            measure(xform, center, moved, (1 << 20) * Math.Max(size, coordinates), out Vector2d farX, out Vector2d farY);
-            farScale = Math.Max(farX.Length, farY.Length);
-            double tolerance = 1e-3 * farScale + 4 * MathUtil.Epsilonf * coordinates / step;
-            if (!(farX.Distance(AxisX) <= tolerance && farY.Distance(AxisY) <= tolerance))
-                farScale = double.NaN;
-
-            IsSimilarity = size == 0 || is_similarity(AxisX, AxisY) || (double.IsNaN(farScale) == false && is_similarity(farX, farY));
-        }
-
-        static void measure(ITransform2 xform, Vector2d center, Vector2d moved, double step, out Vector2d x, out Vector2d y)
-        {
-            x = (xform.TransformP(new Vector2d(center.x + step, center.y)) - moved) / step;
-            y = (xform.TransformP(new Vector2d(center.x, center.y + step)) - moved) / step;
-        }
-
-        // (written so that NaN, from a transform that is not finite, counts as a similarity and goes on into the result)
-        static bool is_similarity(Vector2d axisX, Vector2d axisY)
-        {
+            axisX = Vector2d.AxisX;
+            axisY = Vector2d.AxisY;
+            known = xform is TransformSequence2 sequence && sequence.TransformLinear(ref axisX) && sequence.TransformLinear(ref axisY);
             double x = axisX.Length, y = axisY.Length, scale = Math.Max(x, y);
-            return !(Math.Abs(x - y) > 1e-6 * scale || Math.Abs(axisX.Dot(axisY)) > 1e-6 * scale * scale);
+            // (written so that NaN counts as a similarity and goes on into the result)
+            IsSimilarity = known == false
+                || !(Math.Abs(x - y) > MathUtil.Epsilonf * scale || Math.Abs(axisX.Dot(axisY)) > MathUtil.Epsilonf * scale * scale);
         }
 
         public Vector2d Transform(Vector2d v)
         {
-            return v.x * AxisX + v.y * AxisY;
+            return v.x * axisX + v.y * axisY;
         }
 
         /// <summary>
@@ -77,8 +54,11 @@ namespace g3
         /// </summary>
         public double TransformLength(ITransform2 xform, double length)
         {
-            double s = xform.TransformScalar(length), near = scale * length, far = farScale * length;
-            return Math.Abs(s - near) > 1e-6 * Math.Abs(near) + rounding * Math.Abs(length) && !(Math.Abs(s - far) <= 1e-6 * Math.Abs(far)) ? near : s;
+            double s = xform.TransformScalar(length);
+            if (known == false)
+                return s;
+            double exact = Math.Max(axisX.Length, axisY.Length) * length;
+            return Math.Abs(s - exact) > 1e-6 * Math.Abs(exact) ? exact : s;
         }
     }
 
@@ -270,6 +250,41 @@ namespace g3
             }
 
             return p;
+        }
+
+
+
+        /// <summary>
+        /// Apply the linear part of the transforms to a vector, with its length. False if a transform that is not a TransformSequence2 was
+        /// appended: its linear part is not known.
+        /// </summary>
+        internal bool TransformLinear(ref Vector2d v)
+        {
+            foreach (XForm op in Operations) {
+                switch (op.type) {
+                    case XFormType.Translation:
+                        break;
+
+                    case XFormType.Rotation:
+                    case XFormType.RotateAroundPoint:
+                        v = op.Rotation * v;
+                        break;
+
+                    case XFormType.Scale:
+                    case XFormType.ScaleAroundPoint:
+                        v *= op.Scale;
+                        break;
+
+                    case XFormType.NestedITransform2:
+                        if (!(op.xform is TransformSequence2 nested) || nested.TransformLinear(ref v) == false)
+                            return false;
+                        break;
+
+                    default:
+                        throw new NotImplementedException("TransformSequence.TransformLinear: unhandled type!");
+                }
+            }
+            return true;
         }
 
 

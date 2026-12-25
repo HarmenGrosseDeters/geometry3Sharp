@@ -147,6 +147,12 @@ namespace g3 {
                 { AngleEndDeg = this.AngleEndDeg, IsReversed = this.IsReversed };   // as set, as in Clone()
         }
 
+        /// <summary> False if the transform turns the curve into an ellipse. (A point stays a point.) </summary>
+        internal bool CanTransform(ITransform2 xform)
+        {
+            return Radius == 0 || new LinearTransform2(xform).IsSimilarity;
+        }
+
         public bool IsTransformable { get { return true; } }
 
         /// <summary>
@@ -156,7 +162,7 @@ namespace g3 {
         /// </summary>
         public void Transform(ITransform2 xform)
         {
-            if (new LinearTransform2(xform, Center, Radius).IsSimilarity == false)
+            if (CanTransform(xform) == false)
                 throw new InvalidOperationException("Arc2d.Transform: the transform turns the arc into an arc of an ellipse, use ToEllipseArc() or CurveUtils2.TransformCurve()");
 
             Vector2d vCenter = xform.TransformP(Center);

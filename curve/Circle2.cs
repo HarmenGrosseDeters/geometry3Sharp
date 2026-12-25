@@ -55,6 +55,12 @@ namespace g3
                 { IsReversed = this.IsReversed, start_angle = this.start_angle };
         }
 
+        /// <summary> False if the transform turns the curve into an ellipse. (A point stays a point.) </summary>
+        internal bool CanTransform(ITransform2 xform)
+        {
+            return Radius == 0 || new LinearTransform2(xform).IsSimilarity;
+        }
+
         public bool IsTransformable { get { return true; } }
 
         /// <summary>
@@ -63,8 +69,7 @@ namespace g3
         /// </summary>
         public void Transform(ITransform2 xform)
         {
-            var linear = new LinearTransform2(xform, Center, Radius);
-            if (linear.IsSimilarity == false)
+            if (CanTransform(xform) == false)
                 throw new InvalidOperationException("Circle2d.Transform: the transform turns the circle into an ellipse, use ToEllipse() or CurveUtils2.TransformCurve()");
 
             // a mirroring transform reverses the orientation of the circle (as in Arc2d.Transform)
@@ -79,7 +84,7 @@ namespace g3
             start_angle = Math.Atan2(start.y, start.x);
 
             Center = xform.TransformP(Center);
-            Radius = linear.TransformLength(xform, Radius);
+            Radius = new LinearTransform2(xform).TransformLength(xform, Radius);
         }
 
 

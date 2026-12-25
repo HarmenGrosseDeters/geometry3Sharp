@@ -156,7 +156,7 @@ namespace g3
         public bool IsTransformable { get { return true; } }
         public void Transform(ITransform2 xform)
         {
-            var linear = new LinearTransform2(xform, Center, Extent);
+            var linear = new LinearTransform2(xform);
             Center = xform.TransformP(Center);
             if (linear.IsSimilarity) {
                 Extent = linear.TransformLength(xform, Extent);
