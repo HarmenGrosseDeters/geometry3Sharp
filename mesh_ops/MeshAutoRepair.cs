@@ -351,6 +351,13 @@ namespace gs
 
             if (do_checks) Mesh.CheckValidity();
 
+            // a crack whose edges are split at other places on its two sides: every fill of it has a triangle without area (#3809)
+            if (zip_flat_loops() > 0) {
+                repair_cracks(true, 2 * EffectiveRepairTolerance);
+                repair_cracks(false, 2 * EffectiveRepairTolerance);
+                stage("zip_flat_loops");
+            }
+
             // get rid of any remaining single-triangles before we start filling holes
             remove_loners(); stage("remove_loners");
 
@@ -516,7 +523,7 @@ namespace gs
 					filled = filler.Fill();
 				} else if ( loop.VertexCount == 4 ) {
 					if (HoleFillMode == HoleFillModes.Liepa)
-						filled = new LiepaHoleFill(Mesh, loop).Apply();
+						filled = new LiepaHoleFill(Mesh, loop) { AllowDegenerate = true }.Apply();   // (unchanged behaviour, #3789)
 					if (filled == false) {
 						MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop) { CheckFill = false };   // (unchanged behaviour, #2657)
 						filled = filler.Apply();
@@ -558,7 +565,7 @@ namespace gs
                 if (HoleFillMode == HoleFillModes.Smoothed && loop.VertexCount > 4)
                     filled = smoothed_fill(loop);
                 else if (HoleFillMode == HoleFillModes.Liepa && loop.VertexCount >= 4)
-                    filled = new LiepaHoleFill(Mesh, loop).Apply();
+                    filled = new LiepaHoleFill(Mesh, loop) { AllowDegenerate = true }.Apply();   // (unchanged behaviour, #3789)
                 if (filled == false) {
                     MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop) { CheckFill = false };   // (unchanged behaviour, #2657)
                     filled = filler.Apply();
@@ -574,7 +581,8 @@ namespace gs
 		}
 
 
-        // (MeshRobustRepair and SolidBooleanPipeline: their exact steps resolve such a fill, their results stay as they are)
+        // (MeshRobustRepair and SolidBooleanPipeline: their exact steps resolve such a fill, their results stay as they are;
+        // zip_flat_loops is off for them too)
         internal bool KeepIntersectingFills = false;
 
         readonly List<(EdgeLoop loop, MinimalHoleFill filler)> minimalFills = new List<(EdgeLoop, MinimalHoleFill)>();
@@ -682,7 +690,7 @@ namespace gs
                 Index3i tv = Mesh.GetTriangle(t);
                 local.AppendTriangle(v(tv.a), v(tv.b), v(tv.c));
             }
-            var liepa = new LiepaHoleFill(local, EdgeLoop.FromVertices(local, Array.ConvertAll(loop.Vertices, x => map[x])));
+            var liepa = new LiepaHoleFill(local, EdgeLoop.FromVertices(local, Array.ConvertAll(loop.Vertices, x => map[x]))) { AllowDegenerate = true };   // (as every fill here, #3789)
             if (liepa.Apply() == false)
                 return null;
             return Array.ConvertAll(liepa.FillTriangles, t => {
@@ -762,6 +770,7 @@ namespace gs
                 SmoothedHoleFill fill = new SmoothedHoleFill(Mesh, loop);
                 fill.TargetEdgeLength = len / NV;
                 fill.ConstrainToHoleInterior = true;
+                fill.AllowDegenerate = true;   // (unchanged behaviour, #3789)
                 StageHook?.Invoke();
                 return fill.Apply();
             } catch (Exception e) {
@@ -788,6 +797,63 @@ namespace gs
 			}
 		}
 
+
+
+        // For every boundary loop whose vertices all lie on one line (within the repair tolerance), split its edges at the loop's
+        // vertices that lie inside them: then the two sides have the same vertices and are merged. Returns the number of splits.
+        // Not for the exact pipelines (KeepIntersectingFills), whose results stay as they are
+        int zip_flat_loops()
+        {
+            const int MaxLoop = 1000;       // (the search is quadratic in the loop's vertices)
+            if (KeepIntersectingFills)
+                return 0;
+            double tol = EffectiveRepairTolerance;
+            int splits = 0;
+            foreach (EdgeLoop loop in new MeshBoundaryLoops(Mesh)) {
+                if (Cancelled()) break;
+                int n = loop.VertexCount;
+                if (n > MaxLoop)
+                    continue;
+                Vector3d[] p = Array.ConvertAll(loop.Vertices, Mesh.GetVertex);
+                Vector3d far = p[0];
+                foreach (Vector3d q in p)
+                    if (q.DistanceSquared(p[0]) > far.DistanceSquared(p[0]))
+                        far = q;
+                Vector3d line = (far - p[0]).Normalized;
+                bool OnLine(Vector3d q) => (q - p[0] - line * (q - p[0]).Dot(line)).Length <= tol;
+                if (Array.TrueForAll(p, OnLine) == false)
+                    continue;
+                // (a part without area, eg a triangle with three points in a line, is no crack: its splits would stay as more such triangles)
+                if (Array.Exists(loop.Edges, eid => OnLine(Mesh.GetVertex(Mesh.GetEdgeOpposingV(eid).a))))
+                    continue;
+                var edges = new List<Index2i>(n);
+                for (int i = 0; i < n; ++i)
+                    edges.Add(new Index2i(loop.Vertices[i], loop.Vertices[(i + 1) % n]));
+                for (int k = 0; k < n; ++k) {
+                    Vector3d w = p[k];
+                    int count = edges.Count;
+                    for (int e = 0; e < count; ++e) {
+                        int eid = Mesh.FindEdge(edges[e].a, edges[e].b);
+                        if (eid == DMesh3.InvalidID || Mesh.IsBoundaryEdge(eid) == false)
+                            continue;
+                        Index2i ev = Mesh.GetEdgeV(eid);
+                        Vector3d u = Mesh.GetVertex(ev.a), v = Mesh.GetVertex(ev.b);
+                        double t = (w - u).Dot(v - u) / (v - u).LengthSquared;
+                        if (!(t > 0 && t < 1) || w.Distance(u) <= tol || w.Distance(v) <= tol)
+                            continue;
+                        DMesh3.EdgeSplitInfo info;
+                        if (Mesh.SplitEdge(eid, out info, t) != MeshResult.Ok)
+                            continue;
+                        Mesh.SetVertex(info.vNew, w);
+                        ++splits;
+                        Index2i old = edges[e];
+                        edges[e] = new Index2i(old.a, info.vNew);
+                        edges.Add(new Index2i(info.vNew, old.b));
+                    }
+                }
+            }
+            return splits;
+        }
 
 
 		bool collapse_degenerate_edges(

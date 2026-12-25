@@ -78,6 +78,26 @@ namespace geometry3Sharp.Tests
         }
 
 #if NET8_0_OR_GREATER   // (the vector kernel exists on the net8.0 and later builds of the library only)
+        // (room for one leaf from triangle 1 on. What is stored for the triangles before and after it must decide nothing: values that a kernel which looks at them declines or sums wrongly)
+        static double[][] Corners()
+        {
+            var corners = new double[9][];
+            for (int k = 0; k < 9; ++k)
+                corners[k] = new double[8];
+            return corners;
+        }
+        static readonly double[] Foreign = { double.NaN, 0, 1e300, double.PositiveInfinity };
+        [ThreadStatic] static int foreign;
+        static void Store(double[][] corners, Vector3d[] tris, int n)
+        {
+            double other = Foreign[++foreign % Foreign.Length];
+            for (int k = 0; k < 9; ++k)
+                for (int t = 0; t < corners[k].Length; ++t)
+                    corners[k][t] = other;
+            for (int t = 0; t < n; ++t)
+                FastWindingLeafKernel.StoreTriangle(corners, t + 1, tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]);
+        }
+
         [Fact]
         public void Kernel_GroupsOfOneToFour_EqualTriSolidAngleBitForBit()
         {
@@ -85,7 +105,7 @@ namespace geometry3Sharp.Tests
                 return;     // (no 256-bit vectors on this machine: the reference path is the only one)
             var rnd = new Random(11);
             var tris = new Vector3d[12];
-            var lanes = new double[FastWindingLeafKernel.GroupSize];
+            double[][] corners = Corners();
             for (int round = 0; round < 3000; ++round) {
                 // sizes over most of the range of the kernel (2^-90 .. 2^90 around the query), also far and near triangles
                 double scale = Math.Pow(2, rnd.Next(-90, 90));
@@ -93,11 +113,11 @@ namespace geometry3Sharp.Tests
                 for (int k = 0; k < tris.Length; ++k)
                     tris[k] = p + scale * new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5) * (k % 3 == 0 ? 3 : 0.2);
                 for (int n = 1; n <= 4; ++n) {
-                    FastWindingLeafKernel.StoreGroup(lanes, 0, tris, 0, n);
+                    Store(corners, tris, n);
                     double expected = 0.125, sum = 0.125;       // (a leaf's sum starts at 0; another start shows an addition order)
                     for (int t = 0; t < n; ++t)
                         expected += MathUtil.TriSolidAngle(tris[3 * t], tris[3 * t + 1], tris[3 * t + 2], ref p) / MathUtil.FourPI;
-                    bool done = FastWindingLeafKernel.TrySum(lanes, 0, ref p, n, ref sum);
+                    bool done = FastWindingLeafKernel.TrySum(corners, 1, ref p, n, ref sum);
                     Assert.True(done, $"round {round}, n {n}, scale {scale}");
                     Assert.True(Same(sum, expected), $"round {round}, n {n}: {sum:R} vs {expected:R}");
                 }
@@ -114,11 +134,11 @@ namespace geometry3Sharp.Tests
             double scale = Math.Pow(2, exponent);
             var tris = new[] { new Vector3d(1, 0, 0) * scale, new Vector3d(0, 1, 0) * scale, new Vector3d(0, 0, 1) * scale,
                 new Vector3d(1, 1, 0) * scale, new Vector3d(0, 1, 1) * scale, new Vector3d(1, 0, 1) * scale };
-            var lanes = new double[FastWindingLeafKernel.GroupSize];
-            FastWindingLeafKernel.StoreGroup(lanes, 0, tris, 0, 2);
+            double[][] corners = Corners();
+            Store(corners, tris, 2);
             var p = new Vector3d(0.1, 0.2, 0.3) * scale;
             double sum = 0.5;
-            Assert.False(FastWindingLeafKernel.TrySum(lanes, 0, ref p, 2, ref sum));
+            Assert.False(FastWindingLeafKernel.TrySum(corners, 1, ref p, 2, ref sum));
             Assert.True(Same(sum, 0.5), "the sum is untouched where the kernel declines");
         }
 
@@ -127,20 +147,45 @@ namespace geometry3Sharp.Tests
         {
             if (FastWindingLeafKernel.Available == false)
                 return;
-            var lanes = new double[FastWindingLeafKernel.GroupSize];
+            double[][] corners = Corners();
             var tris = new[] { new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1) };
             double sum = 0;
             // the query on a corner of the triangle and all three corners at the query: a zero largest component
             var p = new Vector3d(1, 0, 0);
-            FastWindingLeafKernel.StoreGroup(lanes, 0, new[] { p, p, p }, 0, 1);
-            Assert.False(FastWindingLeafKernel.TrySum(lanes, 0, ref p, 1, ref sum));
+            Store(corners, new[] { p, p, p }, 1);
+            Assert.False(FastWindingLeafKernel.TrySum(corners, 1, ref p, 1, ref sum));
             var nan = new Vector3d(double.NaN, 0, 0);
-            FastWindingLeafKernel.StoreGroup(lanes, 0, new[] { nan, tris[1], tris[2] }, 0, 1);
+            Store(corners, new[] { nan, tris[1], tris[2] }, 1);
             var q = new Vector3d(0.2, 0.2, 0.2);
-            Assert.False(FastWindingLeafKernel.TrySum(lanes, 0, ref q, 1, ref sum));
+            Assert.False(FastWindingLeafKernel.TrySum(corners, 1, ref q, 1, ref sum));
             Assert.Equal(0, sum);
         }
 
+        // a leaf of more than four triangles whose first group the kernel sums and a later one declines (a corner so far away that TriSolidAngle rescales): the
+        // scalar loop goes on from that group and does not add the first one again
+        [Fact]
+        public void ALeafWithADeclinedLaterGroup_EqualsTheReferencePath()
+        {
+            int differ = 0;
+            for (int n = 5; n <= 12; ++n)
+                for (int far = 0; far < n; ++far) {
+                    var m = new DMesh3();
+                    int c = m.AppendVertex(Vector3d.Zero);
+                    var ring = new int[n];
+                    for (int i = 0; i < n; ++i)
+                        ring[i] = m.AppendVertex((i == far ? 1e31 : 1) * new Vector3d(Math.Cos(i), Math.Sin(i), 0.3 * i));
+                    for (int i = 0; i < n; ++i)
+                        m.AppendTriangle(c, ring[i], ring[(i + 1) % n]);
+                    var tree = new DMeshAABBTree3(m, false);
+                    tree.Build(DMeshAABBTree3.BuildStrategy.BottomUpFromOneRings);      // (one leaf per one-ring)
+                    var p = new Vector3d(0.1, 0.2, 0.05);
+                    double fast = tree.FastWindingNumber(p);
+                    tree.FastWindingForceScalar = true;
+                    if (Same(fast, tree.FastWindingNumber(p)) == false)
+                        differ++;
+                }
+            Assert.Equal(0, differ);
+        }
 #endif
 
         [Theory]

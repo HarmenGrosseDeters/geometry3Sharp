@@ -68,6 +68,6 @@ The sum is below `(90 + A + m) u S`. The code uses `1.2e-16 (200 + A + m)(S + 1)
 
 ## 5. Cost
 
-The arrays take about 270 bytes per box and 72 per triangle. They are built when a tree has been asked 32 times and once more per 1,024 triangles, so a tree that is asked rarely pays nothing. A change of the mesh or of `FWNBeta` builds them again.
+The corners of the triangles are stored once, in the order of the traversal; `FastWindingNumber` and the fast sum both read them. A box takes 56 bytes more for the fast sum, and 136 where it has an expansion: about 110 bytes per triangle, beside about 200 for the structure of `FastWindingNumber` itself. Each array is allocated once at its final size, because on a mesh of millions of triangles these arrays are larger than the mesh. They are built when a tree has been asked 32 times and once more per 1,024 triangles, so a tree that is asked rarely pays nothing. A change of the mesh or of `FWNBeta` builds them again.
 
 Several threads may ask at once. The arrays are built under a lock, and only after the timestamp of the expansions is that of the mesh, which `FastWindingNumber` writes last. Until then a query is answered by `FastWindingNumber`.
