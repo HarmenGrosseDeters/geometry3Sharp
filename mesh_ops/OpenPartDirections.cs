@@ -13,8 +13,8 @@ namespace gs
     ///  - it is closed or nearly closed: just inside its surface its own winding number is above 0.75 in size at most of the points looked at (as for MeshPostRepairCleanup's open bodies);
     ///  - at the same points the winding number of the other parts is within 0.25 of 0 (the part stands alone: an open one is turned if it is inside out) or of 1 (it lies in a solid and
     ///    stays: it can be the wall of a hollow).
-    /// What lies inside such an open part is turned or kept with it, so its hollows stay hollows; an open part in such a hollow that is inside out then is turned once more. Everything else follows the whole: sheets, pieces of a cracked shell, soups, parts whose
-    /// triangles disagree. So a mesh in which no clear part contradicts the whole is read exactly as by the whole alone.
+    /// What lies inside such an open part is turned or kept with it, so its hollows stay hollows; an open part in such a hollow that is inside out then is turned once more.
+    /// Everything else follows the whole: sheets, pieces of a cracked shell, soups, parts whose triangles disagree. So a mesh in which no clear part contradicts the whole is read exactly as by the whole alone.
     /// </summary>
     internal class OpenPartDirections
     {
@@ -129,17 +129,16 @@ namespace gs
             }
 
             var turn = new bool[n];
-            var decided = new bool[n];
             foreach (int i in order) {          // (a part after the one it lies in)
                 bool alone = outer[i] == i;
                 turn[i] = alone ? whole : turn[outer[i]];
                 if (sign[i] != 0) {
-                    // (parts that lie in this one are no surroundings of it; those decided already count as they will be)
+                    // (as given; parts that lie in this one are no surroundings of it)
                     Func<Vector3d, double> others = p => {
                         double w = rest != null ? rest.FastWindingNumber(p) : 0;
                         for (int j = 0; j < n; ++j)
                             if (j != i && sign[j] != 0 && outer[j] != i && boxes[j].Contains(p))
-                                w += (decided[j] && alone == false && turn[j] ? -1 : 1) * trees[j].FastWindingNumber(p);
+                                w += trees[j].FastWindingNumber(p);
                         return w;
                     };
                     double[] at = inside[i].Select(others).ToArray();
@@ -149,7 +148,6 @@ namespace gs
                     else if (alone == false && free && open[i] && sign[i] * (turn[i] ? -1 : 1) < 0)
                         turn[i] = !turn[i];
                 }
-                decided[i] = true;
             }
             var result = new List<int[]>();
             for (int i = 0; i < n; ++i)

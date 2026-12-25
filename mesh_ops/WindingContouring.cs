@@ -120,6 +120,7 @@ namespace gs
         /// components that are inside out for their nesting (eg a disjoint inverted part) on their own, then
         /// the whole if its signed volume with the open boundary loops capped is negative (InsideOutAsAWhole, #1994: the same in every frame and
         /// at every offset; before, the volume relative to the center, which for open parts is the flux through their holes and depends on the origin).
+        /// An open part that nearly closes and runs the other way than the whole, eg one of two bodies with a hole each, follows its own direction (OpenPartDirections, #3930).
         /// </summary>
         public static DMesh3 OrientedCopy(DMesh3 m)
         {
@@ -140,8 +141,8 @@ namespace gs
         }
 
         /// <summary>
-        /// OrientedCopy(m) using an optional per-Apply OrientationFlips cache. unchanged is true iff neither
-        /// OrientationFlips nor InsideOutAsAWhole reversed any triangle on the compacted copy.
+        /// OrientedCopy(m) using an optional per-Apply OrientationFlips cache. unchanged is true iff none of
+        /// OrientationFlips, InsideOutAsAWhole and OpenPartDirections reversed any triangle on the compacted copy.
         /// </summary>
         internal static DMesh3 OrientedCopy(DMesh3 m, MeshPostRepairCleanup.InvertedComponentsCache cache, out bool unchanged)
         {
