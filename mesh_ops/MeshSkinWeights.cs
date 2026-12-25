@@ -118,7 +118,7 @@ namespace g3
             }
             groupCount = names.Count;
 
-            DMesh3 body = ClosedMesh != null ? new DMesh3(ClosedMesh, true) : Solid();
+            DMesh3 body = ClosedMesh != null ? Used(ClosedMesh) : Solid();
             if (Cancelled) return Status.Cancelled;
             if (body == null || body.TriangleCount == 0 || !body.IsClosed()) return Status.NoClosedSurface;
             if (ClosedMesh != null && SignedVolume(body) < 0) body.ReverseOrientation(); // the inside is where the normals do not point
@@ -142,6 +142,14 @@ namespace g3
                     foreach (var t in area) if (!t.V0.IsFinite || !t.V1.IsFinite || !t.V2.IsFinite) return false;
             }
             return MeshRepairMetrics.TriangleBounds(Mesh).MaxDim > 0;
+        }
+
+        /// <summary>A copy without the vertices that no triangle uses: they are no part of the surface, but would be warmed and would count for its size.</summary>
+        static DMesh3 Used(DMesh3 mesh)
+        {
+            var copy = new DMesh3(mesh);
+            MeshEditor.RemoveUnusedVertices(copy);
+            return new DMesh3(copy, true);
         }
 
         static double SignedVolume(DMesh3 mesh)
@@ -287,11 +295,12 @@ namespace g3
             return result;
         }
 
-        /// <summary>Parts that see no bone (buttons, a badge) follow rigidly the place where they come nearest to a part that has weights, the smallest gap first.</summary>
+        /// <summary>Parts that see no bone (buttons, a badge) follow rigidly the place where they come nearest to a part that has weights, the smallest gap first.
+        /// The gap is measured from their vertices.</summary>
         static void Hang(DMesh3 body, List<int[]> cold, List<int[]> warm, double[][] weights)
         {
             if (cold.Count == 0) return;
-            var gap = new double[cold.Count]; var from = new int[cold.Count]; var done = new bool[cold.Count];
+            var gap = new double[cold.Count]; var from = new Index3i[cold.Count]; var place = new Vector3d[cold.Count]; var done = new bool[cold.Count];
             for (int c = 0; c < gap.Length; c++) gap[c] = double.MaxValue;
             Action<int[]> offer = (int[] triangles) => {
                 var part = new DSubmesh3(body, triangles);
@@ -303,7 +312,9 @@ namespace g3
                         int t = tree.FindNearestTriangle(body.GetVertex(v), out d, gap[c]);
                         if (t == DMesh3.InvalidID || Math.Sqrt(d) >= gap[c]) continue;
                         gap[c] = Math.Sqrt(d);
-                        from[c] = part.MapVertexToBaseMesh(part.SubMesh.GetTriangle(t).a);
+                        var x = part.SubMesh.GetTriangle(t);
+                        from[c] = new Index3i(part.MapVertexToBaseMesh(x.a), part.MapVertexToBaseMesh(x.b), part.MapVertexToBaseMesh(x.c));
+                        place[c] = MeshQueries.TriangleDistance(part.SubMesh, t, body.GetVertex(v)).TriangleBaryCoords;
                     }
                 });
             };
@@ -313,8 +324,11 @@ namespace g3
                 for (int i = 0; i < cold.Count; i++) if (!done[i] && (c < 0 || gap[i] < gap[c])) c = i;
                 done[c] = true;
                 var triangles = new HashSet<int>();
+                for (int b = 0; b < weights.Length; b++) {
+                    double w = place[c].x * weights[b][from[c].a] + place[c].y * weights[b][from[c].b] + place[c].z * weights[b][from[c].c];
+                    foreach (int v in cold[c]) weights[b][v] = w;
+                }
                 foreach (int v in cold[c]) {
-                    for (int b = 0; b < weights.Length; b++) weights[b][v] = weights[b][from[c]];
                     foreach (int t in body.VtxTrianglesItr(v)) triangles.Add(t);
                 }
                 if (step + 1 < cold.Count) offer(triangles.OrderBy(t => t).ToArray());
@@ -346,17 +360,38 @@ namespace g3
             var inside = new Dictionary<int, bool[]>();
             foreach (var piece in pieces) {
                 var tree = new DMeshAABBTree3(new DSubmesh3(Mesh, piece.Value).SubMesh, true);
-                var box = tree.Bounds;
                 var found = new bool[groupCount];
-                for (int b = 0; b < Bones.Count; b++)
-                    for (int k = 1; k < 8 && group[b] > 0 && !found[group[b]]; k++) {
-                        var p = Vector3d.Lerp(Bones[b].P0, Bones[b].P1, k / 8.0);
-                        if (box.Contains(p) && tree.FastWindingNumber(p) > 0.5) found[group[b]] = true;
-                    }
+                for (int b = 0; b < Bones.Count; b++) found[group[b]] = found[group[b]] || RunsThrough(Bones[b], tree);
                 if (found.Any(x => x)) { found[0] = true; inside[piece.Key] = found; }
             }
             foreach (int v in Mesh.VertexIndices()) inside.TryGetValue(find(v), out result[v]);
             return result;
+        }
+
+        /// <summary>
+        /// Is a good part of the bone inside this piece, or does it pass through it from one side to the other, however short the piece is (a cuff)? The end of
+        /// a bone that only reaches into the piece (the arm's into the trunk) is not enough.
+        /// </summary>
+        static bool RunsThrough(Segment3d bone, DMeshAABBTree3 piece)
+        {
+            var box = piece.Bounds;
+            // the winding number is negative in a piece that is inside out
+            Func<double, bool> inside = (double at) => { var p = Vector3d.Lerp(bone.P0, bone.P1, at); return box.Contains(p) && Math.Abs(piece.FastWindingNumber(p)) > 0.5; };
+            for (int k = 1; k < 8; k++) if (inside(k / 8.0)) return true;
+            if (inside(0) || inside(1)) return false;
+
+            var ray = new Ray3d(bone.P0, bone.Direction);
+            var part = new IntrLine3AxisAlignedBox3(new Line3d(bone.P0, bone.Direction), box);
+            if (!ray.Direction.IsNormalized || !part.Find()) return false;
+            // in between two places where it cuts the surface, or, in an open tube, where it comes into its box and leaves it
+            double length = bone.Length;
+            var cuts = new List<double> { MathUtil.Clamp(part.LineParam0 / length, 0, 1), MathUtil.Clamp(part.LineParam1 / length, 0, 1) };
+            var hits = new List<int>();
+            piece.FindAllHitTriangles(ray, hits, length);
+            foreach (int t in hits) cuts.Add(MeshQueries.TriangleIntersection(piece.Mesh, t, ray).RayParameter / length);
+            cuts.Sort();
+            for (int i = 1; i < cuts.Count; i++) if (inside(0.5 * (cuts[i - 1] + cuts[i]))) return true;
+            return false;
         }
 
         Status Carry(DMesh3 body, DMeshAABBTree3 tree, double[][] weights)
