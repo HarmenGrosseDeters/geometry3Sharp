@@ -44,7 +44,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void NothingIsDropped_WhereTheLensIsNotThin_OrACavity_OrAllowed()
         {
-            var notThin = new SolidBooleanPipeline(T.Inputs(T.Outside, T.NotThinLift), I);
+            var notThin = new SolidBooleanPipeline(T.Inputs(T.Outside, T.NotThinLift), I) { RepairOnRefusal = false };
             Assert.False(notThin.Compute());
             Assert.Empty(notThin.Report.DroppedInsideOutComponents);
             var cavity = new SolidBooleanPipeline(new List<DMesh3> { T.BoxWithLens(0.375, T.ThinLift), T.Other() }, I);
@@ -58,7 +58,7 @@ namespace geometry3Sharp.Tests
             Assert.Empty(nesting.Report.DroppedInsideOutComponents);
             var lens = new DMesh3();
             T.AddLens(lens, 0.75, 0.5, T.ThinLift);
-            var only = new SolidBooleanPipeline(new List<DMesh3> { lens, T.Other() }, I);
+            var only = new SolidBooleanPipeline(new List<DMesh3> { lens, T.Other() }, I) { RepairOnRefusal = false };
             Assert.False(only.Compute());
             Assert.Empty(only.Report.DroppedInsideOutComponents);
         }
@@ -124,7 +124,7 @@ namespace geometry3Sharp.Tests
             m.AppendTriangle(e2, d2, c2); m.AppendTriangle(e2, a2, d2);
             Assert.True(ExactMeshBoolean.IsWindingClosed(m));
             Assert.False(m.IsClosed());
-            var p = new SolidBooleanPipeline(new List<DMesh3> { m, T.Other() }, I);
+            var p = new SolidBooleanPipeline(new List<DMesh3> { m, T.Other() }, I) { RepairOnRefusal = false };
             // (as before the change: the boolean decides; here the lens's open parts make an inside-out cell)
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, p.Status);
@@ -174,7 +174,7 @@ namespace geometry3Sharp.Tests
             int v2 = sheet.AppendVertex(new Vector3d(50, 50, 0.25)), v3 = sheet.AppendVertex(new Vector3d(-50, 50, 0.25));
             sheet.AppendTriangle(v0, v1, v2); sheet.AppendTriangle(v0, v2, v3);
             var p = new SolidBooleanPipeline(new List<DMesh3> { a, sheet }, ExactMeshBoolean.Operations.Difference) {
-                InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet }
+                RepairOnRefusal = false, InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet }
             };
             Assert.False(p.Compute());
             Assert.Empty(p.Report.DroppedInsideOutComponents);

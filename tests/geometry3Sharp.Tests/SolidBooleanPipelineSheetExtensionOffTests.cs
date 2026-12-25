@@ -65,7 +65,7 @@ namespace geometry3Sharp.Tests
 
         static SolidBooleanPipeline Make(string name)
         {
-            Func<List<DMesh3>, SolidBooleanPipeline> p = m => new SolidBooleanPipeline(m, D);
+            Func<List<DMesh3>, SolidBooleanPipeline> p = m => new SolidBooleanPipeline(m, D) { RepairOnRefusal = false };
             switch (name) {
                 case "closed tool": return p(new List<DMesh3> { Cube(), SheetGeometry.Box(3, 3, 3, 12, 7, 7) });
                 case "flush rim": return p(new List<DMesh3> { SheetGeometry.Box(T, T, T, T + 10, T + 10, T + 5), FlushCutter() });

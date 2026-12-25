@@ -115,6 +115,130 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        static DMesh3 Square(double x0, double y0, double x1, double y1, double z, bool otherDiagonal = false)
+        {
+            var m = new DMesh3();
+            var v = new[] { new Vector3d(x0, y0, z), new Vector3d(x1, y0, z), new Vector3d(x1, y1, z), new Vector3d(x0, y1, z) };
+            foreach (Vector3d p in v)
+                m.AppendVertex(p);
+            int o = otherDiagonal ? 1 : 0;
+            m.AppendTriangle(o, o + 1, o + 2);
+            m.AppendTriangle(o, o + 2, (o + 3) % 4);
+            return m;
+        }
+        // a block of 2 x 2 x 2 with a pit of 1.4 x 1.4 x 1.8 from above
+        static DMesh3 Pit()
+        {
+            var cut = new ExactMeshBoolean(Box(0, 0, 0, 2, 2, 2), Box(0.3, 0.3, 0.2, 1.7, 1.7, 3), Ops.Difference);
+            Assert.True(cut.Compute(), cut.Error);
+            return cut.Result;
+        }
+
+        // a flat lid has no hull and its corners lie on the surface, but it closes off the pit: 3.528 of 5.472
+        [Theory]
+        [InlineData(0.3, 2.0, false)]
+        [InlineData(0.2, 2.0, true)]
+        [InlineData(0.25, 2.02, true)]
+        public void AFlatLidOverAPit_IsWorthThePit(double from, double z, bool bothSides)
+        {
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 lid = Square(from, from, 2 - from, 2 - from, z);
+                DMesh3 a = Invariance.Transformed(Join(Pit(), bothSides ? BothSides(lid) : lid), s), b = Invariance.Transformed(Box(20, 0, 0, 21, 1, 1), s);
+                SolidBooleanPipeline p = Run(a, b, Ops.Union, false);
+                Assert.True(p.Status == PS.Success, s.Name + Text(p));
+                Assert.InRange(p.Report.LeftOutVolumeShare, 0.6, 0.9);
+                Assert.True(p.Report.RepairVolumeNotConfirmed);
+                // (one that needs a repair is refused by the strict mode)
+                if (bothSides == false)
+                    Assert.True(Run(a, b, Ops.Union).Report.RepairResultRefused, s.Name);
+            }
+        }
+
+        // it counts where only the pit meets the other input: nothing is common, but all of it would be if the lid closed a solid. Beside the pit, in the height of its bottom, it does not
+        [Fact]
+        public void AFlatLidOverAPit_CountsInTheDepthOfThePit_NotBesideIt()
+        {
+            DMesh3 a = Join(Pit(), BothSides(Square(0.2, 0.2, 1.8, 1.8, 2)));
+            SolidBooleanPipeline p = Run(a, Box(0.5, 0.5, 0.5, 1.5, 1.5, 1), Ops.Intersection, false);
+            Assert.True(p.Status == PS.Success, Text(p));
+            Assert.Equal(double.PositiveInfinity, p.Report.LeftOutVolumeShare);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            p = Run(a, Box(1.9, 0.5, 0.5, 3, 1.5, 1), Ops.Intersection, false);
+            Assert.True(p.Status == PS.Success, Text(p));
+            Assert.Equal(0, p.Report.LeftOutVolumeShare);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a sheet that stands free, far from the surface, closes nothing off
+        [Fact]
+        public void AFlatSheetApart_IsWorthNothing()
+        {
+            SolidBooleanPipeline p = Run(Join(Box(0, 0, 0, 2, 2, 2), BothSides(Square(0.5, 0.5, 1.5, 1.5, 4))), Box(20, 0, 0, 21, 1, 1), Ops.Union, false);
+            Assert.Single(p.Report.LeftOutParts);
+            Assert.Equal(0, p.Report.LeftOutVolumeShare);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // two copies of a sheet the same way round cancel once the boolean has turned one, also where they have other triangles
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ASheetStoredTwiceTheSameWayRound_IsReported_WhereTheBooleanTurnsIt(bool otherTriangles)
+        {
+            // (turned by an angle, copies with other triangles are no longer flat on each other: that is a refusal, not a loss)
+            foreach (Similarity s in Similarity.All().Where(x => x.IsExact || !otherTriangles)) {
+                DMesh3 twice = Join(Square(0.2, 0.2, 1.8, 1.8, 2.05), Square(0.2, 0.2, 1.8, 1.8, 2.05, otherTriangles));
+                var p = new SolidBooleanPipeline(Invariance.Transformed(Join(Pit(), twice), s), Invariance.Transformed(Box(20, 0, 0, 21, 1, 1), s), Ops.Union) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
+                Assert.True(p.Compute(), s.Name + Text(p));
+                SolidBooleanLeftOutPart part = Assert.Single(p.Report.LeftOutParts);
+                Assert.Equal(4, part.Triangles);
+                Assert.True(p.Report.LeftOutVolumeShare > 0.6 && p.Report.RepairVolumeNotConfirmed, s.Name + p.Report.LeftOutVolumeShare);
+            }
+            // a body with a triangle turned, and a thin real plate, are not such a sheet
+            DMesh3 body = Pit(), plate = Box(4, 0, 0, 6, 2, 0.001);
+            body.ReverseTriOrientation(body.TriangleIndices().First());
+            plate.ReverseTriOrientation(plate.TriangleIndices().First());
+            var q = new SolidBooleanPipeline(Join(body, plate), Box(20, 0, 0, 21, 1, 1), Ops.Union) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
+            Assert.True(q.Compute(), Text(q));
+            Assert.Empty(q.Report.LeftOutParts);
+        }
+
+        // each input adds its part
+        [Fact]
+        public void TheSharesOfTwoInputs_AddUp()
+        {
+            DMesh3 a = Join(Block(), Corner(9, 0.8)), b = Join(Box(1, 1, 2, 3, 3, 6), Corner(12, 0.7));
+            double left(DMesh3 x, DMesh3 y) => Run(x, y, Ops.Union, false).Report.LeftOutVolumeShare;
+            double one = left(a, Box(1, 1, 2, 3, 3, 6)), other = left(Block(), b);
+            Assert.True(one > 0 && other > 0);
+            Near(one + other, left(a, b));
+        }
+
+        [Fact]
+        public void TheOpeningsOfTwoInputs_AddUp()
+        {
+            DMesh3 a = Only(Block(), n => n.z < 0.5), b = Only(Box(9, 0, 0, 13, 4, 4), n => n.x < 0.5);
+            double closed(DMesh3 x, DMesh3 y) => Run(x, y, Ops.Union).Report.ClosedOpeningVolumeShare;
+            double one = closed(a, Box(9, 0, 0, 13, 4, 4)), other = closed(Block(), b);
+            Assert.True(one > 0.1 && other > 0.1);
+            Near(one + other, closed(a, b));
+        }
+
+        [Fact]
+        public void WhatIsMissing_IsMeasuredAgainstTheKindOfCopy_AndSolidsAreLeftToTheCheckByPoints()
+        {
+            // the open side of a box 0.07 beside the copy, a hundredth of the diagonal: a grid or a wrap may put it there, an exact repair not
+            DMesh3 given = Only(Block(), n => n.z < 0.5), moved = Box(0, 0, 0, 4, 4, 3.93), side = Join(given, Only(Box(0, 0, 0, 4, 4, 4), n => n.z > 0.5));
+            Assert.Empty(SolidBooleanPipeline.CopyDifference.Find(side, moved, true, () => false).Parts);
+            Assert.NotEmpty(SolidBooleanPipeline.CopyDifference.Find(side, moved, false, () => false).Parts);
+            // a solid of the file that the copy lacks is named, but its worth is not guessed: the check of the result by points sees it. The same surface with both sides is a guess
+            SolidBooleanPipeline.CopyDifference d = SolidBooleanPipeline.CopyDifference.Find(Join(Block(), Box(9, 0, 0, 10, 1, 1)), Block(), false, () => false);
+            Assert.Single(d.Parts);
+            Assert.Equal(0, SolidBooleanPipeline.CopyDifference.VolumeIn(d.LeftOut, null, new List<SolidBooleanPipeline.Space>()));
+            d = SolidBooleanPipeline.CopyDifference.Find(Join(Block(), BothSides(Box(9, 0, 0, 10, 1, 1))), Block(), false, () => false);
+            Near(1, SolidBooleanPipeline.CopyDifference.VolumeIn(d.LeftOut, null, new List<SolidBooleanPipeline.Space>()));
+        }
+
         [Fact]
         public void PartsThatCancelInAnInputWithoutARepair_AreReported_AndMarked()
         {
@@ -206,6 +330,10 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Compute(), Text(p));
             Assert.Equal(2, p.Report.LeftOutParts.Count);
             Assert.InRange(p.Report.LeftOutVolumeShare, 0.0113, 0.0114);        // (2 sides of 2 x 2 x 1.001, 0.001 sqrt(2) away at the corner, of a result of 1)
+            // the box ends 0.0003 before the second layer, less than that one is away from the block: what it encloses with the block can reach the box
+            p.Inputs[1] = Box(-1, 3, 3, 2.0002, 5, 5);
+            Assert.True(p.Compute(), Text(p));
+            Assert.InRange(p.Report.LeftOutVolumeShare, 0.0113, 0.0114);
         }
 
         [Fact]
@@ -279,6 +407,26 @@ namespace geometry3Sharp.Tests
                     Assert.True(p.Report.LeftOutVolumeShare > 0);
                 }
             }
+        }
+
+        [Fact]
+        public void TheSolidOfAnInput_IsThatOfTheMeshAsGivenAndOfTheCopyInItsPlace()
+        {
+            AxisAlignedBox3d At(double x, double y, double z) => new AxisAlignedBox3d(new Vector3d(x, y, z), 1);
+            // a tub without its lid: only the copy shows that the box meets the solid where the lid belongs (its middle is just above)
+            DMesh3 closed = Box(0, 0, 0, 16, 16, 16), tub = Only(Box(0, 0, 0, 16, 16, 16), n => n.z < 0.5);
+            Assert.True(new SolidBooleanPipeline.Space(tub, null).IsOutside(At(8, 8, 16.9)));
+            Assert.False(new SolidBooleanPipeline.Space(tub, closed).IsOutside(At(8, 8, 16.9)));
+            Assert.True(new SolidBooleanPipeline.Space(tub, closed).IsOutside(At(8, 8, 17.1)));
+            Assert.False(new SolidBooleanPipeline.Space(null, closed).IsOutside(At(8, 8, 8)));
+            // a piece of two layers of which only one can meet the solid
+            var two = new SolidBooleanPipeline.CopyDifference.Reach { Box = new AxisAlignedBox3d(new Vector3d(15, 7, 7), new Vector3d(25, 9, 9)), Volume = 10, Layers = new List<SolidBooleanPipeline.CopyDifference.Reach> {
+                new SolidBooleanPipeline.CopyDifference.Reach { Box = At(16, 8, 8), Volume = 2 }, new SolidBooleanPipeline.CopyDifference.Reach { Box = At(24, 8, 8), Volume = 3 } } };
+            var reaches = new List<SolidBooleanPipeline.CopyDifference.Reach> { two };
+            var around = new AxisAlignedBox3d(Vector3d.Zero, 100);
+            Assert.Equal(5, SolidBooleanPipeline.CopyDifference.VolumeIn(reaches, around, new List<SolidBooleanPipeline.Space>()));
+            Assert.Equal(2, SolidBooleanPipeline.CopyDifference.VolumeIn(reaches, around, new List<SolidBooleanPipeline.Space> { new SolidBooleanPipeline.Space(closed, null) }));
+            Assert.Equal(0, SolidBooleanPipeline.CopyDifference.VolumeIn(reaches, around, new List<SolidBooleanPipeline.Space> { new SolidBooleanPipeline.Space(Box(50, 50, 50, 51, 51, 51), null) }));
         }
 
         // web pair 861: a sheet that is flat but for the last digits of a file with float coordinates, in the solid of the other input, and nothing else in common

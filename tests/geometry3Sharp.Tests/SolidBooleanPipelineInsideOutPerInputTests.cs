@@ -47,8 +47,16 @@ namespace geometry3Sharp.Tests
 
         static SolidBooleanPipeline Run(DMesh3 a, DMesh3 b)
         {
-            var p = new SolidBooleanPipeline(a, b, U);
+            // the rule itself, without the repair of a refused input (a real plate that is inside out is turned with it). What is dropped here is dropped by default too, with the same result
+            var p = new SolidBooleanPipeline(a, b, U) { RepairOnRefusal = false };
             p.Compute();
+            if (p.Status == SolidBooleanPipeline.PipelineStatus.Success) {
+                var byDefault = new SolidBooleanPipeline(a, b, U);
+                Assert.True(byDefault.Compute(), byDefault.Error);
+                Assert.Empty(byDefault.Report.TurnedInputs.Where(t => t.Parts > 0));
+                Assert.Equal(p.Report.DroppedInsideOutComponents.Count, byDefault.Report.DroppedInsideOutComponents.Count);
+                Assert.Equal("", Invariance.Difference(p.Result, byDefault.Result));
+            }
             return p;
         }
 
@@ -180,7 +188,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Compute_Twice_GivesTheSameDecision()
         {
-            var refused = new SolidBooleanPipeline(Box(Vector3d.Zero, new Vector3d(500, 500, 500)), BoxAndPlate(2000, 0.01), U);
+            var refused = new SolidBooleanPipeline(Box(Vector3d.Zero, new Vector3d(500, 500, 500)), BoxAndPlate(2000, 0.01), U) { RepairOnRefusal = false };
             for (int i = 0; i < 2; ++i) {
                 Assert.False(refused.Compute());
                 AssertRefused(refused, "run " + i);

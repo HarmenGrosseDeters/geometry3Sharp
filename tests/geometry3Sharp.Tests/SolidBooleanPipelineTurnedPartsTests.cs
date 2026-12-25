@@ -42,7 +42,7 @@ namespace geometry3Sharp.Tests
 
         static SolidBooleanPipeline Run(DMesh3 a, DMesh3 b, Ops op, bool repair)
         {
-            var p = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = repair };
+            var p = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = repair, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
             p.Compute();
             return p;
         }
@@ -218,10 +218,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheCallersChoice_GoesFirst()
         {
-            var given = new SolidBooleanPipeline(BodyWithFoot(true), Tool(), Ops.Union) { RepairOnRefusal = true, AllowInsideOutInputs = true };
+            var given = new SolidBooleanPipeline(BodyWithFoot(true), Tool(), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, AllowInsideOutInputs = true };
             given.Compute();
             Assert.Empty(given.Report.TurnedInputs);
-            var nesting = new SolidBooleanPipeline(BodyWithFoot(true), Tool(), Ops.Union) { RepairOnRefusal = true, Orientation = ExactMeshBoolean.OrientationModes.ByNesting };
+            var nesting = new SolidBooleanPipeline(BodyWithFoot(true), Tool(), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, Orientation = ExactMeshBoolean.OrientationModes.ByNesting };
             nesting.Compute();
             Assert.Empty(nesting.Report.TurnedInputs);
         }
@@ -242,7 +242,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 a = BodyWithFoot(true), b = Tool();
             var cache = new SolidBooleanRepairCache();
-            var p = new SolidBooleanPipeline(a, b, Ops.Union) { RepairOnRefusal = true, RepairOnRefusalCache = cache };
+            var p = new SolidBooleanPipeline(a, b, Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RepairOnRefusalCache = cache };
             for (int round = 0; round < 2; ++round)
                 foreach (Ops op in AllOps) {
                     p.Operation = op;
@@ -295,7 +295,7 @@ namespace geometry3Sharp.Tests
             Assert.Null(Turned.Find(Join(body, deep, Reversed(Box(6, 0, 0, 7, 1, 1))), out _, out int unclear, out int between));
             Assert.Equal((1, 1), (unclear, between));
             // the mark also comes from the cache, and not without the option
-            var cached = new SolidBooleanPipeline(Join(body, deep), Box(50, 50, 50, 51, 51, 51), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalCache = new SolidBooleanRepairCache() };
+            var cached = new SolidBooleanPipeline(Join(body, deep), Box(50, 50, 50, 51, 51, 51), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RepairOnRefusalCache = new SolidBooleanRepairCache() };
             for (int round = 0; round < 2; ++round) {
                 cached.Compute();
                 Assert.True(cached.Report.RepairVolumeNotConfirmed);
@@ -359,7 +359,7 @@ namespace geometry3Sharp.Tests
             Assert.Null(Turned.Find(Join(body, shell), out _, out int unclear, out int between));
             Assert.Equal((1, 1), (unclear, between));
             AssertVolume(64 + 26, true, Join(body, shell));
-            var cached = new SolidBooleanPipeline(Join(body, shell), Box(50, 50, 50, 51, 51, 51), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalCache = new SolidBooleanRepairCache() };
+            var cached = new SolidBooleanPipeline(Join(body, shell), Box(50, 50, 50, 51, 51, 51), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RepairOnRefusalCache = new SolidBooleanRepairCache() };
             for (int round = 0; round < 2; ++round) {
                 cached.Compute();
                 Assert.NotEmpty(cached.Report.RepairedInputs);
@@ -412,7 +412,7 @@ namespace geometry3Sharp.Tests
         {
             // two hollow spaces that cross. The triangles by which the boolean counts inside-out parts are not where they do, so it does not refuse, and no repair compares the result
             DMesh3 file = Join(Box(0, 0, 0, 4, 4, 4), Reversed(Box(0.75, 1, 0.5, 2, 2, 2)), Reversed(Box(1, 0.75, 0.75, 1.75, 1.75, 1.5)));
-            var p = new SolidBooleanPipeline(file, Box(50, 50, 50, 51, 51, 51), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalCache = new SolidBooleanRepairCache() };
+            var p = new SolidBooleanPipeline(file, Box(50, 50, 50, 51, 51, 51), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RepairOnRefusalCache = new SolidBooleanRepairCache() };
             for (int round = 0; round < 2; ++round) {
                 p.Compute();
                 AssertSolid(p, 64 - 1.875 - 0.5625 + 0.421875 + 1, 1e-12);

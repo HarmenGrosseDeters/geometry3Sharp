@@ -927,7 +927,7 @@ namespace gs
         [Flags]
         public enum AutomaticStepModes
         {
-            /// <summary> no automatic step </summary>
+            /// <summary> no automatic step on a grid (the repair of refused inputs has a switch of its own, RepairOnRefusal) </summary>
             None = 0,
             /// <summary>
             /// everything: a run that fails with RoundingNotClean or the sheet refusal RimInsideWorkpiece (of a sheet that the pipeline routed or
@@ -1458,6 +1458,7 @@ namespace gs
         /// (when <see cref="InputRepair"/> != <c>ThickenOpenSheet</c>) follow <see cref="Compute"/>'s automatic sheet route instead of
         /// failing with <see cref="PipelineStatus.OpenInput"/> and emit an advisory <c>set_input_role_sheet</c> remediation.
         /// Solids stored with both sides of every triangle are diagnosed as <see cref="DoubledPartsMode"/> reads them.
+        /// It judges the inputs as given: where it returns false, <see cref="Compute"/> can still answer with repaired copies (<see cref="RepairOnRefusal"/>, on by default).
         /// Does not run <see cref="ExactMeshBoolean"/>'s per-cell winding check or sheet-rim test.
         /// </summary>
         public bool Diagnose()
