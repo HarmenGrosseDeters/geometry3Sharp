@@ -118,6 +118,7 @@ namespace geometry3Sharp.Tests
         {
             Assert.True(new Vector3d(1e-6, 0, 0).UnitCross(new Vector3d(1e-6, 1e-18, 0)).Distance(new Vector3d(0, 0, 1)) < 1e-15);
             Assert.True(new Vector3d(1e10, 0, 0).UnitCross(new Vector3d(1e10, 1e-7, 0)).Distance(new Vector3d(0, 0, 1)) < 1e-15);
+            Assert.True(new Vector3d(100, 0, 0).UnitCross(new Vector3d(100, 5e-18, 0)).Distance(new Vector3d(0, 0, 1)) < 1e-15);
             Assert.Equal(Vector3d.Zero, new Vector3d(1, 0, 0).UnitCross(new Vector3d(1, 1e-16, 0)));
         }
 
@@ -132,7 +133,7 @@ namespace geometry3Sharp.Tests
                 double size = Math.Pow(10, 7 * random.NextDouble()), step = Math.Pow(10, -6 * random.NextDouble());
                 p = size * RandomDirection(random);
                 d = step * RandomDirection(random);
-                double t = 4 * random.NextDouble() - 2;
+                double t = Math.Pow(10, 4 * random.NextDouble() - 2) * (i % 2 == 0 ? 1 : -1);
                 Assert.Equal(Vector3d.Zero, new Plane3d(p, p + d, p + t * d).Normal);
                 // (the same points with the third one well beside the line)
                 Vector3d side = d.UnitCross(RandomDirection(random)) * (1e-14 * size + 1e-10 * step);
