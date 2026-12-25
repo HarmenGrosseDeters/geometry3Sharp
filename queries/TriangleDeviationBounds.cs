@@ -1102,6 +1102,7 @@ namespace g3
         /// </summary>
         internal bool CoveredByFlatRegion(DMeshAABBTree3 spatial, Vector3d a, Vector3d b, Vector3d c, double eps, int maxDepth, QueryCache cache)
         {
+            if (cache != null && (cache.MaxDist != eps || cache.Tree != spatial)) cache = null;
             double rest = subdivision_rest(a, b, c, maxDepth);
             if (!(rest < eps))
                 return false;
@@ -1370,10 +1371,11 @@ namespace g3
             double a2 = a * a, b2 = b * b, c2 = c * c, l2 = l * l;
             bool acute = (a2 + b2 + c2 - l2) > l2;
             if (acute) {
-                double s = 0.5 * (a + b + c);
-                double area2 = s * (s - a) * (s - b) * (s - c);
-                if (area2 > 0) {
-                    double R = a * b * c / (4 * Math.Sqrt(area2));
+                // (Kahan's form of Heron's formula, with the sides in falling order: the plain one loses a needle's area to rounding)
+                double mid = Math.Max(Math.Min(a, b), Math.Min(Math.Max(a, b), c)), s = Math.Min(a, Math.Min(b, c));
+                double area16 = (l + (mid + s)) * (s - (l - mid)) * (s + (l - mid)) * (l + (mid - s));
+                if (area16 > 0) {
+                    double R = a * b * c / Math.Sqrt(area16);
                     return Math.Max(R, 0.5 * l);
                 }
             }

@@ -382,6 +382,7 @@ namespace g3
             // [RMS] tried picking a or b here, but something weird happens, where
             //   eg cylinder cap will entirely erode away. Somehow edge lengths stay below threshold??
             if (AllowCollapseFixedVertsWithSameSetID
+                    && ca.Fixed && cb.Fixed
                     && ca.FixedSetID >= 0
                     && ca.FixedSetID == cb.FixedSetID) {
                 return true;
