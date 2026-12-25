@@ -7,8 +7,8 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The cleanup and the smoothing around the loop can move another boundary of the mesh, eg the other end of a short
-    /// tube. No result of the wall remesh is accepted then, so the straight closure is tried before it (#3455).
+    /// The remesh of the new wall leaves the other boundaries of the mesh alone, eg the other end of a short tube (the
+    /// cleanup around the loop moved them, #3455). Where it can give nothing, the straight closure is tried before it.
     /// </summary>
     public class MeshLoopClosureMovedBoundaryTests
     {
@@ -73,20 +73,32 @@ namespace geometry3Sharp.Tests
                 }
             }
 
-            // the cleanup leaves the other end alone here; the smoothing after the passes would move it. With the passes this
-            // took 6 s
-            [Fact]
-            public void TallerTube_SmoothingWouldMoveTheOtherEnd_NoRemesh()
-            {
-                DMesh3 m = Tube(100, 100, Similarity.Identity, 8, 6), straight = new DMesh3(m);
-                MeshLoopClosure close = Closure(m, 5, 1, Similarity.Identity);
-                var clock = Stopwatch.StartNew();
-                Assert.True(close.Close());
-                Assert.True(clock.Elapsed.TotalSeconds < 1.5, $"{clock.Elapsed.TotalSeconds} s");
-                Assert.Equal(MeshLoopClosure.UnusedLength.RemeshRejected, close.TargetEdgeLenUnused);
-                Assert.True(Closure(straight, 5, 1, Similarity.Identity).CloseStraight());
-                Assert.Equal("", Invariance.Difference(straight, m));
-            }
+        }
+
+        // the smoothing after the passes moved the other end, so the length was not used
+        [Fact]
+        public void TallerTube_GetsTheEdgeLength_AndKeepsTheOtherEnd()
+        {
+            DMesh3 m = Tube(100, 100, Similarity.Identity, 8, 6), before = new DMesh3(m);
+            MeshLoopClosure close = Closure(m, 5, 4, Similarity.Identity);
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+            Assert.InRange(m.EdgeIndices().Where(e => m.GetEdgePoint(e, 0).y < 0).Max(e => m.GetEdgePoint(e, 0).Distance(m.GetEdgePoint(e, 1))), 4, 16);
+            int[] end = Assert.Single(new MeshBoundaryLoops(m).Loops).Vertices;
+            Assert.Equal(Enumerable.Range(48, 8), end.OrderBy(v => v));
+            Assert.All(end, v => Assert.Equal(before.GetVertex(v), m.GetVertex(v)));
+        }
+
+        // the sides of a narrow opening cross where the remesh moves edges of this length: the straight wall, and Close says so
+        [Fact]
+        public void NarrowOpening_StraightWall_IsReported()
+        {
+            DMesh3 m = Tube(100, 0.2, Similarity.Identity), straight = new DMesh3(m);
+            MeshLoopClosure close = Closure(m, 10, 1, Similarity.Identity);
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.RemeshRejected, close.TargetEdgeLenUnused);
+            Assert.True(Closure(straight, 10, 1, Similarity.Identity).CloseStraight());
+            Assert.Equal("", Invariance.Difference(straight, m));
         }
 
         // a wall vertex that only lies where the corner of another part is may move: the remesh is accepted as before

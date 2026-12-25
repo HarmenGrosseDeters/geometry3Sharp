@@ -5,8 +5,10 @@ using System.Diagnostics;
 namespace g3
 {
     /// <summary>
-    /// Extrudes a boundary loop to a plane and closes it. Where the remeshed wall cannot be used, the wall is built
-    /// straight in one row and a set TargetEdgeLen has no effect; TargetEdgeLenUnused then says why.
+    /// Extrudes a boundary loop to a plane and closes it. The mesh itself stays as it is, except that long edges of the
+    /// loop are split; only the new wall and cap are remeshed, and the cap has the outline of the opening. Where the
+    /// remeshed wall cannot be used, the wall is built straight in one row and a set TargetEdgeLen has no effect;
+    /// TargetEdgeLenUnused then says why.
     /// </summary>
     public class MeshLoopClosure
     {
@@ -14,9 +16,12 @@ namespace g3
         {
             /// <summary>No TargetEdgeLen was set, it was applied, or there is no new wall</summary>
             None,
-            /// <summary>The remesh next to the loop replaced every edge of the loop</summary>
+            /// <summary>No longer used: the mesh next to the loop is not remeshed</summary>
             LoopNotKept,
-            /// <summary>The remeshed wall did not pass the check</summary>
+            /// <summary>
+            /// The remeshed wall did not pass the check, or was not tried: it would have more than about 500000
+            /// triangles, or the opening is far narrower than the length
+            /// </summary>
             RemeshRejected
         }
 
@@ -67,8 +72,7 @@ namespace g3
         /// </summary>
         public virtual bool Close()
         {
-            if (!close_flat(false))
-                return false;
+            close_flat();
             if (refused_input == null)
                 return true;
             Mesh.Copy(refused_input);
@@ -83,6 +87,7 @@ namespace g3
         // TargetEdgeLen set by the caller always remeshes
         const double LongWall = 512;
         const int LargeWallRows = 32, LargeWallTriangles = 20000, MaxWallTriangles = 500000;
+        const double NarrowOpening = 0.1;   // mean width in edge lengths
         const double MinCapShare = 0.999;   // of the area of the opening, seen along the normal of the plane
         const double MaxCapPoints = 100000, MaxCapTests = 2e7;     // inner cap points; and times outline points
 
@@ -91,13 +96,10 @@ namespace g3
         /// </summary>
         public void Close_Flat()
         {
-            if (!close_flat(true))
-                throw new ArgumentOutOfRangeException(nameof(InitialBorderLoop),
-                    "no edge of the loop survives the remesh, and closing the loop straight gives no clean result");
+            close_flat();
         }
 
-        // false: no result at all, the mesh is unchanged. keepRefused: a result that Close refuses is wanted
-        bool close_flat(bool keepRefused)
+        void close_flat()
         {
             refused_input = null;
             TargetEdgeLenUnused = UnusedLength.None;
@@ -105,8 +107,6 @@ namespace g3
             MeshQueries.EdgeLengthStats(Mesh, out minlen, out maxlen, out avglen, 1000);
             double target_edge_len = (TargetEdgeLen <= 0) ? avglen : TargetEdgeLen;
 
-            // massage around boundary loop
-            List<int> refinedBorderEdges;
             // the remesh below halves the edges of the wall over and over: time and the triangle count in between grow
             // much faster than its length (minutes for a distant plane)
             double length = 0;
@@ -118,30 +118,19 @@ namespace g3
             bool graded = triangles <= MaxWallTriangles;
             if (TargetEdgeLen <= 0 && (large || length > LongWall * target_edge_len)
                 && CloseStraight(graded ? (int)rows : 1, graded ? 2 * target_edge_len : 0))
-                return true;
-
-            DMesh3 before = new DMesh3(Mesh);
-            cleanup_boundary(Mesh, InitialBorderLoop, avglen, out refinedBorderEdges, 3);
-
-            // on a coarse mesh the remesh above can replace every edge of the loop, which used to throw here. Then
-            // close the given loop on the unchanged mesh without remeshing or smoothing; if that does not give a clean
-            // result, the mesh stays as it was
-            if (refinedBorderEdges.Count == 0) {
-                Mesh.Copy(before);
-                if (!CloseStraight())
-                    return false;
-                note_unused(UnusedLength.LoopNotKept);
-                return true;
+                return;
+            if (remesh_is_hopeless(target_edge_len) && CloseStraight()) {
+                note_unused(UnusedLength.RemeshRejected);
+                return;
             }
 
-            // once more with the loop as it is: the remesh above cuts its corners
-            Mesh.Copy(before);
-            cleanup_boundary(Mesh, InitialBorderLoop, avglen, out refinedBorderEdges, 3, true);
+            DMesh3 before = new DMesh3(Mesh);
 
-            // find new border loop. try to find new loop containing edges from loop we refined in cleanup_boundary,
-            // if that fails just use largest loop.
+            split_long_edges(2 * target_edge_len);
+
+            // the loop as the boundary of the mesh runs
             MeshBoundaryLoops loops = new MeshBoundaryLoops(Mesh);
-            int iloop = loops.FindLoopContainingEdge(refinedBorderEdges[0]);
+            int iloop = loops.FindLoopContainingEdge(InitialBorderLoop.Edges[0]);
             if (iloop == -1)
                 iloop = loops.MaxVerticesLoopIndex;
             EdgeLoop fill_loop = loops.Loops[iloop];
@@ -157,8 +146,8 @@ namespace g3
             //}
             //Frame3f plane = new Frame3f((Vector3f)topPt);
 
-            // extrude loop to this plane, in rows of about the longest edge the remesh leaves (one row for a distant plane would be
-            // halved over and over, which took half a minute for 100 rows)
+            // extrude loop to this plane, in rows of about the longest edge the remesh leaves (one row for a distant plane
+            // would be halved over and over, which took half a minute for 100 rows)
             double most = Math.Max(1, MaxWallTriangles / (2 * fill_loop.Vertices.Length));
             extrude_wall(rows > 1 ? (int)Math.Min(rows, most) : 1, fill_loop, extrude_group, out EdgeLoop top, out int[] wall);
 
@@ -178,14 +167,9 @@ namespace g3
 
             Debug.Assert(Mesh.CheckValidity());
 
-            // make selection for remesh region
-            MeshFaceSelection remesh_roi = new MeshFaceSelection(Mesh);
-            remesh_roi.Select(wall);
-            remesh_roi.Select(cap);
-            remesh_roi.ExpandToOneRingNeighbours();
-            remesh_roi.ExpandToOneRingNeighbours();
-            remesh_roi.LocalOptimize(true, true);
-            int[] new_roi = remesh_roi.ToArray();
+            // only the new part is remeshed, the mesh stays as it is
+            List<int> new_roi = new List<int>(wall);
+            new_roi.AddRange(cap);
 
             FaceGroupUtil.SetGroupToGroup(Mesh, extrude_group, (ExtrudeGroup == -1) ? 0 : ExtrudeGroup);
 
@@ -193,62 +177,37 @@ namespace g3
              *     - the outline of the cap stays as it is: the cap keeps the size and shape of the opening
              */
 
-            RegionRemesher r = new RegionRemesher(Mesh, new_roi);
+            RegionRemesher r = new RegionRemesher(Mesh, new_roi.ToArray());
 
             int[] top_loop = (int[])top.Vertices.Clone();
             r.Region.MapVerticesToSubmesh(top_loop);
             int[] top_edges = new int[top_loop.Length];
             for (int i = 0; i < top_loop.Length; ++i)
                 top_edges[i] = r.Mesh.FindEdge(top_loop[i], top_loop[(i + 1) % top_loop.Length]);
-            keep_edges(r.Constraints, r.Mesh, top_edges);
-            // the wall begins where the opening was, so its group does not mix with the one of the mesh
-            int[] join = (int[])fill_loop.Vertices.Clone();
-            r.Region.MapVerticesToSubmesh(join);
-            MeshConstraintUtil.ConstrainVtxLoopTo(r.Constraints, r.Mesh, join, new DCurveProjectionTarget(MeshUtil.ExtractLoopV(Mesh, fill_loop.Vertices), true));
+            MeshConstraintUtil.FixEdges(r.Constraints, r.Mesh, top_edges);
 
             DMeshAABBTree3 spatial = new DMeshAABBTree3(Mesh);
             spatial.Build();
             MeshProjectionTarget target = new MeshProjectionTarget(Mesh, spatial);
             r.SetProjectionTarget(target);
 
-            // The smoothing around the region after the passes can move another boundary next to it, eg the other end
-            // of a short tube (the cleanup above can too). IsAcceptable then refuses whatever the passes give, which can
-            // take minutes: the straight closure is taken at once if it is clean. Else Close can stop here, and only
-            // Close_Flat needs the passes
-            if (moves_other_boundary(r.Region, before)) {
-                if (close_straight_instead(before))
-                    return true;
-                if (!keepRefused) {
-                    Mesh.Copy(before);
-                    return false;
-                }
-            }
+            r.Precompute();
+            r.EnableFlips = r.EnableSplits = r.EnableCollapses = true;
+            r.MinEdgeLength = target_edge_len;
+            r.MaxEdgeLength = 2 * target_edge_len;
+            r.EnableSmoothing = true;
+            r.SmoothSpeedT = 1.0f;
+            for (int k = 0; k < 40; ++k)
+                r.BasicRemeshPass();
+            r.SmoothSpeedT = 0.25f;
+            for (int k = 0; k < 10; ++k)
+                r.BasicRemeshPass();
+            Debug.Assert(Mesh.CheckValidity());
 
-            bool bRemesh = true;
-            if (bRemesh) {
-                r.Precompute();
-                r.EnableFlips = r.EnableSplits = r.EnableCollapses = true;
-                r.MinEdgeLength = target_edge_len;
-                r.MaxEdgeLength = 2 * target_edge_len;
-                r.EnableSmoothing = true;
-                r.SmoothSpeedT = 1.0f;
-                for (int k = 0; k < 40; ++k)
-                    r.BasicRemeshPass();
-                r.SetProjectionTarget(null);
-                r.SmoothSpeedT = 0.25f;
-                for (int k = 0; k < 10; ++k)
-                    r.BasicRemeshPass();
-                Debug.Assert(Mesh.CheckValidity());
+            r.BackPropropagate();
 
-                r.BackPropropagate();
-            }
-
-            // smooth around the join region to clean up ugliness
-            smooth_join(Mesh, r.Region.BaseBorderV, tolerance(before));
-
-            // on a coarse mesh the remeshing and smoothing above can shrink or move other boundaries, pull the new
-            // part away from the plane or fold it, and still finish. Then take the straight closure if it is clean,
-            // else keep this result, which Close refuses
+            // where another part of the mesh is in the way, or the outline of the cap crosses itself, the new part is not
+            // clean. Then take the straight closure if it is clean, else keep this result, which Close refuses
             if (!IsAcceptable(before)) {
                 DMesh3 remeshed = new DMesh3(Mesh);
                 Mesh.Copy(before);
@@ -258,62 +217,46 @@ namespace g3
                 } else
                     note_unused(UnusedLength.RemeshRejected);
             }
-            return true;
         }
 
 
 
-        // on a copy, so that the mesh is unchanged if the straight closure gives nothing
-        bool close_straight_instead(DMesh3 before)
+        // too many triangles, or an opening so narrow that the two sides of the wall cross where edges of this length are moved
+        bool remesh_is_hopeless(double edge_length)
         {
-            var trial = new MeshLoopClosure(new DMesh3(before), InitialBorderLoop) {
-                FlatClosePlane = FlatClosePlane, ExtrudeGroup = ExtrudeGroup, FillGroup = FillGroup
-            };
-            if (!trial.CloseStraight())
-                return false;
-            Mesh.Copy(trial.Mesh);
-            note_unused(UnusedLength.RemeshRejected);
-            return true;
+            Vector3d normal = FlatClosePlane.GetAxis(1), opening = Vector3d.Zero;
+            normal.Normalize();
+            double around = 0, wall = 0;
+            int[] v = InitialBorderLoop.Vertices;
+            Vector3d first = project_to_plane(Mesh.GetVertex(v[0]));
+            for (int i = 0; i < v.Length; ++i) {
+                Vector3d p = Mesh.GetVertex(v[i]), a = project_to_plane(p), b = project_to_plane(Mesh.GetVertex(v[(i + 1) % v.Length]));
+                around += a.Distance(b);
+                wall += a.Distance(b) * p.Distance(a);
+                opening += (a - first).Cross(b - first) / 2;
+            }
+            double area = Math.Abs(opening.Dot(normal));
+            // equilateral triangles with edges in the middle of the range the remesh leaves
+            double triangle = Math.Sqrt(3) / 4 * 2.25 * edge_length * edge_length;
+            return (wall + area) / triangle > MaxWallTriangles || 2 * area < NarrowOpening * edge_length * around;
         }
 
-        // Whether a boundary other than the loop to close is already gone, or will be moved by the smoothing after the
-        // remesh: only boundary vertices outside the remeshed region, which the passes do not touch. A vertex that only
-        // lies in the same place as one may move
-        bool moves_other_boundary(DSubmesh3 region, DMesh3 before)
+
+
+        // halve the edges of the loop until they are no longer than this: the shape of the mesh stays, and the wall can begin with
+        // edges of the wanted length
+        void split_long_edges(double max_length)
         {
-            HashSet<int> closed = new HashSet<int>(InitialBorderLoop.Edges);
-            HashSet<Vector3d> positions = new HashSet<Vector3d>();
-            foreach (int eid in before.BoundaryEdgeIndices()) {
-                if (closed.Contains(eid))
-                    continue;
-                Index2i ev = before.GetEdgeV(eid);
-                positions.Add(before.GetVertex(ev.a));
-                positions.Add(before.GetVertex(ev.b));
+            var edges = new Queue<int>(InitialBorderLoop.Edges);
+            for (int left = MaxWallTriangles; edges.Count > 0 && left > 0; ) {
+                int eid = edges.Dequeue();
+                if (Mesh.GetEdgePoint(eid, 0).Distance(Mesh.GetEdgePoint(eid, 1)) > max_length
+                    && Mesh.SplitEdge(eid, out DMesh3.EdgeSplitInfo split) == MeshResult.Ok) {
+                    edges.Enqueue(eid);
+                    edges.Enqueue(split.eNewBN);
+                    --left;
+                }
             }
-            if (positions.Count == 0)
-                return false;
-
-            List<int> outside = new List<int>();
-            HashSet<Vector3d> missing = new HashSet<Vector3d>(positions);
-            foreach (int vid in Mesh.VertexIndices()) {
-                Vector3d v = Mesh.GetVertex(vid);
-                missing.Remove(v);
-                if (positions.Contains(v) && !region.BaseSubmeshV[vid] && Mesh.IsBoundaryVertex(vid))
-                    outside.Add(vid);
-            }
-            if (missing.Count > 0)
-                return true;
-            if (outside.Count == 0)
-                return false;
-
-            DMesh3 smoothed = new DMesh3(Mesh);
-            double eps = tolerance(before);     // above rounding; a rim the smoothing moves goes much farther, so uncritical
-            smooth_join(smoothed, region.BaseBorderV, eps);
-            foreach (int vid in outside) {
-                if (smoothed.GetVertex(vid).Distance(Mesh.GetVertex(vid)) > eps)
-                    return true;
-            }
-            return false;
         }
 
         void note_unused(UnusedLength why)
@@ -323,8 +266,8 @@ namespace g3
         }
 
 
-        // true when every boundary other than the closed loop is as in 'before', the plane has a cap of the size of the opening, and no
-        // triangle that was added or moved is degenerate or crosses another one
+        // true when every boundary other than the closed loop is as in 'before', the plane has a cap of the size of the
+        // opening, and no triangle that was added or moved is degenerate or crosses another one
         internal bool IsAcceptable(DMesh3 before)
         {
             HashSet<int> closed = new HashSet<int>(InitialBorderLoop.Edges);
@@ -662,17 +605,6 @@ namespace g3
         // local mesh smooth applied to all vertices in N-rings around input list
         public static void smooth_region(DMesh3 mesh, IEnumerable<int> vertices, int nRings)
         {
-            smooth_region(mesh, vertices, nRings, null);
-        }
-
-        // the cap stays in its plane, also where the wall is so short that the smoothed region reaches it
-        void smooth_join(DMesh3 mesh, IEnumerable<int> vertices, double eps)
-        {
-            smooth_region(mesh, vertices, 3, vid => mesh.GetVertex(vid).Distance(project_to_plane(mesh.GetVertex(vid))) <= eps);
-        }
-
-        static void smooth_region(DMesh3 mesh, IEnumerable<int> vertices, int nRings, Func<int, bool> keep)
-        {
             MeshFaceSelection roi_t = new MeshFaceSelection(mesh);
             roi_t.SelectVertexOneRings(vertices);
             for (int i = 0; i < nRings; ++i)
@@ -682,10 +614,7 @@ namespace g3
             MeshVertexSelection roi_v = new MeshVertexSelection(mesh);
             roi_v.SelectTriangleVertices(roi_t.ToArray());
 
-            int[] moved = roi_v.ToArray();
-            if (keep != null)
-                moved = Array.FindAll(moved, vid => !keep(vid));
-            MeshIterativeSmooth mesh_smooth = new MeshIterativeSmooth(mesh, moved, true);
+            MeshIterativeSmooth mesh_smooth = new MeshIterativeSmooth(mesh, roi_v.ToArray(), true);
             mesh_smooth.Alpha = 0.2f;
             mesh_smooth.Rounds = 10;
             mesh_smooth.Smooth();
@@ -727,12 +656,6 @@ namespace g3
         // [TODO] use geodesic distance instead of fixed # of rings?
         public static void cleanup_boundary(DMesh3 mesh, EdgeLoop loop, double target_edge_len, out List<int> result_edges, int nRings = 3)
         {
-            cleanup_boundary(mesh, loop, target_edge_len, out result_edges, nRings, false);
-        }
-
-        // keepLoop: the loop keeps its shape, its edges are only split
-        static void cleanup_boundary(DMesh3 mesh, EdgeLoop loop, double target_edge_len, out List<int> result_edges, int nRings, bool keepLoop)
-        {
             Debug.Assert(loop.IsBoundaryLoop());
 
             MeshFaceSelection roi = new MeshFaceSelection(mesh);
@@ -742,18 +665,13 @@ namespace g3
                 roi.ExpandToOneRingNeighbours();
             roi.LocalOptimize(true, true);
 
-            RegionRemesher r = new RegionRemesher(mesh, roi.ToArray());
-            if (!keepLoop)
-                r.MinTriangleQuality = 0;
+            RegionRemesher r = new RegionRemesher(mesh, roi.ToArray()) { MinTriangleQuality = 0 };
 
             // tag the input loop edges in the remesher, so that we can find this loop afterwards
             int[] init_loop_edges = new int[loop.EdgeCount];
             Array.Copy(loop.Edges, init_loop_edges, loop.EdgeCount);
             r.Region.MapEdgesToSubmesh(init_loop_edges);
-            if (keepLoop)
-                keep_edges(r.Constraints, r.Mesh, init_loop_edges);
-            else
-                MeshConstraintUtil.AddTrackedEdges(r.Constraints, init_loop_edges, 100);
+            MeshConstraintUtil.AddTrackedEdges(r.Constraints, init_loop_edges, 100);
             //foreach (int eid in init_loop_edges)
             //    Debug.Assert(r.Region.SubMesh.IsBoundaryEdge(eid));
 
@@ -778,19 +696,6 @@ namespace g3
             result_edges = MeshIndexUtil.MapEdgesViaVertexMap(r.ReinsertSubToBaseMapV, r.Region.SubMesh, r.BaseMesh, new_loop_edges);
             //foreach (int eid in result_edges)
             //    Debug.Assert(mesh.IsBoundaryEdge(eid));
-        }
-
-
-        // the vertices of these edges stay in place, and the edges can only be split; tracked as set 100
-        static void keep_edges(MeshConstraints constraints, DMesh3 mesh, int[] edges)
-        {
-            var kept = new EdgeConstraint(EdgeRefineFlags.NoFlip | EdgeRefineFlags.NoCollapse) { TrackingSetID = 100 };
-            foreach (int eid in edges) {
-                Index2i ev = mesh.GetEdgeV(eid);
-                constraints.SetOrUpdateEdgeConstraint(eid, kept);
-                constraints.SetOrUpdateVertexConstraint(ev.a, VertexConstraint.Pinned);
-                constraints.SetOrUpdateVertexConstraint(ev.b, VertexConstraint.Pinned);
-            }
         }
 
 
