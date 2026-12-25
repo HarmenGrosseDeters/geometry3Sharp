@@ -22,7 +22,7 @@ namespace gs
         public double RelativeCellSize = 0.25;
         public double BandTolerance = 0;
         public int MaxBandSplitDepth = 6;
-        /// <summary> how much deeper a triangle that fails at MaxBandSplitDepth is split again: the triangles of large cells are larger than those of MeshOffset, whose depth it is </summary>
+        /// <summary> how much deeper than MaxBandSplitDepth a triangle is split if it has to be: the triangles of large cells are larger than those of MeshOffset, whose depth it is </summary>
         public int MoreDepthForBigCells = 2;
         public int MaxCoarseLevel = 3;
         public long MaxStoredNodes = 10000000;
@@ -2079,8 +2079,8 @@ namespace gs
             }
             var badTids = new List<int>();
             double fineDev = MeshOffset.band_deviation(
-                mesh, tree, unexempt, d, tol, MaxBandSplitDepth, UseParallel,
-                out uncertified, badTids, MoreDepthForBigCells, CancelF, limitFor: result.TriangleCount);
+                mesh, tree, unexempt, d, tol, Math.Min(12, MaxBandSplitDepth + MoreDepthForBigCells), UseParallel,
+                out uncertified, badTids, 0, CancelF, limitFor: result.TriangleCount);
             if (uncertified > 0) {
                 bad = new DMesh3(MeshComponents.None);
                 if (badTids.Count == uncertified)      // (else: not known which, and bad stays empty)
