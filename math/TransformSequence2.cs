@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 
@@ -13,12 +13,11 @@ namespace g3
 
 
     /// <summary>
-    /// The linear part of an affine ITransform2: the images of the two axis directions, with their lengths.
+    /// The linear part of an ITransform2 at a curve: the images of the two axis directions, with their lengths.
     /// </summary>
     internal readonly struct LinearTransform2
     {
         public readonly Vector2d AxisX, AxisY;
-        readonly double scale;
 
         /// <summary>
         /// The transform keeps shapes: it only moves, turns, mirrors and scales by the same factor in all directions (up to 1.2e-7 of that
@@ -26,19 +25,44 @@ namespace g3
         /// </summary>
         public readonly bool IsSimilarity;
 
+        // the same factor in all directions, measured near and far; far is NaN if the transform is not affine
+        readonly double scale, farScale, rounding;
+
         /// <summary> For a curve of this size at this place </summary>
         public LinearTransform2(ITransform2 xform, Vector2d center, double size)
         {
-            // Take a step much longer than the coordinates before and after, so that its image keeps nearly all digits
+            // Measure over the size of the curve (or 1e-6 of the coordinates, if that is longer: their rounding). A transform need not be
+            // affine, eg a map correction, so what it does far away does not count.
             Vector2d moved = xform.TransformP(center);
-            double step = (1 << 20) * Math.Max(Math.Abs(size), Math.Max(
-                Math.Max(Math.Abs(center.x), Math.Abs(center.y)), Math.Max(Math.Abs(moved.x), Math.Abs(moved.y))));
-            AxisX = (xform.TransformP(new Vector2d(center.x + step, center.y)) - moved) / step;
-            AxisY = (xform.TransformP(new Vector2d(center.x, center.y + step)) - moved) / step;
-            double x = AxisX.Length, y = AxisY.Length;
-            scale = Math.Max(x, y);
-            // (written so that NaN, from a transform that is not finite, counts as a similarity and goes on into the result)
-            IsSimilarity = size == 0 || !(Math.Abs(x - y) > MathUtil.Epsilonf * scale || Math.Abs(AxisX.Dot(AxisY)) > MathUtil.Epsilonf * scale * scale);
+            double coordinates = Math.Max(Math.Max(Math.Abs(center.x), Math.Abs(center.y)), Math.Max(Math.Abs(moved.x), Math.Abs(moved.y)));
+            size = Math.Abs(size);
+            double step = Math.Max(size, coordinates / (1 << 20));
+            measure(xform, center, moved, step, out AxisX, out AxisY);
+            scale = Math.Max(AxisX.Length, AxisY.Length);
+
+            // Rounding can make this look like a stretch: if the transform goes through large coordinates on the way, or scales down and then
+            // moves far. An affine transform shows its true factors over a long distance; it is one if both agree but for the rounding.
+            measure(xform, center, moved, (1 << 20) * Math.Max(size, coordinates), out Vector2d farX, out Vector2d farY);
+            farScale = Math.Max(farX.Length, farY.Length);
+            rounding = 16 * MathUtil.Epsilon * coordinates / step;
+            double tolerance = 1e-3 * farScale + rounding;
+            if (!(farX.Distance(AxisX) <= tolerance && farY.Distance(AxisY) <= tolerance))
+                farScale = double.NaN;
+
+            IsSimilarity = size == 0 || is_similarity(AxisX, AxisY) || (double.IsNaN(farScale) == false && is_similarity(farX, farY));
+        }
+
+        static void measure(ITransform2 xform, Vector2d center, Vector2d moved, double step, out Vector2d x, out Vector2d y)
+        {
+            x = (xform.TransformP(new Vector2d(center.x + step, center.y)) - moved) / step;
+            y = (xform.TransformP(new Vector2d(center.x, center.y + step)) - moved) / step;
+        }
+
+        // (written so that NaN, from a transform that is not finite, counts as a similarity and goes on into the result)
+        static bool is_similarity(Vector2d axisX, Vector2d axisY)
+        {
+            double x = axisX.Length, y = axisY.Length, scale = Math.Max(x, y);
+            return !(Math.Abs(x - y) > MathUtil.Epsilonf * scale || Math.Abs(axisX.Dot(axisY)) > MathUtil.Epsilonf * scale * scale);
         }
 
         public Vector2d Transform(Vector2d v)
@@ -52,8 +76,8 @@ namespace g3
         /// </summary>
         public double TransformLength(ITransform2 xform, double length)
         {
-            double s = xform.TransformScalar(length), exact = scale * length;
-            return Math.Abs(s - exact) > 1e-6 * Math.Abs(exact) ? exact : s;
+            double s = xform.TransformScalar(length), near = scale * length, far = farScale * length;
+            return Math.Abs(s - near) > 1e-6 * Math.Abs(near) + rounding * Math.Abs(length) && !(Math.Abs(s - far) <= 1e-6 * Math.Abs(far)) ? near : s;
         }
     }
 

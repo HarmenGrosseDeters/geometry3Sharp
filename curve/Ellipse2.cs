@@ -253,6 +253,15 @@ namespace g3
         /// </summary>
         internal static double SetAxes(Vector2d a, Vector2d b, ref Vector2d axis0, ref Vector2d axis1, ref Vector2d extent)
         {
+            // Without the size, so that the squares below stay in the range of double
+            double size = Math.Max(Math.Max(Math.Abs(a.x), Math.Abs(a.y)), Math.Max(Math.Abs(b.x), Math.Abs(b.y)));
+            if (size == 0) {
+                extent = Vector2d.Zero;     // all points in one: any axes
+                return 0;
+            }
+            a /= size;
+            b /= size;
+
             // The half axes are the longest and the shortest point: there the derivative of the squared length is 0
             double product = 2 * a.Dot(b), difference = (a.Length - b.Length) * (a.Length + b.Length);
             double f = 0.5 * (difference >= 0 ? Math.Atan2(product, difference) : Math.Atan2(-product, -difference));
@@ -261,16 +270,14 @@ namespace g3
 
             // The short one can have lost its digits: take it perpendicular to the long one, with the same area
             double area = a.x * b.y - a.y * b.x, long0 = h0.Length, long1 = h1.Length;
-            if (Math.Max(long0, long1) == 0) {
-                extent = Vector2d.Zero;     // all points in one: any axes
-            } else if (long0 >= long1) {
+            if (long0 >= long1) {
                 axis0 = h0 / long0;
                 axis1 = (area < 0) ? new Vector2d(axis0.y, -axis0.x) : new Vector2d(-axis0.y, axis0.x);
-                extent = new Vector2d(long0, Math.Abs(area) / long0);
+                extent = size * new Vector2d(long0, Math.Abs(area) / long0);
             } else {
                 axis1 = h1 / long1;
                 axis0 = (area < 0) ? new Vector2d(-axis1.y, axis1.x) : new Vector2d(axis1.y, -axis1.x);
-                extent = new Vector2d(Math.Abs(area) / long1, long1);
+                extent = size * new Vector2d(Math.Abs(area) / long1, long1);
             }
             return f;
         }

@@ -37,7 +37,7 @@ namespace g3
 
         /// <summary>
         /// Transform the curve and return it. If the transform turns a Circle2d or Arc2d into an ellipse (a scale that differs in x and y), the
-        /// result is a new Ellipse2d or EllipseArc2d with the same start and direction, and c stays as it is; every other curve is changed in place.
+        /// result is a new Ellipse2d or EllipseArc2d with the same start and direction, and c stays as it is; every other curve is changed in place. Throws if an arc is flattened to a line.
         /// </summary>
         public static IParametricCurve2d TransformCurve(IParametricCurve2d c, ITransform2 xform)
         {

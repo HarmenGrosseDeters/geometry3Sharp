@@ -53,6 +53,7 @@ namespace geometry3Sharp.Tests
             new Ellipse2d(V(0, 1), V(1, 0), V(0, -1), 2, 1),
             new Segment2d(V(0, 0), V(0, 2)), new Segment2d(V(-1, 3), V(4, -2)),
             new Arc2d(V(1, 0), 2, 30, 200), new Arc2d(V(1, 0), 2, -100, 20) { IsReversed = true }, new Arc2d(V(1, 0), 2, 10, 370),
+            new Arc2d(V(1, 0), 2, 10, 50) { AngleEndDeg = -100 },       // set below the start: runs clockwise
             new EllipseArc2d(V(3, 1), 15, 4, 1, 20, 300), new EllipseArc2d(V(3, 1), 15, 1, 4, -300, -20) { IsReversed = true },
             new EllipseArc2d(V(3, 1), V(0, 1), V(1, 0), V(2, 3), 100, 460), new EllipseArc2d(V(3, 1), 0, 2, 1, 400, 1200),
         };
@@ -154,8 +155,8 @@ namespace geometry3Sharp.Tests
         {
             // moves, turns and even scales far out or at tiny sizes: rounded, but the circle stays a circle
             const double far = 1e10;
-            foreach (double angle in new[] { 0.5, 1, 2, 3, 4, 5 }) {
-                double c = Math.Cos(angle), s = Math.Sin(angle), radius = angle == 1 ? 0 : angle < 3 ? 1 : far;
+            foreach (double angle in new[] { 0.5, 1, 2, 2.3, 2.7, 3, 4, 5 }) {
+                double c = Math.Cos(angle), s = Math.Sin(angle), radius = angle < 1 ? 1 : angle == 1 ? 0 : angle < 3 ? 0.01 : far;
                 var there_and_back = new TransformSequence2().Translation(far, far).RotationRad(angle).Translation(-far * (c - s), -far * (s + c));
                 foreach (Vector2d centre in new[] { V(0, 0), V(1, 2) }) {
                     var circle = new Circle2d(centre, radius);
@@ -169,9 +170,85 @@ namespace geometry3Sharp.Tests
                 circle.Transform(new TransformSequence2().Scale(V(3e-4, 3e-4)).Translation(632117.25, 5712043.5));
                 Assert.Equal(3e-4 * radius, circle.Radius);
             }
+            // smaller than the rounding of the new coordinates
+            var vanishing = new Circle2d(Vector2d.Zero, 1);
+            vanishing.Transform(new TransformSequence2().Scale(V(1e-17, 1e-17)).Translation(632, 577));
+            Assert.Equal(1e-17, vanishing.Radius);
             var tiny = new Circle2d(V(632117.25, 5712043.5), 1.37e-10);
             tiny.Transform(new TransformSequence2().Translation(-632117.25, -5712043.5));
             Assert.True(tiny.Radius == 1.37e-10 && tiny.Center == Vector2d.Zero);
+        }
+
+        // a map correction: (x + iy) + k (x + iy)^2, which locally keeps shapes, optionally with a stretch before
+        sealed class Warp : ITransform2
+        {
+            public double k, stretch = 1;
+            public Vector2d TransformP(Vector2d p) { double x = stretch * p.x, y = p.y; return new Vector2d(x + k * (x * x - y * y), y + 2 * k * x * y); }
+            public Vector2d TransformN(Vector2d n) => new Vector2d(stretch * n.x, n.y).Normalized;
+            public double TransformScalar(double s) => s;
+        }
+
+        [Fact]
+        public void CurvedTransform_IsMeasuredAtTheCurve()
+        {
+            foreach (double k in new[] { 1e-10, 1e-12, 1e-14 }) {
+                foreach (Vector2d centre in new[] { V(10, 20), V(1000, 2000), V(500000, 5700000) }) {
+                    foreach (double size in new[] { 1e-3, 10 }) {
+                        var warp = new Warp() { k = k };
+                        double scale = (V(1 + 2 * k * centre.x, 2 * k * centre.y)).Length;      // |derivative|
+                        var circle = new Circle2d(centre, size);
+                        circle.Transform(warp);
+                        Assert.Equal(warp.TransformP(centre), circle.Center);
+                        Assert.True(Math.Abs(circle.Radius / size - scale) < 1.1e-6, $"{k} {centre} {size}: {circle.Radius}");
+                        if (Math.Abs(scale - 1) < 5e-7)
+                            Assert.Equal(size, circle.Radius);      // as the transform says
+
+                        // with a stretch the curve has the directions and sizes at its centre
+                        warp.stretch = 3;
+                        double error = 1e-6 * size + 1e-8 + 20 * k * size * size;
+                        var segment = new Segment2d(centre, centre + V(size, size));
+                        Vector2d p0 = warp.TransformP(segment.P0), p1 = warp.TransformP(segment.P1);
+                        segment.Transform(warp);
+                        Assert.True(segment.P0.Distance(p0) < error && segment.P1.Distance(p1) < error, $"{k} {centre} {size}: {segment.P0} {p0}");
+                        var ellipse = Assert.IsType<Ellipse2d>(CurveUtils2.TransformCurve(new Circle2d(centre, size), warp));
+                        for (int i = 0; i < 8; ++i)
+                            Assert.True(ellipse.SampleT(i / 8.0).Distance(warp.TransformP(new Circle2d(centre, size).SampleT(i / 8.0))) < error, $"{k} {centre} {size} {i}: {ellipse.SampleT(i / 8.0).Distance(warp.TransformP(new Circle2d(centre, size).SampleT(i / 8.0)))} {error}");
+                    }
+                }
+            }
+        }
+
+        // stretches x by 1.5 near 0, but not over long distances
+        sealed class Wave : ITransform2
+        {
+            public Vector2d TransformP(Vector2d p) => new Vector2d(p.x + 0.5 * Math.Sin(p.x), p.y);
+            public Vector2d TransformN(Vector2d n) => n;
+            public double TransformScalar(double s) => s;
+        }
+
+        [Fact]
+        public void LocalStretch_IsSeen()
+        {
+            // also if 2^20 radii are whole waves, where nothing of the stretch is seen
+            foreach (double radius in new[] { 0.01, 2 * Math.PI * 1000 / (1 << 20) }) {
+                Assert.Throws<InvalidOperationException>(() => new Circle2d(Vector2d.Zero, radius).Transform(new Wave()));
+                var ellipse = Assert.IsType<Ellipse2d>(CurveUtils2.TransformCurve(new Circle2d(Vector2d.Zero, radius), new Wave()));
+                Assert.True(ellipse.Extent.EpsilonEqual(V(1.5 * radius, radius), 1e-6));
+            }
+        }
+
+        [Fact]
+        public void ExtremeSizes()
+        {
+            foreach (double size in new[] { 1e-200, 1e-160, 1e160, 1e200 }) {
+                var ellipse = new Ellipse2d(Vector2d.Zero, 0, 2 * size, 3 * size);
+                ellipse.Transform(new TransformSequence2().Scale(V(5, 1)));
+                Assert.True((ellipse.Extent / size).EpsilonEqual(V(10, 3), 1e-14), $"{size}: {ellipse.Extent}");
+            }
+            // an arc that was flat before has no angles to convert
+            var flat = new EllipseArc2d(V(1, 1), 0, 0, 1, 10, 50);
+            flat.Transform(new TransformSequence2().Scale(V(2, 1)));
+            Assert.True(flat.Center == V(2, 1) && flat.Extent == V(0, 1) && flat.AngleStartDeg == 10 && flat.AngleEndDeg == 50);
         }
 
         [Fact]

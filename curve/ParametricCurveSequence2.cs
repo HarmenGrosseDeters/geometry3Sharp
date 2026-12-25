@@ -134,7 +134,7 @@ namespace g3
 
         /// <summary>
         /// Transforms the curves in place, but replaces a circle or an arc in this list if the transform turns it into an ellipse
-        /// (CurveUtils2.TransformCurve)
+        /// (CurveUtils2.TransformCurve). An arc that is flattened to a line throws; the curves before it are transformed then.
         /// </summary>
         public void Transform(ITransform2 xform)
         {

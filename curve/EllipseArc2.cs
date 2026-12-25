@@ -164,14 +164,15 @@ namespace g3 {
             Vector2d axis0 = Axis0, axis1 = Axis1, extent = Extent;
             double shift = Ellipse2d.SetAxes(Extent.x * linear.Transform(Axis0), Extent.y * linear.Transform(Axis1), ref axis0, ref axis1, ref extent)
                 * MathUtil.Rad2Deg;
-            if (extent.x == 0 || extent.y == 0)
+            bool flat = Extent.x == 0 || Extent.y == 0;     // before
+            if (!flat && (extent.x == 0 || extent.y == 0))
                 throw new InvalidOperationException("EllipseArc2d.Transform: the transform flattens the arc to a line");
 
             // The angles are directions of points as seen from the center, not the parameter s of a*cos(s) + b*sin(s), in which the ellipse
             // is transformed: convert to s, turn, and convert back
             double sweep = AngleEndDeg - AngleStartDeg;
-            double start = scale_angle(scale_angle(AngleStartDeg, Extent.x, Extent.y) - shift, extent.y, extent.x);
-            double end = scale_angle(scale_angle(AngleEndDeg, Extent.x, Extent.y) - shift, extent.y, extent.x);
+            double start = flat ? AngleStartDeg : scale_angle(scale_angle(AngleStartDeg, Extent.x, Extent.y) - shift, extent.y, extent.x);
+            double end = flat ? AngleEndDeg : scale_angle(scale_angle(AngleEndDeg, Extent.x, Extent.y) - shift, extent.y, extent.x);
             if (sweep % 360 == 0)
                 end = start + sweep;        // full turns stay exact
 

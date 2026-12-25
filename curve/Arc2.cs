@@ -151,7 +151,8 @@ namespace g3 {
 
         /// <summary>
         /// Throws InvalidOperationException, and changes nothing, if the transform turns the arc into an arc of an ellipse (a scale that
-        /// differs in x and y). For such transforms use ToEllipseArc(), or CurveUtils2.TransformCurve().
+        /// differs in x and y). For such transforms use ToEllipseArc(), or CurveUtils2.TransformCurve(). (Both
+        /// throw too if the transform flattens the arc to a line.)
         /// </summary>
         public void Transform(ITransform2 xform)
         {
