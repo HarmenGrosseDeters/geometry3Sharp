@@ -315,8 +315,8 @@
                             <Button x:Name="EgoCameraBtn" Content="Camera: Orbit (C)" Click="EgoCamera_Click" />
                             <Button x:Name="EgoWheelBtn" Content="Wheel: OFF (Space)" Click="EgoWheel_Click" IsEnabled="False" />
                         </WrapPanel>
-                        <TextBlock x:Name="EgoFunSpeedLabel" Text="Fun-speed time scale (time only): 60x" FontSize="12" />
-                        <Slider x:Name="EgoFunSpeedSlider" Minimum="1" Maximum="360" Value="60" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="EgoFunSpeed_Changed" PreviewMouseUp="EgoFunSpeedSlider_PreviewMouseUp" />
+                        <TextBlock x:Name="EgoFunSpeedLabel" Text="Fun-speed time scale (time only): 10x" FontSize="12" />
+                        <Slider x:Name="EgoFunSpeedSlider" Minimum="1" Maximum="360" Value="10" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="EgoFunSpeed_Changed" PreviewMouseUp="EgoFunSpeedSlider_PreviewMouseUp" />
                         <CheckBox x:Name="EgoIgnoreBreakdownsCheck" Content="Ignore breakdowns while driving" IsChecked="False" Click="EgoOptions_Changed" />
                         <CheckBox x:Name="EgoReallyFunCheck" Content="REALLY Fun Mode (no limits: drive &amp; dig anywhere, no belt)" IsChecked="False" Click="EgoOptions_Changed" Foreground="#FBBF24" FontWeight="SemiBold" />
                         <TextBlock x:Name="EgoKeyHintText" Text="W/S: drive · A/D: steer · ←/→: slew · ↑/↓: boom · Space: wheel · Shift: half rate · Mouse drag/wheel: look &amp; zoom · C: camera · Esc: release" FontSize="11.5" Foreground="#94A3B8" />
