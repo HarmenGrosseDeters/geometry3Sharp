@@ -595,15 +595,16 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void CancelWhileFinishing()
         {
-            DMesh3 m = Cylinder(); long before = 0, all = 0;
-            Finish(m, false, t => t.CancelF = () => { before++; return false; });
-            Finish(m, set: t => t.CancelF = () => { all++; return false; });
-            Assert.True(all > before);
-            // as the finishing run starts, and at the last check of its tets
-            foreach (long at in new[] { before + 1, all }) {
-                long calls = 0;
-                MeshTetrahedralization tm = Finish(m, set: t => t.CancelF = () => ++calls >= at);
-                Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); Assert.Null(tm.Result); Assert.Null(tm.Fidelity); Assert.Null(tm.Targets);
+            // at fixed steps, not at a counted call: CancelF is also asked every 20 ms while a boolean runs, so the number of calls differs between runs
+            DMesh3 m = Cylinder(); bool finished = false;
+            Func<string> stack = () => new System.Diagnostics.StackTrace().ToString();
+            // as the finishing run starts, and at the last check of its tets (the first question after that run that is not from inside a boolean)
+            var steps = new Func<bool>[] { () => stack().Contains("FinishOnEnvelope"), () => finished && !stack().Contains("Cancellable") };
+            foreach (Func<bool> step in steps) {
+                int asked = 0; finished = false;
+                MeshTetrahedralization tm = Finish(m, set: t => { t.FinishTamperForTest = r => { finished = true; return r; }; t.CancelF = () => step() && ++asked > 0; });
+                Assert.True(asked > 0); Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status);
+                Assert.Null(tm.Result); Assert.Null(tm.Fidelity); Assert.Null(tm.Targets);
                 Assert.True(tm.Counts == null || !tm.Counts.ContainsKey("improve_visits") && !tm.Counts.ContainsKey("surface_tolerance"));
             }
         }
