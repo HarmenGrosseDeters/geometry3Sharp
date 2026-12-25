@@ -664,6 +664,32 @@ namespace geometry3Sharp.Tests
             Assert.Equal((1, true, true), (q.Report.DoubledInputs[0].Parts, q.Report.DoubledInputs[0].UnclearSides, q.Report.DoubledInputs[0].ReadOneSide));
         }
 
+        // a cube that was cut out of a box of 4 x 4 x 4 cubes, filled and cut out again: the same triangles as a hollow cell that a solid with both sides fills exactly. In the box, at its corner, and beside
+        // another cut cube
+        [Theory]
+        [InlineData(1, false)] [InlineData(3, false)] [InlineData(1, true)]
+        public void ACubeCutTwice_StaysEmpty_AndIsMarked(int at, bool beside)
+        {
+            DMesh3 cube = Cells(new[] { new Vector3i(at, at, at) }), file = Join(Cells(Block(4, 4, 4)), Reversed(cube), cube, Reversed(cube));
+            if (beside)
+                file = Join(file, Reversed(Cells(new[] { new Vector3i(at + 1, at, at) })));
+            SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
+            AssertSolid(p, (beside ? 62 : 63) + 1, 1e-9);
+            Assert.True(Assert.Single(p.Report.DoubledInputs).UnclearSides);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a cube with both sides on a slab that is stored three times: their common wall is there five times, two of the five are the cube's own
+        [Theory]
+        [InlineData(1)] [InlineData(3)]
+        public void ADoubledCubeOnASolidStoredThreeTimes_IsRead(int size)
+        {
+            DMesh3 slab = Cells(Block(size, size, 1)), file = Join(slab, BothSides(slab), BothSides(Cells(new[] { new Vector3i(0, 0, 1) })));
+            DoubledParts d = DoubledParts.Find(file, 0.45);
+            Assert.Equal(size * size + 1, Invariance.Volume(d.OneSide(file)), 9);
+            Assert.False(d.Unclear);
+        }
+
         // a box of 4 x 4 x 4 cubes, some of them cut out as cubes inside out, and some of those filled again with a cube. A cut cube beside a filled one has walls that are there three times: two of the
         // three are the two sides of the filled cube, not of a solid in the cut one
         [Theory]
