@@ -21,11 +21,11 @@ All in the frame where the bounding box diagonal is in [1, 2) (scaled by a power
 
 Any refusal starts the wrap as if the option were off. Cancelling does not.
 
-**Finishing run (`FinishSurfaceTolerance`, off by default).** After all checks have passed, one more run of the improver on the result, in the same scaled frame, without the stop at 1 % below 5 degrees and with a stall stop of 3 passes. The first run leaves flat tets for two reasons: it adds no points once that 1 % is reached and ends three passes later, and surface points count their movement from their first position. A new run starts both again; the envelope check still bounds the surface. The mesh is used only if it passes the checks again, its smallest angle is not smaller and no more tets are below 5 degrees.
+**Finishing run (`FinishSurfaceTolerance`, off by default).** After all checks have passed, one more run of the improver on the result, in the same scaled frame, without the stop at 1 % below 5 degrees and with a stall stop of 3 passes. The first run leaves flat tets for two reasons: it adds no points once that 1 % is reached and ends three passes later, and surface points count their movement from their first position. A new run starts both again; the envelope check still bounds the surface. The mesh is used only if it passes the checks again and the 1 % target of step 7, its smallest angle is not smaller and no more tets are below 5 degrees.
 
 ## 2. Work limits
 
-Counts, not time, so that the result does not depend on the machine: triangles (step 1), vertices (step 5), 12,000 edge splits (or fewer with `KeepSurfaceMaxEdgeSplits`) and 4e9 steps of the exact mesher (its input check included; a step takes 10 to 90 ns, so at most some minutes), without a second try (step 6), at most `max(100000, 15 x tets)` visits of the improvement, and never more than 300,000 (step 7). The real models measured reached 5° with 2 to 14 visits per tet of the start, below 200,000 in all.
+Counts, not time, so that the result does not depend on the machine: triangles (step 1), vertices (step 5), 12,000 edge splits (or fewer with `KeepSurfaceMaxEdgeSplits`) and 4e9 steps of the exact mesher (its input check included; a step takes 10 to 90 ns, so at most some minutes), without a second try (step 6), at most `max(100000, 15 x tets)` visits of the improvement, and never more than 300,000 (step 7; `FinishSurfaceTolerance` runs the improvement once more with the same limits). The real models measured reached 5° with 2 to 14 visits per tet of the start, below 200,000 in all.
 
 Two changes made the improvement about 5 times faster on the models measured (own machine):
 

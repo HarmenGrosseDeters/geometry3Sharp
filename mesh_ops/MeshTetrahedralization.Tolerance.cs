@@ -71,6 +71,14 @@ namespace gs
             return false;
         }
 
+        // whether the finished tets replace those of the route: valid, the 1 % target of the route, no lower smallest angle, no more tets below 5 degrees
+        internal static bool FinishingIsBetter(TetMesh3 route, TetMesh3 finished, double percentileDegrees)
+        {
+            if (TetMeshQuality.NotValidReason(finished) != null) return false;
+            TetQualityStatistics a = TetMeshQuality.Measure(route), b = TetMeshQuality.Measure(finished);
+            return b.MinDihedral.Worst1Percent >= percentileDegrees && b.MinDihedral.Worst >= a.MinDihedral.Worst && b.MinDihedralBelow5 <= a.MinDihedralBelow5;
+        }
+
         // false with Status Cancelled, or with SurfaceToleranceRefusal
         bool ComputeWithinTolerance()
         {
@@ -134,7 +142,7 @@ namespace gs
             if (inner.Status == TetStatus.Cancelled) return cancelled();
             if (inner.Status != TetStatus.Success) return refuse(inner.Error);
             if (Improve && !inner.keep_surface_target_met(inner.Result)) return refuse("more than 1 % of the tets stay below " + KeepSurfacePercentileDegrees.ToString(System.Globalization.CultureInfo.InvariantCulture) + " degrees");
-            // the checks of a finished mesh in the scaled frame: sets Result, Fidelity, Targets and Counts; false with why null: cancelled
+            // the checks of a finished mesh in the scaled frame: sets Result, Fidelity, Targets and Counts (those of the route); false with why null: cancelled
             bool accept(TetMesh3 tets, out string why)
             {
                 why = null;
@@ -143,7 +151,7 @@ namespace gs
                 var scaled = new TetMesh3();
                 foreach (Vector3d p in tets.Vertices) scaled.Vertices.Add(new Vector3d(ExactPoint3.ScaleB(p.x, exponent), ExactPoint3.ScaleB(p.y, exponent), ExactPoint3.ScaleB(p.z, exponent)));
                 scaled.Tets.AddRange(tets.Tets); scaled.BoundaryTriangles.AddRange(tets.BoundaryTriangles);
-                Result = scaled;
+                Result = scaled; Targets = inner.Targets; Counts = inner.Counts;
                 Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
                 if (!Judge()) return false;
                 Fidelity.TakeVolumes(volumes);
@@ -154,16 +162,15 @@ namespace gs
                 return why == null;
             }
             if (!accept(inner.Result, out string refusal)) return refusal == null ? cancelled() : refuse(refusal);
-            Targets = inner.Targets; Counts = inner.Counts;
             if (FinishSurfaceTolerance && Improve && SliverDihedralDegrees > 0) {
                 TetMesh3 first = Result; TetMeshFidelity firstFidelity = Fidelity;
                 TetMesh3 finished = inner.FinishOnEnvelope(inner.Result);
-                if (finished == null) { Result = null; Fidelity = null; return cancelled(); }
+                bool dropped() { ResetNotStarted(); Fidelity = null; return cancelled(); }
+                if (finished == null) return dropped();
                 if (FinishTamperForTest != null) finished = FinishTamperForTest(finished);
-                TetQualityStatistics before = TetMeshQuality.Measure(inner.Result), after = TetMeshQuality.Measure(finished);
-                bool better = after.MinDihedral.Worst >= before.MinDihedral.Worst && after.MinDihedralBelow5 <= before.MinDihedralBelow5 && TetMeshQuality.NotValidReason(finished) == null;
+                bool better = FinishingIsBetter(inner.Result, finished, KeepSurfacePercentileDegrees);
                 if (better && !accept(finished, out string worse)) {
-                    if (worse == null) { Result = null; Fidelity = null; return cancelled(); }
+                    if (worse == null) return dropped();
                     better = false;
                 }
                 if (better) Targets = TetMeshQuality.CheckTargets(Result, SliverDihedralDegrees, MaxRadiusEdgeRatio);
