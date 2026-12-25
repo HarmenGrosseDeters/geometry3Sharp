@@ -48,6 +48,23 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a thick box stored a second time, inside out: the two cancel at every cell size, and the reason says that this can be the cause
+        [Fact]
+        public void BoxStoredWithBothSides_FailsAndNamesTheCause()
+        {
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 both = Box(Vector3d.Zero, new Vector3d(10, 10, 10), s, false);
+                MeshEditor.Append(both, Box(Vector3d.Zero, new Vector3d(10, 10, 10), s, true));
+                foreach (int resolution in new[] { 16, 48 }) {
+                    MeshWindingNumberSolidify solidify = Solidify(both);
+                    solidify.GridResolution = resolution;
+                    Assert.False(solidify.Compute(), s.Name);
+                    Assert.Equal(MeshWindingNumberSolidify.EmptyResult, solidify.ResultReason);
+                }
+            }
+            Assert.Contains("cancel each other", MeshWindingNumberSolidify.EmptyResult);
+        }
+
         // a sheet stored with both sides has no solid, alone or twice: the empty result is right
         [Fact]
         public void SheetsWithBothSides_EmptyResultIsRight()

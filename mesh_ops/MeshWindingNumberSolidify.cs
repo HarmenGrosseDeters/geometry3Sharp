@@ -81,9 +81,10 @@ namespace gs
 
         /// <summary>
         /// ResultReason of a Compute() that is false because the input is a closed mesh with a volume (its enclosed volume is above 1e-9 of the volume of its bounding box)
-        /// but the result is empty: the input is thinner than CellSize (a foil, a thin wall) and was lost. Use a smaller CellSize / a larger GridResolution
+        /// but the result is empty. Either the input is thinner than CellSize (a foil, a thin wall) and was lost: use a smaller CellSize / a larger GridResolution. Or its parts cancel each other
+        /// (a body stored a second time, inside out): no cell size helps, remove the copy or turn it
         /// </summary>
-        public const string EmptyResult = "result empty: input thinner than the cell size";
+        public const string EmptyResult = "result empty: input thinner than the cell size, or its parts cancel each other";
 
         /// <summary> ResultReason when the result self-intersects at the cell size and at half of it: a wall thinner than about a cell; Result is null </summary>
         public const string SelfIntersectingResult = "result self-intersects: walls thinner than the cell size";
