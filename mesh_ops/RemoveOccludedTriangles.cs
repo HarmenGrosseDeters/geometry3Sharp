@@ -15,7 +15,8 @@ namespace gs
     /// we classify it as inside and remove it.
     ///
     /// Each triangle (centroid) or vertex (PerVertex) is tested at a point nudged out along its normal by
-    /// NormalOffset, with the test chosen by InsideMode. Triangles classified inside are removed from the
+    /// NormalOffset, with the test chosen by InsideMode. So the directions of the triangles have to be right: a part
+    /// that is inside out loses its outer faces (MeshAutoRepair asks a copy with every part turned the right way). Triangles classified inside are removed from the
     /// mesh in place (vertices left unused are removed too); their ids are in RemovedT. Used by
     /// MeshAutoRepair.RemoveMode.
 	/// </summary>

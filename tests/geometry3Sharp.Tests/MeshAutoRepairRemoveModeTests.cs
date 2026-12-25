@@ -1,0 +1,154 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> #3930 (F08): MeshAutoRepair with RemoveMode Interior or Occluded deleted outer faces of parts that are inside out or whose triangles are not joined </summary>
+    public class MeshAutoRepairRemoveModeTests
+    {
+        static DMesh3 Box(Vector3d center, double half, int n = 5)
+        {
+            DMesh3 m = new GridBox3Generator() { Box = new Box3d(center, half * Vector3d.One), EdgeVertices = n }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(m).Apply();
+            return new DMesh3(new DMesh3(m, true), false, MeshComponents.None);
+        }
+        static DMesh3 Ball(double radius)
+        {
+            return new DMesh3(new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = 7 }.Generate().MakeDMesh(), false, MeshComponents.None);
+        }
+        static DMesh3 Rev(DMesh3 m) { m = new DMesh3(m); m.ReverseOrientation(); return m; }
+        static DMesh3 All(params DMesh3[] parts)
+        {
+            var m = new DMesh3(parts[0]);
+            foreach (DMesh3 p in parts.Skip(1))
+                MeshEditor.Append(m, p);
+            return m;
+        }
+        static DMesh3 WithHole(DMesh3 m)
+        {
+            m = new DMesh3(m);
+            m.RemoveTriangle(m.TriangleIndices().OrderByDescending(t => m.GetTriCentroid(t).z).ThenBy(t => t).First());
+            return new DMesh3(m, true);
+        }
+        // every fifth triangle turned
+        static DMesh3 Mixed(DMesh3 m)
+        {
+            m = new DMesh3(m);
+            foreach (int t in m.TriangleIndices().ToArray()) if (t % 5 == 0) m.ReverseTriOrientation(t);
+            return m;
+        }
+
+        // the upper half turned
+        static DMesh3 HalfTurned(DMesh3 m)
+        {
+            m = new DMesh3(m);
+            foreach (int t in m.TriangleIndices().ToArray()) if (m.GetTriCentroid(t).z > 0) m.ReverseTriOrientation(t);
+            return m;
+        }
+        // every triangle with corners of its own
+        static DMesh3 Loose(DMesh3 m)
+        {
+            var r = new DMesh3(false, false, false, false);
+            foreach (int t in m.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                m.GetTriVertices(t, ref a, ref b, ref c);
+                r.AppendTriangle(r.AppendVertex(a), r.AppendVertex(b), r.AppendVertex(c));
+            }
+            return r;
+        }
+
+        // the input, and the number of triangles and the volume that stay
+        static (DMesh3, int, double) Scene(string name)
+        {
+            DMesh3 a = Box(Vector3d.Zero, 1), b = Box(new Vector3d(3, 0, 0), 1), ball = Ball(1), inner = Ball(0.4);
+            double v = Invariance.Volume(ball);
+            switch (name) {
+            case "box": return (a, a.TriangleCount, 8);
+            case "box inside out": return (Rev(a), a.TriangleCount, 8);
+            case "box, mixed directions": return (Mixed(a), a.TriangleCount, 8);
+            case "ball, upper half turned": return (HalfTurned(ball), ball.TriangleCount, v);
+            case "ball inside out": return (Rev(ball), ball.TriangleCount, v);
+            case "two boxes, one inside out": return (All(a, Rev(b)), 2 * a.TriangleCount, 16);
+            case "two boxes, both inside out": return (Rev(All(a, b)), 2 * a.TriangleCount, 16);
+            case "ball in a ball": return (All(ball, inner), ball.TriangleCount, v);
+            case "ball in a ball, inside out": return (Rev(All(ball, inner)), ball.TriangleCount, v);
+            case "ball with a hole": return (WithHole(ball), ball.TriangleCount, v);
+            case "ball with a hole, inside out": return (Rev(WithHole(ball)), ball.TriangleCount, v);
+            case "loose triangles, inside out": return (Loose(Rev(ball)), ball.TriangleCount, v);
+            case "ball in a ball, loose triangles, inside out": return (Loose(Rev(All(ball, inner))), ball.TriangleCount, v);
+            case "ball in a ball with a hole, inside out": return (Rev(All(WithHole(ball), inner)), ball.TriangleCount, v);
+            default: throw new ArgumentException(name);
+            }
+        }
+        static readonly string[] Names = { "box", "box inside out", "box, mixed directions", "ball, upper half turned", "ball inside out", "two boxes, one inside out", "two boxes, both inside out", "ball in a ball",
+            "ball in a ball, inside out", "ball with a hole", "ball with a hole, inside out", "loose triangles, inside out", "ball in a ball, loose triangles, inside out", "ball in a ball with a hole, inside out" };
+        // (not the last one with Occluded: through the hole a ray along an axis leaves the inner ball, so some of it is not occluded)
+        public static IEnumerable<object[]> Cases() => from n in Names from m in new[] { MeshAutoRepair.RemoveModes.Interior, MeshAutoRepair.RemoveModes.Occluded }
+            where (n == Names[Names.Length - 1] && m == MeshAutoRepair.RemoveModes.Occluded) == false select new object[] { n, m };
+
+        [Theory]
+        [MemberData(nameof(Cases))]
+        public void OnlyWhatIsInsideGoes(string name, MeshAutoRepair.RemoveModes mode)
+        {
+            (DMesh3 given, int triangles, double volume) = Scene(name);
+            DMesh3 first = null;
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(given, s);
+                Assert.True(new MeshAutoRepair(m) { RemoveMode = mode, PostRepairCleanup = true }.Apply(), s.Name);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+                Assert.Equal(triangles, m.TriangleCount);
+                Assert.InRange(Invariance.Volume(m) / Math.Pow(s.Scale, 3), 0.9999 * volume, 1.0001 * volume);
+                first = first ?? m;
+                if (s.IsExact)
+                    Assert.True(first.IsSameMesh(Invariance.MappedBack(m, s), true, Epsilon: 0), s.Name);
+            }
+        }
+
+        // the wall of a hollow space: Interior keeps it, Occluded removes it, whichever way the whole faces
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AHollowSpaceIsKeptByInteriorOnly(bool insideOut)
+        {
+            DMesh3 body = Box(Vector3d.Zero, 1), wall = Box(Vector3d.Zero, 0.5), given = All(body, Rev(wall));
+            if (insideOut)
+                given = Rev(given);
+            var interior = new DMesh3(given);
+            Assert.True(new MeshAutoRepair(interior) { RemoveMode = MeshAutoRepair.RemoveModes.Interior, PostRepairCleanup = true }.Apply());
+            Assert.Equal(given.TriangleCount, interior.TriangleCount);      // (MeshAutoRepair faces every component outward at its end, so not by the volume)
+            var occluded = new DMesh3(given);
+            Assert.True(new MeshAutoRepair(occluded) { RemoveMode = MeshAutoRepair.RemoveModes.Occluded, PostRepairCleanup = true }.Apply());
+            Assert.Equal(8, Invariance.Volume(occluded), 9);
+        }
+
+        // triangle ids with gaps: the triangles that are inside are removed, not those with their place in the list
+        [Fact]
+        public void AMeshThatIsNotCompact()
+        {
+            DMesh3 ball = Ball(1), m = All(Ball(0.3), ball, Ball(0.4));
+            foreach (int t in Enumerable.Range(0, ball.TriangleCount))      // (the first ball)
+                m.RemoveTriangle(t);
+            Assert.False(m.IsCompact);
+            Assert.True(new MeshAutoRepair(m) { RemoveMode = MeshAutoRepair.RemoveModes.Interior }.Apply());
+            Assert.Equal(ball.TriangleCount, m.TriangleCount);
+            Assert.Equal(Invariance.Volume(ball), Invariance.Volume(m), 9);
+        }
+
+        [Fact]
+        public void AVertexThatIsNotFiniteDoesNotThrow()
+        {
+            foreach (double bad in new[] { double.NaN, double.PositiveInfinity })
+                foreach (var mode in new[] { MeshAutoRepair.RemoveModes.Interior, MeshAutoRepair.RemoveModes.Occluded }) {
+                    DMesh3 m = All(Box(Vector3d.Zero, 1), Rev(Box(new Vector3d(3, 0, 0), 1)));
+                    m.SetVertex(5, new Vector3d(bad, 0, 0));
+                    new MeshAutoRepair(m) { RemoveMode = mode }.Apply();
+                    // (the box that is inside out keeps its outer faces)
+                    Assert.True(m.TriangleIndices().Count(t => m.GetTriCentroid(t).x > 1.5) >= 192);
+                }
+        }
+    }
+}

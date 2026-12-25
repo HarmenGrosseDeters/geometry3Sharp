@@ -14,6 +14,8 @@ namespace g3
     /// offset copy and stitch strips are appended, so an open surface becomes a closed shell (a closed
     /// mesh just gets a second, offset copy). The default ExtrudedPositionF moves each vertex by its
     /// vertex normal (computed if the mesh has none), ie an offset of 1; set it for another distance.
+    /// The normals stored in the mesh are taken as they are: a mesh built with new DMesh3() stores (0, 1, 0) for every
+    /// vertex until MeshNormals.QuickCompute(mesh) is called.
     /// Extrude() returns false if a boundary loop could not be stitched (the mesh then has a hole there).
     /// </summary>
     public class MeshExtrudeMesh

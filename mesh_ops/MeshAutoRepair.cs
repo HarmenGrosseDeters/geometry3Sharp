@@ -166,7 +166,8 @@ namespace gs
         /// Which triangles to remove before the repair (see RemoveOccludedTriangles, per-vertex test: a
         /// triangle is removed if any of its vertices is classified as inside).
         /// None: keep all. Interior: fast winding number &gt; 0.5. Occluded: rays along all six axis
-        /// directions hit the mesh.
+        /// directions hit the mesh. Both ask this of a copy with equal corners joined and every part facing the right
+        /// way (WindingContouring.OrientedCopy), so that a part that is inside out keeps its outer faces.
         /// </summary>
         public enum RemoveModes {
 			None = 0, Interior = 1, Occluded = 2
@@ -290,7 +291,6 @@ namespace gs
 
             /*
              * Remove parts of the mesh we don't want before we bother with anything else
-             * TODO: maybe we need to repair orientation first? if we want to use MWN...
              */
 			do_remove_inside();
                 if (Cancelled()) return false;
@@ -965,36 +965,41 @@ namespace gs
 
 
 
-		bool remove_interior(out int nRemoved)
-		{
-			RemoveOccludedTriangles remove = new RemoveOccludedTriangles(Mesh);
-			remove.PerVertex = true;
-			remove.NormalOffset = normalOffset;
-			remove.InsideMode = RemoveOccludedTriangles.CalculationMode.FastWindingNumber;
-			remove.Apply();
-			nRemoved = remove.RemovedT.Count();
-			return true;
-		}
-		bool remove_occluded(out int nRemoved)
-		{
-			RemoveOccludedTriangles remove = new RemoveOccludedTriangles(Mesh);
-			remove.PerVertex = true;
-			remove.NormalOffset = normalOffset;
-			remove.InsideMode = RemoveOccludedTriangles.CalculationMode.SimpleOcclusionTest;
-			remove.Apply();
-			nRemoved = remove.RemovedT.Count();
-			return true;
-		}
-		bool do_remove_inside()
-		{
-			int nRemoved = 0;
-			if (RemoveMode == RemoveModes.Interior) {
-				return remove_interior(out nRemoved);
-			} else if (RemoveMode == RemoveModes.Occluded) {
-				return remove_occluded(out nRemoved);
-			}
-			return true;
-		}
+        // What is inside is asked at points in front of the corners, so the triangles have to be joined and face the right way: a part that is inside out would lose its outer faces, and
+        // in front of the corner of a loose triangle lies its neighbour. So it is asked of a copy: corners at the same position joined, the triangles of each part made consistent, the
+        // parts turned as WindingContouring.OrientedCopy reads the mesh (outward, the wall of a hollow space inward, a body in another one outward too: it is inside, and to be
+        // removed). Mesh itself only loses the triangles that are inside
+        void do_remove_inside()
+        {
+            if (RemoveMode == RemoveModes.None)
+                return;
+            var joined = new DMesh3(false, false, false, false);
+            var at = new Dictionary<Vector3d, int>();
+            var given = new List<int>(Mesh.TriangleIndices());
+            foreach (int tid in given) {
+                Index3i t = Mesh.GetTriangle(tid), j = Index3i.Zero;
+                for (int k = 0; k < 3; ++k) {
+                    Vector3d p = Mesh.GetVertex(t[k]);
+                    if (at.TryGetValue(p, out int vid) == false)
+                        at[p] = vid = joined.AppendVertex(p);
+                    j[k] = vid;
+                }
+                // (a third triangle at an edge, or one with two corners at the same position: with corners of its own)
+                if (j.a == j.b || j.b == j.c || j.c == j.a || joined.AppendTriangle(j) < 0)
+                    joined.AppendTriangle(joined.AppendVertex(Mesh.GetVertex(t.a)), joined.AppendVertex(Mesh.GetVertex(t.b)), joined.AppendVertex(Mesh.GetVertex(t.c)));
+            }
+            new MeshRepairOrientation(joined).OrientComponents();
+            if (Cancelled()) return;
+            // (no triangle was left out, and the copy is compact and keeps their order: its triangle i is given[i])
+            var remove = new RemoveOccludedTriangles(WindingContouring.OrientedCopy(joined)) {
+                PerVertex = true,
+                NormalOffset = normalOffset,
+                InsideMode = RemoveMode == RemoveModes.Interior ? RemoveOccludedTriangles.CalculationMode.FastWindingNumber : RemoveOccludedTriangles.CalculationMode.SimpleOcclusionTest
+            };
+            remove.Apply();
+            if (remove.RemovedT.Count > 0)
+                new MeshEditor(Mesh).RemoveTriangles(remove.RemovedT.ConvertAll(i => given[i]), true);
+        }
 
 
 
