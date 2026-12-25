@@ -372,7 +372,7 @@ namespace geometry3Sharp.Tests
                 return;     // (the pins are of Linux x64's Math; see the summary)
             DMesh3 input = Cylinder();
             Assert.Equal("BB7EAD3227870DAE", Fingerprint(Remesh(input, 0.1, 0, 6, set: r => r.SeparateSweeps = r.KeepNarrowGaps = false)));
-            Assert.Equal("43677C0567C712C6", Fingerprint(Remesh(input, 0.1, 0, 6, true, true, r => { r.ApplySafePreset(); r.SeparateSweeps = r.KeepNarrowGaps = false; })));
+            Assert.Equal("25892B92FF9EBE56", Fingerprint(Remesh(input, 0.1, 0, 6, true, true, r => { r.ApplySafePreset(); r.SeparateSweeps = r.KeepNarrowGaps = false; })));
             DMesh3 m = new DMesh3(input);
             var pro = new RemesherPro(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
             pro.SetProjectionTarget(MeshProjectionTarget.Auto(input));

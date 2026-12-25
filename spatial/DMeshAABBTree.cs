@@ -243,9 +243,9 @@ namespace g3
 
         /// <summary>
         /// (internal, MeshHausdorffDistance, #873) the triangle nearest to p, comparing the distances as |p - c| to the closest point c
-        /// (DistPoint3Triangle3) instead of the square root of the squared-distance form, which cancels near the surface to about
+        /// (DistPoint3Triangle3) instead of the squared distances. (Until #3898 those were a form that cancels near the surface to about
         /// 2^-26 E (E the triangle's size) and so may pick a triangle that is farther by that much (eg two coplanar triangles that share
-        /// an edge p lies near). The traversal of FindNearestTriangle (on equal box distances it may visit a box more), deterministic;
+        /// an edge p lies near.) The traversal of FindNearestTriangle (on equal box distances it may visit a box more), deterministic;
         /// InvalidID if the tree has no triangle. distance: |p - c| of the triangle found (double.MaxValue if none, or if none is finite)
         /// </summary>
         internal int FindNearestTriangleByClosestPoint(Vector3d p, out double distance)

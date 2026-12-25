@@ -241,9 +241,10 @@ namespace geometry3Sharp.Tests
 
         // the curl of the scale-only solve, from the code before the scalar layout (master c57dd5d2, the 2 unknowns layout, without boundary spacing regularization);
         // a change of the solver (the gauge, the step clamp, the backtracking) moves it, a rounding difference of the factorization does not
+        // (torus: the remeshed test mesh moved by up to 1.5e-6 with the exact triangle distance of #3898; the solver before it gives the same curl on that mesh)
         [Theory]
         [InlineData("sphere", 34.46081647091396, 16.67876727883907)]
-        [InlineData("torus", 41.03431585999114, 26.35672846387382)]
+        [InlineData("torus", 41.03419356728794, 26.35672846387382)]
         [InlineData("cap", 38.51016218953355, 22.158187902757724)]
         public void Frames_ScaleOnlyCurlIsThatOfTheSolverBeforeTheScalarLayout(string name, double before, double after)
         {

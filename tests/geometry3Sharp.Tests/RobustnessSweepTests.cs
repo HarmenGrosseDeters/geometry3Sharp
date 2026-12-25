@@ -306,8 +306,6 @@ namespace geometry3Sharp.Tests
         // ---- expected failures: "operation|case" -> finding id in docs/ROBUSTNESS_SWEEP.md ("hang R..": not run) ----
 
         public static readonly Dictionary<string, string> KnownFailures = new Dictionary<string, string> {
-            { "LaplacianMeshSmoother|rotated", "R21" },
-            { "LaplacianMeshSmoother|rotated, scale 1e-3, utm", "R21" },
             { "MeshBoolean|rotated", "R6" },
             { "MeshBoolean|rotated, scale 1e-3, utm", "hang R6" },
             { "MeshBoolean|scale 1e-3", "R6" },

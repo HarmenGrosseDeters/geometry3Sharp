@@ -48,7 +48,6 @@ namespace geometry3Sharp.Tests
             ["BoundaryFirstFlattening"] = ("last bits (1e-15): summation order", LastBits, -1),
             ["DMeshAABBTree3"] = ("last bits: summation order (a winding number near 0 differs by 1e-17)", LastBits, -1),
             ["LSCMParameterization"] = ("last bits (1e-15): summation order", LastBits, -1),
-            ["LaplacianMeshSmoother"] = ("last bits (1.6e-16): summation order of the CG solve", LastBits, -1),
             ["MeshBatchQueries"] = ("last bits (2e-16): summation order", LastBits, -1),
             ["MeshDeviation"] = ("last bits (2e-15): summation order", LastBits, -1),
             ["MeshExtrudeMesh"] = ("last bits (6e-16): summation order", LastBits, -1),

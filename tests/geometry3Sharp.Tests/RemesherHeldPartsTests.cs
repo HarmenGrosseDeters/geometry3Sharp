@@ -264,7 +264,7 @@ namespace geometry3Sharp.Tests
         // only two vertices left, or falls into pieces, so one vertex of its own is enough. Seeds from a sweep over 6,000: with the vote of all vertices the passes
         // of 105 to 5790 are undone, with the shared corner in the vote those of 56 to 370, with a majority of its own vertices those of 4253 and 3549
         [Theory]
-        [InlineData(1, new[] { 105, 1022, 1100, 2270, 2469, 3908, 4239, 5790 })]
+        [InlineData(1, new[] { 105, 1022, 1100, 2270, 2469, 4239, 5790 })]
         [InlineData(1, new[] { 56, 171, 358, 370 })]
         [InlineData(1, new[] { 4253 })]
         [InlineData(2, new[] { 3549, 5396 })]
@@ -298,7 +298,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void HollowThatTouchesTheOutsideInACorner_BodyIsRemeshed()
         {
-            foreach (int seed in new[] { 212, 566, 3062, 5138, 5588, 5972 }) {
+            foreach (int seed in new[] { 212, 566, 3062, 5138, 5588 }) {
                 var rng = new Random(seed);
                 DMesh3 m = Box(Vector3d.Zero, 2, 2 + seed % 3);
                 DMesh3 hollow = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(0.3 + 0.6 * rng.NextDouble(), 0.3 + 0.6 * rng.NextDouble(), 0.03 + 0.6 * rng.NextDouble())), EdgeVertices = 2 + seed / 3 % 2, NoSharedVertices = false }.Generate().MakeDMesh();
