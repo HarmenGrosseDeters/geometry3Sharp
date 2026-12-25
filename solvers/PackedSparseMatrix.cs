@@ -312,11 +312,10 @@ namespace g3
         {
             if (Sorted == false || MTranspose.Sorted == false)
                 throw new Exception("PackedSparseMatrix.DotRowColumn: matrices must be sorted!");
-            if (Rows.Length != MTranspose.Rows.Length )
-                throw new Exception("PackedSparseMatrix.DotRowColumn: matrices are not the same size!");
+            if (Columns != MTranspose.Columns)
+                throw new Exception("PackedSparseMatrix.DotRowColumn: the inner sizes of the matrices differ!");
 
             Debug.Assert(Sorted && MTranspose.Sorted);
-            Debug.Assert(Rows.Length == MTranspose.Rows.Length);
 
             int ri = 0;
             int ci = 0;
@@ -415,17 +414,28 @@ namespace g3
         /// where columns are stored in MTranspose rows.
         /// In theory more efficient than doing DotRowColumn(r,c) for each c, 
         /// however so far the difference is negligible...perhaps because
-        /// there are quite a few more branches in the inner loop
+        /// there are quite a few more branches in the inner loop.
+        /// sums and col_indices need an entry for every row of MTranspose. The entries of the rows must be in the order of their
+        /// columns, else an Exception is thrown. A matrix not marked Sorted is checked on every call; Sort() avoids that.
         /// </summary>
         public void DotRowAllColumns(int r, double[] sums, int[] col_indices, PackedSparseMatrix MTranspose)
         {
-            Debug.Assert(Sorted && MTranspose.Sorted);
-            Debug.Assert(Rows.Length == MTranspose.Rows.Length);
+            if (Columns != MTranspose.Columns)
+                throw new Exception("PackedSparseMatrix.DotRowAllColumns: the inner sizes of the matrices differ!");
 
-            int N = Rows.Length;
+            int N = MTranspose.Rows.Length;
             int a = 0;
             nonzero[] Row = Rows[r];
             int NA = Row.Length;
+
+            // (rows that are in order without Sort() are right, so they are not refused)
+            bool in_order = Sorted || is_in_order(Row);
+            if (MTranspose.Sorted == false) {
+                for (int ci = 0; in_order && ci < N; ++ci)
+                    in_order = is_in_order(MTranspose.Rows[ci]);
+            }
+            if (in_order == false)
+                throw new Exception("PackedSparseMatrix.DotRowAllColumns: matrices must be sorted!");
 
             Array.Clear(sums, 0,  N);
             Array.Clear(col_indices, 0, N);
@@ -451,6 +461,16 @@ namespace g3
                 a++;
             }
 
+        }
+
+
+        static bool is_in_order(nonzero[] row)
+        {
+            for (int k = 1; k < row.Length; ++k) {
+                if (row[k].j < row[k - 1].j)
+                    return false;
+            }
+            return true;
         }
 
 
