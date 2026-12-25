@@ -21,7 +21,6 @@ namespace gs
             public readonly List<Vector3i> Misfit = new List<Vector3i>();      // the cells where the part did not fit to that round
             public List<Vector3i> Cells;
             public Func<List<Vector3i>, DualContouring> Contour;
-            public bool Reversed;            // DualContouring turned it over: a part of it is open, so its volume does not tell
         }
 
         // rings of cells around the refined ones: triangles with a corner within Replace come from the new contour, the others from the coarse one; those that differ have a
@@ -79,7 +78,6 @@ namespace gs
                 if (fineCells.Count > all * 3L / 4) return null;      // (most of them: no gain)
             } else if (!b.Finest && part.Count > b.Cells.Count / 2) return null;      // (most of the surface: no gain)
             DualContouring dc = b.Contour(part);
-            dc.ReverseResult = b.Reversed;
             dc.SearchWithinF = contoured;
             dc.SetRefinement(F, allCells, fineCells, fine);
             dc.Generate();

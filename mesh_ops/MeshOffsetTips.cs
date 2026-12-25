@@ -143,7 +143,7 @@ namespace gs
                 MissingRound at = finest;
                 Func<Vector3i, double> values = fine;
                 var fromFinest = new LocalBase { Coarse = coarse, CoarseBad = at.Bad, CoarseDev = at.Dev, CoarseFree = coarseFree, Finest = true, Cells = at.FineCells,
-                    Contour = (part) => contour(h1, values, FinestRound, part), Reversed = dc.ResultReversed };
+                    Contour = (part) => contour(h1, values, FinestRound, part) };
                 round = new MissingRound { Cells = round.Cells, FineCells = round.FineCells };
                 tips2 = tips; dev2 = dev; unc2 = unc;
                 DMesh3 refined = refine_missing(null, fromFinest, values, origin, h1, tree, input, coarse, missing, badCells, d, tol, F, ref tips2, ref dev2, ref unc2, ref free2, out nearby, round);
