@@ -36,6 +36,7 @@ namespace gs
         public DMesh3 Mesh;
 
         // after initial coarse hole fill, (optionally) offset fill patch in this direction/distance
+        // (no effect on a hole of three vertices, which gets its one triangle: remeshing and moving so small a fill takes volume from the solid around it)
         public Vector3d OffsetDirection = Vector3d.Zero;
         public double OffsetDistance = 0.0;
 
@@ -815,7 +816,7 @@ namespace gs
         }
 
 
-        // 1: filled, 0: the initial fill failed, -1: filled with the one triangle of a hole of three vertices (without an offset)
+        // 1: filled, 0: the initial fill failed, -1: filled with the one triangle of a hole of three vertices
         int fill_once(EdgeLoop useLoop, double targetEdgeLength, bool fromLiepa = false)
         {
             for (int i = 0; i < useLoop.Vertices.Length; ++i)
@@ -835,7 +836,7 @@ namespace gs
                 first = filler.NewTriangles;
             }
 
-            if (useLoop.Vertices.Length <= 3 && !(OffsetDistance > 0)) {
+            if (useLoop.Vertices.Length <= 3) {
                 FillTriangles = first;
                 FillVertices = new int[0];
                 return -1;

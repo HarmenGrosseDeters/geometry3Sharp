@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// #3930 (F04, OC03): a hole of three vertices is filled with one triangle, which was checked only with ConstrainToHoleInterior: in the default mode a triangle that cuts the mesh was
-    /// returned with true. OffsetDistance had no effect on such a hole.
+    /// returned with true. OffsetDistance has no effect on such a hole.
     /// </summary>
     public class SmoothedHoleFillThreeCornersTests
     {
@@ -96,24 +96,24 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // (moved, the fill of so small a hole takes volume from the solid around it)
         [Theory]
         [MemberData(nameof(ModesAndFrames))]
-        public void AnOffsetMovesTheFill(string mode, string frame)
+        public void AnOffsetHasNoEffect(string mode, string frame)
         {
             Similarity s = Similarity.ByName(frame);
-            DMesh3 m = WithHole(out _);
-            double volume = Invariance.Volume(Box(Vector3d.Zero, new Vector3d(2, 2, 2), 5));
-            m = Invariance.Transformed(m, s);
-            Vector3d up = (Invariance.Transformed(Box(Vector3d.AxisZ, Vector3d.One, 2), s).CachedBounds.Center - Invariance.Transformed(Box(Vector3d.Zero, Vector3d.One, 2), s).CachedBounds.Center).Normalized;
+            DMesh3 m = Invariance.Transformed(WithHole(out _), s), without = new DMesh3(m);
+            Assert.True(Fill(without, mode).Apply());
             SmoothedHoleFill fill = Fill(m, mode);
-            fill.TargetEdgeLength *= s.Scale;
-            fill.OffsetDirection = up;
+            fill.OffsetDirection = Vector3d.AxisZ;
             fill.OffsetDistance = 0.5 * s.Scale;
             Assert.True(fill.Apply());
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
-            Assert.True(fill.FillTriangles.Length > 1);
-            double added = Invariance.Volume(m) / Math.Pow(s.Scale, 3) - volume;
-            Assert.True(added > 0.02, frame + ": " + added);
+            Assert.True(m.IsSameMesh(without, true, Epsilon: 0));
+            DMesh3 cut = Invariance.Transformed(WithBar(), s);
+            fill = Fill(cut, mode);
+            fill.OffsetDirection = Vector3d.AxisZ;
+            fill.OffsetDistance = 0.5 * s.Scale;
+            Assert.False(fill.Apply());
         }
     }
 }
