@@ -7,6 +7,7 @@ static class HoleBulge {
  static double Edge(DMesh3 m, EdgeLoop l){ double e=0; int n=l.Vertices.Length; for(int i=0;i<n;i++) e+=m.GetVertex(l.Vertices[i]).Distance(m.GetVertex(l.Vertices[(i+1)%n])); return e/n; }
  // arms: L library, S copy switched off, H copy with held rings, R existing option
  static string Arm(char arm, DMesh3 holed, int[] loopV, Func<Vector3d,double> dist, double d, bool checkSI){
+  if(arm=='f') return "f ok "+HoleFeatures.Of(holed,loopV,d);
   var sw=System.Diagnostics.Stopwatch.StartNew(); var m=new DMesh3(holed); var l=EdgeLoop.FromVertices(m,loopV); double e=Edge(m,l); bool ok; int[] ft; MyLap.HoldRings=arm=='H';if(Environment.GetEnvironmentVariable("RW") is string w) MyLap.RingW=double.Parse(w);
   try { if(arm=='L'||arm=='R'||arm=='P'||arm=='Q'||arm=='M'||arm=='C'){ var f=new SmoothedHoleFill(m,l){TargetEdgeLength=e}; if((arm=='P'||arm=='M'&&Sloped(holed,loopV)<0.5||arm=='Q'&&RimClear(holed,l,loopV,d)||arm=='C'&&RimClear(holed,l,loopV,d,1000))&&RimFlat(holed,loopV,d)) f.EnableLaplacianSmooth=false; if(arm=='R'){f.ConstrainToHoleInterior=true;f.RefineAndFair=true;} ok=f.Apply(); ft=f.FillTriangles; }
    else { var f=new MyFill(m,l){TargetEdgeLength=e}; ok=f.Apply(); ft=f.FillTriangles; } } catch(Exception x){ return $"{arm} EXC{x.GetType().Name} 0 0 0 0"; }
@@ -15,7 +16,7 @@ static class HoleBulge {
   double back=0; if(Gone.Length>0){ var mt=new DMeshAABBTree3(m,true); foreach(var p in Gone) back=Math.Max(back,DP(mt,p)); }
   bool closed=loopV.All(v=>!m.IsVertex(v)||!m.IsBoundaryVertex(v)); bool si=checkSI&&MeshRepairMetrics.HasSelfIntersections(m);
   return $"{arm} ok {mx/d:F4} {(closed?1:0)} {(si?1:0)} {Hash(m)} {back/d:F4} {ft.Length} {sw.ElapsedMilliseconds}"; }
- static void Hole(string id,string kind,int n,DMesh3 holed,int[] loopV,Func<Vector3d,double> dist,bool flat,bool si,string arms="LSPQC"){ arms=Environment.GetEnvironmentVariable("ARMS")??arms;
+ static void Hole(string id,string kind,int n,DMesh3 holed,int[] loopV,Func<Vector3d,double> dist,bool flat,bool si,string arms="f"){ arms=Environment.GetEnvironmentVariable("ARMS")??arms;
   var l=EdgeLoop.FromVertices(holed,loopV); double d=Diam(holed,l); if(!(d>0)) return; Console.WriteLine("{\"verdict\":\"ok\",\"hole\":\""+$"HOLE {id} {kind} {n} {(flat?1:0)} {loopV.Length} {(RimFlat(holed,loopV,d)?1:0)} {Sloped(holed,loopV):F2} | "+string.Join(" | ",arms.Select(c=>Arm(c,holed,loopV,dist,d,si)))+"\"}"); }
  // share of the rim's length whose triangle outside slopes away from the rim's plane by 5 to 60 degrees (a dome or a cone goes on there)
  static double Sloped(DMesh3 hm,int[] lv){ var pts=lv.Select(v=>hm.GetVertex(v)).ToArray(); Vector3d c=pts.Aggregate(Vector3d.Zero,(s,p)=>s+p)/pts.Length, nn=Vector3d.Zero; for(int k=0;k<pts.Length;k++) nn+=(pts[k]-c).Cross(pts[(k+1)%pts.Length]-c); nn.Normalize(); double all=0,sl=0; foreach(int e in EdgeLoop.FromVertices(hm,lv).Edges){ int t=hm.GetEdgeT(e).a; double len=hm.GetEdgePoint(e,0).Distance(hm.GetEdgePoint(e,1)); double ang=Math.Acos(Math.Min(1,Math.Abs(hm.GetTriNormal(t).Dot(nn))))*180/Math.PI; all+=len; if(ang>5&&ang<60) sl+=len; } return all>0?sl/all:0; }
@@ -40,10 +41,10 @@ static class HoleBulge {
    { int got=0; for(int q=0;q<60&&got<2;q++){ Vector3d n=new Vector3d(rnd.NextDouble()-0.5,rnd.NextDouble()-0.5,rnd.NextDouble()-0.5); if(rnd.Next(2)==0){ int ax=rnd.Next(3); n=ax==0?Vector3d.AxisX:ax==1?Vector3d.AxisY:Vector3d.AxisZ; if(rnd.Next(2)==0) n=-n; } n.Normalize();
       double hi=double.MinValue,lo=double.MaxValue; foreach(int v in M.VertexIndices()){ double x=n.Dot(M.GetVertex(v)); hi=Math.Max(hi,x); lo=Math.Min(lo,x);} double h=hi-(0.01+0.09*rnd.NextDouble())*(hi-lo);
       var cutm=new DMesh3(M); var pc=new MeshPlaneCut(cutm,n*h,n); try{ if(!pc.Cut()) continue; }catch(Exception){continue;} if(cutm.TriangleCount==0) continue; var L=new MeshBoundaryLoops(cutm); if(L.Count!=1||L.SawOpenSpans) continue; var lv=L[0].Vertices; if(lv.Distinct().Count()!=lv.Length) continue;
-      var gone=M.VertexIndices().Select(v=>M.GetVertex(v)).Concat(M.TriangleIndices().Select(t=>M.GetTriCentroid(t))).Where(p=>n.Dot(p)>h).ToArray(); double dd=Diam(cutm,L[0]); double deep=gone.Length==0?0:gone.Max(p=>n.Dot(p)-h)/dd; if(deep<0.02) continue; Gone=gone; Hole(id,"T",got++,cutm,lv,D,false,clean,"LPQC"); } }
+      var gone=M.VertexIndices().Select(v=>M.GetVertex(v)).Concat(M.TriangleIndices().Select(t=>M.GetTriCentroid(t))).Where(p=>n.Dot(p)>h).ToArray(); double dd=Diam(cutm,L[0]); double deep=gone.Length==0?0:gone.Max(p=>n.Dot(p)-h)/dd; if(deep<0.02) continue; Gone=gone; Hole(id,"T",got++,cutm,lv,D,false,clean,"f"); } }
    var whole=G.Where(g=>g.Count>=2&&g.Sum(t=>M.GetTriArea(t))>1e-3*A).ToArray(); if(whole.Length>0) Kind("W",()=>whole[rnd.Next(whole.Length)],x=>true); }
   else { var L=new MeshBoundaryLoops(M); Console.WriteLine("{\"verdict\":\"ok\",\"model\":\""+$"{M.TriangleCount} {L.Count} {clean}"+"\"}"); int n=0; foreach(int i in Enumerable.Range(0,L.Count).OrderBy(x=>rnd.Next())){ var lv=L[i].Vertices; if(lv.Length<3||lv.Distinct().Count()!=lv.Length||n>=10) continue; if(!(Diam(M,L[i])>0)) continue;
     var pts=lv.Select(v=>M.GetVertex(v)).ToArray(); Vector3d nn=Vector3d.Zero; for(int k=0;k<pts.Length;k++) nn+=pts[k].Cross(pts[(k+1)%pts.Length]-pts[k]*0); // Newell
     Vector3d c=pts.Aggregate(Vector3d.Zero,(s,p)=>s+p)/pts.Length; nn=Vector3d.Zero; for(int k=0;k<pts.Length;k++) nn+=(pts[k]-c).Cross(pts[(k+1)%pts.Length]-c); double len=nn.Normalize(); double d=Diam(M,L[i]); bool flat=len>1e-6*d*d&&pts.All(p=>Math.Abs((p-c).Dot(nn))<0.01*d);
-    Hole(id,"N",n++,M,lv,p=>Math.Abs((p-c).Dot(nn)),flat,clean,"LPQC"); } }
+    Hole(id,"N",n++,M,lv,p=>Math.Abs((p-c).Dot(nn)),flat,clean,"f"); } }
  } }
