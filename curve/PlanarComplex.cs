@@ -430,6 +430,8 @@ namespace g3
             /// Loops that lie inside an outer loop but could not be added to it as a hole, because they cross or touch another of its
             /// holes (or, also with AllowOverlappingHoles, because the outer loop has signed area 0). They are part of no polygon, so
             /// Area still includes the region they would cut out: if this list is not empty, Polygons does not describe the input.
+            /// With TrustOrientations and without AllowOverlappingHoles a hole that lies in another hole is listed too; that hole
+            /// has cut out its region already.
             /// </summary>
             public List<Element> DroppedHoles = new List<Element>();
 
@@ -437,8 +439,8 @@ namespace g3
             /// Only with TrustOrientations: loops that run the other way round than an outer loop, so are meant as its holes, but
             /// became outer loops of their own because they cross or touch it, or lie inside more than one outer loop. They are the
             /// outer loop of a polygon (see PolygonsSources), so their region is not cut out and is counted again in Area.
-            /// Without TrustOrientations a loop on the ring of another cannot be told from a second solid and is not listed; in
-            /// neither mode is a hole inside a hole (it is cut twice).
+            /// Without TrustOrientations a loop on the ring of another cannot be told from a second solid and is not listed. A
+            /// hole inside a hole is not listed here: it is in DroppedHoles, or with AllowOverlappingHoles it is cut twice.
             /// </summary>
             public List<Element> HolesAsSolids = new List<Element>();
 
@@ -703,7 +705,7 @@ namespace g3
                             if ( hole_loop != null )
                                 solids[outer_idx].AddHole(hole_loop);
                         } catch {
-                            // the hole crosses or touches another hole of this outer loop: reported, not dropped silently
+                            // the hole crosses, touches or lies in another hole of this outer loop: reported, not dropped silently
                             droppedHoles.Add(childLoop);
                         }
 

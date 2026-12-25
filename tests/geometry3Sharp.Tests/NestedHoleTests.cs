@@ -77,6 +77,30 @@ namespace g3.Tests
             Assert.Equal(3, plate.Holes.Count);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void FindSolidRegions_TrustedHoleInAHole_IsListedAndCutOnce(bool innerFirst)
+        {
+            Similarity s = Similarity.All2D().First();
+            Polygon2d outer = Square(s, 0, 0, 10);
+            outer.Reverse();
+            Polygon2d big = Square(s, 1, 1, 7), small = Square(s, 3, 3, 2);
+            var complex = new PlanarComplex();
+            foreach (Polygon2d loop in innerFirst ? new[] { small, big, outer } : new[] { outer, big, small })
+                complex.Add(loop);
+            var options = PlanarComplex.FindSolidsOptions.Default;
+            options.TrustOrientations = true;
+            options.AllowOverlappingHoles = false;
+            PlanarComplex.SolidRegionInfo info = complex.FindSolidRegions(options);
+
+            GeneralPolygon2d solid = Assert.Single(info.Polygons);
+            Assert.Single(solid.Holes);
+            Assert.Single(info.DroppedHoles);
+            double unit = s.Scale * s.Scale;
+            Assert.Equal((100 - 49) * unit, solid.Area, 1e-6 * unit);
+        }
+
         [Fact]
         public void AddHole_WithoutContainmentCheck_AcceptsANestedHole()
         {

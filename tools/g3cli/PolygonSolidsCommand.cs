@@ -191,7 +191,7 @@ namespace g3cli
             c.Params.Add(new Param("simplify_tolerance", ParamType.Number, "absolute deviation tolerance of the simplification of each loop, in input units (0 = none)") { Default = 0.1 });
             c.Params.Add(new Param("relative_tolerance", ParamType.Number, "deviation tolerance relative to the diagonal of each loop's bounding box (0 = off)") { Default = 0.0 });
             c.Params.Add(new Param("trust_orientations", ParamType.Boolean, "a loop inside another counts as its hole only if it runs the other way (else by containment alone)") { Default = false });
-            c.Params.Add(new Param("allow_overlapping_holes", ParamType.Boolean, "keep a hole that overlaps another hole of its solid (the polygon is then not simple; by default such a hole is dropped, with a warning)") { Default = false });
+            c.Params.Add(new Param("allow_overlapping_holes", ParamType.Boolean, "keep a hole that overlaps another hole of its solid or lies in it (the polygon is then not simple; by default such a hole is dropped, with a warning)") { Default = false });
             c.Params.Add(new Param("return_geojson", ParamType.Boolean, "also return the result as 'result_geojson' in the JSON result") { Default = false });
             c.Run = args => {
                 if (args.Has("input") == args.Has("input_geojson"))
@@ -253,7 +253,7 @@ namespace g3cli
                 if (input.OpenLines > 0) warnings.Add($"{input.OpenLines} open lines are not loops and were ignored");
                 if (duplicates > 0) warnings.Add($"{duplicates} loops were identical to another one and were removed");
                 int lost = loops.Count - (solids.Count + o["holes"].GetValue<int>());
-                if (lost > 0) warnings.Add($"{lost} of {loops.Count} loops are not part of any solid (dropped by the simplification or as degenerate, or an island rejected as a hole)");
+                if (lost > 0) warnings.Add($"{lost} of {loops.Count} loops are not part of any solid (dropped by the simplification or as degenerate, an island rejected as a hole, or a hole that overlaps or lies in another)");
                 o["warnings"] = Warnings(warnings);
                 return o;
             };
