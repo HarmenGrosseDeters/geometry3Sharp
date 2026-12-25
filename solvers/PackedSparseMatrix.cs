@@ -416,7 +416,7 @@ namespace g3
         /// however so far the difference is negligible...perhaps because
         /// there are quite a few more branches in the inner loop.
         /// sums and col_indices need an entry for every row of MTranspose. The entries of the rows must be in the order of their
-        /// columns (see Sort()), else an Exception is thrown.
+        /// columns, else an Exception is thrown. A matrix not marked Sorted is checked on every call; Sort() avoids that.
         /// </summary>
         public void DotRowAllColumns(int r, double[] sums, int[] col_indices, PackedSparseMatrix MTranspose)
         {

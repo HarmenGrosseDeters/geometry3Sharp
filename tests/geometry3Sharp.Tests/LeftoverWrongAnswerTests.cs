@@ -549,5 +549,80 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        // ---- found by the review: faults that the tests above did not notice ---------------------------------------------
+
+        [Fact]
+        public void Contain_FirstPointIsTheFarthest_AxesOfAnyLength()
+        {
+            var box = new Box3d(Vector3d.Zero, new Vector3d(2, 0, 0), new Vector3d(0, 2, 0), new Vector3d(0, 0, 2), Vector3d.Zero);
+            box.Contain(new[] { new Vector3d(8, 8, 8), Vector3d.Zero });
+            Assert.Equal(new Vector3d(2, 2, 2), box.Extent);
+            Assert.Equal(new Vector3d(4, 4, 4), box.Center);
+        }
+
+        [Theory]
+        [InlineData(0)] [InlineData(1)] [InlineData(2)]
+        public void ContainsFloat_OneAxisNotUnit(int k)
+        {
+            Vector3f[] axes = { Vector3f.AxisX, Vector3f.AxisY, Vector3f.AxisZ };
+            Vector3f p = 1.5f * axes[k];
+            axes[k] = 2 * axes[k];
+            Assert.True(new Box3f(Vector3f.Zero, axes[0], axes[1], axes[2], Vector3f.One).Contains(p));
+        }
+
+        [Fact]
+        public void Project_Sheared_ImagesOfTheAxesHaveEqualLengths()
+        {
+            // the images of the axes all have the length sqrt(2.5); only those of x and z are not perpendicular
+            var xform = new TransformSequence();
+            xform.AppendRotation(new Quaternionf(Vector3f.AxisY, 45));
+            xform.AppendScale(new Vector3d(2, Math.Sqrt(2.5), 1));
+            var mesh = new DMesh3();
+            mesh.AppendTriangle(mesh.AppendVertex(new Vector3d(-9, -9, 0)), mesh.AppendVertex(new Vector3d(9, -9, 0)), mesh.AppendVertex(new Vector3d(0, 9, 0)));
+            TransformedMeshProjectionTarget target = Target(mesh, xform.MakeInverse());
+            var source = new Triangle3d(xform.TransformP(mesh.GetVertex(0)), xform.TransformP(mesh.GetVertex(1)), xform.TransformP(mesh.GetVertex(2)));
+            var p = new Vector3d(0.5, 0.2, 1);
+            DistPoint3Triangle3.DistanceSqr(ref p, ref source, out Vector3d nearest, out _);
+            Assert.True(target.Project(p).Distance(nearest) < 1e-6, $"{target.Project(p)} {nearest}");
+        }
+
+        [Fact]
+        public void Project_Stretched_NormalIsThatOfTheNearestTriangle()
+        {
+            // a wall 1 away along x and a floor 2 away along z; in the target space (z / 10) the floor is the nearer one
+            var mesh = new DMesh3();
+            mesh.AppendTriangle(mesh.AppendVertex(new Vector3d(1, -9, -9)), mesh.AppendVertex(new Vector3d(1, 9, -9)), mesh.AppendVertex(new Vector3d(1, 0, 9)));
+            mesh.AppendTriangle(mesh.AppendVertex(new Vector3d(-9, -9, -0.2)), mesh.AppendVertex(new Vector3d(9, -9, -0.2)), mesh.AppendVertex(new Vector3d(0, 9, -0.2)));
+            var xform = new TransformSequence();
+            xform.AppendScale(new Vector3d(1, 1, 10));
+            Vector3d q = Target(mesh, xform.MakeInverse()).Project(Vector3d.Zero, out Vector3d normal);
+            Assert.True(q.Distance(new Vector3d(1, 0, 0)) < 1e-12, $"{q}");
+            Assert.True(Math.Abs(normal.x) > 1 - 1e-12, $"{normal}");
+        }
+
+        [Fact]
+        public void DotRowAllColumns_LastTwoEntriesOutOfOrder_Throws()
+        {
+            var entries = new DVector<matrix_entry>();
+            foreach (int c in new[] { 0, 2, 1 })
+                entries.Add(new matrix_entry { r = 0, c = c, value = 1 });
+            var a = new PackedSparseMatrix(entries, 1, 3, false);
+            Assert.Throws<Exception>(() => a.DotRowAllColumns(0, new double[1], new int[1], a));
+        }
+
+        [Fact]
+        public void Split_EdgeAlmostAlongTheLine_BehindTwoOthers()
+        {
+            var graph = new DGraph2();
+            void edge(double x0, double y0, double x1, double y1) => graph.AppendEdge(graph.AppendVertex(new Vector2d(x0, y0)), graph.AppendVertex(new Vector2d(x1, y1)));
+            edge(20, -1, 20, 1);
+            edge(0, -2e-7, 100, 2e-7);
+            edge(30, -1, 30, 1);
+            new GraphSplitter2d(graph).InsertLine(new Line2d(Vector2d.Zero, Vector2d.AxisX));
+            int at(double x) { foreach (int v in graph.VertexIndices()) if (graph.GetVertex(v).Distance(new Vector2d(x, 0)) < 1e-6) return v; return -1; }
+            Assert.True(graph.FindEdge(at(20), at(30)) >= 0 && graph.FindEdge(at(30), at(50)) >= 0);
+            Assert.True(graph.FindEdge(at(20), at(50)) < 0);
+        }
     }
 }
