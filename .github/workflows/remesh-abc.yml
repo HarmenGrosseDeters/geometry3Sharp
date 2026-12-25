@@ -95,7 +95,8 @@ jobs:
           URL=$(tr -d '\r' < obj_list.txt | awk -v f="abc_${CHUNK}_obj_v00.7z" '$2==f {print $1}')
           [ -n "$URL" ] || { echo "chunk $CHUNK not in the list of the dataset page"; exit 1; }
           sudo mkdir -p /mnt/abc && sudo chown "$USER" /mnt/abc
-          curl -fL --retry 6 --retry-delay 30 --retry-all-errors -C - -o /mnt/abc/chunk.7z "$URL"
+          # a time limit on the whole download: the server can answer 503 with Retry-After of 6 h, and curl --retry then waits that long
+          timeout 900 curl -fL --retry 6 --retry-delay 30 --retry-all-errors -C - -o /mnt/abc/chunk.7z "$URL" || { echo "download failed or took more than 15 min"; exit 1; }
           7z l -slt /mnt/abc/chunk.7z > listing.txt
           python3 -I benchmarks/BooleanComparison/data/abc_chained.py select listing.txt selected.txt --count "$CANDIDATES"
           7z x -y /mnt/abc/chunk.7z -o/mnt/abc/x @selected.txt > extract.log || { tail -n 20 extract.log; exit 1; }

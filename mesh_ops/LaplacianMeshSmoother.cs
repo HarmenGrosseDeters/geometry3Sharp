@@ -47,7 +47,8 @@ namespace g3
         // needs Initialize() again for this accuracy): the CG tolerance is relative to
         // the right-hand side, which grew with the distance from the coordinate origin (upstream lost about 1e-8 of the
         // UTM coordinates, ie centimetres, docs/ROBUSTNESS_SWEEP.md R2)
-        Vector3d origin = Vector3d.Zero;
+        // (per row: a vertex that no triangle uses has its own position, so that a far one does not coarsen the tolerance of the others)
+        Vector3d[] origin;
 
         // needs to be updated after constraints
         bool need_solve_update;
@@ -128,12 +129,15 @@ namespace g3
             foreach (int vid in Mesh.VertexIndices())
                 if (Mesh.GetVtxEdgeCount(vid) > 0)
                     used.Contain(Mesh.GetVertex(vid));
-            origin = (used.Max.x >= used.Min.x) ? used.Center : Vector3d.Zero;
-            if (origin.IsFinite == false)
-                origin = Vector3d.Zero;
+            Vector3d center = (used.Max.x >= used.Min.x) ? used.Center : Vector3d.Zero;
+            if (center.IsFinite == false)
+                center = Vector3d.Zero;
+            origin = new Vector3d[N];
             for (int i = 0; i < N; ++i) {
                 int vid = ToMeshV[i];
-                Vector3d v = Mesh.GetVertex(vid) - origin;
+                Vector3d v = Mesh.GetVertex(vid);
+                origin[i] = (Mesh.GetVtxEdgeCount(vid) > 0 || v.IsFinite == false) ? center : v;
+                v -= origin[i];
                 Px[i] = v.x; Py[i] = v.y; Pz[i] = v.z;
                 nbr_counts[i] = Mesh.GetVtxEdgeCount(vid);
             }
@@ -217,7 +221,7 @@ namespace g3
                     w = w * w;
 
                 WeightsM.Set(i, i, w);
-                Vector3d pos = constraint.Value.Position - origin;
+                Vector3d pos = constraint.Value.Position - origin[i];
                 Cx[i] = w * pos.x;
                 Cy[i] = w * pos.y;
                 Cz[i] = w * pos.z;
@@ -233,7 +237,7 @@ namespace g3
             // update basic Jacobi preconditioner
             for ( int i = 0; i < N; i++ ) {
                 double diag_value = PackedM[i, i] + WeightsM[i, i];
-                Preconditioner.Set(i, i, 1.0 / diag_value);
+                Preconditioner.Set(i, i, (diag_value == 0) ? 1 : 1.0 / diag_value);    // (0: an unused vertex without a constraint)
             }
 
             need_solve_update = false;
@@ -286,12 +290,20 @@ namespace g3
             //Action<int> SolveF = (i) => {  ok[i] = solvers[i].Solve(); };
             gParallel.ForEach(indices, SolveF);
 
-            if (ok[0] == false || ok[1] == false || ok[2] == false)
-                return false;
+            // (a direct solve where the steps were not enough)
+            for (int k = 0; k < 3; ++k)
+                if (ok[k] == false && solvers[k].Iterations < solvers[k].MaxIterations)
+                    return false;
+            if (Array.IndexOf(ok, false) >= 0) {
+                int[] left = Array.FindAll(indices, (k) => { return ok[k] == false; });
+                if (LaplacianDirectSolve.Solve(PackedM, WeightsM.D, Array.ConvertAll(left, (k) => { return solvers[k].B; }),
+                                               Array.ConvertAll(left, (k) => { return solvers[k].X; })) == false)
+                    return false;
+            }
 
             for ( int i = 0; i < N; ++i ) {
                 int vid = ToMeshV[i];
-                Result[vid] = new Vector3d(Sx[i], Sy[i], Sz[i]) + origin;
+                Result[vid] = new Vector3d(Sx[i], Sy[i], Sz[i]) + origin[i];
             }
 
             // apply post-fixed constraints
@@ -346,13 +358,16 @@ namespace g3
             // preconditioned solve is marginally faster
             //bool ok = Solver.Solve();
             bool ok = Solver.SolvePreconditioned();
+            // (a direct solve where the steps were not enough)
+            if (ok == false && Solver.Iterations >= Solver.MaxIterations)
+                ok = LaplacianDirectSolve.Solve(PackedM, WeightsM.D, B, X);
 
             if (ok == false)
                 return false;
 
             for (int i = 0; i < N; ++i) {
                 int vid = ToMeshV[i];
-                Result[vid] = new Vector3d(X[0][i], X[1][i], X[2][i]) + origin;
+                Result[vid] = new Vector3d(X[0][i], X[1][i], X[2][i]) + origin[i];
             }
 
             // apply post-fixed constraints
@@ -415,9 +430,24 @@ namespace g3
         /// interiorWeight is soft constraint added to all vertices.
         /// nIncludeExteriorRings expands the region by that many one-rings first; if bPreserveExteriorRings, the
         /// added vertices are snapped back to their original positions after the solve.
-        /// The mesh is modified in place (only the region's vertex positions).
+        /// The mesh is modified in place (only the region's vertex positions). If the solve fails the mesh stays as it was, without
+        /// a message: use <see cref="TryRegionSmooth"/> to see that.
         /// </summary>
         public static void RegionSmooth(DMesh3 mesh, IEnumerable<int> triangles, 
+            int nConstrainLoops, 
+            int nIncludeExteriorRings,
+            bool bPreserveExteriorRings,
+            double borderWeight = 10.0, double interiorWeight = 0.0)
+        {
+            TryRegionSmooth(mesh, triangles, nConstrainLoops, nIncludeExteriorRings, bPreserveExteriorRings, borderWeight, interiorWeight);
+        }
+
+
+        /// <summary>
+        /// <see cref="RegionSmooth"/> that returns whether the solve succeeded. false: the mesh is as it was. That happens if
+        /// a position or weight is not finite, or if the system is too close to singular (<see cref="SolveAndUpdateMesh"/>).
+        /// </summary>
+        public static bool TryRegionSmooth(DMesh3 mesh, IEnumerable<int> triangles, 
             int nConstrainLoops, 
             int nIncludeExteriorRings,
             bool bPreserveExteriorRings,
@@ -499,8 +529,10 @@ namespace g3
                 }
             }
 
-            smoother.SolveAndUpdateMesh();
+            if (smoother.SolveAndUpdateMesh() == false)
+                return false;
             region.BackPropropagateVertices(true);
+            return true;
         }
 
 
