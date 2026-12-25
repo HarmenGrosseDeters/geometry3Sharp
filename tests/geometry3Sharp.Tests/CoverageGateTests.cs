@@ -10,7 +10,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    // Tests for the lines that the nightly changed-line coverage gate (tools/changed_line_coverage.py, docs/QA.md 2.6) found
+    // Tests for the lines that the nightly changed-line coverage gate (tools/changed_line_coverage.py, docs/internal/QA.md 2.6) found
     // uncovered in run 44232637032 (2026-11-18): small, deterministic cases of branches that no other test reached. Each test
     // checks the behaviour of its branch, not only that it runs.
     public class CoverageGateTests

@@ -1,6 +1,6 @@
 # CoplanarRegionClipping
 
-The doubling series of #1630 (stage 3 of [docs/design/COPLANAR_REGION_CLIPPING.md](../../docs/design/COPLANAR_REGION_CLIPPING.md)): the union of a capped cylinder
+The doubling series of #1630 (stage 3 of [docs/internal/design/COPLANAR_REGION_CLIPPING.md](../../docs/internal/design/COPLANAR_REGION_CLIPPING.md)): the union of a capped cylinder
 (the ring of 4 K - 2 points on the rational circle, the caps are fans from the cap centres) and a copy shifted along x, with the old rule and with the internal switch
 `ExactMeshBoolean.RegionClipping`, and a case without a coplanar cluster.
 

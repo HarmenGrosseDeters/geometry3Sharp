@@ -12,7 +12,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The open items O2 to O4 of stage 1 of the determinism proof (docs/design/DETERMINISM_PROOF.md section 5.4): the mutable statics of
+    /// The open items O2 to O4 of stage 1 of the determinism proof (docs/internal/design/DETERMINISM_PROOF.md section 5.4): the mutable statics of
     /// the scope are exactly the registered test knobs and only tests write them (O2), the dictionary of `SnapRounding2` that no consumer
     /// may enumerate is not visible (O3), and the index tie-break of the parallel sort's merge, which no run of the sort can reach, is
     /// attacked directly (O4).
