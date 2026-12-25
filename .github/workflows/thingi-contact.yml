@@ -26,7 +26,7 @@ on:
         default: '1'
 
       set:
-        description: 'Evaluate this set instead of a draw: study_default, study_tight, heldout_default, heldout_tight, or confirm_default (count fresh ones by seed)'
+        description: 'Evaluate this set instead of a draw: study_default, study_tight, heldout_default, heldout_tight, confirm_default (count fresh ones by seed), or all_default (study, held-out and confirm)'
         default: ''
       arms:
         description: 'Arms of the evaluation (cure, retry3, both, next, time)'
@@ -100,14 +100,14 @@ jobs:
           run-id: ${{ inputs.sets_run }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
-        if: ${{ inputs.set == 'confirm_default' }}
+        if: ${{ inputs.set == 'confirm_default' || inputs.set == 'all_default' }}
         with:
           pattern: rows-*
           path: rows
           run-id: ${{ inputs.sets_run }}
           github-token: ${{ github.token }}
       - name: A fresh set for the second run
-        if: ${{ inputs.set == 'confirm_default' }}
+        if: ${{ inputs.set == 'confirm_default' || inputs.set == 'all_default' }}
         env:
           SEED: ${{ inputs.seed }}
           COUNT: ${{ inputs.count }}
@@ -124,6 +124,9 @@ jobs:
           SHARDS: ${{ inputs.shards }}
           SHARD: ${{ matrix.shard }}
         run: |
+          if [ "$SET" = all_default ]; then
+            python3 -c 'import glob, json; print(json.dumps([c for n in ("study", "heldout", "confirm") for f in glob.glob("sets/**/%s_default.json" % n, recursive=True) for c in json.load(open(f))]))' > sets/all_default.json
+          fi
           p=$(find sets -name "$SET.json" | head -n 1)
           python3 benchmarks/RoundingLeftoversG8/evaluate.py run --dll "$RUNNER_TEMP/tool/RoundingLeftoversG8.dll" --set "$p" --arms "$ARMS" --shards "$SHARDS" --shard "$SHARD" --out "eval-$SHARD.tsv"
       - uses: actions/upload-artifact@v4
