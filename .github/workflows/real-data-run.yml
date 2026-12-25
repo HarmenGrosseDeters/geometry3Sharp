@@ -161,11 +161,13 @@ jobs:
             dotnet run --project "benchmarks/$TARGET" -c Release --no-build -- "${extra[@]}" "$data" 2>&1 | sed -u "s|$data|<data>|g" | tee -a run.log
           else
             G3_REAL_DATA="$data" dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --no-build \
-              --filter "FullyQualifiedName~$TARGET." --logger "console;verbosity=detailed" 2>&1 | sed -u "s|$data|<data>|g" | tee -a run.log
+              --filter "FullyQualifiedName~.$TARGET." --logger "console;verbosity=detailed" 2>&1 | sed -u "s|$data|<data>|g" | tee -a run.log
           fi
-          grep -F "CANARY PASS" run.log > /dev/null || { echo "the canary did not pass or did not run"; exit 1; }
+          # a program that prints a failure and exits with 0 must not pass
+          if grep -F "CANARY FAIL" run.log > /dev/null || ! grep -E "CANARY PASS([^A-Za-z]|\$)" run.log > /dev/null; then echo "the canary did not pass or did not run"; exit 1; fi
           n=$((USGS + THINGI))
-          grep -E "REAL-DATA SUMMARY: cases=$n passed=$n([^0-9]|\$)" run.log > /dev/null || { echo "not all $n cases passed"; exit 1; }
+          summary=$(grep -oE "REAL-DATA SUMMARY:.*" run.log | sort -u)
+          [[ "$summary" != *$'\n'* && "$summary" =~ ^REAL-DATA\ SUMMARY:\ cases=$n\ passed=$n([[:space:]]|$) ]] || { echo "not all $n cases passed, or summaries that differ"; exit 1; }
       - name: Delete the data
         if: always()
         run: rm -rf "$RUNNER_TEMP/data" "$RUNNER_TEMP/data_meta"
