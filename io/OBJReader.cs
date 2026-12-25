@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -492,8 +492,7 @@ namespace g3
 
                     } else if (tokens[0][0] == 'g') {
                         // "g" without a name switches back to the default group
-                        string sGroupName = (tokens.Length == 1) ? "default" :
-                            (tokens.Length == 2) ? tokens[1] : line.Substring( line.IndexOf(tokens[1]) );
+                        string sGroupName = MeshIOUtil.OBJGroupName(tokens);
                         if ( GroupNames.ContainsKey(sGroupName) ) {
                             nActiveGroup = GroupNames[sGroupName];
                         } else {
