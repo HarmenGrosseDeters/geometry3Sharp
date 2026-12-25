@@ -23,6 +23,16 @@ def span(lines, tri):
     return max(sum((x - y) ** 2 for x, y in zip(p[i], p[i - 1])) for i in range(3))
 
 
+def shell(lines, tri):
+    """a closed flat pyramid over the middle of a triangle, 0.2 to 0.4 limits above it"""
+    span(lines, tri); lim = float(lines[0].split()[1]); q = [span.at[v] for v in tri.split()[1:]]; m = [sum(x) / 3 for x in zip(*q)]
+    u, w = ([a - b for a, b in zip(q[i], q[0])] for i in (1, 2)); n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]; z = sum(x * x for x in n) ** .5
+    up = lambda p, h: [x + h * lim * y / z for x, y in zip(p, n)]; c = [up([.5 * (x + y) for x, y in zip(p, m)], .2) for p in q] + [up(m, .4)]
+    hexed = lambda x: struct.pack(">d", x).hex()
+    ids = [2000000000 + i for i in range(4)]
+    return ["av %d %d %s" % (i, i, " ".join(map(hexed, p))) for i, p in zip(ids, c)] + ["at %d %d %d" % tuple(ids[i] for i in t) for t in ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3))]
+
+
 def case(a, spec, tmp, arms=None):
     d = os.path.join(tmp, "m"); s = os.path.join(tmp, "s"); os.makedirs(d, exist_ok=True); os.makedirs(s, exist_ok=True); rows = []
     try:
@@ -42,6 +52,11 @@ def case(a, spec, tmp, arms=None):
         if "false" in (arms or a.arms) and os.path.exists(cured):                # a third false cure: one triangle of the cure is missing
             L = open(cured).read().split("\n"); k = max((i for i, l in enumerate(L) if l.startswith("at ")), key=lambda i: span(L, L[i]))
             open(os.path.join(s, spec["id"] + "_false3.txt"), "w").write("\n".join(L[:k] + L[k + 1:]))
+            # three more (blind counter-review): that triangle turned, all triangles turned, and a thin closed shell inside the limit above it
+            turn = lambda l: "at " + " ".join(l.split()[i] for i in (2, 1, 3))
+            open(os.path.join(s, spec["id"] + "_false4.txt"), "w").write("\n".join(L[:k] + [turn(L[k])] + L[k + 1:]))
+            open(os.path.join(s, spec["id"] + "_false5.txt"), "w").write("\n".join(turn(l) if l.startswith("at ") else l for l in L))
+            open(os.path.join(s, spec["id"] + "_false6.txt"), "w").write("\n".join(L[:-1] + shell(L, L[k])) + "\n")
         for f in sorted(os.listdir(s)):
             try:
                 r = subprocess.run([sys.executable, os.path.join(HERE, "audit.py"), os.path.join(s, f)], capture_output=True, text=True, timeout=a.timeout)
@@ -56,7 +71,7 @@ def case(a, spec, tmp, arms=None):
 
 
 def which(f):
-    return "audit" + next((x for x in ("_retry3", "_both", "_lib", "_false1", "_false2", "_false3") if x + "." in f), "")
+    return "audit" + next((x for x in ("_retry3", "_both", "_lib", "_false1", "_false2", "_false3", "_false4", "_false5", "_false6") if x + "." in f), "")
 
 
 def result(rows):
@@ -73,7 +88,7 @@ def run(a):
         for c in CANARY:
             rows = case(a, c, tmp, "cure,false"); got = result(rows); false = [t.endswith("FAIL") for _, arm, t in rows if "_false" in arm]
             print(*(" | ".join(r) for r in rows if r[1].startswith("audit")), sep="\n"); print("canary %s: %s; false cures refused by the audit: %d of %d" % (c["id"], got, sum(false), len(false)), flush=True)
-            if got != CANARY_WANT[c["id"]] or not all(false) or len(false) != (3 if got == "CURED" else 0):
+            if got != CANARY_WANT[c["id"]] or not all(false) or len(false) != (6 if got == "CURED" else 0):
                 sys.exit("canary WRONG")
         with open(a.out, "w") as out:
             for i, s in enumerate(specs):

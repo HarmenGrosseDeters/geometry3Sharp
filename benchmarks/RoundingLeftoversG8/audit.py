@@ -112,6 +112,31 @@ def rim_dist(E, B):
         P = e[0]+np.linspace(0, 1, 17)[:, None]*(e[1]-e[0]); q = P[:, None]-B[:, 0]; t = np.clip((q*d).sum(2)/L, 0, 1); r = q-t[..., None]*d
         w = max(w, np.sqrt((r*r).sum(2).min(1)).max())
     return w, len(E)
+def turned(T, V, I, bT, bV):
+    """triangles that are there as before but with the other side out, and edges of exactly two triangles that both use in the same direction"""
+    def cyc(t, P): q = [P[x] for x in t]; k = q.index(min(q)); return tuple(q[k:]+q[:k])
+    old = defaultdict(int); n = 0
+    for t in bT: old[cyc(t, bV)] += 1
+    for t in T:
+        c = cyc(t, V); r = (c[0], c[2], c[1])
+        if len(set(c)) == 3 and old.get(c, 0) == 0 and old.get(r, 0) > 0: n += 1
+    return n, one_way(T, I)
+def one_way(T, I):
+    e = defaultdict(list)
+    for t in T:
+        for k in range(3): a, b = I[t[k]], I[t[(k+1) % 3]]; e[(min(a, b), max(a, b))].append(a < b)
+    return sum(len(d) == 2 and d[0] == d[1] for d in e.values())
+def parts(T, I):
+    """parts connected by edges, so a shell that only touches the rest at a point is one of its own"""
+    at = defaultdict(list); par = list(range(len(T)))
+    def find(x):
+        while par[x] != x: par[x] = par[par[x]]; x = par[x]
+        return x
+    for i, t in enumerate(T):
+        for k in range(3): a, b = I[t[k]], I[t[(k+1) % 3]]; at[(min(a, b), max(a, b))].append(i)
+    for l in at.values():
+        for j in l[1:]: par[find(j)] = find(l[0])
+    return len({find(i) for i in range(len(T))})
 def main(p):
     lim, area, M = load(p); (bV, bI, bT), (V, I, T), (rV, _, rT) = M['b'], M['a'], M['r']
     bset = defaultdict(int)
@@ -160,5 +185,7 @@ def main(p):
         w2, l2 = surface_dist(keep, A, lim); w3, l3 = surface_dist(gone, A, 2*lim)
         far = w1 > lim*1.000001 or w2 > lim*1.000001 or w3 > 2*lim*1.000001; msg = f'distance to the unrepaired result {w1/lim:.3g} and back {w2/lim:.3g} limits (parts not settled {l1}+{l2}), {len(lost)} triangles lost by the library before the cure, library result to cure {w3/lim:.3g}'
     rw, rn = rim_dist(rims(T, V), rims(bT, bV, bI)); opened = rw > 2*lim; msg += f' | {rn} new rim or branch edges, at most {rw/lim:.3g} limits from an old one'
-    print(p.split('/')[-1][:-4], f'T {len(bT)}->{len(T)} changed {len(changed)} pairs {pairs} | crossing {bad} small {small} false contacts {false} torn seams {torn} | rim/branch edges, Euler of the glued surface {rim(bT, bI)} -> {rim(T, I)} | {msg}', 'PASS' if bad+small+false+torn == 0 and not far and not opened else 'FAIL', flush=True)
+    back, ow = turned(T, V, I, bT, bV); ow0 = one_way(bT, bI); P0, P1 = parts(bT, bI), parts(T, I); C0, C1 = rim(bT, bI), rim(T, I)
+    shape = back == 0 and ow <= ow0 and P1 <= P0 and (C0[0] > 0 or C1[2] == C0[2]); msg += f' | turned {back}, edges used twice in one direction {ow0} -> {ow}, parts {P0} -> {P1}'
+    print(p.split('/')[-1][:-4], f'T {len(bT)}->{len(T)} changed {len(changed)} pairs {pairs} | crossing {bad} small {small} false contacts {false} torn seams {torn} | rim/branch edges, Euler of the glued surface {rim(bT, bI)} -> {rim(T, I)} | {msg}', 'PASS' if bad+small+false+torn == 0 and not far and not opened and shape else 'FAIL', flush=True)
 for p in sys.argv[1:]: main(p)
