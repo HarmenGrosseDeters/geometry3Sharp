@@ -1,0 +1,399 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// ExactMeshBoolean.RoundingLeftoverCure (#3913, docs/internal/design/SAFE_ROUNDING.md section 9.8): what the rounding leaves, mostly on open surfaces, removed by
+    /// moving whole points, those at open edges too. The states: unions of an open wavy sheet with holes and copies of it turned a little (nearly coplanar everywhere),
+    /// and solids of BooleanManySolidsCases that touch; the seeds were found by a search
+    /// </summary>
+    public class RoundingLeftoverCureTests
+    {
+        // Rodrigues with the vector t * axis (no sine, cosine or square root: the same on every platform)
+        static Vector3d Turn(Vector3d p, Vector3d axis, double t)
+        {
+            Vector3d k = t * axis, c = k.Cross(p);
+            return p + 2 / (1 + k.Dot(k)) * (c + k.Cross(c));
+        }
+
+        static Vector3d Axis(Random r) { return new Vector3d(r.NextDouble() - .5, r.NextDouble() - .5, r.NextDouble() - .5); }
+
+        // m turned, on coordinates of 24 bits; far: moved there, on the coordinates that a double has there
+        static DMesh3 Moved(DMesh3 m, double far, Func<Vector3d, Vector3d> f)
+        {
+            var shift = new Vector3d(far, 1.3 * far, .7 * far);
+            var r = new DMesh3(m);
+            foreach (int v in r.VertexIndices()) {
+                Vector3d p = f(r.GetVertex(v));
+                r.SetVertex(v, far > 0 ? p + shift - shift : new Vector3d((float)p.x, (float)p.y, (float)p.z));
+            }
+            return r;
+        }
+
+        /// <summary> a case: the sheet of the seed, copies of it turned by at most small (tangent of half the angle), and where they lie </summary>
+        public struct Case
+        {
+            public int Seed, Copies;
+            public double Small, Far;
+        }
+
+        static readonly Dictionary<string, Case> Cases = new Dictionary<string, Case> {
+            // a triangle too small at the rim; two; a contact the rounding made; a crossing; a group that only the walk repairs; triangles whose two corners are one point
+            { "rim", new Case { Seed = 173, Copies = 1, Small = 2e-4 } },
+            { "two", new Case { Seed = 157, Copies = 1, Small = 2e-4 } },
+            { "contact", new Case { Seed = 39, Copies = 4, Small = 1e-6 } },
+            { "crossing", new Case { Seed = 32, Copies = 4, Small = 1e-6, Far = 1e3 } },
+            { "walk", new Case { Seed = 15, Copies = 7, Small = 2e-4 } },
+            { "point", new Case { Seed = 72, Copies = 7, Small = 2e-4 } },
+            // a triangle of its own with two corners at one point, and nothing beside it
+            { "alone", new Case { Seed = 48, Copies = 4, Small = 2e-4 } },
+        };
+
+        internal static DMesh3[] Sheets(Case c)
+        {
+            var r = new Random(c.Seed);
+            int n = 4 + r.Next(8);
+            var m = new DMesh3();
+            double fx = 3 * r.NextDouble(), fy = 3 * r.NextDouble();
+            for (int y = 0; y <= n; ++y)
+                for (int x = 0; x <= n; ++x) {
+                    double w = (fx * x + fy * y) % 2 - 1;
+                    m.AppendVertex(new Vector3d(x / (double)n - .5, y / (double)n - .5, 0.2 * w * (1 - Math.Abs(w))));
+                }
+            for (int y = 0; y < n; ++y)
+                for (int x = 0; x < n; ++x) {
+                    if (r.Next(10) == 0)
+                        continue;
+                    int a = y * (n + 1) + x;
+                    m.AppendTriangle(a, a + 1, a + n + 2);
+                    m.AppendTriangle(a, a + n + 2, a + n + 1);
+                }
+            Vector3d frame = Axis(r);
+            double turn = 4 * r.NextDouble();
+            m = Moved(m, c.Far, p => Turn(p, frame, turn));
+            var turned = new DMesh3();
+            for (int k = 0; k < c.Copies; ++k) {
+                Vector3d axis = Axis(r);
+                double small = c.Small / (1 << r.Next(10));
+                MeshEditor.Append(turned, Moved(m, c.Far, p => Turn(p, axis, small)));
+            }
+            foreach (DMesh3 x in new[] { m, turned })
+                foreach (int v in x.VertexIndices())
+                    x.SetVertex(v, x.GetVertex(v) + new Vector3d(c.Far, 1.3 * c.Far, .7 * c.Far));
+            return new[] { m, turned };
+        }
+
+        internal static ExactMeshBoolean Operation(DMesh3[] ab, bool cure)
+        {
+            return new ExactMeshBoolean(ab[0], ab[1], ExactMeshBoolean.Operations.Union) { AllowOpenMeshes = true, RoundingConflictSearch = true, RoundingLeftoverCure = cure };
+        }
+
+        static ExactMeshBoolean Union(DMesh3[] ab, bool cure, Action<ExactMeshBoolean> set = null)
+        {
+            ExactMeshBoolean op = Operation(ab, cure);
+            set?.Invoke(op);
+            Assert.True(op.Compute(), op.Error);
+            return op;
+        }
+
+        static ExactMeshBoolean Union(string name, bool cure, Action<ExactMeshBoolean> set = null) { return Union(Sheets(Cases[name]), cure, set); }
+
+        // the pairs of triangles that meet beyond what they share, vertices at one position taken as shared: all pairs, exact, without the repair's structures
+        static int Crossing(DMesh3 m)
+        {
+            var first = new Dictionary<Vector3d, int>();
+            foreach (int v in m.VertexIndices())
+                if (first.ContainsKey(m.GetVertex(v)) == false)
+                    first[m.GetVertex(v)] = v;
+            int[] ids = m.TriangleIndices().ToArray();
+            AxisAlignedBox3d[] box = ids.Select(t => m.GetTriBounds(t)).ToArray();
+            Triangle3d[] tri = ids.Select(t => { Index3i v = m.GetTriangle(t); return new Triangle3d(m.GetVertex(v.a), m.GetVertex(v.b), m.GetVertex(v.c)); }).ToArray();
+            Index3i[] at = tri.Select(t => new Index3i(first[t.V0], first[t.V1], first[t.V2])).ToArray();
+            int n = 0;
+            for (int i = 0; i < ids.Length; ++i)
+                for (int j = i + 1; j < ids.Length; ++j)
+                    if (box[i].Intersects(box[j]) && ExactTriangleIntersection.IntersectsBeyondShared(at[i], ref tri[i], at[j], ref tri[j]))
+                        ++n;
+            return n;
+        }
+
+        // the smallest area of a triangle, over the limit of the check
+        static double SmallestArea(DMesh3 m) { return m.TriangleIndices().Min(t => m.GetTriArea(t)) / (1e-12 * m.CachedBounds.Diagonal.LengthSquared); }
+
+        // positions with vertices of two exact points
+        static int Contacts(ExactMeshBoolean op)
+        {
+            return op.Result.VertexIndices().GroupBy(v => op.Result.GetVertex(v)).Count(g => g.Select(v => op.Rounding.PointIdF(v)).Distinct().Count() > 1);
+        }
+
+        static void AssertClean(ExactMeshBoolean op, string what = "")
+        {
+            MeshRoundingRepair r = op.Rounding;
+            Assert.True(op.RoundingClean && r.IsClean, what + " " + r.NotCleanReason);
+            Assert.True(op.Result.TriangleCount > 0 && Invariance.AllFinite(op.Result) && op.Result.CheckValidity(eFailMode: FailMode.ReturnOnly), what);
+            Assert.Equal(0, Crossing(op.Result));
+            Assert.True(SmallestArea(op.Result) >= 1, what);
+            Assert.True(r.MaxDrift <= r.MaxLength, what);
+        }
+
+        // the cure moved points and took out triangles without area, nothing else: a triangle is the old one or the old one is one of those; what was one position of
+        // one exact point still is; and the recorded bound of every vertex holds
+        static void AssertOnlyPointsMoved(ExactMeshBoolean off, ExactMeshBoolean on)
+        {
+            DMesh3 x = off.Result, y = on.Result;
+            MeshRoundingRepair r = on.Rounding;
+            Assert.Equal(x.TriangleCount - r.PointTrianglesRemoved, y.TriangleCount);
+            foreach (int t in x.TriangleIndices()) {
+                if (y.IsTriangle(t)) {
+                    Assert.Equal(x.GetTriangle(t), y.GetTriangle(t));
+                    continue;
+                }
+                Index3i v = x.GetTriangle(t);
+                Assert.Contains(3, Enumerable.Range(0, 3).Select(k => 3 * Convert.ToInt32(x.GetVertex(v[k]) == x.GetVertex(v[(k + 1) % 3]) && r.PointIdF(v[k]) == r.PointIdF(v[(k + 1) % 3]))));
+            }
+            foreach (var g in x.VertexIndices().Where(v => y.IsVertex(v)).GroupBy(v => new Tuple<Vector3d, int>(x.GetVertex(v), r.PointIdF(v))))
+                Assert.Single(g.Select(v => y.GetVertex(v)).Distinct());
+            Assert.All(y.VertexIndices(), v => Assert.True(r.TrianglesBoundForTests(v, y.GetVertex(v)) <= r.MaxDrift));
+            int moved = x.VertexIndices().Count(v => y.IsVertex(v) && x.GetVertex(v) != y.GetVertex(v));
+            Assert.InRange(moved, 1, r.JointSampleMoves);
+        }
+
+        static int MovedAtOpenEdges(ExactMeshBoolean off, ExactMeshBoolean on)
+        {
+            return off.Result.VertexIndices().Count(v => off.Result.IsBoundaryVertex(v) && on.Result.IsVertex(v) && off.Result.GetVertex(v) != on.Result.GetVertex(v));
+        }
+
+        [Theory]
+        [InlineData("rim", 1, 0, 0)]
+        [InlineData("two", 1, 0, 0)]
+        [InlineData("contact", 1, 0, 1)]
+        [InlineData("crossing", 8, 1, 0)]
+        [InlineData("walk", 12, 0, 0)]
+        [InlineData("point", 13, 0, 0)]
+        public void LeftOnOpenSheets_CleanWithTheCure(string name, int degenerate, int crossings, int contacts)
+        {
+            ExactMeshBoolean off = Union(name, false), on = Union(name, true);
+            Assert.False(off.RoundingClean);
+            Assert.Equal(degenerate, off.Rounding.RemainingDegenerate);
+            Assert.Equal(crossings, off.Rounding.RemainingIntersections);
+            Assert.Equal(contacts, off.Rounding.RemainingFalseContacts);
+            Assert.Equal(0, off.Rounding.OpenEdgePairTests + off.Rounding.PointWalkRepairs + off.Rounding.PointTrianglesRemoved);
+            Assert.False(off.Result.IsClosed());
+            AssertClean(on, name);
+            Assert.Equal(0, Contacts(on));
+            AssertOnlyPointsMoved(off, on);
+            Assert.True(MovedAtOpenEdges(off, on) > 0);
+            Assert.InRange(on.Rounding.OpenEdgePairTests, 1, on.RoundingLeftoverCureMaxPairTests);
+            Assert.Equal(name == "walk" || name == "crossing", on.Rounding.PointWalkRepairs > 0);
+            Assert.Equal(name == "point", on.Rounding.PointTrianglesRemoved > 0);
+        }
+
+        // solids that touch, in an odd number of them
+        static ExactMeshBoolean Odd(string family, int seed, bool cure, double scale = 1)
+        {
+            List<DMesh3> solids = BooleanManySolidsCases.Make(family, seed, out _).Select(m => BooleanFuzzShapes.Map(m, p => p * scale)).ToList();
+            var op = new ExactMeshBoolean(solids, w => w.Count(x => x > 0) % 2 == 1) { RoundingConflictSearch = true, RoundingLeftoverCure = cure };
+            Assert.True(op.Compute(), op.Error);
+            return op;
+        }
+
+        [Theory]
+        [InlineData("near", 1146, 0, 2, 1)]
+        [InlineData("near", 938, 0, 0, 1)]
+        [InlineData("near", 1103, 1, 0, 0)]
+        public void LeftOnSolids_CleanWithTheCure(string family, int seed, int degenerate, int crossings, int contacts)
+        {
+            ExactMeshBoolean off = Odd(family, seed, false), on = Odd(family, seed, true);
+            Assert.Equal(degenerate, off.Rounding.RemainingDegenerate);
+            Assert.Equal(crossings, off.Rounding.RemainingIntersections);
+            Assert.Equal(contacts, off.Rounding.RemainingFalseContacts);
+            AssertClean(on);
+            AssertOnlyPointsMoved(off, on);
+            Assert.True(on.Result.IsClosed());
+            Assert.Equal("", BooleanOracle.CleanReason(on.Result));
+            Assert.Equal(0, ContactEdgeOrder.WrongEdges(on.Result));
+            // the volume stays, within the bound over the surface
+            double area = on.Result.TriangleIndices().Sum(t => on.Result.GetTriArea(t));
+            Assert.InRange(Math.Abs(Volume(on.Result) - Volume(off.Result)), 0, on.Rounding.MaxLength * area);
+        }
+
+        static double Volume(DMesh3 m)
+        {
+            Vector3d o = m.VertexIndices().Select(v => m.GetVertex(v)).First();
+            return m.TriangleIndices().Sum(t => {
+                Index3i v = m.GetTriangle(t);
+                return (m.GetVertex(v.a) - o).Dot((m.GetVertex(v.b) - o).Cross(m.GetVertex(v.c) - o)) / 6;
+            });
+        }
+
+        /// <summary> sheets crossed in an edge where solids touch (section 9.3): with that stage's own moves off, the cure removes them </summary>
+        [Theory]
+        [InlineData("near", 1392)]
+        [InlineData("near", 1485)]
+        [InlineData("hollow", 1996)]
+        public void CrossedContacts_CleanWithTheCure(string family, int seed)
+        {
+            MeshRoundingRepair.NoContactOrderOnThisThread = true;
+            try {
+                ExactMeshBoolean off = Odd(family, seed, false), on = Odd(family, seed, true);
+                int crossed = ContactEdgeOrder.WrongEdges(off.Result);
+                Assert.True(crossed > 0 && off.RoundingClean == false);
+                Assert.Equal(crossed, off.Rounding.RemainingCrossedContacts);
+                Assert.Equal(crossed, on.Rounding.InitialCrossedContacts);
+                Assert.Equal(0, on.Rounding.RemainingCrossedContacts);
+                AssertClean(on);
+                AssertOnlyPointsMoved(off, on);
+                Assert.Equal(0, ContactEdgeOrder.WrongEdges(on.Result));
+                Assert.Equal("", BooleanOracle.CleanReason(on.Result));
+            } finally {
+                MeshRoundingRepair.NoContactOrderOnThisThread = false;
+            }
+        }
+
+        [Fact]
+        public void ACleanResult_IsTheSameWithTheCure()
+        {
+            int clean = 0, left = 0;
+            for (int seed = 0; seed < 40; ++seed) {
+                DMesh3[] ab = Sheets(new Case { Seed = seed, Copies = 1, Small = 2e-4 });
+                ExactMeshBoolean off = Union(ab, false), on = Union(ab, true);
+                if (off.RoundingClean == false) {
+                    ++left;
+                    AssertClean(on, "seed " + seed);
+                    continue;
+                }
+                ++clean;
+                Assert.Equal("", Invariance.Difference(off.Result, on.Result));
+                Assert.Equal(0, on.Rounding.OpenEdgePairTests);
+            }
+            Assert.True(clean >= 25 && left >= 5, clean + " " + left);
+        }
+
+        /// <summary> the option is off by default, and switches the conflict search on </summary>
+        [Fact]
+        public void OffByDefault()
+        {
+            DMesh3[] ab = Sheets(Cases["rim"]);
+            var op = new ExactMeshBoolean(ab[0], ab[1], ExactMeshBoolean.Operations.Union) { AllowOpenMeshes = true };
+            Assert.False(op.RoundingLeftoverCure || new MeshRoundingRepair(ab[0]).MovePointsAtOpenEdges);
+            Assert.True(op.Compute());
+            Assert.False(op.RoundingClean || op.Rounding.ConflictSearch || op.Rounding.MovePointsAtOpenEdges);
+            op.RoundingLeftoverCure = true;
+            Assert.True(op.Compute());
+            Assert.True(op.RoundingClean && op.Rounding.ConflictSearch);
+        }
+
+        /// <summary> a triangle that no move can open: the others are repaired, that one stays and is reported, and no work is spent on it </summary>
+        [Fact]
+        public void AnIsolatedTriangleAtOnePoint_StaysAndIsReported()
+        {
+            ExactMeshBoolean off = Union("alone", false), on = Union("alone", true);
+            Assert.Equal(6, off.Rounding.RemainingDegenerate);
+            Assert.False(on.RoundingClean);
+            Assert.Equal(1, on.Rounding.RemainingDegenerate);
+            Assert.InRange(on.Rounding.OpenEdgePairTests, 1, 100000);
+            Assert.Equal(0, Crossing(on.Result));
+            Assert.Equal(1, on.Result.TriangleIndices().Count(t => on.Result.GetTriArea(t) < 1e-12 * on.Result.CachedBounds.Diagonal.LengthSquared));
+            AssertOnlyPointsMoved(off, on);
+        }
+
+        [Fact]
+        public void TheWork_IsLimited()
+        {
+            // no limit left: as without the cure
+            ExactMeshBoolean off = Union("walk", false), none = Union("walk", true, op => op.RoundingLeftoverCureMaxPairTests = 0);
+            Assert.Equal("", Invariance.Difference(off.Result, none.Result));
+            Assert.Equal(off.Rounding.NotCleanReason, none.Rounding.NotCleanReason);
+            // too little: it stops there, and says that the result is not clean
+            ExactMeshBoolean some = Union("walk", true, op => op.RoundingLeftoverCureMaxPairTests = 3000);
+            Assert.False(some.RoundingClean);
+            Assert.InRange(some.Rounding.OpenEdgePairTests, 3000, 3100);
+            Assert.InRange(some.Rounding.RemainingDegenerate, 1, off.Rounding.RemainingDegenerate - 1);
+            Assert.True(some.Rounding.MaxDrift <= some.Rounding.MaxLength);
+        }
+
+        [Fact]
+        public void ATangle_IsNotTried()
+        {
+            ExactMeshBoolean off = Union("walk", false);
+            Func<int, MeshRoundingRepair> repair = (most) => {
+                var r = new MeshRoundingRepair(new DMesh3(off.Result)) { SharedPositionsTouch = true, ConflictSearch = true, MovePointsAtOpenEdges = true, OpenEdgeMaxDefects = most, PointIdF = off.Rounding.PointIdF };
+                r.Apply();
+                return r;
+            };
+            MeshRoundingRepair tried = repair(12), not = repair(11);
+            Assert.True(tried.IsClean && tried.OpenEdgePairTests > 0, tried.NotCleanReason);
+            Assert.Equal(12, not.RemainingDegenerate);
+            Assert.Equal(0, not.OpenEdgePairTests);
+        }
+
+        public static IEnumerable<object[]> FrameNames() { return Similarity.Names(); }
+
+        [Theory]
+        [MemberData(nameof(FrameNames))]
+        public void IsInvariantUnderSimilarities(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            foreach (string name in new[] { "contact", "walk" }) {
+                ExactMeshBoolean op = Union(Sheets(Cases[name]).Select(m => Invariance.Transformed(m, s)).ToArray(), true);
+                if (s.IsExact) {
+                    ExactMeshBoolean reference = Union(name, true);
+                    AssertClean(op, s.Name);
+                    Assert.Equal(reference.Rounding.OpenEdgePairTests, op.Rounding.OpenEdgePairTests);
+                    Assert.Equal(reference.Rounding.MaxDrift * s.Scale, op.Rounding.MaxDrift);
+                    Assert.Equal("", Invariance.Difference(reference.Result, Invariance.MappedBack(op.Result, s)));
+                } else if (op.RoundingClean)
+                    AssertClean(op, s.Name);   // (another frame rounds the input differently: not this state)
+                else
+                    Assert.NotNull(op.Rounding.NotCleanReason);
+            }
+        }
+
+        [Theory]
+        [InlineData("contact")]
+        [InlineData("crossing")]
+        [InlineData("point")]
+        public void CheckMode_Serial_Repeated_AndReused_Same(string name)
+        {
+            ExactMeshBoolean op = Union(name, true);
+            // (check mode: every bound, ghost, canonical id and near query against its slow reference; each throws)
+            MeshRoundingRepair.CheckOnThisThread = true;
+            try {
+                Assert.Equal("", Invariance.Difference(op.Result, Union(name, true).Result));
+            } finally {
+                MeshRoundingRepair.CheckOnThisThread = false;
+            }
+            gParallel.SerialOnThisThread = true;
+            try {
+                Assert.Equal("", Invariance.Difference(op.Result, Union(name, true).Result));
+            } finally {
+                gParallel.SerialOnThisThread = false;
+            }
+            ExactMeshBoolean twice = Operation(Sheets(Cases[name]), true);
+            for (int k = 0; k < 2; ++k) {
+                Assert.True(twice.Compute(), twice.Error);
+                Assert.Equal("", Invariance.Difference(op.Result, twice.Result));
+                Assert.Equal(op.Rounding.OpenEdgePairTests, twice.Rounding.OpenEdgePairTests);
+                Assert.Equal(op.Rounding.PointWalkRepairs, twice.Rounding.PointWalkRepairs);
+            }
+            // (the same repair instance once more finds nothing to do, and counts its last run)
+            Assert.True(op.Rounding.Apply());
+            Assert.Equal(0, op.Rounding.OpenEdgePairTests + op.Rounding.PointWalkRepairs + op.Rounding.PointTrianglesRemoved);
+        }
+
+        /// <summary> with the retries: the cure runs first, a retry only for what it leaves </summary>
+        [Fact]
+        public void WithRetryOrders_TheCureRunsFirst()
+        {
+            ExactMeshBoolean on = Union("rim", true), both = Union("rim", true, op => op.RoundingRetryOrders = 3);
+            AssertClean(both);
+            Assert.Equal(0, both.RetryRunsForTests);
+            Assert.Equal("", Invariance.Difference(on.Result, both.Result));
+        }
+    }
+}

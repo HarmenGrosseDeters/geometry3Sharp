@@ -96,9 +96,9 @@ namespace gs
                 Action<double> number = (v) => add(BitConverter.DoubleToInt64Bits(v));
                 if (r != null) {
                     Action<bool?> flag = (v) => add(v == null ? -1 : v.Value ? 1 : 0);
-                    flag(r.SafeRounding); flag(r.StrictRounding); flag(r.RoundingConflictSearch); flag(r.AllowOpenMeshes); flag(r.PrecomputedSelfPairs != null);
+                    flag(r.SafeRounding); flag(r.StrictRounding); flag(r.RoundingConflictSearch); flag(r.RoundingLeftoverCure); flag(r.AllowOpenMeshes); flag(r.PrecomputedSelfPairs != null);
                     number(r.RoundingMaxDisplacement); number(r.RoundingUlpFactor); number(r.RoundingAbsoluteTolerance);
-                    add(r.MaxPieces); add(r.RoundingMaxPairTests); number(r.RoundingPairTestsDefectScale); number(r.RoundingPairTestsMaxGrowth);
+                    add(r.MaxPieces); add(r.RoundingMaxPairTests); add(r.RoundingLeftoverCureMaxPairTests); number(r.RoundingPairTestsDefectScale); number(r.RoundingPairTestsMaxGrowth);
                 }
                 add(mesh.MaxVertexID); add(mesh.MaxTriangleID); add(mesh.MaxEdgeID);
                 foreach (int v in mesh.VertexIndices()) {

@@ -1244,6 +1244,7 @@ namespace g3
             ConflictMoves = 0;
             ConflictSearchProposals = 0;
             JointSampleRepairs = JointSampleMoves = PointWalkRepairs = PointTrianglesRemoved = 0;
+            OpenEdgePairTests = 0;
             JointSampleProposals = 0;
             JointSampleLastTry = -1;
             InitialCrossedContacts = RemainingCrossedContacts = CrossedAtOpenParts = ContactOrderMoves = 0;
