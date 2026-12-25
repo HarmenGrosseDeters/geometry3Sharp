@@ -286,6 +286,8 @@ namespace g3
 
         public int FindEdge(int vA, int vB)
         {
+            if (vA == vB)
+                return InvalidID;       // no edge has the same vertex twice, but every edge at vA has it
             int vO = Math.Max(vA, vB);
             List<int> e0 = vertex_edges[Math.Min(vA, vB)];
             int N = e0.Count;
@@ -337,13 +339,25 @@ namespace g3
 
 
 
+        /// <summary>
+        /// Removes the vertex and its edges. bRemoveIsolatedVertices also removes neighbours that have no other edge.
+        /// </summary>
         public MeshResult RemoveVertex(int vid, bool bRemoveIsolatedVertices)
         {
+            if (IsVertex(vid) == false)
+                return MeshResult.Failed_NotAVertex;
             List<int> edges = new List<int>(GetVtxEdges(vid));
             foreach (int eid in edges) {
                 MeshResult result = RemoveEdge(eid, bRemoveIsolatedVertices);
                 if (result != MeshResult.Ok)
                     return result;
+            }
+            // RemoveEdge took the vertex along only with its last edge and with bRemoveIsolatedVertices
+            if (IsVertex(vid)) {
+                vertices_refcount.decrement(vid);
+                Util.gDevAssert(vertices_refcount.isValid(vid) == false);
+                vertex_edges[vid] = null;
+                updateTimeStamp(true);
             }
             return MeshResult.Ok;
         }

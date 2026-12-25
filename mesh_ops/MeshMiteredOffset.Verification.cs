@@ -309,7 +309,7 @@ namespace gs
         /// <summary> (#3278) true if the closed mesh is a solid with winding number 0 or 1 everywhere: no overlapping, nested or inside-out shell </summary>
         bool is_clean_solid(DMesh3 mesh)
         {
-            var check = new ExactMeshBoolean(mesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+            var check = new ExactMeshBoolean(mesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 SafeRounding = false,
                 AllowOpenMeshes = false,
                 CountInsideOutCells = true,
