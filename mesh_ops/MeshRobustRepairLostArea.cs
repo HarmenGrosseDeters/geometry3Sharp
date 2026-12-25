@@ -92,9 +92,10 @@ namespace gs
         /// LostArea, LostTriangles and MaxDistance are those of the outside there. outsideArea false: without LostOutsideArea (0), whose winding numbers take
         /// minutes where the result is a file of many loose triangles; not with classify. farthest false: without MaxDistance (0), so that no distance is searched farther than the
         /// tolerance (with classify: than moved, if that is more), and the winding numbers are asked for the lost samples only. The areas are the same bit for bit, but LostArea and
-        /// LostTriangles are those of all samples with classify too. Many times faster where the result is large or the surface lies deep in its solid
+        /// LostTriangles are those of all samples with classify too. Many times faster where the result is large or the surface lies deep in its solid.
+        /// resultTree: the tree of result, if the caller has it
         /// </summary>
-        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0, bool outsideArea = true, bool farthest = true)
+        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0, bool outsideArea = true, bool farthest = true, DMeshAABBTree3 resultTree = null)
         {
             if (double.IsNaN(tolerance) || tolerance < 0)
                 throw new ArgumentOutOfRangeException("tolerance", "the tolerance of the lost-area report must be a number of at least 0");
@@ -122,7 +123,7 @@ namespace gs
                 ks[i] = SubdivisionsOf(areas[i], mean, kBase);
             if (classify && skip_unchanged(input, result, ids, ks) == false)
                 return report;
-            DMeshAABBTree3 tree = result.TriangleCount > 0 ? new DMeshAABBTree3(result, true) : null;
+            DMeshAABBTree3 tree = result.TriangleCount > 0 ? resultTree ?? new DMeshAABBTree3(result, true) : null;
             var options = new BatchOptions() { Parallel = parallel };
             if (farthest == false && tree != null)
                 options.MaxDistance = search_limit(Math.Max(tolerance, classify ? moved : 0), input, result);

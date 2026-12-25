@@ -142,22 +142,31 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { 1, 2 }, list.Result);
         }
 
-        // the query of the vertex pass runs under a lock: a tree that is out of date throws there, and the other
-        // threads waited for that lock for ever
-        [Fact]
-        public void SignedDistanceGrid_OutOfDateTree_ThrowsAndDoesNotHang()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        public class WallClock
         {
-            var sphere = new Sphere3Generator_NormalizedCube() { EdgeVertices = 20, Radius = 1 };
-            DMesh3 mesh = sphere.Generate().MakeDMesh();
-            var tree = new DMeshAABBTree3(mesh, true);
-            mesh.SetVertex(0, 1.01 * mesh.GetVertex(0));
-            var sdf = new MeshSignedDistanceGrid(mesh, 0.1) {
-                ComputeMode = MeshSignedDistanceGrid.ComputeModes.NarrowBand_SpatialFloodFill,
-                Spatial = tree, NarrowBandMaxDistance = 0.2, UseParallel = true
-            };
-            var run = System.Threading.Tasks.Task.Run(() => Record.Exception(() => sdf.Compute()));
-            Assert.True(run.Wait(TimeSpan.FromSeconds(4)), "Compute() hangs");
-            Assert.NotNull(run.Result);
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class GridSizeAndLockTests
+            {
+                // the query of the vertex pass runs under a lock: a tree that is out of date throws there, and the other
+                // threads waited for that lock for ever
+                [Fact]
+                public void SignedDistanceGrid_OutOfDateTree_ThrowsAndDoesNotHang()
+                {
+                    var sphere = new Sphere3Generator_NormalizedCube() { EdgeVertices = 20, Radius = 1 };
+                    DMesh3 mesh = sphere.Generate().MakeDMesh();
+                    var tree = new DMeshAABBTree3(mesh, true);
+                    mesh.SetVertex(0, 1.01 * mesh.GetVertex(0));
+                    var sdf = new MeshSignedDistanceGrid(mesh, 0.1) {
+                        ComputeMode = MeshSignedDistanceGrid.ComputeModes.NarrowBand_SpatialFloodFill,
+                        Spatial = tree, NarrowBandMaxDistance = 0.2, UseParallel = true
+                    };
+                    var run = System.Threading.Tasks.Task.Run(() => Record.Exception(() => sdf.Compute()));
+                    Assert.True(run.Wait(TimeSpan.FromSeconds(4)), "Compute() hangs");
+                    Assert.NotNull(run.Result);
+                }
+            }
         }
+
     }
 }

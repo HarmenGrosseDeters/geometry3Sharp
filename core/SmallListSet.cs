@@ -54,18 +54,20 @@ namespace g3
             list_heads = new DVector<int>(copy.list_heads);
             block_store = new DVector<int>(copy.block_store);
             free_blocks = new DVector<int>(copy.free_blocks);
+            allocated_count = copy.allocated_count;
         }
 
 
         /// <summary>
-        /// returns largest current list_index
+        /// Returns the number of lists in the set (valid list indices are 0 .. Size - 1).
         /// </summary>
         public int Size {
             get { return list_heads.size; }
         }
 
         /// <summary>
-        /// resize the list-of-lists
+        /// Grows the list-of-lists to hold at least new_size lists.
+        /// Only grows: calls with new_size &lt;= Size do nothing (DMesh3 relies on this).
         /// </summary>
         public void Resize(int new_size)
         {

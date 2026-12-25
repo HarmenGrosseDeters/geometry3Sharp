@@ -281,10 +281,12 @@ namespace g3
         }
 
         public void Scale(double scale) {
+            if (Max.x < Min.x || Max.y < Min.y) return;      // (an empty box stays empty)
             Min = Min * scale;
             Max = Max * scale;
         }
         public void Scale(double scale, Vector2d origin) {
+            if (Max.x < Min.x || Max.y < Min.y) return;      // (an empty box stays empty)
             Min = (Min - origin) * scale + origin;
             Max = (Max - origin) * scale + origin;
         }

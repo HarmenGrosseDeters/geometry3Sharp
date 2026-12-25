@@ -212,5 +212,35 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(before, x);
             }
         }
+
+        [Fact]
+        public void TooCloseToSingular_IsRefused_AndChangesNoneOfTheResults()
+        {
+            // a chain held at one end by 1e-15 to 1e-3: the true result is 1 everywhere, and the refinement step or the residual tells where rounding spoils it
+            var random = new Random(4);
+            int refused = 0, solved = 0;
+            for (int k = 0; k < 300; ++k) {
+                int n = 4 + k % 9;
+                var m = new SymmetricSparseMatrix();
+                double[] diagonal = new double[n], weights = new double[n], b = new double[n];
+                for (int i = 0; i + 1 < n; ++i) {
+                    double w = 0.1 + random.NextDouble();
+                    m.Set(i, i + 1, -w); diagonal[i] += w; diagonal[i + 1] += w;
+                }
+                for (int i = 0; i < n; ++i) m.Set(i, i, diagonal[i]);
+                b[0] = weights[0] = Math.Pow(10, -3 - 12 * random.NextDouble());
+                double[] x0 = Enumerable.Range(0, n).Select(i => (double)i).ToArray(), x1 = (double[])x0.Clone(), before = (double[])x0.Clone();
+                // (the first right-hand side, 0, is solved in any case)
+                if (LaplacianDirectSolve.Solve(new PackedSparseMatrix(m), weights, new[] { new double[n], b }, new[] { x0, x1 })) {
+                    ++solved;
+                    Assert.All(x0, v => Assert.Equal(0, v));
+                } else {
+                    ++refused;
+                    Assert.Equal(before, x0);
+                    Assert.Equal(before, x1);
+                }
+            }
+            Assert.True(refused > 30 && solved > 30, $"{refused} refused, {solved} solved");
+        }
     }
 }

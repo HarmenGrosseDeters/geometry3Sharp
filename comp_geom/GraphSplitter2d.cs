@@ -96,6 +96,17 @@ namespace g3
             public double line_t;
         }
 
+        // the crossing of an edge whose ends are on different sides of the line, from their signed distances (a scale-free interpolation)
+        static void CrossingFromDistances(Line2d line, Vector2d a, Vector2d b, ref edge_hit hit)
+        {
+            double da = SignedDistance(line, a), db = SignedDistance(line, b);
+            double t = da / (da - db);
+            hit.hit_pos = a + t * (b - a);
+            if (!hit.hit_pos.IsFinite)
+                throw new Exception("GraphSplitter2d.Split: signs are different but ray did not it?");     // (an infinite end)
+            hit.line_t = line.Project(hit.hit_pos);
+        }
+
         List<edge_hit> hits = new List<edge_hit>();
 
         /// <summary>
@@ -175,24 +186,20 @@ namespace g3
                     hit.hit_vid = ev.b;
                     hit.line_t = line.Project(b);
                 } else if (relative) {
-                    // the ends are on different sides beyond the tolerance: the crossing from their signed distances (a scale-free interpolation)
-                    double da = SignedDistance(line, a), db = SignedDistance(line, b);
-                    double t = da / (da - db);
-                    hit.hit_pos = a + t * (b - a);
-                    if (!hit.hit_pos.IsFinite)
-                        throw new Exception("GraphSplitter2d.Split: signs are different but ray did not it?");     // (an infinite end: as on the default path)
-                    hit.line_t = line.Project(hit.hit_pos);
+                    CrossingFromDistances(line, a, b, ref hit);
                 } else {
                     // (the tolerance route, as before the exact decision: the sides of the vertices were decided with OnVertexTol, and a
                     // vertex within rounding of the line must not make Find() miss; an IntervalThreshold above 0 selects it)
                     IntrLine2Segment2 intr = new IntrLine2Segment2(line, new Segment2d(a, b)) { IntervalThreshold = double.Epsilon };
-                    if (intr.Find() == false)
-                        throw new Exception("GraphSplitter2d.Split: signs are different but ray did not it?");
-                    if ( intr.IsSimpleIntersection ) {
+                    if (intr.Find() && intr.IsSimpleIntersection) {
                         hit.hit_pos = intr.Point;
                         hit.line_t = intr.Parameter;
+                    } else if (line.Direction.IsNormalized) {
+                        // an edge almost along the line: the tolerance route calls it parallel, or finds the crossing just outside its
+                        // rounded ends (#3916). Its ends are on different sides, so it does cross.
+                        CrossingFromDistances(line, a, b, ref hit);
                     } else {
-                        throw new Exception("GraphSplitter2d.Split: got parallel edge case!");
+                        throw new Exception("GraphSplitter2d.Split: the direction of the line does not have length 1");
                     }
                 }
                 hits.Add(hit);
