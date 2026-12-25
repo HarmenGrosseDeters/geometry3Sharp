@@ -162,7 +162,7 @@ namespace g3
 
         public void Scale(int sx, int sy, int sz)
         {
-            if (this == Empty) return;      // (its int.MaxValue / int.MinValue limits would wrap around)
+            if (this == Empty) return;      // (a scaled inverted box would no longer be Empty)
             scale_side(ref Min.x, ref Max.x, sx);
             scale_side(ref Min.y, ref Max.y, sy);
             scale_side(ref Min.z, ref Max.z, sz);

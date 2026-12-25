@@ -66,6 +66,25 @@ namespace geometry3Sharp.Tests
                 Assert.True(Snapping.SnapToIncrement(value, 0.3) > 0);
         }
 
+        [Fact]
+        public void SnapToIncrement_DifferenceToTheOffsetOverflows()
+        {
+            Assert.Equal(1e308, Snapping.SnapToIncrement(1e308, 1e308, -1e308));
+            Assert.Equal(-1e308, Snapping.SnapToIncrement(-1e308, 1e300, 1e308));
+        }
+
+        // a few rounding errors away from a multiple is another value, and so is halfway between two huge multiples
+        [Fact]
+        public void SnapToIncrementLowHigh_ToleranceIsSmall()
+        {
+            Assert.Equal(2.0, Snapping.SnapToIncrementHigh(1 + 20 * MathUtil.Epsilon, 1.0));
+            Assert.Equal(0.0, Snapping.SnapToIncrementLow(1 - 20 * MathUtil.Epsilon, 1.0));
+            Assert.Equal(1e15 + 1, Snapping.SnapToIncrementHigh(1e15 + 0.5, 1));
+            Assert.Equal(4503599627370495.0, Snapping.SnapToIncrementLow(4503599627370495.5, 1));
+            Assert.Equal(1e15 + 1, Snapping.SnapToIncrementHigh(1e15 + 0.5, 1, 1e15));
+            Assert.Equal(1700000000.000001, Snapping.SnapToIncrementHigh(1700000000.0000005, 1e-6));
+        }
+
         // a multiple up to rounding stays, as computed (3 * 0.1) and as typed (0.3, 0.7, 0.35), with and without offset
         [Theory]
         [InlineData(0.0)]

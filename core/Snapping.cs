@@ -12,6 +12,8 @@ namespace g3
         {
             if (!MathUtil.IsFinite(fValue))
                 return 0;
+            if (!MathUtil.IsFinite(fValue - offset))
+                return fValue;      // (the difference overflows: no multiple can be counted)
             fValue -= offset;
             double sign = Math.Sign(fValue);
             fValue = Math.Abs(fValue);
@@ -36,9 +38,11 @@ namespace g3
 
         // low: largest increment <= fValue, high: smallest increment >= fValue. A value that is a multiple up to rounding (0.3, 0.7 or 0.9
         // by 0.1) is that multiple for both; the product n * fIncrement can lie an ulp above or below the typed value.
+        // (not more than a quarter step: a value halfway between two huge multiples is none of them)
         private static double SnapToIncrementSigned(double fValue, double fIncrement, double offset, bool low)
         {
             double tolerance = 4 * MathUtil.Epsilon * (Math.Abs(fValue) + Math.Abs(offset));
+            tolerance = Math.Min(tolerance, Math.Abs(fIncrement) / 4);
             fValue -= offset;
             if (!MathUtil.IsFinite(fValue))
                 return offset;
