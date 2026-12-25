@@ -181,9 +181,10 @@ namespace g3
         }
 
         public void Multiply(ref Vector3d v, ref Vector3d vOut) {
-            vOut.x = Row0.x * v.x + Row0.y * v.y + Row0.z * v.z;
-            vOut.y = Row1.x * v.x + Row1.y * v.y + Row1.z * v.z;
-            vOut.z = Row2.x * v.x + Row2.y * v.y + Row2.z * v.z;
+            double x = v.x, y = v.y, z = v.z;      // v and vOut may be the same vector
+            vOut.x = Row0.x * x + Row0.y * y + Row0.z * z;
+            vOut.y = Row1.x * x + Row1.y * y + Row1.z * z;
+            vOut.z = Row2.x * x + Row2.y * y + Row2.z * z;
         }
 
 		public static Matrix3d operator *(Matrix3d mat1, Matrix3d mat2)
@@ -232,6 +233,23 @@ namespace g3
 		}
 
 
+        // Entries that are sums (I - n n^T, say) are rounded relative to their row and column, not to themselves, and such a determinant can
+        // be round-off without being small against its terms. An entry that is exactly 0 counts as exact: that keeps shifts invertible
+        bool is_roundoff(double det, double i00, double i01, double i02, double i10, double i11, double i12, double i20, double i21, double i22)
+        {
+            double r0 = Row0.Length, r1 = Row1.Length, r2 = Row2.Length;
+            if (Math.Abs(det) > 8 * MathUtil.Epsilon * r0 * r1 * r2) return false;
+            double c0 = Column(0).Length, c1 = Column(1).Length, c2 = Column(2).Length;
+            double change = part(Row0.x, r0, c0, i00) + part(Row0.y, r0, c1, i10) + part(Row0.z, r0, c2, i20)
+                + part(Row1.x, r1, c0, i01) + part(Row1.y, r1, c1, i11) + part(Row1.z, r1, c2, i21)
+                + part(Row2.x, r2, c0, i02) + part(Row2.y, r2, c1, i12) + part(Row2.z, r2, c2, i22);
+            return Math.Abs(det) <= 8 * MathUtil.Epsilon * change;
+        }
+        static double part(double entry, double row, double column, double cofactor) { return entry == 0 ? 0 : Math.Min(row, column) * Math.Abs(cofactor); }
+
+        /// <summary>
+        /// Returns the inverse. Throws if the determinant is 0 up to rounding.
+        /// </summary>
 		public Matrix3d Inverse() {
             double a11 = Row0.x, a12 = Row0.y, a13 = Row0.z, a21 = Row1.x, a22 = Row1.y, a23 = Row1.z, a31 = Row2.x, a32 = Row2.y, a33 = Row2.z;
             double i00 = a33 * a22 - a32 * a23;
@@ -247,9 +265,14 @@ namespace g3
             double i22 = a22*a11 - a21*a12;
 
             double det = a11 * i00 + a21 * i01 + a31 * i02;
-            // relative to the Hadamard bound |det| <= |Row0|*|Row1|*|Row2|, so the test is
-            // independent of the matrix scale and catches determinants that are only round-off
-			if (Math.Abs(det) <= 8 * MathUtil.Epsilon * Row0.Length * Row1.Length * Row2.Length)
+            // compared with the same sum over the absolute terms: rounding moves det by at most 2.5 epsilon times that sum, and
+            // rounded entries by another 1.5. So this test refuses determinants that are only round-off, does not depend on the
+            // scale of any row or column, and keeps a matrix with a large shift, whose large entries appear in no term.
+            // is_roundoff adds the singular matrices whose entries are less exact than that
+            double terms = Math.Abs(a11) * (Math.Abs(a33 * a22) + Math.Abs(a32 * a23))
+                + Math.Abs(a21) * (Math.Abs(a33 * a12) + Math.Abs(a32 * a13))
+                + Math.Abs(a31) * (Math.Abs(a23 * a12) + Math.Abs(a22 * a13));
+			if (Math.Abs(det) <= 6 * MathUtil.Epsilon * terms || is_roundoff(det, i00, i01, i02, i10, i11, i12, i20, i21, i22))
 				throw new Exception("Matrix3d.Inverse: matrix is not invertible");
 			det = 1.0 / det;
 			return new Matrix3d(i00 * det, i01 * det, i02 * det, i10 * det, i11 * det, i12 * det, i20 * det, i21 * det, i22 * det);
