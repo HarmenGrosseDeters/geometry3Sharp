@@ -60,7 +60,8 @@ namespace g3 {
         public Box3d(Segment3d seg)
         {
             Center = seg.Center;
-            AxisZ = seg.Direction;
+            // (a segment that is a point has no direction: the standard axes, so that the box can grow)
+            AxisZ = (seg.Direction == Vector3d.Zero) ? Vector3d.AxisZ : seg.Direction;
             Vector3d.MakePerpVectors(ref AxisZ, out AxisX, out AxisY);
             Extent = new Vector3d(0, 0, seg.Extent);
         }
@@ -169,10 +170,19 @@ namespace g3 {
 			get { return 2*Extent.x * 2*Extent.y * 2*Extent.z; }
 		}
 
+		// a point Center + x AxisX + y AxisY + z AxisZ has x = (point - Center).Dot(AxisX) times this: 1 for a unit axis, and 0 for
+		// an axis of length 0, which spans nothing
+		static double CoefficientFactor(double sqrLength)
+		{
+			if (Math.Abs(sqrLength - 1) <= NearParallelDistance.UnitTolerance)
+				return 1;
+			return (sqrLength > 0) ? 1 / sqrLength : 0;
+		}
+
 		public void Contain( Vector3d v) {
 			Vector3d lv = v - Center;
 			for (int k = 0; k < 3; ++k) {
-				double t = lv.Dot(Axis(k));
+				double t = lv.Dot(Axis(k)) * CoefficientFactor(Axis(k).LengthSquared);
 				if ( Math.Abs(t) > Extent[k]) {
 					double min = -Extent[k], max = Extent[k];
 					if ( t < min )
@@ -201,21 +211,22 @@ namespace g3 {
             if (points_itr.MoveNext() == false)
                 return;
 
+            double fx = CoefficientFactor(AxisX.LengthSquared), fy = CoefficientFactor(AxisY.LengthSquared), fz = CoefficientFactor(AxisZ.LengthSquared);
             Vector3d diff = points_itr.Current - Center;
-            Vector3d pmin = new Vector3d( diff.Dot(AxisX), diff.Dot(AxisY), diff.Dot(AxisZ));
+            Vector3d pmin = new Vector3d( diff.Dot(AxisX) * fx, diff.Dot(AxisY) * fy, diff.Dot(AxisZ) * fz);
             Vector3d pmax = pmin;
             while (points_itr.MoveNext()) {
                 diff = points_itr.Current - Center;
 
-                double dotx = diff.Dot(AxisX);
+                double dotx = diff.Dot(AxisX) * fx;
                 if (dotx < pmin[0]) pmin[0] = dotx;
                 else if (dotx > pmax[0]) pmax[0] = dotx;
 
-                double doty = diff.Dot(AxisY);
+                double doty = diff.Dot(AxisY) * fy;
                 if (doty < pmin[1]) pmin[1] = doty;
                 else if (doty > pmax[1]) pmax[1] = doty;
 
-                double dotz = diff.Dot(AxisZ);
+                double dotz = diff.Dot(AxisZ) * fz;
                 if (dotz < pmin[2]) pmin[2] = dotz;
                 else if (dotz > pmax[2]) pmax[2] = dotz;
             }
@@ -235,7 +246,10 @@ namespace g3 {
 				Contain(v[k]);
 		}
 
+		/// <summary> True if v is Center + x AxisX + y AxisY + z AxisZ with |x| &lt;= Extent.x and so on. The axes may have any length. </summary>
 		public bool Contains( Vector3d v ) {
+			if (HasUnitAxes == false)
+				return DistanceSquaredAnyAxes(v, out _) == 0;
 			Vector3d lv = v - Center;
 			return (Math.Abs(lv.Dot(AxisX)) <= Extent.x) &&
 				(Math.Abs(lv.Dot(AxisY)) <= Extent.y) &&
@@ -617,6 +631,11 @@ namespace g3 {
 			Vector3f lv = v - Center;
 			for (int k = 0; k < 3; ++k) {
 				double t = lv.Dot(Axis(k));
+				Vector3f axis = Axis(k);
+				if (IsUnit(axis) == false) {
+					double sqr = (double)axis.x * axis.x + (double)axis.y * axis.y + (double)axis.z * axis.z;
+					t = (sqr > 0) ? t / sqr : 0;
+				}
 				if ( Math.Abs(t) > Extent[k]) {
 					double min = -Extent[k], max = Extent[k];
 					if ( t < min )
@@ -637,7 +656,16 @@ namespace g3 {
 				Contain(v[k]);
 		}
 
+		// a unit vector up to the rounding of float
+		static bool IsUnit(Vector3f axis)
+		{
+			return Math.Abs(axis.LengthSquared - 1) <= 1e-5f;
+		}
+
+		/// <summary> True if v is Center + x AxisX + y AxisY + z AxisZ with |x| &lt;= Extent.x and so on. The axes may have any length. </summary>
 		public bool Contains( Vector3f v ) {
+			if (IsUnit(AxisX) == false || IsUnit(AxisY) == false || IsUnit(AxisZ) == false)
+				return ((Box3d)this).Contains((Vector3d)v);
 			Vector3f lv = v - Center;
 			return (Math.Abs(lv.Dot(AxisX)) <= Extent.x) &&
 				(Math.Abs(lv.Dot(AxisY)) <= Extent.y) &&
