@@ -548,6 +548,48 @@ namespace geometry3Sharp.Tests
             Assert.Equal(fresh.Segment2Closest, q.Segment2Closest);
             Assert.Equal(fresh.Segment1Parameter, q.Segment1Parameter);
             Assert.Equal(fresh.Segment2Parameter, q.Segment2Parameter);
+
+            // Mutating Segment2 alone (after DistanceSquared is cached) must also reset the cache and recompute.
+            var b1Moved = new Segment3d(new Vector3d(5, -2, 10), new Vector3d(5, 6, 14));
+            Assert.True(q.DistanceSquared >= 0.0);
+            q.Segment2 = b1Moved;
+            Assert.Equal(-1.0, q.DistanceSquared);
+            double d3 = q.Get();
+            var freshMoved = new DistSegment3Segment3(b0, b1Moved).Compute();
+            Assert.NotEqual(d2, d3);
+            Assert.Equal(freshMoved.DistanceSquared, q.DistanceSquared);
+            Assert.Equal(freshMoved.Segment1Closest, q.Segment1Closest);
+            Assert.Equal(freshMoved.Segment2Closest, q.Segment2Closest);
+            Assert.Equal(freshMoved.Segment1Parameter, q.Segment1Parameter);
+            Assert.Equal(freshMoved.Segment2Parameter, q.Segment2Parameter);
+        }
+
+        [Fact]
+        public void SmallAngleSkew_RefinementKeepsClosestConnectorOrthogonalToBothSegments()
+        {
+            // Below SmallDetThreshold (n2 < 1e-4), independent Cramer-rule dot products (w x d1).n / n2 and
+            // (w x d0).n / n2 accumulate ~1e-13 longitudinal mismatch between t0 and t1 on a 1e-5 skew gap
+            // (> 1e-8 * len, ~25,000 ULPs in squared distance). The post-solve orthogonal projection refinement
+            // restores O(eps * len) alignment between Segment1Closest and Segment2Closest.
+            Vector3d d0 = new Vector3d(1.0, 2.0, 3.0).Normalized;
+            Vector3d u = new Vector3d(-2.0, 1.0, 0.0).Normalized;
+            Vector3d v = d0.Cross(u).Normalized;
+
+            foreach (double theta in new[] { 1.05e-8, 2.0e-8 }) {
+                Vector3d d1 = (d0 + theta * u).Normalized;
+                var s0 = new Segment3d(Vector3d.Zero, d0, 1.0);
+                var s1 = new Segment3d(0.5 * d0 + (0.5 * theta) * u + 1e-5 * v, d1, 1.0);
+
+                var q = new DistSegment3Segment3(s0, s1).Compute();
+                Vector3d conn = q.Segment1Closest - q.Segment2Closest;
+                double len = conn.Length;
+
+                Assert.InRange(len, 1e-5 - 1e-13, 1e-5 + 1e-13);
+                Assert.True(Math.Abs(conn.Dot(d0)) <= 1e-10 * len,
+                    $"theta={theta:E2}: |conn.d0|={Math.Abs(conn.Dot(d0)):E3} (len={len:G17})");
+                Assert.True(Math.Abs(conn.Dot(d1)) <= 1e-10 * len,
+                    $"theta={theta:E2}: |conn.d1|={Math.Abs(conn.Dot(d1)):E3} (len={len:G17})");
+            }
         }
     }
 }

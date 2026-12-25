@@ -284,5 +284,62 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
             }
         }
+
+        [Fact]
+        public void FrustumAndConeSideNormals_TiltWithCorrectAxialSign()
+        {
+            Vector3d axis = new Vector3d(1.0, -2.0, 3.0).Normalized;
+            var cases = new (string name, double rBase, double rTop, double height, bool noShared)[] {
+                ("tapered_frustum", 4.0, 1.0, 3.0, false),
+                ("inverted_frustum", 1.0, 4.0, 3.0, false),
+                ("top_cone_shared", 3.0, 0.0, 4.0, false),
+                ("top_cone_split", 3.0, 0.0, 4.0, true),
+                ("bottom_cone_shared", 0.0, 3.0, 4.0, false),
+                ("bottom_cone_split", 0.0, 3.0, 4.0, true)
+            };
+
+            foreach (var (name, rBase, rTop, height, noShared) in cases) {
+                DMesh3 m = new Cylinder3Generator {
+                    Origin = new Vector3d(5.0, -3.0, 2.0),
+                    Axis = axis,
+                    BaseRadius = rBase,
+                    TopRadius = rTop,
+                    Height = height,
+                    Slices = 32,
+                    NoSharedVertices = noShared
+                }.Generate().MakeDMesh();
+
+                Assert.True(m.HasVertexNormals, name);
+                double dr = rBase - rTop;
+                double expectedAxial = dr / Math.Sqrt(height * height + dr * dr);
+
+                int checkedVerts = 0;
+                foreach (int tid in m.TriangleIndices()) {
+                    if (m.GetTriangleGroup(tid) != 1)
+                        continue;
+                    Vector3d triN = m.GetTriNormal(tid);
+                    Index3i tri = m.GetTriangle(tid);
+                    for (int k = 0; k < 3; ++k) {
+                        int vid = tri[k];
+                        // In shared-vertex cones, the single shared apex carries the pure axis normal (+/-w);
+                        // all ring vertices and split-apex vertices carry the slanted side normal.
+                        if (!noShared && (rBase == 0.0 || rTop == 0.0)) {
+                            Vector3d d = m.GetVertex(vid) - new Vector3d(5.0, -3.0, 2.0);
+                            double rad = (d - d.Dot(axis) * axis).Length;
+                            if (rad < 1e-12)
+                                continue;
+                        }
+                        Vector3d vn = (Vector3d)m.GetVertexNormal(vid);
+                        double axialDot = vn.Dot(axis);
+                        Assert.True(Math.Abs(axialDot - expectedAxial) <= 1e-4,
+                            $"{name} vid={vid}: vn.Dot(axis)={axialDot:G9} vs expected={expectedAxial:G9}");
+                        Assert.True(vn.Dot(triN) > 0.98,
+                            $"{name} vid={vid}: vn.Dot(triN)={vn.Dot(triN):G9}");
+                        checkedVerts++;
+                    }
+                }
+                Assert.True(checkedVerts >= 32, name);
+            }
+        }
     }
 }
