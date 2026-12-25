@@ -194,7 +194,7 @@ static class Program
                     p.RepairOnRefusalNewSurface = !exact;
                     p.RepairOnRefusalRefuseNotConfirmed = strict;
                     if (path == "pipeline_given") p.DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.Report;     // (solids stored with both sides are nothing, #3729)
-                    p.RepairOnRefusalCache = repaired;     // (the three operations repair each input once)
+                    if (!strict) p.RepairOnRefusalCache = repaired;     // (the three operations repair each input once; strict: the pipeline does so by itself, RepairOnRefusalRemember)
                     ok = p.Compute(); result = p.Result; status = p.Status + " " + p.Report.ResultKind;
                     o["clean"] = p.Report.Clean || p.Report.OnlyContacts || p.Report.ResultKind == SolidBooleanResultKind.EmptyExact;
                     o["not_confirmed"] = p.Report.RepairVolumeNotConfirmed;
@@ -215,6 +215,7 @@ static class Program
                         // (registration on #1786, U2: a refusal names the input and the reason)
                         if (!ok) { string er = NoCoordinates(p.Error ?? ""); o["error"] = er.Length > 200 ? er.Substring(0, 200) : er; }
                         o["repair_ms"] = p.Report.RepairMilliseconds;
+                        o["reused"] = p.Report.RepairedInputs.Count(r => r.Reused);
                         o["check_ms"] = sw.ElapsedMilliseconds - p.Report.RepairMilliseconds - p.Report.BooleanMilliseconds;     // (an upper bound: all but repair and boolean)
                     }
                 } else {
