@@ -232,31 +232,111 @@ namespace geometry3Sharp.Tests
             Assert.False(Side(box, -normal).FillHolesLike(part, 0));
         }
 
-        // three corners within the rounding of the plane, in a thin triangle of a wall: moved onto the plane they are in one line, so they stay where they are
-        [Fact]
-        public void AcrossAnAxis_CornersThatWouldFoldAWallStay()
+        // a box around center with side 2 in x and y, from bottom to top, and three corners in the wall y = center.y - 1: at x from the center and height over z
+        static DMesh3 BoxWithWallCorners(Vector3d center, double bottom, double top, double z, params (double, double)[] corners)
         {
-            Vector3d center = new Vector3d(3e5, 4e5, 5e5), origin = new Vector3d(3e5, 4e5, 500000.01);
             var mesh = new DMesh3();
             foreach (double y in new[] { -1.0, 1.0 })
-                foreach (var (x, z) in new[] { (-1, -1), (1, -1), (1, 1), (-1, 1) })
-                    mesh.AppendVertex(center + new Vector3d(x, y, z));
-            foreach (var (x, z) in new[] { (-0.37274, -1.6974e-9), (0.87941, 9.2584e-10), (0.4734, 3.9703e-10) })
-                mesh.AppendVertex(new Vector3d(center.x + x, center.y - 1, origin.z + z));
+                foreach (var (x, h) in new[] { (-1, bottom), (1, bottom), (1, top), (-1, top) })
+                    mesh.AppendVertex(new Vector3d(center.x + x, center.y + y, h));
+            foreach (var (x, h) in corners)
+                mesh.AppendVertex(new Vector3d(center.x + x, center.y - 1, z + h));
             foreach (Index3i t in new[] {
                 new Index3i(8, 9, 10), new Index3i(0, 1, 9), new Index3i(0, 9, 8), new Index3i(1, 2, 9), new Index3i(9, 2, 10), new Index3i(10, 2, 3), new Index3i(10, 3, 8), new Index3i(8, 3, 0),
                 new Index3i(4, 6, 5), new Index3i(4, 7, 6), new Index3i(0, 4, 5), new Index3i(0, 5, 1), new Index3i(1, 5, 6), new Index3i(1, 6, 2),
                 new Index3i(2, 6, 7), new Index3i(2, 7, 3), new Index3i(3, 7, 4), new Index3i(3, 4, 0) })
                 mesh.AppendTriangle(t);
+            return mesh;
+        }
+
+        // three corners within the rounding of the plane, in a thin triangle of a wall: moved onto the plane they are in one line, so they stay where they are
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AcrossAnAxis_CornersThatWouldFoldAWallStay(bool beside)
+        {
+            DMesh3 mesh = BoxWithWallCorners(new Vector3d(3e5, 4e5, 5e5), 5e5 - 1, 5e5 + 1, 500000.01, (-0.37274, -1.6974e-9), (0.87941, 9.2584e-10), (0.4734, 3.9703e-10));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh));
-            SolidPlaneCut cut = Cut(mesh, origin, Vector3d.AxisZ);
+            Vector3d wall = mesh.GetVertex(10);
+            if (beside) {      // (a second part, with a last corner that is in the plane already)
+                int v = mesh.AppendVertex(new Vector3d(3e5 + 3, 4e5, 5e5 - 1));
+                mesh.AppendVertex(new Vector3d(3e5 + 4, 4e5, 5e5 - 1));
+                mesh.AppendVertex(new Vector3d(3e5 + 3, 4e5 + 1, 5e5 - 1));
+                mesh.AppendVertex(new Vector3d(3e5 + 3, 4e5, 500000.01));
+                mesh.AppendTriangle(v, v + 2, v + 1);
+                mesh.AppendTriangle(v, v + 1, v + 3);
+                mesh.AppendTriangle(v + 1, v + 2, v + 3);
+                mesh.AppendTriangle(v + 2, v, v + 3);
+            }
+            SolidPlaneCut cut = Cut(mesh, new Vector3d(3e5, 4e5, 500000.01), Vector3d.AxisZ);
             Assert.False(cut.IsExact);
             // (that triangle counts as in the plane, so each half has it, and a cut face on another side of it)
             Assert.False(cut.CutFacesMatch);
             foreach (DMesh3 half in new[] { cut.Kept, cut.Removed }) {
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(half));
-                Assert.Contains(mesh.GetVertex(10), half.Vertices());
+                Assert.Contains(wall, half.Vertices());
             }
+        }
+
+        // only the second half is folded then: the second try gives both again, with one cut face
+        [Fact]
+        public void AcrossAnAxis_ACornerThatFoldsTheSecondHalf_BothAreCutAgain()
+        {
+            var center = new Vector3d(1e5, 1.3e5, 1.7e5);
+            double z = center.z + 0.01;
+            DMesh3 mesh = BoxWithWallCorners(center, center.z - 1, center.z + 1, z, (-0.8463121124805184, 8.731149137020111e-11), (0.5343122310587205, 6.111804395914078e-10),
+                (-0.41052574226341676, 3.7834979593753815e-10));
+            SolidPlaneCut cut = Cut(mesh, new Vector3d(center.x, center.y, z), Vector3d.AxisZ);
+            Assert.False(cut.IsExact);
+            Assert.True(cut.CutFacesMatch);
+            AssertSharedCutFace(mesh, cut, 0.05);
+        }
+
+        // the same with nothing but a thin layer on one side: that half is empty, whichever it is, and the other keeps its corners
+        [Theory]
+        [InlineData(1)]
+        [InlineData(-1)]
+        public void AcrossAnAxis_ALayerBesideCornersThatFold_IsEmpty(int up)
+        {
+            const double z = 9000.01;
+            DMesh3 mesh = BoxWithWallCorners(new Vector3d(1e4, 5e3, 9e3), z - 1, z + 5.27e-11, z, (-0.8176, -3.0445e-11), (0.7024, 2.1153e-11), (-0.4639, 2.0149e-11));
+            SolidPlaneCut cut = Cut(mesh, new Vector3d(1e4, 5e3, z), up * Vector3d.AxisZ);
+            Assert.False(cut.IsExact);
+            Assert.Equal(SolidPlaneCut.HalfKind.Empty, up > 0 ? cut.RemovedKind : cut.KeptKind);
+            Assert.Equal(SolidPlaneCut.HalfKind.Solid, up > 0 ? cut.KeptKind : cut.RemovedKind);
+        }
+
+        // where a layer counts as empty, the other half still has its corners in the plane, and it is the same without the second half
+        [Fact]
+        public void AcrossAnAxis_BesideALayer_TheCornersAreInThePlane()
+        {
+            DMesh3 mesh = Block(new Vector3d(-1, -1, -1), new Vector3d(0, 0, 0.3 + 2e-12));
+            MeshEditor.Append(mesh, Block(new Vector3d(0.5, -1, -1), new Vector3d(1.5, 0, 0.3 - 8.9e-16)));
+            var cut = new SolidPlaneCut(mesh, new Vector3d(0, 0, 0.3), Vector3d.AxisZ);
+            Assert.True(cut.Compute(), cut.Error);
+            Assert.Equal(SolidPlaneCut.HalfKind.Empty, cut.RemovedKind);
+            Assert.False(cut.IsExact);
+            Assert.True(cut.Kept.Vertices().Count(v => v.z == 0.3) >= 8);
+            Assert.All(cut.Kept.Vertices(), v => Assert.True(v.z == 0.3 || v.z < 0));
+            Vector3d[] both = cut.Kept.Vertices().ToArray();
+            cut.ComputeRemoved = false;
+            Assert.True(cut.Compute());
+            Assert.Equal(both, cut.Kept.Vertices());
+            cut = new SolidPlaneCut(mesh, new Vector3d(0, 0, 0.3), -Vector3d.AxisZ);
+            Assert.True(cut.Compute(), cut.Error);
+            Assert.Equal(SolidPlaneCut.HalfKind.Empty, cut.KeptKind);
+            Assert.All(cut.Removed.Vertices(), v => Assert.True(v.z == 0.3 || v.z < 0));
+        }
+
+        static DMesh3 Block(Vector3d min, Vector3d max)
+        {
+            DMesh3 box = Box(1, 1, 1, Vector3d.Zero, 0);
+            Vector3d middle = box.CachedBounds.Center;
+            foreach (int vid in box.VertexIndices()) {
+                Vector3d v = box.GetVertex(vid);
+                box.SetVertex(vid, new Vector3d(v.x < middle.x ? min.x : max.x, v.y < middle.y ? min.y : max.y, v.z < middle.z ? min.z : max.z));
+            }
+            return box;
         }
 
         // the middle of a cap is moved into the plane only where its loop is there: not where the loop goes around a part that was not cut
@@ -273,15 +353,17 @@ namespace geometry3Sharp.Tests
             cut.FillHoles(0);
             AssertMiddles(cut, before);
 
-            // nor where the mesh was moved before the fill
-            box = Box(2, 2, 2, Vector3d.Zero, 0);
-            cut = new MeshPlaneCut(box, new Vector3d(0, 0, 0.3), Vector3d.AxisZ);
-            Assert.True(cut.Cut());
-            MeshTransforms.Translate(box, new Vector3d(0, 0, 10));
-            before = new HashSet<int>(box.VertexIndices());
-            Assert.True(cut.FillHoles(0));
-            AssertMiddles(cut, before);
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(box));
+            // nor where the mesh was moved before the fill, however little
+            foreach (double up in new[] { 10, 1e-9 }) {
+                box = Box(2, 2, 2, Vector3d.Zero, 0);
+                cut = new MeshPlaneCut(box, new Vector3d(0, 0, 0.3), Vector3d.AxisZ);
+                Assert.True(cut.Cut());
+                MeshTransforms.Translate(box, new Vector3d(0, 0, up));
+                before = new HashSet<int>(box.VertexIndices());
+                Assert.True(cut.FillHoles(0));
+                AssertMiddles(cut, before);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(box));
+            }
         }
 
         // each new vertex is the mean of its loop
@@ -293,7 +375,7 @@ namespace geometry3Sharp.Tests
                 Vector3d sum = Vector3d.Zero;
                 foreach (int v in l.Vertices)
                     sum += cut.Mesh.GetVertex(v);
-                return (sum / l.VertexCount).EpsilonEqual(m, 1e-12);
+                return (sum / l.VertexCount).EpsilonEqual(m, 1e-14);
             }));
         }
 

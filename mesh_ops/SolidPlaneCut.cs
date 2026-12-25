@@ -216,13 +216,18 @@ namespace gs
             if (!SkipFastPath && 16 * rounding <= MaxFastMove * bounds.DiagonalLength && !misoriented) {
                 bool moved = fast_halves(n, bounds, true, out kept, out removed);
                 // (a corner that is moved onto the plane can fold a triangle that is nearly in it: again with the corners where they are)
-                if (moved && (kept == null || (removed == null && ComputeRemoved)))
-                    fast_halves(n, bounds, false, out kept, out removed);
+                if (moved && (kept == null || (removed == null && ComputeRemoved))) {
+                    fast_halves(n, bounds, false, out DMesh3 keptAgain, out DMesh3 removedAgain);
+                    if (kept == null || removedAgain != null) {
+                        kept = keptAgain;
+                        removed = removedAgain;
+                    }
+                }
                 if (kept != null && removed == null && ComputeRemoved) {
                     // (nothing is left of the other half, so the fast one is not combined with one of the exact way)
                     if (vanishes(-n, bounds) && !has_nested_shell())
                         removed = empty_half();
-                } else if (kept == null && (keptVanishes = vanishes(n, bounds)) && !has_nested_shell() && (removed = fast_half(-n, bounds, null, true, out _)) != null) {
+                } else if (kept == null && (keptVanishes = vanishes(n, bounds)) && !has_nested_shell() && (removed = fast_half(-n, bounds, null, true, out _) ?? fast_half(-n, bounds, null, false, out _)) != null) {
                     kept = empty_half();
                     if (!ComputeRemoved)
                         removed = null;
