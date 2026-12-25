@@ -148,16 +148,15 @@ namespace g3
 		/// </summary>
 		static public T[] Filter<T>(T[] data, Func<T, bool> FilterF, int max_i = -1) {
 			int n = (max_i == -1) ? data.Length : max_i;
-			int valid = CountValid(data, FilterF, max_i);
-			if (valid == 0)
-				return null;
-			T[] result = new T[valid];
-			int k = 0;
+			List<T> kept = null;
 			for (int i = 0; i < n; ++i) {
-				if (FilterF(data[i]))
-					result[k++] = data[i];
+				if (FilterF(data[i])) {
+					if (kept == null)
+						kept = new List<T>();
+					kept.Add(data[i]);
+				}
 			}
-			return result;
+			return (kept == null) ? null : kept.ToArray();
 		}
 
 
@@ -168,48 +167,71 @@ namespace g3
         /// Supports packed list of float/double tuples, list of Vector3f/Vector3d
         /// </summary>
         static public Vector3d[] ToVector3d<T>(IEnumerable<T> values) {
-            Vector3d[] result = null;
-
-            int N = values.Count();
-            int k = 0; int j = 0;
+            if (values == null)
+                throw new ArgumentNullException(nameof(values));
 
             Type t = typeof(T);
+            ICollection<T> col = values as ICollection<T>;
+            if (col != null) {
+                int N = col.Count;
+                int k = 0; int j = 0;
+                Vector3d[] result;
+                if (t == typeof(float)) {
+                    N /= 3;
+                    result = new Vector3d[N];
+                    foreach (float f in (IEnumerable<float>)values) {
+                        result[k][j++] = f;
+                        if (j == 3) { j = 0; k++; }
+                    }
+                } else if (t == typeof(double)) {
+                    N /= 3;
+                    result = new Vector3d[N];
+                    foreach (double f in (IEnumerable<double>)values) {
+                        result[k][j++] = f;
+                        if (j == 3) { j = 0; k++; }
+                    }
+                } else if (t == typeof(Vector3f)) {
+                    result = new Vector3d[N];
+                    foreach (Vector3f v in (IEnumerable<Vector3f>)values)
+                        result[k++] = v;
+                } else if (t == typeof(Vector3d)) {
+                    result = new Vector3d[N];
+                    foreach (Vector3d v in (IEnumerable<Vector3d>)values)
+                        result[k++] = v;
+                } else
+                    throw new NotSupportedException("ToVector3d: unknown type " + t.ToString());
+                return result;
+            }
+
+            List<Vector3d> list = new List<Vector3d>();
             if (t == typeof(float)) {
-                N /= 3;
-                result = new Vector3d[N];
-                IEnumerable<float> valuesf = values as IEnumerable<float>;
-                foreach (float f in valuesf) {
-                    result[k][j++] = f;
-                    if (j == 3) {
-                        j = 0; k++;
-                    }
+                double x = 0, y = 0; int j = 0;
+                foreach (float f in (IEnumerable<float>)values) {
+                    if (j == 0) { x = f; j = 1; }
+                    else if (j == 1) { y = f; j = 2; }
+                    else { list.Add(new Vector3d(x, y, f)); j = 0; }
                 }
+                if (j != 0)
+                    throw new IndexOutOfRangeException("ToVector3d: input length is not a multiple of 3");
             } else if (t == typeof(double)) {
-                N /= 3;
-                result = new Vector3d[N];
-                IEnumerable<double> valuesd = values as IEnumerable<double>;
-                foreach (double f in valuesd) {
-                    result[k][j++] = f;
-                    if (j == 3) {
-                        j = 0; k++;
-                    }
+                double x = 0, y = 0; int j = 0;
+                foreach (double f in (IEnumerable<double>)values) {
+                    if (j == 0) { x = f; j = 1; }
+                    else if (j == 1) { y = f; j = 2; }
+                    else { list.Add(new Vector3d(x, y, f)); j = 0; }
                 }
+                if (j != 0)
+                    throw new IndexOutOfRangeException("ToVector3d: input length is not a multiple of 3");
             } else if (t == typeof(Vector3f)) {
-                result = new Vector3d[N];
-                IEnumerable<Vector3f> valuesvf = values as IEnumerable<Vector3f>;
-                foreach (Vector3f v in valuesvf)
-                    result[k++] = v;
-
+                foreach (Vector3f v in (IEnumerable<Vector3f>)values)
+                    list.Add(v);
             } else if (t == typeof(Vector3d)) {
-                result = new Vector3d[N];
-                IEnumerable<Vector3d> valuesvd = values as IEnumerable<Vector3d>;
-                foreach (Vector3d v in valuesvd)
-                    result[k++] = v;
-
+                foreach (Vector3d v in (IEnumerable<Vector3d>)values)
+                    list.Add(v);
             } else
                 throw new NotSupportedException("ToVector3d: unknown type " + t.ToString());
 
-            return result;
+            return list.ToArray();
         }
 
 
@@ -219,48 +241,71 @@ namespace g3
         /// Supports packed list of float/double tuples, list of Vector3f/Vector3d
         /// </summary>
         static public Vector3f[] ToVector3f<T>(IEnumerable<T> values) {
-            Vector3f[] result = null;
-
-            int N = values.Count();
-            int k = 0; int j = 0;
+            if (values == null)
+                throw new ArgumentNullException(nameof(values));
 
             Type t = typeof(T);
-            if ( t == typeof(float) ) {
-                N /= 3;
-                result = new Vector3f[N];
-                IEnumerable<float> valuesf = values as IEnumerable<float>;
-                foreach ( float f in valuesf ) {
-                    result[k][j++] = f;
-                    if ( j == 3 ) {
-                        j = 0; k++;
+            ICollection<T> col = values as ICollection<T>;
+            if (col != null) {
+                int N = col.Count;
+                int k = 0; int j = 0;
+                Vector3f[] result;
+                if (t == typeof(float)) {
+                    N /= 3;
+                    result = new Vector3f[N];
+                    foreach (float f in (IEnumerable<float>)values) {
+                        result[k][j++] = f;
+                        if (j == 3) { j = 0; k++; }
                     }
-                }
-            } else if ( t == typeof(double) ) {
-                N /= 3;
-                result = new Vector3f[N];
-                IEnumerable<double> valuesd = values as IEnumerable<double>;
-                foreach ( double f in valuesd ) {
-                    result[k][j++] = (float)f;
-                    if ( j == 3 ) {
-                        j = 0; k++;
+                } else if (t == typeof(double)) {
+                    N /= 3;
+                    result = new Vector3f[N];
+                    foreach (double f in (IEnumerable<double>)values) {
+                        result[k][j++] = (float)f;
+                        if (j == 3) { j = 0; k++; }
                     }
+                } else if (t == typeof(Vector3f)) {
+                    result = new Vector3f[N];
+                    foreach (Vector3f v in (IEnumerable<Vector3f>)values)
+                        result[k++] = v;
+                } else if (t == typeof(Vector3d)) {
+                    result = new Vector3f[N];
+                    foreach (Vector3d v in (IEnumerable<Vector3d>)values)
+                        result[k++] = (Vector3f)v;
+                } else
+                    throw new NotSupportedException("ToVector3d: unknown type " + t.ToString());
+                return result;
+            }
+
+            List<Vector3f> list = new List<Vector3f>();
+            if (t == typeof(float)) {
+                float x = 0, y = 0; int j = 0;
+                foreach (float f in (IEnumerable<float>)values) {
+                    if (j == 0) { x = f; j = 1; }
+                    else if (j == 1) { y = f; j = 2; }
+                    else { list.Add(new Vector3f(x, y, f)); j = 0; }
                 }
-            } else if ( t == typeof(Vector3f) ) {
-                result = new Vector3f[N];
-                IEnumerable<Vector3f> valuesvf = values as IEnumerable<Vector3f>;
-                foreach (Vector3f v in valuesvf)
-                    result[k++] = v;
-
-            } else if ( t == typeof(Vector3d) ) {
-                result = new Vector3f[N];
-                IEnumerable<Vector3d> valuesvd = values as IEnumerable<Vector3d>;
-                foreach (Vector3d v in valuesvd)
-                    result[k++] = (Vector3f)v;
-
+                if (j != 0)
+                    throw new IndexOutOfRangeException("ToVector3f: input length is not a multiple of 3");
+            } else if (t == typeof(double)) {
+                float x = 0, y = 0; int j = 0;
+                foreach (double f in (IEnumerable<double>)values) {
+                    if (j == 0) { x = (float)f; j = 1; }
+                    else if (j == 1) { y = (float)f; j = 2; }
+                    else { list.Add(new Vector3f(x, y, (float)f)); j = 0; }
+                }
+                if (j != 0)
+                    throw new IndexOutOfRangeException("ToVector3f: input length is not a multiple of 3");
+            } else if (t == typeof(Vector3f)) {
+                foreach (Vector3f v in (IEnumerable<Vector3f>)values)
+                    list.Add(v);
+            } else if (t == typeof(Vector3d)) {
+                foreach (Vector3d v in (IEnumerable<Vector3d>)values)
+                    list.Add((Vector3f)v);
             } else
                 throw new NotSupportedException("ToVector3d: unknown type " + t.ToString());
 
-            return result;
+            return list.ToArray();
         }
 
 
@@ -271,38 +316,55 @@ namespace g3
         /// Supports packed list of int tuples, list of Vector3i/Index3i
         /// </summary>
         static public Index3i[] ToIndex3i<T>(IEnumerable<T> values) {
-            Index3i[] result = null;
-
-            int N = values.Count();
-            int k = 0; int j = 0;
+            if (values == null)
+                throw new ArgumentNullException(nameof(values));
 
             Type t = typeof(T);
-            if (t == typeof(int)) {
-                N /= 3;
-                result = new Index3i[N];
-                IEnumerable<int> valuesi = values as IEnumerable<int>;
-                foreach (int i in valuesi) {
-                    result[k][j++] = i;
-                    if (j == 3) {
-                        j = 0; k++;
+            ICollection<T> col = values as ICollection<T>;
+            if (col != null) {
+                int N = col.Count;
+                int k = 0; int j = 0;
+                Index3i[] result;
+                if (t == typeof(int)) {
+                    N /= 3;
+                    result = new Index3i[N];
+                    foreach (int i in (IEnumerable<int>)values) {
+                        result[k][j++] = i;
+                        if (j == 3) { j = 0; k++; }
                     }
+                } else if (t == typeof(Index3i)) {
+                    result = new Index3i[N];
+                    foreach (Index3i v in (IEnumerable<Index3i>)values)
+                        result[k++] = v;
+                } else if (t == typeof(Vector3i)) {
+                    result = new Index3i[N];
+                    foreach (Vector3i v in (IEnumerable<Vector3i>)values)
+                        result[k++] = v;
+                } else
+                    throw new NotSupportedException("ToVector3d: unknown type " + t.ToString());
+                return result;
+            }
+
+            List<Index3i> list = new List<Index3i>();
+            if (t == typeof(int)) {
+                int a = 0, b = 0; int j = 0;
+                foreach (int i in (IEnumerable<int>)values) {
+                    if (j == 0) { a = i; j = 1; }
+                    else if (j == 1) { b = i; j = 2; }
+                    else { list.Add(new Index3i(a, b, i)); j = 0; }
                 }
+                if (j != 0)
+                    throw new IndexOutOfRangeException("ToIndex3i: input length is not a multiple of 3");
             } else if (t == typeof(Index3i)) {
-                result = new Index3i[N];
-                IEnumerable<Index3i> valuesvi = values as IEnumerable<Index3i>;
-                foreach (Index3i v in valuesvi)
-                    result[k++] = v;
-
+                foreach (Index3i v in (IEnumerable<Index3i>)values)
+                    list.Add(v);
             } else if (t == typeof(Vector3i)) {
-                result = new Index3i[N];
-                IEnumerable<Vector3i> valuesvi = values as IEnumerable<Vector3i>;
-                foreach (Vector3i v in valuesvi)
-                    result[k++] = v;
-
+                foreach (Vector3i v in (IEnumerable<Vector3i>)values)
+                    list.Add(v);
             } else
                 throw new NotSupportedException("ToVector3d: unknown type " + t.ToString());
 
-            return result;
+            return list.ToArray();
         }
 
 

@@ -176,7 +176,7 @@ namespace gs
                     bounds.Contain(Mesh.GetTriBounds(tid));
             }
             cell = (CellSize > 0) ? CellSize : Math.Max(bounds.Width, bounds.Height) / GridResolution;
-            if (!(cell > 0) || MathUtil.IsFinite(cell) == false || SamplesPerCell < 1 || double.IsNaN(bounds.MaxDim) || double.IsInfinity(bounds.MaxDim))
+            if (!(cell > 0) || SamplesPerCell < 1 || double.IsNaN(bounds.MaxDim) || double.IsInfinity(bounds.MaxDim))
                 return false;
             if (!((bounds.Width / cell + 2) * (bounds.Height / cell + 2) <= MaxCells))
                 return false;

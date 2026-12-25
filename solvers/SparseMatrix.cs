@@ -87,50 +87,61 @@ namespace g3
 
 
 
-        // returns this*this (requires less memory)
+        /// <summary>
+        /// Returns this*this, a matrix of the same size (see <see cref="Multiply(SymmetricSparseMatrix, ref SymmetricSparseMatrix, bool)"/>
+        /// for the entries it holds).
+        /// </summary>
         public SymmetricSparseMatrix Square(bool bParallel = true)
         {
-            SymmetricSparseMatrix R = new SymmetricSparseMatrix();
             PackedSparseMatrix M = new PackedSparseMatrix(this);
             M.Sort();
-
-            // Parallel variant is vastly faster. Each row computes its entries, in the order of their columns, into its
-            // own slot, and the rows are inserted into R in order: so R lists its entries in the order of the serial
-            // variant, whatever the schedule (they were inserted under a lock, in the order the loop ran its rows, and
-            // Multiply adds the terms of a product in the order of R: issue 1314, same kind).
-            if (bParallel) {
-
-                List<KeyValuePair<Index2i, double>>[] found = new List<KeyValuePair<Index2i, double>>[N];
-                gParallel.ForEach(Interval1i.Range(N), (r1i) => {
-                    List<KeyValuePair<Index2i, double>> row = new List<KeyValuePair<Index2i, double>>();
-                    for (int c2i = r1i; c2i < N; c2i++) {
-                        double v = M.DotRowColumn(r1i, c2i, M);
-                        if (Math.Abs(v) > MathUtil.ZeroTolerance)
-                            row.Add(new KeyValuePair<Index2i, double>(new Index2i(r1i, c2i), v));
-                    }
-                    found[r1i] = row;
-                });
-                for (int r1i = 0; r1i < N; r1i++) {
-                    foreach (var e in found[r1i])
-                        R[e.Key.a, e.Key.b] = e.Value;
-                }
-
-            } else {
-                for (int r1i = 0; r1i < N; r1i++) {
-                    for (int c2i = r1i; c2i < N; c2i++) {
-                        double v = M.DotRowColumn(r1i, c2i, M);
-                        if (Math.Abs(v) > MathUtil.ZeroTolerance)
-                            R[r1i, c2i] = v;
-                    }
-                }
-            }
-
+            SymmetricSparseMatrix R = new SymmetricSparseMatrix(N);
+            R.set_rows(product_rows(M, M, null, bParallel));
             return R;
         }
 
 
+        // The entries (r, c >= r) of the product, per row, in the order of their columns. An entry that is 0 within the rounding error of its
+        // sum (the terms cancel) is left out; every other entry is kept, however small: a fixed threshold would lose matrices with small
+        // entries. (NaN is kept, too.)
+        // Each row computes its entries into its own slot and the rows are inserted in order, so the entries of the result have the same order
+        // whatever the schedule (Multiply adds the terms of a product in that order: issue 1314, same kind).
+        // check(r, c, v), if given, sees every entry with c > r.
+        static List<KeyValuePair<Index2i, double>>[] product_rows(PackedSparseMatrix M, PackedSparseMatrix M2, Action<int, int, double> check, bool bParallel)
+        {
+            int N = M.Rows.Length;
+            List<KeyValuePair<Index2i, double>>[] found = new List<KeyValuePair<Index2i, double>>[N];
+            Action<int> compute_row = (r1i) => {
+                List<KeyValuePair<Index2i, double>> row = new List<KeyValuePair<Index2i, double>>();
+                for (int c2i = r1i; c2i < N; c2i++) {
+                    double v = M.DotRowColumn(r1i, c2i, M2, out double error);
+                    if (check != null && c2i != r1i)
+                        check(r1i, c2i, v);
+                    if ((v == 0 || (Math.Abs(v) < error && error <= double.MaxValue)) == false)     // (a bound that overflows says nothing)
+                        row.Add(new KeyValuePair<Index2i, double>(new Index2i(r1i, c2i), v));
+                }
+                found[r1i] = row;
+            };
+            if (bParallel) {
+                gParallel.ForEach(Interval1i.Range(N), compute_row);
+            } else {
+                for (int r1i = 0; r1i < N; r1i++)
+                    compute_row(r1i);
+            }
+            return found;
+        }
 
 
+        // replace all entries (the size becomes the number of rows)
+        void set_rows(List<KeyValuePair<Index2i, double>>[] rows)
+        {
+            d.Clear();
+            N = rows.Length;
+            foreach (var row in rows) {
+                foreach (var e in row)
+                    d[e.Key] = e.Value;
+            }
+        }
 
 
 
@@ -154,85 +165,47 @@ namespace g3
             Multiply(M2, ref R);
             return R;
         }
+        /// <summary>
+        /// R = this * M2. Every earlier entry of R is replaced, and R gets the size of the factors; R may be one of them.
+        /// The product of two symmetric matrices is only symmetric if they commute, otherwise it cannot be stored in a SymmetricSparseMatrix
+        /// and an Exception is thrown (R is unchanged then).
+        /// An entry whose terms cancel to 0 within the rounding error of their sum is not stored; there is no fixed threshold.
+        /// </summary>
         public void Multiply(SymmetricSparseMatrix M2, ref SymmetricSparseMatrix R, bool bParallel = true)
         {
-            // testing code
-            //SymmetricSparseMatrix R2 = new SymmetricSparseMatrix();
-            //multiply_fast(M2, ref R2);
-            //Debug.Assert(R.EpsilonEqual(R2));
-
-            multiply_fast(M2, ref R, bParallel);
-        }
-
-
-        /// <summary>
-        /// Construct packed versions of input matrices, and then use sparse row/column dot
-        /// to compute elements of output matrix. This is faster. But still relatively expensive.
-        /// The product of two symmetric matrices is only symmetric if they commute, otherwise
-        /// it cannot be stored in a SymmetricSparseMatrix and an Exception is thrown.
-        /// </summary>
-        void multiply_fast(SymmetricSparseMatrix M2in, ref SymmetricSparseMatrix Rin, bool bParallel)
-        {
-            int N = Rows;
-            if (M2in.Rows != N)
+            // packed versions of the factors, for sparse row/column dot products
+            if (M2.Rows != N)
                 throw new Exception("SymmetricSparseMatrix.Multiply: matrices have incompatible dimensions");
+            PackedSparseMatrix A = new PackedSparseMatrix(this);
+            A.Sort();
+            PackedSparseMatrix B = new PackedSparseMatrix(M2, true);
+            B.Sort();
 
-            if ( Rin == null )
-                Rin = new SymmetricSparseMatrix();
-            SymmetricSparseMatrix R = Rin;      // require alias for use in lambda below
-
-            PackedSparseMatrix M = new PackedSparseMatrix(this);
-            M.Sort();
-            PackedSparseMatrix M2 = new PackedSparseMatrix(M2in, true);
-            M2.Sort();
-
-            // (r,c) and (c,r) entries of the product must agree, as only one of them is stored
+            // (r,c) and (c,r) entries of the product must agree, as only one of them is stored. The tolerance is relative to the rows of the
+            // factors where these are small (up to 1 it was absolute, and small matrices passed that do not commute)
+            double[] sumA = A.AbsRowSums(), sumB = B.AbsRowSums();
+            double subnormal = N * double.Epsilon;       // the rounding of up to N products in the subnormal range, on both sides
             bool is_symmetric = true;
-            Func<int, int, double, bool> symmetric_entry = (r, c, v) => {
-                double vT = M.DotRowColumn(c, r, M2);
-                return Math.Abs(v - vT) <= MathUtil.ZeroTolerance * Math.Max(1, Math.Max(Math.Abs(v), Math.Abs(vT)));
+            Action<int, int, double> check = (r, c, v) => {
+                double vT = A.DotRowColumn(c, r, B);
+                double scale = Math.Max(1, Math.Max(Math.Abs(v), Math.Abs(vT)));
+                double rows = Math.Max(sumA[r] * sumB[c], sumA[c] * sumB[r]);
+                if (rows < scale)
+                    scale = rows;
+                if ((Math.Abs(v - vT) <= MathUtil.ZeroTolerance * scale + subnormal) == false)
+                    is_symmetric = false;
             };
 
-            // Parallel variant is vastly faster. Each row computes its entries, in the order of their columns, into its
-            // own slot, and the rows are inserted into R in order: so R lists its entries in the order of the serial
-            // variant, whatever the schedule (they were inserted under a lock, in the order the loop ran its rows, and
-            // Multiply adds the terms of a product in the order of R: issue 1314, same kind).
-            if (bParallel) {
-
-                List<KeyValuePair<Index2i, double>>[] found = new List<KeyValuePair<Index2i, double>>[N];
-                gParallel.ForEach(Interval1i.Range(N), (r1i) => {
-                    List<KeyValuePair<Index2i, double>> row = new List<KeyValuePair<Index2i, double>>();
-                    for (int c2i = r1i; c2i < N; c2i++) {
-                        double v = M.DotRowColumn(r1i, c2i, M2);
-                        if (c2i != r1i && symmetric_entry(r1i, c2i, v) == false)
-                            is_symmetric = false;
-                        if (Math.Abs(v) > MathUtil.ZeroTolerance)
-                            row.Add(new KeyValuePair<Index2i, double>(new Index2i(r1i, c2i), v));
-                    }
-                    found[r1i] = row;
-                });
-                for (int r1i = 0; r1i < N; r1i++) {
-                    foreach (var e in found[r1i])
-                        R[e.Key.a, e.Key.b] = e.Value;
-                }
-
-            } else {
-                for (int r1i = 0; r1i < N; r1i++) {
-                    for (int c2i = r1i; c2i < N; c2i++) {
-                        double v = M.DotRowColumn(r1i, c2i, M2);
-                        if (c2i != r1i && symmetric_entry(r1i, c2i, v) == false)
-                            is_symmetric = false;
-                        if (Math.Abs(v) > MathUtil.ZeroTolerance)
-                            R[r1i, c2i] = v;
-                    }
-                }
-            }
-
+            var rowsR = product_rows(A, B, check, bParallel);
             if (is_symmetric == false)
                 throw new Exception("SymmetricSparseMatrix.Multiply: product of non-commuting matrices is not symmetric");
+            if (R == null)
+                R = new SymmetricSparseMatrix();
+            R.set_rows(rowsR);
         }
 
 
+        /// <summary> the stored entries (r, c >= r): also a 0 that was set </summary>
         public IEnumerable<KeyValuePair<Index2i,double>> NonZeros()
         {
             return d;
@@ -243,8 +216,11 @@ namespace g3
         }
 
 
+        /// <summary> true if the matrices have the same size and no entry differs by more than eps (an entry that is not stored is 0; a NaN is not noticed) </summary>
         public bool EpsilonEqual(SymmetricSparseMatrix B, double eps = MathUtil.Epsilon)
         {
+            if (B.N != N)
+                return false;
             foreach ( var val in d ) {
                 if (Math.Abs(B[val.Key.a, val.Key.b] - val.Value) > eps)
                     return false;
@@ -314,8 +290,7 @@ namespace g3
         public double this[int r, int c]
         {
             get {
-                Debug.Assert(r == c);
-                return D[r];
+                return (r == c) ? D[r] : 0;
             }
             set {
                 Set(r, c, value);
