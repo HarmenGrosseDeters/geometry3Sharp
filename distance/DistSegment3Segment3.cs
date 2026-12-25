@@ -6,6 +6,8 @@ namespace g3
     /// Experimental: the class may change. Minimum Euclidean distance and closest points between two 3D line segments
     /// (<see cref="Segment3d"/>). Handles skew, crossing, touching, parallel, collinear, zero-length, and nearly parallel
     /// segments, as well as large map/UTM offsets and extreme coordinate scales without quadratic-form cancellation.
+    /// Segments within 1e-8 rad count as parallel: a crossing between their ends is then not found, and the distance
+    /// can be too large by up to about 1e-8 times the length.
     /// </summary>
     public class DistSegment3Segment3
     {

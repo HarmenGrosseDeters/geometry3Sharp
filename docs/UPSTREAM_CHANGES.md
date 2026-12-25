@@ -734,3 +734,4 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `DijkstraGraphDistance.AddSeed` after a run that stopped early (#3930): a seed nearer than an already computed node left that node's distance and path as they were; the next `Compute*` call now computes all distances again from all seeds.
 - `DijkstraGraphDistance.ComputeToNode(int)` and `GetOrder` (#3930): a node that is already computed returns at once instead of computing the whole graph, and `Reset` clears the order of the run before.
 - `SparseList.NonZeroValues` and `SparseObjectList.NonZeroValues` (#3930): leave out elements set back to zero or `null` in the dictionary storage too, as in the array storage.
+- `MeshSweepCollision` (experimental, fork-only): `SetEndPositions(endA)` without `endB` after a rigid shift keeps B standing still (it was refused); `CancelF` is also polled while the two meshes are prepared, so a cancel is answered sooner.
