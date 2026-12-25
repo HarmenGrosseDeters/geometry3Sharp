@@ -73,12 +73,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Whole repairs of large models, the arms in turn (measurement only)
+      - name: Open parts that are inside out, the oriented copy on many models, the repair where it differs (measurement only)
         shell: bash
         env:
-          ARMS: before3795:9ca7df4d07cb023f1b029580d0f7783fe79456bc final:7e2d5fba18268ede9014f43731f97a8c6a66a628
-          IDS: "93842 372090 376253"
-          ROUNDS: "2"
+          ARMS: old:ebf26e001c08a7e9fecafaaf393a6e6593be97e9 new:22bc73456f5ddc0b20386709c936179a2e5891e7
+          WEB: "600"
         run: |
           free -g; nproc; lscpu | grep "Model name"
           bash ab/run.sh | tee "$RUNNER_TEMP/rows.txt"
