@@ -641,3 +641,4 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
 
+- `MeshSignedDistanceGrid`: `FullGrid` sweeps with `ComputeSigns` false too, and grids one sample thick; a narrow flood-fill band no longer misses surface samples and refuses a negative one; `point_triangle_distance` is right on long thin triangles.
