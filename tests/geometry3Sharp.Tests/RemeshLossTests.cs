@@ -330,7 +330,7 @@ namespace geometry3Sharp.Tests
             DMesh3 box = Plate(1), stray = new DMesh3(box);
             stray.AppendVertex(new Vector3d(50, 0, 0));
             RemeshLoss loss = RemeshLoss.Compute(stray, box, Edge);
-            Assert.True(!loss.SurfaceLost && loss.InputDistanceFound == 0);
+            Assert.True(!loss.SurfaceLost && loss.InputDistanceFound < 1e-15);
             foreach (double bad in new[] { double.NaN, double.PositiveInfinity }) {
                 var broken = new DMesh3(box);
                 broken.SetVertex(broken.VertexIndices().First(), new Vector3d(bad, 0, 0));

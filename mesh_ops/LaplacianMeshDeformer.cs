@@ -13,6 +13,8 @@ namespace g3
         int N;
         int[] ToMeshV, ToIndex;
         double[] Px, Py, Pz;
+        // positions are relative to this point: the tolerance of the solver is relative to the size of the coordinates (as LaplacianMeshSmoother)
+        Vector3d origin = Vector3d.Zero;
         int[] nbr_counts;
         double[] MLx, MLy, MLz;
 
@@ -81,6 +83,15 @@ namespace g3
                 N++;
             }
 
+            // (without unused vertices: a far one must not move the origin away from the surface)
+            AxisAlignedBox3d used = AxisAlignedBox3d.Empty;
+            for (int i = 0; i < N; ++i)
+                if (Mesh.GetVtxEdgeCount(ToMeshV[i]) > 0)
+                    used.Contain(Mesh.GetVertex(ToMeshV[i]));
+            origin = (used.Max.x >= used.Min.x) ? used.Center : Vector3d.Zero;
+            if (origin.IsFinite == false)
+                origin = Vector3d.Zero;
+
             Px = new double[N];
             Py = new double[N];
             Pz = new double[N];
@@ -89,7 +100,7 @@ namespace g3
 
             for (int i = 0; i < N; ++i) {
                 int vid = ToMeshV[i];
-                Vector3d v = Mesh.GetVertex(vid);
+                Vector3d v = Mesh.GetVertex(vid) - origin;
                 Px[i] = v.x; Py[i] = v.y; Pz[i] = v.z;
                 nbr_counts[i] = Mesh.GetVtxEdgeCount(vid);
             }
@@ -168,7 +179,7 @@ namespace g3
                     w = w * w;
 
                 WeightsM.Set(i, i, w);
-                Vector3d pos = constraint.Value.Position;
+                Vector3d pos = constraint.Value.Position - origin;
                 Cx[i] = w * pos.x;
                 Cy[i] = w * pos.y;
                 Cz[i] = w * pos.z;
@@ -182,7 +193,6 @@ namespace g3
             }
 
             // update basic preconditioner
-            // [RMS] currently not using this...it actually seems to make things worse!! 
             for ( int i = 0; i < N; i++ ) {
                 double diag_value = PackedM[i, i] + WeightsM[i, i];
                 Preconditioner.Set(i, i, 1.0 / diag_value);
@@ -191,6 +201,13 @@ namespace g3
             need_solve_update = false;
         }
 
+
+
+        // CG on this fourth-order system needs about as many steps as there are vertices (the square root of the condition
+        // number); the cap bounds the time on large inputs
+        int MaxSolveIterations {
+            get { return Math.Max(1024, Math.Min(N, 8 * 1024)); }
+        }
 
 
         // Result must be as large as Mesh.MaxVertexID
@@ -217,21 +234,20 @@ namespace g3
 
             SparseSymmetricCG SolverX = new SparseSymmetricCG() { B = Bx, X = Sx,
                 MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                UseXAsInitialGuess = true };
+                UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations };
             SparseSymmetricCG SolverY = new SparseSymmetricCG() { B = By, X = Sy,
                 MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                UseXAsInitialGuess = true };
+                UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations };
             SparseSymmetricCG SolverZ = new SparseSymmetricCG() { B = Bz, X = Sz,
                 MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                UseXAsInitialGuess = true };
+                UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations };
 
             SparseSymmetricCG[] solvers = new SparseSymmetricCG[3] { SolverX, SolverY, SolverZ };
             bool[] ok = new bool[3];
             int[] indices = new int[3] { 0, 1, 2 };
 
-            // preconditioned solve is slower =\
-            //Action<int> SolveF = (i) => {  ok[i] = solvers[i].SolvePreconditioned(); };
-            Action<int> SolveF = (i) => {  ok[i] = solvers[i].Solve(); };
+            // (not Solve(): with large constraint weights its test accepts wrong positions of the free vertices)
+            Action<int> SolveF = (i) => {  ok[i] = solvers[i].SolvePreconditioned(); };
             gParallel.ForEach(indices, SolveF);
 
             if (ok[0] == false || ok[1] == false || ok[2] == false)
@@ -239,7 +255,7 @@ namespace g3
 
             for ( int i = 0; i < N; ++i ) {
                 int vid = ToMeshV[i];
-                Result[vid] = new Vector3d(Sx[i], Sy[i], Sz[i]);
+                Result[vid] = new Vector3d(Sx[i], Sy[i], Sz[i]) + origin;
             }
 
             // apply post-fixed constraints
@@ -278,20 +294,26 @@ namespace g3
                 });
             };
 
-            SparseSymmetricCGMultipleRHS Solver = new SparseSymmetricCGMultipleRHS() {
-                B = B, X = X,
-                MultiplyF = CombinedMultiply, PreconditionMultiplyF = null,
-                UseXAsInitialGuess = true
+            Action<double[][], double[][]> CombinedPreconditionerMultiply = (Xt, Bt) => {
+                gParallel.ForEach(Interval1i.Range(3), (j) => {
+                    Preconditioner.Multiply(Xt[j], Bt[j]);
+                });
             };
 
-            bool ok = Solver.Solve();
+            SparseSymmetricCGMultipleRHS Solver = new SparseSymmetricCGMultipleRHS() {
+                B = B, X = X,
+                MultiplyF = CombinedMultiply, PreconditionMultiplyF = CombinedPreconditionerMultiply,
+                UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations
+            };
+
+            bool ok = Solver.SolvePreconditioned();
 
             if (ok == false)
                 return false;
 
             for (int i = 0; i < N; ++i) {
                 int vid = ToMeshV[i];
-                Result[vid] = new Vector3d(X[0][i], X[1][i], X[2][i]);
+                Result[vid] = new Vector3d(X[0][i], X[1][i], X[2][i]) + origin;
             }
 
             // apply post-fixed constraints

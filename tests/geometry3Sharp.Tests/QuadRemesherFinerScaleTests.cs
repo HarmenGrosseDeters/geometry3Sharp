@@ -10,8 +10,8 @@ namespace geometry3Sharp.Tests
     /// <summary> RetryFinerScales (#2535): opt-in last runs of a refused closed input at 0.85 and 0.7 times the target edge </summary>
     public class QuadRemesherFinerScaleTests
     {
-        // (target edge over the bounding box diagonal, the factor that closes): refused by the default run, closed by the finer one
-        public static IEnumerable<object[]> Refused() => new[] { new object[] { 0.05, 0.85 }, new object[] { 0.06, 0.7 } };
+        // (input, target edge over the bounding box diagonal, the factor that closes): refused by the default run, closed by the finer one
+        public static IEnumerable<object[]> Refused() => new[] { new object[] { "torus", 0.1, 0.85 }, new object[] { "box-cyl", 0.06, 0.7 } };
 
         // the box with a cylinder, reduced to 200 triangles and not compacted (compaction changes the outcome)
         static DMesh3 BoxCyl200()
@@ -20,6 +20,9 @@ namespace geometry3Sharp.Tests
             new Reducer(m) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(200);
             return m;
         }
+
+        // refused at 0.1 of the diagonal, closes at 0.85 times that
+        static DMesh3 ThinTorus() => Torus(32, 8, 0.13);
 
         static int Euler(DMesh3 m) => m.VertexCount - m.EdgeCount + m.TriangleCount;
 
@@ -38,9 +41,9 @@ namespace geometry3Sharp.Tests
         // Slow: each row is a refused run and its finer retry (the default run, then 0.85 and 0.7 times the edge) at every power of two scale, 6 s alone (#1928)
         [Trait("Category", "Slow")]
         [Theory, MemberData(nameof(Refused))]
-        public void RefusedInput_ClosesAtAFinerScale(double rel, double scale)
+        public void RefusedInput_ClosesAtAFinerScale(string input, double rel, double scale)
         {
-            DMesh3 m = BoxCyl200();
+            DMesh3 m = input == "torus" ? ThinTorus() : BoxCyl200();
             double edge = rel * m.GetBounds().DiagonalLength;
             QuadRemesher off = Run(new DMesh3(m), edge, finer: false);
             Assert.Equal(QuadRemeshStatus.NoFaces, off.Status);
@@ -111,8 +114,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheFinerRunHasMoreFacesThanTheTarget()
         {
-            DMesh3 m = BoxCyl200();
-            double edge = 0.05 * m.GetBounds().DiagonalLength;
+            DMesh3 m = ThinTorus();
+            double edge = 0.1 * m.GetBounds().DiagonalLength;
             QuadRemesher on = Run(new DMesh3(m), edge, finer: true);
             double area = 0; foreach (int t in m.TriangleIndices()) area += m.GetTriArea(t);
             // (about 1 / 0.85^2 times the faces of the target, and not as few as the target)
@@ -161,8 +164,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void OpenInput_AndSuppliedField_DoNotRetry()
         {
-            DMesh3 m = BoxCyl200();
-            double edge = 0.05 * m.GetBounds().DiagonalLength;
+            DMesh3 m = ThinTorus();
+            double edge = 0.1 * m.GetBounds().DiagonalLength;
             DMesh3 patch = new DMesh3(m);
             foreach (int t in patch.TriangleIndices().Take(3).ToList()) patch.RemoveTriangle(t, true);
             Assert.False(patch.IsClosed());
@@ -183,8 +186,8 @@ namespace geometry3Sharp.Tests
         public void FinerRun_IsInvariantUnderSimilarities(string frame)
         {
             Similarity sim = Similarity.ByName(frame);
-            DMesh3 m = BoxCyl200();
-            double edge = 0.05 * m.GetBounds().DiagonalLength;
+            DMesh3 m = ThinTorus();
+            double edge = 0.1 * m.GetBounds().DiagonalLength;
             QuadRemesher baseQr = Run(new DMesh3(m), edge, finer: true);
             QuadBooleanScenarioShapes.AssertClosed(baseQr, Euler(m), "identity");
             QuadRemesher qr = Run(Invariance.Transformed(m, sim), sim.Scale * edge, finer: true);
@@ -205,8 +208,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FinerRun_IsReusableDeterministicAndSerialEqualsParallel()
         {
-            DMesh3 m = BoxCyl200();
-            double edge = 0.05 * m.GetBounds().DiagonalLength;
+            DMesh3 m = ThinTorus();
+            double edge = 0.1 * m.GetBounds().DiagonalLength;
             QuadRemesher first = Run(new DMesh3(m), edge, finer: true);
             Assert.Equal(0.85, first.FinerScale);
             ulong h = HashOf(first);

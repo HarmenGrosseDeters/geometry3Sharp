@@ -242,6 +242,13 @@ namespace g3
 
 
 
+        // CG on this fourth-order system needs about as many steps as there are vertices (the square root of the condition
+        // number); the cap bounds the time on large meshes
+        int MaxSolveIterations {
+            get { return Math.Max(1024, Math.Min(N, 8 * 1024)); }
+        }
+
+
         /// <summary>
         /// Solve with three separate preconditioned CG solves (x, y, z in parallel) and write the new position of
         /// each vertex to Result[vid]. Result must be as large as Mesh.MaxVertexID. Returns false if a solve
@@ -269,13 +276,13 @@ namespace g3
 
             SparseSymmetricCG SolverX = new SparseSymmetricCG() { B = Bx, X = Sx,
                 MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                UseXAsInitialGuess = true };
+                UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations };
             SparseSymmetricCG SolverY = new SparseSymmetricCG() { B = By, X = Sy,
                 MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                UseXAsInitialGuess = true };
+                UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations };
             SparseSymmetricCG SolverZ = new SparseSymmetricCG() { B = Bz, X = Sz,
                 MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                UseXAsInitialGuess = true };
+                UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations };
 
             SparseSymmetricCG[] solvers = new SparseSymmetricCG[3] { SolverX, SolverY, SolverZ };
             bool[] ok = new bool[3];
@@ -340,7 +347,7 @@ namespace g3
             SparseSymmetricCGMultipleRHS Solver = new SparseSymmetricCGMultipleRHS() { 
                 B = B, X = X,
                 MultiplyF = CombinedMultiply, PreconditionMultiplyF = CombinedPreconditionerMultiply,
-                UseXAsInitialGuess = true
+                UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations
             };
 
             // preconditioned solve is marginally faster

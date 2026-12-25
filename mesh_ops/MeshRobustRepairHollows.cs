@@ -890,7 +890,7 @@ namespace gs
                 walls.SetVertex(v.Key, walls.GetVertex(v.Key) + v.Value);
         }
 
-        // do the centre and the corners of triangle t lie on tree? (by the closest points: the squared distances cancel at 2^-26 of the size)
+        // do the centre and the corners of triangle t lie on tree? (by the closest points: the squared distances cancelled at 2^-26 of the size until #3898)
         static bool on_face(DMeshAABBTree3 tree, DMesh3 m, int t, double near)
         {
             Index3i tri = m.GetTriangle(t);

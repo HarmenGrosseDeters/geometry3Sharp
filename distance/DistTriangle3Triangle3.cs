@@ -72,7 +72,7 @@ namespace g3
                     Triangle1Closest = queryST.TriangleClosest;
                     sqrDist = sqrDistTmp;
 
-                    ratio = queryST.SegmentParam / edge.Extent;
+                    ratio = (edge.Extent > 0) ? queryST.SegmentParam / edge.Extent : 0;     // (0: two corners at the same place)
                     Triangle0BaryCoords = Vector3d.Zero;
                     Triangle0BaryCoords[i0] = (0.5) * (1 - ratio);
                     Triangle0BaryCoords[i1] = 1 - Triangle0BaryCoords[i0];
@@ -97,7 +97,7 @@ namespace g3
                     Triangle1Closest = queryST.SegmentClosest;
                     sqrDist = sqrDistTmp;
 
-                    ratio = queryST.SegmentParam / edge.Extent;
+                    ratio = (edge.Extent > 0) ? queryST.SegmentParam / edge.Extent : 0;     // (0: two corners at the same place)
                     Triangle1BaryCoords = Vector3d.Zero;
                     Triangle1BaryCoords[i0] = (0.5) * (1 - ratio);
                     Triangle1BaryCoords[i1] = 1 - Triangle1BaryCoords[i0];
