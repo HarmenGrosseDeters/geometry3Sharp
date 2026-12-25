@@ -127,6 +127,30 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ClearedConstraints_AreGoneAtOnce()
+        {
+            DMesh3 m = Sheet(6, Wavy);
+            var mesh = new LaplacianMeshDeformer(m);
+            var curve = new LaplacianCurveDeformer(new DCurve3(m.Vertices().Take(7).ToList(), false));
+            foreach (bool rhs in new[] { false, true }) {
+                Vector3d[] result = new Vector3d[m.MaxVertexID];
+                for (int v = 0; v < 4; ++v) {
+                    mesh.SetConstraint(v, new Vector3d(v, 0, 5), 10, v == 2);
+                    curve.SetConstraint(v, new Vector3d(v, 0, 5), 10, v == 2);
+                }
+                Assert.True((rhs ? mesh.SolveMultipleRHS(result) : mesh.SolveMultipleCG(result)) && result[0].z > 4 && result[2] == new Vector3d(2, 0, 5));
+                Assert.True((rhs ? curve.SolveMultipleRHS(result) : curve.SolveMultipleCG(result)) && result[0].z > 4 && result[2] == new Vector3d(2, 0, 5));
+                // without a constraint the shape as it was has no energy
+                mesh.ClearConstraints(); curve.ClearConstraints();
+                Assert.False(mesh.IsConstrained(2) || curve.IsConstrained(2));
+                Assert.True(rhs ? mesh.SolveMultipleRHS(result) : mesh.SolveMultipleCG(result));
+                AssertClose(m.Vertices().ToArray(), result, "mesh");
+                Assert.True(rhs ? curve.SolveMultipleRHS(result) : curve.SolveMultipleCG(result));
+                AssertClose(m.Vertices().Take(7).ToArray(), result, "curve");
+            }
+        }
+
+        [Fact]
         public void Curve_ResultIsTheMinimum()
         {
             foreach (bool closed in new[] { false, true })
@@ -191,10 +215,9 @@ namespace geometry3Sharp.Tests
             const int middle = 24;
             DMesh3 m = Invariance.Transformed(Sheet(6, Wavy), s);
             var smoother = new LaplacianMeshSmoother(m);
+            smoother.SetConstraint(middle, s.Apply(new Vector3d(3, 3, 10)), 10, true);      // (first: the ones after it must still count)
             foreach (int v in m.VertexIndices())
                 if (m.IsBoundaryVertex(v)) smoother.SetConstraint(v, m.GetVertex(v), 10);
-            var pulled = s.Apply(new Vector3d(3, 3, 10));
-            smoother.SetConstraint(middle, pulled, 10, true);
             smoother.Initialize();
             Assert.Equal(MeshResult.Ok, m.RemoveVertex(middle));
             smoother.Initialize();          // (as the comment asks for after a change of the mesh)
