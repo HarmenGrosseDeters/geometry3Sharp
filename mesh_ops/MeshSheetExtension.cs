@@ -222,7 +222,7 @@ namespace gs
         public DMesh3 Sheet;
         /// <summary> the closed workpiece the sheet cuts (not modified) </summary>
         public DMesh3 Workpiece;
-        /// <summary> the limit of the depth of the rim, as a share of the sheet's diagonal (owner decision 2026-11-23: 5 %); a deeper rim is refused. Compute() looks at the points of the strip and, between them, at <see cref="DiagnosisSamples"/> points per inside stretch of a rim edge </summary>
+        /// <summary> the limit of the depth of the rim, as a share of the sheet's diagonal (owner decision 2026-11-23: 5 %); a deeper rim is refused. Compute() looks at the points of the strip and, between them, at <see cref="DiagnosisSamples"/> points per inside stretch of a rim edge; there the shorter of the ways along the strip's direction and at a right angle to the rim counts </summary>
         public double MaxExtension = 0.05;
         /// <summary> the cap of the overshoot beyond the exit, as a share of the diagonal (default 1 %); the overshoot is half the distance to the next surface, at least a few rounding units </summary>
         public double MaxOvershoot = 0.01;
@@ -353,7 +353,8 @@ namespace gs
             public Vector3d Pos;
             public bool Inside, OnSurface, HasDir;
             public Vector3d Dir;
-            public double G, Alpha, Delta, Kappa;
+            public double G, Alpha, Delta;
+            public Bend Kappa;
             public Vector3d P;
             public int Pid = -1;
         }
@@ -364,6 +365,18 @@ namespace gs
             public Vector3d P;
             public int Vid = -1;
             public bool OnSurface;
+        }
+
+        // how the sheet turns at its rim, to be continued over a depth g: the turning per unit length from the rim triangles to their neighbours (Rim), and to the row
+        // beyond (Next), which counts for no more than twice the angle seen there: one bend there is no curvature that goes on
+        struct Bend
+        {
+            public double Rim, Next, NextLimit;
+            public double Over(double g) { return Math.Max(Rim * g, Math.Min(Next * g, NextLimit)); }
+            public static Bend Max(Bend a, Bend b)
+            {
+                return new Bend { Rim = Math.Max(a.Rim, b.Rim), Next = Math.Max(a.Next, b.Next), NextLimit = Math.Max(a.NextLimit, b.NextLimit) };
+            }
         }
 
         sealed class REdge
@@ -570,9 +583,9 @@ namespace gs
 
             // the sheet's turning per unit length over its last rows of triangles at the rim vertex v (design section 5): from each rim triangle to the triangles across
             // its edges and to those across their edges. One step alone sees nothing of a curved grid: the other half of a rim triangle's quad lies in its plane
-            double KappaAt(int v)
+            Bend BendAt(int v)
             {
-                double k = 0;
+                var bend = new Bend();
                 foreach (int e in S.VtxEdgesItr(v)) {
                     if (!S.IsBoundaryEdge(e))
                         continue;
@@ -581,21 +594,27 @@ namespace gs
                     Index3i nb = S.GetTriNeighbourTris(t);
                     for (int i = 0; i < 3; ++i) {
                         if (nb[i] < 0) continue;
-                        k = Math.Max(k, Turning(n, c, nb[i], Math.PI));
+                        Turning(n, c, nb[i], out double angle, out double perLength);
+                        bend.Rim = Math.Max(bend.Rim, perLength);
                         Index3i nb2 = S.GetTriNeighbourTris(nb[i]);
-                        for (int j = 0; j < 3; ++j)
-                            if (nb2[j] >= 0 && nb2[j] != t) k = Math.Max(k, Turning(n, c, nb2[j], CreaseAngle));
+                        for (int j = 0; j < 3; ++j) {
+                            if (nb2[j] < 0 || nb2[j] == t) continue;
+                            Turning(n, c, nb2[j], out angle, out perLength);
+                            if (angle > CreaseAngle) continue;
+                            bend.Next = Math.Max(bend.Next, perLength);
+                            bend.NextLimit = Math.Max(bend.NextLimit, 2 * angle);
+                        }
                     }
                 }
-                return k;
+                return bend;
             }
 
-            // the angle of triangle other against the normal n over the distance of its centroid from c; 0 above maxAngle
-            double Turning(Vector3d n, Vector3d c, int other, double maxAngle)
+            // the angle of triangle other against the normal n, and that angle over the distance of its centroid from c
+            void Turning(Vector3d n, Vector3d c, int other, out double angle, out double perLength)
             {
-                double ang = Math.Acos(Math.Max(-1, Math.Min(1, n.Dot(TriNormal(S, other)))));
+                angle = Math.Acos(Math.Max(-1, Math.Min(1, n.Dot(TriNormal(S, other)))));
                 double dist = (S.GetTriCentroid(other) - c).Length;
-                return dist > 0 && ang <= maxAngle ? ang / dist : 0;
+                perLength = dist > 0 ? angle / dist : 0;
             }
 
             Vector3d OutwardNormal(int e, out bool ok)
@@ -637,7 +656,7 @@ namespace gs
                     return Fail(ExtensionStatus.NoDirection, "rim vertex " + vd.V + ": the outward normals cancel", vd.Pos);
                 vd.Dir = s.Normalized;
                 vd.HasDir = true;
-                vd.Kappa = KappaAt(vd.V);
+                vd.Kappa = BendAt(vd.V);
                 return true;
             }
 
@@ -649,14 +668,14 @@ namespace gs
             }
 
             // the ray from p along d to its exit: g, alpha, delta and the gap to the next surface; false if the ray leaves the workpiece nowhere
-            bool RayCore(Vector3d p, Vector3d d, double kappa, out double g, out double alpha, out double delta, out double gap)
+            bool RayCore(Vector3d p, Vector3d d, Bend kappa, out double g, out double alpha, out double delta, out double gap)
             {
                 return RayCore(p, d, kappa, out g, out alpha, out delta, out gap, out List<int> exitTris);
             }
 
             // (also the triangles of the exit group). toExit: where shells of the workpiece overlap or nest, the ray's first hit can lie inside the solid; the exit is then
             // the first hit beyond which the ray is no longer inside (the construction takes the first hit and refuses a new point that is not outside)
-            bool RayCore(Vector3d p, Vector3d d, double kappa, out double g, out double alpha, out double delta, out double gap, out List<int> exitTris, bool toExit = false)
+            bool RayCore(Vector3d p, Vector3d d, Bend kappa, out double g, out double alpha, out double delta, out double gap, out List<int> exitTris, bool toExit = false)
             {
                 g = alpha = delta = 0; gap = double.PositiveInfinity; exitTris = null;
                 var groups = RayGroups(p, d);
@@ -674,7 +693,7 @@ namespace gs
                     double s = Math.Abs(d.Dot(TriNormal(W, t)));
                     alpha = Math.Min(alpha, Math.Asin(Math.Min(1, s)));
                 }
-                delta = Math.Max(O.DeltaMin, kappa * g);
+                delta = Math.Max(O.DeltaMin, kappa.Over(g));
                 return true;
             }
 
@@ -798,7 +817,7 @@ namespace gs
             }
 
             // the ray from p along d to its exit, with the limits and the exit test; fills g, alpha, delta, the new point P; false with a refusal
-            bool Ray(Vector3d p, Vector3d d, double kappa, out double g, out double alpha, out double delta, out Vector3d P)
+            bool Ray(Vector3d p, Vector3d d, Bend kappa, out double g, out double alpha, out double delta, out Vector3d P)
             {
                 P = p;
                 if (!RayCore(p, d, kappa, out g, out alpha, out delta, out double gap, out List<int> exitTris))
@@ -902,7 +921,7 @@ namespace gs
                         continue;
                     var cand = new OPoint { S = s };
                     quiet = true;
-                    bool ok = Ray(M, d, Math.Max(va.Kappa, vb.Kappa), out cand.G, out cand.Alpha, out cand.Delta, out cand.P);
+                    bool ok = Ray(M, d, Bend.Max(va.Kappa, vb.Kappa), out cand.G, out cand.Alpha, out cand.Delta, out cand.P);
                     quiet = false;
                     if (ok) { pt = cand; break; }
                 }
@@ -1575,7 +1594,7 @@ namespace gs
                             double s = pt.Key, w = pt.Value;
                             Vector3d M = e.PA + (e.PB - e.PA) * s;
                             Vector3d d = InterpDir(va, vb, s);
-                            if (!RayCore(M, d, Math.Max(va.Kappa, vb.Kappa), out double g, out double alpha, out double delta, out double gap, out List<int> exitTris, true)) {
+                            if (!RayCore(M, d, Bend.Max(va.Kappa, vb.Kappa), out double g, out double alpha, out double delta, out double gap, out List<int> exitTris, true)) {
                                 if (diagnosis) {
                                     if (!run.NoExit) run.Witness = "the ray of rim edge " + e.Eid + " at " + M + " leaves the workpiece nowhere";
                                     run.NoExit = true;
@@ -1583,11 +1602,21 @@ namespace gs
                                 continue;
                             }
                             run.MaxDepth = Math.Max(run.MaxDepth, g);
-                            if (g > e.Deepest) { e.Deepest = g; e.DeepestAt = M + d * g; }
+                            double nearest = g; Vector3d nearestAt = M + d * g;
+                            // (between the points of the strip the direction is interpolated and can lean far along the rim, which makes the ray longer than the sheet
+                            // has to go: the limit holds where the ray at a right angle to the rim is too long as well)
+                            if (g > maxDepthAbs) {
+                                Vector3d across = OutwardNormal(e.Eid, out bool ok);
+                                if (ok && RayCore(M, across, default(Bend), out double gAcross, out _, out _, out _, out _, true) && gAcross < nearest) {
+                                    nearest = gAcross;
+                                    nearestAt = M + across * gAcross;
+                                }
+                            }
+                            if (nearest > e.Deepest) { e.Deepest = nearest; e.DeepestAt = nearestAt; }
                             gInt[e.Run] += g * w;
                             run.U += UnitU(g, alpha, delta) * w;
                             if (!diagnosis) continue;
-                            if (g > maxDepthAbs) run.DepthAboveLimit = true;
+                            if (nearest > maxDepthAbs) run.DepthAboveLimit = true;
                             if (alpha <= delta + O.AngleMargin) run.GrazingExit = true;
                             run.MinAlpha = double.IsNaN(run.MinAlpha) ? alpha : Math.Min(run.MinAlpha, alpha);
                             run.MaxDelta = Math.Max(run.MaxDelta, delta);

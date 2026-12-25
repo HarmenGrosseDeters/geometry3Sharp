@@ -270,6 +270,34 @@ namespace geometry3Sharp.Tests
             Assert.Equal(op.DeltaMin, Assert.Single(op.Report.Runs).MaxDelta);
         }
 
+        // one bend two rows from the rim (26 degrees) and a small one further in, the last row flat: no curvature that goes on. The ray leaves at a right angle
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ABendTwoRowsFromTheRim_CountsAsNoMoreThanTwiceItsAngle(bool otherDiagonal)
+        {
+            double[] x = { -3, 9.3, 9.4, 9.5 }, z = { 5 - 0.05 - 0.2506 * 12.3, 4.95, 5, 5 };
+            DMesh3 sheet = Grid(new double[] { 0, 1, 2, 3 }, Enumerable.Range(0, 22).Select(j => -2.1 + 14.0 * j / 21).ToArray(),
+                (i, y) => new Vector3d(x[(int)i], y, z[(int)i]), otherDiagonal);
+            MeshSheetExtension op = Op(sheet, Box(0, 0, -20, 10, 10, 20));
+            Assert.True(op.Compute(), op.Error);
+            Assert.InRange(Assert.Single(op.Report.Runs).MaxDelta, op.DeltaMin, 2 * Math.Atan(0.5) + 0.01);
+        }
+
+        // a rim that ends inside the cube and reaches past it on both sides: between the two corners the interpolated directions lean along the rim, the sheet itself
+        // has 0.97 to go, 4.6 % of its diagonal
+        [Fact]
+        public void ARimWithinTheLimit_IsNotRefusedForTheSlantOfItsInterpolatedDirections()
+        {
+            DMesh3 sheet = Grid(new double[] { -2, 9.03 }, new double[] { -4, 14 }, (x, y) => new Vector3d(x, y, 5));
+            MeshSheetExtension op = Op(sheet, Box(0, 0, 0, 10, 10, 10));
+            Assert.True(op.Compute(), op.Error);
+            Assert.False(Assert.Single(op.Report.Runs).DepthAboveLimit);
+            MeshSheetExtension diagnosed = Op(sheet, Box(0, 0, 0, 10, 10, 10));
+            Assert.True(diagnosed.Diagnose(), diagnosed.Error);
+            Assert.False(Assert.Single(diagnosed.Report.Runs).DepthAboveLimit);
+        }
+
         // ---------------------------------------------------------------- shells that overlap or nest
 
         [Fact]
