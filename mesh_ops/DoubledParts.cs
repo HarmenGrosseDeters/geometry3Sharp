@@ -107,6 +107,8 @@ namespace gs
             var found = new DoubledParts();
             var given_at = new Lazy<SolidBooleanPipeline.ResultCheck.WindingNumber>(() => new SolidBooleanPipeline.ResultCheck.WindingNumber(new DMesh3(mesh)));
             var solids = new List<Patch>();
+            // closed spaces that stay as the file has them. Where some of their walls have both sides (a lid, the wall to the next piece), the surface of the triangles that do not cancel does not enclose them
+            var rooms = new List<Patch>();
             foreach (List<Patch> body in Bodies(patches, groups, edges)) {
                 List<Patch> open = body.FindAll(p => Cancels(p, groups));
                 // (a solid with both sides that fills a hollow space, and a hollow space that is stored three times, are the same triangles, and nothing cancels. The space stays as the file has it,
@@ -133,6 +135,9 @@ namespace gs
                                 solid.Turn.Add(side);
                             }
                         }
+                        // (one piece of a room that was cut out in several: it has both sides only where the next piece begins)
+                        if (evidence.Doubled(c) == false)
+                            rooms.Add(solid);
                         if (evidence.Doubled(c) == false || IsEmpty(solid, groups, points, face, given_at.Value) == false)
                             continue;
                         // (a flat lid over a pocket is never more than half of the walls around it. Below that it can be a pocket with a lid: the file does not say, and where such walls are next to
@@ -145,8 +150,10 @@ namespace gs
                             }
                             solids.Add(solid);
                             solid.Enclosed = enclosed;
-                        } else
+                        } else {
                             found.Unclear |= evidence.MayBeSolid(c);
+                            rooms.Add(solid);
+                        }
                     }
                     var beside = new HashSet<Patch>();
                     for (int k = 0; k < body.Count; ++k)
@@ -221,7 +228,15 @@ namespace gs
                 }
             }
             found.Drop.Sort();
-            found.Nested = CountNested(groups, points, face, solids, Surfaces(solids.Count > 0 ? groups : new List<Group>(), edges, points));
+            if (solids.Count > 0) {
+                List<Patch> around = Surfaces(groups, edges, points);
+                foreach (Patch room in rooms) {
+                    SetBox(room, groups, points);
+                    room.Winding = new Lazy<SolidBooleanPipeline.ResultCheck.WindingNumber>(() => new SolidBooleanPipeline.ResultCheck.WindingNumber(MeshOf(room, groups, points, face)));
+                    around.Add(room);
+                }
+                found.Nested = CountNested(groups, points, face, solids, around);
+            }
             return found.Any || found.Unclear ? found : null;
         }
 
@@ -664,14 +679,18 @@ namespace gs
                     surface.Box.Contain(points[t.b]);
                     surface.Box.Contain(points[t.c]);
                     for (int j = 0; j < 3; ++j) {
-                        List<int> on = edges[MeshRobustRepairRepeats.Edge(t, j)].FindAll(o => groups[o].Net != 0);
-                        if (on.Count != 2)
-                            continue;
-                        foreach (int o in on)
-                            if (seen[o] == false) {
-                                seen[o] = true;
-                                surface.Triangles.Add(o);
+                        // (up to the third one: an edge with thousands of triangles is asked by each of them)
+                        int other = -1, others = 0;
+                        foreach (int o in edges[MeshRobustRepairRepeats.Edge(t, j)])
+                            if (o != surface.Triangles[k] && groups[o].Net != 0) {
+                                other = o;
+                                if (++others > 1)
+                                    break;
                             }
+                        if (others == 1 && seen[other] == false) {
+                            seen[other] = true;
+                            surface.Triangles.Add(other);
+                        }
                     }
                 }
                 surface.Winding = new Lazy<SolidBooleanPipeline.ResultCheck.WindingNumber>(() => new SolidBooleanPipeline.ResultCheck.WindingNumber(MeshOf(surface, groups, points)));
@@ -680,14 +699,16 @@ namespace gs
             return surfaces;
         }
 
-        static DMesh3 MeshOf(Patch surface, List<Group> groups, List<Vector3d> points)
+        // (a surface runs as its triangles are left over, a part with Turn as it was read)
+        static DMesh3 MeshOf(Patch surface, List<Group> groups, List<Vector3d> points, int[] face = null)
         {
             var m = new DMesh3();
             var ids = new Dictionary<int, int>();
             int id(int p) { if (ids.TryGetValue(p, out int v) == false) ids[p] = v = m.AppendVertex(points[p]); return v; }
-            foreach (int i in surface.Triangles) {
+            for (int k = 0; k < surface.Triangles.Count; ++k) {
+                int i = surface.Triangles[k];
                 Index3i t = groups[i].Corners;
-                if (groups[i].Net > 0)
+                if ((face == null ? groups[i].Net : surface.Turn[k] * face[i]) > 0)
                     m.AppendTriangle(id(t.a), id(t.b), id(t.c));
                 else
                     m.AppendTriangle(id(t.a), id(t.c), id(t.b));
@@ -695,18 +716,21 @@ namespace gs
             return m;
         }
 
+        static void SetBox(Patch p, List<Group> groups, List<Vector3d> points)
+        {
+            p.Box = AxisAlignedBox3d.Empty;
+            foreach (int k in p.Triangles) {
+                p.Box.Contain(points[groups[k].Corners.a]);
+                p.Box.Contain(points[groups[k].Corners.b]);
+                p.Box.Contain(points[groups[k].Corners.c]);
+            }
+        }
+
         // the parts that begin inside another, larger part or stand in a hollow space. A count for the report: nothing is decided by it
         static int CountNested(List<Group> groups, List<Vector3d> points, int[] face, List<Patch> parts, List<Patch> surfaces)
         {
-            for (int i = 0; i < parts.Count; ++i) {
-                Patch p = parts[i];
-                p.Box = AxisAlignedBox3d.Empty;
-                foreach (int k in p.Triangles) {
-                    p.Box.Contain(points[groups[k].Corners.a]);
-                    p.Box.Contain(points[groups[k].Corners.b]);
-                    p.Box.Contain(points[groups[k].Corners.c]);
-                }
-            }
+            foreach (Patch p in parts)
+                SetBox(p, groups, points);
             int nested = 0;
             for (int i = 0; i < parts.Count; ++i) {
                 if (parts[i].Enclosed) {
