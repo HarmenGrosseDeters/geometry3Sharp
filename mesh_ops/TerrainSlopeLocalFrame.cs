@@ -20,7 +20,7 @@ namespace gs
         /// shared with another design or other work running concurrently (a concurrent change would also be translated
         /// back, and could leave the terrain corrupted). A copy instead cost 10-20 % of the run on a 2-million-triangle
         /// terrain (docs/design/TERRAIN.md 5.8.1). Every output
-        /// (SlopeSurface, Pieces, CatchLines, SlopeRegion, Composite, Replacement, TargetHeightLines) is in that local
+        /// (SlopeSurface, Pieces, CatchLines, TerrainLeftAtToe, SlopeRegion, Composite, Replacement, TargetHeightLines) is in that local
         /// frame: its XY plus UsedOrigin is the input's frame. The derived sizes
         /// (UsedMinFeatureSize, the margins, λ) follow from the local coordinates, not from the magnitude of the input's
         /// (MinFeatureSize is about 1.5 cm at UTM with the default SlopeMargin, and some micrometres in a local frame of

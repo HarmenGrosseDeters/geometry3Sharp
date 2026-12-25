@@ -231,6 +231,35 @@ namespace geometry3Sharp.Tests
             Assert.Equal(a.CatchLineBandSlack, b.CatchLineBandSlack);
         }
 
+        // the toe starts at the foot of the basin's wall. With the floor at the toe's height or a little below it, the wall
+        // next to the start is reached only at a point, or behind a strip that needs no work: it stays, and is named. With
+        // the floor a little above, it is cut and nothing is named
+        [Theory]
+        [InlineData(0.0, true)]
+        [InlineData(-1e-5, true)]
+        [InlineData(-1e-3, true)]
+        [InlineData(1e-5, false)]
+        public void WallLeftAtTheToeStart_IsNamed(double floor, bool left)
+        {
+            foreach (TerrainSlopeDesign.Directions direction in new[] { TerrainSlopeDesign.Directions.Cut, TerrainSlopeDesign.Directions.Auto }) {
+                var d = Basin(ToeZ + floor, direction, Similarity.Identity);
+                Computes(d);
+                double cut = direction == TerrainSlopeDesign.Directions.Auto ? d.CutVolume : d.Volume;
+                if (left) {
+                    Assert.True(cut < 2, $"cut {cut:R}");
+                    Vector3d p = Assert.Single(d.TerrainLeftAtToe);
+                    // (on the wall west of the start, above the toe)
+                    Assert.True(p.x < 28 && p.x >= 26 && p.z > ToeZ + 1, p.ToString());
+                } else {
+                    Assert.True(cut > 12, $"cut {cut:R}");
+                    Assert.Empty(d.TerrainLeftAtToe);
+                }
+                var again = new List<Vector3d>(d.TerrainLeftAtToe);
+                Assert.True(d.Compute());
+                Assert.Equal(again, d.TerrainLeftAtToe);
+            }
+        }
+
         // (that the cases above reach the second run)
         [Fact]
         public void WithoutTheToeBand_Refused()

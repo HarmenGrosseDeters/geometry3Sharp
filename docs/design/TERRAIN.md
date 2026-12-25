@@ -1054,6 +1054,12 @@ accuracy as before).
 A region that only the hair-thin strip joined to the toe is then not seeded ("Region"), as for terrain a little
 below the toe.
 
+**Terrain left at the toe.** By the region rule a wall next to the toe can stay: the toe reaches it only at a point, or
+terrain at or below the toe's height lies between (a toe starting at a wall's foot). The design is then steeper than
+specified there, so `TerrainLeftAtToe` names every connected part with D < 0 outside the region that comes within
+Tolerance of a toe edge in XY and is more than Tolerance beyond the slope. Status and geometry are unchanged; cutting
+such a wall would change the region rule (#3870).
+
 **The nudge along the terrain edge (#3817).** A terrain node on a boundary edge of the slope is moved off the slope
 side by ulps in both coordinates. On a terrain edge along y = 0 the first step of y is the ulp of the coordinates'
 scale, and it can pass the next crossing at that vertex, so the region's outline crosses itself. A composite that
