@@ -6,7 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 
 // ConvexHull3: this file holds the public options, results and queries. Further parts (ConvexHull3.ExactGrid.cs: the hull on an integer grid):
-//   ConvexHull3.Input.cs: collecting, deduplicating and mapping the input points, and helper types
+//   ConvexHull3.Input.cs: collecting, deduplicating and mapping the input points, building the output mesh, and helper types
 //   ConvexHull3.Measures.cs: exact volume, area and the shifted integer grid
 //   ConvexHull3.Kernel.cs: the double-filtered orientation kernel and the face records
 //   ConvexHull3.Quickhull.cs: Quickhull with conflict lists, coplanar face merging and canonical order

@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using static g3.StraightSkeleton2dKernel;
 
 // StraightSkeleton2d: this file holds the public types, the solver's state and data structures and Run(). The solver's stages:
-//   StraightSkeleton2d.Input.cs: input validation, oriented rings, planes, nodes and the first edge events
+//   StraightSkeleton2d.Input.cs: input validation, oriented rings and planes, and the node, arc and segment helpers of all stages
 //   StraightSkeleton2d.SplitEvents.cs: split events, the split-plane BVH and the deferred candidates
 //   StraightSkeleton2d.Wavefront.cs: wavefront propagation, simultaneous event batches and antiparallel edges
 //   StraightSkeleton2d.Output.cs: collinear cuts, the result's faces and its verification after rounding

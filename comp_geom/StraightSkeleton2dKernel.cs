@@ -6,7 +6,7 @@ using System.Runtime.CompilerServices;
 
 // StraightSkeleton2dKernel, the exact arithmetic of the straight skeleton: this file holds the frame and the roof planes. Further parts:
 //   StraightSkeleton2dKernel.Radicals.cs: exact radical sums, their sign and correct rounding
-//   StraightSkeleton2dKernel.Events.cs: event triples, their times and points, corner rays and ray order
+//   StraightSkeleton2dKernel.Events.cs: plane determinants, event triples, their times and points, corner rays and ray order
 //   StraightSkeleton2dKernel.CutHits.cs: exact node references and the hits of collinear cuts
 namespace g3
 {

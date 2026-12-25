@@ -1,8 +1,9 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using static g3.StraightSkeleton2dKernel;
 
-// Straight skeleton solver: input validation, oriented rings, planes, nodes and the first edge events
+// Straight skeleton solver: input validation, oriented rings and planes, and the node, arc and segment helpers of all stages
 namespace g3
 {
     public partial class StraightSkeleton2d

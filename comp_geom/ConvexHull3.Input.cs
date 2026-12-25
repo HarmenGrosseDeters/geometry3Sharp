@@ -1,10 +1,11 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
-// Convex hull: collecting, deduplicating and mapping the input points, and helper types
+// Convex hull: collecting, deduplicating and mapping the input points, building the output mesh, and helper types
 namespace g3
 {
     public partial class ConvexHull3

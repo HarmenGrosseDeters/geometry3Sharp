@@ -1,9 +1,10 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 
-// Straight skeleton kernel: event triples, their times and points, corner rays and ray order
+// Straight skeleton kernel: plane determinants, event triples, their times and points, corner rays and ray order
 namespace g3
 {
     internal static partial class StraightSkeleton2dKernel
