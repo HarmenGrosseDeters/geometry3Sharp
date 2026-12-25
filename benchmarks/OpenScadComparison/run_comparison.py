@@ -549,20 +549,13 @@ def mesh_stats(path):
             elif f[:1] == ["f"]:
                 faces.append([int(x.split("/")[0]) - 1 for x in f[1:]])
     else:
-        flat = [w for ln in tok if not ln.startswith("#") for w in ln.split()]
-        k = 1 if flat[0] == "OFF" else 0
-        if flat[0].startswith("OFF") and flat[0] != "OFF":
-            flat[0] = flat[0][3:]
-            k = 0
-        nv, nf = int(flat[k]), int(flat[k + 1])
-        k += 3
-        for _ in range(nv):
-            verts.append(tuple(float(x) for x in flat[k:k + 3]))
-            k += 3
-        for _ in range(nf):
-            c = int(flat[k])
-            faces.append([int(x) for x in flat[k + 1:k + 1 + c]])
-            k += 1 + c
+        rows = [ln.split() for ln in tok if ln.strip() and not ln.startswith("#")]
+        head = rows.pop(0)
+        head[0] = head[0].replace("OFF", "")
+        head = [w for w in head if w] or rows.pop(0)
+        nv, nf = int(head[0]), int(head[1])
+        verts = [tuple(float(x) for x in row[:3]) for row in rows[:nv]]
+        faces = [[int(x) for x in row[1:1 + int(row[0])]] for row in rows[nv:nv + nf]]
     weld = {}
     remap = [weld.setdefault(v, len(weld)) for v in verts]
     pts = list(weld)
