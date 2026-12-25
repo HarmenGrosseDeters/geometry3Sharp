@@ -60,6 +60,7 @@ namespace g3
         ExactRestrictedVoronoi rvd;
         double hmin, rmax;
         int limitCount;
+        bool limit;                 // one more sample was needed than limitCount allows
         readonly List<int> removed = new List<int>(), added = new List<int>();
         readonly Heap facetQueue = new Heap();
         Dictionary<long, int> facetVersion = new Dictionary<long, int>(EdgeKeyComparer.Instance);
@@ -97,7 +98,7 @@ namespace g3
             dt.RefinementSupport = true;
             // the initial sample: input vertices in id order, each one not within 4 r_max of an earlier choice along the mesh
             // (a breadth-first search over the edges, through vertices within that distance), then Insert's separation
-            // (4 r_max) for the choices that are close across the surface
+            // (4 r_max, or h_min if that is larger) for the choices that are close across the surface
             var marked = new bool[S.MaxVertexID];
             var bfs = new List<int>();
             var verts = new List<int>();
@@ -113,7 +114,7 @@ namespace g3
                 }
             }
             double sep2 = 16 * rmax * rmax;
-            bool limit = false;
+            limit = false;
             for (int x = 0; x < verts.Count; ++x) {
                 int v = verts[x];
                 if (marked[v] || nbrs[v] == null) continue;   // (a vertex without triangles is not on S)
@@ -126,8 +127,7 @@ namespace g3
                         if (!marked[u] && ExactRestrictedVoronoi.D2(S.GetVertex(u), pv) < sep2) { marked[u] = true; bfs.Add(u); }
                     }
                 }
-                if (dt.Insert(pv, hint, 4 * rmax, out int nv) == Delaunay3.InsertResult.Inserted) Inserted++;
-                if (dt.VertexCount >= limitCount) { limit = true; break; }
+                if (!insert_sample(pv, hmin > 4 * rmax ? hmin : 4 * rmax, out _) && limit) break;
             }
             rvd = new ExactRestrictedVoronoi(S, dt, rmax);
             Diagram = rvd;
@@ -136,7 +136,7 @@ namespace g3
             var fixes = new Heap();
             var fixPoint = new Vector3d[0];
             while (!limit) {
-                if (!drain_facets()) { limit = true; break; }
+                if (!drain_facets()) break;
                 if (FacetRulesOnly) break;
                 sites.Clear();
                 rvd.TakeDirtySites(sites);
@@ -156,8 +156,8 @@ namespace g3
                     int i = (int)id;
                     if (siteVersion[i] != ver) continue;          // changed by an earlier fix: re-evaluated next round
                     if (insert(fixPoint[i])) accepted++;
+                    else if (limit) break;
                     else refusedSite[i] = siteVersion[i] + 1;
-                    if (dt.VertexCount >= limitCount) { limit = true; break; }
                 }
                 if (limit) break;
                 if (accepted == 0) break;
@@ -190,8 +190,8 @@ namespace g3
             if (!(big > 0)) return null;
             if (MeshRobustRepair.FindDefects(input, true) != MeshRobustRepair.Defects.None) return null;
             int e = MathUtil.FloorLog2(big);
-            // the sites lie on S (coordinates below 2) apart from heuristic points of btpi, which Delaunay3 refuses outside the
-            // box: scaled back by 2^e &lt;= 2^1019 the sites of S stay finite; a non-finite output coordinate is an OutputError
+            // the sites lie on S (coordinates below 2) up to the rounding of btpi: scaled back by 2^e &lt;= 2^1019 they stay
+            // finite; a non-finite output coordinate is an OutputError
             if (e > 1019) return null;
             var S = new DMesh3(input, false, MeshComponents.None);
             for (int v = 0; v < nv; ++v) {
@@ -221,12 +221,26 @@ namespace g3
             Array.Resize(ref siteVersion, n); Array.Resize(ref refusedSite, n);
         }
 
+        // Delaunay3.Insert; false if the point is refused. With limitCount samples already there, a point that would be one more is
+        // taken back and limit is set: so a run that needs exactly limitCount samples ends like one without a limit
+        bool insert_sample(Vector3d x, double separation, out int nv)
+        {
+            bool full = dt.VertexCount >= limitCount;
+            removed.Clear(); added.Clear();
+            if (dt.Insert(x, hint, separation, out nv, removed, added) != Delaunay3.InsertResult.Inserted) return false;
+            if (!full) { Inserted++; return true; }
+            dt.UndoLastInsert();
+            limit = true;
+            return false;
+        }
+
+        // false if the point is refused, or (limit) if it would be one sample too many
         bool insert(Vector3d x)
         {
-            removed.Clear(); added.Clear();
-            var res = dt.Insert(x, hint, hmin, out int nv, removed, added);
-            if (res != Delaunay3.InsertResult.Inserted) { Refused++; return false; }
-            Inserted++;
+            if (!insert_sample(x, hmin, out int nv)) {
+                if (!limit) Refused++;
+                return false;
+            }
             hint = -1;
             rvd.Update(nv, added);
             if (CheckEachInsertion) {
@@ -280,7 +294,7 @@ namespace g3
             return best;
         }
 
-        // the facet rules R0, (E'), R2, R3 in queue order; false if the sample limit was reached
+        // the facet rules R0, (E'), R2, R3 in queue order; false if they need more samples than the limit
         bool drain_facets()
         {
             queue_changed_facets();
@@ -292,8 +306,10 @@ namespace g3
                 if (facet_violation(key) == 0) continue;
                 ExactRestrictedVoronoi.TripleOf(key, out int a, out _, out _);
                 farthest(a, out int w);
-                if (!insert(pts[w].P)) refusedFacet[key] = ver;
-                if (dt.VertexCount >= limitCount) return false;
+                if (!insert(pts[w].P)) {
+                    if (limit) return false;
+                    refusedFacet[key] = ver;
+                }
             }
             return true;
         }
@@ -354,12 +370,14 @@ namespace g3
                     foreach (var q in cell[k].V) {
                         if (q.Kind != 3 || q.A < i) continue;
                         long key = ExactRestrictedVoronoi.TripleKey(i, q.A, q.B);
-                        if (seen.ContainsKey(key)) continue;
-                        seen[key] = true;
+                        // a Voronoi edge that meets S more than once has a ball at each point: it counts once if one is too large
+                        bool again = seen.TryGetValue(key, out bool far);
+                        if (q.Far && !far) FarBalls++;
+                        seen[key] = far || q.Far;
+                        if (again) continue;
                         int cnt = rvd.FacetPointCount(i, q.A, q.B);
                         RestrictedFacets++;
                         if (cnt > 1) BadEdges++;
-                        if (q.Far) FarBalls++;
                         if (radius_edge_above(i, q.A, q.B)) ExemptFacets++;
                     }
             }
