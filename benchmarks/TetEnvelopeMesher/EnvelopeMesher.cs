@@ -156,7 +156,12 @@ namespace TetEnvelopeMesher
             step($"slivers at the surface {slivers}; border faces that nothing covers {gaps}, together {gapArea / (eps * eps):G3} eps^2, largest {widest / (eps * eps):G3}");
         }
 
-        void improve() { }
+        void improve()
+        {
+            var imp = new Improver(M, input, eps, EdgeLength * diagonal) { Log = Log }; int cured = imp.Repair(0.2 * eps); if (cured > 0) step($"places where the border was not a surface: {cured}"); imp.Run(); Rounds = imp.Rounds;
+            step($"improved in {imp.Rounds} rounds");
+        }
+        public int Rounds { get; private set; }
 
         TetMesh3 extract()
         {

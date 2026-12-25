@@ -24,10 +24,17 @@ namespace TetEnvelopeMesher
                 var m = new EnvelopeMesher { Improve = args[0] != "insertion" }; if (verbose) m.Log = Console.WriteLine; m.Diagnose = args.Contains("-d");
                 var sw = Stopwatch.StartNew(); TetMesh3 r = m.Compute(mesh); double s = sw.Elapsed.TotalSeconds;
                 if (verbose) Console.WriteLine("  mesh check: " + (m.CheckMesh() ?? "ok"));
-                CheckReport rep = IndependentChecker.Check(surf, ToTets(r));
-                Console.WriteLine($"{Path.GetFileNameWithoutExtension(name)} | {args[0]} | {s:F1} s | never inserted {m.NeverInserted} | {rep.Line()}");
+                CheckReport rep = IndependentChecker.Check(surf, ToTets(r)); string hash = Hash(r);
+                Console.WriteLine($"{Path.GetFileNameWithoutExtension(name)} | {args[0]} | {s:F1} s | rounds {m.Rounds} | bits {hash} | never inserted {m.NeverInserted} | {rep.Line()}");
             }
             return 0;
+        }
+        internal static string Hash(TetMesh3 tm)
+        {
+            var b = new MemoryStream(); var w = new BinaryWriter(b);
+            foreach (Vector3d p in tm.Vertices) { w.Write(p.x); w.Write(p.y); w.Write(p.z); }
+            foreach (Index4i t in tm.Tets) { w.Write(t.a); w.Write(t.b); w.Write(t.c); w.Write(t.d); }
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(b.ToArray())).Substring(0, 12);
         }
         internal static DMesh3 ToDMesh(Surf s)
         {
