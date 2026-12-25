@@ -84,8 +84,9 @@ namespace g3
             vHitNormal = normal;
             double div = ray.Direction.Dot(normal);
             if (Math.Abs(div) > MathUtil.ZeroTolerancef) {
-                vHit = ray.Origin + (((Vector3d)PlaneFrame.Origin - ray.Origin).Dot(normal) / div) * ray.Direction;
-                if (vHit.IsFinite)
+                double t = ((Vector3d)PlaneFrame.Origin - ray.Origin).Dot(normal) / div;
+                vHit = ray.Origin + t * ray.Direction;
+                if (t >= 0 && vHit.IsFinite)        // (t < 0: the plane is behind the ray)
                     return true;
             }
             vHit = Vector3f.Invalid;
