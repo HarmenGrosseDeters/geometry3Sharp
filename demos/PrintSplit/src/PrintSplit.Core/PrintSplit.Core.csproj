@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>PrintSplit.Core</RootNamespace>
+    <AssemblyName>PrintSplit.Core</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\geometry3Sharp_netstandard.csproj" />
+    <ProjectReference Include="..\..\..\..\addons\geometry3Sharp.Clipper2\geometry3Sharp.Clipper2.csproj" />
+    <ProjectReference Include="..\..\..\PrintPrep\src\PrintPrep.Core\PrintPrep.Core.csproj" />
+  </ItemGroup>
+</Project>
