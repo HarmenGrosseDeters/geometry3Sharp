@@ -12,7 +12,15 @@ dotnet $T canary-sheets sheets              # known answer: three sheets
 dotnet $T <mesh file> sheets                # any mesh; z is up
 ```
 
-Workflow: `.github/workflows/sheet-query-thingi.yml` (manual, GitHub-hosted runners; inputs `ref`, `count`, `shards`, `max_tris`, `ids`, `timeout_s`).
+## Runs on GitHub runners
+
+`sheets <data folder>` runs one case per file of the folder (meshes, and `.tif` elevation windows read as a triangle mesh), after the judge's self-test and the
+canary. It prints a `row|` line per case, `CANARY PASS` and `REAL-DATA SUMMARY`, which is what the manual workflow `real-data-run.yml`
+([pull request 3991](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/3991)) asks of a benchmark: `kind` = `bench`, `target` = `RealDataModulesThingi`,
+`args` = `sheets`, `ref` = the commit to test, and `usgs`, `thingi`, `seed`, `window`, `max_tris` for the sample.
+
+A check of this form on 2 elevation windows (USGS 3DEP, 80 x 80 nodes) and 3 raw Thingi10K meshes (108 to 31,000 triangles, seed 7): 5 of 5 passed,
+query time 0.29 to 1.27 times the expected time, build time 0.08 to 0.46 times.
 
 ## Pilot, 2026-12-25 (4 cloud CPU cores, net10.0, tiered compilation off)
 

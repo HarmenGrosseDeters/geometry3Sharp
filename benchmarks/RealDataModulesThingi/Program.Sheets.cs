@@ -1,18 +1,99 @@
 // Module sheets (issue #3981): MeshSheetQuery2d on a real model. The result is written to a temporary file and judged in exact fractions by
 // benchmarks/SheetQueryCheck/check.py, which uses no library code; the file is deleted right after. Queries: plan positions of vertices, midpoints
 // of edges (many lie on edges or walls) and random points of the bounds. The row holds counts and times, never a coordinate.
+// "sheets <data folder>" is the form for .github/workflows/real-data-run.yml (kind bench): one process per file of the folder.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
+using System.Threading.Tasks;
 using g3;
 using gs;
 
 static partial class Program
 {
     const int SheetVertexQueries = 500, SheetEdgeQueries = 500, SheetRandomQueries = 1000;
+
+    const int SheetCaseTimeoutS = 900;
+
+    // The judge must reject its planted errors and the canary strip must be right; then every file of the folder is a case. A case passes with the
+    // verdict "ok" only: a file that can't be read, a timeout or a dead process is not a pass.
+    static int SheetsFolder(string folder)
+    {
+        var selftest = new ProcessStartInfo("python3");
+        foreach (string a in new[] { "-I", SheetJudge(), "--selftest" }) selftest.ArgumentList.Add(a);
+        bool canary;
+        using (Process process = Process.Start(selftest)) {
+            process.WaitForExit();
+            canary = process.ExitCode == 0;
+        }
+        canary = canary && SheetCase("canary-sheets");
+        Console.WriteLine(canary ? "CANARY PASS" : "CANARY FAILED");
+        if (!canary) return 1;
+        string[] files = Directory.GetFiles(folder);
+        Array.Sort(files, StringComparer.Ordinal);
+        int passed = 0;
+        foreach (string file in files)
+            if (SheetCase(file)) ++passed;
+        Console.WriteLine("REAL-DATA SUMMARY: cases=" + files.Length + " passed=" + passed);
+        return files.Length > 0 && passed == files.Length ? 0 : 1;
+    }
+
+    // one case in its own process without tiered compilation; prints its row as "row| <json>" (thingi_modules.py summary reads these)
+    static bool SheetCase(string file)
+    {
+        var start = new ProcessStartInfo(Environment.ProcessPath) { RedirectStandardOutput = true };
+        if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet") start.ArgumentList.Add(Assembly.GetEntryAssembly().Location);
+        start.ArgumentList.Add(file);
+        start.ArgumentList.Add("sheets");
+        start.Environment["DOTNET_TieredCompilation"] = "0";
+        string failure;
+        using (Process process = Process.Start(start)) {
+            Task<string> output = process.StandardOutput.ReadToEndAsync();
+            if (!process.WaitForExit(SheetCaseTimeoutS * 1000)) {
+                process.Kill(true);
+                failure = "timeout";
+            } else {
+                string line = output.Result.Split('\n').LastOrDefault(l => l.StartsWith('{'));
+                if (line != null && process.ExitCode == 0) {
+                    Console.WriteLine("row| " + line);
+                    using JsonDocument json = JsonDocument.Parse(line);
+                    return json.RootElement.GetProperty("verdict").GetString() == "ok";
+                }
+                failure = "process failed";
+            }
+        }
+        string name = Path.GetFileNameWithoutExtension(file);
+        var lost = new Dictionary<string, object> { ["id"] = name, ["case"] = name, ["module"] = "sheets", ["verdict"] = failure };
+        Console.WriteLine("row| " + JsonSerializer.Serialize(lost));
+        return false;
+    }
+
+    // An elevation window as a triangle mesh (two triangles per cell, where their three nodes hold data); "_roundm" in the name: heights in whole metres.
+    static DMesh3 LoadElevation(string file)
+    {
+        HeightGridReadResult read = GeoTiffReader.ReadFile(file);
+        if (!read.Ok) return null;
+        HeightGrid grid = read.Grid;
+        bool whole = Path.GetFileNameWithoutExtension(file).EndsWith("_roundm", StringComparison.Ordinal);
+        var mesh = new DMesh3();
+        var vertex = new int[grid.NX, grid.NY];
+        for (int j = 0; j < grid.NY; ++j)
+            for (int i = 0; i < grid.NX; ++i) {
+                double z = grid[i, j];
+                vertex[i, j] = HeightGrid.IsData(z) ? mesh.AppendVertex(new Vector3d(grid.X(i), grid.Y(j), whole ? Math.Round(z) : z)) : -1;
+            }
+        for (int j = 0; j + 1 < grid.NY; ++j)
+            for (int i = 0; i + 1 < grid.NX; ++i) {
+                int a = vertex[i, j], b = vertex[i + 1, j], c = vertex[i + 1, j + 1], d = vertex[i, j + 1];
+                if (a >= 0 && b >= 0 && c >= 0) mesh.AppendTriangle(a, b, c);
+                if (a >= 0 && c >= 0 && d >= 0) mesh.AppendTriangle(a, c, d);
+            }
+        return mesh;
+    }
 
     // A strip that runs forward, back and forward again: three sheets, and three known heights over x = 3.
     static DMesh3 MakeSheetCanary()
@@ -31,6 +112,7 @@ static partial class Program
 
     static void Sheets(DMesh3 mesh, ulong seed, string id)
     {
+        row["case"] = id;   // (the summary of thingi_modules.py keeps one row per case)
         if (id == "canary-sheets") {
             var hits = new List<SheetHit>();
             new MeshSheetQuery2d(mesh).Query(new Vector2d(3, 1), hits);
