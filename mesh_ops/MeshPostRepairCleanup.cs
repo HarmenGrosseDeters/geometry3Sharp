@@ -815,7 +815,7 @@ namespace gs
             Func<int, int, bool> mutual = (a, b) => box_share(pointsOf(b), boxes[a]) > 0.5 + 1e-6 && mostly_inside(pointsOf(b), treeOf(a));
             var sampleLists = new List<Vector3d>[closed.Count];
             Func<int, List<Vector3d>> samplesOf = k => sampleLists[k] ?? (sampleLists[k] = interior_samples(mesh, closed[k], inverted[k], depthOf(k)));
-            var insideVotes = new NestingVotes(mesh, closed, boxes, containers, samplesOf);
+            var insideVotes = new NestingVotes(mesh, closed, containers, samplesOf);
             // (the samples of a flat part lie on its surface, and where that touches another part the rounding of the winding number decides: asked of it as before)
             Func<int, bool> samplesAreInside = k => depthOf(k) > Math.Max(boxes[k].Min.MaxAbs, boxes[k].Max.MaxAbs) / (1L << 36);
             for (int i = 0; i < closed.Count; ++i) {

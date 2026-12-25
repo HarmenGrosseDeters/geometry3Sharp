@@ -49,7 +49,7 @@ namespace geometry3Sharp.Tests
                 Points = Boxes.Select((b, i) => points(i, b)).ToArray();
             }
 
-            public NestingVotes Votes() { return new NestingVotes(Mesh, Closed, Boxes, Containers, i => Points[i]); }
+            public NestingVotes Votes() { return new NestingVotes(Mesh, Closed, Containers, i => Points[i]); }
 
             public List<int> All()
             {
@@ -179,6 +179,46 @@ namespace geometry3Sharp.Tests
             far.SetVertex(far.GetTriangle(0).a, new Vector3d(double.PositiveInfinity, 20, 20));
             MeshEditor.Append(far, Box(Vector3d.Zero, 1));
             Assert.Equal(new[] { NestingVotes.Unknown }, new Parts(far, (i, b) => new List<Vector3d> { b.Center }).All());
+        }
+
+        // at each corner of the large box: the bounds of a triangle leave out a NaN that is not in its first corner
+        [Fact]
+        public void ACornerThatIsNotFinite_DoesNotThrow()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 10);
+            foreach (int v in box.VertexIndices())
+                foreach (Vector3d bad in new[] { new Vector3d(double.NaN, double.NaN, double.NaN), new Vector3d(double.NaN, 5, 5), new Vector3d(5, 5, double.NaN) }) {
+                    DMesh3 m = new DMesh3(box);
+                    m.SetVertex(v, bad);
+                    MeshEditor.Append(m, Box(Vector3d.Zero, 1));
+                    MeshPostRepairCleanup.FindInvertedComponents(m);
+                    WindingContouring.OrientedCopy(m);
+                }
+        }
+
+        // every order of the triangles and of the corners in them: each side of a triangle can be the one that shows it
+        [Fact]
+        public void OneTurnedTriangle_IsSeenInEveryOrder()
+        {
+            Vector3d[] corners = { new Vector3d(-20, -20, -20), new Vector3d(60, -20, -20), new Vector3d(-20, 60, -20), new Vector3d(-20, -20, 60) };
+            Index3i[] tris = { new Index3i(0, 2, 1), new Index3i(0, 1, 3), new Index3i(1, 2, 3), new Index3i(0, 3, 2) };
+            foreach (bool turn in new[] { false, true })
+                for (int code = 0; code < 256 * 81; ++code) {
+                    int[] order = { code & 3, (code >> 2) & 3, (code >> 4) & 3, (code >> 6) & 3 };
+                    if (order.Distinct().Count() < 4) continue;
+                    var m = new DMesh3(false, false, false, false);
+                    foreach (Vector3d p in corners) m.AppendVertex(p);
+                    int first = code / 256;
+                    foreach (int t in order) {
+                        Index3i tv = tris[t];
+                        int k = first % 3;
+                        first /= 3;
+                        if (turn && t == 0) tv = new Index3i(tv.b, tv.a, tv.c);
+                        m.AppendTriangle(tv[k], tv[(k + 1) % 3], tv[(k + 2) % 3]);
+                    }
+                    MeshEditor.Append(m, Box(Vector3d.Zero, 1));
+                    Assert.Equal(new[] { turn ? NestingVotes.Unknown : 1 }, new Parts(m, (i, b) => new List<Vector3d> { b.Center }).All());
+                }
         }
 
         [Fact]
