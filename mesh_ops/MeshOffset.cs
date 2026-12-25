@@ -431,11 +431,16 @@ namespace gs
             UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; EarlyRefusedVolThickness = false; OffsetPointsChecked = 0; MissingPoints = 0; MissingThinPoints = 0; MissingThinDistance = 0; MissingDistance = 0; MissingRefineFactor = 1; MissingBound = double.PositiveInfinity; SurfaceComplete = false; bandWithin = false; OpenPatches = 0; VolumetricThickness = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; LocalRounds = 0; ReusedRounds = 0; RoundsForeseen = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
         }
 
+        // G7 study hooks (null by default: zero effect on library default paths)
+        internal Func<DMesh3, bool, DMeshAABBTree3> StudyTreeFactory;
+        internal Action<string> StudyPhaseHook;
+        internal Action<DMesh3, DMeshAABBTree3, DMesh3, double, double, Vector3d, int, int, int, double, double> StudyCaptureHook;
+
         bool compute_once()
         {
             reset_results();
             var timer = System.Diagnostics.Stopwatch.StartNew();
-            Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
+            Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; StudyPhaseHook?.Invoke(name); timer.Restart(); };
 
             if (Mesh == null || Mesh.TriangleCount == 0)
                 return fail(Status.InvalidInput);
@@ -542,7 +547,7 @@ namespace gs
             phase("inputcheck");
             if (CancelF()) return fail(Status.Cancelled);
 
-            var tree = new DMeshAABBTree3(mesh, true);
+            var tree = StudyTreeFactory != null ? StudyTreeFactory(mesh, false) : new DMeshAABBTree3(mesh, true);
             UsedThinTriangleBounds = ThinTriangleBounds && tree.UseDirectionBoundsIfTheyPay(d);
             phase("setup");
             if (CancelF()) return fail(Status.Cancelled);
@@ -658,7 +663,7 @@ namespace gs
                 halvingFailed = true; halvingRefused = true;
                 return decide(false);
             };
-            DualContouring dcLast = null; Func<double, Func<Vector3i, double>, int, List<Vector3i>, DualContouring> contourLast = null; List<Vector3i> cellsLast = null; Func<Vector3i, double> nodeValueLast = null; Vector3d originLast = default(Vector3d); double hLast = 0, edgeSideLast = 0;
+            DualContouring dcLast = null; Func<double, Func<Vector3i, double>, int, List<Vector3i>, DualContouring> contourLast = null; List<Vector3i> cellsLast = null; Func<Vector3i, double> nodeValueLast = null; Vector3d originLast = default(Vector3d); double hLast = 0, edgeSideLast = 0; int nxLast = 0, nyLast = 0, nzLast = 0;
             do {
                 retry = false;
                 dcLast = null;
@@ -807,7 +812,7 @@ namespace gs
                     dc.Generate();
                     phase("contour");
                     if (CancelF()) return fail(Status.Cancelled);
-                    dcLast = dc; cellsLast = cells; nodeValueLast = nodeValue; originLast = origin; hLast = h; contourLast = contourOf;
+                    dcLast = dc; cellsLast = cells; nodeValueLast = nodeValue; originLast = origin; hLast = h; contourLast = contourOf; nxLast = nx; nyLast = ny; nzLast = nz;
                     resultOfRound = dc.Mesh;
                     nonManifold = dc.NonManifoldTriangles; selfFree = dc.SelfIntersectionFree;
                 }
@@ -817,8 +822,10 @@ namespace gs
                     // may be left between the nodes (#1597): refine, or report that it is not resolved
                     // (what a preferred sparse grid cannot exclude, the dense grid cannot either: the nodes of the one are some of the other's)
                     if (preferSparse && useSparse && d < 0 && NodesExcludeAPart(maxU, ad, h)) { denseOnlyAt = h; retry = true; continue; }
-                    if (!(d < 0 && !NodesExcludeAPart(maxU, ad, h)))
+                    if (!(d < 0 && !NodesExcludeAPart(maxU, ad, h))) {
+                        StudyCaptureHook?.Invoke(mesh, tree, null, d, h, origin, nx, ny, nz, tol, 0);
                         return fail(Status.Empty);
+                    }
                     emptyDenseCount = denseCount; emptyUseSparse = useSparse && !preferSparse; emptyStored = emptyUseSparse ? SparseStoredNodes : 0;
                     emptyRanSparse = useSparse; emptyRanStored = SparseStoredNodes;
                     if (decide(true)) { retry = true; continue; }
@@ -905,6 +912,7 @@ namespace gs
                 set_cover(cover, beforeCover.Thin, result, h, wayBack, tol, sInv);
             }
 
+            if (StudyCaptureHook != null) StudyCaptureHook(mesh, tree, result, d, hLast, originLast, nxLast, nyLast, nzLast, tol, wayBack);
             bool ok = way_back(result, dev, unc, wayBack, tol, refPt, sInv, recentred, phase);
             if (wayBackBroke && MissingRefineFactor > 1) {
                 // (broken with the finer cells: the result without them, for compute_attempts)
@@ -1527,6 +1535,7 @@ namespace gs
                 st.EvalsRemaining--;
             }
             BandEvaluationsForTests++;
+            if (StudyTrackBandEvals) System.Threading.Interlocked.Increment(ref StudyBandEvals);
             // any finite point serves as the centre: the rounded barycentric centroid (falling back to box_of midpoints if non-finite)
             Vector3d p0 = l0.x * v0 + l0.y * v1 + l0.z * v2;
             Vector3d p1 = l1.x * v0 + l1.y * v1 + l1.z * v2;
@@ -1602,6 +1611,8 @@ namespace gs
 
         /// <summary> (tests) the number of signed distance bound evaluations (triangle_deviation calls) on this thread since it was last reset </summary>
         [ThreadStatic] internal static long BandEvaluationsForTests;
+        internal static bool StudyTrackBandEvals;
+        internal static long StudyBandEvals;
         /// <summary> (tests) the number of ray casts the band certificate made for a sign on this thread since it was last reset </summary>
         [ThreadStatic] internal static long BandRayCastsForTests;
 

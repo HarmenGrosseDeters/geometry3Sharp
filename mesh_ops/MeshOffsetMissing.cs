@@ -130,6 +130,8 @@ namespace gs
             public readonly List<ThinPatch> Thin = new List<ThinPatch>();
             long thinPatches;
             public Func<Vector3d, bool> Nearby;      // (if set: only the patches there are searched, the others are known to be covered)
+            public Func<Vector3d, double, bool> SkipBox;  // (G7 study/prototype hook, null by default: skip patch ball (y, r) proven covered/empty by octree)
+            public Func<Vector3d, Vector3d, bool> SkipAABB; // (G7 prototype hook, null by default: skip tight 3D AABB proven covered/empty by octree)
             public bool Cancelled;
             readonly long limit;
             public long ThinLimit;                   // patches of thin_open; what is not decided then counts as missing
@@ -151,9 +153,11 @@ namespace gs
                 bool sided = (known & Known.Side) != 0;
                 Vector3d y = p + ad * n;
                 if (Nearby != null && !sided && !Nearby(y)) return false;
+                double r = size + error + slack;
+                if (SkipAABB != null) { if (!sided && size >= 0.45 * h && SkipAABB(y - r * Vector3d.One, y + r * Vector3d.One)) return false; }
+                else if (SkipBox != null && SkipBox(y, r)) return false;
                 if ((++Patches & 1023) == 0 && cancelF()) { Cancelled = true; return false; }
                 bool capped = Patches > limit;
-                double r = size + error + slack;
                 if (r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID) return false;
                 double deep = ad + 0.5 * step, r2 = r * (1 + step / ad);
                 Vector3d y2 = p + (ad + step) * n;
@@ -309,7 +313,7 @@ namespace gs
 
         // the unit normal of a triangle with the bound of its rounding error; false: too thin for a normal that is good enough at the distance ad with cells of size h
         // (a needle: every point of it is within width of its longest side, which sweeps a full circle)
-        static bool unit_normal(DMesh3 mesh, int tid, double ad, double h, out Vector3d n, out double error, out double width)
+        internal static bool unit_normal(DMesh3 mesh, int tid, double ad, double h, out Vector3d n, out double error, out double width)
         {
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             mesh.GetTriVertices(tid, ref a, ref b, ref c);
@@ -328,10 +332,12 @@ namespace gs
         static double face_error(double error, double ad, double longest) { return 3 * error * (ad + 2 * longest) + 1e-15 * longest + 1e-14 * ad; }
         const double NeedleError = 1.0 / 2048;      // (in cells: small against the smallest patch)
 
-        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512, long thinLimit = -1, long mostPatches = MaxCoverPatches)
+        [ThreadStatic] internal static Func<DMesh3, DMeshAABBTree3> StudyResultTreeFactory;
+
+        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512, long thinLimit = -1, long mostPatches = MaxCoverPatches, Func<Vector3d, double, bool> skipBox = null, double initialPatchCells = 0.5, Func<Vector3d, Vector3d, bool> skipAABB = null)
         {
             double ad = Math.Abs(d), sign = d < 0 ? -1 : 1;
-            var resultTree = new DMeshAABBTree3(result, true);
+            var resultTree = StudyResultTreeFactory != null ? StudyResultTreeFactory(result) : new DMeshAABBTree3(result, true);
             var tids = new List<int>(input.TriangleIndices());
             var eids = new List<int>(input.EdgeIndices());
             var vids = new List<int>(input.VertexIndices());
@@ -342,8 +348,8 @@ namespace gs
             double load = block, first = 0;
             for (int i = 0; i < nt + ne + nv; ++i) {
                 double rows, cols;
-                if (i < nt) face_rows(input, tids[i], h, out rows, out cols);
-                else if (i < nt + ne) edge_rows(input, eids[i - nt], h, out rows, out cols);
+                if (i < nt) face_rows(input, tids[i], h, out rows, out cols, initialPatchCells);
+                else if (i < nt + ne) edge_rows(input, eids[i - nt], h, out rows, out cols, initialPatchCells);
                 else { rows = 1; cols = 8; }
                 for (double r = 0; r < rows; ) {
                     if (load >= block) { starts.Add(items.Count); load = 0; }
@@ -359,12 +365,12 @@ namespace gs
             int cappedFrom = turns_of(blocks);      // the first turn that is
             Action<int, int> one = (blk, turn) => {
                 if (cancelF()) return;
-                var s = new PatchSearch(tree, resultTree, d, h, tol, turn >= cappedFrom ? 0 : limit, cancelF) { Nearby = nearby, ThinLimit = limit };
+                var s = new PatchSearch(tree, resultTree, d, h, tol, turn >= cappedFrom ? 0 : limit, cancelF) { Nearby = nearby, SkipBox = skipBox, SkipAABB = skipAABB, ThinLimit = limit };
                 if (thinLimit >= 0) s.ThinLimit = thinLimit;
                 for (int k = starts[blk]; k < starts[blk + 1]; ++k) {
                     PatchRows w = items[k];
-                    if (w.Element < nt) cover_face(input, tids[w.Element], sign, ad, h, w.From, w.To, s);
-                    else if (w.Element < nt + ne) cover_edge(input, eids[w.Element - nt], sign, ad, h, w.From, w.To, s);
+                    if (w.Element < nt) cover_face(input, tids[w.Element], sign, ad, h, w.From, w.To, s, initialPatchCells);
+                    else if (w.Element < nt + ne) cover_edge(input, eids[w.Element - nt], sign, ad, h, w.From, w.To, s, initialPatchCells);
                     else cover_vertex(input, vids[w.Element - nt - ne], s);
                 }
                 if (!s.Cancelled) done[blk] = s;
@@ -416,21 +422,22 @@ namespace gs
         struct PatchRows { public int Element; public double From, To; }
 
         // the rows of patches of half a cell over a face, up from its longest side; cols: patches in the first
-        static void face_rows(DMesh3 input, int tid, double h, out double rows, out double cols)
+        static void face_rows(DMesh3 input, int tid, double h, out double rows, out double cols, double patchCells = 0.5)
         {
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             input.GetTriVertices(tid, ref a, ref b, ref c);
+            double side = patchCells * h;
             double longest = Math.Max((b - a).Length, Math.Max((c - b).Length, (a - c).Length)), area2 = (b - a).Cross(c - a).Length;
-            rows = longest > 0 ? Math.Max(1, Math.Ceiling(area2 / longest / (0.5 * h))) : 1; cols = Math.Max(1, Math.Ceiling(longest / (0.5 * h)));
+            rows = longest > 0 ? Math.Max(1, Math.Ceiling(area2 / longest / side)) : 1; cols = Math.Max(1, Math.Ceiling(longest / side));
         }
         // the rows along an edge; cols: at most this many patches around it
-        static void edge_rows(DMesh3 input, int eid, double h, out double rows, out double cols)
+        static void edge_rows(DMesh3 input, int eid, double h, out double rows, out double cols, double patchCells = 0.5)
         {
             Index2i ev = input.GetEdgeV(eid);
-            rows = Math.Max(1, Math.Ceiling(input.GetVertex(ev.a).Distance(input.GetVertex(ev.b)) / (0.5 * h))); cols = 8;
+            rows = Math.Max(1, Math.Ceiling(input.GetVertex(ev.a).Distance(input.GetVertex(ev.b)) / (patchCells * h))); cols = 8;
         }
 
-        static void cover_face(DMesh3 input, int tid, double sign, double ad, double h, double from, double to, PatchSearch search)
+        static void cover_face(DMesh3 input, int tid, double sign, double ad, double h, double from, double to, PatchSearch search, double patchCells = 0.5)
         {
             Vector3d n; double error, width;
             if (!unit_normal(input, tid, ad, h, out n, out error, out width)) return;        // (a needle: its longest side does it)
@@ -441,20 +448,79 @@ namespace gs
             else if (lca >= lab && lca >= lbc) { Vector3d t = a; a = c; c = b; b = t; lab = lca; }
             Vector3d u = (b - a) / lab, v = n.Cross(u);
             if (v.Dot(c - a) < 0) v = -v;
-            double foot = (c - a).Dot(u), height = (c - a).Dot(v), side = 0.5 * h;
+            double foot = (c - a).Dot(u), height = (c - a).Dot(v), side = patchCells * h;
             if (!(height > 0)) return;
             double err = face_error(error, ad, lab);
             double rows, cols;
-            face_rows(input, tid, h, out rows, out cols);
-            for (double r = from; r < to; ++r) {
-                double y0 = height * r / rows, y1 = height * (r + 1) / rows, left = y0 / height * foot, right = lab - y0 / height * (lab - foot);
-                cols = Math.Max(1, Math.Ceiling((right - left) / side));
-                for (double q = 0; q < cols; ++q)
-                    search.Face(a, u, v, sign * n, lab, foot, height, left + (right - left) * q / cols, left + (right - left) * (q + 1) / cols, y0, y1, err);
+            face_rows(input, tid, h, out rows, out cols, patchCells);
+            Vector3d sn = sign * n;
+            double slack = 1e-11 * (1 + ad);
+            if (search.SkipBox == null && search.SkipAABB == null) {
+                for (double r = from; r < to; ++r) {
+                    double y0 = height * r / rows, y1 = height * (r + 1) / rows, left = y0 / height * foot, right = lab - y0 / height * (lab - foot);
+                    cols = Math.Max(1, Math.Ceiling((right - left) / side));
+                    for (double q = 0; q < cols; ++q)
+                        search.Face(a, u, v, sn, lab, foot, height, left + (right - left) * q / cols, left + (right - left) * (q + 1) / cols, y0, y1, err);
+                }
+                return;
             }
+            Vector3d baseOff = a + ad * sn;
+            double pad = err + slack;
+            bool CanSkipRect(double x0, double x1, double y0, double y1)
+            {
+                if (search.SkipAABB != null) {
+                    Vector3d c00 = baseOff + x0 * u + y0 * v;
+                    Vector3d c10 = baseOff + x1 * u + y0 * v;
+                    Vector3d c01 = baseOff + x0 * u + y1 * v;
+                    Vector3d c11 = baseOff + x1 * u + y1 * v;
+                    Vector3d mn = new Vector3d(
+                        Math.Min(Math.Min(c00.x, c10.x), Math.Min(c01.x, c11.x)) - pad,
+                        Math.Min(Math.Min(c00.y, c10.y), Math.Min(c01.y, c11.y)) - pad,
+                        Math.Min(Math.Min(c00.z, c10.z), Math.Min(c01.z, c11.z)) - pad);
+                    Vector3d mx = new Vector3d(
+                        Math.Max(Math.Max(c00.x, c10.x), Math.Max(c01.x, c11.x)) + pad,
+                        Math.Max(Math.Max(c00.y, c10.y), Math.Max(c01.y, c11.y)) + pad,
+                        Math.Max(Math.Max(c00.z, c10.z), Math.Max(c01.z, c11.z)) + pad);
+                    return search.SkipAABB(mn, mx);
+                }
+                double dx = x1 - x0, dy = y1 - y0;
+                Vector3d yy = baseOff + 0.5 * (x0 + x1) * u + 0.5 * (y0 + y1) * v;
+                return search.SkipBox(yy, 0.5 * Math.Sqrt(dx * dx + dy * dy) + pad);
+            }
+            void visitCols(double y0, double y1, double left, double right, double nCols, long q0, long q1)
+            {
+                double x0 = left + (right - left) * q0 / nCols;
+                double x1 = left + (right - left) * q1 / nCols;
+                if (q1 - q0 > 1) {
+                    if (CanSkipRect(x0, x1, y0, y1)) return;
+                    long qm = (q0 + q1) >> 1;
+                    visitCols(y0, y1, left, right, nCols, q0, qm);
+                    visitCols(y0, y1, left, right, nCols, qm, q1);
+                    return;
+                }
+                search.Face(a, u, v, sn, lab, foot, height, x0, x1, y0, y1, err);
+            }
+            void visitRows(long r0, long r1)
+            {
+                double y0 = height * r0 / rows, y1 = height * r1 / rows;
+                if (r1 - r0 > 1) {
+                    double w0 = y0 / height, w1 = y1 / height;
+                    double xLo = Math.Min(w0 * foot, w1 * foot);
+                    double xHi = Math.Max(lab - w0 * (lab - foot), lab - w1 * (lab - foot));
+                    if (CanSkipRect(xLo, xHi, y0, y1)) return;
+                    long rm = (r0 + r1) >> 1;
+                    visitRows(r0, rm);
+                    visitRows(rm, r1);
+                    return;
+                }
+                double left = y0 / height * foot, right = lab - y0 / height * (lab - foot);
+                long nCols = (long)Math.Max(1, Math.Ceiling((right - left) / side));
+                visitCols(y0, y1, left, right, nCols, 0, nCols);
+            }
+            if ((long)to > (long)from) visitRows((long)from, (long)to);
         }
 
-        static void cover_edge(DMesh3 input, int eid, double sign, double ad, double h, double from, double to, PatchSearch search)
+        static void cover_edge(DMesh3 input, int eid, double sign, double ad, double h, double from, double to, PatchSearch search, double patchCells = 0.5)
         {
             Index2i ev = input.GetEdgeV(eid), et = input.GetEdgeT(eid);
             Vector3d a = input.GetVertex(ev.a), b = input.GetVertex(ev.b), e = b - a;
@@ -487,11 +553,45 @@ namespace gs
                 Vector3d.MakePerpVectors(ref e, out n0, out c);
                 t1 = 2 * Math.PI; err = needle;
             }
-            double rows, cols, arcs = Math.Max(1, Math.Ceiling(ad * (t1 - t0) / (0.5 * h)));
-            edge_rows(input, eid, h, out rows, out cols);
-            for (double i = from; i < to; ++i)
+            double rows, cols, arcs = Math.Max(1, Math.Ceiling(ad * (t1 - t0) / (patchCells * h)));
+            edge_rows(input, eid, h, out rows, out cols, patchCells);
+            double eErr = err + 1e-15 * len;
+            if (search.SkipBox == null && search.SkipAABB == null) {
+                for (double i = from; i < to; ++i)
+                    for (double j = 0; j < arcs; ++j)
+                        search.Edge(a, e, n0, c, len * i / rows, len * (i + 1) / rows, t1 * j / arcs, t1 * (j + 1) / arcs, eErr);
+                return;
+            }
+            double slack = 1e-11 * (1 + ad);
+            double tMidAll = 0.5 * t1;
+            Vector3d dirAll = Math.Cos(tMidAll) * n0 + Math.Sin(tMidAll) * c;
+            double arcChordAll = 2.0 * ad * Math.Sin(Math.Min(0.5 * Math.PI, 0.25 * t1));
+            double ePad = arcChordAll + eErr + slack;
+            Vector3d eOff = a + ad * dirAll;
+            void visitEdge(long i0, long i1)
+            {
+                double s0 = len * i0 / rows, s1 = len * i1 / rows;
+                if (i1 - i0 > 1) {
+                    bool skip;
+                    if (search.SkipAABB != null) {
+                        Vector3d p0 = eOff + s0 * e, p1 = eOff + s1 * e;
+                        Vector3d mn = new Vector3d(Math.Min(p0.x, p1.x) - ePad, Math.Min(p0.y, p1.y) - ePad, Math.Min(p0.z, p1.z) - ePad);
+                        Vector3d mx = new Vector3d(Math.Max(p0.x, p1.x) + ePad, Math.Max(p0.y, p1.y) + ePad, Math.Max(p0.z, p1.z) + ePad);
+                        skip = search.SkipAABB(mn, mx);
+                    } else {
+                        double hs = 0.5 * (s1 - s0);
+                        skip = search.SkipBox(eOff + 0.5 * (s0 + s1) * e, Math.Sqrt(hs * hs + arcChordAll * arcChordAll) + eErr + slack);
+                    }
+                    if (skip) return;
+                    long im = (i0 + i1) >> 1;
+                    visitEdge(i0, im);
+                    visitEdge(im, i1);
+                    return;
+                }
                 for (double j = 0; j < arcs; ++j)
-                    search.Edge(a, e, n0, c, len * i / rows, len * (i + 1) / rows, t1 * j / arcs, t1 * (j + 1) / arcs, err + 1e-15 * len);
+                    search.Edge(a, e, n0, c, s0, s1, t1 * j / arcs, t1 * (j + 1) / arcs, eErr);
+            }
+            if ((long)to > (long)from) visitEdge((long)from, (long)to);
         }
 
         static void cover_vertex(DMesh3 input, int vid, PatchSearch search)
