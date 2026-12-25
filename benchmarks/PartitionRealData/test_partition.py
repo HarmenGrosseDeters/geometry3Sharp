@@ -43,8 +43,9 @@ class Summary(unittest.TestCase):
         text = out.getvalue()
         self.assertIn("of 6 scenes", text)
         self.assertIn("Without a scene (no usable files): 1. No answer at all: 1. Files that are no solid: 7, accepted all the same: 1.", text)
-        self.assertIn("| clean inputs | 2 | 1 | 1 | 0 | 0 | 0 | 0 |", text)
-        self.assertIn("| inputs that cross themselves | 1 | 0 | 0 | 1 | 0 | 0 | 0 |", text)
+        self.assertIn("| clean inputs | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |", text)
+        self.assertIn("| inputs that cross themselves | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |", text)
+        self.assertIn("| not usable after all | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |", text)
         self.assertIn("3 of 6 above 10", text)      # 6 s against 0.5 s
         self.assertIn("median 7.00 times", text)
         self.assertIn("- 1 (1+2, 40000 triangles, Custom): wrong  walls that cross: 2", text)

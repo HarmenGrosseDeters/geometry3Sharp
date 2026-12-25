@@ -243,6 +243,7 @@ sealed class Tree
                 P3 a = s.At(tri, 0), b = s.At(tri, 1), c = s.At(tri, 2);
                 double x = Side(b, c), y = Side(c, a), z = Side(a, b);
                 if ((x > 0 || y > 0 || z > 0) && (x < 0 || y < 0 || z < 0)) continue;
+                if (a.Equals(b) && b.Equals(c)) continue;      // (no surface)
                 if (x == 0 || y == 0 || z == 0) return false;
                 hits.Add(((x * (a - o).Dot(d) + y * (b - o).Dot(d) + z * (c - o).Dot(d)) / (x + y + z), tri, x > 0 ? 1 : -1));
             }
@@ -284,8 +285,8 @@ sealed class Tree
         return best;
     }
 
-    /// <summary>Pairs of triangles that meet in more than what they share, at most limit; triangles without area as (t, t).</summary>
-    public List<(int, int)> Crossings(int limit, Func<int, int, bool> only = null)
+    /// <summary>Pairs of triangles that meet in more than what they share, at most limit (which ones is then left open), and the number of triangles without area, which are in no pair.</summary>
+    public List<(int, int)> Crossings(int limit, out int flat, Func<int, int, bool> only = null)
     {
         int[] id = Surface.Weld(s.V);
         var found = new List<(int, int)>();
@@ -294,8 +295,8 @@ sealed class Tree
             ids[t] = new[] { id[s.T[3 * t]], id[s.T[3 * t + 1]], id[s.T[3 * t + 2]] };
             pos[t] = new[] { s.At(t, 0), s.At(t, 1), s.At(t, 2) };
             none[t] = Exact.NoArea(pos[t]);
-            if (none[t] && only == null && found.Count < limit) found.Add((t, t));
         }
+        flat = none.Count(x => x);
         static bool Apart(P3 alo, P3 ahi, P3 blo, P3 bhi) => alo.X > bhi.X || ahi.X < blo.X || alo.Y > bhi.Y || ahi.Y < blo.Y || alo.Z > bhi.Z || ahi.Z < blo.Z;
         static P3 Min(P3 a, P3 b) => new P3(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Min(a.Z, b.Z));
         static P3 Max(P3 a, P3 b) => new P3(Math.Max(a.X, b.X), Math.Max(a.Y, b.Y), Math.Max(a.Z, b.Z));
@@ -318,6 +319,7 @@ sealed class Tree
                 }
             }
         });
+        found.Sort();
         return found;
     }
 }
@@ -348,11 +350,15 @@ sealed class Judge
     public readonly double Diagonal;
     public readonly bool Closed;
     public readonly int InputCrossings;                          // pairs that cross inside one input (at most 10 are counted)
+    public readonly int PairsBetween;                            // pairs of triangles of two inputs that meet
     public readonly int MinWinding, MaxWinding;                  // seen on the lines
     readonly bool[] simple;                                      // the input has winding numbers 0 and 1 only, as far as seen
     readonly (P3 o, P3 d, List<(double t, int tri, int sign)> hits)[] lines = { };
 
     public bool Usable => Closed && Inputs.All(s => s.Volume(center) > 0);
+
+    public int Lines => lines.Length;
+    public readonly int LinesLost;                               // no direction without an edge or a corner was found
 
     // of the last Check
     public double WorstDrift, WorstPlace, WorstVolume, WorstSum; // in diagonals, in diagonals, in diagonals per area, in cubed diagonals
@@ -368,7 +374,7 @@ sealed class Judge
         Closed = Inputs.All(s => s.Closed());
         simple = Inputs.Select(_ => true).ToArray();
         for (int i = 0; i < Inputs.Length; ++i) {
-            int n = Inputs[i].Count == 0 ? 0 : new Tree(Inputs[i]).Crossings(10).Count(p => p.Item1 != p.Item2);
+            int n = Inputs[i].Count == 0 ? 0 : new Tree(Inputs[i]).Crossings(10, out _).Count;
             InputCrossings += n;
             if (n > 0) simple[i] = false;
         }
@@ -382,8 +388,10 @@ sealed class Judge
         foreach (int t in SmallParts()) aims.Add(InTriangle(t, random));
         // and where two inputs cross: small regions are there
         if (Inputs.Length > 1) {
-            var pairs = tree.Crossings(MaxPairLines, (t, u) => owner[t] != owner[u]);
-            foreach (var (t, u) in pairs.OrderBy(p => p)) aims.Add(InTriangle(Extent(t) < Extent(u) ? t : u, random));
+            List<(int, int)> pairs = tree.Crossings(int.MaxValue, out _, (t, u) => owner[t] != owner[u]);
+            PairsBetween = pairs.Count;
+            int step = 1 + (pairs.Count - 1) / MaxPairLines;
+            foreach (var (t, u) in pairs.Where((_, i) => i % step == 0)) aims.Add(InTriangle(Extent(t) < Extent(u) ? t : u, random));
         }
         var made = new (P3 o, P3 d, List<(double t, int tri, int sign)> hits)[aims.Count];
         var gate = new object();
@@ -411,6 +419,7 @@ sealed class Judge
         });
         MinWinding = low; MaxWinding = high;
         lines = made.Where(l => l.hits != null).ToArray();
+        LinesLost = made.Length - lines.Length;
     }
 
     double Extent(int t) => (all.At(t, 1) - all.At(t, 0)).Length + (all.At(t, 2) - all.At(t, 0)).Length;
@@ -465,9 +474,8 @@ sealed class Judge
         }
         foreach (var e in edges) if (e.Value != 0) return "the boundary of material " + e.Key.Item3 + " is open";
         if (s.Count == 0) return "";
-        var pairs = new Tree(s).Crossings(10);
-        int flat = pairs.Count(p => p.Item1 == p.Item2);
-        return pairs.Count == 0 ? "" : flat == pairs.Count ? "walls without area: " + flat : "walls that cross: " + (pairs.Count - flat);
+        int pairs = new Tree(s).Crossings(10, out int flat).Count;
+        return pairs > 0 ? "walls that cross: " + pairs : flat > 0 ? "walls without area: " + flat : "";
     }
 
     // every wall lies on the surface of an input: its corners and its middle
@@ -488,26 +496,47 @@ sealed class Judge
     {
         var used = new HashSet<int>(r.Back.Concat(r.Front).Where(m => m > 0));
         if (!used.SetEquals(r.Materials.Keys)) return "the walls name other materials than the list";
-        var wallVolume = used.ToDictionary(m => m, _ => 0.0); var wallArea = used.ToDictionary(m => m, _ => 0.0);
+        var walls = used.ToDictionary(m => m, _ => new List<P3[]>());
         for (int t = 0; t < r.Walls.Count; ++t) {
             P3 a = r.Walls.At(t, 0), b = r.Walls.At(t, 1), c = r.Walls.At(t, 2);
-            double v = (a - center).Dot((b - center).Cross(c - center)) / 6, area = (b - a).Cross(c - a).Length / 2;
-            if (r.Back[t] > 0) { wallVolume[r.Back[t]] += v; wallArea[r.Back[t]] += area; }
-            if (r.Front[t] > 0) { wallVolume[r.Front[t]] -= v; wallArea[r.Front[t]] += area; }
+            if (r.Back[t] > 0) walls[r.Back[t]].Add(new[] { a, b, c });
+            if (r.Front[t] > 0) walls[r.Front[t]].Add(new[] { a, c, b });
         }
         double cube = Diagonal * Diagonal * Diagonal;
         foreach (var (m, s) in r.Materials) {
             string shape = Manifold(s);
             if (shape != "") return "material " + m + ": " + shape;
+            if (!SameTriangles(s, walls[m])) return "material " + m + " has other triangles than the walls";
             double volume = s.Volume(center), area = s.Area();
-            if (Math.Abs(volume - wallVolume[m]) > 1e-11 * cube || Math.Abs(area - wallArea[m]) > 1e-9 * area) return "material " + m + " has other walls than the partition";
             if (!r.Volumes.TryGetValue(m, out var range)) return "material " + m + " has no volume";
             double off = Math.Max(0, Math.Max(range.lo - volume, volume - range.hi));
             WorstVolume = Math.Max(WorstVolume, off / (area * Diagonal));
-            if (off > area * Drift * Diagonal + 1e-13 * cube) return "material " + m + ": volume " + volume.ToString("g6") + " is not in the reported interval at " + range.lo.ToString("g6");
+            if (off > area * Drift * Diagonal + 1e-13 * cube) return "material " + m + ": the volume is " + (off / cube).ToString("e1") + " cubed diagonals outside the reported interval";
         }
         foreach (var v in r.Volumes) if (v.Key > 0 && v.Value.lo > 0 && !r.Materials.ContainsKey(v.Key)) return "material " + v.Key + " has a volume but no walls";
         return "";
+    }
+
+    // the same triangles, turned the same way. Where a material touches itself along an edge the extraction may split triangles at the middle of an edge
+    // (documented): those must have only corners and such middles of the triangles they replace, and their area and volume
+    bool SameTriangles(Surface s, List<P3[]> walls)
+    {
+        static (P3, P3, P3) Key(P3 a, P3 b, P3 c) => a.CompareTo(b) < 0 && a.CompareTo(c) < 0 ? (a, b, c) : b.CompareTo(c) < 0 ? (b, c, a) : (c, a, b);
+        var left = new Dictionary<(P3, P3, P3), int>();
+        foreach (P3[] w in walls) { var k = Key(w[0], w[1], w[2]); left[k] = left.GetValueOrDefault(k) + 1; }
+        var other = new List<(P3, P3, P3)>();
+        for (int t = 0; t < s.Count; ++t) {
+            var k = Key(s.At(t, 0), s.At(t, 1), s.At(t, 2));
+            if (left.TryGetValue(k, out int n) && n > 0) left[k] = n - 1; else other.Add(k);
+        }
+        var split = left.Where(x => x.Value > 0).SelectMany(x => Enumerable.Repeat(x.Key, x.Value)).ToList();
+        if (other.Count == 0 && split.Count == 0) return true;
+        var places = new HashSet<P3>();
+        foreach (var (a, b, c) in split) foreach (P3 p in new[] { a, b, c, 0.5 * a + 0.5 * b, 0.5 * b + 0.5 * c, 0.5 * c + 0.5 * a, 0.5 * (a + b), 0.5 * (b + c), 0.5 * (c + a) }) places.Add(p);
+        if (!other.All(k => places.Contains(k.Item1) && places.Contains(k.Item2) && places.Contains(k.Item3))) return false;
+        (double area, double volume) Sum(List<(P3 a, P3 b, P3 c)> l) => (l.Sum(k => (k.b - k.a).Cross(k.c - k.a).Length / 2), l.Sum(k => (k.a - center).Dot((k.b - center).Cross(k.c - center)) / 6));
+        var x = Sum(split); var y = Sum(other);
+        return Math.Abs(x.area - y.area) <= 1e-9 * x.area && Math.Abs(x.volume - y.volume) <= 1e-9 * x.area * Diagonal;
     }
 
     // closed, every edge once in each direction, one fan of triangles per corner
@@ -547,7 +576,9 @@ sealed class Judge
             List<(double t, int tri, int sign)> input = line.hits;
             for (int tries = 0; !walls.Line(o, d, hits); ++tries) {
                 if (tries == 50) { lock (gate) none = "no line through the walls"; return; }
+                int near = 0;
                 do {      // (through an edge of a wall: another line near it)
+                    if (++near == 50) { lock (gate) none = "no line through the walls"; return; }
                     d = line.d + 0.1 * new P3(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
                     d = (1 / d.Length) * d;
                     input = new();
@@ -588,7 +619,7 @@ sealed class Judge
     }
 
     /// <summary>The volumes of the regions inside an input add up to its volume. inside(material, input): from the masks of the occupancy rule.</summary>
-    public string CheckSums(Dictionary<int, (double lo, double hi)> volumes, Func<int, int, bool> inside)
+    public string CheckSums(Dictionary<int, (double lo, double hi)> volumes, Func<int, int, bool> inside, double tolerance = 1e-12)
     {
         WorstSum = 0;
         double cube = Diagonal * Diagonal * Diagonal;
@@ -596,13 +627,13 @@ sealed class Judge
             if (!simple[i]) continue;
             double sum = volumes.Where(v => inside(v.Key, i)).Sum(v => 0.5 * (v.Value.lo + v.Value.hi)), off = Math.Abs(sum - Inputs[i].Volume(center)) / cube;
             WorstSum = Math.Max(WorstSum, off);
-            if (off > 1e-12) return "the regions inside input " + i + " have the volume " + sum.ToString("g8") + " instead of " + Inputs[i].Volume(center).ToString("g8");
+            if (off > tolerance) return "the regions inside input " + i + " differ from its volume by " + off.ToString("e1") + " cubed diagonals";
         }
         return "";
     }
 
     /// <summary>The materials of a rule are made of the regions of the occupancy rule: the volumes must agree.</summary>
-    public string CheckRules(Result regions, Func<int, bool[]> mask, Result other)
+    public string CheckRules(Result regions, Func<int, bool[]> mask, Result other, double tolerance = 1e-12)
     {
         double cube = Diagonal * Diagonal * Diagonal;
         var sums = new Dictionary<int, double>();
@@ -613,7 +644,7 @@ sealed class Judge
         foreach (int m in sums.Keys.Union(other.Volumes.Keys)) {
             if (m == 0) continue;
             double a = sums.GetValueOrDefault(m), b = other.Volumes.TryGetValue(m, out var v) ? 0.5 * (v.lo + v.hi) : 0;
-            if (Math.Abs(a - b) > 1e-12 * cube) return "material " + m + ": the two rules give the volumes " + a.ToString("g8") + " and " + b.ToString("g8");
+            if (Math.Abs(a - b) > tolerance * cube) return "material " + m + ": the volumes of the two rules differ by " + (Math.Abs(a - b) / cube).ToString("e1") + " cubed diagonals";
         }
         return "";
     }
