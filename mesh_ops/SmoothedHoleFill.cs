@@ -237,6 +237,7 @@ namespace gs
                 int attempt = order[next];
                 ++AttemptCount;
                 SmoothingFailed = false;
+                blownUp = false;
                 FillTriangles = new int[0];
                 FillVertices = new int[0];
                 bool fromLiepa = attempt >= lengths.Count;
@@ -272,16 +273,18 @@ namespace gs
                     FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
                     return true;
                 }
-                bool sound = (guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles);
+                bool sound = !blownUp && ((guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles));
+                ProbeLog.Add($"{attempt}:{probe}:{(sound ? 1 : 0)}:{FillTriangles.Length}"); probe = null;
                 // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
                 bool degenerate = guarded && judge_degenerate && sound && HoleFillDegenerate.Spoils(Mesh, FillTriangles);
                 bool slivers = sound && declineSlivers && HasSliver(Mesh, FillTriangles);
                 if (attempt == bareAttempt && judge_degenerate && ConstrainToHoleInterior && HoleFillDegenerate.Spoils(Mesh, FillTriangles))
                     order.Insert(next + 1, cleanAttempt);       // (also where it is declined: the clean one may pass)
-                else if (degenerate && !slivers) {
+                else if ((blownUp && ProbeMode == 2) || (degenerate && !slivers)) {
                     // this fill would be taken but for the degenerate triangle: the bare triangulation without one next. The other
                     // lengths change little about it, and on a narrow hole their remeshing can make hundreds of thousands of
-                    // triangles. (Where an attempt is declined anyway, the order stays, so other fills are what they were)
+                    // triangles. (Where an attempt is declined anyway, the order stays, so other fills are what they were.)
+                    // The same after a fill that the smoothing blew up: that comes from the triangles around the hole, not from the length
                     int bare = order.IndexOf(bareAttempt, next + 1);
                     if (bare > next + 1) { order.RemoveAt(bare); order.Insert(next + 1, bareAttempt); }
                 }
@@ -905,7 +908,7 @@ namespace gs
             if (ConstrainToHoleInterior) {
                 if (SmoothSolveIterations <= 0)
                     FillTriangles = tris.ToArray();
-                for (int k = 0; k < SmoothSolveIterations; ++k ) {
+                for (int k = 0; k < SmoothSolveIterations && !blownUp; ++k ) {
                     smooth_and_remesh_preserve(tris, k == SmoothSolveIterations-1, targetEdgeLength);
                     tris = new MeshFaceSelection(Mesh); tris.Select(FillTriangles);
                 }
@@ -1152,10 +1155,48 @@ namespace gs
                     Mesh.RemoveTriangle(tid, true, false);
         }
 
+        // PROBE ONLY (#4081): 0 as before, only logged; 1 declined early; 2 declined early and the bare triangulation next
+        public static int ProbeMode;
+        public static List<string> ProbeLog = new List<string>();
+        string probe;
+        // the smoothing of this attempt blew the fill up, so it was not remeshed: declined
+        bool blownUp;
+
+        const double BlownUpArea = 10;
+        const double BlownUpTriangles = 10000;
+
+        // The smoothing continues the slope of the two rings of triangles around the hole into the fill. Where those are steep and jagged, eg at
+        // a hole cut through a detailed model, the fill can swell to hundreds of times its area, far through the rest of the mesh, and the
+        // remeshing then makes up to millions of triangles of a fill that the check declines (#4081). True if the fill grew more than
+        // BlownUpArea times, would get more than BlownUpTriangles triangles, and cuts the mesh as it is. (Not with an offset, which has no
+        // other attempt)
+        bool blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
+        {
+            double area = area_of(tris);
+            double triangleArea = 0.25 * Math.Sqrt(3) * targetEdgeLength * targetEdgeLength;
+            bool big = area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangleArea;
+            bool cuts = area > 5 * areaBefore && fill_cuts_mesh(tris.ToArray());
+            probe = $"{area / areaBefore:G4}:{area / triangleArea:F0}:{(cuts ? 1 : 0)}";
+            return big && cuts && ProbeMode > 0;
+        }
+
+        double area_of(IEnumerable<int> tris)
+        {
+            double sum = 0;
+            foreach (int tid in tris) sum += Mesh.GetTriArea(tid);
+            return sum;
+        }
+
         void smooth_and_remesh_preserve(MeshFaceSelection tris, bool bFinal, double targetEdgeLength)
         {
             if (EnableLaplacianSmooth) {
+                double before = area_of(tris);
                 if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, true) == false) SmoothingFailed = true;
+                if (RemeshAfterSmooth && OffsetDistance <= 0 && blows_up(tris, before, targetEdgeLength)) {
+                    blownUp = true;
+                    FillTriangles = tris.ToArray();
+                    return;
+                }
             }
 
             if (RemeshAfterSmooth) {

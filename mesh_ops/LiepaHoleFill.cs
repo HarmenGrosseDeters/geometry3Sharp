@@ -205,10 +205,16 @@ namespace gs
                     double bA = 0, bR = 0, bS = 0;
                     Vector3d bN = Vector3d.Zero;
                     int bM = -1;
+                    double cosAbove = 0, cosNotBelow = 0;
                     for (int m = i + 1; m < j; ++m) {
                         int im = i * n + m, mj = m * n + j;
                         if (m - i > 1 && choice[im] < 0) continue;
                         if (j - m > 1 && choice[mj] < 0) continue;
+                        // the largest angle inside the two parts: the candidate has at least that one
+                        double inner = Math.Max(m - i > 1 ? cAngle[im] : 0, j - m > 1 ? cAngle[mj] : 0);
+                        // (with avoidDegenerate the candidate has to be looked at until one was skipped: the failure reason needs it)
+                        if (found && inner > bA + AngleTolerance && (avoidDegenerate == false || skippedDegenerate))
+                            continue;
                         // the triangle runs against the loop: (i, j, m); rescale its edges by a power of two so a
                         // small feature on a large loop cannot underflow its cross product
                         Vector3d ab = P[j] - P[i], ac = P[m] - P[i];
@@ -238,10 +244,20 @@ namespace gs
 
                         Vector3d nIM = (m - i == 1) ? ext[i] : nrm[im];
                         Vector3d nMJ = (j - m == 1) ? ext[m] : nrm[mj];
-                        double ang = Math.Max(NormalAngleR(tUnit, nIM), NormalAngleR(tUnit, nMJ));
                         double sumArea = area, maxShape = shape;
-                        if (m - i > 1) { ang = Math.Max(ang, cAngle[im]); sumArea += cArea[im]; maxShape = Math.Max(maxShape, cShape[im]); }
-                        if (j - m > 1) { ang = Math.Max(ang, cAngle[mj]); sumArea += cArea[mj]; maxShape = Math.Max(maxShape, cShape[mj]); }
+                        if (m - i > 1) { sumArea += cArea[im]; maxShape = Math.Max(maxShape, cShape[im]); }
+                        if (j - m > 1) { sumArea += cArea[mj]; maxShape = Math.Max(maxShape, cShape[mj]); }
+                        if (found) {
+                            // most candidates cannot win, which the cosines of the two angles show without the (correctly rounded, slow) arc tangents.
+                            // Only what is certain is skipped, so the choice is the one of better() for every candidate
+                            double c0 = tUnit.Dot(nIM), c1 = tUnit.Dot(nMJ);
+                            if (inner > bA + AngleTolerance || surely_above(c0, cosAbove) || surely_above(c1, cosAbove))
+                                continue;
+                            if ((inner >= bA - AngleTolerance || surely_above(c0, cosNotBelow) || surely_above(c1, cosNotBelow))
+                                && better(bA, sumArea, maxShape, bA, bR, bS) == false)
+                                continue;
+                        }
+                        double ang = Math.Max(Math.Max(NormalAngleR(tUnit, nIM), NormalAngleR(tUnit, nMJ)), inner);
                         if (d == n - 1)     // the whole loop: the closing chord is the loop edge (V[n-1], V[0])
                             ang = Math.Max(ang, NormalAngleR(tUnit, ext[n - 1]));
 
@@ -255,6 +271,8 @@ namespace gs
                             if (stopped) { AvoidanceStopped = true; old = null; }
                             found = true;
                             bA = ang; bR = sumArea; bS = maxShape; bN = tUnit; bM = m;
+                            cosAbove = cos_limit(bA + AngleTolerance);
+                            cosNotBelow = cos_limit(bA - AngleTolerance);
                         }
                     }
                     if (found) {
@@ -314,6 +332,21 @@ namespace gs
             if (area > bArea * (1 + RelativeTolerance)) return false;
             return shape < bShape * (1 - RelativeTolerance);
         }
+
+        // the angle between two unit normals with the dot product c is surely larger than the angle that cosLimit = cos_limit(angle) stands for.
+        // (c is 0 also for a zero normal, whose angle counts as 0: not judged here)
+        static bool surely_above(double c, double cosLimit)
+        {
+            return c < cosLimit && c != 0;
+        }
+
+        // The cosine of an angle, less a margin above the rounding errors of this cosine, of the unit normals and of their dot product (together
+        // below 2e-15), so the comparison is certain. -2, below every dot product: nothing is above pi
+        static double cos_limit(double angle)
+        {
+            return angle >= Math.PI ? -2 : angle <= 0 ? 1 - CosineMargin : g3.CoreMathPort.CoreMath.Cos(angle) - CosineMargin;
+        }
+        const double CosineMargin = 1e-14;
 
         // exact power of two 2^(-floor(log2(x))) for finite x > 0 (netstandard2.0 has no Math.ScaleB / Math.ILogB)
         static double pow2_inv(double x)
