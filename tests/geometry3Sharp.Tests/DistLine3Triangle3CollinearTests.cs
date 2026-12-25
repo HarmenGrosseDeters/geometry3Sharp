@@ -124,6 +124,22 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Theory]
+        [InlineData(30)] [InlineData(-30)]
+        public void ScaledByAPowerOfTwo_TheSameBitForBit(int exponent)
+        {
+            // (large and small enough that a threshold that does not follow the size decides otherwise)
+            double f = Math.Pow(2, exponent);
+            var r = new Random(20);
+            for (int k = 0; k < 3000; ++k) {
+                Triangle3d t = Sliver(r, k % 2 == 0 ? 0 : 1e-5, out Vector3d a, out Vector3d b);
+                Vector3d o = a + 3 * r.NextDouble() * (b - a), d = Rnd(r).Normalized;
+                var q = new DistLine3Triangle3(new Line3d(o, d), t).Compute();
+                var g = new DistLine3Triangle3(new Line3d(f * o, d), new Triangle3d(f * t.V0, f * t.V1, f * t.V2)).Compute();
+                Assert.True(g.Get() == f * q.Get() && g.TriangleBaryCoords == q.TriangleBaryCoords && g.LineClosest == f * q.LineClosest, $"{k}: {g.Get()} instead of {f * q.Get()}");
+            }
+        }
+
         [Fact]
         public void CollinearTriangle_SameDistanceInEveryFrame()
         {
