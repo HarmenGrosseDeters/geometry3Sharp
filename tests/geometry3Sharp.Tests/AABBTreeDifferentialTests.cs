@@ -37,6 +37,40 @@ namespace geometry3Sharp.Tests
             return tree;
         }
 
+        // the large tree is built on several threads: box by box the one that one thread builds
+        [Theory]
+        [InlineData(40000, 4, 0)]
+        [InlineData(40000, 4, 7)]
+        [InlineData(33000, 2, 0)]
+        [InlineData(40000, 9000, 0)]        // (a leaf larger than the sets that one thread builds)
+        public void LargeMesh_BuiltOnSeveralThreads_IsTheSameTree(int count, int leafSize, int removeEvery)
+        {
+            DMesh3 mesh = Soup(11, count, new Vector3d(3, 5, 7), removeEvery);
+            for (int i = 0; i < 9000; ++i) AddTriangle(mesh, new Vector3d(1, 1, 1), new Vector3d(1, 2, 1), new Vector3d(1, 1, 2));      // (all at one place: split half and half)
+            List<string> log(bool one)
+            {
+                var tree = new DMeshAABBTree3(mesh) { TopDownLeafMaxTriCount = leafSize, BuildOnOneThread = one };
+                tree.Build(TopDownMidpoint);
+                var all = new List<string> { tree.TotalVolume().ToString("R") };
+                tree.DoTraversal(new DMeshAABBTree3.TreeTraversal {
+                    NextBoxF = (box, depth) => { all.Add(depth + " " + box.Min.x.ToString("R") + " " + box.Min.y.ToString("R") + " " + box.Min.z.ToString("R") + " " + box.Max.x.ToString("R") + " " + box.Max.y.ToString("R") + " " + box.Max.z.ToString("R")); return true; },
+                    NextTriangleF = (tid) => all.Add("t" + tid)
+                });
+                return all;
+            }
+            List<string> serial = log(true);
+            Assert.Equal(mesh.TriangleCount, serial.Count(x => x[0] == 't'));
+            Assert.Equal(serial, log(false));
+            // one after the other in other orders: what the loops do must not depend on the schedule, so not on the number of threads
+            gParallel.SerialOnThisThread = true;
+            try {
+                foreach (int order in new[] { 0, -1, 17 }) {
+                    gParallel.SerialOrderOnThisThread = order;
+                    Assert.Equal(serial, log(false));
+                }
+            } finally { gParallel.SerialOnThisThread = false; gParallel.SerialOrderOnThisThread = 0; }
+        }
+
         // ---- procedural fixtures ----
 
         static void AddTriangle(DMesh3 mesh, Vector3d a, Vector3d b, Vector3d c)
