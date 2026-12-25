@@ -316,5 +316,134 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < fresh.Polygons[0].Outer.VertexCount; ++i)
                 Assert.Equal(fresh.Polygons[0].Outer[i], sNonPlanar.Polygons[0].Outer[i]);
         }
+
+        static bool SegmentsProperlyCross(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
+        {
+            int o1 = ExactPredicates.Orient2d(a, b, c);
+            int o2 = ExactPredicates.Orient2d(a, b, d);
+            int o3 = ExactPredicates.Orient2d(c, d, a);
+            int o4 = ExactPredicates.Orient2d(c, d, b);
+            return ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) &&
+                   ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0));
+        }
+
+        static bool RingsProperlyCross(Polygon2d p, Polygon2d q)
+        {
+            int pn = p.VertexCount, qn = q.VertexCount;
+            for (int i = 0; i < pn; ++i) {
+                Vector2d a = p[i], b = p[(i + 1) % pn];
+                for (int j = 0; j < qn; ++j) {
+                    Vector2d c = q[j], d = q[(j + 1) % qn];
+                    if (SegmentsProperlyCross(a, b, c, d))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        [Fact]
+        public void SimplifyCollinear_HoleCornerTouchingSideMidpointOnTurnedPlane_PreservesSharedVertexAndAvoidsCrossings()
+        {
+            // Build a 4x4 grid on an oblique turned plane (tilted & shifted so projection has realistic rounding).
+            // Remove a diamond hole with corners (2,0), (3,1), (2,2), (1,1): its bottom corner (2,0) lies
+            // directly on the midpoint of the straight bottom edge (0,0)-(1,0)-(2,0)-(3,0)-(4,0) of the outer ring.
+            Quaterniond rot = Quaterniond.AxisAngleD(new Vector3d(1.0, 2.0, 3.0).Normalized, 37.0);
+            Vector3d origin = new Vector3d(350123.5, 5650456.25, 117.75);
+            Vector3d u3 = rot * Vector3d.AxisX;
+            Vector3d v3 = rot * Vector3d.AxisY;
+            Vector3d n3 = rot * Vector3d.AxisZ;
+
+            var mesh = new DMesh3();
+            int[,] vid = new int[5, 5];
+            for (int iy = 0; iy <= 4; ++iy) {
+                for (int ix = 0; ix <= 4; ++ix) {
+                    Vector3d p = origin + ix * u3 + iy * v3;
+                    vid[ix, iy] = mesh.AppendVertex(p);
+                }
+            }
+
+            // Triangulate each unit cell so the diamond (2,0)-(3,1)-(2,2)-(1,1) is made of 4 clean half-cell triangles
+            // and omit those 4 triangles to form the hole touching the outer side midpoint (2,0).
+            for (int iy = 0; iy < 4; ++iy) {
+                for (int ix = 0; ix < 4; ++ix) {
+                    int v00 = vid[ix, iy];
+                    int v10 = vid[ix + 1, iy];
+                    int v11 = vid[ix + 1, iy + 1];
+                    int v01 = vid[ix, iy + 1];
+
+                    if (ix == 1 && iy == 0) {
+                        // Diagonal v01=(1,1) to v10=(2,0): lower-left stays, upper-right is in the diamond hole
+                        mesh.AppendTriangle(v00, v10, v01);
+                    } else if (ix == 2 && iy == 0) {
+                        // Diagonal v00=(2,0) to v11=(3,1): lower-right stays, upper-left is in the diamond hole
+                        mesh.AppendTriangle(v00, v10, v11);
+                    } else if (ix == 2 && iy == 1) {
+                        // Diagonal v01=(2,2) to v10=(3,1): upper-right stays, lower-left is in the diamond hole
+                        mesh.AppendTriangle(v10, v11, v01);
+                    } else if (ix == 1 && iy == 1) {
+                        // Diagonal v00=(1,1) to v11=(2,2): upper-left stays, lower-right is in the diamond hole
+                        mesh.AppendTriangle(v00, v11, v01);
+                    } else {
+                        mesh.AppendTriangle(v00, v10, v11);
+                        mesh.AppendTriangle(v00, v11, v01);
+                    }
+                }
+            }
+
+            int[] allTris = mesh.TriangleIndices().ToArray();
+            double expectedArea = SumTriAreas(mesh, allTris); // 16 - 2 = 14
+
+            var op = new PlanarFacePolygons(mesh, allTris, origin, n3) {
+                SimplifyCollinear = true
+            };
+            Assert.Equal(PlanarFacePolygonsStatus.Success, op.Compute());
+            Assert.Single(op.Polygons);
+            GeneralPolygon2d gp = op.Polygons[0];
+            Assert.Single(gp.Holes);
+            Assert.Equal(expectedArea, gp.Area, 8);
+
+            // Outer ring must keep all 4 square corners plus the shared touch vertex (2,0) -> exactly 5 vertices
+            // (all other collinear grid points on the 4 sides are still removed).
+            Assert.Equal(5, gp.Outer.VertexCount);
+            Assert.Equal(4, gp.Holes[0].VertexCount);
+
+            // The shared vertex must appear with bit-identical 2D coordinates in both outer and hole rings.
+            Vector3d touchD = mesh.GetVertex(vid[2, 0]) - origin;
+            var expectedTouch2d = new Vector2d(touchD.Dot(op.PlaneFrame.X), touchD.Dot(op.PlaneFrame.Y));
+            Vector2d sharedOuter = gp.Outer.Vertices.Single(p => p.Distance(expectedTouch2d) < 1e-12);
+            Assert.Contains(sharedOuter, gp.Holes[0].Vertices);
+
+            // Neither ring may properly cross the other.
+            Assert.False(RingsProperlyCross(gp.Outer, gp.Holes[0]));
+        }
+
+        [Fact]
+        public void FoldedPlanarAnnulus_LoopOutsideOuterRing_RefusedAsNonManifoldBoundary()
+        {
+            // Planar (z = 0) edge-connected manifold annulus whose "inner" ring is folded outside the outer square:
+            // outer loop [0,10]x[0,10] (area 100), secondary loop [12,18]x[2,8] (area 36, strictly outside!).
+            var mesh = new DMesh3();
+            int o0 = mesh.AppendVertex(new Vector3d(0, 0, 0));
+            int o1 = mesh.AppendVertex(new Vector3d(10, 0, 0));
+            int o2 = mesh.AppendVertex(new Vector3d(10, 10, 0));
+            int o3 = mesh.AppendVertex(new Vector3d(0, 10, 0));
+
+            int i0 = mesh.AppendVertex(new Vector3d(12, 2, 0));
+            int i1 = mesh.AppendVertex(new Vector3d(18, 2, 0));
+            int i2 = mesh.AppendVertex(new Vector3d(18, 8, 0));
+            int i3 = mesh.AppendVertex(new Vector3d(12, 8, 0));
+
+            int[] outerV = { o0, o1, o2, o3 };
+            int[] innerV = { i0, i1, i2, i3 };
+            for (int k = 0; k < 4; ++k) {
+                int kn = (k + 1) % 4;
+                mesh.AppendTriangle(outerV[k], outerV[kn], innerV[kn]);
+                mesh.AppendTriangle(outerV[k], innerV[kn], innerV[k]);
+            }
+
+            var op = new PlanarFacePolygons(mesh, mesh.TriangleIndices().ToArray(), Vector3d.Zero, Vector3d.AxisZ);
+            Assert.Equal(PlanarFacePolygonsStatus.NonManifoldBoundary, op.Compute());
+            Assert.False(string.IsNullOrWhiteSpace(op.Error));
+        }
     }
 }

@@ -270,8 +270,11 @@ namespace g3
                 components.Add(compList.ToArray());
             }
 
-            // Extract boundary loops for each edge-connected component and assemble CCW outer + CW holes.
-            var extracted = new List<GeneralPolygon2d>(components.Count);
+            // Extract boundary loops for all edge-connected components first and count how many rings use each vertex.
+            // Any vertex used more than once across the extracted rings is pinned during collinear simplification
+            // so touching rings keep their shared vertex and cannot cross after rounding.
+            var componentLoops = new List<MeshRegionBoundaryLoops>(components.Count);
+            var vertexUseCount = new Dictionary<int, int>();
             for (int ci = 0; ci < components.Count; ++ci) {
                 int[] compTris = components[ci];
                 MeshRegionBoundaryLoops bLoops;
@@ -283,20 +286,40 @@ namespace g3
                 if (bLoops.Loops == null || bLoops.Loops.Count == 0)
                     return Fail(PlanarFacePolygonsStatus.NonManifoldBoundary, "Selected planar component has no boundary loops (closed shell or degenerate topology).");
 
-                var projected = new List<Polygon2d>(bLoops.Loops.Count);
                 for (int li = 0; li < bLoops.Loops.Count; ++li) {
                     EdgeLoop loop = bLoops.Loops[li];
                     if (loop == null || loop.Vertices == null || loop.Vertices.Length < 3)
                         return Fail(PlanarFacePolygonsStatus.NonManifoldBoundary, "Boundary loop has fewer than 3 vertices.");
+                    for (int vi = 0; vi < loop.Vertices.Length; ++vi) {
+                        int vid = loop.Vertices[vi];
+                        vertexUseCount.TryGetValue(vid, out int count);
+                        vertexUseCount[vid] = count + 1;
+                    }
+                }
+                componentLoops.Add(bLoops);
+            }
+
+            // Project each component's boundary loops and assemble CCW outer + CW holes.
+            var extracted = new List<GeneralPolygon2d>(components.Count);
+            for (int ci = 0; ci < componentLoops.Count; ++ci) {
+                MeshRegionBoundaryLoops bLoops = componentLoops[ci];
+
+                var projected = new List<Polygon2d>(bLoops.Loops.Count);
+                for (int li = 0; li < bLoops.Loops.Count; ++li) {
+                    EdgeLoop loop = bLoops.Loops[li];
 
                     var pts = new List<Vector2d>(loop.Vertices.Length);
+                    bool[] pinned = SimplifyCollinear ? new bool[loop.Vertices.Length] : null;
                     for (int vi = 0; vi < loop.Vertices.Length; ++vi) {
-                        Vector3d d = Mesh.GetVertex(loop.Vertices[vi]) - PlaneOrigin;
+                        int vid = loop.Vertices[vi];
+                        Vector3d d = Mesh.GetVertex(vid) - PlaneOrigin;
                         pts.Add(new Vector2d(d.Dot(u), d.Dot(vAxis)));
+                        if (pinned != null && vertexUseCount[vid] > 1)
+                            pinned[vi] = true;
                     }
 
                     if (SimplifyCollinear)
-                        pts = RemoveCollinearVertices(pts);
+                        pts = RemoveCollinearVertices(pts, pinned);
 
                     if (pts.Count < 3)
                         return Fail(PlanarFacePolygonsStatus.NonManifoldBoundary, "Boundary loop collapsed to fewer than 3 vertices.");
@@ -371,45 +394,61 @@ namespace g3
             return status;
         }
 
-        static List<Vector2d> RemoveCollinearVertices(List<Vector2d> pts)
+        static List<Vector2d> RemoveCollinearVertices(List<Vector2d> pts, bool[] pinned)
         {
-            // First drop exact consecutive duplicates.
+            // First drop exact consecutive duplicates, preserving pinned status if either duplicate is pinned.
             var cur = new List<Vector2d>(pts.Count);
+            var curPinned = new List<bool>(pts.Count);
             for (int i = 0; i < pts.Count; ++i) {
                 Vector2d p = pts[i];
-                if (cur.Count == 0 || cur[cur.Count - 1] != p)
+                bool pin = pinned != null && pinned[i];
+                if (cur.Count == 0 || cur[cur.Count - 1] != p) {
                     cur.Add(p);
+                    curPinned.Add(pin);
+                } else if (pin) {
+                    curPinned[curPinned.Count - 1] = true;
+                }
             }
-            while (cur.Count > 1 && cur[cur.Count - 1] == cur[0])
+            while (cur.Count > 1 && cur[cur.Count - 1] == cur[0]) {
+                if (curPinned[curPinned.Count - 1])
+                    curPinned[0] = true;
                 cur.RemoveAt(cur.Count - 1);
+                curPinned.RemoveAt(curPinned.Count - 1);
+            }
 
             bool changed = true;
             while (changed && cur.Count > 3) {
                 changed = false;
                 var next = new List<Vector2d>(cur.Count);
+                var nextPinned = new List<bool>(cur.Count);
                 int n = cur.Count;
                 for (int i = 0; i < n; ++i) {
                     Vector2d prev = cur[(i + n - 1) % n];
                     Vector2d mid = cur[i];
                     Vector2d fwd = cur[(i + 1) % n];
-                    Vector2d e1 = mid - prev;
-                    Vector2d e2 = fwd - mid;
-                    double l1Sq = e1.LengthSquared;
-                    double l2Sq = e2.LengthSquared;
-                    if (l1Sq == 0.0 || l2Sq == 0.0) {
-                        changed = true;
-                        continue;
-                    }
-                    double cross = e1.x * e2.y - e1.y * e2.x;
-                    double dot = e1.x * e2.x + e1.y * e2.y;
-                    // Collinear forward continuation: sin(theta)^2 <= 1e-18 (sin(theta) <= 1e-9), scale-free.
-                    if (dot > 0.0 && (cross * cross) <= 1e-18 * l1Sq * l2Sq && (next.Count + (n - i - 1)) >= 3) {
-                        changed = true;
-                        continue;
+                    bool pin = curPinned[i];
+                    if (!pin) {
+                        Vector2d e1 = mid - prev;
+                        Vector2d e2 = fwd - mid;
+                        double l1Sq = e1.LengthSquared;
+                        double l2Sq = e2.LengthSquared;
+                        if (l1Sq == 0.0 || l2Sq == 0.0) {
+                            changed = true;
+                            continue;
+                        }
+                        double cross = e1.x * e2.y - e1.y * e2.x;
+                        double dot = e1.x * e2.x + e1.y * e2.y;
+                        // Collinear forward continuation: sin(theta)^2 <= 1e-18 (sin(theta) <= 1e-9), scale-free.
+                        if (dot > 0.0 && (cross * cross) <= 1e-18 * l1Sq * l2Sq && (next.Count + (n - i - 1)) >= 3) {
+                            changed = true;
+                            continue;
+                        }
                     }
                     next.Add(mid);
+                    nextPinned.Add(pin);
                 }
                 cur = next;
+                curPinned = nextPinned;
             }
             return cur;
         }

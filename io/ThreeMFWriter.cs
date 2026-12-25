@@ -144,7 +144,8 @@ namespace g3
         /// Experimental: this overload may change. Write the meshes as a 3MF zip package to <paramref name="stream"/>
         /// with an optional per-part build-item transform (<paramref name="itemTransforms"/>, one entry per mesh in
         /// <paramref name="vMeshes"/>; identity transforms omit the <c>transform</c> attribute). Returns
-        /// <see cref="IOCode.WriterError"/> if counts mismatch, any transform entry is non-finite, or
+        /// <see cref="IOCode.WriterError"/> if counts mismatch, any transform entry is non-finite or singular
+        /// (determinant 0, including an unset <c>default(ThreeMFTransform)</c>), or
         /// <see cref="WriteOptions.bCombineMeshes"/> is set with multiple meshes and a non-identity transform.
         /// </summary>
         public IOWriteResult Write(Stream stream, List<WriteMesh> vMeshes, IReadOnlyList<ThreeMFTransform> itemTransforms, WriteOptions options)
@@ -154,9 +155,13 @@ namespace g3
                     return new IOWriteResult(IOCode.WriterError, "ThreeMFWriter: itemTransforms count must match vMeshes count");
                 bool anyNonIdentity = false;
                 for (int i = 0; i < itemTransforms.Count; ++i) {
-                    if (!itemTransforms[i].IsFinite)
+                    ThreeMFTransform t = itemTransforms[i];
+                    if (!t.IsFinite)
                         return new IOWriteResult(IOCode.WriterError, "ThreeMFWriter: itemTransforms[" + i + "] contains a non-finite entry");
-                    if (!itemTransforms[i].IsIdentity)
+                    if (ExactPredicates.Orient3d(Vector3d.Zero, t.Linear.Row0, t.Linear.Row1, t.Linear.Row2) == 0)
+                        return new IOWriteResult(IOCode.WriterError,
+                            "ThreeMFWriter: itemTransforms[" + i + "] is singular (determinant 0; an unset ThreeMFTransform defaults to zero — use ThreeMFTransform.Identity)");
+                    if (!t.IsIdentity)
                         anyNonIdentity = true;
                 }
                 if (options.bCombineMeshes && vMeshes.Count > 1 && anyNonIdentity)

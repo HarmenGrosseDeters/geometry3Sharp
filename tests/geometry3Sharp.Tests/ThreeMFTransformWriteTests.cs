@@ -233,5 +233,85 @@ namespace geometry3Sharp.Tests
                 Assert.False(string.IsNullOrWhiteSpace(r.message));
             }
         }
+
+        [Fact]
+        public void SingularAndUnsetTransforms_ReturnWriterErrorNamingUnsetCase()
+        {
+            DMesh3 part = AsymmetricPart();
+            var twoMeshes = new List<WriteMesh> { new WriteMesh(part, "a"), new WriteMesh(part, "b") };
+
+            // 1. Unset element in new ThreeMFTransform[2] (defaults to all zeros, determinant 0)
+            var withUnset = new ThreeMFTransform[2];
+            withUnset[0] = ThreeMFTransform.FromTranslation(new Vector3d(10, 0, 0));
+            using (var ms = new MemoryStream()) {
+                IOWriteResult r = new ThreeMFWriter().Write(ms, twoMeshes, withUnset, WriteOptions.Defaults);
+                Assert.Equal(IOCode.WriterError, r.code);
+                Assert.Contains("unset", r.message, StringComparison.OrdinalIgnoreCase);
+            }
+
+            // 2. Single unset default(ThreeMFTransform)
+            using (var ms = new MemoryStream()) {
+                IOWriteResult r = new ThreeMFWriter().Write(
+                    ms,
+                    new List<WriteMesh> { new WriteMesh(part, "a") },
+                    new[] { default(ThreeMFTransform) },
+                    WriteOptions.Defaults);
+                Assert.Equal(IOCode.WriterError, r.code);
+                Assert.Contains("unset", r.message, StringComparison.OrdinalIgnoreCase);
+            }
+
+            // 3. Non-zero singular projection onto XY plane (determinant 0)
+            var proj = new ThreeMFTransform(new Matrix3d(1, 0, 0, 0, 1, 0, 0, 0, 0), new Vector3d(5, 0, 0));
+            using (var ms = new MemoryStream()) {
+                IOWriteResult r = new ThreeMFWriter().Write(ms, twoMeshes, new[] { ThreeMFTransform.Identity, proj }, WriteOptions.Defaults);
+                Assert.Equal(IOCode.WriterError, r.code);
+                Assert.False(string.IsNullOrWhiteSpace(r.message));
+            }
+
+            // 4. Rank-2 singular matrix with linearly dependent rows (determinant 0)
+            var rank2 = new ThreeMFTransform(new Matrix3d(1, 2, 3, 4, 5, 6, 7, 8, 9), Vector3d.Zero);
+            using (var ms = new MemoryStream()) {
+                IOWriteResult r = new ThreeMFWriter().Write(ms, twoMeshes, new[] { rank2, ThreeMFTransform.Identity }, WriteOptions.Defaults);
+                Assert.Equal(IOCode.WriterError, r.code);
+                Assert.False(string.IsNullOrWhiteSpace(r.message));
+            }
+
+            // 5. Valid tiny uniform scale (1e-120)^3 underflows naive double determinant to 0, but exact determinant is non-zero
+            var tinyScale = new ThreeMFTransform(new Matrix3d(1e-120, 0, 0, 0, 1e-120, 0, 0, 0, 1e-120), Vector3d.Zero);
+            using (var ms = new MemoryStream()) {
+                IOWriteResult r = new ThreeMFWriter().Write(
+                    ms,
+                    new List<WriteMesh> { new WriteMesh(part, "tiny") },
+                    new[] { tinyScale },
+                    WriteOptions.Defaults);
+                Assert.Equal(IOCode.Ok, r.code);
+            }
+        }
+
+        [Fact]
+        public void ZOnlyScale_IsNotTreatedAsIdentityAndRoundTrips()
+        {
+            DMesh3 part = AsymmetricPart();
+            double baseVol = SignedVolume(part);
+            var zScale = new ThreeMFTransform(new Matrix3d(1, 0, 0, 0, 1, 0, 0, 0, 2.5), Vector3d.Zero);
+            Assert.False(zScale.IsIdentity);
+
+            byte[] bytes;
+            using (var ms = new MemoryStream()) {
+                IOWriteResult wr = new ThreeMFWriter().Write(
+                    ms,
+                    new List<WriteMesh> { new WriteMesh(part, "z_scaled") },
+                    new[] { zScale },
+                    WriteOptions.Defaults);
+                Assert.Equal(IOCode.Ok, wr.code);
+                bytes = ms.ToArray();
+            }
+
+            List<DMesh3> read = ReadThreeMF(bytes, out IOReadResult rr, out _);
+            Assert.Equal(IOCode.Ok, rr.code);
+            Assert.Single(read);
+            AssertVerticesMatchTransform(part, zScale, read[0]);
+            Assert.Equal(baseVol * 2.5, SignedVolume(read[0]), 9);
+        }
     }
 }
