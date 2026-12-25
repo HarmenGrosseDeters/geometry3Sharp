@@ -386,7 +386,7 @@ namespace gs
         /// only reaches at a point, or behind a strip at the toe's height, is not part of it (TERRAIN.md 5.5). One point
         /// per connected part that comes within Tolerance of the toe in XY and is more than Tolerance beyond the slope:
         /// on the terrain, where it is furthest beyond. Empty for most designs; not empty means the result has a step
-        /// steeper than specified there, although Status is Success
+        /// steeper than specified there, although Status is Success; Message says so too
         /// </summary>
         public List<Vector3d> TerrainLeftAtToe = new List<Vector3d>();
         /// <summary>
@@ -564,6 +564,11 @@ namespace gs
                 CutVolume = fillRun ? 0 : Volume; CutArea = fillRun ? 0 : PlanArea;
                 FillVolume = fillRun ? Volume : 0; FillArea = fillRun ? PlanArea : 0;
             }
+            // (a run of Direction Auto: said once, for the mixed result)
+            if (TerrainLeftAtToe.Count > 0 && runOfAuto == false && (Status == Statuses.Success || Status == Statuses.NoDaylight || Status == Statuses.CompositeFailed))
+                Message = (Message.Length > 0 ? Message + "; " : "") + "terrain next to the toe is beyond the slope and was left as it is at " + TerrainLeftAtToe.Count
+                    + (TerrainLeftAtToe.Count == 1 ? " place" : " places") + " (TerrainLeftAtToe): there is a step steeper than specified";
+
             if (TargetHeights != null && (Status == Statuses.Success || Status == Statuses.NoDaylight || Status == Statuses.CompositeFailed)) {
                 DMesh3 m = SlopeRegion ?? SlopeSurface;
                 if (m != null)
