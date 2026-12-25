@@ -634,3 +634,6 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
 
+- `GridBox3Generator` with shared vertices (#3930): told the corners apart by their signs in world axes, so most turned boxes lost corners (closed mesh, wrong volume) and a box without thickness kept unused vertices at the origin; corners are now told apart by their index. Upright boxes give the same result as before.
+- `GridBox3Generator` shared vertex normals on edges and corners (#3930): measured from the box center, not from the world origin; they change for every box that is not centered at the origin.
+- `Sphere3Generator_NormalizedCube` with a box without extent along an axis, eg `new Box3d(center)` (#3930): gave all vertices at the center, now the whole sphere.
