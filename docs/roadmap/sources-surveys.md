@@ -14,7 +14,7 @@ Part of the [roadmap](../ROADMAP.md).
 ### Open
 
 - **Geogram:** the open items in [its table](#geogram-as-a-source-owner-2026-11-03) were read 2026-11-17
-  ([GEOGRAM_SURVEY_2026-11.md](../research/GEOGRAM_SURVEY_2026-11.md)), except `mesh_CSG*` and `triangle_intersection`.
+  ([GEOGRAM_SURVEY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/GEOGRAM_SURVEY_2026-11.md)), except `mesh_CSG*` and `triangle_intersection`.
   A port is a decision with an A/B.
 - **Other permissive libraries:** each row is to check, none read yet. PyMesh, ManifoldPlus and Directional: no
   LICENSE file found, not used until one is found.
@@ -137,9 +137,9 @@ QEM" holds for stage 2 at 1 %; the full pipeline is about 32 % lower at 1 % and 
 
 Open items where geogram has an implementation to compare with or port from. **Read 2026-11-17** (commit 16440c45). For the booleans row
 only the rounding and output path of `mesh_surface_intersection*` was read; its classification is covered by
-[LEVY_CLASSIFICATION_LITERATURE.md](../design/LEVY_CLASSIFICATION_LITERATURE.md) section 2, and `mesh_CSG*` and
+[LEVY_CLASSIFICATION_LITERATURE.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/LEVY_CLASSIFICATION_LITERATURE.md) section 2, and `mesh_CSG*` and
 `triangle_intersection` are still unread:
-[GEOGRAM_SURVEY_2026-11.md](../research/GEOGRAM_SURVEY_2026-11.md), with a ranked table of ideas. Nothing to adopt now; no idea clears the 10 % speed bar where a measured bound exists (two 2D mesher ideas have no bound yet), geogram has nothing for RC4, and the ideas worth a measurement are listed there.
+[GEOGRAM_SURVEY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/GEOGRAM_SURVEY_2026-11.md), with a ranked table of ideas. Nothing to adopt now; no idea clears the 10 % speed bar where a measured bound exists (two 2D mesher ideas have no bound yet), geogram has nothing for RC4, and the ideas worth a measurement are listed there.
 
 | Open item | Geogram (read 2026-11-17 unless noted) |
 |---|---|
@@ -274,7 +274,7 @@ DOI 10.1038/s41598-025-18823-z. CC BY-NC-ND 4.0. Read in part (title and referen
   and QuadriFlow are cited as comparisons or tools). libigl is cited, so the prototype likely builds on it.
 - **Compare with:** nothing in the library. There is no cross field, frame field or quad mesher; quad remeshing is
   on the "Later" list ([research.md](research.md)). `VectorHeatMethod` transports vectors but does not design
-  n-direction fields. Note: [CROSS_FIELD_GEOMETRY.md](../research/CROSS_FIELD_GEOMETRY.md) is about problems across
+  n-direction fields. Note: [CROSS_FIELD_GEOMETRY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CROSS_FIELD_GEOMETRY.md) is about problems across
   scientific fields, not about cross fields.
 - **Verdict: not relevant now.** A neural field needs training and an ML runtime, which does not fit a deterministic
   C# library. If quad remeshing is started, the classic sources come first (Knöppel et al. 2013 globally optimal
@@ -311,7 +311,7 @@ DOI 10.1007/s00366-012-0304-8. Springer subscription article (Crossref lists onl
   Kobbelt's shrink wrapping (1999). The first author wrote cfMesh, which may have used it; not checked.
 - **Compare with:** `MeshAlphaWrap` (closes holes up to α by construction), `MeshWindingNumberSolidify` and the
   generalized winding number for inside/outside of open inputs
-  ([INSIDE_OUTSIDE_OPEN_INPUTS.md](../design/INSIDE_OUTSIDE_OPEN_INPUTS.md), stopped 2026-11-02),
+  ([INSIDE_OUTSIDE_OPEN_INPUTS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/INSIDE_OUTSIDE_OPEN_INPUTS.md), stopped 2026-11-02),
   `MeshRepairOrientation`, `PointCloudNormals` (orientation from a wrap), `AutoHoleFill`.
 - **Verdict: reference only.** A diffusion field is a smooth inside/outside indicator like the winding number, which we
   already have, and the winding-number spike found too few gains. Possible use: a hole-location report for
@@ -335,8 +335,8 @@ DOI 10.1145/3658159; arXiv 2404.15661 v1 (CC BY-NC-SA 4.0); TOG version under AC
   self-intersecting input. No guarantee of a closed, manifold or intersection-free result.
 - **Compare with:** `Reducer` (QEM with feature planes and the Trettner-Kobbelt regularisation), `Remesher` /
   `RemesherPro` (isotropic, crease handling), the research notes in
-  [RESEARCH_REDUCER_REMESHER.md](../design/RESEARCH_REDUCER_REMESHER.md) and
-  [REDUCER_REMESHER_20.md](../design/REDUCER_REMESHER_20.md). We have no surface RVD; geogram's `mesh_remesh`
+  [RESEARCH_REDUCER_REMESHER.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/RESEARCH_REDUCER_REMESHER.md) and
+  [REDUCER_REMESHER_20.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_REMESHER_20.md). We have no surface RVD; geogram's `mesh_remesh`
   (BSD, the geogram table above) is the permissive building block, and Yan, Lévy et al. 2009 is already cited in
   [CERTIFIED_REMESHING.md](../design/CERTIFIED_REMESHING.md) (T14).
 - **Verdict: reference only, a candidate if a CVT remesher is built.** It is a remesher, not a decimator: it needs an
@@ -360,7 +360,7 @@ Order if one is picked up:
 
 1. Full Thingi10K run: done (10 000 models per mode, finished 2026-11-06; results in #385, closed unmerged 2026-11-16). The EMBER / octree-BSP architecture is shelved (owner 2026-11-17, [exact-boolean.md](exact-boolean.md#after-30-owner-2026-11-16)), so it no longer waits for this run.
 2. The Minkowski / swept volume paper (Campen, Kobbelt 2010) next to `MeshOffset` (#799); not scheduled (unread sources intake, [plan #1277](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/sources-unread-survey-items.md)).
-3. Geogram: read 2026-11-17 ([GEOGRAM_SURVEY_2026-11.md](../research/GEOGRAM_SURVEY_2026-11.md)); nothing to adopt now, a few ideas to measure first; the top three were measured 2026-11-17 ([GEOGRAM_MEASUREMENTS_2026-11.md](../research/GEOGRAM_MEASUREMENTS_2026-11.md): spectral conformal map an opt-in for discs, not the P1 fix; the lfs yardstick a metric, not a bound; true restricted Voronoi cells a go for RDR stage 1b). Owner 2026-11-17: the spectral conformal map is to be built as an opt-in with an atlas A/B (built: `SpectralConformalParameterization`, #1057 merged 2026-11-17); RDR stage 1b not now ([plan #1266](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/geodesics-rdr-stage-1b.md)). The head-to-head of `ExactMeshBoolean` against Geogram's exact boolean was measured 2026-11-17 ([GEOGRAM_BOOLEAN_COMPARISON_2026-11.md](../research/GEOGRAM_BOOLEAN_COMPARISON_2026-11.md), #1056 merged); Boolean speed work is stopped (owner 2026-11-16). A port is a decision with an A/B.
+3. Geogram: read 2026-11-17 ([GEOGRAM_SURVEY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/GEOGRAM_SURVEY_2026-11.md)); nothing to adopt now, a few ideas to measure first; the top three were measured 2026-11-17 ([GEOGRAM_MEASUREMENTS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/GEOGRAM_MEASUREMENTS_2026-11.md): spectral conformal map an opt-in for discs, not the P1 fix; the lfs yardstick a metric, not a bound; true restricted Voronoi cells a go for RDR stage 1b). Owner 2026-11-17: the spectral conformal map is to be built as an opt-in with an atlas A/B (built: `SpectralConformalParameterization`, #1057 merged 2026-11-17); RDR stage 1b not now ([plan #1266](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/geodesics-rdr-stage-1b.md)). The head-to-head of `ExactMeshBoolean` against Geogram's exact boolean was measured 2026-11-17 ([GEOGRAM_BOOLEAN_COMPARISON_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/GEOGRAM_BOOLEAN_COMPARISON_2026-11.md), #1056 merged); Boolean speed work is stopped (owner 2026-11-16). A port is a decision with an A/B.
 4. Other permissive libraries: each row to check, none read yet; PyMesh, ManifoldPlus and Directional wait for a LICENSE file ([plan #1277](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/sources-unread-survey-items.md)).
 5. Generalized winding numbers for rational curves (Phase 5 next research item 3, [research.md](research.md#phase-5-candidates-from-recent-research)).
 6. The outer-hull and volumetric repair papers, as design input for the repair pipeline (after the Thingi10K bugfix task, status unverified; [plan #1277](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/sources-unread-survey-items.md)).

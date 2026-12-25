@@ -1,6 +1,6 @@
 # QuadIntegerJumps
 
-Research spike (2026-11-22), prototype of option C of [QUAD_SHEAF_OBSTRUCTION_2026-11.md](../../docs/research/QUAD_SHEAF_OBSTRUCTION_2026-11.md):
+Research spike (2026-11-22), prototype of option C of [QUAD_SHEAF_OBSTRUCTION_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/QUAD_SHEAF_OBSTRUCTION_2026-11.md):
 integer jumps on the frozen edges of stage 3B (`QuadRemesher.PureQuads`, `QuadFlowRepair`) before its flow. The note with the numbers,
 the stop rule and the options is [QUAD_INTEGER_JUMPS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/QUAD_INTEGER_JUMPS_2026-11.md). No library change: the
 library is read and driven by reflection.

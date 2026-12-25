@@ -510,7 +510,7 @@ The owner made the grading gap a priority again (2026-11-30): at most 1.25× the
 | f-44 | 20 | 24 / 28 | 12 / 12 | 2.00 | 33.7 | 0 | |
 | f-48/a, b, c | 25 | 16 / 15 | 12 / 11 | 1.33 | 45.0 | 0 | |
 
-f-44 and f-48 are the segment points of MESHING2D_REFERENCE_COMPARISON.md section 3 (diametral circles, not lenses: owner decision
+f-44 and f-48 are the segment points of [MESHING2D_REFERENCE_COMPARISON.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_REFERENCE_COMPARISON.md) section 3 (diametral circles, not lenses: owner decision
 2026-11-02), not grading. The reference's 2.7 vertices per octave on f-11/a is from section 4.5.
 
 ### 5.2 How the gap grows with the angle bound (no reference rows above 20° for f-11)

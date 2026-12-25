@@ -2,7 +2,7 @@
 
 An end-to-end audit harness for `SolidBooleanPipeline` (mesh_ops/SolidBooleanPipeline.cs): a procedural adversarial corpus
 (no mesh files), an oracle that shares no code with the pipeline, and the measurements behind
-[docs/research/SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md](../../docs/research/SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md).
+[docs/research/SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md).
 It changes no library code and is not a test: it measures, and the note draws the conclusions.
 
 ```
