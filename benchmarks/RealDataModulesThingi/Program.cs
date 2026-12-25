@@ -33,6 +33,7 @@ static partial class Program
         if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair|sweep|sweep_planes|convex> [budget_s]"); return 1; }
         string id = Path.GetFileNameWithoutExtension(args[0]);
         string module = args[1];
+        if (module == "holefill") { HoleBulge.Run(new[] { "canary" }); HoleBulge.Run(new[] { "A", args[0] }); return 0; }
         if (args.Length > 2) budgetS = double.Parse(args[2], ci);
         row = new Dictionary<string, object> { ["id"] = id, ["module"] = module };
         DMesh3 mesh = LoadSweepProcedural(args[0], id, module) ?? (id == "canary-lbracket" ? MakeLBracket() : Load(args[0]));
