@@ -46,7 +46,8 @@ namespace gs
         /// <summary>
         /// Closed ring in plan; no triangle is built outside it. A ring that crosses itself is read by the even-odd rule. Null: the convex hull.
         /// The border gets vertices where it needs them to stay within <see cref="MaxError"/> of the surface that the points and lines give
-        /// without rings (as far as <see cref="MaxVertices"/> let that one be refined).
+        /// without rings (as far as <see cref="MaxVertices"/> let that one be refined). Along the convex hull that surface can itself be far off
+        /// the points right behind it, see <see cref="MaxError"/>.
         /// </summary>
         public IReadOnlyList<Vector2d> Outline;
 
