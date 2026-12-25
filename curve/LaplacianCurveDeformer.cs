@@ -220,13 +220,6 @@ namespace g3
 
 
 
-        // CG on this fourth-order system needs about as many steps as there are vertices (the square root of the condition
-        // number); the cap bounds the time on large inputs
-        int MaxSolveIterations {
-            get { return Math.Max(1024, Math.Min(N, 8 * 1024)); }
-        }
-
-
         // Result must be as large as Mesh.MaxVertexID
         public bool SolveMultipleCG(Vector3d[] Result)
         {
@@ -253,19 +246,19 @@ namespace g3
             if (SolveX) {
                 Solvers.Add(new SparseSymmetricCG() { B = Bx, X = Sx,
                     MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                    UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations
+                    UseXAsInitialGuess = true
                 });
             }
             if (SolveY) {
                 Solvers.Add(new SparseSymmetricCG() { B = By, X = Sy,
                     MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                    UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations
+                    UseXAsInitialGuess = true
                 });
             }
             if (SolveZ) {
                 Solvers.Add(new SparseSymmetricCG() { B = Bz, X = Sz,
                     MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                    UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations
+                    UseXAsInitialGuess = true
                 });
             }
             bool[] ok = new bool[Solvers.Count];
@@ -333,7 +326,7 @@ namespace g3
             SparseSymmetricCGMultipleRHS Solver = new SparseSymmetricCGMultipleRHS() {
                 B = B, X = X,
                 MultiplyF = CombinedMultiply, PreconditionMultiplyF = CombinedPreconditionerMultiply,
-                UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations
+                UseXAsInitialGuess = true
             };
 
             bool ok = Solver.SolvePreconditioned();

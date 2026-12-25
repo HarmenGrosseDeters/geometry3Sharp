@@ -200,5 +200,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, tid);
             Assert.InRange(Math.Sqrt(d2), 0.99e-10, 1.01e-10);
         }
+
+        // the barycentric coordinates give the closest point also where two corners are at the same place, whichever triangle it is
+        [Fact]
+        public void RepeatedCorner_BarycentricCoordinatesGiveTheClosestPoint()
+        {
+            var b = new Triangle3d(new Vector3d(2, 1, 0), new Vector3d(2, -1, 0), new Vector3d(3, 0, 1));
+            Vector3d p = Vector3d.Zero, q = Vector3d.AxisX;
+            foreach (var a in new[] { new Triangle3d(q, p, q), new Triangle3d(p, q, q), new Triangle3d(q, q, p) }) {
+                var ab = new DistTriangle3Triangle3(a, b).Compute(); var ba = new DistTriangle3Triangle3(b, a).Compute();
+                Assert.True(a.PointAt(ab.Triangle0BaryCoords).Distance(q) < 1e-12 && a.PointAt(ba.Triangle1BaryCoords).Distance(q) < 1e-12);
+                var line = new DistLine3Triangle3(new Line3d(new Vector3d(2, 0, 0), Vector3d.AxisZ), a);
+                Assert.Equal(1.0, line.Get(), 12);
+                Assert.True(a.PointAt(line.TriangleBaryCoords).Distance(q) < 1e-12, "line: " + line.TriangleBaryCoords);
+            }
+        }
     }
 }

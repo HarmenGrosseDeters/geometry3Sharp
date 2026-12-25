@@ -99,6 +99,47 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
+        [InlineData("deformer CG", 60, 0.1)]
+        [InlineData("deformer RHS", 60, 0.1)]
+        public void DeformerThatNeedsMoreThan1024Steps_Converges(string solver, int n, double weight)
+        {
+            foreach (Vector3d v in Solve(solver, weight, n)) Assert.True(v.IsFinite);
+        }
+
+        // the positions are solved relative to the centre of the surface; a vertex that no triangle uses must not move that centre, nor count in the tolerance
+        [Theory]
+        [InlineData("smoother CG", false)]
+        [InlineData("smoother CG", true)]
+        [InlineData("smoother RHS", false)]
+        [InlineData("smoother RHS", true)]
+        [InlineData("deformer CG", false)]
+        [InlineData("deformer CG", true)]
+        [InlineData("deformer RHS", false)]
+        [InlineData("deformer RHS", true)]
+        public void FarUnusedVertex_ChangesNothing(string solver, bool constrained)
+        {
+            Vector3d[] Run(bool far)
+            {
+                DMesh3 mesh = Grid(12);
+                int used = mesh.MaxVertexID;
+                if (far) mesh.AppendVertex(new Vector3d(1e9, 1e9, 1e9));
+                var result = new Vector3d[mesh.MaxVertexID];
+                var s = new LaplacianMeshSmoother(mesh); var d = new LaplacianMeshDeformer(mesh);
+                foreach (int vid in mesh.VertexIndices())
+                    if (vid == used ? constrained : (mesh.IsBoundaryVertex(vid) || vid == 78)) {
+                        Vector3d p = mesh.GetVertex(vid) + (vid == 78 ? 0.3 * Vector3d.AxisZ : Vector3d.Zero);
+                        s.SetConstraint(vid, p, 10); d.SetConstraint(vid, p, 10);
+                    }
+                Assert.True(solver == "smoother CG" ? s.SolveMultipleCG(result) : solver == "smoother RHS" ? s.SolveMultipleRHS(result) : solver == "deformer CG" ? d.SolveMultipleCG(result) : d.SolveMultipleRHS(result));
+                if (far) Assert.Equal(mesh.GetVertex(used), result[used]);
+                Array.Resize(ref result, used);
+                return result;
+            }
+            double off = MaxDistance(Run(false), Run(true));
+            Assert.True(off < 1e-4, off.ToString());
+        }
+
+        [Theory]
         [InlineData("smoother CG")]
         [InlineData("smoother RHS")]
         [InlineData("deformer CG")]
@@ -189,6 +230,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(needed, steps);
             Assert.Equal(x, same);
             Assert.False(Run(multiple, preconditioned, 1, 0, needed - 1, out _, out _));
+        }
+
+        // a preconditioner that is too small by a constant factor takes the same steps, but its corrections look small from the start: the residual decides
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Preconditioned_WithASmallPreconditioner_DoesNotStopAtTheInitialGuess(bool multiple)
+        {
+            var A = Matrix(1, 0); var J = Jacobi(1, 0);
+            Action<double[], double[]> M = (r, z) => { J(r, z); for (int i = 0; i < N; ++i) z[i] *= 1e-12; };
+            var b = new double[N];
+            A(Solution(), b);
+            var x = new double[N];
+            for (int i = 0; i < N; ++i) x[i] = 1;
+            if (multiple)
+                Assert.True(new SparseSymmetricCGMultipleRHS() { B = new[] { b }, X = new[] { x }, MultiplyF = (u, v) => A(u[0], v[0]), PreconditionMultiplyF = (u, v) => M(u[0], v[0]) }.SolvePreconditioned());
+            else
+                Assert.True(new SparseSymmetricCG() { B = b, X = x, MultiplyF = A, PreconditionMultiplyF = M }.SolvePreconditioned());
+            for (int i = 0; i < N; ++i) Assert.InRange(x[i] - Solution()[i], -1e-5, 1e-5);
         }
 
         [Theory]

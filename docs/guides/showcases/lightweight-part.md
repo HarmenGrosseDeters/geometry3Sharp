@@ -98,7 +98,7 @@ DMesh3 lightweightBracket = ExactMesh.FromDMesh(solidBracket)
 
 ## Stage 3: Volumetric Alpha-Wrap Tetrahedralization & `Msh41` Export
 
-`MeshTetrahedralization` (`RelativeAlpha = 40`, `RelativeOffset = 600`, `CreaseAngleDegrees = 30`) meshes the crease-recovered alpha wrap of `SolidBracket` (not an input-exact CDT) into `2868` vertices and `10063` positively oriented tetrahedra (`0` inverted elements, minimum dihedral `10.05` deg), keeping all bores open and writing `TetMeshMarkers` to ASCII Gmsh 4.1.
+`MeshTetrahedralization` (`RelativeAlpha = 40`, `RelativeOffset = 600`, `CreaseAngleDegrees = 30`) meshes the crease-recovered alpha wrap of `SolidBracket` (not an input-exact CDT) into `2866` vertices and `10054` positively oriented tetrahedra (`0` inverted elements, minimum dihedral `10.04` deg), keeping all bores open and writing `TetMeshMarkers` to ASCII Gmsh 4.1.
 
 <!-- snippet: LightweightPartShowcaseExample.cs#lightweight_part_tet_mesh -->
 ```csharp
@@ -240,7 +240,7 @@ All values below come verbatim from `LightweightPartShowcaseTests.LightweightPar
 | Parametric `SolidBracket` (`ExactMesh`) | `340` tris, `45434.78` mm³ | Closed manifold (`NotCleanReason == ""`) |
 | `InsetCore` & Gyroid `TpmsNetwork` | Clean inset & Gyroid network | Both `NotCleanReason == ""` |
 | `LightweightBracket` (`3.25` mm skin + infill) | `1278` tris, `34523.71` mm³ (`24.01%` vol drop) | Closed manifold (`NotCleanReason == ""`; mass drop assuming uniform density) |
-| Volumetric `MeshTetrahedralization` | `2868` verts, `10063` tets, `10.05` deg min dihedral | `InvertedTets == 0`, valid `Msh41` text |
+| Volumetric `MeshTetrahedralization` | `2866` verts, `10054` tets, `10.04` deg min dihedral | `InvertedTets == 0`, valid `Msh41` text |
 | `QuadRemesher` (`PreserveCreases`) | `780` faces, `660` quads (`84.6%`), `1.051` mm Hausdorff | Exact `751`-vert / `780`-face OBJ & PLY (`0.00` drift) |
 | Certified LOD (`Reducer`) | `774` tris (`-39.4%`) | `NotCleanReason == ""`, `Hausdorff <= 0.1873 <= 0.20` mm (geometric proximity at this tolerance only) |
 | Exact containment (`MeshEnvelope`) | `EnvelopeStatus.Ready`, `0` outside tris | `100%` LOD triangles inside `0.45` mm envelope (geometric check only) |

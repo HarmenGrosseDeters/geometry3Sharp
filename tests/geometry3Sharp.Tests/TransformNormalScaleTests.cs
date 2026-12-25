@@ -27,7 +27,7 @@ namespace geometry3Sharp.Tests
             foreach (var scale in new[] { new Vector3d(2, 1, 1), new Vector3d(0.1, 3, 40), new Vector3d(1, 1, 1), new Vector3d(-2, 1, 3) }) {
                 var mesh = new DMesh3(true);
                 Vector3d[] v = { new Vector3d(0, 0, 0), new Vector3d(1, 0.2, -0.3), new Vector3d(0.1, 1, 0.7) };
-                Vector3d n = (v[1] - v[0]).Cross(v[2] - v[0]).Normalized;
+                Vector3d n = 2 * (v[1] - v[0]).Cross(v[2] - v[0]).Normalized;
                 foreach (Vector3d p in v)
                     mesh.AppendVertex(new NewVertexInfo(p, (Vector3f)n));
                 mesh.AppendTriangle(0, 1, 2);
@@ -36,7 +36,7 @@ namespace geometry3Sharp.Tests
                 Vector3d e0 = (mesh.GetVertex(1) - mesh.GetVertex(0)).Normalized, e1 = (mesh.GetVertex(2) - mesh.GetVertex(0)).Normalized;
                 for (int i = 0; i < 3; ++i) {
                     Vector3d got = mesh.GetVertexNormal(i);
-                    Assert.Equal(1, got.Length, 5);
+                    Assert.Equal(2, got.Length, 5);
                     Assert.True(Math.Abs(got.Dot(e0)) < 1e-5 && Math.Abs(got.Dot(e1)) < 1e-5, "scale " + scale + ": " + got);
                     // on the side of the surface it was on
                     Vector3d side = x.TransformP(v[0] + n) - x.TransformP(v[0]);

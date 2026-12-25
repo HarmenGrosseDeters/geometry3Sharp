@@ -47,7 +47,8 @@ namespace g3
         // needs Initialize() again for this accuracy): the CG tolerance is relative to
         // the right-hand side, which grew with the distance from the coordinate origin (upstream lost about 1e-8 of the
         // UTM coordinates, ie centimetres, docs/ROBUSTNESS_SWEEP.md R2)
-        Vector3d origin = Vector3d.Zero;
+        // (per row: a vertex that no triangle uses has its own position, so that a far one does not coarsen the tolerance of the others)
+        Vector3d[] origin;
 
         // needs to be updated after constraints
         bool need_solve_update;
@@ -128,12 +129,15 @@ namespace g3
             foreach (int vid in Mesh.VertexIndices())
                 if (Mesh.GetVtxEdgeCount(vid) > 0)
                     used.Contain(Mesh.GetVertex(vid));
-            origin = (used.Max.x >= used.Min.x) ? used.Center : Vector3d.Zero;
-            if (origin.IsFinite == false)
-                origin = Vector3d.Zero;
+            Vector3d center = (used.Max.x >= used.Min.x) ? used.Center : Vector3d.Zero;
+            if (center.IsFinite == false)
+                center = Vector3d.Zero;
+            origin = new Vector3d[N];
             for (int i = 0; i < N; ++i) {
                 int vid = ToMeshV[i];
-                Vector3d v = Mesh.GetVertex(vid) - origin;
+                Vector3d v = Mesh.GetVertex(vid);
+                origin[i] = (Mesh.GetVtxEdgeCount(vid) > 0 || v.IsFinite == false) ? center : v;
+                v -= origin[i];
                 Px[i] = v.x; Py[i] = v.y; Pz[i] = v.z;
                 nbr_counts[i] = Mesh.GetVtxEdgeCount(vid);
             }
@@ -217,7 +221,7 @@ namespace g3
                     w = w * w;
 
                 WeightsM.Set(i, i, w);
-                Vector3d pos = constraint.Value.Position - origin;
+                Vector3d pos = constraint.Value.Position - origin[i];
                 Cx[i] = w * pos.x;
                 Cy[i] = w * pos.y;
                 Cz[i] = w * pos.z;
@@ -233,7 +237,7 @@ namespace g3
             // update basic Jacobi preconditioner
             for ( int i = 0; i < N; i++ ) {
                 double diag_value = PackedM[i, i] + WeightsM[i, i];
-                Preconditioner.Set(i, i, 1.0 / diag_value);
+                Preconditioner.Set(i, i, (diag_value == 0) ? 1 : 1.0 / diag_value);    // (0: an unused vertex without a constraint)
             }
 
             need_solve_update = false;
@@ -298,7 +302,7 @@ namespace g3
 
             for ( int i = 0; i < N; ++i ) {
                 int vid = ToMeshV[i];
-                Result[vid] = new Vector3d(Sx[i], Sy[i], Sz[i]) + origin;
+                Result[vid] = new Vector3d(Sx[i], Sy[i], Sz[i]) + origin[i];
             }
 
             // apply post-fixed constraints
@@ -359,7 +363,7 @@ namespace g3
 
             for (int i = 0; i < N; ++i) {
                 int vid = ToMeshV[i];
-                Result[vid] = new Vector3d(X[0][i], X[1][i], X[2][i]) + origin;
+                Result[vid] = new Vector3d(X[0][i], X[1][i], X[2][i]) + origin[i];
             }
 
             // apply post-fixed constraints
