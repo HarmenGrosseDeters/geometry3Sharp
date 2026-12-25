@@ -58,6 +58,10 @@ namespace g3
             if (DistanceSquared >= 0)
                 return DistanceSquared;
 
+            // (input that is not finite sets none of them: not those of an earlier query)
+            LineClosest = TriangleClosest = TriangleBaryCoords = Vector3d.Zero;
+            LineParam = 0;
+
             // Test if line intersects triangle.  If so, the squared distance is zero.
             Vector3d edge0 = triangle.V1 - triangle.V0;
             Vector3d edge1 = triangle.V2 - triangle.V0;
