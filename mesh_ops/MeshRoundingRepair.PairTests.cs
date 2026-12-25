@@ -182,6 +182,7 @@ namespace g3
             // Only active for normal runs with axes enabled (skipExact == false stays the ground-truth reference for
             // CheckOnThisThread; NoSeparatingAxesOnThisThread stays the axes-off reference). near() is untouched so
             // effort / MaxPairTests budgeting on budget-capped runs is unchanged.
+            AxisAlignedBox3d[] aligned = null;
             if (skipExact && useAxes && OutlierBoxPartition.DisableOnThisThread == false && tris.Length >= 2) {
                 var triBoxes = new AxisAlignedBox3d[tris.Length];
                 gParallel.ForRange((tris.Length + TriangleBlock - 1) / TriangleBlock, (b) => {
@@ -196,7 +197,11 @@ namespace g3
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tris.Length, triBoxes, getTri);
                 if (part != null)
                     return intersecting_pairs_all_partitioned(tris, triBoxes, part, getTri, skip);
+                // (#2230 step 2) as in the search with hubs, MeshRepairMetrics and ExactMeshArrangement.self_pairs: long thin
+                // triangles tilted against the axes get boxes in a frame aligned to them, the same pairs
+                aligned = aligned_boxes(tris, triBoxes);
             }
+            TriangleBoxTree searchTree = aligned != null ? new TriangleBoxTree(new List<AxisAlignedBox3d>(aligned)) : tree;
             // The separating axes of every triangle of the tree, once (TriangleSeparatingAxes: a pair that is apart
             // along one of them has no common point, so its pair test would say "not intersecting"): on results with
             // long thin triangles on tilted faces a query has hundreds of box neighbours and none of them intersects
@@ -232,7 +237,7 @@ namespace g3
                     return;
                 List<Index2i> local = null;
                 int apartHere = 0;
-                tree.Query(box(ia), (i) => {
+                searchTree.Query(aligned != null ? aligned[k] : box(ia), (i) => {
                     int tb = tris[i];
                     // (a pair of two triangles that are not skipped once, from the smaller id; one with a skipped
                     // triangle from the other)
