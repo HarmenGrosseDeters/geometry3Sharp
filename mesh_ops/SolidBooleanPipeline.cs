@@ -723,7 +723,7 @@ namespace gs
             /// </summary>
             InconsistentOrientation = 7,
             /// <summary>
-            /// a closed input is inside-out (the winding number in front of a component of it is odd and negative: its solid is
+            /// a closed input is inside-out (the winding number in front of a component of it is negative: its solid is
             /// empty or reversed) and AllowInsideOutInputs is false (Report.InsideOutCells counts the components); Result is null
             /// </summary>
             InsideOutInput = 8,
