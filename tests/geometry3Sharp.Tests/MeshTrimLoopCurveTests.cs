@@ -291,10 +291,10 @@ namespace geometry3Sharp.Tests
         [InlineData(30, 0.06)]
         public void Trim_RoughSurface_HardlyAnyFoldedOrCollapsedTriangles(int edgeVertices, double amplitude)
         {
-            // the bumps count as sharp edges, and with those held, dozens of triangles in these 20 meshes fold or collapse
-            // (with none held: up to 3)
+            // the bumps count as sharp edges, and with those held, dozens of triangles in 20 of these meshes fold or collapse.
+            // With the remesh that is chosen, one in ten meshes keeps one (counted over 300): at most one per four meshes here
             int bad = 0;
-            for (int seed = 0; seed < 20; ++seed) {
+            for (int seed = 0; seed < 60; ++seed) {
                 DMesh3 m = Sphere(edgeVertices);
                 var random = new Random(seed);
                 foreach (int v in m.VertexIndices())
@@ -305,7 +305,7 @@ namespace geometry3Sharp.Tests
                         ++bad;
                 }
             }
-            Assert.InRange(bad, 0, 5);
+            Assert.InRange(bad, 0, 15);
         }
 
         [Theory]
@@ -327,6 +327,26 @@ namespace geometry3Sharp.Tests
                 circle[i] = On(circle[i]);
             Assert.True(new MeshTrimLoop(m, circle, On(Vector3d.AxisZ)).Trim());
             Assert.All(m.TriangleIndices(), t => Assert.True(Quality(m, t) > 0.05));
+        }
+
+        // the nearest triangle of the input, the steep side of a bump, faces the same way as the folded triangle
+        [Theory]
+        [InlineData(16, 0.075, 31)]
+        [InlineData(16, 0.075, 299)]
+        [InlineData(30, 0.04, 80)]
+        [InlineData(30, 0.04, 293)]
+        public void Trim_RoughSphere_NoFoldedTriangle(int edgeVertices, double amplitude, int seed)
+        {
+            DMesh3 m = Sphere(edgeVertices);
+            var random = new Random(seed);
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, m.GetVertex(v) * (1 + amplitude * (random.NextDouble() - 0.5)));
+            var surface = new DMeshAABBTree3(new DMesh3(m), true);
+            DCurve3 circle = Circle(0, 0, Math.Sqrt(0.75), 0.5, 48);
+            for (int i = 0; i < circle.VertexCount; ++i)
+                circle[i] = MeshQueries.TriangleDistance(surface.Mesh, surface.FindNearestTriangle(circle[i]), circle[i]).TriangleClosest;
+            Assert.True(new MeshTrimLoop(m, circle, Vector3d.AxisZ).Trim());
+            Assert.All(m.TriangleIndices(), t => Assert.True(m.GetTriNormal(t).Dot(m.GetTriCentroid(t)) > 0));
         }
 
         [Fact]

@@ -207,12 +207,19 @@ namespace g3
                 mesh.GetTriVertices(tid, ref a, ref b, ref c);
                 Vector3d normal = (b - a).Cross(c - a);
                 double quality = 2 * Math.Sqrt(3) * normal.Length / (a.DistanceSquared(b) + b.DistanceSquared(c) + c.DistanceSquared(a));   // 1: equilateral
-                if (!(quality > 0.05) || normal.Dot(Spatial.Mesh.GetTriNormal(Spatial.FindNearestTriangle((a + b + c) / 3))) < 0)
+                if (!(quality > 0.05) || normal.Dot(surface_normal((a + b + c) / 3)) < 0)
                     ++bad;
                 if (!(quality > 1e-6))
                     ++flat;
             }
             return (flat, bad);
+        }
+
+        // of the triangles around the one nearest to p: one alone can be the steep side of a bump
+        Vector3d surface_normal(Vector3d p)
+        {
+            Index3i t = Spatial.Mesh.GetTriangle(Spatial.FindNearestTriangle(p));
+            return MeshNormals.QuickCompute(Spatial.Mesh, t.a) + MeshNormals.QuickCompute(Spatial.Mesh, t.b) + MeshNormals.QuickCompute(Spatial.Mesh, t.c);
         }
 
         /// <summary>
