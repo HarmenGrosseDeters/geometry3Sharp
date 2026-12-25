@@ -2166,5 +2166,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.75, r.Bevel.MaxHeight, 12);
             Assert.True(Volume(r.Bevel.Mesh) > 0 && Volume(r.Bevel.Mesh) < Volume(r.FullRoof.Mesh));
         }
+
+        [Fact]
+        public void TerrainScatteredTINExample_BuildsGuaranteedErrorTin()
+        {
+            var tin = TerrainScatteredTINExample.Run();
+            Assert.Equal(TerrainScatteredTINStatus.Ok, tin.Status);
+            Assert.True(tin.MaxErrorMet);
+            Assert.True(tin.RawMaxErrorMet);
+            Assert.True(tin.AchievedError <= 0.2 + 1e-12);
+            Assert.NotNull(tin.Result);
+            Assert.True(tin.Result.TriangleCount > 0);
+            Assert.True(tin.Result.CheckValidity(false, FailMode.ReturnOnly));
+        }
     }
 }

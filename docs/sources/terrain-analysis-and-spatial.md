@@ -214,6 +214,18 @@ Delaunay mesher (`QualityMesh2`), with an exact error scan that follows from the
 vertices; elementary). Context only: greedy insertion for terrain TINs (Garland and Heckbert 1995, see above), constrained Delaunay triangulation with breaklines (Chew 1989), and
 the usual GIS distinction between constrained and conforming TINs with breaklines.
 
+## Scattered-point TIN (`TerrainScatteredTIN`, issue #2973)
+
+`mesh_ops/TerrainScatteredTIN.cs`, design in [TERRAIN_SCATTERED_TIN.md](../design/TERRAIN_SCATTERED_TIN.md). No external code read or ported (no Triangle / Triangle.NET, CGAL, GEOS, or proprietary LiDAR tools).
+
+| Part | Source |
+|---|---|
+| Sequential greedy insertion minimizing `L_inf` vertical error on a TIN | M. Garland, P. S. Heckbert, *Fast Polygonal Approximation of Terrains and Height Fields*, CMU-CS-95-181, 1995; P. S. Heckbert, M. Garland, *Survey of Polygonal Surface Simplification Algorithms*, SIGGRAPH '97 course notes, 1997 |
+| Exact 2D convex hull seed (monotone chain with exact `Orient2d`) | A. M. Andrew, *Another efficient algorithm for convex hulls in two dimensions*, Inf. Process. Lett. 9(5), 1979 |
+| Exact incremental Delaunay insertion and Lawson legalization (`DelaunayKernel2`) | A. Bowyer 1981; D. F. Watson 1981; C. L. Lawson 1977 (existing repo kernel, see `docs/sources/meshing-and-repair.md`) |
+| Context: feature-point TINs, minimal roughness, data-dependent triangulations, streaming LiDAR TINs | R. J. Fowler, J. J. Little, SIGGRAPH 1979; S. Rippa, CAGD 7, 1990; N. Dyn, D. Levin, S. Rippa, IMA J. Numer. Anal. 10(1), 1990; M. Isenburg, Y. Liu, J. Shewchuk, J. Snoeyink, ACM TOG 25(3), 2006 (papers only) |
+| Floating-point plane-evaluation rounding guard and exact `BigInteger` boundary check | N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002 (standard model); exact IEEE 754 binary64 decomposition over `BigInteger` (own code) |
+
 ## ALKIS cadastral data (2D mesher benchmark, `benchmarks/Meshing2Benchmark/corpus/alkis_*.py`)
 
 | Item | Source and license |

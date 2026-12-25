@@ -12,6 +12,9 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
 - **Guarantees & limits:**
   - `HeightGrid.BuildMesh` builds the full 2-triangles-per-cell grid TIN.
   - `TerrainGridTin` produces a drastically lighter TIN with a **certified exact vertical error**: the exact maximum distance between the TIN and the grid surface is at most `Epsilon` (reported in `SurfaceError`, including output world-coordinate rounding).
+  - For raw scattered `(x, y, z)` points without grid snapping, `gs.TerrainScatteredTIN` builds an exact 2D Delaunay TIN with a guaranteed vertical height error (`MaxError`) against one representative height per unique `(x, y)` position ([design note](../design/TERRAIN_SCATTERED_TIN.md), [example](../examples/TerrainScatteredTINExample.cs), #2973).
+    - **Exact `(x, y)` duplicates:** when duplicates have different heights, no height field can fit all of them; check `RawMaxErrorMet`, `RawAchievedError`, and `Message`.
+    - **Unfiltered noisy scans:** set `MaxVertices` (no cap by default) or filter ground returns first; `MaxError` below noise inserts up to ~2n triangles and worsens true-surface error.
   - Breaklines (`TerrainBreakline`) are preserved as edge chains using either grid heights or surveyed input `z` heights (`TerrainBreaklineHeights`, `BreaklineError`); no-data cells are omitted.
 - **Height at (x, y) on a TIN:** build a `g3.TriangleQuadtree2d` from its triangles and call `TryGetHeight`; `QueryHeights` returns every surface above the point ([semantics](analysis-and-queries.md#2d-loose-quadtrees-loosequadtree2d--adapters)).
 - **CLI:** `g3cli dgm`, `g3cli dgm_tin` ([g3cli README](../../tools/g3cli/README.md)).
