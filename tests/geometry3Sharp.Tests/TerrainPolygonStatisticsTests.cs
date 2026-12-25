@@ -670,5 +670,48 @@ namespace geometry3Sharp.Tests
                 if (expected[p] > 0) Assert.Equal(expected[p], op.Results[p].Integral, 12);
             }
         }
+
+        [Fact]
+        public void HolesThatShareAPieceOfAnEdgeOnAnAxis_AreRefused()
+        {
+            Polygon2d Split(Polygon2d p)
+            {
+                var ring = new Polygon2d();
+                for (int c = 0; c < 4; ++c)
+                    for (int k = 0; k < 8; ++k)
+                        ring.AppendVertex(p[c] + (k / 8.0) * (p[(c + 1) % 4] - p[c]));
+                return ring;
+            }
+            var r = Run(new TerrainPolygonStatistics(Grid(3, 3, -1, -1, 1, (x, y) => 0), new[] {
+                Polygon(Box(-5, -5, 5, 5), Split(Box(-2, -1, 0, 1)), Split(Box(0, -1, 2, 1))) }), TerrainPolygonStatisticsStatus.PartialFailure);
+            Assert.Equal(PolygonHeightStatisticsStatus.HoleOutsideOrCrossing, r[0].Status);
+        }
+
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void ManyHoles_InAnyOrder_AreCutOut(bool shuffled)
+        {
+            // 144 unit holes: holes are compared with the holes near them only, and their rings are searched as one tree
+            var mesh = Grid(33, 33, 0, 0, 1, (x, y) => x);
+            var holes = new List<Polygon2d>();
+            for (int i = 0; i < 12; ++i)
+                for (int j = 0; j < 12; ++j)
+                    holes.Add(Box(2 + 2.25 * i + 0.25, 2 + 2.25 * j + 0.25, 2 + 2.25 * i + 1.25, 2 + 2.25 * j + 1.25));
+            if (shuffled) {
+                var random = new Random(1);
+                holes = holes.OrderBy(_ => random.Next()).ToList();
+            }
+            var r = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(Box(1, 1, 31, 31), holes.ToArray()) }));
+            Assert.Equal(900 - 144, r[0].CoveredArea, 9);
+            Assert.Equal((900 - 144) * 16.0 + 144 * 16.0 - holes.Sum(h => (h[0].x + h[1].x) / 2), r[0].Integral, 8);
+
+            holes.Add(Box(holes[77][0].x + 0.25, holes[77][0].y + 0.25, holes[77][0].x + 0.5, holes[77][0].y + 0.5));    // a hole in a hole
+            var bad = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(Box(1, 1, 31, 31), holes.ToArray()) }), TerrainPolygonStatisticsStatus.PartialFailure);
+            Assert.Equal("ring 145 is inside ring 78", bad[0].Message);
+
+            holes[144] = Box(40, 40, 41, 41);                   // far from the outer ring and from every hole
+            bad = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(Box(1, 1, 31, 31), holes.ToArray()) }), TerrainPolygonStatisticsStatus.PartialFailure);
+            Assert.Equal("ring 145 is outside the outer ring", bad[0].Message);
+        }
     }
 }

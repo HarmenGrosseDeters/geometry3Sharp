@@ -70,9 +70,20 @@ namespace gs
                 all[r] = new EdgeSet(new List<Edge>(edges), new int[n]);
             }
 
-            // holes: no crossing, no shared piece, inside the outer ring and not inside each other
-            for (int r = 1; r < rings.Length; ++r)
-                for (int q = 0; q < rings.Length; ++q) {
+            // holes: no crossing, no shared piece, inside the outer ring and not inside each other. Two holes whose boxes are apart cannot
+            // do any of this to each other, so each hole is compared with the outer ring and the holes near it
+            var ringBoxes = new AxisAlignedBox2d[rings.Length];
+            for (int r = 0; r < rings.Length; ++r) {
+                ringBoxes[r] = new AxisAlignedBox2d(rings[r][0]);
+                foreach (var v in rings[r])
+                    ringBoxes[r].Contain(v);
+            }
+            var ringTree = new BoxTree(ringBoxes);
+            for (int r = 1; r < rings.Length; ++r) {
+                var others = ringTree.Query(ringBoxes[r].Min.x, ringBoxes[r].Min.y, ringBoxes[r].Max.x, ringBoxes[r].Max.y);
+                if (others[0] != 0)
+                    others.Insert(0, 0);                        // also where it lies wholly outside
+                foreach (int q in others) {
                     if (q == r) continue;
                     foreach (var e in all[r].All)
                         foreach (var f in all[q].Near(e.MinX, e.MinY, e.MaxX, e.MaxY))
@@ -82,6 +93,7 @@ namespace gs
                         return Refuse(result, PolygonHeightStatisticsStatus.HoleOutsideOrCrossing,
                             q == 0 ? "ring " + r + " is outside the outer ring" : "ring " + r + " is inside ring " + q);
                 }
+            }
 
             BigInteger area = areas[0];
             for (int r = 1; r < rings.Length; ++r)
@@ -90,13 +102,14 @@ namespace gs
                 return Refuse(result, PolygonHeightStatisticsStatus.NoArea, "the holes leave no area");
 
             var every = new List<Edge>();
-            var ringOf = new List<int>();
-            foreach (var ring in all) {
-                every.AddRange(ring.All);
-                while (ringOf.Count < every.Count)
-                    ringOf.Add(every.Count);           // one number per ring
+            var ringStarts = new List<int>();
+            foreach (int r in ringTree.Order) {                 // rings that lie close together follow each other
+                int begin = every.Count;
+                every.AddRange(all[r].All);
+                while (ringStarts.Count < every.Count)
+                    ringStarts.Add(begin);
             }
-            var polygon = new PlanPolygon { Edges = new EdgeSet(every, ringOf.ToArray()), TwiceArea = area };
+            var polygon = new PlanPolygon { Edges = new EdgeSet(every, ringStarts.ToArray()), TwiceArea = area };
             polygon.Box = new AxisAlignedBox2d(rings[0][0]);
             foreach (var v in rings[0])
                 polygon.Box.Contain(v);

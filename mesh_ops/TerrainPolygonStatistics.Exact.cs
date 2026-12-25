@@ -191,6 +191,9 @@ namespace gs
             static bool Apart(in AxisAlignedBox2d b, double x0, double y0, double x1, double y1)
                 => b.Min.x > x1 || b.Max.x < x0 || b.Min.y > y1 || b.Max.y < y0;
 
+            /// <summary> the items in the order of the tree: any stretch of it lies close together </summary>
+            public int[] Order { get { return order; } }
+
             /// <summary> the items whose box meets the given one, in ascending order </summary>
             public List<int> Query(double x0, double y0, double x1, double y1)
             {
@@ -219,11 +222,11 @@ namespace gs
         {
             public readonly List<Edge> All;
             readonly BoxTree tree;
-            public readonly Chains Closed;                  // null if the edges are no rings in their order
+            public readonly Chains Closed;                  // null if the edges are no rings, each in its order
 
-            public EdgeSet(List<Edge> edges, int[] ring = null)
+            public EdgeSet(List<Edge> edges, int[] ringStarts = null)
             {
-                if (ring != null) Closed = new Chains(edges, ring);
+                if (ringStarts != null) Closed = new Chains(edges, ringStarts);
                 All = edges;
                 if (edges.Count > 16)                       // a few edges are faster read one by one
                     tree = new BoxTree(edges.ConvertAll(e => new AxisAlignedBox2d(e.MinX, e.MinY, e.MaxX, e.MaxY)).ToArray());
@@ -283,18 +286,19 @@ namespace gs
             return true;
         }
 
-        // Rings in their order, as a tree of halves. The crossings of a ray with a stretch that lies all to the right of its start add up to
-        // (first point below the ray) - (last point below the ray): the points between cancel. So only edges near the start are looked at.
+        // Rings, one after the other, as a tree of halves. Where a stretch of edges lies all to the right of the start of a ray, its crossings
+        // add up to (first point below the ray) - (last point below the ray) for each part of a ring in it: the points between cancel, and a
+        // whole ring adds nothing. So only the two cut ends of the stretch count, and only edges near the start of the ray are looked at.
         sealed class Chains
         {
             readonly List<Edge> edges;
-            readonly int[] ring;                            // of each edge
+            readonly int[] start;                           // of each edge: the first edge of its ring
             readonly AxisAlignedBox2d[] boxes;              // of the ranges, stored at their middle
 
-            public Chains(List<Edge> edges, int[] ring)
+            public Chains(List<Edge> edges, int[] start)
             {
                 this.edges = edges;
-                this.ring = ring;
+                this.start = start;
                 boxes = new AxisAlignedBox2d[edges.Count];
                 Build(0, edges.Count);
             }
@@ -324,8 +328,9 @@ namespace gs
                 double sx = 1e-9 * Math.Abs(m.ApproxX), sy = 1e-9 * Math.Abs(m.ApproxY);
                 if (box.Min.y > m.ApproxY + sy || box.Max.y < m.ApproxY - sy || box.Max.x < m.ApproxX - sx)
                     return;
-                if (box.Min.x > m.ApproxX + sx && ring[from] == ring[to - 1]) {
-                    winding += (Below(edges[from].U, m) ? 1 : 0) - (Below(edges[to - 1].V, m) ? 1 : 0);
+                if (box.Min.x > m.ApproxX + sx) {
+                    winding += (Below(edges[from].U, m) ? 1 : 0) - (Below(edges[start[from]].U, m) ? 1 : 0)
+                             + (Below(edges[start[to - 1]].U, m) ? 1 : 0) - (Below(edges[to - 1].V, m) ? 1 : 0);
                     return;
                 }
                 Wind(from, mid, m, ref winding, ref on);
