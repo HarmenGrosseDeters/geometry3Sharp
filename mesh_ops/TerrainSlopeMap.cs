@@ -388,7 +388,7 @@ namespace gs
             line = K.PointLine(u0, far);
             barDomainSign.Add(ExactPredicates.Orient2d(u0, far, u0 + domainDir));
             // ahead of u0: negative side of the line through u0 and u0 + perp(dir)
-            int ahead = K.PointLine(u0, u0 + new Vector2d(-dir.y, dir.x));
+            int ahead = K.PointLine(u0, u0 + R * new Vector2d(-dir.y, dir.x));
             int nf = fEdge.Count;
             for (int f = 0; f < nf; ++f) {
                 bool anyAhead = false;
