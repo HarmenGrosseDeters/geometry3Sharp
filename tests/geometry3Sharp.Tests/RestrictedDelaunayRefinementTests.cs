@@ -650,10 +650,10 @@ namespace geometry3Sharp.Tests
         }
 
         // the counts of the certificate against the diagram, recounted here; the status is Certified iff all are 0
-        static void AssertCountsMatch(RestrictedDelaunayRefinement rdr)
+        internal static void AssertCountsMatch(RestrictedDelaunayRefinement rdr)
         {
             var rvd = rdr.Diagram;
-            var triples = new HashSet<(int, int, int)>();
+            HashSet<(int, int, int)> triples = new HashSet<(int, int, int)>(), farTriples = new HashSet<(int, int, int)>();
             int farBalls = 0, badEdges = 0, badArcs = 0, badCells = 0, farCells = 0, corner = 0;
             for (int i = 0; i < rvd.SiteCount; ++i) {
                 var cell = rvd.Cell(i);
@@ -667,9 +667,9 @@ namespace geometry3Sharp.Tests
                 badArcs += labels.Count(q => !rvd.IsArc(i, q));
                 foreach (var pc in cell)
                     foreach (var q in pc.V)
-                        if (q.Kind == 3 && q.A > i && triples.Add((i, q.A, q.B))) {
-                            if (rvd.FacetPointCount(i, q.A, q.B) > 1) badEdges++;
-                            if (q.Far) farBalls++;
+                        if (q.Kind == 3 && q.A > i) {
+                            if (triples.Add((i, q.A, q.B)) && rvd.FacetPointCount(i, q.A, q.B) > 1) badEdges++;
+                            if (q.Far && farTriples.Add((i, q.A, q.B))) farBalls++;     // (at any point of the Voronoi edge)
                         }
             }
             Assert.Equal(triples.Count, rdr.RestrictedFacets);
