@@ -6,6 +6,7 @@ using g3;
 namespace geometry3Sharp.Tests
 {
     /// <summary> ForEach over a range of indices takes a few items at once when the range is short (issue 3919) </summary>
+    [Collection("GParallelCallerFirst")]
     public class GParallelRangeChunkTests
     {
         [Fact]
