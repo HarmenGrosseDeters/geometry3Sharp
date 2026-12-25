@@ -38,6 +38,11 @@ namespace geometry3Sharp.Tests
         [InlineData("500000 , 5700000 , 12,5")]
         [InlineData("500000,5700000 12")]
         [InlineData("500000;5700000;1.234,5")]              // (a thousands point)
+        [InlineData("500.000,5;5700000;12")]
+        [InlineData("500000,5700000;12")]
+        [InlineData("500000,5 ,5;12")]
+        [InlineData("500000.5;5700000,1;12")]            // (the point is in the field before)
+        [InlineData("500000, 5700000,12 7")]
         [InlineData("500000.5 ,5700000;12")]
         [InlineData("500000;5700000;;12")]                  // (no height: was the fourth column)
         [InlineData("500000,5700000,,12")]
@@ -70,6 +75,11 @@ namespace geometry3Sharp.Tests
         [InlineData("500000;5700000;12.5,255")]             // (a number with a decimal point has no decimal comma)
         [InlineData("500000.0,5700000.00;12.5")]
         [InlineData("500000.0000,5700000.0 12.5")]
+        [InlineData("500000.000,5700000.000;12.5")]         // (no thousands point after six digits)
+        [InlineData("500000,5700000,12.5,255;128;0")]       // (a number has one decimal comma at most)
+        [InlineData("500000,5700000,12.5;7")]
+        [InlineData("500000,5700000,12.5;")]
+        [InlineData("500000.000,5700000.000,12.500,2024-01-01 10:00")]
         public void Xyz_ClearSeparatorsAreRead_AndFurtherColumnsDoNotMatter(string line)
         {
             HeightGridReadResult r = Xyz(line + "\n500001 5700000 1\n500000 5700001 2\n500001 5700001 3\n");
@@ -160,7 +170,7 @@ namespace geometry3Sharp.Tests
                     for (int i = 0; i < nx; ++i) {
                         // (the first row and column are exact, so that the deviations of the others count)
                         double off = i == 0 || j == 0 ? 0 : 0.0005;
-                        var p = new Vector2d(1000 + i * 1.00005 + off * (2 * rng.NextDouble() - 1), 2000 + j + off * (2 * rng.NextDouble() - 1));
+                        var p = new Vector2d(1000 + i * 1.00007 + off * (2 * rng.NextDouble() - 1), 2000 + j + off * (2 * rng.NextDouble() - 1));
                         pts.Add(p);
                         sb.Append(p.x.ToString("R", CultureInfo.InvariantCulture)).Append(' ').Append(p.y.ToString("R", CultureInfo.InvariantCulture)).Append(" 1\n");
                     }
@@ -172,7 +182,7 @@ namespace geometry3Sharp.Tests
                     Assert.True(Math.Max(ex, ey) <= 1.0001e-3, "run " + run + ", point " + k + ": " + ex + ", " + ey);
                 }
             }
-            Assert.True(common > 20, common + " grids read");
+            Assert.True(common > 20 && common < 80, common + " grids read");
         }
 
         [Fact]

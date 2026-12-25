@@ -73,7 +73,7 @@ A height grid that reads `Ok` can still carry a note in `HeightGridReadResult.Me
 holds a GDAL scale / offset or further pages that are not used.
 
 Heights need a decimal point. In an XYZ file commas or semicolons may separate the columns (`1,2,3`, `1, 2, 3`, `1;2;3`), but a line
-whose comma may be a decimal comma (`1;2;3,5`, `1 2 3,5`) or that has an empty field (`1;2;;4`) fails with `BadLine`. The cells must be
+whose comma may be a decimal comma (`1;2;3,5`, `1 2 3,5`; not `1.5,2.5;3`) or that has an empty field (`1;2;;4`) fails with `BadLine`. The cells must be
 square within `GridTolerance` (0.001 cells) up to the far end of the grid, in XYZ files and in GeoTIFFs; else the status is `NonSquareCells`.
 
 `LasReader` is not registered in `StandardMeshReader` because a mesh drops per-point classification and return metadata.

@@ -91,8 +91,8 @@ namespace g3
     /// throwing on bad input.
     /// <list type="bullet">
     /// <item>XYZ ASCII: one point per line, "x y z" separated by blanks, tabs, commas or semicolons (further columns are
-    /// ignored; empty lines and lines starting with # are skipped). Numbers have a decimal point: a comma beside another separator must be followed by a
-    /// blank ("1, 2, 3"), else it may be a decimal comma ("1;2;3,5") and the line is a BadLine, like one with an empty field ("1;2;;4"). The points need not be sorted. They must lie on
+    /// ignored; empty lines and lines starting with # are skipped). Numbers have a decimal point: a comma beside another separator that has no blank after it
+    /// and no decimal point in the field before it may be a decimal comma ("1;2;3,5", "1.234,5"), and the line is a BadLine, like one with an empty field ("1;2;;4"). The points need not be sorted. They must lie on
     /// one regular square lattice; nodes without a point are NaN (gaps). Otherwise the status says why not.</item>
     /// <item>ESRI ASCII Grid (.asc): the header ncols, nrows, xllcorner | xllcenter, yllcorner | yllcenter, cellsize
     /// (or dx = dy), optional NODATA_value, then nrows rows of ncols values, north row first.</item>
@@ -103,7 +103,7 @@ namespace g3
     /// </summary>
     public static class HeightGridReader
     {
-        static readonly char[] Separators = { ' ', '\t', ',', ';', '\r' }, OtherSeparators = { ' ', '\t', ';', '\r' };
+        static readonly char[] Separators = { ' ', '\t', ',', ';', '\r' };
 
         public static HeightGridReadResult ReadXyzFile(string path, HeightGridReadOptions options = null)
         {
@@ -207,6 +207,12 @@ namespace g3
             if (Math.Abs(dx - dy) > options.GridTolerance * Math.Max(dx, dy))
                 return HeightGridReadResult.Fail(HeightGridStatus.NonSquareCells, "spacing " + dx.ToString("R", CultureInfo.InvariantCulture) + " in x, " + dy.ToString("R", CultureInfo.InvariantCulture) + " in y");
 
+            long nodes = (long)nx * ny;
+            if (nodes > Math.Max(1024L, (long)options.MaxNodesPerPoint * n))
+                return HeightGridReadResult.Fail(HeightGridStatus.TooSparse, n + " points on " + nx + " x " + ny + " nodes");
+            if (nodes > Math.Min(options.MaxNodes, 1L << 27))
+                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, nx + " x " + ny + " nodes exceed MaxNodes " + options.MaxNodes);
+
             // one cell size for both directions: a small difference of the spacings adds up over the grid
             double cell = nx >= ny ? dx : dy, gridX0 = x0, gridY0 = y0;
             double size = 0;        // (the rounding of the largest coordinate is in the spacing too)
@@ -217,12 +223,6 @@ namespace g3
             if (double.IsNaN(cell))
                 return HeightGridReadResult.Fail(HeightGridStatus.NonSquareCells, "spacing " + dx.ToString("R", CultureInfo.InvariantCulture) + " in x, " + dy.ToString("R", CultureInfo.InvariantCulture)
                     + " in y: over " + nx + " x " + ny + " nodes this is more than GridTolerance");
-
-            long nodes = (long)nx * ny;
-            if (nodes > Math.Max(1024L, (long)options.MaxNodesPerPoint * n))
-                return HeightGridReadResult.Fail(HeightGridStatus.TooSparse, n + " points on " + nx + " x " + ny + " nodes");
-            if (nodes > Math.Min(options.MaxNodes, 1L << 27))
-                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, nx + " x " + ny + " nodes exceed MaxNodes " + options.MaxNodes);
 
             double[] zs = new double[nodes];
             for (long k = 0; k < nodes; ++k) zs[k] = double.NaN;
@@ -240,27 +240,34 @@ namespace g3
 
         /// <summary>
         /// null, or what makes the first three fields of a line unclear: a comma that may be a decimal comma, because other separators are there too, no blank follows it
-        /// and the field has no decimal point (1.234,5 can be a number with a thousands point), or an empty field between commas or semicolons, whose place a later column
-        /// would take
+        /// and the field has no decimal point (1.234,5 can be a number with a thousands point, 1234.500,5 cannot), or an empty field between commas or semicolons, whose
+        /// place a later column would take
         /// </summary>
         static string UnclearSeparator(string line)
         {
             line = line.Trim(' ', '\t', '\r');
-            bool others = line.IndexOfAny(OtherSeparators) >= 0;
             bool inField = false, afterSeparator = true;        // (afterSeparator: only blanks since the last comma or semicolon, or since the start)
-            int fields = 0, point = -1;
+            int fields = 0, commas = 0, start = 0, point = -1;  // (commas: fields that are followed by a plain comma)
+            string unclear = null;
             for (int k = 0; k < line.Length && fields < 3; ++k) {
                 char c = line[k];
                 if (Array.IndexOf(Separators, c) < 0) {
-                    if (c == '.' || inField == false)
-                        point = c == '.' ? k : -1;
+                    if (inField == false) {
+                        start = k;
+                        point = -1;
+                    }
+                    if (c == '.')
+                        point = k;
                     inField = true;
                     afterSeparator = false;
                     continue;
                 }
-                if (c == ',' && others && k + 1 < line.Length && Array.IndexOf(Separators, line[k + 1]) < 0
-                    && (inField == false || point < 0 || k - point == 4))
-                    return "has a comma without a blank after it beside other separators (decimal commas?)";
+                if (c == ',' && k + 1 < line.Length && Array.IndexOf(Separators, line[k + 1]) < 0) {
+                    if (inField)
+                        ++commas;
+                    if (inField == false || point < 0 || (k - point == 4 && point - start <= 3))
+                        unclear = "has a comma without a blank after it beside other separators (decimal commas?)";
+                }
                 if (inField)
                     ++fields;
                 if (c == ',' || c == ';') {
@@ -269,8 +276,11 @@ namespace g3
                     afterSeparator = true;
                 }
                 inField = false;
+                // (a number has one decimal comma at most, so with two of them the commas separate)
+                if (fields == 2 && commas == 2)
+                    return null;
             }
-            return null;
+            return unclear;
         }
 
         /// <summary>
