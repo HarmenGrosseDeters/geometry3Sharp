@@ -202,7 +202,7 @@ namespace g3cli
             c.Params.Add(new Param("exact_resolve_max_pieces", ParamType.Integer, "robust: above exact_resolve_max_pairs, try the exact resolve after all if its arrangement has at most this many pieces, eg 2000000 (MeshRobustRepair.ExactResolveMaxPieces; can take minutes and several GB; 0 = not tried)") { Default = 0 });
             c.Params.Add(new Param("safe_rounding", ParamType.Boolean, "robust: the exact resolve repairs the self-intersections and slivers that rounding leaves (MeshRobustRepair.SafeRounding); " +
                 "false: the cleanup collapses slivers and the resolve is repeated") { Default = true });
-            c.Params.Add(new Param("alpha_wrap", ParamType.Boolean, "robust: last resort, alpha wrap the mesh if the solidify fails or is not clean (MeshRobustRepair.AlphaWrapFallback)") { Default = true });
+            c.Params.Add(new Param("alpha_wrap", ParamType.Boolean, "robust: last resort, alpha wrap the mesh if the solidify fails or is not clean (MeshRobustRepair.AlphaWrapFallback), or if the solidify filled a large open space such as an attic (WrapInput)") { Default = true });
             c.Params.Add(new Param("simplify_alpha_wrap", ParamType.Boolean, "robust: simplify the alpha wrap, kept only if clean and certified within half the wrap offset of the unsimplified wrap") { Default = true });
             c.Params.Add(new Param("exact_resolve_rounds", ParamType.Integer, "robust: resolves of the exact stage at most (rounding the new vertices to double can create tiny self-intersections: resolve again), 1..64") { Default = 4 });
             c.Params.Add(new Param("wrap_relative_alpha", ParamType.Number, "robust alpha wrap fallback: alpha = bounding box diagonal / this value, 1..1e6") { Default = 300.0 });
@@ -335,6 +335,7 @@ namespace g3cli
                     AddLosses(o, repair);
                     string lost = LossWarning(repair);
                     if (lost != "") warnings.Add(lost);
+                    if (repair.InputWrapReason != "") warnings.Add(WrapWarning(repair));
                     o["solidify_reason"] = repair.SolidifyReason == "" ? null : repair.SolidifyReason;
                     o["used_alpha_wrap"] = repair.UsedAlphaWrap;
                     o["alpha_wrap_triangles"] = repair.AlphaWrapTriangles;
@@ -471,6 +472,13 @@ namespace g3cli
             o["result_losses"] = losses;
             o["lost_surface_share"] = MeshReport.Num(repair.LostSurfaceShare);
             o["lost_open_surface_share"] = MeshReport.Num(repair.LostOpenSurfaceShare);
+            o["input_wrap_reason"] = repair.InputWrapReason == "" ? null : repair.InputWrapReason;
+        }
+
+        /// <summary> the warning for a result that is a wrap of the file as given (MeshRobustRepair.WrapInput) </summary>
+        internal static string WrapWarning(MeshRobustRepair repair)
+        {
+            return "the result is a solid with some thickness around the surfaces of the file, not its repair: " + repair.InputWrapReason;
         }
 
         /// <summary> the warning for a result that lost surface of the input, "" if none is known </summary>

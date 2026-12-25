@@ -82,7 +82,7 @@ namespace g3.Examples
         }
 
         /// <summary>
-        /// Repair of a file that may be no solid at all but only surfaces, eg a stage set or a scanned terrain (WrapInput, opt-in): such a file becomes a solid
+        /// Repair of a file that may be no solid at all but only surfaces, eg a stage set or a scanned terrain (WrapInput; by default only filled attics and the like are wrapped): such a file becomes a solid
         /// around its surfaces. thickness says about how far it reaches beyond them, 0 for a file that was repaired as a solid.
         /// </summary>
         public static DMesh3 RepairSurfaces(DMesh3 input, out double thickness)

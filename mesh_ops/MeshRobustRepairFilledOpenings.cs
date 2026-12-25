@@ -19,8 +19,8 @@ namespace gs
         internal const double MinWidth = 0.015, MaxDepth = 0.02, MinClearance = 0.0075, NewSurface = 0.002, PatchEdge = 0.005, SamePoint = 1e-6, MinRays = 0.05;
         internal const int Samples = 5000, Directions = 64, MaxAddedTriangles = 600000;
 
-        // the share (0 to 1) of the input's area that counts. NaN if cancelled
-        internal static double Share(DMesh3 given, DMesh3 result, Func<bool> cancelF)
+        // the share (0 to 1) of the input's area that counts. NaN if cancelled. cell: of the grid that made the result (0: none), which ends its new surface up to a cell away from an open edge
+        internal static double Share(DMesh3 given, DMesh3 result, Func<bool> cancelF, double cell = 0)
         {
             AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given);
             double diagonal = box.DiagonalLength;
@@ -68,7 +68,7 @@ namespace gs
             if (Array.TrueForAll(outside, free => free == null))
                 return 0;
             DMeshAABBTree3 edges = open_edges(given, diagonal);
-            var patches = new Patches(result, input, edges, diagonal);
+            var patches = new Patches(result, input, edges, diagonal, cell);
             if (cancelF != null && cancelF())
                 return double.NaN;
             if (patches.AllCloseHoles)
@@ -216,7 +216,7 @@ namespace gs
             readonly int[] patch;               // (of each vertex, -1: not new)
             readonly List<bool> closesHole = new List<bool>();
 
-            internal Patches(DMesh3 result, DMeshAABBTree3 input, DMeshAABBTree3 edges, double diagonal)
+            internal Patches(DMesh3 result, DMeshAABBTree3 input, DMeshAABBTree3 edges, double diagonal, double cell)
             {
                 this.edges = edges;
                 this.diagonal = diagonal;
@@ -231,6 +231,7 @@ namespace gs
                     if (mesh.IsVertex(v))
                         isNew[v] = distance(input, mesh.GetVertex(v), out nearest[v]) > NewSurface * diagonal;
                 });
+                double nearEdge = Math.Max(1.5 * (PatchEdge + NewSurface) * diagonal, cell);
                 var stack = new Stack<int>();
                 for (int first = 0; first < patch.Length; ++first) {
                     if (isNew[first] == false || patch[first] >= 0)
@@ -242,7 +243,7 @@ namespace gs
                         foreach (int w in mesh.VtxVerticesItr(stack.Pop())) {
                             if (isNew[w] == false) {
                                 rim++;
-                                if (at_open_edge(nearest[w], 1.5 * (PatchEdge + NewSurface)))
+                                if (at_open_edge(nearest[w], nearEdge))
                                     atEdges++;
                             } else if (patch[w] < 0) {
                                 patch[w] = id;
@@ -271,7 +272,7 @@ namespace gs
             bool at_open_edge(Vector3d p, double within)
             {
                 double d2;
-                return edges != null && edges.FindNearestTriangle(p, out d2, within * diagonal) != DMesh3.InvalidID;
+                return edges != null && edges.FindNearestTriangle(p, out d2, within) != DMesh3.InvalidID;
             }
 
             // a copy with edges of at most maxEdge (the first MaxAddedTriangles splits: a coarser rest only makes the patches there coarser)

@@ -37,7 +37,8 @@ namespace gs
 
         /// <summary> the share (0 to 1); NaN if the input has no solid on any of the lines </summary>
         /// <param name="winding"> the first two readings: SureWinding asks only for places closed in on nearly all sides, not for those under an open roof </param>
-        internal static double MissingShare(DMesh3 given, DMesh3 reference, DMesh3 wrap, bool parallel = true, int grid = Grid, double winding = Winding)
+        /// <param name="parts"> parts of the reading: a place counts too if the surface of one of them alone closes it in </param>
+        internal static double MissingShare(DMesh3 given, DMesh3 reference, DMesh3 wrap, bool parallel = true, int grid = Grid, double winding = Winding, List<DMesh3> parts = null)
         {
             AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given);
             if (given.TriangleCount == 0 || wrap.TriangleCount == 0 || !(box.Volume > 0))
@@ -45,6 +46,9 @@ namespace gs
             var givenTree = tree(given, box.Center);
             var referenceTree = ReferenceEquals(given, reference) ? givenTree : tree(reference, box.Center);
             var wrapTree = tree(wrap, box.Center);
+            var partTrees = new List<DMeshAABBTree3>();
+            foreach (DMesh3 part in parts ?? new List<DMesh3>())
+                partTrees.Add(tree(part, box.Center));
             var rays = directions();
             int n = grid;
             var kept = new double[3 * n];
@@ -82,15 +86,20 @@ namespace gs
                             continue;
                         Vector3d q = origin;
                         q[axis] += 0.5 * (cuts[c] + cuts[c - 1]);
-                        double w = Math.Abs(givenTree.FastWindingFor(q, winding, NestedWinding));
-                        if (!(w > winding))
+                        double w = Math.Abs(givenTree.FastWindingFor(q, 0.5, winding, NestedWinding));
+                        // (an open sheet beside a body takes from its winding number, and the rays that meet it are odd: the body's own surface closes the place in all the same. Not in a room whose inner walls are a part of their own: there the whole is empty)
+                        DMeshAABBTree3 body = null;
+                        for (int p = 0; w > 0.5 && p < partTrees.Count && body == null; ++p)
+                            if (partTrees[p].Bounds.Contains(q) && Math.Abs(partTrees[p].FastWindingFor(q, winding)) > winding && crossed_oddly(partTrees[p], q, rays))
+                                body = partTrees[p];
+                        if (body == null && !(w > winding))
                             continue;
-                        if (referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingFor(q, winding)) > winding))
+                        if (body == null && referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingFor(q, winding)) > winding))
                             continue;
                         double weight = 1 / (size[axis] / length + size[u] / piece_length(givenTree, q, u, box) + size[v] / piece_length(givenTree, q, v, box));
                         if (wrapTree.FastWindingFor(q, 0.5) > 0.5)
                             kept[i] += weight;
-                        else if (w >= NestedWinding || crossed_oddly(givenTree, q, rays))
+                        else if (body != null || w >= NestedWinding || crossed_oddly(givenTree, q, rays))
                             missing[i] += weight;
                     }
                 }
