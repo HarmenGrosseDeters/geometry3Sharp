@@ -365,9 +365,9 @@ namespace gs
             // (the normals are perpendicular to the end segments, so they run along d where the segments are perpendicular to it; with each normal towards the other end, both end segments then lie on the
             // slope side of the segment between the ends)
             double past0 = d.Dot(u0), past1 = d.Dot(u1);      // how far each limit passes outside the other end (negative: it meets the toe)
-            // (coordinates rounded to millimetres miss by more than eps. Where one limit passes and the other meets the toe, the design has no
-            // other boundary, so a miss up to the tolerance is taken as level; any other pair of limits bounds the slope by itself)
-            if (past0 * past1 < 0) eps = Math.Max(eps, tolerance);
+            // (coordinates rounded to millimetres miss by more than eps. Limits that both pass, or both meet the toe, bound the slope by
+            // themselves. Any other pair, also one with a limit exactly through the other end, does not, so a miss up to the tolerance is taken as level)
+            if (Math.Min(past0, past1) <= eps && Math.Max(past0, past1) >= -eps) eps = Math.Max(eps, tolerance);
             if (Math.Abs(past0) > eps || Math.Abs(past1) > eps) return false;
             Vector2d n0 = sign > 0 ? new Vector2d(-u0.y, u0.x) : new Vector2d(u0.y, -u0.x);
             Vector2d n1 = sign > 0 ? new Vector2d(-u1.y, u1.x) : new Vector2d(u1.y, -u1.x);

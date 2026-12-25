@@ -72,7 +72,7 @@ if (design.Status != TerrainSlopeDesign.Statuses.Success
 | `NotImplemented` | `UnsupportedByMethod` | Varying slope along one segment, non-cut ramp, or unsupported ramp turn |
 | `SlopeViolation`, `CatchLineAccuracyNotReached` | `NotCertified` | Could not certify within `Tolerance` or `RequiredCatchLineAccuracy`; widen `Tolerance` or enable `LocalFrame` at UTM |
 | `Cancelled` | `Cancelled` | `CancelF` returned `true`; no result |
-| `CompositeFailed`, `Failed` | `Internal` | Internal failure (`CompositeFailed` still keeps `SlopeSurface` and `CatchLines`) |
+| `CompositeFailed`, `Failed` | `Internal` | Internal failure (`CompositeFailed` still keeps `SlopeSurface` and `CatchLines`), also a result mesh with a bowtie vertex away from the toes (`LocalFrame` can avoid it at large coordinates) |
 
 ---
 

@@ -194,7 +194,8 @@ namespace gs
             NotHeightField,
             /// <summary>
             /// the composite could not be built (Message): SlopeSurface and CatchLines are kept and complete, Composite and
-            /// SlopeRegion are null
+            /// SlopeRegion are null. Also a result whose region, composite or replacement has a bowtie vertex farther than
+            /// Tolerance from the toes and not in the terrain (in the surface: Failed)
             /// </summary>
             CompositeFailed,
             Cancelled,
@@ -546,6 +547,7 @@ namespace gs
             } finally {
                 Tolerance = givenTolerance;
             }
+            check_outputs();
             if (Status == Statuses.CatchLineAccuracyNotReached) {
                 // (the catch lines are kept, with their uncertainties: they show where the accuracy is not reached)
                 SlopeSurface = null; SlopeRegion = null; Composite = null; Pieces = new List<SlopePiece>();
@@ -574,13 +576,77 @@ namespace gs
             if (Toes != null) {
                 CoordinateRatio = ComputeCoordinateRatio();
                 bool failed = Status == Statuses.SlopeViolation || Status == Statuses.CompositeFailed || Status == Statuses.Failed;
-                if (LocalFrame == false && CoordinateRatio < CoordinateRatioNote && ((Status == Statuses.Success && Attempts > 1) || failed))
+                if (LocalFrame == false && Message.Contains("LocalFrame") == false && CoordinateRatio < CoordinateRatioNote && ((Status == Statuses.Success && Attempts > 1) || failed))
                     Message = (Message.Length > 0 ? Message + "; " : "") + FormattableString.Invariant(
                         $"the coordinates are large against the design (extent / ulp {CoordinateRatio:G3}, below 1e10): {(failed ? "the result could not be certified at this resolution" : Attempts + " attempts were needed")}; LocalFrame = true computes in a local frame near the toes (TERRAIN.md 5.8.1)");
             }
             IsComplete = Status == Statuses.Success;
             StatusKind = kind_of(Status, undercutThroughDesign);
             return Status == Statuses.Success;
+        }
+
+        // (#3896: a mesh with a bowtie vertex away from the toes is never returned as a result: in the surface it is Failed,
+        // in the region, composite or replacement CompositeFailed with the surface kept)
+        void check_outputs()
+        {
+            if (Status != Statuses.Success && Status != Statuses.NoDaylight && Status != Statuses.CompositeFailed)
+                return;
+            string problem = invalid_output(SlopeSurface, "SlopeSurface");
+            if (problem != null) {
+                Status = Statuses.Failed;
+                Message = problem;
+                return;
+            }
+            problem = invalid_output(SlopeRegion, "SlopeRegion") ?? invalid_output(Composite, "Composite") ?? invalid_output(Replacement, "Replacement");
+            if (problem == null)
+                return;
+            Status = Statuses.CompositeFailed;
+            Message = "composite: " + problem;
+            SlopeRegion = null; Composite = null; Replacement = null; ReplacedTerrainTriangles = new List<int>(); CompositeTerrainVertices = null; TerrainCompositeVertices = null;
+        }
+
+        // null if m has no bowtie vertex away from the toes (DMesh3 refuses the other non-manifold cases itself; linear,
+        // about 3 % of Compute). Bowtie vertices that the given terrain already has are not the design's
+        internal string invalid_output(DMesh3 m, string name)
+        {
+            if (m == null)
+                return null;
+            HashSet<Vector3d> given = null;
+            string at = null;
+            int count = 0;
+            foreach (int v in m.VertexIndices()) {
+                if (m.IsBowtieVertex(v) == false)
+                    continue;
+                Vector3d p = m.GetVertex(v);
+                if (on_toe(p.xy))
+                    continue;
+                if (given == null) {
+                    given = new HashSet<Vector3d>();
+                    if (Terrain != null)
+                        foreach (int tv in Terrain.VertexIndices())
+                            if (Terrain.IsBowtieVertex(tv)) given.Add(Terrain.GetVertex(tv));
+                }
+                if (given.Contains(p))
+                    continue;
+                if (count++ == 0)
+                    at = FormattableString.Invariant($"({p.x + UsedOrigin.x:R}, {p.y + UsedOrigin.y:R}, {p.z:R})");
+            }
+            if (count == 0)
+                return null;
+            return FormattableString.Invariant($"{name} is not a valid mesh: {count} bowtie vertex(es), the first at {at}") +
+                (LocalFrame ? "" : "; LocalFrame = true computes in a local frame near the toes and can avoid this (TERRAIN.md 5.8.1)");
+        }
+
+        // where a toe meets the terrain, parts of a mesh may touch in a point; a bowtie within Tolerance of a toe (XY) is that
+        bool on_toe(Vector2d p)
+        {
+            foreach (SlopeToe t in Toes) {
+                int n = t.Points.Count;
+                for (int i = 0; i < (t.Closed ? n : n - 1); ++i)
+                    if (new Segment2d(t.Points[i].xy, t.Points[(i + 1) % n].xy).DistanceSquared(p) <= UsedTolerance * UsedTolerance)
+                        return true;
+            }
+            return false;
         }
 
         Statuses fail(Statuses s, string message)

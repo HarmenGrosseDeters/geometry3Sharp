@@ -128,6 +128,16 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // one arm square to the opening, the other a millimetre off, either way
+        [Theory]
+        [InlineData(8, 16.001)] [InlineData(8, 15.999)] [InlineData(8.001, 16)] [InlineData(7.999, 16)]
+        public void OneArmAMillimetreOff_IsBuilt(double left, double right)
+        {
+            var d = Design(Similarity.Identity, new double[] { left, 16, 8, 10, 16, 10, right, 16 });
+            Assert.True(d.Status == TerrainSlopeDesign.Statuses.Success, d.Status + " " + d.Message);
+            Assert.InRange(d.CutVolume, LevelCut - 0.02, LevelCut + 0.02);
+        }
+
         // arms that open a little: each limit passes the other end, so they bound the slope themselves and are not
         // replaced by the segment between the ends, however small the miss
         [Fact]
