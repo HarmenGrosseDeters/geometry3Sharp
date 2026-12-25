@@ -36,7 +36,8 @@ namespace g3
 
         /// <summary>
         /// Solve the normal equations (L^T L + W^2) x = W^2 p of the least-squares problem (default). Appendix C from
-        /// http://sites.fas.harvard.edu/~cs277/papers/deformation_survey.pdf . Must be set before Initialize().
+        /// http://sites.fas.harvard.edu/~cs277/papers/deformation_survey.pdf . Counts when Initialize() runs (the first
+        /// solve calls it): the matrix is built for one of the two forms.
         /// </summary>
         public bool UseSoftConstraintNormalEquations = true;
 

@@ -151,6 +151,28 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Smoother_NormalEquations_CountAtInitialize()
+        {
+            foreach (bool normal in new[] { true, false }) {
+                DMesh3 m = Sheet(4, Wavy);
+                Vector3d[] changed = new Vector3d[m.MaxVertexID], expected = new Vector3d[m.MaxVertexID];
+                var smoother = new LaplacianMeshSmoother(m) { UseSoftConstraintNormalEquations = normal };
+                var never = new LaplacianMeshSmoother(m) { UseSoftConstraintNormalEquations = normal };
+                foreach (int v in m.VertexIndices())
+                    if (m.IsBoundaryVertex(v)) { smoother.SetConstraint(v, m.GetVertex(v), 10); never.SetConstraint(v, m.GetVertex(v), 10); }
+                Assert.True(smoother.Solve(changed));
+                smoother.UseSoftConstraintNormalEquations = !normal;
+                smoother.SetConstraint(12, new Vector3d(2, 2, 5), 3); never.SetConstraint(12, new Vector3d(2, 2, 5), 3);
+                Assert.True(smoother.Solve(changed) && never.Solve(expected));
+                Assert.Equal(expected, changed);
+                // the next Initialize takes the new value
+                smoother.Initialize();
+                Assert.True(smoother.Solve(changed));
+                Assert.True(changed[12].Distance(expected[12]) > 0.1);
+            }
+        }
+
+        [Fact]
         public void LaterSolves_StartFromTheShapeAtInitialize()
         {
             foreach (bool rhs in new[] { false, true }) {
@@ -269,7 +291,8 @@ namespace geometry3Sharp.Tests
         public void RegionSmooth_InteriorWeight_HoldsTheLoopsToo()
         {
             // The minimum has no more energy than the input p, so with the weight W on every vertex none moves further than |L p| / W: here one
-            // vertex of height 1 and valence 6 among neighbours of valence 6, |L p|^2 = (6 / sqrt(12))^2 + 6 / 12 = 3.5
+            // vertex of height 1 and valence 6 among neighbours of valence 6. For the heights alone (the three axes are solved one by one)
+            // |L p|^2 = (6 / sqrt(12))^2 + 6 / 12 = 3.5
             double last = 1;
             foreach (double weight in new[] { 0.5, 5, 100 }) {
                 DMesh3 m = Sheet(8, (i, j) => (i == 3 && j == 4) ? 1 : 0);
@@ -278,6 +301,19 @@ namespace geometry3Sharp.Tests
                 Assert.True(moved <= Math.Sqrt(3.5) / weight + 1e-6, $"weight {weight}: moved by {moved}");
                 Assert.True(moved < last, $"weight {weight}: moved by {moved}, a smaller weight by {last}");
                 last = moved;
+            }
+        }
+
+        [Fact]
+        public void RegionSmooth_InteriorWeight_NegativeOrNaN_CountsAsNone()
+        {
+            DMesh3 none = Sheet(10, Wavy);
+            int[] region = Middle(none, 2, 8);
+            Assert.True(LaplacianMeshSmoother.TryRegionSmooth(none, region, 2, 0, false, 10, 0));
+            foreach (double weight in new[] { -5, double.NaN }) {
+                DMesh3 m = Sheet(10, Wavy);
+                Assert.True(LaplacianMeshSmoother.TryRegionSmooth(m, region, 2, 0, false, 10, weight));
+                Assert.Equal(none.Vertices().ToArray(), m.Vertices().ToArray());
             }
         }
 

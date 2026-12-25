@@ -6,7 +6,9 @@ namespace g3
     /// <summary>
     /// The system behind <see cref="LaplacianMeshSmoother"/>, <see cref="LaplacianMeshDeformer"/> and <see cref="LaplacianCurveDeformer"/>:
     /// positions x that minimize |L (x - p)|^2 (deformers) or |L x|^2 (smoother) plus the sum of (w_i |x_i - c_i|)^2 over the constrained
-    /// vertices. L is a symmetric graph Laplacian, p are the positions at Initialize(). The three classes only build L and choose the vertices.
+    /// vertices. L is a symmetric graph Laplacian, p are the positions at Initialize(). These are the normal equations (L^2 + W^2) x = L^2 p + W^2 c;
+    /// with normalEquations = false it solves (L + W) x = L p + W c instead. (For the smoother without the term with p.)
+    /// The three classes pass their mesh or curve and their options on; L is built here.
     /// </summary>
     internal class LaplacianConstraintSystem
     {
@@ -36,6 +38,7 @@ namespace g3
         // follow the constraints
         DiagonalMatrix WeightsM, Preconditioner;
         double[][] B;
+        double[][] X;           // solution of the last solve (kept to save the allocation)
 
 
         public bool IsInitialized { get { return PackedM != null; } }
@@ -167,6 +170,7 @@ namespace g3
             WeightsM = new DiagonalMatrix(N);
             Preconditioner = new DiagonalMatrix(N);
             B = BufferUtil.AllocNxM(3, N);
+            X = BufferUtil.AllocNxM(3, N);
 
             need_solve_update = true;
             update_for_solve();
@@ -211,7 +215,7 @@ namespace g3
         public bool SolveMultipleCG(Vector3d[] result, bool[] solveAxis)
         {
             update_for_solve();
-            double[][] X = BufferUtil.InitNxM(3, N, P);
+            start_values();
 
             Action<double[], double[]> multiply = (x, b) => {
                 PackedM.Multiply_Parallel(x, b);
@@ -240,7 +244,7 @@ namespace g3
                                                              left.ConvertAll((s) => { return s.X; }).ToArray()) == false)
                 return false;
 
-            write_result(X, result);
+            write_result(result);
             return true;
         }
 
@@ -249,7 +253,7 @@ namespace g3
         public bool SolveMultipleRHS(Vector3d[] result)
         {
             update_for_solve();
-            double[][] X = BufferUtil.InitNxM(3, N, P);
+            start_values();
 
             var solver = new SparseSymmetricCGMultipleRHS() {
                 B = B, X = X, UseXAsInitialGuess = true,
@@ -266,12 +270,19 @@ namespace g3
             if (ok == false && solver.Iterations >= solver.MaxIterations)
                 ok = LaplacianDirectSolve.Solve(PackedM, WeightsM.D, B, X);
             if (ok)
-                write_result(X, result);
+                write_result(result);
             return ok;
         }
 
 
-        void write_result(double[][] X, Vector3d[] result)
+        void start_values()
+        {
+            for (int k = 0; k < 3; ++k)
+                Array.Copy(P[k], X[k], N);
+        }
+
+
+        void write_result(Vector3d[] result)
         {
             for (int i = 0; i < N; ++i)
                 result[vertex_of_row[i]] = new Vector3d(X[0][i], X[1][i], X[2][i]) + origin[i];
