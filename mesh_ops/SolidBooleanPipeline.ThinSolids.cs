@@ -16,6 +16,7 @@ namespace gs
             if (PreserveTriangleGroups)
                 Result.EnableTriangleGroups(0);
             ResultProvenance = TrackFaceProvenance ? new TriangleProvenance[0] : null;
+            Sources = TrackSources ? new SourceMap.Builder(0).Build(0) : null;
             Status = PipelineStatus.Success;
             BooleanStatus = ExactMeshBoolean.BooleanStatus.NotComputed;
             Report.StopReason = SolidBooleanStopReason.EmptyResult;

@@ -712,6 +712,8 @@ namespace g3
         public TriangleProvenance[] ResultProvenance { get; private set; }
         // (for SolidBooleanPipeline's OnlyThinComponents path: provenance of Rounding.Mesh even when StrictRounding cleared Result/ResultProvenance)
         internal TriangleProvenance[] RoundingProvenance;
+        // Sources of the rounding's mesh, also when Compute() then fails with RoundingNotClean (SolidBooleanPipeline keeps such a mesh)
+        internal SourceMap RoundingSources;
         /// <summary>
         /// per input mesh: winding numbers exact (closed mesh, after flipped triangles are reoriented) or generalized
         /// (open mesh)
@@ -1283,6 +1285,7 @@ namespace g3
             ResultProvenance = null;
             Sources = null;
             RoundingProvenance = null;
+            RoundingSources = null;
             currentPrepared = null;
             exactResult = null;
             // (the meshes or the operation may have changed since the last call)
@@ -1779,8 +1782,10 @@ namespace g3
                 } else if (PreserveTriangleGroups) {
                     rederive_groups(beforeTris, beforeVerts, beforeGroup);
                 }
-                if (beforeSources != null)
+                if (beforeSources != null) {
                     Sources = sources_after_rounding(prepared, beforeSources);
+                    RoundingSources = Sources;
+                }
                 if (StrictRounding && Rounding.IsClean == false && AcceptThinRemovedThickness > 0 && Rounding.OnlyThinRemovedBlocks(AcceptThinRemovedThickness, out double acceptedVolume)) {
                     roundingAcceptedThin = true;
                     AcceptedRemovedVolume = acceptedVolume;

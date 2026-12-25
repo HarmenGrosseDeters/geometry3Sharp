@@ -14,6 +14,7 @@ namespace gs
         {
             Result = null;
             ResultProvenance = null;
+            Sources = null;
             Error = null;
             Status = PipelineStatus.NotComputed;
             BooleanStatus = ExactMeshBoolean.BooleanStatus.NotComputed;
@@ -414,6 +415,8 @@ namespace gs
                 && !(PreserveTriangleGroups && hasGroupBoundaries(mesh))
                 && (TargetTriangleCount > 0 || TargetFraction > 0 || MinEdgeLength > 0 || MaxQuadricError > 0))
                 spare = new DMesh3(mesh);      // (not compacted: the same ids as the mesh of the first reduction, so the second reduction is the one of On)
+            // (the mesh as the boolean left it: what the edits below changed is judged against it)
+            SourceSnapshot beforeEdits = TrackSources ? snapshotEdits(mesh) : null;
             clock.Restart();
             bool editedBeforeReduction = BeforeReduction != null;
             if (BeforeReduction != null)
@@ -423,6 +426,7 @@ namespace gs
             if (Cancellation.IsCancellationRequested)
                 return fail(PipelineStatus.Cancelled, "cancelled", total);
             DMesh3 result = new DMesh3(mesh, true);
+            DMesh3 reducedFrom = mesh;      // (result is its compact copy)
             TriangleProvenance[] opProv = thinOnly ? op.RoundingProvenance : op.ResultProvenance;
             if (TrackFaceProvenance && Report.StopReason == SolidBooleanStopReason.NotReduced && opProv != null) {
                 HashSet<int> repairedSet = null;
@@ -479,6 +483,7 @@ namespace gs
                 if ((check2.NotCleanReason.Length == 0 || check2.NotCleanReason == Report.NotCleanReason)
                     && (paired.TriangleCount < result.TriangleCount || (paired.TriangleCount == result.TriangleCount && check2.ContactsResult < Report.ContactsResult))) {
                     result = paired;
+                    reducedFrom = spare;
                     Report.PairPassKept = true;
                     Report.ResultTriangles = paired.TriangleCount;
                     FinalCheck(paired, check2);
@@ -504,6 +509,10 @@ namespace gs
                 Report.ReducedEulerCharacteristic = reducedTopo.Euler;
                 topoMeasureMs += topoClock.ElapsedMilliseconds;
             }
+
+            if (TrackSources)
+                // (a batched union's op is its last merge, whose inputs are results, not Inputs)
+                Sources = pipelineSources(batchedRun ? null : thinOnly ? op.RoundingSources : op.Sources, used, active, beforeEdits, reducedFrom, result);
 
             Result = result;
             Status = PipelineStatus.Success;
