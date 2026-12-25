@@ -92,11 +92,11 @@ namespace geometry3Sharp.Tests
                 DMesh3 surface = Invariance.Transformed(FailingSoup(rnd, 5 + 8 * round, 3 * round), s);
                 Func<bool, bool, Tuple<double, int, long>> run = (leaveOut, parallel) => {
                     try {
-                        MeshOffset.StopFailed = leaveOut;
+                        MeshOffset.TightenAll = !leaveOut;
                         MeshOffset.BandEvaluationsForTests = 0;
                         double dev = MeshOffset.band_deviation(input, tree, surface, 0.1 * s.Scale, 0.05 * s.Scale, 5, parallel, out int unc, null, 0, null, null);
                         return Tuple.Create(dev, unc, MeshOffset.BandEvaluationsForTests);
-                    } finally { MeshOffset.StopFailed = true; }
+                    } finally { MeshOffset.TightenAll = false; }
                 };
                 var want = run(false, false);
                 Assert.Equal(surface.TriangleCount, want.Item2);
@@ -110,6 +110,43 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(limited >= 10, $"{limited} above the limit");
             Assert.True(less < 0.5 * all, $"{less} of {all} evaluations");
+        }
+
+        // (#3201, from the review) a long thin plate, whose faces are needles: the computed bound of a part can be far above that of the part it lies in. What is left out must not
+        // depend on the triangles tightened before: their number is that of the batch, so of the cores
+        [Fact]
+        public void Tightening_OverNeedles_SerialEqualsParallel()
+        {
+            DMesh3 input = DegenerateFamilies.Box(Vector3d.Zero, new Vector3d(200, 0.001, 1)), surface = new DMesh3();
+            foreach (var v in new[] { new Vector3d(99.035, -0.0069177, 1.0049), new Vector3d(99.033, -0.0046596, 1.0048), new Vector3d(99.061, 0.0066698, 1.0039),
+                    new Vector3d(184.81, 0.0020711, 1.0044), new Vector3d(184.81, -0.00055468, 1.0046), new Vector3d(184.81, 0.0024981, 1.0045) })
+                surface.AppendVertex(v);
+            surface.AppendTriangle(0, 1, 2);
+            surface.AppendTriangle(3, 4, 5);
+            var tree = new DMeshAABBTree3(input, true);
+            double serial = MeshOffset.band_deviation(input, tree, surface, 0.0044673, 5.766E-05, 2, false, out _), parallel = MeshOffset.band_deviation(input, tree, surface, 0.0044673, 5.766E-05, 2, true, out _);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(serial), BitConverter.DoubleToInt64Bits(parallel));
+        }
+
+        // an open input: the sign can jump inside a part, so its bound says nothing about its own parts, and all of the tightening is done
+        [Fact]
+        public void Tightening_OfAnOpenInput_LeavesNothingOut()
+        {
+            var surface = new DMesh3();
+            surface.AppendTriangle(surface.AppendVertex(new Vector3d(0.82, 0.15, 0.04)), surface.AppendVertex(new Vector3d(-0.04, 0.25, 0.02)), surface.AppendVertex(new Vector3d(0.61, 0.95, -0.13)));
+            for (int i = 0; i < 67; ++i)        // (more failing triangles than the limit)
+                surface.AppendTriangle(surface.AppendVertex(new Vector3d(0.57, 0.7, 0.75)), surface.AppendVertex(new Vector3d(1.18, 0.94, 0.94)), surface.AppendVertex(new Vector3d(0.72, 0.22, 0.68)));
+            for (int face = 0; face < 12; ++face) {
+                DMesh3 input = new TrivialBox3Generator { Box = new Box3d(0.5 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
+                input.RemoveTriangle(face);
+                var tree = new DMeshAABBTree3(input, true);
+                double got = MeshOffset.band_deviation(input, tree, surface, -0.19, 0.22, 2, false, out _), want;
+                try {
+                    MeshOffset.TightenAll = true;
+                    want = MeshOffset.band_deviation(input, tree, surface, -0.19, 0.22, 2, false, out _);
+                } finally { MeshOffset.TightenAll = false; }
+                Assert.Equal(BitConverter.DoubleToInt64Bits(want), BitConverter.DoubleToInt64Bits(got));
+            }
         }
 
         // #3147: a part of a failing triangle whose bound is not above that of a part that failed already is not split. Every number stays, for less work
@@ -203,9 +240,9 @@ namespace geometry3Sharp.Tests
                 double dev;
                 int unc;
                 try {
-                    MeshOffset.StopFailed = false;      // (all of the tightening: many questions per block)
+                    MeshOffset.TightenAll = true;      // (all of the tightening: many questions per block)
                     got = Certify(input, tree, surface, 0.3, 0.1, false, block, out dev, out unc);
-                } finally { MeshOffset.StopFailed = true; }
+                } finally { MeshOffset.TightenAll = false; }
                 double share = MeshOffset.NearbyAnswersForTests / (double)MeshOffset.BandEvaluationsForTests;
                 Assert.True(block == 4 ? share < 0.05 : share > 0.2, $"block {block}: {share}");
                 Assert.Equal(BitConverter.DoubleToInt64Bits(wantDev), BitConverter.DoubleToInt64Bits(dev));

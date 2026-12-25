@@ -1256,8 +1256,10 @@ namespace gs
 
         // the edge of a block of NearbyTriangles, in mean edges of the surface (its size changes the time only, not the result). (tests) 0: the tree alone
         internal static double NearbyBlockEdges = 4;
-        // (tests) false: a failing triangle is split to the end all the same, and tightened in parts that cannot matter (the time only, not the result)
+        // (tests) false: a failing triangle is split to the end all the same (the time only, not the result)
         internal static bool StopFailed = true;
+        // (tests) true: the tightening of BandDeviation leaves nothing out
+        internal static bool TightenAll = false;
         // (tests) false: never the bounds of DMeshAABBTree3.UseDirectionBoundsIfTheyPay (they change the time only; the certificate's bounds can differ slightly on
         // extremely thin needles, and stay valid)
         internal bool ThinTriangleBounds = true;
@@ -1424,6 +1426,10 @@ namespace gs
             if (order.Count > cap && dev[order[cap]] >= dev[order[0]]) cap = 0;
             int batch = parallel ? Math.Max(8, 4 * Environment.ProcessorCount) : 1;
             double tight = 0, unprocessed = 0;
+            // the bound of the first triangle beyond the cap enters the maximum anyway: a sub-triangle with a bound up to it is not split, its own bound is proven too. (Over needles, or
+            // far from the origin, the computed bound of a part can be above that of the part it lies in: there the number is the lower one. On an open input the sign can jump inside a
+            // part, so nothing is left out. The bounds tightened so far are not used: how many there are depends on the size of the batches, so on the number of cores)
+            double floor = (!TightenAll && closed && cap < order.Count) ? dev[order[cap]] : double.NegativeInfinity;
             int pos = 0;
             while (pos < order.Count) {
                 if (dev[order[pos]] <= tight) break;
@@ -1431,9 +1437,6 @@ namespace gs
                 int n = Math.Min(batch, Math.Min(order.Count - pos, cap - pos));
                 double[] t = new double[n];
                 int start = pos;
-                // what enters the maximum anyway: the bounds of the certified triangles, of the first one beyond the cap, and those tightened so far. Splitting a sub-triangle
-                // with a bound below them changes nothing (a thousandth less: a part's computed bound can be slightly above that of the part it lies in)
-                double floor = StopFailed ? 0.999 * Math.Max(Math.Max(nonBad, tight), (cap < order.Count) ? dev[order[cap]] : 0) : double.NegativeInfinity;
                 Action<int, BandQueryState> tightenOne = (k, st) => {
                     st.Floor = floor;
                     int ti = order[start + k];
