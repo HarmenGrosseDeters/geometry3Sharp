@@ -253,6 +253,50 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SheetsAroundAnEdgeAreJoinedLikeBrackets()
+        {
+            // up to 12 sheets around the z axis, each running up or down there. From below (the solid is on the side the angle comes from) a sheet that runs up
+            // closes what the last open one that runs down has opened, also past those joined already
+            int deepest = 0;
+            for (int seed = 0; seed < 2000; ++seed) {
+                var random = new Random(seed);
+                int n = 3 + random.Next(10);
+                double[] angle = Enumerable.Range(0, n).Select(_ => 2 * Math.PI * random.NextDouble()).ToArray();
+                bool[] up = Enumerable.Range(0, n).Select(_ => random.Next(2) == 0).ToArray();
+
+                var corners = new NTMesh3();
+                int u = corners.AppendVertex(Vector3d.Zero), v = corners.AppendVertex(Vector3d.AxisZ);
+                var tris = new List<Index3i>();
+                for (int i = 0; i < n; ++i) {
+                    double r = 0.5 + random.NextDouble();
+                    int w = corners.AppendVertex(new Vector3d(r * Math.Cos(angle[i]), r * Math.Sin(angle[i]), random.NextDouble()));
+                    tris.Add(up[i] ? new Index3i(u, v, w) : new Index3i(v, u, w));
+                }
+
+                int[] order = Enumerable.Range(0, n).OrderBy(i => angle[i]).ToArray();
+                var expected = new SortedSet<(int, int)>();
+                var open = new Stack<int>();
+                var closed = new HashSet<int>();
+                for (int k = 0; k < 2 * n; ++k) {
+                    int i = order[k % n];
+                    if (!up[i]) {
+                        if (k < n) open.Push(i);
+                    } else if (open.Count > 0 && closed.Add(i)) {
+                        deepest = Math.Max(deepest, open.Count);
+                        expected.Add((i, open.Pop()));
+                    }
+                }
+
+                var pairs = new List<Index2i>();
+                int[] slots = Enumerable.Range(0, 3 * n).ToArray();
+                ExactMeshPartition.pair_nonmanifold_rounded_edge(corners, tris, Enumerable.Range(0, n).ToList(), u, v, slots, pairs, false);
+                Assert.Equal(expected, new SortedSet<(int, int)>(pairs.Select(p => (p.a, p.b))));
+                Assert.Equal(expected.Count, pairs.Count);
+            }
+            Assert.True(deepest > 4);
+        }
+
+        [Fact]
         public void RandomOpenTriangleListsGiveValidMeshes()
         {
             // random triangles on a few corners: many edges where sheets end beside others that go on. In the last three two sheets end at one edge and only
