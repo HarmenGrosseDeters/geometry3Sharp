@@ -188,6 +188,49 @@ namespace geometry3Sharp.Tests
         [InlineData(149)]
         public void RoughGroundAroundTheToe(int seed) => Computes(Rough(seed));
 
+        // a FanTolerance named by the refused first run does not stay on the result of the second one (the next round of
+        // RequiredCatchLineAccuracy took it for its own and ended in an internal error)
+        [Fact]
+        public void ToeBand_NoFanToleranceLeft()
+        {
+            var d = Basin(ToeZ, TerrainSlopeDesign.Directions.Cut, Similarity.Identity);
+            d.RequiredCatchLineAccuracy = 0.03;
+            Assert.False(d.Compute());
+            Assert.True(d.Status == TerrainSlopeDesign.Statuses.CatchLineAccuracyNotReached, d.Status + " " + d.Message);
+        }
+
+        // a plane that rises across the toe, 1:2: refused also with the toe band, and everything reported is that of the
+        // first run (the cut volume differed: 0.239362183 for 0.239362079, beside the first run's Volume)
+        [Fact]
+        public void MixedStillRefused_ReportsTheFirstRun()
+        {
+            Func<bool, TerrainSlopeDesign> run = (without) => {
+                const int n = 41;
+                var terrain = new DMesh3();
+                for (int j = 0; j < n; ++j)
+                    for (int i = 0; i < n; ++i) terrain.AppendVertex(new Vector3d(i, j, ToeZ + (i - 30) * 0.05));
+                for (int j = 0; j < n - 1; ++j)
+                    for (int i = 0; i < n - 1; ++i) {
+                        int v = j * n + i;
+                        bool up = ((i + j) & 1) == 0;
+                        terrain.AppendTriangle(v, v + 1, up ? v + n + 1 : v + n);
+                        terrain.AppendTriangle(up ? v : v + 1, v + n + 1, v + n);
+                    }
+                var d = new TerrainSlopeDesign() {
+                    Toes = { SlopeToe.Constant(new List<Vector3d>() { new Vector3d(9, 29, ToeZ), new Vector3d(17, 29, ToeZ), new Vector3d(22, 34, ToeZ), new Vector3d(28, 28, ToeZ), new Vector3d(36, 34, ToeZ) },
+                                               false, SlopeToe.Sides.Right, SlopeSpec.Ratio(2)) },
+                    Terrain = terrain, Direction = TerrainSlopeDesign.Directions.Auto, Tolerance = 0.01, BuildComposite = true, DisableToeBand = without
+                };
+                Assert.False(d.Compute());
+                Assert.Equal(TerrainSlopeDesign.Statuses.CompositeFailed, d.Status);
+                return d;
+            };
+            TerrainSlopeDesign a = run(true), b = run(false);
+            Assert.Equal((a.Volume, a.PlanArea, a.CutVolume, a.FillVolume, a.CutArea, a.FillArea), (b.Volume, b.PlanArea, b.CutVolume, b.FillVolume, b.CutArea, b.FillArea));
+            Assert.Equal((a.UsedSlopeMargin, a.UsedToeLowering, a.UsedMinFeatureSize, a.MaxSlopeRatio), (b.UsedSlopeMargin, b.UsedToeLowering, b.UsedMinFeatureSize, b.MaxSlopeRatio));
+            Assert.Equal(a.CatchLineBandSlack, b.CatchLineBandSlack);
+        }
+
         // (that the cases above reach the second run)
         [Fact]
         public void WithoutTheToeBand_Refused()

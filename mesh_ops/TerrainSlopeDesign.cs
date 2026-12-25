@@ -710,6 +710,7 @@ namespace gs
             if (ForceToeBand || DisableToeBand) return fail(st, message);
             var problems = ProblemTriangles;
             var results = keep_results();
+            var kept = new Diagnostics(this);
             var runs = new[] { AutoCut, AutoFill };
             ForceToeBand = true;
             ProblemTriangles = new List<int>(); Message = "";
@@ -718,6 +719,7 @@ namespace gs
             finally { ForceToeBand = false; }
             if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
             results();
+            kept.Restore(this);
             ProblemTriangles = problems; AutoCut = runs[0]; AutoFill = runs[1];
             return fail(st, message);
         }
@@ -1252,6 +1254,7 @@ namespace gs
             var results = keep_results();
             double refused = lastRefusedBound;
             useToeBand = true;
+            FanTolerance = 0;
             Message = ""; ProblemTriangles = new List<int>(); AttemptProblemAltitudes = new List<List<double>>();
             Statuses again = attempts_modes(pieces, toePts, H, fill);
             if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
@@ -1277,7 +1280,11 @@ namespace gs
             var inPieces = lastPieces; var pcs = Pieces; double v = Volume, pa = PlanArea, sa = SlopeArea;
             var region = SlopeRegion; var composite = Composite; var replacement = Replacement; var replaced = ReplacedTerrainTriangles;
             var tv = CompositeTerrainVertices; var cv = TerrainCompositeVertices;
+            double vc = CutVolume, vf = FillVolume, ac = CutArea, af = FillArea, slack = CatchLineBandSlack;
+            var ill = IllConditionedCatchLine; var tangential = TangentialContact; var toeProblems = ToeProblems;
             return () => {
+                CutVolume = vc; FillVolume = vf; CutArea = ac; FillArea = af; CatchLineBandSlack = slack;
+                IllConditionedCatchLine = ill; TangentialContact = tangential; ToeProblems = toeProblems;
                 SlopeSurface = surface; CatchLines = lines; CatchLineBandWithoutLine = band; lastOverlay = overlay;
                 lastPieces = inPieces; Pieces = pcs; Volume = v; PlanArea = pa; SlopeArea = sa;
                 SlopeRegion = region; Composite = composite; Replacement = replacement; ReplacedTerrainTriangles = replaced;

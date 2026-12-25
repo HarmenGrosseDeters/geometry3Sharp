@@ -1048,7 +1048,9 @@ the run is repeated with the overlay's signs taken for the terrain lowered (fill
 MinFeatureSize at the largest margin: the region is where the terrain is more than ToeBand above the slope. The
 geometry stays on the terrain as given and on S̃; a catch point is where T − S = ToeBand, so the composite's terrain
 part can end up to ToeBand off the terrain there, which the snap certificate's budget and the catch-line bound's
-height slack count. The band scales with 2^k (ulps only). Designs that passed before are unchanged bit for bit.
+height slack count. The band scales with 2^k (ulps only). Designs that passed before are unchanged bit for bit, except with
+RequiredCatchLineAccuracy, where a first round that succeeds now changes the rounds after it (the result meets the
+accuracy as before).
 A region that only the hair-thin strip joined to the toe is then not seeded ("Region"), as for terrain a little
 below the toe.
 
