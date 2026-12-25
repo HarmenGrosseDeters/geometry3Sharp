@@ -141,7 +141,12 @@ namespace g3
             }
 
 
+            List<int> flatEdges = new List<int>();      // graph edges of flat triangles, oriented at the end
+            HashSet<int> triangles = (WantGraphEdgeInfo && bIsFullMeshHint == false) ? new HashSet<int>() : null;
+
             foreach (int tid in Triangles) {
+                if (triangles != null)
+                    triangles.Add(tid);
 
                 Vector3dTuple3 tv = new Vector3dTuple3();
                 Mesh.GetTriVertices(tid, ref tv.V0, ref tv.V1, ref tv.V2);
@@ -190,7 +195,13 @@ namespace g3
                         int e1 = add_or_append_vertex(Mesh.GetVertex(triVerts[z1]));
                         int graph_eid = Graph.AppendEdge(e0, e1, (int)TriangleCase.OnEdge);
 						if (graph_eid >= 0 && WantGraphEdgeInfo)
-                            add_on_edge(graph_eid, tid, triEdges[z0], new Index2i(e0, e1));
+                        {
+                            // the third vertex is on the left of (e0,e1): the smaller values go there, as for the other cases
+                            double fLeft = f[(z1 + 1) % 3];
+                            add_on_edge(graph_eid, tid, triEdges[z0], (fLeft <= 0) ? new Index2i(e0, e1) : new Index2i(e1, e0));
+                            if (fLeft == 0)
+                                flatEdges.Add(graph_eid);
+                        }
 
                     } else {
                         // edge/vertex case
@@ -209,7 +220,7 @@ namespace g3
                         if (vert_vid != cross_vid) {
                             int graph_eid = Graph.AppendEdge(vert_vid, cross_vid, (int)TriangleCase.EdgeVertex);
                             if (graph_eid >= 0 && WantGraphEdgeInfo)
-                                add_edge_vert(graph_eid, tid, triEdges[(z0 + 1) % 3], triVerts[z0], new Index2i(vert_vid, cross_vid));
+                                add_edge_vert(graph_eid, tid, triEdges[(z0 + 1) % 3], triVerts[z0], f[i1] > 0 ? new Index2i(vert_vid, cross_vid) : new Index2i(cross_vid, vert_vid));
                         } // else degenerate edge
                     }
 
@@ -258,9 +269,32 @@ namespace g3
             }
 
 
+            foreach (int graph_eid in flatEdges)
+                OrientFlatEdge(graph_eid, triangles);
+
             Vertices = null;
             Status = nonFinite ? ComputeStatus.NonFiniteInput
                 : (Graph.EdgeCount > 0 ? ComputeStatus.Ok : ComputeStatus.NoCrossing);
+        }
+
+        // An edge between a flat triangle (all values 0) and one that is not: that one decides which side is smaller. It has to be one of the
+        // triangles of this Compute(), because the values at other vertices may not be known. order goes the way of triangle tid, on its right
+        // is the other triangle.
+        void OrientFlatEdge(int graph_eid, HashSet<int> triangles)
+        {
+            GraphEdgeInfo einfo = GraphEdges[graph_eid];
+            int mesh_edge = einfo.mesh_edges.a;
+            Index2i et = Mesh.GetEdgeT(mesh_edge);
+            int other = (et.a == einfo.mesh_tri) ? et.b : et.a;
+            if (other == DMesh3.InvalidID || (triangles != null && triangles.Contains(other) == false))
+                return;
+            Index2i ev = Mesh.GetEdgeV(mesh_edge);
+            int vid = IndexUtil.find_tri_other_vtx(ev.a, ev.b, Mesh.GetTriangle(other));
+            double f = (VertexValueF != null) ? VertexValueF(vid) : ValueF(Mesh.GetVertex(vid));
+            if (f < 0) {
+                einfo.order = new Index2i(einfo.order.b, einfo.order.a);
+                GraphEdges[graph_eid] = einfo;
+            }
         }
 
         // both values are non-zero and on the same side of 0 (no product: it can underflow or overflow)
@@ -431,7 +465,10 @@ namespace g3
         /// DGraph3 edges are not oriented, which means they cannot inherit orientation from mesh.
         /// This function returns true if, for a given graph_eid, the vertex pair returned by
         /// Graph.GetEdgeV(graph_eid) should be reversed to be consistent with mesh orientation.
-        /// Mainly inteded to be passed to DGraph3Util.ExtractCurves
+        /// The larger values are then on the right, seen from outside (the side the triangle normals point to). An edge of the mesh
+        /// that lies on the level has no such direction, and an arbitrary one, if the values of the computed triangles do not differ
+        /// across it: larger (or smaller) on both sides, like a ridge, or a flat triangle next to a flat one or to none.
+        /// Mainly intended to be passed to DGraph3Util.ExtractCurves
         /// </summary>
         public bool ShouldReverseGraphEdge(int graph_eid)
         {

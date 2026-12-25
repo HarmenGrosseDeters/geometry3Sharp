@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The last resort of MeshRoundingRepair for a needle with a corner of valence 3 (#2979, docs/design/SAFE_ROUNDING_D1_DRIFT.md
+    /// The last resort of MeshRoundingRepair for a needle with a corner of valence 3 (#2979, docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md
     /// section 10): the corner is removed and its three triangles become one. The mitered offset of a flat terrain block of 1500 m was
     /// refused with one such needle left: its edges were longer than the bound, or contracting them made another defect.
     /// </summary>

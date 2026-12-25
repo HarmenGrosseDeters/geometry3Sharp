@@ -32,8 +32,8 @@ namespace g3
         public void set_vertex(int j, int vi, int ni = -1, int ui = -1)
         {
             vIndices[j] = vi;
-            if (ni != -1) vNormals[j] = ni;
-            if (ui != -1) vUVs[j] = ui;
+            vNormals[j] = ni;       // (-1 too: in a polygon the slot still holds the corner before)
+            vUVs[j] = ui;
         }
 
         public void move_vertex(int jFrom, int jTo)
@@ -108,7 +108,6 @@ namespace g3
         bool m_bOBJHasTriangleGroups;
         int m_nSetInvalidGroupsTo;
 
-        private string[] splitDoubleSlash;
         private char[] splitSlash;
 
         int nWarningLevel = 0;      // 0 == no diagnostics, 1 == basic, 2 == crazy
@@ -116,7 +115,6 @@ namespace g3
 
         public OBJReader()
         {
-            this.splitDoubleSlash = new string[] { "//" };
             this.splitSlash = new char[] { '/' };
             MTLFileSearchPaths = new List<string>();
         }
@@ -276,17 +274,35 @@ namespace g3
             if (vTriangles.Length == 0)
                 return new IOReadResult(IOCode.GarbageDataError, "No triangles in file");
 
-            // [TODO] support non-per-vertex normals/colors
-            bool bHaveNormals = (vNormals.Length == vPositions.Length);
-            bool bHaveColors = (vColors.Length == vPositions.Length);
-            bool bHaveUVs = (vUVs.Length/2 == vPositions.Length/3);
-
+            // [TODO] support non-per-vertex colors
             int nVertices = vPositions.Length / 3;
             int[] mapV = new int[nVertices];
 
+            // A face that reaches here names normal k and UV k at vertex k, or none (others are built by material). With one per
+            // vertex, every vertex takes its own; with another count, the vertices whose faces name one take it (#3876)
+            bool bNormalPerVertex = (vNormals.Length == vPositions.Length);
+            bool bUVPerVertex = (vUVs.Length/2 == nVertices);
+            bool[] namedN = null, namedUV = null;
+            for (int k = 0; k < vTriangles.Length; ++k) {
+                Triangle t = vTriangles[k];
+                for (int j = 0; j < 3; ++j) {
+                    int i = t.vIndices[j] - 1;
+                    if (i < 0 || i >= nVertices)
+                        continue;
+                    if (bNormalPerVertex == false && t.vNormals[j] == i + 1 && i < vNormals.Length / 3)
+                        (namedN ?? (namedN = new bool[nVertices]))[i] = true;
+                    if (bUVPerVertex == false && t.vUVs[j] == i + 1 && i < vUVs.Length / 2)
+                        (namedUV ?? (namedUV = new bool[nVertices]))[i] = true;
+                }
+            }
+            bool bHaveNormals = bNormalPerVertex || namedN != null;
+            bool bHaveColors = (vColors.Length == vPositions.Length);
+            bool bHaveUVs = bUVPerVertex || namedUV != null;
+
             int meshID = builder.AppendNewMesh(bHaveNormals, bHaveColors, bHaveUVs, m_bOBJHasTriangleGroups);
             for (int k = 0; k < nVertices; ++k) {
-				Index3i vk = new Index3i(k,k,k);
+				Index3i vk = new Index3i(k, (bNormalPerVertex || (namedN != null && namedN[k])) ? k : -1,
+                    (bUVPerVertex || (namedUV != null && namedUV[k])) ? k : -1);
                 mapV[k] = append_vertex(builder, vk, bHaveNormals, bHaveColors, bHaveUVs);
             }
 
@@ -492,8 +508,7 @@ namespace g3
 
                     } else if (tokens[0][0] == 'g') {
                         // "g" without a name switches back to the default group
-                        string sGroupName = (tokens.Length == 1) ? "default" :
-                            (tokens.Length == 2) ? tokens[1] : line.Substring( line.IndexOf(tokens[1]) );
+                        string sGroupName = MeshIOUtil.OBJGroupName(tokens);
                         if ( GroupNames.ContainsKey(sGroupName) ) {
                             nActiveGroup = GroupNames[sGroupName];
                         } else {
@@ -593,12 +608,6 @@ namespace g3
 
         private void append_face(string[] tokens, OBJMaterial activeMaterial, int nActiveGroup)
         {
-            int nMode = 0;
-            if (tokens[1].IndexOf("//") != -1)
-                nMode = 1;
-            else if (tokens[1].IndexOf('/') != -1)
-                nMode = 2;
-
             Triangle t = new Triangle();
             t.clear();
             for ( int ti = 0; ti < tokens.Length-1; ++ti) {
@@ -606,29 +615,7 @@ namespace g3
                 if (ti >= 3)
                     t.move_vertex(2, 1);
 
-                // parse next vertex
-                if (nMode == 0) {
-                    // "f v1 v2 v3"
-                    t.set_vertex(j, parse_v(tokens[ti + 1]));
-
-                } else if (nMode == 1) {
-                    // "f v1//vn1 v2//vn2 v3//vn3"
-                    string[] parts = tokens[ti + 1].Split(this.splitDoubleSlash, StringSplitOptions.RemoveEmptyEntries);
-                    t.set_vertex(j, parse_v(parts[0]), parse_n(parts[1]));
-
-                } else if (nMode == 2) {
-                    string[] parts = tokens[ti + 1].Split(this.splitSlash, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length == 2) {
-                        // "f v1/vt1 v2/vt2 v3/vt3"
-                        t.set_vertex(j, parse_v(parts[0]), -1, parse_u(parts[1]));
-                    } else if (parts.Length == 3) {
-                        // "f v1/vt1/vn1 v2/vt2/vn2 v3/vt3/vn3"
-                        t.set_vertex(j, parse_v(parts[0]), parse_n(parts[2]), parse_u(parts[1]));
-                    } else {
-                        emit_warning("parse_triangle unexpected face component " + tokens[j]);
-                    }
-                }
-
+                set_corner(ref t, j, tokens[ti + 1]);
 
                 // do append
                 if (ti >= 2) {
@@ -686,38 +673,24 @@ namespace g3
         }
 
         private void parse_triangle(string[] tokens, ref Triangle t ){
-            int nMode = 0;
-            if (tokens[1].IndexOf("//") != -1)
-                nMode = 1;
-            else if (tokens[1].IndexOf('/') != -1)
-                nMode = 2;
-
             t.clear();
+            for (int j = 0; j < 3; ++j)
+                set_corner(ref t, j, tokens[j + 1]);
+        }
 
-            for (int j = 0; j < 3; ++j) {
-                if (nMode == 0) {
-                    // "f v1 v2 v3"
-                    t.set_vertex(j, parse_v(tokens[j + 1]));
-
-                } else if (nMode == 1) {
-                    // "f v1//vn1 v2//vn2 v3//vn3"
-                    string[] parts = tokens[j + 1].Split(this.splitDoubleSlash, StringSplitOptions.RemoveEmptyEntries);
-                    t.set_vertex(j, parse_v(parts[0]), parse_n(parts[1]));
-
-                } else if (nMode == 2) {
-                    string[] parts = tokens[j + 1].Split(this.splitSlash, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length == 2) {
-                        // "f v1/vt1 v2/vt2 v3/vt3"
-                        t.set_vertex(j, parse_v(parts[0]), -1, parse_u(parts[1]));
-                    } else if (parts.Length == 3) {
-                        // "f v1/vt1/vn1 v2/vt2/vn2 v3/vt3/vn3"
-                        t.set_vertex(j, parse_v(parts[0]), parse_n(parts[2]), parse_u(parts[1]));
-                    } else {
-                        emit_warning("parse_triangle unexpected face component " + tokens[j]);
-                    }
-                }
+        // one face corner: v, v/vt, v//vn or v/vt/vn. Every corner is read by its own form: the forms can differ within a face
+        private void set_corner(ref Triangle t, int j, string token)
+        {
+            if (token.IndexOf('/') < 0) {
+                t.set_vertex(j, parse_v(token));
+                return;
             }
-
+            string[] parts = token.Split(this.splitSlash);
+            if (parts.Length > 3 || parts[0].Length == 0)
+                throw new FormatException("the face corner '" + token + "' is not v, v/vt, v//vn or v/vt/vn");
+            int ni = (parts.Length == 3 && parts[2].Length > 0) ? parse_n(parts[2]) : -1;
+            int ui = (parts[1].Length > 0) ? parse_u(parts[1]) : -1;
+            t.set_vertex(j, parse_v(parts[0]), ni, ui);
         }
 
 

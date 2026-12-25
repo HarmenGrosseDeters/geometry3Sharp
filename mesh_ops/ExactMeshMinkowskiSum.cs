@@ -10,7 +10,7 @@ namespace g3
 {
     /// <summary>
     /// Exact 3D Minkowski sum <c>A ⊕ B = { a + b : a ∈ A, b ∈ B }</c> for closed, outward-oriented polyhedra
-    /// (see <c>docs/design/EXACT_MINKOWSKI_SUM.md</c>, issue #3077).
+    /// (see <c>docs/internal/design/EXACT_MINKOWSKI_SUM.md</c>, issue #3077).
     ///
     /// Two exact execution paths are supported (additive API; no existing defaults are changed):
     /// <list type="bullet">
@@ -85,6 +85,11 @@ namespace g3
         public DMesh3 MeshA;
         /// <summary>Second operand mesh (closed, outward-oriented).</summary>
         public DMesh3 MeshB;
+        /// <summary>
+        /// solid parts that MeshA or MeshB store with both sides of every triangle (files made for renderers have them, #3729) cancel to nothing in the winding number. true (default): the operation uses a copy
+        /// with the side that faces out of each such part, as SolidBooleanPipeline.DoubledPartsMode does. false: the mesh as given
+        /// </summary>
+        public bool ReadOneSide = true;
 
         /// <summary>Run exact-predicate rounding repair (<see cref="MeshRoundingRepair"/>) when rounding introduces defects.</summary>
         public bool SafeRounding = true;
@@ -107,6 +112,10 @@ namespace g3
         /// <summary>Cancellation token checked between exact phases and inside hull/union loops.</summary>
         public CancellationToken Cancellation = default(CancellationToken);
 
+        /// <summary> the parts of MeshA that are stored with both sides, or null if there are none. With UnclearSides look at the result: a solid may be missing in it; with NestedParts a hollow space may be filled </summary>
+        public gs.SolidBooleanDoubledInput DoubledInputA { get; private set; }
+        /// <summary> the parts of MeshB that are stored with both sides, or null if there are none. With UnclearSides look at the result: a solid may be missing in it; with NestedParts a hollow space may be filled </summary>
+        public gs.SolidBooleanDoubledInput DoubledInputB { get; private set; }
         /// <summary>Computed rounded Minkowski sum mesh, or <c>null</c> on failure.</summary>
         public DMesh3 Result { get; private set; }
         /// <summary>Status of the last <see cref="Compute()"/> call.</summary>
@@ -219,6 +228,22 @@ namespace g3
 
         /// <summary>Computes <c>MeshA ⊕ MeshB</c>. Safe to call repeatedly on the same instance.</summary>
         public bool Compute()
+        {
+            DMesh3 a = MeshA, b = MeshB;
+            gs.DoubledPartsReading readA = new gs.DoubledPartsReading(a, ReadOneSide), readB = new gs.DoubledPartsReading(b, ReadOneSide, 1);
+            DoubledInputA = readA.Doubled;
+            DoubledInputB = readB.Doubled;
+            MeshA = readA.Mesh;
+            MeshB = readB.Mesh;
+            try {
+                return ComputeAsRead();
+            } finally {
+                MeshA = a;
+                MeshB = b;
+            }
+        }
+
+        bool ComputeAsRead()
         {
             reset();
             var swTotal = Stopwatch.StartNew();

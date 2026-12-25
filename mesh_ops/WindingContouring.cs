@@ -210,40 +210,55 @@ namespace gs
         /// magnitude above u times the volume's scale and does not overflow for coordinates near 1e103 (their cubes reach 1e308), nor underflow for tiny ones, and
         /// the decision is the same for a mesh and its 2^k scaled copy.
         /// </summary>
-        internal static bool InsideOutAsAWhole(DMesh3 mesh)
+        internal static bool InsideOutAsAWhole(DMesh3 mesh) { return CappedVolume(mesh, out double bound) < -bound; }
+
+        // the volume and the bound of InsideOutAsAWhole, in its frame (both 0 if there is none)
+        internal static double CappedVolume(DMesh3 mesh, out double bound)
         {
+            bound = 0;
             const double u = 1.0 / 9007199254740992.0;        // 2^-53
             // the frame: a power of two that brings the largest coordinate into [1, 2) (two exact steps, as 2^-k alone can leave the range of a double)
             double max = 0;
+            var ids_of = new int[mesh.MaxVertexID];     // (0: in no triangle, -1: no number yet, else 1 + the number of its position. Each corner is read once, not in each of its triangles)
             foreach (int tid in mesh.TriangleIndices()) {
                 Index3i tv = mesh.GetTriangle(tid);
                 for (int k = 0; k < 3; ++k) {
+                    if (ids_of[tv[k]] != 0)
+                        continue;
+                    ids_of[tv[k]] = -1;
                     Vector3d p = mesh.GetVertex(tv[k]);
                     max = Math.Max(max, Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z))));
                 }
             }
             if (!(max > 0) || double.IsInfinity(max))
-                return false;
+                return 0;
             int e = binary_exponent(max);
             int e1 = e / 2, e2 = e - e1;
             double f1 = power_of_two(-e1), f2 = power_of_two(-e2);
             Func<Vector3d, Vector3d> frame = (p) => new Vector3d(p.x * f1 * f2, p.y * f1 * f2, p.z * f1 * f2);
             // the corners by exact position: one number per position (-0 and 0 are one position)
-            var ids = new Dictionary<(double, double, double), int>();
-            var pos = new List<Vector3d>();
-            var tris = new List<Index3i>();
+            var ids = new Dictionary<(double, double, double), int>(mesh.VertexCount);
+            var pos = new List<Vector3d>(mesh.VertexCount);
+            var tris = new List<Index3i>(mesh.TriangleCount);
             var box = AxisAlignedBox3d.Empty;
+            // per edge of the mesh, whether a triangle runs along it from the smaller vertex id to the larger one (1) and the other way (2)
+            var ways = new byte[mesh.MaxEdgeID];
             foreach (int tid in mesh.TriangleIndices()) {
-                Index3i tv = mesh.GetTriangle(tid), w = Index3i.Zero;
+                Index3i tv = mesh.GetTriangle(tid), te = mesh.GetTriEdges(tid), w = Index3i.Zero;
                 for (int k = 0; k < 3; ++k) {
-                    Vector3d p = frame(mesh.GetVertex(tv[k]));
-                    var key = (p.x + 0.0, p.y + 0.0, p.z + 0.0);
-                    if (ids.TryGetValue(key, out int id) == false) {
-                        ids[key] = id = pos.Count;
-                        pos.Add(p);
+                    int id = ids_of[tv[k]] - 1;
+                    if (id < 0) {
+                        Vector3d p = frame(mesh.GetVertex(tv[k]));
+                        var key = (p.x + 0.0, p.y + 0.0, p.z + 0.0);
+                        if (ids.TryGetValue(key, out id) == false) {
+                            ids[key] = id = pos.Count;
+                            pos.Add(p);
+                        }
+                        ids_of[tv[k]] = id + 1;
+                        box.Contain(p);
                     }
                     w[k] = id;
-                    box.Contain(p);
+                    ways[te[k]] |= (byte)(tv[k] < tv[(k + 1) % 3] ? 1 : 2);
                 }
                 tris.Add(w);
             }
@@ -259,21 +274,32 @@ namespace gs
                 termErrors += 8 * u * x.Length * y.Length * z.Length / 6;
                 termErrors += 4 * u * (Math.Max(Magnitude(p0), cm) * y.Cross(z).Length + Math.Max(Magnitude(p1), cm) * z.Cross(x).Length + Math.Max(Magnitude(p2), cm) * x.Cross(y).Length) / 6;
             };
-            // the directed edges by position, and which have their reverse: the others are open
-            var count = new Dictionary<(int, int), int>();
-            foreach (Index3i w in tris)
-                for (int k = 0; k < 3; ++k) {
-                    var edge = (w[k], w[(k + 1) % 3]);
-                    count.TryGetValue(edge, out int n);
-                    count[edge] = n + 1;
-                }
+            // the directed edges by position, and which have their reverse: the others are open. An edge of the mesh with a triangle on each side that agree has it; for the others it
+            // is looked up among the edges between their ends (all edges of a large mesh in a table took most of the time)
+            var ends = new bool[pos.Count];
+            bool anyAlone = false;
+            int at = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i te = mesh.GetTriEdges(tid), w = tris[at++];
+                for (int k = 0; k < 3; ++k)
+                    if (ways[te[k]] != 3)
+                        anyAlone = ends[w[k]] = ends[w[(k + 1) % 3]] = true;
+            }
+            var there = new HashSet<(int, int)>();
+            if (anyAlone)
+                foreach (Index3i w in tris)
+                    for (int k = 0; k < 3; ++k)
+                        if (ends[w[k]] && ends[w[(k + 1) % 3]])
+                            there.Add((w[k], w[(k + 1) % 3]));
             var openFrom = new List<(int a, int b)>();
             var starts = new Dictionary<int, List<int>>();
-            foreach (Index3i w in tris) {
+            at = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i te = mesh.GetTriEdges(tid), w = tris[at++];
                 add(w.a, w.b, w.c);
                 for (int k = 0; k < 3; ++k) {
                     int a = w[k], b = w[(k + 1) % 3];
-                    if (a == b || count.ContainsKey((b, a)))
+                    if (ways[te[k]] == 3 || a == b || there.Contains((b, a)))
                         continue;
                     if (starts.TryGetValue(a, out List<int> list) == false)
                         starts[a] = list = new List<int>();
@@ -306,8 +332,8 @@ namespace gs
                 foreach (int ce in chain)                        // the cap runs the other way round than the edge: (b, a, q)
                     add(openFrom[ce].b, openFrom[ce].a, qi);
             }
-            double bound = termErrors + (terms + 1) * u * sumAbs;
-            return volume < -bound;
+            bound = termErrors + (terms + 1) * u * sumAbs;
+            return volume;
         }
 
         static double Magnitude(Vector3d p) { return Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z))); }
@@ -466,7 +492,7 @@ namespace gs
             return dc.Mesh;
         }
 
-        // The topology certificate of the contour of dc (docs/design/CONTOURING_TOPOLOGY.md, section 7): the level set L of
+        // The topology certificate of the contour of dc (docs/internal/design/CONTOURING_TOPOLOGY.md, section 7): the level set L of
         // the input's exact winding number at 1/2 (a clean input only: its components across which it steps 0 -> 1),
         // the exact tests of Theorem 3 on every cell L or the contour touches (ContouringTopologyCertificate), and the
         // mesh side of Theorem 2 (DualContouring.CertificateMeshCells / CertificateMeshFails). The contour is isotopic to
@@ -551,7 +577,7 @@ namespace gs
         }
 
         /// <summary>
-        /// (tests) the block test of the certificate (Theorem 6 of docs/design/CONTOURING_TOPOLOGY.md, section 7.10): the
+        /// (tests) the block test of the certificate (Theorem 6 of docs/internal/design/CONTOURING_TOPOLOGY.md, section 7.10): the
         /// uncertified cells are grouped into blocks, which are certified as a whole where the level set and the contour
         /// both meet them in disjoint disks; on by default with ComputeTopologyCertificate
         /// </summary>

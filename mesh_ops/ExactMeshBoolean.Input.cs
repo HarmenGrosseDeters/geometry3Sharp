@@ -295,7 +295,7 @@ namespace g3
                 if (begun)
                     return;
                 begun = true;
-                one = new ExactMeshBoolean(new List<DMesh3> { mesh }, Operations.Union) {
+                one = new ExactMeshBoolean(new List<DMesh3> { mesh }, Operations.Union) { ReadOneSide = false,
                     Seed = owner.Seed, DisableFilters = owner.DisableFilters, CandidateBatchSize = owner.CandidateBatchSize,
                     FixedWidthPoints = owner.FixedWidthPoints, LocalTriangulationFilters = owner.LocalTriangulationFilters,
                     ArrangementHashSalt = owner.ArrangementHashSalt, ArrangementSingleShard = owner.ArrangementSingleShard,
@@ -565,6 +565,25 @@ namespace g3
             return chosen;
         }
 
+        // the inputs with one side of the parts that they store with both sides (ReadOneSide); the same list if there are none
+        List<DMesh3> read_one_side(List<DMesh3> inputs, bool[] sheet)
+        {
+            List<DMesh3> read = null;
+            List<gs.SolidBooleanDoubledInput> doubled = null;
+            for (int m = 0; m < inputs.Count; ++m) {
+                if (sheet != null && sheet[m])
+                    continue;
+                gs.DoubledPartsReading reading = m == 0 && FirstReading != null && FirstReading.Given == inputs[0] ? FirstReading : new gs.DoubledPartsReading(inputs[m], true, m);
+                if (reading.Doubled == null)
+                    continue;
+                (doubled ?? (doubled = new List<gs.SolidBooleanDoubledInput>())).Add(reading.Doubled);
+                if (reading.Mesh != inputs[m])
+                    (read ?? (read = new List<DMesh3>(inputs)))[m] = reading.Mesh;
+            }
+            DoubledInputs = doubled;
+            return read ?? inputs;
+        }
+
         // prepare_input of every mesh (the first one from PreparedFirst where given); the meshes are independent and only
         // read, so they are prepared in parallel, each result into its own slot
         [MethodImpl(JitHints.Optimize)]
@@ -605,6 +624,8 @@ namespace g3
 
         // for IntersectEach / DifferenceEach: the prepared first mesh, used by Compute when the first input is its Source
         internal PreparedInput PreparedFirst;
+        // IntersectEach / DifferenceEach: the reading of the first mesh (read_one_side), once for all
+        internal gs.DoubledPartsReading FirstReading;
 
         static bool finite(double x)
         {
@@ -706,7 +727,7 @@ namespace g3
         // (a repair of one mesh: an inconsistently oriented one is oriented by area, as before #1210)
         static ExactMeshBoolean resolve_operation(DMesh3 mesh, bool safeRounding)
         {
-            return new ExactMeshBoolean(mesh, new DMesh3(), Operations.Union) { SafeRounding = safeRounding, Orientation = OrientationModes.AreaMajority, AllowOpenMeshes = true };
+            return new ExactMeshBoolean(mesh, new DMesh3(), Operations.Union) { ReadOneSide = false, SafeRounding = safeRounding, Orientation = OrientationModes.AreaMajority, AllowOpenMeshes = true };
         }
 
         /// <summary> as Resolve(mesh), with SafeRounding of the result if safeRounding </summary>
