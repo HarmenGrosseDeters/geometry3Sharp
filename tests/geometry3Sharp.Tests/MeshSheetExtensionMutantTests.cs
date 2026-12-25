@@ -11,7 +11,7 @@ using Rules = gs.MeshSheetExtension.Rules;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The hand mutants of the design's section 8 (docs/design/SHEET_EXTENSION.md): each refusal rule switched off, the first exit replaced by the last, the overshoot rule, the
+    /// The hand mutants of the design's section 8 (docs/internal/design/SHEET_EXTENSION.md): each refusal rule switched off, the first exit replaced by the last, the overshoot rule, the
     /// choice by edge replaced by the choice by vertex, the subdivision of the outer edge, the orientation of the quads. The library has the internal switches of these
     /// mutants (for tests, like ExactMeshImprint.SliverCleanup); a mutant is dead when a case that ends as the design says without it ends otherwise with it. Every case has the exact
     /// status the library gives (not just one of the reasons the design allows), so that a rule that is redundant with a later one is still seen by the reason.

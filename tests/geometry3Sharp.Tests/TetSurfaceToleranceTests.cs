@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// #2964: MeshTetrahedralization.SurfaceTolerance, tets of a simplified copy within a tolerance of the input, the wrap if that is refused
-    /// (docs/design/TET_SURFACE_TOLERANCE.md). Every success is checked for a valid mesh, the distance both ways, the volume and the angles.
+    /// (docs/internal/design/TET_SURFACE_TOLERANCE.md). Every success is checked for a valid mesh, the distance both ways, the volume and the angles.
     /// </summary>
     public class TetSurfaceToleranceTests
     {

@@ -1,4 +1,4 @@
-// The cost and the yield of ContouringSmoothCertificate (internal; docs/design/CONTOURING_TOPOLOGY.md 7.13) on closed
+// The cost and the yield of ContouringSmoothCertificate (internal; docs/internal/design/CONTOURING_TOPOLOGY.md 7.13) on closed
 // smooth fields: triply periodic nodal functions with a smooth cap, contoured by DualContouring on a uniform grid.
 //
 //   dotnet run -c Release --project benchmarks/ContouringSmoothCertificate > benchmarks/ContouringSmoothCertificate/results/run.csv
@@ -100,7 +100,7 @@ static class Program
         public double Value(ref Vector3d p) { return inner.Value(ref p) / k; }
     }
 
-    // The yield and the cost of TwoLevelSheetCertificate (internal; docs/design/CONTOURING_BLOCK_CERTIFICATE.md, Theorem 8
+    // The yield and the cost of TwoLevelSheetCertificate (internal; docs/internal/design/CONTOURING_BLOCK_CERTIFICATE.md, Theorem 8
     // and Lemma 9) on walls around capped TPMS made by TwoLevelMarchingTetrahedra.
     //   dotnet run -c Release --project benchmarks/ContouringSmoothCertificate -- sheet > benchmarks/ContouringSmoothCertificate/results/sheet.csv
     static int Sheet()
