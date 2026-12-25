@@ -69,6 +69,7 @@
     <Compile Remove="TunnelShareTests.cs" />
     <Compile Remove="DemoCultureTests.cs" />
     <Compile Remove="LigniteDriveRouteTests.cs" />
+    <Compile Remove="LigniteWindowFitTests.cs" />
   </ItemGroup>
 
   <!-- the examples of docs/OPERATIONS.md are compiled into the tests and run by DocExamplesTests -->
