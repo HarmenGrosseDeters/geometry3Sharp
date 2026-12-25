@@ -51,6 +51,17 @@ namespace geometry3Sharp.Tests
             Assert.True(Corners(expected).SequenceEqual(Corners(actual)), what);
         }
 
+        static bool EvenOdd(Vector2d[] ring, Vector2d p)
+        {
+            int crossings = 0;
+            for (int i = 0; i < ring.Length; ++i) {
+                Vector2d a = ring[i], b = ring[(i + 1) % ring.Length];
+                if ((a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y))
+                    ++crossings;
+            }
+            return crossings % 2 == 1;
+        }
+
         static double Area(DMesh3 mesh) => mesh.TriangleIndices().Sum(t => mesh.GetTriArea(t));
 
         [Fact]
@@ -168,6 +179,69 @@ namespace geometry3Sharp.Tests
             Assert.Equal(91, Area(Mesh(outer, Ring(2, 2, 2, 5, 5, 5, 5, 2), Ring(2, 2, 2, 5, 5, 5, 5, 2))), 9);
             Assert.Equal(100, Area(Mesh(outer, Ring(20, 2, 20, 4, 22, 4, 22, 2))), 9);                   // outside
             Assert.Equal(0, Mesh(outer, outer).TriangleCount);
+        }
+
+        [Fact]
+        public void HoleAroundTheOuterRing_LeavesNothing()
+        {
+            foreach (var around in new[] { Ring(-1, -1, 5, -1, 5, 5, -1, 5), Ring(0, -1, 5, -1, 5, 5, 0, 5) }) {
+                Assert.Equal(0, Mesh(Square, around).TriangleCount);
+                Assert.Equal(0, Mesh(Square, around, Ring(1, 1, 2, 1, 2, 2, 1, 2)).TriangleCount);
+            }
+            // a surrounding hole that crosses itself is read by the even-odd rule, too
+            Vector2d[] outline = Ring(2, 1, 3, 4, 0, 8, 5, 5), star = Ring(2, 2, 0, 8, 7, 5, 1, 1, 5, 7);
+            DMesh3 cut = Mesh(outline, star);
+            Assert.InRange(Area(cut), 0.1, Area(Mesh(outline)) - 0.1);
+            foreach (int tid in cut.TriangleIndices())
+                Assert.False(EvenOdd(star, cut.GetTriCentroid(tid).xy));
+            // and nothing else is missing
+            var left = cut.TriangleIndices().Select(tid => { Vector3d a = Vector3d.Zero, b = a, c = a; cut.GetTriVertices(tid, ref a, ref b, ref c); return new[] { a.xy, b.xy, c.xy }; }).ToList();
+            for (double x = 0.013; x < 5; x += 0.097) {
+                for (double y = 1.017; y < 8; y += 0.089) {
+                    var p = new Vector2d(x, y);
+                    if (EvenOdd(outline, p) && EvenOdd(star, p) == false)
+                        Assert.Contains(left, t => EvenOdd(t, p));
+                }
+            }
+            // one that crosses the outer ring, though its bounds surround it
+            Assert.Equal(8, Area(Mesh(Square, Ring(-1, -1, 5, 5, -1, 5))), 9);
+        }
+
+        [Fact]
+        public void RingThatRunsTwice_CountsOnce()
+        {
+            Vector2d[] hole = Ring(1, 1, 2, 1, 2, 2, 1, 2);
+            Assert.Equal(16, Area(Mesh(Square.Concat(Square).ToArray())), 9);
+            Assert.Equal(15, Area(Mesh(Square, hole.Concat(hole).ToArray())), 9);
+            Assert.Equal(15, Area(Mesh(Square, Repeat(hole, 4).Concat(hole).Concat(hole).ToArray())), 9);
+        }
+
+        // twice round, but not point for point: the second time with a point in a side, or the other way round
+        [Fact]
+        public void RingThatCancelsItself_IsRefused()
+        {
+            Vector2d[] hole = Ring(1, 1, 2, 1, 2, 2, 1, 2);
+            Vector2d[] again = Ring(1, 1, 1.5, 1, 2, 1, 2, 2, 1, 2);
+            Vector2d[] back = Ring(1, 1, 1, 2, 2, 2, 2, 1);
+            foreach (var twice in new[] { hole.Concat(again).ToArray(), hole.Concat(back).ToArray() }) {
+                Assert.Contains("runs over itself", Assert.Throws<Exception>(() => Mesh(Square, twice)).Message);
+                Assert.Contains("runs over itself", Assert.Throws<Exception>(() => Mesh(twice)).Message);
+            }
+            // a hole that goes out and back along a line has no area and is left out, as before
+            Assert.Equal(16, Area(Mesh(Square, Ring(1, 1, 2, 2, 3, 3, 2, 2))), 9);
+        }
+
+        [Fact]
+        public void OuterRingInALine_IsRefused()
+        {
+            Assert.Contains("encloses no area", Assert.Throws<Exception>(() => Mesh(Ring(0, 0, 1, 1, 3, 3, 2, 2))).Message);
+        }
+
+        [Fact]
+        public void HugeCoordinates_AreNotCalledNotFinite()
+        {
+            var thrown = Record.Exception(() => Mesh(Ring(0, 0, 1e200, 0, 1e200, 1e200, 0, 1e200)));
+            Assert.DoesNotContain("not finite", thrown?.Message ?? "");
         }
 
         // an outline with a needle of the given width: thinner than the tolerance, its tip would be lost

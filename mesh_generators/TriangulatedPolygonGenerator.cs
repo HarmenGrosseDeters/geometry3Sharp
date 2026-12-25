@@ -14,6 +14,8 @@ namespace g3
     /// (see <see cref="ConstrainedDelaunayMesh2"/>). Where that loses a point or an edge of a ring that comes this close to
     /// itself, eg a spike thinner than the tolerance, an exception is thrown instead of returning a polygon with another
     /// shape. A hole of fewer than three different vertices is left out; such an outer ring is refused.
+    /// The triangles lie inside the outer ring and in no hole; each ring by itself is read by the even-odd rule, and a
+    /// ring that runs several times over the same points counts once.
     /// </remarks>
     public class TriangulatedPolygonGenerator : MeshGenerator
     {
@@ -79,15 +81,15 @@ namespace g3
             Vector2d shift = bounds.Center;
             shiftPolygon.Translate(-shift);
 
-            var rings = new List<Polygon2d>() { shiftPolygon.Outer };
-            var sources = new List<Polygon2d>() { Polygon.Outer };
+            var rings = new List<Polygon2d>() { once(shiftPolygon.Outer) };
+            var sources = new List<Polygon2d>() { once(Polygon.Outer) };
             var ringOfHole = new int[Polygon.Holes.Count];
             for (int hi = 0; hi < Polygon.Holes.Count; ++hi) {
                 ringOfHole[hi] = -1;
                 if (is_ring(Polygon.Holes[hi])) {
                     ringOfHole[hi] = rings.Count;
-                    rings.Add(shiftPolygon.Holes[hi]);
-                    sources.Add(Polygon.Holes[hi]);
+                    rings.Add(once(shiftPolygon.Holes[hi]));
+                    sources.Add(once(Polygon.Holes[hi]));
                 }
             }
 
@@ -97,7 +99,7 @@ namespace g3
             for (int r = 0; r < rings.Count; ++r) {
                 ringPoints[r] = new int[rings[r].VertexCount];
                 for (int i = 0; i < ringPoints[r].Length; ++i) {
-                    if (rings[r][i].IsFinite == false)
+                    if (sources[r][i].IsFinite == false)
                         throw new Exception("TriangulatedPolygonGenerator: the polygon has a vertex that is not finite");
                     ringPoints[r][i] = input.Points.Count;
                     input.Points.Add(rings[r][i]);
@@ -111,6 +113,21 @@ namespace g3
                     input.Points.Add(new Vector2d(v.x, v.y));
                 }
             }
+
+            // (the exact triangulation of the points in a line is empty; the old cut threw there)
+            double tolerance = shiftPolygon.Bounds.MaxDim * ConstrainedDelaunayMesh2.AutoToleranceFactor;
+            if (in_a_line(rings[0], tolerance))
+                throw new Exception("TriangulatedPolygonGenerator: the outer ring encloses no area");
+
+            // a ring that covers its own region an even number of times would vanish without a word
+            foreach (Polygon2d ring in rings) {
+                if (cancels_itself(ring, tolerance))
+                    throw new Exception("TriangulatedPolygonGenerator: a ring runs over itself and encloses no area");
+            }
+
+            // the mesher lets the innermost ring decide, which is the outer ring inside a hole that surrounds it
+            AxisAlignedBox2d outer = rings[0].GetBounds();
+            var around = rings.FindAll(ring => ring != rings[0] && surrounds(ring.GetBounds(), outer));
 
             ConstrainedTriangulation2Result result = new ConstrainedDelaunayMesh2().Compute(input);
             if (result.Status == Triangulation2Status.Failed)
@@ -137,6 +154,11 @@ namespace g3
             var localPositions = new List<Vector2d>();   // by mesh vertex ID, before the move back
             if (exact != null) {
                 foreach (Index3i t in exact.Triangles) {
+                    if (around.Count > 0) {
+                        Vector2d center = (exact.Vertices[t.a] + exact.Vertices[t.b] + exact.Vertices[t.c]) / 3;
+                        if (around.Exists(ring => inside_even_odd(ring, center)))
+                            continue;
+                    }
                     Index3i ids = Index3i.Zero;
                     for (int k = 0; k < 3; ++k) {
                         int v = t[k];
@@ -172,7 +194,6 @@ namespace g3
                 }
             }
 
-            double tolerance = shiftPolygon.Bounds.MaxDim * ConstrainedDelaunayMesh2.AutoToleranceFactor;
             var loops = new EdgeLoop[rings.Count];
             bool lost = false;
             for (int r = 0; r < rings.Count; ++r)
@@ -184,6 +205,91 @@ namespace g3
 
             insertion = make_insertion(mesh, shiftPolygon, loops, ringOfHole);
             return mesh;
+        }
+
+
+        // (Polygon2d.Contains counts turns, which differs where a ring crosses itself)
+        static bool inside_even_odd(Polygon2d ring, Vector2d p)
+        {
+            bool inside = false;
+            for (int i = 0, j = ring.VertexCount - 1; i < ring.VertexCount; j = i++) {
+                Vector2d a = ring[j], b = ring[i];
+                if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x)
+                    inside = !inside;
+            }
+            return inside;
+        }
+
+
+        // edges may touch (AxisAlignedBox2d.Contains takes only the open box)
+        static bool surrounds(AxisAlignedBox2d a, AxisAlignedBox2d b)
+        {
+            return a.Min.x <= b.Min.x && a.Min.y <= b.Min.y && a.Max.x >= b.Max.x && a.Max.y >= b.Max.y;
+        }
+
+
+        // A ring that runs the same way round several times, as if it ran once; other rings as given.
+        static Polygon2d once(Polygon2d ring)
+        {
+            var points = new List<Vector2d>(ring.VertexCount);
+            for (int i = 0; i < ring.VertexCount; ++i) {
+                if (points.Count == 0 || points[points.Count - 1] != ring[i])
+                    points.Add(ring[i]);
+            }
+            while (points.Count > 1 && points[points.Count - 1] == points[0])
+                points.RemoveAt(points.Count - 1);
+            int n = points.Count;
+            for (int period = 3; period <= n / 2; ++period) {
+                if (n % period != 0)
+                    continue;
+                int i = period;
+                while (i < n && points[i] == points[i - period])
+                    ++i;
+                if (i == n)
+                    return new Polygon2d(points.GetRange(0, period));
+            }
+            return ring;
+        }
+
+
+        // Visits a point twice, is not a line, and encloses nothing by the even-odd rule.
+        static bool cancels_itself(Polygon2d ring, double tolerance)
+        {
+            var points = new HashSet<Vector2d>();
+            var input = new ConstrainedMesh2Input();
+            var indices = new int[ring.VertexCount];
+            for (int i = 0; i < ring.VertexCount; ++i) {
+                points.Add(ring[i]);
+                indices[i] = i;
+                input.Points.Add(ring[i]);
+            }
+            if (points.Count == ring.VertexCount || in_a_line(ring, tolerance))
+                return false;
+            input.Rings.Add(new Mesh2Ring(indices, false));
+            ConstrainedTriangulation2Result result = new ConstrainedDelaunayMesh2().Compute(input);
+            if (result.Status == Triangulation2Status.Failed)
+                return false;   // the whole polygon reports it
+            return result.Mesh == null || result.Mesh.Triangles.Count == 0;
+        }
+
+
+        // all points within the tolerance of the line through the first and the point farthest from it
+        static bool in_a_line(Polygon2d ring, double tolerance)
+        {
+            if (ring.VertexCount == 0)
+                return true;
+            Vector2d start = ring[0], far = start;
+            for (int i = 1; i < ring.VertexCount; ++i) {
+                if (ring[i].DistanceSquared(start) > far.DistanceSquared(start))
+                    far = ring[i];
+            }
+            Vector2d along = far - start;
+            double length = along.Length;
+            for (int i = 1; i < ring.VertexCount; ++i) {
+                if (Math.Abs(along.Cross(ring[i] - start)) > tolerance * length)
+                    return false;
+            }
+            return true;
         }
 
 
