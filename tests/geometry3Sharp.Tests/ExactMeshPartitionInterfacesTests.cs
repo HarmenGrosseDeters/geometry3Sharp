@@ -222,22 +222,102 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // corners around the z axis
+        static readonly (int, int)[] Ring = { (2, 0), (2, 2), (0, 2), (-2, 2), (-2, 0), (-2, -2), (0, -2), (2, -2) };
+
+        // wedges around the z axis in three layers: the material (1 to 3, or 0) of each, from below
+        static DMesh3[] Wedges(int[] material)
+        {
+            var inputs = new[] { new DMesh3(), new DMesh3(), new DMesh3() };
+            int n = material.Length / 3;
+            for (int i = 0; i < material.Length; ++i) {
+                if (material[i] == 0) continue;
+                int z = i / n;
+                var (x0, y0) = Ring[i % n * 8 / n]; var (x1, y1) = Ring[(i + 1) % n * 8 / n];
+                MeshEditor.Append(inputs[material[i] - 1], Wedge(new Vector3d(0, 0, z), new Vector3d(x0, y0, z), new Vector3d(x1, y1, z)));
+            }
+            return inputs.Where(m => m.TriangleCount > 0).ToArray();
+        }
+
+        [Fact]
+        public void AWallThatGoesOnIsNotCut()
+        {
+            // around the axis the sheets of the wall 1|2 do not alternate in their direction: two of them are between two others that belong together
+            int[] material = Enumerable.Repeat(1, 8).Concat(new[] { 1, 2, 3, 1, 2, 1, 3, 2 }).Concat(Enumerable.Repeat(1, 8)).ToArray();
+            ExactMeshPartition p = Run(Wedges(material), PartitionMaterialRule.LowestIndexWins);
+            CheckWalls(p);
+            foreach (DMesh3 wall in new[] { p.ExtractInterface(1, 2), p.ExtractInterface(2, 1) }) {
+                Assert.Equal(p.Interfaces().Single(w => w.Material == 2 && w.Other == 1).TriangleCount, wall.TriangleCount);
+                Assert.Equal(14, wall.BoundaryEdgeIndices().Count());
+            }
+        }
+
+        [Fact]
+        public void RandomOpenTriangleListsGiveValidMeshes()
+        {
+            // random triangles on a few corners: many edges where sheets end beside others that go on. In the last three two sheets end at one edge and only
+            // the second has the corners of a pair
+            foreach (int seed in Enumerable.Range(0, 2000).Concat(new[] { 16643, 25425, 37731 })) {
+                var random = new Random(seed);
+                var corners = new NTMesh3();
+                int nv = 5 + random.Next(4);
+                for (int i = 0; i < nv; ++i)
+                    corners.AppendVertex(new Vector3d(random.NextDouble(), random.NextDouble(), random.NextDouble()));
+
+                var seen = new HashSet<(int, int, int)>();
+                var tris = new List<Index3i>();
+                int nt = 6 + random.Next(14);
+                for (int i = 0; i < nt; ++i) {
+                    int a = random.Next(nv), b = random.Next(nv), c = random.Next(nv);
+                    if (a == b || b == c || c == a) continue;
+                    int[] sorted = { a, b, c };
+                    Array.Sort(sorted);
+                    if (seen.Add((sorted[0], sorted[1], sorted[2]))) tris.Add(new Index3i(a, b, c));
+                }
+
+                DMesh3 mesh = ExactMeshPartition.build_manifold(corners, tris);
+                double area = tris.Sum(t => MathUtil.Area(corners.GetVertex(t.a), corners.GetVertex(t.b), corners.GetVertex(t.c)));
+                Assert.True(mesh.CheckValidity(eFailMode: FailMode.ReturnOnly), $"seed {seed}");
+                Assert.All(mesh.VertexIndices(), v => Assert.False(mesh.IsBowtieVertex(v), $"seed {seed}"));
+                Assert.True(Math.Abs(Area(mesh) - area) <= 1e-9 * area, $"seed {seed}: {Area(mesh)} for {area}");
+            }
+        }
+
         [Fact]
         public void WallsOfRandomWedgesAreValid()
         {
-            // six wedges around an axis in three layers, with random materials: also two sheets of one wall at an edge that run in the same direction
-            var ring = new[] { (2, 0), (1, 2), (-1, 2), (-2, 0), (-1, -2), (1, -2) };
-            for (int seed = 0; seed < 30; ++seed) {
+            // edges with up to eight sheets, also several that end there; in half of the scenes one material above and below, so that the walls run around both ends
+            // (in 52 and 1754 two sheets end at one edge)
+            foreach (int seed in Enumerable.Range(0, 60).Append(1754)) {
                 var random = new Random(seed);
-                var inputs = new[] { new DMesh3(), new DMesh3(), new DMesh3() };
-                for (int i = 0; i < 18; ++i) {
-                    int material = random.Next(4), z = i / 6;
-                    if (material == 3) continue;
-                    var (x0, y0) = ring[i % 6]; var (x1, y1) = ring[(i + 1) % 6];
-                    MeshEditor.Append(inputs[material], Wedge(new Vector3d(0, 0, z), new Vector3d(x0, y0, z), new Vector3d(x1, y1, z)));
-                }
-                if (inputs.Any(m => m.TriangleCount == 0)) continue;
-                CheckWalls(Run(inputs, PartitionMaterialRule.LowestIndexWins));
+                int n = 4 + seed % 5;
+                int[] material = Enumerable.Range(0, 3 * n).Select(i => seed % 4 < 2 && i / n != 1 && random.Next(8) > 0 ? 1 : random.Next(4)).ToArray();
+                DMesh3[] inputs = Wedges(material);
+                if (inputs.Length > 1)
+                    CheckWalls(Run(inputs, PartitionMaterialRule.LowestIndexWins));
+            }
+        }
+
+        [Fact]
+        public void MaterialsStayClosedWhenTheRoundingIsNotClean()
+        {
+            // two tetrahedra so far out that the rounding turns sheets past each other at an edge: marked, but the materials are closed
+            double far = Math.Pow(2, 52);
+            DMesh3 Tetrahedron(params int[] x)
+            {
+                var m = new DMesh3();
+                for (int i = 0; i < 12; i += 3) m.AppendVertex(new Vector3d(far + x[i], far + x[i + 1], far + x[i + 2]));
+                Vector3d a = m.GetVertex(1) - m.GetVertex(0), b = m.GetVertex(2) - m.GetVertex(0), c = m.GetVertex(3) - m.GetVertex(0);
+                bool even = a.Cross(b).Dot(c) > 0;
+                foreach (var (i, j, k) in new[] { (0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3) }) m.AppendTriangle(i, even ? j : k, even ? k : j);
+                return m;
+            }
+            var p = new ExactMeshPartition(new[] { Tetrahedron(0, 0, 1, 0, 2, 2, 1, 1, 0, 1, 2, 1), Tetrahedron(0, 2, 0, 1, 1, 1, 0, 2, 1, 1, 2, 2) }) { SafeRounding = false };
+            Assert.True(p.Compute(), p.Error);
+            Assert.False(p.RoundingClean);
+            foreach (int m in p.MaterialIds) {
+                DMesh3 solid = p.ExtractMaterial(m);
+                Assert.True(solid.IsClosed() && solid.CheckValidity(eFailMode: FailMode.ReturnOnly), $"material {m}");
             }
         }
 

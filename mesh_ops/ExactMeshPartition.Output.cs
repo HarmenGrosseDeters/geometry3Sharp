@@ -324,19 +324,27 @@ namespace g3
                 return list[a].CompareTo(list[b]);
             });
 
-            var used = new bool[n];
-            for (int k = 0; k < n; ++k) {
-                int idx = ord[k];
-                if (dir[idx] <= 0 || used[k]) continue;
-                int prev = (k - 1 + n) % n;
-                int pIdx = ord[prev];
-                if (dir[pIdx] < 0 && !used[prev]) {
-                    int ta = list[idx], tb = list[pIdx];
-                    uf_union(slotParent, slot_of(tris[ta], ta, u), slot_of(tris[tb], tb, u));
-                    uf_union(slotParent, slot_of(tris[ta], ta, v), slot_of(tris[tb], tb, v));
-                    outPairs.Add(new Index2i(ta, tb));
-                    used[k] = true; used[prev] = true;
+            // each sheet with the one before it if that runs the other way; then the same with the sheets left, until none can be joined (the directions of a clean
+            // material alternate, so all are joined at once; those of an open wall or of a rounding that is not clean need not). What is left runs one way
+            for (int left = n, before = n + 1; left < before && left > 1; ) {
+                before = left;
+                var used = new bool[left];
+                for (int k = 0; k < left; ++k) {
+                    int idx = ord[k];
+                    if (dir[idx] <= 0 || used[k]) continue;
+                    int prev = (k - 1 + left) % left;
+                    int pIdx = ord[prev];
+                    if (dir[pIdx] < 0 && !used[prev]) {
+                        int ta = list[idx], tb = list[pIdx];
+                        uf_union(slotParent, slot_of(tris[ta], ta, u), slot_of(tris[tb], tb, u));
+                        uf_union(slotParent, slot_of(tris[ta], ta, v), slot_of(tris[tb], tb, v));
+                        outPairs.Add(new Index2i(ta, tb));
+                        used[k] = true; used[prev] = true;
+                    }
                 }
+                left = 0;
+                for (int k = 0; k < before; ++k)
+                    if (!used[k]) ord[left++] = ord[k];
             }
         }
     }
