@@ -53,7 +53,7 @@ namespace g3
         /// <summary>
         /// One number per bone, or null for all 0. Group 0 (the trunk) can share a vertex with any bone; no vertex follows two other groups, however close
         /// they lie: what they would share goes to group 0 where that pulls too (the crotch), else to the stronger one (feet that touch). A
-        /// separate piece of the mesh follows, besides group 0, only the groups whose bones run through its inside (a hand resting on a robe does not pull it).
+        /// separate piece of the mesh follows, besides group 0, only the groups whose bones run through its inside (a hand resting on a robe does not pull it); where only group 0 does, also those that start in it (a jacket).
         /// </summary>
         public IReadOnlyList<int> BoneGroups;
 
@@ -360,8 +360,14 @@ namespace g3
             var inside = new Dictionary<int, bool[]>();
             foreach (var piece in pieces) {
                 var tree = new DMeshAABBTree3(new DSubmesh3(Mesh, piece.Value).SubMesh, true);
-                var found = new bool[groupCount];
-                for (int b = 0; b < Bones.Count; b++) found[group[b]] = found[group[b]] || RunsThrough(Bones[b], tree);
+                bool[] found = new bool[groupCount], reached = new bool[groupCount];
+                for (int b = 0; b < Bones.Count; b++) {
+                    bool reaches = false;
+                    if (!found[group[b]] && RunsThrough(Bones[b], tree, out reaches)) found[group[b]] = true;
+                    else if (reaches) reached[group[b]] = true;
+                }
+                // a jacket or high trousers: only the trunk runs through them, but they also follow the limbs that start in them
+                if (!found.Skip(1).Any(x => x)) found = found.Zip(reached, (x, y) => x || y).ToArray();
                 if (found.Any(x => x)) { found[0] = true; inside[piece.Key] = found; }
             }
             foreach (int v in Mesh.VertexIndices()) inside.TryGetValue(find(v), out result[v]);
@@ -370,10 +376,12 @@ namespace g3
 
         /// <summary>
         /// Is a good part of the bone inside this piece, or does it pass through it from one side to the other, however short the piece is (a cuff)? A bone that
-        /// ends inside the piece must fill a quarter of its length along the bone (the leg's in short trousers does, the arm's in the trunk does not).
+        /// ends inside the piece must fill a quarter of its length along the bone (the leg's in short trousers does, the arm's in the trunk does not); a shorter
+        /// one only reaches into it.
         /// </summary>
-        static bool RunsThrough(Segment3d bone, DMeshAABBTree3 piece)
+        static bool RunsThrough(Segment3d bone, DMeshAABBTree3 piece, out bool reaches)
         {
+            reaches = false;
             var box = piece.Bounds;
             // the winding number is negative in a piece that is inside out
             Func<double, bool> inside = (double at) => { var p = Vector3d.Lerp(bone.P0, bone.P1, at); return box.Contains(p) && Math.Abs(piece.FastWindingNumber(p)) > 0.5; };
@@ -395,6 +403,7 @@ namespace g3
             if (!endsInside) return within > 0;
             var along = Interval1d.Empty;
             foreach (var p in piece.Mesh.Vertices()) along.Contain((p - bone.P0).Dot(bone.Direction));
+            reaches = within * length > 0.01 * along.Length;      // not a bone that ends on the surface
             return within * length >= 0.25 * along.Length;
         }
 

@@ -116,11 +116,42 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void PieceThatABoneOnlyReachesInto_StillFollowsTheOthers()
         {
-            // the arm's joint lies a little inside the trunk: that does not make the trunk the arm's
+            // the arm's joint lies a little inside the trunk: that does not make the trunk the arm's. It bends a little around the shoulder
             var trunk = Box(-1, -0.4, 0, 1, 0.4, 5, 10);
             var arm = Box(0.9, -0.3, 4, 5, 0.3, 4.6, 8);
-            var skin = new MeshSkinWeights(Join(trunk, arm), new[] { Bone(0, 0, 0.3, 0, 0, 4.7), Bone(0.8, 0, 4.3, 4.9, 0, 4.3) }) { BoneGroups = new[] { 0, 1 }, SolidResolution = 50 };
-            Assert.Equal(0, Most(skin, trunk.MaxVertexID, 1));
+            var hand = Box(1.02, -0.3, 1, 1.5, 0.3, 2, 4);      // of the other arm, beside the trunk
+            var skin = new MeshSkinWeights(Join(trunk, arm, hand), new[] { Bone(0, 0, 0.3, 0, 0, 4.7), Bone(0.8, 0, 4.3, 4.9, 0, 4.3), Bone(1.26, 0, 1.2, 1.26, 0, 1.8) }) {
+                BoneGroups = new[] { 0, 1, 2 }, SolidResolution = 50 };
+            Assert.Equal(0, Most(skin, trunk.MaxVertexID, 2));
+            Assert.All(Enumerable.Range(0, trunk.MaxVertexID).Where(v => trunk.GetVertex(v).x < 0.5 || trunk.GetVertex(v).z < 3.5), v => Assert.InRange(Share(skin, v, 1), 0, 0.5));
+        }
+
+        // high trousers, a swimsuit, a jacket: longer above the hips than below, so that the leg's bones fill less than a quarter of them
+        [Theory]
+        [InlineData(1.05, 0.8, 2.4, false)]
+        [InlineData(1.05, 0.8, 2.4, true)]
+        [InlineData(1.05, 0.8, 3.9, false)]
+        [InlineData(1.15, 0.5, 4.1, false)]
+        [InlineData(1.15, 0.6, 4.1, true)]
+        public void GarmentFromTheHipsUp_FollowsTheLegsThatStartInIt(double x, double bottom, double top, bool splitLegs)
+        {
+            var garment = Box(-x, -0.45, bottom, x, 0.45, top, 12);
+            var mesh = Join(garment, Box(-1, -0.4, 1, 1, 0.4, 4, 10), Box(-0.8, -0.3, -4, -0.1, 0.3, 1.1, 10), Box(0.1, -0.3, -4, 0.8, 0.3, 1.1, 10));
+            var bones = new List<Segment3d> { Bone(0, 0, 1.1, 0, 0, 3.8) };
+            var groups = new List<int> { 0 };
+            for (int leg = 1; leg <= 2; leg++) {
+                double at = leg == 1 ? -0.45 : 0.45;
+                foreach (var z in splitLegs ? new[] { new[] { 1, -1.4 }, new[] { -1.4, -3.8 } } : new[] { new[] { 1, -3.8 } }) {
+                    bones.Add(Bone(at, 0, z[0], at, 0, z[1])); groups.Add(leg);
+                }
+            }
+            var skin = new MeshSkinWeights(mesh, bones.ToArray()) { BoneGroups = groups, SolidResolution = 80 };
+            Assert.True(skin.Compute());
+            var rim = Enumerable.Range(0, garment.MaxVertexID).Where(v => Math.Abs(mesh.GetVertex(v).z - bottom) < 1e-9 && Math.Abs(mesh.GetVertex(v).x) > 0.3).ToList();
+            Assert.NotEmpty(rim);
+            double Legs(int v, int leg) => Enumerable.Range(0, bones.Count).Where(b => groups[b] == leg).Sum(b => Share(skin, v, b));
+            Assert.InRange(rim.Average(v => Legs(v, mesh.GetVertex(v).x < 0 ? 1 : 2)), 0.7, 1);
+            Assert.All(rim, v => Assert.True(Legs(v, 1) == 0 || Legs(v, 2) == 0));
         }
 
         [Theory]
@@ -150,6 +181,16 @@ namespace geometry3Sharp.Tests
                 skin = new MeshSkinWeights(Join(skin.Mesh, Box(8.4, -0.3, -0.3, 10.5, 0.3, 0.3, 4)), new[] { skin.Bones[0], skin.Bones[1], Bone(8, 0, 0, 10, 0, 0) }) {
                     BoneGroups = new[] { 1, 2, 1 }, SolidResolution = 60 };
             Assert.Equal(0, Most(skin, 218, 1));
+        }
+
+        [Theory]
+        [InlineData(0.45, false)]
+        [InlineData(0.2, true)]     // a good part of the cuff's height
+        public void CuffThatAnotherLimbReachesInto_FollowsItOnlyFromAQuarterOn(double start, bool follows)
+        {
+            var arm = Cuff(2.1, 2.9);
+            var skin = new MeshSkinWeights(arm.Mesh, new[] { arm.Bones[0], Bone(2.5, 0.05, start, 2.5, 0.05, 3) }) { BoneGroups = new[] { 1, 2 }, SolidResolution = 60 };
+            Assert.Equal(follows, Most(skin, 218, 1) > 0);
         }
 
         [Fact]
