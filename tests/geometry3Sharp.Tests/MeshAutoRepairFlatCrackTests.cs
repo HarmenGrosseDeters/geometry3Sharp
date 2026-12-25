@@ -1,3 +1,4 @@
+using System.Linq;
 using g3;
 using gs;
 using Xunit;
@@ -57,6 +58,37 @@ namespace geometry3Sharp.Tests
                     foreach (int t in reference.TriangleIndices())
                         Assert.Equal(reference.GetTriangle(t), result.GetTriangle(t));
             }
+        }
+
+        // the boundary of a triangle without area is a loop on one line, too, but no crack
+        [Fact]
+        public void TriangleWithoutAreaBesideASolid_LeavesACleanResult()
+        {
+            DMesh3 m = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
+            int a = m.AppendVertex(new Vector3d(5, 0, 0)), b = m.AppendVertex(new Vector3d(6, 0, 0)), c = m.AppendVertex(new Vector3d(8, 0, 0));
+            m.AppendTriangle(a, b, c);
+            DMesh3 result = Repair(m, false);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result) ?? "");
+            Assert.Equal(12, result.TriangleCount);
+        }
+
+        // two points on one side of the edge against one on the other: a split half is split again
+        [Fact]
+        public void CrackWithTwoPointsAgainstOne_IsClosedWithoutDegenerateTriangles()
+        {
+            DMesh3 m = CreaseTJunctionBox();
+            int second = m.AppendVertex(new Vector3d(0.5, 0, 1));
+            // the front side of the edge: 0 - 0.3 - 0.5 - 1 in place of 0 - 0.3 - 1
+            foreach (int t in m.TriangleIndices().ToArray()) {
+                Index3i tv = m.GetTriangle(t);
+                if (tv.a == 1 && tv.b == 5 && tv.c == 8) {
+                    m.RemoveTriangle(t, false, false);
+                    break;
+                }
+            }
+            m.AppendTriangle(1, 5, second);
+            m.AppendTriangle(1, second, 8);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(Repair(m, false)) ?? "");
         }
 
         // MeshRobustRepair and SolidBooleanPipeline set the flag: their repaired copies stay what they were

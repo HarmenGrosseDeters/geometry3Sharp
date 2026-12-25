@@ -802,7 +802,11 @@ namespace gs
                     if (q.DistanceSquared(p[0]) > far.DistanceSquared(p[0]))
                         far = q;
                 Vector3d line = (far - p[0]).Normalized;
-                if (Array.Exists(p, q => (q - p[0] - line * (q - p[0]).Dot(line)).Length > tol))
+                bool OnLine(Vector3d q) => (q - p[0] - line * (q - p[0]).Dot(line)).Length <= tol;
+                if (Array.TrueForAll(p, OnLine) == false)
+                    continue;
+                // (a part without area, eg a triangle with three points in a line, is no crack: its splits would stay as more such triangles)
+                if (Array.Exists(loop.Edges, eid => OnLine(Mesh.GetVertex(Mesh.GetEdgeOpposingV(eid).a))))
                     continue;
                 var edges = new List<Index2i>(n);
                 for (int i = 0; i < n; ++i)
