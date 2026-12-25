@@ -123,6 +123,35 @@ namespace geometry3Sharp.Tests
             Assert.Equal(surface.TriangleCount, unc);
         }
 
+        [Theory]
+        [InlineData(double.NaN)]
+        [InlineData(double.NegativeInfinity)]
+        public void CertifyBand_NonFiniteVertex_AtAnyCorner_IsRefused_AnUnusedOneIsNot(double x)
+        {
+            // (vertex 3 is the last corner of all its triangles)
+            DMesh3 Tetrahedron()
+            {
+                var m = new DMesh3();
+                foreach (var v in new[] { new Vector3d(1, 1, 1), new Vector3d(1, -1, -1), new Vector3d(-1, 1, -1), new Vector3d(-1, -1, 1), new Vector3d(5, 5, 5) }) m.AppendVertex(v);
+                m.AppendTriangle(0, 1, 2); m.AppendTriangle(1, 0, 3); m.AppendTriangle(2, 1, 3); m.AppendTriangle(0, 2, 3);
+                return m;
+            }
+            // a small triangle at distance 1 above the middle of triangle (0, 1, 2)
+            Vector3d normal = new Vector3d(1, 1, -1).Normalized, c = new Vector3d(1, 1, -1) / 3 + normal, u = new Vector3d(0, 1, 1).Normalized, w = normal.Cross(u);
+            var surface = new DMesh3();
+            surface.AppendVertex(c); surface.AppendVertex(c + 0.01 * u); surface.AppendVertex(c + 0.01 * w);
+            surface.AppendTriangle(0, 1, 2);
+            Assert.True(MeshOffset.CertifyBand(Tetrahedron(), surface, 1, 0.1, out double whole, out _));
+            for (int vid = 0; vid < 5; ++vid) {
+                DMesh3 input = Tetrahedron();
+                input.SetVertex(vid, new Vector3d(0.5, x, 0.5));
+                bool unused = vid == 4;
+                Assert.Equal(unused, MeshOffset.CertifyBand(input, surface, 1, 0.1, out double dev, out int unc));
+                Assert.Equal(unused ? whole : double.PositiveInfinity, dev);
+                Assert.Equal(unused ? 0 : 1, unc);
+            }
+        }
+
         class Ball : ImplicitFunction3d
         {
             public double Value(ref Vector3d p) { return 1.0 - p.Length; }

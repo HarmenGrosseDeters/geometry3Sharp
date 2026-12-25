@@ -1143,9 +1143,9 @@ namespace gs
         /// <summary>
         /// The band certificate of docs/design/MESH_OFFSET.md (section 4, option A item 3) for any surface: an upper bound B,
         /// proven, of |sd(x) - distance| over every point x of the triangles of surface, sd the signed distance to input
-        /// (positive outside; input outward, without self-intersections, as for MeshOffset). Triangles whose bound
+        /// (positive outside, by the parity of a ray: where input crosses itself or faces inward the bound holds too, but the side may not be the one meant). Triangles whose bound
         /// exceeds tolerance are split into 4 for the check, up to maxDepth times (extraCertDepth = 0; MeshOffset.Compute adds ExtraCertifyDepth when opted in &gt; 0). Returns false for invalid arguments
-        /// (deviation infinite), also if input is not closed or has a vertex that is not finite: its signed distance jumps in free space, so no
+        /// (deviation infinite), also if input is not closed or a triangle of it has a vertex that is not finite: its signed distance jumps in free space, so no
         /// bound can be proven (#3873; all triangles count as uncertified); otherwise deviation is B and the result says whether B &lt;= tolerance. Not scale-normalized:
         /// the bound uses range-guarded hardware-double certified bounds (MO-1..MO-4, CTB-1/CTB-2) falling back to outward-rounded
         /// intervals outside the normal double range, so it is valid at any scale, while its value depends on the rounding there.
