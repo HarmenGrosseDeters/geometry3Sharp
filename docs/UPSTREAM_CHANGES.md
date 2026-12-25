@@ -634,3 +634,4 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
 
+- `MathUtil.VectorCot` is right down to 2^-40 rad from 0 and pi (it returned 0 below 1e-4), so `MeshWeights.VoronoiArea` and `CotanCentroid` keep their small angles; `VoronoiArea` gives half the area at a right angle that rounds past 90 degrees (was a quarter).
