@@ -8,10 +8,10 @@ on:
   workflow_dispatch:
     inputs:
       question:
-        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/internal/qa/benchmark-rules.md'
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
         default: ''
       full_reason:
-        description: 'Required above 4 pairs: why a pilot cannot settle the question. docs/internal/qa/benchmark-rules.md'
+        description: 'Required above 4 pairs: why a pilot cannot settle the question. docs/qa/benchmark-rules.md'
         default: ''
       queue_override:
         description: 'Reason to dispatch while other measurement runs are queued or running'
@@ -91,7 +91,7 @@ jobs:
           with open(e["GITHUB_ENV"], "a") as f:
               f.write("G_MODELS=%d\n" % (2 * int(e["PAIRS"])))
           PY
-      - name: Dispatch guard (question, pilot first, shards, queue; docs/internal/qa/benchmark-rules.md)
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/qa/benchmark-rules.md)
         env:
           G_WORKFLOW: end-to-end-boolean
           G_SHARDS: ${{ inputs.shards }}

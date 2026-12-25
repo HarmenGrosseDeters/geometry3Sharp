@@ -68,7 +68,7 @@ namespace gs
     /// Not covered by the guarantees: with MaxSteinerPoints reached (PointLimitReached) the box corners can be
     /// vertices of the result.
     ///
-    /// Supported input range (docs/internal/QA.md 2.5a): the largest coordinate magnitude lies in [2^-128, 2^128] (about 3e-39
+    /// Supported input range (docs/QA.md 2.5a): the largest coordinate magnitude lies in [2^-128, 2^128] (about 3e-39
     /// to 3e38), no coordinate is subnormal (below 2^-1022, about 2.2e-308), and the extent of the input is zero (a single point)
     /// or at least 2^-40 of the largest magnitude; otherwise Compute() returns false with InvalidInput. Measured (sphere, relative
     /// alpha 5, relative offset 100): usable between 2^-160 and 2^160; at 2^+-180 and 2^+-200 the wrap degrades or runs for minutes.
@@ -239,7 +239,7 @@ namespace gs
         /// it is used only if it is at most 2 Offset from the input.
         /// With it, most spots become manifold by carving instead of being left to the manifold step. The manifold step put large
         /// facets on the result there, with no angle bound and far from the input: those were the result triangles below the angle
-        /// bound (docs/internal/design/ALPHA_WRAP_MANIFOLD_QUALITY.md; 480 procedural wraps: 78 such triangles on 43 wraps, 0 on those with
+        /// bound (docs/design/ALPHA_WRAP_MANIFOLD_QUALITY.md; 480 procedural wraps: 78 such triangles on 43 wraps, 0 on those with
         /// the option, +0.55 % triangles, about the same time). This is a measurement, not a bound: the remaining flips can still
         /// expose such facets (section 4 of the note: 1 triangle in one rotated frame, 0 there without the option).
         /// Counts["pinch_pulled_points"]: the pulled points inserted.
@@ -262,7 +262,7 @@ namespace gs
         /// used only if it is at least min(Offset, Alpha - Offset) from every vertex (the center of an empty ball of that
         /// radius, or that deep inside an empty circumsphere), so the refinement terminates and the angle bound of the class
         /// doc holds. Facets that get no such point stay. It runs after RefineNonManifold, which then runs once more (the
-        /// new points can make new pinches). Costs a few percent of triangles (docs/internal/design/ALPHA_WRAP_PAPER_NOTES.md
+        /// new points can make new pinches). Costs a few percent of triangles (docs/design/ALPHA_WRAP_PAPER_NOTES.md
         /// section 7: the 1 %-worst angle 17.8 -> 20.4 degrees on Thingi10K meshes, with TraverseByEmptyBall). The extra
         /// points count against MaxSteinerPoints (PointLimitReached, as RefineNonManifold). 15 is a measured choice
         /// (section 7: 20 degrees gives more triangles, +6.8 %, and larger largest angles), not a derived bound (Chew's surface bound is 30 degrees); at 60 and
@@ -274,7 +274,7 @@ namespace gs
         /// <summary>
         /// Threads of the carving (0 = all cores, or one thread when Compute runs on a thread-pool thread, ie inside a caller
         /// that is parallel already; 1 = one thread). The result is the same for every value: the carving processes its queue in
-        /// rounds of gates whose cells do not overlap, chosen and committed in a fixed order (docs/internal/design/ALPHA_WRAP_ROUNDS.md),
+        /// rounds of gates whose cells do not overlap, chosen and committed in a fixed order (docs/design/ALPHA_WRAP_ROUNDS.md),
         /// so only the time depends on it. The same threads run the trial passes of the pinch refinement and the manifold step
         /// (the same result as one thread, bit for bit). They live for one Compute(); between parallel loops they spin for at
         /// most about a millisecond, then block.
@@ -283,7 +283,7 @@ namespace gs
         /// <summary> (tests) the threads the last main carving used (from MaxThreads) </summary>
         internal int UsedThreads { get; private set; }
         /// <summary>
-        /// (tests) gates per round of the carving (Alpha Wrap 3.0 lever (B), docs/internal/design/ALPHA_WRAP_ROUNDS.md); 0 = one gate at
+        /// (tests) gates per round of the carving (Alpha Wrap 3.0 lever (B), docs/design/ALPHA_WRAP_ROUNDS.md); 0 = one gate at
         /// a time: the order, and the result bit for bit, of the serial loop before the rounds
         /// </summary>
         internal int RoundWindow = 256;

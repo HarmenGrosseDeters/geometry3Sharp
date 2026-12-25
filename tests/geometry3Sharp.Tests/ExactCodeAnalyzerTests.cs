@@ -13,7 +13,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The machine checks of the exact-arithmetic code (docs/internal/QA.md 4a item 3): the analyzers G3E0001 (float), G3E0002
+    /// The machine checks of the exact-arithmetic code (docs/QA.md 4a item 3): the analyzers G3E0001 (float), G3E0002
     /// (parallel loops) and G3E0003 (fused multiply-add), and the configuration that switches them and the banned-API
     /// rule RS0030 on for the exact files: .editorconfig (evaluated with Roslyn's own editorconfig semantics), the
     /// project file, BannedSymbols.txt and core/ExactCodeAllowList.cs, whose entries must name existing symbols (a

@@ -7,7 +7,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     // The fan-cap union of #2257 pinned to its result hashes (first so that the indexed ear clipping of ExactPlanarSimplify, B2 lever 2, was
-    // shown bit-identical to master). Re-pinned for V2 of lever S2 (docs/internal/design/PLANAR_SIMPLIFY_REGIONS.md section 9): the hole of a hub is
+    // shown bit-identical to master). Re-pinned for V2 of lever S2 (docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9): the hole of a hub is
     // triangulated by kernel ears instead of ear clipping, which breaks cocircular ties differently; the same removals and triangle counts,
     // and every edge that differs is the diagonal of a cocircular quad (ExactPlanarSimplifyKernelEarsTests and the PR's probe).
     // Uses the API of the base only. The rim comes from PortableMath, not Math.Sin / Math.Cos (whose

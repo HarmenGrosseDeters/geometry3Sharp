@@ -1,6 +1,6 @@
 # BatchQueryBenchmark
 
-Upper bound for batch ray and point queries ([BATCH_QUERIES.md](../../docs/internal/design/BATCH_QUERIES.md)). Prototype
+Upper bound for batch ray and point queries ([BATCH_QUERIES.md](../../docs/design/BATCH_QUERIES.md)). Prototype
 only: no library code changed, public API of g3 only (`DMeshAABBTree3`, `IntrRay3Triangle3`, `ExactPredicates`,
 `gParallel`). Procedural sphere meshes (`Sphere3Generator_NormalizedCube`, about 10k / 100k / 1M triangles), fixed seeds.
 

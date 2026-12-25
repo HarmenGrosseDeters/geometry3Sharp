@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Parallel == serial for mesh edit operations that had no determinism test (docs/internal/qa/parallel-determinism-matrix.md, gap 4):
+    /// Parallel == serial for mesh edit operations that had no determinism test (docs/qa/parallel-determinism-matrix.md, gap 4):
     /// the result is the same bit for bit under SerialOnThisThread, the loop orders -1/1/2/3 of the schedule adversary, and
     /// repeated parallel runs (ids and order included, by Invariance.Difference).
     /// </summary>

@@ -5,7 +5,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Queries with degenerate input: triangles with collinear or coincident vertices (upstream #85) and
-    /// segments of zero length (upstream #137). See docs/internal/Analyse-2026-10.md.
+    /// segments of zero length (upstream #137). See docs/Analyse-2026-10.md.
     /// </summary>
     public class DegenerateFixesTests
     {

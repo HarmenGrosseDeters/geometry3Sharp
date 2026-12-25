@@ -56,7 +56,7 @@ namespace g3
     }
 
     // The field part of TpmsLattice: the nodal approximations, the node tables, the level tables, the field, the grade and the blend.
-    // In the determinism proof scope (DeterministicApis.txt, docs/internal/design/DETERMINISM_PROOF.md); the contouring and the certificate are in TpmsLattice.cs.
+    // In the determinism proof scope (DeterministicApis.txt, docs/design/DETERMINISM_PROOF.md); the contouring and the certificate are in TpmsLattice.cs.
     public partial class TpmsLattice
     {
         const int TableSamples = 64;

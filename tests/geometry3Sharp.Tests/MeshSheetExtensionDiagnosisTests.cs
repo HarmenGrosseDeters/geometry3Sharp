@@ -10,7 +10,7 @@ using Status = gs.MeshSheetExtension.ExtensionStatus;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MeshSheetExtension.Diagnose(): the diagnosis (deliverable A of docs/internal/design/SHEET_EXTENSION.md) without the strip, the imprint or the cut: where the rim of a
+    /// MeshSheetExtension.Diagnose(): the diagnosis (deliverable A of docs/design/SHEET_EXTENSION.md) without the strip, the imprint or the cut: where the rim of a
     /// sheet is inside the workpiece, how deep, how long, "no exit within the limit", and the estimate U. Procedural inputs.
     /// </summary>
     public class MeshSheetExtensionDiagnosisTests

@@ -6,7 +6,7 @@ using g3;
 
 namespace gs
 {
-    // KeepInputSurface (#3297): the tets fill the input itself, not an alpha wrap of it. Design, limits and measurements: docs/internal/design/TET_KEEP_SURFACE.md
+    // KeepInputSurface (#3297): the tets fill the input itself, not an alpha wrap of it. Design, limits and measurements: docs/design/TET_KEEP_SURFACE.md
     public partial class MeshTetrahedralization
     {
         /// <summary>

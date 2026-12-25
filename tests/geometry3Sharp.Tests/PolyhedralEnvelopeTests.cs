@@ -10,7 +10,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// PolyhedralEnvelope (docs/internal/design/ENVELOPE.md section 4.4): the bounds of the construction checked a posteriori
+    /// PolyhedralEnvelope (docs/design/ENVELOPE.md section 4.4): the bounds of the construction checked a posteriori
     /// in exact and high-precision arithmetic, and the queries against independent exact oracles (an exact determinant
     /// for points, the covering of the parameter interval by the polyhedra's open intervals for segments).
     /// </summary>

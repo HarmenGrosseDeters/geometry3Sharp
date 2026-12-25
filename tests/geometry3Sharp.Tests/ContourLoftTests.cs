@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// ContourLoft stage 1 (docs/internal/design/CONTOUR_LOFT.md): the optimal band between two contours, against an independent
+    /// ContourLoft stage 1 (docs/design/CONTOUR_LOFT.md): the optimal band between two contours, against an independent
     /// brute force over all tilings, closed-form bands of coaxial regular polygons, every status, the terrain slope client,
     /// invariance and reuse.
     /// </summary>

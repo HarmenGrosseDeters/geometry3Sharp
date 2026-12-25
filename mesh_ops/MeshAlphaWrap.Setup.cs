@@ -36,7 +36,7 @@ namespace gs
                         Error = "input has non-finite coordinates";
                         return WrapStatus.InvalidInput;
                     }
-            // the supported range (class comment, docs/internal/QA.md 2.5a): outside it the wrap ran for minutes (beyond 2^+-180),
+            // the supported range (class comment, docs/QA.md 2.5a): outside it the wrap ran for minutes (beyond 2^+-180),
             // subnormals break exact 2^k scaling, and clusters far from the origin lose precision (extent < 2^-40 * max)
             string outside = outside_range(tris, pts);
             if (outside != null) {

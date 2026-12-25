@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// A rigid motion plus uniform scale applied to a test input, with the inverse for the results. Invariance tests
     /// run an operation on the original and on transformed copies and compare the results, mapped back, with each
-    /// other (not with absolute bounds, which hide scale dependence; see docs/internal/QA.md).
+    /// other (not with absolute bounds, which hide scale dependence; see docs/QA.md).
     /// </summary>
     public sealed class Similarity
     {

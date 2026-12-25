@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// #742: the certified bounds of MeshHausdorffDistance.CertifiedUpper (CertifiedTriangleBounds, TriangleDeviationBounds' certified
     /// clip), each against exact arithmetic (ExactDyadic, BigInteger): never below the exact value, NaN as +infinity.
-    /// docs/internal/design/HAUSDORFF_CERTIFIED_UPPER.md
+    /// docs/design/HAUSDORFF_CERTIFIED_UPPER.md
     /// </summary>
     public class CertifiedTriangleBoundsTests
     {

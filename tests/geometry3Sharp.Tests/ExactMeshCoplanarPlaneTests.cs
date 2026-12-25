@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
     /// Unit, invariance, determinism, and review-counterexample tests for Stage 5 (4B-1) Commit 1:
     /// Theorem E1 planar-embedding certificate (ExactMeshCoplanarPlane.CertifyEmbedding),
     /// O(log deg(v)) vertex angular-fan search, and deterministic CoplanarTrapMap with symbolic shear
-    /// and depth-guard rebuilds (docs/internal/design/COPLANAR_REGION_CLIPPING.md section 10).
+    /// and depth-guard rebuilds (docs/design/COPLANAR_REGION_CLIPPING.md section 10).
     /// </summary>
     public class ExactMeshCoplanarPlaneTests
     {

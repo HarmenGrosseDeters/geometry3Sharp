@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 namespace g3
 {
     /// <summary>
-    /// A certificate that a mesh has no self-intersections (#2273, EMBER lever 2 of docs/internal/plans/boolean-ember-lever-2.md): the
+    /// A certificate that a mesh has no self-intersections (#2273, EMBER lever 2 of docs/plans/boolean-ember-lever-2.md): the
     /// arrangement of an ExactMeshBoolean can then skip the join of that operand with itself. Internal and issued only by the
     /// library for a mesh it has just checked itself: SolidBooleanPipeline issues one for its result after the final check
     /// (Report.Clean: MeshRobustRepair.NotCleanReason is empty, so the mesh is closed, has no degenerate triangle and no pair of

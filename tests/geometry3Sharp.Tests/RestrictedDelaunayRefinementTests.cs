@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Certified restricted Delaunay refinement, stage 1b (mesh_ops/ExactRestrictedVoronoi.cs, mesh_ops/RestrictedDelaunayRefinement.cs;
-    /// docs/internal/design/CERTIFIED_REMESHING.md sections 8, 14.8 and 14.9). Procedural inputs only.
+    /// docs/design/CERTIFIED_REMESHING.md sections 8, 14.8 and 14.9). Procedural inputs only.
     /// </summary>
     public class RestrictedDelaunayRefinementTests
     {

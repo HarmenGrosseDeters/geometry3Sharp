@@ -1,4 +1,4 @@
-// The gate of the chunked dig prototype (docs/internal/design/TUNNEL_DIGGER_GAME.md section 8, step 2), in headless Chromium on a published (AOT) build:
+// The gate of the chunked dig prototype (docs/design/TUNNEL_DIGGER_GAME.md section 8, step 2), in headless Chromium on a published (AOT) build:
 // median dig <= 100 ms at 50k world triangles, every chunk closed and manifold, no failed Boolean, and the bits equal to the native run.
 //
 //   node demos/G3Demos/e2e/dig-chunks-gate.mjs <publish>/wwwroot <three package dir>

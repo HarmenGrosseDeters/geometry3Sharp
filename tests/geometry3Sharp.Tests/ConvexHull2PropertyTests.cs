@@ -208,7 +208,7 @@ namespace geometry3Sharp.Tests
         [InlineData(300)]
         public void Hull_IsTheScaledHull_AtEveryBinaryScale_BitForBit(int e)
         {
-            // the reference at scale 1; the hull of a copy scaled by 2^e (exact) lists the same indices (docs/internal/QA.md 2.4; #644)
+            // the reference at scale 1; the hull of a copy scaled by 2^e (exact) lists the same indices (docs/QA.md 2.4; #644)
             var rng = new Random(2026111801);
             foreach (Family fam in new[] { Family.Random, Family.Grid, Family.Circle }) {
                 List<Vector2d> pts = Points(fam, 40, rng);

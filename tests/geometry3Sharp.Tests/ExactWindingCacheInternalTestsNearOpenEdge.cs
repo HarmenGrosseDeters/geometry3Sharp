@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The accuracy of the edge angle of ExactWindingCache.boundary_edge_angle_x near the line of the edge (docs/internal/design/
+    /// The accuracy of the edge angle of ExactWindingCache.boundary_edge_angle_x near the line of the edge (docs/design/
     /// EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md, "The accuracy of the edge angle"): for every p, a, b the computed angle
     /// differs from the exact atan2(num, den) of the exact differences by at most 2e-13 (the rounded evaluation 1.2e-13 where
     /// |num| + |den| >= 2^-5 (S1 + S2), which implies hypot(num, den) >= 0.0220 (S1 + S2); the evaluation from exact num and den

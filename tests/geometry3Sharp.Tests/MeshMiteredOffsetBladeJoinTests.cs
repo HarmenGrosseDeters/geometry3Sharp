@@ -6,7 +6,7 @@ using gs;
 using Xunit;
 namespace geometry3Sharp.Tests
 {
-    // (#2062) The joins at the blades of a mesh (docs/internal/design/MITERED_BLADE_JOINS.md): random thin sheets and knives, the inputs that the fuzzer found, the second try without the joins, and the
+    // (#2062) The joins at the blades of a mesh (docs/design/MITERED_BLADE_JOINS.md): random thin sheets and knives, the inputs that the fuzzer found, the second try without the joins, and the
     // helpers on synthetic data.
     public class MeshMiteredOffsetBladeJoinTests
     {

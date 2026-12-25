@@ -1,4 +1,4 @@
-"""Z3 pilot 2, step 1b: the reference rule for SafeRounding's drift (docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md), the
+"""Z3 pilot 2, step 1b: the reference rule for SafeRounding's drift (docs/design/SAFE_ROUNDING_D1_DRIFT.md), the
 tighter accounting for D1, checked before it was built; implemented in mesh_ops/MeshRoundingRepair.cs since Boolean
 2.1 (source_contract holds the code to the rule).
 

@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Delaunay3's round insertion (Alpha Wrap 3.0 lever (B), docs/internal/design/ALPHA_WRAP_ROUNDS.md): PlanInsert (read only),
+    /// Delaunay3's round insertion (Alpha Wrap 3.0 lever (B), docs/design/ALPHA_WRAP_ROUNDS.md): PlanInsert (read only),
     /// AssignInsertIds (serial), ApplyInsert (parallel for plans with disjoint read sets). A round of plans made against one
     /// triangulation, kept greedily in order while their read sets are disjoint, gives the tetrahedra of inserting the kept
     /// points one after the other with Insert; the cases of the note's review are counted, so each test shows it covered them.

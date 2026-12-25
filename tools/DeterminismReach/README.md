@@ -15,7 +15,7 @@ $R report $B/geometry3Sharp.dll --docs docs/OPERATIONS.md --docs docs/guides --h
 $R report $B/geometry3Sharp.dll --why ExactMeshBoolean libm     # the shortest call path to a source
 ```
 
-**Sources** (the rule numbers of [DETERMINISM_PROOF.md](../../docs/internal/design/DETERMINISM_PROOF.md) section 5): `libm` (the
+**Sources** (the rule numbers of [DETERMINISM_PROOF.md](../../docs/design/DETERMINISM_PROOF.md) section 5): `libm` (the
 transcendental functions of `System.Math` / `MathF`, R1), `coremath` (the correctly rounded `g3.CoreMathPort.CoreMath`, which
 is not followed further), `fma` (R3), `simd` (`System.Runtime.Intrinsics`, `Vector<T>`, R3), `float` (a conversion to or a
 constant of `float`, R2), `parallel` (R12), `ids` (`Interlocked`, R13), `cpu-count`, `clock`, `random` (R9, R10), `hash-enum`
@@ -44,7 +44,7 @@ may not gain a libm edge) guards against new direct uses, not against every path
 types the harness assembly references.
 
 **Tier rule.** `tier <library.dll> --docs <dir or file> ... --baseline tools/DeterminismReach/tier1.txt [--update]` is the check of the
-golden-master policy ([DETERMINISM.md](../../docs/internal/design/DETERMINISM.md) section 6b): the documented public types whose `cha` reach
+golden-master policy ([DETERMINISM.md](../../docs/design/DETERMINISM.md) section 6b): the documented public types whose `cha` reach
 has no libm are tier 1; the baseline lists them, a `Type<TAB>argument: ...` line lists a type that reaches libm and is tier 1 by an
 argument and a test (`ExactMeshBoolean`, F2). Exit 1 for a listed type that gains a libm edge or is gone (and, with `--tests <dir>`, for an argument that names no test class
 that exists there); exit 2 for a missing library, documentation or baseline; types that could be listed are printed. `--update`

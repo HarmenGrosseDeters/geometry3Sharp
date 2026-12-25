@@ -35,7 +35,7 @@ namespace G3Demos.Demos
     }
 
     /// <summary>
-    /// Civil engineering demo, step 1 (docs/internal/design/CIVIL_CORRIDOR_DEMO.md): an earthworks corridor on procedural terrain. The road is an alignment
+    /// Civil engineering demo, step 1 (docs/design/CIVIL_CORRIDOR_DEMO.md): an earthworks corridor on procedural terrain. The road is an alignment
     /// (a polyline with a constant grade) with a platform of constant width; <see cref="TerrainSlopeDesign"/> builds the certified cut and fill slopes on
     /// both sides (open toes), <see cref="TerrainVolumeDifference"/> gives the exact earthwork of the platform and checks the slopes' volumes, and the
     /// balance search moves the level until cut equals fill.

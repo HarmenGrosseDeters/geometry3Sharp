@@ -185,7 +185,7 @@ namespace geometry3Sharp.Tests
                 // The pairs at the rim (a triangle with a vertex in the cap's plane, y = 0 of the input): the subject of
                 // this test. Since the ring check of issue #1441 a cone can end with a few pairs near its pinned apex
                 // instead (owner 2026-11-23; cone12_x0.15 untranslated: 2 pairs one edge below the apex; master had
-                // pairs in other pinned cases, cone24_x0.15 and cone24_x0.2: docs/internal/roadmap/alpha-wrap-and-repair.md, "Feature
+                // pairs in other pinned cases, cone24_x0.15 and cone24_x0.2: docs/roadmap/alpha-wrap-and-repair.md, "Feature
                 // detection misses vertex features"). Those must lie within two target edges of the apex (y = 2).
                 int rimPairs = 0;
                 foreach (Index2i pair in MeshRepairMetrics.SelfIntersectionPairs(m)) {

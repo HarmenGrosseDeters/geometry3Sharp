@@ -1,7 +1,7 @@
 # Instructions for coding agents
 
 These rules apply to every agent working in this repository (Claude Code, GitHub Copilot, Codex and others).
-The full rules are in [CLAUDE.md](CLAUDE.md), and how we work in [docs/internal/AGENT_WORKFLOW.md](docs/internal/AGENT_WORKFLOW.md).
+The full rules are in [CLAUDE.md](CLAUDE.md), and how we work in [docs/AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md).
 Read both before you change anything. If anything below conflicts with them, they take precedence.
 
 ## Essentials
@@ -9,7 +9,7 @@ Read both before you change anything. If anything below conflicts with them, the
 - Everything is in English: answers to the user, messages between sessions, code, comments, commit messages, PRs and docs.
 - Times for the user are given in the Europe/Berlin time zone (CET / CEST, as in Amsterdam), not in UTC, eg
   "08:40 (Berlin)". Times in logs, commits and machine output stay as they are.
-- Choose a tier (S/M/L, docs/internal/AGENT_WORKFLOW.md §1) and work only within the task brief: its scope, non-goals and
+- Choose a tier (S/M/L, docs/AGENT_WORKFLOW.md §1) and work only within the task brief: its scope, non-goals and
   acceptance criteria.
 - Every change comes with tests, if possible ones that fail on the old code; check them by breaking the change.
   - New or changed operations also get the invariance, reuse and determinism tests described in CLAUDE.md.
@@ -19,8 +19,8 @@ Read both before you change anything. If anything below conflicts with them, the
 - Before every push, run the checks of CLAUDE.md, "Before every push" (affected tests only, not the whole suite). Every push gets a PR, and red CI is fixed right
   away.
 - Before a merge, the PR gets an independent review (a different agent or model, given the diff but not the
-  author's reasoning) with the matching classes of [docs/internal/REVIEW_CHECKLIST.md](docs/internal/REVIEW_CHECKLIST.md) (diff triggers; the review names the classes it checked).
-- Cost controls (docs/internal/AGENT_WORKFLOW.md §8) are binding: report only results, decisions or blockers; pause when
+  author's reasoning) with the matching classes of [docs/REVIEW_CHECKLIST.md](docs/REVIEW_CHECKLIST.md) (diff triggers; the review names the classes it checked).
+- Cost controls (docs/AGENT_WORKFLOW.md §8) are binding: report only results, decisions or blockers; pause when
   nothing is on the critical path; long runs go to runner sessions as harness-tracked background tasks.
 - Stay API compatible with upstream 1.0.324.
 - No mesh files in the repository; generate test meshes procedurally.
@@ -32,8 +32,8 @@ Read both before you change anything. If anything below conflicts with them, the
 - **Exact arithmetic and `mesh_ops/ExactMesh*`** (`math/Exact*`, `math/AdaptivePredicates.cs`, implicit points,
   error bounds) are tier L. They always need a bounds review, and the review lists the mutants it applied by hand, each
   with the input that kills it (Stryker was retired 2026-12-07, see CLAUDE.md).
-- **Clean-room work.** The 2D spatial index ([docs/internal/design/QUADTREE2D_SPEC.md](docs/internal/design/QUADTREE2D_SPEC.md)) and
-  2D meshing ([docs/internal/design/MESHING2D_SPEC.md](docs/internal/design/MESHING2D_SPEC.md)) may only be implemented from the
+- **Clean-room work.** The 2D spatial index ([docs/design/QUADTREE2D_SPEC.md](docs/design/QUADTREE2D_SPEC.md)) and
+  2D meshing ([docs/design/MESHING2D_SPEC.md](docs/design/MESHING2D_SPEC.md)) may only be implemented from the
   spec and published papers.
   - Never read, open or port Triangle / Triangle.NET code or the owner's existing quadtree.
   - An agent that has seen that code must not implement these items.

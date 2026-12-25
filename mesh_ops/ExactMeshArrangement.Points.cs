@@ -80,7 +80,7 @@ namespace g3
         ChunkedList<Vector3d> approx = new ChunkedList<Vector3d>();
         ChunkedList<double> approxErr = new ChunkedList<double>();
         ChunkedList<PointKey> keys = new ChunkedList<PointKey>();
-        // The exact point of each id, once computed: in fixed width if it fits (docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md;
+        // The exact point of each id, once computed: in fixed width if it fits (docs/design/FIXED_WIDTH_EXACT_POINTS.md;
         // no objects for the GC to trace or copy), else as an ExactBox. exactRef[id]: 0 = not computed yet, r > 0 = slot
         // r - 1 of fixedPoints, -1 = exactPoints[id]. It is published with Volatile.Write after its data is written.
         ChunkedList<int> exactRef = new ChunkedList<int>();

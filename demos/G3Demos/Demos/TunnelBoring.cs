@@ -168,7 +168,7 @@ namespace G3Demos.Demos
     }
 
     /// <summary>
-    /// The tunnel boring machine (docs/internal/design/TUNNEL_DIGGER_GAME.md section 4e): a cutter profile swept along a Catmull-Rom spline. The path is resampled
+    /// The tunnel boring machine (docs/design/TUNNEL_DIGGER_GAME.md section 4e): a cutter profile swept along a Catmull-Rom spline. The path is resampled
     /// at <c>RingLength / SubSegments</c> arc length; a ring is <c>SubSegments</c> segments, so there is a ring every <c>RingLength</c> (1 unit = 1 m). Each advance digs
     /// one ring's swept solid (one exact Boolean per touched chunk) and builds the segment lining of that ring as the shell between the cutter profile and its
     /// inward offset (the lining stays flush with the wall). Adjacent rings share their section vertices bit for bit, so the cutter of ring k+1 starts exactly

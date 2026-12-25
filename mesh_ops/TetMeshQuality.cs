@@ -47,7 +47,7 @@ namespace gs
         public bool Met { get { return MinDihedralMet && RadiusEdgeMet; } }
     }
 
-    /// <summary> Validity check and quality measures for TetMesh3 (docs/algorithms/TET_MESHING.md). </summary>
+    /// <summary> Validity check and quality measures for TetMesh3 (docs/design/TET_MESHING.md). </summary>
     public static class TetMeshQuality
     {
         /// <summary>

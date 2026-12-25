@@ -17,7 +17,7 @@ namespace g3
     /// c^2 is a dyadic rational num / 2^shift: exact for 90, 120, 135 and 150 degrees (c^2 = 0, 1/4, 1/2, 3/4), and otherwise
     /// the square of the correctly rounded CoreMath.Cos (the same on every runtime) of the angle in radians, as a double.
     /// The decision is a floating-point filter with a proved error bound and an exact BigInteger fallback (the bound is
-    /// written out in docs/internal/design/Q3_MAX_ANGLE.md, section 2).
+    /// written out in docs/design/Q3_MAX_ANGLE.md, section 2).
     /// </summary>
     internal readonly struct MaxAngleBound
     {
@@ -96,7 +96,7 @@ namespace g3
                 double d = px + py, s = Math.Abs(px) + Math.Abs(py);
                 // filter 1 (the sign of d): the computed d is within 4.03 u s + 12 eta of the exact scaled dot product (u = 2^-53,
                 // eta = 2^-1074; subtraction B - A, the scaling, the products and the sum all counted), the test keeps 16 u s
-                // + 2^-1000, a margin of 3.9 (docs/internal/design/Q3_MAX_ANGLE.md, section 2)
+                // + 2^-1000, a margin of 3.9 (docs/design/Q3_MAX_ANGLE.md, section 2)
                 if (Math.Abs(d) > 16 * U * s + 9.332636185032189e-302) {
                     if (d > 0 && Kind != 3) return false;
                     if (d < 0 && (Kind == 1 || Kind == 3)) return true;

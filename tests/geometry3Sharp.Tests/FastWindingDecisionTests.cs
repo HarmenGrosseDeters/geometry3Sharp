@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// DMeshAABBTree3.FastWindingFor and FastWindingFloat (#2429): the comparisons and the stored float of FastWindingNumber, bit for bit, from a sum with one arc tangent
-    /// (docs/internal/design/FAST_WINDING_DECISIONS.md). The oracle is FastWindingNumber itself
+    /// (docs/design/FAST_WINDING_DECISIONS.md). The oracle is FastWindingNumber itself
     /// </summary>
     public class FastWindingDecisionTests
     {

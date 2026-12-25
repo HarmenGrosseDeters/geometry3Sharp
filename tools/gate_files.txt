@@ -1,4 +1,4 @@
-# Gate files: files that define or run the checks that judge a pull request (docs/internal/qa/ci-and-gates.md 2.8a).
+# Gate files: files that define or run the checks that judge a pull request (docs/qa/ci-and-gates.md 2.8a).
 # A PR that changes one of them gets checklist class 13 "Gate files" in its review (tools/review_triggers.py); a change that loosens a check is the owner's decision.
 # Format: one `glob | reason` per line; `#` starts a comment line. Globs match the whole repository-relative path:
 # `*` and `?` stay inside one path segment, `**/` matches any number of directories (also none), a trailing `/**` matches everything below.
@@ -13,8 +13,8 @@ tools/test_gate_check.py | the tests of that script
 # --- rules for agents and reviews
 CLAUDE.md | binding project rules (test time, test requirements, review, merge gates)
 AGENTS.md | agent rules
-docs/internal/AGENT_WORKFLOW.md | merge, review and cost rules
-docs/internal/REVIEW_CHECKLIST.md | the checklist every review uses
+docs/AGENT_WORKFLOW.md | merge, review and cost rules
+docs/REVIEW_CHECKLIST.md | the checklist every review uses
 
 # --- build-time rules that fail the build
 .editorconfig | analyzer severities and the list of exact files (G3E/G3D analyzers)
@@ -48,6 +48,6 @@ benchmarks/Meshing2Benchmark/golden/** | golden rows of the 2D mesher acceptance
 benchmarks/Meshing2Benchmark/herne_ratchet.py | fixed limits of known violations
 benchmarks/Meshing2Benchmark/corpus/alkis_known.json | known violations of the ALKIS corpus
 benchmarks/Meshing2Benchmark/rechecks/historical-exceptions.json | exceptions of the 2D mesher rechecks
-docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md | bound table that GeneratedPredicatesTests checks against the generator
-docs/internal/design/DETERMINISM_PROOF.md | stage 0 ledger that DeterminismScopeAnalyzerTests checks against DeterministicApis.txt
+docs/design/FIXED_WIDTH_EXACT_POINTS.md | bound table that GeneratedPredicatesTests checks against the generator
+docs/design/DETERMINISM_PROOF.md | stage 0 ledger that DeterminismScopeAnalyzerTests checks against DeterministicApis.txt
 tests/geometry3Sharp.Tests/Harness/** | the invariance harness and the result oracles every operation is judged by

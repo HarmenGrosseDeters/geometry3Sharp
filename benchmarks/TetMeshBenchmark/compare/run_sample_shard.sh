@@ -1,5 +1,5 @@
 #!/bin/bash
-# One shard of the tet-meshing runner sample (docs/algorithms/TET_MESHING.md, stage P1; workflow .github/workflows/tet-sample.yml).
+# One shard of the tet-meshing runner sample (docs/design/TET_MESHING.md, stage P1; workflow .github/workflows/tet-sample.yml).
 # Usage: run_sample_shard.sh <shard> <shards> <TetMeshBenchmark dll> <mesh dir> <out dir> <timeout_s> <alpha ...>
 # For every id of thingi-sample-ids.txt with (line index % shards) == shard, one process at a time: `TetMeshBenchmark refine <id>.stl
 # <alpha> 600` for each alpha (MeshTetrahedralization with RelativeAlpha = alpha, every other parameter its default), so all alphas of a

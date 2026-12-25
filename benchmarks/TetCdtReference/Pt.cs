@@ -4,7 +4,7 @@ using System.Numerics;
 namespace TetCdtReference
 {
     /// <summary>Exact rational point in homogeneous integer coordinates (X/W, Y/W, Z/W), W &gt; 0. Reference code of the P4(c) study
-    /// (docs/internal/design/TET_CDT_DESIGN.md section 9, step 1): own predicates on BigInteger, independent of the library's predicates.</summary>
+    /// (docs/design/TET_CDT_DESIGN.md section 9, step 1): own predicates on BigInteger, independent of the library's predicates.</summary>
     public readonly struct Pt : IEquatable<Pt>
     {
         public readonly BigInteger X, Y, Z, W;

@@ -450,7 +450,7 @@ namespace geometry3Sharp.Tests
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void LSCM_ARAP_FlippedMap_IsNotSuccess_InvariantUnderSimilarities(string name)
         {
-            // finding P1 (docs/internal/ISSUE_CASE_FINDINGS.md): on a low-poly cylinder LSCM collapses the unpinned ring (2
+            // finding P1 (docs/ISSUE_CASE_FINDINGS.md): on a low-poly cylinder LSCM collapses the unpinned ring (2
             // flipped triangles), ARAP from it keeps flips. Both reported Success; now FlippedTriangles, with the map
             // kept. Every similarity gives that status; a 2^k scale the same map, scaled, bit for bit. The reused
             // instance gives the same again. The flat annulus (no flips) stays a success.

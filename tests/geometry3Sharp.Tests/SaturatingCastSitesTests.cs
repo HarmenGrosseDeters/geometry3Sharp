@@ -7,7 +7,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Issue 804, the casts of a double to an integer type outside the exact scope that the audit
-    /// (docs/internal/design/DETERMINISM_PROOF.md section 5.3) moved to MathUtil.ToIntSaturating / FloorToIntSaturating /
+    /// (docs/design/DETERMINISM_PROOF.md section 5.3) moved to MathUtil.ToIntSaturating / FloorToIntSaturating /
     /// FloorToLongSaturating: NaN gives 0 and an out-of-range value saturates, the result of .NET 9 and later, on every
     /// runtime. Each test feeds NaN, an infinity or 1e300 to a site and checks the stated result. On .NET 9 and later the
     /// plain casts give these results already, so the tests decide on .NET Framework (the net48 test job), where the old

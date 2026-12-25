@@ -139,7 +139,7 @@ namespace geometry3Sharp.Tests
         {
             // the polygons that would create non-manifold edges were left out and the holes filled (4-8
             // non-manifold triangles, up to 36 self-intersections), then refined around them. With a face vertex per
-            // segment of an ambiguous face (docs/internal/design/DC_INTERSECTION_FREE.md option B) nothing is left out and no
+            // segment of an ambiguous face (docs/design/DC_INTERSECTION_FREE.md option B) nothing is left out and no
             // refinement is needed
             var solid = new MeshWindingNumberSolidify(RandomPlates(seed)) { GridResolution = 64, Adaptive = true, ReduceTolerance = 0 };
             Assert.True(solid.Compute());

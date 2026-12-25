@@ -4,7 +4,7 @@
 
 Every geometry input, breakline, building footprint, and test check in [SiteModelShowcaseExample.cs](../../examples/SiteModelShowcaseExample.cs) is procedural, deterministic, and checked by `SiteModelShowcaseTests` and `DocExamplesTests`.
 
-- **Design note:** [SHOWCASE_SITE_MODEL.md](../../internal/design/SHOWCASE_SITE_MODEL.md)
+- **Design note:** [SHOWCASE_SITE_MODEL.md](../../design/SHOWCASE_SITE_MODEL.md)
 - **Compiled source:** [SiteModelShowcaseExample.cs](../../examples/SiteModelShowcaseExample.cs)
 - **Scene renderer:** [SiteModelScene.cs](../../../tools/DocRender/Scenes/SiteModelScene.cs)
 

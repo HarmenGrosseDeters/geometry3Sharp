@@ -10,7 +10,7 @@ namespace g3cli
 {
     /// <summary>
     /// sweep: exact translational swept volume of a closed, outward-oriented tool mesh along a single translation or
-    /// piecewise-linear polyline (ExactMeshSweptVolume, docs/internal/design/SWEPT_VOLUME.md), or direct unrounded subtraction
+    /// piecewise-linear polyline (ExactMeshSweptVolume, docs/design/SWEPT_VOLUME.md), or direct unrounded subtraction
     /// from a closed workpiece mesh via BuildExactSweepCycle() + ExactMeshBoolean(Difference).
     /// </summary>
     public static partial class Commands

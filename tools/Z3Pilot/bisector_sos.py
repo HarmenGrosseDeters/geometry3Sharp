@@ -1,4 +1,4 @@
-"""Bisector predicates and their symbolic perturbation (docs/internal/design/BISECTOR_PREDICATES.md; certified remeshing stage 1b).
+"""Bisector predicates and their symbolic perturbation (docs/design/BISECTOR_PREDICATES.md; certified remeshing stage 1b).
 
 Real-arithmetic obligations (nonlinear, quantifier free) for the formulas of tools/PredicateCompiler/bisector.spec and the
 cascades of math/ExactBisectorSoS.cs. The error bounds are not modelled here (the generator and the Symbolic Taylor check own

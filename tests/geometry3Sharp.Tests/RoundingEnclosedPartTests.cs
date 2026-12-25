@@ -6,7 +6,7 @@ using Reasons = g3.MeshRoundingRepair.RemovalReasons;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> what lay inside of a part that the rounding repair removes (#3609, MeshRoundingRepair.EnclosedParts.cs, docs/internal/design/SAFE_ROUNDING.md section 9.7) </summary>
+    /// <summary> what lay inside of a part that the rounding repair removes (#3609, MeshRoundingRepair.EnclosedParts.cs, docs/design/SAFE_ROUNDING.md section 9.7) </summary>
     public class RoundingEnclosedPartTests
     {
         static ExactMeshBoolean Run(DMesh3[] m, ExactMeshBoolean.Operations op, bool without = false, bool swap = false)

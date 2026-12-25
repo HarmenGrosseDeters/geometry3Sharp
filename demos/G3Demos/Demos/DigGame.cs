@@ -24,7 +24,7 @@ namespace G3Demos.Demos
     }
 
     /// <summary>
-    /// Game state of the tunnel digger demo (docs/internal/design/TUNNEL_DIGGER_GAME.md step 3): a chunked world, brushes on dyadic positions,
+    /// Game state of the tunnel digger demo (docs/design/TUNNEL_DIGGER_GAME.md step 3): a chunked world, brushes on dyadic positions,
     /// a hash chain over every dig and the checks of the touched chunks. No browser types: the same class runs natively (DigSpikeNative game)
     /// and in the page, so the scripted sequence can be compared bit for bit.
     /// </summary>

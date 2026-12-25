@@ -89,7 +89,7 @@ namespace g3
     }
 
     /// <summary>
-    /// Batch ray and point queries against a DMeshAABBTree3 (docs/internal/design/BATCH_QUERIES.md). Every result equals the
+    /// Batch ray and point queries against a DMeshAABBTree3 (docs/design/BATCH_QUERIES.md). Every result equals the
     /// result of the single call for the same tree and query, bit for bit: a batch runs the same single queries (the
     /// tree's FindNearestHitTriangle and FindNearestTriangle, the triangle tests of IntrRay3Triangle3 and
     /// DistPoint3Triangle3) and only reorders independent queries (Morton order, for cache coherence) and runs them in

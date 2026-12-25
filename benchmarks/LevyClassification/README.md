@@ -1,7 +1,7 @@
 # LevyClassification
 
 Phase-1 probe for the classification by propagation of `ExactMeshBoolean`
-([LEVY_CLASSIFICATION.md](../../docs/internal/design/LEVY_CLASSIFICATION.md), where the method, the measurements and their
+([LEVY_CLASSIFICATION.md](../../docs/design/LEVY_CLASSIFICATION.md), where the method, the measurements and their
 conclusions are). `Program.cs` runs `ExactMeshBoolean` on BooleanComparison case directories (`A.off`, `B.off`, as
 written by `BooleanComparison export`) and writes one JSON line per operation with the phase times, the counters, the
 patch count and the connected components of A and B. Public API only. No mesh files are committed; the Thingi10K

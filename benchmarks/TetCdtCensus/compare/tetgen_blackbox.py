@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One black-box TetGen run (P4(c) comparison, docs/internal/design/TET_CDT_DESIGN.md section 9; owner approval 2026-12-13: binary on runners only, no source read).
+"""One black-box TetGen run (P4(c) comparison, docs/design/TET_CDT_DESIGN.md section 9; owner approval 2026-12-13: binary on runners only, no source read).
 Usage: tetgen_blackbox.py <mesh.stl> <id> <variant: p|pY> <timeout_s> <workdir>
 Converts the STL (identical-vertex weld, like the census) to .smesh, runs `tetgen -<variant>Q`, and prints one CSV row:
 id,variant,status,rc,secs,nin,nout,steiner,ntets  (status OK, TIMEOUT, FAIL, BAD_INPUT). The mesh, the .smesh and the outputs are deleted by the caller."""

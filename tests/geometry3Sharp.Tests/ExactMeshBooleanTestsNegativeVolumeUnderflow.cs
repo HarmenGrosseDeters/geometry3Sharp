@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// #1347: ExactMeshBoolean.negative_volume claimed "certainly negative" where the coordinate differences are near 2^-358:
     /// the triple products are subnormal and the bound (32 + n) u S rounded to 0. The oracle is ExactPredicates.VolumeSign (the
-    /// exact sign of the volume, docs/internal/design/EXACT_VOLUME_SIGN.md): a component of exact volume >= 0 must never be refused.
+    /// exact sign of the volume, docs/design/EXACT_VOLUME_SIGN.md): a component of exact volume >= 0 must never be refused.
     /// </summary>
     public class ExactMeshBooleanTestsNegativeVolumeUnderflow
     {

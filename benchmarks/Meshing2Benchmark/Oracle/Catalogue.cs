@@ -232,7 +232,7 @@ namespace Meshing2Acceptance
 
         static string Text(double v) => v.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-        /// <summary>The cases that docs/internal/design/MESHING2D_GOLDEN_FORMAT.md lists, so that another producer can rebuild them without any of our code.</summary>
+        /// <summary>The cases that docs/design/MESHING2D_GOLDEN_FORMAT.md lists, so that another producer can rebuild them without any of our code.</summary>
         public static IEnumerable<Mesh2Case> ReferenceCases()
         {
             string[] ids = {
@@ -401,7 +401,7 @@ namespace Meshing2Acceptance
             return b;
         }
 
-        /// <summary>The table of docs/internal/design/MESHING2D_CATALOGUE.md.</summary>
+        /// <summary>The table of docs/design/MESHING2D_CATALOGUE.md.</summary>
         public static string Markdown()
         {
             var sb = new StringBuilder();

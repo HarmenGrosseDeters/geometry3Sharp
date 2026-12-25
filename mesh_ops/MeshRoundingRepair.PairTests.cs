@@ -162,7 +162,7 @@ namespace g3
         }
 
         // the intersecting pairs of the whole mesh (ta < tb, sorted); with skipExact, the pairs of two exact triangles of
-        // the start are not tested: they do not intersect beyond what they share (docs/internal/design/ROUNDING_EXACT_PAIRS.md),
+        // the start are not tested: they do not intersect beyond what they share (docs/design/ROUNDING_EXACT_PAIRS.md),
         // so the result is the same
         [MethodImpl(JitHints.Optimize)]
         List<Index2i> intersecting_pairs_all(bool skipExact = true)

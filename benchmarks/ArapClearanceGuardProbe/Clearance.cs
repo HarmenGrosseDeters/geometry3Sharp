@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using g3;
 
-// The displacement lemma of docs/internal/research/INTERSECTION_FREE_DEFORMATION_2026-12: if every vertex x moves by at most
+// The displacement lemma of docs/research/INTERSECTION_FREE_DEFORMATION_2026-12: if every vertex x moves by at most
 // b_x = gamma * min(d_s over the stencils s containing x), gamma < 1/2, no two non-adjacent features meet.
 // Stencils: vertex y against triangle (a,b,c) with y not near a, b, c; edge (a,b) against edge (c,d) with c, d not near a, b.
 // "near" = within `hops` edges (hops = 0: only the shared vertex itself, the scope of MeshSweepCollision's self sweep).

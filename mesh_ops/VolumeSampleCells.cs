@@ -15,7 +15,7 @@ namespace gs
     /// evaluation at the cell's centre (ExactWinding, a ray with exactly decided crossings) classifies the whole cell: inside both solids, inside one of them, or in
     /// neither. Those cells are known exactly and are not sampled (stratified sampling); only the touched cells of the
     /// last level are (Sampled, Next). The union of both solids is then covered exactly by the known cells plus the
-    /// sampled ones (docs/internal/design/VOLUME_CHECK_SAMPLING.md, section 4), and the estimate of the IoU stays unbiased.
+    /// sampled ones (docs/design/VOLUME_CHECK_SAMPLING.md, section 4), and the estimate of the IoU stays unbiased.
     ///
     /// Cell-size rule: a level is refined while its 8 children per touched cell fit in the remaining ChildBudget
     /// (tests of a child cell), at most MaxDepth levels; the cells are ever smaller near the surfaces, independent of

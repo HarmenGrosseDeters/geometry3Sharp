@@ -567,7 +567,7 @@ namespace gs
         }
 
         /// <summary>
-        /// A convex polygon piece (a ramp's road part, docs/internal/design/TERRAIN_RAMPS.md): F = max(the road plane, the walls'
+        /// A convex polygon piece (a ramp's road part, docs/design/TERRAIN_RAMPS.md): F = max(the road plane, the walls'
         /// strip planes, the corner fans), which is the road plane on the polygon and its slope cone outside. The faces
         /// where F is lower than their label get its planes, as InsertPiece does; the road plane is owned by roadOwner,
         /// the wall planes by wallOwner. zmin, slb: F &gt;= zmin + slb * distance to the polygon (its box bounds the

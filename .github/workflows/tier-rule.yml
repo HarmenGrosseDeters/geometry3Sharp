@@ -1,4 +1,4 @@
-# The tier rule of the golden-master policy (docs/internal/design/DETERMINISM.md 6b): a documented operation of tier 1
+# The tier rule of the golden-master policy (docs/design/DETERMINISM.md 6b): a documented operation of tier 1
 # (tools/DeterminismReach/tier1.txt) may not gain a call path to the platform libm. Light (a build of the library and a
 # read of its IL: about a minute). It is a merge-gate check, so on a pull request it is the job tier-rule of ci.yml (the full
 # stage, label `full-ci`, covered by the status full-ci; owner 2026-11-23); this workflow is its manual run, and determinism.yml

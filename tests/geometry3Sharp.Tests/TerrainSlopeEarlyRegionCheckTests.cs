@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The composite's region is checked as soon as it is made (docs/internal/design/TERRAIN.md 5.4, step 4, "The first λ and the
+    /// The composite's region is checked as soon as it is made (docs/design/TERRAIN.md 5.4, step 4, "The first λ and the
     /// composite's clipped region"): a build whose region fails the exact checks does not copy the rest of the terrain.
     /// The overlap check and the rebuilds go on as before, so the results are the same as with the check after the
     /// whole composite, bit for bit.

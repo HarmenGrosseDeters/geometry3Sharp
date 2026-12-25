@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// #3297: MeshTetrahedralization.KeepInputSurface, the tets fill the input itself (docs/internal/design/TET_KEEP_SURFACE.md). Every success is checked for a valid
+    /// #3297: MeshTetrahedralization.KeepInputSurface, the tets fill the input itself (docs/design/TET_KEEP_SURFACE.md). Every success is checked for a valid
     /// mesh, the exact volume, all input vertices, and a boundary on the input; every refusal for its status, its reason and no result.
     /// </summary>
     public class TetKeepSurfaceTests

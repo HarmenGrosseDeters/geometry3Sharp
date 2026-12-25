@@ -30,7 +30,7 @@ namespace Meshing2Acceptance
         public long Bits(int bits) => (long)(Next() >> (64 - bits));
     }
 
-    /// <summary>A named input. <see cref="Generator"/> is the description of docs/internal/design/MESHING2D_GOLDEN_FORMAT.md, section 2.</summary>
+    /// <summary>A named input. <see cref="Generator"/> is the description of docs/design/MESHING2D_GOLDEN_FORMAT.md, section 2.</summary>
     public sealed class Mesh2Case
     {
         public string Id, Generator;

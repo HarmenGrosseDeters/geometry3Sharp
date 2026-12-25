@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Decisions left open by the low-severity round (docs/internal/Analyse-2026-10.md): bounds of an empty mesh,
+    /// Decisions left open by the low-severity round (docs/Analyse-2026-10.md): bounds of an empty mesh,
     /// mirroring scale, and FlipLeftRightCoordSystems for frames.
     /// </summary>
     public class BoundsAndMirrorFixesTests

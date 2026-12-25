@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// AdaptiveDualContouring (docs/internal/design/DC_ADAPTIVE_SIMPLIFICATION.md): closed manifold self-intersection free results,
+    /// AdaptiveDualContouring (docs/design/DC_ADAPTIVE_SIMPLIFICATION.md): closed manifold self-intersection free results,
     /// error within the tolerance, fewer triangles than the uniform contour, tolerance 0 equals it, invariance, reuse, determinism.
     /// </summary>
     public class AdaptiveDualContouringTests

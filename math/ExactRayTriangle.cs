@@ -46,7 +46,7 @@ namespace g3
         /// origin alone, with the 2^k scaled into 2^m) scales p by 2^k exactly, as long as the scaled direction and p
         /// stay normal before and after the scaling: in the subnormal range 2^m direction rounds to the subnormal grid,
         /// so p, and with it the ray, is a different one for scaled inputs (and on 32-bit .NET Framework, x87, the
-        /// rounding of the subnormal sum differs from SSE2: docs/internal/design/DETERMINISM_PROOF.md 5.3). Returns origin if
+        /// rounding of the subnormal sum differs from SSE2: docs/design/DETERMINISM_PROOF.md 5.3). Returns origin if
         /// the direction is 0 or a value is not finite (no hits then), and, as a last case, if p overflows (an origin
         /// within a factor 2 of double.MaxValue with the direction ahead of it). The ray queries no longer use it (they
         /// decide on the exact direction, LineDirection); it stays for the point-form callers (tools, tests).

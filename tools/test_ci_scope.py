@@ -212,7 +212,7 @@ class LinuxShards(unittest.TestCase):
 
 
 class Net48Legs(unittest.TestCase):
-    """Owner 2026-12-03 (30-day cost audit, docs/internal/qa/ci-and-gates.md 2.16): on a pull request the job netstandard is one leg that
+    """Owner 2026-12-03 (30-day cost audit, docs/qa/ci-and-gates.md 2.16): on a pull request the job netstandard is one leg that
     builds the net48 test project and runs the platform set plus the --quick selection; master, schedule, dispatch and tags keep
     the full net48 suite in the shards a and b."""
 
@@ -511,7 +511,7 @@ class TwoStageWorkflow(unittest.TestCase):
 
 
 class AuditCuts(unittest.TestCase):
-    """CI audit of 2026-12-08 (owner approval, docs/internal/qa/ci-and-gates.md 2.19): path gates for the steps without a failure in 30 days, the
+    """CI audit of 2026-12-08 (owner approval, docs/qa/ci-and-gates.md 2.19): path gates for the steps without a failure in 30 days, the
     status of a manual run, the quick stage's convention tests, and the schedules."""
 
     @classmethod
@@ -669,7 +669,7 @@ class DocsOnly(unittest.TestCase):
     def test_docs_only(self):
         self.assertTrue(c.docs_only(["docs/a.md", "README.md"]))
         self.assertFalse(c.docs_only(["docs/a.md", "tools/check_docs.py"]))
-        self.assertFalse(c.docs_only(["docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md"]))
+        self.assertFalse(c.docs_only(["docs/design/FIXED_WIDTH_EXACT_POINTS.md"]))
         self.assertFalse(c.docs_only([]))
 
     def test_the_exceptions_are_those_of_ci_yml(self):
@@ -682,8 +682,8 @@ class DocsOnly(unittest.TestCase):
 
     def test_markdown_that_tests_or_the_tier_rule_read_is_not_docs_only(self):
         # (review of #1469: these got a docs-only green full-ci although a test or the tier rule reads them)
-        for p in ("docs/OPERATIONS.md", "docs/ROBUSTNESS_SWEEP.md", "docs/internal/design/EXACT_FALLBACK_MONOMIALS.md",
-                  "docs/internal/design/INDIRECT_PREDICATES.md", "docs/internal/design/MESHING2D_GOLDEN_FORMAT.md", "docs/internal/design/MESHING2D_CATALOGUE.md",
+        for p in ("docs/OPERATIONS.md", "docs/ROBUSTNESS_SWEEP.md", "docs/design/EXACT_FALLBACK_MONOMIALS.md",
+                  "docs/design/INDIRECT_PREDICATES.md", "docs/design/MESHING2D_GOLDEN_FORMAT.md", "docs/design/MESHING2D_CATALOGUE.md",
                   "docs/guides/boolean.md", "docs/guides/sub/x.md"):
             self.assertFalse(c.docs_only([p]), p)
             self.assertFalse(c.docs_only(["docs/x.md", p]), p)
@@ -995,13 +995,13 @@ class Scope(unittest.TestCase):
     def test_library_and_tests_run_everything(self):
         for p in ("math/Vector2d.cs", "tests/geometry3Sharp.Tests/FooTests.cs", ".github/workflows/ci.yml",
                   "geometry3Sharp_netstandard.csproj", "BannedSymbols.txt", "addons/geometry3Sharp.Clipper2/X.cs",
-                  "tests/g3cli.Tests/A.cs", "docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md", "docs/examples/Ex.cs",
-                  "docs/OPERATIONS.md", "docs/ROBUSTNESS_SWEEP.md", "docs/internal/design/DETERMINISM_PROOF.md"):
+                  "tests/g3cli.Tests/A.cs", "docs/design/FIXED_WIDTH_EXACT_POINTS.md", "docs/examples/Ex.cs",
+                  "docs/OPERATIONS.md", "docs/ROBUSTNESS_SWEEP.md", "docs/design/DETERMINISM_PROOF.md"):
             self.assertTrue(c.scope([p])["library"], p)
 
     def test_tools_benchmarks_docs_only(self):
         for p in ("tools/new_tests_on_base.py", "tools/ReaderFuzzPilot/a.py", "benchmarks/MeshRepairBenchmark/x.py",
-                  "benchmarks/TerrainBenchmark/Program.cs", "docs/internal/design/OTHER.md", "tools/g3cli/Program.cs",
+                  "benchmarks/TerrainBenchmark/Program.cs", "docs/design/OTHER.md", "tools/g3cli/Program.cs",
                   "tools/PredicateCompiler/Program.cs", "benchmarks/Meshing2Benchmark/Program.cs"):
             self.assertFalse(c.scope([p])["library"], p)
 
@@ -1138,7 +1138,7 @@ class Net48Builds(unittest.TestCase):
                          {"benchmarks/BooleanComparison/BooleanComparison.csproj": ["-p:BenchNet48=true"]})
 
     def test_docs_scripts_data_net10_only_projects_the_library_and_the_test_projects_select_nothing(self):
-        for path in ("benchmarks/BooleanComparison/README.md", "benchmarks/BooleanComparison/data/certify_thingi.py", "docs/internal/qa/ci-and-gates.md",
+        for path in ("benchmarks/BooleanComparison/README.md", "benchmarks/BooleanComparison/data/certify_thingi.py", "docs/qa/ci-and-gates.md",
                      "benchmarks/TerrainBenchmark/Program.cs", "mesh_ops/MeshOffset.cs", "tests/geometry3Sharp.Tests/MeshOffsetTests.cs",
                      "tests/geometry3Sharp.Tests/Harness/Allocations.cs", ".github/workflows/ci.yml", "benchmarks/BooleanComparison/results/run.jsonl"):
             self.assertEqual(self.builds(path), {}, path)

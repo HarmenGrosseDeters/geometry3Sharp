@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The mesh side of the contouring's topology certificate (Theorem 2 of docs/internal/design/CONTOURING_TOPOLOGY.md, section
+    /// The mesh side of the contouring's topology certificate (Theorem 2 of docs/design/CONTOURING_TOPOLOGY.md, section
     /// 7.3): what DualContouring records with RecordCertificateData (H1-H4 and option B's facts (i)-(iii)), and its grid
     /// for the level-set side (ContourGrid: the two-level grid, the pattern, the face rule).
     /// </summary>

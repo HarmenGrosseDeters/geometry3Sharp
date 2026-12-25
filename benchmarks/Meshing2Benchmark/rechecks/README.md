@@ -36,7 +36,7 @@ NumPy 2.5.4 is pinned as its dependency. They are separate tool dependencies, no
 library dependencies. The manifest records test-data origins and hashes; licenses
 and the Shapely wheel's bundled GEOS are documented in
 [`docs/SOURCES.md`](../../../docs/SOURCES.md#historical-meshing-recheck-tools-and-data)
-and the [meshing provenance](../../../docs/internal/design/MESHING2D_PROVENANCE.md#corpus-public-test-inputs-data-only).
+and the [meshing provenance](../../../docs/design/MESHING2D_PROVENANCE.md#corpus-public-test-inputs-data-only).
 No GEOS implementation source is read. Neither
 input datasets nor generated mesh files are committed.
 

@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// QualityMesh2.MaxAngle (spec Q3, O4): option validation, the exact predicate (<see cref="MaxAngleBound"/>) against its exact
     /// fallback, refinement for the bound (invariance under similarities, reuse, determinism), BadTriangles as the union of both
-    /// angle bounds, and the joint area floor on a locked edge (a grid check of the theorem in docs/internal/design/Q3_MAX_ANGLE.md).
+    /// angle bounds, and the joint area floor on a locked edge (a grid check of the theorem in docs/design/Q3_MAX_ANGLE.md).
     /// </summary>
     public class QualityMesh2MaxAngleTests
     {
@@ -445,7 +445,7 @@ namespace geometry3Sharp.Tests
         public void MaxAngle_LockedEdges_UseTheJointAreaFloor_ForTheAreaExemption()
         {
             // a locked pentagon with random interior points, MaxArea 2: triangles on a locked edge whose area is below the joint floor of
-            // both angle bounds are exempt from the area bound (docs/internal/design/Q3_MAX_ANGLE.md, section 3); with only the floor of MinAngle
+            // both angle bounds are exempt from the area bound (docs/design/Q3_MAX_ANGLE.md, section 3); with only the floor of MinAngle
             // they would be split further. Triangle counts recorded on this implementation (kills: no joint floor)
             var recorded = new (int seed, int tris)[] { (6, 251), (7, 243), (9, 217), (10, 223), (11, 245) };
             foreach (var (seed, tris) in recorded) {

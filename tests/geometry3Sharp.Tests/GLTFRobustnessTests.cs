@@ -12,7 +12,7 @@ using static geometry3Sharp.Tests.MeshFormatTestUtil;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Robustness of the glTF / GLB reader (docs/internal/qa/io-robustness-matrix.md): the GLB container (lengths, chunks) and the JSON
+    /// Robustness of the glTF / GLB reader (docs/qa/io-robustness-matrix.md): the GLB container (lengths, chunks) and the JSON
     /// inside it. The replay fuzzer does not number-mutate the JSON of a GLB (a binary container is not text to it), so
     /// here every number of the JSON chunk of a generated GLB is replaced by extreme tokens, the chunk is packed again and read.
     /// Everything is built in the test (no files); the reader must return a result or a documented parse error, within a

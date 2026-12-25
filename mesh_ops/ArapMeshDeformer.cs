@@ -36,7 +36,7 @@ namespace g3
             /// the initial inverse Hessian is L^-1, so a step without history is the plain local/global step. When above 0 it replaces the Anderson acceleration (<see cref="AccelerationDepth"/>
             /// is ignored). A candidate that does not lower the energy is retried with halved steps (<see cref="QuasiNewtonHalvings"/>), then the history is cleared and the plain step is
             /// taken, so the energy never increases. 1 to 32; 5 is the measured value. On a frozen set of 56 slow-tail motions (32 Thingi10K models, selected because the default iteration was still more than 1 % above the best energy after 200 iterations) it reached 1e-4 of the best energy in a median 2.2x less time (95 % CI by model 1.9 to 2.6; the default did not reach it within 2000 iterations on 27 of 56, so the ratio is a lower bound); the cost per iteration is about equal (1.04x). On easy motions the result is equal and the time was up to 1.22x at the 90th percentile in an earlier test. Thingi10K only; nothing measured for drag or warm start.
-            /// It judges the energy; the converged pose of soft motions can still differ (docs/internal/design/ARAP_DEFORMATION.md).
+            /// It judges the energy; the converged pose of soft motions can still differ (docs/design/ARAP_DEFORMATION.md).
             /// </summary>
             public int QuasiNewtonHistory = 0;
             /// <summary>Number of times the step of <see cref="QuasiNewtonHistory"/> is halved when its candidate does not lower the energy, 0 to 16. Default 4; checked only when <see cref="QuasiNewtonHistory"/> is above 0. One iteration costs up to <c>QuasiNewtonHalvings + 2</c> local steps (the candidates, then the plain fallback); <see cref="ResultInfo.QuasiNewtonLocalSteps"/> counts them, <see cref="Settings.MaxIterations"/> does not.</summary>
@@ -99,7 +99,7 @@ namespace g3
         /// Success means that a stopping rule was met, not that a (local) minimum of the energy was reached: either the motion
         /// tolerance (<see cref="Settings.RelativeTolerance"/>) or, when <see cref="StoppedOnEnergy"/> is true, the weaker energy rule
         /// (<see cref="Settings.EnergyTolerance"/>). A large twist can stop on a plateau where the iteration would still lower the
-        /// energy and move the surface by several edge lengths (docs/internal/design/ARAP_DEFORMATION.md).
+        /// energy and move the surface by several edge lengths (docs/design/ARAP_DEFORMATION.md).
         /// All other failure statuses carry no output mesh. <see cref="Status.StoppedAtContact"/> carries the last verified clean mesh (or null when the input already self-intersects).
         /// </summary>
         public class ResultInfo

@@ -5,7 +5,7 @@ using g3;
 
 namespace LigniteDesktop
 {
-    // Residual pit lake of the lignite demo (docs/internal/design/MINE_PIT_LAKE.md): designed shore profile, dump of the shore wedge, filling water balance,
+    // Residual pit lake of the lignite demo (docs/design/MINE_PIT_LAKE.md): designed shore profile, dump of the shore wedge, filling water balance,
     // slope stability along the rising water level. NON-CERTIFIED demo estimate; the published figures it is checked against are listed in docs/sources/terrain-analysis-and-spatial.md.
 
     /// <summary> Designed shore of the lake, as published for the Rhenish pit lakes: 1:5 general slope, a wave zone of 100 m width at 1:25 around the final level, flat shore slope above water. Runs are horizontal per vertical metre. </summary>

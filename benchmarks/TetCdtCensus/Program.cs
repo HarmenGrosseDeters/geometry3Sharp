@@ -1,4 +1,4 @@
-// Usage (docs/internal/design/TET_CDT_DESIGN.md section 9, step 0; README.md):
+// Usage (docs/design/TET_CDT_DESIGN.md section 9, step 0; README.md):
 //   TetCdtCensus header                       the CSV header
 //   TetCdtCensus row <mesh> [id]              one CSV row (status OK, SKIP_BIG, LOAD_FAIL); G3_CENSUS_MAX_TRIS (default 300000)
 //   TetCdtCensus selftest                     the canaries; exit code 0 only if all hold

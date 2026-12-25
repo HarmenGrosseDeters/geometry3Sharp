@@ -1,6 +1,6 @@
 # CcdBenchmark
 
-Benchmark of `ContinuousCollision` and `MeshSweepCollision` (design note `docs/internal/design/CCD.md`).
+Benchmark of `ContinuousCollision` and `MeshSweepCollision` (design note `docs/design/CCD.md`).
 
 ```
 dotnet run --project benchmarks/CcdBenchmark -c Release -- synthetic
@@ -237,7 +237,7 @@ At `MaxTighteningIterations = 4096` (11 532 triangles, `ms = 0.01`), serial time
 intervals continuously rather than strictly at binary midpoints, `TimeOfImpact`, `NearContactTime`, and `Iterations` are not
 bit-identical to master, while G1/G2/G3 guarantees, `NoCollision` verdicts, and `2^k` scale invariance hold identically.
 
-## Exact-predicate algebraic CCD (`ExactContinuousCollision`, 2026-12-20, `docs/internal/design/EXACT_CCD.md`)
+## Exact-predicate algebraic CCD (`ExactContinuousCollision`, 2026-12-20, `docs/design/EXACT_CCD.md`)
 
 Command:
 

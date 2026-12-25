@@ -1,4 +1,4 @@
-// Upper bound for the exact imprint (docs/internal/design/EXACT_IMPRINT.md section 6): the phases of ExactMeshBoolean on procedural
+// Upper bound for the exact imprint (docs/design/EXACT_IMPRINT.md section 6): the phases of ExactMeshBoolean on procedural
 // closed pairs (two offset spheres, a sphere and a cube-like box), 1 run per size after a warm-up. The imprint skips the
 // classification, the simplification and the cutter's triangulation, so "bound" = (total - classification) is its upper limit.
 // Usage: dotnet run -c Release --project benchmarks/ExactImprint -- bound [n1 n2 ...]

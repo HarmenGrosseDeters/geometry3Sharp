@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Bugs in curve/ from the class-by-class review (docs/internal/Analyse-2026-10.md, section 2.3).
+    /// Bugs in curve/ from the class-by-class review (docs/Analyse-2026-10.md, section 2.3).
     /// </summary>
     public class CurveFixesTests
     {

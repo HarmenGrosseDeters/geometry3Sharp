@@ -1253,7 +1253,7 @@ namespace g3
         }
 
         // Layer 1 Anti-Tunneling: exact swept-tetrahedron check against all non-exempt nearby triangles.
-        // See docs/internal/design/EXACT_PARTITION_COUPLED_ROUNDING.md Theorem 3 for why excluding {id0, id1, idA, idB}
+        // See docs/design/EXACT_PARTITION_COUPLED_ROUNDING.md Theorem 3 for why excluding {id0, id1, idA, idB}
         // from point_in_closed_tet when id1 = keepV loses zero tunneling cases (shares_all_three + IntersectsBeyondShared).
         static bool passes_swept_antitunnel_single(
             CoupledComplexState state, int v, int destVid, Vector3d oldP, Vector3d newP, NearTrisCache near)

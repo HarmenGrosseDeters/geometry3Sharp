@@ -48,7 +48,7 @@ namespace g3
     }
 
     /// <summary>
-    /// Proves geodesic distances on a triangle mesh, whoever computed them (#3387; docs/internal/design/GEODESICS_PROOFS.md A.13). The candidate is a function f on the edges: intervals, each
+    /// Proves geodesic distances on a triangle mesh, whoever computed them (#3387; docs/design/GEODESICS_PROOFS.md A.13). The candidate is a function f on the edges: intervals, each
     /// with f(x) = D + |(x, 0) - (S, -H)|, x the arc length along the edge. It may be wrong in any way; the two bounds hold all the same:
     /// <para>Lower bound. Some shortest path meets each triangle in at most one segment. If f(x) - f(y) &lt;= |x - y| + w_T for all points x, y on different edges
     /// of each triangle T, then the distance of v is at least f(v) - slack, with slack = the sum of w_T, of the spread of the values f has at a vertex

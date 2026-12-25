@@ -1,6 +1,6 @@
 name: Tet meshing runner sample
 
-# The runner sample of docs/algorithms/TET_MESHING.md section 17.5 (stage P1, owner 2026-11-17): MeshTetrahedralization on 500 Thingi10K meshes
+# The runner sample of docs/design/TET_MESHING.md section 17.5 (stage P1, owner 2026-11-17): MeshTetrahedralization on 500 Thingi10K meshes
 # (benchmarks/TetMeshBenchmark/compare/thingi-sample-ids.txt, every 20th id of metadata/file_ids.txt from index 7, disjoint from the
 # 40-mesh subset) at each alpha of `alphas`, all alphas of a mesh on the same runner, one process at a time. Meshes are fetched at run
 # time and never committed or published; the per-mesh CSVs and SUMMARY.md (the go / no-go of 17.5, summarize_sample.py) go to the data
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       question:
-        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/internal/qa/benchmark-rules.md'
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
         default: ''
       queue_override:
         description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
@@ -53,7 +53,7 @@ jobs:
           sparse-checkout: tools/dispatch_guard.py
           path: guard
           persist-credentials: false
-      - name: Dispatch guard (question, queue; docs/internal/qa/benchmark-rules.md)
+      - name: Dispatch guard (question, queue; docs/qa/benchmark-rules.md)
         env:
           G_WORKFLOW: tet-sample
           G_PILOT_RULE: 'off'
@@ -132,7 +132,7 @@ jobs:
             echo
             echo "- geometry3Sharp commit: ${{ github.sha }}; \`TetMeshBenchmark refine <id>.stl <alpha> 600\` per mesh and alpha (G3_TET_WRAP_TIME=0)"
             echo "- $(grep -c . src/benchmarks/TetMeshBenchmark/compare/thingi-sample-ids.txt) ids of benchmarks/TetMeshBenchmark/compare/thingi-sample-ids.txt; $SHARDS shards (ubuntu-latest, machines.txt); timeout $TIMEOUT_S s per mesh and alpha; relative offset 600"
-            echo "- Rule: docs/algorithms/TET_MESHING.md section 17.5 (benchmarks/TetMeshBenchmark/compare/summarize_sample.py)"
+            echo "- Rule: docs/design/TET_MESHING.md section 17.5 (benchmarks/TetMeshBenchmark/compare/summarize_sample.py)"
             echo
             python3 -I src/benchmarks/TetMeshBenchmark/compare/summarize_sample.py "$dir" $base $cands
           } > "$dir/SUMMARY.md"

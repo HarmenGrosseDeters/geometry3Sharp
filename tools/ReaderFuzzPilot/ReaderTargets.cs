@@ -1,7 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 // The reader fuzz targets: for each reader its procedurally generated seeds and the checks of one input. Shared by the
 // SharpFuzz / libFuzzer harness (tools/ReaderFuzzPilot, campaigns on a runner) and by the replay tests in the unit suites,
-// which run the seeds and their systematic mutations through the same checks in CI (docs/internal/QA.md 2.4).
+// which run the seeds and their systematic mutations through the same checks in CI (docs/QA.md 2.4).
 using System;
 using System.Collections.Generic;
 using System.Globalization;

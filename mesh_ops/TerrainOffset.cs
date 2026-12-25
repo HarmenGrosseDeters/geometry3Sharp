@@ -19,7 +19,7 @@ namespace gs
     /// TerrainDualContouring.FootprintMesh). Beyond the terrain's border there is nothing, so a positive
     /// offset does not continue around the border (the round part of the true offset is not produced).
     ///
-    /// Supported input range (docs/internal/QA.md 2.5a): the terrain's coordinates are at most 2^200 in magnitude and its extent is in
+    /// Supported input range (docs/QA.md 2.5a): the terrain's coordinates are at most 2^200 in magnitude and its extent is in
     /// [2^-8, 2^200] (Distance at most 2^200 too, and at least 2^-40 of the largest coordinate, rounded down to a power of two);
     /// otherwise Compute() returns false and Result is null (before, an extent beyond 2^260 returned a wrong surface as a success).
     /// A null terrain also returns false. Error says why Compute() returned false.

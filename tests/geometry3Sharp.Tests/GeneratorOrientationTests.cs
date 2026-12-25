@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The cylinder/cone generators produced inside-out meshes (docs/internal/Analyse-2026-10.md):
+    /// The cylinder/cone generators produced inside-out meshes (docs/Analyse-2026-10.md):
     /// with the default Clockwise = false every triangle faced inwards, unlike the box, sphere,
     /// revolve and tube generators. These tests check every triangle against the solid it bounds.
     /// </summary>

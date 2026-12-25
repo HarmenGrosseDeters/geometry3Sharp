@@ -5,7 +5,7 @@ using g3;
 namespace LigniteDesktop
 {
     /// <summary>
-    /// Planned cut blocks for the bucket-wheel excavators (step B of docs/internal/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md, section 8).
+    /// Planned cut blocks for the bucket-wheel excavators (step B of docs/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md, section 8).
     /// A block is the ring sector one stand reaches, cut top-down in slices; each slice is cut with a column cutter whose top lies above all ground in its
     /// footprint, so an exact difference with it cannot leave a roof. Whether the wheel reaches that ground is decided once, at plan time, from the exact
     /// chunk solids (<see cref="FootprintMaxZ"/>), not per strip on grid samples.
@@ -185,7 +185,7 @@ namespace LigniteDesktop
         }
 
         /// <summary>
-        /// H1 of docs/internal/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md section 8.3: moves a bench seed uphill along the terrain gradient in <paramref name="stepM"/> steps
+        /// H1 of docs/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md section 8.3: moves a bench seed uphill along the terrain gradient in <paramref name="stepM"/> steps
         /// (at most <paramref name="maxSteps"/>) until the face a stand there would cut fits the reach: the column-cutter footprint of a sweep of
         /// <paramref name="sweepRad"/> facing uphill, floor at the ground and reach top at ground + <paramref name="highWindow"/>, holds no ground above the
         /// reach top + <see cref="ReachToleranceM"/>. Returns the first such point and the number of steps, or the seed and -1 if none passes.

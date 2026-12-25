@@ -105,7 +105,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("path: test-results/", upload)
 
     def test_no_procdump_is_installed(self):
-        # the probe of 2026-11-13 (docs/internal/QA.md 2.13): vstest dumps the .NET Framework test host without ProcDump
+        # the probe of 2026-11-13 (docs/QA.md 2.13): vstest dumps the .NET Framework test host without ProcDump
         self.assertNotIn("procdump", self.text.lower().replace("no procdump", ""))
         self.assertNotIn("PROCDUMP_PATH", self.text)
 

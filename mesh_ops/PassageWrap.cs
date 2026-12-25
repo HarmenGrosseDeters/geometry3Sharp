@@ -47,7 +47,7 @@ namespace gs
     /// Alpha wrap driven by a functional requirement, "this passage must stay open", instead of a raw alpha (opt-in). The caller gives test pins (polyline axis and radius) and optionally a triangle budget; Compute() chooses the
     /// coarsest alpha for which the wrap provably keeps the pins clear, wraps once, optionally simplifies, and measures the result.
     ///
-    /// The a priori bound (own derivation, docs/internal/design/PASSAGE_WRAP.md has the proof and its preconditions). Let r be the distance
+    /// The a priori bound (own derivation, docs/design/PASSAGE_WRAP.md has the proof and its preconditions). Let r be the distance
     /// from a pin's axis to the input, d the offset and a the alpha of the wrap, and suppose every vertex of the wrap is within d of
     /// the input and every facet between an inside and an outside cell, at the end of the carving, has a smallest empty ball
     /// of radius Phi(f) at most a (that is what the carving's termination says). For a point q of the axis and a facet f with

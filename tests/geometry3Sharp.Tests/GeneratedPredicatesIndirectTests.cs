@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The generated indirect predicates (math/Generated/IndirectPredicates.cs, from tools/PredicateCompiler/indirect.spec;
-    /// docs/internal/design/INDIRECT_PREDICATES.md): Orient3d of a line-plane point (LPI) and of a three-plane point (TPI)
+    /// docs/design/INDIRECT_PREDICATES.md): Orient3d of a line-plane point (LPI) and of a three-plane point (TPI)
     /// against an oracle that constructs the point as a rational and evaluates orient3d on it (its own formulas, no code
     /// shared with the generator), on the FixedArith path (components up to 2^64 - 1) and the BigInteger path beyond, at
     /// degenerate inputs, at the bound, and under the similarities of the harness.
@@ -40,7 +40,7 @@ namespace geometry3Sharp.Tests
         {
             string doc = File.ReadAllText(Path.Combine(Dir, "INDIRECT_PREDICATES.md")).Replace("\r\n", "\n");
             Assert.True(doc.Contains(PredicateCompiler.Table(Spec)),
-                "the bound table of docs/internal/design/INDIRECT_PREDICATES.md is out of date: regenerate it (tools/PredicateCompiler/README.md)");
+                "the bound table of docs/design/INDIRECT_PREDICATES.md is out of date: regenerate it (tools/PredicateCompiler/README.md)");
         }
 
 #endif

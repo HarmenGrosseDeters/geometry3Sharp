@@ -40,7 +40,7 @@ PINNED = [
 
 class DriftReferenceTests(unittest.TestCase):
     """Pilot 2, step 1b: the reference rule for SafeRounding's drift (drift_reference.py,
-    docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md)."""
+    docs/design/SAFE_ROUNDING_D1_DRIFT.md)."""
 
     def test_reference_rule_obligations_mutants_and_replays(self):
         report = dr.run(TIMEOUT_MS)

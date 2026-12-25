@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The intrinsic refinement on open meshes under similarities (docs/internal/QA.md 2.1). The boundary splits at small input
+    /// The intrinsic refinement on open meshes under similarities (docs/QA.md 2.1). The boundary splits at small input
     /// angles placed their concentric shells at absolute powers of two, so a mesh in millimetres was refined
     /// differently from the same mesh in metres: geodesic distances differed by 4 % at scale 1e-3.
     /// </summary>

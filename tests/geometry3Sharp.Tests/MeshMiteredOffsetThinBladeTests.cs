@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
     // (#2062) The Outward offset of a thin blade: a closed tetrahedron whose tip is two faces that fold back onto each other. Where its bottom faces are within CoplanarDotThreshold of each
     // other (1 - dot < 1e-10: a tip thinner than about 1.8e-6 of its length) they become one patch with the mean normal, which is no longer perpendicular to the creases of its own
     // faces; the bevel direction of the wedge was then the direction of that tilt, the corners of the rim were dropped, and the offset was refused. The joins at blades
-    // (docs/internal/design/MITERED_BLADE_JOINS.md) take the direction from the edge and never drop a corner of a blade.
+    // (docs/design/MITERED_BLADE_JOINS.md) take the direction from the edge and never drop a corner of a blade.
     public class MeshMiteredOffsetThinBladeTests
     {
         // the coplanar threshold of the class, as a test-local constant (the tests of this file use only the public API; the file

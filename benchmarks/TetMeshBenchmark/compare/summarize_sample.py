@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summary and go / no-go of the tet-meshing runner sample (docs/algorithms/TET_MESHING.md, stage P1).
+"""Summary and go / no-go of the tet-meshing runner sample (docs/design/TET_MESHING.md, stage P1).
 
 Usage: summarize_sample.py <dir> [base_alpha=20] [candidate alphas, coarsest first; default 40 80]
 Reads <dir>/a<alpha>.csv (rows of `TetMeshBenchmark refine`, no header; failure rows <id>.stl,<time>,1,<STATUS>) and prints Markdown:

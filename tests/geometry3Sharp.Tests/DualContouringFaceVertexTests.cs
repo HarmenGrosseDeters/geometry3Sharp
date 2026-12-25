@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    // Face vertices of DualContouring (option B of docs/internal/design/DC_INTERSECTION_FREE.md): on ambiguous faces between two
+    // Face vertices of DualContouring (option B of docs/design/DC_INTERSECTION_FREE.md): on ambiguous faces between two
     // single-patch cells (where the dual quads left out non-manifold quads, holes) and on faces between cells of
     // different size (refinement transitions), with fans around an edge vertex that stay inside one cell each.
     public class DualContouringFaceVertexTests

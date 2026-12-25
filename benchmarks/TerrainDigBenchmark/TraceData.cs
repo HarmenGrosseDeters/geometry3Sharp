@@ -75,7 +75,7 @@ sealed class Anomaly
     public override string ToString() => $"{T / 3600:F1} h {Machine} {Detector}: {Detail}";
 }
 
-/// <summary> All thresholds, fixed before any run is judged (docs/internal/design/LIGNITE_ANOMALY_TRACE.md section 2). Changing one after a result is seen is a redefinition. </summary>
+/// <summary> All thresholds, fixed before any run is judged (docs/design/LIGNITE_ANOMALY_TRACE.md section 2). Changing one after a result is seen is a redefinition. </summary>
 static class Thresholds
 {
     public const double RoomWarnLoose = 300_000, RoomCritLoose = 50_000;      // fill room within reach of a spreader bench (loose m3)

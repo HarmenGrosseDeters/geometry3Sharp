@@ -9,7 +9,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Metamorphic relations, round 2 (docs/internal/qa/testing-and-invariance.md item 10), on the procedural solids of CurvedSolids:
+    /// Metamorphic relations, round 2 (docs/qa/testing-and-invariance.md item 10), on the procedural solids of CurvedSolids:
     /// the winding-number Boolean and solidify against the exact pipeline, the alpha wrap contains the input within its
     /// documented band, bounded simplification keeps its deviation certificate, and the TPMS lattice is periodic.
     /// Every tolerance is derived in the test that uses it.

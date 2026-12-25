@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The chunked dig engine of the tunnel digger game demo (demos/G3Demos/Demos/DigChunks.cs, docs/internal/design/TUNNEL_DIGGER_GAME.md section 8).
+    /// The chunked dig engine of the tunnel digger game demo (demos/G3Demos/Demos/DigChunks.cs, docs/design/TUNNEL_DIGGER_GAME.md section 8).
     /// The cutters sit on dyadic positions, across chunk planes and with a face exactly in one (the coplanar case).
     /// </summary>
     public class DigChunksTests

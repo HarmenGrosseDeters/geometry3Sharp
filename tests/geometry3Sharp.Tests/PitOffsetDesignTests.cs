@@ -10,7 +10,7 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Pit and bench design from offsets (docs/internal/design/MINE_PIT_OFFSETS.md, pre-registration issue 2962). The oracles are independent of the classes under test:
+    /// Pit and bench design from offsets (docs/design/MINE_PIT_OFFSETS.md, pre-registration issue 2962). The oracles are independent of the classes under test:
     /// an analytic integral of the stair for the pit solid, the ear-clipping area, a box with a known offset volume, the exact boolean against sampled distances.
     /// Procedural inputs only; outputs are NOT CERTIFIED.
     /// </summary>

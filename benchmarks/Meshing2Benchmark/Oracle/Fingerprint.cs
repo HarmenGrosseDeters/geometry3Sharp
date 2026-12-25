@@ -8,7 +8,7 @@ using System.Text;
 namespace Meshing2Acceptance
 {
     /// <summary>
-    /// The canonical, order-independent fingerprints, exactly as specified in docs/internal/design/MESHING2D_GOLDEN_FORMAT.md, section 3,
+    /// The canonical, order-independent fingerprints, exactly as specified in docs/design/MESHING2D_GOLDEN_FORMAT.md, section 3,
     /// so that any producer in any language can compute them. They hash coordinates, never vertex numbers.
     /// </summary>
     public static class Fingerprint

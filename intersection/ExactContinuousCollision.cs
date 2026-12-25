@@ -487,7 +487,7 @@ namespace g3
     /// Exact-predicate continuous collision detection (zero false negatives and zero false positives)
     /// for linearly moving vertex-triangle and edge-edge primitive pairs at MinSeparation == 0.
     ///
-    /// Two-stage architecture (docs/internal/design/EXACT_CCD.md):
+    /// Two-stage architecture (docs/design/EXACT_CCD.md):
     /// Stage 1 runs conservative Tight Inclusion (<see cref="CcdSolver"/>) to reject separated pairs quickly.
     /// Stage 2 runs an exact integer Sturm/GCD algebraic solver over Z[t] on surviving candidates to
     /// eliminate all false positives and compute the exact algebraic first time of contact (<see cref="ExactCcdTime"/>).

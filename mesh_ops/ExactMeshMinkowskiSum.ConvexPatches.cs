@@ -11,7 +11,7 @@ namespace g3
     {
         /// <summary>
         /// Join neighbouring coplanar patches of the general operand to larger convex pieces before their hulls are built
-        /// (docs/internal/design/EXACT_MINKOWSKI_SUM.md, "Joined convex patches"). Fewer and larger hulls, the same solid. For tests and
+        /// (docs/design/EXACT_MINKOWSKI_SUM.md, "Joined convex patches"). Fewer and larger hulls, the same solid. For tests and
         /// measurements.
         /// </summary>
         internal bool JoinConvexPatches = true;

@@ -1,5 +1,5 @@
 #!/bin/bash
-# One shard of the tet-mesher comparison (docs/algorithms/TET_MESHING.md; workflow .github/workflows/tet-compare.yml).
+# One shard of the tet-mesher comparison (docs/design/TET_MESHING.md; workflow .github/workflows/tet-compare.yml).
 # Usage: run_shard.sh <shard> <shards> <evaluator dll> <fTetWild binary or ""> <mesh dir> <work dir> <out dir> [timeout_s=1800]
 # For every id i of thingi-subset-ids.txt with (line index % shards) == shard, one at a time:
 #   ours   our stage-0 path (alpha wrap 20 / 600 + inside cells), serial, timed in process

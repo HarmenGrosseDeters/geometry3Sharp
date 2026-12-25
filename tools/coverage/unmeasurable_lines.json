@@ -225,7 +225,7 @@
       "if (ExactPredicates.Orient3d(a, b, d, p) >= 0) {",
       "d = vertices[cv[4 * c + FacetIndices[i, 2]]];"
     ],
-    "reason": "the star-shape growth of the cavity, kept for parity with Insert: in an exact Delaunay triangulation it never adds a cell (docs/internal/design/ALPHA_WRAP_ROUNDS.md section 6), so no input reaches it",
+    "reason": "the star-shape growth of the cavity, kept for parity with Insert: in an exact Delaunay triangulation it never adds a cell (docs/design/ALPHA_WRAP_ROUNDS.md section 6), so no input reaches it",
     "approved_in": "#959"
   },
   {
@@ -235,7 +235,7 @@
       "if (n < 0) { outside = true; break; }",
       "if (ExactPredicates.Orient3d(a, b, d, p) >= 0) {"
     ],
-    "reason": "the star-shape growth of the cavity, kept for parity with Insert: in an exact Delaunay triangulation it never adds a cell (docs/internal/design/ALPHA_WRAP_ROUNDS.md section 6), so no input reaches it",
+    "reason": "the star-shape growth of the cavity, kept for parity with Insert: in an exact Delaunay triangulation it never adds a cell (docs/design/ALPHA_WRAP_ROUNDS.md section 6), so no input reaches it",
     "approved_in": "#959"
   },
   {
@@ -245,7 +245,7 @@
       "inCavity.Add(n);",
       "if (n < 0) { outside = true; break; }"
     ],
-    "reason": "the star-shape growth of the cavity, kept for parity with Insert: in an exact Delaunay triangulation it never adds a cell (docs/internal/design/ALPHA_WRAP_ROUNDS.md section 6), so no input reaches it",
+    "reason": "the star-shape growth of the cavity, kept for parity with Insert: in an exact Delaunay triangulation it never adds a cell (docs/design/ALPHA_WRAP_ROUNDS.md section 6), so no input reaches it",
     "approved_in": "#959"
   },
   {
@@ -255,7 +255,7 @@
       "cavity.Add(n);",
       "inCavity.Add(n);"
     ],
-    "reason": "the star-shape growth of the cavity, kept for parity with Insert: in an exact Delaunay triangulation it never adds a cell (docs/internal/design/ALPHA_WRAP_ROUNDS.md section 6), so no input reaches it",
+    "reason": "the star-shape growth of the cavity, kept for parity with Insert: in an exact Delaunay triangulation it never adds a cell (docs/design/ALPHA_WRAP_ROUNDS.md section 6), so no input reaches it",
     "approved_in": "#959"
   },
   {
@@ -265,7 +265,7 @@
       "if (result != InsertResult.Inserted)",
       "}"
     ],
-    "reason": "the star-shape growth of the cavity, kept for parity with Insert: in an exact Delaunay triangulation it never adds a cell (docs/internal/design/ALPHA_WRAP_ROUNDS.md section 6), so no input reaches it",
+    "reason": "the star-shape growth of the cavity, kept for parity with Insert: in an exact Delaunay triangulation it never adds a cell (docs/design/ALPHA_WRAP_ROUNDS.md section 6), so no input reaches it",
     "approved_in": "#959"
   },
   {
@@ -573,7 +573,7 @@
       "if (checkPrefilter && proper && apart != (c > 0))",
       "System.Threading.Interlocked.Increment(ref PrefilterChecked);"
     ],
-    "reason": "invariant guard of the check mode (CheckPrefilterOnThisThread, used by TriTriPrefilterTests): it throws only if the prefilter apart_on_the_line and the exact construction disagree on a proper pair, which docs/internal/design/TRITRI_PREFILTER.md proves they never do; the tests run the check mode over many pairs and assert that it never throws, and a test cannot make the two disagree without changing the library (no hook injects a wrong prefilter verdict)",
+    "reason": "invariant guard of the check mode (CheckPrefilterOnThisThread, used by TriTriPrefilterTests): it throws only if the prefilter apart_on_the_line and the exact construction disagree on a proper pair, which docs/design/TRITRI_PREFILTER.md proves they never do; the tests run the check mode over many pairs and assert that it never throws, and a test cannot make the two disagree without changing the library (no hook injects a wrong prefilter verdict)",
     "approved_in": "#1496"
   },
   {
@@ -583,7 +583,7 @@
       "throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.InvariantCulture,",
       "if (checkPrefilter && proper && apart != (c > 0))"
     ],
-    "reason": "invariant guard of the check mode (CheckPrefilterOnThisThread, used by TriTriPrefilterTests): it throws only if the prefilter apart_on_the_line and the exact construction disagree on a proper pair, which docs/internal/design/TRITRI_PREFILTER.md proves they never do; the tests run the check mode over many pairs and assert that it never throws, and a test cannot make the two disagree without changing the library (no hook injects a wrong prefilter verdict)",
+    "reason": "invariant guard of the check mode (CheckPrefilterOnThisThread, used by TriTriPrefilterTests): it throws only if the prefilter apart_on_the_line and the exact construction disagree on a proper pair, which docs/design/TRITRI_PREFILTER.md proves they never do; the tests run the check mode over many pairs and assert that it never throws, and a test cannot make the two disagree without changing the library (no hook injects a wrong prefilter verdict)",
     "approved_in": "#1496"
   }
 ]

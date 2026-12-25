@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// PolyhedralGeodesicDistance (docs/internal/design/GEODESICS_PROOFS.md A.7): plain-double window propagation. Not certified: checked
+    /// PolyhedralGeodesicDistance (docs/design/GEODESICS_PROOFS.md A.7): plain-double window propagation. Not certified: checked
     /// against the certified oracle (ExactMeshGeodesicDistance: the result must lie within the tolerance of its enclosure),
     /// against closed forms, and for the properties of a distance, invariance, reuse, determinism, statuses and the memory bound.
     /// </summary>
@@ -618,7 +618,7 @@ namespace geometry3Sharp.Tests
         // below are built from rational arithmetic (no sin or cos: the same bits on every platform), thin slivers and rotated or
         // jittered grids (the rounding noise puts near ties on both sides of a margin). The numbers are what the code gave when it was
         // written; a deliberate change of the pruning moves them, and the new values go here together with a look at the
-        // accuracy tests (docs/internal/design/GEODESICS_PROOFS.md A.7, "hand mutants").
+        // accuracy tests (docs/design/GEODESICS_PROOFS.md A.7, "hand mutants").
 
         // rotation by the angle of the 3-4-5 triangle (the cosine 0.6 and the sine 0.8 are doubles): rounding noise in every coordinate
         static DMesh3 Rotated(DMesh3 m, double scale)

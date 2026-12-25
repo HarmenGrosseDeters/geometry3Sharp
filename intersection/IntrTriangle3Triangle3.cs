@@ -23,7 +23,7 @@ namespace g3
     /// <para>The contact is computed from exactly decided candidates, and each coordinate of a contact point is the exact
     /// value rounded once to the nearest double (ties to even): the general crossing (no corner in the plane of the other
     /// triangle, no coplanar crossing edges) selects its two end points with exact signs and rounds them with certified
-    /// double-word arithmetic (<c>docs/internal/design/TRI3TRI3_DOUBLE_WORD.md</c>), falling back to exact arithmetic where the certificate
+    /// double-word arithmetic (<c>docs/design/TRI3TRI3_DOUBLE_WORD.md</c>), falling back to exact arithmetic where the certificate
     /// does not decide; all other pairs (touching contacts, coplanar and nearly parallel pairs) use exact determinants.
     /// Both routes give the same doubles.</para>
     /// </remarks>
@@ -186,7 +186,7 @@ namespace g3
         // triangle in the line of that edge), the same point for both; the two end points then are equal as rational
         // points, so equal after the correct rounding, and the pair goes to find_exact (p0 == p1). The coordinates of the
         // end points are the correctly rounded exact values, as find_exact computes them: first with certified double-word
-        // arithmetic (DoubleWord, docs/internal/design/TRI3TRI3_DOUBLE_WORD.md), exactly (BigInteger) where the certificate does not
+        // arithmetic (DoubleWord, docs/design/TRI3TRI3_DOUBLE_WORD.md), exactly (BigInteger) where the certificate does not
         // decide. Returns false, leaving the exact route (find_exact) to decide, for anything else.
         internal bool find_transversal()
         {

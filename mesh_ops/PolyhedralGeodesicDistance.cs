@@ -14,7 +14,7 @@ namespace g3
     /// The geodesic distance along the surface of a triangle mesh (the shortest path on the piecewise flat surface, the
     /// "polyhedral" distance) from one or more source vertices to every vertex, by window propagation (Mitchell, Mount and
     /// Papadimitriou 1987; Surazhsky et al. 2005) in plain double arithmetic. Meant for meshes of 10^4 to 10^5 vertices.
-    /// <para>Accuracy: <b>measured on the tested families, not a certified bound</b> (docs/internal/design/GEODESICS_PROOFS.md A.7). The
+    /// <para>Accuracy: <b>measured on the tested families, not a certified bound</b> (docs/design/GEODESICS_PROOFS.md A.7). The
     /// tests enforce |Distance - d| &lt;= 5e-15 d + 5e-16 extent against the closed forms and the certified enclosure of the internal
     /// oracle <c>ExactMeshGeodesicDistance</c> (a distance outside [Lower, Upper] by more than that fails), and Distance never below the
     /// straight 3D distance by more than that. Measured: on 24 runs (12 families of 31 x 31 and 41 x 41 vertices, planes, a terrain, a saddle,

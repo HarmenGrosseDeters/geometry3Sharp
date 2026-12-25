@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// The .g3mesh reader (gSerialization.Restore) takes the stored DMesh3 buffers over as they are. Damaged or hostile
     /// files must give a read error, not a mesh with broken internal references, and must not make the reader allocate
-    /// the sizes the file claims (found by the reader fuzzing of docs/internal/QA.md).
+    /// the sizes the file claims (found by the reader fuzzing of docs/QA.md).
     /// </summary>
     public class G3MeshReaderTests
     {

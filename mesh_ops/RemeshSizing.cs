@@ -115,7 +115,7 @@ namespace gs
         /// so the bound holds in the worst direction. maxDeviation: finite, &gt; 0, else ArgumentOutOfRangeException. It is the
         /// formula's target, not a bound on the result: the remesher splits only above 4/3 of the target and the curvature of a
         /// faceted input is an estimate, so the measured Hausdorff distance of a remesh is about 1.6 to 3 times maxDeviation on
-        /// smooth inputs and up to about 5 times on coarse ones (docs/internal/design/REMESH_SIZING.md); check it with RemeshCertificate.
+        /// smooth inputs and up to about 5 times on coarse ones (docs/design/REMESH_SIZING.md); check it with RemeshCertificate.
         ///   - Creases (a dihedral angle above 30 degrees) and boundaries split the input into smooth patches; the curvature is
         ///     computed on each patch on its own, so a crease does not count as curvature (it would refine every feature line to
         ///     minEdgeLength) and a vertex on a crease gets the smallest length of its patches (a cylinder's rim: its side).

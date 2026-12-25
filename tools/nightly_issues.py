@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turns a red nightly run into GitHub issues, one per class of failure (docs/internal/qa/ci-and-gates.md, "Nightly failures").
+"""Turns a red nightly run into GitHub issues, one per class of failure (docs/qa/ci-and-gates.md, "Nightly failures").
 
   collect <trx> <out.json> [step outcome]   the failures of the run: test, base seed, seed, class, message line
   replay <failures.json> <known.json> <out.json>

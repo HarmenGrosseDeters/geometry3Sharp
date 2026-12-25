@@ -239,7 +239,7 @@ namespace LigniteDesktop
     /// <summary> Terrain change between the older Copernicus surface model and a DGM1 store, on a 30 m grid, with the pre-registered cut/fill threshold. </summary>
     public sealed class EpochDifference
     {
-        /// <summary> Default change threshold against GLO-30: about twice its stated height error (docs/internal/design/LIGNITE_TIME_MODEL_VALIDATION.md, 6.3). </summary>
+        /// <summary> Default change threshold against GLO-30: about twice its stated height error (docs/design/LIGNITE_TIME_MODEL_VALIDATION.md, 6.3). </summary>
         public const double DefaultThresholdM = 8.0;
 
         public double ThresholdM;

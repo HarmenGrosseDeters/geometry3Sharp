@@ -9,7 +9,7 @@ using static geometry3Sharp.Tests.ContouringTopologyCertificateTests;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The block test of the contouring's topology certificate (Theorem 6 of docs/internal/design/CONTOURING_TOPOLOGY.md, section
+    /// The block test of the contouring's topology certificate (Theorem 6 of docs/design/CONTOURING_TOPOLOGY.md, section
     /// 7.10): uncertified cells merged into blocks, certified where the level set and the contour both meet a block in
     /// disjoint disks. The two counts and the ball test on their own, then end to end through MeshWindingNumberSolidify.
     /// </summary>

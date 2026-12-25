@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// One-line bugs found in the class-by-class review (docs/internal/Analyse-2026-10.md).
+    /// One-line bugs found in the class-by-class review (docs/Analyse-2026-10.md).
     /// Each test fails on the unfixed code.
     /// </summary>
     public class ReviewFixesTests

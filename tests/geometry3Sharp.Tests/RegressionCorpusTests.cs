@@ -11,7 +11,7 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The regression corpus (docs/internal/QA.md 2.7): the main pipelines over the procedural defect cases of Harness/Defects.cs,
+    /// The regression corpus (docs/QA.md 2.7): the main pipelines over the procedural defect cases of Harness/Defects.cs,
     /// at the origin and at UTM coordinates, against a stored table of expected outcomes. DefectInputTests checks that
     /// each operation keeps its guarantees; this checks what the operations achieve, case by case: a case that was
     /// repaired clean and no longer is fails here, even when the operation still reports its status correctly.

@@ -150,9 +150,9 @@ vs 1120 and 905 vs 900, uncovered source points within 1%).
 - `TerrainSafetyLines` keeps Remesher: `FastestRemesh` is slower on simplified real terrain, and 8 x
   `RemeshIteration` is with the final #151 slower on the band and leaves a degenerate triangle in an existing
   test. To be measured again with the quality pass (not done since #158 merged; the roadmap item is open in
-  `docs/internal/roadmap/alpha-wrap-and-repair.md`).
+  `docs/roadmap/alpha-wrap-and-repair.md`).
 
-Open bug (docs/internal/roadmap/alpha-wrap-and-repair.md, Phase 2 items): a remesher must not leave degenerate triangles; RemesherPro leaves a zero-area
+Open bug (docs/roadmap/alpha-wrap-and-repair.md, Phase 2 items): a remesher must not leave degenerate triangles; RemesherPro leaves a zero-area
 triangle in the band of `TerrainSafetyTests.SafetyLine_AlongSurface_BandIsOneCleanPiece`, and both remeshers leave
 degenerate triangles on most Thingi10K meshes.
 

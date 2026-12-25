@@ -1,6 +1,6 @@
 # MinkowskiSumBenchmark
 
-Benchmark for `ExactMeshMinkowskiSum` (`docs/internal/design/EXACT_MINKOWSKI_SUM.md`, issue #3077). No mesh files are committed; pass a local Thingi10K directory via `--dir`.
+Benchmark for `ExactMeshMinkowskiSum` (`docs/design/EXACT_MINKOWSKI_SUM.md`, issue #3077). No mesh files are committed; pass a local Thingi10K directory via `--dir`.
 
 ## Usage
 
@@ -49,7 +49,7 @@ Ten Thingi10K models with 1,214 to 16,528 triangles, cube and icosahedron of 1 %
 | 1601406 | ico | 14507 | 5472 | 27.8 | 14.3 | 1.9 | 83152 | 80326 | `3.9E-011` | 0 |
 
 - The 5 and 1 differing points (112230 cube, 38781 ico) lie within the displacement that `SafeRounding` may use. On 112230 the volumes before the last rounding vary by 5e-10 of the volume over the group sizes 2 to 16 with one hull per patch and by 5e-12 with joined patches: fewer union levels round less.
-- What is left is the exact union: about three quarters of the time. Pieces wholly inside others do not exist beyond coplanar leftovers ([EXACT_MINKOWSKI_SUM.md](../../docs/internal/design/EXACT_MINKOWSKI_SUM.md) 3.6).
+- What is left is the exact union: about three quarters of the time. Pieces wholly inside others do not exist beyond coplanar leftovers ([EXACT_MINKOWSKI_SUM.md](../../docs/design/EXACT_MINKOWSKI_SUM.md) 3.6).
 
 ## Results (measured 2026-12-18, Release, `net10.0`, local Thingi10K STLs)
 

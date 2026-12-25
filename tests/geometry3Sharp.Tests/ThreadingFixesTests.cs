@@ -10,7 +10,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Race conditions from the class-by-class review (docs/internal/Analyse-2026-10.md) and upstream issue #72.
+    /// Race conditions from the class-by-class review (docs/Analyse-2026-10.md) and upstream issue #72.
     /// A race only shows up when threads actually overlap, so every test starts its threads together
     /// on a Barrier and repeats the situation many times; the expected results come from a serial run.
     /// </summary>

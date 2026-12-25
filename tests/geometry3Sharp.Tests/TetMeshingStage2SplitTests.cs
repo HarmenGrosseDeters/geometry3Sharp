@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The edge splits and edge contractions of stage 2 (docs/algorithms/TET_MESHING.md): splits of interior edges and in-place
+    /// The edge splits and edge contractions of stage 2 (docs/design/TET_MESHING.md): splits of interior edges and in-place
     /// splits of boundary edges with roll-back, contractions of an interior vertex into a neighbour under the link condition. They keep
     /// the mesh exactly valid, the boundary closed and around the input, and the boundary as a point set (splits) or unchanged
     /// (contractions).

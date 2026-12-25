@@ -11,7 +11,7 @@ using Rep = geometry3Sharp.Tests.BooleanOracle.Representation;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The certifying checker of ExactMeshBoolean (Harness/BooleanCertificate.cs, docs/internal/QA.md "Certifying checker of the
+    /// The certifying checker of ExactMeshBoolean (Harness/BooleanCertificate.cs, docs/QA.md "Certifying checker of the
     /// exact boolean"): it certifies the results of the fixed boolean corpus (the box and tetrahedron families of
     /// ExactBooleanMetamorphicTests, their representation changes, spheres, nested and self-intersecting solids), and it
     /// has teeth: every mutation of the witness (winding numbers with a consistent selection, so that C4 does not see it

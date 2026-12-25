@@ -26,7 +26,7 @@ To reproduce the before variant on a clean checkout of the ARAP PR head, use a s
 
 ## Acceleration (Anderson, energy safeguarded)
 
-The plain local/global iteration is monotone in the energy but converges linearly with a rate close to 1 on these inputs; see [design/ARAP_DEFORMATION.md](../../docs/internal/design/ARAP_DEFORMATION.md), "Convergence". Before is `AccelerationDepth = 0` (identical to the iteration of the first version of the PR), after is the default depth 5. Linux x64, 4 cores, .NET SDK 10.0.115, 2026-11-16, one run per row, same process settings; raw lines in `results.txt`. `Success` means the fixed-point residual is below 1e-8.
+The plain local/global iteration is monotone in the energy but converges linearly with a rate close to 1 on these inputs; see [design/ARAP_DEFORMATION.md](../../docs/design/ARAP_DEFORMATION.md), "Convergence". Before is `AccelerationDepth = 0` (identical to the iteration of the first version of the PR), after is the default depth 5. Linux x64, 4 cores, .NET SDK 10.0.115, 2026-11-16, one run per row, same process settings; raw lines in `results.txt`. `Success` means the fixed-point residual is below 1e-8.
 
 | Grid | Before (plain) | After (default) | Final energy |
 | --- | --- | --- | --- |
@@ -59,5 +59,5 @@ The 100k grid still does not reach the default tolerance within the former defau
 
 The setup that `Prepare` saves (weights, normalization, factorization) is about 1 % of a solve at 100k and 1 % at 10k, so reusing it is within the noise of the timings; the local/global iterations dominate. Starting each step from the previous result needs 12 % (10k) and 15 % (100k) fewer iterations and about the same share less time: the iteration converges linearly, so a start that is closer by the step factor (30 at 10k, 6 at 100k) saves a constant number of iterations, not a factor. The final results of the three variants agree to 1e-11 relative in energy. `Compute` without initial positions is bit for bit the code before the change: the mesh hashes of `40 40 400 5`, `40 40 400 0`, `100 100 60 5` and `100 100 400 5` are identical to those of master (`b6c8ebd27fa22679`, `a951d558a054fce2`, `8d55cf7a497cacb1`, `c21d4abd360d5525`).
 
-`benchmarks/ArapIncrementalTwist` twists a closed bar (1178 vertices) in steps from the previous result; see [design/ARAP_DEFORMATION.md](../../docs/internal/design/ARAP_DEFORMATION.md), "Prepare, Solve and initial positions".
+`benchmarks/ArapIncrementalTwist` twists a closed bar (1178 vertices) in steps from the previous result; see [design/ARAP_DEFORMATION.md](../../docs/design/ARAP_DEFORMATION.md), "Prepare, Solve and initial positions".
 

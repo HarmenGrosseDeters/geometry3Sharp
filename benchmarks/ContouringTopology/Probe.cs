@@ -1,4 +1,4 @@
-// Cost probe for a per-cell topology certificate (docs/internal/design/CONTOURING_TOPOLOGY.md, section 3): on a uniform grid
+// Cost probe for a per-cell topology certificate (docs/design/CONTOURING_TOPOLOGY.md, section 3): on a uniform grid
 // with cell = diagonal / res, how many cells that the input surface passes through would fail a local criterion?
 // Floating point, public API only: a probe, not a certificate.
 //   sheets:   connected parts of the input surface inside the cell (triangles overlapping the cell, joined across

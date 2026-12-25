@@ -7,7 +7,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> Stage 0 of docs/algorithms/TET_MESHING.md: the inside cells of the alpha wrap as a tetrahedral mesh, its validity and quality measures. </summary>
+    /// <summary> Stage 0 of docs/design/TET_MESHING.md: the inside cells of the alpha wrap as a tetrahedral mesh, its validity and quality measures. </summary>
     public class TetMeshingStage0Tests
     {
         static DMesh3 Sphere(double r, int n) => new Sphere3Generator_NormalizedCube() { Radius = r, EdgeVertices = n }.Generate().MakeDMesh();

@@ -886,7 +886,7 @@ namespace gs
                 if (trackProv) { provMesh0Kinds = xKinds.ToArray(); provMesh1Kinds = yKinds.ToArray(); }
                 booleanOp = shell_boolean(outer, inner, ExactMeshBoolean.Operations.Difference);
                 if (UsedCoveredLines) {
-                    // Where covered cut lines are left out (docs/internal/design/MITERED_COVERED_CUT_LINES.md) the two surfaces of the shell come from two booleans: X >= 1 is Outward, and M without
+                    // Where covered cut lines are left out (docs/design/MITERED_COVERED_CUT_LINES.md) the two surfaces of the shell come from two booleans: X >= 1 is Outward, and M without
                     // the polyhedra inside and S is Inward. The covers are sound for each of them, but not for X - Y: a corner of C_out that runs through M covers a part of the inner surface,
                     // so that boolean is only asked whether they pay. The outer surface lies outside M and the inner one inside, both about d away from it, so they do not meet
                     booleanOp.OnlyAskCovers = true;

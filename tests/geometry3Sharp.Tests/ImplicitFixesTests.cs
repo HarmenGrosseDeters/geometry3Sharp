@@ -6,7 +6,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Bugs in implicit/ from the class-by-class review (docs/internal/Analyse-2026-10.md, section 2.6).
+    /// Bugs in implicit/ from the class-by-class review (docs/Analyse-2026-10.md, section 2.6).
     /// </summary>
     public class ImplicitFixesTests
     {

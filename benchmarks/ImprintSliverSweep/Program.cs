@@ -5,7 +5,7 @@ using g3;
 using gs;
 using geometry3Sharp.Tests;
 
-// Sweep of ExactMeshImprint on ulp-shifted near-duplicates (docs/internal/design/IMPRINT_SLIVER_CLEANUP.md, section 5; issue #1489):
+// Sweep of ExactMeshImprint on ulp-shifted near-duplicates (docs/design/IMPRINT_SLIVER_CLEANUP.md, section 5; issue #1489):
 // shape x axis x frame x shift (1 to 12 ulps, both signs) x cut direction (the shifted copy into the original and the original into the copy).
 // Counts the runs that are not clean (NotCleanReason, RoundingClean) or fail. Public API only, so that it runs on any commit.
 //   dotnet run -c Release --project benchmarks/ImprintSliverSweep            the table
@@ -104,7 +104,7 @@ static class Program
             + (imprint.Counts["rounding_intersections"] + imprint.Counts["rounding_degenerate"] + imprint.Counts["rounding_false_contacts"]) + ", stage ran " + imprint.Counts["sliver_cleanup_stage"]
             + ", rounding edits " + imprint.Counts["rounding_edits"] + ", not clean reason '" + (ok ? MeshRobustRepair.NotCleanReason(imprint.Result) : "") + "'");
         if (seconds > WorstCeilingSeconds)
-            Console.WriteLine("CEILING EXCEEDED: " + seconds.ToString("F2") + " s is above the ceiling of " + WorstCeilingSeconds + " s (docs/internal/design/IMPRINT_SLIVER_CLEANUP.md section 5)");
+            Console.WriteLine("CEILING EXCEEDED: " + seconds.ToString("F2") + " s is above the ceiling of " + WorstCeilingSeconds + " s (docs/design/IMPRINT_SLIVER_CLEANUP.md section 5)");
         else
             Console.WriteLine("within the ceiling of " + WorstCeilingSeconds + " s");
     }

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace g3
 {
-    // Crossed contacts (#3379, docs/internal/design/SAFE_ROUNDING.md section 9.3). Where the exact solid touches itself along an edge, the edge is in the mesh
+    // Crossed contacts (#3379, docs/design/SAFE_ROUNDING.md section 9.3). Where the exact solid touches itself along an edge, the edge is in the mesh
     // twice or more, at equal positions, and around it inside and outside alternate. The rounding, or an edit of the repair, can turn two nearly
     // coplanar triangles there past each other: the two sheets then cross in the edge itself. No two triangles meet beyond what they share, so the
     // pair test cannot see it; the order around the edge can.

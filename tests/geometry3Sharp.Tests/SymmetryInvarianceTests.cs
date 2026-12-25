@@ -13,7 +13,7 @@ using Sig = geometry3Sharp.Tests.RobustnessSweepTests.Sig;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Relation S1 of docs/internal/design/METAMORPHIC_RELATIONS.md: the 48 symmetries of the cube (axis permutations with signs; 24 of
+    /// Relation S1 of docs/design/METAMORPHIC_RELATIONS.md: the 48 symmetries of the cube (axis permutations with signs; 24 of
     /// them reflections) map doubles to doubles exactly, so an operation without an axis-dependent choice must give the mapped
     /// result bit for bit, and one with such a choice (ties, the split axis of a tree) the same result within its tolerance.
     /// Three groups: the operations of the robustness sweep (<see cref="RobustnessSweepTests.Ops"/>, their signature values mapped back

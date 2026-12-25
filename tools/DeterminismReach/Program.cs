@@ -398,7 +398,7 @@ namespace DeterminismReach
         // (Cecil names a generic type `Name`1`; the documentation says `Name<`)
         static string SimpleName(TypeDefinition t) { int k = t.Name.IndexOf('`'); return k < 0 ? t.Name : t.Name.Substring(0, k); }
 
-        const string TierHeader = "# Tier 1 of the golden-master policy (docs/internal/design/DETERMINISM.md, \"Golden masters, two tiers\"): documented operations whose\n"
+        const string TierHeader = "# Tier 1 of the golden-master policy (docs/design/DETERMINISM.md, \"Golden masters, two tiers\"): documented operations whose\n"
             + "# reachable set (the upper bound `cha` of tools/DeterminismReach) has no platform libm. `DeterminismReach tier` fails when a listed\n"
             + "# type gains a libm edge. A line `Type<TAB>argument: ...` is a type that reaches libm and is tier 1 by an argument and a test.\n"
             + "# Regenerate with `DeterminismReach tier <library.dll> --docs docs/OPERATIONS.md --docs docs/guides --baseline tools/DeterminismReach/tier1.txt --update`.\n";

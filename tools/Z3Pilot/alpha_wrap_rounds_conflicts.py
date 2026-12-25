@@ -3,7 +3,7 @@
 Formally analyzes the parallel round reservation, serialization lemma, deferral bounds,
 and candidate conflict-set relaxations of carve_rounds_loop (mesh_ops/MeshAlphaWrap.cs)
 and PlanInsert / AssignInsertIds / ApplyInsert (comp_geom/Delaunay3.cs; see also
-docs/internal/design/ALPHA_WRAP_ROUNDS.md):
+docs/design/ALPHA_WRAP_ROUNDS.md):
 
 Scope of this file (what is shown and what is not): the reservation sets R and W of the four gate
 classes are a hand-written model (_select_expressions), not parsed from the C#; the pinned anchors

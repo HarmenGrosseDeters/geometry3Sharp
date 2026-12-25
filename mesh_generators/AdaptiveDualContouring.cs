@@ -8,7 +8,7 @@ namespace g3
     /// Dual contouring with adaptive simplification: where one vertex still fits the surface within
     /// <see cref="Tolerance"/>, the vertices of an aligned block of 2^L x 2^L x 2^L grid cells merge into one, so flat
     /// regions get large triangles and fine cells stay at edges, corners and curved parts. Opt-in; DualContouring
-    /// itself is unchanged. Design, guarantees and limits: docs/internal/design/DC_ADAPTIVE_SIMPLIFICATION.md.
+    /// itself is unchanged. Design, guarantees and limits: docs/design/DC_ADAPTIVE_SIMPLIFICATION.md.
     ///
     /// The field is contoured on the uniform grid of CellSize (manifold dual contouring with the exact Hermite data of DualContouring.ExactHermite: the
     /// crossing of each grid edge is found by bisection and the normal is the gradient there), then the vertices are

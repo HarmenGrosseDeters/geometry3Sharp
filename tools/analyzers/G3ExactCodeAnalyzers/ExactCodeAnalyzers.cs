@@ -180,7 +180,7 @@ namespace G3ExactCodeAnalyzers
 
         public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(ParallelRule, FmaRule, LibmRule);
 
-        /// <summary> the transcendental functions whose last bit depends on the platform (docs/internal/design/DETERMINISM.md, libm rule);
+        /// <summary> the transcendental functions whose last bit depends on the platform (docs/design/DETERMINISM.md, libm rule);
         /// + - * / Sqrt Floor Ceiling Round Truncate Abs Min Max CopySign ScaleB are exact everywhere and not listed </summary>
         public static readonly ImmutableHashSet<string> LibmNames = ImmutableHashSet.Create(StringComparer.OrdinalIgnoreCase,
             "Sin", "Cos", "Tan", "Asin", "Acos", "Atan", "Atan2", "Sinh", "Cosh", "Tanh", "Asinh", "Acosh", "Atanh",

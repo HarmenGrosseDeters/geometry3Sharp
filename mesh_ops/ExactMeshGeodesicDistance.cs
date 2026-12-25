@@ -8,7 +8,7 @@ namespace g3
     /// <summary>
     /// Certified enclosure [Lower, Upper] of the polyhedral geodesic distance from source vertices, per vertex: the
     /// shortest path along the piecewise flat surface of the mesh lies, for every vertex, between Lower and Upper. A test
-    /// oracle (docs/internal/design/GEODESICS_PROOFS.md; owner and coordinator 2026-11-13: internal, for meshes up to about
+    /// oracle (docs/design/GEODESICS_PROOFS.md; owner and coordinator 2026-11-13: internal, for meshes up to about
     /// 10^4 vertices, serial). Window propagation after Mitchell, Mount and Papadimitriou 1987 and Surazhsky et al. 2005,
     /// in outward-rounded interval arithmetic (ExactInterval); the claims are A1-A7 of the design note, Appendix A:
     ///  - every window keeps an outer interval (the lower side) and an inner interval (the upper side, realised by a real
@@ -21,7 +21,7 @@ namespace g3
     ///    S1); an exactly flat interior vertex (angle sum exactly 2 pi, an exact test without tolerance) emits nothing: a
     ///    shortest path through it is straight and the ordinary windows carry the straight continuation (A7', Appendix A.6;
     ///    the continuation windows of A7 would duplicate them).
-    /// Reach (measured, net10 Release, benchmarks/GeodesicOracleBenchmark, docs/internal/design/GEODESICS_NOTES.md): terrains of 41 x 41
+    /// Reach (measured, net10 Release, benchmarks/GeodesicOracleBenchmark, docs/design/GEODESICS_NOTES.md): terrains of 41 x 41
     /// vertices in about 0.46 s and of 101 x 101 in about 3.0 s; plane 101 x 101 in 4.5 s while the aligned ridge 101 x 101
     /// reaches the 300k window limit in 5.2 s since A7'; a saddle of 101 x 101 (no flat vertices) reaches the 300k window limit in about 10.6 s (down from 26 s).
     /// Width (measured, #1058): (Upper - Lower) / Lower is at most about 2e-8 on planes, on domes and saddles from exactly
@@ -935,7 +935,7 @@ namespace g3
                     // pend holds every window of origin v that Add created since the last emission: the emitted windows and also the
                     // windows propagated from them (not only the 1-ring). One that has not been processed (not Done) and not merged is
                     // retired: this emission re-propagates from the same vertex box DiskOfBox(V) with a lower SigLo, so the new
-                    // generation reproduces its wedge with a smaller distance bound. This is the argument, not a proof in docs/internal/design;
+                    // generation reproduces its wedge with a smaller distance bound. This is the argument, not a proof in docs/design;
                     // the evidence is the bit-identity of the bounds with master on the pinned mesh S1 (the UsePlaceVec = false run in MatchesMasterPinnedHash_*), which retires pending emissions and fires Rules 3a and 3b.
                     if (ShouldRetirePendingEmission(old.Done, old.Merged, old.O0, old.O1)) {
                         old.O0 = old.O1;
@@ -1382,7 +1382,7 @@ namespace g3
         {
             // A relaxation of the linear-scan version, which required wSigHi <= bSigHi for every subsumption: here a w without an
             // inner interval skips that test, so more windows are removed than on master (ValidateControlB: 864 vs 874 windows).
-            // Not proven in docs/internal/design. Evidence: the bounds hash of the UsePlaceVec = false run equals master's pre-PlaceVec pin on S1 and MG2 (MatchesMasterPinnedHash_*), and the default run equals master's on every pinned mesh, in particular those with DedupSubsumedW > 0 (A1a, S1, MG2), and on the 72-run probe of
+            // Not proven in docs/design. Evidence: the bounds hash of the UsePlaceVec = false run equals master's pre-PlaceVec pin on S1 and MG2 (MatchesMasterPinnedHash_*), and the default run equals master's on every pinned mesh, in particular those with DedupSubsumedW > 0 (A1a, S1, MG2), and on the 72-run probe of
             // the PR review; a change here must keep those tests green.
             fullInnerOk = !wHasInner || wSigHi <= bSigHi;
             innerSubOk = bHasInner && bSigHi <= wSigHi && bR <= wR;

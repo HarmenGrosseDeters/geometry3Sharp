@@ -497,7 +497,7 @@ namespace geometry3Sharp.Tests
                 foreach (Similarity f in new[] { Similarity.Identity, Similarity.Utm, Similarity.Pow2Large, Similarity.Rotated })
                     prints.Add(Union(f, solids));
             // (re-pinned for #1410: an exact vertex is rounded to the nearest double now, not toward zero; entries 7 and 11 to 19 changed, the other ten did not.
-            // Re-pinned for V2 of lever S2, docs/internal/design/PLANAR_SIMPLIFY_REGIONS.md section 9: flat regions retriangulated by kernel ears; entries 5, 6, 7, 8, 9, 10, 11, 12 changed, the other 12 did not.
+            // Re-pinned for V2 of lever S2, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9: flat regions retriangulated by kernel ears; entries 5, 6, 7, 8, 9, 10, 11, 12 changed, the other 12 did not.
             // Re-pinned for #2230 / #2257 Step B (dynamic min-degree removal order): entries 4, 5, 6 (0-based) changed, the other 17 did not.
             // The changed simplifications break cocircular ties differently or give the same triangles in another order, the counts after
             // the slash are unchanged)

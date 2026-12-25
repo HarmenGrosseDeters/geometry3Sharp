@@ -9,7 +9,7 @@ using Slot = geometry3Sharp.Tests.QuadExtractionInvariants.Slot;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The checker of the extraction invariants I1-I4 (Harness/QuadExtractionInvariants.cs, docs/internal/design/QUAD_EXTRACTION_GUARANTEE.md, #2338 R2
+    /// The checker of the extraction invariants I1-I4 (Harness/QuadExtractionInvariants.cs, docs/design/QUAD_EXTRACTION_GUARANTEE.md, #2338 R2
     /// first step): each invariant on hand-built good and bad inputs, and the current counts on the inputs of #2338, #2339 and #2353 as a pinned
     /// baseline (not a contract: a change of the extraction that changes a count shows here, and the pin is updated with the reason)
     /// </summary>

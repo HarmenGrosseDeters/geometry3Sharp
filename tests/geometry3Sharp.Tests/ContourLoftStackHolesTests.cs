@@ -8,7 +8,7 @@ using Xunit.Abstractions;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> ContourLoftStack, holes inside branching and merging groups (docs/internal/design/CONTOUR_LOFT.md section 10.10). </summary>
+    /// <summary> ContourLoftStack, holes inside branching and merging groups (docs/design/CONTOUR_LOFT.md section 10.10). </summary>
     public class ContourLoftStackHolesTests
     {
         readonly ITestOutputHelper log;

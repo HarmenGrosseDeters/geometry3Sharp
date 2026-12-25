@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// The exact building blocks of the determinism proof stage 1 (docs/internal/design/DETERMINISM_PROOF.md section 5.4): SnapRounding2 (hash
+// The exact building blocks of the determinism proof stage 1 (docs/design/DETERMINISM_PROOF.md section 5.4): SnapRounding2 (hash
 // containers keyed by value tuples, whose hashes are seeded per process on .NET), ExactTriangulation2 and TriangleBoxTree (the
 // parallel build above its threshold), on procedural inputs from a splitmix64 stream. ExactPlanarSimplify runs inside the
 // boolean.* cases. A hash seed or a schedule that reached a result would show as a different trace between two processes.

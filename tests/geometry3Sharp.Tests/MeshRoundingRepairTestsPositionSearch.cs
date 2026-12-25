@@ -10,7 +10,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The position search of MeshRoundingRepair (docs/internal/design/SAFE_ROUNDING.md section 9): after the passes, a corner of
+    /// The position search of MeshRoundingRepair (docs/design/SAFE_ROUNDING.md section 9): after the passes, a corner of
     /// each defect that is left is moved to one of a fixed set of positions (26 directions, the room of the vertex over
     /// 2^j), each move accepted by the same exact check as every edit. With SearchWithoutPasses the search is the only repair,
     /// which is how the rules are tested one by one.

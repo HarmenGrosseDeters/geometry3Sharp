@@ -244,7 +244,7 @@ namespace g3cli
         {
             var c = new Command() {
                 Name = "dgm_tin",
-                Description = "TIN of a height grid (DGM) with a guaranteed vertical error (TerrainGridTin; docs/internal/design/TERRAIN_DGM_TO_TIN.md): far fewer triangles than the " +
+                Description = "TIN of a height grid (DGM) with a guaranteed vertical error (TerrainGridTin; docs/design/TERRAIN_DGM_TO_TIN.md): far fewer triangles than the " +
                     "two per cell of the grid TIN, the maximum of |TIN - grid surface| over the whole TIN at most 'epsilon' (exact scan, reported as surface_error), " +
                     "breaklines kept as edge chains, cells without data left out. The TIN is a height field the slope command accepts. Breaklines: " +
                     DgmBreaklinesGeoJson.FormatDescription + ". breakline_heights grid (default) takes their heights from the grid, input from the z of the positions " +

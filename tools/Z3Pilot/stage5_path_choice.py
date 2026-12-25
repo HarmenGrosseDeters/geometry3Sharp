@@ -1,12 +1,12 @@
 """Which pair path a coplanar plane should take: the Stage 5 proxy path or the legacy join (B2 lever 1, #2293).
 
-A cost model per plane, not a proof about the code: the result does not depend on the path (docs/internal/design/
+A cost model per plane, not a proof about the code: the result does not depend on the path (docs/design/
 COPLANAR_REGION_CLIPPING.md 10.2-10.3, every plane that is not certified takes the exact legacy path for all its
 triangles). Z3 compares the decision rules against the model: where they disagree, where a rule picks a path that the
 model says costs more than a factor of the other, and that the hub gate never does so beyond its margin while the
 model's constants stay in their measured band.
 
-Model (one thread, constants from the procedural probes in docs/internal/design/COPLANAR_REGION_CLIPPING.md, "Choosing the pair
+Model (one thread, constants from the procedural probes in docs/design/COPLANAR_REGION_CLIPPING.md, "Choosing the pair
 path"): a plane of N triangles (of all meshes on it) with S = sum over its triangles of the degrees of their three
 corners = sum over its vertices of deg(v)^2.
   legacy  = alpha * S        (box pairs of the self-join: about 18 per triangle on a grid, d^2 around a hub of degree d)

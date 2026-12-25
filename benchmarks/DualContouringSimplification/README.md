@@ -2,7 +2,7 @@
 
 Triangle count against error and time: uniform dual contouring (`AdaptiveDualContouring` with `Tolerance` 0, which is the
 uniform contour with the default exact Hermite data) against the simplified contour at tolerances 0.1, 0.25 and 0.5 finest cells.
-Design: [docs/internal/design/DC_ADAPTIVE_SIMPLIFICATION.md](../../docs/internal/design/DC_ADAPTIVE_SIMPLIFICATION.md).
+Design: [docs/design/DC_ADAPTIVE_SIMPLIFICATION.md](../../docs/design/DC_ADAPTIVE_SIMPLIFICATION.md).
 
 ```
 dotnet run --project benchmarks/DualContouringSimplification -c Release -- [--res 32,64,128,256] [--shapes csg,bracket,sphere,torus] [--tol 0.1,0.25,0.5] [--ref 320]

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> the supported input range of MeshRobustRepair (docs/internal/QA.md 2.5a): outside, a documented status, no hang, no false success </summary>
+    /// <summary> the supported input range of MeshRobustRepair (docs/QA.md 2.5a): outside, a documented status, no hang, no false success </summary>
     public class RobustRepairInputRangeTests
     {
         static DMesh3 Scene(double scale)

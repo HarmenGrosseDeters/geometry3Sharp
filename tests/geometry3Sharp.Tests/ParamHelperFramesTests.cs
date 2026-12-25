@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Invariance of the parameterization and mesh-repair helpers over Similarity.All() / All2D() (scale and position matrix,
-    /// docs/internal/qa/scale-position-matrix.md, area 2): the 2^k frames must give the same result bit for bit, the other
+    /// docs/qa/scale-position-matrix.md, area 2): the 2^k frames must give the same result bit for bit, the other
     /// frames the same up to the coordinate resolution. Results are checked, not only the status.
     /// MeshLocalParam is not here: its exponential map is scale dependent (#1841).
     /// </summary>

@@ -1180,7 +1180,7 @@ namespace LigniteDesktop
                         factorizationFailed = r.PumpedFemSsr.FactorizationFailed,
                         degenerateTetCount = r.PumpedFemSsr.DegenerateTetCount,
                         error = r.PumpedFemSsr.Error,
-                        method = r.PumpedFemSsr.Method, note = "index: fixed yield-fraction rule, about 0.66x a limit-analysis reference on a vertical cut (docs/internal/design/GEOTECH_ORACLES.md); not a limit-state factor",
+                        method = r.PumpedFemSsr.Method, note = "index: fixed yield-fraction rule, about 0.66x a limit-analysis reference on a vertical cut (docs/design/GEOTECH_ORACLES.md); not a limit-state factor",
                         pumpedSsr = r.PumpedFemSsr.StrengthReductionFactor,
                         unpumpedSsr = r.UnpumpedFemSsr.StrengthReductionFactor,
                         r.PumpedFemSsr.YieldedTets, r.PumpedFemSsr.TotalTets, r.PumpedFemSsr.SolveMs
@@ -1272,7 +1272,7 @@ namespace LigniteDesktop
                         factorizationFailed = r.PumpedFemSsr.FactorizationFailed,
                         degenerateTetCount = r.PumpedFemSsr.DegenerateTetCount,
                         error = r.PumpedFemSsr.Error,
-                        method = r.PumpedFemSsr.Method, note = "index: fixed yield-fraction rule, about 0.66x a limit-analysis reference on a vertical cut (docs/internal/design/GEOTECH_ORACLES.md); not a limit-state factor",
+                        method = r.PumpedFemSsr.Method, note = "index: fixed yield-fraction rule, about 0.66x a limit-analysis reference on a vertical cut (docs/design/GEOTECH_ORACLES.md); not a limit-state factor",
                         pumpedSsr = r.PumpedFemSsr.StrengthReductionFactor,
                         unpumpedSsr = r.UnpumpedFemSsr.StrengthReductionFactor,
                         r.PumpedFemSsr.YieldedTets, r.PumpedFemSsr.TotalTets, r.PumpedFemSsr.SolveMs

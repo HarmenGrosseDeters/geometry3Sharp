@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// gs.PositionField, gs.QuadRemesher and gs.PolyMeshMetrics (docs/internal/design/QUAD_REMESHING.md stage 2; Jakob et al. 2015): the
+    /// gs.PositionField, gs.QuadRemesher and gs.PolyMeshMetrics (docs/design/QUAD_REMESHING.md stage 2; Jakob et al. 2015): the
     /// polygon mesh of the procedural shapes (a manifold, quad-dominant, faithful mesh), boundaries as lattice constraints, the
     /// cleanup and the face tracing on small graphs, status of bad input, invariance, reuse and determinism (parallel equals serial).
     /// </summary>

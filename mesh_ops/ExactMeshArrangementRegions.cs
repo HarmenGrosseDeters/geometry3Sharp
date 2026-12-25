@@ -5,14 +5,14 @@ using System.Runtime.CompilerServices;
 
 namespace g3
 {
-    // Stage 1 of docs/internal/design/COPLANAR_REGION_CLIPPING.md (#1630): the regions of the input triangles. Nothing in the arrangement uses them yet.
+    // Stage 1 of docs/design/COPLANAR_REGION_CLIPPING.md (#1630): the regions of the input triangles. Nothing in the arrangement uses them yet.
     internal partial class ExactMeshArrangement
     {
         /// <summary> compute RegionOf in find_intersections (off by default; no effect on any result) </summary>
         internal bool BuildRegions;
 
         /// <summary>
-        /// #1630 (stage 2 of docs/internal/design/COPLANAR_REGION_CLIPPING.md, off by default): the edges of a triangle that are flat edges of its region are not
+        /// #1630 (stage 2 of docs/design/COPLANAR_REGION_CLIPPING.md, off by default): the edges of a triangle that are flat edges of its region are not
         /// clipped into the coplanar triangles of the other meshes as constraints (the pair is still clipped, so the coplanar relation is recorded).
         /// The pieces then follow the boundaries of the regions, not every input edge; the output triangulation of coplanar clusters changes (same
         /// surface). Implies the regions. ExactMeshBoolean pairs it with the region rank of its stacks; alone it leaves the stacks to the caller.
@@ -222,14 +222,14 @@ namespace g3
         }
 
         // ---- Stage 5 (4B-1) Commit 2b: Region-Proxy 3D BVH & deduplicated non-coplanar walks ----
-        // Spec: docs/internal/design/COPLANAR_REGION_CLIPPING.md section 10 (10.2, 10.4, Commit 2 scope clarification).
+        // Spec: docs/design/COPLANAR_REGION_CLIPPING.md section 10 (10.2, 10.4, Commit 2 scope clarification).
         // In Commit 2b, all cross-mesh coplanar pairs stay legacy; proxies and walks replace only non-coplanar
         // proxy pair discovery and same-mesh certified-plane skipping, preserving bit-identical Result,
         // SelfIntersectingPairs, and IntersectingPairs.
 
         const int LinearProxyMinSize = 4;
 
-        // ---- The choice of the pair path per coplanar plane (B2 lever 1, #2293; docs/internal/design/COPLANAR_REGION_CLIPPING.md
+        // ---- The choice of the pair path per coplanar plane (B2 lever 1, #2293; docs/design/COPLANAR_REGION_CLIPPING.md
         // "Choosing the pair path") ----
         // A plane of N triangles (of all meshes on it) costs the legacy join about alpha S, S = sum of the degrees of its triangles'
         // corners = sum over its vertices of deg^2, plus gamma kmin for the coplanar pairs of two meshes' overlap (kmin triangles on the

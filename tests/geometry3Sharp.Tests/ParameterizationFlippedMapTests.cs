@@ -6,7 +6,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// LSCM and ARAP must not report Success for a map with flipped UV triangles (finding P1 in
-    /// docs/internal/ISSUE_CASE_FINDINGS.md; issue https://github.com/GeometryCollective/boundary-first-flattening/issues/97).
+    /// docs/ISSUE_CASE_FINDINGS.md; issue https://github.com/GeometryCollective/boundary-first-flattening/issues/97).
     /// Through the public API without the new status, so it also runs against libraries without it.
     /// </summary>
     public class ParameterizationFlippedMapTests

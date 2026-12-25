@@ -258,7 +258,7 @@ of the cap now lies at H − λ (the map is lowered as a whole, the cap with it,
 
 ### Ramps (`slope ... ramp=1`, terrain ramps R1)
 
-`ramp=1` adds a ramp from toe vertex 0 around the pit (`docs/internal/design/TERRAIN_RAMPS.md`, R1): `rampsegs` path segments
+`ramp=1` adds a ramp from toe vertex 0 around the pit (`docs/design/TERRAIN_RAMPS.md`, R1): `rampsegs` path segments
 (default n / 3), one per toe vertex, counter-clockwise (every bend turns away from the road, a flat kite each), grade
 `rampgrade` % (default 8), width `rampwidth` (default 10 m), leaving the toe at `rampleave` (default 1.5) x the grade
 over the slope. Printed in addition: the road and ramp-wall triangles; the oracle counts a road or wall triangle when
@@ -622,7 +622,7 @@ test suite and net48 execution were not run locally; CI runs those suites.
 ## TIN spike: error-driven rounds around QualityMesh2 (2026-11-09)
 
 `tinspike n=<nodes per side> eps=<m> frac=<threshold fraction>` runs method B2 of
-[TERRAIN_DGM_TO_TIN.md](../../docs/internal/design/TERRAIN_DGM_TO_TIN.md) on a procedural grid (hills, an open pit with 8 benches, 2-3 cm of
+[TERRAIN_DGM_TO_TIN.md](../../docs/design/TERRAIN_DGM_TO_TIN.md) on a procedural grid (hills, an open pit with 8 benches, 2-3 cm of
 roughness; cell 1 m, no breaklines, no gaps yet) and compares it with `TerrainGreedyTIN` (same grid, `MaxError = eps`). B2: a constrained
 Delaunay triangulation (`QualityMesh2`, `MinAngle 0`) of the selected nodes in grid index space, an exact error scan of the real mesher output, and
 the nodes next to the worst violations of every bad triangle are added, until the error is within `eps`. "node": the guarantee is the error at the

@@ -1,6 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 //
-// Predicate compiler, bounds only (docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md sections 5 and 13). It reads integer sign
+// Predicate compiler, bounds only (docs/design/FIXED_WIDTH_EXACT_POINTS.md sections 5 and 13). It reads integer sign
 // predicates, written once as polynomial formulas over the components of points whose components are bounded by
 // |v| <= m = 2^b - 1 (b given per predicate), and derives by machine, for every intermediate value:
 //   - a proven magnitude bound (the value rule below), so the bits and limbs the value needs; this part knows
@@ -179,7 +179,7 @@ namespace G3PredicateCompiler
         /// <summary> the limbs one call takes from its FixedArena (the length rule) </summary>
         public int ArenaScratch;
         /// <summary> the expansion stage is generated only for a predicate whose every sign factor has fewer than this
-        /// many components in the worst case (owner decision: below 1024, docs/internal/design/INDIRECT_PREDICATES.md section 5) </summary>
+        /// many components in the worst case (owner decision: below 1024, docs/design/INDIRECT_PREDICATES.md section 5) </summary>
         public const int MaxExpansionLength = 1024;
         public bool HasExpansionStage => Signs.All(n => n.ExpansionLength < MaxExpansionLength);
         /// <summary> 'expansion none': the spec skips the expansion stage explicitly (the filter, then the exact stage on
@@ -195,7 +195,7 @@ namespace G3PredicateCompiler
         /// <summary> the filter's test constant per sign factor: the factor's sign is decided if |e~| > fl(K m~) </summary>
         public List<double> FilterK = new List<double>();
         /// <summary> 'prepare p, q, ...': the points of a construction evaluated against many others; its values are
-        /// computed once (Prepare) and the rest per call (docs/internal/design/ENVELOPE.md 4.1, item 2) </summary>
+        /// computed once (Prepare) and the rest per call (docs/design/ENVELOPE.md 4.1, item 2) </summary>
         public List<string> Prepare = new List<string>();
         /// <summary> ArenaScratch without the value bounds (the operands' lengths only) </summary>
         public int LengthScratch;
@@ -400,7 +400,7 @@ namespace G3PredicateCompiler
             sb.Append("// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt\n");
             sb.Append("using System;\nusing System.Numerics;\nusing System.Runtime.CompilerServices;\n\nnamespace g3\n{\n");
             sb.Append("    /// <summary>\n");
-            sb.Append("    /// Exact sign predicates generated from their formulas by tools/PredicateCompiler (docs/internal/design/INDIRECT_PREDICATES.md).\n");
+            sb.Append("    /// Exact sign predicates generated from their formulas by tools/PredicateCompiler (docs/design/INDIRECT_PREDICATES.md).\n");
             sb.Append("    /// Inputs within the bound of a predicate are evaluated on FixedArith, every value with the limbs its derived bound\n");
             sb.Append("    /// allows (the comments), on a FixedArena of the derived scratch; inputs beyond it in BigInteger. No allocation on\n");
             sb.Append("    /// the FixedArith path. A predicate with several sign factors is 0 when any factor is 0: an indirect predicate is\n");

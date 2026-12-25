@@ -1,4 +1,4 @@
-// The exact stage of ExactPredicates beyond the range of the expansions (docs/internal/design/EXACT_FALLBACK_MONOMIALS.md):
+// The exact stage of ExactPredicates beyond the range of the expansions (docs/design/EXACT_FALLBACK_MONOMIALS.md):
 // inputs whose filter does not decide and whose coordinates are outside [2^-100, 2^100], so that the stage after the
 // adaptive predicates runs. Per class and predicate: ns per call, bytes allocated per call, and the signs that differ
 // from a BigInteger reference of this file (must be 0).

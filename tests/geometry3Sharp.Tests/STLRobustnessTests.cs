@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// STL variants that real exporters write and that must read the same mesh (docs/internal/qa/io-robustness-matrix.md): ASCII with CRLF,
+    /// STL variants that real exporters write and that must read the same mesh (docs/qa/io-robustness-matrix.md): ASCII with CRLF,
     /// a BOM, upper case keywords, tabs, blank lines, exponent forms, garbage in the (ignored) normals; binary with a text
     /// "solid" header padded with spaces, attribute bytes, trailing bytes. Only inputs that read correctly today: the
     /// damaged-file cases (truncated binary, short vertex lines) are #1870, a binary file without any control character in its first 500 bytes is #1897. Bytes are built in the test.

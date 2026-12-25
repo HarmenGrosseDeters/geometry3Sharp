@@ -5,7 +5,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> Stage 1 of docs/internal/design/COPLANAR_REGION_CLIPPING.md (#1630): the regions of the input triangles (ExactMeshArrangement.RegionOf) </summary>
+    /// <summary> Stage 1 of docs/design/COPLANAR_REGION_CLIPPING.md (#1630): the regions of the input triangles (ExactMeshArrangement.RegionOf) </summary>
     public class ExactMeshArrangementRegionTests
     {
         static int[] Regions(params DMesh3[] meshes)

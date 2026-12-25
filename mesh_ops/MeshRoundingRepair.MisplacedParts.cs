@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace g3
 {
-    // Parts that the rounding of the coordinates alone puts on the wrong side of the surface (#3463, docs/internal/design/SAFE_ROUNDING.md section 9.6). A closed part
+    // Parts that the rounding of the coordinates alone puts on the wrong side of the surface (#3463, docs/design/SAFE_ROUNDING.md section 9.6). A closed part
     // thinner than the unit in the last place, right beside the surface, can end up on its other side, or turned over, although no triangles meet and none is
     // degenerate: the repair finds nothing to do, and the result overlaps itself. The coordinates cannot hold such a part, so it is removed.
     public partial class MeshRoundingRepair

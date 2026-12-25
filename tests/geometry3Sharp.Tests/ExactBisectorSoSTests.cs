@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The symbolic perturbation of the site weights (math/ExactBisectorSoS.cs; docs/internal/design/BISECTOR_PREDICATES.md section
+    /// The symbolic perturbation of the site weights (math/ExactBisectorSoS.cs; docs/design/BISECTOR_PREDICATES.md section
     /// 3): every perturbed sign against an oracle that evaluates the weighted construction itself with explicit rational
     /// weights (not the coefficient cascade), at exact ties and on random inputs; the consistency of Lemma S2; the perturbed
     /// in-sphere test against the lifted 5 x 5 determinant; and Delaunay3 with SymbolicPerturbation.

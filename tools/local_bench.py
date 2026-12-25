@@ -221,7 +221,7 @@ def install_hint():
     if re.search(r'^ID=ubuntu$', release, re.M) and re.search(r'^VERSION_ID="22\.04"', release, re.M):
         cmd = "sudo apt-get update && sudo apt-get install -y software-properties-common && sudo add-apt-repository -y ppa:dotnet/backports && " + cmd
     elif not re.search(r'^ID=ubuntu$', release, re.M):
-        cmd += "   (other than Ubuntu: docs/internal/qa/local-setup.md)"
+        cmd += "   (other than Ubuntu: docs/qa/local-setup.md)"
     return cmd
 
 

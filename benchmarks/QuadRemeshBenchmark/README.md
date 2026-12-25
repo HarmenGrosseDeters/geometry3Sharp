@@ -1,6 +1,6 @@
 # QuadRemeshBenchmark
 
-`gs.CrossField`, `gs.PositionField` and `gs.QuadRemesher` (stage 2 of [QUAD_REMESHING.md](../../docs/internal/design/QUAD_REMESHING.md))
+`gs.CrossField`, `gs.PositionField` and `gs.QuadRemesher` (stage 2 of [QUAD_REMESHING.md](../../docs/design/QUAD_REMESHING.md))
 on procedural shapes: `MarchingCubes`, then 20 isotropic `Remesher` passes at edge `h = 0.5 s`, plus two open shapes (the unit
 sphere below z = 0.5 and a 1 x 1 patch). One Markdown row per shape with the stage 2 gate numbers: the share of quads, the
 irregular vertices (valence other than 4, other than 3 on the boundary) against the singular faces of the field, the corner
@@ -73,7 +73,7 @@ Open strips of 1 x w (`z = 0.1 sin(3 x)`, 100 x w / 0.0125 cells, `QuadNonManifo
 | 0.3 | 0.04 | 80.3 / 2.34 / 23 | 93.4 / 0.03 / 16 |
 | 0.3 | 0.06 | 77.1 / 1.56 / 22 | 93.4 / 0.02 / 10 |
 
-## Size field (`adapt`, 2026-11-19, docs/internal/design/QUAD_REMESHING.md 4.5)
+## Size field (`adapt`, 2026-11-19, docs/design/QUAD_REMESHING.md 4.5)
 
 Irregular vertices / quads % / corner p95 (degrees), same input and field as above, default settings of `IntegrableFrames`, all with `CollapseLength` 0.6 (the default since 2026-11-19; the closed shapes are the same with 0.4); `adapt=0` is the table above with the new default.
 

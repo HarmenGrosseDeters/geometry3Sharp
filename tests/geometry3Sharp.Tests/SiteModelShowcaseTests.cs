@@ -501,7 +501,7 @@ namespace geometry3Sharp.Tests
             string root = FindRepoRoot();
             string guidePath = Path.Combine(root, "docs", "guides", "showcases", "site-model.md");
             string indexPath = Path.Combine(root, "docs", "guides", "showcases", "README.md");
-            string designPath = Path.Combine(root, "docs", "internal", "design", "SHOWCASE_SITE_MODEL.md");
+            string designPath = Path.Combine(root, "docs", "design", "SHOWCASE_SITE_MODEL.md");
             string csPath = Path.Combine(root, "docs", "examples", "SiteModelShowcaseExample.cs");
             string docRenderDir = Path.Combine(root, "tools", "DocRender");
 

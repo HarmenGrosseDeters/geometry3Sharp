@@ -208,7 +208,7 @@ namespace gs
         }
 
         /// <summary>
-        /// Exact uncapped multi-plane volume identity (docs/internal/design/CONVEX_DECOMPOSITION.md §3.2):
+        /// Exact uncapped multi-plane volume identity (docs/design/CONVEX_DECOMPOSITION.md §3.2):
         /// 6*Vol = Σ det(a-p0, b-p0, c-p0) + Σ 2*(n_j·(x_j-p0))*Area2D(∂K_j).
         /// </summary>
         internal static double ComputeUncappedVolume(

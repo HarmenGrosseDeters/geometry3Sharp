@@ -10,7 +10,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The corpus gate of E' stage 4 (docs/internal/design/COPLANAR_REGION_CLIPPING.md, #1630): one boolean with and without ExactMeshBoolean.RegionClipping. A row says, per operation:
+    /// The corpus gate of E' stage 4 (docs/design/COPLANAR_REGION_CLIPPING.md, #1630): one boolean with and without ExactMeshBoolean.RegionClipping. A row says, per operation:
     /// the Status of both, the NotCleanReason of both results, whether the exact difference of the two results is empty both ways (only where both are clean and not empty),
     /// whether the certifying checker certifies the result with the switch on (where it applies), and the times. The certificate is checked on a third run (the checker's class:
     /// Intersection without the early-out, the certificate recorded; not the timed run). Verdict: "same" (everything agrees), "not compared (not clean)" (same status and reason, but the

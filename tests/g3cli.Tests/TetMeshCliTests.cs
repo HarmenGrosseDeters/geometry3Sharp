@@ -9,7 +9,7 @@ using static g3cli.Tests.TestMeshes;
 namespace g3cli.Tests
 {
     /// <summary>
-    /// tetmesh (MeshTetrahedralization, TetMeshWriter, TetMeshMarkers; docs/algorithms/TET_MESHING.md stage P2): formats, markers, regions, the
+    /// tetmesh (MeshTetrahedralization, TetMeshWriter, TetMeshMarkers; docs/design/TET_MESHING.md stage P2): formats, markers, regions, the
     /// target flags (P5(a)), deviation, errors. The file contents are checked in detail by TetMeshExportTests in the library tests; here the
     /// files are only checked for their counts against the report.
     /// </summary>

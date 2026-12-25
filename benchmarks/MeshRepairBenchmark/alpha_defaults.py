@@ -33,7 +33,7 @@ CONFIG_ENV = {"A": {}, "B": {"BENCH_WRAP_FEATURES": "1"}, "C": {"BENCH_WRAP_BUDG
               # the budget with a limit on the coarsening (MeshAlphaWrap.MaxAlphaCoarsening, #846 follow-up, owner 2026-11-17)
               "D": {"BENCH_WRAP_BUDGET": "300000", "BENCH_WRAP_COARSEN_CAP": "1.5"},
               "E": {"BENCH_WRAP_BUDGET": "300000", "BENCH_WRAP_COARSEN_CAP": "1.2"},
-              # the quality-aware manifold step (MeshAlphaWrap.PullPinchPoints, docs/internal/design/ALPHA_WRAP_MANIFOLD_QUALITY.md)
+              # the quality-aware manifold step (MeshAlphaWrap.PullPinchPoints, docs/design/ALPHA_WRAP_MANIFOLD_QUALITY.md)
               "F": {"BENCH_WRAP_PULL": "1"},
               # the snap back onto the input (MeshAlphaWrap.SnapToInput, #1478: criterion (a) of the accuracy note, clean on at least 99 %)
               "G": {"BENCH_WRAP_SNAP": "1"},

@@ -1,6 +1,6 @@
 # Quadtree benchmark
 
-Procedural data from [QUADTREE2D_SPEC.md §4.2](../../docs/internal/design/QUADTREE2D_SPEC.md): seed 1, jittered grid, 7.07-unit cells, projected origin (2539000, 5640000), random heights, two triangles per cell, shuffled. No mesh files, and no old quadtree implementation.
+Procedural data from [QUADTREE2D_SPEC.md §4.2](../../docs/design/QUADTREE2D_SPEC.md): seed 1, jittered grid, 7.07-unit cells, projected origin (2539000, 5640000), random heights, two triangles per cell, shuffled. No mesh files, and no old quadtree implementation.
 
 ## Run
 

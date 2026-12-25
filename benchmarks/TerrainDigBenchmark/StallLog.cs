@@ -1,4 +1,4 @@
-// Belt-full stall log for --trace (docs/internal/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md section 9.6): every stop of an excavator by the belt interlock and every
+// Belt-full stall log for --trace (docs/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md section 9.6): every stop of an excavator by the belt interlock and every
 // stretch of a full spreader buffer becomes one event with its start, end, place and the immediate reason, read off the belt chain at every frame.
 // Like LigniteTrace.cs it reads public state only and changes nothing in the simulation. The reason classifier works on plain data (BeltHop), so
 // SelfTest.cs can check it on synthetic chains (the stall-reason canary).

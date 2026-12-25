@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dispatch guard of the manual measurement workflows (docs/internal/qa/benchmark-rules.md).
+"""Dispatch guard of the manual measurement workflows (docs/qa/benchmark-rules.md).
 
 Runs as the first step of the `plan` job. It refuses a dispatch that breaks a rule the workflow can check by itself:
 
@@ -120,7 +120,7 @@ def main():
     env = dict(os.environ)
     queue = fetch_queue(env) if env.get("GITHUB_REPOSITORY") and env.get("GH_TOKEN") else None
     errors, notes = check(env, queue)
-    lines = ["### Dispatch guard (docs/internal/qa/benchmark-rules.md)"] + ["- " + n for n in notes] + ["- REFUSED: " + e for e in errors]
+    lines = ["### Dispatch guard (docs/qa/benchmark-rules.md)"] + ["- " + n for n in notes] + ["- REFUSED: " + e for e in errors]
     if queue is None:
         lines.append("- queue not checked (no token or the API call failed)")
     text = "\n".join(lines)

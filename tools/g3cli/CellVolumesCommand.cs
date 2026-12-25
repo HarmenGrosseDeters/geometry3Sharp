@@ -19,11 +19,11 @@ namespace g3cli
         {
             var c = new Command() {
                 Name = "cell_volumes",
-                Description = "Cut and fill volume per cell of a regular XY lattice between two terrain surfaces (TerrainCellVolumes; docs/internal/design/TERRAIN.md 9.3): " +
+                Description = "Cut and fill volume per cell of a regular XY lattice between two terrain surfaces (TerrainCellVolumes; docs/design/TERRAIN.md 9.3): " +
                     "material removed (cut: 'after' below 'before') and added (fill) in every cell, exact up to rounding, from the overlay of both height fields " +
                     "(each a TIN mesh file; a height grid becomes one with the dgm command and --mesh). The sum over the cells equals the total of the whole footprint " +
                     "(total_cut_volume, total_fill_volume, as TerrainVolumeDifference); a part outside the lattice is reported as outside_*. Swapping the surfaces swaps cut and fill. " +
-                    "With 'bands' (elevation boundaries z0,z1,...) the volume is also given per 3D block (cell x elevation band, docs/internal/design/TERRAIN.md 9.3): the part of the column between the surfaces inside each band, exact up to rounding, and 'blocks_output' is a CSV with one row per block. " +
+                    "With 'bands' (elevation boundaries z0,z1,...) the volume is also given per 3D block (cell x elevation band, docs/design/TERRAIN.md 9.3): the part of the column between the surfaces inside each band, exact up to rounding, and 'blocks_output' is a CSV with one row per block. " +
                     "Without x0, y0, nx and ny the lattice starts at the lower left corner of the bounds of both surfaces and covers them. 'output' is a CSV with one row per cell.",
             };
             c.Params.Add(new Param("before", ParamType.String, "the surface before (a TIN, a height field; " + string.Join(", ", MeshFiles.ReadFormats) + ")") { Required = true, Positional = true });

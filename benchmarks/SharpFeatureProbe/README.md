@@ -187,7 +187,7 @@ For each case the wrap of the broken soup gets three passes:
 The ceiling is the clean copy wrapped. Metric: recall and precision of the result's sharp edges against the offset surface's
 creases of the broken input, moved with the gaps (`MiterMetric`).
 
-Result at 100k ([design/VARIFOLD_CREASE_INPUT.md](../../docs/internal/design/VARIFOLD_CREASE_INPUT.md) section 9, raw rows
+Result at 100k ([design/VARIFOLD_CREASE_INPUT.md](../../docs/design/VARIFOLD_CREASE_INPUT.md) section 9, raw rows
 `results/soup/soupwrap.jsonl`):
 
 - unwelded, T-junction, duplicated and flipped soups go from recall 0.84-0.98 to the ceiling (0.98-1.00);

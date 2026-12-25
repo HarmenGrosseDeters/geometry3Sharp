@@ -10,7 +10,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Reference oracles for the groundwater and slope solvers of the lignite demo (docs/internal/design/GEOTECH_ORACLES.md, tolerances pre-registered there).
+    /// Reference oracles for the groundwater and slope solvers of the lignite demo (docs/design/GEOTECH_ORACLES.md, tolerances pre-registered there).
     /// NON-CERTIFIED demo solvers: these tests check them against analytic references, they do not make them fit for a mining proof.
     /// </summary>
     public class MineGeotechOracleTests
@@ -119,7 +119,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(9, checks);
         }
 
-        // ---------------- U1/U2: Thiem and Theis on an IRREGULAR tet mesh (docs/internal/design/GEOTECH_ORACLES.md section 27) ----------------
+        // ---------------- U1/U2: Thiem and Theis on an IRREGULAR tet mesh (docs/design/GEOTECH_ORACLES.md section 27) ----------------
         // The ring mesh with its interior vertices jittered in x and y (independently on both layers, so prisms are skewed and tets
         // are irregular in shape and size). The well ring and the outer ring stay exact (Dirichlet data lives there).
         static Radial BuildJitteredRadial(double rw, double outerR, int nr, int nTheta, int nz, double thickness, int seed, double amount, out double minVolRatio, out double maxEdgeRatio)
@@ -525,7 +525,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void R1_RealHambachProfile_ColumnsAndElastoPlasticFe_AgainstIndependentReferences()
         {
-            if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1") return;   // real-data check: run on a runner or with network, see docs/internal/design/GEOTECH_ORACLES.md
+            if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1") return;   // real-data check: run on a runner or with network, see docs/design/GEOTECH_ORACLES.md
             var store = DgmTileStore.DownloadHambach1mAsync(6).GetAwaiter().GetResult();
             // steepest wall: largest 60 m relief over a 40 m search grid
             double bestRel = 0, bx = 0, by = 0, dxn = 1, dyn = 0;
@@ -707,10 +707,10 @@ namespace geometry3Sharp.Tests
             return r.StrengthReductionFactor;
         }
 
-        // Round 3: quadratic tets on toe-refined meshes (docs/internal/design/GEOTECH_ORACLES.md sections 6 and 7). Nightly: 8-120 s each (about 1000 stress iterations per bisection step).
+        // Round 3: quadratic tets on toe-refined meshes (docs/design/GEOTECH_ORACLES.md sections 6 and 7). Nightly: 8-120 s each (about 1000 stress iterations per bisection step).
         [Trait("Category", "Nightly")]
         // Published depth factor D (Taylor / Griffiths and Martin) counts from the CREST: D = 1 puts the firm base at the toe level. This file's EpGraded/SlopeMesh take the depth
-        // BELOW THE TOE in units of H, so depthBelowToe = D_published - 1 (docs/internal/design/GEOTECH_ORACLES.md section 9, hypothesis H1, confirmed by the independent Bishop series).
+        // BELOW THE TOE in units of H, so depthBelowToe = D_published - 1 (docs/design/GEOTECH_ORACLES.md section 9, hypothesis H1, confirmed by the independent Bishop series).
         [Trait("Category", "Nightly")]
         [Theory]
         [InlineData(2.0, 7.9)]     // E3 (published D = 2)
@@ -1111,7 +1111,7 @@ namespace geometry3Sharp.Tests
         }
     }
 
-    /// <summary> Geology data interface (docs/internal/design/GEOTECH_ORACLES.md section 10): default behaviour unchanged, assumed model equals the depth table, mesh round trip and import. Meshes are written to a temp dir, none is committed. </summary>
+    /// <summary> Geology data interface (docs/design/GEOTECH_ORACLES.md section 10): default behaviour unchanged, assumed model equals the depth table, mesh round trip and import. Meshes are written to a temp dir, none is committed. </summary>
     public class GeologyInterfaceTests
     {
         static DgmTileStore Store() => DgmTileStore.CreateFlatForTest(tiles: 2);
@@ -1647,7 +1647,7 @@ namespace geometry3Sharp.Tests.LockingStudy
     using LigniteDesktop;
     using Xunit;
 
-    /// <summary> docs/internal/design/GEOTECH_ORACLES.md section 25: is plastic-flow locking the cause of the D = 2 overshoot against Spencer? Env gated probe (G3_S25=1), Nightly. </summary>
+    /// <summary> docs/design/GEOTECH_ORACLES.md section 25: is plastic-flow locking the cause of the D = 2 overshoot against Spencer? Env gated probe (G3_S25=1), Nightly. </summary>
     public class LockingStudyTests
     {
         static (double f, int it, bool ok, int tets) Run(double beta, double depth, double hMin, double hMax, string mode)

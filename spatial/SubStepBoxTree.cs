@@ -5,7 +5,7 @@ using System.Collections.Generic;
 namespace g3
 {
     /// <summary>
-    /// A box tree of moving primitives for MeshSweepCollision's broad phase (docs/internal/design/CCD.md 10.11). Each primitive
+    /// A box tree of moving primitives for MeshSweepCollision's broad phase (docs/design/CCD.md 10.11). Each primitive
     /// has a whole-step box and K sub-step boxes; every node holds the union of its primitives' boxes, whole and per
     /// sub-step. A query or a pair of nodes carries the mask of the sub-steps in which the boxes still overlap and is
     /// pruned when the mask is empty, as the multi-segment motion-blur BVHs of ray tracing keep one box per time segment

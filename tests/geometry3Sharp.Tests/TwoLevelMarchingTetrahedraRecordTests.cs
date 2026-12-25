@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The internal certificate record of TwoLevelMarchingTetrahedra (docs/internal/design/CONTOURING_BLOCK_CERTIFICATE.md, Lemma 9,
+    /// The internal certificate record of TwoLevelMarchingTetrahedra (docs/design/CONTOURING_BLOCK_CERTIFICATE.md, Lemma 9,
     /// remark 6): the signs of the node values used, the tetrahedron edge and level of every vertex, the level of every
     /// triangle, and the count of cut polygons. Checked against the mesh and against counts made from the signs alone.
     /// </summary>

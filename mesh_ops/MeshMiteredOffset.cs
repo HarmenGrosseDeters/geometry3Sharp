@@ -181,7 +181,7 @@ namespace gs
         // as exact as the input's planes are concurrent); between empty and not, the general path decides
         internal const double ConvexInsetEmptyMarginFactor = 1e-3;
         // (#2040) The patch-level cell-graph classification of the exact boolean (ExactMeshBoolean: one exact anchor ray per connected component of the cell graph instead of one
-        // winding ray per patch) is on from 2 meshes here (its own default is 3, chosen only so that binary booleans stay untouched at no cost, docs/internal/design/EXACT_MESH_PARTITION.md 2.2:
+        // winding ray per patch) is on from 2 meshes here (its own default is 3, chosen only so that binary booleans stay untouched at no cost, docs/design/EXACT_MESH_PARTITION.md 2.2:
         // its results are the per-patch classification's bit for bit, 2.2 "bit-identity contract", and its tests run it on two meshes). The offset's boolean always has two meshes (the
         // input and the union of the polyhedra) and tens of thousands of patches on a smooth non-convex solid, where the per-patch rays are half of the time. The patch gate stays at the
         // boolean's own 64: below it the per-patch path is cheaper.
@@ -197,7 +197,7 @@ namespace gs
         internal bool OutwardPreCheckFellBack;
         internal bool OutwardDirectPreCheckExit;
         internal bool NonPositivePolyhedronFallback;
-        /// <summary> (tests) leave out the parts of the cut lines strictly inside an offset polyhedron, where many of them overlap (#2363, docs/internal/design/MITERED_COVERED_CUT_LINES.md). The
+        /// <summary> (tests) leave out the parts of the cut lines strictly inside an offset polyhedron, where many of them overlap (#2363, docs/design/MITERED_COVERED_CUT_LINES.md). The
         /// result is the same without it; the pieces and the memory then grow with the third power of the number of polyhedra that overlap. The cell graph runs only without it. </summary>
         internal bool LeaveOutCoveredLines = true;
         /// <summary> (tests) close the hole over a vertex with one convex edge among nearly coplanar faces (append_flat_vertex_cells) </summary>

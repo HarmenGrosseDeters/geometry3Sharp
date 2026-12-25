@@ -1,6 +1,6 @@
 # BooleanCellGraph (`4A-1` Patch-Level Cell-Graph DFS)
 
-Committed benchmark and large-scale differential verifier for Stage 3A (`4A-1`, [EXACT_MESH_PARTITION.md](../../docs/internal/design/EXACT_MESH_PARTITION.md) §2): patch-level cell-graph DFS with connected-chain curve deduplication and filtered degree-4 `Orient3d` fast path inside `ExactMeshBoolean`.
+Committed benchmark and large-scale differential verifier for Stage 3A (`4A-1`, [EXACT_MESH_PARTITION.md](../../docs/design/EXACT_MESH_PARTITION.md) §2): patch-level cell-graph DFS with connected-chain curve deduplication and filtered degree-4 `Orient3d` fast path inside `ExactMeshBoolean`.
 
 ## Command
 

@@ -6,7 +6,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The convention of the property campaigns (docs/internal/QA.md 2.4): a test class that carries [Trait("Category", "Campaign")]
+    /// The convention of the property campaigns (docs/QA.md 2.4): a test class that carries [Trait("Category", "Campaign")]
     /// carries "Campaign" in its class name.
     /// </summary>
     public class CampaignConventionTests

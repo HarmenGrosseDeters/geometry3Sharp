@@ -5,7 +5,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Differential tests of the filtered predicates against exact integer evaluation (docs/internal/QA.md 2.4), aimed at the
+    /// Differential tests of the filtered predicates against exact integer evaluation (docs/QA.md 2.4), aimed at the
     /// floating-point filters: a filter decides from the double determinant when it exceeds an error bound, so a bound
     /// that is too small gives a wrong sign exactly when the rounding error is large and the true determinant is small.
     /// The inputs are therefore nearly degenerate (a point a few ulps off a line, plane, circle or sphere) with

@@ -12,7 +12,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The bounds of the exact predicates on fixed-width points, derived by tools/PredicateCompiler from
-    /// tools/PredicateCompiler/predicates.spec (docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md sections 5 and 13): the
+    /// tools/PredicateCompiler/predicates.spec (docs/design/FIXED_WIDTH_EXACT_POINTS.md sections 5 and 13): the
     /// design doc's table is the derivation's output, the derived bounds hold on inputs at the admission limit, the
     /// spec is the formula of the FixedArith kernels, and the kernels' scratch constants cover the derived scratch.
     /// </summary>
@@ -29,7 +29,7 @@ namespace geometry3Sharp.Tests
         {
             string doc = File.ReadAllText(Path.Combine(Dir, "FIXED_WIDTH_EXACT_POINTS.md")).Replace("\r\n", "\n");
             Assert.True(doc.Contains(PredicateCompiler.Table(Spec)),
-                "the bound table of docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md is out of date: regenerate it (tools/PredicateCompiler/README.md)");
+                "the bound table of docs/design/FIXED_WIDTH_EXACT_POINTS.md is out of date: regenerate it (tools/PredicateCompiler/README.md)");
         }
 
         [Fact]

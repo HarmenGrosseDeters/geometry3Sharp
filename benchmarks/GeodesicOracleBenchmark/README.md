@@ -1,7 +1,7 @@
 # GeodesicOracleBenchmark
 
 Width, time and window count of `ExactMeshGeodesicDistance` (modes `reach` and `sweep`; the mode `poly` is at the end), the certified enclosure [Lower, Upper] of the polyhedral
-geodesic distance (internal; design: [GEODESICS_PROOFS.md](../../docs/internal/design/GEODESICS_PROOFS.md) A.5 and A.6, issue #1058).
+geodesic distance (internal; design: [GEODESICS_PROOFS.md](../../docs/design/GEODESICS_PROOFS.md) A.5 and A.6, issue #1058).
 No mesh files: procedural grids with the alternating diagonals of the tests.
 
 ```
@@ -58,7 +58,7 @@ and saddle meshes (unchanged on flat meshes):
 
 ## PolyhedralGeodesicDistance (mode `poly`)
 
-The public plain-double class of [GEODESICS.md](../../docs/algorithms/GEODESICS.md) (GEODESICS_PROOFS.md A.7): one `Compute` from the centre vertex (the ridges: the vertex 3 columns
+The public plain-double class of [GEODESICS.md](../../docs/design/GEODESICS.md) (GEODESICS_PROOFS.md A.7): one `Compute` from the centre vertex (the ridges: the vertex 3 columns
 from the left edge of the middle row), time, windows, bytes allocated and the peak working set of the process, no oracle. Families:
 `terrain` (the test terrain), `plane`, `ridge4` (the exactly flat slope-4 ridge), `ridge75`, `saddle` (0.3 (x^2 - y^2)). Grids of
 101, 201 and 317 vertices a side; the rows are single runs of 2026-11-19 (.NET 10, a 4-core cloud container, one process alone on

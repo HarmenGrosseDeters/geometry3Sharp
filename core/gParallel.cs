@@ -66,7 +66,7 @@ namespace g3
         [ThreadStatic] internal static bool SerialOnThisThread;
 
         /// <summary>
-        /// for tests (the environment adversary, docs/internal/design/DETERMINISM_PROOF.md): the order in which a loop runs its
+        /// for tests (the environment adversary, docs/design/DETERMINISM_PROOF.md): the order in which a loop runs its
         /// items under SerialOnThisThread. 0: as given, -1: backwards, any other value: a permutation seeded by it (a
         /// new one for every loop, drawn from one sequence per thread that starts when the value is set). A result that depends
         /// on the schedule of a parallel loop (the order of shared appends, ids handed out by a counter) changes

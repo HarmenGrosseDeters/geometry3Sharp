@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// ContinuousCollision (docs/internal/design/CCD.md): constructed exact contacts and misses, the guarantees G1 (no false
+    /// ContinuousCollision (docs/design/CCD.md): constructed exact contacts and misses, the guarantees G1 (no false
     /// negatives), G2 (no contact before the time of impact) and G3 (a reported box is near) against exact dyadic
     /// evaluation, options and invalid input, and invariance over Similarity.All().
     /// </summary>

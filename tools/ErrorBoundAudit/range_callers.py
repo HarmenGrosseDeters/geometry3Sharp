@@ -4,7 +4,7 @@ that range gives). Standard library only, so that the check runs with the ErrorB
 ci.yml on every library change (the Z3 pilot runs only on its paths).
 
 A call is guarded when one of the three lines before it is `if (Expansion.InRange(<args>) == false)` and every
-argument of the call is one of the guard's arguments. KNOWN_UNGUARDED lists the exceptions (docs/internal/qa/exact-bound-inventory.md);
+argument of the call is one of the guard's arguments. KNOWN_UNGUARDED lists the exceptions (docs/qa/exact-bound-inventory.md);
 a new one fails.
 """
 import pathlib
@@ -12,7 +12,7 @@ import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-# file -> number of unguarded calls; each an exception with an issue (docs/internal/qa/exact-bound-inventory.md section 6)
+# file -> number of unguarded calls; each an exception with an issue (docs/qa/exact-bound-inventory.md section 6)
 KNOWN_UNGUARDED = {}
 
 # every call of any member of AdaptivePredicates is found (a name not listed here fails as unguarded, so a new entry point cannot be missed)

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> the supported input range of TerrainVolumeDifference and TerrainOffset (docs/internal/QA.md 2.5a): outside, Compute() is false; inside, correct </summary>
+    /// <summary> the supported input range of TerrainVolumeDifference and TerrainOffset (docs/QA.md 2.5a): outside, Compute() is false; inside, correct </summary>
     public class TerrainInputRangeTests
     {
         static DMesh3 Terrain(double s, double dz)

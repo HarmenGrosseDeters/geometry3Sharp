@@ -10,7 +10,7 @@ using Status = gs.MeshSheetExtension.ExtensionStatus;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// gs.MeshSheetExtension (docs/internal/design/SHEET_EXTENSION.md): a sheet that ends short of the workpiece's surface is continued to it up to the first exit of the ray of each
+    /// gs.MeshSheetExtension (docs/design/SHEET_EXTENSION.md): a sheet that ends short of the workpiece's surface is continued to it up to the first exit of the ray of each
     /// rim vertex, verified exactly. Every procedural and adversarial case of the design's section 8 (the cases of benchmarks/SheetExtensionProbe, plus two more) runs
     /// with the outcome the design states, and an accepted case is checked: the original triangles are kept, the new points are strictly outside, the cut with the extended
     /// sheet is clean and has the analytic volume, and both sides add up. All inputs are procedural.

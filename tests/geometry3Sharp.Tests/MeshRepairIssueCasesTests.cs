@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Hard cases for mesh repair (MeshRobustRepair, MeshAutoRepair, the hole fillers) from the issue trackers of other
-    /// libraries (docs/internal/QA.md 2.11): only the failure mode, rebuilt here from simple primitives. No code, test code or
+    /// libraries (docs/QA.md 2.11): only the failure mode, rebuilt here from simple primitives. No code, test code or
     /// meshes of these projects are used (CGAL is GPL and MeshLib source-available: only the prose of their issues was
     /// read). The issue URL is in the comment of each test.
     ///
@@ -28,7 +28,7 @@ namespace geometry3Sharp.Tests
         {
             if (KnownFailures.TryGetValue(name, out string finding)) {
                 if (!IssueCases.Strict) return;
-                Assert.True(failure != "", $"{name} passes now: remove its entry ({finding}) from KnownFailures and docs/internal/QA.md 2.11");
+                Assert.True(failure != "", $"{name} passes now: remove its entry ({finding}) from KnownFailures and docs/QA.md 2.11");
             }
             else
                 Assert.True(failure == "", name + ": " + failure);

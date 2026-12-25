@@ -47,7 +47,7 @@ namespace G3Demos.Demos
     }
 
     /// <summary>
-    /// Challenge mode (docs/internal/design/TUNNEL_DIGGER_GAME.md section 4d, roadmap item 5): connect the start chamber and the goal chamber of a seeded world with the least excavated volume.
+    /// Challenge mode (docs/design/TUNNEL_DIGGER_GAME.md section 4d, roadmap item 5): connect the start chamber and the goal chamber of a seeded world with the least excavated volume.
     /// The score is exact: the excavated volume is the volume the chunks lost since the chambers were dug (the sum of exact Boolean results, checked against the per-dig ledger),
     /// plus a penalty of 10 m^3 for every water pocket breached on the way. Lower is better. The par is the lower bound for the boring machine's profile: its exact area times the
     /// distance between the two chambers' surfaces. Whether the chambers are connected is decided by <see cref="Connectivity"/> over everything dug (the chambers and every cutter).

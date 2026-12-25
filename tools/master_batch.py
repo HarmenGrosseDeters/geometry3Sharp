@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Batched master CI (owner 2026-11-23, runner load; docs/internal/qa/ci-and-gates.md "Batched master CI").
+"""Batched master CI (owner 2026-11-23, runner load; docs/qa/ci-and-gates.md "Batched master CI").
 
 A merge to master no longer starts its own CI run. ci.yml runs on master every 2 hours (schedule) and on workflow_dispatch; the
 scheduled run first asks this script whether there is anything to test:

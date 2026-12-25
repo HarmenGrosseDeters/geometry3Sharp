@@ -6,7 +6,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Quality numbers of a polygon mesh (quad remeshing, docs/internal/design/QUAD_REMESHING.md section 1): the face mix, the irregular
+    /// Quality numbers of a polygon mesh (quad remeshing, docs/design/QUAD_REMESHING.md section 1): the face mix, the irregular
     /// vertices, the corner angles of the quads and the validity as a manifold polygon mesh. Faces that DPolyMesh.Validate() flags
     /// (fewer than 3 vertices, repeated or out of range indices) are skipped everywhere. Computed by Compute(); serial and deterministic.
     /// </summary>

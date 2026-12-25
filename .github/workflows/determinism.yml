@@ -1,4 +1,4 @@
-# Bit-for-bit determinism across runtimes (docs/internal/design/DETERMINISM.md): the harness in tools/DeterminismHarness runs fixed
+# Bit-for-bit determinism across runtimes (docs/design/DETERMINISM.md): the harness in tools/DeterminismHarness runs fixed
 # procedural inputs through the main operations on net10.0 (Linux and Windows) and net48 (Windows, the netstandard2.0
 # build of the library), serial and parallel, and the compare job lists every case whose values differ with the first
 # diverging value. On a pull request it is a job of ci.yml (workflow_call, owner 2026-11-23): in the full stage (label
@@ -77,7 +77,7 @@ jobs:
           $R self-test
           $R report tools/DeterminismHarness/bin/Release/net10.0/geometry3Sharp.dll --docs docs/OPERATIONS.md --docs docs/guides \
             --harness tools/DeterminismHarness/bin/Release/net10.0/DeterminismHarness.dll
-          # the tier rule of the golden-master policy (docs/internal/design/DETERMINISM.md 6b): a tier 1 type may not gain a libm edge
+          # the tier rule of the golden-master policy (docs/design/DETERMINISM.md 6b): a tier 1 type may not gain a libm edge
           $R tier tools/DeterminismHarness/bin/Release/net10.0/geometry3Sharp.dll --docs docs/OPERATIONS.md --docs docs/guides \
             --baseline tools/DeterminismReach/tier1.txt
           python3 -m unittest discover -s tools/DeterminismHarness -p 'test_scope_report.py'
@@ -268,7 +268,7 @@ jobs:
       - name: Cross-runtime matrix
         run: |
           python3 -m unittest discover -s tools/DeterminismHarness -p 'test_cross_matrix.py'
-          # the stage 1 and 2 cases of the proof (docs/internal/design/DETERMINISM_PROOF.md O5) are claims: in every pair of GATE_PAIRS (cross_matrix.py: the comparisons of the
+          # the stage 1 and 2 cases of the proof (docs/design/DETERMINISM_PROOF.md O5) are claims: in every pair of GATE_PAIRS (cross_matrix.py: the comparisons of the
           # default legs above, not macOS) they must be the same, a missing trace directory or a changed case count fails, and so does a difference
           # (on a pull request the windows-arm64 leg does not run by design, owner 2026-12-08: its pairs are left out of the gate there;
           # on master, schedule and dispatch they are required)

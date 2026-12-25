@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Upper-bound probe of stage 1b (docs/internal/design/CERTIFIED_REMESHING.md 14.4 deviation, 14.8): the restricted Voronoi cells kept
+// Upper-bound probe of stage 1b (docs/design/CERTIFIED_REMESHING.md 14.4 deviation, 14.8): the restricted Voronoi cells kept
 // up to date during the refinement, in floating point. After each accepted insertion only the cells of the cavity's vertices
 // (the vertices of Delaunay3's added cells) are recomputed: an old site's new cell is inside its old one, and the new site's
 // cell inside the union of its new neighbours' old cells, so the candidate triangles are those lists. The clipping is

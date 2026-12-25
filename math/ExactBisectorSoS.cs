@@ -5,7 +5,7 @@ namespace g3
 {
     /// <summary>
     /// The bisector predicates of the restricted Voronoi diagram under a symbolic perturbation of the site weights
-    /// (docs/internal/design/BISECTOR_PREDICATES.md section 3; docs/internal/design/CERTIFIED_REMESHING.md section 14.8).
+    /// (docs/design/BISECTOR_PREDICATES.md section 3; docs/design/CERTIFIED_REMESHING.md section 14.8).
     ///
     /// Every site s (a point with an integer id, eg its Delaunay3 vertex id) gets an infinitesimal weight w_s, and the
     /// distance of x to s is the power distance |x - s|^2 - w_s. A smaller id has the dominant weight: w_i / w_j is

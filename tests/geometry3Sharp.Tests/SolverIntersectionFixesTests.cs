@@ -7,7 +7,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Regression tests for the solvers/, intersection/ and comp_geom/ findings of the class-by-class
-    /// review (docs/internal/Analyse-2026-10.md, section 2.6).
+    /// review (docs/Analyse-2026-10.md, section 2.6).
     /// </summary>
     public class SolverIntersectionFixesTests
     {

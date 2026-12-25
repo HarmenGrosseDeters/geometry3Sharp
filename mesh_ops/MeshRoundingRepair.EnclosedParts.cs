@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace g3
 {
-    // What lay inside of a part that remove_tiny_components removes (#3609, docs/internal/design/SAFE_ROUNDING.md section 9.7): without the outer wall of a thin hollow
+    // What lay inside of a part that remove_tiny_components removes (#3609, docs/design/SAFE_ROUNDING.md section 9.7): without the outer wall of a thin hollow
     // solid the wall of its hollow space bounds nothing and is an inside-out part, although it was in the right place and no edit came near it.
     public partial class MeshRoundingRepair
     {

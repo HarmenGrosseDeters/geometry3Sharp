@@ -5,7 +5,7 @@ namespace g3
 {
     /// <summary>
     /// Certified surface remeshing by restricted Delaunay refinement (docs/guides/remeshing-and-deformation.md,
-    /// docs/internal/design/CERTIFIED_REMESHING.md sections 4, 14.8 and 14.9). The input must be a clean closed mesh
+    /// docs/design/CERTIFIED_REMESHING.md sections 4, 14.8 and 14.9). The input must be a clean closed mesh
     /// (MeshRobustRepair.NotCleanReason empty, self-intersections included); its vertices are not kept: the result is a
     /// new mesh of sample points on the input surface.
     ///

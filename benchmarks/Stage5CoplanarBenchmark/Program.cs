@@ -5,7 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using g3;
 
-// Stage 5 (4B-1) A/B benchmark (docs/internal/design/COPLANAR_REGION_CLIPPING.md section 10, #1630, #2193):
+// Stage 5 (4B-1) A/B benchmark (docs/design/COPLANAR_REGION_CLIPPING.md section 10, #1630, #2193):
 // Compares ExactMeshBoolean with ArrangementLinearCoplanarPairs = false vs true (both RegionClipping = true)
 // on Case S (2 ulp shift), Case R (0.25 shift) for rings 61..961, crossing spheres (n = 30, 60, 120),
 // many meshes on one plane (K x K touching FineBox(n = 3) + 1 slab, Union), disjoint-sheet allocations,

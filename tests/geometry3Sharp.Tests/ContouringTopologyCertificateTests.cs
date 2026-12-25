@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The level-set side of the contouring's topology certificate (ContouringTopologyCertificate, Theorem 3 of
-    /// docs/internal/design/CONTOURING_TOPOLOGY.md, section 7.4) on a uniform test grid whose pattern is the exact inside / outside
+    /// docs/design/CONTOURING_TOPOLOGY.md, section 7.4) on a uniform test grid whose pattern is the exact inside / outside
     /// of the nodes, and the exact classification of the level set's components (ContouringLevelSet). Each case is built
     /// to fail exactly one test, so that a broken count or predicate changes its reason.
     /// </summary>

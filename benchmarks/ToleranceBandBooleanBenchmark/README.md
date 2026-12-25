@@ -30,4 +30,4 @@ Recorded on the 2-vCPU Linux VM (`net10.0`, Release, median of 5 runs for nomina
   - `SuiteA`: ExtremeEnv `[360.0975, 488.4818]` | Caller `[360.0975, 488.4818]` (`1.0000×`) | Miter(9/8) `[352.7481, 497.2393]` (`1.1255×`) | 200× MC `[368.7321, 477.5389]`
   - `SuiteB`: Analytic SurfaceProfile `[568.8030, 708.0570]` & 6-FaceBox `[568.8030, 708.0570]` | Caller SV `[568.8030, 708.0570]` (`1.0000×`) | Miter(9/8) `[560.7370, 717.4139]` (`1.1251×`) | Kleene $K_3$ `1.3285×` | 200× MC `[587.1000, 686.7000]`
   - `SuiteC`: Analytic `[0.0000, 56.9178]` | Caller `[0.0000, 56.9178]` (`1.0000×`) | Miter(9/8) `[0.0000, 66.4727]` (`1.1679×`) | 200× MC `[0.0000, 56.9178]`
-- See [docs/internal/design/TOLERANCE_BAND_BOOLEAN.md](../../docs/internal/design/TOLERANCE_BAND_BOOLEAN.md) for the conservative `9/8` padding rationale and `#2080` follow-up context.
+- See [docs/design/TOLERANCE_BAND_BOOLEAN.md](../../docs/design/TOLERANCE_BAND_BOOLEAN.md) for the conservative `9/8` padding rationale and `#2080` follow-up context.

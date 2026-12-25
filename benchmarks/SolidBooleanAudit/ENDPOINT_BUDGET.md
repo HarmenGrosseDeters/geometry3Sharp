@@ -30,7 +30,7 @@ dotnet "$tool" endpoint-budget EMBER-0084 Union tight 2 /path/to/EMBER-0084-a.ob
 dotnet "$tool" endpoint-budget OBJ-02543290 Difference exact 2 /path/to/OBJ-02543290-welded-repair.obj
 ```
 
-[Targeted benchmark PR](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/1711) · [EMBER transform source](https://github.com/elalish/manifold/tree/master/extras/ember_tests) · [Objaverse asset](https://sketchfab.com/3d-models/02543290444e41a3babfbb894e7d0909) · [Design and bounds](../../docs/internal/design/EXACT_BOOLEAN_ENDPOINT_BUDGET.md)
+[Targeted benchmark PR](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/1711) · [EMBER transform source](https://github.com/elalish/manifold/tree/master/extras/ember_tests) · [Objaverse asset](https://sketchfab.com/3d-models/02543290444e41a3babfbb894e7d0909) · [Design and bounds](../../docs/design/EXACT_BOOLEAN_ENDPOINT_BUDGET.md)
 
 ## Results
 

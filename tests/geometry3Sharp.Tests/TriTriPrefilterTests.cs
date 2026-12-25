@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// The arrangement's candidate pairs in the proper case (every vertex strictly on one side of the other triangle's
     /// plane) are decided by the Devillers-Guigue test from orientation signs alone; only pairs that meet construct the
-    /// points (docs/internal/design/TRITRI_PREFILTER.md). The test against an independent exact test on integer triangles
+    /// points (docs/design/TRITRI_PREFILTER.md). The test against an independent exact test on integer triangles
     /// (many touching configurations), and the Booleans in check mode, where every proper pair is decided both ways and a
     /// difference throws.
     /// </summary>

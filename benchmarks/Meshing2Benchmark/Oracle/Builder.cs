@@ -8,7 +8,7 @@ namespace Meshing2Acceptance
 {
     /// <summary>
     /// Records every step, so that <see cref="Text"/> is a complete description of the input (the notation of
-    /// docs/internal/design/MESHING2D_GOLDEN_FORMAT.md, section 2): points get their numbers in order of first appearance.
+    /// docs/design/MESHING2D_GOLDEN_FORMAT.md, section 2): points get their numbers in order of first appearance.
     /// </summary>
     public sealed class B
     {

@@ -9,7 +9,7 @@ using g3;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Reduces a failing mesh to a small one that still shows the error (docs/internal/QA.md 2.9), in the manner of delta
+    /// Reduces a failing mesh to a small one that still shows the error (docs/QA.md 2.9), in the manner of delta
     /// debugging (DeltaDebug.Minimize). The steps, coarse to fine, repeated until nothing changes:
     /// 0. drop the vertex attributes and the triangle groups;
     /// 1. drop connected components (triangles that share a vertex);

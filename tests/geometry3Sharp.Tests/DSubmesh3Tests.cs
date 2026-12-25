@@ -7,7 +7,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// DSubmesh3(mesh, triangles) computed the submesh in the constructor, before the object initializer
     /// ran, so `new DSubmesh3(mesh, tris) { ComputeTriMaps = true }` and the like had no effect.
-    /// See docs/internal/Analyse-2026-10.md.
+    /// See docs/Analyse-2026-10.md.
     /// </summary>
     public class DSubmesh3Tests
     {

@@ -9,7 +9,7 @@ request that introduced it); 2: missing or invalid reports (also a core suite ru
 --expect-shards). A changed source file that no report lists has no executable code (coverlet lists every method of the
 instrumented assemblies) and is only reported; so are changed lines inside a listed file that carry no sequence point
 (`unmeasured_lines`: continuation lines of a statement, code in a conditional-compilation branch that the test build
-does not compile, excluded methods). See docs/internal/QA.md section 2.6.
+does not compile, excluded methods). See docs/QA.md section 2.6.
 
 Optional --slow-coverage-dir (a second core report over Category=Slow only; a line only that tier hits is
 "covered_only_by_slow" and does not fail) is not used by the workflow, which collects the Slow tier with the rest.

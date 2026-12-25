@@ -1,6 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 // The exact kernel's operations and the members of its allow list (DeterministicApis.txt, the G3D0009 ledger of
-// docs/internal/design/DETERMINISM_PROOF.md 5.2) on procedural inputs, and Booleans whose rounding meets near-degenerate
+// docs/design/DETERMINISM_PROOF.md 5.2) on procedural inputs, and Booleans whose rounding meets near-degenerate
 // contacts: the net48 / net10.0 measurement of DETERMINISM_PROOF.md section 5.3. The inputs come from a splitmix64
 // stream (System.Random is a probe of its own), so every runtime sees the same bits.
 using System;

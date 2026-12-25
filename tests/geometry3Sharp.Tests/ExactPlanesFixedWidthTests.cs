@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The triangle planes of ExactMeshArrangement in fixed width (FixedArith.TrianglePlanes, docs/internal/design/
+    /// The triangle planes of ExactMeshArrangement in fixed width (FixedArith.TrianglePlanes, docs/design/
     /// CHEAPER_CONSTRUCTIONS.md section 4.5) against the BigInteger code: the same plane, axis, sign and the same 16
     /// approximations, for corners of every size up to the FixedPoint3 limit; the limb -> double conversion against
     /// the correctly rounded oracle ExactPoint3.ToDoubleRounded(v, 1, 0) and ExactPoint3.ToDoubleNearest (#2261).

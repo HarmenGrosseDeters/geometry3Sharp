@@ -8,7 +8,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 
 namespace geometry3Sharp.Tests
 {
-    // V2 of lever S2 (docs/internal/design/PLANAR_SIMPLIFY_REGIONS.md section 9): the hole of a removed point is triangulated by kernel ears
+    // V2 of lever S2 (docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9): the hole of a removed point is triangulated by kernel ears
     // (spoke flips from the point) instead of ear clipping; the local Lawson pass follows as before. The cases of the
     // proof: whole stars, half stars (a point on a straight edge between two regions), the end state of a quadrilateral with the
     // point on a diagonal (both diagonals at the centre of a square; the diagonal of the reflex point), link points collinear with

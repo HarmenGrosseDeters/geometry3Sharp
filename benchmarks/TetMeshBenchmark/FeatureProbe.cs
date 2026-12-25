@@ -1,4 +1,4 @@
-// P4(b) phase 1 probe (docs/algorithms/TET_MESHING.md): what the featured surface (S1-F) gives against the rounded wrap (S1-R) on sharp solids.
+// P4(b) phase 1 probe (docs/design/TET_MESHING.md): what the featured surface (S1-F) gives against the rounded wrap (S1-R) on sharp solids.
 //   ... -- feature [relativeAlpha] [relativeOffset]
 // Per solid: S1-R = MeshTetrahedralization at the defaults (boundary of the result); S1-F = the raw wrap after AlphaWrapFeaturePass.
 // Crease deviation = distance of 16 points per sharp input edge (> 30 degrees) to the surface, in offsets (max / mean).

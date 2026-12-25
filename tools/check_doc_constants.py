@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare the constants named in the algorithm documents with their initializers in the library sources (retro item R1219-6).
 
-In docs/algorithms/*_ALGORITHM.md a value written next to a code name is a claim about the code, in one of these forms:
+In docs/design/*_ALGORITHM.md a value written next to a code name is a claim about the code, in one of these forms:
     `Name` = 64        `Name = 64`        `Name` 64        `Name` (default 64)        `Name` = 2^21        `Name` = 200,000        `Name` 5M
 For every such pair whose Name is declared in the library with a literal numeric initializer (const, field, property or
 local, eg `MaxPasses = 4;`, `1L << 22`, or the name of another such constant), one of the initializers must equal the
@@ -104,7 +104,7 @@ def check(root):
     values = declarations(library_texts(root))
     errors, checked, unchecked, used = [], 0, set(), set()
     documents = set()
-    for path in sorted(glob.glob(os.path.join(root, "docs", "algorithms", "*_ALGORITHM.md"))):
+    for path in sorted(glob.glob(os.path.join(root, "docs", "design", "*_ALGORITHM.md"))):
         with open(path, encoding="utf-8") as f:
             lines = f.read().splitlines()
         documents.add(os.path.basename(path))

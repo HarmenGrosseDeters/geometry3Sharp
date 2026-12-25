@@ -25,7 +25,7 @@ namespace g3
     /// for uniform, well-shaped triangles of a given edge length (Reducer keeps long thin triangles in flat
     /// regions).
     ///
-    /// Supported input range (docs/internal/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^200]. Measured (sphere, reduction to a quarter of the
+    /// Supported input range (docs/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^200]. Measured (sphere, reduction to a quarter of the
     /// triangles): works from 2^-250 to 2^500; below 2^-300 it reduces nothing, above 2^700 the mesh turns invalid.
     /// </summary>
 	public partial class Reducer : MeshRefinerBase

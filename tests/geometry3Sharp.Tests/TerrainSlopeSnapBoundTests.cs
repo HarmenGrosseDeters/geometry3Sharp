@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The bound of one composite triangle of the snap certificate (SlopeComposite.TriangleBound, docs/internal/design/TERRAIN.md
+    /// The bound of one composite triangle of the snap certificate (SlopeComposite.TriangleBound, docs/design/TERRAIN.md
     /// 5.5) on synthetic surfaces, one case per candidate class where that class alone holds the extreme of
     /// f = z - max(S_fill, min(T, S_cut)), and the steps at a slope surface's boundary edge. The triangle t is
     /// (0, 0), (10, 0), (0, 10) at z = 0, a terrain triangle unless said otherwise.

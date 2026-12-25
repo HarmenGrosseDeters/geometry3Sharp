@@ -10,7 +10,7 @@ What is shown, by kind:
   C# text (a wrong factor in disc, a sign in the closed form, the outward rounding removed) that must be sat. Removing a single outward-rounding
   layer is not observable: halfSum, halfLen and the result are each rounded outward, which is a redundancy of the code.
 * `lemma_*` and `design_doc_*`: facts of real arithmetic from their premises alone (optimality, monotonicity in the pin radius, the barycentric
-  identity and Claims 1-2 and the 1-Lipschitz bound of docs/internal/design/PASSAGE_WRAP.md). They hold whatever the C# text says; they have no controls.
+  identity and Claims 1-2 and the 1-Lipschitz bound of docs/design/PASSAGE_WRAP.md). They hold whatever the C# text says; they have no controls.
 * Replays (binary64, Z3 floating point on concrete values, or exact fractions): the constants of the C# text are 2^-100, 2^100, 2^-20 and 2^-10 (the
   ordinary range and the thresholds of #1777), the dispatch of MaxAlpha at r = 3, p = 3 - 2^-50 and at k = 1 - 2^-50 picks the scaled form, and the closed form
   over-estimates at r = 7, p = r - ulp(r), ratio 3 by more than 5 %, the two forms agree to 1e-8 at the threshold, and the extreme-scale witnesses (2^600, 2^-600,

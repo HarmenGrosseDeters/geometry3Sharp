@@ -6,7 +6,7 @@ using g3;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Procedural defect meshes (docs/internal/QA.md 2.1 and 2.5): the awkward inputs of the review checklist, and seeded random
+    /// Procedural defect meshes (docs/QA.md 2.1 and 2.5): the awkward inputs of the review checklist, and seeded random
     /// edits of clean meshes. Each case is small (a few hundred triangles), so that every operation can run over all of
     /// them in the normal suite.
     /// </summary>
@@ -229,7 +229,7 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// Seeded random edits of a clean sphere (docs/internal/QA.md 2.5): triangles flipped, removed or duplicated, a vertex moved
+        /// Seeded random edits of a clean sphere (docs/QA.md 2.5): triangles flipped, removed or duplicated, a vertex moved
         /// onto a neighbour (a zero-length edge) or by a few ulps, a stray triangle across the inside.
         /// </summary>
         public static Case RandomEdits(int seed)

@@ -27,7 +27,7 @@ namespace g3cli
         {
             var c = new Command() {
                 Name = "quad",
-                Description = "Quad remeshing of a manifold triangle mesh (QuadRemesher: cross field, position field, extraction from the integer lattice offsets; docs/internal/design/QUAD_REMESHING.md): " +
+                Description = "Quad remeshing of a manifold triangle mesh (QuadRemesher: cross field, position field, extraction from the integer lattice offsets; docs/design/QUAD_REMESHING.md): " +
                     "a polygon mesh of mostly quads, with a few triangles, pentagons and hexagons near the singularities (quad-dominant, the library default), " +
                     "written with the faces kept whole as OBJ ('f' lines with 4 vertices) or PLY (ascii, or binary with 'binary'); the other mesh formats cannot hold quads. " +
                     "With 'pure_quads' the opt-in pure-quad repair runs after the extraction (closed meshes only; it succeeds on some shapes only): if every check passes the file has quads only " +

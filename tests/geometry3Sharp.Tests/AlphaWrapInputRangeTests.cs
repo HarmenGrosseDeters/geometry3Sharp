@@ -7,7 +7,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> the supported input range of MeshAlphaWrap (docs/internal/QA.md 2.5a): outside, InvalidInput, no hang, no false success </summary>
+    /// <summary> the supported input range of MeshAlphaWrap (docs/QA.md 2.5a): outside, InvalidInput, no hang, no false success </summary>
     public class AlphaWrapInputRangeTests
     {
         static DMesh3 Sphere(double scale)

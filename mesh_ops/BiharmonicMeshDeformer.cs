@@ -9,7 +9,7 @@ namespace g3
     /// This is an unbounded displacement solve, not bounded biharmonic skinning weights.
     /// The input mesh is not modified; output vertex normals are recomputed when present.
     /// Do not call Compute concurrently on one instance or mutate its input during Compute.
-    /// See docs/internal/design/BIHARMONIC_DEFORMATION.md.
+    /// See docs/design/BIHARMONIC_DEFORMATION.md.
     /// </summary>
     public class BiharmonicMeshDeformer
     {

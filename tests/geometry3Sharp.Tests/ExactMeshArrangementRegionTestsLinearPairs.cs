@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 5 (4B-1) Commit 2b (docs/internal/design/COPLANAR_REGION_CLIPPING.md section 10):
+    /// Stage 5 (4B-1) Commit 2b (docs/design/COPLANAR_REGION_CLIPPING.md section 10):
     /// Region-Proxy 3D BVH + deduplicated non-coplanar walks with LinearCoplanarPairs = true vs false.
     /// Verifies bit-identical SHA-256 ExactMeshBoolean.Result, exact SelfIntersectingPairs and IntersectingPairs,
     /// N-B5 needed flags, N-S1 vertex-shortcut and two-plane apex counts, small-component no-double-count,

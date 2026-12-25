@@ -23,7 +23,7 @@ spacing factor in the clamped column, `aniso=0` skips the two-scale solves (the 
   faces; the largest disagreement at an edge that closes a loop is the "seam defect"; one global rotation fitted to the input field); from
   both a spacing `exp(-u)` and a rotation per vertex, scaled to the expected cell count of the uniform spacing. The clamped variant keeps
   the spacing factor at `minsp` or above and finds the scale again for the same expected cell count.
-- **Table 1**, the curl mass of [QUAD_REMESHING.md](../../docs/internal/design/QUAD_REMESHING.md) 4.5, re-implemented here with a spacing per axis
+- **Table 1**, the curl mass of [QUAD_REMESHING.md](../../docs/design/QUAD_REMESHING.md) 4.5, re-implemented here with a spacing per axis
   (without a rotation it is the formula of `IntegrableFrames`; with one, the frames are turned first, which agrees with the library's
   `CurlAfter` to first order). "library CurlBefore" and the bracketed `CurlAfter` are the library's own values on all non-singular
   triangles; the other columns leave out the triangles at the oracle's cone vertices as well. Columns: the uniform lattice, `IntegrableFrames`

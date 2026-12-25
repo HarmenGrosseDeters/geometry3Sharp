@@ -9,7 +9,7 @@ using g3;
 namespace g3cli
 {
     /// <summary>
-    /// tpms: triply periodic minimal surface lattices (TpmsLattice, docs/internal/design/TPMS_LATTICE.md and TPMS_GRADED_CELL.md): gyroid, Schwarz P and D,
+    /// tpms: triply periodic minimal surface lattices (TpmsLattice, docs/design/TPMS_LATTICE.md and TPMS_GRADED_CELL.md): gyroid, Schwarz P and D,
     /// Neovius, I-WP and Lidinoid, as a sheet or a skeletal solid, clipped to a box or to the inside of a closed mesh.
     /// </summary>
     public static partial class Commands

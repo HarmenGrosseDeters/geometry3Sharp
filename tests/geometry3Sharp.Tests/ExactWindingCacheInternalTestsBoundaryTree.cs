@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The clauses of the BoundaryTree bound of ExactWindingCache, one test each (docs/internal/REVIEW_CHECKLIST.md 10a): the decision
+    /// The clauses of the BoundaryTree bound of ExactWindingCache, one test each (docs/REVIEW_CHECKLIST.md 10a): the decision
     /// margin, the guards of the node query, the terms of the node's error against their formulas, the data a node stores
     /// against its build formulas, the gates of the build, and the fallbacks. The class name starts with
     /// ExactWindingCacheInternalTests so that the mutation shard's filter runs it.

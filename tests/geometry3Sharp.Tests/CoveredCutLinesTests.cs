@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The arrangement without the covered parts of the cut lines (docs/internal/design/MITERED_COVERED_CUT_LINES.md, #2363): the union of polyhedra and the mitered
+    /// The arrangement without the covered parts of the cut lines (docs/design/MITERED_COVERED_CUT_LINES.md, #2363): the union of polyhedra and the mitered
     /// offset have the same vertices, bit for bit, as with the complete arrangement, from fewer pieces.
     /// </summary>
     public class CoveredCutLinesTests

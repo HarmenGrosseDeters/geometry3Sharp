@@ -27,7 +27,7 @@ namespace G3Demos.Demos
     }
 
     /// <summary>
-    /// Stability of a dug world (docs/internal/design/TUNNEL_DIGGER_GAME.md section 4d, roadmap item 3). The thickness check measures the vertical roof thickness above every
+    /// Stability of a dug world (docs/design/TUNNEL_DIGGER_GAME.md section 4d, roadmap item 3). The thickness check measures the vertical roof thickness above every
     /// ceiling face of the drawn surface (a face that looks down, normal z below -0.5): the distance up to the next face of the surface. The hidden seam faces between
     /// chunks are left out, so a roof that spans chunks is measured as one. A roof thinner than the limit is flagged; flagged faces whose plan bounding boxes touch
     /// form an <see cref="Overhang"/>. The collapse is one exact Boolean difference: the block above the footprint is cut from the world like a dig (one Boolean per

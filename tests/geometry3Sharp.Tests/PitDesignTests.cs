@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Pit design and extraction sequence of the lignite demo (pre-registered checks: docs/internal/design/MINE_PIT_DESIGN.md section 2).
+    /// Pit design and extraction sequence of the lignite demo (pre-registered checks: docs/design/MINE_PIT_DESIGN.md section 2).
     /// All measurements use independent code paths (finite differences of the design surface, polar scans, a Steiner-formula volume oracle, the cell grid),
     /// not the counters of the classes under test. Procedural terrain only; outputs are NOT CERTIFIED.
     /// </summary>

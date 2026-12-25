@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// ExactPredicates on coordinates outside the range of the expansions ([2^-100, 2^100]), where the exact stage was a
-    /// BigInteger determinant and is now the generated kernels of DoublePredicates (docs/internal/design/
+    /// BigInteger determinant and is now the generated kernels of DoublePredicates (docs/design/
     /// EXACT_FALLBACK_MONOMIALS.md), through the library's existing entry points only: the stage allocates nothing, and
     /// an input of issue #711 no longer spends its time there. (The kernels themselves: GeneratedDoublePredicatesTests.)
     /// </summary>

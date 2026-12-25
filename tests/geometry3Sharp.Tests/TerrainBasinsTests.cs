@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// TerrainBasins (docs/internal/design/TERRAIN_BASINS.md): the tree against a brute-force sublevel-set flood and an exact rational volume, on procedural terrains.
+    /// TerrainBasins (docs/design/TERRAIN_BASINS.md): the tree against a brute-force sublevel-set flood and an exact rational volume, on procedural terrains.
     /// The oracle shares no code with the library: components by breadth-first search over the mesh edges, spill by re-running the flood on every prefix of the
     /// height order, volumes by integrating the area function of each triangle in BigInteger fractions.
     /// </summary>

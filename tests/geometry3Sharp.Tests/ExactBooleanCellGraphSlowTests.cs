@@ -5,7 +5,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 3A (4A-1) 24-ball dense104 differential test (about 1.2 s, so not tagged Slow; docs/internal/design/EXACT_MESH_PARTITION.md §5.1).
+    /// Stage 3A (4A-1) 24-ball dense104 differential test (about 1.2 s, so not tagged Slow; docs/design/EXACT_MESH_PARTITION.md §5.1).
     /// Separate class from ExactBooleanCellGraphTests, which stays fast.
     /// </summary>
     public class ExactBooleanCellGraphSlowTests

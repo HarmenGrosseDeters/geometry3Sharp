@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hand mutants of the certifying checker of the exact boolean (docs/internal/QA.md 2.4a).
+"""Hand mutants of the certifying checker of the exact boolean (docs/QA.md 2.4a).
 
 The checker (tests/geometry3Sharp.Tests/Harness/BooleanCertificate.cs) is test code. This
 script switches off or reverses each of its conditions and signs in turn, runs BooleanCertificateTests (without the

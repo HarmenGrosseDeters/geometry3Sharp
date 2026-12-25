@@ -185,7 +185,7 @@ namespace g3
                 if (triangleGrid.QueryMatches(tc, ref gridNewBoxes[i]) == false)
                     continue;
                 // candidates without a shared vertex: first the edge lines of the new triangle, kept for this collapse
-                // (most such candidates are separated by them: long slivers of reduced plates, docs/internal/research/
+                // (most such candidates are separated by them: long slivers of reduced plates, docs/research/
                 // TRI_TRI_CANDIDATE_PAIRS_2026-11.md); then the filter and the exact test
                 Index3i ia = siNewIds[i];
                 if (ia.a != ic.a && ia.a != ic.b && ia.a != ic.c && ia.b != ic.a && ia.b != ic.b && ia.b != ic.c

@@ -443,7 +443,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(sharpNearCylinder(w.Result), sharpNearCylinder(p.Mesh));
         }
 
-        // ---- the validity statement of docs/internal/design/ALPHA_WRAP_FEATURE_VALIDITY.md: one test per premise the pass must check ----
+        // ---- the validity statement of docs/design/ALPHA_WRAP_FEATURE_VALIDITY.md: one test per premise the pass must check ----
 
         // a closed bipyramid; with degenerate, the face (bot, l0, l3) is replaced by three triangles around a vertex m on the
         // edge bot-l0: (bot, l0, m) is then exactly collinear (m its midpoint), or a thin proper triangle (m moved off the edge).

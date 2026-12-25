@@ -1382,7 +1382,7 @@ namespace Meshing2Acceptance
         // Known-wrong results for the oracle relaxations made with M3, which the review of M3 found without a negative test
         // (checklist 10a). They stay as regressions.
         /// <summary>
-        /// The m2.snap gates (D14, owner 2026-11-01; docs/internal/design/MESHING2D_SNAP.md section 3c): with an explicit tolerance an input point
+        /// The m2.snap gates (D14, owner 2026-11-01; docs/design/MESHING2D_SNAP.md section 3c): with an explicit tolerance an input point
         /// may move by at most tol/2 per axis, and merged input slots (aliases) do not count against a vertex bound.
         /// </summary>
         static void SnapGateFindings(Action<string, bool, string> must, Action<string, Mesh2Input, Mesh2Output, OracleExpect> accept, Action<string, Violation, Mesh2Input, Mesh2Output, OracleExpect> reject)

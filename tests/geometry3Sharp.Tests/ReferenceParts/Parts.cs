@@ -29,7 +29,7 @@ namespace ReferenceParts
     }
 
     /// <summary>
-    /// A functional technical part, built analytically with known target values (docs/internal/design is not needed: the construction
+    /// A functional technical part, built analytically with known target values (docs/design is not needed: the construction
     /// states them), its deliberate defects, the cut-out of the chain and the checks that say what the part must still do.
     /// All lengths are in the canonical frame (before Frame); the meshes are in the frame.
     /// </summary>

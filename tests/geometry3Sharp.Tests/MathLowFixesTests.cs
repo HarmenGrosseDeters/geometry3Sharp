@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Low-severity findings in math/ from the class-by-class review
-    /// (docs/internal/Analyse-2026-10.md, section 2.1, severity N, and the "Mängel" line).
+    /// (docs/Analyse-2026-10.md, section 2.1, severity N, and the "Mängel" line).
     /// </summary>
     public class MathLowFixesTests
     {

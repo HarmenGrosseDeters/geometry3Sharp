@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 2 obligation O-SORTS of docs/internal/design/DETERMINISM_PROOF.md: the sorts of ExactMeshArrangement and
+    /// Stage 2 obligation O-SORTS of docs/design/DETERMINISM_PROOF.md: the sorts of ExactMeshArrangement and
     /// ExactMeshBoolean that only normalize an order, and the order among equal keys in merge_points. Each is argued
     /// in the proof (a sort makes a schedule dependent list unique; no reader depends on the order of equal keys); these
     /// tests make a mutant fail that removes the sort or lets a reader depend on the order it leaves.

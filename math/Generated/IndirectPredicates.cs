@@ -9,7 +9,7 @@ using System.Runtime.CompilerServices;
 namespace g3
 {
     /// <summary>
-    /// Exact sign predicates generated from their formulas by tools/PredicateCompiler (docs/internal/design/INDIRECT_PREDICATES.md).
+    /// Exact sign predicates generated from their formulas by tools/PredicateCompiler (docs/design/INDIRECT_PREDICATES.md).
     /// Inputs within the bound of a predicate are evaluated on FixedArith, every value with the limbs its derived bound
     /// allows (the comments), on a FixedArena of the derived scratch; inputs beyond it in BigInteger. No allocation on
     /// the FixedArith path. A predicate with several sign factors is 0 when any factor is 0: an indirect predicate is

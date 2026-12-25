@@ -9,7 +9,7 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Terrain ramps R1 (docs/internal/design/TERRAIN_RAMPS.md). Every success path is checked by oracles that share no code with
+    /// Terrain ramps R1 (docs/design/TERRAIN_RAMPS.md). Every success path is checked by oracles that share no code with
     /// the construction: the surface (finite, counter-clockwise, manifold, no XY overlap), each triangle not steeper than
     /// its piece's spec (the Grade for road triangles), the slope triangles supported by their toe piece (O1), the surface
     /// between a brute-force reference from below (Tolerance) and above (the specified road and its slope cone, the toe's

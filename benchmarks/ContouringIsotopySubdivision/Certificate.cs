@@ -4,7 +4,7 @@
 //          lower bound of <g, g'> over all pairs of gradient enclosures is positive), after Plantinga and Vegter. A cell
 //          that fails as one box is cut into 2^t sub-boxes per axis, t <= maxT, only to tighten the enclosures: C0 needs all
 //          sub-boxes zero-free, C1 needs the pairwise test for all pairs of sub-boxes and f to be C1 on the whole cell.
-//   S    : the cell test (S0)-(S3) of Theorem 5 (docs/internal/design/CONTOURING_TOPOLOGY.md 7.8) with the same enclosures, in the
+//   S    : the cell test (S0)-(S3) of Theorem 5 (docs/design/CONTOURING_TOPOLOGY.md 7.8) with the same enclosures, in the
 //          segment form (the direction tests are made on the sub-pieces that can hold a zero only).
 //
 // Both need the sign of f at the nodes of the cell certified. Every decision is a sign of an outward-rounded interval.

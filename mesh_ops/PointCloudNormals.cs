@@ -6,7 +6,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Normals of an unoriented point cloud (docs/internal/design/POINT_CLOUD_RECONSTRUCTION.md, step B): the normal axis of every
+    /// Normals of an unoriented point cloud (docs/design/POINT_CLOUD_RECONSTRUCTION.md, step B): the normal axis of every
     /// point from a PCA of its nearest neighbours (the tangent plane of Hoppe et al. 1992), and the sign from an alpha wrap
     /// of the cloud: of the two probe points p + d n and p - d n the one outside the wrap is on the outer side, and a point
     /// whose probes do not tell them apart (both outside: a thin wall or an open sheet; both inside: a point buried

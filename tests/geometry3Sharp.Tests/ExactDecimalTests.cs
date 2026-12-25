@@ -10,7 +10,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The correctly rounded decimal parser (ExactDecimal, docs/internal/design/DETERMINISM.md C2). The expected values are known by
+    /// The correctly rounded decimal parser (ExactDecimal, docs/design/DETERMINISM.md C2). The expected values are known by
     /// construction (a double's exact decimal expansion parses back to it; the exact halfway string between two neighbours
     /// rounds to the even one, a digit more rounds up, a digit less rounds down), so the tests do not depend on the
     /// platform parser, which is wrong on .NET Framework. On frameworks with a correct parser it is also a differential

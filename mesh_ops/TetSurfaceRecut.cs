@@ -6,7 +6,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Recuts the flat parts of a closed surface before it is tetrahedralized (#3297, docs/internal/design/TET_KEEP_SURFACE.md): Delaunay flips of edges whose two
+    /// Recuts the flat parts of a closed surface before it is tetrahedralized (#3297, docs/design/TET_KEEP_SURFACE.md): Delaunay flips of edges whose two
     /// triangles are flat within a tolerance (C. L. Lawson 1977), and longest-edge splits of needle triangles (M.-C. Rivara 1997). Thin triangles inside a flat
     /// face otherwise force their edges on the tets. The surface moves by at most the tolerance per flip, and the volume of a part changes by at most MaxVolumeChange of it; the caller checks that no faces cross
     /// afterwards. Basic arithmetic and square roots only: the same result on every platform.

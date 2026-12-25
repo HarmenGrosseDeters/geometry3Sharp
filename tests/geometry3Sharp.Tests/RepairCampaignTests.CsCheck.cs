@@ -183,7 +183,7 @@ namespace geometry3Sharp.Tests
         static readonly Gen<int> RobustShift = Gen.Int[0, 7].SelectMany(i => i == 0 ? Gen.OneOfConst(40, 70, 90) : Gen.Int[-20, 10]);
 
         /// <summary>
-        /// the edges of the supported range (docs/internal/QA.md 2.5a) are part of the samples: one case in eight of RobustShift uses a shift of 2^40, 2^70 or 2^90 (the
+        /// the edges of the supported range (docs/QA.md 2.5a) are part of the samples: one case in eight of RobustShift uses a shift of 2^40, 2^70 or 2^90 (the
         /// scenes reach 2^33 before the shift; the Reducer is invariant up to 2^128 since #549 (F5 in RepairCampaignFindings); the alpha wrap fallback ends at 2^128, the robust repair's own range at 2^400). One case in eight of RoundingShift uses
         /// +-90 or +-100: the rounding repair is scale relative (2^-200 .. 2^200) and the scenes' coordinates reach 2^-52 .. 2^33 before the shift.
         /// (The clean-solid claims of CleanSceneProperties run on the scene at scale 1 and the general ones at the shift: the edge shifts test those.)
@@ -531,7 +531,7 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// Property 2 of docs/internal/QA.md 2.5a, for a scene scaled out of the supported range: the robust repair and the alpha wrap
+        /// Property 2 of docs/QA.md 2.5a, for a scene scaled out of the supported range: the robust repair and the alpha wrap
         /// finish (no hang), the result is finite, and there is no false success (true implies clean; the wrap's Success implies a
         /// closed result). The expected answer is the documented status (false / InvalidInput), but only the three properties
         /// are the claim: a module may also repair such a scene.

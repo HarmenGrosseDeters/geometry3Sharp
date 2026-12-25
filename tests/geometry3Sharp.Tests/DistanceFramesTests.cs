@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Invariance of the distance classes of distance/ over Similarity.All() (3D) and All2D() (2D) (scale and position
-    /// matrix, docs/internal/qa/scale-position-matrix.md, area 4): the distance, mapped back by the scale, and the closest
+    /// matrix, docs/qa/scale-position-matrix.md, area 4): the distance, mapped back by the scale, and the closest
     /// points, mapped back by the inverse similarity, equal those of the identity frame; for the 2^k frames bit for bit.
     /// The inputs have a unique closest pair, away from the parallel and touching cases (those depend on the dimensionless
     /// determinant tests only). DistPoint3Circle3 / DistPoint2Circle2 for a point on a small circle: #1823.

@@ -9,7 +9,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Markers of a tetrahedral mesh for output (docs/algorithms/TET_MESHING.md, stage P2), computed from the mesh and the
+    /// Markers of a tetrahedral mesh for output (docs/design/TET_MESHING.md, stage P2), computed from the mesh and the
     /// input it was made from:
     ///   - per boundary triangle (index of TetMesh3.BoundaryTriangles): the nearest input triangle to the boundary triangle's
     ///     centroid (MeshBatchQueries.NearestPointBatch; on an exact tie the tree's own order decides, the same for every call), its marker (the nearest triangle's group id if the input has triangle groups, else its
@@ -116,7 +116,7 @@ namespace gs
 
 
     /// <summary>
-    /// Writers of a TetMesh3 as text, for solvers and viewers (docs/algorithms/TET_MESHING.md stage P2). Formats, from their published
+    /// Writers of a TetMesh3 as text, for solvers and viewers (docs/design/TET_MESHING.md stage P2). Formats, from their published
     /// descriptions (SOURCES.md): Medit / libMeshb ".mesh" (ASCII, version 2), Gmsh ".msh" 4.1 and 2.2 (ASCII), VTK legacy ".vtk"
     /// (ASCII, unstructured grid). TetMeshReader reads all four.
     ///

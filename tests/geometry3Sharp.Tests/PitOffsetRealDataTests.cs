@@ -13,7 +13,7 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Real-data verdict of the pit-offset design (issue 2962, docs/internal/design/MINE_PIT_OFFSETS.md section 3): the pit that PitFit finds in the Hambach DGM1,
+    /// Real-data verdict of the pit-offset design (issue 2962, docs/design/MINE_PIT_OFFSETS.md section 3): the pit that PitFit finds in the Hambach DGM1,
     /// in real UTM coordinates, offset with MeshMiteredOffset (crest envelope) and the protected OSM footprints of the window offset with MeshOffset (buffers).
     /// Needs the NRW download (G3_REAL_TERRAIN=1) and, for the buffers, an Overpass export in G3_OSM_OVERPASS (never committed: ODbL).
     /// G3_PIT_OFFSET_ROWS names a JSON lines file that receives one row per offset call. Every row is a measurement: a defect becomes an issue, not an assertion.

@@ -3,7 +3,7 @@
 This showcase combines parametric exact CSG, feature-preserving mitered offsetting, Gyroid cellular infill, volumetric alpha-wrap tetrahedralization, crease-preserving quad-dominant remeshing, and certified LOD simplification in one procedural workflow.
 
 - **Audience:** Mechanical, additive-manufacturing, and simulation engineers building automated design-to-analysis and multi-LOD pipelines without manual mesh cleanup.
-- **Design note:** [SHOWCASE_LIGHTWEIGHT_PART.md](../../internal/design/SHOWCASE_LIGHTWEIGHT_PART.md)
+- **Design note:** [SHOWCASE_LIGHTWEIGHT_PART.md](../../design/SHOWCASE_LIGHTWEIGHT_PART.md)
 - **Compiled source:** [LightweightPartShowcaseExample.cs](../../examples/LightweightPartShowcaseExample.cs)
 - **Invariant & doc checks:** [LightweightPartShowcaseTests.cs](../../../tests/geometry3Sharp.Tests/LightweightPartShowcaseTests.cs)
 

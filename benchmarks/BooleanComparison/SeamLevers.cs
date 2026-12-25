@@ -17,7 +17,7 @@
 //   part "boolean":     ExactMeshBoolean with its phase timers (the rows of `profile`), per operation
 //                       with --local-rounding also a prototype of the rounding's first pair search without a tree of
 //                       all result triangles. Today (MeshRoundingRepair.intersecting_pairs_all, with the exact pairs of
-//                       docs/internal/design/ROUNDING_EXACT_PAIRS.md skipped): a tree of all triangles, queried from the new ones
+//                       docs/design/ROUNDING_EXACT_PAIRS.md skipped): a tree of all triangles, queried from the new ones
 //                       (those with a vertex that is no input vertex). The prototype: a tree of the new triangles only,
 //                       joined with itself, and every other triangle's box passed through it. Both enumerate the pairs
 //                       (new, any) with overlapping boxes, each once; "same_pairs" compares their numbers. "New" is by

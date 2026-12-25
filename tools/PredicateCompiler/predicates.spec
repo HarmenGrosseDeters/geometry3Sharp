@@ -1,5 +1,5 @@
 # The integer sign predicates of ExactMeshArrangement on fixed-width points, for tools/PredicateCompiler (bounds of
-# docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md section 5). Each one: 'ipredicate Name(points) bound b' (every input
+# docs/design/FIXED_WIDTH_EXACT_POINTS.md section 5). Each one: 'ipredicate Name(points) bound b' (every input
 # component has |v| <= 2^b - 1; FixedPoint3 admits b = 255), definitions
 # 'x = expression' (+, -, * and parentheses over the inputs and earlier names), then 'sign expression'. The inputs are
 # p.x, p.y and p.w of a point p: its components i and j (the projection axes) and W. Every operation is one FixedArith

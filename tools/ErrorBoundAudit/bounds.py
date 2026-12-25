@@ -975,7 +975,7 @@ def exact_interval(c, r):
 
 # ---------------------------------------------------------------------------------------------------------------------
 # The node error of the BoundaryTree of the exact winding cache (spatial/ExactWindingCache.cs, node_query and build_node;
-# design note docs/internal/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md, "The decision margin"; #1427). One model per clause of the
+# design note docs/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md, "The decision margin"; #1427). One model per clause of the
 # node's error as the code computes it; the clause list is the margin table of the note (BT-1..BT-7 for the ordinary path
 # and batching, BT-8 for A1 on the rescaled path, BT-9 for coordEps and the extreme-scale underflow floor). NOT re-derived
 # here (the note's argument stands): the analytic remainder rem = AAbs r / (d - r)^3 (a Jacobian bound) and the cap geometry

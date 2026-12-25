@@ -1,7 +1,7 @@
 # Biharmonic displacement benchmark (#886)
 
 `BiharmonicMeshDeformer.Compute` on a procedural grid on `[0,1]^2` (two triangles per cell): the left column is fixed,
-the right column is moved by `(0.1, 0, 0.05 sin(2 pi y))`. Method and limits: [design note](../../docs/internal/design/BIHARMONIC_DEFORMATION.md).
+the right column is moved by `(0.1, 0, 0.05 sin(2 pi y))`. Method and limits: [design note](../../docs/design/BIHARMONIC_DEFORMATION.md).
 
 ```
 dotnet run --project benchmarks/BiharmonicDeformationBenchmark -c Release -- <nx> <ny> [warm runs, default 5]

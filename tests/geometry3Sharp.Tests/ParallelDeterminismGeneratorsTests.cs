@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Parallel == serial for the contouring generators that had no bit-for-bit check (docs/internal/qa/parallel-determinism-matrix.md):
+    /// Parallel == serial for the contouring generators that had no bit-for-bit check (docs/qa/parallel-determinism-matrix.md):
     /// every loop order of the schedule adversary (SerialOrderOnThisThread -1, 1, 2, 3), the serial switch and repeated
     /// parallel runs give the same mesh, ids and order included.
     /// </summary>

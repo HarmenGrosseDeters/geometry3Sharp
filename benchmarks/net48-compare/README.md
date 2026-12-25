@@ -35,7 +35,7 @@ by it) are not in the strata; the hash comparison covers `grid:<n>` and the file
 ## Data (fetched at run time, nothing is committed)
 
 `-BData` (default `%BDATA%` or `~\bdata`) holds `cases\<class>\<case>\{A,B}.off`, as for `perf/run_classes.sh`
-(`docs/internal/perf/EXACT_BOOLEAN_PERFORMANCE.md`, "How to reproduce"); the case lists are `benchmarks/BooleanComparison/perf/cases-*.txt`.
+(`docs/perf/EXACT_BOOLEAN_PERFORMANCE.md`, "How to reproduce"); the case lists are `benchmarks/BooleanComparison/perf/cases-*.txt`.
 
 ```powershell
 $B = "$HOME\bdata"

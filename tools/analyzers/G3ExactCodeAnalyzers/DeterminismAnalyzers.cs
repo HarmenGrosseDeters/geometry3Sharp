@@ -13,7 +13,7 @@ using Microsoft.CodeAnalysis.Text;
 namespace G3ExactCodeAnalyzers
 {
     /// <summary>
-    /// The allow list and the registrations of a determinism proof scope (docs/internal/design/DETERMINISM_PROOF.md, stage 0 of
+    /// The allow list and the registrations of a determinism proof scope (docs/design/DETERMINISM_PROOF.md, stage 0 of
     /// option A), read from the additional file DeterministicApis.txt. One entry per line, "//" starts a comment:
     /// <code>
     /// &lt;doc id&gt; ; [tags] reason                      an external member the scope may use (tags: NET, sites, hash)
@@ -29,7 +29,7 @@ namespace G3ExactCodeAnalyzers
     /// as an obligation of a later stage: its signature is on the list, its body is not pinned and not analyzed (no [body:]); [hash] it may be used only inside a GetHashCode implementation; [form] the reason of
     /// each site line starts with the argument form and its tests, "P1 [Class.Test, ...] why" (P1 disjoint writes, P2 exact
     /// commutative fold, P3 collect then canonicalize, P4 unique answer, P5 renaming invariance:
-    /// docs/internal/design/DETERMINISM_PROOF.md section 4.3; P0: an ordered source, a list or an array in index order, no argument needed).
+    /// docs/design/DETERMINISM_PROOF.md section 4.3; P0: an ordered source, a list or an array in index order, no argument needed).
     /// The delegate-invocation lines of 'construct' need the same form.
     /// </summary>
     public sealed class DeterministicApiList
@@ -174,7 +174,7 @@ namespace G3ExactCodeAnalyzers
     }
 
     /// <summary>
-    /// The closed-world rules of a determinism proof scope (docs/internal/design/DETERMINISM_PROOF.md, stage 0 of option A), scoped
+    /// The closed-world rules of a determinism proof scope (docs/design/DETERMINISM_PROOF.md, stage 0 of option A), scoped
     /// by .editorconfig like G3E0004:
     /// G3D0001 every member of another assembly that the scope calls, reads, constructs or applies (also operators,
     /// conversions, attributes, lock) is on the allow list DeterministicApis.txt;
@@ -197,12 +197,12 @@ namespace G3ExactCodeAnalyzers
         static DiagnosticDescriptor Rule(string id, string title, string message, params string[] tags)
         {
             return new DiagnosticDescriptor(id, title, message, "Reliability", DiagnosticSeverity.Warning, isEnabledByDefault: true,
-                description: "Determinism proof scope (docs/internal/design/DETERMINISM_PROOF.md); enabled for the scope's files in .editorconfig.",
+                description: "Determinism proof scope (docs/design/DETERMINISM_PROOF.md); enabled for the scope's files in .editorconfig.",
                 customTags: tags);
         }
 
         static readonly DiagnosticDescriptor ApiRule = Rule(ApiId, "External member not on the determinism allow list",
-            "Proof scope: '{0}' is not on the allow list " + DeterministicApiList.FileName + " (add it with the reason why its result is specified on every runtime, and the regenerated ledger line in docs/internal/design/DETERMINISM_PROOF.md 5.4)");
+            "Proof scope: '{0}' is not on the allow list " + DeterministicApiList.FileName + " (add it with the reason why its result is specified on every runtime, and the regenerated ledger line in docs/design/DETERMINISM_PROOF.md 5.4)");
         static readonly DiagnosticDescriptor RestrictedRule = Rule(RestrictedId, "Restricted member used where its restriction does not allow it",
             "Proof scope: '{0}' {1}");
         static readonly DiagnosticDescriptor ConditionalRule = Rule(ConditionalId, "Unregistered conditional compilation",
@@ -995,10 +995,10 @@ namespace G3ExactCodeAnalyzers
             }
             foreach (DeterministicApiList.Entry e in s.List.Entries.Values)
                 if (!s.UsedEntries.ContainsKey(e.Id) && (s.NetDefined || !e.NetOnly))
-                    c.ReportDiagnostic(Diagnostic.Create(UnusedRule, at, Props(e.Id, ""), e.Line, "'" + e.Id + "' is not used by the scope (remove it, and regenerate the ledger line in docs/internal/design/DETERMINISM_PROOF.md 5.4)"));
+                    c.ReportDiagnostic(Diagnostic.Create(UnusedRule, at, Props(e.Id, ""), e.Line, "'" + e.Id + "' is not used by the scope (remove it, and regenerate the ledger line in docs/design/DETERMINISM_PROOF.md 5.4)"));
             foreach (DeterministicApiList.Registration r in s.List.Registrations)
                 if (!s.UsedLines.ContainsKey(r.Line) && (s.NetDefined || !NetOnlyRegistration(s, r)))
-                    c.ReportDiagnostic(Diagnostic.Create(UnusedRule, at, Props(r.Api ?? r.Member, r.Member), r.Line, r.Kind + " '" + r.Member + "' is not used by the scope (remove it, and regenerate the ledger line in docs/internal/design/DETERMINISM_PROOF.md 5.4)"));
+                    c.ReportDiagnostic(Diagnostic.Create(UnusedRule, at, Props(r.Api ?? r.Member, r.Member), r.Line, r.Kind + " '" + r.Member + "' is not used by the scope (remove it, and regenerate the ledger line in docs/design/DETERMINISM_PROOF.md 5.4)"));
         }
 
         // a registration whose construct exists only when NET is defined: a site of a [NET] entry, a [SkipLocalsInit]

@@ -11,7 +11,7 @@ namespace Meshing2Acceptance
 {
     /// <summary>
     /// The "mesh" command: our mesher on one case, written in the plain text output format of
-    /// docs/internal/design/MESHING2D_GOLDEN_FORMAT.md, section 4 (or as Triangle .node / .ele / .poly files), so that a reference session can
+    /// docs/design/MESHING2D_GOLDEN_FORMAT.md, section 4 (or as Triangle .node / .ele / .poly files), so that a reference session can
     /// compare its output with ours. It uses the candidate and the oracle expectations of the golden rows
     /// (CandidateRegistry.For(milestone), the case's Expect), so the fingerprints it prints are those of our golden row of the case.
     /// The whole command is here, not in Program, so that the tests run it as the command line does.

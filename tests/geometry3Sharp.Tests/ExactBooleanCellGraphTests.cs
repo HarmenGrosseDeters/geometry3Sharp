@@ -10,7 +10,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 3A (4A-1, docs/internal/design/EXACT_MESH_PARTITION.md §2, §5.1):
+    /// Stage 3A (4A-1, docs/design/EXACT_MESH_PARTITION.md §2, §5.1):
     /// Differential bit-identity tests comparing Patch-Level Cell-Graph DFS (4A-1 ON) against per-patch
     /// ray casting (4A-1 OFF) across dense spheres, coplanar stacks (same and opposite orientations,
     /// self-cancelling double covers, RegionClipping flat-edge stacks), connected-chain dedup (open chains

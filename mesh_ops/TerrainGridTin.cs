@@ -7,7 +7,7 @@ using g3;
 
 namespace gs
 {
-    /// <summary> where the heights of a <see cref="TerrainBreakline"/> in the TIN come from (decision D4 of docs/internal/design/TERRAIN_DGM_TO_TIN.md) </summary>
+    /// <summary> where the heights of a <see cref="TerrainBreakline"/> in the TIN come from (decision D4 of docs/design/TERRAIN_DGM_TO_TIN.md) </summary>
     public enum TerrainBreaklineHeights
     {
         /// <summary> the grid surface (the grid is the truth); the surface error bound holds along the breakline; a z of the input is ignored </summary>
@@ -62,7 +62,7 @@ namespace gs
     }
 
     /// <summary>
-    /// TIN of a height grid (DGM) with a guaranteed vertical error and breaklines (docs/internal/design/TERRAIN_DGM_TO_TIN.md, method B2).
+    /// TIN of a height grid (DGM) with a guaranteed vertical error and breaklines (docs/design/TERRAIN_DGM_TO_TIN.md, method B2).
     /// The guarantee is the **surface error**: the exact maximum of |TIN - S| over the whole TIN, where S is the grid TIN
     /// (<see cref="HeightGrid.Height"/>: fixed diagonal, no-data cells have no surface), at most <see cref="Epsilon"/>.
     /// The TIN is a height field (counter-clockwise from above), has an edge chain for every breakline, and covers exactly the cells with data.
@@ -604,18 +604,40 @@ namespace gs
                 Index3i tv = tin.GetTriangle(tris[k]);
                 Vector3d p0 = tin.GetVertex(tv.a), p1 = tin.GetVertex(tv.b), p2 = tin.GetVertex(tv.c);
                 Vector2d a = ToIndex(grid, p0), b = ToIndex(grid, p1), c = ToIndex(grid, p2);
-                ScanTriangle(grid, a, b, c, new[] { tv.a, tv.b, tv.c }, sel, none, empty, empty, double.PositiveInfinity, out double wn, out double ws, out _, out _, new[] { p0.z, p1.z, p2.z });
+                ScanTriangle(grid, a, b, c, new[] { tv.a, tv.b, tv.c }, sel, none, empty, empty, double.PositiveInfinity, out double wn, out double ws, out _, out _, new[] { p0.z, p1.z, p2.z }, surfaceOnly: true);
                 loc[0] = Math.Max(loc[0], wn); loc[1] = Math.Max(loc[1], ws);
             });
             foreach (double[] loc in locals) { nm = Math.Max(nm, loc[0]); sm = Math.Max(sm, loc[1]); }
             nodeError = nm; surfaceError = sm;
         }
 
-        /// <summary> a point in index coordinates, clamped into the grid (the conversion of a vertex on the border can be a few ulp outside) </summary>
+        /// <summary>
+        /// a point in index coordinates, clamped into the grid (the conversion of a vertex on the border can be a few ulp outside). A coordinate that differs from a
+        /// grid line by rounding only is on it: else a node at the border is outside the TIN
+        /// </summary>
         static Vector2d ToIndex(HeightGrid grid, Vector3d v)
         {
-            double x = (v.x - grid.X0) / grid.CellSize, y = (v.y - grid.Y0) / grid.CellSize;
-            return new Vector2d(Math.Min(Math.Max(x, 0), grid.NX - 1), Math.Min(Math.Max(y, 0), grid.NY - 1));
+            return new Vector2d(ToIndex(v.x, grid.X0, grid.CellSize, grid.NX), ToIndex(v.y, grid.Y0, grid.CellSize, grid.NY));
+        }
+
+        static double ToIndex(double v, double origin, double cell, int count)
+        {
+            double x = (v - origin) / cell, line = Math.Round(x);
+            if (Math.Abs(x - line) <= 8.9e-16 * (Math.Abs(v) + Math.Abs(origin)) / cell)
+                x = line;
+            return Math.Min(Math.Max(x, 0), count - 1);
+        }
+
+        /// <summary> is there a cell with data at the point (index coordinates; on a grid line or at a node: on one of its sides) </summary>
+        static bool HasSurface(HeightGrid g, double x, double y)
+        {
+            int i0 = Math.Max(0, MathUtil.ToIntSaturating(Math.Ceiling(x)) - 1), i1 = Math.Min(g.NX - 2, MathUtil.FloorToIntSaturating(x));
+            int j0 = Math.Max(0, MathUtil.ToIntSaturating(Math.Ceiling(y)) - 1), j1 = Math.Min(g.NY - 2, MathUtil.FloorToIntSaturating(y));
+            for (int j = j0; j <= j1; ++j)
+                for (int i = i0; i <= i1; ++i)
+                    if (HeightGrid.IsData(g[i, j]) && HeightGrid.IsData(g[i + 1, j]) && HeightGrid.IsData(g[i, j + 1]) && HeightGrid.IsData(g[i + 1, j + 1]))
+                        return true;
+            return false;
         }
 
         const int MaxRequestsPerTriangle = 16;
@@ -657,10 +679,10 @@ namespace gs
 
         /// <summary>
         /// The errors of one triangle (index coordinates) and its violations above <paramref name="act"/> to act on (worst first, at most 16);
-        /// zs: the heights of the corners (null: the grid surface there).
+        /// zs: the heights of the corners (null: the grid surface there). surfaceOnly: nodes and grid lines with data but no cell with data beside them do not count.
         /// </summary>
         static List<Req> ScanTriangle(HeightGrid g, Vector2d a, Vector2d b, Vector2d c, int[] vid, bool[] sel, Dictionary<long, int> edgeSeg, HashSet<int> lockedSet, HashSet<int> chainSet,
-            double act, out double nodeErr, out double surfErr, out double loopErr, out double devErr, double[] zs = null, int maxRequests = MaxRequestsPerTriangle, HashSet<long> fixedEdges = null)
+            double act, out double nodeErr, out double surfErr, out double loopErr, out double devErr, double[] zs = null, int maxRequests = MaxRequestsPerTriangle, HashSet<long> fixedEdges = null, bool surfaceOnly = false)
         {
             bool devMode = fixedEdges != null;
             int nx = g.NX;
@@ -674,7 +696,7 @@ namespace gs
                 for (int k = 0; k < 3; ++k) {
                     Vector2d v = k == 0 ? a : k == 1 ? b : c;
                     double sz = VertexZ(g, v.x, v.y);
-                    if (double.IsNaN(sz)) continue;
+                    if (double.IsNaN(sz) || (surfaceOnly && HasSurface(g, v.x, v.y) == false)) continue;
                     double e = Math.Abs(zs[k] - sz);
                     if (devMode) devErr = Math.Max(devErr, e); else { surfErr = Math.Max(surfErr, e); loopErr = Math.Max(loopErr, e); }
                     if (v.x == Math.Floor(v.x) && v.y == Math.Floor(v.y)) nodeErr = Math.Max(nodeErr, e);
@@ -692,7 +714,7 @@ namespace gs
                     if (!((o1 >= 0 && o2 >= 0 && o3 >= 0) || (o1 <= 0 && o2 <= 0 && o3 <= 0))) continue;
                     if (devMode && ((i == a.x && j == a.y) || (i == b.x && j == b.y) || (i == c.x && j == c.y))) continue;      // a corner: counted with the corners
                     double zg = g[i, j];
-                    if (!HeightGrid.IsData(zg)) continue;
+                    if (!HeightGrid.IsData(zg) || (surfaceOnly && HasSurface(g, i, j) == false)) continue;
                     double e = Math.Abs(za + gx * (i - a.x) + gy * (j - a.y) - zg);
                     if (e > nodeErr) nodeErr = e;
                     int onEdge = o1 == 0 ? 0 : o2 == 0 ? 1 : o3 == 0 ? 2 : -1;
@@ -724,7 +746,7 @@ namespace gs
                         double x = kind == 0 ? k : p.x + s * dx, y = kind == 1 ? k : p.y + s * dy;
                         double tz = zp + s * (zq - zp);
                         double sz = SurfaceZ(g, x, y, kind == 0, kind == 1);
-                        if (double.IsNaN(sz)) continue;
+                        if (double.IsNaN(sz) || (surfaceOnly && HasSurface(g, x, y) == false)) continue;
                         double e = Math.Abs(tz - sz);
                         // on a survey line, or at a corner (a crossing at the end of the edge within the rounding of the parameter is the corner, whose error is a
                         // survey deviation if the corner has a survey height): not reducible by refinement

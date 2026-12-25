@@ -1,4 +1,4 @@
-// Spike of docs/internal/design/TERRAIN_DGM_TO_TIN.md (method B2): error-driven rounds around QualityMesh2 (constrained Delaunay,
+// Spike of docs/design/TERRAIN_DGM_TO_TIN.md (method B2): error-driven rounds around QualityMesh2 (constrained Delaunay,
 // MinAngle 0) in grid index space, with the exact surface error as the guarantee (D1) or the node error only (for the cost
 // comparison). Benchmark only; no breaklines, no gaps yet. Compared with TerrainGreedyTIN on the same grid.
 using System;

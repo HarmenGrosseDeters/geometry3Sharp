@@ -95,7 +95,7 @@ reference.
 
 `MeshRepairMetrics.VolumeIoUAtLeast` samples only the octree cells at the surfaces when the input and the result are
 winding-closed, and counts the cells inside with their exact volume
-([design/VOLUME_CHECK_SAMPLING.md](../../docs/internal/design/VOLUME_CHECK_SAMPLING.md) section 4). A/B in one build (branch
+([design/VOLUME_CHECK_SAMPLING.md](../../docs/design/VOLUME_CHECK_SAMPLING.md) section 4). A/B in one build (branch
 `claude/iou-sample-region`, 63f4c2e; the later commits change tests and docs only): `BENCH_IOU_CELLS=1` and `=0` (the old region) run one after the other on each mesh,
 `BENCH_REPAIR=robust BENCH_FIDELITY=0 TIMEOUT=300`, 2 meshes in parallel on 4 cores, nothing else running (the first 50
 meshes were re-run because a test build had overlapped them). The statistics come from the new `robust_volume_checks`
@@ -1456,7 +1456,7 @@ double-sided faces of the input (its median outer share is 1.0, p10 0.87).
 Thingi10K holds broken 3D-print meshes. [Objaverse 1.0](https://huggingface.co/datasets/allenai/objaverse)
 (Sketchfab models: game assets, scans, CAD exports) breaks differently: open shells, many separate parts,
 double-sided and interior faces, inconsistent normals. `fetch_objaverse.py` downloads a reproducible selection
-as a second corpus (docs/internal/QA.md 2.7a):
+as a second corpus (docs/QA.md 2.7a):
 
 ```
 python3 fetch_objaverse.py                      # ~1.2 GB with all metadata: 300 objects with 500..100k faces, data/objaverse/
@@ -1703,7 +1703,7 @@ alpha and offset given), so it wraps over cavities and gaps up to about 2 * Used
 
 `BENCH_WRAP_TARGET`, `BENCH_WRAP_TARGET_FACTOR` (of the input's triangle count) and `BENCH_WRAP_TARGET_DIST` (offsets) set the options;
 `robust_wrap_target`, `robust_wrap_target_reached` and `robust_wrap_target_limit` are in the output. Design and the measurement behind it:
-[alpha-wrap-and-repair.md](../../docs/internal/roadmap/alpha-wrap-and-repair.md), "Triangle target of the wrap". `BENCH_REPAIR=robust BENCH_FIDELITY=hd`,
+[alpha-wrap-and-repair.md](../../docs/roadmap/alpha-wrap-and-repair.md), "Triangle target of the wrap". `BENCH_REPAIR=robust BENCH_FIDELITY=hd`,
 the corpus case "flat" (a closed sphere of 1452 triangles flattened onto z = 0, written as an OBJ from the test harness' shape code; the only one of the procedural
 shapes that the robust pipeline wraps), one process each, 4-core container, target = the input's count (factor 1):
 
@@ -1747,7 +1747,7 @@ parallel (slabs) would change the result and is not part of this.
 ## Alpha Wrap 3.0 lever (B): round-based parallel carving (`MeshAlphaWrap`, 2026-11-13)
 
 The main carving in rounds of gates with disjoint cells, evaluated in parallel, committed in heap order
-([docs/internal/design/ALPHA_WRAP_ROUNDS.md](../../docs/internal/design/ALPHA_WRAP_ROUNDS.md)); the output bits change against master, the
+([docs/design/ALPHA_WRAP_ROUNDS.md](../../docs/design/ALPHA_WRAP_ROUNDS.md)); the output bits change against master, the
 resolution does not (alpha, offset, size criterion unchanged; raw triangles +0.03 %). Run: master 58644af against the
 branch, `BENCH_REPAIR=wrappipe BENCH_FIDELITY=none` (alpha = diag / 300, offset = diag / 3000, warm = soup, quality pass
 off), one process at a time on the 4-core cloud container (default thread count 4). Corpus: the first 20 of the
@@ -1785,7 +1785,7 @@ passes (second PR).
 ### Lever (B), part 2: the trial passes in parallel (2026-11-14)
 
 The pinch refinement's and the manifold step's passes run in parallel (the stars by vertex ranges, the pocket search
-level-synchronous, the manifold step's vertex checks prechecked; [ALPHA_WRAP_ROUNDS.md](../../docs/internal/design/ALPHA_WRAP_ROUNDS.md)
+level-synchronous, the manifold step's vertex checks prechecked; [ALPHA_WRAP_ROUNDS.md](../../docs/design/ALPHA_WRAP_ROUNDS.md)
 section 5). The result is the serial passes' bit for bit: 50 / 50 outputs equal to the round-based carving alone. The run and
 corpus are those of the section above: 4 cores, `wrappipe`; master 58644af, the round-based carving, and both levers together.
 
@@ -1950,7 +1950,7 @@ which is why the constant is 1000. Not measured here: the corpus split (Thingi10
 
 ## Certified empty-rest solid-angle cover (`#2142` lever 2a, `VolumeEmptyRestCertificate`)
 
-`MeshRepairMetrics.sample_region` builds an outward-rounded solid-angle empty-rest certificate (`docs/internal/design/VOLUME_EMPTY_REST_CERTIFICATE.md`): winding-closed components keep their exact triangle AABB (`r = 0`), open components get outward-rounded solid-angle halos (tightened by Stokes boundary-cap cones when smaller than surface area) verified in `ExactInterval` to keep `|w(p)| <= 0.40 < 0.50` outside the cover, and sparse scenes above `MaxSampledComponents` (64) sample the cover directly via `O(log C)` CDF sampling with exact `restWeight = 0`. Large triangle soups (> 1,024 open components) bail out before area/halo/overlap work to avoid quadratic cost.
+`MeshRepairMetrics.sample_region` builds an outward-rounded solid-angle empty-rest certificate (`docs/design/VOLUME_EMPTY_REST_CERTIFICATE.md`): winding-closed components keep their exact triangle AABB (`r = 0`), open components get outward-rounded solid-angle halos (tightened by Stokes boundary-cap cones when smaller than surface area) verified in `ExactInterval` to keep `|w(p)| <= 0.40 < 0.50` outside the cover, and sparse scenes above `MaxSampledComponents` (64) sample the cover directly via `O(log C)` CDF sampling with exact `restWeight = 0`. Large triangle soups (> 1,024 open components) bail out before area/halo/overlap work to avoid quadratic cost.
 
 Command (Windows 11, .NET 10.0 Release, JIT-warmed best-of-3, before = `master` `a87986c5e`, after = `#2425`):
 

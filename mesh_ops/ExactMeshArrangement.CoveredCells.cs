@@ -6,7 +6,7 @@ namespace g3
 {
     // Which part of each input triangle the covers leave open, in doubles with their error bounds: the triangle is halved again and again, a cell that is certainly strictly
     // inside one cover is left out. Two triangles can only meet in a point that some cover does not have strictly inside where an open cell of one meets an open cell of the other; all other
-    // pairs are dropped before any exact sign or point (docs/internal/design/MITERED_COVERED_CUT_LINES.md). A cell that is wrongly kept only costs time.
+    // pairs are dropped before any exact sign or point (docs/design/MITERED_COVERED_CUT_LINES.md). A cell that is wrongly kept only costs time.
     internal partial class ExactMeshArrangement
     {
         /// <summary> how often a triangle is halved at most; 0: no cells (tests) </summary>

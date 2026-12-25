@@ -1,6 +1,6 @@
 # CrossFieldBenchmark
 
-`gs.CrossField` (stage 1 of [QUAD_REMESHING.md](../../docs/internal/design/QUAD_REMESHING.md)) on procedural closed shapes:
+`gs.CrossField` (stage 1 of [QUAD_REMESHING.md](../../docs/design/QUAD_REMESHING.md)) on procedural closed shapes:
 `MarchingCubes`, then 20 isotropic `Remesher` passes at edge `h`. Per shape the smoothest field and the curvature
 aligned one (`CurvatureAlignment = s`). The columns are the Lanczos solves, whether it converged, the smoothness
 energy per unit mass, the singular faces with the index histogram (in units of 1/4), the ideal number of singularities

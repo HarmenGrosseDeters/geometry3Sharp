@@ -9,7 +9,7 @@ namespace LigniteDesktop
 {
     // Water management of the lignite demo ("Suempfung"): well galleries lower the groundwater (Theis drawdown, superposed), the pit collects rain and the seepage that the
     // wells did not catch in one sump, pumps lift it out. Everything is a pure function of (original terrain, final terrain, water layout): fixed order of sums,
-    // daily steps, no random numbers, no clock. Sources and the assumed values are in docs/internal/design/MINE_WATER_MANAGEMENT.md.
+    // daily steps, no random numbers, no clock. Sources and the assumed values are in docs/design/MINE_WATER_MANAGEMENT.md.
 
     public sealed class WaterWell
     {
@@ -1629,10 +1629,10 @@ namespace LigniteDesktop
         public List<string> Diagnostics { get; } = new List<string>();
         public bool Certified => false;
         public bool Synthetic => true;
-        public string Disclaimer { get; set; } = "NON-CERTIFIED — engineering demo estimate only (see docs/internal/design/SLOPE_STABILITY_NRW.md)";
+        public string Disclaimer { get; set; } = "NON-CERTIFIED — engineering demo estimate only (see docs/design/SLOPE_STABILITY_NRW.md)";
     }
 
-    /// <summary> Test-only hooks of the P2 elasto-plastic solver (docs/internal/design/GEOTECH_ORACLES.md section 26.3); all default off: with the defaults the solver is unchanged. Not thread safe, set and reset around one call. </summary>
+    /// <summary> Test-only hooks of the P2 elasto-plastic solver (docs/design/GEOTECH_ORACLES.md section 26.3); all default off: with the defaults the solver is unchanged. Not thread safe, set and reset around one call. </summary>
     internal static class SolverTestHooks
     {
         /// <summary> Position to prescribed displacement; null result = free node. Prescribed nodes lose all three dofs and their elastic stress is the initial stress. </summary>
@@ -2409,7 +2409,7 @@ namespace LigniteDesktop
         }
 
         /// <summary> B-bar strain-displacement block (6 x 3, rows xx yy zz xy yz zx with engineering shear) of one node at one Gauss point: the standard block with its volumetric part replaced by the
-        /// element average (<paramref name="mm"/> = mean of the node's shape-function gradient over the Gauss points). Tests: docs/internal/design/GEOTECH_ORACLES.md section 18. </summary>
+        /// element average (<paramref name="mm"/> = mean of the node's shape-function gradient over the Gauss points). Tests: docs/design/GEOTECH_ORACLES.md section 18. </summary>
         internal static void VolumetricAverageB(Vector3d d, Vector3d mm, double[] B, double theta = 1.0)
         {
             if (theta != 1.0) mm = d + (mm - d) * theta;   // blend: theta = 1 full average, theta = 0 the standard block
@@ -2425,7 +2425,7 @@ namespace LigniteDesktop
         /// <summary>
         /// Same strength reduction as <see cref="EvaluateFemSsrElastoPlastic"/> with quadratic (10-node) tets and a 4-point Gauss rule, which are much less prone to the
         /// volumetric locking of P1 tets under isochoric plastic flow. The mid-edge nodes are added here; the input mesh stays P1. NON-CERTIFIED.
-        /// Failure of a trial = no convergence (docs/internal/design/GEOTECH_ORACLES.md sections 6, 14, 15), decided by (a) criterion B when <paramref name="failureDisplacementFactor"/> &gt; 0
+        /// Failure of a trial = no convergence (docs/design/GEOTECH_ORACLES.md sections 6, 14, 15), decided by (a) criterion B when <paramref name="failureDisplacementFactor"/> &gt; 0
         /// (every 50 iterations: increments of the max displacement stop decaying, or its geometric extrapolation exceeds that factor times the elastic displacement), (b) the stall rule
         /// when <paramref name="stallRule"/>, (c) the iteration cap. A trial ended by the cap alone is retried once with <paramref name="capRaiseFactor"/> times the cap. The result is refused
         /// (<c>Ok = false</c>) if a trial still ended at the cap or the last converged trial needed more than 90 % of its cap, and flagged <c>IterationLimited</c> above 75 %: a cap must not
@@ -3053,7 +3053,7 @@ namespace LigniteDesktop
         }
     }
     /// <summary> Non-circular limit-equilibrium reference (Spencer 1967: constant interslice angle, force and moment equilibrium) for a homogeneous undrained (phi = 0) slope,
-    /// plane strain. Own implementation from the paper. Used as an independent second method in the oracle tests (docs/internal/design/GEOTECH_ORACLES.md section 16); not wired into the UI. </summary>
+    /// plane strain. Own implementation from the paper. Used as an independent second method in the oracle tests (docs/design/GEOTECH_ORACLES.md section 16); not wired into the UI. </summary>
     internal static class LimitEquilibrium
     {
         /// <summary> Slope that descends toward +x: crest height h at x &lt;= 0, toe at x = h / tan(beta), flat beyond. </summary>

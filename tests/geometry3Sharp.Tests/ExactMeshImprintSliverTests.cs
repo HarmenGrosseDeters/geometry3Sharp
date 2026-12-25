@@ -8,14 +8,14 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// ExactMeshImprint at near contact (#1034, docs/internal/design/IMPRINT_SLIVER_CLEANUP.md): a cutter that is the target shifted by a few
+    /// ExactMeshImprint at near contact (#1034, docs/design/IMPRINT_SLIVER_CLEANUP.md): a cutter that is the target shifted by a few
     /// ulps of its largest coordinate. The result is clean per NotCleanReason, closed, keeps the target's vertices bit for bit and
     /// carries the curve (every curve edge is an edge of Result). Through the public API only, so that the tests run on the base.
     /// </summary>
     public class ExactMeshImprintSliverTests
     {
         // the box (1, 0.7, 0.4) rotated by 29 degrees about z and 17 about x, as doubles: the rotation would use Math.Sin / Cos, which
-        // differ in the last bit between runtimes (docs/internal/design/DETERMINISM.md C1), so the corners are given as the literals that
+        // differ in the last bit between runtimes (docs/design/DETERMINISM.md C1), so the corners are given as the literals that
         // Matrix3d.AxisAngleD gives on net10 (the box whose 1-ulp shifts left slivers before #1034)
         static readonly double[] BoxCorners = {
             -0.6067795312896138, -0.9680060882596397, -0.58718209569113,
@@ -40,7 +40,7 @@ namespace geometry3Sharp.Tests
             return Snapped(new CappedCylinderGenerator() { BaseRadius = 1f, TopRadius = 0.6f, Height = 2f, Slices = 12 }.Generate().MakeDMesh());
         }
 
-        // the generator uses Math.Sin / Cos, which differ in the last bit between runtimes (docs/internal/design/DETERMINISM.md C1): the
+        // the generator uses Math.Sin / Cos, which differ in the last bit between runtimes (docs/design/DETERMINISM.md C1): the
         // vertices are snapped to a grid of 2^-24, exactly, so that the input is the same on net48 and net10
         internal static DMesh3 Snapped(DMesh3 m)
         {

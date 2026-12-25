@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// the supported input range of the rounding (docs/internal/QA.md 2.5a): MeshRoundingRepair reports OutsideRange and leaves the mesh;
+    /// the supported input range of the rounding (docs/QA.md 2.5a): MeshRoundingRepair reports OutsideRange and leaves the mesh;
     /// ExactMeshBoolean keeps its exact result (the arrangement has no range) but RoundingClean is false, and StrictRounding fails
     /// </summary>
     public class RoundingInputRangeTests

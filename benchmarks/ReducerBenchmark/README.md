@@ -127,7 +127,7 @@ brackets where the count changed: bumpy sphere 0.01 was 152, terrain 0.001 / 0.0
 Caching every query point, interior ones included, gave 0.96-1.12×: the cache's cost ate the gain at tight
 tolerances.
 
-## Polyhedral envelope (`queries`, docs/internal/design/ENVELOPE.md §6)
+## Polyhedral envelope (`queries`, docs/design/ENVELOPE.md §6)
 
 `queries` also runs `PolyhedralEnvelope.ContainsTriangle` (internal; paper polyhedra with δ = ε / √3). It now also
 reports the bumpy sphere case. Each entry is triangles accepted, then µs per triangle:

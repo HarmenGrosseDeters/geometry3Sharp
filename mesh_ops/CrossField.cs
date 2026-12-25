@@ -77,7 +77,7 @@ namespace gs
     /// scales); a rotation or a translation the same up to rounding (the field of a near-degenerate eigenproblem,
     /// eg a plain sphere, up to its conditioning). Compute() can be called again after changing the settings or the mesh.
     ///
-    /// For stage 2 of the quad remeshing (docs/internal/design/QUAD_REMESHING.md): the field per vertex is VertexDirection
+    /// For stage 2 of the quad remeshing (docs/design/QUAD_REMESHING.md): the field per vertex is VertexDirection
     /// (k = 0..3 for all four, VertexNormal, VertexTangent and VertexAngle for the frame), per face
     /// FaceDirection (k = 0..3).
     /// </summary>

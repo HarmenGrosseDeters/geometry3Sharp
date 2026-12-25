@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// ExactMeshArrangement.TriangulateMeshes (the mask of the exact imprint, docs/internal/design/EXACT_IMPRINT.md section 1): the meshes
+    /// ExactMeshArrangement.TriangulateMeshes (the mask of the exact imprint, docs/design/EXACT_IMPRINT.md section 1): the meshes
     /// that are not listed take part in the intersections but are not triangulated or output, and the pieces of the listed
     /// ones are exactly those of the unmasked run.
     /// </summary>

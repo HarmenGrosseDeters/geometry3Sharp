@@ -23,7 +23,7 @@ namespace g3
     /// fraction (the sampled quantile of g over one period: 64^3 midpoint rule, linear between samples), Lw a proven bound of the gradient of g so that F is 1-Lipschitz,
     /// d the signed distance to the domain. The solid is {F &lt;= 0}, so the cut faces belong to it and the result is closed.
     ///
-    /// Guarantees (docs/internal/design/TPMS_LATTICE.md section 5): Status Ok only for a mesh that passed MeshRobustRepair.NotCleanReason
+    /// Guarantees (docs/design/TPMS_LATTICE.md section 5): Status Ok only for a mesh that passed MeshRobustRepair.NotCleanReason
     /// (closed, manifold, finite, oriented, no degenerate triangles) and, with VerifySelfIntersections, the exact
     /// self-intersection check of the returned coordinates. With Enclosure the solid contains the exact lattice
     /// (never a wall thinner than designed), at the price of a larger volume. No topology guarantee for walls thinner than
@@ -37,7 +37,7 @@ namespace g3
     /// </summary>
     public partial class TpmsLattice
     {
-        /// <summary> The surface (nodal approximation; see docs/internal/design/TPMS_LATTICE.md for the formulas and sources). </summary>
+        /// <summary> The surface (nodal approximation; see docs/design/TPMS_LATTICE.md for the formulas and sources). </summary>
         public TpmsType Type = TpmsType.Gyroid;
         /// <summary> Sheet or skeletal solid. </summary>
         public TpmsStyle Style = TpmsStyle.Sheet;
@@ -58,7 +58,7 @@ namespace g3
         /// Graded cell size, general form: the phase of the lattice in periods as a function of the local position (null: x / CellSize,
         /// a constant period). The field is f(2 pi PhaseMap(x)). It must be pure, thread-safe and finite on the grid. CellSize stays the
         /// nominal period that sets the cube (CellSize / Divisions): set it to the smallest local period. A general map distorts the cells
-        /// (see docs/internal/design/TPMS_GRADED_CELL.md). The map is sampled on a 9^3 set of points of the domain (and at +-h/8 around them, so it must be finite slightly outside the domain) to check that the grid resolves the smallest period: a narrow feature between the samples can be missed (the result is still certified). Not with WallThickness, and not with Enclosure (the library cannot certify the Jacobian
+        /// (see docs/design/TPMS_GRADED_CELL.md). The map is sampled on a 9^3 set of points of the domain (and at +-h/8 around them, so it must be finite slightly outside the domain) to check that the grid resolves the smallest period: a narrow feature between the samples can be missed (the result is still certified). Not with WallThickness, and not with Enclosure (the library cannot certify the Jacobian
         /// bound of an arbitrary delegate: use <see cref="Grade"/>). Do not set both.
         /// </summary>
         public Func<Vector3d, Vector3d> PhaseMap;
@@ -68,7 +68,7 @@ namespace g3
         /// </summary>
         public TpmsPhaseGrade Grade;
         /// <summary>
-        /// A second type for a hybrid lattice (docs/internal/design/TPMS_LATTICE.md section 9), blended with <see cref="Type"/> by <see cref="Blend"/>:
+        /// A second type for a hybrid lattice (docs/design/TPMS_LATTICE.md section 9), blended with <see cref="Type"/> by <see cref="Blend"/>:
         /// the solid is {h &lt;= 0} with h = w (g_A - c_A) + (1 - w) (g_B - c_B), g the style value and c the level of the target fraction of each type, so
         /// that where w is 1 or 0 the lattice is the pure A or B lattice with exactly the requested fraction (in the transition the fraction is not
         /// controlled and only reported). Same Style, CellSize, Rotation and (with a Grade or PhaseMap) phase for both. Set together with Blend; not with VolumeFractionAt.
@@ -99,7 +99,7 @@ namespace g3
         /// f = +t and f = -t of the surface function with <see cref="TwoLevelMarchingTetrahedra"/> instead of one level of |f| - t with
         /// marching cubes: a wall thinner than two cubes, down to a small fraction of a cube, keeps both sides and stays connected
         /// as the grid resolves the surface itself, and the mesh has no self-intersections by construction. About 2.5 times the
-        /// triangles of marching cubes. Not with Enclosure and not with a hybrid (SecondType). See docs/internal/design/TPMS_LATTICE.md section 10.
+        /// triangles of marching cubes. Not with Enclosure and not with a hybrid (SecondType). See docs/design/TPMS_LATTICE.md section 10.
         /// </summary>
         public bool TwoLevelSheet = false;
         /// <summary> Slab-parallel field evaluation (id-identical to serial). </summary>

@@ -1,4 +1,4 @@
-// Stage 1 spike of the contouring topology certificate (docs/internal/design/CONTOURING_TOPOLOGY.md, sections 4.4 and 7.4):
+// Stage 1 spike of the contouring topology certificate (docs/design/CONTOURING_TOPOLOGY.md, sections 4.4 and 7.4):
 // the exact level-set tests of Theorem 3 on the leaf grid of MeshWindingNumberSolidify (adaptive), measured on the
 // lever-6 set: how many surface cells they refuse, why, and what they cost against the dual contouring.
 // Measurement only.

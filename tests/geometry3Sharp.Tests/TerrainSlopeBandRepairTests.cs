@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The repair of the band [64·e_xy, MinFeatureSize) (docs/internal/design/TERRAIN.md 5.4): needles from near-quadruple points
+    /// The repair of the band [64·e_xy, MinFeatureSize) (docs/design/TERRAIN.md 5.4): needles from near-quadruple points
     /// (two triple points closer than MinFeatureSize whose plane sets are not nested), which no collapse may remove and
     /// the merge below 64 e_xy does not take, are merged up to the band radius.
     /// </summary>

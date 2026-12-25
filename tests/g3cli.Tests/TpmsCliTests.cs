@@ -8,7 +8,7 @@ using static g3cli.Tests.TestMeshes;
 
 namespace g3cli.Tests
 {
-    /// <summary> tpms (TpmsLattice, docs/internal/design/TPMS_LATTICE.md): types, styles, fraction, wall thickness, box and mesh domain, enclosure, errors. </summary>
+    /// <summary> tpms (TpmsLattice, docs/design/TPMS_LATTICE.md): types, styles, fraction, wall thickness, box and mesh domain, enclosure, errors. </summary>
     public class TpmsCliTests : IClassFixture<TestMeshes>
     {
         readonly TestMeshes m;

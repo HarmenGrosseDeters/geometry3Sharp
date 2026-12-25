@@ -1,7 +1,7 @@
 # DualContouringIntersections
 
 Upper bound for intersection-free dual contouring (Phase 5 item 4, design note
-[docs/internal/design/DC_INTERSECTION_FREE.md](../../docs/internal/design/DC_INTERSECTION_FREE.md)). Measures today's `DualContouring` /
+[docs/design/DC_INTERSECTION_FREE.md](../../docs/design/DC_INTERSECTION_FREE.md)). Measures today's `DualContouring` /
 `WindingContouring`: self-intersections before and after the repair, vertices the repair moves, left-out non-manifold
 triangles, the time of the exact check, and per dual polygon Wang's envelope criterion (concave envelope vertices,
 computed with `ExactPredicates.Orient3d`), with the class of every triangle in an intersecting pair. Uses the internal

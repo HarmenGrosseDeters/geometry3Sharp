@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Ray queries through the public API (findings Q2 and Q3 in docs/internal/ISSUE_CASE_FINDINGS.md): watertight hits through
+    /// Ray queries through the public API (findings Q2 and Q3 in docs/ISSUE_CASE_FINDINGS.md): watertight hits through
     /// vertices and edges of a closed mesh, the parity of IsInside under Similarity.All(), the reuse of IntrRay3Triangle3
     /// and non-finite origins. The internal exact decisions are tested in ExactRayTriangleTests.
     /// </summary>

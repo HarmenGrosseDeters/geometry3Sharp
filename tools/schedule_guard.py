@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily-run guard for the scheduled workflows (nightly.yml, coverage.yml).
 
-GitHub creates `schedule` runs hours late and sometimes drops them (docs/internal/QA.md, "Scheduled runs"), so every daily workflow is
+GitHub creates `schedule` runs hours late and sometimes drops them (docs/QA.md, "Scheduled runs"), so every daily workflow is
 started twice: by an external dispatcher at a fixed time (workflow_dispatch) and by its cron line as the fallback. This guard
 runs first in the workflow and makes sure the day is run once:
 

@@ -94,7 +94,7 @@ namespace g3
 
     /// <summary>
     /// A triangulated band between two closed polygons in distinct parallel planes (contour lofting, stage 1 of
-    /// docs/internal/design/CONTOUR_LOFT.md): every triangle has an edge on one contour and its apex on the other, and the band is the
+    /// docs/design/CONTOUR_LOFT.md): every triangle has an edge on one contour and its apex on the other, and the band is the
     /// optimal one over all such bands and all start correspondences (Fuchs, Kedem &amp; Uselton 1977: shortest monotone paths in
     /// the toroidal grid graph, divide and conquer over the starts). Optionally both caps through <see cref="QualityMesh2"/>, for a
     /// closed solid.

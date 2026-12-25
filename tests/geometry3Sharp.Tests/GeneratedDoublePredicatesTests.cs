@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The generated exact predicates on doubles of any exponent (math/Generated/DoublePredicates.cs, from
-    /// tools/PredicateCompiler/doubles.spec by the monomial pass; docs/internal/design/EXACT_FALLBACK_MONOMIALS.md), which
+    /// tools/PredicateCompiler/doubles.spec by the monomial pass; docs/design/EXACT_FALLBACK_MONOMIALS.md), which
     /// ExactPredicates uses beyond the range of the expansions: against the BigInteger determinants of ExactPredicates
     /// (*_bigint: every coordinate as an integer on a common power-of-two scale, no code shared with the kernels) on
     /// random, degenerate and extreme inputs; the derivation (the monomials are the determinant, the limb rule holds
@@ -41,7 +41,7 @@ namespace geometry3Sharp.Tests
         {
             string doc = File.ReadAllText(Path.Combine(Dir, "EXACT_FALLBACK_MONOMIALS.md")).Replace("\r\n", "\n");
             Assert.True(doc.Contains(MonomialPass.Table(Spec)),
-                "the monomial table of docs/internal/design/EXACT_FALLBACK_MONOMIALS.md is out of date: regenerate it (tools/PredicateCompiler/README.md)");
+                "the monomial table of docs/design/EXACT_FALLBACK_MONOMIALS.md is out of date: regenerate it (tools/PredicateCompiler/README.md)");
         }
 
         // the derivation, with exact integers: the predicates have the documented shape, and for every exponent span the

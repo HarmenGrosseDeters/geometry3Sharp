@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace g3
 {
-    // An edit that jumps over a separate part (#3463, docs/internal/design/SAFE_ROUNDING.md section 9.4). The pair test sees the mesh before and after an edit,
+    // An edit that jumps over a separate part (#3463, docs/design/SAFE_ROUNDING.md section 9.4). The pair test sees the mesh before and after an edit,
     // not on the way: where a whole small part lies in the space the surface sweeps, no two triangles meet before or after, but the part has changed
     // from outside to inside (or back), and the result overlaps itself. Such an edit is refused. So is one that takes a part which crosses the surface to the
     // wrong side of it, whether the surface moves or the part.

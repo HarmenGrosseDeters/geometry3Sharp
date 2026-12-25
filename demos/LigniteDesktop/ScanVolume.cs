@@ -8,7 +8,7 @@ using g3;
 namespace LigniteDesktop
 {
     /// <summary>
-    /// Point cloud to solid for survey volumes (docs/internal/design/LIGNITE_POINT_CLOUD_SURFACE.md): scanned ground points (a drone scan, or NRW laser scanning
+    /// Point cloud to solid for survey volumes (docs/design/LIGNITE_POINT_CLOUD_SURFACE.md): scanned ground points (a drone scan, or NRW laser scanning
     /// ground points) become a closed block over a flat datum with <see cref="MeshAlphaWrap"/>, and the volume above the datum is read from the wrapped mesh.
     /// The block is the library's problem statement, not a survey method: top = the scan points, base = a datum lattice, four walls sampled at the scan
     /// spacing. Coordinates stay in the caller's frame (UTM 32N metres in the real runs); the library gives no translation invariance, only 2^k scale
@@ -160,7 +160,7 @@ namespace LigniteDesktop
             for (int k = 0; k < m; k++) pts.Add(new Vector3d(BitConverter.ToDouble(b, k * 24), BitConverter.ToDouble(b, k * 24 + 8), BitConverter.ToDouble(b, k * 24 + 16)));
             return pts;
         }
-        // ---- height-field paths on the same scan (docs/internal/design/LIGNITE_POINT_CLOUD_SURFACE.md, #2969): no solid, the top surface only ----
+        // ---- height-field paths on the same scan (docs/design/LIGNITE_POINT_CLOUD_SURFACE.md, #2969): no solid, the top surface only ----
 
         /// <summary> Height grid of the cell-mean heights: node (i, j) at the cell centre, so the grid paths snap every point to its cell centre. </summary>
         public static HeightGrid CellGrid(double[,] cellZ, Window w)
@@ -302,7 +302,7 @@ namespace LigniteDesktop
             public List<Row> Rows = new List<Row>();
         }
 
-        /// <summary> the largest window in cells: the wrap takes about 30 s for 660,000 points (docs/internal/design/LIGNITE_POINT_CLOUD_SURFACE.md) </summary>
+        /// <summary> the largest window in cells: the wrap takes about 30 s for 660,000 points (docs/design/LIGNITE_POINT_CLOUD_SURFACE.md) </summary>
         public const int MaxCells = 250000;
 
         /// <summary>

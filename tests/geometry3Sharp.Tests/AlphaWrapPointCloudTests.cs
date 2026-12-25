@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MeshAlphaWrap on point clouds (docs/internal/design/POINT_CLOUD_RECONSTRUCTION.md, option A): procedural samplings of a
+    /// MeshAlphaWrap on point clouds (docs/design/POINT_CLOUD_RECONSTRUCTION.md, option A): procedural samplings of a
     /// torus (genus 1) with noise, a hole and a non-uniform density. The wrap of a point set is closed, manifold and
     /// encloses every point (AlphaWrapTests.CheckWrap), also in other units and coordinates, and it does not depend on
     /// the order of the points or on a reused instance.

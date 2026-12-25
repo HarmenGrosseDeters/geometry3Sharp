@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// DualContouring.Simplify (default on, opt-out; docs/internal/design/DC_ADAPTIVE_SIMPLIFICATION.md): off gives the uniform contour bit for bit,
+    /// DualContouring.Simplify (default on, opt-out; docs/design/DC_ADAPTIVE_SIMPLIFICATION.md): off gives the uniform contour bit for bit,
     /// on gives the simplified one for the dense mode only, and the callers with their own Hermite data or sparse mode stay uniform.
     /// </summary>
     public class DualContouringSimplifyDefaultTests

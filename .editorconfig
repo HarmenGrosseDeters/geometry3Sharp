@@ -1,13 +1,13 @@
 # Analyzer scoping only; no formatting rules here.
 
-# The checks of the exact-arithmetic code (CLAUDE.md, docs/internal/QA.md 4a item 3):
+# The checks of the exact-arithmetic code (CLAUDE.md, docs/QA.md 4a item 3):
 #   RS0030   banned APIs (BannedSymbols.txt)
 #   G3E0001  float (tools/analyzers/G3ExactCodeAnalyzers)
 #   G3E0002  parallel loops outside the allow-list core/ExactCodeAllowList.cs
 #   G3E0003  fused multiply-add
 #   G3E0004  platform libm (Math.Sin, Cos, Atan2, Exp, Log, ...) in code that promises cross-platform bit identity
 #   G3E0005  Dictionary / HashSet / ConcurrentDictionary of long keys without a comparer (library code, #2237)
-#   G3D0001-9 the closed world of a determinism proof scope (DeterministicApis.txt, docs/internal/design/DETERMINISM_PROOF.md)
+#   G3D0001-9 the closed world of a determinism proof scope (DeterministicApis.txt, docs/design/DETERMINISM_PROOF.md)
 # off in general ...
 [*.cs]
 dotnet_diagnostic.RS0030.severity = none
@@ -39,7 +39,7 @@ dotnet_diagnostic.G3E0001.severity = error
 dotnet_diagnostic.G3E0002.severity = error
 dotnet_diagnostic.G3E0003.severity = error
 
-# The libm rule (docs/internal/design/DETERMINISM.md): code that promises cross-platform bit identity calls the correctly rounded
+# The libm rule (docs/design/DETERMINISM.md): code that promises cross-platform bit identity calls the correctly rounded
 # g3.CoreMathPort.CoreMath, not the platform's Math.Sin, Cos, Atan2, Exp, Log, ... (G3E0004). First the geodesic family;
 # extended only where the determinism harness shows a difference that the result depends on: the terrain slope design
 # (issue 802: the fan directions differed between the Windows CRT of .NET and the others), and the winding-number terms
@@ -49,7 +49,7 @@ dotnet_diagnostic.G3E0003.severity = error
 [{comp_geom/QualityMesh2AnglePredicates.cs,mesh_ops/TerrainSlope*.cs,mesh_ops/IntrinsicTriangulation.cs,mesh_ops/IntrinsicTriangulationRefinement.cs,mesh_ops/IntrinsicCommonSubdivision.cs,mesh_ops/VectorHeatMethod.cs,mesh_ops/MeshGeodesicDistance.cs,mesh_ops/MeshGeodesicPath.cs,mesh_ops/MeshGeodesicBezier.cs,mesh_ops/ExactMeshGeodesicDistance.cs,mesh_ops/PolyhedralGeodesicDistance.cs,mesh_ops/PolyhedralGeodesicPath.cs,mesh_ops/PolyhedralGeodesicMmp.cs,mesh_ops/PolyhedralGeodesicCheck.cs,mesh_ops/PolyhedralGeodesicSecondAttempt.cs,solvers/SparseCholesky.cs,solvers/CholeskyNestedDissection.cs,spatial/FastWindingLeafKernel.cs,spatial/ExactWindingCache.cs,mesh_generators/TpmsLatticeField.cs,mesh_ops/CrossField.cs,mesh_ops/PositionField.cs,mesh_ops/QuadRemesher.cs,mesh_ops/IntegrableFrames.cs,mesh_ops/MeshPrincipalCurvature.cs,math/CoreMath/*.cs}]
 dotnet_diagnostic.G3E0004.severity = error
 
-# The determinism proof, stages 0 and 1 (docs/internal/design/DETERMINISM_PROOF.md section 6.1): the exact kernel and the exact building blocks
+# The determinism proof, stages 0 and 1 (docs/design/DETERMINISM_PROOF.md section 6.1): the exact kernel and the exact building blocks
 # (ExactTriangulation2, ExactPlanarSimplify, SnapRounding2, and TriangleBoxTree: ExactMeshArrangement.cs is named here, and the 'type' line of
 # DeterministicApis.txt restricts it to that class), the TPMS lattice field (mesh_generators/TpmsLatticeField.cs, section 5.6, #1682) and the bisector predicates of certified
 # remeshing with their symbolic perturbation (math/Generated/BisectorPredicates.cs, math/ExactBisectorSoS.cs, #1741) and their callers, the

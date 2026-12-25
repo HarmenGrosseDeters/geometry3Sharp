@@ -6,7 +6,7 @@ using System.Threading;
 
 namespace g3
 {
-    /// <summary> One run of <see cref="ContourLoftStack"/> (docs/internal/design/CONTOUR_LOFT.md section 10). </summary>
+    /// <summary> One run of <see cref="ContourLoftStack"/> (docs/design/CONTOUR_LOFT.md section 10). </summary>
     internal sealed class ContourLoftStackRun
     {
         sealed class FailException : Exception

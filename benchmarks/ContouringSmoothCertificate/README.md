@@ -1,7 +1,7 @@
 # ContouringSmoothCertificate
 
 Cost and yield of the internal topology certificate for the `DualContouring` mesh of a smooth implicit field
-(`ContouringSmoothCertificate`, [docs/internal/design/CONTOURING_TOPOLOGY.md](../../docs/internal/design/CONTOURING_TOPOLOGY.md) section
+(`ContouringSmoothCertificate`, [docs/design/CONTOURING_TOPOLOGY.md](../../docs/design/CONTOURING_TOPOLOGY.md) section
 7.13, Theorem 7). The certificate has no public API; this project reaches it through `InternalsVisibleTo`.
 
 ## What it runs
@@ -98,7 +98,7 @@ Command: `LC_ALL=C dotnet run --project benchmarks/ContouringSmoothCertificate -
 dotnet run -c Release --project benchmarks/ContouringSmoothCertificate -- record > benchmarks/ContouringSmoothCertificate/results/record.csv
 ```
 The cost of the internal record that a certificate of the mesher's result reads
-([CONTOURING_BLOCK_CERTIFICATE.md](../../docs/internal/design/CONTOURING_BLOCK_CERTIFICATE.md), Lemma 9, remark 6): `Generate`
+([CONTOURING_BLOCK_CERTIFICATE.md](../../docs/design/CONTOURING_BLOCK_CERTIFICATE.md), Lemma 9, remark 6): `Generate`
 with and without it, 9 runs each in alternation (median, smallest and largest in the file), serial, one machine, on walls
 around two capped TPMS at 64, 128 and 192 cells across, half a cell and two cells thick. `results/record.csv`,
 2026-11-22:
@@ -124,7 +124,7 @@ dotnet run -c Release --project benchmarks/ContouringSmoothCertificate -- sheet 
 ```
 
 The yield and the cost of `TwoLevelSheetCertificate` (internal;
-[CONTOURING_BLOCK_CERTIFICATE.md](../../docs/internal/design/CONTOURING_BLOCK_CERTIFICATE.md), section 4b) on walls around six
+[CONTOURING_BLOCK_CERTIFICATE.md](../../docs/design/CONTOURING_BLOCK_CERTIFICATE.md), section 4b) on walls around six
 capped TPMS (a smooth field, no domain cut): 32 and 64 cells across, one and two periods, half a cell and two cells
 thick (two cells only at one period). `results/sheet.csv`, 2026-11-23, one machine, serial, medians of 3 runs (the run without blocks: one run). 36
 runs; in 8 (Schwarz P and Neovius at one period) the wall is empty and the run is certified in 2 to 26 ms; the other 28:

@@ -1,4 +1,4 @@
-"""Z3 check of the Devillers-Guigue prefilter lemma (docs/internal/design/TRITRI_PREFILTER.md, section 3).
+"""Z3 check of the Devillers-Guigue prefilter lemma (docs/design/TRITRI_PREFILTER.md, section 3).
 
 Claim, over the reals: for a proper pair of triangles, normalized as in ExactMeshArrangement.apart_on_the_line
 (p1 alone on its side of U's plane, p2 alone on its side of T's plane, q2/r2 and q1/r1 swapped so that p1 and p2 are on

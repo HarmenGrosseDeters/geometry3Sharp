@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// OFF and PLY forms that exporters write and that must read the same tetrahedron (docs/internal/qa/io-robustness-matrix.md): OFF with CRLF,
+    /// OFF and PLY forms that exporters write and that must read the same tetrahedron (docs/qa/io-robustness-matrix.md): OFF with CRLF,
     /// a BOM, comments, the counts on the header line, COFF / NOFF / STNOFF vertex columns, polygons; PLY with CRLF headers,
     /// comments and obj_info, any property order, float / double positions, every list count and index type, both byte orders,
     /// extra elements and properties. Only inputs that read correctly today: truncated faces and invalid indices (#1871) are not here.

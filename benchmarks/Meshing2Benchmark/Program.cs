@@ -35,8 +35,8 @@ namespace Meshing2Acceptance
   cases                             list the cases with their generators and input hashes
   compare [--rows <file>]           our rows against rows of another producer, read from <file> or G3_MESH2_REFERENCE_ROWS;
                                     skipped with a message if there are none; not part of CI
-  catalogue                         print the failure catalogue table (the table only: paste it below the legend of docs/internal/design/MESHING2D_CATALOGUE.md, do not redirect over the file)
-  format-tables                     print the generated parts of docs/internal/design/MESHING2D_GOLDEN_FORMAT.md
+  catalogue                         print the failure catalogue table (the table only: paste it below the legend of docs/design/MESHING2D_CATALOGUE.md, do not redirect over the file)
+  format-tables                     print the generated parts of docs/design/MESHING2D_GOLDEN_FORMAT.md
   perf [--sizes 1000,4096,...] [--kinds uniform,grid,utm,clustered] [--repeats 5]
                                     time and allocation of the M1 kernel alone (spec 3.1)
   snapcost [--filter water] [--grid 12,16,20]   (prototype SR + SRR restore on the corpus, extent / 2^k pixels; timing only)

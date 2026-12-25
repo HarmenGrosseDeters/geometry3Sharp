@@ -12,7 +12,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// The split point of a triangle bad by its largest angle only (<see cref="QualityMesh2.MaxAngle"/>): a point on the Voronoi edges
     /// near it whose whole cavity meets both angle bounds (after Erten and Ungor, ISVD 2009), the circumcentre only where there is none.
-    /// docs/internal/design/Q3_MAX_ANGLE.md section 4. The results are judged by the oracle, not only by the status.
+    /// docs/design/Q3_MAX_ANGLE.md section 4. The results are judged by the oracle, not only by the status.
     /// </summary>
     public class QualityMesh2MaxAngleCandidateTests
     {

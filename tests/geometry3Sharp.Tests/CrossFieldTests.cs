@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// gs.CrossField (docs/internal/design/QUAD_REMESHING.md stage 1; Knöppel et al. 2013): the singularity indices against the theory
+    /// gs.CrossField (docs/design/QUAD_REMESHING.md stage 1; Knöppel et al. 2013): the singularity indices against the theory
     /// (Poincare-Hopf), alignment with curvature, boundary and crease edges, status of bad input, invariance, reuse, determinism.
     /// </summary>
     public class CrossFieldTests

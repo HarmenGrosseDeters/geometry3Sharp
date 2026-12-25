@@ -37,7 +37,7 @@ namespace gs
         /// edges are no longer perpendicular to it (by up to 1e-5 or so), and the two prisms at an edge are shifted along the edge against each other. The wedge of the convex edge ends at the
         /// vertex, and between its end and the prisms of the other faces a hole as deep as d and about 1e-5 d wide stays open. (With two convex edges or more the corner polyhedron fills it. Two
         /// convex edges between only two planes, a vertex on a straight crease, have no such polyhedron, and the hole between the ends of the two wedges is closed in the same way.)
-        /// The hole lies in the cone from the vertex v over the polygon of the points v + d n of the faces around it (docs/algorithms/MITERED_OFFSET_ALGORITHM.md, P2). The cells are the
+        /// The hole lies in the cone from the vertex v over the polygon of the points v + d n of the faces around it (docs/design/MITERED_OFFSET_ALGORITHM.md, P2). The cells are the
         /// tetrahedra of v and a fan of that polygon. The corners are at d from v (a shifted plane, <see cref="PatchPlanes"/>, as far as its prisms) and the points of the wedge at most
         /// <see cref="FlatVertexReach"/> times that, so the cells stay inside the ball around v. The offset contains it, except near the rim of
         /// an open sheet, where the caller asks for no cells. Returns the number of cells

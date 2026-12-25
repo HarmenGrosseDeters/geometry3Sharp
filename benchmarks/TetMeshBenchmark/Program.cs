@@ -1,4 +1,4 @@
-// Stage 0 of docs/algorithms/TET_MESHING.md: the insertion rate of Delaunay3 and the tetrahedral mesh that the inside cells of
+// Stage 0 of docs/design/TET_MESHING.md: the insertion rate of Delaunay3 and the tetrahedral mesh that the inside cells of
 // MeshAlphaWrap give (time, size, radius-edge ratio, dihedral angles). Usage:
 //   dotnet run -c Release --project benchmarks/TetMeshBenchmark -- insert [n ...]
 //   dotnet run -c Release --project benchmarks/TetMeshBenchmark -- wrap [relativeAlpha] [relativeOffset]   (procedural inputs)

@@ -14,7 +14,7 @@ The tested HEAD and its merge base are recorded. One collector attachment at
 `core/<shard>/<attachment-id>/coverage.cobertura.xml`, is mandatory. TRX's
 nested `In/<host>/` copy is ignored. Hit counts merge by maximum: a hit in any suite covers the line. Filenames are resolved
 against the actual checkout and Cobertura sources, never suffix-matched. A changed file that no report lists has no executable code and is only reported.
-See [QA section 2.6](../../docs/internal/QA.md#26-coverage-in-ci) for commands, scope and conservative limitations.
+See [QA section 2.6](../../docs/QA.md#26-coverage-in-ci) for commands, scope and conservative limitations.
 
 Acceptance: a real git-history fixture with an uncovered changed executable line exits 1; adding its hit in a
 different suite exits 0; missing reports or shards and invalid inputs exit 2. Tests also cover merge bases, new files,

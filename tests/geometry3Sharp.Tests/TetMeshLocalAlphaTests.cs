@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The local alpha (docs/algorithms/TET_MESHING.md): MeshAlphaWrap.AlphaField and MeshTetrahedralization.MaxSurfaceDeviation.
+    /// The local alpha (docs/design/TET_MESHING.md): MeshAlphaWrap.AlphaField and MeshTetrahedralization.MaxSurfaceDeviation.
     /// Both default off, and then the output is as before (ExistingResult_IsBitForBitTheSameAsBeforeP2 pins the default). The wrap's promises that do not read alpha
     /// (closed, manifold, no self-intersection, the input inside) are re-checked with a field.
     /// </summary>

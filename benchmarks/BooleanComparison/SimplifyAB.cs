@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using g3;
 
-// V2 of lever S2 (docs/internal/design/PLANAR_SIMPLIFY_REGIONS.md section 9): the simplify phase of ExactMeshBoolean with the kernel ears,
+// V2 of lever S2 (docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9): the simplify phase of ExactMeshBoolean with the kernel ears,
 // SimplifyKernelEars = true (the default) against the ear clip (false, the code before V2), both followed by the same local Lawson pass,
 // in one process, alternating, on the fan-cap unions of #2257 (a fan-capped cylinder of n wedges and a ball on the top hub).
 //   dotnet run --project benchmarks/BooleanComparison -c Release -- simplify-ab [n,n,...] [reps]

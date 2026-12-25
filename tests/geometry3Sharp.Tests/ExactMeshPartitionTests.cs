@@ -11,7 +11,7 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 3B (2B, docs/internal/design/EXACT_MESH_PARTITION.md §3, §5.2–5.3):
+    /// Stage 3B (2B, docs/design/EXACT_MESH_PARTITION.md §3, §5.2–5.3):
     /// Two-clause acceptance suite for <see cref="ExactMeshPartition"/>:
     /// - Clause 1: >= 98% clean conformal across multi-material fixtures (ortho boxes, acute dihedral wedges 15°/5°/1°/0.1°,
     ///   4-mat quad spheres, nested concentric shells cut by a wedge, 8-mat dense rotated boxes, flush coplanar strata,
@@ -459,7 +459,7 @@ namespace geometry3Sharp.Tests
         }
 
         // Independent single-arrangement N-ary ExactMeshBoolean oracle (4A-1 forced OFF via CellGraphMinMeshes = int.MaxValue)
-        // per docs/internal/design/EXACT_MESH_PARTITION.md §5.2.
+        // per docs/design/EXACT_MESH_PARTITION.md §5.2.
         void VerifyAgainstIndependentOracle(
             string label,
             DMesh3[] inputs,

@@ -10,7 +10,7 @@ using static geometry3Sharp.Tests.MeshFormatTestUtil;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The writers and readers under a thread culture with another decimal separator (docs/internal/qa/io-robustness-matrix.md).
+    /// The writers and readers under a thread culture with another decimal separator (docs/qa/io-robustness-matrix.md).
     /// StandardMeshWriter / StandardMeshReader switch the thread to the invariant culture by default (WriteInvariantCulture,
     /// ReadInvariantCulture); with the switch turned off the format classes themselves must not depend on the culture,
     /// because they are public and can be called directly. No fuzz run and no writer test covered that.

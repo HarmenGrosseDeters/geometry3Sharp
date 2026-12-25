@@ -40,7 +40,7 @@ namespace G3Demos.Demos
     }
 
     /// <summary>
-    /// Lignite mine on the dig engine (docs/internal/design/TUNNEL_DIGGER_GAME.md, mining follow-up): an overburden layer above a coal seam, each its own
+    /// Lignite mine on the dig engine (docs/design/TUNNEL_DIGGER_GAME.md, mining follow-up): an overburden layer above a coal seam, each its own
     /// <see cref="ChunkedWorld"/>; a bucket-wheel cut is one exact solid (an annular sector, extruded and optionally sheared into an overhang) subtracted
     /// from every layer it reaches; the removed volume of every dig is the exact volume change of the touched chunks, checked against the volume of the
     /// cutter inside the chunk (Intersection). Removed overburden goes to the haul; a dump unions a heap into one spoil mesh and consumes haul by its

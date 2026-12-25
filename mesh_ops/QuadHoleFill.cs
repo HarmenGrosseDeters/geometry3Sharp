@@ -7,7 +7,7 @@ namespace gs
 {
     /// <summary>
     /// The fallback of QuadRemesher for a closed input whose extracted faces do not close up (#2338, option A of
-    /// docs/internal/design/QUAD_EXTRACTION_GUARANTEE.md, owner 2026-12-07). It runs only where the extraction and its repairs failed (the backstop
+    /// docs/design/QUAD_EXTRACTION_GUARANTEE.md, owner 2026-12-07). It runs only where the extraction and its repairs failed (the backstop
     /// of the closed guard), so a result that closes today is not touched. On the open polygon result:
     /// - A2: every hole (a loop of boundary edges: the loop of a dropped face) is split into faces of at most maxSides sides by chords inside
     ///   it (a diagonal of the loop projected on the plane of its Newell normal, exact orientation tests on the projected coordinates);

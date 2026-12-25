@@ -4,7 +4,7 @@ using System.Linq;
 using g3;
 using Ops = g3.ExactMeshBoolean.Operations;
 
-// Prototype of option B of the snap-rounding experiment (docs/internal/design/SAFE_ROUNDING.md sections 3 and 7): after
+// Prototype of option B of the snap-rounding experiment (docs/design/SAFE_ROUNDING.md sections 3 and 7): after
 // SafeRounding, while defects are left, snap the vertices of the defect triangles (degenerate, or in an intersecting
 // pair) to a grid and resolve the mesh again (ExactMeshBoolean, union with nothing, with SafeRounding within the drift
 // left), after the iterated snap rounding of Valque and Lazard (CGF 44(5), 2025; from the published description only,

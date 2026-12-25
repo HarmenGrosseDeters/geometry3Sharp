@@ -1,5 +1,5 @@
 """Z3 lemma: the range of the expansion arithmetic, Expansion.InRange (math/ExactPredicates.cs), against the needs of
-AdaptivePredicates (math/AdaptivePredicates.cs). docs/internal/qa/exact-bound-inventory.md, gap G2 (hand mutant H6).
+AdaptivePredicates (math/AdaptivePredicates.cs). docs/qa/exact-bound-inventory.md, gap G2 (hand mutant H6).
 
 Claim (the comment of AdaptivePredicates): if every coordinate is 0 or has a magnitude in [2^-m, 2^M] (m = 100,
 M = 100 in the source), every value that the expansion arithmetic of a predicate of degree d computes (differences,

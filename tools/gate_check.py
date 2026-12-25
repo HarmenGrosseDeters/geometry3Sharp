@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The gate list: files that define or run the checks that judge a pull request (docs/internal/qa/ci-and-gates.md 2.8a).
+"""The gate list: files that define or run the checks that judge a pull request (docs/qa/ci-and-gates.md 2.8a).
 
 Reads tools/gate_files.txt (`glob | reason` per line) and finds the changed files that match it. `tools/review_triggers.py`
-uses it for the checklist class "Gate files" (docs/internal/REVIEW_CHECKLIST.md): a review of a diff that changes a gate file says
+uses it for the checklist class "Gate files" (docs/REVIEW_CHECKLIST.md): a review of a diff that changes a gate file says
 whether the change keeps, tightens or loosens a check, and a loosening is the owner's decision. Nothing here fails a PR.
 
 Usage (a helper; exit code 0 always):

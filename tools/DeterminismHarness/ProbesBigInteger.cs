@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Probe for the allow list of the exact kernel (docs/internal/design/DETERMINISM_PROOF.md, stage 0, issue 859): the conversions
+// Probe for the allow list of the exact kernel (docs/design/DETERMINISM_PROOF.md, stage 0, issue 859): the conversions
 // BigInteger -> double (explicit operator) and double -> BigInteger (constructor), which the kernel uses on values
 // beyond 2^53. No library code.
 using System;

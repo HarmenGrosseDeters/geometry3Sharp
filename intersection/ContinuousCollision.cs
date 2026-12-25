@@ -111,7 +111,7 @@ namespace g3
     ///
     /// Method (inclusion-based root finding, after B. Wang, Z. Ferguson, T. Schneider, X. Jiang, M. Attene, D. Panozzo,
     /// "A Large-scale Benchmark and an Inclusion-based Algorithm for Continuous Collision Detection", ACM TOG 40(5),
-    /// 2021; implemented from the paper, bounds our own, docs/internal/design/CCD.md): the difference F(t, u, v) of the two
+    /// 2021; implemented from the paper, bounds our own, docs/design/CCD.md): the difference F(t, u, v) of the two
     /// moving points of the primitives (u, v their barycentric or edge parameters) is affine in each of t, u, v
     /// separately, so the image of a parameter box lies in the convex hull of the values at its 8 corners. A box is
     /// discarded when on some axis all corner values are beyond MinSeparation (with the evaluation error), and split
@@ -893,7 +893,7 @@ namespace g3
         }
 
         /// <summary>
-        /// The bound B1 of docs/internal/design/CCD.md, section 6.2: the computed corner value of F on one axis (corners_filter's
+        /// The bound B1 of docs/design/CCD.md, section 6.2: the computed corner value of F on one axis (corners_filter's
         /// order of operations, no FMA) differs from the exact value at the same corner by at most
         /// 64 M 2^-53 + 16 2^-1074, M the largest magnitude of the axis' eight input coordinates. The count gives
         /// 62 M u + 21 2^-1075 (u = 2^-53, second-order terms included); 64 M u = M 2^-47 is a power-of-two multiple, so

@@ -747,7 +747,7 @@ internal static partial class CoreMath
         ulong dxy = (aix - aiy) ^ (0 - GT);
         if (dxy >= 53ul << 52)
         {
-            // Fast exit for x > 0, |y / x| <= 2^-53 (#2371, docs/internal/design/COREMATH_ATAN2_TINY_RATIO.md):
+            // Fast exit for x > 0, |y / x| <= 2^-53 (#2371, docs/design/COREMATH_ATAN2_TINY_RATIO.md):
             // For normal binary64 d = RN(y / x) with 2^-1022 < |d| <= 2^-53, no binary64 quotient can lie within
             // q^3/3 of the lower midpoint L(d) (divisibility gap > 2^(e_d - 106) > (2/3) * 2^(e_d - 106)), so
             // RN(atan(y / x)) == d bit-for-bit without FMA. Underflow to signed zero (ad == 0) is exact because

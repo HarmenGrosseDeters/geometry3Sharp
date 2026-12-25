@@ -1472,7 +1472,7 @@ namespace g3
 
             /// <summary>
             /// The crossing of segments a-b and c-d (not parallel), computed exactly and rounded to a double point.
-            /// Uses a certified double-word filter (<see cref="TryIntersectionFast"/>; docs/internal/design/CDT_M2_INTERSECTION_FILTER.md)
+            /// Uses a certified double-word filter (<see cref="TryIntersectionFast"/>; docs/design/CDT_M2_INTERSECTION_FILTER.md)
             /// and falls back to <see cref="IntersectionExact"/> (<see cref="BigInteger"/> + <see cref="RatioToDouble"/>) whenever
             /// the rounding cannot be certified. Output is bit-identical to <see cref="IntersectionExact"/> on every input.
             /// </summary>
@@ -1484,7 +1484,7 @@ namespace g3
             /// <summary>
             /// Certified double-word fast path for <see cref="Intersection"/> (no FMA, no float, zero allocations).
             /// Returns true only when both coordinates are certified by <see cref="DoubleWord.RoundsTo"/> to equal
-            /// <see cref="RatioToDouble"/> bit-for-bit (docs/internal/design/CDT_M2_INTERSECTION_FILTER.md).
+            /// <see cref="RatioToDouble"/> bit-for-bit (docs/design/CDT_M2_INTERSECTION_FILTER.md).
             /// </summary>
             internal static bool TryIntersectionFast(Vector2d a, Vector2d b, Vector2d c, Vector2d d, out Vector2d result)
             {
@@ -2377,7 +2377,7 @@ namespace g3
                 }
             }
 
-            // ---- the cover certificate (#2220 PR 3, docs/internal/design/CDT_M2_COVER_CERTIFICATE.md)
+            // ---- the cover certificate (#2220 PR 3, docs/design/CDT_M2_COVER_CERTIFICATE.md)
             // For a vertex v, the sources the cover scans of CoverSubsegment can take from it: the sources in the cells of the grid that v
             // reaches and those of the constraints in the star of v (and across it), that pass the perpendicular filter and the distance
             // test at v. Kept per vertex (computed once, a vertex has several subsegments). A source adds to a subsegment u-w only when it

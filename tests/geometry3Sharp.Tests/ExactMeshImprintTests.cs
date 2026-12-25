@@ -7,7 +7,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> ExactMeshImprint (docs/internal/design/EXACT_IMPRINT.md): the guarantees G1 to G5 on procedural pairs. </summary>
+    /// <summary> ExactMeshImprint (docs/design/EXACT_IMPRINT.md): the guarantees G1 to G5 on procedural pairs. </summary>
     public class ExactMeshImprintTests
     {
         internal static DMesh3 Box(Vector3d c, Vector3d h, Matrix3d rot)

@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Native host of the dig spike (docs/internal/design/TUNNEL_DIGGER_GAME.md): the same DigSpike.cs as the browser demo, run on net10.0
+  <!-- Native host of the dig spike (docs/design/TUNNEL_DIGGER_GAME.md): the same DigSpike.cs as the browser demo, run on net10.0
        against the library's netstandard2.0 build (as the browser does). -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

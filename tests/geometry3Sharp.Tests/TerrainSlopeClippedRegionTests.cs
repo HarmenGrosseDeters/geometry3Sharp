@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// A sliver of the composite's clipped slope region (docs/internal/design/TERRAIN.md §11, the clipped-region item, face 2): a
+    /// A sliver of the composite's clipped slope region (docs/design/TERRAIN.md §11, the clipped-region item, face 2): a
     /// clipped triangle far thinner than MinFeatureSize at the catch line, whose support error is more than λ's bound
     /// covers, so the margin δ is raised. The current behaviour, pinned until the vertex-edge separation of the
     /// RoundToGrid item (Halperin and Packer 2002) repairs it: success in a second attempt.

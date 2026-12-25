@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Leaving out covered cut lines (docs/internal/design/MITERED_COVERED_CUT_LINES.md) on parts that are not boxes: L, U, T, tetrahedra, pyramids with a flat inner vertex and dented
+    /// Leaving out covered cut lines (docs/design/MITERED_COVERED_CUT_LINES.md) on parts that are not boxes: L, U, T, tetrahedra, pyramids with a flat inner vertex and dented
     /// boxes that touch and overlap, turned and far from the origin; and the inputs of the exact review of #3238 that gave a wrong solid.
     /// </summary>
     public class CoveredCutLinesRandomTests

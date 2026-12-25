@@ -9,7 +9,7 @@ namespace Meshing2Acceptance
 {
     /// <summary>
     /// The corpus run: public test inputs of other projects (fetched by corpus/fetch.py at run time, never committed; sources
-    /// and licenses in docs/internal/design/MESHING2D_PROVENANCE.md), each meshed by the milestones' candidates and judged by the
+    /// and licenses in docs/design/MESHING2D_PROVENANCE.md), each meshed by the milestones' candidates and judged by the
     /// oracle. Only statistics are printed. Polygons (earcut, poly2tri) run through M2 and M3, point sets (delaunator)
     /// through M1 and M3; M3 at each angle of --angles; --mode constrained runs M3 in the constrained quality mode.
     /// </summary>

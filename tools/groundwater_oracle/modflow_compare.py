@@ -4,7 +4,7 @@
 Case C1: confined aquifer, 2000 m x 2000 m x 20 m, K = 1e-4 m/s, constant head 50 m on the outer ring of cells, one pumping cell at the centre (Q = 0.01 m3/s).
 MODFLOW cell centres coincide with our mesh nodes (51 x 51 nodes, 40 m apart), so heads are compared node by node.
 Usage: modflow_compare.py <our_export.json> <mf6_executable> <workdir>
-Exit code 1 when a pre-registered tolerance (docs/internal/design/GEOTECH_ORACLES.md section 3) fails.
+Exit code 1 when a pre-registered tolerance (docs/design/GEOTECH_ORACLES.md section 3) fails.
 """
 import json, sys
 import numpy as np

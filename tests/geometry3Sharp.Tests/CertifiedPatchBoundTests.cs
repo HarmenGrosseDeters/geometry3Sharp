@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
     /// #848: the certified patch bound (TriangleDeviationBounds.certified_patch_bound, with CertifiedDet3), checked against exact
     /// arithmetic: the determinant's error bound against the exact determinant of the exact difference rows (ExactDyadic), the patch
     /// bound against the exact gap along the normal over horizontal triangles and the exact distance of dyadic samples
-    /// (CertifiedPointMeshDistance.AtLeastDistance). docs/internal/design/CERTIFIED_PATCH_BOUND.md
+    /// (CertifiedPointMeshDistance.AtLeastDistance). docs/design/CERTIFIED_PATCH_BOUND.md
     /// </summary>
     public class CertifiedPatchBoundTests
     {

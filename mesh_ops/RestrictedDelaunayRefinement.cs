@@ -6,7 +6,7 @@ using gs;
 namespace g3
 {
     /// <summary>
-    /// Certified restricted Delaunay refinement of a clean closed mesh S, stage 1b (docs/internal/design/CERTIFIED_REMESHING.md sections 4,
+    /// Certified restricted Delaunay refinement of a clean closed mesh S, stage 1b (docs/design/CERTIFIED_REMESHING.md sections 4,
     /// 14 and 14.9). Internal; the public API comes later. Delaunay3 with SymbolicPerturbation; the restricted Voronoi diagram
     /// by exact clipping (ExactRestrictedVoronoi); the rules, worst first by a floating-point key:
     ///   R0 a box corner's cell meets S; R1 the topological ball property: (E') a Voronoi edge meets S more than once, (F') a

@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Stage 1a spike runner (docs/internal/design/CERTIFIED_REMESHING.md, section 11). Procedural inputs only.
+// Stage 1a spike runner (docs/design/CERTIFIED_REMESHING.md, section 11). Procedural inputs only.
 using System;
 using System.Collections.Generic;
 using System.Globalization;

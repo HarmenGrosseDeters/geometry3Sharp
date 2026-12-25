@@ -6,7 +6,7 @@ using System.Numerics;
 namespace Meshing2Acceptance
 {
     /// <summary>
-    /// Judges a triangulation by the definitions in docs/internal/design/MESHING2D_SPEC.md, using only exact integers. It shares no
+    /// Judges a triangulation by the definitions in docs/design/MESHING2D_SPEC.md, using only exact integers. It shares no
     /// code with the mesher (the project references nothing of the library) and calls no validity check of the result.
     /// One entry point for all milestones; what is judged follows from the input and <see cref="OracleExpect"/>.
     /// Soundness of the local Delaunay check: in a valid triangulation, every free interior edge being locally Delaunay is
@@ -4330,7 +4330,7 @@ namespace Meshing2Acceptance
                     // no area floor (F-25). Exact: 16 * area^2 * (1 - sin^2 theta) < locked2^2 * sin^2 theta.
                     bool areaExempt = locked2.Sign > 0 && angleFloorSin2 != null
                         && area * area * new Q(16, 1) * (Q.One - angleFloorSin2.Value) < locked2 * locked2 * angleFloorSin2.Value;
-                    // with a maximum angle too: the joint floor of the Q3 theorem (docs/internal/design/Q3_MAX_ANGLE.md, section 3), in doubles with a
+                    // with a maximum angle too: the joint floor of the Q3 theorem (docs/design/Q3_MAX_ANGLE.md, section 3), in doubles with a
                     // relative 1e-9 in the mesher's disfavour, ie the exemption is a hair wider here than there
                     if (!areaExempt && locked2.Sign > 0 && jointFloor > 0) areaExempt = area < locked2 * jointFloorQ;
                     if (bound != null && area > bound.Value && !areaExempt) r.Add(Violation.AreaAboveBound, "triangle " + t[0] + " " + t[1] + " " + t[2] + " has area " + area);

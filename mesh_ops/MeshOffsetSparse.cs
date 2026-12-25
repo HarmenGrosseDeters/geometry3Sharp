@@ -5,7 +5,7 @@ using g3;
 
 namespace gs
 {
-    // The narrow-band (sparse) grid of MeshOffset: docs/internal/design/MESH_OFFSET_NARROW_BAND.md (#2624). It runs where the dense grid would exceed
+    // The narrow-band (sparse) grid of MeshOffset: docs/design/MESH_OFFSET_NARROW_BAND.md (#2624). It runs where the dense grid would exceed
     // MaxGridNodes (or the hard limits of the dense arrays) and stores only the nodes at the corners of the cells that can hold the surface:
     //  1. hierarchical Lipschitz pruning: F = d - sd is 1-Lipschitz, so a cube of half-diagonal R around c holds a zero of F only if
     //     |u(c) - |d|| <= R (u the unsigned distance; F = 0 means u = |d|), so no sign is needed while pruning. From one cell over the whole

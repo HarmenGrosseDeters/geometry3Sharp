@@ -1,4 +1,4 @@
-# Indirect predicates for tools/PredicateCompiler (docs/internal/design/INDIRECT_PREDICATES.md): sign predicates on implicit
+# Indirect predicates for tools/PredicateCompiler (docs/design/INDIRECT_PREDICATES.md): sign predicates on implicit
 # points, evaluated without constructing the point. Format as predicates.spec; 'inputs xyz': the inputs are the
 # coordinates p.x, p.y, p.z of integer points (W = 1); 'sign e1, e2': the product of the signs.
 #
@@ -11,7 +11,7 @@
 # x = (p lq - q lp) / (lq - lp) with lp = n.(p - r), lq = n.(q - r), n = (s - r) x (t - r) (0 sign if the line is
 # parallel to the plane: d = 0); N - d c = (p - c) lq - (q - c) lp.
 ipredicate Orient3dLPI(p, q, r, s, t, a, b, c) bound 64 inputs xyz
-    # the segment and the plane, evaluated against many facets (docs/internal/design/ENVELOPE.md 4.1, item 2)
+    # the segment and the plane, evaluated against many facets (docs/design/ENVELOPE.md 4.1, item 2)
     prepare p, q, r, s, t
     ux = s.x - r.x
     uy = s.y - r.y

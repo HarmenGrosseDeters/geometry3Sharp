@@ -7,7 +7,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    // Envelope triangulation of DualContouring (option A of docs/internal/design/DC_INTERSECTION_FREE.md): quads of single-patch
+    // Envelope triangulation of DualContouring (option A of docs/design/DC_INTERSECTION_FREE.md): quads of single-patch
     // cells are split as Wang's criterion requires, with an edge vertex where neither diagonal is covered, and only
     // the uncovered triangles go through the exact self-intersection check. Uses the diagnostics hook (a static), so
     // it shares the non-parallel collection with DualContouringDiagnosticsTests.
@@ -383,7 +383,7 @@ namespace geometry3Sharp.Tests
         public void FillSmallHolesChecked_ReportsAFillThatIntersects()
         {
             // the fill of the square hole crosses the tetrahedron: the check must see it (the unchecked fill made
-            // a contour with 63 intersecting pairs pass, docs/internal/design/DC_INTERSECTION_FREE.md 2.1)
+            // a contour with 63 intersecting pairs pass, docs/design/DC_INTERSECTION_FREE.md 2.1)
             DMesh3 m = OpenCubeWithSpike(true);
             int pairs = WindingContouring.FillSmallHolesChecked(m);
             Assert.True(pairs > 0);

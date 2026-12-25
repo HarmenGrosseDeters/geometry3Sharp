@@ -7,7 +7,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Pure quads from the position field, opt-in stage 3B of QuadRemesher (docs/internal/design/QUAD_REMESHING.md): the repair of the integer
+    /// Pure quads from the position field, opt-in stage 3B of QuadRemesher (docs/design/QUAD_REMESHING.md): the repair of the integer
     /// lattice offsets of the position field after Huang, Zhou, Niessner, Shewchuk, Guibas, "QuadriFlow: A Scalable and Robust Method
     /// for Quadrangulation", CGF 37(5) 2018 (sections 3.2-3.6; written from the paper), then the extraction of a mesh of quads only.
     ///

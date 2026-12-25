@@ -6,7 +6,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Reducer.PreventFoldOver (finding S1, docs/internal/ISSUE_CASE_FINDINGS.md): the new triangles of a collapse are checked
+    /// Reducer.PreventFoldOver (finding S1, docs/ISSUE_CASE_FINDINGS.md): the new triangles of a collapse are checked
     /// against the input normals their corners have absorbed, not only against the current triangles, so chains of
     /// collapses do not fold a height field over, and no triangle stands up as a wall along a straight border.
     /// </summary>

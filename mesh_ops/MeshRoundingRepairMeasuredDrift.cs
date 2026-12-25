@@ -1,5 +1,5 @@
 // The measured drift of MeshRoundingRepair (#2641): the last stage of Apply, only where defects are left. Design and proof:
-// docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md section 9. Prior art: the Hausdorff distance to the original mesh tracked through a
+// docs/design/SAFE_ROUNDING_D1_DRIFT.md section 9. Prior art: the Hausdorff distance to the original mesh tracked through a
 // simplification (Klein, Liebich, Strasser 1996, "Mesh reduction with error control"), see section 8 there; no code taken over.
 using System;
 using System.Collections.Generic;

@@ -10,7 +10,7 @@ using Status = gs.MeshMiteredOffset.OffsetStatus;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> #2363: what lies nearer to the input than about the distance is left out of the arrangement of a mitered offset (DistanceCore, docs/internal/design/MITERED_COVERED_CUT_LINES.md section 7a) </summary>
+    /// <summary> #2363: what lies nearer to the input than about the distance is left out of the arrangement of a mitered offset (DistanceCore, docs/design/MITERED_COVERED_CUT_LINES.md section 7a) </summary>
     public class DistanceCoreTests
     {
         static MeshMiteredOffset Offset(DMesh3 m, Modes mode, double d, double fraction, Action<MeshMiteredOffset> setup = null)

@@ -7,7 +7,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Position round trips of the mesh formats over Similarity.All() (scale and position matrix,
-    /// docs/internal/qa/scale-position-matrix.md, area 5): a mesh far from the origin (UTM) or at another scale must come back from a
+    /// docs/qa/scale-position-matrix.md, area 5): a mesh far from the origin (UTM) or at another scale must come back from a
     /// write and a read with the precision of the format: the double formats bit for bit (so also the 2^k frames and the rotations),
     /// glTF (float32 by definition; the writer keeps the offset in the node) within 1e-7 of the model size, not of the
     /// coordinate magnitude. Not covered, owned by open PRs: STL (#1811), OFF and the other writers of #1826, GLTFReader (#1846).

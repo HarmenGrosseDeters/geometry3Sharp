@@ -485,7 +485,7 @@ namespace LigniteDesktop
         /// The stretch [d0, d1] (m along the belt) of a straight dump bench from <paramref name="a"/> to <paramref name="b"/> that a spreader starting at
         /// <paramref name="startD"/> can reach by its own crawler travel: the same step test the spreader applies when it moves
         /// (<see cref="IsBeltPointTraversable"/>: belt-line grade, belt off the planum, crawler-line grade, bridge inclination), walked in
-        /// <see cref="AdvanceStepM"/> steps both ways on the current ground. The dump plan's layout rule (docs/internal/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md
+        /// <see cref="AdvanceStepM"/> steps both ways on the current ground. The dump plan's layout rule (docs/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md
         /// section 9.2, amendment) lays the bench only over this stretch, so the spreader can always travel along all of it. (startD, startD) if it cannot move.
         /// </summary>
         public static (double d0, double d1) TraversableRange(DgmTileStore store, Vector2 a, Vector2 b, bool dumpRight, double startD, double stepM = 7.5)

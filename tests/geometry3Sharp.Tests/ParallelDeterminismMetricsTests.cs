@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Metrics and filters whose determinism test only repeated runs (docs/internal/qa/parallel-determinism-matrix.md, gap 5): a serial
+    /// Metrics and filters whose determinism test only repeated runs (docs/qa/parallel-determinism-matrix.md, gap 5): a serial
     /// reference and the loop orders -1/1/2/3 of the schedule adversary now join the repeated parallel runs, bit for bit.
     /// MeshDeviation is left out until its open fix is merged (the coordinator's order).
     /// </summary>

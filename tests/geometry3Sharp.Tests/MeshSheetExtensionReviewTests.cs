@@ -12,7 +12,7 @@ using Rules = gs.MeshSheetExtension.Rules;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The findings of the independent review of the helper (docs/internal/design/SHEET_EXTENSION.md, "Under automatic use"): the cost of the surface check, the exact
+    /// The findings of the independent review of the helper (docs/design/SHEET_EXTENSION.md, "Under automatic use"): the cost of the surface check, the exact
     /// classification of the rim, the gap behind an exit, the cleanliness of the verification cut, the attributes of the new triangles and vertices, and the mutants that survived
     /// the first tests. Procedural inputs.
     /// </summary>

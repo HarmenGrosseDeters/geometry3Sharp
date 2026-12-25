@@ -7,7 +7,7 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// V1 of docs/internal/design/LIGNITE_TIME_MODEL_VALIDATION.md: the default time model against the published annual totals of the Hambach mine.
+    /// V1 of docs/design/LIGNITE_TIME_MODEL_VALIDATION.md: the default time model against the published annual totals of the Hambach mine.
     /// The tolerance is the one pre-registered there (factor 2 around the 2022 figure); the default option values were fixed in the code before this test existed.
     /// </summary>
     public class MineTimeModelValidationTests

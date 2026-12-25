@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""List the slowest tests of one or more .trx files and check the test tiers (docs/internal/QA.md, "Test tiers").
+"""List the slowest tests of one or more .trx files and check the test tiers (docs/QA.md, "Test tiers").
 
 Tests that take at least --threshold seconds must carry [Trait("Category", "Slow")] (the draft tier of CI skips
 them). The trx of a full run records each test's duration but not its traits, so the tagged tests come from a

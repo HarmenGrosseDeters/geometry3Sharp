@@ -22,7 +22,7 @@ namespace G3Demos.Demos
     }
 
     /// <summary>
-    /// Chunked world for the tunnel digger game (docs/internal/design/TUNNEL_DIGGER_GAME.md section 8, step 2): the world is a grid of closed
+    /// Chunked world for the tunnel digger game (docs/design/TUNNEL_DIGGER_GAME.md section 8, step 2): the world is a grid of closed
     /// blocks, each its own <see cref="DMesh3"/>; a dig is one exact Boolean difference per chunk whose bounds the cutter overlaps.
     /// The engine part (<see cref="ChunkedWorld"/>) is game independent: any closed cutter (a brush, later an excavator bucket) works.
     /// </summary>

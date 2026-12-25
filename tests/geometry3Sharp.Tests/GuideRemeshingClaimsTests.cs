@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// The claims of docs/guides/remeshing-and-deformation.md that the contract audit (#1786 section 3) found without a test, or only
     /// partly pinned; each test names its claim. The claims that were tested already keep their tests (the mapping is in
-    /// docs/internal/qa/guide-claims.md).
+    /// docs/qa/guide-claims.md).
     /// </summary>
     public class GuideRemeshingClaimsTests
     {

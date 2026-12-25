@@ -254,7 +254,7 @@ Zero missed hits (`0`) and zero G3-violating false hits (`0`) occurred in any ev
 4. **Conservative G3 false positives on `1e-7` grazing misses (`11/25` main + `1/10` stress):**
    - Expected when `gap = 1e-7 < RelativeTolerance = 1e-6`; every single case satisfied G3 (`g3_ok = True`), and `ExactCertification = true` resolved `12/12` (`100%`) to `NoCollision` with minimal median overhead (`212.3 ms` vs `202.9 ms` on main `grazing`).
 
-### Wasted-time accounting (Rule 10 of `docs/internal/qa/benchmark-rules.md`)
+### Wasted-time accounting (Rule 10 of `docs/qa/benchmark-rules.md`)
 
 - **Main (`100` pairs):** 1 pair (`idx=96`, `120.0 s` `JUDGE_TIMEOUT_S` in `pair_setup`, `91.67 s` remaining in Python phase) out of `758.1 s` recorded sweep + query + timeout time (`12.1%` on Python phase / `15.8%` on full `120 s` — well below the 20% threshold).
 - **Stress (`20` pairs):** 1 pair (`idx=122`, `fast_motion` `60 s` conservative + `60 s` exact + `120 s` query selection = `240 s`) out of `717.1 s` recorded sweep + query + timeout time (`33.5%`, dominated by the single `idx=122` `50x` fast-motion timeout documented in `#3528`).

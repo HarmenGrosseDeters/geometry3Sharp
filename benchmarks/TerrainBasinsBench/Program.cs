@@ -6,7 +6,7 @@ using System.Linq;
 using g3;
 using gs;
 
-// Pre-registered check of docs/internal/design/TERRAIN_BASINS.md section 6 (H1 to H4 and the kill rule). The terrain is never committed:
+// Pre-registered check of docs/design/TERRAIN_BASINS.md section 6 (H1 to H4 and the kill rule). The terrain is never committed:
 //   canary                      the checks on a pyramid pit with a known volume curve and on a random rimmed terrain
 //   tiles <dir> [eps ...]       the checks on every .tif of a directory (DGM1 tiles), plain grid and TerrainGridTin at each epsilon (default 0.1 0.5)
 // Exit code 1 on any mismatch or on a broken kill rule. The log names the commit (GITHUB_SHA or git rev-parse HEAD).

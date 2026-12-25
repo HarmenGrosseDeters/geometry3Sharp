@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The narrow-band (sparse) grid of MeshOffset (#2624, docs/internal/design/MESH_OFFSET_NARROW_BAND.md): it must give the result of the dense grid bit
+    /// The narrow-band (sparse) grid of MeshOffset (#2624, docs/design/MESH_OFFSET_NARROW_BAND.md): it must give the result of the dense grid bit
     /// for bit wherever both run (forced here with MeshOffset.ForceSparseForTests), in every similarity frame, serial and parallel, and it
     /// is bounded by MaxStoredNodes (the dense limit MaxGridNodes only chooses the path).
     /// </summary>

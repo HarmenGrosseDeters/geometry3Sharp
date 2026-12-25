@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 2 of docs/algorithms/TET_MESHING.md: TetMeshImprover (edge removal, face removal, smoothing after Klingner and Shewchuk 2007)
+    /// Stage 2 of docs/design/TET_MESHING.md: TetMeshImprover (edge removal, face removal, smoothing after Klingner and Shewchuk 2007)
     /// keeps the mesh exactly valid and its boundary unchanged, and only ever raises the smallest dihedral angle of what it replaces.
     /// </summary>
     public class TetMeshingStage2Tests : IClassFixture<TetMeshingStage2Tests.BoundaryMovesFixture>

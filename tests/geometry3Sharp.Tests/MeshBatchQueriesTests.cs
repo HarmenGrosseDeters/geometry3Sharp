@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MeshBatchQueries (docs/internal/design/BATCH_QUERIES.md): every batch result equals the single call for the same tree,
+    /// MeshBatchQueries (docs/design/BATCH_QUERIES.md): every batch result equals the single call for the same tree,
     /// bit for bit, whatever the options, thread count or order; the statuses of bad input; the 2^k scale invariance.
     /// </summary>
     public class MeshBatchQueriesTests

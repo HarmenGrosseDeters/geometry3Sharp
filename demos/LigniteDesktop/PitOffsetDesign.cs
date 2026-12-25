@@ -9,7 +9,7 @@ using gs;
 namespace LigniteDesktop
 {
     /// <summary>
-    /// Pit and bench design from offsets (docs/internal/design/MINE_PIT_OFFSETS.md). The pit void of a <see cref="PitDesign"/> becomes a closed, faceted solid
+    /// Pit and bench design from offsets (docs/design/MINE_PIT_OFFSETS.md). The pit void of a <see cref="PitDesign"/> becomes a closed, faceted solid
     /// (planar wall, berm and floor facets, sharp bench edges); <see cref="MeshMiteredOffset"/> grows it into the crest safety envelope and
     /// <see cref="MeshOffset"/> grows protected areas into buffer zones. The separation of the two is decided exactly (boolean) and cross-checked by sampled distances.
     /// Everything here is a design aid of the demo: NOT CERTIFIED. Coordinates are metres; an origin (UTM easting and northing) can be added to every vertex so that the

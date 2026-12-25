@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Size control of the tet meshing (docs/algorithms/TET_MESHING.md, stage P3, target T7): a uniform target edge length, a user size
+    /// Size control of the tet meshing (docs/design/TET_MESHING.md, stage P3, target T7): a uniform target edge length, a user size
     /// function and an automatic one graded with the distance to the boundary, as an extra bad-tet criterion of the refinement. Interior only:
     /// the boundary keeps the wrap's spacing. Every run has its own call budget as CancelF.
     /// </summary>

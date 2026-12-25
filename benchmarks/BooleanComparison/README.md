@@ -395,7 +395,7 @@ What the run shows (all of it from the raw rows; causes marked *not diagnosed* w
 
 ## Imprint: ExactMeshImprint against MeshMeshCut
 
-The evidence for the deprecation decision on the float `MeshMeshCut` / `MeshBoolean` (docs/internal/roadmap/exact-boolean.md item 7):
+The evidence for the deprecation decision on the float `MeshMeshCut` / `MeshBoolean` (docs/roadmap/exact-boolean.md item 7):
 `ExactMeshImprint` against `MeshMeshCut` and `ExactMeshBoolean` against `MeshBoolean` (union) on the same pairs. The pairs are those of
 `thingi-pairs` (`thingi-pairs/pairs.csv`) and `thingi-contact`, prepared exactly as in those classes.
 
@@ -642,7 +642,7 @@ not published, so this comparison cannot be run here.
 
 ## Flat-region simplify: kernel ears against the ear clip (`simplify-ab`)
 
-V2 of lever S2 ([PLANAR_SIMPLIFY_REGIONS.md](../../docs/internal/design/PLANAR_SIMPLIFY_REGIONS.md) section 9). The mode times the
+V2 of lever S2 ([PLANAR_SIMPLIFY_REGIONS.md](../../docs/design/PLANAR_SIMPLIFY_REGIONS.md) section 9). The mode times the
 simplify phase of `ExactMeshBoolean`: the kernel ears (`SimplifyKernelEars = true`, the default) against the ear clip
 (`false`, the code before V2). Both are followed by the same local Lawson pass. They run in one process, alternating, on
 the fan-cap unions of #2257 (a fan-capped cylinder of n wedges, so 4n triangles, and a ball on the top hub). The mode
@@ -1027,7 +1027,7 @@ use all cores, CGAL one.
 ## Profile and performance work (October 2026)
 
 The state, everything tried and the open candidates, for continuing this work:
-[docs/internal/perf/EXACT_BOOLEAN_PERFORMANCE.md](../../docs/internal/perf/EXACT_BOOLEAN_PERFORMANCE.md); the scripts to measure:
+[docs/perf/EXACT_BOOLEAN_PERFORMANCE.md](../../docs/perf/EXACT_BOOLEAN_PERFORMANCE.md); the scripts to measure:
 [perf/](perf/).
 
 `BooleanComparison profile` (`Profile.cs`) runs ExactMeshBoolean on a list of cases and writes one JSON line per
@@ -1277,7 +1277,7 @@ Looked at in this round, not changed:
 - **Planes in a fixed-width `Int384`** (branch `claude/int256-spike`, .NET 8+): planes phase on fertility + spheres
   285 -> 53 ms, allocations -14 %, total unchanged alone; together with the `Orient` shortcut -5..-7 % on that case
   (both reduce the `BigInteger` objects that live through the boolean; either alone leaves enough of them). Not
-  merged; the next step is in [docs/internal/perf/EXACT_BOOLEAN_PERFORMANCE.md](../../docs/internal/perf/EXACT_BOOLEAN_PERFORMANCE.md).
+  merged; the next step is in [docs/perf/EXACT_BOOLEAN_PERFORMANCE.md](../../docs/perf/EXACT_BOOLEAN_PERFORMANCE.md).
 - **GC settings of an application** (not the library's choice): server GC (`DOTNET_gcServer=1`) made fertility +
   spheres 2.19 / 2.06 -> 1.69 / 1.56 s (GC pause 955 -> 225 ms), but small inputs 5-25 % slower;
   `DOTNET_GCgen0size=0x40000000` 1.99 / 1.91 s, neutral on small inputs.
@@ -1305,7 +1305,7 @@ Looked at in this round, not changed:
 ### Devillers-Guigue prefilter (November 2026)
 
 The arrangement decides candidate pairs whose triangles strictly straddle each other's plane from two more `Orient3d`
-(docs/internal/design/TRITRI_PREFILTER.md) before it constructs any point. Master against master + the prefilter, 5 slow
+(docs/design/TRITRI_PREFILTER.md) before it constructs any point. Master against master + the prefilter, 5 slow
 Thingi10K cohort models × 3 operations, 4 cores, best of 2 rounds, all result hashes identical
 (`perf/tritri_prefilter_2026-11-08.jsonl`):
 
@@ -1573,13 +1573,13 @@ skip the unchanged triangles. T6 not measured (its cases are not in the containe
 ## Indirect predicates (`indirect`)
 
 `BooleanComparison indirect [rounds]` times the generated indirect predicates (`math/Generated/IndirectPredicates.cs`,
-docs/internal/design/INDIRECT_PREDICATES.md section 9): Orient3d of a line-plane point and of a three-plane point on 30-bit
+docs/design/INDIRECT_PREDICATES.md section 9): Orient3d of a line-plane point and of a three-plane point on 30-bit
 integer inputs, general and degenerate, against constructing the point as a reduced rational first. The numbers are in
 section 9 of the design doc.
 
 ## Polyhedral envelope segments (`envelope`)
 
-`BooleanComparison envelope [rounds]` runs `PolyhedralEnvelope.ContainsSegment` (docs/internal/design/ENVELOPE.md, PR 2 of #263)
+`BooleanComparison envelope [rounds]` runs `PolyhedralEnvelope.ContainsSegment` (docs/design/ENVELOPE.md, PR 2 of #263)
 on normalized-cube spheres. Each row uses 2000 segments of two edge lengths, tangent to the surface within ±eps / 2.
 The command then replays the C2 loop with the same candidates, crossings and early exits, and times only the
 `Orient3dLPI` calls. The best of 5 rounds is shown; µs are per segment. This is the upper-bound check for the
@@ -1816,7 +1816,7 @@ verdict row out (the meshes are not changed, nothing is written). The row, one J
 
 ## Region clipping corpus gate (`region-compare`; E' stage 4, #1630, 2026-11-27)
 
-The gate before `ExactMeshBoolean.RegionClipping` becomes the default ([design/COPLANAR_REGION_CLIPPING.md](../../docs/internal/design/COPLANAR_REGION_CLIPPING.md)): each
+The gate before `ExactMeshBoolean.RegionClipping` becomes the default ([design/COPLANAR_REGION_CLIPPING.md](../../docs/design/COPLANAR_REGION_CLIPPING.md)): each
 operation with and without the switch, one JSON row per operation (`tests/geometry3Sharp.Tests/Harness/RegionClippingCompare.cs`, no mesh in a row). Gate per row: the same
 Status, the same `NotCleanReason`, the exact difference of the two results empty both ways (where both are clean and not empty), the certifying checker on the result with the
 switch on (where it applies), and the time with and without (reported, not gated). Verdict `same`, or the first thing that differs.

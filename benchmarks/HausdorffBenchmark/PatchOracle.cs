@@ -1,4 +1,4 @@
-// Upper-bound check for a certified patch bound (#848, docs/internal/design/CERTIFIED_PATCH_BOUND.md section 7): how many subdivisions and
+// Upper-bound check for a certified patch bound (#848, docs/design/CERTIFIED_PATCH_BOUND.md section 7): how many subdivisions and
 // how much time would MeshHausdorffDistance.CertifiedUpper save if the patch bound could be used? The existing, uncertified
 // patch_bound is the oracle (its slack is estimated, so the numbers are what a certified version with the same tightness would
 // give; the certified one is a little wider and slower). No library code is changed: the internals are reached by reflection.
@@ -167,7 +167,7 @@ static partial class Program
     }
 }
 
-// Cost of the building block of the certified patch bound (docs/internal/design/CERTIFIED_PATCH_BOUND.md section 7): the sign of
+// Cost of the building block of the certified patch bound (docs/design/CERTIFIED_PATCH_BOUND.md section 7): the sign of
 // det[q - p, r - p, w] with a running error bound (a double evaluation, the permanent, one comparison), against the same sign by
 // Orient2d of AdaptivePredicates (exact, adaptive; a projection along a coordinate axis) and against an outward-rounded interval
 // evaluation (a local struct with the semantics of ExactInterval: every operation rounded to nearest, then one step out).

@@ -39,7 +39,7 @@ namespace geometry3Sharp.Tests
         static int RowLimbs(ExactPoint3 p) { return Math.Max(Math.Max(Limbs(p.X), Limbs(p.Y)), Math.Max(Limbs(p.Z), Limbs(p.W))); }
         static int PointLimbs(ExactPoint3 p) { return Limbs(p.X) + Limbs(p.Y) + Limbs(p.Z) + Limbs(p.W); }
 
-        // the derived scratch need of the determinant (docs/internal/design/EXACT_LIMB_SIGNS.md)
+        // the derived scratch need of the determinant (docs/design/EXACT_LIMB_SIGNS.md)
         static int DeterminantNeed(ExactPoint3 a, ExactPoint3 b, ExactPoint3 c, ExactPoint3 d)
         {
             return 7 * RowLimbs(a) + 27 * RowLimbs(b) + 63 * (RowLimbs(c) + RowLimbs(d)) + 71;

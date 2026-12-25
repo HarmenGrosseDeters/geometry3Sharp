@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MeshSweepCollision (docs/internal/design/CCD.md 10.14, 10.15): start positions that overlap (#3527) against an exact test of
+    /// MeshSweepCollision (docs/design/CCD.md 10.14, 10.15): start positions that overlap (#3527) against an exact test of
     /// every triangle pair, parts inside a solid, and the search in the order of time (#3528) against all pairs.
     /// </summary>
     public class MeshSweepCollisionOrderTests

@@ -9,7 +9,7 @@ using static geometry3Sharp.Tests.ContouringTopologyCertificateTests;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The growth of the block test (remark 3 of Theorem 6, docs/internal/design/CONTOURING_TOPOLOGY.md section 7.12): a cluster of
+    /// The growth of the block test (remark 3 of Theorem 6, docs/design/CONTOURING_TOPOLOGY.md section 7.12): a cluster of
     /// uncertified cells that fails as it is (not a ball, or a count) is grown by layers of the cells around it, taking in
     /// the clusters and blocks it reaches, and tried again. Report only: the contour does not change.
     /// </summary>

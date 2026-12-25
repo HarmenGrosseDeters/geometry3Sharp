@@ -1,4 +1,4 @@
-// Benchmark of ContinuousCollision and MeshSweepCollision (docs/internal/design/CCD.md).
+// Benchmark of ContinuousCollision and MeshSweepCollision (docs/design/CCD.md).
 //   dotnet run -c Release -- synthetic            random and near-contact queries (filter vs interval path), sphere sweeps
 //   dotnet run -c Release -- blade                a blade of 16 triangles against a sphere of 192 to 9,408, one short step
 //   dotnet run -c Release -- passing              two spheres that pass or meet on a way of 50 diameters (first contact)

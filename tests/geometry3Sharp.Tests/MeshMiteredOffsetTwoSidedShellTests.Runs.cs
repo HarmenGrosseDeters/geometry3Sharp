@@ -205,7 +205,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
             Assert.Equal(1, op.PlainUnionRuns);
         }
-        // Where many polyhedra overlap the parts of the cut lines inside them are left out (docs/internal/design/MITERED_COVERED_CUT_LINES.md). That holds for one union of all polyhedra. Here the tip of an outer
+        // Where many polyhedra overlap the parts of the cut lines inside them are left out (docs/design/MITERED_COVERED_CUT_LINES.md). That holds for one union of all polyhedra. Here the tip of an outer
         // corner that runs through the surface covers a part of the inner surface, so the two surfaces are computed apart: the same shell as with every line
         [Theory]
         [InlineData("tipA")]

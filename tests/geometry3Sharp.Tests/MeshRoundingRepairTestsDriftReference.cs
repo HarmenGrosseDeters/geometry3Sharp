@@ -9,7 +9,7 @@ using Kind = g3.MeshRoundingRepair.ScriptKind;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The reference rule of SafeRounding's drift (docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md), on scripted edits: the repair
+    /// The reference rule of SafeRounding's drift (docs/design/SAFE_ROUNDING_D1_DRIFT.md), on scripted edits: the repair
     /// applies the given edits, each checked by the drift bound only (not by the defects), so that a sequence can be
     /// chosen that the repair would not choose by itself. Each case is a counterexample of the Z3 check
     /// (tools/Z3Pilot/test_drift_reference.py, PINNED) built as a mesh: with the matching wrong rule in the code the

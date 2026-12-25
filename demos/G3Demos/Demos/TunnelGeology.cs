@@ -30,7 +30,7 @@ namespace G3Demos.Demos
     }
 
     /// <summary>
-    /// Procedural ore veins and water pockets for the tunnel digger (docs/internal/design/TUNNEL_DIGGER_GAME.md section 4d, roadmap item 2). The bodies are closed meshes
+    /// Procedural ore veins and water pockets for the tunnel digger (docs/design/TUNNEL_DIGGER_GAME.md section 4d, roadmap item 2). The bodies are closed meshes
     /// inside the rock, built from exact-circle based spheres (scaled and sheared with dyadic factors, positions on the 1/16 grid), so the same seed gives the same bits everywhere.
     /// A dig cuts every body whose bounds meet the cutter with two exact Booleans: the Intersection is what is mined (its volume is the ore or water taken)
     /// and the Difference replaces the body; the two volumes add up to the body's volume before (checked to 1e-9). The rock of a dig is the removed volume of the chunks

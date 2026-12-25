@@ -1,4 +1,4 @@
-// Phase-1 probe for classification by propagation (docs/internal/design/LEVY_CLASSIFICATION.md): runs ExactMeshBoolean on
+// Phase-1 probe for classification by propagation (docs/design/LEVY_CLASSIFICATION.md): runs ExactMeshBoolean on
 // BooleanComparison case directories (A.off, B.off, as written by `BooleanComparison export`) and writes one JSON
 // line per operation with the phase times, the counters, the patch count and the input facts that bound how many
 // exact rays a propagating classification would still need (connected components of A and B).

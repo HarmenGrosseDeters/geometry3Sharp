@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The exact ray-triangle decisions (math/ExactRayTriangle.cs; findings Q2 and Q3 in docs/internal/ISSUE_CASE_FINDINGS.md):
+    /// The exact ray-triangle decisions (math/ExactRayTriangle.cs; findings Q2 and Q3 in docs/ISSUE_CASE_FINDINGS.md):
     /// the symbolic perturbation against an explicit one in big integers, watertight hits and single-counted
     /// crossings through vertices and edges of closed meshes, invariance under Similarity.All(), and the reuse of
     /// IntrRay3Triangle3.

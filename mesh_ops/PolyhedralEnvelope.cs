@@ -9,7 +9,7 @@ namespace gs
 {
     /// <summary>
     /// Exact containment in the polyhedral envelope of Wang, Schneider, Hu, Attene and Panozzo, "Exact and Efficient
-    /// Polyhedral Envelope Containment Check" (ACM TOG 2020), docs/internal/design/ENVELOPE.md. Every triangle gets the open
+    /// Polyhedral Envelope Containment Check" (ACM TOG 2020), docs/design/ENVELOPE.md. Every triangle gets the open
     /// convex polyhedron of the paper's Prop. 3.1 (offset delta = epsilon / sqrt 3: floor and ceiling, three side
     /// planes, caps at the acute and right vertices; a box around the longest edge or the point for a degenerate
     /// triangle). Each facet is an oriented plane through three double points.

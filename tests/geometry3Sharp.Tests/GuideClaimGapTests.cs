@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Tests of guide claims that the guide-claims audit (docs/internal/qa/guide-claims.md) found without a test.
+    /// Tests of guide claims that the guide-claims audit (docs/qa/guide-claims.md) found without a test.
     /// </summary>
     public class GuideClaimGapTests
     {

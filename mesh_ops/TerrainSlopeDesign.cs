@@ -8,7 +8,7 @@ using g3.CoreMathPort;
 namespace gs
 {
     /// <summary>
-    /// One toe line with its slopes (docs/internal/design/TERRAIN.md 6). Values per segment end, so that a jump at a vertex is
+    /// One toe line with its slopes (docs/design/TERRAIN.md 6). Values per segment end, so that a jump at a vertex is
     /// possible; in phase 1a the start and end value of a segment must be equal (one slope per segment).
     /// </summary>
     public class SlopeToe
@@ -151,7 +151,7 @@ namespace gs
 
     /// <summary>
     /// Slope surface (Böschung) from toe lines, as the lower envelope of the slope cones with apexes on the toe (cut;
-    /// the upper envelope of the falling cones for fill): docs/internal/design/TERRAIN.md, phase 1a
+    /// the upper envelope of the falling cones for fill): docs/design/TERRAIN.md, phase 1a
     /// (docs/design/TERRAIN_1A_PLAN.md). Mode: cone envelope (R1). Without a terrain the surface is built up to
     /// HeightLimit (cut) or down to it (fill); it ends at HeightLimit - UsedToeLowering (+ for fill), never beyond
     /// HeightLimit (the whole map is lowered by the toe lowering, the cap with it, so its lines stay). With a terrain (phase 1b) the catch lines
@@ -259,7 +259,7 @@ namespace gs
         /// position shifts by m: m is the largest move of a catch point, below 2 UsedMinFeatureSize in a single run (a snap,
         /// then a merge; with
         /// Direction Auto, the snap at a toe crossing adds up to max(UsedMinFeatureSize, 1e-4 x the toes' size)); a
-        /// composite that cannot be certified so fails with SlopeViolation (docs/internal/design/TERRAIN.md 5.5)
+        /// composite that cannot be certified so fails with SlopeViolation (docs/design/TERRAIN.md 5.5)
         /// </summary>
         public double Tolerance = double.NaN;
         /// <summary> the relative slope margin δ: the planes are built with slope s (1 - δ); raised if the check needs it </summary>
@@ -269,7 +269,7 @@ namespace gs
         /// needs more is refused with InvalidInput, and the message names a Tolerance from which the facets fit. The planar map's
         /// insertion grows faster than linearly in the number of facets (#808: a 48-gon toe of 150 m, 130 m high, takes 8 s at
         /// 256 facets and 27 s at 512; a 7-gon of 11 m takes 39 s at 1089), so the default bounds the run time; a larger
-        /// value allows a smaller Tolerance at that cost (docs/internal/design/TERRAIN.md 5.1)
+        /// value allows a smaller Tolerance at that cost (docs/design/TERRAIN.md 5.1)
         /// </summary>
         public int MaxFanDirections = 512;
         /// <summary> with a terrain: its vertical uncertainty (data units, default 0), part of the catch line's uncertainty </summary>
@@ -2058,12 +2058,12 @@ namespace gs
         internal bool EnableModeMapCache = true;
         /// <summary> tests: number of simplified SlopeMap cache hits across realizationMode reruns in the last Compute </summary>
         internal int ModeMapCacheHits;
-        /// <summary> tests: internal exact XY origin shift in ExactSlopeKernel (docs/internal/design/TERRAIN.md 5.8; default true) </summary>
+        /// <summary> tests: internal exact XY origin shift in ExactSlopeKernel (docs/design/TERRAIN.md 5.8; default true) </summary>
         internal bool EnableKernelOriginShift = true;
         /// <summary> tests: the internal exact XY origin used by ExactSlopeKernel on the last build ((0, 0) when unshifted) </summary>
         internal Vector2d UsedKernelOrigin;
 
-        // Internal exact XY origin for ExactSlopeKernel (docs/internal/design/TERRAIN.md 5.8): per axis, shifts by toeBox.Center
+        // Internal exact XY origin for ExactSlopeKernel (docs/design/TERRAIN.md 5.8): per axis, shifts by toeBox.Center
         // only when the entire domain box (and ramp corner reach, toe points, and ramp path points) lies in the Sterbenz
         // band [0.5 o, 2 o] (or [2 o, 0.5 o] for o < 0) and passes ExactDifference; otherwise uses 0. Never shifts when
         // LocalFrame is active so coordinates are never shifted twice.
@@ -2116,7 +2116,7 @@ namespace gs
         /// <summary>
         /// tests: merge the faces of one label during insertion (SlopeMap.Compact after each piece; default), and filter the planes of
         /// each part of a face by its sector (SlopeMap.PartSectors; default). False: the earlier construction, which gives the same
-        /// output (docs/internal/design/SLOPE_ENVELOPE_CANONICAL.md)
+        /// output (docs/design/SLOPE_ENVELOPE_CANONICAL.md)
         /// </summary>
         internal bool CompactDuringInsert = true;
         internal bool PartSectors = true;
