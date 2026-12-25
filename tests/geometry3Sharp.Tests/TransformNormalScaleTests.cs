@@ -24,7 +24,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void PerVertexTransform_KeepsNormalsPerpendicular_AndTheirLength()
         {
-            foreach (var scale in new[] { new Vector3d(2, 1, 1), new Vector3d(0.1, 3, 40), new Vector3d(1, 1, 1), new Vector3d(-2, 1, 3) }) {
+            foreach (var scale in new[] { new Vector3d(2, 1, 1), new Vector3d(0.1, 3, 40), new Vector3d(1, 1, 1), new Vector3d(-2, 1, 3), new Vector3d(2, 1, -3), new Vector3d(1, -0.5, -2) }) {
                 var mesh = new DMesh3(true);
                 Vector3d[] v = { new Vector3d(0, 0, 0), new Vector3d(1, 0.2, -0.3), new Vector3d(0.1, 1, 0.7) };
                 Vector3d n = 2 * (v[1] - v[0]).Cross(v[2] - v[0]).Normalized;
@@ -43,6 +43,40 @@ namespace geometry3Sharp.Tests
                     Assert.True(got.Dot(side) > 0, "scale " + scale + ": other side");
                 }
             }
+        }
+
+        // one scale alone (in Sequence the signs of two z scales cancel: the rotation between them is about z)
+        [Theory]
+        [InlineData(-2, 1, 1)]
+        [InlineData(1, -2, 1)]
+        [InlineData(1, 1, -2)]
+        [InlineData(1, 1, -1)]
+        public void Mirror_InOneAxis(double sx, double sy, double sz)
+        {
+            var mesh = new DMesh3(true);
+            Vector3d a = new Vector3d(1, 0, 0), b = new Vector3d(0, 1, 0), c = new Vector3d(0, 0, 1);
+            foreach (var p in new[] { a, b, c })
+                mesh.AppendVertex(new NewVertexInfo(p, (Vector3f)Vector3d.One.Normalized));
+            mesh.AppendTriangle(0, 1, 2);
+            var x = new TransformSequence();
+            x.AppendScale(new Vector3d(sx, sy, sz));
+            MeshTransforms.PerVertexTransform(mesh, x);
+            Vector3d expected = new Vector3d(1 / sx, 1 / sy, 1 / sz).Normalized;       // (the plane x / sx + y / sy + z / sz = 1)
+            Assert.True(mesh.GetVertexNormal(0).Distance((Vector3f)expected) < 1e-5f, mesh.GetVertexNormal(0).ToString());
+        }
+
+        [Fact]
+        public void ScaleAroundAPointAlone_KeepsTheNormalPerpendicular()
+        {
+            var mesh = new DMesh3(true);
+            foreach (var p in new[] { Vector3d.Zero, Vector3d.AxisZ, new Vector3d(1, -1, 0) })
+                mesh.AppendVertex(new NewVertexInfo(p, (Vector3f)new Vector3d(1, 1, 0).Normalized));
+            mesh.AppendTriangle(0, 1, 2);
+            var x = new TransformSequence();
+            x.AppendScale(new Vector3d(1, 3, 1), new Vector3d(1, 2, 3));
+            MeshTransforms.PerVertexTransform(mesh, x);
+            // the plane x + y = 0 becomes x + (y + 4) / 3 = 0
+            Assert.True(mesh.GetVertexNormal(0).Distance((Vector3f)new Vector3d(3, 1, 0).Normalized) < 1e-5f, mesh.GetVertexNormal(0).ToString());
         }
 
         [Fact]

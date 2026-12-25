@@ -154,6 +154,14 @@ namespace geometry3Sharp.Tests
                     if (q.TriangleClosest != corner) continue;
                     Assert.Equal(d2, q.DistanceSquared);
                 }
+                // a flat triangle whose sharp corner is the nearest point
+                Vector3d beside = corner + 0.7 * (other - corner) + Math.Pow(10, -3 - 9 * r.NextDouble()) * Direction(r), before = corner - 0.3 * (other - corner) + 0.1 * Direction(r);
+                foreach (var tri in new[] { new Triangle3d(corner, other, beside), new Triangle3d(beside, corner, other), new Triangle3d(other, beside, corner),
+                                            new Triangle3d(other, corner, beside), new Triangle3d(beside, other, corner), new Triangle3d(corner, beside, other) }) {
+                    var q = new DistPoint3Triangle3(before, tri).Compute();
+                    Assert.Equal(corner, q.TriangleClosest);
+                    Assert.Equal(corner.DistanceSquared(before), q.DistanceSquared);
+                }
                 // both edges point away from p for an acute corner, so the corner is the nearest point
                 if ((other - corner).Dot(third - corner) > 0)
                     Assert.Equal(corner, new DistPoint3Triangle3(p, new Triangle3d(other, third, corner)).Compute().TriangleClosest);

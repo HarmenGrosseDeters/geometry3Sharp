@@ -207,13 +207,6 @@ namespace g3
 
 
 
-        // CG on this fourth-order system needs about as many steps as there are vertices (the square root of the condition
-        // number); the cap bounds the time on large inputs
-        int MaxSolveIterations {
-            get { return Math.Max(1024, Math.Min(N, 8 * 1024)); }
-        }
-
-
         // Result must be as large as Mesh.MaxVertexID
         public bool SolveMultipleCG(Vector3d[] Result)
         {
@@ -238,13 +231,13 @@ namespace g3
 
             SparseSymmetricCG SolverX = new SparseSymmetricCG() { B = Bx, X = Sx,
                 MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations };
+                UseXAsInitialGuess = true };
             SparseSymmetricCG SolverY = new SparseSymmetricCG() { B = By, X = Sy,
                 MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations };
+                UseXAsInitialGuess = true };
             SparseSymmetricCG SolverZ = new SparseSymmetricCG() { B = Bz, X = Sz,
                 MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations };
+                UseXAsInitialGuess = true };
 
             SparseSymmetricCG[] solvers = new SparseSymmetricCG[3] { SolverX, SolverY, SolverZ };
             bool[] ok = new bool[3];
@@ -254,8 +247,16 @@ namespace g3
             Action<int> SolveF = (i) => {  ok[i] = solvers[i].SolvePreconditioned(); };
             gParallel.ForEach(indices, SolveF);
 
-            if (ok[0] == false || ok[1] == false || ok[2] == false)
-                return false;
+            // (a direct solve where the steps were not enough)
+            for (int k = 0; k < 3; ++k)
+                if (ok[k] == false && solvers[k].Iterations < solvers[k].MaxIterations)
+                    return false;
+            if (Array.IndexOf(ok, false) >= 0) {
+                int[] left = Array.FindAll(indices, (k) => { return ok[k] == false; });
+                if (LaplacianDirectSolve.Solve(PackedM, WeightsM.D, Array.ConvertAll(left, (k) => { return solvers[k].B; }),
+                                               Array.ConvertAll(left, (k) => { return solvers[k].X; })) == false)
+                    return false;
+            }
 
             for ( int i = 0; i < N; ++i ) {
                 int vid = ToMeshV[i];
@@ -307,10 +308,13 @@ namespace g3
             SparseSymmetricCGMultipleRHS Solver = new SparseSymmetricCGMultipleRHS() {
                 B = B, X = X,
                 MultiplyF = CombinedMultiply, PreconditionMultiplyF = CombinedPreconditionerMultiply,
-                UseXAsInitialGuess = true, MaxIterations = MaxSolveIterations
+                UseXAsInitialGuess = true
             };
 
             bool ok = Solver.SolvePreconditioned();
+            // (a direct solve where the steps were not enough)
+            if (ok == false && Solver.Iterations >= Solver.MaxIterations)
+                ok = LaplacianDirectSolve.Solve(PackedM, WeightsM.D, B, X);
 
             if (ok == false)
                 return false;

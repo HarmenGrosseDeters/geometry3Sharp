@@ -268,6 +268,15 @@ namespace g3
                 ok[i] = Solvers[i].SolvePreconditioned();
             });
 
+            // (a direct solve where the steps were not enough)
+            List<SparseSymmetricCG> left = Solvers.FindAll((solver) => { return ok[Solvers.IndexOf(solver)] == false; });
+            if (left.Count > 0 && left.TrueForAll((solver) => { return solver.Iterations >= solver.MaxIterations; })
+                && LaplacianDirectSolve.Solve(PackedM, WeightsM.D, left.ConvertAll((solver) => { return solver.B; }).ToArray(),
+                                              left.ConvertAll((solver) => { return solver.X; }).ToArray())) {
+                for (int i = 0; i < ok.Length; ++i)
+                    ok[i] = true;
+            }
+
             ConvergeFailed = false;
             foreach ( bool b in ok ) {
                 if (b == false)
@@ -330,6 +339,9 @@ namespace g3
             };
 
             bool ok = Solver.SolvePreconditioned();
+            // (a direct solve where the steps were not enough)
+            if (ok == false && Solver.Iterations >= Solver.MaxIterations)
+                ok = LaplacianDirectSolve.Solve(PackedM, WeightsM.D, B, X);
 
             ConvergeFailed = !ok;
             if (ok == false)

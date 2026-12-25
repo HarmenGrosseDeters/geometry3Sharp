@@ -327,10 +327,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void InputWithAStrayOrABrokenVertex()
         {
-            DMesh3 box = Plate(1), stray = new DMesh3(box);
+            DMesh3 box = Plate(1, 1, 32), stray = new DMesh3(box);       // (cells of 1/32: every point and its distance are exact)
             stray.AppendVertex(new Vector3d(50, 0, 0));
             RemeshLoss loss = RemeshLoss.Compute(stray, box, Edge);
-            Assert.True(!loss.SurfaceLost && loss.InputDistanceFound < 1e-15);
+            Assert.True(!loss.SurfaceLost && loss.InputDistanceFound == 0);
             foreach (double bad in new[] { double.NaN, double.PositiveInfinity }) {
                 var broken = new DMesh3(box);
                 broken.SetVertex(broken.VertexIndices().First(), new Vector3d(bad, 0, 0));
