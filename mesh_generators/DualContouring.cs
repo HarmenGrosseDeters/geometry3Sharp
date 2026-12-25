@@ -356,6 +356,7 @@ namespace g3
                     faceDecisions = new ConcurrentDictionary<EdgeKey, FaceDecision>();
                 }
                 imposedCells = new ConcurrentDictionary<long, Vector3i>(EdgeKeyComparer.Instance);
+                CornerDimensions = Vector3i.Zero;
                 check_sparse_nodes_finite();
             } else {
                 Vector3d size = Bounds.Diagonal;
@@ -499,8 +500,8 @@ namespace g3
                 search();
                 searchedByCaller = byCaller;
             }
+            searchUsed = true;      // (also of a run that is cancelled now: the next one keeps no value of this search)
             if (CancelF() || crossings == null) return;
-            searchUsed = true;
             var timer = System.Diagnostics.Stopwatch.StartNew();
             Action<string> phase = (name) => { add_phase(name, timer.ElapsedMilliseconds); timer.Restart(); };
 

@@ -384,6 +384,76 @@ namespace geometry3Sharp.Tests
             AssertSameRun(fresh, dc, "refined, the field changed");
         }
 
+        // A run that is cancelled anywhere, also right after its search, leaves no value of the field for the next run
+        [Fact]
+        public void RefinedRun_CancelledAnywhere_ThenTheFieldChanged_ContoursTheNewField()
+        {
+            for (int check = 1; check < 10; ++check) {
+                var ball = new Ball();
+                DualContouring dc = Contour(new Field() { F = ball.At }, Mode.Uniform);
+                SetSparse(dc, ball.At, 0.25);
+                Refine(dc, ball.At, 0.25, 0);
+                int asked = 0, last = check;
+                dc.CancelF = () => System.Threading.Interlocked.Increment(ref asked) >= last;
+                dc.Generate();
+                dc.CancelF = () => false;
+                ball.Radius = 0.6;
+                dc.Generate();
+                DualContouring fresh = Contour(new Field() { F = ball.At }, Mode.Uniform);
+                SetSparse(fresh, ball.At, 0.25);
+                Refine(fresh, ball.At, 0.25, 0);
+                fresh.Generate();
+                AssertVolume(ball.Volume, fresh.Mesh);
+                AssertSameRun(fresh, dc, "cancelled at check " + check);
+            }
+        }
+
+        // The size of the dense grid is not left over in a sparse run
+        [Fact]
+        public void SparseRun_AfterADenseOne_HasNoCornerDimensions()
+        {
+            var ball = new Ball();
+            DualContouring dc = Contour(new Field() { F = ball.At }, Mode.Uniform);
+            dc.Generate();
+            Assert.Equal(new Vector3i(13, 13, 13), dc.CornerDimensions);
+            SetSparse(dc, ball.At, 0.25);
+            dc.Generate();
+            Assert.Equal(Vector3i.Zero, dc.CornerDimensions);
+        }
+
+        // The crossings of a FindCrossings are used only while every setting they depend on is the same
+        [Fact]
+        public void Generate_AfterFindCrossings_AndOneSettingChanged_EqualsANewInstance()
+        {
+            var ball = new Ball() { Radius = 1.01 };
+            var other = new Ball() { Radius = 0.7 };
+            Func<double, Func<Vector3d, Vector3d, bool>> crosses = x => ((a, b) => (a.x < x) != (b.x < x));
+            Func<DualContouring> create = () => {
+                DualContouring dc = Contour(new Field() { F = ball.At }, Mode.Uniform);
+                dc.HiddenGapF = crosses(0.06); dc.HiddenWallF = crosses(0.06);
+                SetSparse(dc, ball.At, 0.25);
+                return dc;
+            };
+            var changes = new List<Action<DualContouring>>() {
+                dc => dc.IsoValue = 0.1,
+                dc => dc.InsideIsLess = false,
+                dc => dc.CellSize = 0.2,
+                dc => dc.Bounds = new AxisAlignedBox3d(new Vector3d(-1.4, -1.5, -1.5), new Vector3d(1.6, 1.5, 1.5)),
+                dc => dc.NodeValueF = Nodes(other.At, dc.Bounds, 0.25),
+                dc => dc.CandidateCells = AllCells(6),
+                dc => dc.HiddenGapF = crosses(-0.4),
+                dc => dc.HiddenWallF = crosses(0.4),
+                dc => dc.HiddenWallF = null,
+            };
+            for (int n = 0; n < changes.Count; ++n) {
+                DualContouring used = create(), fresh = create();
+                used.FindCrossings();
+                changes[n](used); changes[n](fresh);
+                used.Generate(); fresh.Generate();
+                AssertSameRun(fresh, used, "change " + n);
+            }
+        }
+
         // A growing refinement still takes over what stays the same (the speed of WindingContouring), also with a Generate between
         [Fact]
         public void Refinement_ThatGrowsAfterGenerate_IsStillUpdated()
