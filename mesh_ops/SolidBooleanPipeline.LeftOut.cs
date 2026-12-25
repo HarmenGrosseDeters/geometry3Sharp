@@ -21,7 +21,7 @@ namespace gs
     {
         /// <summary>
         /// What the mesh that the boolean used in place of an input lacks and what it added (#1786). A closed mesh can hold no open sheet, so a repair leaves it out, and a sheet stored with both
-        /// sides cancels in every boolean. Whether that matters nobody can say from the sheet alone, but it can enclose no more than its convex hull. Likewise the repair has to close
+        /// sides cancels in every boolean. Whether that matters nobody can say from the sheet alone, but it can enclose no more than its convex hull, and with the surface that it lies on no more than its area times its distance. Likewise the repair has to close
         /// an opening somehow, and the missing surface may have been flat or curved: a half ball over a round opening of area A and width d has the volume A d / 3.
         /// </summary>
         internal sealed class CopyDifference
@@ -67,7 +67,7 @@ namespace gs
                     for (int k = 0; k < lost.Count; ++k)
                         if (outside[k])
                             gone.Add(lost[k]);
-                    if (d.AddLeftOut(given, gone, cancel) == false)
+                    if (d.AddLeftOut(given, gone, copy, cancel) == false)
                         return null;
                 }
                 List<int> added = FarFrom(copy, given, AddedDistance * size, cancel, out d.AddedShare);
@@ -115,7 +115,7 @@ namespace gs
                 return d;
             }
 
-            bool AddLeftOut(DMesh3 given, List<int> gone, Func<bool> cancel)
+            bool AddLeftOut(DMesh3 given, List<int> gone, DMesh3 copy, Func<bool> cancel)
             {
                 List<List<int>> patches = PatchesOf(given, gone, out DMesh3 mesh, out int[] toGiven);
                 if (patches.Count == 0)
@@ -137,6 +137,9 @@ namespace gs
                     group = new int[boxes.Count];
                     count = 1;
                 }
+                // (a layer that lies on the surface of the copy can enclose with it no more than its area times its distance)
+                double[] away = DistancesOf(mesh, copy);
+                var layer = new double[count];
                 var points = new List<Vector3d>[count];
                 var around = new AxisAlignedBox3d[count];
                 for (int g = 0; g < count; ++g) {
@@ -145,18 +148,36 @@ namespace gs
                 }
                 for (int i = 0; i < patches.Count; ++i) {
                     around[group[i]].Contain(boxes[i]);
+                    double farthest = 0;
                     foreach (int t in patches[i]) {
                         Index3i v = mesh.GetTriangle(t);
-                        for (int j = 0; j < 3; ++j)
+                        for (int j = 0; j < 3; ++j) {
                             points[group[i]].Add(mesh.GetVertex(v[j]));
+                            farthest = Math.Max(farthest, away[v[j]]);
+                        }
                     }
+                    layer[group[i]] += Parts[i].Area * farthest;
                 }
                 for (int g = 0; g < count; ++g) {
                     if (cancel())
                         return false;
-                    LeftOut.Add(new Reach { Box = around[g], Volume = HullVolume(points[g], around[g]) });
+                    LeftOut.Add(new Reach { Box = around[g], Volume = Math.Min(layer[g], HullVolume(points[g], around[g])) });
                 }
                 return true;
+            }
+
+            // the distance of every vertex to the other mesh
+            static double[] DistancesOf(DMesh3 mesh, DMesh3 other)
+            {
+                var away = new double[mesh.MaxVertexID];
+                DMeshAABBTree3 tree = other.TriangleCount > 0 ? new DMeshAABBTree3(other, true) : null;
+                gParallel.ForEach(mesh.VertexIndices(), v => {
+                    double d2 = double.PositiveInfinity;
+                    if (tree != null)
+                        tree.FindNearestTriangle(mesh.GetVertex(v), out d2);
+                    away[v] = Math.Sqrt(d2);
+                });
+                return away;
             }
 
             // the volume of the convex hull; that of the box where there is no hull although the points are not flat
