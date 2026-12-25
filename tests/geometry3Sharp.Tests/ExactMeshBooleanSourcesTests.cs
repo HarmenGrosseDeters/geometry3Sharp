@@ -60,6 +60,17 @@ namespace geometry3Sharp.Tests
             return new[] { a, b };
         }
 
+        // the same with a vertex inside every triangle of the blocks: the parts of a split edge cover different triangles
+        // of a side, and some of those only touch them
+        static DMesh3[] PokedEdgeContact()
+        {
+            DMesh3[] meshes = EdgeContact();
+            foreach (DMesh3 m in meshes.Take(2))
+                foreach (int t in m.TriangleIndices().ToList())
+                    Assert.Equal(MeshResult.Ok, m.PokeTriangle(t, out _));
+            return meshes;
+        }
+
         static ExactMeshBoolean Run(DMesh3[] inputs, ExactMeshBoolean.Operations op, bool sources, Action<ExactMeshBoolean> configure = null)
         {
             var x = new ExactMeshBoolean(inputs, op) { TrackSources = sources };
@@ -120,6 +131,8 @@ namespace geometry3Sharp.Tests
         public void Spheres_EveryTriangleIsOnOneSource(ExactMeshBoolean.Operations op)
         {
             ExactMeshBoolean x = Check(Spheres(), op);
+            // the corners are exact points rounded to doubles, so the map never states a tolerance of 0
+            Assert.True(x.Sources.Tolerance >= Math.Pow(2, -52));
             Assert.Equal(x.Result.TriangleCount, Count(x.Sources, SourceKind.On, x.Result));
             Assert.Equal(0, Merged(x.Sources));
             foreach (int t in x.Result.TriangleIndices()) {
@@ -164,12 +177,42 @@ namespace geometry3Sharp.Tests
             Assert.Equal(box.TriangleCount, sides.Values.SelectMany(s => s).Distinct().Count());
         }
 
-        [Fact]
-        public void SplitContactEdge_EachPartListsOnlyItsSources()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SplitContactEdge_EachPartListsOnlyItsSources(bool poked)
         {
-            ExactMeshBoolean x = Check(EdgeContact(), Union);
+            ExactMeshBoolean x = Check(poked ? PokedEdgeContact() : EdgeContact(), Union);
             Assert.True(x.SplitNonManifoldEdges > 0);
             Assert.True(Merged(x.Sources) > 0);
+        }
+
+        // which pieces a part of a split triangle covers: an area in common, not only an edge or a corner
+        [Theory]
+        [InlineData(0, 0, 1)]       // the plane z = 0
+        [InlineData(1, 0, 0)]       // x = 0: the projection along z is a line
+        [InlineData(1, 1, 1)]       // a tilted plane
+        public void SplitPartOverlap_OnlyTrianglesWithAnAreaInCommon(int nx, int ny, int nz)
+        {
+            // (u, v) on the plane: two directions across the normal
+            (int x, int y, int z) du = nz != 0 && nx == 0 ? (1, 0, 0) : (nx != 0 && nz != 0 ? (1, -1, 0) : (0, 1, 0));
+            (int x, int y, int z) dv = nz != 0 && nx == 0 ? (0, 1, 0) : (nx != 0 && nz != 0 ? (0, 1, -1) : (0, 0, 1));
+            ExactPoint3 P(int u, int v) => ExactPoint3.FromInteger(u * du.x + v * dv.x, u * du.y + v * dv.y, u * du.z + v * dv.z);
+            var part = new[] { P(0, 0), P(4, 0), P(0, 4) };
+            void Is(bool overlaps, params ExactPoint3[] piece)
+            {
+                Assert.Equal(overlaps, ExactMeshBoolean.exact_overlap(part, piece));
+                Assert.Equal(overlaps, ExactMeshBoolean.exact_overlap(new[] { part[0], part[2], part[1] }, piece));
+                Assert.Equal(overlaps, ExactMeshBoolean.exact_overlap(piece, part));
+            }
+            Is(true, P(0, 0), P(4, 0), P(0, 4));
+            Is(true, P(1, 1), P(2, 1), P(1, 2));
+            Is(true, P(3, 0), P(8, 0), P(3, 5));
+            Is(false, P(4, 0), P(4, 4), P(0, 4));      // shares the long edge
+            Is(false, P(0, 0), P(0, 4), P(-4, 0));     // shares a short edge
+            Is(false, P(0, 0), P(4, 0), P(0, -4));
+            Is(false, P(4, 0), P(8, 0), P(4, 4));      // shares a corner
+            Is(false, P(5, 5), P(9, 5), P(5, 9));
         }
 
         [Theory]

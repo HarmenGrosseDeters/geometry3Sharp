@@ -43,14 +43,10 @@ namespace g3
             var cover = new SourceCover { Pieces = pieces, Source = source, Flipped = flipped };
             if (simplify == null)
                 return cover;
-            var first = new Dictionary<Index3i, int>(pieces.Count);
-            var same = new int[pieces.Count];
-            for (int i = pieces.Count - 1; i >= 0; --i) {
-                Index3i key = from_smallest(pieces[i]);
-                int next;
-                same[i] = first.TryGetValue(key, out next) ? next : -1;
-                first[key] = i;
-            }
+            // (of coincident pieces the classification keeps one, so three points in this turn name one piece)
+            var named = new Dictionary<Index3i, int>(pieces.Count);
+            for (int i = 0; i < pieces.Count; ++i)
+                named[from_smallest(pieces[i])] = i;
             cover.Start = new int[triangles.Count + 1];
             cover.Covered = new List<int>(triangles.Count);
             TriangleBoxTree tree = null;
@@ -60,9 +56,8 @@ namespace g3
                 cover.Start[t] = cover.Covered.Count;
                 Index3i f = triangles[t];
                 int p;
-                if (first.TryGetValue(from_smallest(f), out p)) {
-                    for (; p >= 0; p = same[p])
-                        cover.Covered.Add(p);
+                if (named.TryGetValue(from_smallest(f), out p)) {
+                    cover.Covered.Add(p);
                     continue;
                 }
                 if (tree == null) {
@@ -129,7 +124,7 @@ namespace g3
         }
 
         // the same for triangles with a corner that is no point of the arrangement (the midpoint of a split edge), in one plane
-        static bool exact_overlap(ExactPoint3[] a, ExactPoint3[] b)
+        internal static bool exact_overlap(ExactPoint3[] a, ExactPoint3[] b)
         {
             for (int drop = 0; drop < 3; ++drop) {
                 int sa = exact_orient(drop, a[0], a[1], a[2]);
