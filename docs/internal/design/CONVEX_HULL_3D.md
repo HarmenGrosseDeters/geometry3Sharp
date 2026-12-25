@@ -20,7 +20,7 @@ rather than maintaining separate hulls.
 
 ## 2. Public API Summary
 
-All types live in namespace `g3` (`comp_geom/ConvexHull3.cs` and `comp_geom/ConvexHull3.ExactGrid.cs`).
+All types live in namespace `g3` (`comp_geom/ConvexHull3.cs`, which lists its parts, and `comp_geom/ConvexHull3.ExactGrid.cs`).
 
 | Member | Purpose |
 |---|---|

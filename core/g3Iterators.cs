@@ -126,7 +126,7 @@ namespace g3
             get { return range.a + index; }
             set { throw new NotImplementedException(); }
         }
-        public int Count { get { return range.Length+1; } }
+        public int Count { get { return range.b < range.a ? 0 : range.Length+1; } }
         public bool IsReadOnly { get { return true; } }
 
         public void Add(int item) { throw new NotImplementedException(); }
@@ -138,7 +138,11 @@ namespace g3
         // could be implemented...
         public bool Contains(int item) { return range.Contains(item); }
         public int IndexOf(int item) { throw new NotImplementedException(); }
-        public void CopyTo(int[] array, int arrayIndex) { throw new NotImplementedException(); }
+        // (LINQ's ToArray and ToList of a list call it)
+        public void CopyTo(int[] array, int arrayIndex) {
+            foreach (int i in range)
+                array[arrayIndex++] = i;
+        }
 
         public IEnumerator<int> GetEnumerator() {
             return range.GetEnumerator();

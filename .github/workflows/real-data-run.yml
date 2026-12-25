@@ -1,0 +1,180 @@
+name: Real-data run (test class or benchmark)
+
+# One benchmark project or test class from a chosen commit on one runner, on a seeded sample of USGS 3DEP elevation windows and
+# Thingi10K meshes (tools/real_sample.py). Manual only (workflow_dispatch). The data is fetched into the runner's temporary folder,
+# deleted at the end and never committed or uploaded. GitHub-hosted runner, read-only token, no secrets.
+#
+# What the code under test has to do:
+#   bench: benchmarks/<target>/<target>.csproj, run as  dotnet run -- <args...> <data folder>
+#   test:  the class <target> of tests/geometry3Sharp.Tests (net10.0), which finds the data folder in G3_REAL_DATA
+#   both:  run a case with a known result first and print "CANARY PASS" for it; end with "REAL-DATA SUMMARY: cases=N passed=N",
+#          N = usgs + thingi; a case that was not run or not read is not a pass. Print names, counts and times only: no geometry
+#          (the job log and the uploaded run.log are the output).
+on:
+  workflow_dispatch:
+    inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      full_reason:
+        description: 'Required above 8 cases: why a pilot cannot settle the question. docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
+      ref:
+        description: 'Full 40-character commit SHA of the library and of the test or benchmark'
+        required: true
+      kind:
+        description: 'What to run'
+        type: choice
+        options: [bench, test]
+        default: bench
+      target:
+        description: 'Folder name under benchmarks/ (bench) or test class name (test)'
+        required: true
+      args:
+        description: 'bench only: arguments before the data folder, separated by spaces (letters, digits, _ . / = , : + -)'
+        default: ''
+      usgs:
+        description: 'Elevation windows (0 to 100)'
+        default: '5'
+      thingi:
+        description: 'Thingi10K meshes (0 to 100)'
+        default: '0'
+      seed:
+        description: 'Seed of the sample'
+        default: '1'
+      window:
+        description: 'Elevation window, nodes per side (2 to 512)'
+        default: '80'
+      max_tris:
+        description: 'Largest Thingi10K mesh (triangles)'
+        default: '100000'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # the queue check of the dispatch guard
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (inputs, question, pilot first, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: real-data-run
+          G_QUESTION: ${{ inputs.question }}
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+          KIND: ${{ inputs.kind }}
+          TARGET: ${{ inputs.target }}
+          ARGS: ${{ inputs.args }}
+          USGS: ${{ inputs.usgs }}
+          THINGI: ${{ inputs.thingi }}
+          SEED: ${{ inputs.seed }}
+          WINDOW: ${{ inputs.window }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+        run: |
+          [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "ref must be a full commit id"; exit 1; }
+          [[ "$KIND" =~ ^(bench|test)$ ]] || { echo "kind must be bench or test"; exit 1; }
+          [[ "$TARGET" =~ ^[A-Za-z][A-Za-z0-9_-]{0,60}$ ]] || { echo "target must be a folder or class name"; exit 1; }
+          [[ "$ARGS" =~ ^[A-Za-z0-9_./=,:+\ -]*$ && "$ARGS" != *..* ]] || { echo "args has a character that is not allowed"; exit 1; }
+          [[ "$USGS" =~ ^([0-9]|[1-9][0-9]|100)$ ]] || { echo "usgs must be 0 to 100"; exit 1; }
+          [[ "$THINGI" =~ ^([0-9]|[1-9][0-9]|100)$ ]] || { echo "thingi must be 0 to 100"; exit 1; }
+          [[ "$SEED" =~ ^[0-9]{1,9}$ && "$WINDOW" =~ ^[0-9]{1,3}$ && "$MAX_TRIS" =~ ^[0-9]{3,7}$ ]] || { echo "seed, window or max_tris is not a number in range"; exit 1; }
+          export G_MODELS=$((USGS + THINGI))
+          [ "$G_MODELS" -ge 1 ] || { echo "no case asked for"; exit 1; }
+          python3 -I guard/tools/dispatch_guard.py
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      KIND: ${{ inputs.kind }}
+      TARGET: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            tools/real_sample.py
+            benchmarks/BooleanComparison/data/thingi_pairs.py
+          sparse-checkout-cone-mode: false
+          path: harness
+          persist-credentials: false
+      # outside the checkout: the library project compiles every .cs file below the root
+      - name: Move the sampler out of the checkout
+        run: mv harness "$RUNNER_TEMP/harness"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: |
+          git rev-parse HEAD; nproc; dotnet --version
+          if [ "$KIND" = bench ]; then dotnet build "benchmarks/$TARGET" -c Release
+          else dotnet build tests/geometry3Sharp.Tests -c Release -f net10.0; fi
+      - name: Fetch the sample (outside the repository, never committed)
+        env:
+          USGS: ${{ inputs.usgs }}
+          THINGI: ${{ inputs.thingi }}
+          SEED: ${{ inputs.seed }}
+          WINDOW: ${{ inputs.window }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+        run: |
+          set -o pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet Pillow==12.3.0
+          "$RUNNER_TEMP/venv/bin/python" -I "$RUNNER_TEMP/harness/tools/real_sample.py" --out "$RUNNER_TEMP/data" \
+            --usgs "$USGS" --thingi "$THINGI" --seed "$SEED" --window "$WINDOW" --max-tris "$MAX_TRIS" | tee sample.log
+      - name: Run
+        env:
+          ARGS: ${{ inputs.args }}
+          USGS: ${{ inputs.usgs }}
+          THINGI: ${{ inputs.thingi }}
+        run: |
+          set -o pipefail
+          data="$RUNNER_TEMP/data"
+          { echo "commit $(git rev-parse HEAD)"; echo "$KIND $TARGET"; } | tee run.log
+          if [ "$KIND" = bench ]; then
+            read -r -a extra <<< "$ARGS"
+            dotnet run --project "benchmarks/$TARGET" -c Release --no-build -- "${extra[@]}" "$data" 2>&1 | sed -u "s|$data|<data>|g" | tee -a run.log
+          else
+            G3_REAL_DATA="$data" dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --no-build \
+              --filter "FullyQualifiedName~.$TARGET." --logger "console;verbosity=detailed" 2>&1 | sed -u "s|$data|<data>|g" | tee -a run.log
+          fi
+          # a program that prints a failure and exits with 0 must not pass
+          if grep -F "CANARY FAIL" run.log > /dev/null || ! grep -E "CANARY PASS([^A-Za-z]|\$)" run.log > /dev/null; then echo "the canary did not pass or did not run"; exit 1; fi
+          n=$((USGS + THINGI))
+          summary=$(grep -oE "REAL-DATA SUMMARY:.*" run.log | sort -u)
+          [[ "$summary" != *$'\n'* && "$summary" =~ ^REAL-DATA\ SUMMARY:\ cases=$n\ passed=$n([[:space:]]|$) ]] || { echo "not all $n cases passed, or summaries that differ"; exit 1; }
+      - name: Delete the data
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/data" "$RUNNER_TEMP/data_meta"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-data-log
+          path: |
+            sample.log
+            run.log
