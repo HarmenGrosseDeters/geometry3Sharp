@@ -48,7 +48,8 @@ namespace gs
     ///
     /// Input: a closed, consistently outward oriented mesh without self-intersections (the sign of sd comes from the exact
     /// ray-crossing parity of DMeshAABBTree3.IsInside, which is only meaningful for such meshes; repair others first, eg with
-    /// MeshRobustRepair, or wrap them with MeshAlphaWrap). Open meshes (NotClosed) and inside-out ones (negative volume,
+    /// MeshRobustRepair, or wrap them with MeshAlphaWrap). A closed mesh with some triangles wound the other way is offset as
+    /// a copy wound outward (#3930; the caller's mesh is not changed). Open meshes (NotClosed) and inside-out ones (negative volume,
     /// InsideOut) are refused, and so is an input whose winding number is outside {0, 1} somewhere (Status InvalidInput, #1832: it
     /// overlaps itself or nests a shell in one of the same orientation; the parity sign would make a cavity there). Self-intersections
     /// that are only contacts (touching parts) are accepted.
@@ -521,10 +522,21 @@ namespace gs
             if (recentred)
                 foreach (int v in mesh.VertexIndices())
                     mesh.SetVertex(v, mesh.GetVertex(v) - refPt);
-            double tol = (BandTolerance > 0) ? BandTolerance * s : 0.5 * h;
+            double tol = (BandTolerance > 0) ? Math.Min(BandTolerance * s, double.MaxValue) : 0.5 * h;
             UsedCellSize = h * sInv;
-            if (MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x < 0)
-                return fail(Status.InsideOut);
+            if (ExactMeshBoolean.IsWindingClosed(mesh)) {
+                // (measured from the box centre: from the origin the terms of a thin part cancel to 0 and an inside-out one passed)
+                Vector3d centre = mesh.CachedBounds.Center;
+                if (MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), v => mesh.GetVertex(v) - centre).x < 0)
+                    return fail(Status.InsideOut);
+            } else {
+                // some triangles are wound the other way: from here on the mesh wound outward. Refused as inside out only where its volume from the origin is negative
+                // (the test such a mesh always had) and most of its area was turned
+                DMesh3 wound = wound_outward(mesh, new DMeshAABBTree3(mesh, true));
+                if (MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x < 0 && mostly_turned(mesh, wound))
+                    return fail(Status.InsideOut);
+                mesh = wound;
+            }
             // #1832: the sign of the field is the ray parity of the input, which is the solid only where its winding number is 0 or 1
             // (an input that overlaps itself, or one shell nested in another of the same orientation, gets a cavity there)
             if (CancelF()) return fail(Status.Cancelled);
@@ -844,7 +856,7 @@ namespace gs
                 NonManifoldTriangles = nonManifold;
                 SelfIntersectionFree = selfFree;
             } while (retry);
-            tol = (BandTolerance > 0) ? BandTolerance * s : 0.5 * h;
+            tol = (BandTolerance > 0) ? Math.Min(BandTolerance * s, double.MaxValue) : 0.5 * h;
 
             // the band certificate, on the scaled copy
             int unc;
@@ -1189,7 +1201,7 @@ namespace gs
             if (!closed_and_finite(input)) { uncertifiedTriangles = surface.TriangleCount; return false; }
             var tree = new DMeshAABBTree3(input, true);
             deviation = band_deviation(input, tree, surface, distance, tolerance, maxDepth, parallel, out uncertifiedTriangles);
-            return deviation <= tolerance;
+            return deviation <= tolerance && !double.IsInfinity(deviation);      // (no bound: not within an infinite tolerance either)
         }
 
         // Range guards for the hardware-double certified fast paths in CertifyBand (MO-1..MO-4 in bounds.py)
@@ -1809,6 +1821,70 @@ namespace gs
         {
             long bits = BitConverter.DoubleToInt64Bits(x);
             return (int)((bits >> 52) & 0x7FF) - 1023;
+        }
+
+        // The check for missing surface steps along the triangle normals, so they have to point out of the solid. The distance and its side (ray parity) do not use the
+        // winding, so a closed input with some triangles wound the other way was accepted as it was: the check looked for their part of the offset surface on the wrong
+        // side and reported a lost plate as complete and certified (#3930). Such an input is offset as this copy (same ids): each edge-connected piece wound alike and
+        // turned by the parity beside its largest triangles. Consistently wound input is returned as it is.
+        internal static DMesh3 wound_outward(DMesh3 input, DMeshAABBTree3 tree)
+        {
+            if (ExactMeshBoolean.IsWindingClosed(input)) return input;
+            var mesh = new DMesh3(input, false, MeshComponents.None);
+            var seen = new bool[mesh.MaxTriangleID];
+            var piece = new List<int>();
+            foreach (int first in mesh.TriangleIndices()) {
+                if (seen[first]) continue;
+                piece.Clear(); piece.Add(first); seen[first] = true;
+                for (int i = 0; i < piece.Count; ++i) {
+                    int t = piece[i];
+                    Index3i edges = mesh.GetTriEdges(t);
+                    for (int j = 0; j < 3; ++j) {
+                        Index2i et = mesh.GetEdgeT(edges[j]), ev = mesh.GetEdgeV(edges[j]);
+                        int other = et.a == t ? et.b : et.a;
+                        if (other == DMesh3.InvalidID || seen[other]) continue;
+                        // (the two triangles of an edge are wound alike if they run through it in opposite directions)
+                        Index3i mine = mesh.GetTriangle(t), theirs = mesh.GetTriangle(other);
+                        if ((IndexUtil.find_tri_ordered_edge(ev.a, ev.b, mine) >= 0) == (IndexUtil.find_tri_ordered_edge(ev.a, ev.b, theirs) >= 0))
+                            mesh.ReverseTriOrientation(other);
+                        seen[other] = true; piece.Add(other);
+                    }
+                }
+                if (faces_inward(mesh, tree, piece))
+                    foreach (int t in piece) mesh.ReverseTriOrientation(t);
+            }
+            return mesh;
+        }
+
+        const int SideVotes = 9;
+
+        // the parity on both sides of the largest triangles of a piece; a triangle with the same parity on both (it lies on another one) has no vote
+        static bool faces_inward(DMesh3 mesh, DMeshAABBTree3 tree, List<int> piece)
+        {
+            int inward = 0, votes = 0;
+            foreach (int t in piece.OrderByDescending(t => mesh.GetTriArea(t)).ThenBy(t => t)) {
+                Vector3d n = mesh.GetTriNormal(t), c = mesh.GetTriCentroid(t);
+                if (!(n.LengthSquared > 0.5)) continue;
+                bool ahead = tree.IsInside(c + SideStep * n), behind = tree.IsInside(c - SideStep * n);
+                if (ahead == behind) continue;
+                if (ahead) ++inward;
+                if (++votes == SideVotes) break;
+            }
+            return 2 * inward > votes;
+        }
+
+        const double SideStep = 1e-7;      // (in units of the scaled input, whose extent is in [1, 2))
+
+        // more than half of the area of mesh runs the other way in wound (the same mesh with some triangles reversed)
+        static bool mostly_turned(DMesh3 mesh, DMesh3 wound)
+        {
+            double turned = 0, all = 0;
+            foreach (int t in mesh.TriangleIndices()) {
+                double area = mesh.GetTriArea(t);
+                all += area;
+                if (mesh.GetTriNormal(t).Dot(wound.GetTriNormal(t)) < 0) turned += area;
+            }
+            return 2 * turned > all;
         }
 
         // #1832: true if the winding number of the closed, positively oriented mesh may be outside {0, 1} somewhere (then the
