@@ -88,13 +88,18 @@ namespace g3
         /// <summary>
         /// Remove the triangles enclosed by <see cref="TrimLine"/> and remesh the resulting boundary loop to conform to it.
         /// The cut is checked before <see cref="Mesh"/> is modified: if its border is not a single simple loop, or touches
-        /// an open border of the mesh, the result is false and <see cref="Mesh"/> is unchanged. The enclosed region is
+        /// an open border of the mesh, the result is false and <see cref="Mesh"/> is unchanged; the same holds
+        /// for a seed exactly on the curve. An open curve is closed from its last point to the first. The enclosed region is
         /// gone after a successful call, so a further call on the same object returns false.
         /// </summary>
 		public virtual bool Trim()
 		{
-            if (trimmed)
+            if (trimmed || TrimLine.VertexCount == 0)
                 return false;
+
+            DCurve3 curve = TrimLine;
+            if (curve.Closed == false)
+                curve = new DCurve3(TrimLine) { Closed = true };
 
             if ( Spatial == null ) {
                 Spatial = new DMeshAABBTree3(new DMesh3(Mesh, false, MeshComponents.None));
@@ -102,7 +107,9 @@ namespace g3
             }
 
             int seed = seed_pt.HasValue ? Spatial.FindNearestTriangle(seed_pt.Value) : seed_tri;
-            MeshFacesFromLoop loop = new MeshFacesFromLoop(Mesh, TrimLine, Spatial, seed, seed_pt);
+            MeshFacesFromLoop loop = new MeshFacesFromLoop(Mesh, curve, Spatial, seed, seed_pt);
+            if (loop.SeedHasSide == false)
+                return false;
 
             MeshFaceSelection selection = loop.ToSelection();
             selection.LocalOptimize(true, true);
@@ -137,12 +144,13 @@ namespace g3
             // moves the other vertices by less than their rounding error stands for 0.
             remesh.SmoothSpeedT = (SmoothingAlpha == 0) ? 1e-20 : SmoothingAlpha;
 
-            DCurveProjectionTarget curveTarget = new DCurveProjectionTarget(TrimLine);
+            DCurveProjectionTarget curveTarget = new DCurveProjectionTarget(curve);
             SequentialProjectionTarget multiTarget = new SequentialProjectionTarget(curveTarget, meshTarget);
 
             // Sharp edges and corners of the surface in the remeshed region keep their place, and so do the edges to the rest
             // of the mesh and open borders. Only the new border moves (constrained last: it overrides the others).
-            MeshConstraintUtil.PreserveBoundaryAndFeatures(remesh);
+            // (With the usual 30 degrees, the bumps of a rough surface count as sharp edges, and triangles between them fold.)
+            MeshConstraintUtil.PreserveBoundaryAndFeatures(remesh, 75);
             MeshConstraintUtil.FixSubmeshBoundaryEdges(remesh.Constraints, remesh.Region);
             foreach (int eid in remesh.Region.BaseBoundaryE) {
                 Index2i ev = remesh.Region.MapVerticesToSubmesh(Mesh.GetEdgeV(eid));

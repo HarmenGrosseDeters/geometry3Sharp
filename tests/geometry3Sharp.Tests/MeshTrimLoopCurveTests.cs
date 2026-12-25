@@ -133,6 +133,22 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
+        [InlineData(3, 0.26, 0.12, 275)]
+        [InlineData(4, 0.27, 0.37, 265)]
+        [InlineData(3, 0, 0.35, 182)]
+        public void FacesFromLoop_ChordsFarBelowACoarseSphere_OneSideIsSelected(int points, double turn, double z, int seed)
+        {
+            // the side is judged at points far from the curve, and the first one along the path is wrong here: most decide
+            DMesh3 m = Sphere(6);
+            double r = Math.Sqrt(1 - z * z);
+            var curve = new DCurve3(Enumerable.Range(0, points).Select(i => new Vector3d(r * Math.Cos(turn + 2 * Math.PI * i / points), r * Math.Sin(turn + 2 * Math.PI * i / points), z)), true);
+            var spatial = new DMeshAABBTree3(m, true);
+            var f = new MeshFacesFromLoop(m, curve, spatial, seed);
+            Assert.Contains(seed, f.PathTriangles);
+            Assert.NotEqual(f.InteriorTriangles.Contains(spatial.FindNearestTriangle(Vector3d.AxisZ)), f.InteriorTriangles.Contains(spatial.FindNearestTriangle(-Vector3d.AxisZ)));
+        }
+
+        [Theory]
         [InlineData(0.53, 1.21)]        // inside: the square goes
         [InlineData(0.57, 24 - 1.21)]   // outside: all but the square goes
         public void Trim_SeedPointOnACutTriangle_RemovesItsSide(double x, double removed)
@@ -143,6 +159,34 @@ namespace geometry3Sharp.Tests
             Assert.InRange(24 - Invariance.Area(m), removed - 0.06, removed + 0.06);
             AssertTrimmed(m, 1);
             Assert.InRange(BorderDistance(m, square), 0, 1e-9);
+        }
+
+        [Fact]
+        public void Trim_SeedExactlyOnTheCurve_IsRefused()
+        {
+            DMesh3 m = Grid(12), before = new DMesh3(m);
+            DCurve3 square = Square(0, 10, 6, 6, 8.0 / 3);
+            int[] on = m.TriangleIndices().Where(t => Math.Sqrt(square.DistanceSquared(m.GetTriCentroid(t))) < 1e-12).ToArray();
+            Assert.InRange(on.Length, 8, 40);
+            foreach (int seed in on) {
+                Assert.False(new MeshTrimLoop(m, square, seed).Trim());
+                Assert.Equal("", Invariance.Difference(before, m));
+            }
+            Assert.False(new MeshTrimLoop(m, square, new Vector3d(6 + 8.0 / 3, 6.1, 0)).Trim());
+            Assert.True(new MeshTrimLoop(m, square, new Vector3d(6 + 8.0 / 3 - 1e-9, 6.1, 0)).Trim());
+            Assert.InRange(Invariance.Area(m), 144 - 28.44 - 0.5, 144 - 28.44 + 0.5);
+        }
+
+        [Fact]
+        public void Trim_OpenCurve_IsClosed_EmptyCurveIsRefused()
+        {
+            DMesh3 m = Box(21), closed = Box(21);
+            DCurve3 curve = Polygon(1, 1, 0, 0.6, 0.6, -0.5, -0.6, -0.5), open = new DCurve3(curve) { Closed = false };
+            Assert.True(new MeshTrimLoop(closed, curve, new Vector3d(0.011, -0.126, 1)).Trim());
+            Assert.True(new MeshTrimLoop(m, open, new Vector3d(0.011, -0.126, 1)).Trim());
+            Assert.Equal("", Invariance.Difference(closed, m));
+            Assert.False(open.Closed);
+            Assert.False(new MeshTrimLoop(m, new DCurve3(), 0).Trim());
         }
 
         // ---- the path along the curve ----
@@ -233,7 +277,44 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Theory]
+        [InlineData(16, 0.04)]
+        [InlineData(30, 0.04)]
+        [InlineData(40, 0.03)]
+        public void Trim_RoughSurface_NoFoldedOrCollapsedTriangles(int edgeVertices, double amplitude)
+        {
+            // the bumps are no sharp edges that have to keep their place
+            for (int seed = 0; seed < 10; ++seed) {
+                DMesh3 m = Sphere(edgeVertices);
+                var random = new Random(seed);
+                foreach (int v in m.VertexIndices())
+                    m.SetVertex(v, m.GetVertex(v) * (1 + amplitude * (30.0 / edgeVertices) * (random.NextDouble() - 0.5)));
+                Assert.True(new MeshTrimLoop(m, Circle(0, 0, Math.Sqrt(0.75), 0.5, 48), Vector3d.AxisZ).Trim());
+                foreach (int t in m.TriangleIndices()) {
+                    Assert.True(m.GetTriNormal(t).Dot(m.GetTriCentroid(t)) > 0);
+                    Index3i tv = m.GetTriangle(t);
+                    Vector3d a = m.GetVertex(tv.a), b = m.GetVertex(tv.b), c = m.GetVertex(tv.c);
+                    double quality = 4 * Math.Sqrt(3) * m.GetTriArea(t) / (a.DistanceSquared(b) + b.DistanceSquared(c) + c.DistanceSquared(a));
+                    Assert.InRange(quality, 0.1, 1.001);
+                }
+            }
+        }
+
         // ---- no seed ----
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(4)]
+        [InlineData(8)]
+        public void FacesFromLoop_WithoutSeed_NarrowNeck_LargerOfTheTwoRooms(int start)
+        {
+            // the path fills the neck between the two rooms: three regions, and only the outside and the larger room are the sides
+            DMesh3 m = Grid(30);
+            double[] xy = { 4.3, 11.3, 9.3, 11.3, 9.3, 13.4, 13.3, 13.4, 13.3, 8.3, 25.3, 8.3, 25.3, 19.3, 13.3, 19.3, 13.3, 13.6, 9.3, 13.6, 9.3, 16.3, 4.3, 16.3 };
+            var f = new MeshFacesFromLoop(m, Polygon(0, 1, xy.Skip(2 * start).Concat(xy.Take(2 * start)).ToArray()), new DMeshAABBTree3(m, true));
+            Assert.All(f.InteriorTriangles, t => Assert.InRange(m.GetTriCentroid(t).x, 13.3, 25.3));
+            Assert.InRange(f.InteriorTriangles.Count, 170, 264);
+        }
 
         [Fact]
         public void FacesFromLoop_WithoutSeed_HolesBesideTheCurve_SmallerSide()

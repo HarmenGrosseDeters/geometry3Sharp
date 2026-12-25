@@ -23,6 +23,9 @@ namespace g3
         List<int> PathT;
         List<int> InteriorT;
 
+        // false if the seed lies on the curve itself: it belongs to neither side, and only the path is selected
+        internal bool SeedHasSide = true;
+
         public MeshFacesFromLoop(DMesh3 Mesh, DCurve3 SpaceCurve, ISpatial Spatial)
         {
             if (SpaceCurve == null)
@@ -42,7 +45,8 @@ namespace g3
 
         /// <summary>
         /// tSeed is a triangle on the enclosed side of the curve. If the curve crosses it, the side of its centroid is
-        /// taken; where a point inside the curve is known, use the constructor with a seed point.
+        /// taken; where a point inside the curve is known, use the constructor with a seed point. A seed exactly on the curve
+        /// has no side: only the path is selected.
         /// </summary>
         public MeshFacesFromLoop(DMesh3 Mesh, DCurve3 SpaceCurve, ISpatial Spatial, int tSeed)
             : this(Mesh, SpaceCurve, Spatial, tSeed, null)
@@ -192,8 +196,10 @@ namespace g3
             List<List<int>> result = new List<List<int>>();
             CurveSides sides = new CurveSides(Curve);
             int seedSide = Math.Sign(sides.Side(p, surface_normal(t)));
-            if (seedSide == 0)
+            if (seedSide == 0) {
+                SeedHasSide = false;
                 return result;
+            }
 
             HashSet<int> path = new HashSet<int>(PathT);
             foreach (List<int> ring in find_regions_beside_path()) {
@@ -261,7 +267,8 @@ namespace g3
                 tree = new DCurve3BoxTree(curve);
             }
 
-            // > 0: left of the curve, < 0: right of it, seen from the tip of the surface normal; 0: on the curve
+            // > 0: left of the curve, < 0: right of it, seen from the tip of the surface normal; 0: on the curve (up to
+            // rounding, where the sign would be arbitrary)
             public double Side(Vector3d p, Vector3d normal)
             {
                 if (curve == null)
@@ -271,6 +278,8 @@ namespace g3
                 tree.SquaredDistance(p, out i, out t);
                 Segment3d seg = curve.GetSegment(i);
                 Vector3d direction = seg.Direction, nearest = seg.PointAt(MathUtil.Clamp(t, -seg.Extent, seg.Extent));
+                if (p.Distance(nearest) <= 1e-14 * (p.Length + seg.Extent))
+                    return 0;
                 // nearest to a corner: the bisector of the two segments separates the sides, not one segment's line
                 int n = curve.VertexCount;
                 if (t <= -seg.Extent)
