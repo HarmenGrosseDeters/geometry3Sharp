@@ -696,7 +696,7 @@ namespace gs
             dc.SetRefinement(F, cells, fineCells, fine);
             dc.Generate();
             DMesh3 second = dc.Mesh;
-            if (CancelF()) return null;
+            if (CancelF() || second == null) return null;
             collapse_flat(second, 0);
             string reject = refined_reject_reason(dc, first, second, SelfIntersectionFree);
             if (reject != "") { RefineRejectReason = reject; return null; }
