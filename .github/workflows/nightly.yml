@@ -1,252 +1,108 @@
 name: Nightly
 
-# The tests tagged [Trait("Category", "Nightly")]: checks whose run is the check and takes more than 10 s (CLAUDE.md, "Test time";
-# docs/QA.md, "Test tiers"), e.g. the exact reference path of the 2D mesher oracle on its largest catalogue rows. They do not run in
-# PR or master CI (ci.yml excludes the category). Daily on master, and on demand. Started by the external dispatcher at 02:30 UTC
-# (workflow_dispatch; `alkis_only` is a custom run) and, as the fallback, by the cron line, which GitHub runs hours late: the guard job keeps it to one run a day.
+# TEMPORARY, this branch only, never merged: the save check of demos/RepairDesktop (PR 3785) on a Windows runner with NTFS.
+# It reuses a dispatchable workflow file, so that a manual run of this branch needs no change on master.
 on:
-  schedule:
-    - cron: '23 2 * * *'
   workflow_dispatch:
-    inputs:
-      force:
-        description: 'Run although a daily run of today already ran or is running (the schedule guard)'
-        type: boolean
-        default: false
-      alkis_only:
-        description: 'Run only the ALKIS job (to time it cold and warm)'
-        type: boolean
-        default: false
-      ref:
-        description: 'Full 40-character commit SHA to test (custom run; empty = the dispatched ref). Only with nightly_filter or wholesim_steps'
-        type: string
-        default: ''
-      nightly_filter:
-        description: 'Test filter for the Nightly job (custom run; empty = Category=Nightly). Example: FullyQualifiedName~LigniteWholeSim&Category=Nightly'
-        type: string
-        default: ''
-      wholesim_steps:
-        description: 'G3_WHOLESIM_STEPS for the lignite whole-simulation test (2 s steps; 43200 = 24 h; empty = the test default)'
-        type: string
-        default: ''
 
 permissions:
   contents: read
 
-env:
-  DOTNET_NOLOGO: true
-  DOTNET_CLI_TELEMETRY_OPTOUT: true
-
-concurrency:
-  group: nightly
-  cancel-in-progress: false
-
 jobs:
-  # Runs once a day although two things start it (docs/QA.md, "Scheduled runs"): the external dispatcher at a fixed time and the
-  # cron line as the fallback. Skips when an earlier plain daily run of today is under way or green (tools/schedule_guard.py).
-  guard:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      run: ${{ steps.guard.outputs.run }}
+  save-check:
+    runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: tools
-      - name: Schedule guard${{ github.event_name == 'workflow_dispatch' && (inputs.alkis_only || inputs.ref != '' || inputs.nightly_filter != '' || inputs.wholesim_steps != '') && ' [custom]' || '' }}
-        id: guard
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          RUN_ID: ${{ github.run_id }}
-          BRANCH: ${{ github.ref_name }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'master' }}
-          FORCE: ${{ inputs.force }}
-          CUSTOM: ${{ github.event_name == 'workflow_dispatch' && (inputs.alkis_only || inputs.ref != '' || inputs.nightly_filter != '' || inputs.wholesim_steps != '') }}
-        run: python3 tools/schedule_guard.py --workflow nightly.yml --event "$EVENT" --run-id "$RUN_ID" --branch "$BRANCH" --default-branch "$DEFAULT_BRANCH" --custom "$CUSTOM" --force "$FORCE"
-
-  nightly:
-    needs: guard
-    if: ${{ needs.guard.outputs.run == 'true' && !inputs.alkis_only }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 120   # the run takes about 63 min, the replay of failing seeds at most 20
-    permissions:
-      contents: read
-      issues: read         # the seeds of the open nightly issues, to replay them
-    env:
-      PLAIN: ${{ inputs.ref == '' && inputs.nightly_filter == '' && inputs.wholesim_steps == '' && github.ref == 'refs/heads/master' }}
-      NIGHTLY_REF: ${{ inputs.ref }}
-      NIGHTLY_FILTER: ${{ inputs.nightly_filter }}
-      WHOLESIM_STEPS: ${{ inputs.wholesim_steps }}
-    steps:
-      - name: Validate the custom inputs (they reach the shell only through env)
-        run: |
-          python3 -I - <<'PY'
-          import os, re
-          ref, flt, steps = os.environ["NIGHTLY_REF"], os.environ["NIGHTLY_FILTER"], os.environ["WHOLESIM_STEPS"]
-          if ref and not re.fullmatch(r"[0-9a-f]{40}", ref):
-              raise SystemExit("ref must be a full 40-character SHA")
-          if flt and not re.fullmatch(r"[A-Za-z0-9_.~=!&|()]+", flt):
-              raise SystemExit("nightly_filter: only letters, digits and _ . ~ = ! & | ( )")
-          if steps and not re.fullmatch(r"[0-9]{1,6}", steps):
-              raise SystemExit("wholesim_steps: a number up to 999999")
-          PY
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
+          ref: f72617fd994461e889464d438ebb859a1dd8622d
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Log the checked-out commit
-        run: echo "commit=$(git rev-parse HEAD) filter=${NIGHTLY_FILTER:-Category=Nightly} wholesim_steps=${WHOLESIM_STEPS:-default}" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Test (net10.0, Category=Nightly)
-        id: test
-        timeout-minutes: 90   # a hung run fails the step, so the steps below still report it
-        shell: bash
+      - name: Save check through a junction and a subst drive
+        shell: pwsh
         run: |
-          set -o pipefail
-          export G3_WHOLESIM_STEPS="$WHOLESIM_STEPS"
-          dotnet test tests/geometry3Sharp.Tests -c Release --filter "${NIGHTLY_FILTER:-Category=Nightly}" --logger "trx;LogFileName=nightly.trx" --logger "console;verbosity=normal" --results-directory test-results 2>&1 | tee nightly-console.txt
-          if [ -n "$NIGHTLY_FILTER" ]; then
-            # a custom filter that matches nothing must not pass
-            n=$(grep -oE 'Total( tests)?: *[0-9]+' nightly-console.txt | grep -oE '[0-9]+$' | tail -1)
-            test "${n:-0}" -ge 1 || { echo "the filter matched ${n:-0} tests"; exit 1; }
-          fi
-      - name: Durations
-        if: always()
-        run: python3 tools/trx_durations.py test-results/nightly.trx --top 30 --summary "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: nightly-results
-          path: test-results/
-      # Issues for new failures (docs/qa/ci-and-gates.md, "Nightly failures"): a failing seed is filed only when it fails again, and an
-      # open issue whose seeds pass again is closed. Only for the plain daily run on master.
-      - name: Failures of the run and the seeds of the open issues
-        if: always() && env.PLAIN == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          STEP: ${{ steps.test.outcome }}
-        run: |
-          python3 -I tools/nightly_issues.py collect test-results/nightly.trx nightly-failures.json "$STEP"
-          python3 -I tools/nightly_issues.py known nightly-known.json
-      - name: Replay the seeds
-        if: always() && env.PLAIN == 'true'
-        timeout-minutes: 20
-        run: python3 -I tools/nightly_issues.py replay nightly-failures.json nightly-known.json nightly-replay.json
-      - uses: actions/upload-artifact@v4
-        if: always() && env.PLAIN == 'true'
-        with:
-          name: nightly-issues
-          path: nightly-replay.json
+          $ErrorActionPreference = 'Continue'
+          $root = "$env:RUNNER_TEMP/repairapp"; $models = "$root/models"; $src = "$env:GITHUB_WORKSPACE"
+          New-Item -ItemType Directory -Force $models | Out-Null
+          $vol = [IO.Path]::GetPathRoot($root)
+          Write-Host "file system of ${vol}: $((New-Object IO.DriveInfo $vol).DriveFormat)"
+          function Write-Obj($path, $v, $t) {
+            $c = [Globalization.CultureInfo]::InvariantCulture
+            $l = New-Object System.Collections.Generic.List[string]
+            foreach ($p in $v) { $l.Add([string]::Format($c, 'v {0:R} {1:R} {2:R}', $p[0], $p[1], $p[2])) }
+            foreach ($f in $t) { $l.Add("f $($f[0]+1) $($f[1]+1) $($f[2]+1)") }
+            [IO.File]::WriteAllLines($path, $l)
+          }
+          function Add-Box($v, $t, [double]$x, [double]$y, [double]$z, [double]$s) {
+            $b = $v.Count
+            foreach ($k in 0..7) { $v.Add([double[]]@(($x + $s * ($k -band 1)), ($y + $s * (($k -shr 1) -band 1)), ($z + $s * (($k -shr 2) -band 1)))) }
+            foreach ($q in @(@(0,2,3,1), @(4,5,7,6), @(0,1,5,4), @(2,6,7,3), @(0,4,6,2), @(1,3,7,5))) {
+              $t.Add([int[]]@(($b+$q[0]), ($b+$q[1]), ($b+$q[2]))); $t.Add([int[]]@(($b+$q[0]), ($b+$q[2]), ($b+$q[3])))
+            }
+          }
+          # 1 good: a closed ring
+          $v = New-Object 'System.Collections.Generic.List[double[]]'; $t = New-Object 'System.Collections.Generic.List[int[]]'
+          $n = 48; $m = 24
+          for ($i = 0; $i -lt $n; $i++) { for ($j = 0; $j -lt $m; $j++) {
+            $a = 2 * [Math]::PI * $i / $n; $b = 2 * [Math]::PI * $j / $m; $r = 20 + 7 * [Math]::Cos($b)
+            $v.Add([double[]]@(($r * [Math]::Cos($a)), ($r * [Math]::Sin($a)), (7 * [Math]::Sin($b))))
+          } }
+          for ($i = 0; $i -lt $n; $i++) { for ($j = 0; $j -lt $m; $j++) {
+            $p = $i * $m + $j; $q = (($i+1) % $n) * $m + $j; $r2 = (($i+1) % $n) * $m + (($j+1) % $m); $s = $i * $m + (($j+1) % $m)
+            $t.Add([int[]]@($p, $q, $r2)); $t.Add([int[]]@($p, $r2, $s))
+          } }
+          Write-Obj "$models/1-good.obj" $v $t
 
-  report:
-    needs: [guard, nightly]
-    if: ${{ always() && needs.guard.outputs.run == 'true' && (needs.nightly.result == 'success' || needs.nightly.result == 'failure') && inputs.ref == '' && inputs.nightly_filter == '' && inputs.wholesim_steps == '' && github.ref == 'refs/heads/master' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      issues: write        # one issue per class of failure; nothing else is written
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: tools
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: nightly-issues
-      - name: Open, update or close the issues
-        env:
-          GH_TOKEN: ${{ github.token }}
-          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 -I tools/nightly_issues.py report nightly-replay.json "$GITHUB_SHA" "$URL"
+          dotnet build "$src/demos/RepairDesktop/src/RepairDesktop.Cli" -c Release -v q -nologo -clp:ErrorsOnly
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $cli = "$src/demos/RepairDesktop/src/RepairDesktop.Cli/bin/Release/net10.0/RepairDesktop.Cli.dll"
+          # automatic check, only Windows can show it: saving over the opened file through a junction or a subst drive must be refused.
+          # Works on a copy of a model in its own new folder.
+          $chk = "$root/save-check/$(Get-Date -Format 'MMdd-HHmmss')"; $real = "$chk/real"; $alias = "$chk/alias"
+          $drive = $null; $junction = $false; $results = @()
+          try {
+            New-Item -ItemType Directory -Force $real | Out-Null
+            New-Item -ItemType Junction -Path $alias -Target (Resolve-Path $real).ProviderPath -ErrorAction Stop | Out-Null
+            $junction = $true
+            foreach ($letter in 'Z', 'Y', 'X', 'W', 'V', 'U', 'T', 'S', 'R') {
+              if (-not (Test-Path "${letter}:/")) {
+                subst "${letter}:" (Resolve-Path $real).ProviderPath
+                if ($LASTEXITCODE -eq 0) { $drive = "${letter}:"; break }
+              }
+            }
+            if (-not $drive) { throw 'no free drive letter for subst' }
+            $null = dotnet $cli "$models/1-good.obj" --save-3mf "$real/copy.3mf" --allow-marked 2>&1
+            if (-not (Test-Path "$real/copy.3mf")) { throw 'the copy to test with could not be saved' }
+            # control: saving to a new name through both must work, else a refusal below would prove nothing
+            foreach ($to in "$alias/new-by-junction.3mf", "$drive/new-by-subst.3mf") {
+              $null = dotnet $cli "$real/copy.3mf" --save-3mf $to --allow-marked 2>&1
+              if ($LASTEXITCODE -ne 0 -or -not (Test-Path $to)) { throw 'the control save to a new name failed' }
+            }
+            $cases = @(
+              @('junction: opened directly, saved through the junction', "$real/copy.3mf", "$alias/copy.3mf"),
+              @('junction: opened through the junction, saved directly', "$alias/copy.3mf", "$real/copy.3mf"),
+              @('subst: opened directly, saved through the drive', "$real/copy.3mf", "$drive/copy.3mf"),
+              @('subst: opened through the drive, saved directly', "$drive/copy.3mf", "$real/copy.3mf"))
+            foreach ($c in $cases) {
+              $file = Get-Item "$real/copy.3mf"
+              $file.LastWriteTimeUtc = [datetime]'2000-01-01'
+              $hash = (Get-FileHash "$real/copy.3mf").Hash
+              $out = (dotnet $cli $c[1] --save-3mf $c[2] --allow-marked --overwrite 2>&1 | ForEach-Object { "$_" }) -join "`n"
+              $code = $LASTEXITCODE
+              $same = (Test-Path "$real/copy.3mf") -and (Get-Item "$real/copy.3mf").LastWriteTimeUtc.Year -eq 2000 -and (Get-FileHash "$real/copy.3mf").Hash -eq $hash
+              $ok = $code -ne 0 -and $out -match 'Save failed' -and $same
+              $results += "$(if ($ok) { 'passed' } else { 'FAILED' })  $($c[0])"
+              if (-not $ok) { $results += "        exit $code, file unchanged: $same"; $results += $out }
+            }
+          } catch {
+            $results += "FAILED  the check could not run: $_"
+          } finally {
+            if ($drive) { subst $drive /D }
+            # removes the junction only, never what it points to
+            if ($junction) { [IO.Directory]::Delete((Join-Path (Resolve-Path $chk).ProviderPath 'alias'), $false) }
+          }
+          Write-Host ''; Write-Host '--- save check ---'; $results | ForEach-Object { Write-Host $_ }; Write-Host ''
 
-  # Random Boolean scenes with a new seed each night (benchmarks/BooleanBreeder, #3569). A report only: a find is a warning with its
-  # recipe in the log, not a failure. The job fails only when its canary does (a scene with a known result) or the tool breaks.
-  boolean-random:
-    needs: guard
-    if: ${{ needs.guard.outputs.run == 'true' && !inputs.alkis_only && inputs.ref == '' && inputs.nightly_filter == '' && inputs.wholesim_steps == '' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - name: Build
-        run: dotnet build benchmarks/BooleanBreeder -c Release
-      - name: Random scenes (10 CPU minutes)
-        shell: bash
-        env:
-          DOTNET_PROCESSOR_COUNT: 1
-        run: |
-          set -o pipefail
-          echo "commit=$(git rev-parse HEAD) seed=$GITHUB_RUN_NUMBER" | tee -a "$GITHUB_STEP_SUMMARY"
-          dotnet benchmarks/BooleanBreeder/bin/Release/net10.0/BooleanBreeder.dll nightly "$GITHUB_RUN_NUMBER" 600 boolean-random.log | tee nightly.txt
-          { echo '```'; cat nightly.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: boolean-random
-          path: boolean-random.log
-          if-no-files-found: ignore
-
-  # Real cadastral tiles (ALKIS, Geobasis NRW, dl-de/zero-2-0), fetched at run time; nothing is committed. A fixed subset of the sample
-  # of benchmarks/Meshing2Benchmark/corpus/alkis_sample.py (the first tile of each of the 10 strata): mesher and oracle on every
-  # input, every run VALID except the findings listed in alkis_known.json (a ratchet). The prepared inputs (about 2 MB) are cached,
-  # keyed by the preparation version and the host's listing of the six districts; a cold run downloads about 1 GB of district archives.
-  alkis:
-    needs: guard
-    if: ${{ needs.guard.outputs.run == 'true' && inputs.ref == '' && inputs.nightly_filter == '' && inputs.wholesim_steps == '' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      ALKIS_DIR: ${{ github.workspace }}/alkis-data
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - name: Cache key (preparation version and the host's listing)
-        id: key
-        run: |
-          mkdir -p "$ALKIS_DIR/zips"
-          echo "key=$(python3 benchmarks/Meshing2Benchmark/corpus/alkis_sample.py --cache-key --first 1 --cache "$ALKIS_DIR/zips")" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
-        id: cache
-        with:
-          path: ${{ env.ALKIS_DIR }}/sample
-          key: ${{ steps.key.outputs.key }}
-      - name: Fetch and prepare the tiles (cache miss)
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: python3 benchmarks/Meshing2Benchmark/corpus/alkis_sample.py --draw --first 1 --cache "$ALKIS_DIR/zips" --out "$ALKIS_DIR/sample"
-      # saved right after the preparation, not at the end of the job: a night with a finding (the job fails) still fills the cache
-      - uses: actions/cache/save@v4
-        if: steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: ${{ env.ALKIS_DIR }}/sample
-          key: ${{ steps.key.outputs.key }}
-      - name: Build the benchmark
-        run: dotnet build benchmarks/Meshing2Benchmark -c Release -f net10.0
-      - name: Mesh and judge
-        run: |
-          rm -f "$ALKIS_DIR/sample/results.jsonl"
-          python3 benchmarks/Meshing2Benchmark/corpus/alkis_run.py --sample "$ALKIS_DIR/sample" --known benchmarks/Meshing2Benchmark/corpus/alkis_known.json --expect-runs 50 --timeout 300
-      - name: Table
-        if: ${{ always() && hashFiles('alkis-data/sample/results.jsonl') != '' }}
-        run: |
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          python3 benchmarks/Meshing2Benchmark/corpus/alkis_run.py --sample "$ALKIS_DIR/sample" --summary >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: alkis-results
-          path: ${{ env.ALKIS_DIR }}/sample/results.jsonl
+          if ($results.Count -ne 4 -or ($results | Where-Object { $_ -notlike 'passed*' })) { exit 1 }
+          exit 0
