@@ -241,14 +241,13 @@ namespace geometry3Sharp.Tests
         public void FinerCellThatLacksSurface_DoesNotReplaceACompleteResult()
         {
             DMesh3 m = BallAndPlate();
-            MeshOffset off = RunPlate(m, -0.3, 8000, false), on = RunPlate(m, -0.3, 8000, true), serial = RunPlate(m, -0.3, 8000, true, false);
+            MeshOffset off = RunPlate(m, -0.3, 8000, false), on = RunPlate(m, -0.3, 8000, true);
             Assert.True(off.SurfaceComplete);
             Assert.False(off.BandCertified);
             Assert.True(on.FinerCellTried);
             Assert.False(on.FinerCellUsed);
             Assert.True(on.SurfaceComplete);
             Assert.Equal("", Invariance.Difference(off.Result, on.Result));
-            Assert.Equal("", Invariance.Difference(on.Result, serial.Result));
         }
 
         [Fact]
@@ -276,6 +275,7 @@ namespace geometry3Sharp.Tests
             Assert.False(on.BandCertified);
             Assert.True(on.MissingBound <= off.MissingBound);
             Assert.True(on.BandDeviation <= 0.015);
+            Assert.Equal("", Invariance.Difference(on.Result, RunPlate(m, -0.3, 2000, true, false).Result));
         }
 
         [Fact]
