@@ -25,7 +25,7 @@ namespace gs
         // the box of each face in the quadtree (as of its last qt_update)
         readonly List<AxisAlignedBox2d> fBox = new List<AxisAlignedBox2d>();
         readonly List<bool> fDomain = new List<bool>(), fAlive = new List<bool>();
-        // several toes: the open toes whose slope does not reach the face (it lies beyond that toe's own end limits), as
+        // several toes: those whose slope does not reach the face (it lies beyond the toe or its own end limits), as
         // an index into excluded; 0: every toe reaches it
         readonly List<int> fClip = new List<int>();
         readonly List<HashSet<int>> excluded = new List<HashSet<int>>() { new HashSet<int>() };
@@ -307,19 +307,14 @@ namespace gs
                 int n = p.Count;
                 Vector2d u0 = (p[1].xy - p[0].xy).Normalized, u1 = (p[n - 1].xy - p[n - 2].xy).Normalized;
                 Func<Vector2d, Vector2d> normal = (u) => domainSign[t] > 0 ? new Vector2d(-u.y, u.x) : new Vector2d(u.y, -u.x);
-                int l0, l1;
+                int l0, l1, ahead0, ahead1;
                 Vector2d n0 = normal(u0), n1 = normal(u1);
-                int b0 = add_ray(p[0].xy, n0, u0, 4 * S, t, 0, out l0);
-                int b1 = add_ray(p[n - 1].xy, n1, -u1, 4 * S, t, n - 2, out l1);
+                int b0 = add_ray(p[0].xy, n0, u0, 4 * S, t, 0, out l0, out ahead0);
+                int b1 = add_ray(p[n - 1].xy, n1, -u1, 4 * S, t, n - 2, out l1, out ahead1);
                 // each ray ends where it first meets a toe or the other ray (normals that converge on the slope side)
                 trim_ray(b0, p[0].xy, n0, first_hit(p[0].xy, n0, p[n - 1].xy, n1, toes, closed));
-                if (toes.Count > 1) {
-                    // (where each limit ends if this toe were alone: what bounds its slope)
-                    var self = new List<List<Vector3d>>() { p };
-                    var open = new List<bool>() { false };
-                    limits.Add(new OwnLimit { Toe = t, Bar = b0, Line = l0, U0 = p[0].xy, N = n0, Stop = first_hit(p[0].xy, n0, p[n - 1].xy, n1, self, open) });
-                    limits.Add(new OwnLimit { Toe = t, Bar = b1, Line = l1, U0 = p[n - 1].xy, N = n1, Stop = first_hit(p[n - 1].xy, n1, p[0].xy, n0, self, open) });
-                }
+                limits.Add(new OwnLimit { Toe = t, Bar = b0, Line = l0, Ahead = ahead0 });
+                limits.Add(new OwnLimit { Toe = t, Bar = b1, Line = l1, Ahead = ahead1 });
                 trim_ray(b1, p[n - 1].xy, n1, first_hit(p[n - 1].xy, n1, p[0].xy, n0, toes, closed));
             }
 
@@ -360,32 +355,27 @@ namespace gs
             }
             if (toes.Count > 1)
                 for (int t = 0; t < toes.Count; ++t)
-                    if (closed[t] == false) clip_to_own_limits(t, limits);
+                    clip_to_own_limits(t, limits);
             return true;
         }
 
         struct OwnLimit
         {
-            public int Toe, Bar, Line;
-            public Vector2d U0, N;
-            public double Stop;
+            public int Toe, Bar, Line, Ahead;
         }
 
-        // open toe t's slope reaches the faces connected to its slope side without crossing the toe or its own end limits
-        // (other toes do not move those limits). The others are marked, and where such a face meets one the slope does
-        // reach, the edge becomes part of the limit: the surface may step there
+        // toe t's slope reaches the faces connected to its slope side without crossing the toe or, if it is open, its own end
+        // limits (other toes do not move those). The others are marked, and where such a face meets one the slope does
+        // reach, the edge becomes part of the limit: the surface may step there. (An end limit is the whole ray here, also
+        // past the toe itself: what lies on both sides there is next to the toe, so both are reached)
         void clip_to_own_limits(int t, List<OwnLimit> limits)
         {
             var own = limits.Where(l => l.Toe == t).ToList();
             Func<int, int> limit_at = (h) => {
-                foreach (var l in own) {
-                    Vector2d u0Loc = to_local(l.U0);
-                    double stop = double.IsInfinity(l.Stop) ? l.Stop : l.Stop + 1e-9 * (l.Stop + u0Loc.Length);
-                    int a = hOrig[h], b = hOrig[hTwin[h]];
-                    if (K.Side(a, l.Line) != 0 || K.Side(b, l.Line) != 0) continue;
-                    double ta = (K.ApproxLocal(a) - u0Loc).Dot(l.N), tb = (K.ApproxLocal(b) - u0Loc).Dot(l.N);
-                    if (ta + tb > 0 && Math.Max(ta, tb) <= stop) return l.Bar;
-                }
+                int a = hOrig[h], b = hOrig[hTwin[h]];
+                foreach (var l in own)
+                    // (on the line, and not behind the toe's end, as add_ray sets the limit)
+                    if (K.Side(a, l.Line) == 0 && K.Side(b, l.Line) == 0 && K.Side(a, l.Ahead) <= 0 && K.Side(b, l.Ahead) <= 0) return l.Bar;
                 return -1;
             };
             // (toe segments and, for a mouth, the segment between the ends carry the toe's own bars)
@@ -420,10 +410,8 @@ namespace gs
                 if (f < 0 || g < 0 || fDomain[f] == false || fDomain[g] == false || reached[f] == false || reached[g]) continue;
                 int bar = limit_at(h);
                 if (bar < 0) continue;
-                int side = 0;
-                foreach (int x in cycle(f)) if ((side = K.Side(hOrig[x], own.First(l => l.Bar == bar).Line)) != 0) break;
-                hBar[h] = bar; hBarSide[h] = side;
-                hBar[hTwin[h]] = bar; hBarSide[hTwin[h]] = -side;
+                // (hBarSide is not needed here: only the check of the toes' sides above uses it, at the bars it set)
+                hBar[h] = hBar[hTwin[h]] = bar;
             }
         }
 
@@ -515,7 +503,7 @@ namespace gs
             }
         }
 
-        int add_ray(Vector2d u0, Vector2d dir, Vector2d domainDir, double R, int toe, int seg, out int line)
+        int add_ray(Vector2d u0, Vector2d dir, Vector2d domainDir, double R, int toe, int seg, out int line, out int ahead)
         {
             int bar = barToe.Count;
             barToe.Add(toe); barSeg.Add(seg);
@@ -523,7 +511,7 @@ namespace gs
             line = K.PointLine(u0, far);
             barDomainSign.Add(ExactPredicates.Orient2d(u0, far, u0 + R * domainDir));
             // ahead of u0: negative side of the line through u0 and u0 + perp(dir)
-            int ahead = K.PointLine(u0, u0 + R * new Vector2d(-dir.y, dir.x));
+            ahead = K.PointLine(u0, u0 + R * new Vector2d(-dir.y, dir.x));
             int nf = fEdge.Count;
             for (int f = 0; f < nf; ++f) {
                 bool anyAhead = false;
