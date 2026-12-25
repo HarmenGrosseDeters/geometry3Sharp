@@ -83,8 +83,14 @@ namespace geometry3Sharp.Tests
             MeshPlaneCut cut = CutAt(mesh, new Vector3d(0.05, 0, 0), Vector3d.AxisX);
             Assert.Equal(2, cut.CutLoops.Count);
             var fanned = new DMesh3(mesh);
-            foreach (EdgeLoop loop in cut.CutLoops)
-                Assert.True(new SimpleHoleFiller(fanned, loop).Fill(fanned.AllocateTriangleGroup()));
+            foreach (EdgeLoop loop in cut.CutLoops) {
+                var filler = new SimpleHoleFiller(fanned, loop);
+                Assert.True(filler.Fill(fanned.AllocateTriangleGroup()));
+                // (the mean of equal coordinates is rounded; FillHoles puts the middle into a plane across an axis, #3922)
+                Vector3d middle = fanned.GetVertex(filler.NewVertex);
+                Assert.Equal(0.05, middle.x, 15);
+                fanned.SetVertex(filler.NewVertex, new Vector3d(0.05, middle.y, middle.z));
+            }
             Assert.True(cut.FillHoles());
             Assert.Equal(fanned.VertexIndices().Select(fanned.GetVertex), mesh.VertexIndices().Select(mesh.GetVertex));
             Assert.Equal(fanned.TriangleIndices().Select(fanned.GetTriangle), mesh.TriangleIndices().Select(mesh.GetTriangle));

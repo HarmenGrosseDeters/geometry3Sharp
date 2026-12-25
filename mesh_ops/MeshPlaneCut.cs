@@ -14,6 +14,7 @@ namespace g3
 	/// Cut() returns true (it throws if an edge split fails); check CutLoopsFailed for the loop extraction.
 	/// Vertices within 16 * MathUtil.Epsilon times the largest coordinate (of the mesh bounds and the plane origin)
 	/// of the plane count as on the plane, ie within the rounding of (p-o).n (use a unit-length normal). Crossing edges are split at the exact plane intersection.
+	/// On a plane across an axis (one component of the normal is not 0) the new points have the coordinate of the plane exactly.
 	/// Use MeshPlaneCut to trim a mesh or open it along a plane; to cut a mesh with another mesh see
 	/// <see cref="MeshMeshCut"/> and <see cref="ExactMeshBoolean"/>.
 	///
@@ -97,6 +98,12 @@ namespace g3
 		/// reported. For halves that are checked as a whole use <see cref="gs.SolidPlaneCut"/>
 		/// </summary>
 		public gs.MeshRobustRepair.Defects CutDefects { get; private set; }
+
+		/// <summary> on a plane across an axis, vertices of Mesh that count as on the plane are moved onto it (by the rounding of their distance) </summary>
+		internal bool SnapVerticesOnPlane = false;
+
+		// the vertices that FillHoles() added in the middle of a fan
+		HashSet<int> fan_centers = new HashSet<int>();
 
 		// from Cut() for CutDefects: the vertices on the plane, and those that the collapse of short edges kept
 		Func<int, bool> on_plane;
@@ -186,6 +193,17 @@ namespace g3
 					signs[vid] = invalidDist;
 			});
 
+			int axis = plane_axis();
+			if (SnapVerticesOnPlane && axis >= 0) {
+				foreach (int vid in Mesh.VertexIndices()) {
+					if (signs[vid] == 0) {
+						Vector3d v = Mesh.GetVertex(vid);
+						v[axis] = PlaneOrigin[axis];
+						Mesh.SetVertex(vid, v);
+					}
+				}
+			}
+
 			// a closed piece of two triangles on both sides of the plane is clipped first: its edges cannot be split
 			clip_two_triangle_pieces(ref signs);
 
@@ -238,7 +256,7 @@ namespace g3
 					//return false;
 				}
 
-				Vector3d newPos = (1 - t) * Mesh.GetVertex(ev.a) + (t) * Mesh.GetVertex(ev.b);
+				Vector3d newPos = point_on_plane(Mesh.GetVertex(ev.a), Mesh.GetVertex(ev.b), t);
 				Mesh.SetVertex(splitInfo.vNew, newPos);
 				if (splitInfo.vNew < MaxVID)       // (a free id of the mesh was used again)
 					signs[splitInfo.vNew] = 0;
@@ -356,12 +374,42 @@ namespace g3
             }
         }
 
+        // The crossing of the segment ab with the plane, at parameter t. A coordinate that a and b share stays as it is (its rounded interpolation can be
+        // off by a unit in the last place), and on a plane across an axis that coordinate is the plane's: so a flat face of an earlier cut
+        // across an axis stays flat in later cuts, and the points of this cut are in the plane exactly.
+        Vector3d point_on_plane(Vector3d a, Vector3d b, double t)
+        {
+            Vector3d p = (1 - t) * a + (t) * b;
+            int axis = plane_axis();
+            for (int j = 0; j < 3; ++j) {
+                if (j == axis)
+                    p[j] = PlaneOrigin[j];
+                else if (a[j] == b[j])
+                    p[j] = a[j];
+            }
+            return p;
+        }
+
+        // the axis the plane is across (0, 1, 2), if its normal has only that component, else -1
+        int plane_axis()
+        {
+            int axis = -1;
+            for (int j = 0; j < 3; ++j) {
+                if (PlaneNormal[j] == 0)
+                    continue;
+                if (axis >= 0)
+                    return -1;
+                axis = j;
+            }
+            return axis;
+        }
+
         // a new vertex at parameter t between the vertices a and b, with their attributes
         int append_between(int a, int b, double t)
         {
             NewVertexInfo u = Mesh.GetVertexAll(a), w = Mesh.GetVertexAll(b);
             float s = (float)t;
-            u.v = (1 - t) * u.v + t * w.v;
+            u.v = point_on_plane(u.v, w.v, t);
             if (u.bHaveN)
                 u.n = ((1 - s) * u.n + s * w.n).Normalized;
             if (u.bHaveC)
@@ -516,6 +564,8 @@ namespace g3
 			}
 
 			// in loop order, so that the fans before the first planar fill are as they always were
+			fan_centers.Clear();
+			int axis = plane_axis();
 			LoopFillTriangles = new List<int[]>(n);
 			for ( int i = 0; i < n; ++i ) {
 				List<int> group = groups?[i];
@@ -535,6 +585,14 @@ namespace g3
 				SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, CutLoops[i]);
 				int gid = (constantGroupID >= 0) ? constantGroupID : Mesh.AllocateTriangleGroup();
 				if ( filler.Fill(gid) ) {
+					if ( filler.NewVertex != DMesh3.InvalidID ) {
+						fan_centers.Add(filler.NewVertex);
+						if ( axis >= 0 ) {
+							Vector3d center = Mesh.GetVertex(filler.NewVertex);
+							center[axis] = PlaneOrigin[axis];
+							Mesh.SetVertex(filler.NewVertex, center);
+						}
+					}
 					LoopFillTriangles.Add(filler.NewTriangles);
 				} else {
 					bAllOk = false;
@@ -547,6 +605,52 @@ namespace g3
 			return bAllOk && !CapNotClean;
 
 		} // FillHoles
+
+
+		/// <summary>
+		/// Fill the loops with the caps of other, reversed, so that the two cut faces are the same triangles with the same corners bit for bit. other is the cut,
+		/// filled by FillHoles(), of a copy of the same mesh (with the same ids) with the same plane from the other side. The ids of both cuts agree but for
+		/// what each removed, so a corner keeps its id. Returns false as FillHoles() does, and where the caps do not fit
+		/// (the collapse of short cut edges went another way here); Mesh then has a part of them.
+		/// </summary>
+		internal bool FillHolesLike(MeshPlaneCut other, int constantGroupID)
+		{
+			fan_centers.Clear();
+			var added = new List<int>();
+			var centers = new Dictionary<int, int>();
+			foreach (int[] tids in other.LoopFillTriangles) {
+				foreach (int tid in tids) {
+					Index3i t = other.Mesh.GetTriangle(tid);
+					for (int j = 0; j < 3; ++j) {
+						Vector3d v = other.Mesh.GetVertex(t[j]);
+						if (other.fan_centers.Contains(t[j])) {
+							int center;
+							if (!centers.TryGetValue(t[j], out center)) {
+								centers.Add(t[j], center = Mesh.AppendVertex(v));
+								fan_centers.Add(center);
+							}
+							t[j] = center;
+						} else if (!Mesh.IsVertex(t[j]) || !Mesh.GetVertex(t[j]).Equals(v))
+							return false;
+					}
+					int copy = Mesh.AppendTriangle(new Index3i(t.a, t.c, t.b), constantGroupID);
+					if (copy < 0)
+						return false;
+					added.Add(copy);
+				}
+			}
+			// (all in the first entry: which loop a triangle fills is not needed here)
+			LoopFillTriangles = new List<int[]>();
+			for (int i = 0; i < CutLoops.Count; ++i)
+				LoopFillTriangles.Add(i == 0 ? added.ToArray() : new int[0]);
+			foreach (EdgeLoop loop in CutLoops)
+				foreach (int eid in loop.Edges)
+					if (Mesh.IsBoundaryEdge(eid))
+						return false;
+			CapNotClean = has_bad_cap(out bool touches);
+			CutDefects = find_cut_defects(touches);
+			return !CapNotClean;
+		}
 
 
 		// a cap triangle below the degenerate area, one that lies on another cap triangle, or one that another triangle of the mesh crosses. Two caps can be
