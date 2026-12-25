@@ -112,7 +112,8 @@ namespace g3
         {
             if ( bTakeOwnership) {
                 vertices = newVertices;
-            } else {
+            } else if (ReferenceEquals(vertices, newVertices) == false) {
+                // (its own list, handed over before: nothing to copy, and clearing it would lose the points)
                 vertices.Clear();
                 int N = newVertices.Count;
                 for (int i = 0; i < N; ++i)
@@ -407,6 +408,8 @@ namespace g3
 
         /// <summary>
         /// Checks if any point on a segment is within the area defined by the Polygon2d.
+        /// A Segment2d holds centre, direction and length, so its ends lie within rounding of the points it was built from:
+        /// a segment that only touches the outline, or runs along it, can be missed.
         /// </summary>
         public bool Intersects(Segment2d o)
         {
@@ -684,7 +687,8 @@ namespace g3
 		/// <summary>
 		/// Removes vertices closer than clusterTol to the one kept before, then those that Douglas-Peucker finds within
 		/// lineDeviationTol of the line. With bSimplifyStraightLines = false the points of a straight stretch (on the
-		/// segment between the points before and after) are kept, the second step removes only the others
+		/// segment between the points before and after) are kept, the second step removes only the others.
+		/// The polygon is closed, so last points closer than clusterTol to the first are removed too
 		/// </summary>
 		public void Simplify( double clusterTol = 0.0001,
 		                      double lineDeviationTol = 0.01,
@@ -709,6 +713,9 @@ namespace g3
 				vt[k++] = vertices[i];
 				pv = i;
 			}
+			// the polygon is closed: last points within clusterTol of the first (eg a repeated first point) belong to it
+			while (k > 3 && (vt[k - 1] - vt[0]).LengthSquared < clusterTol2)
+				k--;
             bool skip_dp = false;
             if ( k == 1 ) {
                 vt[k++] = vertices[1];
@@ -756,7 +763,7 @@ namespace g3
 				PolySimplification2.keep_straight_points(vt, k - 1, mk, true);
 
 			// copy marked vertices back to this polygon
-			vertices = new List<Vector2d>();
+			vertices.Clear();      // in place: the Vertices view stays valid
 			for (i = 0; i < k-1; ++i) {   // last vtx is copy of first, and definitely marked
 				if (mk[i])
 					vertices.Add( vt[i] );
@@ -831,7 +838,8 @@ namespace g3
                 iCur = iNext;
             } while (iCur != 0);
 
-            vertices = NewV;
+            vertices.Clear();      // in place: the Vertices view stays valid
+            vertices.AddRange(NewV);
             Timestamp++;
         }
 

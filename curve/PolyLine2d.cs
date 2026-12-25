@@ -83,7 +83,8 @@ namespace g3
 
 		public virtual void AppendVertices(IEnumerable<Vector2d> v) 
 		{
-			vertices.AddRange(v);
+			// (read first: v may run over this polyline itself, which cannot grow while it is read)
+			vertices.AddRange(v as ICollection<Vector2d> ?? new List<Vector2d>(v));
 			Timestamp++;
 		}
 
@@ -353,7 +354,7 @@ namespace g3
 				PolySimplification2.keep_straight_points(vt, k, mk, false);
 
 			// copy marked vertices back to this polygon
-			vertices = new List<Vector2d>();
+			vertices.Clear();      // in place: the Vertices view stays valid
 			for (i = 0; i < k; ++i) {
 				if (mk[i])
 					vertices.Add(vt[i]);
