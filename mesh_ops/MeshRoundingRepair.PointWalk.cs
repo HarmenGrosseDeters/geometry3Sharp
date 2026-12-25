@@ -20,7 +20,7 @@ namespace g3
         readonly List<ContactEdge> walkEdgesBefore = new List<ContactEdge>(), walkEdgesAfter = new List<ContactEdge>();
 
         // steps without a commit before the walk starts again from the mesh, and the sizes of a step (the ball of the point over 2^j)
-        internal int PointWalkRestart = 2000;
+        internal int PointWalkRestart = 400;
         // one step of this many may add a defect
         const int PointWalkUphill = 24;
 
@@ -95,57 +95,116 @@ namespace g3
             }
         }
 
+        // the points of one step, where they were and where they go
+        readonly List<int> stepPoints = new List<int>();
+        readonly List<Vector3d> stepFrom = new List<Vector3d>(), stepTo = new List<Vector3d>();
+        Dictionary<int, List<SampleBall>> walkBalls;
+        readonly List<int> walkCorners = new List<int>();
+
+        // the best state so far, to start again from
+        readonly Dictionary<int, Vector3d> bestAt = new Dictionary<int, Vector3d>();
+
+        // the balls of the point v (its smallest vertex); null if it may not move
+        List<SampleBall> walk_balls(int v)
+        {
+            List<SampleBall> b;
+            if (walkBalls.TryGetValue(v, out b))
+                return b;
+            sample_copies(v, sampleCopies);
+            if (sampleCopies.TrueForAll(sample_movable)) {
+                b = new List<SampleBall>();
+                foreach (int u in sampleCopies)
+                    sample_add_balls(u, b);
+                if (b.Exists(x => !(x.Radius > 0)))
+                    b = null;
+            }
+            walkBalls[v] = b;
+            return b;
+        }
+
+        // the corners of the triangles of one of the defects of the state (in a fixed order: the sets are filled in the same order in every run)
+        void walk_pick_defect()
+        {
+            int k = sample_next(walk_count), i = 0;
+            walkCorners.Clear();
+            void take(int t) { Index3i c = Mesh.GetTriangle(t); walkCorners.Add(c.a); walkCorners.Add(c.b); walkCorners.Add(c.c); }
+            if (k < walkCross.Count) {
+                foreach (long key in walkCross)
+                    if (i++ == k) { take((int)(key >> 32)); take((int)(key & 0xffffffff)); return; }
+            } else if ((k -= walkCross.Count) < walkBad.Count) {
+                foreach (int t in walkBad)
+                    if (i++ == k) { take(t); return; }
+            } else {
+                k -= walkBad.Count;
+                foreach (ContactEdge e in walkEdges)
+                    if (i++ == k) { foreach (int t in e.Tris) take(t); return; }
+            }
+        }
+
+        // a point of the picked defect, or (one time in four) a neighbour of one, by at most the ball of the point over 2^(size / 4), into the step
+        void walk_add(int v, int size)
+        {
+            if (sample_next(4) == 0) {
+                int n = sample_next(Mesh.GetVtxEdgeCount(v));
+                foreach (int u in Mesh.VtxVerticesItr(v))
+                    if (n-- == 0) { v = u; break; }
+            }
+            sample_copies(v, sampleCopies);
+            v = sampleCopies[0];
+            List<SampleBall> b = walk_balls(v);
+            if (b == null || stepPoints.Contains(v))
+                return;
+            double r = double.MaxValue;
+            foreach (SampleBall ball in b)
+                r = Math.Min(r, ball.Radius);
+            double s = r / (1 << (size / 4)) / (1 << 19) * (1 - 0.125 * (size & 3));
+            int x = sample_next(1 << 20), y = sample_next(1 << 20), z = sample_next(1 << 20);
+            Vector3d old = sample_pos(v);
+            stepPoints.Add(v);
+            stepFrom.Add(old);
+            stepTo.Add(sample_pull(old + s * new Vector3d(x - (1 << 19), y - (1 << 19), z - (1 << 19)), b));
+        }
+
+        void walk_clear_step() { stepPoints.Clear(); stepFrom.Clear(); stepTo.Clear(); }
+
         bool walk(List<Index2i> pairs, List<int> bad, List<ContactEdge> edges, int seed)
         {
-            int start = pairs.Count + bad.Count + edges.Count;
-            var balls = new Dictionary<int, List<SampleBall>>();
-            var corners = new List<int>();
+            int start = pairs.Count + bad.Count + edges.Count, best = start;
+            walkBalls = new Dictionary<int, List<SampleBall>>();
+            bestAt.Clear();
             sampleState = (ulong)seed * 7919 + 1;
             for (int restart = 0; pairTests < samplePairTestsEnd; ++restart) {
                 walk_reset(pairs, bad, edges);
+                if (restart % 4 != 0 && bestAt.Count > 0) {
+                    walk_clear_step();
+                    foreach (KeyValuePair<int, Vector3d> a in bestAt) {
+                        stepPoints.Add(a.Key); stepFrom.Add(Mesh.GetVertex(a.Key)); stepTo.Add(a.Value);
+                    }
+                    walk_step(int.MaxValue / 2);
+                }
                 // (the first step sizes of the walks: the ball of the point over 2^1, 2^6, 2^12, 2^22, then any up to 2^28)
                 int size = 4 * (restart % 5 == 0 ? 1 : restart % 5 == 1 ? 6 : restart % 5 == 2 ? 12 : restart % 5 == 3 ? 22 : sample_next(29)), refused = 0;
-                for (int step = 0; step < PointWalkRestart && pairTests < samplePairTestsEnd; ++step) {
+                if (restart >= 5) {
+                    // a kick: all corners of a few defects at once, by any size
+                    walk_clear_step();
+                    int by = 4 * sample_next(29);
+                    for (int k = 0; k < 3; ++k) {
+                        walk_pick_defect();
+                        foreach (int c in walkCorners.ToArray())
+                            walk_add(c, by);
+                    }
+                    walk_step(4);
+                }
+                for (int step = 0; step < PointWalkRestart && pairTests < samplePairTestsEnd && walk_count > 0; ++step) {
                     ExactPairTests++;       // (a step that tests no pair counts too)
-                    // a defect, and a point of its triangles (in a fixed order: the sets are filled in the same order in every run)
-                    int k = sample_next(walk_count), i = 0;
-                    corners.Clear();
-                    void take(int t) { Index3i c = Mesh.GetTriangle(t); corners.Add(c.a); corners.Add(c.b); corners.Add(c.c); }
-                    if (k < walkCross.Count) {
-                        foreach (long key in walkCross)
-                            if (i++ == k) { take((int)(key >> 32)); take((int)(key & 0xffffffff)); break; }
-                    } else if ((k -= walkCross.Count) < walkBad.Count) {
-                        foreach (int t in walkBad)
-                            if (i++ == k) { take(t); break; }
-                    } else {
-                        k -= walkBad.Count;
-                        foreach (ContactEdge e in walkEdges)
-                            if (i++ == k) { foreach (int t in e.Tris) take(t); break; }
-                    }
-                    int v = corners[sample_next(corners.Count)];
-                    sample_copies(v, sampleCopies);
-                    v = sampleCopies[0];
-                    List<SampleBall> b;
-                    if (balls.TryGetValue(v, out b) == false) {
-                        b = null;
-                        if (sampleCopies.TrueForAll(sample_movable)) {
-                            b = new List<SampleBall>();
-                            foreach (int u in sampleCopies)
-                                sample_add_balls(u, b);
-                        }
-                        balls[v] = b;
-                    }
-                    if (b == null)
+                    walk_pick_defect();
+                    walk_clear_step();
+                    int many = sample_next(10);
+                    for (int k = many < 7 ? 1 : many < 9 ? 2 : 3; k > 0; --k)
+                        walk_add(walkCorners[sample_next(walkCorners.Count)], size);
+                    if (stepPoints.Count == 0)
                         continue;
-                    double r = double.MaxValue;
-                    foreach (SampleBall ball in b)
-                        r = Math.Min(r, ball.Radius);
-                    if (!(r > 0))
-                        continue;
-                    double s = r / (1 << (size / 4)) / (1 << 19) * (1 - 0.125 * (size & 3));
-                    int x = sample_next(1 << 20), y = sample_next(1 << 20), z = sample_next(1 << 20);
-                    Vector3d old = sample_pos(v), p = sample_pull(old + s * new Vector3d(x - (1 << 19), y - (1 << 19), z - (1 << 19)), b);
-                    if (walk_step(v, old, p, sample_next(PointWalkUphill) == 0 ? 1 : 0) == false) {
+                    if (walk_step(sample_next(PointWalkUphill) == 0 ? 1 : 0) == false) {
                         if (++refused >= 14) {
                             refused = 0;
                             size += 4;
@@ -157,32 +216,51 @@ namespace g3
                     refused = 0;
                     if (size > 0)
                         size--;
-                    if (walk_count < start && walkCross.Count <= pairs.Count && walkBad.Count <= bad.Count && walkEdges.Count <= edges.Count && walk_commit(pairs, bad))
+                    if (walk_count < best) {
+                        best = walk_count;
+                        bestAt.Clear();
+                        foreach (int u in sampleOrder)
+                            if (sampleUnit[u] == u)
+                                bestAt[u] = sampleAt[u];
+                        step = 0;
+                    }
+                    if (walk_count == 0 && walk_commit())
                         return true;
-                    if (walk_count == 0)
-                        break;      // (clean, but not allowed)
                 }
+            }
+            // no walk removed all of them: the state with the fewest, if no kind has grown
+            if (best < start) {
+                walk_reset(pairs, bad, edges);
+                walk_clear_step();
+                foreach (KeyValuePair<int, Vector3d> a in bestAt) {
+                    stepPoints.Add(a.Key); stepFrom.Add(Mesh.GetVertex(a.Key)); stepTo.Add(a.Value);
+                }
+                long save = samplePairTestsEnd;
+                samplePairTestsEnd = long.MaxValue;
+                bool made = walk_step(int.MaxValue / 2) && walk_count < start && walkCross.Count <= pairs.Count && walkBad.Count <= bad.Count && walkEdges.Count <= edges.Count && walk_commit();
+                samplePairTestsEnd = save;
+                return made;
             }
             return false;
         }
 
-        // v's point from old to p in the state: made if it leaves at most uphill more defects
-        bool walk_step(int v, Vector3d old, Vector3d p, int uphill)
+        // the points of the step from stepFrom to stepTo in the state: made if that leaves at most uphill more defects, and with uphill 0 no greater cost at the
+        // same number
+        bool walk_step(int uphill)
         {
-            List<int> there;
-            if (atPosition != null && atPosition.TryGetValue(key(p), out there))
-                foreach (int u in there)
-                    if (sampleAt.ContainsKey(u) == false && sampleCopies.Contains(u) == false)
-                        return false;
-            foreach (int u in sampleOrder)
-                if (sampleUnit[u] != v && key(sampleAt[u]) == key(p))
-                    return false;
             walkStar.Clear(); walkInStar.Clear();
-            foreach (int u in sampleCopies)
-                foreach (int t in Mesh.VtxTrianglesItr(u))
-                    if (walkInStar.Add(t))
-                        walkStar.Add(t);
-            bool known = sampleAt.ContainsKey(v);
+            var copies = new List<int>();
+            var isNew = new List<int>();
+            for (int i = 0; i < stepPoints.Count; ++i) {
+                sample_copies(stepPoints[i], sampleCopies);
+                foreach (int u in sampleCopies) {
+                    copies.Add(u);
+                    if (sampleAt.ContainsKey(u) == false) isNew.Add(u);
+                    foreach (int t in Mesh.VtxTrianglesItr(u))
+                        if (walkInStar.Add(t))
+                            walkStar.Add(t);
+                }
+            }
             walkCrossBefore.Clear(); walkBadBefore.Clear();
             foreach (long k in walkCross)
                 if (walkInStar.Contains((int)(k >> 32)) || walkInStar.Contains((int)(k & 0xffffffff)))
@@ -191,15 +269,56 @@ namespace g3
                 if (walkBad.Contains(t))
                     walkBadBefore.Add(t);
             double cost = walk_cost(walkCrossBefore, walkBadBefore);
-            foreach (int u in sampleCopies) {
-                if (known == false) { sampleOrder.Add(u); sampleUnit[u] = v; }
-                sampleAt[u] = p;
+            for (int i = 0; i < stepPoints.Count; ++i) {
+                sample_copies(stepPoints[i], sampleCopies);
+                foreach (int u in sampleCopies) {
+                    sampleAt[u] = stepTo[i];
+                    if (sampleUnit.ContainsKey(u) == false) { sampleOrder.Add(u); sampleUnit[u] = stepPoints[i]; }
+                }
             }
             var added = new List<int>();
             foreach (int t in walkStar)
                 if (sampleTris.Add(t))
                     added.Add(t);
-            // the defects of the star before
+            if (walk_places_free() && walk_try(uphill, cost)) {
+                foreach (long k in walkCrossBefore) walkCross.Remove(k);
+                foreach (long k in walkCrossAfter) walkCross.Add(k);
+                foreach (int t in walkBadBefore) walkBad.Remove(t);
+                foreach (int t in walkBadAfter) walkBad.Add(t);
+                foreach (ContactEdge e in walkEdgesBefore) walkEdges.Remove(e);
+                foreach (ContactEdge e in walkEdgesAfter) walkEdges.Add(e);
+                return true;
+            }
+            for (int i = 0; i < stepPoints.Count; ++i) {
+                sample_copies(stepPoints[i], sampleCopies);
+                foreach (int u in sampleCopies)
+                    sampleAt[u] = stepFrom[i];
+            }
+            foreach (int u in isNew) { sampleAt.Remove(u); sampleUnit.Remove(u); }
+            sampleOrder.RemoveRange(sampleOrder.Count - isNew.Count, isNew.Count);
+            foreach (int t in added) sampleTris.Remove(t);
+            return false;
+        }
+
+        // no point of the step on another one
+        bool walk_places_free()
+        {
+            for (int i = 0; i < stepPoints.Count; ++i) {
+                List<int> there;
+                Vector3d p = key(stepTo[i]);
+                if (atPosition.TryGetValue(p, out there))
+                    foreach (int u in there)
+                        if (sampleAt.ContainsKey(u) == false)
+                            return false;
+                foreach (int u in sampleOrder)
+                    if (sampleUnit[u] != stepPoints[i] && key(sampleAt[u]) == p)
+                        return false;
+            }
+            return true;
+        }
+
+        bool walk_try(int uphill, double cost)
+        {
             walkBadAfter.Clear(); walkEdgesBefore.Clear(); walkEdgesAfter.Clear();
             foreach (int t in walkStar) {
                 Index3i tv = Mesh.GetTriangle(t);
@@ -226,24 +345,8 @@ namespace g3
                 }
             }
             int most = walkCrossBefore.Count + walkBadBefore.Count + walkEdgesBefore.Count + uphill - walkBadAfter.Count - walkEdgesAfter.Count;
-            if (most < 0 || walk_crossings(walkCrossAfter, most) == false
-                || (uphill == 0 && walkCrossAfter.Count == most && walk_cost(walkCrossAfter, walkBadAfter) > cost)) {
-                if (known) {
-                    foreach (int u in sampleCopies) sampleAt[u] = old;
-                } else {
-                    foreach (int u in sampleCopies) { sampleAt.Remove(u); sampleUnit.Remove(u); }
-                    sampleOrder.RemoveRange(sampleOrder.Count - sampleCopies.Count, sampleCopies.Count);
-                }
-                foreach (int t in added) sampleTris.Remove(t);
-                return false;
-            }
-            foreach (long k in walkCrossBefore) walkCross.Remove(k);
-            foreach (long k in walkCrossAfter) walkCross.Add(k);
-            foreach (int t in walkBadBefore) walkBad.Remove(t);
-            foreach (int t in walkBadAfter) walkBad.Add(t);
-            foreach (ContactEdge e in walkEdgesBefore) walkEdges.Remove(e);
-            foreach (ContactEdge e in walkEdgesAfter) walkEdges.Add(e);
-            return true;
+            return most >= 0 && walk_crossings(walkCrossAfter, most)
+                && (uphill > 0 || walkCrossAfter.Count < most || walk_cost(walkCrossAfter, walkBadAfter) <= cost);
         }
 
         // how far a crossing is from none: the smallest distance by which one triangle lies on the wrong side of the plane of the other, over the bound (at most 1).
@@ -279,7 +382,7 @@ namespace g3
         }
 
         // the state into the mesh, if every check of the joint sample allows it
-        bool walk_commit(List<Index2i> pairs, List<int> bad)
+        bool walk_commit()
         {
             if (sample_valid(int.MaxValue) == false || moves_to_wrong_side(sampleAt, sampleTris))
                 return false;
