@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The claims of docs/guides/getting-started.md (contract audit, #1786 section 3); each test names its claim. The mapping is in
-    /// docs/qa/guide-claims.md.
+    /// docs/internal/qa/guide-claims.md.
     /// </summary>
     public class GuideGettingStartedClaimsTests
     {

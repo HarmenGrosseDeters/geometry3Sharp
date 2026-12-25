@@ -8,7 +8,7 @@ using gs;
 
 /// <summary>
 /// `envelope [rounds]`: PolyhedralEnvelope.ContainsSegment on spheres, and the share of its Orient3dLPI calls
-/// (the upper bound of a prepare / evaluate split, docs/design/ENVELOPE.md section 6, 1b): the C2 loop replayed with
+/// (the upper bound of a prepare / evaluate split, docs/internal/design/ENVELOPE.md section 6, 1b): the C2 loop replayed with
 /// the same candidates, crossings and early exits, timing only the Orient3dLPI calls.
 /// </summary>
 static class EnvelopeBench

@@ -10,7 +10,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 5 (4B-1) Commit 3 (docs/design/COPLANAR_REGION_CLIPPING.md section 10.6):
+    /// Stage 5 (4B-1) Commit 3 (docs/internal/design/COPLANAR_REGION_CLIPPING.md section 10.6):
     /// Passes 2A-2C exact 2D coplanar arrangement + coplanar_stack 2D point location (all sources on active planes).
     /// Covers every mandatory #2052 review / re-check regression case (B1-B4, N-B5, same-mesh touch_only rim strip,
     /// CoplanarBoxFilter with empty T.Coplanar, N-S3 owner carriers, S4/N-S6 Partition/Stacks/VolumeGradient,
