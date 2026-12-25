@@ -30,7 +30,7 @@ namespace gs
         /// <summary> RepairLostSurface: the attempt that gave the result in Mesh </summary>
         public LostSurfaceAttempts LostSurfaceAttempt { get; private set; }
 
-        bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface; } }
+        bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface || WrapInput == InputWraps.SurfaceFilesAndFailures; } }
         // an attempt of RepairLostSurface: the stages up to the exact resolve only
         bool stopBeforeSolidify;
         // surface that the first result has right may lie this many alphas from the attempt's (a wrap rounds inner corners by up to one)
@@ -56,6 +56,55 @@ namespace gs
                 return Improves(today) && (best == null || Sum < best.Value.Sum);
             }
             const double MaxWorse = 0.01;
+        }
+
+        // the attempt of ResolveLostParts: an accepted exact result that lost surface is compared with the resolve by the nonzero rule, as with ResolveOpenInputs
+        bool resolvesLostParts;
+
+        // after a successful apply_reported, in the working frame. given, the input of that run, is used up
+        void resolve_lost_parts(DMesh3 given)
+        {
+            if ((ResultLosses & Losses.OuterSurface) == 0 || ResultPath != ResultPaths.ExactResolve || ResolveOpenInputs || MinVolumeIoU <= 0 || CancelF())
+                return;
+            end_phase("loss");      // (what the first run has not booked, eg its second reading)
+            // (the first result is that of the input without mistaken copies of triangles, apply_readings, and was measured against it)
+            int dropped = FullReading || plainReadingOnly || KeepRepeatsForTests ? 0 : MeshRobustRepairRepeats.DropMistakes(given);
+            MeshRobustRepair c = cluster_instance(new DMesh3(given));
+            // (the reading of the result that it is to replace, and not the other one after it)
+            c.FullReading = FullReading || UsedFullReading;
+            c.plainReadingOnly = c.FullReading == false;
+            c.resolvesLostParts = true;
+            c.phase_timer.Start();
+            bool ok = c.apply_reported();
+            c.UsedFullReading = UsedFullReading;
+            c.RepeatedTrianglesDropped += dropped;
+            if (ok && c.ResolvedOpenInput && CancelF() == false) {
+                c.mark_lost_surface(given, c.Mesh);
+                // (resolve_with_more_surface has asked nearly the same of the share; here it is that of the whole report. Lost surface alone does not see a hollow that is filled)
+                if (CancelF() == false && c.LostSurfaceShare <= 0.5 * LostSurfaceShare
+                        && MeshRobustRepairPartSigns.FillsAHollowOfATurnedLobe(given, c.Mesh, CancelF) == false && CancelF() == false) {
+                    take_attempt(c);
+                    ResolvedOpenInput = true;
+                    ExactResolveReason = c.ExactResolveReason;
+                    ExactResolveRounding = c.ExactResolveRounding;
+                    SeparatedRounding = c.SeparatedRounding;
+                    ExactResolveRoundsUsed = c.ExactResolveRoundsUsed;
+                    ExactResolveSelfIntersections = c.ExactResolveSelfIntersections;
+                    ExactRoundingEdits = c.ExactRoundingEdits;
+                    TopologyChanged = c.TopologyChanged;
+                    GenusBefore = c.GenusBefore;
+                    GenusAfter = c.GenusAfter;
+                    HollowSpacesPutBack = c.HollowSpacesPutBack;
+                    RepairVolumeIoU = c.RepairVolumeIoU;
+                    if (MeasureResultVolumeIoU)
+                        ResultVolumeIoU = final_volume_iou(OrientedReference(given) ?? given, Mesh);
+                    if (MeasureLostArea) {
+                        LostTriangleIds.Clear();
+                        measure_lost_area(given, Mesh);
+                    }
+                }
+            }
+            end_phase("lost_parts_resolve");
         }
 
         // after a success of apply_reported or its completion, in the working frame. false if cancelled
@@ -170,6 +219,8 @@ namespace gs
             SolidifyResolved = c.SolidifyResolved;
             LostPartsPutBack = c.LostPartsPutBack;
             UsedExactResolve = c.UsedExactResolve;
+            ExactKeptOnLoss = c.ExactKeptOnLoss;
+            filledOpenSpace = c.filledOpenSpace;
             UsedAlphaWrap = c.UsedAlphaWrap;
             AlphaWrap = c.AlphaWrap;
             WrapReason = c.WrapReason;
@@ -190,6 +241,7 @@ namespace gs
             AlphaWrapShareAbove170 = c.AlphaWrapShareAbove170;
             ClusterCount = c.ClusterCount;
             PassedThroughTriangles = c.PassedThroughTriangles;
+            LooseTrianglesLeftOut = c.LooseTrianglesLeftOut;
             clusterStageTerm = c.clusterStageTerm;
             UsedFullReading = c.UsedFullReading;            // (a wrap takes the triangles as they are)
             RepeatedTrianglesDropped = c.RepeatedTrianglesDropped;
@@ -222,7 +274,7 @@ namespace gs
         // the lost-area report the other way round: the share of the result's surface that is far from the input. NaN if cancelled
         double added_surface_share(DMesh3 given, DMesh3 result, double tolerance)
         {
-            var added = MeshRobustRepairLostArea.Measure(result, given, tolerance, true, CancelF, outsideArea: false);
+            var added = MeshRobustRepairLostArea.Measure(result, given, tolerance, true, CancelF, outsideArea: false, farthest: false);
             if (added == null)
                 return double.NaN;
             return added.InputArea > 0 ? added.LostArea / added.InputArea : 0;
@@ -273,7 +325,7 @@ namespace gs
                 for (int j = 0; j < n; ++j)
                     for (int k = 0; k < n; ++k) {
                         Vector3d q = new Vector3d(box.Min.x + (i + 0.5) * box.Width / n, box.Min.y + (j + 0.5) * box.Height / n, box.Min.z + (k + 0.5) * box.Depth / n);
-                        if (!(inside.FastWindingNumber(q) > 0.5))
+                        if (!(inside.FastWindingFor(q, 0.5) > 0.5))
                             continue;
                         solid[i]++;
                         int c = (i * n + j) * n + k;
@@ -305,7 +357,7 @@ namespace gs
                 if (exposed[i] < 0)
                     return;
                 double d2;
-                if (solid.FindNearestTriangle(points[i], out d2, depth) != DMesh3.InvalidID || !(solid.FastWindingNumber(points[i]) > 0.5))
+                if (solid.FindNearestTriangle(points[i], out d2, depth) != DMesh3.InvalidID || !(solid.FastWindingFor(points[i], 0.5) > 0.5))
                     return;
                 if (exposed[i] == 0)
                     exposed[i] = is_exposed(i) ? (sbyte)1 : (sbyte)-1;
@@ -372,7 +424,7 @@ namespace gs
         // the space at q is empty: in the file as given and in the oriented reference
         internal bool IsLow(Vector3d q, double limit)
         {
-            return Math.Abs(tree.FastWindingNumber(q)) <= limit && (referenceTree == tree || Math.Abs(referenceTree.FastWindingNumber(q)) <= limit);
+            return Math.Abs(tree.FastWindingFor(q, limit)) <= limit && (referenceTree == tree || Math.Abs(referenceTree.FastWindingFor(q, limit)) <= limit);
         }
 
         // most rays from q cross the input an odd number of times: solid, whatever way its triangles are turned
@@ -462,10 +514,10 @@ namespace gs
                 right[i] = input.IsLow(points[i] + 1e-4 * diagonal * normals[i], MeshRobustRepairFilledSpace.Winding);
                 Vector3d behind = points[i] - depth * normals[i];
                 // (winding numbers say nothing where triangles are turned both ways: there the rays decide. They are slow, so Keeps asks them, and only where it matters)
-                if (tree.FastWindingNumber(behind) > 0.5)
+                if (tree.FastWindingFor(behind, 0.5) > 0.5)
                     solid[i] = right[i] && !input.IsLow(behind, 0.5) ? (sbyte)1 : (sbyte)0;
                 Vector3d before = points[i] + depth * normals[i];
-                open[i] = right[i] && !(tree.FastWindingNumber(before) > 0.5) && input.IsLow(before, MeshRobustRepairFilledSpace.Winding);
+                open[i] = right[i] && !(tree.FastWindingFor(before, 0.5) > 0.5) && input.IsLow(before, MeshRobustRepairFilledSpace.Winding);
             });
         }
 
@@ -481,12 +533,12 @@ namespace gs
                 double d2;
                 gone[i] = right[i] && tree.FindNearestTriangle(points[i], out d2, maxDistance) == DMesh3.InvalidID;
                 Vector3d behind = points[i] - depth * normals[i];
-                if (solid[i] >= 0 && !(tree.FastWindingNumber(behind) > 0.5)) {
+                if (solid[i] >= 0 && !(tree.FastWindingFor(behind, 0.5) > 0.5)) {
                     if (solid[i] == 0)
                         solid[i] = input.IsLeftOddly(behind) ? (sbyte)1 : (sbyte)-1;
                     emptied[i] = solid[i] > 0;
                 }
-                filled[i] = open[i] && tree.FastWindingNumber(points[i] + depth * normals[i]) > 0.5;
+                filled[i] = open[i] && tree.FastWindingFor(points[i] + depth * normals[i], 0.5) > 0.5;
             });
             var all = new double[parts];
             var lost = new double[parts];

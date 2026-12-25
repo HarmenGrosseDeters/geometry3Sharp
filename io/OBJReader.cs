@@ -68,7 +68,7 @@ namespace g3
 	///   1) parse OBJ into internal data structures that represent OBJ exactly
 	///   2) convert to mesh objects based on options/etc
 	/// 
-	/// Reads v (optionally with r g b vertex colors), vn, vt and f lines (polygons are fan-triangulated,
+	/// Reads v (optionally with r g b vertex colors), vn, vt and f lines (polygons are fan-triangulated, one with an inward corner by ear clipping,
 	/// negative indices are supported; a \ at the end of such a line continues it on the next one), "g" groups as triangle groups, and with ReadOptions.ReadMaterials
 	/// mtllib/usemtl materials (set <see cref="MTLFileSearchPaths"/>; an mtllib name is read only from inside a search
 	/// path: rooted names and names that leave it with ../ are refused with a warning, symbolic links are not resolved, a link
@@ -96,6 +96,8 @@ namespace g3
         DVector<float> vUVs;
         DVector<float> vColors;
         DVector<Triangle> vTriangles;
+        // faces with more than three corners: their first triangle in vTriangles and their corner count
+        List<Index2i> vPolygons;
 
 		Dictionary<string, OBJMaterial> Materials;
         Dictionary<int, string> UsedMaterials;
@@ -160,6 +162,9 @@ namespace g3
             Materials = new Dictionary<string, OBJMaterial>();
             UsedMaterials = new Dictionary<int, string>();
             HasComplexVertices = false;
+            warningCount.Clear();
+            normalBeforeFirstLines.Clear();
+            uvBeforeFirstLines.Clear();
 
             if (nWarningLevel >= 1)
                 emit_warning("[OBJReader] starting parse");
@@ -167,6 +172,10 @@ namespace g3
             var parseResult = ParseInput(reader, options);
             if (parseResult.code != IOCode.Ok)
                 return parseResult;
+
+            // (after the whole file: a face may name a vertex that comes later)
+            split_inward_polygons();
+            warn_invalid_attribute_indices();
 
             if (nWarningLevel >= 1)
                 emit_warning("[OBJReader] completed parse. building.");
@@ -380,6 +389,7 @@ namespace g3
             vUVs = new DVector<float>();
             vColors = new DVector<float>();
             vTriangles = new DVector<Triangle>();
+            vPolygons = new List<Index2i>();
 
             bool bVerticesHaveColors = false;
             int nMaxUVLength = 0;
@@ -475,7 +485,9 @@ namespace g3
                                 HasComplexVertices = true;
 
                         } else {
+                            int nFirst = vTriangles.Length;
                             append_face(tokens, activeMaterial, nActiveGroup);
+                            vPolygons.Add(new Index2i(nFirst, tokens.Length - 1));
                         }
 
                     } else if (tokens[0][0] == 'g') {
@@ -559,15 +571,21 @@ namespace g3
         private int parse_n(string sToken)
         {
             int vi = int.Parse(sToken, CultureInfo.InvariantCulture);
-            if (vi < 0)
+            if (vi < 0) {
                 vi = (vNormals.Length / 3) + vi + 1;
+                if (vi == -1)
+                    normalBeforeFirstLines.Add(curLine);     // (stored, -1 reads as "no index": remembered for the warning)
+            }
             return vi;
         }
         private int parse_u(string sToken)
         {
             int vi = int.Parse(sToken, CultureInfo.InvariantCulture);
-            if (vi < 0)
+            if (vi < 0) {
                 vi = (vUVs.Length / 2) + vi + 1;
+                if (vi == -1)
+                    uvBeforeFirstLines.Add(curLine);     // (stored, -1 reads as "no index": remembered for the warning)
+            }
             return vi;
         }
 
@@ -623,6 +641,46 @@ namespace g3
                     vTriangles.Add(t);
                     if (t.is_complex())
                         HasComplexVertices = true;
+                }
+            }
+        }
+
+        // append_face stores every polygon as its fan: corners 0, 1, 2 in the first triangle, one more corner in each next
+        // one. Where the fan overlaps itself, the triangles are replaced by the ears, with the same corners.
+        void split_inward_polygons()
+        {
+            foreach (Index2i polygon in vPolygons) {
+                int first = polygon.a, n = polygon.b;
+                var corners = new Vector3d[n];
+                var v = new int[n];
+                var vn = new int[n];
+                var vt = new int[n];
+                bool bValid = true;
+                for (int k = 0; k < n && bValid; ++k) {
+                    Triangle t = vTriangles[first + Math.Max(0, k - 2)];
+                    int j = Math.Min(k, 2);
+                    v[k] = t.vIndices[j]; vn[k] = t.vNormals[j]; vt[k] = t.vUVs[j];
+                    int vi = v[k] - 1;
+                    bValid = vi >= 0 && vi < vPositions.Length / 3;     // (an invalid index is reported when building)
+                    if (bValid)
+                        corners[k] = new Vector3d(vPositions[3 * vi], vPositions[3 * vi + 1], vPositions[3 * vi + 2]);
+                }
+                if (bValid == false)
+                    continue;
+                List<Index3i> ears = PolygonTriangles.Ears(corners, out bool overlaps);
+                if (overlaps)
+                    emit_warning("[OBJReader] face with an inward corner could not be split (line " + vTriangles[first].nLine + "): its triangles overlap");
+                if (ears == null)
+                    continue;
+                for (int i = 0; i < ears.Count; ++i) {
+                    Triangle t = vTriangles[first + i];
+                    for (int j = 0; j < 3; ++j) {
+                        int k = ears[i][j];
+                        t.vIndices[j] = v[k];
+                        t.vNormals[j] = vn[k];
+                        t.vUVs[j] = vt[k];
+                    }
+                    vTriangles[first + i] = t;
                 }
             }
         }
@@ -869,6 +927,35 @@ namespace g3
         }
 
 
+
+
+        readonly HashSet<int> normalBeforeFirstLines = new HashSet<int>(), uvBeforeFirstLines = new HashSet<int>();
+
+        // A normal or UV index that names no entry of its list is read as if the corner had none. Said once per kind,
+        // after the whole file (a face may name an entry that comes later).
+        private void warn_invalid_attribute_indices()
+        {
+            int nNormals = vNormals.Length / 3, nUVs = vUVs.Length / 2;
+            int badNormals = 0, badUVs = 0, normalLine = 0, uvLine = 0;
+            for (int k = 0; k < vTriangles.Length; ++k) {
+                Triangle t = vTriangles[k];
+                bool bNormal = normalBeforeFirstLines.Contains(t.nLine), bUV = uvBeforeFirstLines.Contains(t.nLine);
+                for (int j = 0; j < 3; ++j) {
+                    bNormal |= t.vNormals[j] != -1 && (t.vNormals[j] < 1 || t.vNormals[j] > nNormals);
+                    bUV |= t.vUVs[j] != -1 && (t.vUVs[j] < 1 || t.vUVs[j] > nUVs);
+                }
+                if (bNormal && badNormals++ == 0)
+                    normalLine = t.nLine;
+                if (bUV && badUVs++ == 0)
+                    uvLine = t.nLine;
+            }
+            if (badNormals > 0)
+                emit_warning("[OBJReader] invalid normal index in " + badNormals + " triangles (first: line " + normalLine + "; the file has "
+                    + nNormals + " normals): those corners get no normal of the file");
+            if (badUVs > 0)
+                emit_warning("[OBJReader] invalid UV index in " + badUVs + " triangles (first: line " + uvLine + "; the file has "
+                    + nUVs + " UVs): those corners get no UV of the file");
+        }
 
 
         private void emit_warning(string sMessage)

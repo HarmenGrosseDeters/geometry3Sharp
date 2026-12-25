@@ -11,7 +11,7 @@ namespace g3
     {
         /// <summary> #2451: faces with more than this many interior points are inserted in BRIO + Hilbert order (below 0: never; for tests and A/B runs) </summary>
         internal int BrioMinPoints = 64;
-        /// <summary> for tests (#2451): faces whose points were inserted in BRIO + Hilbert order </summary>
+        /// <summary> for tests: faces whose points were inserted in BRIO + Hilbert order </summary>
         internal int BrioFaces;
 
         // The order in which triangulate_touched inserts the points of a face (sorted by ComparePoints, which is monotone along every

@@ -134,7 +134,7 @@ namespace geometry3Sharp.Tests
 
         // the composite: finite, counter-clockwise, a height field covering exactly the terrain's footprint, the slope
         // part passing the exact check against its pieces (O1), every catch point a vertex of both parts
-        internal static void AssertComposite(TerrainSlopeDesign d, bool fill = false)
+        internal static void AssertComposite(TerrainSlopeDesign d, bool fill = false, double minStep = double.NaN)
         {
             DMesh3 c = d.Composite, r = d.SlopeRegion;
             Assert.NotNull(c); Assert.NotNull(r);
@@ -163,11 +163,13 @@ namespace geometry3Sharp.Tests
                 return ExactPredicates.Orient2d(p0, p1, q) == 0 && (q - p0).Dot(p1 - p0) >= 0 && (q - p1).Dot(p0 - p1) >= 0;
             }));
             string tj = TJunction(c, onToe, d.Pieces.Count); Assert.True(tj == "", tj);
-            // (and no vertical crack: two vertices at one XY are a step, at heights at least λ apart)
+            // (and no vertical crack: two vertices at one XY are a step, at heights at least λ apart; minStep: a smaller
+            // bound, for a mixed run whose two runs have different λ)
+            double step = double.IsNaN(minStep) ? d.UsedToeLowering : minStep;
             foreach (var atXY in c.Vertices().GroupBy(p => p.xy).Where(x => x.Count() > 1)) {
                 var zs = atXY.Select(p => p.z).OrderBy(z => z).ToList();
                 for (int i = 0; i + 1 < zs.Count; ++i)
-                    Assert.True(zs[i + 1] - zs[i] >= d.UsedToeLowering, $"two vertices at {atXY.Key} {zs[i]:R} {zs[i + 1]:R}, less than λ {d.UsedToeLowering:R} apart");
+                    Assert.True(zs[i + 1] - zs[i] >= step, $"two vertices at {atXY.Key} {zs[i]:R} {zs[i + 1]:R}, less than λ {d.UsedToeLowering:R} apart");
             }
             foreach (int tid in r.TriangleIndices()) {
                 Vector3d a = Vector3d.Zero, b = Vector3d.Zero, e = Vector3d.Zero;

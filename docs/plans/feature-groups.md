@@ -44,10 +44,10 @@ A second view beside the decisions above; it changes none of them. **Factor** is
 
 | Group | Robustness | Factor | Speed source |
 |---|---|---|---|
-| Exact boolean | Limits: #3379 (thin hollow #3609 fixed) | 5 to 6, parked | [audit](../perf/RUNTIME_FACTOR_AUDIT_2026-12.md), 12-21 |
+| Exact boolean | Limits: #3379 (thin hollow #3609 fixed) | 5 to 6, parked | [audit](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/RUNTIME_FACTOR_AUDIT_2026-12.md), 12-21 |
 | `SolidBooleanPipeline` | Limits: 2.9 % no answer on known web pairs, which the cures were made on (#1786) | its long times are the repair's | run 51443829667 |
 | `MeshRobustRepair` | Not yet on web models. Printable after repair alone: 41.0 % of 300 web, 93.2 % of 9,997 Thingi10K; after PrintPrep's corrections 66.7 % and 98.65 % (ae3f7981, #3248) | 2 to 7 | 10 slow web pairs, cloud machine, before #3625 |
-| `MeshAutoRepair` | No rate | unknown, under 0.5 s | 10 models, pilot |
+| `MeshAutoRepair` | No rate; open finding #3724 | unknown, under 0.5 s | 10 models, pilot |
 | Tetrahedra | Not yet: 88 of 100 (12-23) | about 4; 5 with `SurfaceTolerance` (estimate) | run 51366309297 |
 | Alpha wrap | Not yet: thin skin (#3494); the gap leak is fixed (#3274) | below 2 | audit, 12-21 |
 | Hole filling | Limits: 4 of 163 holes lose volume; closed by the owner (12-24) | unknown, slowest hole 1.4 s | #2749 |
@@ -56,14 +56,14 @@ A second view beside the decisions above; it changes none of them. **Factor** is
 | `MeshOffset` | Limits: missing thin sheets and self-crossing results are no longer certified (#3620, #3678) | 2 to 3; 6 to 9 on very thin sheets | #3201, before 12-24 speed work |
 | Exact geodesics | Limits: a few runs still unfinished | about 1.4 on terrain | audit, 12-21 |
 | Terrain | No rate for slopes and basins | unknown | - |
-| Readers and writers | Limits: one import check | 2 to 4 | #3657 |
+| Readers and writers | Limits: one import check; read findings #3721 to #3723, fixes in PRs 3728, 3731, 3734, 3740, 3741 | 2 to 4 | #3657 |
 | Remesher | Not yet by default; guarded 97.5 % clean (12-14) | 3 on mine terrain | #2229 |
-| Reducer (guarded) | Passed: 0 of 548 not clean; open finding #3698 | 6.5 to 8.4 (goal dropped) | audit, 12-21 |
+| Reducer (guarded) | Passed: 0 of 548 not clean; finding #3698 fixed (PR 3705) | 6.5 to 8.4 (goal dropped) | audit, 12-21 |
 | Convex decomposition | Passed: 150 of 150 random | 1 or less in the median against CoACD; up to 6 on slow cases | #3130 |
 | Plane cut with caps | `SolidPlaneCut` passed: 0 wrong in 5,300 cuts; `MeshPlaneCut` marks in #3645; open finding #3699 | 5 in one case, cured by #3649 | #3366 |
 | Sweep, Minkowski sum | Passed, small samples | about 2 (sweep) | #3085 |
 | Spatial queries, hull, collision | No rate | queries 2 to 3; hull 4 to 6 on real models (#3627 draft) | #3369 |
-| 2D triangulation and polygons | Passed: 0 defects in 20,796 calls; open finding #3696 | about 3 | audit, #3441 |
+| 2D triangulation and polygons | Passed: 0 defects in 20,796 calls; finding #3696 fixed (PR 3703) | about 3 | audit, #3441 |
 | Winding numbers | Passed: 600 models | 2.5 to 3, cold caches | #3369 |
 | Deformation | Not yet: 56 % of one-step ARAP motions cross themselves | unknown | - |
 | TPMS lattices | Limits: 17.5 % refused | unknown | - |
@@ -82,11 +82,14 @@ A second view beside the decisions above; it changes none of them. **Factor** is
 | `SolidBooleanPipeline` | Not yet: final run on unseen web pairs running | known web pairs, which the cures were made on: 2.9 % no answer (50 new web pairs: 12.3 % of 81 operations); 19 % of right answers carry a mark, target 10 % (#1786) | the result on the 210 reserved web pairs (run 51552100484) |
 | `MeshRobustRepair` | Not yet | 41.0 % of 300 web models printable after repair alone, 93.2 % of 9,997 Thingi10K (#3248) | open findings where a damaged result counts as clean (#3654, #3513, #3413) or a success (#3494); slow on large web pairs |
 | Winding numbers | Robust | brute force on 10 models and random soups (#3369); 600 models (WindingAgreementThingi) | on self-intersecting models the fast number can pick the other side of 0.5: clear mismatches only within 1e-5 diagonals of the surface, farther out up to 0.029 % of points per class (one class 0.29 %) |
-| Plane cut with caps (`SolidPlaneCut`) | Passed with an open finding (labels only) | 0 wrong on 265 closed models and no wrong shape in the dedicated search, 12,000 generated cuts and 400 on 10 real models (#3366) | cut faces can carry the outer surface's group when a corner layer lies a hair beside the plane (#3699); files up to 100,000 triangles |
+| Plane cut with caps (`SolidPlaneCut`) | Passed with an open finding (labels only) | 0 wrong on 265 closed models and no wrong shape in the dedicated search, 12,000 generated cuts and 400 on 10 real models (#3366) | cut faces can carry the outer surface's group when a corner layer lies a hair beside the plane (#3699); rate measured up to 100,000 triangles, a later search of 86 cuts at 96,000 to 106,000 and 240 on real models found none wrong (#3366) |
 | Convex decomposition | Robust | 150 of 150 models not used before (#3639); dedicated search: 1,502 generated successes and 10 real models, then 4 of 5 larger ones (up to 80,474 triangles), no wrong result (#3555) | robust is not solving everything: 213 of 303 runs with a corner limit (`MaxVerticesPerHull`) and `PreventHullOverlap` refuse, honestly; 4 refusals and 17 above 20 s in 600 models; the model of 124,874 triangles was cancelled after 490 s |
 | Sweep, Minkowski sum | Robust | 40 and 20 real models (#3085, #3077); dedicated search: 5,244 generated sweeps and 4,010 sums, then sweeps and sums on 10 small and 5 larger real models, no wrong result (#3555) | small real sample; on the larger models 29 of 36 sums refuse at the default work limit (the 4 re-run with raised limits, one per model, were right); one Minkowski operand must be convex |
-| Reducer (guarded) | Passed with an open finding | 0 of 548 not clean (#3174); dedicated search, 4,948 generated and 567 real reductions, none torn, self-crossing or beyond `MaxDeviation` (#2229) | a small hollow space or part can jump to the other side of the surface, nearly always at strong reduction (#3698, fix in draft PR 3705); the 548 models are not shown to be held out |
-| 2D triangulation and polygons | Passed with an open finding (colours only; fix in PR 3703) | bug hunt (#3358, findings fixed); metamorphic hunt 2; dedicated search of `Arrangement2d`: places, edges and groups right in 6,000 cases (#3555) | a split vertex gets the middle colour of its edge (#3696); the 2D audit models were also the ones the modules were fixed on; the dedicated search had no real models and covers `Arrangement2d` only |
+| Reducer (guarded) | Not yet: no held-out real models shown | dedicated search, 4,948 generated and 567 real reductions, then 160 more with the cure; its finding, a small part jumping to the other side (#3698), is fixed in PR 3705: random scenes wrong in the hundreds before, 0 after (#2229) | the 548 models are not shown to be held out (491 real models of several parts: 0 wrong before and after, no result changed); a part that already crosses the surface and the border of an open surface are not judged; over 50 s on a cube of 24,300 triangles with `MaxDeviation` (#3738) |
+| 2D: Delaunay, constrained Delaunay, snap rounding, Clipper2 booleans and offset | Robust | 195 models that no earlier 2D run had used, as far as the issues show: 11,590 cases, 0 defects; dedicated search with generated inputs, mostly small (#3555): no wrong result | quality meshing, `WedgeTolerance` (on the real models only), region labels, Minkowski sum and simplification of the add-on were not searched |
+| Other 2D (`Arrangement2d`, straight skeleton and roofs, `PolySimplification2`, other polygon tools) | Not yet: not shown on held-out real models | bug hunt (#3358, findings fixed); metamorphic hunt 2; search of `Arrangement2d`: 6,000 cases, the colour finding fixed in PR 3703 (#3555) | no dedicated search of the skeleton, roofs or the other tools; `PolySimplification2` can leave a result beyond its deviation bound without a mark (#3358) |
+| Readers and writers | Not yet: not re-checked after the fixes | dedicated search: 6,000 generated files in 6 formats, 1,000 each against an own reference for glTF and 3MF, 10,500 files written, none wrong on writing (#3555) | cured by the reader fixes of batch 4: small open STL models (#3721, PR 3728) and dropped parts (#3737, PR 3740), inner polygon corners (#3722, PR 3731; a self-crossing outline keeps the old split, with a warning), skins (#3723, PR 3741) with warnings for other unread glTF content (PR 3734); no real 3MF files yet; no real-file rate |
+| `MeshAutoRepair` | Not yet: open finding | dedicated search with cleanup: 19,217 results on generated solids, 3,214 on 10 damaged real models with none wrong (#3555) | 4 silently wrong, a thin tip is cut (#3724); closed hollow spaces are filled, as the guide says |
 
 Of the other groups marked "Limits", none qualifies now. The exact boolean had its own hunt (#1786) and its wrong shapes are fixed or reported as not clean (#3379, still open; inside-out input giving a wrong solid with `Success` is documented), but triangle groups and provenance can be those of the wrong input (#3699). The others lack a dedicated search, an unseen sample, or have an open finding.
 

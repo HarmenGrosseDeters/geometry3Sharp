@@ -173,7 +173,7 @@ namespace g3
 
         /// <summary>
         /// Append the edge v0-v1 and return its id: InvalidID if a vertex is missing, v0 == v1, or a vertex would get more
-        /// than 32,766 edges (its count is a short: #1695, the graph is then unchanged); DuplicateEdgeID if the edge exists.
+        /// than 32,766 edges (its count is a short; the graph is then unchanged); DuplicateEdgeID if the edge exists.
         /// </summary>
         public int AppendEdge(int v0, int v1, int gid = -1)
         {
@@ -182,7 +182,7 @@ namespace g3
         /// <summary>
         /// A vertex count is a short (RefCountVector, part of the 1.0.324 API: 1 for the vertex and 1 for each edge at it),
         /// so a vertex has at most 32,766 edges. True if the count of vertex vid can take <paramref name="add"/> more without
-        /// passing short.MaxValue (it would wrap, and the vertex would no longer be one: #1695, as #1684 for DMesh3).
+        /// passing short.MaxValue (it would wrap, and the vertex would no longer be one, as for DMesh3).
         /// </summary>
         internal bool vertex_refs_fit(int vid, int add)
         {

@@ -26,6 +26,7 @@ namespace gs
         /// <summary> a wrap that leaves out more than this share is refused </summary>
         internal const double MaxMissingShare = 0.05;
         internal const double Winding = 0.6;
+        internal const double SureWinding = 0.9;
         internal const double NestedWinding = 1.5;
         internal const int Grid = 48;
         internal const int Pieces = 8;
@@ -35,7 +36,9 @@ namespace gs
         internal const int Directions = 32;
 
         /// <summary> the share (0 to 1); NaN if the input has no solid on any of the lines </summary>
-        internal static double MissingShare(DMesh3 given, DMesh3 reference, DMesh3 wrap, bool parallel = true, int grid = Grid)
+        /// <param name="winding"> the first two readings: SureWinding asks only for places closed in on nearly all sides, not for those under an open roof </param>
+        /// <param name="parts"> parts of the reading: a place counts too if the surface of one of them alone closes it in </param>
+        internal static double MissingShare(DMesh3 given, DMesh3 reference, DMesh3 wrap, bool parallel = true, int grid = Grid, double winding = Winding, List<DMesh3> parts = null)
         {
             AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given);
             if (given.TriangleCount == 0 || wrap.TriangleCount == 0 || !(box.Volume > 0))
@@ -43,6 +46,9 @@ namespace gs
             var givenTree = tree(given, box.Center);
             var referenceTree = ReferenceEquals(given, reference) ? givenTree : tree(reference, box.Center);
             var wrapTree = tree(wrap, box.Center);
+            var partTrees = new List<DMeshAABBTree3>();
+            foreach (DMesh3 part in parts ?? new List<DMesh3>())
+                partTrees.Add(tree(part, box.Center));
             var rays = directions();
             int n = grid;
             var kept = new double[3 * n];
@@ -80,15 +86,20 @@ namespace gs
                             continue;
                         Vector3d q = origin;
                         q[axis] += 0.5 * (cuts[c] + cuts[c - 1]);
-                        double w = Math.Abs(givenTree.FastWindingNumber(q));
-                        if (!(w > Winding))
+                        double w = Math.Abs(givenTree.FastWindingFor(q, 0.5, winding, NestedWinding));
+                        // (an open sheet beside a body takes from its winding number, and the rays that meet it are odd: the body's own surface closes the place in all the same. Not in a room whose inner walls are a part of their own: there the whole is empty)
+                        DMeshAABBTree3 body = null;
+                        for (int p = 0; w > 0.5 && p < partTrees.Count && body == null; ++p)
+                            if (partTrees[p].Bounds.Contains(q) && Math.Abs(partTrees[p].FastWindingFor(q, winding)) > winding && crossed_oddly(partTrees[p], q, rays))
+                                body = partTrees[p];
+                        if (body == null && !(w > winding))
                             continue;
-                        if (referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingNumber(q)) > Winding))
+                        if (body == null && referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingFor(q, winding)) > winding))
                             continue;
                         double weight = 1 / (size[axis] / length + size[u] / piece_length(givenTree, q, u, box) + size[v] / piece_length(givenTree, q, v, box));
-                        if (wrapTree.FastWindingNumber(q) > 0.5)
+                        if (wrapTree.FastWindingFor(q, 0.5) > 0.5)
                             kept[i] += weight;
-                        else if (w >= NestedWinding || crossed_oddly(givenTree, q, rays))
+                        else if (body != null || w >= NestedWinding || crossed_oddly(givenTree, q, rays))
                             missing[i] += weight;
                     }
                 }
@@ -104,6 +115,56 @@ namespace gs
                 lost += missing[i];
             }
             return solid > 0 ? lost / solid : double.NaN;
+        }
+
+        /// <summary> the empty space of given that result keeps, closed in on nearly all sides by its surface, and wrap fills, as a share (0 or more) of the solid of result; NaN if that has none on the grid of points.
+        /// Empty is a place with a winding number below 1/2 that most rays leave with an even number of crossings: in a body with parts turned both ways the winding number alone reads the solid as empty.
+        /// Places closer than the clearance of MeshRobustRepairFilledOpenings to the surface do not count: there it is the wrap's own thickness </summary>
+        internal static double FilledShare(DMesh3 given, DMesh3 result, DMesh3 wrap, bool parallel = true, int grid = Grid)
+        {
+            AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given);
+            if (given.TriangleCount == 0 || result.TriangleCount == 0 || wrap.TriangleCount == 0)
+                return double.NaN;
+            DMeshAABBTree3 givenTree = tree(given, box.Center), resultTree = tree(result, box.Center), wrapTree = tree(wrap, box.Center);
+            double clearance = MeshRobustRepairFilledOpenings.MinClearance * box.DiagonalLength;
+            var rays = directions();
+            var solid = new int[grid];
+            var filled = new int[grid];
+            Action<int> slab = (i) => {
+                for (int j = 0; j < grid; ++j)
+                    for (int k = 0; k < grid; ++k) {
+                        // (each line elsewhere in its cell, as above)
+                        double u = LineU + k * Golden, v = LineV + j * Golden;
+                        Vector3d at = new Vector3d(i + 0.5, j + u - Math.Floor(u), k + v - Math.Floor(v)) / grid, size = box.Max - box.Min;
+                        Vector3d q = box.Min + new Vector3d(at.x * size.x, at.y * size.y, at.z * size.z);
+                        if (resultTree.FastWindingNumber(q) > 0.5)
+                            ++solid[i];
+                        else if (wrapTree.FastWindingNumber(q) > 0.5 && Math.Abs(givenTree.FastWindingNumber(q)) < 0.5
+                                 && givenTree.FindNearestTriangle(q, clearance) == DMesh3.InvalidID && closed_in(resultTree, q, rays) && crossed_oddly(givenTree, q, rays) == false)
+                            ++filled[i];
+                    }
+            };
+            if (parallel)
+                gParallel.ForEach(Interval1i.Range(grid), slab);
+            else
+                for (int i = 0; i < grid; ++i)
+                    slab(i);
+            int all = 0, lost = 0;
+            for (int i = 0; i < grid; ++i) {
+                all += solid[i];
+                lost += filled[i];
+            }
+            return all > 0 ? lost / (double)all : double.NaN;
+        }
+
+        // at most one in ten directions leaves (a place whose walls the result lost is not kept)
+        static bool closed_in(DMeshAABBTree3 tree, Vector3d q, Vector3d[] rays)
+        {
+            int free = 0;
+            foreach (Vector3d r in rays)
+                if (tree.FindNearestHitTriangle(new Ray3d(q, r)) == DMesh3.InvalidID && ++free > rays.Length / 10)
+                    return false;
+            return true;
         }
 
         // the length of the piece around q of the line through q along an axis

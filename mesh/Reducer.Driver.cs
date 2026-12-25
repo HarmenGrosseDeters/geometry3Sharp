@@ -17,7 +17,15 @@ namespace g3
 
             ensure_vertex_pairs();      // (first: it may throw, before any state of the pass is begun)
             begin_pass();
-            collapseLog = RecordCollapseLog ? new List<Index2i>() : null;
+            start_collapse_log();
+            bool replayed = ReplayLog != null && can_replay();
+            if (replayed) {
+                begin_setup();
+                replay_log();
+                end_setup();
+                if (Cancelled())
+                    return;
+            }
             init_localized_masks();
 
             begin_setup();
@@ -25,11 +33,13 @@ namespace g3
             ensure_triangle_grid();
             ensure_parts();
             ensure_obstacle_deg_cache();
-            Precompute();
-            ensure_reference_normals();
-            if (Cancelled())
-                return;
-            InitializeVertexQuadrics();
+            if (replayed == false) {
+                Precompute();
+                ensure_reference_normals();
+                if (Cancelled())
+                    return;
+                InitializeVertexQuadrics();
+            }
             if (Cancelled())
                 return;
             InitializeQueue();
@@ -183,7 +193,7 @@ namespace g3
                 return;
 
             ensure_vertex_pairs();
-            collapseLog = RecordCollapseLog ? new List<Index2i>() : null;
+            start_collapse_log();
             init_localized_masks();
             MinEdgeLength = fMinEdgeLength;
             double min_sqr = MinEdgeLength * MinEdgeLength;
@@ -288,12 +298,13 @@ namespace g3
 
         /// <summary>
         /// (internal) the MaxDeviation reference as a built tree, only read, so several Reducers share it (the slabs of a
-        /// PartitionedReduction and its last pass all measure from the same original mesh); the tree's mesh must not change
+        /// PartitionedReduction and its last pass all measure from the same original mesh); the tree's mesh must not change. flatRegions:
+        /// FlatRegions.For(its mesh, MaxDeviation), found on first use (null: each Reducer finds its own)
         /// </summary>
-        internal void SetDeviationReference(DMeshAABBTree3 reference)
+        internal void SetDeviationReference(DMeshAABBTree3 reference, Lazy<FlatRegions> flatRegions = null)
         {
             deviationTarget = reference;
-            deviationBounds = new TriangleDeviationBounds(reference.Mesh) { PatchBound = DeviationPatchBound, PatchTouchingEdges = DeviationPatchBound, PatchMinTargetSize = DeviationPatchBound ? 1 : 0 };
+            deviationBounds = new TriangleDeviationBounds(reference.Mesh) { PatchBound = DeviationPatchBound, PatchTouchingEdges = DeviationPatchBound, PatchMinTargetSize = DeviationPatchBound ? 1 : 0, SharedFlatRegions = flatRegions };
         }
 
         // current triangles by grid cell, for PreventSelfIntersections
@@ -301,8 +312,8 @@ namespace g3
         /// <summary>
         /// (tests, benchmarks) the cell size of the self-intersection grid in mean edge lengths of the mesh at the
         /// start. The check's answers do not depend on it (only which candidates a query visits), so the reduction
-        /// is the same bit for bit; larger cells mean fewer cells per query and per update (1.5 before 2026-11-08,
-        /// see the reducer profile in docs/roadmap/alpha-wrap-and-repair.md)
+        /// is the same bit for bit; larger cells mean fewer cells per query and per update (see
+        /// the reducer profile in docs/roadmap/alpha-wrap-and-repair.md)
         /// </summary>
         internal double GridCellEdgeLengths = 3.0;
         /// <summary> (tests) false: IsBowtieVertex on every collapse instead of the per-vertex states; the same answers </summary>

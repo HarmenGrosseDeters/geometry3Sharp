@@ -155,7 +155,7 @@ C2, delayed `exact_normal` (only for C3), and bitmask-filtered `in_closure_tpi`/
 
 ## Reduction driven by the exact envelope (`envelope`, November 2026)
 
-Research spike for HP 10 ([docs/research/ENVELOPE_GUARANTEED_SIMPLIFICATION_2026-11.md](../../docs/research/ENVELOPE_GUARANTEED_SIMPLIFICATION_2026-11.md)):
+Research spike for HP 10 ([docs/research/ENVELOPE_GUARANTEED_SIMPLIFICATION_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ENVELOPE_GUARANTEED_SIMPLIFICATION_2026-11.md)):
 a whole reduction with `PolyhedralEnvelope.ContainsTriangle` (Wang et al. 2020, internal) as the collapse check, in a
 `Reducer` subclass of the benchmark (`EnvelopeSimplification.cs`), against the built-in `MaxDeviation`.
 
@@ -231,6 +231,52 @@ Findings:
 - The built-in `MaxDeviation` was slow on flat inputs: a cube of 4332 triangles took 76 s at 0.001 (the research note,
   section 5); fixed in #1317, see "Flat inputs" below. The A and control times above are from before that fix.
 
+## Flat regions (`flat-regions`, issue 3738, December 2026)
+
+```
+dotnet run -c Release --project benchmarks/ReducerBenchmark -- flat-regions 3
+```
+
+`MaxDeviation` reductions as far as the check allows, without and with the flat regions of the reference
+(`Reducer.DeviationFlatRegions`, internal, on by default), the patch bound on in both: alternating rounds, medians of 3 (the
+two boxes run the old check once). "same": equal bit for bit. Linux container, 4 cores, net10.0. box: `GridBox3Generator`
+with its seams merged, turned: by 37 degrees about (1, 2, 3); the tolerance is relative to the bounding box diagonal.
+
+| mesh | triangles | tolerance | result | before (ms) | with the flat regions (ms) | speedup | meshes |
+|---|---|---|---|---|---|---|---|
+| box 45 | 24300 | 0.001 | 20 | 27762 (1 run) | 548 | 50.7x | same |
+| box 45 turned | 24300 | 0.001 | 24 | 74510 (1 run) | 1114 | 66.9x | same |
+| cube 10 | 972 | 0.001 | 12 | 311 | 14 | 22.5x | same |
+| cube 10 | 972 | 0.01 | 12 | 296 | 13 | 22.0x | same |
+| cube 20 | 4332 | 0.001 | 12 | 2673 | 175 | 15.3x | same |
+| plate 16 | 512 | 0.001 | 4 | 162 | 39 | 4.1x | same |
+| plate 16 | 512 | 0.01 | 4 | 142 | 23 | 6.1x | same |
+| plate 32 | 2048 | 0.001 | 4 | 1340 | 157 | 8.5x | same |
+| bumpy sphere 40 | 18252 | 0.001 | 1706 | 632 | 651 | 1.0x | same |
+| bumpy sphere 40 | 18252 | 0.003 | 518 | 701 | 688 | 1.0x | same |
+| bumpy sphere 40 | 18252 | 0.01 | 146 | 628 | 599 | 1.0x | same |
+| terrain 80 | 12800 | 0.001 | 2941 | 470 | 505 | 0.9x | same |
+| terrain 80 | 12800 | 0.003 | 932 | 472 | 467 | 1.0x | same |
+| terrain 80 | 12800 | 0.01 | 117 | 460 | 451 | 1.0x | same |
+| bumpy sphere 130 | 199692 | 0.001 | 1670 | 9719 | 8971 | 1.1x | same |
+| bumpy sphere 130 | 199692 | 0.003 | 512 | 8963 | 7969 | 1.1x | same |
+| bumpy sphere 130 | 199692 | 0.01 | 150 | 5689 | 4737 | 1.2x | same |
+| terrain 300 | 180000 | 0.001 | 3121 | 8455 | 7966 | 1.1x | same |
+| terrain 300 | 180000 | 0.003 | 924 | 7356 | 7272 | 1.0x | same |
+| terrain 300 | 180000 | 0.01 | 117 | 5497 | 4998 | 1.1x | same |
+
+- **Cause.** The patch bound walks over all reference triangles below a new triangle, at most 256; a larger one is split
+  first. So the work grows with its area, and it is repeated for the whole star of the kept vertex after every collapse.
+- **Flat regions** (`queries/FlatRegions.cs`, with the proof): the number of layers above a point changes only at the
+  border of a region, so its border edges near the triangle decide. The regions are found once (about 1 µs per triangle).
+- **Same results.** The subdivision gives up at `MaxDeviationDepth`, also on triangles within the tolerance. The regions answer only
+  where it surely says yes (`subdivision_rest`): without that, 61 of 300 random reductions and one real model at 0.0002 of the
+  diagonal gave another mesh; with it none of 600, nor of 60 runs on 10 Thingi10K models (0.0002, 0.0005 and 0.001).
+- **Order of the tests.** The limit of triangles around a vertex (`PreventSelfIntersections`) is asked before the deviation
+  test: the same collapses are refused, without the expensive test.
+- **Against the achievable time** (the reduction without `MaxDeviation`), to a tenth with `PreventSelfIntersections`: box 45
+  1.7 s without and 2.0 to 2.6 s with `MaxDeviation` (38 s before), turned 2.5 and 3.1 to 3.3 s: a factor of 1.2 to 1.6.
+
 ## Flat inputs (`flat`, issue 1317, November 2026)
 
 ```
@@ -304,7 +350,7 @@ Two reasons:
 - The existing parallel check over a collapse's new triangles already keeps 2.2 cores busy, while the speculation
   nearly doubles the CPU work.
 
-Design, numbers and the reasons: [docs/design/REDUCER_SPECULATIVE_CERTIFICATION.md](../../docs/design/REDUCER_SPECULATIVE_CERTIFICATION.md).
+Design, numbers and the reasons: [docs/design/REDUCER_SPECULATIVE_CERTIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_SPECULATIVE_CERTIFICATION.md).
 Code: branch `claude/reducer-speculative-archive`.
 
 ## Fold check (`folds`, `Reducer.PreventFoldOver`, finding S1, 2026-11-03)
@@ -339,7 +385,7 @@ Findings:
 
 ## Two-sided bound (`twosided`, November 2026)
 
-`Reducer.MaxDeviationTwoSided` ([BOUNDED_SIMPLIFICATION.md](../../docs/design/BOUNDED_SIMPLIFICATION.md), option O1):
+`Reducer.MaxDeviationTwoSided` ([BOUNDED_SIMPLIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOUNDED_SIMPLIFICATION.md), option O1):
 A is `MaxDeviation = eps` (one-sided, today), B adds `MaxDeviationTwoSided`; both reduce to 4 triangles (as far as the
 checks allow). Rounds alternate A and B; times are medians of 3. The distances are `MeshHausdorffDistance` upper bounds
 at a tolerance of 0.01 eps, in units of eps (A's lower bound in brackets: above 1 is a proven violation); M is the input,

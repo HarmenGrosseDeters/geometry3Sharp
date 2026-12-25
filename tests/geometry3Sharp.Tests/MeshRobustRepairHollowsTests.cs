@@ -935,8 +935,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ACancelDuringThePutBack_IsACancel()
         {
-            // (without the refusal, which would give false too, and without the mark of lost surface, where a cancel ends only the mark)
-            Func<MeshRobustRepair> repair = () => new MeshRobustRepair(TwoHollows()) { ExactResolve = false, SolidifyResolution = 32, RefuseFilledHollows = false, MarkLostSurface = false };
+            // (without the refusal, which would give false too, and without the mark of lost surface and the check for filled spaces, where a cancel ends only these)
+            Func<MeshRobustRepair> repair = () => new MeshRobustRepair(TwoHollows()) { ExactResolve = false, SolidifyResolution = 32, RefuseFilledHollows = false, MarkLostSurface = false, WrapInput = MeshRobustRepair.InputWraps.None };
             int polls = 0;
             MeshRobustRepair whole = repair();
             whole.CancelF = () => { System.Threading.Interlocked.Increment(ref polls); return false; };

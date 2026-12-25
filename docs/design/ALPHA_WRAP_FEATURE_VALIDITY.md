@@ -1,6 +1,6 @@
 # Alpha wrap sharp-feature pass: the validity statement and its proof
 
-Status: **built 2026-11-22** (option 1 of [PROVABLE_SHARP_WRAP_STUDY.md](../research/PROVABLE_SHARP_WRAP_STUDY.md), owner go
+Status: **built 2026-11-22** (option 1 of [PROVABLE_SHARP_WRAP_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/PROVABLE_SHARP_WRAP_STUDY.md), owner go
 2026-11-22). This note states what `AlphaWrapFeaturePass` (pass K, opt-in, `MeshRobustRepair.AlphaWrapSharpFeatures`)
 guarantees, proves it from the checks in the code, and names the test of every premise. It covers validity only: closed,
 2-manifold, free of self-intersections, the input inside. It does **not** cover the offset band (the pass checks the

@@ -201,7 +201,7 @@ namespace geometry3Sharp.Tests
             ["auto repair"] = new Dictionary<string, string>() {
                 ["clean sphere"] = "clean 4.012",
                 ["empty"] = "empty",
-                ["single triangle"] = "empty",
+                ["single triangle"] = "failed",
                 ["zero-area ears"] = "clean 4.012",
                 ["sliver cap"] = "degenerate triangles",
                 ["T-junction"] = "degenerate triangles",
@@ -233,7 +233,7 @@ namespace geometry3Sharp.Tests
                 ["random edits 12"] = "clean 3.999",
                 ["clean sphere @ utm"] = "clean 4.012",
                 ["empty @ utm"] = "empty",
-                ["single triangle @ utm"] = "empty",
+                ["single triangle @ utm"] = "failed",
                 ["zero-area ears @ utm"] = "clean 4.012",
                 ["sliver cap @ utm"] = "clean 4.012",
                 ["T-junction @ utm"] = "clean 4.012",

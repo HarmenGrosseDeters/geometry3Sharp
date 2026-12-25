@@ -598,6 +598,8 @@ namespace g3
         public bool? RoundingConflictSearch = null;
         // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
         internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
+        // (tests) the other orders of the last run that make no pass, one bit per number: so that a later one is the first clean one (#3697)
+        internal int LastOrdersWithoutPassForTests;
         internal double FirstRepairMaxDisplacementForTests = -1, RetryMaxDisplacementForTests = -1;
         // for tests (#2978): the orders of the retries as they ran, negative for a run with the conflict search; and the orders (bits 1..3) whose run without it counts as
         // one that left a crossing
@@ -1193,6 +1195,35 @@ namespace g3
                 PreserveTriangleGroups = PreserveTriangleGroups, TriangleWeights = TriangleWeights };
         }
 
+        // the other edit orders of the last run (RoundingLastOrders), side by side (#3697): each repairs its own copy of the exact result, and the first clean one in the order of
+        // their numbers is taken. None clean: Rounding and Result stay
+        void last_orders(DMesh3 beforeRepair, int orders)
+        {
+            MeshRoundingRepair failed = Rounding;
+            Func<int, MeshRoundingRepair> make = (k) => {
+                MeshRoundingRepair r = retry_repair(new DMesh3(beforeRepair, false, MeshComponents.VertexNormals), failed, k + 1, failed.ConflictSearch);
+                r.JointSampleLong = true;
+                if (RetryMaxPassesForTests >= 0)
+                    r.MaxPasses = RetryMaxPassesForTests;
+                if ((LastOrdersWithoutPassForTests >> (k + 1) & 1) != 0)
+                    r.MaxPasses = 0;
+                if (RetryMaxDisplacementForTests >= 0)
+                    r.MaxDisplacement = RetryMaxDisplacementForTests;
+                return r;
+            };
+            int index;
+            MeshRoundingRepair clean = MeshRoundingRepair.FirstClean(orders, make, Cancellation, out index);
+            for (int k = 1; k <= Math.Min(orders, index + 1); ++k) {
+                ++RetryRunsForTests;
+                RetryOrdersForTests.Add(k);
+            }
+            if (clean == null)
+                return;
+            Rounding = clean;
+            Result = clean.Mesh;
+            Counts["rounding_retries"] = index + 1;
+        }
+
         // #2641: a repair of the exact result before rounding with the settings of an earlier one and another edit order
         // a refusal the retry may try again: only 1 to 5 degenerate triangles are left, nothing intersects, no false contact, the effort limit was not hit
         internal static bool retry_eligible(MeshRoundingRepair r, int mostDegenerate = 5)
@@ -1240,6 +1271,7 @@ namespace g3
             ResultProvenance = null;
             RoundingProvenance = null;
             currentPrepared = null;
+            exactResult = null;
             // (the meshes or the operation may have changed since the last call)
             IntersectingPairs = SelfIntersectingPairs = NonManifoldEdges = NonManifoldTriangles = DroppedTriangles = SplitNonManifoldEdges = ConflictEdges = Patches = RemovedVertices = 0;
             SimplifyParallelComponents = 0;
@@ -1617,6 +1649,14 @@ namespace g3
             if (Cancellation.IsCancellationRequested)
                 return cancelled();
             Counts["removed_vertices"] = RemovedVertices;
+            keep_exact_result(inputs, prepared);
+            return round_result(inputs, prepared, clock);
+        }
+
+        // the last part of Compute, from the exact result on: Result is rounded and, with SafeRounding, repaired and judged. ComputeFrom runs it on the exact result that another boolean kept
+        [MethodImpl(JitHints.Optimize)]
+        bool round_result(List<DMesh3> inputs, PreparedInput[] prepared, PhaseClock clock)
+        {
             if (SafeRounding) {
                 Index3i[] beforeTris = null;
                 TriangleProvenance[] beforeProv = null;
@@ -1670,10 +1710,12 @@ namespace g3
                 Rounding.Apply();
                 // (the orders run without the conflict search first, #2978: a call that one of them answers keeps its result. Only if all of them fail, those that left a crossing
                 // or a contact, the only runs that the search can change, run once more with it)
-                int orders = beforeRepair != null ? Math.Min(3, last ? RoundingLastOrders : RoundingRetryOrders) : 0;
+                if (last && retry_eligible(Rounding, LastOrdersMostDegenerate) && Cancellation.IsCancellationRequested == false)
+                    last_orders(beforeRepair, Math.Min(3, RoundingLastOrders));
+                int orders = beforeRepair != null && last == false ? Math.Min(3, RoundingRetryOrders) : 0;
                 bool search = Rounding.ConflictSearch;
                 var conflictLeft = new bool[orders + 1];
-                for (int run = 1; run <= (search && last == false ? 2 * orders : orders) && retry_eligible(Rounding, last ? LastOrdersMostDegenerate : 5) && Cancellation.IsCancellationRequested == false; ++run) {
+                for (int run = 1; run <= (search ? 2 * orders : orders) && retry_eligible(Rounding) && Cancellation.IsCancellationRequested == false; ++run) {
                     bool again = run > orders;
                     int variant = again ? run - orders : run;
                     if (again && conflictLeft[variant] == false)
@@ -1681,8 +1723,7 @@ namespace g3
                     DMesh3 keepFailed = Result;
                     MeshRoundingRepair failed = Rounding;
                     Result = new DMesh3(beforeRepair, false, MeshComponents.VertexNormals);
-                    Rounding = retry_repair(Result, failed, variant, again || (last && search));
-                    Rounding.JointSampleLong = last;
+                    Rounding = retry_repair(Result, failed, variant, again);
                     ++RetryRunsForTests;
                     if (RetryMaxPassesForTests >= 0)
                         Rounding.MaxPasses = RetryMaxPassesForTests;
@@ -1753,6 +1794,149 @@ namespace g3
             Counts["contacts"] = Contacts;
             openWithoutEffect = classifiedWithoutEffect;        // (every path to here has run classify to its end)
             Status = BooleanStatus.Success;
+            return true;
+        }
+
+        // ---- the rounding once more with other settings (#1806) ----
+
+        /// <summary>
+        /// Compute keeps a copy of the exact result from before the rounding, so that ComputeFrom of another boolean can round it with other settings. Not kept (ComputeFrom is not possible) without
+        /// SafeRounding, and with TrackFaceProvenance, PreserveTriangleGroups, ComputeExactVertices or RecordCertificate, whose outputs the rounding rewrites
+        /// </summary>
+        internal bool KeepExactResult;
+
+        sealed class ExactState
+        {
+            public DMesh3 Mesh;
+            public List<DMesh3> Inputs;
+            public PreparedInput[] Prepared;
+            public Dictionary<string, long> Counts;
+        }
+        ExactState exactResult;
+
+        /// <summary> whether the last Compute kept its exact result </summary>
+        internal bool HasExactResult { get { return exactResult != null; } }
+
+        void keep_exact_result(List<DMesh3> inputs, PreparedInput[] prepared)
+        {
+            if (KeepExactResult && SafeRounding && TrackFaceProvenance == false && PreserveTriangleGroups == false && ComputeExactVertices == false && RecordCertificate == false)
+                exactResult = new ExactState { Mesh = new DMesh3(Result, false, MeshComponents.VertexNormals), Inputs = inputs, Prepared = prepared, Counts = new Dictionary<string, long>(Counts) };
+        }
+
+        /// <summary> Lets go of what the last Compute holds besides its results and the exact result: the arrangement </summary>
+        internal void ReleaseArrangement()
+        {
+            arr = null;
+        }
+
+        /// <summary>
+        /// Whether asked, a boolean that is not computed yet, has the same exact result as this one: both have the same operands and covered lines, bit for bit, and the same settings of everything
+        /// before the rounding that MeshMiteredOffset sets. Its core (CoverCore) is a function, so the caller compares what that is made of
+        /// </summary>
+        internal bool SameBeforeRounding(ExactMeshBoolean asked)
+        {
+            return Operation == asked.Operation && SafeRounding == asked.SafeRounding && AllowOpenMeshes == asked.AllowOpenMeshes && CountInsideOutCells == asked.CountInsideOutCells
+                && MaxPieces == asked.MaxPieces && CellGraphMinMeshes == asked.CellGraphMinMeshes && CellGraphMinPatches == asked.CellGraphMinPatches && CullOutsideA == asked.CullOutsideA
+                && OnlyAskCovers == asked.OnlyAskCovers && CoverMinCrossings == asked.CoverMinCrossings && CoverMaxCrossings == asked.CoverMaxCrossings && CoversMayBeNegative == asked.CoversMayBeNegative
+                && (CoverCore is null) == (asked.CoverCore is null) && (CoreAgrees is null) == (asked.CoreAgrees is null)
+                && Meshes == null && asked.Meshes == null && WindingPredicate is null && asked.WindingPredicate is null
+                && same_bits(MeshA, asked.MeshA) && same_bits(MeshB, asked.MeshB) && same_bits(CoverMesh, asked.CoverMesh);
+        }
+
+        /// <summary>
+        /// Compute, where kept is a computed boolean with kept.SameBeforeRounding(this) that HasExactResult: its exact result is rounded with the settings of this boolean instead of computing
+        /// it again. Every output is that of Compute, but PhaseMilliseconds has the time of the rounding only and Arrangement stays null. kept is not changed
+        /// </summary>
+        internal bool ComputeFrom(ExactMeshBoolean kept)
+        {
+            if (kept.exactResult == null)
+                throw new InvalidOperationException("ExactMeshBoolean.ComputeFrom: no exact result was kept");
+            take_exact_result(kept);
+            PhaseMilliseconds = new Dictionary<string, long>(PhaseNamesForTests);
+            PhaseAllocatedBytes = new Dictionary<string, long>();
+            if (Cancellation.IsCancellationRequested)
+                return cancelled();
+            return round_result(kept.exactResult.Inputs, kept.exactResult.Prepared, new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes));
+        }
+
+        // the state of this boolean, not computed yet, as it is before round_result: what Compute of kept found up to there
+        // (MeshMiteredOffsetExactReuseTests compares every field with that of a boolean that computed it itself)
+        void take_exact_result(ExactMeshBoolean kept)
+        {
+            Result = new DMesh3(kept.exactResult.Mesh, false, MeshComponents.VertexNormals);
+            Counts = new Dictionary<string, long>(kept.exactResult.Counts);
+            resultFixed = kept.resultFixed;
+            resultPointId = kept.resultPointId;
+            classifiedWithoutEffect = kept.classifiedWithoutEffect;
+            IntersectingPairs = kept.IntersectingPairs;
+            SelfIntersectingPairs = kept.SelfIntersectingPairs;
+            NonManifoldEdges = kept.NonManifoldEdges;
+            NonManifoldTriangles = kept.NonManifoldTriangles;
+            DroppedTriangles = kept.DroppedTriangles;
+            SplitNonManifoldEdges = kept.SplitNonManifoldEdges;
+            ConflictEdges = kept.ConflictEdges;
+            SplitBowtieVertices = kept.SplitBowtieVertices;
+            Patches = kept.Patches;
+            RemovedVertices = kept.RemovedVertices;
+            SimplifyParallelComponents = kept.SimplifyParallelComponents;
+            SimplifyKernelFallbacks = kept.SimplifyKernelFallbacks;
+            SimplifyRemoveDegreeSum = kept.SimplifyRemoveDegreeSum;
+            SimplifyDelaunayScans = kept.SimplifyDelaunayScans;
+            ArrangementPreDecidedPairs = kept.ArrangementPreDecidedPairs;
+            ArrangementUsedPrecomputedSelfPairs = kept.ArrangementUsedPrecomputedSelfPairs;
+            UsedCovers = kept.UsedCovers;
+            CoverCrossings = kept.CoverCrossings;
+            CoverDeepCrossings = kept.CoverDeepCrossings;
+            UsedCore = kept.UsedCore;
+            CoreFellBack = kept.CoreFellBack;
+            CoreCulled = kept.CoreCulled;
+            CullDropped = kept.CullDropped;
+            UsedCellGraph = kept.UsedCellGraph;
+            CellGraphPatches = kept.CellGraphPatches;
+            CellGraphCells = kept.CellGraphCells;
+            CellGraphAnchorRays = kept.CellGraphAnchorRays;
+            CellGraphChainReused = kept.CellGraphChainReused;
+            CellGraphFastCase1 = kept.CellGraphFastCase1;
+            CellGraphFastCase2 = kept.CellGraphFastCase2;
+            CellGraphRadialFallbacks = kept.CellGraphRadialFallbacks;
+            PatchWindingEvaluated = kept.PatchWindingEvaluated;
+            ReorientedTriangles = kept.ReorientedTriangles;
+            InsideOutCells = kept.InsideOutCells;
+            InsideOutUndecided = kept.InsideOutUndecided;
+            InsideOutCellsOfInput = kept.InsideOutCellsOfInput;
+            WindingOutsideZeroOneOfInput = kept.WindingOutsideZeroOneOfInput;
+            ExactWindingA = kept.ExactWindingA;
+            ExactWindingB = kept.ExactWindingB;
+            ExactWinding = kept.ExactWinding;
+            OpenBoundarySegments = kept.OpenBoundarySegments;
+        }
+
+        /// <summary> the same vertices and triangles under the same ids, coordinates bit for bit; also true for null and null </summary>
+        internal static bool same_bits(DMesh3 a, DMesh3 b)
+        {
+            if (a == null || b == null)
+                return a == null && b == null;
+            if (a.MaxVertexID != b.MaxVertexID || a.MaxTriangleID != b.MaxTriangleID || a.VertexCount != b.VertexCount || a.TriangleCount != b.TriangleCount)
+                return false;
+            for (int v = 0; v < a.MaxVertexID; ++v) {
+                if (a.IsVertex(v) != b.IsVertex(v))
+                    return false;
+                if (a.IsVertex(v) == false)
+                    continue;
+                Vector3d p = a.GetVertex(v), q = b.GetVertex(v);
+                for (int k = 0; k < 3; ++k)
+                    if (BitConverter.DoubleToInt64Bits(p[k]) != BitConverter.DoubleToInt64Bits(q[k]))
+                        return false;
+            }
+            for (int t = 0; t < a.MaxTriangleID; ++t) {
+                if (a.IsTriangle(t) != b.IsTriangle(t))
+                    return false;
+                if (a.IsTriangle(t) == false)
+                    continue;
+                Index3i f = a.GetTriangle(t), g = b.GetTriangle(t);
+                if (f.a != g.a || f.b != g.b || f.c != g.c)
+                    return false;
+            }
             return true;
         }
 

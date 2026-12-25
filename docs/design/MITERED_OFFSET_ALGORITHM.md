@@ -4,11 +4,11 @@ Status: first version (owner request 2026-12-17), revised after the reviews of P
 
 Audience: a geometry programmer who does not know the code. This text explains the phases P0 to P6 of `MeshMiteredOffset`
 (modes `Outward`, `Inward`, `DoubleSided`), names what each phase takes and gives, the rules that matter, and what is known
-to go wrong. It does not replace the code and it does not replace [MITERED_OFFSET_STRATEGY.md](MITERED_OFFSET_STRATEGY.md),
+to go wrong. It does not replace the code and it does not replace [MITERED_OFFSET_STRATEGY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MITERED_OFFSET_STRATEGY.md),
 which holds the corpus measurements and the ranked causes; this text is the map.
 
-It follows the format of [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) (phases with contract, invariants, algorithm, failure modes,
-decisions) and its **Names** lines, which `tools/check_docs.py` checks against the library sources. Phases are named by the function
+It is organised in phases, each with contract, invariants, algorithm, failure modes and
+decisions, and **Names** lines, which `tools/check_docs.py` checks against the library sources. Phases are named by the function
 that does the work; there are no line numbers. Issue numbers refer to the repository's issue tracker; "run" means a measurement
 quoted in that issue.
 
@@ -100,6 +100,8 @@ distance of every vertex (only the window); that the surface is the exact offset
 - In: `Mesh` (never modified), `Mode`, `Distance`, `MiterLimit` (1 to 1e4, default 4), `SafeRounding` (default true), `MaxPieces` (default 0: no limit), `SimplifyFlatRegions` (default true), `OutwardOctreeDrop` (default false), `RepairRetryOrders` (default 0).
 - Out: work vertices and triangles in the frame, `dWork`, the scale exponent and the origin; or a failure status with `Result = null`.
 - `Compute()` is `compute_runs` around `compute_once`: run 1 is the default; runs 2 and 3 need `SafeRounding`; run 2 (`smallOffsetFallback`) only if run 1 was refused with `RoundingNotClean` and `d` is below `SmallOffsetLimit` (1e-4 of the diagonal); run 3 (`acceptThinRun`, #2642, #2654) only if the refusal was by removed slivers alone. An `Inward` `Empty` from run 3 is turned back into the refusal. `Cancelled` ends the ladder at once.
+- After those runs a last one with the rounding's conflict search follows (`conflictRun`, #2978, #3194, #2641), on the input of run 1.
+- Runs 2 and 3 and the conflict run change only the rounding (P4), not the exact result, which takes most of the time. So a run keeps the exact results of its booleans (`run_boolean`, #1806), and a boolean of a further run with the same operands is only rounded again (`ExactMeshBoolean.ComputeFrom`). The operands, the cover, the work mesh, `dWork` and the settings before the rounding are compared, coordinates bit for bit: what the run is meant to change does not count. All outputs and counters are those of a run that computes its booleans; nothing is kept after `Compute`.
 - Public settings not listed above: `CanonicalInputOrderEnabled` (default true) and `Cancellation`.
 
 **Invariants after the phase**
@@ -122,7 +124,7 @@ compute_once():
   verify and unscale (P6)
 ```
 
-**Names**: `Compute`, `compute_runs`, `compute_once`, `canonicalize_input_order`, `scale_vec`.
+**Names**: `Compute`, `compute_runs`, `compute_once`, `run_boolean`, `ComputeFrom`, `canonicalize_input_order`, `scale_vec`.
 
 **Failure modes**
 
@@ -295,7 +297,7 @@ Owner decisions of 2026-12-09 that bound this phase [doc, strategy note section 
 - Cancel before the boolean (P3) rather than rely on the boolean: exact opposite pairs of bit-identical triangles are removed; by linearity of the winding number on closed 2-cycles this leaves `w(x)` unchanged everywhere (Jacobson et al. 2013; Zhou et al. 2016).
 - Dropped: culling triangles that lie inside other polyhedra before the arrangement (Cao 3.3): the cull step failed its kill rule (dead wedges are rarely inside one piece, 2026-12-11), and the second step-0 result removed 100 % of the all-dead wedges and still solved 0 of 8 Outward cliffs (#2363, comment 7631304823).
 - Dropped: octree drop of buried pieces for `Outward` by default (valid-control rerun, #2363 comment 7669330426: 3 timeout to success and 4 timeout to refused against 5 success to timeout and 1 refused to timeout, median time ratio 1.13; an earlier sweep with a mismatched control was invalidated). Kept: `Inward` always uses it ([run] 7 of 11 inward cliff timeouts solved, #2363 comment 7630616390).
-- Other killed lines of #2363, listed so they are not retried blindly: shrinking-ball pre-trimming, post-cancel excision with the cell graph, tubes of L2, near-coplanar plane sharing (Candidate A), the apex shift of a wedge whose faces differ in shift (Candidate B, `WedgeApexShiftConsistentEnabled`, default off), corners clipped in the absolute frame (`CornerAbsoluteFrameEnabled`, default off), corner-local facet merge, cluster-wise repair. `MITERED_SHELL_CELLS.md` (#2040) is parked.
+- Other killed lines of #2363, listed so they are not retried blindly: shrinking-ball pre-trimming, post-cancel excision with the cell graph, tubes of L2, near-coplanar plane sharing (Candidate A), the apex shift of a wedge whose faces differ in shift (Candidate B, `WedgeApexShiftConsistentEnabled`, default off), corners clipped in the absolute frame (`CornerAbsoluteFrameEnabled`, default off), corner-local facet merge, cluster-wise repair. [MITERED_SHELL_CELLS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MITERED_SHELL_CELLS.md) (#2040) is parked.
 - Tested and not supported (#2979): on the terrain block all operand triangles on the outer walls lie exactly in their plane (0 ulp) in the failing and in the succeeding case, and snapping the wall vertices changed nothing. A shared exact plane definition for those faces is therefore not the cure for that case (section 9).
 - The wall nudge (#2979, the hinge crack). After an endpoint clip (`poly.Clip` in `emit_edge_wedge`) each new point of a wedge wall is a rounded copy on the wall plane and can tilt by less than an ulp about the input edge against the unclipped wall of the face prism, which is the same plane; tilted outwards it leaves a hair-thin void that the union keeps and P5 refuses (a vertex at `0.03 d`). Before the clip the wedge and prism wall points are bit-equal.
 - The step: a new point within `1e-9` of the wall length of a wall plane is moved by ulps (first step `2^-53` of its largest coordinate, growing by `1.5`, at most 80 iterations) along the wall normal, away from the wedge, until exact `Orient3d` puts it on or behind all four triangle planes of the prism wall quad (either diagonal is possible). The move is capped at `4e-9` of the wall length, beyond which the point stays as clipped. A point on both walls moves along the sum of the two directions.
@@ -377,7 +379,7 @@ MeshRoundingRepair.Apply: local verified edits (contraction, flip, zip, move, ve
 if clean: done
 if SafeRounding, RepairRetryOrders > 0 and 1..5 degenerate triangles left (no intersection, contact, effort limit, scale flag, outside-range flag):
     for variant in 1..min(3, RoundingRetryOrders): repair the saved copy of the result mesh from before the first repair with another edit order (`OrderVariant & 1`: largest bad triangle first, `OrderVariant & 2`: other collapse direction first); first clean result wins
-in the last run (after a refusal, conflict search on), with RepairRetryOrders = 0: the same three orders for 1..20 degenerate triangles left, each with every stage of the repair (`RoundingLastOrders`, #2764)
+in the last run (after a refusal, conflict search on), with RepairRetryOrders = 0: the same three orders for 1..20 degenerate triangles left, each with every stage of the repair, side by side on several threads; the clean one with the smallest number wins, whichever ends first (`RoundingLastOrders`, `MeshRoundingRepair.FirstClean`, #2764, #3697)
 if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal): compute_runs runs the whole offset once more with rounding_degenerate_area = min(1e-12, 1e-4 (dWork / diagInput)^2)
 ```
 

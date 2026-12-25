@@ -16,13 +16,13 @@ Part of the [roadmap](../ROADMAP.md).
   wrap pipelines of 21.9-77.7 s on 18 Thingi10K cases (#888). Earlier: wrap quality (#292), wrap resolution (#280), raw-wrap
   fixes (#311, #317), the volume check (#305) and Reducer A (#324) are merged; the envelope stopped (owner 2026-11-01).
   The remesher items of Phase 2 stay open (measured 2026-11-17, #1075, no default changed; see below); the Remesher rim folds (#621) are fixed by #640 (merged 2026-11-12).
-- **Related:** [design/ALPHA_WRAP_QUALITY.md](../design/ALPHA_WRAP_QUALITY.md),
+- **Related:** [design/ALPHA_WRAP_QUALITY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ALPHA_WRAP_QUALITY.md),
   [ALPHA_WRAP_PAPER_NOTES.md](../design/ALPHA_WRAP_PAPER_NOTES.md), [ENVELOPE.md](../design/ENVELOPE.md),
   [VOLUME_CHECK_SAMPLING.md](../design/VOLUME_CHECK_SAMPLING.md),
-  [RESEARCH_REDUCER_REMESHER.md](../design/RESEARCH_REDUCER_REMESHER.md),
-  [REDUCER_SPECULATIVE_CERTIFICATION.md](../design/REDUCER_SPECULATIVE_CERTIFICATION.md),
-  [SELF_INTERSECTION_PATCH_CERTIFICATE.md](../design/SELF_INTERSECTION_PATCH_CERTIFICATE.md),
-  [INSIDE_OUTSIDE_OPEN_INPUTS.md](../design/INSIDE_OUTSIDE_OPEN_INPUTS.md); hotspots in [hotspots.md](hotspots.md).
+  [RESEARCH_REDUCER_REMESHER.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/RESEARCH_REDUCER_REMESHER.md),
+  [REDUCER_SPECULATIVE_CERTIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_SPECULATIVE_CERTIFICATION.md),
+  [SELF_INTERSECTION_PATCH_CERTIFICATE.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/SELF_INTERSECTION_PATCH_CERTIFICATE.md),
+  [INSIDE_OUTSIDE_OPEN_INPUTS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/INSIDE_OUTSIDE_OPEN_INPUTS.md); hotspots in [hotspots.md](hotspots.md).
 
 ### Open
 
@@ -38,7 +38,7 @@ within max(5 s, 50 µs × raw triangles), 92 of the 189 others within 10 %, 168 
 11.88 s, max 97.5 s. Owner decision: close 2.0 with this documented; the speed levers go to **Alpha Wrap 3.0**: in the
 189 over budget ~60 % of the time is the wrap itself (intersection oracle 14 %, Delaunay insertion 13 %, touch 12 %,
 the two pinch passes 18 %), reduction 17 %, certification 7 %; together with parallelism. The Reducer / Remesher 2.0
-hand-over is docs/design/PARTITIONED_REDUCTION_HANDOVER.md (#454).
+hand-over is [PARTITIONED_REDUCTION_HANDOVER.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/design/PARTITIONED_REDUCTION_HANDOVER.md) (#454).
 **Reducer / Remesher 2.0 (owner 2026-11-09):** baseline in #457 (benchmarks/ReducerRemesherBaseline,
 docs/design/REDUCER_REMESHER_20.md): topology kept and deterministic everywhere; Reducer 3.2 µs/tri, p01 0.6° on real
 meshes, self-intersections created in 9 of 19 clean inputs; Remesher 11-23 µs/tri, degenerate triangles in 17 of 20,
@@ -46,7 +46,7 @@ self-intersections in 14 of 19, not bit-identical under 2^k in 4 cases. Targets:
 genus limit, T2 Remesher clean with p01 >= 5°, T3 self-intersection check by default at <= 4x / <= 8x (via #432's
 slabs), T5 bit-identical 2^k scaling, T6 a fidelity gate; T4 (Remesher speed 1.3-1.5x) later. Opt-in first; the default
 flips only after an 800-mesh run shows nowhere worse and the speed target met. Partitioned reduction stays internal
-until T3 is measured. Order: T5, T2, T1, T3, T6, one PR each. **Closed 2026-11-09** (REDUCER_REMESHER_20.md section 11: #466 T5, #468 T2,
+until T3 is measured. Order: T5, T2, T1, T3, T6, one PR each. **Closed 2026-11-09** ([REDUCER_REMESHER_20.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_REMESHER_20.md) section 11: #466 T5, #468 T2,
 #469 T1, #470 T3; T4 below).
 **Alpha Wrap 3.0 (owner 2026-11-09; starts once Exact Boolean 2.0 is closed):** speed and parallelism on top of 2.0.
 Starting point (final 800 run, the 189 meshes over budget): pinch passes 18 %, reduction 17 %, intersection oracle 14 %,
@@ -124,7 +124,7 @@ operation exactly checked (no self-intersection, no contact with the input, no i
 angle floors). T1 (20): edge F 0.61 -> 0.875, crease normal 14.7 -> 4.67 deg, concave within 1 offset 0.02 -> 0.75, 20/20 clean, 0
 crossings, 0.72x triangles, 3.8 -> 5.1 s; the study's acceptance rows met. Merged 2026-11-13 (#736), opt-in. Default decided 2026-11-17 (owner): stays
 opt-in, after the 800 run 43972566855 (features: pipeline 1.33x the time, worst p01 8.92 deg against 10.61 deg;
-[ALPHA_DEFAULTS_800.md](../perf/ALPHA_DEFAULTS_800.md)); corners and split retries are follow-ups.
+[ALPHA_DEFAULTS_800.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/ALPHA_DEFAULTS_800.md)); corners and split retries are follow-ups.
 **Owner decision (2026-11-12): focus on the worst case.** The tail (max / slowest times) and a comparison with competitors
 come first; parallel approaches are worth it if they cut the tail substantially (eg 90 s -> 10 s). After #681 (merged
 2026-11-12), in this order (step (1) started on master 2026-11-12):
@@ -159,7 +159,7 @@ rounds (`Delaunay3.PlanInsert` / `ApplyInsert`, `core/WorkerTeam.cs`, `MeshAlpha
 every thread count; on 4 cores the tail 20 pipeline 760 -> 603 s (1.26x, max 87.9 -> 81.5 s), main carving 1.53x, the
 normal 30 1.10x; p01 medians not lower, min angle per mesh both ways (not significant). Owner: `RoundWindow` = 256 is
 the default, `RoundWindow` = 0 (master's serial loop, bit for bit) the opt-out.
-The raw-size budget, built 2026-11-13 (#846, issue #694, closed): `MeshAlphaWrap.MaxEstimatedTriangles` / `MeshRobustRepair.WrapMaxEstimatedTriangles`, off by default; the size is estimated as 3 area / alpha^2 before the refinement (measured: about twice the size of closed solids, about the size of a zero-volume surface, half that of an open sheet), above the budget alpha and offset are scaled by sqrt(estimate / budget), reported in `AlphaCoarsening` / `AlphaWrapCoarsening`; an optional limit on that factor, `MaxAlphaCoarsening` / `WrapMaxAlphaCoarsening` (0 = none, #1014, after the cliff of mesh 40118 in [ALPHA_DEFAULTS_800.md](../perf/ALPHA_DEFAULTS_800.md)); the corpus "flat" case 10.4 -> 3.5 s per repair at 20k (211,614 -> 20,654 raw triangles). Default decided 2026-11-17 (owner): stays off, no further 800 run ([ALPHA_DEFAULTS_800.md](../perf/ALPHA_DEFAULTS_800.md): budget 300k, pipeline sum 0.78x, but the Hausdorff bound of 40118 0.0044 -> 0.207); turning it on in a test is a separate decision (it changes outcomes). Alpha relative to the largest component is dropped (slower on 3 tail
+The raw-size budget, built 2026-11-13 (#846, issue #694, closed): `MeshAlphaWrap.MaxEstimatedTriangles` / `MeshRobustRepair.WrapMaxEstimatedTriangles`, off by default; the size is estimated as 3 area / alpha^2 before the refinement (measured: about twice the size of closed solids, about the size of a zero-volume surface, half that of an open sheet), above the budget alpha and offset are scaled by sqrt(estimate / budget), reported in `AlphaCoarsening` / `AlphaWrapCoarsening`; an optional limit on that factor, `MaxAlphaCoarsening` / `WrapMaxAlphaCoarsening` (0 = none, #1014, after the cliff of mesh 40118 in [ALPHA_DEFAULTS_800.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/ALPHA_DEFAULTS_800.md)); the corpus "flat" case 10.4 -> 3.5 s per repair at 20k (211,614 -> 20,654 raw triangles). Default decided 2026-11-17 (owner): stays off, no further 800 run ([ALPHA_DEFAULTS_800.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/ALPHA_DEFAULTS_800.md): budget 300k, pipeline sum 0.78x, but the Hausdorff bound of 40118 0.0044 -> 0.207); turning it on in a test is a separate decision (it changes outcomes). Alpha relative to the largest component is dropped (slower on 3 tail
 Open soups (#1113, 2026-11-18): the wrap covers both sides of every sheet of an open input, so two overlapping unwelded spheres with holes (1824 triangles) give 515,716 raw triangles at diagonal / 300 and 20 to 28 s in `MeshRobustRepair` (wrap 40 %, `wrap.simplify` 45 %, about 3 s of fixed costs: the failed solidify attempt 2.1 s, the exact resolve 0.5 s). The size estimate counted one side (259,164, half the raw wrap), so a budget of N gave about 2N on open input. Owner decision 2026-11-18: the estimate counts the area of open components twice (components of the exact-coordinate weld with a boundary chain whose bounding box diagonal is above 4 alpha, `AlphaWrapEstimate`; calibrated on a sphere with a growing hole: one-sided wrap up to 3 alpha, both sides from 5 alpha), so a budget means the same on open and closed input; with no budget nothing changes (hash tests of open and closed input). A default budget stays rejected (2026-11-17). Numbers: [benchmarks/OpenSoupWrapBenchmark](../../benchmarks/OpenSoupWrapBenchmark/README.md).
 meshes). #692 (185k raw triangles from 144) is closed: #765 (2026-11-13) runs the tests on a coarser solidify and wrap of the
 same defect classes (32 s -> 8.7 s); #703 (2026-11-12) takes a small input's alpha from its edge length (#636, #712).
@@ -184,12 +184,12 @@ wrap each; input / simplified wrap of the pipeline ("L0", `SimplifyWithin` at ha
 | sphere shell with a hole around a ball ("neck") | 2856 | 10340 | 6486 | 3396 | 1468 | 5760, Hausdorff 5.7 off, volume 1.02x |
 
 (b) = a serial `Reducer` from the simplified wrap with `MaxDeviation` (a certified bound on every collapse, `TriangleDeviationBounds`,
-[BOUNDED_SIMPLIFICATION.md](../design/BOUNDED_SIMPLIFICATION.md)) measured from the raw wrap, plus the exact checks of the simplification
+[BOUNDED_SIMPLIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOUNDED_SIMPLIFICATION.md)) measured from the raw wrap, plus the exact checks of the simplification
 (`KeepClearOf`, no self-intersection); the certified distance to the wrap was 0.4-0.5 off at D = 0.5. Findings: (1) the simplification stops at its
 quadric error, not at what the certificate allows: at the same half offset (b) removes 1.3-2x more triangles (box 968 -> 640, open sheet 4008 -> 2042, neck 6486 ->
 3396); (2) a larger certified distance (c) goes further (box 234, sheet 1028), and costs distance to the input of at most that many offsets; (3) the raw
 budget (a) cannot reach a target of the input's size on a low-poly input: it coarsens alpha 13-17x, closes cavities and fills volume (the 800 run's cliff of mesh
-40118 in [ALPHA_DEFAULTS_800.md](../perf/ALPHA_DEFAULTS_800.md)), so it is not part of the target. The target is the certified reduction (b), with (c) as the
+40118 in [ALPHA_DEFAULTS_800.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/ALPHA_DEFAULTS_800.md)), so it is not part of the target. The target is the certified reduction (b), with (c) as the
 caller's bound: `WrapTargetMaxDistance` (offsets, default 0.5 = the certificate the simplification has anyway, at least 0.5). So no guarantee is weakened by default and no
 default changes; a larger distance is the caller's choice and is reported through the option. The raw budget stays a separate opt-in
 (`WrapMaxEstimatedTriangles`) and can be combined with the target. The target is an upper bound: a wrap simplified below it is not refined. A floor is
@@ -264,7 +264,7 @@ How others solve it: Ju et al. 2002 (DC), Schaefer et al. 2007 (manifold DC), Ko
 
 **Reducer two-sided deviation bound (coordinator 2026-11-13, #785 study, #791 build):** `Reducer.MaxDeviationTwoSided`
 (opt-in, default off) keeps the input within `MaxDeviation` of the result as well, by per-input-triangle dependency sets
-([BOUNDED_SIMPLIFICATION.md](../design/BOUNDED_SIMPLIFICATION.md)). `ReducerBenchmark twosided`, 18 cases: 1.41x the
+([BOUNDED_SIMPLIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOUNDED_SIMPLIFICATION.md)). `ReducerBenchmark twosided`, 18 cases: 1.41x the
 one-sided time at the median (max 1.65x); the one-sided reduction violates the reverse direction in 12 of 18 (up to
 0.28 eps), the two-sided one in none. `FastCollapsePass` keeps it too since #818 (issue #792).
 
@@ -286,13 +286,13 @@ incrementally updated tree instead of rebuilds (both, core-count independent); (
 3.7-7.2x, bit-identical; the caller switch after Lévy phase 2); (4) slabs for the Remesher's edge operations (<= 2.1x on
 4 cores, large meshes only, a big build). First step: a per-operation profile of the plain Remesher (T4). Synergy with
 Alpha Wrap 3.0 (an incremental tree helps all three).
-**Status 2026-11-09 (T4, [REDUCER_REMESHER_20.md](../design/REDUCER_REMESHER_20.md) section 12):** profiled; the flip test of the plain Remesher was the hotspot (40 % of the run, 256 bytes
+**Status 2026-11-09 (T4, [REDUCER_REMESHER_20.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_REMESHER_20.md) section 12):** profiled; the flip test of the plain Remesher was the hotspot (40 % of the run, 256 bytes
 allocated per edge, because the closed-mesh hint was never set): fixed in PR 1, plain Remesher 1.49x (x1) / 1.29x (x2), bit-identical, `si` +3-5 %. Levers (1)-(3) measured and not built: the grid for the edge checks was incremental
 already, the move check rebuilds because every vertex moves, #419's filter is in place, and `NearestPointBatch` is slower than the parallel loop on coherent vertex order. (4), slabs, not started: the plain profile has no serial share above 25 % left.
 **T4 closed 2026-11-09:** the remaining levers were measured and none pays (section 12.4: warm-started projection
 1-5 % overall, pair-test order, flip pre-test, guard arrays, `NearestPointBatch`, tree refit <= 2.5 % of `si`); only
 PR 1 (#484) is built. The `RejectInvertingPasses` snapshot: closed 2026-11-17, no single equivalent replacement saves
-10 % (the copy is at most 8.6 % of the run, about 10 % with its garbage collection; [INVERSION_GUARD_SNAPSHOT.md](../design/INVERSION_GUARD_SNAPSHOT.md)). Crease-sliver probe (#492, docs and harness
+10 % (the copy is at most 8.6 % of the run, about 10 % with its garbage collection; [INVERSION_GUARD_SNAPSHOT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/INVERSION_GUARD_SNAPSHOT.md)). Crease-sliver probe (#492, docs and harness
 only): 87 % of the slivers have two or more pinned vertices at the span ends and junctions of noisy crease networks;
 unpinning free ends gives p01 2.54° -> 3.41° (slivers -3 %, fidelity equal); dropping crease fragments shorter than
 4-16 edges removes 58 % of the slivers but drops F 0.67 -> 0.5 and doubles the outward Hausdorff (outside the T6 gate).
@@ -405,7 +405,7 @@ better; 0.75 is 1.09-1.22x.
   (the #405 guard among its changes; final 800 run: p01 median 11.34°, before 2.0 7.62°), so the item is done; #413
   (2026-11-08) turned it off by default (`MeshRobustRepair.AlphaWrapQualityPass = false`).
 - **Reducer / Remesher 2.0: done 2026-11-09** (baseline, T5, T2, T1, T3, T6; results, measured limits and open items T4 / feature-curve operators in
-  [design/REDUCER_REMESHER_20.md](../design/REDUCER_REMESHER_20.md) sections 6 to 11; no default changed). The milestone idea as first written (owner 2026-11-08, upper bounds first):
+  [design/REDUCER_REMESHER_20.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_REMESHER_20.md) sections 6 to 11; no default changed). The milestone idea as first written (owner 2026-11-08, upper bounds first):
   (1) bring the parallel slab reduction of (A) (#432; deterministic, independent of the core count) and the #405
   quality guard (compare with the worst triangle around the edge) to the general `Reducer` as options, since today
   both act only inside `SimplifyWithin`; (2) check the slab partition for the Remesher, above all with
@@ -416,13 +416,13 @@ better; 0.75 is 1.09-1.22x.
   hand-over note on (A) for this before it is archived; the #422 speedups already apply to every Reducer user.
 - **Remeshers, opt-in safe preset (owner 2026-11-17):** `Remesher.ApplySafePreset()` / `g3cli remesh --safe` = `MinTriangleQuality` 0.2
   + `PreventSelfIntersections`, the only measured combination with no new pairs and few flat triangles (`si` alone: no new pairs, 42x, 7x the flat triangles; about 19x the default on Thingi10K, 1108 pairs left, all
-  from 5 inputs that had them; [measurement](../perf/REMESHER_PHASE2_MEASURED.md)); defaults unchanged.
+  from 5 inputs that had them; [measurement](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/REMESHER_PHASE2_MEASURED.md)); defaults unchanged.
 - **Remeshers, open Phase 2 items:** degenerate triangles (`MinTriangleQuality` defaults to 0.2 since #2664: 0 of 200 Thingi10K results degenerate, was 75 %);
   self-intersections (`PreventSelfIntersections` is opt-in, about 6-10x the time; what is left is the number of
   candidate pairs); walls folding through each other far above the wall thickness (135363 with the sizing: 1.1M
   triangles, 22613 pairs; with the check as well more than 90 minutes). Done: the new self-intersections that
   `MinTriangleQuality` created at the bottom rim of cones and tapers (#621, fixed by #640; 1.16-1.22x on Thingi10K,
-  accepted by the owner; [REDUCER_REMESHER_20.md](../design/REDUCER_REMESHER_20.md) section 13). Leads in
+  accepted by the owner; [REDUCER_REMESHER_20.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_REMESHER_20.md) section 13). Leads in
   [hotspots.md](hotspots.md#open-tasks-and-where-their-answer-may-already-be).
   Closed as not planned (#790, decision 2026-11-13): adjacent folds under `MinTriangleQuality`. The flip tests compare a
   changed triangle only with its own old normal, so collapses fold neighbours and the projection pushes them through (a
@@ -431,7 +431,7 @@ better; 0.75 is 1.09-1.22x.
   at 1.28x the time with the option (about 11 % the check, the rest a changed path), but breaks 4 fixtures of the
   inversion-guard tests (their tubes no longer invert) and 3 rim tests. Code on `wip/remesher-fold-check-790` (no PR).
   Reopen only with a caller that needs it; `PreventSelfIntersections` is the guarantee (documented on the option).
-  **Measured 2026-11-17** (owner approved; no default changed): [perf/REMESHER_PHASE2_MEASURED.md](../perf/REMESHER_PHASE2_MEASURED.md): `q` 0.2 + `PreventSelfIntersections` is 19x the default on Thingi10K and the only combination with no new pairs; a CCD sweep per move pass costs 4x the guarded run; 4 % of guarded move passes contain a mid-step contact the end check cannot see; recommendation in the doc.
+  **Measured 2026-11-17** (owner approved; no default changed): [perf/REMESHER_PHASE2_MEASURED.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/REMESHER_PHASE2_MEASURED.md): `q` 0.2 + `PreventSelfIntersections` is 19x the default on Thingi10K and the only combination with no new pairs; a CCD sweep per move pass costs 4x the guarded run; 4 % of guarded move passes contain a mid-step contact the end check cannot see; recommendation in the doc.
 - **Reducer / Remesher upper bounds** (2026-11-02): B (the union-box query in the Remesher, 4-6 %) not built; D (the
   permission-grid accept filter) not built (owner 2026-11-02). Shared BVH queries per collapse were "being tried in
   the envelope session" (done: #275, merged 2026-11-01, shares the MaxDeviation check's tree queries within a
@@ -451,7 +451,7 @@ better; 0.75 is 1.09-1.22x.
 
 #### Alpha wrap: opt-in snap back onto the input (#1478, 2026-11-30)
 
-`MeshAlphaWrap.SnapToInput` (default off, bit-identical off): the safe snap of the accuracy spikes ([ALPHA_WRAP_ACCURACY_2026-11.md](../research/ALPHA_WRAP_ACCURACY_2026-11.md),
+`MeshAlphaWrap.SnapToInput` (default off, bit-identical off): the safe snap of the accuracy spikes ([ALPHA_WRAP_ACCURACY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ALPHA_WRAP_ACCURACY_2026-11.md),
 option A1) with a certified two-sided Hausdorff report (`SnapReport`). Owner decisions: go (2026-11-26); without angle floors (2026-11-30): the feature pass's floors moved a median of
 86 % of the vertices onto the input on 66 procedural configurations (go criterion 95 %), without them 98 %; the triangle quality is measured and reported instead (slivers at sharp
 convex edges: below 5 degrees 0.5 % -> 4.2 %, above 170 degrees 0.2 % -> 2.9 %, medians). The Hausdorff report's subdivisions are capped at min(64 T, 2^19) for T triangles (a ceiling: time bounded, the bound loosens on large wraps):
@@ -506,7 +506,7 @@ Owner decision 2026-11-08 (far-part bug, Boolean session, branched from #420): w
 
 4.
 
-**Started 2026-11-02:** the wrap-resolution session (#280 merged: C1 patch bound, wrap.simplify −69 %, results identical) continues with **stage 7b** (owner); **CLI / MCP docs** (stage 8, medium) run in their own session in the slot of the envelope session (stack #250-#268 merged, session archived). After 7b, in the same session (owner 2026-11-02): one bundled Reducer measurement, upper bounds only, from [design/RESEARCH_REDUCER_REMESHER.md](../design/RESEARCH_REDUCER_REMESHER.md) (#286): `MaxDeviation` by speculative parallel certification (bit-identical) and an adaptive permission-grid accept filter; the self-intersection check (73 % in `TriangleHashGrid.Query` on the wrap meshes) by one union-box query per collapse.
+**Started 2026-11-02:** the wrap-resolution session (#280 merged: C1 patch bound, wrap.simplify −69 %, results identical) continues with **stage 7b** (owner); **CLI / MCP docs** (stage 8, medium) run in their own session in the slot of the envelope session (stack #250-#268 merged, session archived). After 7b, in the same session (owner 2026-11-02): one bundled Reducer measurement, upper bounds only, from [design/RESEARCH_REDUCER_REMESHER.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/RESEARCH_REDUCER_REMESHER.md) (#286): `MaxDeviation` by speculative parallel certification (bit-identical) and an adaptive permission-grid accept filter; the self-intersection check (73 % in `TriangleHashGrid.Query` on the wrap meshes) by one union-box query per collapse.
 
 Owner 2026-11-02: the same union-box lever is measured for `Remesher.PreventSelfIntersections` too (6-10x after #298; every other lever closed there). Building needs the owner's go. The research session reads the full texts now (hosts allowed by the owner).
 
@@ -540,7 +540,7 @@ Reducer A merged in #324 (2026-11-02): −11 to −37 % on the reducer cases, `S
   more pairs than without it, all at the bottom rim where the flat cap meets the side (folds onto the cap, no normal
   flips); with #640 the primitives have 129 pairs (from 281; only the flattened cones cone12_x0.6, cone16_x0.6 left) and
   the 20 Thingi10K meshes 1186 new pairs at x1 (from 2113), most of them not local (no shared vertex), so the fold check
-  cannot see them ([REDUCER_REMESHER_20.md](../design/REDUCER_REMESHER_20.md) section 13). The repro cases of #621 in
+  cannot see them ([REDUCER_REMESHER_20.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_REMESHER_20.md) section 13). The repro cases of #621 in
   `benchmarks/RemeshQualityBenchmark`: taper10_x0.15 (12 -> 16 pairs), taper16_x0.1 (0 -> 12), taper32_x0.1 (0 -> 12),
   taper32_x0.6 (0 -> 8), cone16_x0.45 (0 -> 10), cone24_x0.15 (0 -> 6), cone24_x0.3 (0 -> 10), cone24_x0.6 (0 -> 31),
   cone32_x0.6 (0 -> 8) (and cone12_x0.6, cone16_x0.6, flattened to zero volume without `RejectInvertingPasses`).
@@ -595,18 +595,18 @@ Reducer A merged in #324 (2026-11-02): −11 to −37 % on the reducer cases, `S
   #159: `MeshRobustRepair.FindDefects` / `NotCleanReasons` report every failed check (`NotCleanReason` keeps the first),
   and the benchmarks write them (eg RemeshBenchmark `not_clean`).
 
-- **Done: procedural coverage of `WindingContouring.FinishHoles` (2026-11-17, #1069, hand-built fallback).** All 488 natural uniform-grid probes reported zero dropped triangles. An exhaustive 256-pattern local topology check explains why the face-vertex construction prevents the missing-quad state on ordinary normalized uniform grids when actual face/edge placement succeeds, with consistent signs and valid ids. The allowed hand-built fallback (box with a missing quad, with and without a crossing tetrahedron) checks the exact count and both verdicts across `Similarity.All()`, bit for bit at exact scales. Supplemental real grid contours use the existing face-refusal seam: ThinPlates seeds 1 and 3 at resolution 24 report 4 / 8 dropped triangles and 0 / 41 fill intersections; tests cover topology, finiteness, exact output checks, similarities, determinism and reuse. All three requested hand mutants fail. Search inputs/counts, the bounded unreachability explanation and its limits: [coverage report](../design/FINISH_HOLES_COVERAGE.md).
+- **Done: procedural coverage of `WindingContouring.FinishHoles` (2026-11-17, #1069, hand-built fallback).** All 488 natural uniform-grid probes reported zero dropped triangles. An exhaustive 256-pattern local topology check explains why the face-vertex construction prevents the missing-quad state on ordinary normalized uniform grids when actual face/edge placement succeeds, with consistent signs and valid ids. The allowed hand-built fallback (box with a missing quad, with and without a crossing tetrahedron) checks the exact count and both verdicts across `Similarity.All()`, bit for bit at exact scales. Supplemental real grid contours use the existing face-refusal seam: ThinPlates seeds 1 and 3 at resolution 24 report 4 / 8 dropped triangles and 0 / 41 fill intersections; tests cover topology, finiteness, exact output checks, similarities, determinism and reuse. All three requested hand mutants fail. Search inputs/counts, the bounded unreachability explanation and its limits: [coverage report](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/FINISH_HOLES_COVERAGE.md).
 
 ### Open for the future (2026-11-15)
 
 - **Tet meshing of enclosed cavities (#2081 follow-up, option b).** `MeshTetrahedralization` refuses a hollow solid (`TetStatus.CavityInput`, #2081): the wrap's carving starts from outside and never reaches a cavity, so its tets would fill it. Real support: seed the wrap's carving from inside each cavity as well (its outside region then includes the cavity, and the boundary gets one shell per cavity), with the tests of #2081 turned from the refusal to a result with a hole. Needs a design note (the wrap's guarantees with more than one outside seed, the nesting by parity, cavities with islands) before code.
 
-- **Liepa hole fill as the `MeshAutoRepair` default? (2026-12-05).** `LiepaHoleFill` and `MeshAutoRepair.HoleFillModes.Liepa` are in, opt-in. On 35 procedural holes ([HoleFillBenchmark](../../benchmarks/HoleFillBenchmark/README.md)) the worst seam dihedral drops from 173 to 90 degrees against `Minimal`, at 1.3 vs 3.3 ms median; 2 holes over a cylinder rim are refused and fall back to `Minimal`. On all 60 `broken:Closed` Thingi10K meshes (`open60`), `Liepa` reaches 31/60 clean+0-SI vs 30/60 (folds improved on 4, regressed on 0) at 854 vs 893 ms median, but max runtime rises from 5.2 to 15.0 s on large loops. Open before any default change: large-loop pruning (3D Delaunay) and a full 400-mesh `MeshRobustRepair` A/B; Liepa's refinement and fairing as a follow-up. Survey: [research/MESH_REPAIR_SOTA_2026-12.md](../research/MESH_REPAIR_SOTA_2026-12.md).
+- **Liepa hole fill as the `MeshAutoRepair` default? (2026-12-05).** `LiepaHoleFill` and `MeshAutoRepair.HoleFillModes.Liepa` are in, opt-in. On 35 procedural holes ([HoleFillBenchmark](../../benchmarks/HoleFillBenchmark/README.md)) the worst seam dihedral drops from 173 to 90 degrees against `Minimal`, at 1.3 vs 3.3 ms median; 2 holes over a cylinder rim are refused and fall back to `Minimal`. On all 60 `broken:Closed` Thingi10K meshes (`open60`), `Liepa` reaches 31/60 clean+0-SI vs 30/60 (folds improved on 4, regressed on 0) at 854 vs 893 ms median, but max runtime rises from 5.2 to 15.0 s on large loops. Open before any default change: large-loop pruning (3D Delaunay) and a full 400-mesh `MeshRobustRepair` A/B; Liepa's refinement and fairing as a follow-up. Survey: [research/MESH_REPAIR_SOTA_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/MESH_REPAIR_SOTA_2026-12.md).
 
 List as of 2026-11-17. Done and removed from this list: Alpha Wrap 3.0 (B) (#774, #898, its 800 run passed, owner 2026-11-15), #747 (first-pass
 guard no-go, #937), #919 (closed as valid output, #927), the adaptive alpha spike (no-go, stays a study, #924), the procedural
 coverage of `WindingContouring.FinishHoles` (#1069, 2026-11-17, see above), item 5,
-the `RejectInvertingPasses` snapshot (2026-11-17, [INVERSION_GUARD_SNAPSHOT.md](../design/INVERSION_GUARD_SNAPSHOT.md):
+the `RejectInvertingPasses` snapshot (2026-11-17, [INVERSION_GUARD_SNAPSHOT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/INVERSION_GUARD_SNAPSHOT.md):
 the copy is at most 8.6 % of the run, about 10 % with the garbage collection it causes, so no realistic replacement of
 it reaches the 10 % bar; a parallel bit-identical sign count gains nothing; an incremental volume is not
 decision-identical near the tolerance, where the rollbacks happen, 206 of 7700 passes, cones and thin tubes; parked as
@@ -615,7 +615,7 @@ of 9 configurations, 3 of them `RemesherPro` on two procedural inputs of up to a
 `Remesher` on the fourth).
 
 1. ~~Default decisions (owner) for the opt-in levers~~ decided 2026-11-17 after the 800 run
-   ([ALPHA_DEFAULTS_800.md](../perf/ALPHA_DEFAULTS_800.md), run 43972566855 and the cap run 44013288852): lever 6 K (`AlphaWrapFeaturePass`,
+   ([ALPHA_DEFAULTS_800.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/ALPHA_DEFAULTS_800.md), run 43972566855 and the cap run 44013288852): lever 6 K (`AlphaWrapFeaturePass`,
    #736) stays opt-in; the raw-size budget (#846) stays off by default, with `MaxAlphaCoarsening` (#1014) opt-in; recipe for a
    bounded tail: budget 300,000 with `MaxAlphaCoarsening = 1.2` (mesh 40118: a coarsening above about 1.2 fills a hollow behind a narrow
    neck). Owner 2026-11-22: the budget stays off by default (plan #1248 closed); turning it on would need one 800 run of that recipe first.
@@ -628,7 +628,7 @@ of 9 configurations, 3 of them `RemesherPro` on two procedural inputs of up to a
    offsets out, so the spots become manifold by carving. Relaxed promise: vertices in [offset, 2 offset]. 800-run table in
    #1045 (merged). Stays opt-in, default unchanged (owner 2026-11-17, made with the merge of #1045; 800 run 44064241725).
 4. Remeshers, Phase 2: degenerate triangles and self-intersections by default, and walls folding far above the wall
-   thickness (135363). Measured 2026-11-17 (#1075, [REMESHER_PHASE2_MEASURED.md](../perf/REMESHER_PHASE2_MEASURED.md)), defaults
+   thickness (135363). Measured 2026-11-17 (#1075, [REMESHER_PHASE2_MEASURED.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/REMESHER_PHASE2_MEASURED.md)), defaults
    unchanged (upstream's, owner). The opt-in safe preset `Remesher.ApplySafePreset()` / `g3cli remesh --safe` (`MinTriangleQuality`
    0.2 + `PreventSelfIntersections`, 19x the plain default on Thingi10K) is merged (#1085; owner go, defaults unchanged).
    Alpha wrap, done (owner 2026-11-17): an opt-in target triangle count that keeps the guarantees, defaults unchanged, the budget
@@ -683,9 +683,9 @@ of 9 configurations, 3 of them `RemesherPro` on two procedural inputs of up to a
    defaults (wrap 543k triangles before the simplification): above the 20 s line of CLAUDE.md for one input; filed as #1113 (no test reproduces it; closed 2026-11-18).
 5. ~~Remesher `RejectInvertingPasses` snapshot~~: closed 2026-11-17, see the "Done and removed" line above (plan #1273).
 6. Reducer scale-safe quadrics below about 1e-280 of the extent (#618, FINDINGS item 6): only on demand.
-7. Remove `external/cgal_wrap.cpp` once no comparison needs it ([plan #1260](../plans/alphawrap-remove-cgal-wrap-and-second-ref.md)).
+7. Remove `external/cgal_wrap.cpp` once no comparison needs it ([plan #1260](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/alphawrap-remove-cgal-wrap-and-second-ref.md)).
 8. Local self-intersection untangling before the wrap (SIGGRAPH 2025 / 2026): spike done 2026-11-22
-   ([research/SELF_INTERSECTION_UNTANGLING_2026-11.md](../research/SELF_INTERSECTION_UNTANGLING_2026-11.md)), no-go for
+   ([research/SELF_INTERSECTION_UNTANGLING_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SELF_INTERSECTION_UNTANGLING_2026-11.md)), no-go for
    untangling the input: the repair ends in the exact resolve on 84 of 84 procedural runs, and a prototype (40 of 42 clean)
    deviates more than the wrap. The real-mesh run on the solidify contours that lead to the wrap is done (2026-11-22, #1391,
    run 45021072749): of 36 Thingi10K meshes 7 still wrap, 5 with a raw self-intersecting contour; the prototype makes 3

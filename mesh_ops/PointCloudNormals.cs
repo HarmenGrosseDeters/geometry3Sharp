@@ -49,7 +49,7 @@ namespace gs
     /// scanned from inside). Zero positions are otherwise taken as given. Views at a small angle to a face also block lines of
     /// sight and can be refused. As without positions, a wall of less than about 2 Spacing can come out with wrong signs.
     ///
-    /// Two checks take back the confidence of points whose probes can agree on the wrong side (#3428); neither changes a sign.
+    /// Two checks take back the confidence of points whose probes can agree on the wrong side; neither changes a sign.
     /// A point farther than 0.9 Alpha from the wrap (with a larger Offset, the excess over the default is added) was not reached by
     /// it, eg beside a narrow gap. A point whose outward ray leaves the wrap next to other samples, farther out than the noise,
     /// would leave the solid through its own thin wall, eg the inner side of a hollow body.
@@ -62,10 +62,10 @@ namespace gs
     ///
     /// A Success also needs the confident points to stand for at least 75 % of the area, each point counted with the square of the
     /// distance to its 6th neighbour (at most 16 times the median's): a sparsely sampled part holds few points but much area
-    /// (AmbiguousOrientation, #3465).
+    /// (AmbiguousOrientation).
     ///
     /// A wall with very few points on one side is often refused too: if the points the wrap only bubbles around form a surface of
-    /// their own that lies outward of most of the confident ones (#3529). Not detected, among others: a wall thinner than the point spacing of its sparse side; the dense side can then come out inverted
+    /// their own that lies outward of most of the confident ones. Not detected, among others: a wall thinner than the point spacing of its sparse side; the dense side can then come out inverted
     /// with Success.
     ///
     /// Limits: a surface that is not the boundary of a solid has no outside (an open sheet, a wall thinner than about
@@ -166,7 +166,7 @@ namespace gs
         public int DegenerateCount { get { return Normals == null ? 0 : Normals.Length - AxisCount; } }
         public double ConfidentFraction { get { return Points == null || Points.Count == 0 ? 0 : (double)ConfidentCount / Points.Count; } }
         /// <summary>
-        /// A warning that a Success may have wrong signs (#3529): a part of the points forms a second surface inside the wrap,
+        /// A warning that a Success may have wrong signs: a part of the points forms a second surface inside the wrap,
         /// or at one small distance off a denser one. Check the normals if you know that the object has a hollow or a thin wall.
         /// It changes neither Status nor Normals, and is set only for a Success with Orient true and without ScannerPositions (a
         /// scanner orients both sheets of a wall).

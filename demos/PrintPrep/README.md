@@ -25,9 +25,11 @@ The numbers of a run, registered on #3248 before the first run (`Checks/Printabl
   The finer skin also follows where only fine detail that is visible is missing. Rows of probes up to `d17d1881` judged only the last skin; do not mix them.
   **A skin that leaves the solid empty does not count** (#3248, 2026-12-23). It goes in through a missing side or wide gaps and lines the inside. `wrapped_volume` and `scaled_wrapped_volume` tell how much is lost
   (`Checks/LostVolume.cs`): `hollow` if more than 5 % of the solid is empty and that is more than 5 % of the part, `unclear` if that is so only with points of which one measure says inside and the other not. A closed hollow space of the file is none. `prepare` refuses both.
-- **An open file as a thin-walled shell** (`wrapped_open_shell`, `scaled_wrapped_open_shell`, `Checks/OpenShell.cs`; option `--open-shells` of `prepare`, off by default; #3248, 2026-12-24): a scan without a bottom
+- **An open file as a thin-walled shell** (`wrapped_open_shell`, `scaled_wrapped_open_shell`, `Checks/OpenShell.cs`; on in `prepare` since 2026-12-24, `--no-shells` refuses such files; #3248): a scan without a bottom
   or a room without a wall encloses no solid, so its skin may leave the inside empty. A body that is closed but for a hole has to be solid. Each body of the file is judged for itself: it is open if at least 7 % of all directions lead outside from its inside. A plate thinner than about 1 mm in a large part can slip through and keep a gap of about 0.5 mm inside.
-  At most 0.1 % of the part may be empty in the other bodies. A neck parts two bodies, so the head of an open figure has to be solid (`Checks/OpenSpace.cs`).
+  Two more checks find a closed body inside an open one. A connected piece of the surface whose holes, closed by lids, are less than 7 % of it has to be solid (`Checks/HoledBodies.cs`).
+  And a place counts as closed if less than 0.3 % of all directions lead outside, from it and from its surroundings; under a shelf in an open body the surroundings are bright.
+  At most 0.1 % of the part may be empty in all of these. A neck parts two bodies, so the head of an open figure has to be solid (`Checks/OpenSpace.cs`).
   The report gives these files as a number of their own; they are not in C.
 - **A repair may fill small hollow spaces inside** (PrintPrep alone, #3248, 2026-12-23): the library refuses such a result. PrintPrep takes it (`Checks/FilledHollows.cs`) if the space is closed all around, at most 0.1 % of the
   part was empty in the file, and every filled space is found; the check of the surface follows as always. `prepare` names each with its volume and its place in the file.
@@ -86,7 +88,7 @@ dotnet run --project demos/PrintPrep/src/PrintPrep.Cli -c Release -- prepare mod
 
 Reads STL, OBJ, 3MF, PLY, OFF and glTF, repairs the model and writes one part in mm that stands on the bed. `--size` is the largest extent of the written part in mm (5 to 300). Without it the
 file's size counts, read as mm. Walls below 0.4 mm are thickened at that size, and open surfaces
-get a closed skin 0.21 mm outside them. A flat missing bottom is closed; a part that would be hollow instead of solid is refused. With `--open-shells` a file whose surface is open may become a thin-walled shell, and the message says so. Without `--size` a part is also scaled up, at most to 200 mm, if that is what it takes.
+get a closed skin 0.21 mm outside them. A flat missing bottom is closed; a part that would be hollow instead of solid is refused. A file whose surface is open may become a thin-walled shell, and the message says so; with `--no-shells` it is refused. Without `--size` a part is also scaled up, at most to 200 mm, if that is what it takes.
 A model that does not pass the check is not written, and the message says why.
 
 ## Run a Sweep on GitHub Actions

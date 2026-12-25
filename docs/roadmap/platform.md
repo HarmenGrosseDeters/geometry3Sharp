@@ -7,7 +7,7 @@ Part of the [roadmap](../ROADMAP.md).
   the DAP audit and the test suite on other locales. No public package is planned (owner 2026-11-16).
 - **Status (2026-11-17):** the CLI / MCP and its docs for the new operations are done (#284, #291, #299; the update
   closed with #707; `tpms` #879 merged, `offset --method mesh_offset` #868 merged); the issue-tracker fix list is complete
-  (2026-11-03). QA 2.0 rollout continuing (status table [QA20_STATUS.md](../design/QA20_STATUS.md), #635); the
+  (2026-11-03). QA 2.0 rollout continuing (status table [QA20_STATUS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/QA20_STATUS.md), #635); the
   mutation 3.0 process is on master (#615 closed, #913 and #958 merged 2026-11-16). Determinism stage 0 (#871) and the exact fallback
   monomial kernels (#769) are merged; stage 1 is merged (#1076). The Clipper2 vendoring line is done (#751, #826, #851, #874, #914; the final precision work #955 closed with #1059, 2026-11-17); Clipper2's
   triangulation is not offered (owner decision). The net48 hang #824 is closed (2026-11-16, no recurrence after #883), the fuzz
@@ -95,18 +95,18 @@ Part of the [roadmap](../ROADMAP.md).
   operations `g3cli` does not expose (analysis blocks, fidelity metrics, geodesics, MarchingCubes `LinearEdges` /
   conservative enclosure, 2D booleans via the Clipper2 addon, the new repair / boolean options and result codes) with
   proposed command names, options and result JSON for the owner; then small PRs with `g3cli.Tests` and docs.
-  Step 1 (2026-11-12): the list is [design/CLI_MCP_UPDATE.md](../design/CLI_MCP_UPDATE.md), approved by the owner 2026-11-12 (decisions in its
+  Step 1 (2026-11-12): the list is [design/CLI_MCP_UPDATE.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/CLI_MCP_UPDATE.md), approved by the owner 2026-11-12 (decisions in its
   section 11); PRs A (`repair` options and result fields, #662), B (`query3d` output file, `--inside auto`, JSON lists, `--normalize`, #665), C (`polygon_solids`, #667)
   and D (`polygon2d` line ops, #669) are merged; E (`curvature`, `fidelity` / `geodesic` options, #672) is merged; F (`offset`, #689) and G (`hull2d` #690, Minkowski ops #702) are merged; `query3d --camera` (#707), the last PR, is merged; G is without `voxelize` as in its section 10 (dropped by the owner).
   Later commands: `tpms` (#879, merged 2026-11-14). `offset --method mesh_offset` (#868, merged 2026-11-15): opt-in `MeshOffset`,
   default `sdf_mc` unchanged; owner decision: the default cell for `mesh_offset` is |d| / 4, `max_cells` is unchanged.
 - **Related:** [OPERATIONS.md](../OPERATIONS.md), [QA.md](../QA.md), [UPSTREAM_CHANGES.md](../UPSTREAM_CHANGES.md),
-  [ISSUE_CASE_FINDINGS.md](../ISSUE_CASE_FINDINGS.md), [design/DAP_BUGFIX_AUDIT.md](../design/DAP_BUGFIX_AUDIT.md),
+  [ISSUE_CASE_FINDINGS.md](../ISSUE_CASE_FINDINGS.md), [design/DAP_BUGFIX_AUDIT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/DAP_BUGFIX_AUDIT.md),
   [tools/g3cli](../../tools/g3cli/README.md).
 
 ### Open
 
-- **Tiny `gParallel` loops starve on a busy thread pool (#1502, issue).** The slow-tests diagnosis ([note](../research/SLOW_TESTS_2026-11.md),
+- **Tiny `gParallel` loops starve on a busy thread pool (#1502, issue).** The slow-tests diagnosis ([note](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SLOW_TESTS_2026-11.md),
   merged #1503) found loops whose work is smaller than the cost of the hand-off to the pool; a loop below a size threshold should run
   serially. Benchmark first (an upper bound before any change); `MeshRobustRepair` with `SerialOnThisThread` also stays slow.
 - **`narrow_tests.py` duration lookup misses theory rows (#1517, issue).** The estimated saving of a narrowed filter is too
@@ -118,7 +118,7 @@ Part of the [roadmap](../ROADMAP.md).
   measurable gains (eg new intrinsics or runtime improvements, backed by a benchmark); keep net10.0 and netstandard2.0, and
   keep API compatibility with 1.0.324 (`dotnet pack` validation). Check the analyzers (BannedSymbols, G3E0001-3), the
   Stryker and coverage tooling, and the bit-identical results of the exact code and the 2^k invariance tests on the new
-  runtime (JIT changes must not change results: FMA contraction stays banned there). The [2026-12-04 probe](../research/DOTNET11_COMPATIBILITY_2026-12.md) found that .NET 11 correctly rounds BigInteger conversions and changes intermediate approximation bits. Owner decision (2026-12-05): adopt the correctly rounded conversion on every runtime through a library-owned conversion, so cross-runtime bit identity and the fixed-width/BigInteger agreement are kept; see the [migration plan](../plans/platform-dotnet-11-migration.md). Existing checks remain in force. The library-owned conversion merged with #2333; the .NET 11 CI leg (master batches, manual runs, tags; owner 2026-12-07) is described in [ci-and-gates.md](../qa/ci-and-gates.md) 2.17.
+  runtime (JIT changes must not change results: FMA contraction stays banned there). The [2026-12-04 probe](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/DOTNET11_COMPATIBILITY_2026-12.md) found that .NET 11 correctly rounds BigInteger conversions and changes intermediate approximation bits. Owner decision (2026-12-05): adopt the correctly rounded conversion on every runtime through a library-owned conversion, so cross-runtime bit identity and the fixed-width/BigInteger agreement are kept; see the [migration plan](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/platform-dotnet-11-migration.md). Existing checks remain in force. The library-owned conversion merged with #2333; the .NET 11 CI leg (master batches, manual runs, tags; owner 2026-12-07) is described in [ci-and-gates.md](../qa/ci-and-gates.md) 2.17.
 - **PR mutation gate narrowed (owner 2026-11-13):** PR mutation shards no longer block a merge, except for PRs that
   touch exact arithmetic (`math/Exact*`, `math/AdaptivePredicates.cs`, implicit points) or add or change an error bound,
   where the incremental run stays mandatory. Other PRs merge on green CI and review; their shards run nightly on master
@@ -237,7 +237,7 @@ Part of the [roadmap](../ROADMAP.md).
   ([research.md](research.md#later)). Closed: the P1 collapse (a documented limitation, the real fix is research) and the regressions a remesher flip-guard default would cause
   (the Remesher defaults stay upstream's, owner November 2026; S2 stays pinned).
 - **Verifiable agent work** (QA.md 4a): the parent item is still open; the remaining items are carried by the QA 2.0
-  milestone (owner 2026-11-09; status in [QA20_STATUS.md](../design/QA20_STATUS.md)).
+  milestone (owner 2026-11-09; status in [QA20_STATUS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/QA20_STATUS.md)).
 - **Two wall-clock tests** (`QualityMesh2CollapsedPartsReportTests.Oracle_ManyCollapsedPointsAreCheap`,
   `Predicates_MatchTheOracle_AtAllSizes`): closed 2026-11-08, not reproduced (owner, local): on current master the full
   suite passed all 7866 tests and ten isolated runs of both passed. The oracle test already sits in the
@@ -321,7 +321,7 @@ Tier: S, M. Parallel: up to 2 sessions
        the result refines at non-manifold spots whatever `RefineNonManifold` says. 150 seeds at relative alpha 5 and 8, both settings: 0 failed (before: 17 and 7 of 150 with the setting off, 3 and 0 on).
     4. Smaller: `MarchingCubes` `LinearEdges` enclosure on random SDF compositions (QA 2.0 T11, done 2026-11-10,
        `MarchingCubesCampaignTests.CsCheck.cs`: random unions and subtractions of 1-Lipschitz sphere, box, torus and capsule SDFs;
-       LinearEdges at the normalized recipe of CONSERVATIVE_MC_AUDIT.md: no exception, closed, valid, every sampled point of {f <= 0}
+       LinearEdges at the normalized recipe of [CONSERVATIVE_MC_AUDIT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/CONSERVATIVE_MC_AUDIT.md): no exception, closed, valid, every sampled point of {f <= 0}
        enclosed (winding > 0.99); all four root modes of `MarchingCubes`: parallel equals serial, a repeated run agrees, and `MarchingCubesPro` (LinearEdges only) has the same vertices and triangles by coordinates; the
        field, bounds, cell size and level scaled by 2^-9 and 2^11 give the same mesh bit for bit; 20 samples in CI. 4 000 samples: no
        finding; scenes whose shape reaches the extraction boundary (6 of 4 000) are outside the recipe and keep only the determinism and
@@ -406,7 +406,7 @@ and the test tiers and time limit (#447, the backlog program).
   `IsInside(centre)` false; probably absolute tolerances in the ray code); `MeshRobustRepair` takes 4-11 s on 4-12
   triangle inputs through the wrap / solidify fallbacks (performance, not a hang). Later state (QA20_STATUS.md): the
   ray / inside failure is fixed (#493); the repair time was bugfix issue #636 (closed, fixed by #703).
-- **Step 1 done (2026-11-09, analysis session):** [design/QA20_INVENTORY.md](../design/QA20_INVENTORY.md) has the matrix
+- **Step 1 done (2026-11-09, analysis session):** [design/QA20_INVENTORY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/QA20_INVENTORY.md) has the matrix
   tool x area, the gap list of public operations without a fuzz harness or property campaign, and the rollout order
   (T1-T15, each with its "done when"). Top of the order: sweep table extension, mesh-ops fuzz harness on master, CsCheck repair / rounding.
 - **Supported input range (owner 2026-11-09, [QA.md 2.5a](../QA.md#25a-supported-input-range-correct-inside-fail-gracefully-outside-owner-2026-11-09)):**
@@ -420,7 +420,7 @@ and the test tiers and time limit (#447, the backlog program).
 - **Timing:** the inventory after the Exact Boolean 2.0 and Alpha Wrap 2.0 milestones; the rollout next to the
   CLI / MCP update. The mesh-ops fuzz pilot (Boolean session, after #449) is its first piece.
 - **Rollout status (2026-11-12):** step 0, the status of T1-T15 against their done-when, is
-  [design/QA20_STATUS.md](../design/QA20_STATUS.md) (#635). Merged 2026-11-12: #639 (spatial structures, inventory cell K),
+  [design/QA20_STATUS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/QA20_STATUS.md) (#635). Merged 2026-11-12: #639 (spatial structures, inventory cell K),
   #641 and #642 (T14 Z3 termination lemmas), #643 (T10 Z3 frame lemma), #646 and #648 (gap-list operations), and the three bugfix PRs they led to: #655 (#647,
   `VoxelSurfaceGenerator` honours `MaxMeshElementCount`), #656 (#644, `ConvexHull2` is scale free: it works on a copy scaled by a power of
   two, also for an overflowing extent) and #657 (#645, only `QT_DOUBLE` and `QT_INT64` are supported, said in the comment and the
@@ -448,9 +448,9 @@ and the test tiers and time limit (#447, the backlog program).
 Plans, fact-checked on 2026-10-30; each states the owner decisions it still needs. The implementation or audit work remains open.
 Tasks 4 to 6 can start independently once those are made; for task 4 they are made.
 
-- [x] **4. DAP bug fixes (E.2):** [audit and adoption plan](../design/DAP_BUGFIX_AUDIT.md). Audited 2026-11-01: the
+- [x] **4. DAP bug fixes (E.2):** [audit and adoption plan](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/DAP_BUGFIX_AUDIT.md). Audited 2026-11-01: the
   delta from `8f185f1` to `a2a4b9f` (and on to `158507b`) has no bug fix that applies here; it has formatting, API
-  breaks, behavior changes and features, plus defects of its own that the [audit result](../design/DAP_BUGFIX_AUDIT.md#audit-result-2026-11-01)
+  breaks, behavior changes and features, plus defects of its own that the [audit result](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/DAP_BUGFIX_AUDIT.md#audit-result-2026-11-01)
   lists so later feature ports avoid them. New features remain blocked on individual provenance.
 
 Task 5 (honest terrain metrics) is on [terrain.md](terrain.md#task-5-honest-terrain-metrics).
@@ -478,14 +478,14 @@ Done and removed from this list: #824 (closed 2026-11-16), #858 (closed 2026-11-
 #696 (closed, owner 2026-11-15: extreme frame in Nightly), #952 (no automatic CI on drafts), #954 (faster suite).
 
 1. Coverage gate (`coverage.yml`): red in every scheduled and dispatched run 2026-11-12 to 2026-11-15 (uncovered lines of #774 and #867), green on 2026-11-16 after #959, red again on 2026-11-17 in the step "Changed-line coverage" (dispatch and cron run; last 4 runs through 2026-11-21 green — plan #1239).
-2. Scheduled mutation runs: diagnosed 2026-11-17 ([QA.md 2.12](../QA.md)): one run with two job timeouts on since-split shards (11-02), two cancels from coordinator sessions (11-09 most likely, 11-17 approved, to free the runners for the 3.0 gate), and an old concurrency group (`mutation-${{ github.ref }}`, cancel-in-progress) that let late cron runs cancel dispatch runs, fixed in 8f0c5c8e; no current workflow or guard defect. The late-cron proposal is closed: late cron runs stay as they are (owner 2026-11-17). Narrowed mutation filters in CI: [plan #1242](../plans/platform-narrowed-mutation-filters.md).
+2. Scheduled mutation runs: diagnosed 2026-11-17 ([QA.md 2.12](../QA.md)): one run with two job timeouts on since-split shards (11-02), two cancels from coordinator sessions (11-09 most likely, 11-17 approved, to free the runners for the 3.0 gate), and an old concurrency group (`mutation-${{ github.ref }}`, cancel-in-progress) that let late cron runs cancel dispatch runs, fixed in 8f0c5c8e; no current workflow or guard defect. The late-cron proposal is closed: late cron runs stay as they are (owner 2026-11-17). Narrowed mutation filters in CI: [plan #1242](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/plans/platform-narrowed-mutation-filters.md).
 3. Runtime watch rule (#888, owner 2026-11-15; #888 closed 2026-11-16): the 20 s hard limit is for tests; tail cases are judged by the
    regression rule only, once a baseline exists ([QA.md 3.3](../QA.md#33-runtime-watch-extreme-cases-nightly)).
 4. Done: #913 and the rest of #615 (#958) are merged.
-5. Tests and CI: #698 (full-run starvation; closed, superseded by #1928; [plan #1243](../archive/plans/platform-tests-above-20s.md)), #947 (slow fuzz units: the oracle, not the library; measured and partly fixed, closed 2026-11-16, [meshing2d.md](meshing2d.md)). The third net48 shard is done (2026-12-22, shard b
-   reached the job timeout; [plan #1272](../plans/platform-third-net48-shard.md)).
-6. Determinism: #804 audited and converted (2026-11-16, [CAST_AUDIT_804.md](../design/CAST_AUDIT_804.md)); #804 closed; the sizes that are still too large after saturation are a documented limit (owner 2026-11-16; the same on every runtime).
+5. Tests and CI: #698 (full-run starvation; closed, superseded by #1928; [plan #1243](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/archive/plans/platform-tests-above-20s.md)), #947 (slow fuzz units: the oracle, not the library; measured and partly fixed, closed 2026-11-16, [meshing2d.md](meshing2d.md)). The third net48 shard is done (2026-12-22, shard b
+   reached the job timeout; [plan #1272](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/plans/platform-third-net48-shard.md)).
+6. Determinism: #804 audited and converted (2026-11-16, [CAST_AUDIT_804.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/CAST_AUDIT_804.md)); #804 closed; the sizes that are still too large after saturation are a documented limit (owner 2026-11-16; the same on every runtime).
 7. net48 vs net10 comparison #929 (open): the owner's local run (2026-11-15/16). Thread scaling #858 is closed (2026-11-17).
 8. Clipper2: #955 (remaining failures after #949) is closed with #1059 (merged 2026-11-17): 73 grid-rounding losses (oracle allowance), 1 resolution-dependent engine error, 8 zero-area rings at the 40-bit default; all 82 reproduced and pinned. No engine port or frame change.
 9. Thingi10K full corpus: the draft PR #385 was closed unmerged on 2026-11-16 (its final results, 10 000 models per mode, are in its description).
-10. .NET 11 migration (investigated; rounding policy decided 2026-12-05; [plan #1271](../plans/platform-dotnet-11-migration.md)).
+10. .NET 11 migration (investigated; rounding policy decided 2026-12-05; [plan #1271](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/platform-dotnet-11-migration.md)).

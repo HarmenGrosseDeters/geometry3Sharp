@@ -205,6 +205,62 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(serial, atlas());
         }
 
+        // the first segmentation is computed beside the cone attempt (#3452): the atlas is the one of a serial run, bit for
+        // bit, whether the cones are taken (the segmentation is abandoned) or rejected (it is used), with a successful atlas
+        // of local growing and with one over the limits, which is computed again without
+        [Theory]
+        [InlineData(true, 64)]
+        [InlineData(false, 48)]
+        [InlineData(false, 1024)]
+        public void Atlas_SegmentationBesideTheCones_IsTheSerialOne(bool conesTaken, int maxCharts)
+        {
+            DMesh3 mesh = conesTaken ? Cube(12) : NoisyGenusTwo();
+            int used = 0;
+            Func<string> atlas = () => {
+                var gen = new UVAtlasGenerator(mesh) { AheadFrom = 1, LocalFrom = 500, MaxCharts = maxCharts };
+                gen.Compute();
+                gen.Compute();                      // (and again on the same instance)
+                used = gen.AheadUsed;
+                Assert.Equal(conesTaken, gen.ConeAttempts[0].Accepted);
+                Assert.True(gen.Charts.Count > 0 && gen.UV != null, gen.Error);
+                Assert.Equal(conesTaken || maxCharts > 48, gen.Status == UVAtlasStatus.Success);
+                var text = new System.Text.StringBuilder().Append(gen.Status).Append(' ').Append(gen.Error);
+                foreach (var c in gen.Charts)
+                    text.Append(' ').Append(c.Triangles).Append('/').Append(c.Method).Append('/').Append(c.Cones).Append(c.WithinLimits);
+                foreach (var c in gen.ConeAttempts)
+                    text.Append(' ').Append(c.Triangles).Append(',').Append(c.Cones).Append(',').Append(c.Accepted).Append(c.StoppedEarly);
+                foreach (var uv in gen.UV)
+                    text.Append(' ').Append(BitConverter.DoubleToInt64Bits(uv.x)).Append(',').Append(BitConverter.DoubleToInt64Bits(uv.y));
+                return text.ToString();
+            };
+            string serial;
+            gParallel.SerialOnThisThread = true;
+            try { serial = atlas(); Assert.Equal(0, used); }
+            finally { gParallel.SerialOnThisThread = false; }
+            Assert.Equal(serial, atlas());
+            if (Environment.ProcessorCount > 1)
+                Assert.Equal(!conesTaken, used > 0);
+        }
+
+        // an error on the second thread reaches the caller as the segmentation's own, not wrapped
+        [Fact]
+        public void Atlas_SegmentationBesideTheCones_ThrowsAsTheSerialOne()
+        {
+            if (Environment.ProcessorCount < 2)
+                return;
+            var gen = new UVAtlasGenerator(NoisyGenusTwo()) { AheadFrom = 1, AheadStarted = () => throw new InvalidOperationException("beside") };
+            Assert.Equal("beside", Assert.Throws<InvalidOperationException>(() => gen.Compute()).Message);
+        }
+
+        static DMesh3 NoisyGenusTwo()
+        {
+            DMesh3 mesh = GenusTwo(0.16);
+            var r = new Random(7);
+            foreach (int v in mesh.VertexIndices().ToArray())
+                mesh.SetVertex(v, mesh.GetVertex(v) + 0.02 * new Vector3d(r.NextDouble(), r.NextDouble(), r.NextDouble()));
+            return mesh;
+        }
+
         [Fact]
         public void Meshes_HaveTheExpectedTopology()
         {

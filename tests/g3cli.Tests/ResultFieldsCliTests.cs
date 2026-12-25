@@ -208,6 +208,23 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void LossWarning_NamesASheetThatBecameAPlate()
+        {
+            // a cube and a flat sheet beside it: a closed result can only have it as a thin plate
+            DMesh3 a = TestMeshes.CubeMesh(Vector3d.Zero);
+            int i = a.AppendVertex(new Vector3d(2, 0, 0)), j = a.AppendVertex(new Vector3d(3, 0, 0)), k = a.AppendVertex(new Vector3d(3, 1, 0)), l = a.AppendVertex(new Vector3d(2, 1, 0));
+            a.AppendTriangle(i, j, k);
+            a.AppendTriangle(i, k, l);
+            var repair = new MeshRobustRepair(a) { WrapRelativeAlpha = 30, WrapRelativeOffset = 300 };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            var o = new JsonObject();
+            Commands.AddLosses(o, repair);
+            Assert.Equal(new[] { "thickened_surface" }, o["result_losses"].AsArray().Select(S));
+            Assert.InRange(D(o["thickened_surface_share"]), 0.035, 0.042);        // (1 of 25)
+            Assert.StartsWith("the repair made thin plates of surface without thickness (eg a flat sheet): ", Commands.LossWarning(repair));
+        }
+
+        [Fact]
         public void LossWarning_CountsLostBodies()
         {
             // a hollow cube, and in its hollow a plate far thinner than a cell that crosses itself (a vertex of its top pushed through its bottom): it cannot be put back
@@ -278,6 +295,21 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Repair_ABudgetOfPieces_LetsTheExactResolveRunAboveThePairLimit()
+        {
+            string[] limit = { "--compact", "--exact-resolve-max-pairs", "1", "--solidify-resolution", "32" };
+            var (e0, r0) = Run(new[] { "repair", m.Overlapping, m.Path_("rep_pieces0.obj") }.Concat(limit).ToArray());
+            Assert.Equal(0, e0);
+            Assert.False(B(r0["used_exact_resolve"]));
+            Assert.Equal(0, I(r0["robust_options"]["exact_resolve_max_pieces"]));
+            var (e1, r1) = Run(new[] { "repair", m.Overlapping, m.Path_("rep_pieces1.obj"), "--exact-resolve-max-pieces", "100000" }.Concat(limit).ToArray());
+            Assert.Equal(0, e1);
+            Assert.True(B(r1["used_exact_resolve"]));
+            Assert.Equal(100000, I(r1["robust_options"]["exact_resolve_max_pieces"]));
+            Assert.NotEqual(0, Run("repair", m.Overlapping, m.Path_("rep_pieces2.obj"), "--compact", "--exact-resolve-max-pieces", "-1").Item1);
+        }
+
+        [Fact]
         public void Repair_NewResultFields_AreReported()
         {
             var (exit, r) = Run("repair", m.Overlapping, m.Path_("rep_fields.obj"), "--compact");
@@ -331,6 +363,21 @@ namespace g3cli.Tests
             Assert.Equal(0, I(off["passed_through_triangles"]));
             Assert.True(B(on["mesh"]["clean"]));
             Assert.True(B(off["mesh"]["clean"]));
+        }
+
+        // a loose triangle beside a clean cube is left out, and said so (#3824)
+        [Fact]
+        public void Repair_ALooseTriangle_IsLeftOutWithAWarning()
+        {
+            DMesh3 mesh = TestMeshes.CubeMesh(Vector3d.Zero);
+            mesh.AppendTriangle(mesh.AppendVertex(new Vector3d(5, 0, 0)), mesh.AppendVertex(new Vector3d(6, 0, 0)), mesh.AppendVertex(new Vector3d(5, 1, 0)));
+            string input = m.Path_("cube_and_triangle.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, mesh, WriteOptions.Defaults).code);
+            var (exit, r) = Run("repair", input, m.Path_("cube_and_triangle_out.obj"), "--compact");
+            Assert.Equal(0, exit);
+            Assert.Equal(12, I(r["mesh"]["triangles"]));
+            Assert.Equal(1, I(r["loose_triangles_left_out"]));
+            Assert.Contains("loose triangle", r["warnings"].ToJsonString());
         }
 
         // a clean single part is returned as it is (#1337); a set 'tolerance' asks for a change of a clean mesh, the repair runs
@@ -388,6 +435,7 @@ namespace g3cli.Tests
             Assert.Equal("scale_not_finite", S(Commands.ReasonCode(MeshRobustRepair.ScaleNotFinite)));
             Assert.Equal("scale_disparity", S(Commands.ReasonCode(MeshRobustRepair.ScaleDisparity)));
             Assert.Equal("outside_range", S(Commands.ReasonCode(MeshRobustRepair.OutsideRange)));
+            Assert.Equal("no_area", S(Commands.ReasonCode(MeshRobustRepair.NoArea)));
             Assert.Equal("lost_far_part", S(Commands.ReasonCode(MeshRobustRepair.LostFarPart)));
             Assert.Equal("lost_far_open_part", S(Commands.ReasonCode(MeshRobustRepair.LostFarOpenPart)));
             Assert.Equal("lost_separate_part", S(Commands.ReasonCode(MeshRobustRepair.LostSeparatePart)));
@@ -499,12 +547,35 @@ namespace g3cli.Tests
             Assert.InRange((double)r2["wrap_missing_volume_share"], 0.001, 0.05);
         }
 
+        // a wrap of the file as given is named (#3759). (straight from the library: the sheet takes the way of every such wrap, and the CLI has no switch for files of surfaces)
+        [Fact]
+        public void AWrapOfTheFileAsGiven_IsNamed()
+        {
+            var sheet = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(0, 0, 0), new Vector3d(10, 0, 0), new Vector3d(10, 1, 0), new Vector3d(0, 1, 0) })
+                sheet.AppendVertex(v);
+            sheet.AppendTriangle(0, 1, 2);
+            sheet.AppendTriangle(0, 2, 3);
+            var repair = new MeshRobustRepair(sheet) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles, SimplifyAlphaWrap = false };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            var o = new System.Text.Json.Nodes.JsonObject();
+            Commands.AddLosses(o, repair);
+            Assert.Equal(MeshRobustRepair.InputWrapSurfaceFile, S(o["input_wrap_reason"]));
+            Assert.Contains("thickened_surface", o["result_losses"].AsArray().Select(S));
+            Assert.EndsWith(MeshRobustRepair.InputWrapSurfaceFile, Commands.WrapWarning(repair));
+
+            var none = new System.Text.Json.Nodes.JsonObject();
+            Commands.AddLosses(none, new MeshRobustRepair(new DMesh3()));
+            Assert.Null(none["input_wrap_reason"]);
+        }
+
         [Fact]
         public void Repair_EveryResultReasonOfMeshRobustRepair_HasACode()
         {
-            // the next new reason constant must get a code in Commands.ReasonCode (the TargetLimit* texts are values of AlphaWrapTargetLimit, not of ResultReason)
+            // the next new reason constant must get a code in Commands.ReasonCode (the TargetLimit* texts are values of AlphaWrapTargetLimit and the InputWrap* texts of InputWrapReason, not of ResultReason)
             var reasons = typeof(MeshRobustRepair).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly)
-                .Where(f => f.IsLiteral && f.FieldType == typeof(string) && !f.Name.StartsWith("TargetLimit")).ToList();
+                .Where(f => f.IsLiteral && f.FieldType == typeof(string) && !f.Name.StartsWith("TargetLimit")
+                    && f.Name != nameof(MeshRobustRepair.InputWrapSurfaceFile) && f.Name != nameof(MeshRobustRepair.InputWrapLostSurface) && f.Name != nameof(MeshRobustRepair.InputWrapFilledSpace)).ToList();
             Assert.True(reasons.Count >= 9, reasons.Count + " reason constants");
             foreach (var f in reasons)
                 Assert.True(Commands.ReasonCode((string)f.GetRawConstantValue()) != null, "MeshRobustRepair." + f.Name + " has no code in Commands.ReasonCode");
@@ -530,6 +601,18 @@ namespace g3cli.Tests
             var (exit, r) = Run("repair", input, output, "--compact");
             Assert.Equal(ResultCodes.ExitCode("operation_failed"), exit);
             Assert.Equal("outside_range", S(r["result_code"]));
+            Assert.False(File.Exists(output));
+        }
+
+        [Fact]
+        public void Repair_WithoutArea_IsRefusedWithItsCode()
+        {
+            string input = m.Path_("line.obj"), output = m.Path_("line_out.obj");
+            File.WriteAllText(input, "v 0 0 0\nv 1 0 0\nv 2 0 0\nv 3 0 0\nf 1 2 3\nf 2 4 3\n");
+            var (exit, r) = Run("repair", input, output, "--compact");
+            Assert.Equal(ResultCodes.ExitCode("operation_failed"), exit);
+            Assert.Equal("no_area", S(r["result_code"]));
+            Assert.Contains("zero area", r.ToJsonString());
             Assert.False(File.Exists(output));
         }
 

@@ -66,8 +66,8 @@ namespace g3
         // ================= the nodal approximations =================
 
         /// <summary>
-        /// f(p) for the phase p = 2 pi x / L (radians). The same bits on every runtime (#1577): the sines and cosines are the correctly rounded
-        /// CoreMath ones, not the platform libm (Math.Sin / Math.Cos give other last bits in WebAssembly and on Windows, #1590), and the rest is
+        /// f(p) for the phase p = 2 pi x / L (radians). The same bits on every runtime: the sines and cosines are the correctly rounded
+        /// CoreMath ones, not the platform libm (Math.Sin / Math.Cos give other last bits in WebAssembly and on Windows), and the rest is
         /// + - * of doubles in a fixed order.
         /// </summary>
         public static double Evaluate(TpmsType type, double px, double py, double pz)

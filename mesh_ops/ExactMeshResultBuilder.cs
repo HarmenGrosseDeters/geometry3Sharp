@@ -28,7 +28,7 @@ namespace g3
         /// <summary>
         /// tris: the pieces as point ids; vids: the vertex of each corner slot (3 t + k); vertexPoint: the point of each vertex;
         /// coords[usedIndex[point]]: its position; edgeKeys, edgeTri: GroupEdges of tris. Null if an edge has more than two pieces,
-        /// two pieces that do not run it opposite ways or end at different vertices, a piece has a vertex twice, or a vertex would get more than 32,766 triangles (its count is a short, #1693).
+        /// two pieces that do not run it opposite ways or end at different vertices, a piece has a vertex twice, or a vertex would get more than 32,766 triangles (its count is a short).
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
         internal static DMesh3 TryBuild(List<Index3i> tris, int[] vids, List<int> vertexPoint, Vector3d[] coords, int[] usedIndex, long[] edgeKeys, int[] edgeTri)

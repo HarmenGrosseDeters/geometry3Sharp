@@ -6,7 +6,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// The nonzero rule of <see cref="MeshRobustRepair.ResolveOpenInputs"/>, for each connected part on its own (#3248): a part that crosses itself, eg a figure eight, runs the
+    /// The nonzero rule of <see cref="MeshRobustRepair.ResolveOpenInputs"/>, for each connected part on its own: a part that crosses itself, eg a figure eight, runs the
     /// other way round in one lobe, and both lobes are solid. The sum of all parts cannot tell that: where two cavities overlap it is negative too, and empty. So each part has a
     /// sign, +1 for a body and -1 for the wall of a cavity, and counts with its sign times the absolute value of its own winding number; solid is where the sum is positive.
     /// The sign is where the part lies: a part inside the solid of the others that runs against it somewhere is a cavity. The parts whose own winding number has the other sign
@@ -52,6 +52,68 @@ namespace gs
         internal double Counted(int firstTriangle, double w)
         {
             return byTriangle.TryGetValue(firstTriangle, out Part p) ? p.Sign * Math.Abs(w) : w;
+        }
+
+        /// <summary> is a part of mesh that crosses itself, and is not certainly the wall of a cavity, empty in result where it is solid in other? Judged at points that it encloses </summary>
+        internal static bool EmptiesALoop(DMesh3 mesh, DMesh3 result, DMesh3 other)
+        {
+            Part[] loops = Judge(mesh, new DMeshAABBTree3(mesh, true)).Where(p => p.RunsBothWays && (p.Sign > 0 || p.Uncertain)).ToArray();
+            if (loops.Length == 0)
+                return false;
+            var inResult = new DMeshAABBTree3(result, true);
+            var inOther = new DMeshAABBTree3(other, true);
+            for (int k = 0; k < loops.Length; ++k) {
+                Part part = loops[k];
+                var rnd = new Random(1 + 7919 * k);
+                int emptied = 0;
+                for (int i = 0; i < Tries; ++i) {
+                    var p = part.Box.Min + new Vector3d(rnd.NextDouble() * part.Box.Width, rnd.NextDouble() * part.Box.Height, rnd.NextDouble() * part.Box.Depth);
+                    if (Math.Abs(part.Tree.FastWindingNumber(p)) >= Inside && inResult.FastWindingNumber(p) <= Outside && inOther.FastWindingNumber(p) >= Inside && ++emptied >= MinPoints)
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// true if result is solid in a hollow of mesh that lies in a lobe that runs the other way round: a part within such a lobe that runs against it (at 90 % of its points) is the
+        /// wall of a hollow, but it has the sign of a body, so the nonzero rule fills it. Judged where the winding number of the whole is 0; false if there is no such part
+        /// </summary>
+        internal static bool FillsAHollowOfATurnedLobe(DMesh3 mesh, DMesh3 result, Func<bool> cancelF)
+        {
+            var tree = new DMeshAABBTree3(mesh, true);
+            List<Part> parts = Judge(mesh, tree);
+            var both = parts.Where(p => p.Sign > 0 && p.RunsBothWays).ToList();
+            if (both.Count == 0)
+                return false;
+            DMeshAABBTree3 solid = null;
+            for (int k = 0; k < parts.Count; ++k) {
+                Part part = parts[k];
+                if (cancelF())
+                    return true;
+                if (part.Sign <= 0 || part.RunsBothWays)
+                    continue;
+                var rnd = new Random(1 + 7919 * k);
+                int inside = 0, against = 0, empty = 0, filled = 0;
+                for (int i = 0; i < Tries && inside < Points; ++i) {
+                    var p = part.Box.Min + new Vector3d(rnd.NextDouble() * part.Box.Width, rnd.NextDouble() * part.Box.Height, rnd.NextDouble() * part.Box.Depth);
+                    if (part.Tree.FastWindingNumber(p) < Inside)
+                        continue;
+                    ++inside;
+                    if (both.Exists(o => o.Box.Contains(p) && o.Tree.FastWindingNumber(p) <= -Inside) == false)
+                        continue;
+                    ++against;
+                    if (Math.Abs(tree.FastWindingNumber(p)) > Outside)
+                        continue;
+                    ++empty;
+                    solid = solid ?? new DMeshAABBTree3(result, true);
+                    if (solid.FastWindingNumber(p) > 0.5)
+                        ++filled;
+                }
+                if (inside >= MinPoints && against >= 0.9 * inside && 10 * filled > empty)
+                    return true;
+            }
+            return false;
         }
 
         /// <summary> the signs of the connected parts of mesh, the largest boxes first, at most MaxParts and none below MinComponentDiagonal of the largest; tree: winding numbers of mesh </summary>

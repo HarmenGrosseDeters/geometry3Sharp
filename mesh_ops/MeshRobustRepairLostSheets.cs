@@ -5,7 +5,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Do the open parts that a repair result lacks bound a solid that is missing in it (#1786)? One part by itself can be a loose sheet, which bounds nothing, and still be the wall of a box that the
+    /// Do the open parts that a repair result lacks bound a solid that is missing in it? One part by itself can be a loose sheet, which bounds nothing, and still be the wall of a box that the
     /// file stores as separate walls with gaps. So the whole input is asked, at points just beside triangles of every lost piece, on both sides. A point is solid in the input if more than the
     /// share Enclosed of the rays from it cross the input an odd number of times, whichever way its walls run. Or, for shells that lie in each other, where the rays are even: if more than that share
     /// of the rays hit anything and the winding number is above Enclosed in size (alone it says too little: it adds up beside a stack of sheets, and between walls that run in mixed directions). Beside a

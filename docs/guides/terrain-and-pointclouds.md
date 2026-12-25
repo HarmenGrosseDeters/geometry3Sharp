@@ -13,6 +13,7 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
   - `HeightGrid.BuildMesh` builds the full 2-triangles-per-cell grid TIN.
   - `TerrainGridTin` produces a drastically lighter TIN with a **certified exact vertical error**: the exact maximum distance between the TIN and the grid surface is at most `Epsilon` (reported in `SurfaceError`, including output world-coordinate rounding).
   - Breaklines (`TerrainBreakline`) are preserved as edge chains using either grid heights or surveyed input `z` heights (`TerrainBreaklineHeights`, `BreaklineError`); no-data cells are omitted.
+- **Height at (x, y) on a TIN:** build a `g3.TriangleQuadtree2d` from its triangles and call `TryGetHeight`; `QueryHeights` returns every surface above the point ([semantics](analysis-and-queries.md#2d-loose-quadtrees-loosequadtree2d--adapters)).
 - **CLI:** `g3cli dgm`, `g3cli dgm_tin` ([g3cli README](../../tools/g3cli/README.md)).
 - **Further reading:** [TERRAIN_DGM_TO_TIN.md](../design/TERRAIN_DGM_TO_TIN.md)
 
@@ -25,6 +26,8 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
 - **Guarantees & limits:**
   - **Never steeper than specified:** Every output triangle is verified exactly against its slope and supporting toe. Any uncertifiable design fails with `SlopeViolation` (`StatusKinds.NotCertified`) rather than returning an invalid slope.
   - **Tolerance-certified composite:** Composite stays within `Tolerance` (required; no library default) of the theoretical cut/fill clamp (`max(S_fill, min(T, S_cut))`), except for catch-point step shifts of up to `2 * UsedMinFeatureSize`; where cut and fill slopes meet at a toe crossing (`Directions.Auto`) the shift can be larger by the snap of the two catch points onto each other (up to the larger of `UsedMinFeatureSize` and 1e-4 of the toes' size). The shift is measured per composite and included in `CatchLine.ProvenUncertainty`.
+  - **Ground at the toe height:** where the check or the composite would refuse the hair-thin cut or fill that the toe lowering leaves there, terrain within `ToeBand` of the slope (the depth of the narrowest feature the check can certify) counts as no work. `Volume`, `SlopeRegion` and `CatchLines` leave it out, and the composite can differ from the terrain by up to that depth there.
+  - **Terrain left at the toe:** the cut or fill is what terrain beyond the slope joins to the toe along an edge. A wall that the toe reaches only at a point, or behind a strip at the toe's height, stays. `TerrainLeftAtToe` names such places within `Tolerance` of the toe; the result is `Success`, with a step steeper than specified there.
   - **Catch-line accuracy:** Reports both local `CatchLine.Uncertainty` and certified `CatchLine.ProvenUncertainty` (checked against `RequiredCatchLineAccuracy`), plus `CatchLineBandWithoutLine` where slope and terrain approach within the uncertainty band away from the catch line.
   - **Determinism:** Independent of toe-piece ordering; single-threaded; bit-identical under power-of-two scaling.
 - **Example:** [TerrainSlopeExample.cs](../examples/TerrainSlopeExample.cs)

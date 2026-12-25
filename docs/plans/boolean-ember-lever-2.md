@@ -3,7 +3,7 @@
 - **Board row:** OPEN_TOPICS.md §4 "Parked or on hold by owner decision", row "Boolean: EMBER lever 2 (skip self-pairs in chains)"
 - **Kind:** parked (owner 2026-11-16; trigger: a concrete caller that chains booleans and needs ~10-15 % more speed; the boolean speed stop of 2026-11-16 was lifted completely by the owner on 2026-11-29)
 - **Tier:** L (touches `mesh_ops/ExactMeshArrangement.cs` / `ExactMeshBoolean.cs`: exact-code review + mutation gate)
-- **Plan status:** draft, 2026-11-20 (Berlin); updated 2026-11-22 (Berlin): step 1 (the upper bound before any API code) is measured for T6-like steps and seam inputs, not on ABC chains at 12 threads ([EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md](../research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md) sections 5 and 8a; measurement only). Still parked under the boolean speed stop (owner 2026-11-16).
+- **Plan status:** draft, 2026-11-20 (Berlin); updated 2026-11-22 (Berlin): step 1 (the upper bound before any API code) is measured for T6-like steps and seam inputs, not on ABC chains at 12 threads ([EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md) sections 5 and 8a; measurement only). Still parked under the boolean speed stop (owner 2026-11-16).
 
 ## Current state
 
@@ -11,12 +11,12 @@
   - At 1 thread, operand self-joins take 10.6 s of the 12.1 s pairs phase; skipping them has an extrapolated upper bound
     of **about −15 %** of total boolean time at 12 threads on chained booleans, and **0 %** on single booleans of raw
     untrusted inputs (such as T6).
-  - Re-confirmed in [PLANE_BASED_KERNEL_STUDY_2026-11.md](../research/PLANE_BASED_KERNEL_STUDY_2026-11.md) (2026-11-19):
+  - Re-confirmed in [PLANE_BASED_KERNEL_STUDY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/PLANE_BASED_KERNEL_STUDY_2026-11.md) (2026-11-19):
     self-join is ~19 % of the boolean under the quality bar.
   - Safety invariant (owner 2026-11-16): the "self-intersection-free" trust flag must **never** come from an unverified
     caller bool — only from the library's own certified output (`NotCleanReason == None`) or an explicit prepared-operand
     handle produced by the library.
-- **Measured 2026-11-22** ([EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md](../research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md),
+- **Measured 2026-11-22** ([EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md),
   section 5): at most −24 % at 1 thread and −15 % at 4 for a T6-like step with two certified operands, −20 % / −9 % on
   the seam union, 0 on raw single booleans; the number of pieces is the same with and without the self-join on all 101
   clean pairs; a content stamp costs 0.8 % (64-bit mix) to 2.0 % (SHA-256) of the self-join, so the content-hash variant
@@ -24,7 +24,7 @@
 
 ## Relation to Spike `4C-0` (cross-reference)
 
-The `4C-1` verdict of [boolean-scaling-hygiene-and-batch-union.md](../archive/plans/boolean-scaling-hygiene-and-batch-union.md) (NO-GO: `intersections.pairs` = 2.9 % of `abc-chained` Step 3) measured a different workload (chained steps on `abc-chained` at `threads=all`, cross + self-join pairs combined). It does not change this plan: the T6-like steps with two certified operands (−24 % at 1 thread, −15 % at 4) and the "concrete caller" trigger below stay as they are, as does item 10 of #1774.
+The `4C-1` verdict of [boolean-scaling-hygiene-and-batch-union.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/archive/plans/boolean-scaling-hygiene-and-batch-union.md) (NO-GO: `intersections.pairs` = 2.9 % of `abc-chained` Step 3) measured a different workload (chained steps on `abc-chained` at `threads=all`, cross + self-join pairs combined). It does not change this plan: the T6-like steps with two certified operands (−24 % at 1 thread, −15 % at 4) and the "concrete caller" trigger below stay as they are, as does item 10 of #1774.
 
 ## Trigger / decision needed
 

@@ -66,12 +66,6 @@ namespace g3
         }
 
 
-        long Dot(long x0, long y0, long x1, long y1)
-        {
-            return x0 * x1 + y0 * y1;
-        }
-
-
         long Det2(long x0, long y0, long x1, long y1)
         {
             return x0 * y1 - x1 * y0;

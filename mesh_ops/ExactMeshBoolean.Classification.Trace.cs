@@ -849,7 +849,7 @@ namespace g3
 
         /// <summary>
         /// An upper bound of the distance of the exact points whose approximations are gp and gq, off by at most ep and eq per
-        /// coordinate (carry_bound, #1350), times the product with G that the caller takes. Derivation: |c_p - c_q| &lt;= |gp -
+        /// coordinate (carry_bound), times the product with G that the caller takes. Derivation: |c_p - c_q| &lt;= |gp -
         /// gq| + sqrt(3) (ep + eq), and the computed distance D_c has |gp - gq| &lt;= D_c (1 + 4u) (n = 4, as in boundary_bound),
         /// with D_c &lt;= K (1 + 4u), K = |gp|_1 + |gq|_1, so D_c (1 + 4u) &lt;= D_c + 4u K (1 + 4u); K_true &lt;= K_c (1 + 4u) (5
         /// roundings, the deepest term 3) and W = K_c 2^-51 is exact: 4u K (1 + 4u) &lt;= W (1 + 8u). Q = fl(sqrt3_c fl(ep + eq))
@@ -908,8 +908,8 @@ namespace g3
         /// G for a box (L1/L2): a conservative upper bound of the Biot-Savart gradient magnitude |grad w| on the box;
         /// +infinity where the box comes within 1e-3 of the coordinates' size of a boundary segment.
         ///
-        /// Conservative bound proof for the BoundaryBound BVH path (c == null &amp;&amp; b.NodeCount != null, #2409):
-        /// Let S = {0 .. ns - 1} be the boundary segments with exact lengths |X_t - Y_t| &lt;= L_t = b.Lengths[t] (#1350).
+        /// Conservative bound proof for the BoundaryBound BVH path (c == null &amp;&amp; b.NodeCount != null):
+        /// Let S = {0 .. ns - 1} be the boundary segments with exact lengths |X_t - Y_t| &lt;= L_t = b.Lengths[t].
         /// 1. Partition: the DFS starts at root 0 (covering S) and only pops a node k to either accept k as one term
         ///    (when d_k &gt;= near and 0.5 * diag_k &lt;= d_k), descend into its two disjoint children, or (at a leaf) sum its
         ///    individual segments. If any leaf segment has !(d_t &gt;= near) the bound is +infinity (sound). Otherwise, the
@@ -1566,7 +1566,7 @@ namespace g3
             /// <summary>
             /// a point given by local doubles with an absolute error bound per coordinate, in grid coordinates (+ the origin),
             /// and the bound of the result's error per coordinate: that one, the origin's rounding (charged as relative 2^-52; ExactPoint3.ToDoubleNearest
-            /// rounds to nearest, at most 2^-53, #2261) and the addition's
+            /// rounds to nearest, at most 2^-53) and the addition's
             /// (2^-53 of the magnitudes)
             /// </summary>
             public Vector3d ToGrid(Vector3d l, double error, out double gridError)
@@ -1934,7 +1934,7 @@ namespace g3
         }
 
         /// <summary>
-        /// Compact open-addressed per-piece memo of exact plane sides (ui -&gt; -1 / 0 / +1) for trace_open_winding (#1047).
+        /// Compact open-addressed per-piece memo of exact plane sides (ui -&gt; -1 / 0 / +1) for trace_open_winding.
         /// Each occupied slot packs ((ulong)(uint)(side + 2) &lt;&lt; 32) | (uint)ui; 0 denotes an empty slot (side + 2 is 1..3).
         /// Starts at 16 slots (128 bytes, two L1 cache lines) and is pooled per cluster as BFS pieces retire.
         /// </summary>

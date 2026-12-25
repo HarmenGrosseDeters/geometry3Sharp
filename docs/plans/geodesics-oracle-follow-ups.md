@@ -9,12 +9,12 @@
 
 - `mesh_ops/ExactMeshGeodesicDistance.cs` (internal, serial, certified [Lower, Upper] by window propagation in interval
   arithmetic; #869, A6 fix #1062, A7' #1147): flat and aligned inputs of 10^4 vertices in 3-6 s; width <= ~2e-8 on the
-  procedural family ([GEODESICS.md](../design/GEODESICS.md) 6c/6d; `benchmarks/GeodesicOracleBenchmark`).
+  procedural family ([GEODESICS_PROOFS.md](../design/GEODESICS_PROOFS.md) A.5/A.6; `benchmarks/GeodesicOracleBenchmark`).
 - Public `PolyhedralGeodesicDistance` for 10^5 vertices merged (#1185); its saddle tail #1186 closed.
 - **Not done:** heat-method tests against the oracle. `grep -i heat tests/geometry3Sharp.Tests/ExactMeshGeodesicDistanceTests.cs`
   is empty; the heat method is `mesh_ops/MeshGeodesicDistance.cs` (`TimeFactor` x mean edge^2), the vector heat method
   `mesh_ops/VectorHeatMethod.cs`.
-- Fragmentation lever ("merge with an already propagated window"): GEODESICS.md (2026-11-19 table) shows it covers only
+- Fragmentation lever ("merge with an already propagated window"): the 2026-11-19 design table (long GEODESICS.md, commit `f30fc4b172`) shows it covers only
   3-7 % of touching same-origin pairs (plane 41²: 999 of 13785; ridge 101²: 12058 of 452321); 86-97 % stay split by the
   #1058 inner-interval rule. The note states the lever is **not needed** unless the 6e time / memory targets fail.
 - Open in the robustness sweep: R16 heat-method drift at rotated UTM (#1165, deferred) - same tests would catch it.

@@ -72,7 +72,7 @@ if (robust.Apply()) {
 
 ### Progressive Fallback Ladder
 
-1. **Clean pass-through (`PassThroughCleanParts`, default `true`):** Clean isolated closed components (up to 64, non-touching boxes) pass through untouched (`PassedThroughTriangles`). An input that is clean as a whole (including cavities) returns immediately (`ResultPath = PassThrough`, leaving `RepairVolumeIoU` and `PhaseMilliseconds` empty) unless `ConfigureRepair` is set (e.g., to enforce a custom `MinEdgeLengthTol`).
+1. **Clean pass-through (`PassThroughCleanParts`, default `true`):** Clean isolated closed components (up to 64, non-touching boxes) pass through untouched (`PassedThroughTriangles`). An input that is clean as a whole (including cavities) returns immediately (`ResultPath = PassThrough`, leaving `RepairVolumeIoU` and `PhaseMilliseconds` empty) unless `ConfigureRepair` is set (e.g., to enforce a custom `MinEdgeLengthTol`). Where all that is left beside the clean parts is loose triangles that enclose nothing, the clean parts are the result, and `LooseTrianglesLeftOut` counts the triangles.
 2. **Topology-preserving repair:** Runs `MeshAutoRepair` + `MeshPostRepairCleanup`. Accepted if clean and within `MinVolumeIoU`.
 3. **Exact self-intersection resolve (`UsedExactResolve`):** Runs `ExactMeshBoolean.Resolve` with `SafeRounding` (`RoundingMaxDisplacement`, `RoundingUlpFactor`, `RoundingAbsoluteTolerance`, `RoundingMaxPairTests`, `StrictRounding`). Separates touching vertices if needed (`SeparateFraction`).
 4. **Winding-number solidification (`UsedSolidify`):** Rebuilds the solid via `MeshWindingNumberSolidify` when exact resolve cannot produce a clean result or loses volume (`UsedInput` reverts to the input, using its oriented welded copy for soups/flipped meshes). Post-processing reduces the contour via localized self-intersection replay (unchecked Pass 1, then replaying from the contour with `PreventSelfIntersections` only around Pass-1 SI neighborhoods, falling back to a full checked pass if needed).
@@ -145,12 +145,22 @@ When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by defa
   - It stays refused if it lacks a connected part, fills a cavity of the reading, or lacks a part that is inside out in the input.
   - `AcceptedAsGiven` marks such a result. `RepairVolumeIoU` is then the IoU with the input as given; `ResultVolumeIoU` stays the one with the reading, so it can be low.
   - An outward shell inside another one is solid in both readings: a cavity whose wall has the wrong orientation is filled. `false`: only the reading counts.
+- **Exact result kept (`KeepExactOnLoss`, off by default):** the volume of an open input depends on how its holes are closed, so the volume check can refuse the right exact result, and `Solidify` then loses walls thinner than its cells. After `Solidify` or the wrap, the refused exact results are measured against the input. The one that lacks least is the result if it lacks at most 1 %, or at most half as much as the other.
+  - **Not every filled space is reported:** the exact result can close an opening in the wrong place, eg with a sheet across half of a slot, and `ResultLosses` does not name it. Of 33 real models whose result the option changed, 2 had this (#3248). `ExactKeptOnLoss` says that the exact result was taken: look at such a result before you use it.
+  - It must not have more surface that is not the input's (caps of holes), keep fewer walls inside the solid, lack a separate part, fill a hollow space, or leave the loop of a part that crosses itself empty where the other is solid.
+  - Nor may it have solid where the other result has none and the input's winding number is below 0: a hollow space whose wall has holes and repeated triangles. Such a space with a winding number below about -3/4 cannot be told from a part that is inside out. And it may not lack more than a fifth of the solid of one part of the other result where the input has solid, too.
+  - `ExactKeptOnLoss` marks such a result; what it still lacks is in `LostSurfaceShare` and `ResultLosses`. Behind a badly damaged wall thinner than about two cells of the grid a hollow space can still be filled; if it is large, `ResultLosses` has `OpenSpaceFilled` (below). `false`: the result of `Solidify` or the wrap stays.
+- **Very many crossing triangles (`ExactResolveMaxPieces`, off by default):** above `ExactResolveMaxPairs` (200,000) crossing pairs the exact resolve is skipped, and `Solidify` can lose walls thinner than its cells. With a budget such as 2,000,000 the resolve runs after all if its arrangement has at most that many pieces.
+  - Of 9 web models within that budget, thin walls came back on 4, on one of them only with `KeepExactOnLoss = true`: the volume check can still refuse the exact result of an open input. No result got worse. The repair took about twice as long, on the largest one 11 minutes and 14 GB.
+  - Where the budget is exceeded the result is the one without the option.
 - **Open inputs and parts that cross themselves (`ResolveOpenInputs`, off by default):** where every exact attempt is refused, the exact resolve runs once more before `Solidify` and the wrap, with two other rules.
   - Nonzero winding rule: a strip twisted like a figure eight encloses one region the right way round and another inside out. Both are solid; without the option only one is kept. Cavities stay empty. Where it is not certain whether a part that crosses itself is the wall of a cavity or a body (it lies in a cavity, or sticks out of a body), the attempt is refused and the result without the option stands.
   - The volume check judges a point only where the input decides: solid from a winding number of 3/4 on, empty up to 1/4. Near a hole the input does not say what is inside, and the hole fill does.
   - The result is refused if it differs by more than `1 - MinVolumeIoU` elsewhere, cuts more than 3 % from the solid of winding number 1/2 (a hole fill that caves in), lacks a connected part or fills a cavity.
   - It also runs where an earlier exact result was accepted but lacks more than 0.1 % of the input's surface on the outside, and replaces it only if it lacks at most half as much. Every other earlier result is unchanged.
   - `ResolvedOpenInput` marks such a result. `ResultVolumeIoU` still counts all points and positive winding numbers only, so it can be low.
+- **Bodies with an inside-out part joined to them (`ResolveLostParts`, on by default):** the resolve keeps only the part that runs the right way round, eg half a body, and the result is marked (`Losses.OuterSurface` in `ResultLosses`). Such an exact result is repaired once more by the nonzero winding rule of `ResolveOpenInputs`.
+  - The new result is taken if it passes the same checks and lacks at most half as much surface; `ResolvedOpenInput` marks it. It costs about the time of the repair again, for the marked exact results only; every other result stays bit for bit.
 - **Raw input reference (`RawInputReference`, off by default):** the volume checks judge the result against the input itself (its oriented copy, flat open sheets left out), not against the library's reading of it (welded within a hundredth of the shortest edge, nested shells merged by the nonzero rule). Where the reading drops duplicate or collapsing triangles that the exact result keeps, the default check can refuse an exact result as lost volume: on 154 Thingi10K fallbacks to `Solidify`, 64 then end as a clean `ExactResolve` (#2919).
   - Each attempt is judged against its own input copy: the repaired rest of a pass-through of clean parts against the rest, not the whole input.
   - An unwelded soup is judged by its own winding number, which cancels at flipped faces (#1548): the option suits welded inputs. `ResultVolumeIoU` is still measured against the welded solid.
@@ -183,7 +193,7 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
   - **AlphaWrap:** `2 * AlphaWrap.UsedOffset` (or `max(2, 1 + WrapTargetMaxDistance) * UsedOffset` with `WrapTargetTriangles`).
   - **Rounding bound (all paths, `MeshRoundingRepair`):** `max(RoundingMaxDisplacement * largestCompDiag, RoundingUlpFactor * ulp(maxCoord), RoundingAbsoluteTolerance)`. Non-finite/negative rounding settings count as `0`.
 - **Blind band (lower bound):** Surface within the tolerance counts as present (~`1.6%` of `D` at `SolidifyResolution = 128`, ~`0.067%` of `D` at `WrapRelativeOffset = 3000`, `1e-5 * D` otherwise). Treat `LostArea` as a lower bound on removed surface.
-- **Lost outside the solid (`LostOutsideArea`, `LostOutsideShare`):** Subset of `LostArea` where the result's generalized winding number (`DMeshAABBTree3.WindingNumber`) is `<= 0.5`. Separates intentionally dropped interior walls (typically `<= 1.3%` outside share) from lost exterior geometry or protruding sheets ([ROBUST_REPAIR_AREA_LOSS_2026-11.md](../research/ROBUST_REPAIR_AREA_LOSS_2026-11.md)).
+- **Lost outside the solid (`LostOutsideArea`, `LostOutsideShare`):** Subset of `LostArea` where the result's generalized winding number (`DMeshAABBTree3.WindingNumber`) is `<= 0.5`. Separates intentionally dropped interior walls (typically `<= 1.3%` outside share) from lost exterior geometry or protruding sheets ([ROBUST_REPAIR_AREA_LOSS_2026-11.md][o1]).
 - **Interpreting & cost:** A large `LostArea` alone does not imply damage (an interior wall removed by design reads as lost area); combine `LostOutsideShare`, `LostTriangleIds`, and `ResultVolumeIoU`. Off by default because it adds an input copy, AABB tree, and batch queries (~14–110% overhead in `benchmarks/LostAreaBenchmark`; slow on non-closed results because winding cannot shortcut).
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`LostAreaShare`).
 
@@ -195,6 +205,8 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 
 - **`OuterSurface`:** the surface bounded a solid, and that solid is gone too. The typical case is a thin wall that the grid of the solidify fallback does not resolve. Surface that the grid only moved is not counted.
 - **`OpenSurface`:** the surface bounded no solid, eg an open sheet or a fin (`LostOpenSurfaceShare`). No closed result can keep it as it is; give it a thickness first if it is needed.
+- **`ThickenedSurface`:** more than 1 % of the input's area was surface without a solid on either side, eg a flat sheet beside a solid, and the grid step or the alpha wrap made thin plates of it (`ThickenedSurfaceShare`, `NaN` if not measured). The plates are thinner than most uses need: remove such surface or give it a thickness before the repair. Smaller shares are only in the number. The same mark is set where `WrapInput` wrapped the file as it is.
+- **`OpenSpaceFilled`** (only with `ExactKeptOnLoss`, not part of `MarkLostSurface`): more than a tenth of the result's solid (`OpenSpaceMarkShare`) lies where the winding number of the input decides nothing (between -1/2 and 1/2), and the result of `Solidify` or the wrap was empty there. Mostly the exact result closes an opening in another way; it can also be a filled hollow space with a badly damaged wall. Look at such a result where hollow spaces matter.
 - **Difference to `MeasureLostArea`:** the derived tolerance there is two grid cells after a solidify, so a thin wall next to kept surface reads as present. The mark uses one tolerance for every path. The two switches do not affect each other.
 - **No mark does not mean that nothing is lost.** Not seen are: losses below 1 % of the area, even if they are whole small parts; relief on a thick body that is lower than two cells of the grid (or the offset of the wrap) after such a stage; walls closer than the distance above to other kept surface; dropped interior walls; filled hollows and added volume; and a solid that was hollowed out while its surface is still there (an alpha wrap can enter an open part through its gaps). Compare volumes (`MeasureResultVolumeIoU`) where that matters.
 - **It does not change success.** `Apply()` stays true, so look at `ResultLosses` where a missing wall matters. A finer grid (`SolidifyResolution`) or a thicker wall can keep it. `SolidBooleanPipeline` does not measure it when it repairs its inputs.
@@ -205,6 +217,18 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 ### How much surface is new (`MeasureAddedSurface`)
 
 `MeasureAddedSurface = true` (off by default) sets `AddedSurfaceShare`: the share of the result's area that lies farther than 0.5 % of the diagonal (`AddedSurfaceTolerance`) from the input, eg the lid over an opening. It changes no result. The number describes and does not judge: a closed solid needs new surface wherever the input is open, and whether a lid belongs there depends on the object.
+
+### Was a large open space filled (`MeasureFilledSpace`)
+
+`MeasureFilledSpace = true` (off by default) sets `FilledSpaceShare`: the share of the input's area in front of which a large space, open to the outside in the input, is solid in the result, although its opening was no hole in the surface. It changes no result.
+
+- **What it finds:** eg an attic of thin roof sheets, open between the beams, that came back as a solid block; a door or a cup that was closed.
+- **What does not count:** a hole that was closed from open edge to open edge, as in a scan without a base.
+- **What it cannot see:** gaps narrower than 1.5 % of the diagonal, rooms without any opening, and a body that was emptied.
+- **Single sheets:** a space whose opening ends in open edges counts as a closed hole, also when all of the space behind it was filled, eg a cup of single sheets. For such models 0 means little.
+- **Many bodies:** all lengths and the share refer to the whole file. Among many bodies, or beside one stray triangle far away, a filled body gives a small number or 0; then measure the bodies one by one.
+- **How to read it:** 0 for most results. From about 0.001 on, look at the result; the finer the opening, the smaller the number. It is a hint and no proof.
+- **Cost:** about 0.1 to 1.5 s on files of up to 50,000 triangles: little beside a grid or wrap, a good part of a quick repair.
 
 ### Try again where surface was lost (`RepairLostSurface`)
 
@@ -227,16 +251,27 @@ A result that was taken can carry a third flag, `NarrowSpace`: gaps of the input
 - **Cost:** one to three times the time of the repair again, only for the marked results.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairKeepingWalls`).
 
-### Files that are mostly surface (`WrapSurfaceInputs`)
+### A solid around the file where no repair works (`WrapInput`)
 
-About a quarter of web models are no solids but surfaces without thickness: stage sets, rooms, scans of terrain. No repair can restore a solid that was never there; the grid fallback keeps a few places and loses the rest. `WrapSurfaceInputs = true` (off by default) wraps such a file as it is, before any repair.
+About a quarter of web models are no solids but surfaces without thickness: stage sets, rooms, scans of terrain. No repair can restore a solid that was never there; the grid fallback keeps a few places and loses the rest. Other files have openings too wide for any repair. `WrapInput` takes the alpha wrap of the file as it is instead, by default only where the grid step filled a large open space, eg the attic of a house:
 
-- **It adds thickness.** The result is a closed solid that reaches about 0.25 % of the diagonal beyond the surfaces on every side (`UsedSurfaceThickness`, in the units of the input), up to 1.5 times that at some spots of a sheet, and up to about 4 times where surfaces meet or lie close. A sheet becomes a plate of about twice that, with slightly rough edges.
-- **It closes openings and gaps** up to about 2 % of the diagonal (twice `SurfaceWrapAlpha`, which is a radius). Separate parts closer than that become one part.
-- **The result is marked:** `ResultLosses` has `ThickenedSurface`. Do not take it for the original solid, eg for its volume or in an exact boolean.
-- **Which files:** open ones where less than half of the visible surface bounds a solid (`SurfaceInputSolidShare`). Beside such surface the winding number is at least 3/4 on one side and at most 1/4 on the other; at an open sheet it is about 1/2 on both. Every other file is repaired as without the option, bit for bit. A surface file that the normal repair would close exactly is wrapped too: the choice is made before any repair.
-- **It encloses.** A room, or a hollow without an opening wider than about 2 % of the diagonal, becomes solid: a room of 10 m is filled through a door slot of 20 cm. A shell that is open at the bottom, eg a scanned vase, stays a shell with a thicker wall and is not filled.
-- **Not for sheets far apart:** where the thickness is large against the largest part (less than a quarter of the scene's diagonal), or where the wrap is not clean, the normal repair runs.
+| Setting | Wrapped |
+|---|---|
+| `None` | never |
+| `GridFilledSpaces` (default) | only files where the grid step (`Solidify`) filled a large open space: `FilledSpaceShare` above 0.001 (`FilledSpaceLimit`) |
+| `SurfaceFiles` | these, and open files where less than half of the visible surface bounds a solid (`SurfaceInputSolidShare`), before any repair, also where the normal repair would close the file exactly |
+| `SurfaceFilesAndFailures` | these, and every file that the repair refuses, or whose result has lost surface or a body (`ResultLosses`), after the repair |
+
+- **Without wraps:** `None` or `AlphaWrapFallback = false` keeps the filled result of the grid. `SolidBooleanPipeline` always does so for the inputs it repairs, because a wrap is no solid to calculate with.
+- **The result is marked:** `ResultLosses` has `ThickenedSurface`, and `InputWrapReason` says why the wrap was taken; for a refused repair it is the reason of the refusal. Do not take the result for the original solid, eg for its volume or in an exact boolean.
+- **It adds thickness.** The result reaches about 0.033 % of the diagonal beyond the surfaces on every side (`UsedSurfaceThickness`, in the units of the input), more where surfaces meet or lie close. A single sheet becomes a plate of about twice that: 0.07 mm on a model of 100 mm, too thin to print.
+- **It closes openings and gaps** up to about 0.7 % of the diagonal (twice alpha, which is a radius), eg between the bars of a railing. Separate parts closer than that become one part, and edges are slightly rounded.
+- **It encloses.** A room or hollow without an opening wider than that becomes solid. A body with a wider gap in its skin can become hollow. No mark says so.
+- **Time:** the wrap takes 4 to 15 s on web files of 455,000 to 870,000 triangles (4 cores), up to 23 s on a busy machine, and the simplification 3 to 9 s more. Files of surfaces often end sooner than without the option, as no repair runs first.
+- **Filled spaces:** the grid step reads a roof of single sheets as an open surface and closes it with a floor of its own, so the attic becomes solid. The wrap takes its place only if it has no such filled space, fills no room or hollow space that the repair kept (rooms up to 1 % of the solid are not seen), and leaves out at most 1 % of what is closed in on all sides. A smaller cracked body can come back hollow, without a mark.
+- **Single open sheets:** a bowl or a half pipe that the grid closes from edge to edge stays the solid that the grid made. A flatter sheet, eg a quarter pipe or a tilted plate, which the grid fills only part of the way, comes back as a thin shell in its own shape.
+- **How often (12-2026):** of 1,000 web files the grid filled a space in 99, and the wrap replaced 82; of 4,476 Thingi10K files 12 and 11. A blind judge found all 27 pairs shown better, 13 of them right and 14 with small flaws. All files together took up to 9 % longer. A file where the wrap is made took typically 1.3 times as long, at most 3.3 times. For a file of a few hundred triangles the wrap is nearly all of the time: 4 to 17 s instead of 0.3 to 4 s.
+- **What stays as it is:** a repair that ends clean and unmarked stays bit for bit, unless it filled a large space. So does the outcome where the wrap is not clean, or where the parts lie far apart (the largest part is under about 7 % of the scene's diagonal). A cancelled repair is not wrapped. After a wrap, `ResultVolumeIoU` is NaN.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairSurfaces`).
 
 ---
@@ -256,6 +291,8 @@ About a quarter of web models are no solids but surfaces without thickness: stag
 | `gs.AutoHoleFill` | General-purpose: `MinimalHoleFill`, then `LiepaHoleFill`, then `SmoothedHoleFill` where one declines; `UsedFill` names the filler. A true result does not intersect the mesh |
 | `g3.PlanarHoleFiller` | Planar holes (including nested holes, e.g., from a plane cut through a torus) |
 | `g3.SimpleHoleFiller` | Fast topological triangulation of a single `EdgeLoop` without shape smoothing |
+
+With the default `Minimal`, `MeshAutoRepair` closes every hole it can, also where the minimal fill cuts through the surface. All minimal fills of a pass are then checked in one pass over the mesh, and one that meets another triangle is replaced by the `LiepaHoleFill` fill where there is one.
 
 `MeshAutoRepair.HoleFillMode = HoleFillModes.Liepa` (opt-in; the default stays `Minimal`) fills loops of 4 or more vertices with `LiepaHoleFill` and falls back to `MinimalHoleFill` where it refuses. Note: `CheckFill` scans all mesh triangles per hole (`O(H * M)` across `H` holes on an `M`-triangle mesh). On the 35 procedural holes of [HoleFillBenchmark](../../benchmarks/HoleFillBenchmark/README.md) the worst seam dihedral of `LiepaHoleFill` is 90 degrees against 173 for `MinimalHoleFill`, at 1.3 against 3.3 ms median; it refuses 2 holes that run over a cylinder rim.
 
@@ -341,6 +378,7 @@ The wrap enters an opening only if a ball of radius `Alpha` fits through it. Wit
 
 The Steiner points of the wrap are computed in doubles, so a model at map coordinates (UTM, 350000 m) gave another wrap than the same model near the origin. With `CenterInput = true` the wrap moves its input by the multiple of a power-of-two lattice (at least the bounding box diagonal) nearest to the centre of its bounding box, wraps, and moves `Result` back; a translate by a lattice multiple gives the same wrap in the centred frame. In the world frames the two results are identical up to one ulp at a few vertices: the move back rounds in each frame (on 93 Thingi10K models at an offset of 350000 m: 76 bit-identical, 17 with 1 to 3 vertices one ulp apart, run 49926621328).
 
+- **Other translations are not promised to give the same wrap:** after any other move the centred coordinates differ, and so can the refinement's choices. The volume then differs by up to about 1e-4 of itself and the triangle count by about 1 % (#3684); each wrap still has the guarantees above.
 - **Not moved:** an input near the origin, an input where the subtraction would round for any coordinate, and an input whose own or moved coordinates are outside the supported range (2^-128 to 2^128, extent at least 2^-40 of the largest coordinate) are wrapped as before, bit for bit.
 - **Rounding of the move back:** `Result` is moved back by rounding, so for an input far from the origin the exact guarantees (no contact with the input, the `SnapReport` Hausdorff bound) hold for the centred frame and up to that rounding in the world frame.
 - **`ExtractTetMesh`:** moves its vertices back by rounding too; if that flips or flattens a tet (a near-flat sliver tet whose volume is within the rounding of the move back, seen for symmetric inputs of mm to cm size at UTM coordinates), or if a coordinate of the tet is outside the exact predicate's range (magnitude 0 or 2^-100 to 2^100, eg a model near 2^110), it returns `null`. Set `CenterInput = false` for such a model. `MeshTetrahedralization` keeps `CenterInput = false`.
@@ -353,13 +391,13 @@ The Steiner points of the wrap are computed in doubles, so a model at map coordi
 - **Estimate accuracy & limits:** Typically `0.5–1.3×` actual triangles on closed solids and `0.79–0.96×` on calibrated sheets/plates; thin rods/wires count as plates (conservative overestimate). Narrow holes between `~2 * Alpha` and `~2.7 * Alpha` are not doubled in the estimate, so set `MaxEstimatedTriangles` to ~half your acceptable raw count when such holes are expected.
   - `MaxEstimatedTriangles` caps the estimate (`3 * area / Alpha^2`), not the result: a budget of twice the closed shape's wrap coarsens `Alpha` by only about 1.0-1.1, and the result can stay up to about twice the budget (about the budget with holes alone, about twice it with other soup defects).
 - **Budget & safety caps:** `MaxEstimatedTriangles` (`MeshRobustRepair.WrapMaxEstimatedTriangles`, off by default) coarsens `Alpha` and `Offset` together up to `MaxAlphaCoarsening` (`WrapMaxAlphaCoarsening`) until `EstimatedTriangles` fits (`AlphaCoarsening` may be `+Infinity` on tiny requests; inspect `UsedAlpha`/`UsedOffset`). Note that coarser `Alpha` closes holes/cavities narrower than `~2 * UsedAlpha`. Bound runtime with `MaxSteinerPoints` (`Status = PointLimitReached`). `PassageWrap.MaxTriangles` uses its own bulk+open estimate without the offset band.
-  - `TwoPassBudget` (`WrapTwoPassBudget`, off by default; needs a budget) corrects the estimate with the real count: the coarsened wrap is a pilot, and a second wrap runs at the alpha its count and `AlphaCoarsening` predict for the budget (the requested alpha if within `BudgetPassTolerance` times the budget: the unbudgeted wrap bit for bit). A second wrap that is stopped or above that tolerance is rejected; one retry at the geometric mean of the pilot's and the predicted coarsening runs, and if that is rejected too the first wrap is kept (`Counts["budget_pass2"]`, `Counts["budget_pass3"]` 1 or 0). Costs up to the sum of the wraps; see the design note `ALPHA_WRAP_BUDGET_CORRECTION.md`.
+  - `TwoPassBudget` (`WrapTwoPassBudget`, off by default; needs a budget) corrects the estimate with the real count: the coarsened wrap is a pilot, and a second wrap runs at the alpha its count and `AlphaCoarsening` predict for the budget (the requested alpha if within `BudgetPassTolerance` times the budget: the unbudgeted wrap bit for bit). A second wrap that is stopped or above that tolerance is rejected; one retry at the geometric mean of the pilot's and the predicted coarsening runs, and if that is rejected too the first wrap is kept (`Counts["budget_pass2"]`, `Counts["budget_pass3"]` 1 or 0). Costs up to the sum of the wraps; see the design note [ALPHA_WRAP_BUDGET_CORRECTION.md][o3].
 
 ---
 
 ### Snap back onto the input (`SnapToInput`, opt-in)
 
-Because a standard alpha wrap sits at `Offset` outside the input, setting `SnapToInput = true` (default `false`; off is bit-identical) projects every wrap vertex onto its nearest point on the input triangles after wrapping ([ALPHA_WRAP_ACCURACY_2026-11.md](../research/ALPHA_WRAP_ACCURACY_2026-11.md)).
+Because a standard alpha wrap sits at `Offset` outside the input, setting `SnapToInput = true` (default `false`; off is bit-identical) projects every wrap vertex onto its nearest point on the input triangles after wrapping ([ALPHA_WRAP_ACCURACY_2026-11.md][o2]).
 
 - **Exact safety checks:** Each move is kept only if no incident triangle becomes degenerate (`MeshRobustRepair.NotCleanReason` threshold), turns by `>= 90°`, or intersects any non-adjacent triangle (exact). Refused moves retry at `1/2`, `1/4`, `1/8` over up to four deterministic parallel independent-set rounds (`MaxThreads`; bit-identical across thread counts). Output remains closed, 2-manifold, consistently oriented, and self-intersection-free.
 - **Contract change:** The result touches the input and no longer strictly encloses it or maintains `Offset`. Do not use `SnapToInput` when a strict enclosing envelope is required; use `MeshRobustRepair.AlphaWrapSharpFeatures` instead.
@@ -386,3 +424,10 @@ If verification fails, `PassageWrap` tightens `Alpha` (`×0.8`, up to 3 retries)
 - **Example:** [RepairMetricsExample.cs](../examples/RepairMetricsExample.cs)
 
 `MeshRobustRepair.NotCleanReason(mesh)` returns `""` when the mesh is closed, manifold (no bowties), has no degenerate triangles, is consistently oriented with no inside-out components (by the nonzero rule: an outward shell inside an outward one is no defect, and a result may keep it as a redundant nested shell), and passes the exact self-intersection check. Call `NotCleanReasons(mesh)` or `FindDefects(mesh)` to inspect all failed checks at once. For a boolean result, what the check says and does not say (the point set, removed components, contacts) is in [Booleans & Imprint](booleans-and-imprint.md#what-notcleanreasonresult-covers).
+
+<!-- Removed documents, at an earlier commit -->
+[o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROBUST_REPAIR_AREA_LOSS_2026-11.md
+
+[o2]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ALPHA_WRAP_ACCURACY_2026-11.md
+
+[o3]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ALPHA_WRAP_BUDGET_CORRECTION.md

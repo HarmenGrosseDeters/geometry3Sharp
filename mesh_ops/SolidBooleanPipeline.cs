@@ -376,6 +376,8 @@ namespace gs
         public List<int> InputsUsedUnsnapped = new List<int>();
         /// <summary> the inputs with solid parts stored with both sides of every triangle (DoubledPartsMode; empty if none). ReadOneSide in the entry says whether the run used one side; as given, such a part is empty for the boolean </summary>
         public List<SolidBooleanDoubledInput> DoubledInputs = new List<SolidBooleanDoubledInput>();
+        /// <summary> with RepairOnRefusal: the inputs with closed parts that were inside out and were turned on a copy, or that may be meant that way (UnclearParts) (empty if none) </summary>
+        public List<SolidBooleanTurnedInput> TurnedInputs = new List<SolidBooleanTurnedInput>();
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
         /// <summary>

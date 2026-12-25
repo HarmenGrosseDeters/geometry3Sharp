@@ -1401,6 +1401,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SkinWeightsExample_BendsTheSecondHalf()
+        {
+            DMesh3 bent = SkinWeightsExample.BendBar(out double[] followsSecond);
+            Assert.NotNull(bent);
+            Assert.True(bent.IsClosed());
+            Assert.All(followsSecond, w => Assert.InRange(w, 0, 1 + 1e-12));
+            Assert.InRange(bent.CachedBounds.Max.y, 4.9, 5.1);   // the second half points along y now
+            Assert.InRange(bent.CachedBounds.Min.x, -5.1, -4.9); // the first one stayed
+            Assert.InRange(bent.CachedBounds.Max.x, 0.4, 0.8);
+        }
+
+        [Fact]
         public void DeformationExample_MeetsHandlesWithArapAndBiharmonic()
         {
             ArapMeshDeformer.ResultInfo arap;

@@ -86,7 +86,7 @@ A description is a list of steps, read from the left. A point is numbered at its
 | `reduce_steiner`, `smooth(n)` | post-refinement Steiner-point reduction (O14) and `n` Steiner-point smoothing passes (O15); canonical input text adds `reduce_steiner 1` / `smoothing_passes <n>` only when active. |
 
 Without an outer ring the domain is the convex hull of the points. A hole does not fill back what another hole removed, and overlapping
-outer rings unite. Decisions on these semantics are open ([MESHING2D_DECISIONS.md](MESHING2D_DECISIONS.md)); the
+outer rings unite. Decisions on these semantics are open ([MESHING2D_DECISIONS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_DECISIONS.md)); the
 area in a row shows which one a producer followed.
 
 ### 2.5 External public data
