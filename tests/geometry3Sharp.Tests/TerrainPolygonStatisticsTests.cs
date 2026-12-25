@@ -713,5 +713,26 @@ namespace geometry3Sharp.Tests
             bad = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(Box(1, 1, 31, 31), holes.ToArray()) }), TerrainPolygonStatisticsStatus.PartialFailure);
             Assert.Equal("ring 145 is outside the outer ring", bad[0].Message);
         }
+
+        [Fact]
+        public void LongSlantedHoles_AreCutOut()
+        {
+            // 80 thin parallelograms across the grid: their boxes meet far more triangles than their edges do
+            var mesh = Grid(41, 33, 0, 0, 1, (x, y) => x);
+            var holes = new List<Polygon2d>();
+            for (int i = 0; i < 80; ++i) {
+                double x = 2 + 0.2 * i;
+                holes.Add(Ring(x, 2, x + 0.1, 2, x + 15.1, 28, x + 15, 28));
+            }
+            var r = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(Box(1, 1, 39, 31), holes.ToArray()) }));
+            double area = 0, moment = 0;
+            foreach (var h in holes) {
+                double one = 26 * (h[1].x - h[0].x);
+                area += one;
+                moment += one * (h[0].x + h[1].x + h[2].x + h[3].x) / 4;
+            }
+            Assert.Equal(38 * 30 - area, r[0].CoveredArea, 9);
+            Assert.Equal(30 * (39.0 * 39 - 1) / 2 - moment, r[0].Integral, 8);
+        }
     }
 }

@@ -40,3 +40,12 @@ One long ring on 80,000 triangles (one warm-up call, then one timed call):
 | comb, 250 teeth of 98 m | 1003 | 1271 | 738 | 1.7 |
 
 The edges of a ring are searched in a tree over their boxes, and the winding number takes a whole stretch of a ring that lies to the right of the point from its two ends. So long straight sides and teeth are not compared edge by edge with each other (without that: 39 s for the circle of 100,000 points, 266 s for the rectangle). The estimate counts 1 µs per edge; the exact checks and cuts cost up to 15 µs per edge.
+
+Holes on 80,000 triangles (`time` mode for the slanted ones; one warm-up call, then one timed call). A slanted hole is a parallelogram 0.05 m wide running 90 m east and 90 m north, so the box of each long edge covers most of the polygon:
+
+| Holes | Measured ms | Expected ms | Factor |
+|---|---:|---:|---:|
+| 100 slanted | 671 | 390 | 1.7 |
+| 1000 slanted | 17,900 | 2820 | 6.3 |
+
+Two things keep the slanted holes this low: a hole edge whose line misses a triangle is left out of its cut, and the side of a point against an edge is decided in doubles where their rounding cannot change it. Without both, 1000 slanted holes took 257 s. What is left of the factor is the winding number of the cut points, which looks at every long edge (#4103).

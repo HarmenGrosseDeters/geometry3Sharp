@@ -393,6 +393,23 @@ static class Program
                 Console.WriteLine($"N={ground.TriangleCount} {shape} ring={ring.Count} status={op.Status} time={ms:F1} ms expected={expected:F1} ms factor={ms / expected:F1}");
             }
         }
+        // long thin slanted holes: the box of each edge covers most of the polygon, so no tree over boxes can sort them out
+        foreach (int n in new[] { 100, 1000 }) {
+            const double gx = 1000.5, gy = 2000.25;
+            var polygon = new GeneralPolygon2d(Box(gx, gy, gx + 200, gy + 200));
+            for (int i = 0; i < n; ++i) {
+                double x = gx + 1 + i * 100.0 / n;
+                polygon.AddHole(Ring(x, gy + 1, x + 0.05, gy + 1, x + 90.05, gy + 91, x + 90, gy + 91), false, false);
+            }
+            var op = new TerrainPolygonStatistics(ground, new[] { polygon });
+            op.Compute();
+            var watch = Stopwatch.StartNew();
+            op.Compute();
+            double ms = watch.Elapsed.TotalMilliseconds;
+            // an edge of 90 x 90 m crosses some 270 triangles, each crossing a cut
+            double expected = (1.5 * ground.TriangleCount + 5 * 2.0 * n * 270 + 4 * n) / 1000;
+            Console.WriteLine($"N={ground.TriangleCount} slanted holes={n} status={op.Status} time={ms:F1} ms expected={expected:F1} ms factor={ms / expected:F1}");
+        }
         return 0;
     }
 }

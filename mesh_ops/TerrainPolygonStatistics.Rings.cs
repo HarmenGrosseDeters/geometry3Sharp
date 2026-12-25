@@ -138,11 +138,11 @@ namespace gs
             if (next || wraps) {
                 // neighbours share one corner; they touch elsewhere only if they run back along the same line
                 Edge before = next ? e : f, after = next ? f : e;
-                return before.Line.Side(after.V) == 0 && !before.Line.SameDirection(after.Line);
+                return before.Side(after.V) == 0 && !before.Line.SameDirection(after.Line);
             }
             if (e.Misses(f))
                 return false;
-            int t1 = e.Line.Side(f.U), t2 = e.Line.Side(f.V), s1 = f.Line.Side(e.U), s2 = f.Line.Side(e.V);
+            int t1 = e.Side(f.U), t2 = e.Side(f.V), s1 = f.Side(e.U), s2 = f.Side(e.V);
             if (t1 * t2 < 0 && s1 * s2 < 0)
                 return true;
             return On(e, f.U, t1) || On(e, f.V, t2) || On(f, e.U, s1) || On(f, e.V, s2);
@@ -156,7 +156,7 @@ namespace gs
 
         static bool CrossOrShare(Edge e, Edge f)
         {
-            int t1 = e.Line.Side(f.U), t2 = e.Line.Side(f.V), s1 = f.Line.Side(e.U), s2 = f.Line.Side(e.V);
+            int t1 = e.Side(f.U), t2 = e.Side(f.V), s1 = f.Side(e.U), s2 = f.Side(e.V);
             if (t1 * t2 < 0 && s1 * s2 < 0)
                 return true;
             if (t1 != 0 || t2 != 0)
@@ -178,10 +178,10 @@ namespace gs
                 cuts.Add(e.U);
                 var level = other.Near(e.MinX, e.MinY, e.MaxX, e.MaxY);
                 foreach (var f in level)
-                    if (e.Line.Side(f.U) == 0 && e.Line.Between(e.U, e.V, f.U))
+                    if (e.Side(f.U) == 0 && e.Line.Between(e.U, e.V, f.U))
                         cuts.Add(f.U);
                 foreach (var f in level)
-                    if (f.Line.Side(e.U) * f.Line.Side(e.V) < 0 && e.Line.Side(f.U) * e.Line.Side(f.V) <= 0 && !(e.Line.Side(f.U) == 0 && e.Line.Side(f.V) == 0))
+                    if (f.Side(e.U) * f.Side(e.V) < 0 && e.Side(f.U) * e.Side(f.V) <= 0 && !(e.Side(f.U) == 0 && e.Side(f.V) == 0))
                         cuts.Add(e.Line.Meet(f.Line));
                 Line along = e.Line;
                 cuts.Sort((a, b) => along.Order(b, a));

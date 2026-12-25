@@ -96,14 +96,17 @@ namespace gs
         readonly struct Point
         {
             public readonly BigInteger X, Y, W;             // W > 0
-            public readonly double ApproxX, ApproxY;
+            public readonly double ApproxX, ApproxY;        // within 4 units in the last place, or infinite, or NaN
 
             public Point(BigInteger x, BigInteger y, BigInteger w)
             {
                 if (w.Sign < 0) { x = -x; y = -y; w = -w; }
                 X = x; Y = y; W = w;
-                ApproxX = (double)x / (double)w;
-                ApproxY = (double)y / (double)w;
+                double dw = (double)w;
+                if (double.IsInfinity(dw))
+                    dw = double.NaN;                        // (x / infinity would give 0 for a value that is not)
+                ApproxX = (double)x / dw;
+                ApproxY = (double)y / dw;
             }
 
             public bool SameAs(in Point o) { return X * o.W == o.X * W && Y * o.W == o.Y * W; }
@@ -151,6 +154,19 @@ namespace gs
 
             // (negated comparisons: a NaN of an overflowed approximation keeps the pair)
             public bool Misses(Edge o) { return MinX > o.MaxX || o.MinX > MaxX || MinY > o.MaxY || o.MinY > MaxY; }
+
+            /// <summary> Line.Side, decided in doubles where their rounding cannot change the sign (NaN and infinity decide nothing) </summary>
+            public int Side(in Point p)
+            {
+                double ux = U.ApproxX, uy = U.ApproxY, vx = V.ApproxX, vy = V.ApproxY, x = p.ApproxX, y = p.ApproxY;
+                double turn = (vx - ux) * (y - uy) - (vy - uy) * (x - ux);
+                // some 90 units in the last place of the largest products; the constant covers underflow
+                double doubt = 1e-14 * ((Math.Abs(vx) + Math.Abs(ux)) * (Math.Abs(y) + Math.Abs(uy))
+                    + (Math.Abs(vy) + Math.Abs(uy)) * (Math.Abs(x) + Math.Abs(ux))) + 1e-290;
+                if (turn > doubt) return 1;
+                if (turn < -doubt) return -1;
+                return Line.Side(p);
+            }
         }
 
         // the items of a list by their boxes: a binary tree that halves the longer side. An unbounded side finds what a ray can meet.
@@ -272,12 +288,18 @@ namespace gs
             return winding != 0 ? Where.Inside : Where.Outside;
         }
 
-        static bool Below(in Point p, in Point m) { return (p.Y * m.W - m.Y * p.W).Sign <= 0; }
+        static bool Below(in Point p, in Point m)
+        {
+            double rise = p.ApproxY - m.ApproxY, doubt = 1e-14 * (Math.Abs(p.ApproxY) + Math.Abs(m.ApproxY)) + 1e-290;
+            if (rise > doubt) return false;
+            if (rise < -doubt) return true;
+            return (p.Y * m.W - m.Y * p.W).Sign <= 0;
+        }
 
         // the crossing of the ray from m to the right with e; false if m lies on e
         static bool Wind(Edge e, in Point m, ref int winding)
         {
-            int side = e.Line.Side(m);
+            int side = e.Side(m);
             if (side == 0 && e.Line.Order(e.U, m) >= 0 && e.Line.Order(m, e.V) >= 0)
                 return false;
             bool uBelow = Below(e.U, m), vBelow = Below(e.V, m);
@@ -362,11 +384,11 @@ namespace gs
                         if (q == r) continue;
                         foreach (var f in split[q].Near(e.MinX, e.MinY, e.MaxX, e.MaxY)) {
                             if (e.Misses(f)) continue;
-                            int t1 = e.Line.Side(f.U), t2 = e.Line.Side(f.V);
+                            int t1 = e.Side(f.U), t2 = e.Side(f.V);
                             if (t1 == 0 && t2 == 0) {
                                 if (e.Line.Between(e.U, e.V, f.U)) cuts.Add(f.U);
                                 if (e.Line.Between(e.U, e.V, f.V)) cuts.Add(f.V);
-                            } else if (t1 * t2 <= 0 && f.Line.Side(e.U) * f.Line.Side(e.V) < 0) {
+                            } else if (t1 * t2 <= 0 && f.Side(e.U) * f.Side(e.V) < 0) {
                                 cuts.Add(e.Line.Meet(f.Line));
                             }
                         }
@@ -663,6 +685,16 @@ namespace gs
             }
         }
 
+        // the whole piece is strictly on one side of the line of e
+        static bool Passes(Edge e, List<Corner> corners)
+        {
+            int side = e.Side(corners[0].At);
+            for (int i = 1; i < corners.Count && side != 0; ++i)
+                if (e.Side(corners[i].At) != side)
+                    return false;
+            return side != 0;
+        }
+
         /// <summary> the boundary of polygon intersected with the convex piece, or null </summary>
         static List<Piece> Intersection(PlanPolygon polygon, List<Corner> corners)
         {
@@ -677,7 +709,8 @@ namespace gs
                 x1 = Math.Max(x1, f.MaxX); y1 = Math.Max(y1, f.MaxY);
             }
             // every outline edge that can reach into the piece, also one that stays inside it (a small hole)
-            var near = polygon.Edges.Near(x0, y0, x1, y1).FindAll(e => !(e.MinX > x1 || e.MaxX < x0 || e.MinY > y1 || e.MaxY < y0));
+            // (a long slanted edge has a box that meets far more pieces than the edge itself)
+            var near = polygon.Edges.Near(x0, y0, x1, y1).FindAll(e => !(e.MinX > x1 || e.MaxX < x0 || e.MinY > y1 || e.MaxY < y0) && !Passes(e, corners));
             var inside = new EdgeSet(convex);
             var pieces = Boundaries(new[] { new EdgeSet(near), inside }, new[] { polygon.Edges, inside }, new Func<int, bool>[] { bits => bits == 3 })[0];
             return pieces.Count > 0 ? pieces : null;
