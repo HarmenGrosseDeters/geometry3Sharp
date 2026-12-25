@@ -530,6 +530,7 @@ For workflows that feed boolean outputs into downstream solid tools, check resul
    - `Rounding.NotCleanReason` says why `RoundingClean` is false. `MeshRobustRepair.NotCleanReason(Result)` sees the mesh alone and can be empty for a kept plate.
 6. **Do not repair an open boolean result and validate volume against the open mesh:** An open mesh has no exact interior volume (its signed volume depends on the coordinate origin). Close inputs before the boolean rather than wrapping an open boolean result.
 7. **Unreferenced or unwelded vertices do not affect the geometry:** Closed triangle soups give the same boolean solid as welded meshes.
+8. **Move far from the origin last, and check again:** Compute near the origin. A result is clean at its own coordinates; moving it rounds every vertex again. At 5,000,000 m doubles are about 1e-9 apart, so shorter edges or gaps can turn into triangles that cross or have no area. After the move run `MeshRobustRepair.NotCleanReason(mesh)` again.
 8. **Check the result itself with `MeshRobustRepair.NotCleanReason(result)`:** this is the check you have today, and it is cheap, about 0.1-0.6 times the boolean (`NotCleanReasons` / `FindDefects` list every failed check). See "What `NotCleanReason(result)` covers" below for what it says and what it does not.
 
 ### What `NotCleanReason(result)` covers
