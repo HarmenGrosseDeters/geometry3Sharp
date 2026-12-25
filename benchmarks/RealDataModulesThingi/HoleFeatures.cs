@@ -9,6 +9,10 @@ static class HoleFeatures {
  public class Result { public double[] Share = new double[Bins]; public double Theta0, WallShare, MaxTurn; public double[] Theta = new double[At.Length], Reached = new double[At.Length];
   public override string ToString() => string.Join(" ", Share.Select(x => x.ToString("F3"))) + $" {WallShare:F3} {Theta0:F2} " + string.Join(" ", Theta.Select(x => x.ToString("F2"))) + " " + string.Join(" ", Reached.Select(x => x.ToString("F2"))) + $" {MaxTurn:F1}"; }
 
+ // rule D: the rim (flat, checked by the caller) belongs to a flat face, so a flat fill is right: a part of that face is still there, or the rim has right angles
+ // as its sharpest corners, or everything else around it is an upright wall
+ public static bool FlatFace(Result f) => f.Share[0] >= 0.05 || Math.Abs(f.MaxTurn - 90) <= 2 || f.Share[0] + f.Share[3] + f.Share[4] > 0.9999;
+
  public static Vector3d FillNormal(DMesh3 m, int[] lv, out Vector3d c) {
   c = lv.Aggregate(Vector3d.Zero, (s, v) => s + m.GetVertex(v)) / lv.Length; Vector3d n = Vector3d.Zero;
   foreach (int e in EdgeLoop.FromVertices(m, lv).Edges) { Directed(m, e, out int a, out int b); n += (m.GetVertex(b) - c).Cross(m.GetVertex(a) - c); }
