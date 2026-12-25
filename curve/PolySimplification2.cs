@@ -38,7 +38,9 @@ namespace g3
 
         /// <summary>
         /// After collapsing straight lines, any segment longer than
-        /// this distance is explicitly preserved
+        /// this distance is explicitly preserved: its two points follow each other in Result (with input points between them
+        /// only where the input leaves the segment, see SimplifyDeviationThreshold). This goes before a short result: a loop that is thinner than
+        /// SimplifyDeviationThreshold and has such a segment keeps all the points that collapsing the straight lines left.
         /// </summary>
         public double PreserveStraightSegLen = 2.0f;
 
@@ -48,6 +50,10 @@ namespace g3
         /// </summary>
         public double SimplifyDeviationThreshold = 0.2;
 
+        /// <summary>
+        /// The simplified points, a new list for each call of Simplify(). A loop keeps at least three different points if the input
+        /// has them. The points are points of the input, in its order; a loop can start at another point than the input.
+        /// </summary>
         public List<Vector2d> Result;
 
 
@@ -311,7 +317,7 @@ namespace g3
 
             if (keep_segments[0]) {         // if first segment is constrained
                 result.Add(input[1]);
-                last_i = 1; cur_i = 2;
+                last_i = 1;             // and the second segment can be constrained too, so go on with that one
             }
 
             while ( cur_i < NStop) { 
@@ -368,8 +374,9 @@ namespace g3
                 Line2d last_line = Line2d.FromPoints(input[last_i], input[cur_i % N]);
                 bool collinear_startv = last_line.DistanceSquared(result[0]) < thresh_sqr;
                 bool collinear_starts = last_line.DistanceSquared(result[1]) < thresh_sqr;
-                if (collinear_startv && collinear_starts && result.Count > 3) {
-                    // last seg is collinear w/ start seg, merge them
+                bool two_left = result.Count == 4 && input[last_i] == result[1];        // start is the tip of a spike
+                if (collinear_startv && collinear_starts && result.Count > 3 && !two_left && !keep_segments[0]) {
+                    // last seg is collinear w/ start seg (and that one is not constrained), merge them
                     result[0] = input[last_i];
                     result.RemoveAt(result.Count - 1);
 
@@ -394,21 +401,42 @@ namespace g3
             if (IsLoop && result.Count > 1 && result[result.Count - 1].Distance(result[0]) < MathUtil.Epsilon)
                 result.RemoveAt(result.Count - 1);
 
+            // two points going back and forth are not a loop (unless the input is no more than that)
+            if (IsLoop && distinct_count(result) < 3 && distinct_count(input) >= 3)
+                return handle_tiny_case(result, input, keep_segments, offset_threshold);
+
             return result;
+        }
+
+
+        // the number of different points, counted up to 3
+        static int distinct_count(List<Vector2d> points)
+        {
+            int second = points.FindIndex(v => v != points[0]);
+            if (second < 0)
+                return 1;
+            return points.Exists(v => v != points[0] && v != points[second]) ? 3 : 2;
         }
 
 
 
         List<Vector2d> handle_tiny_case(List<Vector2d> result, List<Vector2d> input, bool[] keep_segments, double offset_threshold)
         {
+            // not much we can really do here (a copy, because the caller of Simplify() gets this list)
             int N = input.Count;
-            if (N <= 3)        // the pass before can leave two points, which indexed past the end
-                return input;       // not much we can really do here...
+            if (N <= 3 || Array.IndexOf(keep_segments, true, 0, N) >= 0)
+                return new List<Vector2d>(input);
 
             result.Clear();
             result.Add(input[0]);
             result.Add(input[N/3]);
             result.Add(input[N-N/3]);
+            if (distinct_count(result) < 3 && distinct_count(input) >= 3) {
+                // repeated points: take the first point that differs from the start, and the next one that differs from both
+                int i1 = input.FindIndex(v => v != input[0]);
+                result[1] = input[i1];
+                result[2] = input.Find(v => v != input[0] && v != input[i1]);
+            }
             return result;
         }
 

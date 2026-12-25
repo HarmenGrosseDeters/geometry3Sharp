@@ -1,0 +1,195 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// PolySimplification2 (#3930, wave R10): segments longer than PreserveStraightSegLen stay at the start, at the end and in thin loops, a loop
+    /// keeps an area, and Result belongs to the caller.
+    /// </summary>
+    public class PolySimplification2SegmentsTests
+    {
+        static Vector2d V(double x, double y) => new Vector2d(x, y);
+
+        static List<Vector2d> Simplify(Vector2d[] pts, bool loop, double scale = 1)
+        {
+            var s = loop ? new PolySimplification2(new Polygon2d(pts)) : new PolySimplification2(new PolyLine2d(pts));
+            s.SimplifyDeviationThreshold *= scale;
+            s.StraightLineDeviationThreshold *= scale;
+            s.PreserveStraightSegLen *= scale;
+            s.Simplify();
+            return s.Result;
+        }
+
+        static bool HasEdge(List<Vector2d> r, Vector2d a, Vector2d b, bool loop)
+        {
+            for (int i = 0; i < (loop ? r.Count : r.Count - 1); ++i) {
+                if (r[i] == a && r[(i + 1) % r.Count] == b)
+                    return true;
+            }
+            return false;
+        }
+
+        static string Text(IEnumerable<Vector2d> r) => string.Join(" ", r.Select(v => "(" + v + ")"));
+
+        // (6,0) is 0.085 from the line (3,1)-(6.3,-0.2), below the deviation of 0.2, but the segments before it are sqrt(10) long.
+        static readonly Vector2d[] TwoLongAtTheStart = { V(0, 0), V(3, 1), V(6, 0), V(6.3, -0.2) };
+        // the last corner makes (0,0) lie 0.026 off the line to (10,0): more than 0.01, less than 0.2
+        static readonly Vector2d[] LongFirstSegment = { V(0, 0), V(10, 0), V(10, 8), V(-1.5, 8), V(-1.5, 0.03) };
+        // thinner than the deviation of 0.2, with a side of 3
+        static readonly Vector2d[] ThinWithLongSide = { V(0, 0), V(3, 0), V(2.75, 0.1), V(2, 0.15), V(1, 0.15), V(0.25, 0.1) };
+        // out and back along two long segments: the start is the tip of a spike
+        static readonly Vector2d[] OutAndBack = { V(6.83, 0.05), V(5.6, 3.2), V(6.95, 9.36), V(5.6, 3.2) };
+
+        [Fact]
+        public void TwoLongSegmentsAtTheStartOfALine_BothStay()
+        {
+            List<Vector2d> r = Simplify(TwoLongAtTheStart, false);
+            Assert.Equal(TwoLongAtTheStart, r);
+        }
+
+        [Fact]
+        public void LongFirstSegmentOfALoop_Stays()
+        {
+            List<Vector2d> r = Simplify(LongFirstSegment, true);
+            Assert.True(HasEdge(r, V(0, 0), V(10, 0), true), Text(r));
+        }
+
+        /// <summary> Without the constraint the last segment is still merged with the first one, so the loop starts at another point. </summary>
+        [Fact]
+        public void ShortFirstSegmentOfALoop_IsStillMerged()
+        {
+            List<Vector2d> r = Simplify(new[] { V(0, 0), V(1, 0), V(1, 1), V(-1, 1), V(-1, 0) }, true);
+            Assert.Equal(new[] { V(-1, 0), V(1, 0), V(1, 1), V(-1, 1) }, r);
+        }
+
+        [Fact]
+        public void LongSegmentOfAThinLoop_Stays()
+        {
+            List<Vector2d> r = Simplify(ThinWithLongSide, true);
+            Assert.True(HasEdge(r, V(0, 0), V(3, 0), true), Text(r));
+        }
+
+        /// <summary> A thin loop without a long segment is still cut down to three points. </summary>
+        [Fact]
+        public void ThinLoopWithoutALongSegment_BecomesATriangle()
+        {
+            List<Vector2d> r = Simplify(ThinWithLongSide.Select(v => 0.5 * v).ToArray(), true);
+            Assert.Equal(3, r.Count);
+        }
+
+        [Fact]
+        public void LoopOutAndBack_KeepsItsLongSegments()
+        {
+            var s = new PolySimplification2(new Polygon2d(OutAndBack)) { SimplifyDeviationThreshold = 1 };
+            s.Simplify();
+            List<Vector2d> r = s.Result;
+            for (int i = 0; i < 4; ++i)
+                Assert.True(HasEdge(r, OutAndBack[i], OutAndBack[(i + 1) % 4], true), i + ": " + Text(r));
+        }
+
+        /// <summary> The triangle has the area 2.5 * 0.15 / 2. It lost the corner in the middle, and with it the area. </summary>
+        [Fact]
+        public void FlatTriangle_StaysATriangle()
+        {
+            var solid = new GeneralPolygon2d(new Polygon2d(new[] { V(0, 0), V(1.25, -0.15), V(2.5, 0) }));
+            PolySimplification2.Simplify(solid, 0.2);
+            Assert.Equal(3, solid.Outer.VertexCount);
+            Assert.Equal(0.1875, Math.Abs(solid.Outer.SignedArea), 12);
+        }
+
+        /// <summary> A small loop with repeated points: those at one and two thirds of the list are the start again. </summary>
+        [Fact]
+        public void SmallLoopWithRepeatedPoints_KeepsThreeDifferentPoints()
+        {
+            var pts = new[] { V(0, 0), V(0.1, 0), V(0, 0), V(0.1, 0.1), V(0, 0), V(0, 0.1) };
+            List<Vector2d> r = Simplify(pts, true);
+            Assert.True(r.Distinct().Count() >= 3, Text(r));
+        }
+
+        /// <summary> The start is the tip of a spike of length 0.3, shorter than the deviation allows: it is cut off as before. </summary>
+        [Fact]
+        public void ShortSpikeAtTheStart_IsStillCutOff()
+        {
+            List<Vector2d> r = Simplify(new[] { V(0, 0), V(0.3, 0), V(0.3, 1), V(1.3, 1), V(0.3, 0) }, true);
+            Assert.Equal(new[] { V(0.3, 0), V(0.3, 1), V(1.3, 1) }, r);
+        }
+
+        /// <summary> A loop of only two different points stays one: no point is invented. </summary>
+        [Fact]
+        public void LoopOfTwoPoints_KeepsThem()
+        {
+            Assert.Equal(new[] { V(4, 1), V(3, 9) }, Simplify(new[] { V(4, 1), V(4, 1), V(3, 9) }, true));
+            var pts = new[] { V(4, 1), V(4.1, 1), V(4, 1), V(4.1, 1), V(4, 1), V(4.1, 1) };
+            Assert.True(Simplify(pts, true).All(v => pts.Contains(v)));
+        }
+
+        /// <summary> Result was the object's own list of input points where nothing could be removed. </summary>
+        [Fact]
+        public void Result_BelongsToTheCaller()
+        {
+            var pts = new[] { V(0, 0), V(1, 0), V(0.5, 0.005) };
+            var s = new PolySimplification2(new Polygon2d(pts));
+            s.Simplify();
+            Assert.Equal(pts, s.Result);
+            for (int i = 0; i < s.Result.Count; ++i)
+                s.Result[i] += V(100, 0);
+            s.Simplify();
+            Assert.Equal(pts, s.Result);
+        }
+
+        /// <summary>
+        /// Random polylines and loops: a segment longer than 2 between two corners (the neighbours are off its line by more than 0.1) is in the result,
+        /// a loop keeps three different points, all points are input points, and a second call gives the same.
+        /// </summary>
+        [Fact]
+        public void RandomCurves_KeepLongSegmentsAndThreePoints()
+        {
+            var rnd = new Random(11);
+            int longSegments = 0;
+            for (int k = 0; k < 20000; ++k) {
+                int n = 4 + rnd.Next(12);
+                bool loop = k % 2 == 0;
+                double height = (k % 3 == 0) ? 0.6 : 6;
+                Vector2d[] p = Enumerable.Range(0, n).Select(i => V(6 * rnd.NextDouble(), height * rnd.NextDouble())).ToArray();
+                var s = loop ? new PolySimplification2(new Polygon2d(p)) : new PolySimplification2(new PolyLine2d(p));
+                s.Simplify();
+                List<Vector2d> r = s.Result;
+                Assert.True(!loop || r.Distinct().Count() >= 3, Text(p));
+                Assert.True(r.All(v => p.Contains(v)), Text(p));
+                s.Simplify();
+                Assert.Equal(r, s.Result);
+
+                for (int i = 0; i < (loop ? n : n - 1); ++i) {
+                    Vector2d a = p[i], b = p[(i + 1) % n], u = (b - a).Normalized;
+                    if (a.Distance(b) <= 2.0001) continue;
+                    bool corner(int at, int step) {
+                        if (!loop && (at == 0 || at == n - 1)) return true;
+                        Vector2d d = p[(at + step + n) % n] - p[at];
+                        return Math.Abs(u.DotPerp(d)) > 0.1;
+                    }
+                    if (!corner(i, -1) || !corner((i + 1) % n, 1)) continue;
+                    longSegments++;
+                    Assert.True(HasEdge(r, a, b, loop), $"segment {i} of {(loop ? "loop" : "line")} {Text(p)}: {Text(r)}");
+                }
+            }
+            Assert.True(longSegments > 10000);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
+        public void Invariance(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            foreach (Vector2d[] pts in new[] { TwoLongAtTheStart, LongFirstSegment, ThinWithLongSide, OutAndBack }) {
+                bool loop = pts != TwoLongAtTheStart;
+                Vector2d[] moved = pts.Select(s.Apply2d).ToArray();
+                List<Vector2d> r = Simplify(moved, loop, s.Scale);
+                Assert.Equal(Simplify(pts, loop).Select(v => Array.IndexOf(pts, v)), r.Select(v => Array.IndexOf(moved, v)));
+            }
+        }
+    }
+}
