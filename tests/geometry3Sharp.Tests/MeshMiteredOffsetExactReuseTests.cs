@@ -205,6 +205,36 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a finding that the inputs above do not have (its value is 0 or false in all of them) is handed on as well
+        [Theory]
+        [InlineData("IntersectingPairs")] [InlineData("SelfIntersectingPairs")] [InlineData("NonManifoldEdges")] [InlineData("NonManifoldTriangles")] [InlineData("DroppedTriangles")]
+        [InlineData("SplitNonManifoldEdges")] [InlineData("ConflictEdges")] [InlineData("SplitBowtieVertices")] [InlineData("Patches")] [InlineData("RemovedVertices")] [InlineData("ReorientedTriangles")]
+        [InlineData("InsideOutCells")] [InlineData("InsideOutUndecided")] [InlineData("CoverCrossings")] [InlineData("CoverDeepCrossings")] [InlineData("UsedCovers")] [InlineData("UsedCore")]
+        [InlineData("CoreFellBack")] [InlineData("CoreCulled")] [InlineData("CullDropped")] [InlineData("UsedCellGraph")] [InlineData("CellGraphRadialFallbacks")] [InlineData("SimplifyKernelFallbacks")]
+        public void ComputeFrom_HandsOnEveryFinding(string name)
+        {
+            ExactMeshBoolean make() => new ExactMeshBoolean(Box(1, 0.5, 0.25), Box(0.25, 0.5, 0.25, 0.75, 0.75), ExactMeshBoolean.Operations.Union) { SafeRounding = true, KeepExactResult = true };
+            ExactMeshBoolean kept = make(), op = make();
+            Assert.True(kept.Compute());
+            FieldInfo field = typeof(ExactMeshBoolean).GetField(name, Fields);
+            object planted = field.FieldType == typeof(bool) ? !(bool)field.GetValue(kept) : Convert.ChangeType(4711, field.FieldType, CultureInfo.InvariantCulture);
+            field.SetValue(kept, planted);
+            kept.Counts["rounding_accepted_removed"] = 3;       // (what the rounding of the kept boolean did is not a finding of this one)
+            Assert.True(op.ComputeFrom(kept));
+            Assert.Equal(planted, field.GetValue(op));
+            Assert.DoesNotContain("rounding_accepted_removed", op.Counts.Keys);
+        }
+
+        // a refused Compute leaves no exact result of the call before
+        [Fact]
+        public void HasExactResult_NotAfterARefusal()
+        {
+            var op = new ExactMeshBoolean(Box(1, 0.5, 0.25), Box(0.25, 0.5, 0.25, 0.75, 0.75), ExactMeshBoolean.Operations.Union) { SafeRounding = true, KeepExactResult = true };
+            Assert.True(op.Compute() && op.HasExactResult);
+            op.MaxPieces = 1;
+            Assert.False(op.Compute() || op.HasExactResult);
+        }
+
         [Fact]
         public void ComputeFrom_Cancelled_NoResult()
         {
@@ -314,7 +344,7 @@ namespace geometry3Sharp.Tests
             ExactMeshBoolean make() => new ExactMeshBoolean(Box(1, 0.5, 0.25), Box(0.25, 0.5, 0.25, 0.75, 0.75), ExactMeshBoolean.Operations.Union) { SafeRounding = true };
             var op = new MeshMiteredOffset();
             Assert.True(op.run_boolean(make(), Box(1, 1, 1), 0.1));
-            foreach ((DMesh3 work, double d, int reused) in new[] { (Box(1, 1, 1), 0.2, 0), (Box(1, 1, 2), 0.1, 0), (Box(1, 1, 1), 0.1, 1), (Box(1, 1, 2), 0.1, 2) }) {
+            foreach ((DMesh3 work, double d, int reused) in new[] { (Box(1, 1, 1), 0.2, 0), (Box(1, 1, 1), 0.10000000000000002, 0), (Box(1, 1, 2), 0.1, 0), (Box(1, 1, 1), 0.1, 1), (Box(1, 1, 2), 0.1, 2) }) {
                 Assert.True(op.run_boolean(make(), work, d));
                 Assert.Equal(reused, op.ReusedExactSolids);
             }
