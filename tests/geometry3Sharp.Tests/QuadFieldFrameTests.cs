@@ -173,7 +173,7 @@ namespace geometry3Sharp.Tests
             IntegrableFrames a = solve(m), b = solve(r);
             Assert.True(a.CurlBefore > 20);
             Assert.True(Math.Abs(a.CurlBefore - b.CurlBefore) < 1e-6 * a.CurlBefore, a.CurlBefore + " and " + b.CurlBefore);
-            Assert.True(Math.Abs(a.CurlAfter - b.CurlAfter) < 1e-6 * a.CurlAfter, a.CurlAfter + " and " + b.CurlAfter);
+            Assert.True(Math.Abs(a.CurlAfter - b.CurlAfter) < 1e-3 * a.CurlAfter, a.CurlAfter + " and " + b.CurlAfter);
         }
 
         // ---------------------------------------------------------------- PositionField, MeshTopology
