@@ -54,7 +54,7 @@ namespace g3
 
         /// <summary>
         /// Result of a step. The squared edge lengths are those of the edges at moved vertices, after the deformation.
-        /// If there are none, the largest is 0 and the smallest double.MaxValue. bNoChange: no vertex was in the brush, or it did not move.
+        /// If there are none, the largest is 0 and the smallest double.MaxValue. bNoChange: no vertex was moved, eg none was in the brush.
         /// </summary>
         public struct DeformInfo
         {
@@ -225,11 +225,12 @@ namespace g3
         // a step that is too small is not lost: the next one is measured from the same point, so many small steps move the curve too
         public override DeformInfo UpdateDeformation(Frame3f vNextPos)
         {
-            if (is_small_step(vNextPos)) {
-                vPreviousPos = new Frame3f(vPreviousPos.Origin, vNextPos.Rotation);
-                return DeformInfo.NoChange;
-            }
-            return base.UpdateDeformation(vNextPos);
+            bool small = is_small_step(vNextPos);
+            Vector3f origin = vPreviousPos.Origin;
+            DeformInfo result = base.UpdateDeformation(vNextPos);
+            if (small)
+                vPreviousPos.Origin = origin;
+            return result;
         }
 
 

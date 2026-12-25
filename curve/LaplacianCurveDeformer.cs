@@ -8,6 +8,7 @@ namespace g3
     /// Variant of LaplacianMeshDeformer that can be applied to 3D curve.
     /// 
     /// Solve in each dimension can be disabled using .SolveX/Y/Z: the curve keeps this coordinate
+    /// (except at a constraint with bForceToFixedPos, which sets the whole position)
     /// 
     /// Currently only supports uniform weights (in Initialize)
     /// 
@@ -210,7 +211,7 @@ namespace g3
             // [RMS] currently not using this...it actually seems to make things worse!! 
             for ( int i = 0; i < N; i++ ) {
                 double diag_value = PackedM[i, i] + WeightsM[i, i];
-                Preconditioner.Set(i, i, 1.0 / diag_value);
+                Preconditioner.Set(i, i, (diag_value != 0) ? 1.0 / diag_value : 1.0);       // (0: one vertex without constraint)
             }
 
             need_solve_update = false;

@@ -61,6 +61,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SoftTranslation_UsedTwice_IsLikeANewOne()
         {
+            var open = new ArcLengthSoftTranslation() { Curve = LineX(3, false), Handle = V(0, 0), ArcRadius = 1, WeightFunc = (a, r) => 1.0 };
+            open.BeginDeformation();
+            Assert.Equal(new[] { 0 }, open.roi_index);           // (a vertex at the radius is outside)
+
             DCurve3 c = LineX(8, true);
             var d = new ArcLengthSoftTranslation() { Curve = c, Handle = V(0, 0), ArcRadius = 100 };
             d.BeginDeformation();
@@ -183,6 +187,23 @@ namespace geometry3Sharp.Tests
                 Assert.True(m.Curve[i].Distance(V(i, 1)) < 1e-6, m.Curve[i] + "");
         }
 
+        class Turntable : SculptCurveMove
+        {
+            public int Calls;
+            public override DeformInfo Apply(Frame3f vNextPos) { Calls++; return base.Apply(vNextPos); }
+        }
+
+        /// <summary> A subclass sees every step in its Apply, small ones too. </summary>
+        [Fact]
+        public void SculptMove_SmallStep_CallsApply()
+        {
+            var m = new Turntable() { Curve = LineX(3, false) };
+            m.BeginDeformation(new Frame3f(Vector3d.Zero));
+            m.UpdateDeformation(new Frame3f(V(0, 0.00005)));
+            m.UpdateDeformation(new Frame3f(V(0, 1)));
+            Assert.Equal(2, m.Calls);
+        }
+
         // ---- LaplacianCurveDeformer ------------------------------------------------------------------------------------------
 
         /// <summary> "Solve in each dimension can be disabled using .SolveX/Y/Z", in both solvers. </summary>
@@ -219,8 +240,19 @@ namespace geometry3Sharp.Tests
                     Assert.True(d.SolveAndUpdateCurve());
                     for (int i = 0; i < n; ++i)
                         Assert.True(c[i].Distance(V(i, 2, 1)) < 1e-6, $"{n} {closed}: {c[i]}");
+                    // without a constraint nothing moves
+                    c = LineX(n, closed);
+                    Assert.True(new LaplacianCurveDeformer(c).SolveAndUpdateCurve());
+                    Assert.Equal(LineX(n, closed).Vertices.ToArray(), c.Vertices.ToArray());
                 }
             }
+            // the constraint that sets the whole position does so for a disabled coordinate too
+            var f = new LaplacianCurveDeformer(LineX(3, false)) { SolveZ = false };
+            f.SetConstraint(0, V(0, 1, 9), 10, true);
+            var r = new Vector3d[3];
+            Assert.True(f.SolveMultipleRHS(r));
+            Assert.Equal(V(0, 1, 9), r[0]);
+            Assert.Equal(0.0, r[1].z);
             Assert.Equal(new Index2i(-1, -1), LineX(1, true).Neighbours(0));
             Assert.Equal(new Index2i(-1, -1), LineX(1, false).Neighbours(0));
             Assert.Equal(new Index2i(1, 1), LineX(2, true).Neighbours(0));
