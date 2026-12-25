@@ -79,6 +79,44 @@ namespace g3
             }
         }
 
+        // (samplePoints) the balls that a point must stay in: around the anchors of its corners in its triangles and ghosts, with what their carried bounds leave
+        struct SampleBall { public Vector3d Centre; public double Radius; }
+
+        void sample_add_balls(int v, List<SampleBall> balls)
+        {
+            double most = maxLength_of(v);
+            foreach (int t in Mesh.VtxTrianglesItr(v)) {
+                Index3i tv = Mesh.GetTriangle(t);
+                balls.Add(new SampleBall() { Centre = refAnchor[3 * t + (tv.a == v ? 0 : tv.b == v ? 1 : 2)], Radius = most - refCarry[t] });
+            }
+            List<Ghost> list;
+            if (ghostsAt.TryGetValue(v, out list))
+                foreach (Ghost g in list)
+                    if (g.lost == false) {
+                        if (g.at.a == v) balls.Add(new SampleBall() { Centre = g.a0, Radius = most - g.carry });
+                        if (g.at.b == v) balls.Add(new SampleBall() { Centre = g.a1, Radius = most - g.carry });
+                        if (g.at.c == v) balls.Add(new SampleBall() { Centre = g.a2, Radius = most - g.carry });
+                    }
+        }
+
+        // p pulled into the balls, a few times into the one it is farthest out of (sample_valid checks the bound, so a point that stays outside is refused)
+        const int SamplePulls = 8;
+        static Vector3d sample_pull(Vector3d p, List<SampleBall> balls)
+        {
+            for (int k = 0; k < SamplePulls; ++k) {
+                double most = 0, dist = 0;
+                int far = -1;
+                for (int i = 0; i < balls.Count; ++i) {
+                    double d = p.Distance(balls[i].Centre), over = d - balls[i].Radius;
+                    if (over > most) { most = over; far = i; dist = d; }
+                }
+                if (far < 0)
+                    break;
+                p = balls[far].Centre + balls[far].Radius * (1 - 1.0 / (1 << 20)) / dist * (p - balls[far].Centre);
+            }
+            return p;
+        }
+
         bool sample_movable(int v) { return samplePoints ? hard_fixed(v) == false : conflict_movable(v); }
 
         Triangle3d sample_triangle(Index3i t) { return new Triangle3d(sample_pos(t.a), sample_pos(t.b), sample_pos(t.c)); }
@@ -236,15 +274,26 @@ namespace g3
             var room = new Dictionary<int, double>();
             var seen = new HashSet<int>();
             var chosen = new List<int>();
+            var balls = samplePoints ? new Dictionary<int, List<SampleBall>>() : null;
             void add(int v, bool start)
             {
                 sample_copies(v, sampleCopies);
                 v = sampleCopies[0];
                 if (seen.Add(v) == false || sampleCopies.TrueForAll(sample_movable) == false)
                     return;
-                double r = double.MaxValue;
-                foreach (int u in sampleCopies)
-                    r = Math.Min(r, room_at(u));
+                double r;
+                if (samplePoints) {
+                    // (the size of the smallest ball, not what is left from here: a point at the end of its room can still go back)
+                    var b = new List<SampleBall>();
+                    foreach (int u in sampleCopies)
+                        sample_add_balls(u, b);
+                    r = double.MaxValue;
+                    foreach (SampleBall ball in b)
+                        r = Math.Min(r, ball.Radius);
+                    balls[v] = b;
+                } else {
+                    r = room_at(v);
+                }
                 if (!(r > 0))
                     return;
                 room[v] = r;
@@ -278,6 +327,8 @@ namespace g3
                     double s = room[v] / (1 << sample_next(SearchSizes)) / (1 << 20);
                     int x = sample_next(1 << 20), y = sample_next(1 << 20), z = sample_next(1 << 20);
                     Vector3d p = Mesh.GetVertex(v) + s * new Vector3d(x - (1 << 19), y - (1 << 19), z - (1 << 19));
+                    if (samplePoints)
+                        p = sample_pull(p, balls[v]);
                     sample_copies(v, sampleCopies);
                     foreach (int u in sampleCopies) {
                         sampleOrder.Add(u);
