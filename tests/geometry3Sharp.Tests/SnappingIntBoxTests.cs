@@ -136,9 +136,17 @@ namespace geometry3Sharp.Tests
             }
             Assert.Equal(0.0, box2.DistanceSquared(new Vector2i(10, 0)));
             Assert.Equal(0.0, box3.DistanceSquared(new Vector3i(10, 0, 4)));
-            // the difference itself is above int.MaxValue
-            var left = new AxisAlignedBox2i(new Vector2i(-2000000000, 0));
-            Assert.Equal(1.6e19, left.DistanceSquared(new Vector2i(2000000000, 0)));
+            // the difference itself is above int.MaxValue, on each axis and both sides
+            const int far = 2000000000;
+            for (int axis = 0; axis < 3; ++axis) {
+                foreach (int sign in new[] { -1, 1 }) {
+                    Vector3i from = Vector3i.Zero, to = Vector3i.Zero;
+                    from[axis] = -sign * far; to[axis] = sign * far;
+                    Assert.Equal(1.6e19, new AxisAlignedBox3i(from).DistanceSquared(to));
+                    if (axis < 2)
+                        Assert.Equal(1.6e19, new AxisAlignedBox2i(new Vector2i(from.x, from.y)).DistanceSquared(new Vector2i(to.x, to.y)));
+                }
+            }
         }
 
         // all intervals in [-6, 6] and factors -3 to 5: exact width, middle at most a half below the old one
