@@ -531,6 +531,10 @@ namespace g3
             samplePoints = true;
             sampleCrossedContacts = crossedContacts;
             try {
+                if (bad.Count > 0 && remove_point_triangles(bad)) {
+                    pairs = intersecting_pairs();
+                    bad = degenerate_triangles();
+                }
                 joint_sample_stage(ref pairs, ref bad);
             } finally {
                 samplePoints = sampleCrossedContacts = false;
