@@ -154,8 +154,8 @@ namespace gs
                 if (p.IsValid == false || read[p.MeshIndex] == Inputs[p.MeshIndex])
                     continue;
                 Index3i g = Inputs[p.MeshIndex].GetTriangle(p.SourceTriangle), r = read[p.MeshIndex].GetTriangle(p.SourceTriangle);
-                // (the same vertex ids, in the same turn if the edge from the first to the second is one of r's)
-                if ((r.a == g.a && r.b == g.b) || (r.b == g.a && r.c == g.b) || (r.c == g.a && r.a == g.b))
+                // (a copy keeps the vertex ids and their order, except where the reading turned the triangle)
+                if (r.a == g.a && r.b == g.b && r.c == g.c)
                     continue;
                 p.Reversed = !p.Reversed;
                 ResultProvenance[t] = p;
