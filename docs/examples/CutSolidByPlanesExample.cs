@@ -19,9 +19,11 @@ namespace g3.Examples
         {
             if (origins.Count != normals.Count || (pieceOf == null && origins.Count > 30))
                 throw new ArgumentException("one origin per normal, and pieceOf for more than 30 planes");
+            if (solid.TriangleCount == 0 || !(MeshMeasurements.VolumeArea(solid, solid.TriangleIndices(), solid.GetVertex).x > 0))
+                throw new ArgumentException("the solid is empty or inside out: repair it first");
             var inputs = new List<DMesh3> { solid };
             for (int i = 0; i < origins.Count; ++i)
-                inputs.Add(HalfSpace(solid.CachedBounds, origins[i], normals[i].Normalized));
+                inputs.Add(HalfSpace(solid.CachedBounds, origins[i], normals[i]));
 
             var partition = new ExactMeshPartition(inputs) {
                 Rule = PartitionMaterialRule.Custom,
@@ -51,6 +53,12 @@ namespace g3.Examples
         static DMesh3 HalfSpace(AxisAlignedBox3d bounds, Vector3d origin, Vector3d normal)
         {
             double size = 2 * bounds.DiagonalLength;
+            // (the rounding of the distance to a far origin would move the plane)
+            if (!origin.IsFinite || !((origin - bounds.Center).MaxAbs <= 1e6 * size))
+                throw new ArgumentException("give a point of the plane near the solid");
+            if (!normal.IsFinite || !(Math.Abs(normal.LengthSquared - 1) < 1e-6))
+                throw new ArgumentException("the normals must have length 1");
+            normal = normal.Normalized;
             double height = MathUtil.Clamp((bounds.Center - origin).Dot(normal), -size, size);      // (of the center of the solid over the plane)
             Vector3d inPlane = bounds.Center - height * normal, x = Vector3d.Zero, y = Vector3d.Zero;
             Vector3d.ComputeOrthogonalComplement(1, normal, ref x, ref y);

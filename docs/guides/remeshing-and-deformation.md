@@ -380,7 +380,8 @@ To cut a solid into pieces that fit together, or that are joined again later, cu
 - **Result:** two neighbouring pieces have the same triangles, reversed, on their common face, with the same corners bit for bit, for planes in any direction.
 - **A plane for some pieces only:** give the parts on both sides of the plane the same number where it does not count, eg a second cut at another height in each half of the first.
 - **Check:** set `StrictRounding = true`, or look at `RoundingClean`, as for every partition.
-- **Cost:** about 1.5 to 3 times the time of single cuts one after the other (three planes, 10 models of Thingi10K).
+- **Planes that meet or coincide:** two planes with the same place but rounded differently leave a third piece of almost no volume between them; give each plane once. Planes that meet in a corner or an edge of the solid can be refused with `RoundingNotClean`. Parts with the same number that only touch along an edge give one piece that touches itself there.
+- **Cost:** about 1.5 to 3 times the time of single cuts one after the other for three planes (10 models of Thingi10K). It grows faster than the number of planes: for many parallel planes, single cuts with `SolidPlaneCut.CutEach` or in a row are faster (40 planes through a box: 2.4 s against 0.2 s).
 - **Example:** [CutSolidByPlanesExample.cs](../examples/CutSolidByPlanesExample.cs)
 
 ---
