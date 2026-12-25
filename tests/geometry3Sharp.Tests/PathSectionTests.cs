@@ -281,6 +281,32 @@ namespace geometry3Sharp.Tests
             new double[] {  });
 
         [Fact]
+        public void EqualToRoundingStationGroups_AreBothExactlyRounded() => AssertExactRecords(
+            new double[] { 0.9658112471476495, 0.1272608929177429, 0, 0.9346322303433986, 1.410277586479755, 0, 6.806848165786407, 2.141815800934698, 0,
+                0.9672093984696373, 0.2741461443796833, 1, 0.9381689541674821, 1.094689966820445, 1, -4.904135056429489, -0.6976726838872774, 1,
+                0.9978413103316418, -0.006667203159628543, 2, 0.9147212086418832, 1.296401708900813, 2, 6.806848165786407, 2.141815800934698, 2 },
+            new int[] { 0, 1, 2, 3, 4, 5, 6, 7, 8 },
+            new double[] { 0.08504829699408649, 0.5120232410319258, 2.036878834030069, 0.9852713218355883 },
+            new double[] { 0, 1, 0, 0, 1, 0.8914091613918174, 1, 0, 0, 0, 0.8914091613918174, 0, 2.0083839750631656, 0, 0, 2, 0, 0.8914091613918174, 2, 2.0083839750631656, 2 },
+            new double[] {  });
+
+        [Fact]
+        public void VerticesThatShareXOnly_KeepTheirOwnStations() => AssertExactRecords(
+            new double[] { 3, 1, 2, 2, 2, 0, 1, 1, 2, 1, 0, 2, 1, 3, 2, 2, 1, 2 },
+            new int[] { 0, 1, 2, 3, 4, 5 },
+            new double[] { 2, 3, 2, 0 },
+            new double[] { 0, 0, 0, 1, 0, 2, 2, 0, 1, 4, 2, 2, 2, 2 },
+            new double[] { 0, 1, 2, 3 });
+
+        [Fact]
+        public void EdgesThatShareAFirstEndOnly_KeepTheirOwnHeights() => AssertExactRecords(
+            new double[] { 2, 1, 0, 3, 2, 0, 0, 0, 1, 0, 0, 0, 3, 0, 2, 3, 2, 2, 3, 2, 1, 2, 2, 0, 0, 0, 0 },
+            new int[] { 0, 1, 2, 3, 4, 5, 6, 7, 8 },
+            new double[] { 1, 1, 3, 1 },
+            new double[] { 0, 2, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 0.5, 0.5, 1, 0, 0, 1, 0, 0.5, 1, 2, 2 },
+            new double[] {  });
+
+        [Fact]
         public void NegativeZeroHeight_IsZero() => AssertExactRecords(
             new double[] { 1.3, 0, -1E-323, 0.1, 0, -0.0, 1, 0, -0.0 },
             new int[] { 0, 1, 2 },
