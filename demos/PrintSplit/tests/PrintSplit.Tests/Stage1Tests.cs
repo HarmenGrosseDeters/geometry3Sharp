@@ -463,6 +463,51 @@ public sealed class Stage1Tests
         Assert.Contains(new[] { res.Frame.X, res.Frame.Y, res.Frame.Z }, a => Math.Abs(a.Dot(x)) > 1 - 1e-9);
     }
 
+    // Right triangular prisms: the slope is the largest face, yet the two legs lie along the file's axes.
+    [Theory]
+    [InlineData(380, 110, 180)]
+    [InlineData(300, 300, 120)]
+    public void Ramp_OnTheFilesAxes_IsNotTurned(double a, double b, double h)
+    {
+        var wedge = new DMesh3(false, false, false, false);
+        foreach (Vector3d p in new Vector3d[] { new(0, 0, 0), new(a, 0, 0), new(0, b, 0), new(0, 0, h), new(a, 0, h), new(0, b, h) })
+            wedge.AppendVertex(p);
+        foreach (Index3i t in new Index3i[] { new(0, 2, 1), new(3, 4, 5), new(0, 1, 4), new(0, 4, 3), new(1, 2, 5), new(1, 5, 4), new(2, 0, 3), new(2, 3, 5) })
+            wedge.AppendTriangle(t);
+        SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(wedge, null, "Ramp");
+        Assert.Equal(SplitStatus.Success, res.Status);
+        Assert.Equal(CutFrame.File, res.Frame);
+    }
+
+    // A bar with a tab at two opposite corners: a box turned by a degree is a little tighter, the faces follow the axes.
+    [Theory]
+    [InlineData(3, 60)]
+    [InlineData(12, 120)]
+    public void FacesAlongTheAxes_BeatASlightlyTighterTurnedBox(double tab, double length)
+    {
+        const double h = 40, d = 40;
+        Vector2d[] outline = [new(0, -tab), new(length, -tab), new(length, 0), new(300, 0), new(300, d + tab), new(300 - length, d + tab), new(300 - length, d), new(0, d)];
+        var bar = new DMesh3(false, false, false, false);
+        int n = outline.Length;
+        foreach (double z in new[] { 0.0, h })
+            foreach (Vector2d p in outline)
+                bar.AppendVertex(new Vector3d(p.x, p.y, z));
+        foreach ((int a, int b, int c) in new[] { (0, 1, 2), (0, 2, 7), (2, 3, 6), (3, 4, 5), (3, 5, 6), (2, 6, 7) })
+        {
+            bar.AppendTriangle(a, c, b);
+            bar.AppendTriangle(n + a, n + b, n + c);
+        }
+        for (int i = 0; i < n; i++)
+        {
+            int j = (i + 1) % n;
+            bar.AppendTriangle(i, j, n + j);
+            bar.AppendTriangle(i, n + j, n + i);
+        }
+        SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(bar, null, "Tabs");
+        Assert.Equal(SplitStatus.Success, res.Status);
+        Assert.Equal(CutFrame.File, res.Frame);
+    }
+
     [Fact]
     public void CornersPerFace_AreTheSameSolid()
     {
@@ -528,6 +573,7 @@ public sealed class Stage1Tests
 
             Assert.NotEqual(SplitStatus.Success, pipe.RunFile(Path.Combine(dir, "missing.stl"), dir).Status);
             Assert.True(File.Exists(Path.Combine(dir, "plate_01.3mf")), "a failed run keeps the plates");
+            Assert.Contains(pipe.RunFile(Path.Combine(dir, "missing.stl"), dir).Warnings, w => w.Contains("from an earlier run"));
 
             var stl = new PrintSplitPipeline { Options = DefaultOptions() with { Format = OutputFormat.Stl } };
             Assert.Equal(SplitStatus.Success, stl.RunMesh(ProceduralParts.Box(280, 90, 70), dir, "b").Status);
@@ -535,6 +581,22 @@ public sealed class Stage1Tests
             SplitResult again = stl.RunFile(piece, dir);
             Assert.Equal(SplitStatus.InvalidOptions, again.Status);
             Assert.True(File.Exists(piece), "the input is not removed");
+
+            // the same folder through a link
+            string link = dir + "_link";
+            if (!OperatingSystem.IsWindows())
+            {
+                Directory.CreateSymbolicLink(link, dir);
+                try
+                {
+                    Assert.Equal(SplitStatus.InvalidOptions, stl.RunFile(piece, link).Status);
+                    Assert.True(File.Exists(piece));
+                }
+                finally
+                {
+                    Directory.Delete(link);
+                }
+            }
         }
         finally
         {

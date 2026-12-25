@@ -19,8 +19,7 @@ public sealed class PrintSplitPipeline
             return new SplitResult { Status = SplitStatus.InvalidOptions, Message = validationError, TotalMs = swTotal.Elapsed.TotalMilliseconds };
 
         // This run writes plate files and removes earlier ones; the input must not be among them.
-        if (!string.IsNullOrWhiteSpace(outputDirectory) && PlatePacker.IsPlateFileName(Path.GetFileName(inputPath))
-            && Path.GetFullPath(Path.GetDirectoryName(Path.GetFullPath(inputPath))!) == Path.GetFullPath(outputDirectory).TrimEnd(Path.DirectorySeparatorChar))
+        if (!string.IsNullOrWhiteSpace(outputDirectory) && PlatePacker.IsAmongPlates(inputPath, outputDirectory))
         {
             return new SplitResult
             {
@@ -54,8 +53,16 @@ public sealed class PrintSplitPipeline
         };
         var allWarnings = new List<string>(loaded.Warnings);
 
+        // A failed run keeps the plates of an earlier one; say that they are not of this run.
+        void SayEarlierPlates()
+        {
+            if (!string.IsNullOrWhiteSpace(outputDirectory) && PlatePacker.HasPlates(outputDirectory))
+                allWarnings.Add("The plate files in the output folder are from an earlier run, not from this one.");
+        }
+
         if (!loaded.Ok || loaded.RepairedMesh == null)
         {
+            SayEarlierPlates();
             swTotal.Stop();
             var failRes = new SplitResult
             {
@@ -85,6 +92,7 @@ public sealed class PrintSplitPipeline
         allWarnings.AddRange(cutPlan.Warnings);
         if (!cutPlan.Ok || cutPlan.Root == null)
         {
+            SayEarlierPlates();
             swTotal.Stop();
             var failRes = new SplitResult
             {
@@ -115,6 +123,7 @@ public sealed class PrintSplitPipeline
         allWarnings.AddRange(pinned.Warnings);
         if (!pinned.Ok)
         {
+            SayEarlierPlates();
             swTotal.Stop();
             var failRes = new SplitResult
             {
@@ -145,6 +154,7 @@ public sealed class PrintSplitPipeline
         stageMs["assembly_sweep"] = assembly.ElapsedMs;
         if (!assembly.Ok)
         {
+            SayEarlierPlates();
             swTotal.Stop();
             var failRes = new SplitResult
             {

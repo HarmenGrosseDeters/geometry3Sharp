@@ -141,6 +141,12 @@ public static class Program
             Path.GetDirectoryName(Path.GetFullPath(inputPath)) ?? ".",
             Path.GetFileNameWithoutExtension(inputPath) + "_split");
 
+        if (string.IsNullOrWhiteSpace(outDir))
+        {
+            Console.Error.WriteLine("--out needs a folder name.");
+            return 2;
+        }
+
         if (File.Exists(outDir))
         {
             Console.Error.WriteLine($"--out is a file, not a folder: {Path.GetFileName(outDir)}");
@@ -169,7 +175,9 @@ public static class Program
             $"Summary: {result.Cuts.Count} cut(s), {result.Pieces.Count} piece(s), {result.Pins.Count} pin(s), {result.Plates.Count} plate(s) in {result.TotalMs:F1} ms"));
         foreach (string w in result.Warnings)
             Console.WriteLine($"Warning: {w}");
-        Console.WriteLine($"Report:  {Path.Combine(outDir, "report.md")}");
+        // A refused run writes no report; one that lies there belongs to an earlier run.
+        if (result.Status != SplitStatus.InvalidOptions)
+            Console.WriteLine($"Report:  {Path.Combine(outDir, "report.md")}");
 
         return result.Status == SplitStatus.Success ? 0 : 1;
     }

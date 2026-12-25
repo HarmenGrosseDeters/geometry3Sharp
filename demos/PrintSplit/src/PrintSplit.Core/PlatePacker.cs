@@ -422,6 +422,25 @@ public static class PlatePacker
         System.Text.RegularExpressions.Regex.IsMatch(name, @"^plate_\d{2,}(\.3mf|_piece_\d{2,}\.stl)$",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
+    public static bool HasPlates(string outputDirectory) =>
+        Directory.Exists(outputDirectory) && Directory.GetFiles(outputDirectory, "plate_*").Any(p => IsPlateFileName(Path.GetFileName(p)));
+
+    /// <summary>
+    /// Whether the input is a plate file of the output folder, by name and content, so that a linked folder or another
+    /// spelling of the path does not hide it.
+    /// </summary>
+    public static bool IsAmongPlates(string inputPath, string outputDirectory)
+    {
+        if (!File.Exists(inputPath))
+            return false;
+        string target = File.ResolveLinkTarget(inputPath, returnFinalTarget: true)?.FullName ?? inputPath;
+        string name = Path.GetFileName(target);
+        string other = Path.Combine(outputDirectory, name);
+        return IsPlateFileName(name) && File.Exists(other)
+            && new FileInfo(other).Length == new FileInfo(target).Length
+            && File.ReadAllBytes(other).AsSpan().SequenceEqual(File.ReadAllBytes(target));
+    }
+
     public static void RemoveEarlierPlates(string outputDirectory)
     {
         string report = Path.Combine(outputDirectory, "report.json");
