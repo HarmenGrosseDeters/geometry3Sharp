@@ -561,7 +561,7 @@ def shared_leaf_csg(csg_text: str, leaf_dir: pathlib.Path, ext: str) -> str:
     return text + "\n"
 
 
-def mesh_stats(path):
+def mesh_stats(path, digits=0):
     """Diagnosis only: numbers about a .off or .obj mesh (no coordinates)."""
     tok = path.read_text(encoding="utf-8", errors="replace").split("\n")
     verts, faces = [], []
@@ -580,6 +580,8 @@ def mesh_stats(path):
         nv, nf = int(head[0]), int(head[1])
         verts = [tuple(float(x) for x in row[:3]) for row in rows[:nv]]
         faces = [[int(x) for x in row[1:1 + int(row[0])]] for row in rows[nv:nv + nf]]
+    if digits:
+        verts = [tuple(float(f"{x:.{digits}g}") for x in v) for v in verts]
     weld = {}
     remap = [weld.setdefault(v, len(weld)) for v in verts]
     pts = list(weld)
@@ -1339,6 +1341,26 @@ def main():
                 print(f"SHARED {mid} g3={ev.get('status')} ref={ok_s} own_vol_rel={before.get('volume_rel_diff')} "
                       f"own_hausdorff={before.get('hausdorff_upper')} shared_vol_rel={c.get('volume_rel_diff')} "
                       f"shared_hausdorff={c.get('hausdorff_upper')}", flush=True)
+                if ok_s:
+                    obj = work / "g3b.obj"
+                    again = [str(obj) if a == str(g3_mesh) else a for a in eval_cmd]
+                    run_dotnet(again, args.timeout + 15, sanitize_roots)
+                    cgal = work / "ref_shared_cgal.off"
+                    ok_cg = run_openscad(args.openscad, ["--backend=CGAL", "-o", str(cgal), str(shared)],
+                                         args.timeout, cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots)[0]
+                    for label, path, digits in (("g3_full", obj, 0), ("g3_at_6_digits", obj, 6), ("manifold_same_leaves", ref_s, 0), ("cgal_same_leaves", cgal, 0)):
+                        if has_nonempty_file(path):
+                            words = mesh_stats(path, digits).split(" [")[0]
+                            print(f"SHAREDVOL {mid} {label} {words}", flush=True)
+                        else:
+                            print(f"SHAREDVOL {mid} {label} unavailable", flush=True)
+                    if ok_cg and has_nonempty_file(cgal):
+                        out = run_dotnet(["dotnet", args.dll, "--compare", str(g3_mesh), str(cgal)], args.timeout + 15, sanitize_roots)[1]
+                        try:
+                            cg = json.loads(out)
+                        except Exception:
+                            cg = {}
+                        print(f"SHAREDCGAL {mid} vol_rel={cg.get('volume_rel_diff')} hausdorff={cg.get('hausdorff_upper')}", flush=True)
 
             cmp_m = ev.get("comparison") or {}
             rec["manifold_clean"] = cmp_m.get("ref_clean") if isinstance(cmp_m.get("ref_clean"), bool) else None
