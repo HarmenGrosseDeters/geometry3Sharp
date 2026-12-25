@@ -193,6 +193,36 @@ namespace geometry3Sharp.Tests
             return s.Result;
         }
 
+        // the points of the result come in the order of the input: once around, from any start
+        static bool FollowsTheInput(List<Vector2d> r, Vector2d[] pts)
+        {
+            for (int start = 0; start < pts.Length; ++start) {
+                int found = 0;
+                for (int i = 0; i < pts.Length && found < r.Count; ++i) {
+                    if (pts[(start + i) % pts.Length] == r[found]) found++;
+                }
+                if (found == r.Count) return true;
+            }
+            return false;
+        }
+
+        /// <summary> Loops that visit points twice: the result is in the order of the input, and the far corner (0.43,0.1) stays. </summary>
+        [Fact]
+        public void LoopWithRepeatedPoints_KeepsTheirOrder()
+        {
+            Vector2d[] pts = { V(1.71, 0.1), V(1.29, 0.3), V(1.71, 0.1), V(1.29, 0.3), V(1.29, 0.1), V(1.29, 0.1), V(1.29, 0.1), V(0.43, 0.1) };
+            List<Vector2d> r = Simplify(pts, true);
+            Assert.Contains(V(0.43, 0.1), r);
+            Assert.True(FollowsTheInput(r, pts), Text(r));
+
+            var rnd = new Random(12);
+            for (int k = 0; k < 20000; ++k) {
+                pts = Enumerable.Range(0, 3 + rnd.Next(10)).Select(i => V(0.43 * rnd.Next(8), 0.1 * rnd.Next(4))).ToArray();
+                r = Simplify(pts, true);
+                Assert.True(FollowsTheInput(r, pts), Text(pts) + ": " + Text(r));
+            }
+        }
+
         /// <summary> Small spikes out and back at a loop 3 long: every point stays within twice the two deviations of the result. </summary>
         [Fact]
         public void LoopWithSpikesAndRepeatedPoints_StaysClose()

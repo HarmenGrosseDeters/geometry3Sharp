@@ -420,7 +420,7 @@ namespace g3
 
             // two points going back and forth are not a loop (unless the input is no more than that)
             if (IsLoop && distinct_count(result) < 3 && distinct_count(input) >= 3)
-                return add_far_points(result.ConvertAll(v => input.IndexOf(v)), input);
+                return add_far_points(result.ConvertAll(v => input.IndexOf(v)).Distinct().ToList(), input);       // (points can repeat)
 
             return result;
         }
