@@ -37,6 +37,8 @@ How to see it: `Proven` is true where the reported distances come from the secon
 
 `MeshGeodesicDistance` achieves about `2 % + 0.5 * meanEdge` on smooth, nearly uniform meshes away from sources and cut loci. Two CAD regimes fall outside that envelope (#2750): on strongly graded meshes with tiny fillets next to coarse flat faces, `heat` can fall well below the straight-line distance (enable `IntrinsicRefine = true`); on thin walls, coils, sharp creases, or high-genus shapes, fixed-time diffusion oversmooths (`5–40 %`, possibly above Dijkstra). Use `PolyhedralGeodesicDistance` when guaranteed metric bounds are required.
 
+`VectorHeatMethod.ComputeLogMap` needs a nearly even mesh for its directions. Against exact shortest paths on ten closed Thingi10K models (#3930) half of the directions were off by more than 34 degrees on the models as they are (long, thin triangles), 16 with `IntrinsicRefine = true`, and 4 after `Remesher` with an edge of 1.5 % of the diagonal; on a sphere and a cube it is 1 to 3. The lengths are right to a few per cent in all cases. Remesh first when the directions matter.
+
 All intrinsic and geodesic math uses correctly rounded `CoreMath` elementary functions, so results are meant to be bit-identical across operating systems, CPUs, and .NET runtimes; the cross-platform determinism harness (`tools/DeterminismHarness`) checks the geodesic cases, no test method pins it.
 
 ---

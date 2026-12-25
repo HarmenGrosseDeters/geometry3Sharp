@@ -31,7 +31,8 @@ namespace gs
     /// vector of the source (vector heat) it gives the angle at the source. (Diffusing outward vectors
     /// from the one-ring of the source instead is biased by the shape of the one-ring, by some 20 degrees
     /// on a mesh whose vertices have six neighbours, independently of the resolution.) r^2 is smooth at
-    /// the source, so the direction is well defined up to the cut locus. Like the heat method distance,
+    /// the source, so the direction is well defined up to the cut locus. On meshes with long, thin triangles (raw CAD models) the
+    /// directions are often tens of degrees off: remesh evenly first, IntrinsicRefine halves the error. Like the heat method distance,
     /// it is less accurate within a few edge lengths of boundary corners, and from a source on the boundary: there the heat
     /// may not leave through the boundary (Neumann heat only, MeshGeodesicDistance takes the mean of both kinds), and directions
     /// near that boundary are up to about 25 degrees off, at every resolution. At a boundary source whose angle sum
