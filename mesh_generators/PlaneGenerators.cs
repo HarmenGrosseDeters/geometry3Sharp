@@ -16,7 +16,7 @@ namespace g3
 
         /// <summary>
         /// How to map 2D indices to 3D. Default is (x,0,z). Set this value to (1,2) if you want (x,y,0).
-        /// Set values to negative to mirror on that axis.
+        /// Set values to negative to mirror on that axis (the triangles keep facing the same way).
         /// </summary>
         public Index2i IndicesMap = new Index2i(1, 3);
 
@@ -29,6 +29,18 @@ namespace g3
         public UVModes UVMode = UVModes.FullUVSquare;
 
 
+        // both values name an axis (1 to 3), negative to mirror it
+        internal bool valid_indices_map()
+        {
+            return IndicesMap.a != 0 && IndicesMap.b != 0 && MathUtil.InRange(IndicesMap.a, -3, 3) && MathUtil.InRange(IndicesMap.b, -3, 3);
+        }
+
+        // mirroring one of the two axes turns the rect over in its plane: the winding is reversed to keep the facing
+        internal bool mirrored()
+        {
+            return (IndicesMap.a < 0) != (IndicesMap.b < 0);
+        }
+
         virtual protected Vector3d make_vertex(float x, float y)
         {
             Vector3d v = Vector3d.Zero;
@@ -39,7 +51,7 @@ namespace g3
 
         override public MeshGenerator Generate()
         {
-            if (MathUtil.InRange(IndicesMap.a, 1, 3) == false || MathUtil.InRange(IndicesMap.b, 1, 3) == false)
+            if (valid_indices_map() == false)
                 throw new Exception("TrivialRectGenerator: Invalid IndicesMap!");
 
             vertices = new VectorArray3d(4);
@@ -80,7 +92,7 @@ namespace g3
             uv[2] = new Vector2f(uvright, uvtop);
             uv[3] = new Vector2f(uvleft, uvtop);
 
-            if (Clockwise == true) {
+            if (Clockwise != mirrored()) {
                 triangles.Set(0, 0, 1, 2);
                 triangles.Set(1, 0, 2, 3);
             } else {
@@ -108,7 +120,7 @@ namespace g3
 
         override public MeshGenerator Generate()
         {
-            if (MathUtil.InRange(IndicesMap.a, 1, 3) == false || MathUtil.InRange(IndicesMap.b, 1, 3) == false)
+            if (valid_indices_map() == false)
                 throw new Exception("GriddedRectGenerator: Invalid IndicesMap!");
 
             int N = (EdgeVertices > 1) ? EdgeVertices : 2;
@@ -174,9 +186,9 @@ namespace g3
                     int i01 = i00 + 1, i11 = i10 + 1;
 
                     groups[ti] = 0;
-                    triangles.Set(ti++, i00, i11, i01, Clockwise);
+                    triangles.Set(ti++, i00, i11, i01, Clockwise != mirrored());
                     groups[ti] = 0;
-                    triangles.Set(ti++, i00, i10, i11, Clockwise);
+                    triangles.Set(ti++, i00, i10, i11, Clockwise != mirrored());
                 }
             }
 
@@ -201,6 +213,7 @@ namespace g3
     {
         public float Width = 1.0f;
         public float Height = 1.0f;
+        /// <summary> Corner radius; used as half the shorter side where it is larger. </summary>
         public float Radius = 0.1f;
         public int CornerSteps = 4;
 
@@ -224,6 +237,22 @@ namespace g3
         }
         public UVModes UVMode = UVModes.FullUVSquare;
 
+        // the radius used: at most half the shorter side, a larger one turned triangles over
+        float used_radius()
+        {
+            float half = Math.Min(Width, Height) / 2;
+            return (half >= 0 && Radius > half) ? half : Radius;
+        }
+
+        // the side of the inner cross along a side of the rect. In float, as ever, unless that rounding changes the radius
+        // by more than a thousandth (a long thin strip): the corner arcs are taken from differences of these positions.
+        static double inner_side(float side, float radius)
+        {
+            float inner = side - 2 * radius;
+            double exact = (double)side - 2.0 * radius;
+            return (Math.Abs(inner - exact) > 1e-3 * Math.Abs(radius)) ? exact : inner;
+        }
+
         // order is [inner_corner, outer_1, outer_2]
         static int[] corner_spans = new int[] { 0, 11, 4,   1, 5, 6,   2, 7, 8,   3, 9, 10 };
 
@@ -245,8 +274,9 @@ namespace g3
             normals = new VectorArray3f(vertices.Count);
             triangles = new IndexArray3i(10 + corner_t);
 
-            float innerW = Width - 2 * Radius;
-            float innerH = Height - 2 * Radius;
+            float radius = used_radius();
+            double innerW = inner_side(Width, radius);
+            double innerH = inner_side(Height, radius);
 
             // make vertices for inner "cross" (ie 5 squares)
             vertices[0] = new Vector3d(-innerW / 2.0f, 0, -innerH / 2.0f);
@@ -280,7 +310,7 @@ namespace g3
                 bool sharp = ((int)SharpCorners & (1 << j)) > 0;
                 if (sharp) {
                     append_2d_disc_segment(corner_spans[3 * j], corner_spans[3 * j + 1], corner_spans[3 * j + 2], 1,
-                        cycle, ref vi, ref ti, -1, MathUtil.SqrtTwo * Radius);
+                        cycle, ref vi, ref ti, -1, MathUtil.SqrtTwo * radius);
                 } else {
                     append_2d_disc_segment(corner_spans[3 * j], corner_spans[3 * j + 1], corner_spans[3 * j + 2], CornerSteps,
                         cycle, ref vi, ref ti);
@@ -346,8 +376,9 @@ namespace g3
                     corner_v += CornerSteps;
             }
 
-            float innerW = Width - 2 * Radius;
-            float innerH = Height - 2 * Radius;
+            float radius = used_radius();
+            double innerW = inner_side(Width, radius);
+            double innerH = inner_side(Height, radius);
 
             // each corner contributes its two straight-edge endpoints and the arc vertices between them
             Vector3d[] vertices = new Vector3d[8 + corner_v];
@@ -357,12 +388,12 @@ namespace g3
                 Vector3d c = new Vector3d(signx[i] * innerW / 2.0f, 0, signy[i] * innerH / 2.0f);
                 double a0 = startangle[i] * MathUtil.Deg2Rad;
                 double a1 = a0 + MathUtil.HalfPI;
-                vertices[vi++] = c + new Vector3d(Radius * Math.Cos(a0), 0, Radius * Math.Sin(a0));
+                vertices[vi++] = c + new Vector3d(radius * Math.Cos(a0), 0, radius * Math.Sin(a0));
 
                 // same sampling as append_2d_disc_segment(); a sharp corner is a single point on the
                 // circle of radius sqrt(2)*Radius, ie the corner of the rectangle
                 bool sharp = ((int)SharpCorners & (1 << i)) > 0;
-                double r = (sharp) ? MathUtil.SqrtTwo * Radius : Radius;
+                double r = (sharp) ? MathUtil.SqrtTwo * radius : radius;
                 int use_steps = (sharp) ? 1 : CornerSteps;
                 for (int k = 0; k < use_steps; ++k) {
                     double t = (double)(k + 1) / (double)(use_steps + 1);
@@ -370,7 +401,7 @@ namespace g3
                     vertices[vi++] = c + new Vector3d(r * Math.Cos(angle), 0, r * Math.Sin(angle));
                 }
 
-                vertices[vi++] = c + new Vector3d(Radius * Math.Cos(a1), 0, Radius * Math.Sin(a1));
+                vertices[vi++] = c + new Vector3d(radius * Math.Cos(a1), 0, radius * Math.Sin(a1));
             }
 
             return vertices;

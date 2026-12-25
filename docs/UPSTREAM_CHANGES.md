@@ -634,3 +634,6 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
 
+- `TrivialRectGenerator`, `GriddedRectGenerator` (#3930): a negative `IndicesMap` value mirrors that axis as documented (it threw); the triangles keep facing the same way.
+- `RoundRectGenerator` (#3930): a `Radius` above half the shorter side is used as that half (triangles were turned over; the default 0.1 is such a radius for sides below 0.2); long thin rects, whose radius float rounding changed by more than 0.1 %, keep their corners.
+- `PointSplatsGenerator` (#3930): points whose rounding to float would move the splat by more than 0.1 % of the radius keep their place and size (splats far from the origin collapsed); normals outside 1e-6 to 1e18 are brought to unit length (short ones gave a splat in the xy plane).

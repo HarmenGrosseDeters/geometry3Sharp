@@ -41,13 +41,25 @@ namespace g3
             foreach (int pid in PointIndices) {
                 Vector3d v = PointF(pid);
                 Vector3d n = NormalF(pid);
-                Frame3f f = new Frame3f(v, n);
+                Vector3d dir = n;
                 Vector3f nf = (Vector3f)n.Normalized;
+                // the frame is built in float: a normal outside its range is brought to unit length first
+                double size = Math.Max(Math.Abs(n.x), Math.Max(Math.Abs(n.y), Math.Abs(n.z)));
+                if (size > 0 && !(size >= 1e-6 && size <= 1e18) && !double.IsInfinity(size)) {
+                    dir = (n / size).Normalized;
+                    nf = (Vector3f)dir;
+                }
+                // and so is its origin: where rounding the point to float would move the splat by more than 1e-3 of the radius,
+                // the corners are added to the point in double
+                Vector3d rounded = (Vector3d)(Vector3f)v;
+                bool far = Math.Max(Math.Abs(rounded.x - v.x), Math.Max(Math.Abs(rounded.y - v.y), Math.Abs(rounded.z - v.z))) > 1e-3 * Math.Abs(Radius);
+                Frame3f f = new Frame3f(far ? Vector3d.Zero : v, dir);
+                Func<Vector2f, Vector3d> place = c => far ? v + (Vector3d)f.FromPlaneUV(c, 2) : (Vector3d)f.FromPlaneUV(c, 2);
                 normals[vi] = normals[vi + 1] = normals[vi + 2] = nf;
                 triangles.Set(ti++, vi, vi + 1, vi + 2, Clockwise);
-                vertices[vi++] = f.FromPlaneUV(uva, 2);
-                vertices[vi++] = f.FromPlaneUV(uvb, 2);
-                vertices[vi++] = f.FromPlaneUV(uvc, 2);
+                vertices[vi++] = place(uva);
+                vertices[vi++] = place(uvb);
+                vertices[vi++] = place(uvc);
             }
 
             return this;
