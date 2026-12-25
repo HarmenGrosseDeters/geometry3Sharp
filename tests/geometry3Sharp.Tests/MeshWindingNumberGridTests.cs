@@ -168,16 +168,23 @@ namespace geometry3Sharp.Tests
             MeshWindingNumberSolidify.PaddedRetryNodeLimitForTests = limit;
             MeshWindingNumberSolidify.SelfIntersectionVerdictForTests = (mesh, attempt) => attempt == 0;
             try {
-                var solidify = new MeshWindingNumberSolidify(DoubledOpenBox()) { CellSize = 0.25, WindingIso = 0.5 };
+                // (an extent in [1, 2) runs on this instance, not on a scaled copy: what a run leaves behind stays in it)
+                DMesh3 box = DoubledOpenBox();
+                MeshTransforms.Scale(box, 0.25);
+                var solidify = new MeshWindingNumberSolidify(box) { CellSize = 0.0625, WindingIso = 0.5 };
                 Assert.Equal(retried, solidify.Compute());
                 Assert.Equal(retried, solidify.RetriedOnSelfIntersections);
                 Assert.Equal(retried ? "" : MeshWindingNumberSolidify.SelfIntersectingResult, solidify.ResultReason);
                 Assert.Equal(retried, solidify.Result != null);
-                // the same instance again, without a padded grid: the limit does not apply
-                DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 10 }.Generate().MakeDMesh();
-                solidify.Mesh = sphere;
-                Assert.True(solidify.Compute());
-                Assert.True(solidify.RetriedOnSelfIntersections);
+                // the same instance again, without a padded grid: no limit applies, neither to the nodes of the padded
+                // run before (the adaptive path has no such grid) nor to those of the plain one
+                MeshWindingNumberSolidify.PaddedRetryNodeLimitForTests = 1;
+                solidify.Mesh = new Sphere3Generator_NormalizedCube { Radius = 0.75, EdgeVertices = 10 }.Generate().MakeDMesh();
+                foreach (bool adaptive in new[] { true, false }) {
+                    solidify.Adaptive = adaptive;
+                    Assert.True(solidify.Compute(), solidify.ResultReason);
+                    Assert.True(solidify.RetriedOnSelfIntersections);
+                }
             } finally {
                 MeshWindingNumberSolidify.PaddedRetryNodeLimitForTests = 0;
                 MeshWindingNumberSolidify.SelfIntersectionVerdictForTests = null;
