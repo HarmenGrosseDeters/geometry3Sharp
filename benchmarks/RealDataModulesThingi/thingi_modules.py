@@ -35,6 +35,7 @@ def plan(out, modules, count, max_tris, shard, shards, ids=None):
     tris = {k: n for k, n in tp.read_clean()}
     pool = seeded(list(tris), SEED)
     if ids:      # (a list of models: all of them, in the order given, whatever count says)
+        for k in ids: tris.setdefault(k, 1000)      # (measurement of #3930: models that are not on the clean list)
         unknown = [k for k in ids if k not in tris]
         if unknown:
             sys.exit(f"ids not in clean_models.csv: {unknown}")
