@@ -16,7 +16,8 @@ namespace g3
     /// eg from MeshSignedDistanceGrid wrapped in DenseGridTrilinearImplicit, or ImplicitSphere3d) gives a surface
     /// with outward-facing triangles. Vertices are shared between cells, so the result is closed if the surface
     /// does not leave Bounds. Bounds should extend at least one CubeSize beyond the surface. Cost is proportional
-    /// to the number of cells, ie (size / CubeSize)^3.
+    /// to the number of cells, ie (size / CubeSize)^3. The field is evaluated once per grid point (up to four times if two layers of grid
+    /// points are more than MaxKeptValues), plus RootModeSteps times per vertex, at most twice that, for LerpSteps and Bisection.
     /// Slivers (SingleLerp, LerpSteps, Bisection): a crossing within 1e-5 of the field change along an edge of a grid corner is
     /// pulled to 1e-6 CubeSize from that corner (find_iso, so that the vertices around a corner stay distinct and the mesh manifold). Where the
     /// surface passes through or next to a grid corner (a sphere or box on the grid) the triangles around it have edges of about
@@ -154,11 +155,7 @@ namespace g3
             }
             CellDimensions = dimensions;
 
-            if (ParallelCompute) {
-                generate_parallel();
-            } else {
-                generate_basic();
-            }
+            generate_slabs();
         }
 
 
@@ -166,6 +163,9 @@ namespace g3
         class GridCell {
             public Vector3d[] p;    // corners of cell
             public double[] f;      // field values at corners
+            public int x, y;        // index of the cell in its slab (set by initialize_cell)
+            public double[] z0, z1; // field values on the two layers of grid points of the slab, or null: evaluate the field for each cell
+            public Dictionary<long, Vector3d> crossings;    // edges of the slab whose crossing was searched, or null
 
             public GridCell() {
                 p = new Vector3d[8];
@@ -198,8 +198,17 @@ namespace g3
             cell.p[6].x = x1; cell.p[6].y = y1; cell.p[6].z = z1;
             cell.p[7].x = x0; cell.p[7].y = y1; cell.p[7].z = z1;
 
-            for (int i = 0; i < 8; ++i)
-                cell.f[i] = Implicit.Value(ref cell.p[i]);
+            cell.x = idx.x; cell.y = idx.y;
+            for (int i = 0; i < 8; ++i) {
+                double[] layer = (corner_offsets[i, 2] == 0) ? cell.z0 : cell.z1;
+                cell.f[i] = (layer != null) ? layer[layer_index(cell, i)] : Implicit.Value(ref cell.p[i]);
+            }
+        }
+
+        // index of corner i of the cell in its layer of grid points
+        long layer_index(GridCell cell, int i)
+        {
+            return (long)(cell.y + corner_offsets[i, 1]) * (CellDimensions.x + 1L) + cell.x + corner_offsets[i, 0];
         }
 
 
@@ -233,73 +242,163 @@ namespace g3
         }
 
 
+        // values kept at a time, over all layers of a batch (256 MB); a grid with larger layers is evaluated cell by cell
+        internal const long MaxKeptValues = 1L << 25;
+
+        /// <summary> tests only: another limit than MaxKeptValues (0: that one) </summary>
+        [ThreadStatic] internal static long MaxKeptValuesForTests;
+
         /// <summary>
-        /// Evaluate bounded batches of z-slabs in parallel, then assign ids in serial traversal order.
+        /// Batches of z-slabs (one slab if not parallel): evaluate the layers of grid points of the batch, then find the triangles
+        /// of its cells. The parallel slabs assign ids afterwards, in serial traversal order.
         /// </summary>
-        void generate_parallel()
+        void generate_slabs()
         {
-            int batchSize = Math.Min(CellDimensions.z, Math.Max(1, Environment.ProcessorCount));
-            for (int start = 0; start < CellDimensions.z;) {
+            bool parallel = ParallelCompute;
+            int nz = CellDimensions.z;
+            int batchSize = parallel ? Math.Min(nz, Math.Max(1, Environment.ProcessorCount)) : 1;
+
+            double[][] layers = null;
+            long layerSize = (CellDimensions.x + 1L) * (CellDimensions.y + 1L);
+            long layersThatFit = (MaxKeptValuesForTests != 0 ? MaxKeptValuesForTests : MaxKeptValues) / layerSize;
+            if (layersThatFit >= 2) {
+                batchSize = (int)Math.Min(batchSize, layersThatFit - 1);
+                layers = new double[batchSize + 1][];
+                for (int i = 0; i < layers.Length; ++i)
+                    layers[i] = new double[layerSize];
+            }
+
+            Exception failure = null;
+            for (int start = 0, count; start < nz; start += count) {
+                count = Math.Min(batchSize, nz - start);
                 if (CancelF())
                     return;
-                int count = Math.Min(batchSize, CellDimensions.z - start);
-                var slabs = new List<Vector3d>[count];
-                Exception failure = null;
                 try {
+                    if (layers != null && evaluate_layers(layers, start, count, parallel) == false)
+                        return;
+                    if (parallel == false) {
+                        if (polygonize_slab(start, layers, 0, null) == false)
+                            return;
+                        continue;
+                    }
+                    int batchStart = start;
+                    var slabs = new List<Vector3d>[count];
+                    var complete = new bool[count];
                     gParallel.ForRange(count, i => {
-                        var vertices = new List<Vector3d>();
-                        slabs[i] = vertices;
-                        GridCell cell = new GridCell();
-                        Vector3d[] vertlist = new Vector3d[12];
-                        for (int yi = 0; yi < CellDimensions.y; ++yi) {
-                            if (CancelF())
-                                return;
-                            Vector3i idx = new Vector3i(0, yi, start + i);
-                            initialize_cell(cell, ref idx);
-                            polygonize_cell(cell, vertlist, vertices);
-                            for (int xi = 1; xi < CellDimensions.x; ++xi) {
-                                shift_cell_x(cell, xi);
-                                polygonize_cell(cell, vertlist, vertices);
-                            }
-                        }
+                        slabs[i] = new List<Vector3d>();
+                        complete[i] = polygonize_slab(batchStart, layers, i, slabs[i]);
                     });
+                    for (int i = 0; i < count; ++i) {
+                        List<Vector3d> slab = slabs[i];
+                        for (int t = 0; t < slab.Count; t += 3)
+                            emit_triangle(slab[t], slab[t + 1], slab[t + 2]);
+                        if (complete[i] == false)
+                            return;
+                    }
                 } catch (AggregateException e) when (RootMode == RootfindingModes.LinearEdges && (failure = gParallel.FirstOperationFailure(e)) != null) {
                     // (several slabs failed at once; ForRange unwraps only a single failure: throw the documented type)
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
                 }
-                foreach (List<Vector3d> slab in slabs)
-                    for (int t = 0; t < slab.Count; t += 3)
-                        emit_triangle(slab[t], slab[t + 1], slab[t + 2]);
-                start += count;
             }
         }
 
 
+        /// <summary>
+        /// Field values of the grid points of the slabs [start, start + count), layers[i] below slab start + i. The lowest layer is the
+        /// highest one of the previous batch. Returns false if cancelled.
+        /// </summary>
+        bool evaluate_layers(double[][] layers, int start, int count, bool parallel)
+        {
+            int first = 0;
+            if (start > 0) {
+                // (each batch before this one was full)
+                double[] top = layers[layers.Length - 1];
+                layers[layers.Length - 1] = layers[0];
+                layers[0] = top;
+                first = 1;
+            }
+
+            int nx = CellDimensions.x + 1, ny = CellDimensions.y + 1;
+            bool cancelled = false;
+            Action<int, int> evaluate_row = (li, yi) => {
+                if (System.Threading.Volatile.Read(ref cancelled))
+                    return;
+                if (CancelF()) {
+                    System.Threading.Volatile.Write(ref cancelled, true);
+                    return;
+                }
+                // (the same expressions as in initialize_cell)
+                double[] layer = layers[li];
+                int offset = yi * nx;
+                Vector3d p = new Vector3d(0, Bounds.Min.y + CubeSize * yi, Bounds.Min.z + CubeSize * (start + li));
+                for (int xi = 0; xi < nx; ++xi) {
+                    p.x = Bounds.Min.x + CubeSize * xi;
+                    layer[offset + xi] = Implicit.Value(ref p);
+                }
+            };
+            if (parallel) {
+                gParallel.ForRange((count + 1 - first) * ny, i => evaluate_row(first + i / ny, i % ny));
+            } else {
+                for (int li = first; li <= count; ++li)
+                    for (int yi = 0; yi < ny; ++yi)
+                        evaluate_row(li, yi);
+            }
+            return cancelled == false;
+        }
 
 
         /// <summary>
-        /// fully sequential version, no threading
+        /// Triangles of slab start + i, to output or, without one, to the mesh. Returns false if cancelled.
         /// </summary>
-        void generate_basic()
+        bool polygonize_slab(int start, double[][] layers, int i, List<Vector3d> output)
         {
             GridCell cell = new GridCell();
             Vector3d[] vertlist = new Vector3d[12];
-
-            for (int zi = 0; zi < CellDimensions.z; ++zi) {
-                for (int yi = 0; yi < CellDimensions.y; ++yi) {
-                    if (CancelF())
-                        return;
-                    // compute full cell at x=0, then slide along x row, which saves half of value computes
-                    Vector3i idx = new Vector3i(0, yi, zi);
-                    initialize_cell(cell, ref idx);
-                    polygonize_cell(cell, vertlist);
-                    for (int xi = 1; xi < CellDimensions.x; ++xi) {
-                        shift_cell_x(cell, xi);
-                        polygonize_cell(cell, vertlist);
+            if (layers != null) {
+                cell.z0 = layers[i];
+                cell.z1 = layers[i + 1];
+                // (the other modes find a crossing without evaluating the field)
+                if (RootMode == RootfindingModes.LerpSteps || RootMode == RootfindingModes.Bisection)
+                    cell.crossings = new Dictionary<long, Vector3d>(EdgeKeyComparer.Instance);
+            }
+            for (int yi = 0; yi < CellDimensions.y; ++yi) {
+                if (CancelF())
+                    return false;
+                Vector3i idx = new Vector3i(0, yi, start + i);
+                if (layers != null) {
+                    // the values are known: only the cells with a crossing need more
+                    int nx = CellDimensions.x + 1, k = yi * nx;
+                    int left = inside_corners(cell, k, nx);
+                    for (int xi = 0; xi < CellDimensions.x; ++xi) {
+                        int right = inside_corners(cell, k + xi + 1, nx);
+                        int inside = left + right;
+                        left = right;
+                        if (inside == 0 || inside == 8)
+                            continue;
+                        idx.x = xi;
+                        initialize_cell(cell, ref idx);
+                        polygonize_cell(cell, vertlist, output);
                     }
-
+                    continue;
+                }
+                // compute full cell at x=0, then slide along x row, which saves half of value computes
+                initialize_cell(cell, ref idx);
+                polygonize_cell(cell, vertlist, output);
+                for (int xi = 1; xi < CellDimensions.x; ++xi) {
+                    shift_cell_x(cell, xi);
+                    polygonize_cell(cell, vertlist, output);
                 }
             }
+            return true;
+        }
+
+
+
+        // how many of the four corners of a cell face at right angles to x are inside, k: index of its lower corner in the layer
+        int inside_corners(GridCell cell, int k, int nx)
+        {
+            return (cell.z0[k] < IsoValue ? 1 : 0) + (cell.z1[k] < IsoValue ? 1 : 0)
+                 + (cell.z0[k + nx] < IsoValue ? 1 : 0) + (cell.z1[k + nx] < IsoValue ? 1 : 0);
         }
 
 
@@ -330,8 +429,21 @@ namespace g3
             shift = 1;
             for (int i = 0; i <= 11; i++) {
                 if ( (edgeTable[cubeindex] & shift) != 0 ) {
-                    int a = edge_indices[i, 0], b = edge_indices[i, 1];
-                    find_iso(ref cell.p[a], ref cell.p[b], cell.f[a], cell.f[b], ref vertList[i]);
+                    // the lower corner first (the table has edges 2, 3, 6 and 7 the other way round): all cells at an edge search its
+                    // crossing in the same direction
+                    bool turned = i < 8 && (i & 2) != 0;
+                    int a = edge_indices[i, turned ? 1 : 0], b = edge_indices[i, turned ? 0 : 1];
+                    long key = 0;
+                    if (cell.crossings != null) {
+                        // (an edge by its lower corner and its axis)
+                        int axis = (i >= 8) ? 1 : (i % 2 == 0) ? 0 : 2;
+                        key = 6 * layer_index(cell, a) + 3 * corner_offsets[a, 2] + axis;
+                    }
+                    if (cell.crossings == null || cell.crossings.TryGetValue(key, out vertList[i]) == false) {
+                        find_iso(ref cell.p[a], ref cell.p[b], cell.f[a], cell.f[b], ref vertList[i]);
+                        if (cell.crossings != null)
+                            cell.crossings[key] = vertList[i];
+                    }
                 }
                 shift <<= 1;
             }
@@ -491,6 +603,11 @@ namespace g3
 
         static readonly int[,] edge_indices = new int[,] {
             {0,1}, {1,2}, {2,3}, {3,0}, {4,5}, {5,6}, {6,7}, {7,4}, {0,4}, {1,5}, {2,6}, {3,7}
+        };
+
+        // x, y, z of the corners of a cell
+        static readonly int[,] corner_offsets = new int[,] {
+            {0,0,0}, {1,0,0}, {1,0,1}, {0,0,1}, {0,1,0}, {1,1,0}, {1,1,1}, {0,1,1}
         };
 
         static readonly int[] edgeTable = new int[256] {
