@@ -29,7 +29,7 @@ namespace g3
 
         public Bitmap3(Vector3i dims)
         {
-            int size = dims.x * dims.y * dims.z;
+            int size = SamplingGridSize.CellCount(dims.x, dims.y, dims.z);
             Bits = new BitArray(size);
 
             dimensions = dims;
@@ -70,10 +70,14 @@ namespace g3
         public void SafeSet(Vector3i idx, bool val)
         {
             bool taken = false;
-            bit_lock.Enter(ref taken);
-            int i = idx.z * slab_size + idx.y * row_size + idx.x;
-            Bits[i] = val;
-            bit_lock.Exit();
+            try {
+                bit_lock.Enter(ref taken);
+                int i = idx.z * slab_size + idx.y * row_size + idx.x;
+                Bits[i] = val;
+            } finally {
+                if (taken)
+                    bit_lock.Exit();
+            }
         }
 
         public bool Get(Vector3i idx)
@@ -154,7 +158,7 @@ namespace g3
         {
             Bitmap3 copy = new Bitmap3(Dimensions);
             if (bCopy)
-                throw new NotImplementedException();
+                copy.Bits = new BitArray(Bits);
             return copy;
         }
 

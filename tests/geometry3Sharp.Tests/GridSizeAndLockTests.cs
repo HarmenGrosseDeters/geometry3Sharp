@@ -69,6 +69,11 @@ namespace geometry3Sharp.Tests
         {
             var x = Assert.Throws<ArgumentOutOfRangeException>(() => Cubes(new Vector3d(1625, 1625, 1625)).Generate());
             Assert.Contains("cell size is too small for the bounds", x.Message);
+            // one cell too many: n^3 cells still fit an array, the (n + 1)^3 (continuation: (n + 2)^3) values don't
+            x = Assert.Throws<ArgumentOutOfRangeException>(() => Cubes(new Vector3d(1289, 1289, 1289)).Generate());
+            Assert.Contains("cell size is too small for the bounds", x.Message);
+            x = Assert.Throws<ArgumentOutOfRangeException>(() => Cubes(new Vector3d(1288, 1288, 1288)).GenerateContinuation(new Vector3d[0]));
+            Assert.Contains("cell size is too small for the bounds", x.Message);
             x = Assert.Throws<ArgumentOutOfRangeException>(() => Cubes(new Vector3d(65535, 65535, 0.5)).GenerateContinuation(new Vector3d[0]));
             Assert.Contains("cell size is too small for the bounds", x.Message);
         }
@@ -135,6 +140,24 @@ namespace geometry3Sharp.Tests
             list.SafeAdd(1);
             list.SafeOperation(l => l.Add(2));
             Assert.Equal(new[] { 1, 2 }, list.Result);
+        }
+
+        // the query of the vertex pass runs under a lock: a tree that is out of date throws there, and the other
+        // threads waited for that lock for ever
+        [Fact]
+        public void SignedDistanceGrid_OutOfDateTree_ThrowsAndDoesNotHang()
+        {
+            var sphere = new Sphere3Generator_NormalizedCube() { EdgeVertices = 20, Radius = 1 };
+            DMesh3 mesh = sphere.Generate().MakeDMesh();
+            var tree = new DMeshAABBTree3(mesh, true);
+            mesh.SetVertex(0, 1.01 * mesh.GetVertex(0));
+            var sdf = new MeshSignedDistanceGrid(mesh, 0.1) {
+                ComputeMode = MeshSignedDistanceGrid.ComputeModes.NarrowBand_SpatialFloodFill,
+                Spatial = tree, NarrowBandMaxDistance = 0.2, UseParallel = true
+            };
+            var run = System.Threading.Tasks.Task.Run(() => Record.Exception(() => sdf.Compute()));
+            Assert.True(run.Wait(TimeSpan.FromSeconds(4)), "Compute() hangs");
+            Assert.NotNull(run.Result);
         }
     }
 }

@@ -103,6 +103,7 @@ namespace gs
             int nx = MathUtil.ToIntSaturating(Bounds.Width / CubeSize) + 1;
             int ny = MathUtil.ToIntSaturating(Bounds.Height / CubeSize) + 1;
             int nz = MathUtil.ToIntSaturating(Bounds.Depth / CubeSize) + 1;
+            check_grid_size(1);
             CellDimensions = new Vector3i(nx, ny, nz);
             GridBounds = new AxisAlignedBox3i(Vector3i.Zero, CellDimensions);
 
@@ -131,6 +132,7 @@ namespace gs
             int nx = MathUtil.ToIntSaturating(Bounds.Width / CubeSize) + 1;
             int ny = MathUtil.ToIntSaturating(Bounds.Height / CubeSize) + 1;
             int nz = MathUtil.ToIntSaturating(Bounds.Depth / CubeSize) + 1;
+            check_grid_size(2);
             CellDimensions = new Vector3i(nx, ny, nz);
             GridBounds = new AxisAlignedBox3i(Vector3i.Zero, CellDimensions);
             if (RootMode == RootfindingModes.LinearEdges)
@@ -161,6 +163,17 @@ namespace gs
         }
 
 
+
+        // the grid of corner values holds n + extra values per axis in one array, n = (int)(w / h) + 1 cells (in long:
+        // n + 1 of a saturated n wraps)
+        void check_grid_size(int extra)
+        {
+            long ni = (long)MathUtil.ToIntSaturating(Bounds.Width / CubeSize) + 1 + extra;
+            long nj = (long)MathUtil.ToIntSaturating(Bounds.Height / CubeSize) + 1 + extra;
+            long nk = (long)MathUtil.ToIntSaturating(Bounds.Depth / CubeSize) + 1 + extra;
+            if (ni > 0 && nj > 0 && nk > 0 && (double)ni * nj * nk > SamplingGridSize.MaxArrayLength)
+                throw new ArgumentOutOfRangeException(nameof(CubeSize), $"MarchingCubesPro: the cell size is too small for the bounds ({ni} x {nj} x {nk} grid values)");
+        }
 
         /// <summary>
         /// The corner and edge hashes keep 16 bits of each corner index (0 to 65535). Generate() visits the cells 0 to
