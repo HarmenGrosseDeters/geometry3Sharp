@@ -398,7 +398,8 @@ namespace g3
             float sign = inward ? -1 : 1;
 
             bool loop = curve.Length > 2 && curve[0] == curve[curve.Length - 1];
-            double on_axis = 1e-6 * extent;
+            // (positions are worked out in float, so what counts as on the axis follows the coordinates too)
+            double on_axis = 1e-5 * Math.Max(extent, magnitude);
             for (int ri = 0; ri < rings; ++ri) {
                 int before = ri > 0 ? ri - 1 : (loop ? rings - 2 : 0);
                 int after = ri < rings - 1 ? ri + 1 : (loop ? 1 : ri);

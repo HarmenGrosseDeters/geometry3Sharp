@@ -74,6 +74,24 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a point on the axis far from the origin is off it by rounding only: its normal is that of the tip, not of the noise
+        [Fact]
+        public void Poles_FarFromTheOrigin_KeepTheirNormals()
+        {
+            var random = new Random(3898);
+            var plain = new Curve3Axis3RevolveGenerator() { Curve = Dome, Capped = false, Slices = 8 };
+            plain.Generate();
+            for (int round = 0; round < 100; ++round) {
+                var frame = new Frame3f(new Vector3f(3000, -2000, 1000), Quaternionf.AxisAngleD((Vector3f)new Vector3d(random.NextDouble() - 0.5,
+                    random.NextDouble() - 0.5, random.NextDouble() - 0.5).Normalized, (float)(360 * random.NextDouble())));
+                var gen = new Curve3Axis3RevolveGenerator() { Curve = Dome.Select(p => frame.FromFrameP(p)).ToArray(), Axis = frame,
+                    Capped = false, Slices = 8 };
+                gen.Generate();
+                for (int k = 0; k < gen.vertices.Count; ++k)
+                    Assert.True(((Vector3d)(frame.Rotation * plain.normals[k])).Dot((Vector3d)gen.normals[k]) > 0.999, "round " + round + " vertex " + k);
+            }
+        }
+
         // a closed profile: the normals at the seam of the loop are those of the loop, not of an open end
         [Fact]
         public void Torus_NormalsAtTheSeamOfTheProfile()
