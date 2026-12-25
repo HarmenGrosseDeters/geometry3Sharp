@@ -36,7 +36,7 @@ namespace g3
             Vector3d edge2 = p2 - p0;
             Normal = edge1.Cross(edge2);
             // Zero if the points are on one line. There each component is at most what the rounding of the coordinates (at most |p0| + |edges|)
-            // and of the differences and products makes of 0; the sum of these terms needs a factor of 2.25.
+            // and of the differences and products makes of 0; the sum of these terms needs a factor of at most 2.25.
             Vector3d edges = edge1.Abs + edge2.Abs, rounding = 3 * MathUtil.Epsilon * (p0.Abs + edges);
             if (Math.Abs(Normal.x) <= edges.y * rounding.z + edges.z * rounding.y && Math.Abs(Normal.y) <= edges.z * rounding.x + edges.x * rounding.z
                 && Math.Abs(Normal.z) <= edges.x * rounding.y + edges.y * rounding.x)

@@ -144,7 +144,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void PlaneLimit_FitsTheCoordinates()
         {
-            // points on a line through the origin, each rounded: the cross product is 1.04 times the largest coordinate times the edges
+            // points on a line through the origin, each rounded: the cross product is 1.04 times 4.4e-16 times the largest coordinate times the edges
             Assert.Equal(Vector3d.Zero, new Plane3d(new Vector3d(1.1355387546998674, -1.240991906717974, 1.1385332642350345),
                 new Vector3d(-1.1285289933935048, 1.2331183383679414, -1.1313957590013466), new Vector3d(-1.0882962524306936, 1.1891531183837758, -1.0910588625137108)).Normal);
             // a low triangle on a wall far out: y and z are near 0 and exact enough
