@@ -18,6 +18,18 @@ public sealed class PrintSplitPipeline
         if (validationError != null)
             return new SplitResult { Status = SplitStatus.InvalidOptions, Message = validationError, TotalMs = swTotal.Elapsed.TotalMilliseconds };
 
+        // This run writes plate files and removes earlier ones; the input must not be among them.
+        if (!string.IsNullOrWhiteSpace(outputDirectory) && PlatePacker.IsPlateFileName(Path.GetFileName(inputPath))
+            && Path.GetFullPath(Path.GetDirectoryName(Path.GetFullPath(inputPath))!) == Path.GetFullPath(outputDirectory).TrimEnd(Path.DirectorySeparatorChar))
+        {
+            return new SplitResult
+            {
+                Status = SplitStatus.InvalidOptions,
+                Message = "The input is a plate file in the output folder and would be overwritten. Choose another --out.",
+                TotalMs = swTotal.Elapsed.TotalMilliseconds
+            };
+        }
+
         LoadAndRepairResult loaded = ModelLoader.LoadAndRepairFile(inputPath, Options);
         return FinishFromLoaded(loaded, outputDirectory, Path.GetFileName(inputPath), swTotal);
     }
@@ -41,8 +53,6 @@ public sealed class PrintSplitPipeline
             ["repair"] = loaded.RepairMs
         };
         var allWarnings = new List<string>(loaded.Warnings);
-        if (!string.IsNullOrWhiteSpace(outputDirectory))
-            PlatePacker.RemoveEarlierPlates(outputDirectory);
 
         if (!loaded.Ok || loaded.RepairedMesh == null)
         {

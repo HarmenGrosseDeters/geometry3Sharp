@@ -87,6 +87,34 @@ public static class ModelLoader
         return PrepareAndRepairMesh(loaded, options, warnings, swLoad.Elapsed.TotalMilliseconds);
     }
 
+    /// <summary>
+    /// Joins vertices with exactly the same position. The input comes back when it is closed already, or when joining
+    /// does not give a closed mesh (then repair decides).
+    /// </summary>
+    static DMesh3 WeldEqualPoints(DMesh3 mesh)
+    {
+        if (mesh.IsClosed())
+            return mesh;
+        var welded = new DMesh3(false, false, false, false);
+        var ids = new Dictionary<Vector3d, int>(mesh.VertexCount);
+        foreach (int tid in mesh.TriangleIndices())
+        {
+            Index3i t = mesh.GetTriangle(tid);
+            var tri = new Index3i(Id(t.a), Id(t.b), Id(t.c));
+            if (welded.AppendTriangle(tri) < 0)
+                return mesh;
+        }
+        return welded.IsClosed() ? welded : mesh;
+
+        int Id(int vid)
+        {
+            Vector3d p = mesh.GetVertex(vid);
+            if (!ids.TryGetValue(p, out int id))
+                ids[p] = id = welded.AppendVertex(p);
+            return id;
+        }
+    }
+
     public static LoadAndRepairResult PrepareAndRepairMesh(
         DMesh3 rawInput,
         SplitOptions options,
@@ -111,7 +139,8 @@ public static class ModelLoader
         if (!string.IsNullOrEmpty(leftOut))
             return Fail(SplitStatus.NotASolid, $"Input mesh is {leftOut} (not a 3D solid).", null, warnings, loadMs, swRepair.Elapsed.TotalMilliseconds);
 
-        var working = new DMesh3(rawInput, bCompact: true);
+        // Files with their own corners per face (flat shading) are the same solid once equal points are one vertex.
+        var working = WeldEqualPoints(new DMesh3(rawInput, bCompact: true));
         AxisAlignedBox3d rawBounds = working.GetBounds();
         double rawExtent = rawBounds.MaxDim;
 
@@ -234,7 +263,7 @@ public static class ModelLoader
             double added = double.IsFinite(repair.AddedSurfaceShare) ? repair.AddedSurfaceShare : 0;
             string losses = repair.ResultLosses == MeshRobustRepair.Losses.None ? "" : $", lost: {repair.ResultLosses}";
             warnings.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
-                $"The model was {(wasClosed ? "defective" : "open")} and was repaired (added surface {added:P1}{losses}). Check that the result is the shape you mean."));
+                $"The model was {(wasClosed ? "defective" : "open")}{(wasClosed && !initialClean.Clean ? $" ({initialClean.Reason})" : "")} and was repaired (added surface {added:P1}{losses}). Check that the result is the shape you mean."));
 
             repaired = new DMesh3(repair.Mesh, bCompact: true);
         }

@@ -361,16 +361,15 @@ public sealed class Stage1Tests
 
     // A face 0.1 mm beside the middle: a cut there would leave a flange of that thickness.
     [Theory]
-    [InlineData(20, 20)]
-    [InlineData(80, 40)]
-    public void CutBesideAFace_LeavesNoThinFlange(double depth, double height)
+    [InlineData(20, 100, 20)]
+    [InlineData(80, 50, 40)]
+    public void CutBesideAFace_LeavesNoThinFlange(double depth, double height, double otherHeight)
     {
-        var join = new ExactMeshBoolean(ProceduralParts.Box(149.9, depth, height == 40 ? 50 : 100),
-            ProceduralParts.Box(150.1, depth == 20 ? 100 : depth, height, new Vector3d(149.9, 0, 0)), ExactMeshBoolean.Operations.Union);
-        Assert.True(join.Compute());
+        DMesh3 part = Union(ProceduralParts.Box(149.9, depth, height),
+            ProceduralParts.Box(150.1, 100, otherHeight, new Vector3d(149.9, 0, 0)));
         SplitOptions opts = DefaultOptions();
 
-        SplitResult res = new PrintSplitPipeline { Options = opts }.RunMesh(join.Result, null, "Flange");
+        SplitResult res = new PrintSplitPipeline { Options = opts }.RunMesh(part, null, "Flange");
         Assert.Equal(SplitStatus.Success, res.Status);
         foreach (SplitPiece piece in res.Pieces)
         {
@@ -385,6 +384,100 @@ public sealed class Stage1Tests
         }
     }
 
+    static DMesh3 Union(DMesh3 a, DMesh3 b)
+    {
+        var join = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
+        Assert.True(join.Compute());
+        return join.Result;
+    }
+
+    [Fact]
+    public void FaceBesideTheCutWithMaterialBeyondIt_IsNoSliver()
+    {
+        DMesh3 part = Union(ProceduralParts.Box(193.9, 40, 40, new Vector3d(0, 20, 20)),
+            ProceduralParts.Box(192.7, 100, 100, new Vector3d(193.9, 0, 0)));
+        SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(part, null, "Step");
+        Assert.Equal(SplitStatus.Success, res.Status);
+        // the balanced cut, 0.6 mm beside the step
+        Assert.Equal(193.3, Assert.Single(res.Cuts).PlaneOrigin.x, 6);
+        Assert.DoesNotContain(res.Warnings, w => w.Contains("thin sliver"));
+    }
+
+    // Steps every 0.5 mm over every place where the cut could go: no plane stays two walls away from a face.
+    [Fact]
+    public void NoPlaneWithoutASliver_IsSaid()
+    {
+        const int steps = 600;
+        const double depth = 40, dx = 0.5;
+        var stair = new DMesh3(false, false, false, false);
+        var ids = new Dictionary<Vector3d, int>();
+        int Id(double x, double y, double z)
+        {
+            var p = new Vector3d(x, y, z);
+            if (!ids.TryGetValue(p, out int id)) ids[p] = id = stair.AppendVertex(p);
+            return id;
+        }
+        // a polygon across the depth, and the two side triangles of each of its corners' fan
+        void Quad(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
+        {
+            stair.AppendTriangle(Id(a.x, a.y, a.z), Id(b.x, b.y, b.z), Id(c.x, c.y, c.z));
+            stair.AppendTriangle(Id(a.x, a.y, a.z), Id(c.x, c.y, c.z), Id(d.x, d.y, d.z));
+        }
+        double H(int k) => 100 - 0.1 * k;
+        for (int k = 0; k < steps; k++)
+        {
+            double a = k * dx, b = (k + 1) * dx, h = H(k);
+            double next = k + 1 < steps ? H(k + 1) : 0;
+            Quad(new(a, 0, 0), new(a, depth, 0), new(b, depth, 0), new(b, 0, 0));             // bottom
+            Quad(new(a, 0, h), new(b, 0, h), new(b, depth, h), new(a, depth, h));             // top
+            Quad(new(b, 0, next), new(b, depth, next), new(b, depth, h), new(b, 0, h));       // riser or end
+            foreach (double y in new[] { 0.0, depth })
+            {
+                var corners = new List<Vector3d> { new(a, y, 0), new(b, y, 0) };
+                if (k + 1 < steps) corners.Add(new(b, y, next));
+                corners.Add(new(b, y, h));
+                corners.Add(new(a, y, h));
+                for (int i = 1; i + 1 < corners.Count; i++)
+                {
+                    int u = Id(a, y, 0), v = Id(corners[i].x, y, corners[i].z), w = Id(corners[i + 1].x, y, corners[i + 1].z);
+                    stair.AppendTriangle(u, y == 0 ? v : w, y == 0 ? w : v);
+                }
+            }
+        }
+        Quad(new(0, 0, 0), new(0, 0, H(0)), new(0, depth, H(0)), new(0, depth, 0));           // left end
+        Assert.True(stair.IsClosed());
+
+        SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(stair, null, "Stair");
+        Assert.Equal(SplitStatus.Success, res.Status);
+        Assert.Contains(res.Warnings, w => w.Contains("thin sliver"));
+    }
+
+    [Fact]
+    public void TurnedSteppedPart_IsCutAlongItsOwnFaces()
+    {
+        DMesh3 part = Union(ProceduralParts.Box(153, 60, 100), ProceduralParts.Box(147, 60, 60, new Vector3d(153, 0, 0)));
+        var turn = new Quaterniond(Vector3d.AxisZ, 30);
+        SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(ProceduralParts.TransformCopy(part, 1, turn, Vector3d.Zero), null, "Turned");
+        Assert.Equal(SplitStatus.Success, res.Status);
+        Vector3d x = turn * Vector3d.AxisX;
+        Assert.Contains(new[] { res.Frame.X, res.Frame.Y, res.Frame.Z }, a => Math.Abs(a.Dot(x)) > 1 - 1e-9);
+    }
+
+    [Fact]
+    public void CornersPerFace_AreTheSameSolid()
+    {
+        DMesh3 box = ProceduralParts.Box(280, 90, 70);
+        var flat = new DMesh3(false, false, false, false);
+        foreach (int tid in box.TriangleIndices())
+        {
+            Index3i t = box.GetTriangle(tid);
+            flat.AppendTriangle(flat.AppendVertex(box.GetVertex(t.a)), flat.AppendVertex(box.GetVertex(t.b)), flat.AppendVertex(box.GetVertex(t.c)));
+        }
+        SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(flat, null, "Flat");
+        Assert.Equal(SplitStatus.Success, res.Status);
+        Assert.DoesNotContain(res.Warnings, w => w.Contains("repaired"));
+    }
+
     [Fact]
     public void GltfInMetres_IsReadInMillimetres()
     {
@@ -397,6 +490,10 @@ public sealed class Stage1Tests
             SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunFile(path, null);
             Assert.Equal(SplitStatus.Success, res.Status);
             Assert.Equal(280, res.InputSizeMm, 3);
+            // glTF's y is up: it becomes z
+            AxisAlignedBox3d box = res.RepairedMesh!.GetBounds();
+            Assert.Equal(70, box.Depth, 3);
+            Assert.Equal(90, box.Height, 3);
             Assert.Equal(2, res.Pieces.Count);
         }
         finally
@@ -414,6 +511,42 @@ public sealed class Stage1Tests
         SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(cube, null, "NoLid");
         Assert.Equal(SplitStatus.Success, res.Status);
         Assert.Contains(res.Warnings, w => w.Contains("was open and was repaired"));
+    }
+
+    [Fact]
+    public void EarlierPlatesStay_WhenTheRunFailsOrTheFolderIsNotOurs()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "printsplit_keep_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string mine = Path.Combine(dir, "plate_07.3mf");
+            File.WriteAllText(mine, "mine");
+            var pipe = new PrintSplitPipeline { Options = DefaultOptions() };
+            Assert.Equal(SplitStatus.Success, pipe.RunMesh(ProceduralParts.Box(280, 90, 70), dir, "a").Status);
+            Assert.True(File.Exists(mine), "a folder without a report is not cleared");
+
+            Assert.NotEqual(SplitStatus.Success, pipe.RunFile(Path.Combine(dir, "missing.stl"), dir).Status);
+            Assert.True(File.Exists(Path.Combine(dir, "plate_01.3mf")), "a failed run keeps the plates");
+
+            var stl = new PrintSplitPipeline { Options = DefaultOptions() with { Format = OutputFormat.Stl } };
+            Assert.Equal(SplitStatus.Success, stl.RunMesh(ProceduralParts.Box(280, 90, 70), dir, "b").Status);
+            string piece = Directory.GetFiles(dir, "plate_*_piece_*.stl").OrderBy(p => p).First();
+            SplitResult again = stl.RunFile(piece, dir);
+            Assert.Equal(SplitStatus.InvalidOptions, again.Status);
+            Assert.True(File.Exists(piece), "the input is not removed");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TinyModel_SaysHowItWasRead()
+    {
+        SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(ProceduralParts.Box(3, 2, 1), null, "Tiny");
+        Assert.Contains(res.Warnings, w => w.Contains("read as mm"));
     }
 
     [Fact]

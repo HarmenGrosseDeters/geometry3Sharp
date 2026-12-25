@@ -148,7 +148,18 @@ public static class Program
         }
 
         var pipeline = new PrintSplitPipeline { Options = opts };
-        SplitResult result = pipeline.RunFile(inputPath, outDir);
+        SplitResult result;
+        try
+        {
+            // Before the work: a folder that cannot be made should fail at once.
+            Directory.CreateDirectory(outDir);
+            result = pipeline.RunFile(inputPath, outDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Cannot write to --out: {ex.Message}");
+            return 2;
+        }
 
         Console.WriteLine($"Status:  {result.Status}");
         Console.WriteLine($"Message: {result.Message}");

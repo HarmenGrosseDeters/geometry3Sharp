@@ -550,7 +550,8 @@ public static class CutPlanner
                 if (!(far < thinWall) || !(near > onPlane))
                     continue;
                 Vector3d cross = (tri.vb - tri.va).Cross(tri.vc - tri.va);
-                if (Math.Abs(cross.Dot(u)) > 0.99 * cross.Length)
+                // Thin only if the face looks away from the plane: then the material lies between the two.
+                if (cross.Dot(u) * Math.Sign(tri.a - t) > 0.99 * cross.Length)
                     thinFaceArea += 0.5 * cross.Length;
             }
             bool leavesThinWall = thinFaceArea > thinWall * thinWall;

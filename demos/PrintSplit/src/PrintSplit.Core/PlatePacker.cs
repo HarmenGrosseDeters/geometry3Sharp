@@ -348,7 +348,11 @@ public static class PlatePacker
         double totalPlateArea = options.BuildVolume.x * options.BuildVolume.y;
 
         if (!string.IsNullOrWhiteSpace(outputDirectory))
+        {
             Directory.CreateDirectory(outputDirectory);
+            // Only now, with new plates ready to write: a run that fails leaves the earlier files alone.
+            RemoveEarlierPlates(outputDirectory);
+        }
 
         foreach (PlateBin bin in bins)
         {
@@ -414,6 +418,10 @@ public static class PlatePacker
     /// Removes the plate files of an earlier run from a folder that holds a PrintSplit report, so that the folder never
     /// holds parts of two runs. Other files stay.
     /// </summary>
+    public static bool IsPlateFileName(string name) =>
+        System.Text.RegularExpressions.Regex.IsMatch(name, @"^plate_\d{2,}(\.3mf|_piece_\d{2,}\.stl)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
     public static void RemoveEarlierPlates(string outputDirectory)
     {
         string report = Path.Combine(outputDirectory, "report.json");
@@ -421,7 +429,7 @@ public static class PlatePacker
             return;
         foreach (string path in Directory.GetFiles(outputDirectory, "plate_*"))
         {
-            if (System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path), @"^plate_\d{2,}(\.3mf|_piece_\d{2,}\.stl)$"))
+            if (IsPlateFileName(Path.GetFileName(path)))
                 File.Delete(path);
         }
     }

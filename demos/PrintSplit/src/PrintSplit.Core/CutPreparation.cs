@@ -38,7 +38,10 @@ public static class CutPreparation
                 $"Left out {specks.Count} speck(s) too small to print (largest {size:G3} mm across, {volume:G3} mm^3 in total)."));
         }
 
-        (Vector3d u0, Vector3d u1, Vector3d u2, _) = PieceOrientation.ComputeCutFrame(solid);
+        (Vector3d u0, Vector3d u1, Vector3d u2, Vector3d extents) = PieceOrientation.ComputeCutFrame(solid);
+        // The box fit is a principal axis fit and can lie some degrees off the faces; a cut would then slice them.
+        if (TryFaceFrame(solid, extents.x * extents.y * extents.z, out Vector3d f0, out Vector3d f1, out Vector3d f2))
+            (u0, u1, u2) = (f0, f1, f2);
         // A frame of coordinate axes would only rename the axes: keep the file's then.
         if (IsAxis(u0) && IsAxis(u1) && IsAxis(u2))
             return new PreparedSolid(solid, CutFrame.File, specks, warnings);
@@ -98,4 +101,67 @@ public static class CutPreparation
     }
 
     static bool IsAxis(Vector3d u) => u.MaxAbs >= 1 - 1e-12;
+
+    /// <summary>
+    /// The frame of the model's own flat faces: the normal with the most area and the largest one square to it. Taken
+    /// when faces along its axes make up a fifth of the surface and its box is at most 5 % larger than the fitted one.
+    /// </summary>
+    static bool TryFaceFrame(DMesh3 mesh, double fittedVolume, out Vector3d u0, out Vector3d u1, out Vector3d u2)
+    {
+        u0 = u1 = u2 = Vector3d.Zero;
+        // Summed area vectors of triangles by direction, either sign.
+        var directions = new Dictionary<(int, int, int), Vector3d>();
+        double total = 0;
+        foreach (int tid in mesh.TriangleIndices())
+        {
+            Index3i t = mesh.GetTriangle(tid);
+            Vector3d a = mesh.GetVertex(t.a);
+            Vector3d n = (mesh.GetVertex(t.b) - a).Cross(mesh.GetVertex(t.c) - a);
+            double length = n.Length;
+            if (!(length > 0))
+                continue;
+            total += length;
+            Vector3d d = n / length;
+            if (d.x + 1e-3 * d.y + 1e-6 * d.z < 0)
+            {
+                d = -d;
+                n = -n;
+            }
+            var key = ((int)Math.Round(500 * d.x), (int)Math.Round(500 * d.y), (int)Math.Round(500 * d.z));
+            directions[key] = directions.TryGetValue(key, out Vector3d sum) ? sum + n : n;
+        }
+        if (directions.Count == 0)
+            return false;
+
+        var largest = directions.OrderByDescending(p => p.Value.LengthSquared).ThenBy(p => p.Key).Select(p => p.Value).ToList();
+        Vector3d first = largest[0].Normalized;
+        Vector3d second = largest.Select(v => v.Normalized).FirstOrDefault(v => Math.Abs(v.Dot(first)) < 0.02);
+        if (second == Vector3d.Zero)
+            return false;
+        second = (second - second.Dot(first) * first).Normalized;
+        Vector3d third = first.Cross(second).Normalized;
+        Vector3d[] axes = [first, second, third];
+
+        double aligned = largest.Where(v => axes.Any(x => Math.Abs(v.Normalized.Dot(x)) > 0.99996)).Sum(v => v.Length);
+        if (!(aligned >= 0.2 * total))
+            return false;
+
+        double[] extent = axes.Select(x => mesh.VertexIndices().Max(v => mesh.GetVertex(v).Dot(x)) - mesh.VertexIndices().Min(v => mesh.GetVertex(v).Dot(x))).ToArray();
+        if (!(extent[0] * extent[1] * extent[2] <= 1.05 * fittedVolume))
+            return false;
+
+        // Longest first, each axis pointing to its positive side, right-handed.
+        int[] order = [.. Enumerable.Range(0, 3).OrderByDescending(i => extent[i])];
+        u0 = Positive(axes[order[0]]);
+        u1 = Positive(axes[order[1]]);
+        u2 = u0.Cross(u1).Normalized;
+        return true;
+
+        static Vector3d Positive(Vector3d v)
+        {
+            double main = Math.Abs(v.x) >= Math.Abs(v.y) && Math.Abs(v.x) >= Math.Abs(v.z) ? v.x
+                : Math.Abs(v.y) >= Math.Abs(v.z) ? v.y : v.z;
+            return main < 0 ? -v : v;
+        }
+    }
 }
