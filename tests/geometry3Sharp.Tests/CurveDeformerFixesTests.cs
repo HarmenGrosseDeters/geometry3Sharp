@@ -281,6 +281,32 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary> The same for LaplacianMeshDeformer: changed after a solve, the switch does not change the result. </summary>
+        [Fact]
+        public void LaplacianMesh_NormalEquations_CountAtInitialize()
+        {
+            foreach (bool normal in new[] { true, false }) {
+                var results = new List<Vector3d[]>();
+                foreach (bool change in new[] { false, true }) {
+                    var mesh = new DMesh3();
+                    foreach (Vector3d v in new[] { V(0, 0), V(1, 0), V(1, 1), V(0, 1) })
+                        mesh.AppendVertex(v);
+                    mesh.AppendTriangle(0, 1, 2);
+                    mesh.AppendTriangle(0, 2, 3);
+                    var d = new LaplacianMeshDeformer(mesh) { UseSoftConstraintNormalEquations = normal };
+                    var r = new Vector3d[4];
+                    d.SetConstraint(0, V(0, 0), 3);
+                    Assert.True(d.Solve(r));
+                    d.UseSoftConstraintNormalEquations = normal ^ change;
+                    d.SetConstraint(2, V(3, 1, 2), 3);
+                    Assert.True(d.Solve(r));
+                    results.Add(r);
+                }
+                Assert.Equal(results[0], results[1]);
+                Assert.InRange(results[0][2].z, 0.5, 1.99);
+            }
+        }
+
         // ---- similarities ------------------------------------------------------------------------------------------------------
 
         [Theory]
