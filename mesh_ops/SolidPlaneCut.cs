@@ -477,7 +477,7 @@ namespace gs
                 return null;
             }
             // (compute() has read Mesh already, and the checks below compare with it)
-            var op = new SolidBooleanPipeline(Mesh, box, ExactMeshBoolean.Operations.Intersection) { DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.Report };
+            var op = new SolidBooleanPipeline(Mesh, box, ExactMeshBoolean.Operations.Intersection) { DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.Report, RepairOnRefusal = false };
             if (CutGroupID >= 0) {
                 op.PreserveTriangleGroups = true;
                 op.GroupOffsets = new int[] { 0, CutGroupID };

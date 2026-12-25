@@ -617,14 +617,14 @@ namespace geometry3Sharp.Tests
             meshes[flipIndex].ReverseOrientation();
 
             var refused = new SolidBooleanPipeline(meshes, U) {
-                BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched
+                RepairOnRefusal = false, BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched
             };
             Assert.False(refused.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, refused.Status);
             Assert.True(refused.Report.InsideOutCells > 0);
 
             var allowed = new SolidBooleanPipeline(meshes, U) {
-                BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched,
+                RepairOnRefusal = false, BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched,
                 AllowInsideOutInputs = true
             };
             Assert.True(allowed.Compute(), allowed.Error);

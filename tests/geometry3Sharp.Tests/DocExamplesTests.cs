@@ -1074,7 +1074,7 @@ namespace geometry3Sharp.Tests
             // a failed run says why and has no kind
             DMesh3 open = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0, 0), new Vector3d(0.5, 0.5, 0.5)) }.Generate().MakeDMesh();
             open.RemoveTriangle(0);
-            var failing = new SolidBooleanPipeline(a, open, ExactMeshBoolean.Operations.Union);
+            var failing = new SolidBooleanPipeline(a, open, ExactMeshBoolean.Operations.Union) { RepairOnRefusal = false };
             Assert.StartsWith("OpenInput: ", SolidBooleanPipelineExample.ReadTheResultKind(failing));
             Assert.Equal(SolidBooleanResultKind.None, failing.Report.ResultKind);
         }

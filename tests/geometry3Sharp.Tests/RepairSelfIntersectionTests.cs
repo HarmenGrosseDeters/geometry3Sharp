@@ -95,7 +95,7 @@ namespace geometry3Sharp.Tests
         static SolidBooleanPipeline Run(List<DMesh3> parts, SolidBooleanPipeline.InputRepairModes repair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust,
             ExactMeshBoolean.OrientationModes orientation = Nesting)
         {
-            var p = new SolidBooleanPipeline(parts, D) { Orientation = orientation, InputRepair = repair };
+            var p = new SolidBooleanPipeline(parts, D) { RepairOnRefusal = false, Orientation = orientation, InputRepair = repair };
             p.Compute();
             return p;
         }

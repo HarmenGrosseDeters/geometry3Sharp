@@ -138,7 +138,7 @@ namespace geometry3Sharp.Tests
             int tools = tool.TriangleCount;
             MeshTransforms.Scale(tool, 2 / 3.0);
             MeshTransforms.Translate(tool, (.5 / Math.Sqrt(3) + gap) * new Vector3d(1, 1, 1));
-            var p = new SolidBooleanPipeline(WithAFlip(Sphere(8, 0)), tool, Ops.Intersection) { RepairOnRefusal = true,
+            var p = new SolidBooleanPipeline(WithAFlip(Sphere(8, 0)), tool, Ops.Intersection) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false,
                 RobustRepairSetupForTests = r => { r.PassThroughCleanParts = false; r.MinVolumeIoU = 0; if (r.Mesh.TriangleCount != tools) r.RepairF = m => right ? Sphere(8, 0) : Box(-.1, -.1, -.1, .1, .1, .1); } };
             Assert.True(p.Compute(), p.Error);
             Assert.Equal(0, p.Result.TriangleCount);
@@ -214,7 +214,7 @@ namespace geometry3Sharp.Tests
             DMesh3 far = Box(100, 0, 0, 101, 1, 1);
             Check c = Run(m, far, Ops.Difference, big);
             Assert.InRange(c.Share, 0.8 * share, 1.2 * share);
-            var p1 = new SolidBooleanPipeline(m, far, Ops.Difference) { RepairOnRefusal = true,
+            var p1 = new SolidBooleanPipeline(m, far, Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false,
                 RobustRepairSetupForTests = r => { r.PassThroughCleanParts = false; r.MinVolumeIoU = 0; if (r.Mesh.TriangleCount > 12) r.RepairF = x => new DMesh3(big); } };
             Assert.True(p1.Compute(), p1.Error);
             Assert.True(p1.Report.RepairVolumeNotConfirmed);
@@ -340,7 +340,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 body = Box(-.5, -.5, -.5, .5, .5, .5), full = Join(body, Sphere(32, 2));
             full.RemoveTriangle(0);
-            var p = new SolidBooleanPipeline(Soup(full), Box(-.2, -.2, .5, .2, .2, 1.5), Ops.Union) { RepairOnRefusal = true,
+            var p = new SolidBooleanPipeline(Soup(full), Box(-.2, -.2, .5, .2, .2, 1.5), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false,
                 RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount > 12) { r.RepairF = m => new DMesh3(body); r.MinVolumeIoU = 0; r.PassThroughCleanParts = false; } } };
             Assert.True(p.Compute(), p.Error);
             Assert.True(p.Report.RepairVolumeNotConfirmed);
@@ -492,7 +492,7 @@ namespace geometry3Sharp.Tests
                         given.ReverseTriOrientation(t);
                 given.RemoveTriangle(ball.TriangleIndices().OrderBy(t => ball.GetTriCentroid(t).z).First());
                 int nt = given.TriangleCount;
-                var p = new SolidBooleanPipeline(given, Box(20, 0, 0, 21, 1, 1), Ops.Union) { RepairOnRefusal = true, RobustRepairSetupForTests = r => {
+                var p = new SolidBooleanPipeline(given, Box(20, 0, 0, 21, 1, 1), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RobustRepairSetupForTests = r => {
                     r.MinVolumeIoU = 0;
                     if (r.Mesh.TriangleCount == nt)
                         r.RepairF = m => new DMesh3(ball);
@@ -580,7 +580,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 lost = Exact(Workpiece(), Box(-1, -1, -1, 0.5, 1, 0.5), Ops.Difference);
             var p = new SolidBooleanPipeline(WithoutTriangle(Workpiece()), Box(0, 0, 0, 1, 1, 0.5), op) {
-                RepairOnRefusal = true, RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 11) { r.RepairF = m => new DMesh3(lost); r.PassThroughCleanParts = false; } }
+                RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 11) { r.RepairF = m => new DMesh3(lost); r.PassThroughCleanParts = false; } }
             };
             // (Union: the tool fills the corner again)
             Assert.True(p.Compute(), p.Error);
@@ -593,7 +593,7 @@ namespace geometry3Sharp.Tests
         public void Pipeline_ACancelDuringTheCheck_KeepsTheResult_Marked()
         {
             var cancel = new CancellationTokenSource();
-            var p = new SolidBooleanPipeline(Workpiece(), WithoutTriangle(Tool()), Ops.Union) { RepairOnRefusal = true, Cancellation = cancel.Token, BeforeResultCheckForTests = cancel.Cancel };
+            var p = new SolidBooleanPipeline(Workpiece(), WithoutTriangle(Tool()), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, Cancellation = cancel.Token, BeforeResultCheckForTests = cancel.Cancel };
             Assert.True(p.Compute(), p.Error);
             Assert.True(double.IsNaN(p.Report.RepairResultError));
             Assert.True(p.Report.RepairVolumeNotConfirmed);
@@ -604,14 +604,14 @@ namespace geometry3Sharp.Tests
         public void Pipeline_DoesNotMarkAChangeThatTheResultDoesNotHave()
         {
             var p = new SolidBooleanPipeline(Workpiece(), WithoutTriangle(Tool()), Ops.Difference) {
-                RepairOnRefusal = true, RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 11) { r.RepairF = m => Box(1, 1, 2, 3, 3, 5); r.MinVolumeIoU = 0; r.PassThroughCleanParts = false; } }
+                RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 11) { r.RepairF = m => Box(1, 1, 2, 3, 3, 5); r.MinVolumeIoU = 0; r.PassThroughCleanParts = false; } }
             };
             Assert.True(p.Compute(), p.Error);
             Assert.InRange(p.Report.RepairedInputs[0].VolumeIoU, 0.7, 0.8);
             Assert.Equal(0.0, p.Report.RepairResultError);
             Assert.False(p.Report.RepairVolumeNotConfirmed);
             // no repair, no number
-            p = new SolidBooleanPipeline(Workpiece(), Tool(), Ops.Difference) { RepairOnRefusal = true };
+            p = new SolidBooleanPipeline(Workpiece(), Tool(), Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
             Assert.True(p.Compute());
             Assert.True(double.IsNaN(p.Report.RepairResultError));
         }

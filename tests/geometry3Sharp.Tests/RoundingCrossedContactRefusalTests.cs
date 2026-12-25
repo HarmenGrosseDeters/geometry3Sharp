@@ -105,14 +105,14 @@ namespace geometry3Sharp.Tests
             Assert.False(far.RoundingClean);
 
             // (its Grid step answers; without its steps it refuses, and says why)
-            var pipeline = new SolidBooleanPipeline(new DMesh3(a), new DMesh3(b), op);
+            var pipeline = new SolidBooleanPipeline(new DMesh3(a), new DMesh3(b), op) { RepairOnRefusal = false };
             Assert.True(pipeline.Compute(), pipeline.Error);
             Assert.Equal(0, ContactEdgeOrder.WrongEdges(pipeline.Result));
             var exact = new ExactMeshBoolean(new DMesh3(a), new DMesh3(b), op) { SafeRounding = false };
             Assert.True(exact.Compute());
             double volume = BooleanOracle.Volume(exact.Result);
             Assert.InRange(BooleanOracle.Volume(pipeline.Result), volume * (1 - 1e-4), volume * (1 + 1e-4));
-            var bare = new SolidBooleanPipeline(new DMesh3(a), new DMesh3(b), op) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
+            var bare = new SolidBooleanPipeline(new DMesh3(a), new DMesh3(b), op) { RepairOnRefusal = false, AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
             Assert.False(bare.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, bare.BooleanStatus);
         }

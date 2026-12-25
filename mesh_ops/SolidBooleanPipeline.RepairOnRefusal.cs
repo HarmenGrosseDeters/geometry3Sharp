@@ -9,8 +9,10 @@ namespace gs
     public partial class SolidBooleanPipeline
     {
         /// <summary>
-        /// Opt-in for inputs that are meant to be solids but may be defective (holes, self-intersections, flipped or duplicated triangles). The run is the
-        /// one without the option, and its result is returned bit for bit where it has one that is a clean solid or has only contacts. Only a run that refuses for a reason that a repair can answer
+        /// On by default, for inputs that are meant to be solids but may be defective (holes, self-intersections, flipped or duplicated triangles). false: a refusal stays a refusal, no input is repaired or turned
+        /// (InputRepair still does what it says; AutomaticSteps = None does not switch this off). With it the run is the
+        /// one without the option, and its result is returned bit for bit where it has one that is a clean solid or has only contacts.
+        /// The defaults repair exactly and refuse what the check of the result cannot confirm (RepairOnRefusalNewSurface, RepairOnRefusalRefuseNotConfirmed; owner decision 2026-12-25). Only a run that refuses for a reason that a repair can answer
         /// (OpenInput, InconsistentOrientation, InsideOutInput, or BooleanFailed with RoundingNotClean or with an open first input under a sheet) is done once more
         /// with every solid input repaired by MeshRobustRepair on a copy. If a repair refuses, if no repair changes an input, or if that run fails too, the inputs as given are run
         /// a last time (step Residue, only after RoundingNotClean), and then the first refusal is the result. The step RepairOnRefusal of Report.Route says why it was taken and how it ended, Report.RepairedInputs which stage of the
@@ -27,7 +29,7 @@ namespace gs
         /// the repaired first input; between them it stays that too, but if that run is refused as well, it is closed into a solid and the result is always marked
         /// (SolidBooleanInputRepair.ClosedSurface, Report.RepairVolumeNotConfirmed). Give a cutting surface the role Sheet
         /// </summary>
-        public bool RepairOnRefusal = false;
+        public bool RepairOnRefusal = true;
 
         /// <summary>
         /// RepairOnRefusal: an open tool of a Difference whose OpenShare is above this is taken as a cutting surface and never closed.
@@ -82,19 +84,19 @@ namespace gs
         }
 
         /// <summary>
-        /// RepairOnRefusal: may the repair make a new surface (MeshRobustRepair.NewSurfaceFallback: Solidify, AlphaWrap) where its exact stages give no clean solid? Default true. A new surface closes
+        /// RepairOnRefusal: may the repair make a new surface (MeshRobustRepair.NewSurfaceFallback: Solidify, AlphaWrap) where its exact stages give no clean solid? Default false. A new surface closes
         /// openings by a guess: on 210 pairs of web models it gave 24 of the 27 wrong results and most of the runs above 20 s, but only 12 of the 239 right ones without a mark (#1786).
-        /// With false such an input is refused, and the first refusal is the result
+        /// Without it (the default) such an input is refused, and the first refusal is the result
         /// </summary>
-        public bool RepairOnRefusalNewSurface = true;
+        public bool RepairOnRefusalNewSurface = false;
 
         /// <summary>
         /// RepairOnRefusal: refuse a result of the repair that would be marked with Report.RepairVolumeNotConfirmed, so that every result with repaired copies is one that the check against the inputs as given
-        /// confirms. An input that is open by more than RepairOnRefusalMarkOpenShare is not repaired at all. The first refusal is the result then, Report.RepairResultRefused is set, and the step RepairOnRefusal of the route says what was not confirmed. Default false: such a result is returned, marked.
+        /// confirms. An input that is open by more than RepairOnRefusalMarkOpenShare is not repaired at all. The first refusal is the result then, Report.RepairResultRefused is set, and the step RepairOnRefusal of the route says what was not confirmed. Default true; false: such a result is returned, marked.
         /// A refused result is in Report.UnconfirmedResult
         /// A result without a repair is not refused, also where it has a mark of its own (DoubledPartsMode, turned parts, LeftOutParts), except one of the step Residue that lost a tiny part of an input
         /// </summary>
-        public bool RepairOnRefusalRefuseNotConfirmed = false;
+        public bool RepairOnRefusalRefuseNotConfirmed = true;
 
         // how the inputs of the running Compute() were read (computeRoute)
         List<SolidBooleanDoubledInput> readDoubled = new List<SolidBooleanDoubledInput>();
