@@ -140,6 +140,7 @@ namespace geometry3Sharp.Tests
         [InlineData("wood  red", "wood blue ", "wood red\t", "wood  blue")]            // blanks between and behind the words
         [InlineData("Wood Red", "wood blue", "wood red", "WOOD BLUE")]                  // another case
         [InlineData("Material #1", "Material #2", "Material #1", "Material #2")]
+        [InlineData("Material #1", "Material #2", "MATERIAL #1", "MATERIAL #2")]
         [InlineData("wood_red # first", "wood_blue", "wood_red", "wood_blue # second")] // a comment behind the name
         public void Read_MaterialNamesOfSeveralWords_StayApart(string def1, string def2, string use1, string use2)
         {
