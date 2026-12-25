@@ -117,10 +117,21 @@ namespace g3
             return p;
         }
 
-        // (a vertex of no known exact point that shares its position stays: which of the others are its copies is not known)
+        // (a point stays where one of the vertices at its position has no known exact point: that one could be a copy of it)
         bool sample_movable(int v)
         {
-            return samplePoints ? hard_fixed(v) == false && (PointIdF == null || PointIdF(v) >= 0 || atPosition[key(Mesh.GetVertex(v))].Count == 1) : conflict_movable(v);
+            return samplePoints ? hard_fixed(v) == false && known_point(v) : conflict_movable(v);
+        }
+
+        bool known_point(int v)
+        {
+            if (PointIdF == null || atPosition == null)
+                return true;
+            List<int> at = atPosition[key(Mesh.GetVertex(v))];
+            foreach (int u in at)
+                if (at.Count > 1 && PointIdF(u) < 0 && Mesh.GetVtxEdgeCount(u) > 0)
+                    return false;
+            return true;
         }
 
         // (samplePoints) the contact edges of closed parts at each triangle, and those that are crossed now: a proposal may leave no more of them (section 9.3; in an

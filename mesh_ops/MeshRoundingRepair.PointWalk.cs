@@ -184,7 +184,7 @@ namespace g3
                 }
                 // (the first step sizes of the walks: the ball of the point over 2^1, 2^6, 2^12, 2^22, then any up to 2^28)
                 int size = 4 * (restart % 5 == 0 ? 1 : restart % 5 == 1 ? 6 : restart % 5 == 2 ? 12 : restart % 5 == 3 ? 22 : sample_next(29)), refused = 0;
-                if (restart >= 5) {
+                if (restart >= 5 && walk_count > 0) {
                     // a kick: all corners of a few defects at once, by any size
                     walk_clear_step();
                     int by = 4 * sample_next(29);
@@ -193,7 +193,8 @@ namespace g3
                         foreach (int c in walkCorners.ToArray())
                             walk_add(c, by);
                     }
-                    walk_step(4);
+                    if (walk_step(4) && walk_count == 0 && walk_commit())
+                        return true;
                 }
                 for (int step = 0; step < PointWalkRestart && pairTests < samplePairTestsEnd && walk_count > 0; ++step) {
                     ExactPairTests++;       // (a step that tests no pair counts too)
@@ -224,8 +225,13 @@ namespace g3
                                 bestAt[u] = sampleAt[u];
                         step = 0;
                     }
-                    if (walk_count == 0 && walk_commit())
-                        return true;
+                    if (walk_count == 0) {
+                        if (walk_commit())
+                            return true;
+                        // (a state without defects that the last checks refuse: no walk starts from it)
+                        bestAt.Clear();
+                        best = start;
+                    }
                 }
             }
             // no walk removed all of them: the state with the fewest, if no kind has grown
