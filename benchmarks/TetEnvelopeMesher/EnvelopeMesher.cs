@@ -12,7 +12,9 @@ namespace TetEnvelopeMesher
     {
         /// <summary> of the diagonal: how far the border of the tets may be from the input, and the edge length aimed at </summary>
         public double Tolerance = 1e-3, EdgeLength = 0.05;
-        public bool Simplify = true, Improve = true, Diagnose = false;
+        public bool Simplify = true, Improve = true, Diagnose = false, KeepThin = true;
+        /// <summary> points on the rims of thin walls that the result does not come near (after Compute) </summary>
+        public int LostThin { get; private set; }
         public Action<string> Log = _ => { };
         /// <summary> the simplified surface that was inserted, in the frame of the input (after Compute) </summary>
         public DMesh3 Inserted { get; private set; }
@@ -22,9 +24,23 @@ namespace TetEnvelopeMesher
         readonly Stopwatch clock = new Stopwatch(); double last;        // (for the log only)
         void step(string s) { double now = clock.Elapsed.TotalSeconds; Log($"  {now - last,7:F2} s  {s}"); last = now; }
 
+        /// <summary> tries it once more with half the tolerance if the first result is refused for its shape (thin walls: a deviation far below the tolerance is already a large part of their volume) </summary>
+        public bool Retry = true;
         public TetMesh3 Compute(DMesh3 given)
         {
-            clock.Restart(); last = 0;
+            clock.Restart(); last = 0; tolerance = Tolerance; TetMesh3 r = compute(given); UsedTolerance = tolerance;
+            if (!Retry || !shapeRefused) return r;
+            string first = Refused; int rounds = Rounds; tolerance = Tolerance / 2; TetMesh3 finer = compute(given); Rounds += rounds;
+            if (Refused == null) { UsedTolerance = tolerance; return finer; }
+            Refused = first; return r;
+        }
+        /// <summary> the tolerance of the result (after Compute) </summary>
+        public double UsedTolerance { get; private set; }
+        double tolerance; bool shapeRefused;
+
+        TetMesh3 compute(DMesh3 given)
+        {
+            shapeRefused = false; Refused = null; Rounds = 0; LostThin = 0;
             prepare(given);
             step($"input {input.TriangleCount} triangles, surface {S.TriangleCount} after its long edges were halved");
             int[] sv = background();
@@ -36,9 +52,10 @@ namespace TetEnvelopeMesher
             NeverInserted = ins.NeverInserted.Count;
             int tracked = ins.DropFins();
             step($"inserted {ins.Inserted}, cuts moved for {ins.Moved}, refused at first {ins.Refused}, never {NeverInserted}, degenerate {ins.Degenerate}; edge splits {ins.EdgeSplits}, at rims {ins.RimSplits}; {M.Count} tets, {tracked} covering faces");
-            label();
+            label(); volume("labelled");
             if (Improve) improve();
-            return extract();
+            TetMesh3 result = extract(); if (Improve) { Refused = why_not(result, given); step(Refused == null ? "accepted" : "refused: " + Refused); }
+            return result;
         }
 
         void prepare(DMesh3 given)
@@ -50,7 +67,7 @@ namespace TetEnvelopeMesher
             foreach (int v in m.VertexIndices()) m.SetVertex(v, scaled(m.GetVertex(v), -exponent));
             new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply();
             input = new DMesh3(m, true);
-            diagonal = input.GetBounds().DiagonalLength; eps = Tolerance * diagonal;
+            diagonal = input.GetBounds().DiagonalLength; eps = tolerance * diagonal;
             S = input;
             if (Simplify) {
                 var s = new DMesh3(input, true);
@@ -148,7 +165,7 @@ namespace TetEnvelopeMesher
                 if (!M.Alive(t)) return;
                 Vector3d c = M.Centroid(t);
                 if (tree.FindNearestTriangle(c, out _, sure) != DMesh3.InvalidID) return;
-                known[t] = true; M.Label[t] = (byte)(tree.FastWindingNumber(c) > 0.5 ? 1 : 0);
+                known[t] = true; M.Label[t] = (byte)(Math.Abs(tree.FastWindingNumber(c)) > 0.5 ? 1 : 0);      // (parts inside out too, as the library reads them)
             });
             for (int t = 0; t < M.NT; ++t) if (known[t]) push(t); else if (M.Alive(t)) slivers++;
             while (queue.TryDequeue(out int face, out var key)) {
@@ -173,12 +190,63 @@ namespace TetEnvelopeMesher
             step($"slivers at the surface {slivers}; border faces that nothing covers {gaps}, together {gapArea / (eps * eps):G3} eps^2, largest {widest / (eps * eps):G3}");
         }
 
+        // where the input is open the border crosses the opening, away from the input: every step there would leave the envelope and the tets stayed as they came (an open box: 0.1 degrees). These border
+        // faces as they are now count as input in the improvement
+        DMesh3 with_covers_of_openings()
+        {
+            if (!input.EdgeIndices().Any(e => input.IsBoundaryEdge(e))) return input;
+            var bounds = new TriangleDeviationBounds(input) { PatchBound = true }; var tree = new DMeshAABBTree3(input, true); DMesh3 all = null; var map = new Dictionary<int, int>(); int n = 0;
+            int id(int v) { if (!map.TryGetValue(v, out int m)) map[v] = m = all.AppendVertex(M.P[v]); return m; }
+            for (int t = 0; t < M.NT; ++t) if (M.Alive(t) && M.Label[t] == 1) for (int f = 0; f < 4; ++f) {
+                int nb = M.Neighbour(t, f); if (nb >= 0 && M.Label[nb] == 1) continue;
+                int a = M.V[4 * t + TetComplex.F[3 * f]], b = M.V[4 * t + TetComplex.F[3 * f + 1]], c = M.V[4 * t + TetComplex.F[3 * f + 2]];
+                if (M.Tag[4 * t + f] != 0 || bounds.IsWithin(tree, M.P[a], M.P[b], M.P[c], eps)) continue;
+                all = all ?? new DMesh3(input, true); if (all.AppendTriangle(id(a), id(b), id(c)) < 0) { var x = all.AppendVertex(M.P[a]); all.AppendTriangle(x, all.AppendVertex(M.P[b]), all.AppendVertex(M.P[c])); } n++;
+            }
+            if (n > 0) step($"border faces across openings of the input: {n}");
+            return all ?? input;
+        }
+
+        void volume(string when) { double v = 0; for (int t = 0; t < M.NT; ++t) if (M.Alive(t) && M.Label[t] == 1) v += M.Vol6(t) / 6; step($"volume {when}: {v / TetMeshFidelity.SignedVolume(input):F5} of the input's, simplified surface {TetMeshFidelity.SignedVolume(Plain) / TetMeshFidelity.SignedVolume(input):F5}"); }
+
         void improve()
         {
-            var imp = new Improver(M, input, eps, EdgeLength * diagonal) { Log = Log }; int cured = imp.Repair(0.2 * eps); if (cured > 0) step($"places where the border was not a surface: {cured}"); imp.Run(); Rounds = imp.Rounds;
+            var imp = new Improver(M, with_covers_of_openings(), eps, EdgeLength * diagonal) { Log = Log }; if (KeepThin) { imp.Guard = new ThinGuard(M, input, new DMeshAABBTree3(input, true), eps); step($"points on rims of thin walls and gaps: {imp.Guard.Count}"); }
+            int cured = imp.Repair(0.2 * eps); if (cured > 0) step($"places where the border was not a surface: {cured}"); if (KeepThin) step($"thin places at the start: farthest {imp.Guard.Farthest / eps:F2} of the envelope, lost {imp.Guard.Lost}"); volume("repaired"); imp.Run(); Rounds = imp.Rounds; volume("improved");
+            if (KeepThin) { long refused = imp.Guard.Refused; imp.Guard.Attach(3 * eps); LostThin = imp.Guard.Lost; step($"thin places at the end: farthest {imp.Guard.Farthest / eps:F2} of the envelope, lost {LostThin}, steps refused {refused}"); }
             step($"improved in {imp.Rounds} rounds");
         }
         public int Rounds { get; private set; }
+
+        /// <summary> why the result is no tet mesh of the input; null if it is one (after Compute with Improve). A caller must not use a refused result </summary>
+        public string Refused { get; private set; }
+        // how far the input surface is from the border of the result, without the places that are buried in the solid
+        double lost_distance(TetMesh3 r)
+        {
+            var border = new DMeshAABBTree3(r.ToSurfaceMesh(), true); var own = new DMeshAABBTree3(input, true); own.FastWindingNumber(Vector3d.Zero); double most = 0;
+            foreach (int t in S.TriangleIndices()) {        // (no edge is longer than EdgeLength)
+                Vector3d p = S.GetTriCentroid(t), x = scaled(p, exponent), n = 0.05 * eps * S.GetTriNormal(t); int near = border.FindNearestTriangle(x, out double d2); double d = Math.ScaleB(Math.Sqrt(d2), -exponent);
+                if (d > most && !(Math.Abs(own.FastWindingNumber(p + n)) >= 0.5 && Math.Abs(own.FastWindingNumber(p - n)) >= 0.5)) most = d;
+            }
+            return most;
+        }
+        // the library's own checks (MeshTetrahedralization), and what only this method can know
+        string why_not(TetMesh3 r, DMesh3 given)
+        {
+            if (r.Tets.Count == 0) return "the input encloses no volume";
+            string invalid = TetMeshQuality.NotValidReason(r); if (invalid != null) return "not valid: " + invalid;
+            var why = new List<string>(); TetQualityStatistics q = TetMeshQuality.Measure(r);
+            if (!(q.MinDihedral.Worst >= 1) || !(q.MinDihedral.Worst1Percent >= 5)) why.Add($"flat tets: smallest angle {q.MinDihedral.Worst:F2}, 1st percentile {q.MinDihedral.Worst1Percent:F2} degrees");
+            double far = lost_distance(r); if (far > 0.02 * diagonal) why.Add($"a part of the input is {100 * far / diagonal:F1} % of the diagonal away from the result: lost, or a sheet that encloses nothing");
+            int flat = why.Count;       // (what comes now is about the shape: a smaller tolerance may cure it)
+            if (LostThin > 0) why.Add($"the rim of a thin wall or gap lost at {LostThin} places");
+            var solid = new DMesh3(given, true); new MergeCoincidentEdges(solid) { MergeDistance = 0 }.Apply(); solid = new DMesh3(solid, true);
+            var shared = new TetInputStructures(); TetMeshFidelity f = TetMeshFidelity.Measure(r, solid, shared); f.Judge(r, solid, shared);
+            // (exact for a closed input, as the library does for its own tolerance option; more and more samples took a minute on 83852)
+            double off = f.VolumeError; var exact = new TetMeshFidelity(); if (solid.IsClosed() && exact.MeasureVolumesExactly(r, solid, null) && !double.IsNaN(exact.VolumeError)) off = exact.VolumeError; else if (f.VolumeInDoubt(0.05)) { f.SampleVolume(r, solid, shared, 4); off = f.VolumeError; }
+            if (!(off <= 0.05)) why.Add($"volume {100 * off:F1} % off"); if (f.Topology == TetMeshFidelity.TopologyResult.Different) why.Add("other parts or through holes than the input");
+            shapeRefused = why.Count > flat; return why.Count == 0 ? null : string.Join("; ", why);
+        }
 
         TetMesh3 extract()
         {

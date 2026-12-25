@@ -20,6 +20,9 @@ namespace TetEnvelopeMesher
         public Action<string> Log = _ => { };
         public long Splits, Collapses, Swaps, FaceSwaps, Moves, EnvelopeAsked, EnvelopeRefused; public int Rounds;
 
+        /// <summary> null: no thin walls are looked for </summary>
+        public ThinGuard Guard; bool guarded => Guard != null && Guard.Count > 0;
+
         double[] energy = new double[1024];                    // per tet, weighted
         double[] size = new double[1024];                      // per vertex, of Length
         int[] changed = new int[1024]; int round = 1;          // per vertex: the last round in which a tet at it changed
@@ -134,6 +137,11 @@ namespace TetEnvelopeMesher
                 int o = 4 * t; int a = M.V[o], b = M.V[o + 1], c = M.V[o + 2], d = M.V[o + 3];
                 if (!positive(a == u ? pv : M.P[a], b == u ? pv : M.P[b], c == u ? pv : M.P[c], d == u ? pv : M.P[d])) return false;
             }
+            bool held = false;
+            if (bu && guarded) {
+                Guard.Begin(); foreach (var (x, y) in starU) Guard.Old(u, x, y);
+                if (held = Guard.Any) { foreach (var (x, y) in starU) if (x != v && y != v) Guard.New(v, x, y); foreach (var (x, y) in starV) if (x != u && y != u) Guard.New(v, x, y); if (!Guard.Fits()) return false; }
+            }
             if (bu) foreach (var (x, y) in starU) if (x != v && y != v && !within(v, x, y)) return false;
             around.Clear(); foreach (int t in M.VT[u].Span) around.Add(t);
             foreach (int t in around) {
@@ -141,6 +149,7 @@ namespace TetEnvelopeMesher
                 remove(t);
                 if (!gone) add(a == u ? v : a, b == u ? v : b, c == u ? v : c, d == u ? v : d, label);
             }
+            if (held) Guard.Commit();
             size[v] = Math.Min(size[v], size[u]);
             Collapses++; return true;
         }
@@ -159,7 +168,10 @@ namespace TetEnvelopeMesher
                 if (!positive(a == p ? m : M.P[a], b == p ? m : M.P[b], c == p ? m : M.P[c], d == p ? m : M.P[d]) || !positive(a == q ? m : M.P[a], b == q ? m : M.P[b], c == q ? m : M.P[c], d == q ? m : M.P[d])) return -1;
                 if (M.Hull[p] && M.Hull[q]) { int i = M.IndexOf(t, p), j = M.IndexOf(t, q); for (int f = 0; f < 4; ++f) if (f != i && f != j && M.Neighbour(t, f) < 0) hull = true; }
             }
-            int w = M.AddVertex(m, hull); grow(); size[w] = Math.Min(size[p], size[q]);
+            bool held = false; if (guarded && on_border(p) && on_border(q)) { border_star(p, starU); Guard.Begin(); foreach (var (x, y) in starU) if (x == q || y == q) Guard.Old(p, x, y); held = Guard.Any; }
+            int w = M.AddVertex(m, hull); grow();
+            if (held) { foreach (var (x, y) in starU) if (x == q || y == q) { int z = x == q ? y : x; Guard.New(p, w, z); Guard.New(w, q, z); } Guard.Fits(force: true); Guard.Commit(); }      // (a point on the edge: the same surface)
+            size[w] = Math.Min(size[p], size[q]);
             foreach (int t in around) {
                 int o = 4 * t, a = M.V[o], b = M.V[o + 1], c = M.V[o + 2], d = M.V[o + 3]; byte label = M.Label[t];
                 remove(t);
@@ -195,7 +207,7 @@ namespace TetEnvelopeMesher
             int c0 = -1, c1 = -1, changes = 0;
             for (int k = 0; k < n; ++k) if (ringLab[k] != ringLab[(k + n - 1) % n]) { changes++; if (c0 < 0) c0 = k; else c1 = k; }
             if (changes > 2) return false;
-            tris.Clear();
+            tris.Clear(); bool held = false;
             if (changes == 0) {
                 if (!triangulate(p, q, r, 0, n - 1, ringLab[0], out double after) || !(after < before)) return false;
                 pick_triangles(r, 0, n - 1, ringLab[0]);
@@ -212,9 +224,11 @@ namespace TetEnvelopeMesher
                 int x = r[0], y = r[c];
                 border_star(x, starU); foreach (var (s, u) in starU) if (s == y || u == y) return false;
                 border_star(p, starU); if (starU.Count <= 3) return false; border_star(q, starU); if (starU.Count <= 3) return false;
+                if (guarded) { Guard.Begin(); Guard.Old(p, q, x); Guard.Old(p, q, y); if (held = Guard.Any) { Guard.New(p, x, y); Guard.New(q, x, y); if (!Guard.Fits()) return false; } }
                 if (!within(p, x, y) || !within(q, x, y)) return false;
             }
             foreach (var (a, b, c, _) in tris) if (!positive(M.P[p], M.P[a], M.P[b], M.P[c]) || !positive(M.P[q], M.P[a], M.P[c], M.P[b])) return false;
+            if (held) Guard.Commit();
             foreach (int t in around) remove(t);
             foreach (var (a, b, c, l) in tris) { add(p, a, b, c, l); add(q, a, c, b, l); }
             Swaps++; return true;
@@ -298,8 +312,11 @@ namespace TetEnvelopeMesher
                     int o = 4 * t, a = M.V[o], b = M.V[o + 1], c = M.V[o + 2], d = M.V[o + 3];
                     if (!positive(a == v ? x : M.P[a], b == v ? x : M.P[b], c == v ? x : M.P[c], d == v ? x : M.P[d])) { ok = false; break; }
                 }
+                bool held = false;
+                if (ok && border && guarded) { Guard.Begin(); foreach (var (y, z) in starU) Guard.Old(v, y, z); if (held = Guard.Any) { foreach (var (y, z) in starU) Guard.New(v, y, z, x, M.P[y], M.P[z]); ok = Guard.Fits(); } }
                 if (ok && border) foreach (var (y, z) in starU) if (!within(x, M.P[y], M.P[z])) { ok = false; break; }
                 if (!ok) continue;
+                if (held) Guard.Commit();
                 M.P[v] = x; foreach (int t in M.VT[v].Span) set_energy(t); touch(v);
                 Moves++; return true;
             }
@@ -403,7 +420,8 @@ namespace TetEnvelopeMesher
         /// places (edges between them are halved), then every edge that leaves the tube is cut at r. The rim of the tube crosses the old border like a cut through a surface,
         /// so the new border is a surface there.
         /// </summary>
-        public int Repair(double r)
+        public int Repair(double r) { ThinGuard g = Guard; Guard = null; int n = repair(r); Guard = g; if (guarded) Guard.Attach(3 * Eps); return n; }
+        int repair(double r)
         {
             int total = 0;
             for (int k = 0; k < 10; ++k, r *= 0.7) {
@@ -445,7 +463,7 @@ namespace TetEnvelopeMesher
         {
             collapse_pass(); swap_pass(); round++;
             double last = worst(out int bad, out int inside); Log($"    start: {M.Count} tets, {inside} inside, worst energy {last:G4}, {bad} above {TargetEnergy}");
-            int lastBad = bad;
+            int lastBad = bad, still = 0; double leastWorst = last; int leastBad = bad;
             for (Rounds = 1; Rounds <= MaxRounds; ++Rounds) {
                 split_pass(); collapse_pass(); swap_pass(); round++; smooth_pass(); round++;
                 double w = worst(out bad, out inside);
@@ -453,6 +471,8 @@ namespace TetEnvelopeMesher
                 if (w < TargetEnergy) break;
                 if (w > 0.9 * last && bad > 0.9 * lastBad) refine();
                 last = w; lastBad = bad;
+                // (thin places may need tets smaller than the smallest edge asked for: no better for 15 rounds, and closing gaps did not help either)
+                if (w < 0.95 * leastWorst || bad < 0.95 * leastBad) { still = 0; leastWorst = Math.Min(w, leastWorst); leastBad = Math.Min(bad, leastBad); } else if (++still >= 15 && Rounds > 21) break;
                 if (Rounds >= 20 && Rounds % 10 == 0) { int n = close_gaps(); if (n > 0) { Filled += n; int r = Repair(0.2 * Eps); Log($"    gaps narrower than the envelope closed: {n} tets, {r} places repaired"); } }
             }
             coarsen(); diagnose();

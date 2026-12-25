@@ -4,14 +4,26 @@ Prototype for [#2964](https://github.com/HarmenGrosseDeters/geometry3Sharp/issue
 move by at most 0.1 % of the diagonal (the *envelope*). Not part of the library.
 
 ```
-dotnet run -c Release --project benchmarks/TetEnvelopeMesher -- insertion <stl files or cube, plate, hollow, antenna> [-v] [-d]
-dotnet run -c Release --project benchmarks/TetEnvelopeMesher -- mesh <...> [-v]
+dotnet run -c Release --project benchmarks/TetEnvelopeMesher -- insertion <stl files or cube, plate, hollow, antenna, inward, one-inward, open, fin> [-v] [-d]
+dotnet run -c Release --project benchmarks/TetEnvelopeMesher -- mesh <...> [-v] [-nothin]
 dotnet run -c Release --project benchmarks/TetEnvelopeMesher -- judge <envelope | default | tolerance | tets.bin> <...>
+dotnet run -c Release --project benchmarks/TetEnvelopeMesher -- judge-faults
 ```
 
 `insertion` stops after the surface is in the mesh and the tets are labelled inside or outside. `mesh` runs the whole method and prints the independent check. `judge`
-runs one method and applies the common judge: valid tets, border without crossings, exact volume error at most 5 %, topology not different, hollow spaces kept, 1st percentile of
-the dihedral angles at least 5 degrees, no tet below 1 degree, no part of the input farther than 2 % of the diagonal away. `tets.bin` is another program's result (two
+runs one method and applies the common judge:
+
+- valid tets, border without crossings, 1st percentile of the dihedral angles at least 5 degrees, no tet below 1 degree;
+- volume error at most 5 % (exact symmetric difference for closed inputs);
+- the exact union of a closed input and the result have the same parts, hollow spaces and through holes. Shells thinner than 0.2 % or smaller than 1 % of the diagonal may be
+  there or not. Bodies stored inside out are read as bodies;
+- neither surface is farther than 2 % of the diagonal from the other. Not counted: places buried in the solid, and gaps narrower than 0.2 %. For an open input only the way from
+  the input to the result counts, because the result has to close the opening; open inputs are listed separately.
+
+`judge-faults` checks the judge itself on 15 right and 22 wrong results with known answers (added spikes, filled pockets, slits and through holes, lost or joined parts, also
+where bodies cross or the input is open). The first version of the judge accepted seven such faults (review of PR 4016). Not seen: what sticks out by less than 2 % of the diagonal.
+
+`tets.bin` is another program's result (two
 int32 counts, points as doubles, tets as int32).
 
 ## Prior art
@@ -29,13 +41,17 @@ stays in an envelope. Written from the paper; no code of the published program (
    Every new edge ends on the plane, so no table of subdivisions is needed and the mesh cannot get gaps. Touching does not count as passing through: an earlier prototype
    counted it, had to refuse triangles for it, and leaked there. Where a tet that is flat up to rounding would turn over, the cuts through it move along their
    edges by less than 0.0005 envelopes off the plane.
-4. **Labels.** Tets clearly off the surface take the side of the winding number. Slivers at the surface take the side of a neighbour, across the largest face that no
+4. **Labels.** Tets clearly off the surface take the side of the winding number (inside from 1/2 up, or from -1/2 down: bodies stored inside out). Slivers at the surface take the side of a neighbour, across the largest face that no
    triangle covers first, so that a pinhole does not let the inside leak out.
 5. **Border repair.** Where the border is not a surface (crossing parts), a tube of 0.2 envelopes around the place becomes inside.
 6. **Improvement.** Splits, collapses, swaps and Newton smoothing on the AMIPS energy until the worst tet is below 10, at most 80 rounds. Unlike the paper, every new border face
    is *certified* within the envelope (`TriangleDeviationBounds`), and the border keeps its topology. Gaps narrower than the envelope that keep tets bad are closed after 20 rounds.
-   The outside only has to exist: its energy counts a tenth and its own edges are not split.
+   This step and the border repair can so change the number of holes or parts; all others keep it. The outside only has to exist: its energy counts a tenth and its own edges are not split.
+   *Thin walls and slits* (below 0.4 % of the diagonal): there every point is close to the input, so their rims could move in without leaving the envelope (a fin 0.16 % thick lost 10 %).
+   Points on their creases are attached to border faces, and a step that would take the border away from one is refused. *Openings:* the border faces across them count as input.
 7. **Coarsen** where small edges are no longer needed.
+8. **Check.** The result is refused with a reason if it is empty or not valid, has flat tets, lost a part of the input or the rim of a thin wall, is more than 5 % off in volume, or
+   has other parts or holes. A wrong shape is tried once more with half the tolerance.
 
 No limit depends on the clock; the only parallel loop (the winding numbers) decides every tet by itself. Two runs give the same bits.
 
