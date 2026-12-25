@@ -2704,7 +2704,7 @@ namespace g3
             }
 
             // trim vertices data structures
-            vertices_refcount.trim(VertexCount);
+            vertices_refcount.TrimDense(VertexCount);
             vertices.resize(VertexCount*3);
             if (normals != null)
                 normals.resize(VertexCount * 3);
@@ -2756,7 +2756,7 @@ namespace g3
             }
 
             // trim triangles data structures
-            triangles_refcount.trim(TriangleCount);
+            triangles_refcount.TrimDense(TriangleCount);
             triangles.resize(TriangleCount*3);
             triangle_edges.resize(TriangleCount*3);
             if (triangle_groups != null)
@@ -2804,7 +2804,7 @@ namespace g3
             }
 
             // trim edge data structures
-            edges_refcount.trim(EdgeCount);
+            edges_refcount.TrimDense(EdgeCount);
             edges.resize(EdgeCount*4);
 
             updateTimeStamp(true);      // ids changed, so cached data (bounds, spatial structures) is stale
