@@ -74,6 +74,7 @@ namespace g3
 			// [RMS] if either line direction is not a normalized vector, 
 			//   results are garbage, so fail query
 			if ( segment.Direction.IsNormalized == false )  {
+				Quantity = 0;
 				Type = IntersectionType.Empty;
 				Result = IntersectionResult.InvalidQuery;
 				return false;
@@ -82,6 +83,7 @@ namespace g3
 			if (UseToleranceRoute) {
 				find_tolerant();
 			} else if (find_exact() == false) {
+				Quantity = 0;
 				Type = IntersectionType.Empty;
 				Result = IntersectionResult.InvalidQuery;
 				return false;

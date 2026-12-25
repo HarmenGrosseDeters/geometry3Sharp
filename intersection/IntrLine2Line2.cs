@@ -69,6 +69,7 @@ namespace g3
 			// [RMS] if either line direction is not a normalized vector, 
 			//   results are garbage, so fail query
 			if ( line1.Direction.IsNormalized == false || line2.Direction.IsNormalized == false )  {
+				Quantity = 0;
 				Type = IntersectionType.Empty;
 				Result = IntersectionResult.InvalidQuery;
 				return false;
@@ -76,6 +77,7 @@ namespace g3
 
 			Vector2d o1 = line1.Origin, o2 = line2.Origin;
 			if (IntrExact2d.IsFinite(o1) == false || IntrExact2d.IsFinite(o2) == false) {
+				Quantity = 0;
 				Type = IntersectionType.Empty;
 				Result = IntersectionResult.InvalidQuery;
 				return false;
@@ -94,6 +96,7 @@ namespace g3
 				s.y = IntrExact2d.QuotientScaled(IntrExact2d.AccurateCross(diff, d1), den, sc);
 				Vector2d x = o1 + s.x * d1;
 				if (IntrExact2d.IsFinite(s) == false || IntrExact2d.IsFinite(x) == false) {
+					Quantity = 0;
 					Type = IntersectionType.Empty;
 					Result = IntersectionResult.InvalidQuery;
 					return false;

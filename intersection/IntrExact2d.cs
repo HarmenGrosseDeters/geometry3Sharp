@@ -109,6 +109,16 @@ namespace g3
             return CrossingFraction(dp, dq);
         }
 
+        /// <summary>
+        /// FractionOnSegment for the line through the points c and d, from the points themselves: a direction computed from them is rounded
+        /// </summary>
+        internal static double FractionOnSegmentByPoints(Vector2d c, Vector2d d, Vector2d p, Vector2d q)
+        {
+            double sc = Math.Min(ScaleFor(c, d, p), ScaleFor(q, Vector2d.Zero, Vector2d.Zero));
+            Vector2d cs = c * sc, e = d * sc - cs;
+            return CrossingFraction(AccurateCross(e, p * sc - cs), AccurateCross(e, q * sc - cs));
+        }
+
         /// <summary> (p - o) . dir, with the points scaled by a power of two first (the difference cannot overflow), for the parameter of a point along a line </summary>
         internal static double ParameterAlong(Vector2d o, Vector2d dir, Vector2d p)
         {
@@ -290,7 +300,7 @@ namespace g3
             if (c.Crossing == false)
                 return t[c.Index];
             Vector2d p = t[c.Index], q = t[(c.Index + 1) % 3];
-            return Lerp(p, q, FractionOnSegment(line.A, line.D, p, q));
+            return Lerp(p, q, line.ByPoints ? FractionOnSegmentByPoints(line.A, line.B, p, q) : FractionOnSegment(line.A, line.D, p, q));
         }
     }
 }

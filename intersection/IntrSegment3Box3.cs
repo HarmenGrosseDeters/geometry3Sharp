@@ -64,6 +64,7 @@ namespace g3
 			// [RMS] if either line direction is not a normalized vector, 
 			//   results are garbage, so fail query
 			if ( segment.Direction.IsNormalized == false )  {
+				Quantity = 0;
 				Type = IntersectionType.Empty;
 				Result = IntersectionResult.InvalidQuery;
 				return false;
@@ -74,6 +75,7 @@ namespace g3
 			IntrExactBox3.BoxSpec spec = IntrExactBox3.BoxSpec.Of(ref box, 0);
 			IntrExactBox3.Hit hit;
 			if (IntrExactBox3.Find(ref spec, ref p0, ref p0, ref p1, true, 0, true, 1, solid, out hit) == false) {
+				Quantity = 0;
 				Type = IntersectionType.Empty;
 				Result = IntersectionResult.InvalidQuery;
 				return false;

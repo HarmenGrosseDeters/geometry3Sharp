@@ -94,6 +94,12 @@ namespace g3
                 double rayt, segt;
                 double dSqr = DistRay3Segment3.SquaredDistance(ref ray, ref seg, out rayt, out segt);
                 if ( dSqr < segRadius*segRadius) {
+                    // along a parallel segment every point is as close: the first one, not the one the distance query picked
+                    if (ray.Direction.Cross(seg.Direction).LengthSquared <= 1e-20) {
+                        double t0 = (seg.P0 - ray.Origin).Dot(ray.Direction), t1 = (seg.P1 - ray.Origin).Dot(ray.Direction);
+                        if (Math.Max(t0, t1) >= 0)
+                            rayt = Math.Max(0, Math.Min(t0, t1));
+                    }
                     if (rayt < minRayT) {
                         minRayT = rayt;
                         nNearSegment = i;
@@ -133,7 +139,7 @@ namespace g3
                 }
             } else {
                 for (int iter = 0; iter < nIterations; ++iter) {
-                    for (int i = iStart; i <= iEnd; ++i) {
+                    for (int i = iStart; i < iEnd; ++i) {
                         if (i == 0 || i >= N - 1)
                             continue;
                         Vector3d prev = vertices[i - 1], next = vertices[i + 1];
@@ -213,7 +219,7 @@ namespace g3
         public bool Closed { get; set; }
 
         public int VertexCount { get { return (VertexList == null) ? 0 : VertexList.Count; } }
-        public int SegmentCount { get { return Closed ? VertexCount : VertexCount - 1; } }
+        public int SegmentCount { get { return Closed ? VertexCount : Math.Max(0, VertexCount - 1); } }
 
         public Vector3d GetVertex(int i) { return VertexList[i]; }
         public Segment3d GetSegment(int iSegment) {
