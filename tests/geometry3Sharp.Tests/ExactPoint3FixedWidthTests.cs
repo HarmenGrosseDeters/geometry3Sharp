@@ -687,8 +687,10 @@ namespace geometry3Sharp.Tests
                     bool rightNow = want.Equals(arr.Exact(id));
                     int wrongReaders = Enumerable.Range(0, ids.Length).Count(q => ids[q] == id && !want.Equals(got[q]));
                     string others = string.Join(",", Enumerable.Range(0, n).Where(j => reference.Exact(j).Equals(got[k])));
+                    // (one wrong stored point: only this id is wrong now; two numberings: the other id is, too)
+                    string wrongNow = string.Join(",", Enumerable.Range(0, n).Where(j => !reference.Exact(j).Equals(arr.Exact(j))));
                     Assert.Fail($"run {run}, point {id} of {n} ({arr.KindOf(id)}, slot {arr.ExactRef(id)}), {Environment.Version}: {wrongReaders} of 4 readers wrong, "
-                        + $"read again {(rightNow ? "right" : "wrong")}, the value is reference point [{others}]; expected {want}, got {got[k]}");
+                        + $"read again {(rightNow ? "right" : "wrong")}, the value is reference point [{others}], ids wrong now [{wrongNow}]; expected {want}, got {(got[k].W.IsZero ? "no point (W = 0)" : got[k].ToString())}");
                 }
             }
         }
