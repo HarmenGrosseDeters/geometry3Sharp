@@ -159,6 +159,31 @@ namespace geometry3Sharp.Tests
             Assert.InRange(evaluations, 33000, 40000);     // (varies a little with the thread schedule)
         }
 
+        // the second run at half the cell has 8 times the nodes; on a padded grid that can be several GB
+        [Theory]
+        [InlineData(0, true)]       // the real limit: both boxes here are small
+        [InlineData(100000, false)]
+        public void Solidify_PaddedGrid_SecondRunOnlyBelowTheNodeLimit(long limit, bool retried)
+        {
+            MeshWindingNumberSolidify.PaddedRetryNodeLimitForTests = limit;
+            MeshWindingNumberSolidify.SelfIntersectionVerdictForTests = (mesh, attempt) => attempt == 0;
+            try {
+                var solidify = new MeshWindingNumberSolidify(DoubledOpenBox()) { CellSize = 0.25, WindingIso = 0.5 };
+                Assert.Equal(retried, solidify.Compute());
+                Assert.Equal(retried, solidify.RetriedOnSelfIntersections);
+                Assert.Equal(retried ? "" : MeshWindingNumberSolidify.SelfIntersectingResult, solidify.ResultReason);
+                Assert.Equal(retried, solidify.Result != null);
+                // the same instance again, without a padded grid: the limit does not apply
+                DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 10 }.Generate().MakeDMesh();
+                solidify.Mesh = sphere;
+                Assert.True(solidify.Compute());
+                Assert.True(solidify.RetriedOnSelfIntersections);
+            } finally {
+                MeshWindingNumberSolidify.PaddedRetryNodeLimitForTests = 0;
+                MeshWindingNumberSolidify.SelfIntersectionVerdictForTests = null;
+            }
+        }
+
         // rough winding numbers far from a closed mesh can pass a tiny iso value: a closed mesh is not padded
         [Fact]
         public void Solidify_ClosedMesh_IsNotPadded()

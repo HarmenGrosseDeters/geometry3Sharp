@@ -160,7 +160,8 @@ namespace gs
         /// If true (default), a contour that is not known to be free of self-intersections (the plain grid path, an adaptive contour that
         /// its own check did not clear) is checked exactly; a self-intersecting one (walls thinner than about a cell) is computed again at half
         /// the cell (8 times the nodes, within the grid limits) once, and if that one self-intersects too, or does not fit, Compute() returns
-        /// false with ResultReason SelfIntersectingResult and no Result. False: the contour is not checked (the earlier behaviour, bit for bit).
+        /// false with ResultReason SelfIntersectingResult and no Result. If the grid was padded in front of an opening and the one at
+        /// half the cell would have more than 64 million nodes (several GB), there is no second run. False: the contour is not checked (the earlier behaviour, bit for bit).
         /// Not with StopIfSelfIntersecting, whose caller handles the intersections.
         /// </summary>
         public bool RetryOnSelfIntersections = true;
@@ -172,6 +173,12 @@ namespace gs
         [ThreadStatic] internal static Func<DMesh3, int, bool> SelfIntersectionVerdictForTests;
         /// <summary> (tests) a grid node limit of the plain path in place of DualContouring.MaxGridNodes (a static that other tests share); 0: none </summary>
         [ThreadStatic] internal static long GridNodeLimitForTests;
+        // above this many nodes a padded grid is not computed a second time at half the cell (about 33 bytes per node, over 2 GB)
+        const long MaxPaddedRetryNodes = 64000000;
+        /// <summary> (tests) in place of MaxPaddedRetryNodes; 0: none </summary>
+        [ThreadStatic] internal static long PaddedRetryNodeLimitForTests;
+        // the nodes of the grid of the last compute_grid if it was padded, else 0
+        long paddedNodes;
 
         /// <summary> return true to cancel; Compute() then returns false and Result is null (also when the cancel is first seen after the post-processing; FinishPostProcess() leaves Result null then). It is polled until it returns true once, and that is remembered for the Compute(); null counts as never cancelled </summary>
         public Func<bool> CancelF = () => { return false; };
@@ -367,6 +374,7 @@ namespace gs
         {
             cancelSeen = false;
             gridFillIntersections = 0;
+            paddedNodes = 0;
             RawContour = null;
             StoppedOnSelfIntersections = false;
             Result = null;      // set only on success, below
@@ -482,7 +490,9 @@ namespace gs
                 bool intersects = processed != null && (SelfIntersectionVerdictForTests != null ? SelfIntersectionVerdictForTests(processed, retryDepth) : MeshRepairMetrics.HasSelfIntersections(processed));
                 end_phase("selfint");
                 if (intersects) {
-                    if (retryDepth > 0) {
+                    // (8 times the nodes: a padded grid can be too large for it; not found to help there either)
+                    long retryLimit = PaddedRetryNodeLimitForTests > 0 ? PaddedRetryNodeLimitForTests : MaxPaddedRetryNodes;
+                    if (retryDepth > 0 || 8 * paddedNodes > retryLimit) {
                         ResultReason = SelfIntersectingResult;
                         return false;
                     }
@@ -617,6 +627,7 @@ namespace gs
                 WindingEvaluations = evaluations;
                 if (Cancelled())
                     return null;
+                paddedNodes = padding == 0 ? 0 : (long)mwn.Grid.ni * mwn.Grid.nj * mwn.Grid.nk;
                 if (cap == 0 || !border_is_inside(mwn.Grid, (float)WindingIso))
                     break;
                 int next = (padding == 0) ? 8 : 2 * padding;
