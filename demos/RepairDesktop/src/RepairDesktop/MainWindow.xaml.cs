@@ -480,6 +480,8 @@ public partial class MainWindow : Window
         m.AppendLine($"Unclear shells fill:  {o.UnclearShellsFilled}");
         m.AppendLine($"Loose tris left out:  {o.LooseTrianglesLeftOut}");
         m.AppendLine($"Thin pieces left out: {o.ThinPiecesLeftOut}");
+        m.AppendLine($"Open pieces missing:  {o.OpenPiecesMissing}");
+        m.AppendLine($"Tris without thickness: {o.FlatTrianglesInResult}");
         m.AppendLine($"Hollows filled:       {o.HollowSpacesFilled} (thin: {o.ThinHollowSpacesFilled})");
         m.AppendLine(o.Volume.AreaNotInResultLine());
         MetricsBox.Text = m.ToString();

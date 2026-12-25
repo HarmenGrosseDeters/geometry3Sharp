@@ -128,6 +128,10 @@ public sealed record RepairOutcome(
     public int LooseTrianglesLeftOut { get; init; }
     /// <summary>Pieces without thickness (for example a loose sheet) that the exact step left out of the result.</summary>
     public int ThinPiecesLeftOut { get; init; }
+    /// <summary>Connected open pieces of the file of which nothing is in the result (see <see cref="LeftoverPieces"/>).</summary>
+    public int OpenPiecesMissing { get; init; }
+    /// <summary>Triangles of the result with the opposite side directly behind them (see <see cref="LeftoverPieces"/>).</summary>
+    public int FlatTrianglesInResult { get; init; }
 
     /// <summary>Full path of the loaded input file, when loaded from disk (prevents overwriting input on save).</summary>
     public string? SourcePath { get; init; }

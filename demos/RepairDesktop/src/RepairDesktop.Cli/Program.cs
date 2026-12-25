@@ -182,6 +182,8 @@ if (asJson)
         unclearShellsFilled = outcome.UnclearShellsFilled,
         looseTrianglesLeftOut = outcome.LooseTrianglesLeftOut,
         thinPiecesLeftOut = outcome.ThinPiecesLeftOut,
+        openPiecesMissing = outcome.OpenPiecesMissing,
+        flatTrianglesInResult = outcome.FlatTrianglesInResult,
         hollowSpacesFilled = outcome.HollowSpacesFilled,
         thinHollowSpacesFilled = outcome.ThinHollowSpacesFilled,
         before = outcome.Before == null ? null : new

@@ -349,6 +349,125 @@ public class RepairDesktopTests
         Assert.Contains(outcome.VerdictMarks, m => m == "Pieces without thickness (loose sheets) left out of the result: 1");
     }
 
+    static DMesh3 TwoCrossingBoxes()
+    {
+        DMesh3 mesh = MakeCube(5.0, Vector3d.Zero);
+        MeshEditor.Append(mesh, MakeCube(5.0, new Vector3d(4.0, 3.0, 2.0)));
+        return mesh;
+    }
+
+    static void AppendTriangle(DMesh3 mesh, Vector3d a, Vector3d b, Vector3d c)
+        => mesh.AppendTriangle(mesh.AppendVertex(a), mesh.AppendVertex(b), mesh.AppendVertex(c));
+
+    [Fact]
+    public void SmallLooseTriangleBesideCrossingBoxes_IsNamed_NotClean()
+    {
+        // The library counts it neither as a loose triangle nor as a thin piece.
+        DMesh3 mesh = TwoCrossingBoxes();
+        AppendTriangle(mesh, new Vector3d(20.0, 0.0, 0.0), new Vector3d(20.0, 0.6, 0.0), new Vector3d(20.0, 0.0, 0.6));
+
+        RepairOutcome outcome = RepairSession.Run(mesh, new RepairOptions(), sourceName: "boxes_triangle.stl");
+        Assert.Equal(VerdictKind.Marked, outcome.Verdict);
+        Assert.Equal(1, outcome.OpenPiecesMissing);
+        Assert.Contains("Open pieces of the file missing from the result: 1", outcome.VerdictMarks);
+    }
+
+    [Fact]
+    public void LostOpenPieces_CountsOnlyWholeOpenPieces()
+    {
+        DMesh3 mesh = TwoCrossingBoxes();
+        int solid = mesh.TriangleCount;
+        AppendTriangle(mesh, new Vector3d(20, 0, 0), new Vector3d(20, 1, 0), new Vector3d(20, 0, 1));
+        AppendTriangle(mesh, new Vector3d(20, 1, 0), new Vector3d(20, 1, 1), new Vector3d(20, 0, 1));   // same piece by position
+        AppendTriangle(mesh, new Vector3d(30, 0, 0), new Vector3d(30, 1, 0), new Vector3d(30, 0, 1));
+        int[] all = mesh.TriangleIndices().ToArray();
+        Assert.Equal(2, LeftoverPieces.CountLostOpenPieces(mesh, all));
+        Assert.Equal(1, LeftoverPieces.CountLostOpenPieces(mesh, all.Where(t => t != solid + 1).ToArray()));
+        Assert.Equal(0, LeftoverPieces.CountLostOpenPieces(mesh, all.Take(solid).ToArray()));
+        Assert.Equal(0, LeftoverPieces.CountLostOpenPieces(mesh, []));
+
+        // every triangle with its own corners: still two closed boxes
+        DMesh3 boxes = TwoCrossingBoxes(), soup = new();
+        foreach (int tid in boxes.TriangleIndices())
+        {
+            Index3i t = boxes.GetTriangle(tid);
+            AppendTriangle(soup, boxes.GetVertex(t.a), boxes.GetVertex(t.b), boxes.GetVertex(t.c));
+        }
+        Assert.Equal(0, LeftoverPieces.CountLostOpenPieces(soup, soup.TriangleIndices().ToArray()));
+    }
+
+    [Theory]
+    [InlineData(0.0, 4)]   // the two large sides; the others have no area
+    [InlineData(0.0001, 0)]
+    public void FlatPlaces_AreCounted_ThinPlatesAreNot(double halfThickness, int expected)
+    {
+        foreach (double far in new[] { 0.0, 1e6 })
+        {
+            DMesh3 mesh = MakeCube(5.0, new Vector3d(far, far, far));
+            DMesh3 plate = MakeCube(5.0, Vector3d.Zero);
+            foreach (int vid in plate.VertexIndices().ToArray())
+            {
+                Vector3d p = plate.GetVertex(vid);
+                // tilted, so that the flat one is flat only up to rounding
+                double z = Math.Sign(p.z) * halfThickness;
+                plate.SetVertex(vid, new Vector3d(far + 20.0 + p.x, far + p.y, far + 0.3 * p.x + 0.7 * p.y + z));
+            }
+            MeshEditor.Append(mesh, plate);
+            Assert.Equal(expected, LeftoverPieces.CountFlatTriangles(mesh));
+        }
+    }
+
+    [Theory]
+    [InlineData(0.02, 4)]    // flat area 0.0032 of 600
+    [InlineData(0.005, 0)]   // 0.0002, below a millionth
+    public void FlatPlaces_BelowAMillionthOfTheSurface_AreNotCounted(double halfSize, int expected)
+    {
+        DMesh3 mesh = MakeCube(5.0, Vector3d.Zero);
+        DMesh3 flat = MakeCube(halfSize, new Vector3d(20, 0, 0));
+        foreach (int vid in flat.VertexIndices().ToArray())
+        {
+            Vector3d p = flat.GetVertex(vid);
+            p.z = 0;
+            flat.SetVertex(vid, p);
+        }
+        MeshEditor.Append(mesh, flat);
+        Assert.Equal(expected, LeftoverPieces.CountFlatTriangles(mesh));
+    }
+
+    [Fact]
+    public void FlatBoxBesideCrossingBoxes_IsNeverClean()
+    {
+        // A box of height 0 stays in some results, as a body of its own or as a fin on a box.
+        var rand = new Random(5);
+        int bodies = 0, fins = 0;
+        for (int k = 0; k < 18; ++k)
+        {
+            DMesh3 flat = MakeCube(2.0 + k / 4 * 2, Vector3d.Zero);
+            var axis = new Vector3d(rand.NextDouble() - 0.5, rand.NextDouble() - 0.5, rand.NextDouble() - 0.5).Normalized;
+            var turn = new Quaterniond(axis, 360.0 * rand.NextDouble());
+            foreach (int vid in flat.VertexIndices().ToArray())
+            {
+                Vector3d p = flat.GetVertex(vid);
+                p.z = 0;
+                flat.SetVertex(vid, turn * p + new Vector3d(14.0 + k % 4 * 3, 0.0, 0.0));
+            }
+            DMesh3 mesh = TwoCrossingBoxes();
+            MeshEditor.Append(mesh, flat);
+
+            RepairOutcome outcome = RepairSession.Run(mesh, new RepairOptions(), sourceName: "boxes_flat.stl");
+            Assert.True(outcome.Verdict != VerdictKind.Clean, $"scene {k}");
+            if (outcome.Verdict == VerdictKind.Marked && outcome.FlatTrianglesInResult > 0)
+            {
+                Assert.Contains($"Places without thickness in the result (cannot be printed): {outcome.FlatTrianglesInResult} triangles", outcome.VerdictMarks);
+                if (MeshConnectedComponents.Separate(outcome.ResultMesh!).Length > 1)
+                    bodies++;
+                else
+                    fins++;
+            }
+        }
+        Assert.True(bodies > 0 && fins > 0, $"bodies {bodies}, fins {fins}");
+    }
+
     [Fact]
     public void AreaNotInResult_IsNotCalledALoss()
     {
