@@ -116,6 +116,7 @@ namespace g3
         {
             double sc = Math.Min(ScaleFor(c, d, p), ScaleFor(q, Vector2d.Zero, Vector2d.Zero));
             Vector2d cs = c * sc, e = d * sc - cs;
+            e *= ScaleFor(e, Vector2d.Zero, Vector2d.Zero);      // (its size does not change the fraction, but the products of a short e could underflow)
             return CrossingFraction(AccurateCross(e, p * sc - cs), AccurateCross(e, q * sc - cs));
         }
 

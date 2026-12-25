@@ -63,6 +63,19 @@ namespace geometry3Sharp.Tests
             Assert.InRange(hits, 500, 3000);
         }
 
+        // one edge of the triangle is far more than 1e155 times as long as the segment
+        [Theory]
+        [InlineData(1e200)]
+        [InlineData(1e305)]
+        public void CrossingOfAVeryLongTriangleEdge(double length)
+        {
+            var intr = new IntrSegment2Triangle2(new Segment2d(new Vector2d(0, -0.001), new Vector2d(0, 0.001)),
+                new Triangle2d(new Vector2d(-1, 0), new Vector2d(length, 0), new Vector2d(-1, 1)));
+            Assert.True(intr.Find());
+            Assert.InRange(intr.Point0.x, -1e-12, 1e-12);
+            Assert.InRange(intr.Point0.y, -1e-12, 1e-12);
+        }
+
         [Fact]
         public void SecondUse_DoesNotKeepTheFirstAnswer()
         {
