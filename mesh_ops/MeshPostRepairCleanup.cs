@@ -813,23 +813,28 @@ namespace gs
             };
             // (the box of a first: no tree is built for a shell that cannot hold half of b's surface)
             Func<int, int, bool> mutual = (a, b) => box_share(pointsOf(b), boxes[a]) > 0.5 + 1e-6 && mostly_inside(pointsOf(b), treeOf(a));
+            var sampleLists = new List<Vector3d>[closed.Count];
+            Func<int, List<Vector3d>> samplesOf = k => sampleLists[k] ?? (sampleLists[k] = interior_samples(mesh, closed[k], inverted[k], depthOf(k)));
+            var insideVotes = new NestingVotes(mesh, closed, boxes, containers, samplesOf);
+            // (the samples of a flat part lie on its surface, and where that touches another part the rounding of the winding number decides: asked of it as before)
+            Func<int, bool> samplesAreInside = k => depthOf(k) > Math.Max(boxes[k].Min.MaxAbs, boxes[k].Max.MaxAbs) / (1L << 36);
             for (int i = 0; i < closed.Count; ++i) {
                 // count enclosing components (|winding number| > 0.5, whatever their orientation). Sample
                 // points lie slightly inside component i (the interiors of two components are disjoint or
                 // nested, so any interior point decides), not on its surface: where components touch, a
                 // surface point lies on the other component too, and there its winding number jumps between
                 // 0 and 1 by rounding, so the result would depend on the unit or the position of the mesh
-                List<Vector3d> samples = null;
                 List<int> nestedIn = null;
-                double depth_i = depthOf(i);
                 List<(double area, Vector3d p)> pts_i = null;
                 // only a component whose box contains this one's can enclose it
                 foreach (int j in containers[i]) {
-                    treeOf(j);
-                    if (samples == null)
-                        samples = interior_samples(mesh, closed[i], inverted[i], depth_i);
                     // a few samples vote, so one sample near a thin feature or another component does not decide
-                    int votes = samples.Count(p => Math.Abs(trees[j].FastWindingNumber(p)) > 0.5);
+                    int votes = samplesAreInside(i) ? insideVotes.Of(i, j) : NestingVotes.Unknown;
+                    if (votes == 0)
+                        continue;                 // (no tree for a component that holds none of them)
+                    treeOf(j);
+                    if (votes == NestingVotes.Unknown)
+                        votes = samplesOf(i).Count(p => Math.Abs(trees[j].FastWindingNumber(p)) > 0.5);
                     // (the nonzero rule: a container whose surface meets this component, with some of its samples inside, is crossed or dented by it. One of
                     // the same orientation: two overlapping parts, neither encloses the other, this one stands alone. One of the other orientation: a
                     // cavity whose wall is dented through or touched if most of the component's surface lies inside it, else a part that crosses the wall.
@@ -839,7 +844,7 @@ namespace gs
                             (nestedIn ?? (nestedIn = new List<int>())).Add(j);
                         continue;
                     }
-                    if (2 * votes > samples.Count)
+                    if (2 * votes > samplesOf(i).Count)
                         (nestedIn ?? (nestedIn = new List<int>())).Add(j);
                 }
                 bool inOpenBody = false;      // (counted in the sum already)
