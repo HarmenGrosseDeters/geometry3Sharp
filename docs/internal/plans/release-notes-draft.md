@@ -59,6 +59,8 @@ now be refused or differ.
 Cases where the library reports success and the result can be wrong:
 
 - `MeshRobustRepair` can lose an open part that is inside out and lies beside another part.
+- `MeshRobustRepair`: its solidify step can fill narrow gaps and close an open shell with a false lid, without a mark in
+  `ResultLosses` ([#3719](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3719)).
 - `MeshRobustRepair` can end in the alpha wrap with only a thin skin around the surface and most of the solid missing.
   `RefuseWrapMissingVolume` (off by default) refuses such a result ([#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494)).
 - `MeshRobustRepair` and `MeshAutoRepair`: in a file that has triangles stored twice and also gaps or turned triangles, an
@@ -68,7 +70,7 @@ Cases where the library reports success and the result can be wrong:
 - `MeshAutoRepair` on its own can drop almost the whole surface of a cracked file and return `true`, when the cracks are just
   wider than the welding distance. `SolidBooleanPipeline` with `InputRepair` checks for this.
 - `TerrainSlopeDesign` without `LocalFrame`, at map coordinates: catch lines can lie up to 5 mm off the slope surface
-  ([#3908](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3908)), and a result can have a pinched vertex ([#3896](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3896)).
+  ([#3908](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3908)).
 - `TerrainSlopeDesign` with two open toes: the slope of one can reach past its end ([#3891](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3891)).
 - `MeshOffset` can leave out surface or gaps thinner than about a grid cell with status `Success`. `SurfaceComplete` and
   `BandCertified` are then false, except for parts thinner than about 0.02 cells and at most a cell away
@@ -82,6 +84,8 @@ Cases where the library reports success and the result can be wrong:
 
 Other limits:
 
+- `TerrainSlopeDesign` without `LocalFrame`, at map coordinates, can refuse a design because of a pinched vertex
+  ([#3896](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3896)); `LocalFrame` is the way out.
 - Exact booleans: some results with parts that touch along an edge still cross themselves there. They are reported as not
   clean ([#3379](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3379)).
 - Nearly coplanar terrain sheets can, rarely, give results that are reported as not clean (the case that was open is closed,

@@ -21,8 +21,9 @@ of the library (the tags are the five old `nuget-*` ones and a pre-release that 
 
 State on 2026-12-25 (master `4d423f74`): G2, G2b, G3, G5, G6 and G9 are done (PRs #3296, #3315, #3327; notes in
 [release-notes-draft.md](release-notes-draft.md)). G1: the alpha wrap leak report #2965 is closed. G8: the README's
-first program calls `SolidBooleanPipeline`, which refuses defective input. G7 is open until a
-nightly run is green on the release commit (two were green on `ebf26e00`). G4: the tag is the owner's. The owner decided on
+first program calls `SolidBooleanPipeline`, which refuses open and inside-out
+input. G7 is open until a
+nightly run is green on the release commit (one was green on `ebf26e00`, one on `502c41d7`). G4: the tag is the owner's. The owner decided on
 2026-12-25 that the beta goes out as a GitHub release, without NuGet, with its known limits named, once the reviewed pull
 requests are merged and a nightly run is green. Sweeps and Minkowski sums are part of it, listed by their real-data rates.
 

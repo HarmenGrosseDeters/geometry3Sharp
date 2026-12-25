@@ -73,7 +73,7 @@ DMesh3 a = Sphere(0), b = Sphere(1);
 // 1. Check: an empty string means closed, manifold, no self-intersections, no degenerate triangles
 Console.WriteLine($"problem: '{MeshRobustRepair.NotCleanReason(a)}'");
 
-// 2. Unite, and simplify the result to 2000 triangles. Defective input is refused, and Error says why
+// 2. Unite, and simplify the result to 2000 triangles. An open or inside-out input is refused, and Error says why
 var pipeline = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Union) { TargetTriangleCount = 2000 };
 if (!pipeline.Compute()) {
     Console.WriteLine($"refused: {pipeline.Status}: {pipeline.Error}");
@@ -100,8 +100,8 @@ problem: ''
 ```
 
 Operations report failure through their return value and status fields, so check them before you use a result.
-`SolidBooleanPipeline` refuses defective input, such as open, self-intersecting or inside-out meshes, instead of
-guessing. Models from files often are like that: the next step is to repair them with `MeshRobustRepair` and to check the
+`SolidBooleanPipeline` refuses open, inconsistently oriented and inside-out input instead of guessing; closed input that
+crosses itself is united. Models from files often are like that: the next step is to repair them with `MeshRobustRepair` and to check the
 repaired shape, because a repair can lose thin walls. More on
 the conventions: [getting started](docs/guides/getting-started.md). Longer walk-throughs: [tutorials](docs/guides/tutorials/README.md).
 
@@ -142,8 +142,10 @@ Exact boolean speed: about 2.6 to 4.1 times the time of Manifold on Thingi10K pa
 Measured on random Thingi10K samples, small ones:
 
 - sweep along a line: 120 of 120 sweeps of 20 models clean, at most 14.5 s ([#3085](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3085));
-- Minkowski sum with a cube or icosahedron: 40 of 40 sums of 20 models clean, at most 9.8 s; one operand must be convex ([#3077](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3077));
-- collision of moving meshes: no missed and no false hit on 100 pairs ([CollisionThingi](benchmarks/CollisionThingi/README.md)).
+- Minkowski sum with a cube or icosahedron: 40 of 40 sums of 20 models of at most 15,000 triangles clean, at most 9.8 s
+  (larger sums can take 30 s and more); one operand must be convex ([#3077](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3077));
+- collision of moving meshes: no missed hit in 396 judged sweeps of 99 pairs; the default mode reports 11 very close
+  passes as contact, `ExactCertification` none ([CollisionThingi](benchmarks/CollisionThingi/README.md)).
 
 Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (use the guarded modes), deformation (a motion can cross the mesh over itself), tetrahedral meshing (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
 
