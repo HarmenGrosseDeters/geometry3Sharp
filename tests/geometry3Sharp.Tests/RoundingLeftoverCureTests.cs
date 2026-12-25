@@ -43,15 +43,14 @@ namespace geometry3Sharp.Tests
         }
 
         static readonly Dictionary<string, Case> Cases = new Dictionary<string, Case> {
-            // a triangle too small at the rim; two; a contact the rounding made; a crossing; a group that only the walk repairs; triangles whose two corners are one point
-            { "rim", new Case { Seed = 173, Copies = 1, Small = 2e-4 } },
-            { "two", new Case { Seed = 157, Copies = 1, Small = 2e-4 } },
+            // a triangle too small at the rim; three; a contact the rounding made; a crossing; a group that only the walk repairs
+            { "rim", new Case { Seed = 16, Copies = 1, Small = 2e-4 } },
+            { "three", new Case { Seed = 32, Copies = 1, Small = 2e-4 } },
             { "contact", new Case { Seed = 39, Copies = 4, Small = 1e-6 } },
             { "crossing", new Case { Seed = 32, Copies = 4, Small = 1e-6, Far = 1e3 } },
             { "walk", new Case { Seed = 15, Copies = 7, Small = 2e-4 } },
+            // two of its triangles have two corners at one point, which no move of points opens
             { "point", new Case { Seed = 72, Copies = 7, Small = 2e-4 } },
-            // a triangle of its own with two corners at one point, and nothing beside it
-            { "alone", new Case { Seed = 48, Copies = 4, Small = 2e-4 } },
         };
 
         internal static DMesh3[] Sheets(Case c)
@@ -141,40 +140,32 @@ namespace geometry3Sharp.Tests
             Assert.True(r.MaxDrift <= r.MaxLength, what);
         }
 
-        // the cure moved points and took out triangles without area, nothing else: a triangle is the old one or the old one is one of those; what was one position of
-        // one exact point still is; and the recorded bound of every vertex holds
+        // the cure moved points and changed nothing else; what was one position of one exact point still is; and the recorded bound of every vertex holds
         static void AssertOnlyPointsMoved(ExactMeshBoolean off, ExactMeshBoolean on)
         {
             DMesh3 x = off.Result, y = on.Result;
             MeshRoundingRepair r = on.Rounding;
-            Assert.Equal(x.TriangleCount - r.PointTrianglesRemoved, y.TriangleCount);
-            foreach (int t in x.TriangleIndices()) {
-                if (y.IsTriangle(t)) {
-                    Assert.Equal(x.GetTriangle(t), y.GetTriangle(t));
-                    continue;
-                }
-                Index3i v = x.GetTriangle(t);
-                Assert.Contains(3, Enumerable.Range(0, 3).Select(k => 3 * Convert.ToInt32(x.GetVertex(v[k]) == x.GetVertex(v[(k + 1) % 3]) && r.PointIdF(v[k]) == r.PointIdF(v[(k + 1) % 3]))));
-            }
-            foreach (var g in x.VertexIndices().Where(v => y.IsVertex(v)).GroupBy(v => new Tuple<Vector3d, int>(x.GetVertex(v), r.PointIdF(v))))
+            Assert.Equal(x.VertexCount, y.VertexCount);
+            Assert.Equal(x.TriangleCount, y.TriangleCount);
+            Assert.All(x.TriangleIndices(), t => Assert.Equal(x.GetTriangle(t), y.GetTriangle(t)));
+            foreach (var g in x.VertexIndices().GroupBy(v => new Tuple<Vector3d, int>(x.GetVertex(v), r.PointIdF(v))))
                 Assert.Single(g.Select(v => y.GetVertex(v)).Distinct());
             Assert.All(y.VertexIndices(), v => Assert.True(r.TrianglesBoundForTests(v, y.GetVertex(v)) <= r.MaxDrift));
-            int moved = x.VertexIndices().Count(v => y.IsVertex(v) && x.GetVertex(v) != y.GetVertex(v));
+            int moved = x.VertexIndices().Count(v => x.GetVertex(v) != y.GetVertex(v));
             Assert.InRange(moved, 1, r.JointSampleMoves);
         }
 
         static int MovedAtOpenEdges(ExactMeshBoolean off, ExactMeshBoolean on)
         {
-            return off.Result.VertexIndices().Count(v => off.Result.IsBoundaryVertex(v) && on.Result.IsVertex(v) && off.Result.GetVertex(v) != on.Result.GetVertex(v));
+            return off.Result.VertexIndices().Count(v => off.Result.IsBoundaryVertex(v) && off.Result.GetVertex(v) != on.Result.GetVertex(v));
         }
 
         [Theory]
         [InlineData("rim", 1, 0, 0)]
-        [InlineData("two", 1, 0, 0)]
+        [InlineData("three", 3, 0, 0)]
         [InlineData("contact", 1, 0, 1)]
         [InlineData("crossing", 8, 1, 0)]
         [InlineData("walk", 12, 0, 0)]
-        [InlineData("point", 13, 0, 0)]
         public void LeftOnOpenSheets_CleanWithTheCure(string name, int degenerate, int crossings, int contacts)
         {
             ExactMeshBoolean off = Union(name, false), on = Union(name, true);
@@ -182,7 +173,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(degenerate, off.Rounding.RemainingDegenerate);
             Assert.Equal(crossings, off.Rounding.RemainingIntersections);
             Assert.Equal(contacts, off.Rounding.RemainingFalseContacts);
-            Assert.Equal(0, off.Rounding.OpenEdgePairTests + off.Rounding.PointWalkRepairs + off.Rounding.PointTrianglesRemoved);
+            Assert.Equal(0, off.Rounding.OpenEdgePairTests + off.Rounding.PointWalkRepairs);
             Assert.False(off.Result.IsClosed());
             AssertClean(on, name);
             Assert.Equal(0, Contacts(on));
@@ -190,7 +181,6 @@ namespace geometry3Sharp.Tests
             Assert.True(MovedAtOpenEdges(off, on) > 0);
             Assert.InRange(on.Rounding.OpenEdgePairTests, 1, on.RoundingLeftoverCureMaxPairTests);
             Assert.Equal(name == "walk" || name == "crossing", on.Rounding.PointWalkRepairs > 0);
-            Assert.Equal(name == "point", on.Rounding.PointTrianglesRemoved > 0);
         }
 
         // solids that touch, in an odd number of them
@@ -288,17 +278,20 @@ namespace geometry3Sharp.Tests
             Assert.True(op.RoundingClean && op.Rounding.ConflictSearch);
         }
 
-        /// <summary> a triangle that no move can open: the others are repaired, that one stays and is reported, and no work is spent on it </summary>
+        /// <summary> triangles that no move can open: the others are repaired, those stay and are reported, and no work is spent on them </summary>
         [Fact]
-        public void AnIsolatedTriangleAtOnePoint_StaysAndIsReported()
+        public void TrianglesAtOnePoint_StayAndAreReported()
         {
-            ExactMeshBoolean off = Union("alone", false), on = Union("alone", true);
-            Assert.Equal(6, off.Rounding.RemainingDegenerate);
+            ExactMeshBoolean off = Union("point", false), on = Union("point", true);
+            Assert.Equal(13, off.Rounding.RemainingDegenerate);
             Assert.False(on.RoundingClean);
-            Assert.Equal(1, on.Rounding.RemainingDegenerate);
-            Assert.InRange(on.Rounding.OpenEdgePairTests, 1, 100000);
+            Assert.Equal(2, on.Rounding.RemainingDegenerate);
+            Assert.InRange(on.Rounding.OpenEdgePairTests, 1, 10000);
             Assert.Equal(0, Crossing(on.Result));
-            Assert.Equal(1, on.Result.TriangleIndices().Count(t => on.Result.GetTriArea(t) < 1e-12 * on.Result.CachedBounds.Diagonal.LengthSquared));
+            double eps = 1e-12 * on.Result.CachedBounds.Diagonal.LengthSquared;
+            int[] left = on.Result.TriangleIndices().Where(t => on.Result.GetTriArea(t) < eps).ToArray();
+            Assert.Equal(2, left.Length);
+            Assert.All(left, t => Assert.Equal(0, on.Result.GetTriArea(t)));
             AssertOnlyPointsMoved(off, on);
         }
 
@@ -357,7 +350,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData("contact")]
         [InlineData("crossing")]
-        [InlineData("point")]
+        [InlineData("walk")]
         public void CheckMode_Serial_Repeated_AndReused_Same(string name)
         {
             ExactMeshBoolean op = Union(name, true);
@@ -383,7 +376,7 @@ namespace geometry3Sharp.Tests
             }
             // (the same repair instance once more finds nothing to do, and counts its last run)
             Assert.True(op.Rounding.Apply());
-            Assert.Equal(0, op.Rounding.OpenEdgePairTests + op.Rounding.PointWalkRepairs + op.Rounding.PointTrianglesRemoved);
+            Assert.Equal(0, op.Rounding.OpenEdgePairTests + op.Rounding.PointWalkRepairs);
         }
 
         /// <summary> with the retries: the cure runs first, a retry only for what it leaves </summary>
