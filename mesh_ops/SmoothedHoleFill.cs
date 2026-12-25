@@ -890,6 +890,12 @@ namespace gs
                 if (activeSnapshot != null) activeSnapshot.Ensure(tris, SnapshotRings);
             }
 
+            if (ConstrainToHoleInterior == false && insideDeclined && needs_too_many(first, tris, targetEdgeLength)) {
+                blownUp = true;
+                FillTriangles = tris.ToArray();
+                return 1;
+            }
+
             // remesh the initial coarse fill region
             if (RemeshBeforeSmooth) {
                 RegionRemesher remesh = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
@@ -898,8 +904,14 @@ namespace gs
                 remesh.SmoothSpeedT = SmoothAlpha;
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh, true);
-                for (int k = 0; k < InitialRemeshPasses; ++k)
+                for (int k = 0; k < InitialRemeshPasses; ++k) {
                     remesh.BasicRemeshPass();
+                    if (ConstrainToHoleInterior == false && OffsetDistance <= 0 && runs_away(remesh.Mesh, targetEdgeLength)) {
+                        blownUp = true;
+                        FillTriangles = tris.ToArray();         // (the mesh has the triangles from before the remeshing)
+                        return 1;
+                    }
+                }
                 remesh.BackPropropagate();
 
                 tris = new MeshFaceSelection(Mesh);
@@ -1163,7 +1175,7 @@ namespace gs
 
         // the most triangles that a fill checked by the last Apply() had (for tests of the cost)
         internal int MostTriangles;
-        // the smoothing of this attempt blew the fill up, so it was not remeshed: declined
+        // the smoothing of this attempt blew the fill up, or its remeshing ran away or would need far too many triangles: declined at once
         bool blownUp;
 
         const double BlownUpArea = 10;
@@ -1178,11 +1190,40 @@ namespace gs
         bool blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
         {
             double area = area_of(tris);
-            double triangleArea = 0.25 * Math.Sqrt(3) * targetEdgeLength * targetEdgeLength;
-            if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangleArea))
+            if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangle_area(targetEdgeLength)))
                 return false;
             return area > BlownUpAreaAnyway * areaBefore || fill_cuts_mesh(tris.ToArray());
         }
+
+        const double SurroundingsTriangles = 200000;
+        const double SurroundingsShare = 100;
+
+        // The last way of KeepSurroundings remeshes two rings of triangles around the hole to the edge length of the hole. Next to a tiny hole
+        // between large triangles that can be billions of triangles (#4081). True if it needs more than SurroundingsTriangles, more than
+        // SurroundingsShare times those of the hole itself.
+        bool needs_too_many(int[] first, MeshFaceSelection tris, double targetEdgeLength)
+        {
+            if (!(RemeshBeforeSmooth || RemeshAfterSmooth) || OffsetDistance > 0)
+                return false;
+            double area = area_of(tris), hole = 0;
+            foreach (int tid in first)
+                if (Mesh.IsTriangle(tid)) hole += Mesh.GetTriArea(tid);
+            return area > SurroundingsTriangles * triangle_area(targetEdgeLength) && area > SurroundingsShare * hole;
+        }
+
+        // The remeshing of the hole with its surroundings can fall into needles that it splits on and on (448,000 triangles where the area
+        // needs 6,000, #4081): more than BlownUpTriangles triangles, and more than BlownUpArea times those that the area needs.
+        internal static bool runs_away(DMesh3 part, double targetEdgeLength)
+        {
+            if (part.TriangleCount <= BlownUpTriangles)
+                return false;
+            double area = 0;
+            foreach (int tid in part.TriangleIndices()) area += part.GetTriArea(tid);
+            return part.TriangleCount * triangle_area(targetEdgeLength) > BlownUpArea * area;
+        }
+
+        // the equilateral triangle
+        static double triangle_area(double edgeLength) => 0.25 * Math.Sqrt(3) * edgeLength * edgeLength;
 
         // false: the smoothing blew the fill up, which ends this attempt
         bool smooth(MeshFaceSelection tris, bool preserveSurroundings, double targetEdgeLength)
