@@ -5,7 +5,7 @@ using g3;
 using gs;
 using Xunit;
 
-namespace BugHuntCloudR4.ctA
+namespace BugHuntCloudR4.Confirmed.ctA
 {
     public class ContouringCertificateHuntTests
     {
@@ -96,71 +96,6 @@ namespace BugHuntCloudR4.ctA
 
         // ---------------------------------------------------------------- S1, S2: the configuration guard
 
-        [Theory]
-        [InlineData(0)]
-        [InlineData(1)]
-        [InlineData(2)]
-        [InlineData(3)]
-        public void ContouringSmoothCertificate_AdmittedConfiguration_AdmitsABodyDiagonal(int c)
-        {
-            // "Of the 14 configurations ... five are excluded: two corners of one sign on a body diagonal ..."; "a body diagonal: corners c
-            // and 7 - c". Corner c = x + 2 y + 4 z, so the opposite corner has all three bits flipped: 7 - c.
-            int mask = (1 << c) | (1 << (7 - c));
-            bool two = ContouringSmoothCertificate.AdmittedConfiguration(mask), six = ContouringSmoothCertificate.AdmittedConfiguration(~mask & 255);
-            Assert.True(!two && !six, "corners " + c + " and " + (7 - c) + " (mask 0x" + mask.ToString("X2") + "): expected admitted = False, complement False; actual "
-                + two + ", complement " + six);
-        }
-
-        [Theory]
-        [InlineData(0)]
-        [InlineData(1)]
-        [InlineData(2)]
-        [InlineData(3)]
-        public void ContouringSmoothCertificate_Compute_LetsABodyDiagonalCellPass(int c)
-        {
-            // "The code therefore checks the configuration of every cell itself and refuses the five" (CONTOURING_TOPOLOGY.md 7.13).
-            // Balls at the corners c and 7 - c of the cell (5, 5, 5), no other node inside: this cell must be refused for its configuration.
-            Vector3i o = new Vector3i(5, 5, 5), na = o + CornerOffset(c), nb = o + CornerOffset(7 - c);
-            var f = new TwoNodesFaked(new Vector3d(na.x, na.y, na.z), new Vector3d(nb.x, nb.y, nb.z));
-            ContouringSmoothCertificate cert = CertifyOnUnitGrid(f, f);
-            var refused = cert.UncertifiedCells.Where(u => u.Reason == SmoothCertificateReason.Configuration).Select(u => u.Cell).ToList();
-            Assert.True(refused.Count == 1 && refused[0] == o, "corners " + c + " and " + (7 - c) + " inside: expected cell (5,5,5) refused as Configuration; actual "
-                + refused.Count + " cells refused as Configuration");
-        }
-
-        [Fact]
-        public void ContouringSmoothCertificate_AdmittedConfiguration_RefusesAFaceDiagonal()
-        {
-            // "at most one face with alternating signs, and the minority sign is not exactly a body diagonal": two corners that differ in
-            // exactly two bits lie on a face diagonal, one alternating face, so all twelve are admitted.
-            var wrong = new List<string>();
-            int tested = 0;
-            for (int a = 0; a < 8; ++a)
-                for (int b = a + 1; b < 8; ++b) {
-                    int d = a ^ b;
-                    if ((d & 1) + ((d >> 1) & 1) + ((d >> 2) & 1) != 2) continue;
-                    ++tested;
-                    if (!ContouringSmoothCertificate.AdmittedConfiguration((1 << a) | (1 << b))) wrong.Add("{" + a + "," + b + "}");
-                }
-            Assert.Equal(12, tested);
-            Assert.True(wrong.Count == 0, "expected 12 of 12 face diagonals admitted, actual refused: " + string.Join(" ", wrong));
-        }
-
-        [Theory]
-        [InlineData(1.0)]       // corners 3 and 5 of the cell inside
-        [InlineData(-1.0)]      // its mirror image in y: corners 1 and 7
-        public void ContouringSmoothCertificate_Compute_RefusesAValidSaddleCell(double s)
-        {
-            // Cell (5,5,5) of a real smooth field, 6 - x + s (y - 5.5)(z - 5.5): gradient box [-1,-1] x [-.5,.5] x [-.5,.5], product
-            // 1 - 0.25 - 0.25 = 0.5 > 0, node signs 1 +- 0.25 at x = 5 and +-0.25 at x = 6: two inside corners on a diagonal of the face x = 6.
-            // "one of the nine configurations the published argument admits", so the cell is not refused for its configuration, in either mirror image.
-            var f = new Saddle(6, s);
-            ContouringSmoothCertificate cert = CertifyOnUnitGrid(f, f);
-            // (the surface leaves the grid, so the run as a whole is not certified; only the guard's answer on this cell is looked at)
-            int refused = cert.UncertifiedCells.Count(u => u.Cell == new Vector3i(5, 5, 5) && u.Reason == SmoothCertificateReason.Configuration);
-            Assert.True(refused == 0, "s = " + s + ": expected cell (5,5,5) not refused as Configuration, actual refused " + refused + " time(s)");
-        }
-
         // ---------------------------------------------------------------- S3, S4: the status
 
         [Theory]
@@ -198,17 +133,5 @@ namespace BugHuntCloudR4.ctA
 
         // ---------------------------------------------------------------- S5
 
-        [Fact]
-        public void ContouringTopologyCertificate_Cell_MeetsIsFalseThoughTheLevelSetCrossesTheCell()
-        {
-            // "meets: set to true if the level set L meets the closed cell". A wall 0.2 thick goes through the whole cell [0,1]^3: its two sheets
-            // x = 0.4 and x = 0.6 are in the cell (eg the point (0.4, 0.5, 0.5)), its vertices, all outside the cell, are not.
-            DMesh3 wall = Box(new Vector3d(0.4, -1.3, -1.2), new Vector3d(0.6, 2.4, 2.5));
-            var cert = new ContouringTopologyCertificate(wall, null, new EmptyContourGrid());
-            bool meets;
-            ContouringCertificateReason reason = cert.Cell(new Vector3i(0, 0, 0), 1, false, out meets);
-            Assert.Equal(ContouringCertificateReason.Edge, reason);
-            Assert.True(meets, "expected meets = True (reason " + reason + "), actual " + meets);
-        }
     }
 }

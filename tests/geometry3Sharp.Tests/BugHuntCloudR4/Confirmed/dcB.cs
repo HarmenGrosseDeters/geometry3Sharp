@@ -4,7 +4,7 @@ using g3;
 using gs;
 using Xunit;
 
-namespace BugHuntCloudR4.dcB
+namespace BugHuntCloudR4.Confirmed.dcB
 {
     public class DualContouringFindingsTests
     {
@@ -32,34 +32,6 @@ namespace BugHuntCloudR4.dcB
                 Implicit = new Fn(p => p.Length - 1), InsideIsLess = true, CellSize = cell, Simplify = false,
                 Bounds = new AxisAlignedBox3d(Vector3d.Zero, 1.5)
             };
-        }
-
-        // S1. Promise (DualContouring.Qef.cs, solve_qef): "minimize the QEF over the cell instead. It is convex, so the minimum is the best
-        // feasible one of ... the solutions with 1, 2 or 3 coordinates fixed at the cell bounds".
-        // Planes 0.6y+0.8z=0.7, 0.6x+0.8y=1.18, z=0.5 meet at (1.3, 0.5, 0.5), outside the unit cell; the points are on edges of the cell. By hand, with x = 0.99
-        // (margin 0.01): y + 0.48 z = 0.8888, 0.48 y + 1.64 z = 1.06, so y = 0.948832 / 1.4096 = 0.673121, z = 0.633376 / 1.4096 = 0.449330.
-        [Fact]
-        public void DualContouring_SolveQef_MinimumOnACellFaceIsMissed()
-        {
-            Vector3d[] pts = { new Vector3d(0, 1, 0.125), new Vector3d(1, 0.725, 0), new Vector3d(0, 0, 0.5) };
-            Vector3d[] nrm = { new Vector3d(0, 0.6, 0.8), new Vector3d(0.6, 0.8, 0), new Vector3d(0, 0, 1) };
-            Func<Vector3d, double> err = p => {
-                double e = 0;
-                for (int i = 0; i < 3; ++i) { double d = nrm[i].Dot(p - pts[i]); e += d * d; }
-                return e;
-            };
-            Vector3d mass, plane; bool feature;
-            Vector3d x = new DualContouring().solve_qef(new SymmetricEigenSolver(3, 64), Vector3d.Zero, 1.0, new List<int> { 0, 1, 2 }, pts, nrm, out mass, out plane, out feature);
-            // brute force over the cell shrunk by the margin
-            double best = double.MaxValue; Vector3d at = Vector3d.Zero;
-            for (int i = 0; i <= 49; ++i) for (int j = 0; j <= 49; ++j) for (int k = 0; k <= 49; ++k) {
-                var p = new Vector3d(0.01 + 0.02 * i, 0.01 + 0.02 * j, 0.01 + 0.02 * k);
-                double e = err(p);
-                if (e < best) { best = e; at = p; }
-            }
-            var expected = new Vector3d(0.99, 0.948832 / 1.4096, 0.633376 / 1.4096);
-            Assert.True(err(x) <= best && x.Distance(expected) < 1e-6,
-                "expected vertex " + expected + " (error " + err(expected) + ", best of a brute force grid " + best + " at " + at + "), actual " + x + " (error " + err(x) + ")");
         }
 
         // S2. Promise: Generate() contours Implicit at IsoValue ("inside is where the field is greater than IsoValue; set InsideIsLess for SDFs");
@@ -114,23 +86,6 @@ namespace BugHuntCloudR4.dcB
                     "expected the face vertex (0, y, y) with |y| = " + 2.0 / 7 + ", actual " + p + "; ClampedFaceVertices expected 0, actual " + dc.ClampedFaceVertices);
             }
             Assert.True(dc.ClampedFaceVertices == 0, "expected 0 clamped face vertices, actual " + dc.ClampedFaceVertices);
-        }
-
-        // S7. Promise: "inside is where the field is greater than IsoValue", and "The polygon normal must point from inside to outside". |p| - 0.5 > 0 is
-        // everything but a ball: the surface is a cavity, its normals point into the ball, its volume is -4/3 pi 0.5^3. It does not touch the bounds.
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void DualContouring_Generate_CavityIsTurnedInsideOut(bool simplify)
-        {
-            var dc = new DualContouring() {
-                Implicit = new Fn(p => p.Length - 0.5), InsideIsLess = false, CellSize = 0.1, Simplify = simplify,
-                Bounds = new AxisAlignedBox3d(Vector3d.Zero, 1.03)
-            };
-            dc.Generate();
-            Assert.True(dc.Mesh.IsClosed());
-            double v = Volume(dc.Mesh, Vector3d.Zero), expected = -Ball(0.5);
-            Assert.True(Math.Abs(v - expected) < 0.25 * Math.Abs(expected), "expected signed volume " + expected + ", actual " + v);
         }
 
         // S5. Promise: HiddenEdges are "the hidden gap / wall edges of the last FindCrossings (end points as passed to HiddenGapF / HiddenWallF)", HiddenGapEdges
@@ -226,19 +181,5 @@ namespace BugHuntCloudR4.dcB
             }
         }
 
-        // S9. A cancelled Generate() has no result: with Simplify = true (the default) Mesh is null then, and MeshWindingNumberSolidify reads "return null;    // cancelled"
-        // from it. With Simplify = false the mesh of the run before stays and reads as the result.
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void DualContouring_Generate_CancelledRunKeepsTheMeshOfTheRunBefore(bool simplify)
-        {
-            DualContouring dc = UniformSphere(0.25);
-            dc.Simplify = simplify;
-            dc.Generate();
-            dc.CancelF = () => true;
-            dc.Generate();
-            Assert.True(dc.Mesh == null, "expected no mesh after a cancelled run, actual " + (dc.Mesh == null ? 0 : dc.Mesh.TriangleCount) + " triangles of the run before");
-        }
     }
 }

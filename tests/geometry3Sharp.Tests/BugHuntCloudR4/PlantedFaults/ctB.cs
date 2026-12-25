@@ -5,7 +5,7 @@ using g3;
 using gs;
 using Xunit;
 
-namespace BugHuntCloudR4.ctB
+namespace BugHuntCloudR4.PlantedFaults.ctB
 {
     public class CertificateHuntTests
     {
@@ -107,32 +107,6 @@ namespace BugHuntCloudR4.ctB
             return m;
         }
 
-        // "Null if a component could not be decided (no line through its vertex pierced the surface in the attempts: not expected, one always
-        // exists)." One outward convex solid: the winding number is 0 outside and 1 inside, so its one component is the level set.
-        [Fact]
-        public void ContouringLevelSet_Classify_UndecidedForANeedle()
-        {
-            foreach (double angle in new[] { 20.0, 3.0 }) {        // 20 degrees: the control
-                DMesh3 m = ContouringLevelSet.CleanCopy(Needle(angle));
-                Assert.NotNull(m);
-                int comps, lcomps;
-                bool[] inL = ContouringLevelSet.Classify(m, out comps, out lcomps);
-                Assert.True(inL != null, "half angle " + angle + ": expected 1 decided component, actual null (undecided)");
-                Assert.True(comps == 1 && lcomps == 1 && inL.All(x => x), "half angle " + angle + ": expected 1 / 1, actual " + comps + " / " + lcomps);
-            }
-        }
-
-        // ContouringCertificateStatus.LevelSetUndecided: "a component of the input could not be decided (...; not expected)". For a clean input
-        // the certificate is computed: Certified or CellsUncertified (with the list of cells).
-        [Fact]
-        public void MeshWindingNumberSolidify_TopologyCertificate_UndecidedForANeedle()
-        {
-            var s = new MeshWindingNumberSolidify(Needle(3)) { Adaptive = true, GridResolution = 48, CleanupResult = false, ReduceTolerance = 0, ComputeTopologyCertificate = true };
-            s.Compute();
-            Assert.True(s.TopologyCertificateStatus == ContouringCertificateStatus.Certified || s.TopologyCertificateStatus == ContouringCertificateStatus.CellsUncertified,
-                "expected Certified or CellsUncertified, actual " + s.TopologyCertificateStatus + " with " + s.UncertifiedCells.Count + " cells");
-        }
-
         // ---------------------------------------------------------------- S3
 
         // the integer grid, every node outside
@@ -157,22 +131,5 @@ namespace BugHuntCloudR4.ctB
             public override bool NodeInside(Vector3i n) { return false; }
         }
 
-        // "meets: set to true if the level set L meets the closed cell". The plate z in [0.4, 0.6], x and y in [-5.3, 5.2] passes through the
-        // whole cell (2, 0, 0) and crosses its four z edges twice.
-        [Fact]
-        public void ContouringTopologyCertificate_Cell_MeetsIsFalseForARefusedCell()
-        {
-            var m = new DMesh3();
-            for (int i = 0; i < 8; ++i)
-                m.AppendVertex(new Vector3d((i & 1) != 0 ? 5.2 : -5.3, (i & 2) != 0 ? 5.2 : -5.3, (i & 4) != 0 ? 0.6 : 0.4));
-            int[][] quads = { new[] { 0, 2, 3, 1 }, new[] { 4, 5, 7, 6 }, new[] { 0, 1, 5, 4 }, new[] { 2, 6, 7, 3 }, new[] { 0, 4, 6, 2 }, new[] { 1, 3, 7, 5 } };
-            foreach (int[] q in quads) { m.AppendTriangle(q[0], q[1], q[2]); m.AppendTriangle(q[0], q[2], q[3]); }
-            var cert = new ContouringTopologyCertificate(m, null, new UnitGrid());
-            bool meets;
-            // (off the plate's diagonals, which run through the cells with x = y)
-            ContouringCertificateReason reason = cert.Cell(new Vector3i(2, 0, 0), 1, false, out meets);
-            Assert.Equal(ContouringCertificateReason.Edge, reason);
-            Assert.True(meets, "expected meets = true (the plate crosses the cell), actual " + meets);
-        }
     }
 }

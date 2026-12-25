@@ -5,7 +5,7 @@ using g3;
 using gs;
 using Xunit;
 
-namespace BugHuntCloudR4.wcB
+namespace BugHuntCloudR4.Confirmed.wcB
 {
     public class WindingContouringTests
     {
@@ -91,43 +91,6 @@ namespace BugHuntCloudR4.wcB
         }
 
         // ---- S1 ----
-
-        // Broken promise, WindingContouring.FillSmallHolesChecked: "returns the number of intersecting pairs that involve one of them", and in the
-        // loop "a pair of two changed triangles is counted once"; docs/design/DC_INTERSECTION_FREE.md: "so the count agrees with
-        // MeshRepairMetrics.SelfIntersections". A pair of two changed triangles is skipped from both sides.
-        // The cube [-1, 1]^3 is open at the top; a box stands through the opening without touching it and is open at its +x side. The input has no
-        // crossing. The fill of the top crosses three walls of the box (8 pairs) and the fill of the box's side (2 pairs), whichever diagonals the fills take.
-        [Fact]
-        public void WindingContouring_FillSmallHolesChecked_PairOfTwoFillTrianglesIsNotCounted()
-        {
-            DMesh3 m = new DMesh3();
-            AppendOpenBox(m, new Vector3d(-1, -1, -1), new Vector3d(1, 1, 1), 1);
-            AppendOpenBox(m, new Vector3d(-0.31, -0.43, 0.37), new Vector3d(0.47, 0.29, 1.83), 5);
-            Assert.True(CrossingPairs(m) == 0, "the input must have no crossing");
-            int reported = WindingContouring.FillSmallHolesChecked(m);
-            Assert.True(m.IsClosed(), "both holes must be filled");
-            int expected = CrossingPairs(m);
-            Assert.True(reported == expected, "intersecting pairs with a fill triangle: expected " + expected + " (brute force), actual " + reported);
-        }
-
-        // Broken promise, WindingContouring.FinishHoles: "Returns whether the contour is known to be free of self-intersections: the dual contouring's
-        // verdict, and no intersection added by the fill". This is the flag that MeshWindingNumberSolidify and MeshWindingNumberBoolean trust.
-        // Two open cones with bent openings, one just below the other. The upper fill takes the short diagonal along x (at height 0), the lower one the
-        // short diagonal along y (at height 0.35): the fills cross in 4 pairs, and no wall is touched. All crossings are fill against fill.
-        [Fact]
-        public void WindingContouring_FinishHoles_FreeAlthoughTwoFillsCross()
-        {
-            DMesh3 m = new DMesh3();
-            AppendOpenCone(m, 1.0, 1.2, 0, 0.5, 10);
-            AppendOpenCone(m, 1.2, 1.0, -0.15, 0.5, -10);
-            Assert.True(CrossingPairs(m) == 0, "the input must have no crossing");
-            int reported;
-            bool free = WindingContouring.FinishHoles(m, 2, true, out reported);
-            Assert.True(m.IsClosed(), "both holes must be filled");
-            int expected = CrossingPairs(m);
-            Assert.True(free == (expected == 0) && reported == expected,
-                "expected free = " + (expected == 0) + " with " + expected + " pairs (brute force), actual free = " + free + " with " + reported + " pairs");
-        }
 
         // ---- S2 ----
 

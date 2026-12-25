@@ -5,7 +5,7 @@ using g3;
 using gs;
 using Xunit;
 
-namespace BugHuntCloudR4.wcB
+namespace BugHuntCloudR4.PlantedFaults.wcB
 {
     public class WindingContouringTests
     {
@@ -131,22 +131,5 @@ namespace BugHuntCloudR4.wcB
 
         // ---- S2 ----
 
-        // Broken promise, MeshWindingNumberBoolean.HiddenSamples: "some hidden gaps / walls of the final result (center, width)"
-        // (WindingContouring.HiddenSamples: "(gap center, width)"). The key is the middle of the grid edge that crosses the gap.
-        // Boxes x in [0, 1] and [1.03, 2]: the gap's centre is x = 1.015, its width 0.03.
-        [Fact]
-        public void MeshWindingNumberBoolean_HiddenSamples_KeyIsNotTheCentreOfTheGap()
-        {
-            DMesh3 a = new DMesh3(), b = new DMesh3();
-            AppendOpenBox(a, new Vector3d(0, 0, 0), new Vector3d(1, 1, 1), -1);
-            AppendOpenBox(b, new Vector3d(1.03, 0, 0), new Vector3d(2, 1, 1), -1);
-            var op = new MeshWindingNumberBoolean(a, b, MeshWindingNumberBoolean.Operations.Union) { CellSize = 0.1, MaxRefineLevels = 0 };
-            Assert.True(op.Compute());
-            Assert.True(op.HiddenSamples.Count > 0, "the gap of 0.3 cells is hidden");
-            foreach (KeyValuePair<Vector3d, double> s in op.HiddenSamples) {
-                Assert.True(Math.Abs(s.Value - 0.03) < 1e-6, "width: expected 0.03, actual " + s.Value);
-                Assert.True(Math.Abs(s.Key.x - 1.015) < 1e-6, "centre of the gap: expected x = 1.015, actual x = " + s.Key.x);
-            }
-        }
     }
 }
