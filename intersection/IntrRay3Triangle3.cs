@@ -7,18 +7,18 @@ namespace g3
 {
     /// <summary>
     /// Ray-triangle intersection. Whether the ray hits is decided exactly and watertight (ExactRayTriangle): the ray
-    /// is the half line Origin + t Direction, t &gt;= 0, exactly (ExactRayTriangle.LineDirection, #1672), the triangle is closed (a ray onto an edge or a vertex hits every triangle there, so it never
+    /// is the half line Origin + t Direction, t &gt;= 0, exactly (ExactRayTriangle.LineDirection), the triangle is closed (a ray onto an edge or a vertex hits every triangle there, so it never
     /// misses all triangles of a shared edge or vertex), a ray in the plane of the triangle never hits it (as
     /// upstream), and a ray that starts on the triangle hits it at t = 0. No tolerance: upstream rejected rays within
     /// about 1e-8 of the plane as parallel and rounded edge tests on and near edges either way. RayParameter and TriangleBaryCoords are computed in doubles (the barycentrics clamped into the triangle),
     /// as upstream (with the direction and the edges scaled by powers of two into [1, 2), which leaves them the same doubles where no product
     /// underflows or overflows, and the same for every 2^k scaling of the input); where that D . N has no reliable relative accuracy (a ray within
-    /// about 1e-8 of the triangle's plane, where D . N cancels (#1705), a sliver, |D . N| below 2^-900, where the products can be subnormal and
+    /// about 1e-8 of the triangle's plane, where D . N cancels, a sliver, |D . N| below 2^-900, where the products can be subnormal and
     /// 1 / (D . N) can overflow), a scaled component is in the subnormal range, or a quotient is not finite, they are the exact quotients, each
-    /// rounded once (#1686). Where the numerator of t or of a barycentric cancels likewise (an origin near the plane), that value is
+    /// rounded once. Where the numerator of t or of a barycentric cancels likewise (an origin near the plane), that value is
     /// the exact quotient too. On the double route the hit point lies within 2^-23 (|Origin - V0| + t |Direction|) (max norms) of the
     /// exact one along the ray (plus 2^-1075 |Direction| where t itself is subnormal), and the point of the barycentrics within 2^-21
-    /// (|V1 - V0| + |V2 - V0| + |Origin - V0|) of it (#1705).
+    /// (|V1 - V0| + |V2 - V0| + |Origin - V0|) of it.
     /// </summary>
     public class IntrRay3Triangle3
     {

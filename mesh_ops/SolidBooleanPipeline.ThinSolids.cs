@@ -57,7 +57,7 @@ namespace gs
         internal const double InsideOutThinBound = 1e-5;
 
         /// <summary>
-        /// the extent of a component (#1567): the largest distance from its first vertex (the lowest vertex index among its
+        /// the extent of a component: the largest distance from its first vertex (the lowest vertex index among its
         /// triangles) to its other vertices, between half its diameter and its diameter. Unlike the box diagonal it does not depend on
         /// the orientation: it scales exactly with 2^k and moves only by rounding under a rotation or a translation
         /// </summary>
@@ -78,11 +78,11 @@ namespace gs
         }
 
         /// <summary>
-        /// The inputs (given) with the thin inside-out components of the solid ones dropped (#1555), each listed in dropped. A
+        /// The inputs (given) with the thin inside-out components of the solid ones dropped, each listed in dropped. A
         /// candidate is a component (by edges) of a solid input that has no boundary edge, is consistently oriented (the two
         /// triangles of every edge run along it in opposite directions), has an exactly negative volume (ExactPredicates.VolumeSign)
         /// and 2 |Volume| / Area below InsideOutThinBound times the extent of the component itself (the magnitude in doubles,
-        /// first; the sign exact; #1567). The rule is the shape of a residue (two nearly coincident sheets, thin by their own
+        /// first; the sign exact). The rule is the shape of a residue (two nearly coincident sheets, thin by their own
         /// extent) and depends on no other component or input: a plate 10 x 10 x 0.01 (1e-3 of its extent) is not one wherever it lies. It is dropped where the rest of its input (every triangle that is no candidate: the input is winding-closed,
         /// so this is also exact for shells closed only by position, or split into several components) has a winding number of
         /// 0 or less at one of its vertices (exact, ShellIndex.ExactWinding; a vertex on or within the touch distance of the rest
@@ -632,7 +632,7 @@ namespace gs
         }
 
         /// <summary>
-        /// whether the result of a successful run gets a self-intersection certificate (#2273): only a result that passed the final check without
+        /// whether the result of a successful run gets a self-intersection certificate: only a result that passed the final check without
         /// any defect (Report.Clean: no self-intersection, contact, open edge), and not an empty one. Contacts alone do not decide it (a result
         /// can be unclean with no contacts: a crossing, an open edge)
         /// </summary>

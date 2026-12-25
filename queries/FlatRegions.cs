@@ -5,7 +5,7 @@ namespace g3
 {
     /// <summary>
     /// The nearly flat regions of a mesh with their borders, to show in one step that a triangle over such a region is close to the
-    /// mesh, however many triangles of the mesh lie below it (#3738). TriangleDeviationBounds.patch_bound shows the same by walking
+    /// mesh, however many triangles of the mesh lie below it. TriangleDeviationBounds.patch_bound shows the same by walking
     /// over all of them, so its work grows with the area of the triangle; here it grows with the border edges near the triangle.
     ///
     /// A region is a set of triangles connected over edges, whose corners are all within Tolerance of one plane and whose normals are

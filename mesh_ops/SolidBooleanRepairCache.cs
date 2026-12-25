@@ -53,8 +53,55 @@ namespace gs
         /// <summary> forget all repairs </summary>
         public void Clear()
         {
-            lock (entries)
+            lock (entries) {
                 entries.Clear();
+                readings.Clear();
+            }
+        }
+
+        // how a run reads an input before the boolean (SolidBooleanPipeline.DoubledPartsMode, TurnedInputs): the entries above are found by the mesh, so a copy has to be the same one in every run
+        sealed class Reading
+        {
+            public DMesh3 Input, Copy;      // (Copy null: the input is used as given)
+            public int Timestamp, CopyTimestamp;
+            public bool Turn, OneSide;
+            public SolidBooleanDoubledInput Doubled;
+            public SolidBooleanTurnedInput Turned;
+        }
+
+        readonly List<Reading> readings = new List<Reading>();
+
+        internal bool FindReading(DMesh3 mesh, bool turn, bool oneSide, out DMesh3 copy, out SolidBooleanDoubledInput doubled, out SolidBooleanTurnedInput turned)
+        {
+            lock (entries) {
+                Reading e = readings.Find(x => ReferenceEquals(x.Input, mesh) && x.Timestamp == mesh.Timestamp && x.Turn == turn && x.OneSide == oneSide && (x.Copy == null || x.CopyTimestamp == x.Copy.Timestamp));
+                copy = e?.Copy;
+                doubled = clone(e?.Doubled);
+                turned = clone(e?.Turned);
+                return e != null;
+            }
+        }
+
+        internal void AddReading(DMesh3 mesh, bool turn, bool oneSide, DMesh3 copy, SolidBooleanDoubledInput doubled, SolidBooleanTurnedInput turned)
+        {
+            lock (entries) {
+                readings.RemoveAll(x => ReferenceEquals(x.Input, mesh));
+                readings.Add(new Reading { Input = mesh, Timestamp = mesh.Timestamp, Copy = copy, CopyTimestamp = copy == null ? 0 : copy.Timestamp, Turn = turn, OneSide = oneSide,
+                    Doubled = clone(doubled), Turned = clone(turned) });
+                if (readings.Count > Capacity)
+                    readings.RemoveAt(0);
+            }
+        }
+
+        // (a report belongs to its run)
+        static SolidBooleanDoubledInput clone(SolidBooleanDoubledInput d)
+        {
+            return d == null ? null : new SolidBooleanDoubledInput { Index = d.Index, Parts = d.Parts, OpenParts = d.OpenParts, NestedParts = d.NestedParts, UnclearSides = d.UnclearSides, Triangles = d.Triangles, Volume = d.Volume, ReadOneSide = d.ReadOneSide };
+        }
+
+        static SolidBooleanTurnedInput clone(SolidBooleanTurnedInput u)
+        {
+            return u == null ? null : new SolidBooleanTurnedInput { Index = u.Index, Parts = u.Parts, UnclearParts = u.UnclearParts, PartsBetween = u.PartsBetween, Triangles = u.Triangles, Volume = u.Volume };
         }
 
         internal Entry Find(DMesh3 mesh)

@@ -16,8 +16,8 @@ Part of the [roadmap](../ROADMAP.md).
   bugfixes (#855 by #889, #854 by #890, merged 2026-11-15) are merged. Nothing is scheduled: the sector polygons E1 are
   parked (owner 2026-11-16), the rest waits for a use case or an owner decision.
 - **Related:** [design/TERRAIN.md](../design/TERRAIN.md) (§11 holds the follow-ups),
-  [TERRAIN_1A_PLAN.md](../design/TERRAIN_1A_PLAN.md), [TERRAIN_1B_PLAN.md](../design/TERRAIN_1B_PLAN.md),
-  [TERRAIN_1C_PLAN.md](../design/TERRAIN_1C_PLAN.md), [TERRAIN_ROUND_TO_GRID.md](../design/TERRAIN_ROUND_TO_GRID.md),
+  [TERRAIN_1A_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_1A_PLAN.md), [TERRAIN_1B_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_1B_PLAN.md),
+  [TERRAIN_1C_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_1C_PLAN.md), [TERRAIN_ROUND_TO_GRID.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_ROUND_TO_GRID.md),
   [TERRAIN_DISTANCE_METRICS.md](../design/TERRAIN_DISTANCE_METRICS.md),
   [QUADTREE2D_SPEC.md](../design/QUADTREE2D_SPEC.md).
 
@@ -72,11 +72,11 @@ berms and the GeoTIFF reader are later (owner 2026-11-17, plan parked). The item
   margins gave `theta = 0` and a run that did not end; the cone facets per turn are now bounded.
 - **Platform libm in `TerrainSlope*` (#802): done (#836, merged 2026-11-13).** `Cos`, `Sin`, `Atan2` are `CoreMath`'s, so
   the result has the same bits on every platform.
-- **Sector polygons, exterior distance on demand.** Design note [TERRAIN_SECTORS.md](../design/TERRAIN_SECTORS.md) (2026-11-13). Owner 2026-11-13:
+- **Sector polygons, exterior distance on demand.** Design note [TERRAIN_SECTORS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_SECTORS.md) (2026-11-13). Owner 2026-11-13:
   yes to the proposals (E1, the exterior distance, first; R2 attribution with the smaller slope on a boundary; an
   ε-approximation within the Tolerance budget). **Parked (owner 2026-11-16): E1, S1 and R2 are not built and no behaviour changes.**
   The E1 session found that the note's premises (`Modes`, a `NotImplemented` rejection, `CrossDesignInfluence`) are not in the code and
-  that the work is 2-3 times 1b; findings and options A/B/C: [TERRAIN_SECTORS.md, status 2026-11-16](../design/TERRAIN_SECTORS.md#status-2026-11-16-parked-owner).
+  that the work is 2-3 times 1b; findings and options A/B/C: [TERRAIN_SECTORS.md, status 2026-11-16](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_SECTORS.md#status-2026-11-16-parked-owner).
 - **Berms and inter-ramp checks** (TERRAIN.md §10; the stepped surface is reachable with `TargetHeights` today). **Later (owner
   2026-11-17), not scheduled.**
 - **Performance follow-ups, only when a real case is slow** (§11): the octagon 1 m replacement 6.1 → 8.8 s after D (a second
@@ -200,11 +200,11 @@ Terrain plan parked (owner 2026-11-17): further terrain work (berms, GeoTIFF, sh
 #855 (#889), #854 (#890), #861 (#878), #808 (#850), #696 (closed, owner 2026-11-15: the extreme frame runs in Nightly; its cost
 is correct behaviour), terrain mutation survivors (#908), the `Acos` of `TerrainSlopeDesign` (#1066, 2026-11-17).
 
-1. Sector polygons E1, the exterior distance, S1 and R2: **parked (owner 2026-11-16)**, see [TERRAIN_SECTORS.md](../design/TERRAIN_SECTORS.md#status-2026-11-16-parked-owner) ([plan #1268](../plans/terrain-sector-polygons.md)).
+1. Sector polygons E1, the exterior distance, S1 and R2: **parked (owner 2026-11-16)**, see [TERRAIN_SECTORS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_SECTORS.md#status-2026-11-16-parked-owner) ([plan #1268](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/terrain-sector-polygons.md)).
 2. Later (owner 2026-11-17): the slope envelope construction (also the lever for the extreme-frame cost of #696),
-   berms and inter-ramp checks and the GeoTIFF reader ([plan #1267](../plans/terrain-slope-blocks-berms-geotiff-showcase.md)).
-3. Parked until a real case: the §11 performance follow-ups, RoundToGrid (research, snap rounding; [plan #1269](../plans/terrain-perf-roundtogrid-quadtree-uses.md)).
-4. Internal quadtree uses, identified not measured (owner 2026-11-17: not now, waits until terrain resumes; [plan #1269](../plans/terrain-perf-roundtogrid-quadtree-uses.md)): (1) `TerrainSafety`'s
+   berms and inter-ramp checks and the GeoTIFF reader ([plan #1267](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/terrain-slope-blocks-berms-geotiff-showcase.md)).
+3. Parked until a real case: the §11 performance follow-ups, RoundToGrid (research, snap rounding; [plan #1269](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/terrain-perf-roundtogrid-quadtree-uses.md)).
+4. Internal quadtree uses, identified not measured (owner 2026-11-17: not now, waits until terrain resumes; [plan #1269](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/terrain-perf-roundtogrid-quadtree-uses.md)): (1) `TerrainSafety`'s
    segment midpoint grid (`PointHashGrid2d`, query radius widened by half the longest segment) to `SegmentQuadtree2d`; (2)
    `TerrainVolumeDifference`'s height check (`DMeshAABBTree3`) to `TriangleQuadtree2d`. First step when terrain resumes: an
    upper-bound measurement on procedural inputs, including a long-segment worst case; a PR only above the 10 % bar. Not now:

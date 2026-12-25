@@ -5,7 +5,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// The hole fill of MeshRobustRepair before the alpha wrap (#1542 option 1, #1575): the boundary loops of a welded mesh that are short against
+    /// The hole fill of MeshRobustRepair before the alpha wrap (#1542 option 1): the boundary loops of a welded mesh that are short against
     /// the wrap's alpha, and against the mesh, are the holes of a surface that is meant to be closed. An alpha ball that fits through such a hole
     /// passes it and wraps both sides of the surface (one component of high genus, twice the area, 2.2 times the density, a thin shell instead of a
     /// solid). The loops are filled (SimpleHoleFiller for a triangle, MinimalHoleFill above), and the copy is wrapped.

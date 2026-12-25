@@ -465,7 +465,7 @@ namespace gs
         float evaluate(Vector3d pos)
         {
             Interlocked.Increment(ref evaluations);
-            return (float)Evaluate(pos);
+            return Meshes.Length == 1 && UseExactWinding == false ? Spatial.FastWindingFloat(pos) : (float)Evaluate(pos);
         }
 
         /// <summary> node value at an arbitrary point (single winding number, or CombineF of all) </summary>

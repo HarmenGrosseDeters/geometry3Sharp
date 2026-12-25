@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The bounds of a window's hop (GEODESICS.md A.7, #1792) against exact arithmetic: the openings of the two ends (rule 2: each end
+    /// The bounds of a window's hop (GEODESICS_PROOFS.md A.7, #1792) against exact arithmetic: the openings of the two ends (rule 2: each end
     /// by its own error, the crossing mirrored into the canonical frame), and the charge of an opening (rule 2 (e): the pivots, an
     /// uncertain end, the rounding margins, the gap of a snapped pivot at a flat vertex). These relax worst-case rounding bounds whose
     /// real errors are far smaller, so no run of the class sees a relaxation; here the bound is checked where it is tight. The
@@ -526,7 +526,7 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // ---- the per-hop position model (GEODESICS.md A.10, #1965): Place, the hop, the emission and the collapse against exact arithmetic
+        // ---- the per-hop position model (GEODESICS_PROOFS.md A.10, #1965): Place, the hop, the emission and the collapse against exact arithmetic
 
         // the exact placement of c in the frame of the edge (a, b) from the doubles of the input (L* and c* = (x*, y*), y* >= 0)
         static (X L, X x, X y) ExactPlace(double[] a, double[] b, double[] c)
@@ -740,7 +740,7 @@ namespace geometry3Sharp.Tests
             Assert.True(aboveOld > 100, $"the old charge 8 cEps is exceeded in {aboveOld} of {n} cases");
         }
 
-        // rule 4' tests whether the window reaches the end q of the child's edge at q's parameter on the parent edge (GEODESICS.md A.7). The four
+        // rule 4' tests whether the window reaches the end q of the child's edge at q's parameter on the parent edge (GEODESICS_PROOFS.md A.7). The four
         // ends: the left child va -> c (va = pv at 0, c at xc), the right child c -> vb (c = pv at xc, vb at L). A wrong end admits a collapse the
         // proof excludes: va mapped to xc lets a window that reaches c but not va collapse at va (#2093 review, T2/T4); the far planes reach
         // only some of these cases, so each is pinned here

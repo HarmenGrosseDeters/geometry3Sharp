@@ -14,7 +14,7 @@ Traps, dead ends and a symptom table that the code does not show, for [BOOLEAN_A
 
 ## Dead ends and decisions
 
-- A materialized exact intermediate result for chains of booleans: no-go. The bit length is bounded only under conditions, and on long contact chains exact intermediates made results worse ([EXACT_CHAINING_SPIKE.md](EXACT_CHAINING_SPIKE.md)). The lazy `ExactMesh` is the built alternative.
+- A materialized exact intermediate result for chains of booleans: no-go. The bit length is bounded only under conditions, and on long contact chains exact intermediates made results worse ([EXACT_CHAINING_SPIKE.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/EXACT_CHAINING_SPIKE.md)). The lazy `ExactMesh` is the built alternative.
 - A linear-time stage for coplanar pairs that cannot cut: not built, the gain was too small (#1630).
 - Raising the rounding bound after a failed repair: not done; one case is no basis (#2757).
 - Skipping the self-join needs a certified input, which would change the contract: an owner decision.

@@ -1,6 +1,6 @@
 # MagnitudeRobustness
 
-Probes of the magnitude study [docs/research/MAGNITUDE_ROBUSTNESS_2026-11.md](../../docs/research/MAGNITUDE_ROBUSTNESS_2026-11.md)
+Probes of the magnitude study [docs/research/MAGNITUDE_ROBUSTNESS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/MAGNITUDE_ROBUSTNESS_2026-11.md)
 (#1377, #1376, #1352): what the geodesic and intrinsic classes and `DualContouring` return for an input scaled by 2^e, which
 expression leaves the double range first, and what an exact power-of-two prescaling of the input gives and costs. The
 prescaling is a wrapper in this project; the library is not changed.

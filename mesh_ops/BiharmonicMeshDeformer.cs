@@ -327,12 +327,6 @@ namespace g3
             return -(exp >> 1);
         }
 
-        // Exact power-of-two diagonal equilibration factor ~ v^(-1/2), preserving 2^k scaling bit identity.
-        static double Pow2Scale(double v)
-        {
-            return ExactPoint3.ScaleB(1.0, Pow2SqrtInvExp(v));
-        }
-
         static int Pow2ScaleExp(int maxAbsExp)
         {
             if (maxAbsExp == int.MinValue) return 0;

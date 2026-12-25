@@ -1,6 +1,6 @@
 # Medial Axis Pruning Spike
 
-Research benchmark evaluating carried-volume / Kirchhoff flow pruning against branch length, `lambda`-MA, `theta`-SMA, and the existing `MeshWallThickness.InscribedSphere` baseline for [MEDIAL_AXIS_PRUNING_2026-12.md](../../docs/research/MEDIAL_AXIS_PRUNING_2026-12.md) ([issue #2782](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2782)).
+Research benchmark evaluating carried-volume / Kirchhoff flow pruning against branch length, `lambda`-MA, `theta`-SMA, and the existing `MeshWallThickness.InscribedSphere` baseline for [MEDIAL_AXIS_PRUNING_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/MEDIAL_AXIS_PRUNING_2026-12.md) ([issue #2782](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2782)).
 
 **Verdict:** stopped, cause understood: Round 4 coverage+gap-guarded carried-flow (`CarriedFlowGuarded`) eliminates thin-wall collapse (`0/30` GSO-30, `0/50` Thingi50; `985343/1505021/1601406` fixed, `128344` recovered), preserves homology (`0.0%` vs `RawVoronoi`), passes real-scan remesh stability (`0.0%` med drift), and clears `<= 3x` runtime on real GSO scans (`2.96x` med, max `8.94 s`), but fails matched-coverage branch reduction vs the fine `0.5x`-step `LengthPrune` oracle on real physical scans (`gm = 1.270 [1.049, 1.600]`, multi-branch `1.272 [0.917, 1.861]`; unguarded `0.749 [0.538, 1.014]` with `3/30` collapses) and noisy Thingi50 (`gm = 1.040 [0.958, 1.128]`).
 

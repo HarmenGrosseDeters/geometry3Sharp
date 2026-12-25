@@ -7,7 +7,7 @@ namespace g3
     public sealed partial class PolyhedralGeodesicDistance
     {
         /// <summary>
-        /// An opt-in preparation for meshes whose needle triangles make Compute slow or end WindowLimit (marching cubes output, #3306): a copy of
+        /// An opt-in preparation for meshes whose needle triangles make Compute slow or end WindowLimit (marching cubes output): a copy of
         /// mesh in which edges of at most maxLength are collapsed and triangles of height at most maxLength are flipped away, where that is possible.
         /// Run Compute on the copy and read the distance of a vertex v of mesh at vertexMap[v] (-1 for an unused id). NearestSource and TracePath
         /// of that run refer to the copy.

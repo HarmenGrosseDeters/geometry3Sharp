@@ -67,7 +67,7 @@ namespace gs
             var rnd = new Random(1);
             int inward = 0, outward = 0;
             for (int i = 0; i < Points / 4; ++i) {
-                double w = tree.FastWindingNumber(box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth));
+                double w = tree.FastWindingFor(box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth), 0.5);
                 if (w < -0.5) ++inward;
                 if (w > 0.5) ++outward;
             }
@@ -119,7 +119,7 @@ namespace gs
                 var rnd = new Random(1 + b);
                 for (int i = 0; i < Block; ++i) {
                     Vector3d p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
-                    double w = Math.Abs(tree.FastWindingNumber(p));
+                    double w = Math.Abs(tree.FastWindingFor(p, Winding, NestedWinding, Empty));
                     bool inside = solid(p);
                     if (w > Winding) {
                         if (inside)

@@ -224,7 +224,7 @@ namespace gs
                 var rnd = new Random(1 + b);
                 for (int i = 0; i < Block; ++i) {
                     Vector3d p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
-                    double w = tree.FastWindingNumber(p);
+                    double w = tree.FastWindingFor(p, 0.5);
                     if (Math.Abs(w) <= 0.5)
                         continue;
                     all[b]++;
@@ -275,7 +275,7 @@ namespace gs
                     if (normal.LengthSquared < 0.5)
                         continue;
                     all += area[t];
-                    if (tree.FastWindingNumber(c + off * normal) < -0.5 && Math.Abs(tree.FastWindingNumber(c - off * normal)) < 0.5)
+                    if (tree.FastWindingFor(c + off * normal, 0.5) < -0.5 && Math.Abs(tree.FastWindingFor(c - off * normal, 0.5)) < 0.5)
                         inside += area[t];
                 }
                 turn[p] = inside > 0.5 * all;

@@ -11,7 +11,7 @@ area, volumes (measured relative to the centre of A, so that coordinates far fro
 the volume identities `V(A∪B) + V(A∩B) = V(A) + V(B)` and `V(A−B) = V(A) − V(A∩B)` (relative error); for
 synthetic cases also the error against the analytically known volumes of the results.
 
-**Pinches (2026-11-17, docs/research/BOOLEAN_TRIAGE_2026-11.md RC2).** Where the exact solid touches itself along an edge or at a
+**Pinches (2026-11-17, [docs/research/BOOLEAN_TRIAGE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/BOOLEAN_TRIAGE_2026-11.md) RC2).** Where the exact solid touches itself along an edge or at a
 vertex (the regularized result of touching solids), the welded result has a non-manifold edge or vertex. The eval splits
 these pinches (`Pinches.cs`): the triangles at a welded edge with 2k > 2 triangles are paired by their angle around the edge,
 and every vertex gets one copy per fan. The split mesh is judged instead of the welded one. Self-intersections count only
@@ -564,7 +564,7 @@ python3 compare.py cases.jsonl results.jsonl --methods ours,manifold,cgal_epeck 
 python3 data/abc_pairs.py summary results.jsonl
 ```
 
-**Features for the stratified benchmark.** Every pairwise case that `compare.py` runs now carries the cheap pre-run features of the placed pair in its row (`input.features`, from `BooleanComparison pair-features`; `BOOLCMP_FEATURES=0` turns them off). They cover the sizes and their ratio, the overlap box and the share of triangles in it, the box candidate pairs (total, mean and maximum per triangle), the exactly coplanar and near-coincident candidate pairs, the largest valence, the boundary vertices, the largest coplanar patch and the densest cluster cell inside the overlap box, and the coordinate and shape measures. They use only O(T) scans, one box sweep (capped at 5e8 box comparisons and 5e7 candidates) and `Orient3d` (once per mesh edge for the coplanar patches, up to three times per candidate pair), never a boolean. The first job of an `abc-pairs` run also writes `model_features.csv` (`model-features`: numbers per model id only). The strata are defined in [`docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md`](../../docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md): `data/strata.py report <results.jsonl>...` prints the coverage header and the outcomes and timing per stratum, and `.github/workflows/boolean-features.yml` measures the pairs of earlier runs (no boolean) and reports their stored rows. The procedural families for the strata the real pools lack (phase 2: `synth-strata`, `data/strata_families.py`, `.github/workflows/strata-families.yml`) are in section 10 of that note.
+**Features for the stratified benchmark.** Every pairwise case that `compare.py` runs now carries the cheap pre-run features of the placed pair in its row (`input.features`, from `BooleanComparison pair-features`; `BOOLCMP_FEATURES=0` turns them off). They cover the sizes and their ratio, the overlap box and the share of triangles in it, the box candidate pairs (total, mean and maximum per triangle), the exactly coplanar and near-coincident candidate pairs, the largest valence, the boundary vertices, the largest coplanar patch and the densest cluster cell inside the overlap box, and the coordinate and shape measures. They use only O(T) scans, one box sweep (capped at 5e8 box comparisons and 5e7 candidates) and `Orient3d` (once per mesh edge for the coplanar patches, up to three times per candidate pair), never a boolean. The first job of an `abc-pairs` run also writes `model_features.csv` (`model-features`: numbers per model id only). The strata are defined in [`docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md`](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md): `data/strata.py report <results.jsonl>...` prints the coverage header and the outcomes and timing per stratum, and `.github/workflows/boolean-features.yml` measures the pairs of earlier runs (no boolean) and reports their stored rows. The procedural families for the strata the real pools lack (phase 2: `synth-strata`, `data/strata_families.py`, `.github/workflows/strata-families.yml`) are in section 10 of that note.
 
 The tests (`test_abc_pairs.py`) cover the pair list (determinism, prefixes, ranges, the three classes), the plan, the manifest and the summary, and they run one pair of each class end to end on procedural meshes. They also check the features against known values: a face contact of two cubes (84 box candidates, 20 coplanar pairs), disjoint boxes, a copy rotated by 1e-6 (near-coincident pairs, none coplanar), a cone's 300-valent apex inside and outside the overlap, an open boundary inside and outside the overlap box, and the model features of a cube.
 
@@ -607,7 +607,7 @@ The rows are on `runs/abc-pairs/run-48235389831-first`. The table counts the ope
   - Two take more than 20 s: the difference of model 00002726 (trimesh_012) and its shifted copy, 26.1 s and 25.2 s. The rounding takes 22 s of them: 342 k pieces, 150 k of them degenerate. It stops at its pair-test budget (2e7) and then removes 314 thin components.
   - This is the budget-stop class of #1630 / #1047. Among the cheap features of the pair, only the near-coincident candidates (19.7 k of 232 k) flag it.
 - **Mirror.** 32 of the 33 pinched results of ours are differences. A minus its mirror image across a face plane touches itself along that plane, so the pinches are taken to be those of the exact result; that is not verified here.
-- Every row carries the pair features, and the first shard wrote the model features of the 400 sampled models (`model_features.csv`). The stratified benchmark uses both ([BOOLEAN_BENCHMARK_STRATIFICATION.md](../../docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md)).
+- Every row carries the pair features, and the first shard wrote the model features of the 400 sampled models (`model_features.csv`). The stratified benchmark uses both ([BOOLEAN_BENCHMARK_STRATIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md)).
 
 ## Grid-snapped fan cylinder (#2230, hub fallback)
 
@@ -670,7 +670,7 @@ At 64k triangles the phase is 29 to 37 % shorter. At 4k and 16k the difference i
 
 ## Rounding volumes: block sums against the serial sum (`volume-ab`)
 
-Lever R5 ([BOOLEAN_PHASE_BOUNDS.md](../../docs/perf/BOOLEAN_PHASE_BOUNDS.md) section 4). `MeshRoundingRepair` computes two
+Lever R5 ([BOOLEAN_PHASE_BOUNDS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/BOOLEAN_PHASE_BOUNDS.md) section 4). `MeshRoundingRepair` computes two
 volume sums per `Apply` (`VolumeBefore`, `VolumeAfter`). The mode times one of them, `signed_volume`, against
 `MeshMeasurements.VolumeArea` (the serial sum before R5):
 - `signed_volume` sums the same terms in fixed blocks of 16,384 triangle ids and adds the block sums in block order;
@@ -1323,7 +1323,7 @@ Thingi10K cohort models × 3 operations, 4 cores, best of 2 rounds, all result h
 `TriangleBoxTree` builds its tree (Morton codes, the sort, the nodes) in parallel from `ParallelBuildFrom` boxes on, to the same tree as the serial build
 (node for node, `BoxTreeParallelBuildTests`). The threshold was 262 144, so the trees of every operand of 1k-100k triangles (the input trees of the
 arrangement and SafeRounding's tree of the result) were built serially: 17 % of the 4-thread time of the T6 set
-([docs/perf/BOOLEAN_THREAD_SCALING.md](../../docs/perf/BOOLEAN_THREAD_SCALING.md)). It is now 8192 (above the median split's 4096 boxes, which stays serial).
+([docs/perf/BOOLEAN_THREAD_SCALING.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/BOOLEAN_THREAD_SCALING.md)). It is now 8192 (above the median split's 4096 boxes, which stays serial).
 Callers of the constant: the constructor (the build and the copy of the leaf boxes), `morton_order` and `sort_codes` (only reached for trees above the median split);
 the trees of fewer than 8192 boxes, among them every small dirty tree of SafeRounding, are unchanged.
 
@@ -1348,7 +1348,7 @@ The re-check against #837's case set (37 unions of the extreme-runtime study, th
 ## Thread scaling: the parallel assembly and classification edge groups (November 2026)
 
 `ExactMeshBoolean.assemble` and the edge grouping / patch joins of `classify` run in parallel from 65 536 sorted edge entries on (levers 2 and 4 of
-[docs/perf/BOOLEAN_THREAD_SCALING.md](../../docs/perf/BOOLEAN_THREAD_SCALING.md), section 6, with the upper bound, the building blocks and the
+[docs/perf/BOOLEAN_THREAD_SCALING.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/BOOLEAN_THREAD_SCALING.md), section 6, with the upper bound, the building blocks and the
 literature): a stable blocked radix partition, an order-independent union-find, the vertices by a prefix sum, and a bulk builder for the result
 (`mesh_ops/ExactMeshEdgeGroups.cs`, `ExactMeshResultBuilder.cs`, `DMesh3.FromEdgeStructure`). Results are bit-identical: the `profile` hash of
 all 294 booleans of the T6 set equals master's at 1, 2 and 4 threads (2940 rows of 10 files, 0 differences). The sub-phases are the `assembly.*_us` and
@@ -1370,7 +1370,7 @@ T6 set, 4-vCPU container, 4 threads, `DOTNET_TieredPGO=0`, 3 interleaved rounds 
 ## Thread scaling on the T6 set (`perf/thread_scaling.ps1`)
 
 The question: what limits the speedup of `ExactMeshBoolean` with the number of threads (the analysis and the lever list:
-[docs/perf/BOOLEAN_THREAD_SCALING.md](../../docs/perf/BOOLEAN_THREAD_SCALING.md)). `perf/thread_scaling.ps1` runs the T6 case set (the 98 pairs of
+[docs/perf/BOOLEAN_THREAD_SCALING.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/BOOLEAN_THREAD_SCALING.md)). `perf/thread_scaling.ps1` runs the T6 case set (the 98 pairs of
 `perf/t6.py`, 294 booleans, SafeRounding on) or the three cases with the largest rounding time in the earlier cold measurement (`-Set three`: p0466_203344+80414, p0861_80557+285607,
 p0974_97674+472023) at 1, 2, 4, 8 and 12 threads on net10.0 (and net48, Windows only), the combinations alternated round by round, and writes
 the phase times and the result hashes to CSV. Thingi10K is fetched at run time (about 300 MB, outside the repository); the script needs `python3`
@@ -1411,7 +1411,7 @@ Two patches against the head of #962 (3b52946), applied to the library only at m
 `intersections.pairs` (switches `G3_PAIR_PROBE=1|2|3`, `G3_PROBE_SERIAL=1`), `rounding_probe.patch` adds the sub-phase timers of
 `MeshRoundingRepair.Apply` (`rounding.<Step>_us` in `phases_ms`, always on). Both only add counters and `Stopwatch` reads; the `profile` hash must equal that of the unpatched build
 (`perf/scaling_report.py --hashes`). Reports `perf/pair_probe_report.py` and `perf/rounding_probe_report.py`, results in
-[docs/perf/BOOLEAN_THREAD_SCALING.md](../../docs/perf/BOOLEAN_THREAD_SCALING.md#7-two-probes-on-the-head-of-962-the-discarded-pairs-of-the-pair-stage-and-the-rounding-sub-phases-2026-11-16),
+[docs/perf/BOOLEAN_THREAD_SCALING.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/BOOLEAN_THREAD_SCALING.md#7-two-probes-on-the-head-of-962-the-discarded-pairs-of-the-pair-stage-and-the-rounding-sub-phases-2026-11-16),
 raw rows in `perf/probe_2026-11-16/`.
 `touch_only` asks `TriangleTriangleFilter` before the exact test since 2026-11-16 (the former `G3_PAIR_FILTER` experiment, now the code path; `pair_probe.patch` applies on top of it): before / after on the T6 set in
 section 7.5 of that document, raw rows in `perf/touch_only_filter_2026-11-16/` (pairs phase -21 % at 1 thread, -13 % at 4; whole boolean -8.8 % / -1.3 %, hashes equal).
@@ -1451,7 +1451,7 @@ the changed triangles and a linear list of the triangles changed since that tree
 average). It computed the box of every listed triangle from the mesh in every query, 8 to 36 queries per accepted
 edit. Now the boxes are kept and computed again only when the mesh changed (`pendingBox`, keyed on the version counter
 that `mark_dirty` raises); the query returns the same triangles in the same order. Lever 2 of the rounding cost study
-(`docs/research/ROUNDING_COST_2026-11.md` section 6, owner go 2026-11-22).
+([docs/research/ROUNDING_COST_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_COST_2026-11.md) section 6, owner go 2026-11-22).
 
 Before (master `bae5df61`) and after, `profile --repeat 3 --median --safe-rounding`, one process per case and side in
 turn, `DOTNET_TieredPGO=0`, 4 cores; the 11 rotated Thingi10K cases and the 5 procedural ones of the study, three
@@ -1478,7 +1478,7 @@ four axes of every triangle (normal and in-plane edge normals) and its interval 
 (`intersection/TriangleSeparatingAxes.cs`, 160 bytes per triangle for the time of the search; none above 6 710 886 triangles, a 1 GiB array, so below the object limit of every runtime), and a pair that is
 strictly apart along one of the eight axes of its two triangles skips the pair test. The margin of the comparison is
 derived in the class comment and in `docs/design/SNAP_ROUNDING_3D.md` section 5.3; the pairs found, and so the result,
-are the same. Lever 1 of the rounding cost study (`docs/research/ROUNDING_COST_2026-11.md` section 5, owner go
+are the same. Lever 1 of the rounding cost study ([docs/research/ROUNDING_COST_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_COST_2026-11.md) section 5, owner go
 2026-11-22), redone on master 4d2c8b1c5 after the joint stage (#1429 was 1 100 commits behind).
 
 **What was measured, and why not the old command.** The old command (`profile --repeat 3 --median --safe-rounding`, one
@@ -1516,7 +1516,7 @@ the study: `SnapRoundingExperiment gen` procedural meshes and the Thingi10K raw 
 
 ## Speed levers on seam inputs (`seam-levers`, 2026-11-22)
 
-Upper-bound probes of the study [EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md](../../docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md)
+Upper-bound probes of the study [EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md)
 (measurement only; all tables and their reading are there). `seam-levers` ([SeamLevers.cs](SeamLevers.cs)) builds two procedural
 closed tubes that cross in a seam of fixed size, with the operand size set by `--half`, and prints one JSON line per
 measurement; with `--cases <file>` it runs the same parts on pairs of case directories (A.off / B.off, eg the T6 set):
@@ -1537,7 +1537,7 @@ container; the same seam between tubes of 40k triangles 0.25 s and 0.09 s.
 
 ## Rounding setup scans (`rounding-setup`, lever 1a step 2, 2026-11-29)
 
-Step 2 of lever 1a of [EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md](../../docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md) (section 10,
+Step 2 of lever 1a of [EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md) (section 10,
 rank 3). Kept in `MeshRoundingRepair`, with bit-identical results (ids, coordinates, `RemovedComponents`, `RemovedTriangles`,
 `ScaleDisparity`, the removed components' reasons and measurements): the measurement before the edits (#1216: connected
 components and four sums per triangle, serial) is lazy. Where it is due, the first change of the mesh records its triangles'
@@ -1693,7 +1693,7 @@ A first run with one fixed random order showed step 1 +9.3 %; that was a positio
 
 ## Certifying checker cost and the coplanar clip (`certify`, `coplanar-clip`; spike 2026-11-22)
 
-Prototypes of the research note [BOOLEAN_CERTIFIED_MODE_2026-11.md](../../docs/research/BOOLEAN_CERTIFIED_MODE_2026-11.md) (plan #1256); no
+Prototypes of the research note [BOOLEAN_CERTIFIED_MODE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/BOOLEAN_CERTIFIED_MODE_2026-11.md) (plan #1256); no
 library code. `Certify.cs` holds an independent exact recheck of the arrangement's embedding (C2a: its own box tree, one orientation
 predicate with BigInteger, filtered and float-only variants) and times it against the boolean, `NotCleanReason` and the stages 1-2 checker
 of the tests (`BooleanCertificate.cs`, linked into this project) on the procedural inputs of `SolidBooleanBenchmark` and a size series.
@@ -1719,7 +1719,7 @@ is off by up to 4e9 ulps on nearly parallel edges. The tables and their reading 
 `PipelineCertBench.cs` measures the harness `tests/geometry3Sharp.Tests/Harness/PipelineCertificate.cs` (the exact stage's checker, the
 `NotCleanReason` check and the #1488-style rounding checks, verdicts Certified / NotCertifiable / Rejected) on the procedural audit corpus
 (`benchmarks/SolidBooleanAudit/Corpus.cs`, linked), on `SolidBooleanPipeline` runs with the boolean captured by `ConfigureBoolean`, and on a
-seeded sample of Thingi10K pairs (the `export` pairing). Note: [PIPELINE_CERTIFICATE_SPIKE_2026-11.md](../../docs/research/PIPELINE_CERTIFICATE_SPIKE_2026-11.md);
+seeded sample of Thingi10K pairs (the `export` pairing). Note: [PIPELINE_CERTIFICATE_SPIKE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/PIPELINE_CERTIFICATE_SPIKE_2026-11.md);
 output in `perf/pipeline_cert_*.txt`.
 
 ```
@@ -1730,7 +1730,7 @@ dotnet run -c Release -- pipeline-cert diag <dataset>/raw_meshes/<id>.stl Union 
 
 ### Certificate size and the whole checker (`certify size`; study 2026-11-24)
 
-For [CERTIFYING_BOOLEANS_2026-11.md](../../docs/research/CERTIFYING_BOOLEANS_2026-11.md). `CertifySize.cs` counts the size of a
+For [CERTIFYING_BOOLEANS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CERTIFYING_BOOLEANS_2026-11.md). `CertifySize.cs` counts the size of a
 Boolean certificate in two formats (R: rational corners as the test checker reads them; S: each corner as its construction from input
 ids) and times every part of the test checker C0-C5 (with C2) against the boolean, on the 84 runs of the fuzzer's closed families
 (seeds 0-3, three operations; `BooleanFuzzCases.cs` and its helpers are linked in) and the 17 + 4 cases above.
@@ -1747,7 +1747,7 @@ straddle loop and in C5 on tori. Step B adds `certify file [reps] [seeds] [filte
 
 ### The checker on Thingi10K (`certify thingi`; 2026-11-25)
 
-For [CERTIFICATE_HARDENING_2026-11.md](../../docs/research/CERTIFICATE_HARDENING_2026-11.md). `CertifyThingi.cs` runs one case
+For [CERTIFICATE_HARDENING_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CERTIFICATE_HARDENING_2026-11.md). `CertifyThingi.cs` runs one case
 (all three operations) through `ExactMeshBoolean` with the certificate recorded and then `BooleanCertificate.Check`, and writes one
 JSON row per operation: model ids, sizes, status, verdict (certified, uncovered, removed parts, rejected with its clause, not
 applicable), times. No mesh or derived mesh is written. The driver `data/certify_thingi.py` plans the cases from the committed lists
@@ -1783,7 +1783,7 @@ whole repair and of all its phases and sub-phases (`ms_<phase>`, dots as undersc
 - the cases above 20 s with their largest top-level phase;
 - the list of the cases that are not clean, with their reasons.
 
-Stage 2 (all 4476 models up to 1M triangles) is in [docs/perf/SAFE_ROUNDING_THINGI10K.md](../../docs/perf/SAFE_ROUNDING_THINGI10K.md).
+Stage 2 (all 4476 models up to 1M triangles) is in [docs/perf/SAFE_ROUNDING_THINGI10K.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/SAFE_ROUNDING_THINGI10K.md).
 
 **The defects left at the rounding's budget, as clusters** (the lever comparison of #1630 and #1047). `BooleanComparison defect-clusters fans:<slices>|rotated:<mesh> union|intersection|difference [budget]` (`DefectClusters.cs`) runs one boolean and writes one JSON row:
 - the rounding's stop, evaluations and pair tests (counted and exact);
