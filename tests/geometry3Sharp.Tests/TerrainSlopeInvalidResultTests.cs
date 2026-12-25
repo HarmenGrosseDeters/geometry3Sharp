@@ -74,6 +74,55 @@ namespace geometry3Sharp.Tests
             Assert.Contains(d.Composite.VertexIndices(), v => d.Composite.IsBowtieVertex(v));
         }
 
+        // a bench or a bank on ground with whole-number heights, where the ground often only touches the slope
+        static TerrainSlopeDesign OnGrid(int seed, bool utm, TerrainSlopeDesign.CompositeKinds kind)
+        {
+            var r = new Random(seed);
+            int n = 17 + r.Next(8), c = n / 2;
+            double w = r.Next(1, 4), h = r.Next(1, 4), ratio = r.Next(1, 3);
+            double x0 = utm ? 500000 : 0, y0 = utm ? 5700000 : 0, cx = x0 + c, cy = y0 + c;
+            bool closed = r.Next(2) == 0;
+            var dir = new[] { TerrainSlopeDesign.Directions.Cut, TerrainSlopeDesign.Directions.Fill, TerrainSlopeDesign.Directions.Auto }[r.Next(3)];
+            var terrain = new DMesh3();
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) terrain.AppendVertex(new Vector3d(x0 + i, y0 + j, r.Next(0, 6)));
+            for (int j = 0; j < n - 1; ++j)
+                for (int i = 0; i < n - 1; ++i) {
+                    int k = j * n + i;
+                    if (((i + j) & 1) == 0) { terrain.AppendTriangle(k, k + 1, k + n + 1); terrain.AppendTriangle(k, k + n + 1, k + n); }
+                    else { terrain.AppendTriangle(k, k + 1, k + n); terrain.AppendTriangle(k + 1, k + n + 1, k + n); }
+                }
+            var toe = new List<Vector3d> { new Vector3d(cx - w, cy - h, 0), new Vector3d(cx + w, cy - h, 0) };
+            if (closed) { toe.Add(new Vector3d(cx + w, cy + h, 0)); toe.Add(new Vector3d(cx - w, cy + h, 0)); }
+            var d = new TerrainSlopeDesign { Terrain = terrain, Tolerance = 0.05, BuildComposite = true, CompositeKind = kind, Direction = dir };
+            d.Toes.Add(SlopeToe.Constant(toe, closed, closed ? SlopeToe.Sides.Outside : SlopeToe.Sides.Left, SlopeSpec.Ratio(ratio)));
+            d.Compute();
+            return d;
+        }
+
+        public static TheoryData<int, bool, TerrainSlopeDesign.Statuses> GridCases = new TheoryData<int, bool, TerrainSlopeDesign.Statuses> {
+            { 1019, false, TerrainSlopeDesign.Statuses.Success }, { 102, false, TerrainSlopeDesign.Statuses.Success },                  // Replacement touches itself
+            { 1019, true, TerrainSlopeDesign.Statuses.Success }, { 102, true, TerrainSlopeDesign.Statuses.Success },                    // SlopeRegion touches itself
+            { 1132, false, TerrainSlopeDesign.Statuses.NoDaylight }, { 1195, false, TerrainSlopeDesign.Statuses.NoDaylight },           // a run of Auto has no daylight
+            { 2118, false, TerrainSlopeDesign.Statuses.CompositeFailed }, { 2019, false, TerrainSlopeDesign.Statuses.CompositeFailed }  // a bowtie in the terrain with the slope
+        };
+
+        // the kinds are the same terrain, so they have the same status: a Replacement (or SlopeRegion) that touches itself in a
+        // point is not a defect where the terrain closes it, and a run of Auto that has no daylight is said
+        [Theory]
+        [MemberData(nameof(GridCases))]
+        public void PartThatTouchesItself_IsJudgedInTheTerrain(int seed, bool utm, TerrainSlopeDesign.Statuses expected)
+        {
+            foreach (var kind in new[] { TerrainSlopeDesign.CompositeKinds.Full, TerrainSlopeDesign.CompositeKinds.Replacement }) {
+                var d = OnGrid(seed, utm, kind);
+                Assert.True(d.Status == expected, kind + " " + d.Status + " " + d.Message);
+                if (expected == TerrainSlopeDesign.Statuses.CompositeFailed) Assert.Contains("bowtie", d.Message);
+                else Assert.NotNull(kind == TerrainSlopeDesign.CompositeKinds.Full ? d.Composite : d.Replacement);
+                // (the runs of Auto are not checked themselves: a failure there would hide that a run has no daylight)
+                if (d.AutoCut != null) Assert.DoesNotContain("bowtie", d.AutoCut.Message + d.AutoFill.Message);
+            }
+        }
+
         [Theory]
         [MemberData(nameof(Cases))]
         public void WithLocalFrame_IsValid(int i)
