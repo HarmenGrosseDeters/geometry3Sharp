@@ -40,7 +40,19 @@ namespace TetEnvelopeMesher
         public double UsedTolerance { get; private set; }
         double tolerance; bool shapeRefused;
 
+        /// <summary>
+        /// refused as soon as there are more tets (a fifth of it while they are improved, or three times as many as at its start). Needle-shaped triangles cut each other's tets again and again, and places that cannot be improved are split without end; such a run
+        /// would take hours. On 121 real models the most was 2.2 million
+        /// </summary>
+        public int MaxTets = 5000000;
+        internal sealed class TooManyTets : Exception { public TooManyTets(string where) : base(where) { } }
+
         TetMesh3 compute(DMesh3 given)
+        {
+            try { return compute_all(given); }
+            catch (TooManyTets e) { shapeRefused = false; Refused = $"too many tets while {e.Message}"; step("refused: " + Refused); return new TetMesh3(); }
+        }
+        TetMesh3 compute_all(DMesh3 given)
         {
             M = null; shapeRefused = false; Refused = null; Rounds = 0; LostThin = 0;
             prepare(given);
@@ -48,7 +60,7 @@ namespace TetEnvelopeMesher
             step($"input {input.TriangleCount} triangles, surface {S.TriangleCount} after its long edges were halved");
             int[] sv = background();
             step($"background {M.NV} vertices, {M.Count} tets");
-            var ins = new SurfaceInserter(M, S, sv) { Delta = 1e-3 * eps, MinVol6 = 1e-24, Log = Diagnose ? Log : null };
+            var ins = new SurfaceInserter(M, S, sv) { Delta = 1e-3 * eps, MinVol6 = 1e-24, MaxTets = MaxTets, Log = Diagnose ? Log : null };
             AxisAlignedBox3d box = S.GetBounds();
             ins.InsertAll(S.TriangleIndices().OrderBy(t => Morton(S.GetTriCentroid(t), box)).ThenBy(t => t));
             ins.InsertRims();
@@ -237,7 +249,7 @@ namespace TetEnvelopeMesher
 
         void improve()
         {
-            var imp = new Improver(M, with_covers_of_openings(), eps, EdgeLength * diagonal) { Log = Log, Bits = Bits }; if (KeepThin) { imp.Guard = new ThinGuard(M, input, new DMeshAABBTree3(input, true), eps); step($"points on rims of thin walls and gaps: {imp.Guard.Count}"); }
+            var imp = new Improver(M, with_covers_of_openings(), eps, EdgeLength * diagonal) { Log = Log, Bits = Bits, MaxTets = MaxTets / 5 }; if (KeepThin) { imp.Guard = new ThinGuard(M, input, new DMeshAABBTree3(input, true), eps); step($"points on rims of thin walls and gaps: {imp.Guard.Count}"); }
             int cured = imp.Repair(0.2 * eps); if (cured > 0) step($"places where the border was not a surface: {cured}"); if (KeepThin) step($"thin places at the start: farthest {imp.Guard.Farthest / eps:F2} of the envelope, lost {imp.Guard.Lost}"); volume("repaired"); imp.Run(); Rounds = imp.Rounds; volume("improved");
             if (KeepThin) { long refused = imp.Guard.Refused; imp.Guard.Attach(3 * eps); LostThin = imp.Guard.Lost; step($"thin places at the end: farthest {imp.Guard.Farthest / eps:F2} of the envelope, lost {LostThin}, steps refused {refused}"); }
             step($"improved in {imp.Rounds} rounds");

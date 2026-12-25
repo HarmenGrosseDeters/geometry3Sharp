@@ -17,7 +17,7 @@ namespace TetEnvelopeMesher
         readonly TetComplex M; readonly DMesh3 S; readonly int[] sv;      // surface vertex -> mesh vertex
         public double Delta, MinVol6; public Action<string> Log;
         int refusedAt; public int Moved, Inserted, Refused, Degenerate, EdgeSplits, RimSplits;
-        public List<int> NeverInserted = new List<int>();
+        public List<int> NeverInserted = new List<int>(); public int MaxTets = int.MaxValue;
 
         // sets of triangles that cover a face: 0 is the empty set
         public readonly List<int[]> TagSets = new List<int[]> { new int[0] };
@@ -230,6 +230,7 @@ namespace TetEnvelopeMesher
         {
             var again = new List<int>();
             foreach (int t in order) {
+                if (M.Count > MaxTets) throw new EnvelopeMesher.TooManyTets("the surface was inserted");
                 if (Insert(t)) Inserted++; else { Refused++; again.Add(t); continue; }
                 if (Log != null) { double cv = CoverProbe.Covered(M, TagSets, t, A, B, C, All(), out int nf); if (Math.Abs(cv - 1) > 1e-6) Log($"    after its insertion triangle {t} is covered {cv:F6} by {nf} faces"); }
             }
