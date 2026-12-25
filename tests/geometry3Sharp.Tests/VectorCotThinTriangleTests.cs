@@ -27,6 +27,20 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // above a sine of 0.1 the results keep the bits of the earlier formula
+        [Fact]
+        public void VectorCot_WideAngle_KeepsItsBits()
+        {
+            var r = new Random(7);
+            for (int i = 0; i < 200; ++i) {
+                var u = new Vector3d(r.NextDouble(), r.NextDouble(), r.NextDouble()) * 3.7;
+                var v = new Vector3d(r.NextDouble(), -r.NextDouble(), r.NextDouble()) * 0.9;
+                double dot = u.Dot(v), product = u.LengthSquared * v.LengthSquared, d = product - dot * dot;
+                if (d > 0.01 * product)
+                    Assert.Equal(dot / Math.Sqrt(d), MathUtil.VectorCot(u, v));
+            }
+        }
+
         [Fact]
         public void VectorCot_NoAngle_IsZero()
         {
