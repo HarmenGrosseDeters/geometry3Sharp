@@ -18,7 +18,7 @@ SEED = 20261222
 POSES = [x for x in os.environ.get("E2E_POSES", "").split(",") if x] or ["random", "flush", "near"]
 OPS = ["Union", "Intersection", "Difference"]
 OLD = ["pipeline_refusal_old", "repair_old"] if os.environ.get("E2E_TOOL_OLD") else []      # (run branch: the same paths with a second build of the library)
-OURS = OLD + ["exact", "pipeline", "pipeline_given", "pipeline_repair", "pipeline_refusal", "pipeline_strict", "repair", "repair_raw"]      # (repair_raw: with MeshRobustRepair.RawInputReference)
+OURS = OLD + ["exact", "pipeline", "pipeline_given", "pipeline_repair", "pipeline_refusal", "pipeline_strict", "pipeline_exactmarked", "repair", "repair_raw"]      # (repair_raw: with MeshRobustRepair.RawInputReference)
 ORDER = OURS + ["repair_manifold", "manifold", "meshfix_manifold"]
 ONLY = [x for x in os.environ.get("E2E_PATHS", "").split(",") if x]             # only these paths (empty: all)
 WRONG = 0.01          # a wrong solid: the points on the wrong side are more than this share of the solid the operation should give ...
@@ -372,6 +372,37 @@ class ByPart:
 
 # ---- the paths
 
+class BySurface:
+    """run branch only, beside the judge: every part of the files as they are (triangles connected at corners, by position), open or closed. In a Union every surface of the files is at the surface of
+    the result or in its solid. A part is gone if more than half of its sample points are neither. Counted: parts looked at, gone, their share of the area, and their convex hulls together
+    as a share of the volume of the result (what they could enclose at most)"""
+    def __init__(self, A, B, points=100, most=2000):
+        import numpy as np, scipy.sparse as sp
+        from scipy.sparse.csgraph import connected_components
+        rng = np.random.default_rng(13); self.parts = []; self.size = max(np.linalg.norm(V[np.unique(F)].max(0) - V[np.unique(F)].min(0)) for V, F in (A, B)); self.area = 0
+        for V, F in (A, B):
+            _, w = np.unique(V + 0.0, axis=0, return_inverse=True); G = np.asarray(w).ravel()[F]; n = G.max() + 1
+            lab = connected_components(sp.coo_matrix((np.ones(2 * len(G)), (np.r_[G[:, 0], G[:, 1]], np.r_[G[:, 1], G[:, 2]])), shape=(n, n)), directed=False)[1][G[:, 0]]
+            a = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) / 2; self.area += a.sum(); ids, first = np.unique(lab, return_index=True); size = np.bincount(lab, a)
+            order = np.argsort(lab, kind="stable"); cut = np.searchsorted(lab[order], np.r_[ids, ids[-1] + 1])
+            for k in np.argsort(-size[ids])[:most]:
+                T = order[cut[k]:cut[k + 1]]; U = V[np.unique(F[T])]
+                if a[T].sum() <= 0 or np.linalg.norm(U.max(0) - U.min(0)) <= 1e-3 * self.size: continue
+                t = V[F[T[rng.choice(len(T), points, p=a[T] / a[T].sum())]]]; self.parts.append((np.einsum("nk,nkj->nj", rng.dirichlet((1, 1, 1), points), t), U, a[T].sum()))
+    def count(self, op, V, F):
+        import igl, numpy as np
+        from scipy.spatial import ConvexHull, QhullError
+        if op != "Union" or not self.parts or len(F) == 0: return None
+        P = np.vstack([p for p, _, _ in self.parts]); d = np.sqrt(np.asarray(igl.point_mesh_squared_distance(P, V, F.astype(np.int64))[0]).ravel()); far = d > 1e-3 * self.size
+        far[far] = np.round(winding(V, F, P[far])) == 0; at = 0; gone, area, hull = 0, 0.0, 0.0
+        for p, U, a in self.parts:
+            g = far[at:at + len(p)].mean(); at += len(p)
+            if g <= 0.5: continue
+            gone += 1; area += a
+            try: hull += ConvexHull(U).volume
+            except (QhullError, ValueError): pass       # (flat)
+        return [len(self.parts), gone, round(area / self.area, 5), round(hull / max(abs(volume(V, F)), 1e-300), 5)]
+
 def ours(work, path, timeout, tool=None):
     if path in OLD:
         row = ours(work, path[:-4], timeout, os.environ["E2E_TOOL_OLD"])
@@ -446,12 +477,16 @@ def measure(work, truth, paths, timeout):
     try: part = ByPart(read_off(os.path.join(work, "A.off")), read_off(os.path.join(work, "B.off"))) if files else None
     except FileNotFoundError: part = None
     except Exception as e: part = None; print("by part: not measured", repr(e)[:200])
+    try: skin = BySurface(read_off(os.path.join(work, "A.off")), read_off(os.path.join(work, "B.off"))) if files else None
+    except FileNotFoundError: skin = None
+    except Exception as e: skin = None; print("by surface: not measured", repr(e)[:200])
     for f in files:
         n = os.path.basename(f)[:-4]; x, o = n.rsplit("_", 1)
         r = paths[x][o]; V, F = read_off(f); r["tris"] = len(F)
         r["bad"] = truth.wrong(o, V, F); r["wrong"] = round(r["bad"] / max(truth.size, 1), 5); r["outside"] = truth.outside(V, F)
         if dense: r["by_volume"] = dense.count(o, V, F)
         if part: r["by_part"] = part.count(o, V, F)
+        if skin: r["by_surface"] = skin.count(o, V, F)
         if n in chk: r["defects"] = chk[n]["defects"]
         if "crossing" in chk.get(n, {}): r["crossing"] = chk[n]["crossing"]
 
@@ -719,7 +754,7 @@ def canary(fix=None):
                 why = r["paths"][p][OPS[0]].get("why", "")
                 if "crash" in v[p]: print("canary crash", p, why)
             if v["repair"] != ["right"] * 3: bad.append(f"{n} {pose}: repair {v['repair']}")
-            for p in ("pipeline_refusal", "pipeline_strict"):
+            for p in ("pipeline_refusal", "pipeline_strict", "pipeline_exactmarked"):
                 if v.get(p, ["right"] * 3) != ["right"] * 3: bad.append(f"{n} {pose}: {p} {v[p]}")
             if n == "clean" and any(x != ["right"] * 3 for x in v.values()): bad.append(f"clean {pose}: {v}")
     # a touch is no crossing: two cubes with a common edge are right on every path of ours and marked as touching; two overlapping shells handed on as they are cross
@@ -728,6 +763,12 @@ def canary(fix=None):
         j = json.loads(subprocess.run(["dotnet", TOOL, "check", os.path.join(d, f + ".off")], capture_output=True, text=True).stdout)
         print("canary check", f, j)
         if ("self-intersections" not in j["defects"]) or (j["crossing"] == 0) != (f == "edge"): bad.append(f"touch or crossing: {j}")
+    # a corner of two walls beside a cube is gone from the cube alone, and could enclose half of a cube; in the result with it, or in the solid, nothing is gone
+    import numpy as np
+    V, F = map(np.array, clean); half = (np.array(clean[0], float) + [3, 0, 0], F[np.isin(np.arange(12), [0, 1, 4, 5])]); inner = (np.array(clean[0], float) * 0.5 + 0.2, half[1]); whole = join((V.tolist(), F.tolist()), (half[0].tolist(), half[1].tolist()))
+    for name, b, res, want in (("gone", half, (V, F), 1), ("there", half, tuple(map(np.array, whole)), 0), ("inside", inner, (V, F), 0)):
+        got = BySurface((V * 1.0, F), (b[0], b[1])).count("Union", res[0] * 1.0, res[1]); print("canary surface", name, got)
+        if got[:2] != [2, want] or want and not 0.1 < got[3] < 0.6: bad.append(f"surface {name}: {got}")
     bad += canary_judge(d, join, clean) + canary_summary(d)
     print("CANARY", "FAILED " + "; ".join(bad) if bad else "ok")
     shutil.rmtree(d, ignore_errors=True)

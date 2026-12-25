@@ -189,15 +189,17 @@ static class Program
                         p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
                         p.Orientation = ExactMeshBoolean.OrientationModes.ByNesting;
                     }
-                    bool strict = path == "pipeline_strict", onRefusal = strict || path == "pipeline_refusal";      // (strict: the exact repair only, no result that is not confirmed)
+                    bool strict = path == "pipeline_strict", exact = strict || path == "pipeline_exactmarked", onRefusal = exact || path == "pipeline_refusal";      // (strict: the exact repair only, no result that is not confirmed)
                     p.RepairOnRefusal = onRefusal;
-                    p.RepairOnRefusalNewSurface = !strict;
+                    p.RepairOnRefusalNewSurface = !exact;
                     p.RepairOnRefusalRefuseNotConfirmed = strict;
                     if (path == "pipeline_given") p.DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.Report;     // (solids stored with both sides are nothing, #3729)
                     p.RepairOnRefusalCache = repaired;     // (the three operations repair each input once)
                     ok = p.Compute(); result = p.Result; status = p.Status + " " + p.Report.ResultKind;
                     o["clean"] = p.Report.Clean || p.Report.OnlyContacts || p.Report.ResultKind == SolidBooleanResultKind.EmptyExact;
                     o["not_confirmed"] = p.Report.RepairVolumeNotConfirmed;
+                    o["left_out"] = new object[] { p.Report.LeftOutParts.Count, Math.Round(p.Report.LeftOutParts.Sum(x => x.AreaShare), 5), Finite(p.Report.LeftOutVolumeShare) };
+                    o["openings"] = new object[] { p.Report.RepairedInputs.Select(r => Finite(r.AddedSurfaceShare)).ToArray(), Finite(p.Report.ClosedOpeningVolumeShare), p.Report.ClosedOpeningNotConfirmed };
                     if (!onRefusal) o["one_side"] = p.Report.DoubledInputs.Count(d => d.ReadOneSide);
                     if (onRefusal) {
                         o["result_refused"] = p.Report.RepairResultRefused;
@@ -233,6 +235,8 @@ static class Program
         Console.WriteLine(JsonSerializer.Serialize(row));
         return 0;
     }
+
+    static double? Finite(double d) => double.IsFinite(d) ? Math.Round(d, 5) : double.IsPositiveInfinity(d) ? 1e9 : null;
 
     // rows hold no geometry: the points that the messages name are left out
     static string NoCoordinates(string s)
