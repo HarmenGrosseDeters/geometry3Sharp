@@ -326,10 +326,15 @@ namespace geometry3Sharp.Tests
             var rnd = new Random(8);
             int removed = 0;
             for (int k = 0; k < 2000; ++k) {
-                int n = 3 + rnd.Next(40);
+                int n = 3 + rnd.Next((k % 10 == 0) ? 600 : 40);
                 double noise = Math.Pow(10, -3 * rnd.NextDouble());
                 var g = new DGraph2();
-                for (int i = 0; i < n; ++i) g.AppendVertex(V(i + noise * rnd.NextDouble(), noise * rnd.NextDouble()));
+                bool round = (k % 6 == 0);              // a ring where the first vertex can become flat too
+                double radius = n;
+                for (int i = 0; i < n; ++i) {
+                    Vector2d v = round ? radius * V(Math.Cos(i * MathUtil.TwoPI / n), Math.Sin(i * MathUtil.TwoPI / n)) : V(i, 0);
+                    g.AppendVertex(v + noise * V(rnd.NextDouble(), rnd.NextDouble()));
+                }
                 for (int i = 0; i + 1 < n; ++i) g.AppendEdge(i, i + 1);
                 if (k % 3 == 0) g.AppendEdge(0, n - 1);
                 if (k % 4 == 0 && n > 6) g.AppendEdge(1, n / 2);
@@ -342,6 +347,20 @@ namespace geometry3Sharp.Tests
                 AssertSameGraph(expected, g, "case " + k);
             }
             Assert.True(removed > 10000, removed.ToString());
+        }
+
+        /// <summary> The first vertex becomes flat when the second one is removed, after its turn in the first pass. </summary>
+        [Fact]
+        public void CollapseFlatVertices_FirstVertexBecomesFlat_IsRemoved()
+        {
+            var g = new DGraph2();
+            foreach (Vector2d v in new[] { V(0, 0.1), V(1, 0), V(10, 0), V(5, 8), V(-10, 0) })
+                g.AppendVertex(v);
+            for (int k = 0; k < 5; ++k)
+                g.AppendEdge(k, (k + 1) % 5);
+            Assert.True(g.OpeningAngle(0) < 174 && g.OpeningAngle(1) > 174);
+            new DGraph2Resampler(g).CollapseFlatVertices(6);
+            Assert.Equal(new[] { 2, 3, 4 }, g.VertexIndices());
         }
 
         /// <summary>
