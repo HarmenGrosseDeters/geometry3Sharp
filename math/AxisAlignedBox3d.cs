@@ -182,8 +182,11 @@ namespace g3
                 Max.x + fRadius, Max.y + fRadius, Max.z + fRadius);
         }
 
+        bool is_empty { get { return Max.x < Min.x || Max.y < Min.y || Max.z < Min.z; } }
+
         //! value is added to min and subtracted from max
         public void Contract(double fRadius) {
+            if (is_empty) return;                  // (an empty box stays empty: its middle is the origin)
             double w = 2 * fRadius;
             if ( w > Max.x-Min.x ) { Min.x = Max.x = 0.5 * (Min.x + Max.x); }
                 else { Min.x += fRadius; Max.x -= fRadius; }
@@ -195,6 +198,7 @@ namespace g3
 
         //! return this box expanded by radius
         public AxisAlignedBox3d Contracted(double fRadius) {
+            if (is_empty) return this;
             AxisAlignedBox3d result = new AxisAlignedBox3d(
                 Min.x + fRadius, Min.y + fRadius, Min.z + fRadius,
                 Max.x - fRadius, Max.y - fRadius, Max.z - fRadius);
@@ -207,6 +211,7 @@ namespace g3
 
         public void Scale(double sx, double sy, double sz)
         {
+            if (is_empty) return;                  // (its extents are infinite or negative)
             Vector3d c = Center;
             Vector3d e = Extents; e.x *= sx; e.y *= sy; e.z *= sz;
             Min = new Vector3d(c.x - e.x, c.y - e.y, c.z - e.z);
@@ -278,10 +283,20 @@ namespace g3
         }
 
 
+        /// <summary>
+        /// An open test: boxes that only touch do not meet, and a flat box meets nothing in its own plane. See IntersectsOrTouches
+        /// </summary>
         public bool Intersects(AxisAlignedBox3d box) {
             return !((box.Max.x <= Min.x) || (box.Min.x >= Max.x) 
                 || (box.Max.y <= Min.y) || (box.Min.y >= Max.y)
                 || (box.Max.z <= Min.z) || (box.Min.z >= Max.z) );
+        }
+
+        /// <summary> The closed test: touching counts, and flat boxes meet. Use it for the boxes of triangles </summary>
+        public bool IntersectsOrTouches(AxisAlignedBox3d box) {
+            return !((box.Max.x < Min.x) || (box.Min.x > Max.x)
+                || (box.Max.y < Min.y) || (box.Min.y > Max.y)
+                || (box.Max.z < Min.z) || (box.Min.z > Max.z) );
         }
 
 

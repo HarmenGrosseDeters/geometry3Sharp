@@ -38,13 +38,14 @@ namespace g3
         }
 
 
+        /// <summary> In int: overflows from components of about 46,341 on; Length does not </summary>
         public int LengthSquared
         {
             get { return a * a + b * b + c * c; }
         }
         public int Length
         {
-            get { return MathUtil.ToIntSaturating(Math.Sqrt(LengthSquared)); }
+            get { return MathUtil.ToIntSaturating(Math.Sqrt((double)a * a + (double)b * b + (double)c * c)); }
         }
 
 
@@ -190,13 +191,14 @@ namespace g3
         }
 
 
+        /// <summary> In int: overflows from components of about 46,341 on; Length does not </summary>
         public int LengthSquared
         {
             get { return a * a + b * b; }
         }
         public int Length
         {
-            get { return MathUtil.ToIntSaturating(Math.Sqrt(LengthSquared)); }
+            get { return MathUtil.ToIntSaturating(Math.Sqrt((double)a * a + (double)b * b)); }
         }
 
 
@@ -337,13 +339,14 @@ namespace g3
         }
 
 
+        /// <summary> In int: overflows from components of about 46,341 on; Length does not </summary>
         public int LengthSquared
         {
             get { return a * a + b * b + c * c + d*d; }
         }
         public int Length
         {
-            get { return MathUtil.ToIntSaturating(Math.Sqrt(LengthSquared)); }
+            get { return MathUtil.ToIntSaturating(Math.Sqrt((double)a * a + (double)b * b + (double)c * c + (double)d * d)); }
         }
 
 
