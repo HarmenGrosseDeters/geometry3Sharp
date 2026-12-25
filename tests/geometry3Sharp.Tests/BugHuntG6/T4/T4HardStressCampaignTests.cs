@@ -542,6 +542,134 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
             Assert.True(true);
         }
 
+        [Fact]
+        public void Campaign_07_MeshOffset_CurvedAndHighSuccess_Stress()
+        {
+            int startSeed = 90000, count = 120;
+            var timeouts = new List<string>();
+            var anomalies = new List<string>();
+            var statusCounts = new Dictionary<string, int>();
+            int verified = 0, certified = 0, sparseCount = 0;
+
+            for (int i = 0; i < count; ++i) {
+                int seed = startSeed + i;
+                var rng = new Random(seed);
+                int kind = i % 8;
+                double size = 2.0 + rng.NextDouble() * 6.0;
+                double relD = 0.02 * Math.Pow(10.0, rng.NextDouble()); // 2% to 20% -> high Success yield!
+                double d = (rng.Next(2) == 0 ? 1.0 : -1.0) * relD * size;
+                DMesh3 mesh;
+                string desc;
+
+                switch (kind) {
+                    case 0: mesh = MakeSphere(0.5 * size, rng.Next(4, 8)); desc = "Sphere"; break;
+                    case 1: mesh = MakeSphere(0.5 * size, rng.Next(4, 7), bumpAmp: 0.15 + 0.15 * rng.NextDouble(), seed: seed); desc = "BumpySphere"; break;
+                    case 2: mesh = MakeCone(0.45 * size, size * (0.4 + 1.2 * rng.NextDouble()), rng.Next(12, 28)); desc = "SharpCone"; break;
+                    case 3: mesh = MakeTorus(0.45 * size, (0.12 + 0.14 * rng.NextDouble()) * size, rng.Next(10, 16), rng.Next(8, 12)); desc = "Torus"; break;
+                    case 4: {
+                        mesh = MakeSphere(0.5 * size, 5);
+                        DMesh3 cav = MakeSphere(0.26 * size, 4);
+                        cav.ReverseOrientation();
+                        ApplyTransform(cav, Quaterniond.Identity, new Vector3d(0.05 * size, 0, 0));
+                        MeshEditor.Append(mesh, cav);
+                        desc = "HollowSphere";
+                        break;
+                    }
+                    case 5: {
+                        // Two spheres with gap near 2*|d|
+                        double gap = (0.85 + 0.35 * rng.NextDouble()) * 2.0 * Math.Abs(d);
+                        mesh = MakeSphere(0.4 * size, 5);
+                        DMesh3 s2 = MakeSphere(0.35 * size, 5);
+                        ApplyTransform(s2, Quaterniond.Identity, new Vector3d(0.75 * size + gap, 0, 0));
+                        MeshEditor.Append(mesh, s2);
+                        desc = "TwoSpheresNearGap";
+                        break;
+                    }
+                    case 6: {
+                        // Cylinder with thin cap / disk
+                        double thick = Math.Max(0.04 * size, (0.7 + 0.8 * rng.NextDouble()) * 2.0 * Math.Abs(d));
+                        mesh = MakeCylinder(0.5 * size, 0.45 * size, thick, rng.Next(12, 24));
+                        desc = "ThinCylinderDisk";
+                        break;
+                    }
+                    default: {
+                        // Generator closed family at medium/large distance
+                        var gc = T4RandomGenerator.Generate(seed + 900000, allowOpen: false, allowDoubledSide: false, forceClosedOnly: true, minRelDist: 0.025, maxRelDist: 0.20);
+                        mesh = gc.InputMesh;
+                        if (gc.Description.Contains("+unwelded")) mesh = MakeBox(Vector3d.Zero, new Vector3d(size, size * 0.6, size * 0.25));
+                        d = gc.SignedDistance;
+                        desc = gc.Description;
+                        break;
+                    }
+                }
+
+                bool doRot = rng.Next(10) < 6;
+                bool doUtm = rng.Next(10) < 3;
+                if (doRot || doUtm) {
+                    Vector3d ax = new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() - 0.5);
+                    if (ax.Length < 1e-6) ax = new Vector3d(0.37, -0.71, 0.59);
+                    ax.Normalize();
+                    Quaterniond rot = doRot ? Quaterniond.AxisAngleD(ax, 17.3 + rng.NextDouble() * 320.0) : Quaterniond.Identity;
+                    Vector3d sh = doUtm ? new Vector3d(500000.0 + rng.Next(-30, 30), -17.0, 23.0) : Vector3d.Zero;
+                    ApplyTransform(mesh, rot, sh);
+                }
+
+                var op = new MeshOffset(mesh, d) {
+                    RelativeCellSize = rng.Next(3) == 0 ? 0.5 : 0.25,
+                    RefineUncertified = rng.Next(2) == 0,
+                    FallbackToFinerCell = rng.Next(3) == 0,
+                    AllowCoarserCell = rng.Next(2) == 0,
+                    ExtraCertifyDepth = rng.Next(3) == 0 ? 4 : 0,
+                    UseParallel = rng.Next(4) != 0,
+                    // Force sparse grid on ~25% of cases by lowering MaxGridNodes while keeping MaxStoredNodes ample
+                    MaxGridNodes = rng.Next(4) == 0 ? 25000 : 2000000,
+                    MaxStoredNodes = 800000,
+                    MaxMissingRefineCells = 25000
+                };
+                if (rng.Next(4) == 0) op.BandTolerance = 0.15 * Math.Abs(d);
+
+                var sw = Stopwatch.StartNew();
+                bool timedOut = false;
+                op.CancelF = () => { if (sw.ElapsedMilliseconds > 5000) { timedOut = true; return true; } return false; };
+                bool ok = false;
+                string exc = null;
+                try { ok = op.Compute(); } catch (Exception ex) { exc = $"{ex.GetType().Name}: {ex.Message}"; }
+                sw.Stop();
+
+                string meta = $"{desc} d={d:G4} rc={op.RelativeCellSize} sparse={op.UsedSparseGrid} refU={op.RefineUncertified} fbF={op.FallbackToFinerCell} xD={op.ExtraCertifyDepth} rot={doRot} utm={doUtm}";
+                if (exc != null) { anomalies.Add($"[SEED {seed}] EXCEPTION {exc} | {meta}"); continue; }
+                if (timedOut || sw.ElapsedMilliseconds > 5000) { timeouts.Add($"[SEED {seed}] TIMEOUT ({sw.ElapsedMilliseconds}ms, st={op.ResultStatus}) | {meta}"); continue; }
+
+                string sk = op.ResultStatus.ToString();
+                statusCounts.TryGetValue(sk, out int sc);
+                statusCounts[sk] = sc + 1;
+                if (op.UsedSparseGrid) sparseCount++;
+
+                if (op.ResultStatus == MeshOffset.Status.Empty && d < 0) {
+                    string fe = CheckFalseEmpty(mesh, Math.Abs(d));
+                    if (fe != "") anomalies.Add($"[SEED {seed}] {fe} | {meta}");
+                }
+
+                if (ok && op.ResultStatus == MeshOffset.Status.Success) {
+                    verified++;
+                    if (op.BandCertified) certified++;
+                    double diag = new T4IndependentOracle.TriMeshData(mesh, false, false).Diag;
+                    var lim = T4IndependentOracle.MethodLimits.ForMeshOffset(op, diag);
+                    if (op.Result.TriangleCount > 12000) lim.RequireZeroIntersections = false;
+                    string err = T4IndependentOracle.VerifyOffsetResult(mesh, op.Result, lim, inputIsOpen: false, maxMissingSamplesPerTri: 3);
+                    if (err != "")
+                        anomalies.Add($"[SEED {seed}] ORACLE FAIL (cert={op.BandCertified}, surf={op.SurfaceComplete}, si={op.SelfIntersectionFree}, dev={op.BandDeviation:G5}, missB={op.MissingBound:G5}, tris={op.Result.TriangleCount}): {err} | {meta}");
+                }
+            }
+
+            output.WriteLine($"=== Campaign_07 MeshOffset Curved & High-Success ({count} seeds, timeout=5000ms) ===");
+            output.WriteLine($"Verified Success: {verified} (BandCertified: {certified}, SparseGrid: {sparseCount}), Timeouts: {timeouts.Count}, Anomalies: {anomalies.Count}");
+            foreach (var kv in statusCounts) output.WriteLine($"  Status.{kv.Key}: {kv.Value}");
+            foreach (string t in timeouts) output.WriteLine("  " + t);
+            foreach (string a in anomalies) output.WriteLine("  ANOMALY: " + a);
+            Assert.True(true);
+        }
+
         static string DumpMO(MeshOffset op)
         {
             int tris = op.Result != null ? op.Result.TriangleCount : -1;

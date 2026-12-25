@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
+using System.Threading.Tasks;
 using g3;
 using gs;
 
@@ -27,6 +28,18 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
     /// </summary>
     public static class T4IndependentOracle
     {
+        sealed class LongKeyEq : IEqualityComparer<long>
+        {
+            public static readonly LongKeyEq Instance = new LongKeyEq();
+            public bool Equals(long a, long b) => a == b;
+            public int GetHashCode(long x)
+            {
+                ulong z = unchecked((ulong)x);
+                z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9UL;
+                z = (z ^ (z >> 27)) * 0x94d049bb133111ebUL;
+                return unchecked((int)(z ^ (z >> 31)));
+            }
+        }
         public sealed class TriData
         {
             public readonly int Id;
@@ -85,17 +98,17 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
 
             readonly BvhNode[] bvhNodes;
             readonly int[] bvhOrder;
+            [ThreadStatic] static int[] tStack;
 
-            public TriMeshData(DMesh3 mesh)
+            public TriMeshData(DMesh3 mesh, bool computeOpenBoundary = true, bool buildBvh = true)
             {
                 var list = new List<TriData>(mesh.TriangleCount);
                 double loX = double.PositiveInfinity, loY = double.PositiveInfinity, loZ = double.PositiveInfinity;
                 double hiX = double.NegativeInfinity, hiY = double.NegativeInfinity, hiZ = double.NegativeInfinity;
                 double maxAbs = 0.0;
-                var edgeCounts = new Dictionary<long, int>();
-                var edgeVerts = new Dictionary<long, Tuple<Vector3d, Vector3d>>();
-
-                var posToIdx = new Dictionary<Tuple<double, double, double>, int>();
+                Dictionary<long, int> edgeCounts = computeOpenBoundary ? new Dictionary<long, int>(LongKeyEq.Instance) : null;
+                Dictionary<long, Tuple<Vector3d, Vector3d>> edgeVerts = computeOpenBoundary ? new Dictionary<long, Tuple<Vector3d, Vector3d>>(LongKeyEq.Instance) : null;
+                Dictionary<Tuple<double, double, double>, int> posToIdx = computeOpenBoundary ? new Dictionary<Tuple<double, double, double>, int>() : null;
                 int nextPosIdx = 0;
                 Func<Vector3d, int> getPosIdx = p => {
                     var k = Tuple.Create(p.x == 0 ? 0.0 : p.x, p.y == 0 ? 0.0 : p.y, p.z == 0 ? 0.0 : p.z);
@@ -118,16 +131,18 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
                     maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(b.x), Math.Max(Math.Abs(b.y), Math.Abs(b.z))));
                     maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(c.x), Math.Max(Math.Abs(c.y), Math.Abs(c.z))));
 
-                    int pa = getPosIdx(a), pb = getPosIdx(b), pc = getPosIdx(c);
-                    int[] ps = { pa, pb, pc };
-                    Vector3d[] vs = { a, b, c };
-                    for (int k = 0; k < 3; ++k) {
-                        int u = ps[k], v = ps[(k + 1) % 3];
-                        int lo = u < v ? u : v, hi = u < v ? v : u;
-                        long ek = ((long)lo << 32) | (uint)hi;
-                        edgeCounts.TryGetValue(ek, out int cnt);
-                        edgeCounts[ek] = cnt + 1;
-                        if (cnt == 0) edgeVerts[ek] = Tuple.Create(vs[k], vs[(k + 1) % 3]);
+                    if (computeOpenBoundary) {
+                        int pa = getPosIdx(a), pb = getPosIdx(b), pc = getPosIdx(c);
+                        int[] ps = { pa, pb, pc };
+                        Vector3d[] vs = { a, b, c };
+                        for (int k = 0; k < 3; ++k) {
+                            int u = ps[k], v = ps[(k + 1) % 3];
+                            int lo = u < v ? u : v, hi = u < v ? v : u;
+                            long ek = ((long)lo << 32) | (uint)hi;
+                            edgeCounts.TryGetValue(ek, out int cnt);
+                            edgeCounts[ek] = cnt + 1;
+                            if (cnt == 0) edgeVerts[ek] = Tuple.Create(vs[k], vs[(k + 1) % 3]);
+                        }
                     }
                 }
 
@@ -142,13 +157,19 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
                 for (int i = 0; i < Tris.Length; ++i) { SortedByMinX[i] = i; bvhOrder[i] = i; }
                 Array.Sort(SortedByMinX, (i, j) => Tris[i].MinX.CompareTo(Tris[j].MinX));
 
-                var nodes = new List<BvhNode>(Math.Max(1, Tris.Length / 2));
-                if (Tris.Length > 0) BuildBvh(0, Tris.Length, nodes);
-                bvhNodes = nodes.ToArray();
+                if (buildBvh && Tris.Length > 0) {
+                    var nodes = new List<BvhNode>(Math.Max(1, Tris.Length / 2));
+                    BuildBvh(0, Tris.Length, nodes);
+                    bvhNodes = nodes.ToArray();
+                } else {
+                    bvhNodes = new BvhNode[0];
+                }
 
                 OpenBoundarySegments = new List<Tuple<Vector3d, Vector3d>>();
-                foreach (var kv in edgeCounts)
-                    if (kv.Value == 1) OpenBoundarySegments.Add(edgeVerts[kv.Key]);
+                if (computeOpenBoundary) {
+                    foreach (var kv in edgeCounts)
+                        if (kv.Value == 1) OpenBoundarySegments.Add(edgeVerts[kv.Key]);
+                }
             }
 
             int BuildBvh(int start, int count, List<BvhNode> nodes)
@@ -172,13 +193,16 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
                 }
                 double dx = hiX - loX, dy = hiY - loY, dz = hiZ - loZ;
                 int axis = (dx >= dy && dx >= dz) ? 0 : (dy >= dz ? 1 : 2);
-                Array.Sort(bvhOrder, start, count, Comparer<int>.Create((a, b) => {
-                    TriData ta = Tris[a], tb = Tris[b];
-                    double ca = axis == 0 ? (ta.MinX + ta.MaxX) : (axis == 1 ? (ta.MinY + ta.MaxY) : (ta.MinZ + ta.MaxZ));
-                    double cb = axis == 0 ? (tb.MinX + tb.MaxX) : (axis == 1 ? (tb.MinY + tb.MaxY) : (tb.MinZ + tb.MaxZ));
-                    return ca.CompareTo(cb);
-                }));
-                int half = count / 2;
+                double pivot = axis == 0 ? (loX + hiX) : (axis == 1 ? (loY + hiY) : (loZ + hiZ));
+                int lo = start, hi = start + count - 1;
+                while (lo <= hi) {
+                    TriData t = Tris[bvhOrder[lo]];
+                    double c = axis == 0 ? (t.MinX + t.MaxX) : (axis == 1 ? (t.MinY + t.MaxY) : (t.MinZ + t.MaxZ));
+                    if (c < pivot) { lo++; }
+                    else { int tmp = bvhOrder[lo]; bvhOrder[lo] = bvhOrder[hi]; bvhOrder[hi] = tmp; hi--; }
+                }
+                int half = lo - start;
+                if (half <= 0 || half >= count) half = count / 2;
                 int left = BuildBvh(start, half, nodes);
                 int right = BuildBvh(start + half, count - half, nodes);
                 nodes[idx] = new BvhNode {
@@ -201,7 +225,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
             {
                 if (bvhNodes.Length == 0) return double.PositiveInfinity;
                 double best = double.PositiveInfinity;
-                int[] stack = new int[64];
+                int[] stack = tStack ?? (tStack = new int[128]);
                 int top = 0;
                 stack[top++] = 0;
                 while (top > 0) {
@@ -218,6 +242,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
                             }
                         }
                     } else {
+                        if (top + 2 >= stack.Length) { Array.Resize(ref stack, stack.Length * 2); tStack = stack; }
                         double dl = NodeDistSq(p, ref bvhNodes[node.Left]);
                         double dr = NodeDistSq(p, ref bvhNodes[node.Right]);
                         if (dl < dr) {
@@ -247,7 +272,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
                 if (IsOutsideBounds(p) || bvhNodes.Length == 0) return false;
                 // Cast +X ray (1, 0, 0) using BVH; fallback to SumOfSolidAngles if ray grazes any edge/vertex
                 int crossings = 0;
-                int[] stack = new int[64];
+                int[] stack = tStack ?? (tStack = new int[128]);
                 int top = 0;
                 stack[top++] = 0;
                 while (top > 0) {
@@ -265,6 +290,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
                             crossings += hit;
                         }
                     } else {
+                        if (top + 2 >= stack.Length) { Array.Resize(ref stack, stack.Length * 2); tStack = stack; }
                         stack[top++] = node.Left;
                         stack[top++] = node.Right;
                     }
@@ -325,6 +351,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
                                 return true;
                         }
                     } else {
+                        if (top + 2 >= stack.Length) { Array.Resize(ref stack, stack.Length * 2); tStack = stack; }
                         stack[top++] = node.Left;
                         stack[top++] = node.Right;
                     }
@@ -472,8 +499,8 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
         {
             if (mesh == null) return "mesh is null";
             if (mesh.TriangleCount == 0) return "mesh has 0 triangles";
-            var directed = new Dictionary<long, int>();
-            var undirected = new Dictionary<long, int>();
+            var directed = new Dictionary<long, int>(mesh.TriangleCount * 3, LongKeyEq.Instance);
+            var undirected = new Dictionary<long, int>(mesh.TriangleCount * 2, LongKeyEq.Instance);
             var vtxTris = new Dictionary<int, List<Index3i>>();
 
             foreach (int tid in mesh.TriangleIndices()) {
@@ -540,7 +567,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
             var comps = new List<ComponentInfo>();
             if (n == 0) return comps;
 
-            var edgeToTris = new Dictionary<long, List<int>>();
+            var edgeToTris = new Dictionary<long, List<int>>(n * 2, LongKeyEq.Instance);
             for (int i = 0; i < n; ++i) {
                 Index3i tv = mesh.GetTriangle(data.Tris[i].Id);
                 int[] vs = { tv.a, tv.b, tv.c };
@@ -1009,8 +1036,8 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
             string cm = ClosedManifold(result);
             if (cm != "") return $"{lim.MethodName}: not closed 2-manifold ({cm})";
 
-            var inData = new TriMeshData(input);
-            var resData = new TriMeshData(result);
+            var inData = new TriMeshData(input, computeOpenBoundary: inputIsOpen, buildBvh: true);
+            var resData = new TriMeshData(result, computeOpenBoundary: false, buildBvh: !double.IsInfinity(lim.MissingSurfaceTol));
             double ad = Math.Abs(lim.Distance);
             bool isOutward = !lim.IsMitered ? (lim.Distance > 0) : (lim.MiterMode == MeshMiteredOffset.OffsetModes.Outward);
             bool isInward = !lim.IsMitered ? (lim.Distance < 0) : (lim.MiterMode == MeshMiteredOffset.OffsetModes.Inward);
@@ -1025,79 +1052,103 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4
                     return $"{lim.MethodName}: proper crossing/coplanar overlap despite Contacts ({ix.FirstDetail})";
             }
 
-            // 2. Exact 10-pt/tri distance check from EVERY result triangle to input
-            var samples = new Vector3d[10];
+            // 2. Exact 10-pt/tri distance check from EVERY result triangle to input (up to 4 threads)
+            if (resData.Tris.Length == 0) return $"{lim.MethodName}: 0 result points checked";
             double worstErr = 0.0;
             string worstDetail = "";
-            int checkedPts = 0;
+            string immediateSideErr = "";
+            object errLock = new object();
 
-            for (int i = 0; i < resData.Tris.Length; ++i) {
-                TriData t = resData.Tris[i];
-                FillTenSamples(t, samples);
-                for (int s = 0; s < 10; ++s) {
-                    Vector3d p = samples[s];
-                    checkedPts++;
-                    double uDist = inData.ExactMinDist(p);
+            Parallel.For(0, resData.Tris.Length, new ParallelOptions { MaxDegreeOfParallelism = 4 },
+                () => new Vector3d[10],
+                (i, loopState, samples) => {
+                    if (immediateSideErr != "") return samples;
+                    TriData t = resData.Tris[i];
+                    FillTenSamples(t, samples);
+                    for (int s = 0; s < 10; ++s) {
+                        Vector3d p = samples[s];
+                        double uDist = inData.ExactMinDist(p);
 
-                    if (!lim.IsMitered) {
-                        bool inside = inData.IsInsideExact(p);
-                        double sd = inside ? -uDist : uDist;
-                        double err = Math.Abs(sd - lim.Distance);
-                        if (err > lim.LowerDistTol) {
-                            // Double-check sign with exact SumOfSolidAngles before reporting a failure
-                            double wExact = SumOfSolidAngles(inData, p);
-                            sd = wExact > 0.5 ? -uDist : uDist;
-                            err = Math.Abs(sd - lim.Distance);
-                            if (err > lim.LowerDistTol && err > worstErr) {
-                                worstErr = err;
-                                worstDetail = string.Format(CultureInfo.InvariantCulture,
-                                    "result dist violation at tri {0} pt ({1:G6},{2:G6},{3:G6}): sd={4:G8}, want={5:G8}, err={6:G5} > tol={7:G5}",
-                                    t.Id, p.x, p.y, p.z, sd, lim.Distance, err, lim.LowerDistTol);
-                            }
-                        }
-                    } else {
-                        bool isRimExempt = isDouble && inputIsOpen && inData.OpenBoundarySegments.Count > 0 &&
-                            inData.MinDistToOpenBoundary(p) <= ad + lim.LowerDistTol * 2.0 + 0.05 * ad;
-
-                        if (!isRimExempt && uDist < ad - lim.LowerDistTol) {
-                            double deficit = ad - uDist;
-                            if (deficit > worstErr) {
-                                worstErr = deficit;
-                                worstDetail = string.Format(CultureInfo.InvariantCulture,
-                                    "mitered result too close to input at tri {0} pt ({1:G6},{2:G6},{3:G6}): dist={4:G8} < d={5:G8} - tol={6:G5}",
-                                    t.Id, p.x, p.y, p.z, uDist, ad, lim.LowerDistTol);
-                            }
-                        }
-                        if (uDist > lim.MaxResultDist) {
-                            double excess = uDist - lim.MaxResultDist;
-                            if (excess > worstErr) {
-                                worstErr = excess;
-                                worstDetail = string.Format(CultureInfo.InvariantCulture,
-                                    "mitered result exceeds max miter bound at tri {0} pt ({1:G6},{2:G6},{3:G6}): dist={4:G8} > max={5:G8}",
-                                    t.Id, p.x, p.y, p.z, uDist, lim.MaxResultDist);
-                            }
-                        }
-                        if (!isDouble) {
+                        if (!lim.IsMitered) {
                             bool inside = inData.IsInsideExact(p);
-                            if (isOutward && inside && uDist > lim.LowerDistTol) {
+                            double sd = inside ? -uDist : uDist;
+                            double err = Math.Abs(sd - lim.Distance);
+                            if (err > lim.LowerDistTol) {
                                 double wExact = SumOfSolidAngles(inData, p);
-                                if (wExact > 0.5)
-                                    return string.Format(CultureInfo.InvariantCulture,
-                                        "{0}: Outward result point ({1:G6},{2:G6},{3:G6}) lies INSIDE input (wIn={4:F3}, dist={5:G5})",
-                                        lim.MethodName, p.x, p.y, p.z, wExact, uDist);
+                                sd = wExact > 0.5 ? -uDist : uDist;
+                                err = Math.Abs(sd - lim.Distance);
+                                if (err > lim.LowerDistTol) {
+                                    lock (errLock) {
+                                        if (err > worstErr) {
+                                            worstErr = err;
+                                            worstDetail = string.Format(CultureInfo.InvariantCulture,
+                                                "result dist violation at tri {0} pt ({1:G6},{2:G6},{3:G6}): sd={4:G8}, want={5:G8}, err={6:G5} > tol={7:G5}",
+                                                t.Id, p.x, p.y, p.z, sd, lim.Distance, err, lim.LowerDistTol);
+                                        }
+                                    }
+                                }
                             }
-                            if (isInward && !inside && uDist > lim.LowerDistTol) {
-                                double wExact = SumOfSolidAngles(inData, p);
-                                if (wExact < 0.5)
-                                    return string.Format(CultureInfo.InvariantCulture,
-                                        "{0}: Inward result point ({1:G6},{2:G6},{3:G6}) lies OUTSIDE input (wIn={4:F3}, dist={5:G5})",
-                                        lim.MethodName, p.x, p.y, p.z, wExact, uDist);
+                        } else {
+                            bool isRimExempt = isDouble && inputIsOpen && inData.OpenBoundarySegments.Count > 0 &&
+                                inData.MinDistToOpenBoundary(p) <= ad + lim.LowerDistTol * 2.0 + 0.05 * ad;
+
+                            if (!isRimExempt && uDist < ad - lim.LowerDistTol) {
+                                double deficit = ad - uDist;
+                                lock (errLock) {
+                                    if (deficit > worstErr) {
+                                        worstErr = deficit;
+                                        worstDetail = string.Format(CultureInfo.InvariantCulture,
+                                            "mitered result too close to input at tri {0} pt ({1:G6},{2:G6},{3:G6}): dist={4:G8} < d={5:G8} - tol={6:G5}",
+                                            t.Id, p.x, p.y, p.z, uDist, ad, lim.LowerDistTol);
+                                    }
+                                }
+                            }
+                            if (uDist > lim.MaxResultDist) {
+                                double excess = uDist - lim.MaxResultDist;
+                                lock (errLock) {
+                                    if (excess > worstErr) {
+                                        worstErr = excess;
+                                        worstDetail = string.Format(CultureInfo.InvariantCulture,
+                                            "mitered result exceeds max miter bound at tri {0} pt ({1:G6},{2:G6},{3:G6}): dist={4:G8} > max={5:G8}",
+                                            t.Id, p.x, p.y, p.z, uDist, lim.MaxResultDist);
+                                    }
+                                }
+                            }
+                            if (!isDouble) {
+                                bool inside = inData.IsInsideExact(p);
+                                if (isOutward && inside && uDist > lim.LowerDistTol) {
+                                    double wExact = SumOfSolidAngles(inData, p);
+                                    if (wExact > 0.5) {
+                                        lock (errLock) {
+                                            if (immediateSideErr == "")
+                                                immediateSideErr = string.Format(CultureInfo.InvariantCulture,
+                                                    "{0}: Outward result point ({1:G6},{2:G6},{3:G6}) lies INSIDE input (wIn={4:F3}, dist={5:G5})",
+                                                    lim.MethodName, p.x, p.y, p.z, wExact, uDist);
+                                        }
+                                        loopState.Stop();
+                                        return samples;
+                                    }
+                                }
+                                if (isInward && !inside && uDist > lim.LowerDistTol) {
+                                    double wExact = SumOfSolidAngles(inData, p);
+                                    if (wExact < 0.5) {
+                                        lock (errLock) {
+                                            if (immediateSideErr == "")
+                                                immediateSideErr = string.Format(CultureInfo.InvariantCulture,
+                                                    "{0}: Inward result point ({1:G6},{2:G6},{3:G6}) lies OUTSIDE input (wIn={4:F3}, dist={5:G5})",
+                                                    lim.MethodName, p.x, p.y, p.z, wExact, uDist);
+                                        }
+                                        loopState.Stop();
+                                        return samples;
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-            if (checkedPts == 0) return $"{lim.MethodName}: 0 result points checked";
+                    return samples;
+                },
+                _ => { });
+            if (immediateSideErr != "") return immediateSideErr;
             if (worstDetail != "") return $"{lim.MethodName}: {worstDetail}";
 
             // 3. Side check via exact Sum of Solid Angles — per connected part AND in total!
