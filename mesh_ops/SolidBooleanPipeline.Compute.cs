@@ -442,7 +442,8 @@ namespace gs
                     if (oldTid < opProv.Length && opProv[oldTid].IsValid) {
                         TriangleProvenance p = opProv[oldTid];
                         int mappedMesh = p.MeshIndex < active.Count ? active[p.MeshIndex] : p.MeshIndex;
-                        if (repairedSet == null || repairedSet.Contains(mappedMesh) == false)
+                        // (a sheet extension only appends triangles, under ids that the input does not have: they name nothing)
+                        if ((repairedSet == null || repairedSet.Contains(mappedMesh) == false) && Inputs[mappedMesh].IsTriangle(p.SourceTriangle))
                             prov[newTid] = new TriangleProvenance { MeshIndex = mappedMesh, SourceTriangle = p.SourceTriangle, Reversed = p.Reversed };
                     }
                     newTid++;

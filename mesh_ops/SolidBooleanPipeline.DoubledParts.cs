@@ -146,6 +146,22 @@ namespace gs
             return ok;
         }
 
+        // ResultProvenance names the triangles of the read copies: where the reading turned one, Reversed is set about the caller's triangle
+        void reversedAsGiven(List<DMesh3> read)
+        {
+            for (int t = 0; ResultProvenance != null && t < ResultProvenance.Length; ++t) {
+                TriangleProvenance p = ResultProvenance[t];
+                if (p.IsValid == false || read[p.MeshIndex] == Inputs[p.MeshIndex])
+                    continue;
+                Index3i g = Inputs[p.MeshIndex].GetTriangle(p.SourceTriangle), r = read[p.MeshIndex].GetTriangle(p.SourceTriangle);
+                // (the same vertex ids, in the same turn if the edge from the first to the second is one of r's)
+                if ((r.a == g.a && r.b == g.b) || (r.b == g.a && r.c == g.b) || (r.c == g.a && r.a == g.b))
+                    continue;
+                p.Reversed = !p.Reversed;
+                ResultProvenance[t] = p;
+            }
+        }
+
         // The route with the doubled parts of the inputs read by one side, where the mode asks for it, and with RepairOnRefusal the inside-out parts turned
         bool computeRoute(Stopwatch total)
         {
@@ -164,6 +180,8 @@ namespace gs
             } finally {
                 Inputs = given;
             }
+            if (read != null)
+                reversedAsGiven(read);
             Report.DoubledInputs = found;
             Report.TurnedInputs = turned;
             Report.RepairVolumeNotConfirmed |= done && oneSide && found.Exists(d => d.UnclearSides);
