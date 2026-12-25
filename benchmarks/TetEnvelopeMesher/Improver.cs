@@ -106,15 +106,16 @@ namespace TetEnvelopeMesher
         {
             if (M.Hull[u]) return false;
             // cheap first: the energy and the orientation
-            double before = 0, after = 0, insideBefore = KeepBelow, insideAfter = 0; Vector3d pv = M.P[v];
+            double before = 0, insideBefore = KeepBelow; Vector3d pv = M.P[v];
+            foreach (int t in M.VT[u].Span) { before = Math.Max(before, energy[t]); if (M.Label[t] == 1) insideBefore = Math.Max(insideBefore, energy[t]); }
+            // (the first tet that breaks the rule decides: most collapses are refused)
             foreach (int t in M.VT[u].Span) {
-                before = Math.Max(before, energy[t]); if (M.Label[t] == 1) insideBefore = Math.Max(insideBefore, energy[t]); if (M.Has(t, v)) continue;
+                if (M.Has(t, v)) continue;
                 int o = 4 * t; int a = M.V[o], b = M.V[o + 1], c = M.V[o + 2], d = M.V[o + 3];
                 double e = weighted(Energy(a == u ? pv : M.P[a], b == u ? pv : M.P[b], c == u ? pv : M.P[c], d == u ? pv : M.P[d]), M.Label[t]);
-                after = Math.Max(after, e); if (M.Label[t] == 1) insideAfter = Math.Max(insideAfter, e);
+                if (M.Label[t] == 1 && e > insideBefore) return false;      // (a bad outside is no reason to spoil the inside)
+                if (e > KeepBelow && !(e < before)) return false;
             }
-            if (insideAfter > insideBefore) return false;      // (a bad outside is no reason to spoil the inside)
-            if (after > KeepBelow && !(after < before)) return false;
             bool bu = on_border(u);
             if (bu) {
                 border_star(u, starU); int common = 0;
