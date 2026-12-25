@@ -1180,7 +1180,8 @@ def source_contract():
     for part in ('PairTests', 'HubIndex', 'Components'):
         code = re.sub(r'//[^\n]*', '', (ROOT / ('mesh_ops/MeshRoundingRepair.%s.cs' % part)).read_text(encoding='utf-8-sig'))
         found = re.search(r'Mesh\.Set|\bset_vertex\(|\bmoved(V|V2|Pos|Pos2)\s*=[^=]|\bimproves(_core)?\(|\bcommit_drift\b|'
-                          r'\bproposed_drift\b|\bwithin_bound\b|\bAllowedPositionF\b|\btry_move_pair\b|\brefCarry\b', code)
+                          r'\bproposed_drift\b|\bwithin_bound\b|\bAllowedPositionF\b|\btry_move_pair\b|\brefCarry\b|'
+                          r'\bapply\(|\broom_at\(|\btry_merge_zero_length\(|move_bound', code)
         if found:
             raise ValueError('MeshRoundingRepair.%s.cs: %s belongs in the main file; review drift_reference.py' % (part, found[0]))
     # one place writes positions

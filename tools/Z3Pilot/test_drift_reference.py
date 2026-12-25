@@ -279,6 +279,7 @@ class DriftReferenceTests(unittest.TestCase):
             # the further parts of the class (read only for what belongs in the main file)
             ('MeshRoundingRepair.PairTests.cs', 'pairsStale.Add(tid);', 'pairsStale.Add(tid); set_vertex(0, movedPos);'),
             ('MeshRoundingRepair.Components.cs', 'lastCompTris = compTris;', 'lastCompTris = compTris; movedV = 0;'),
+            ('MeshRoundingRepair.Components.cs', 'lastCompTris = compTris;', 'lastCompTris = compTris; try_merge_zero_length(0, 0);'),
         ]
         for name, old, new in changes:
             with self.subTest(change=new):
