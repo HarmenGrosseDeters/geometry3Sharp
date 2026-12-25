@@ -84,7 +84,14 @@ namespace g3
             if (bHit && fRayT < 0) {
                 Vector3f VxAB = vDirection.Cross(vCylAxis);
                 Vector3f AOxAB = (vOrigin - vCylOrigin).Cross(vCylAxis);
-                fRayT = -2 * VxAB.Dot(AOxAB) / VxAB.Dot(VxAB) - fRayT;
+                Vector3d AO = (Vector3d)vOrigin - (Vector3d)vCylOrigin;
+                if (AO.LengthSquared > 4096 * (double)fRadius * fRadius) {
+                    // far along the axis the float sum of the roots is off by more than the far root itself
+                    Vector3d AB = vCylAxis, N = ((Vector3d)vDirection).Cross(AB);
+                    fRayT = (float)(-2 * N.Dot(AO.Cross(AB)) / N.LengthSquared - fRayT);
+                } else {
+                    fRayT = -2 * VxAB.Dot(AOxAB) / VxAB.Dot(VxAB) - fRayT;
+                }
             }
             return bHit;
         }

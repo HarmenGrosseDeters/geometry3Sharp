@@ -40,6 +40,24 @@ namespace geometry3Sharp.Tests
             Assert.False(RayIntersection.InfiniteCylinder(o, Vector3f.AxisZ, Vector3f.Zero, Vector3f.AxisZ, 2, out _));
         }
 
+        [Fact]
+        public void Cylinder_FromInside_FarAlongTheAxis_ExitIsOnTheWall()
+        {
+            var r = new Random(8);
+            Vector3f axis = (Vector3f)new Vector3d(0.3, 0.5, 0.8).Normalized;
+            Vector3d ab = ((Vector3d)axis).Normalized;
+            for (int i = 0; i < 500; i++) {
+                Vector3f origin = (Vector3f)((10000 + 90000 * r.NextDouble()) * ab);
+                Vector3f dir = (Vector3f)Unit(r);
+                Vector3d ao = (Vector3d)origin;
+                if (ao.Cross(ab).Length > 0.9 || ((Vector3d)dir).Cross(ab).Length < 0.5)
+                    continue;       // (the rounded origin is not inside, or the ray runs along the wall)
+                Assert.True(RayIntersection.InfiniteCylinder(origin, dir, Vector3f.Zero, axis, 1, out float t), $"ray {i}");
+                double off = (ao + t * (Vector3d)dir).Cross(ab).Length - 1;
+                Assert.True(Math.Abs(off) < 1e-4, $"ray {i}: {off} off the wall");
+            }
+        }
+
         [Theory]
         [InlineData(100f)]
         [InlineData(10000f)]
