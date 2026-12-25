@@ -816,6 +816,8 @@ namespace gs
             var sampleLists = new List<Vector3d>[closed.Count];
             Func<int, List<Vector3d>> samplesOf = k => sampleLists[k] ?? (sampleLists[k] = interior_samples(mesh, closed[k], inverted[k], depthOf(k)));
             var insideVotes = new NestingVotes(mesh, closed, boxes, containers, samplesOf);
+            // (the samples of a flat part lie on its surface, and where that touches another part the rounding of the winding number decides: asked of it as before)
+            Func<int, bool> samplesAreInside = k => depthOf(k) > Math.Max(boxes[k].Min.MaxAbs, boxes[k].Max.MaxAbs) / (1L << 36);
             for (int i = 0; i < closed.Count; ++i) {
                 // count enclosing components (|winding number| > 0.5, whatever their orientation). Sample
                 // points lie slightly inside component i (the interiors of two components are disjoint or
@@ -827,7 +829,7 @@ namespace gs
                 // only a component whose box contains this one's can enclose it
                 foreach (int j in containers[i]) {
                     // a few samples vote, so one sample near a thin feature or another component does not decide
-                    int votes = insideVotes.Of(i, j);
+                    int votes = samplesAreInside(i) ? insideVotes.Of(i, j) : NestingVotes.Unknown;
                     if (votes == 0)
                         continue;                 // (no tree for a component that holds none of them)
                     treeOf(j);

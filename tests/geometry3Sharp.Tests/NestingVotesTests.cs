@@ -212,5 +212,26 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, MeshPostRepairCleanup.ContainerTreesBuilt);
             }
         }
+
+        [Theory]       // (frames without a rotation: in the others the box can leave the ball's box, so that nothing is asked)
+        [InlineData("identity")]
+        [InlineData("utm")]
+        [InlineData("scale 2^-10")]
+        [InlineData("scale 2^10")]
+        [InlineData("scale 1e-3")]
+        [InlineData("scale 1e3")]
+        public void AFlatPart_IsAskedOfTheWindingNumber(string name)
+        {
+            // a closed box without thickness has no inside for a point: its samples lie on its own surface, and where that lies on the wall of the body the rounding of the
+            // winding number decides, as before. So the body's tree is built for it, but not for the same box with a thickness
+            foreach (double thickness in new[] { 0, 0.5 }) {
+                DMesh3 m = Ball(10, 16);
+                MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(new Vector3d(8.5, 8.5, 8.5), new Vector3d(1, 1, thickness)), NoSharedVertices = false }.Generate().MakeDMesh());
+                m = Invariance.Transformed(m, Similarity.ByName(name));
+                MeshPostRepairCleanup.ContainerTreesBuilt = 0;
+                Assert.Empty(MeshPostRepairCleanup.OrientationFlips(m, null));
+                Assert.Equal(thickness == 0 ? 1 : 0, MeshPostRepairCleanup.ContainerTreesBuilt);
+            }
+        }
     }
 }
