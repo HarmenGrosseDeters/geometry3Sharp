@@ -439,3 +439,12 @@ Implemented from the official ASPRS LAS specifications without reading or copyin
 | Legacy LAS 1.0–1.4 public headers (227/235/375 bytes) and point data record formats 0–5 (3-bit return numbers, 5-bit classes, 3-bit flags, RGB offsets) | ASPRS, *LAS Specification 1.4 - R16* (<https://github.com/ASPRSorg/LAS/releases>) |
 | LAZ detection (`Compressed` status: high bit `0x80` on the point data record format byte and/or `laszip encoded` VLR record ID 22204) | Public LASzip header convention (confirmed on real LAZ files and via `laspy`, BSD-2-Clause, used strictly as an outside validation tool and not committed) |
 
+## Terrain contours and height profiles (`TerrainContours`, `TerrainProfile`)
+
+Own implementation from standard triangle linear-interpolation rules and existing exact predicates (`ExactPredicates.Orient2d`, `TriangleQuadtree2d`). No GPL contouring code read or ported.
+
+| Part | Source |
+|---|---|
+| Unsmoothed per-triangle linear contour extraction on TINs (prior art reference) | Esri ArcGIS Pro documentation, *How Surface Contour works* (<https://doc.esri.com/en/arcgis-pro/3.7/tool-reference/3d-analyst/how-surface-contour-works.html>) |
+| Exact `z >= level` half-edge orientation, 1D knife-edge cancellation, saddle simple-cycle split, and exact rational `Orient2d` segment-triangle profile clipping | Own construction using existing `ExactPredicates.Orient2d` (Shewchuk 1997) and `TriangleQuadtree2d` |
+| External real-data verification tiles (not committed; fetched to temp storage for testing only) | Copernicus DEM GLO-30 (ESA / DLR / Airbus, AWS Open Data Registry), Copernicus DEM Open Data Licence (<https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf>) |

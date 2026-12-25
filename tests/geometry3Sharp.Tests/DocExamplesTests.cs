@@ -64,6 +64,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3.0, QuadtreeQueriesExample.Run(), 12);
         }
 
+        [Fact]
+        public void TerrainContoursAndProfileExample_ExtractsContoursAndProfile()
+        {
+            TerrainContours contours;
+            TerrainProfile profile;
+            TerrainContoursAndProfileExample.Run(out contours, out profile);
+            Assert.Equal(TerrainContoursStatus.Ok, contours.Status);
+            Assert.True(contours.Lines.Count >= 4);
+            Assert.All(contours.Lines, l => Assert.All(l.Points, p => Assert.Equal(l.Level, p.z)));
+            Assert.Equal(TerrainProfileStatus.Ok, profile.Status);
+            Assert.Equal(16.0, profile.TotalLength, 12);
+            Assert.NotEmpty(profile.Samples);
+            Assert.Single(profile.Gaps); // single interior hole along y = 8
+        }
+
         static string FindDocsDir()
         {
             for (DirectoryInfo dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent) {
