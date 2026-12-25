@@ -101,6 +101,44 @@ namespace geometry3Sharp.Tests
             Assert.Contains(r, v => v.x > 5.5);
         }
 
+        /// <summary>
+        /// Flat loops that do not cross themselves, with a spike along their length: adding only its tip gives a crossing with another edge, one that
+        /// misses no point, so that edge has to follow the input too.
+        /// </summary>
+        [Theory]
+        [InlineData(3.99, 0.0507, 5.26, 0.0811, 1.72, -0.0073, 0.7, -0.0499, 2.13, 0.0454)]
+        [InlineData(5.52, 0.0026, 5.8, 0.0375, 5.65, -0.047, 4.73, -0.0653, 3.09, -0.0319, 2.43, -0.0454, 1.84, -0.0488)]
+        [InlineData(3.2, 0.0025, 5.92, 0.0026, 5.95, -0.0012, 1.42, -0.0009, 1.24, -0.004, 0.41, -0.0036, 1.26, 0.0021, 1.76, 0.0013, 2.54, 0.0001, 3.02, 0.0029)]
+        public void FlatLoopWithASpike_StaysCloseAndDoesNotCross(params double[] xy)
+        {
+            Vector2d[] pts = Enumerable.Range(0, xy.Length / 2).Select(i => V(xy[2 * i], xy[2 * i + 1])).ToArray();
+            Assert.Equal(0, PolySimplification2.CountCrossings(pts.ToList(), true));
+            var r = new Polygon2d(Simplify(pts, true));
+            Assert.All(pts, v => Assert.True(r.DistanceSquared(v) <= 0.42 * 0.42, "(" + v + ") is off " + Text(r.Vertices)));
+            Assert.Equal(0, PolySimplification2.CountCrossings(r.Vertices.ToList(), true));
+        }
+
+        /// <summary> No more points than needed: the end at 5.65 is 3 from the other points, the two others are within the deviation. </summary>
+        [Fact]
+        public void FlatLoop_BecomesATriangle()
+        {
+            Vector2d[] pts = { V(2.33, 0), V(1.71, -0.0014), V(0.62, 0.0004), V(1.78, 0.0009), V(5.65, -0.0024) };
+            Assert.Equal(new[] { pts[0], pts[2], pts[4] }, Simplify(pts, true));
+        }
+
+        /// <summary>
+        /// Thin loops that cross themselves: the points at one and two thirds of the list miss an end, and adding it back would add a crossing. The three
+        /// points farthest apart do not.
+        /// </summary>
+        [Fact]
+        public void ThinLoopThatCrossesItself_KeepsItsEnds()
+        {
+            Vector2d[] onALine = { V(1.69, 0.003), V(2.61, 0), V(0.05, 0.003), V(0.94, 0.0005) };
+            Assert.Equal(onALine.Take(3), Simplify(onALine, true));
+            Vector2d[] thin = { V(2.69, 0.27), V(1, 0), V(0.18, 0.07), V(1.87, 0.13) };
+            Assert.Equal(thin.Take(3), Simplify(thin, true));
+        }
+
         /// <summary> A thin loop without a long segment is still cut down to three points. </summary>
         [Fact]
         public void ThinLoopWithoutALongSegment_BecomesATriangle()
@@ -140,6 +178,19 @@ namespace geometry3Sharp.Tests
             // the ends of the long segments are two points that come again and again
             r = Simplify(new[] { V(6.33, 2.26), V(9.59, 7.22), V(2.71, 0.87), V(9.59, 7.22), V(2.71, 0.87), V(9.59, 7.22) }, true);
             Assert.Contains(V(6.33, 2.26), r);
+
+            // the start comes twice, but is left only once
+            Assert.Equal(new[] { V(2.82, 5.66), V(6.46, 1.3), V(2.2, 5.74) }, SimplifyBy1(V(2.82, 5.66), V(6.46, 1.3), V(2.82, 5.66), V(2.2, 5.74)));
+            // three points are left, two of them the same
+            r = SimplifyBy1(V(8.61, 1.89), V(7.49, 2.57), V(7.49, 2.57), V(9.44, 1.19), V(7.49, 2.57), V(9.44, 1.19));
+            Assert.Contains(V(8.61, 1.89), r);
+        }
+
+        static List<Vector2d> SimplifyBy1(params Vector2d[] loop)
+        {
+            var s = new PolySimplification2(new Polygon2d(loop)) { SimplifyDeviationThreshold = 1 };
+            s.Simplify();
+            return s.Result;
         }
 
         /// <summary> Small spikes out and back at a loop 3 long: every point stays within twice the two deviations of the result. </summary>

@@ -99,15 +99,14 @@ namespace g3
             // collapse straight lines
             three_at_fixed_places = false;
             List<Vector2d> linear = collapse_by_deviation_tol(Vertices, keep_seg, StraightLineDeviationThreshold);
-            bool on_a_line = three_at_fixed_places;
 
             find_constrained_segments(linear, keep_seg);
 
             bool refused;
             Result = restore_far_vertices(collapse_by_deviation_tol(linear, keep_seg, SimplifyDeviationThreshold), out refused);
 
-            if (refused && on_a_line) {
-                // the three points taken from a loop on a line can be badly placed: try the ones farthest apart
+            if (refused && three_at_fixed_places) {
+                // the three points taken from a thin loop can be badly placed: try the ones farthest apart
                 linear = add_far_points(new List<int>() { 0 }, Vertices);
                 Array.Clear(keep_seg, 0, keep_seg.Length);
                 find_constrained_segments(linear, keep_seg);
@@ -120,8 +119,9 @@ namespace g3
         // The passes above measure to the line of a segment, so they cut off a spike along that line, and a loop they
         // collapse keeps three vertices at fixed indices. Where an input vertex is left farther than twice the two
         // deviation thresholds from the piece of the result that replaces it, vertices of that piece are added back
-        // (Douglas-Peucker) until all are within their sum. Other results are unchanged, and so is one where this would
-        // add a self-crossing, or where that cannot be checked.
+        // (Douglas-Peucker) until all are within their sum. If that adds a self-crossing, vertices are added to the other
+        // pieces too. Other results are unchanged, and so is one where this does not help either, or where the crossings
+        // cannot be counted.
         // refused is true if vertices are missing that would add a self-crossing.
         List<Vector2d> restore_far_vertices(List<Vector2d> collapsed, out bool refused)
         {
@@ -135,9 +135,12 @@ namespace g3
             if (ends == null || !(tolerance > 0))
                 return collapsed;
 
+            // first only the pieces that miss a vertex, then all: such a piece can cross one that is within the tolerance
             int allowed = -1;
-            for (int round = 0; round < 8; ++round, tolerance *= 0.5) {
-                List<Vector2d> restored = split_far_pieces(pieces, ends, 2 * (SimplifyDeviationThreshold + StraightLineDeviationThreshold), tolerance);
+            double far = 2 * tolerance;
+            for (int round = 0; round < 16; ++round) {
+                double tol = tolerance / (1 << (round % 8));
+                List<Vector2d> restored = split_far_pieces(pieces, ends, (round < 8) ? far : tol, tol);
                 if (restored == null || restored.Count == collapsed.Count)
                     return collapsed;
                 int crossings = CountCrossings(restored, IsLoop);
