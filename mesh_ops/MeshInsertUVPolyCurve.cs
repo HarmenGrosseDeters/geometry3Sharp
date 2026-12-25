@@ -250,8 +250,23 @@ namespace g3
                     }
                 }
 
-                // TODO: also case where curve point is right on mesh border edge,
-                // and so it ends up being outside all triangles?
+                // A point on an edge can test outside the triangles on both sides of it, by the rounding of the
+                // test: take a triangle that has it within the tolerance.
+                if (inserted == false) {
+                    int near_tid = nearest_triangle(vInsert, spatialEpsilon);
+                    if (near_tid != DMesh3.InvalidID) {
+                        Index3i tv = Mesh.GetTriangle(near_tid);
+                        Vector3d bary = MathUtil.BarycentricCoords(vInsert, PointF(tv.a), PointF(tv.b), PointF(tv.c));
+                        bool is_existing_v;
+                        int vid = insert_corner_from_bary(i, near_tid, bary, 0.01, 100 * spatialEpsilon, normalizationEpsilon, out is_existing_v);
+                        if (vid >= 0) {
+                            CurveVertices[i] = vid;
+                            if (is_existing_v)
+                                MeshVertsOnCurve.Add(vid);
+                            inserted = true;
+                        }
+                    }
+                }
 
 
                 if (inserted == false) {
@@ -259,6 +274,29 @@ namespace g3
                         + i.ToString() + " is not inside or on any mesh triangle!");
                 }
             }
+        }
+
+
+
+        // the triangle whose edges come closest to a point outside of all of them, within the distance
+        int nearest_triangle(Vector2d p, double distance)
+        {
+            int nearest = DMesh3.InvalidID;
+            double best = distance * distance;
+            foreach (int tid in Mesh.TriangleIndices()) {
+                Index3i tv = Mesh.GetTriangle(tid);
+                for (int k = 0; k < 3; ++k) {
+                    Vector2d a = PointF(tv[k]), d = PointF(tv[(k + 1) % 3]) - a;
+                    double length2 = d.LengthSquared;
+                    double t = length2 > 0 ? MathUtil.Clamp((p - a).Dot(d) / length2, 0, 1) : 0;
+                    double distance2 = (a + t * d).DistanceSquared(p);
+                    if (distance2 <= best) {
+                        best = distance2;
+                        nearest = tid;
+                    }
+                }
+            }
+            return nearest;
         }
 
 
@@ -384,6 +422,10 @@ namespace g3
 
                 int i0_vid = CurveVertices[i0];
                 int i1_vid = CurveVertices[i1];
+
+                // both ends became one vertex (a repeated point, or points within the tolerance): nothing to cut
+                if (i0_vid == i1_vid)
+                    continue;
 
                 // If these vertices are already connected by an edge, we can just continue.
                 int existing_edge = Mesh.FindEdge(i0_vid, i1_vid);

@@ -92,6 +92,9 @@ namespace g3
             // make list of all outer & hole edges
             InsertedPolygonEdges = new HashSet<int>(outer_loop.Edges);
             foreach (var insertion in HoleInserts) {
+                // (a hole of no area leaves no loop; the check below judges what it covers)
+                if (insertion.Loops.Count == 0)
+                    continue;
                 foreach (int eid in insertion.Loops[0].Edges)
                     InsertedPolygonEdges.Add(eid);
             }
