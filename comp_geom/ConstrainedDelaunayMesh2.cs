@@ -1111,6 +1111,9 @@ namespace g3
                 return null;
             }
 
+            /// <summary> for tests: the pieces this thread has walked from their other end (<see cref="DelaunayKernel2.IsHub"/>) </summary>
+            [ThreadStatic] internal static long SegmentsFromTheOtherEndOnThisThread;
+
             long nodingCrosses, nodingConsecutiveSplits;
             /// <summary> tests only: 1 = simulate an endless split run, 2 = simulate endless crossings; verifies NodingLimit still stops runaways </summary>
             [ThreadStatic] internal static int StallNodingModeForTests;
@@ -1247,6 +1250,13 @@ namespace g3
             {
                 int u = piece.U, w = piece.W;
                 if (u == w) { nodingConsecutiveSplits = 0; return null; }
+                // the edge or the first triangle is found by going round u: start at the other end when this one has very many edges
+                // and that one has not, or n segments from one point take time n^2 (#4069)
+                if (k.IsHub(u) && !k.IsHub(w)) {
+                    piece.U = w; piece.W = u;
+                    u = piece.U; w = piece.W;
+                    ++SegmentsFromTheOtherEndOnThisThread;
+                }
                 int existing = k.FindEdge(u, w);
                 if (existing >= 0) {
                     if (k.Seg[existing] < 0) {

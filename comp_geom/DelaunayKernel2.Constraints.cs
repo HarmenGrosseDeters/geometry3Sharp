@@ -369,6 +369,23 @@ namespace g3
             return -1;
         }
 
+        /// <summary> the number of edges at a vertex above which a segment is better walked from its other end </summary>
+        internal const int HubEdges = 64;
+
+        /// <summary> more than <see cref="HubEdges"/> edges leave u (looks at no more than that many) </summary>
+        internal bool IsHub(int u)
+        {
+            int start = leaving[u];
+            if (start < 0) return false;
+            var H = this.H;
+            int e = start, edges = 0;
+            do {
+                if (++edges > HubEdges) return true;
+                e = H[e % 3 == 0 ? e + 2 : e - 1];
+            } while (e != start);
+            return false;
+        }
+
         /// <summary> the canonical first half-edge leaving u (matches the start of <see cref="Star(int)"/>), or -1 </summary>
         internal int LeavingEdge(int u) => leaving[u];
 
