@@ -118,7 +118,7 @@ namespace g3
         /// Construct Center, Axis0/1 and Extent from the coefficients a0 through a5 of the quadratic equation (see the comments before the
         /// constructors). The equation can be multiplied with any number except 0. Extent.x is the longer half axis; a circle (up to
         /// rounding) gets Axis0 = (1,0). IsReversed is not changed. Returns false, and leaves the ellipse as it was, if the equation is not
-        /// an ellipse: a hyperbola, a parabola, no points, or a single point. An ellipse that is too small or too long to be told from these
+        /// an ellipse: a hyperbola, a parabola, no points, or a single point, up to the rounding of the coefficients. An ellipse that is too small or too long to be told from these
         /// in the rounding of the coefficients is refused too: a radius below about 2e-8 times the distance of the center from the origin
         /// (0.12 at 5.7e6), or half axes in a ratio above about 5e7. Near these limits the result has few correct digits; take the
         /// coefficients relative to a point near the ellipse instead.
@@ -162,11 +162,12 @@ namespace g3
 
             // The equation is (X-K)^T*A*(X-K) = rightSide, with rightSide = -(K^T*A*K + B^T*K + C). Written as below it is stationary in K
             // (the last term is 0 for the exact K), so the rounding error of K does not reach it. If it is not above the rounding error of
-            // its own terms, the ellipse is empty or a point.
+            // the coefficients in the terms K^T*A*K, B^T*K/2 and C, the ellipse is empty or a point.
             double bx = 0.5 * B.x * K.x, by = 0.5 * B.y * K.y;
             double residual = K.x * (a00 * K.x + a01 * K.y + 0.5 * B.x) + K.y * (a01 * K.x + a11 * K.y + 0.5 * B.y);
             double rightSide = -(bx + by) - C - residual;
-            if (!(rightSide > MathUtil.Epsilon * (Math.Abs(bx) + Math.Abs(by) + Math.Abs(C))))
+            double quadratic = Math.Abs(a00) * K.x * K.x + 2 * Math.Abs(a01 * K.x * K.y) + Math.Abs(a11) * K.y * K.y;
+            if (!(rightSide > MathUtil.Epsilon * (Math.Max(Math.Abs(bx) + Math.Abs(by), quadratic) + Math.Abs(C))))
                 return false;
 
             // Factor A into R*D*R^T (closed form for symmetric 2x2). The smaller eigenvalue comes from the determinant: mean - r loses its

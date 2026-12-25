@@ -252,6 +252,25 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary>
+        /// Single points p (X-c)^2 + ... = 0 with a thin matrix along the diagonal, center in [0,1): the entries of the matrix are exact, and rounding the
+        /// others leaves an ellipse in a few of them at most.
+        /// </summary>
+        [Fact]
+        public void PointsWithAThinMatrix_AreRefused()
+        {
+            var rnd = new Random(12);
+            var e = new Ellipse2d(Vector2d.Zero, 0, 1, 1);
+            double a01 = -(1 - Math.Pow(2, -21));
+            int accepted = 0;
+            for (int k = 0; k < 2000; ++k) {
+                double x = rnd.NextDouble(), y = x + 1e-3 * rnd.NextDouble();
+                double[] coeff = { x * x + 2 * a01 * x * y + y * y, -2 * (x + a01 * y), -2 * (a01 * x + y), 1, 2 * a01, 1 };
+                if (e.FromCoefficients(coeff)) accepted++;
+            }
+            Assert.True(accepted <= 2, accepted + " accepted");
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
         public void Invariance(string name)
