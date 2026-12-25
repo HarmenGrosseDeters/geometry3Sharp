@@ -108,7 +108,6 @@ namespace g3
         bool m_bOBJHasTriangleGroups;
         int m_nSetInvalidGroupsTo;
 
-        private string[] splitDoubleSlash;
         private char[] splitSlash;
 
         int nWarningLevel = 0;      // 0 == no diagnostics, 1 == basic, 2 == crazy
@@ -116,7 +115,6 @@ namespace g3
 
         public OBJReader()
         {
-            this.splitDoubleSlash = new string[] { "//" };
             this.splitSlash = new char[] { '/' };
             MTLFileSearchPaths = new List<string>();
         }
@@ -583,12 +581,6 @@ namespace g3
 
         private void append_face(string[] tokens, OBJMaterial activeMaterial, int nActiveGroup)
         {
-            int nMode = 0;
-            if (tokens[1].IndexOf("//") != -1)
-                nMode = 1;
-            else if (tokens[1].IndexOf('/') != -1)
-                nMode = 2;
-
             Triangle t = new Triangle();
             t.clear();
             for ( int ti = 0; ti < tokens.Length-1; ++ti) {
@@ -596,29 +588,7 @@ namespace g3
                 if (ti >= 3)
                     t.move_vertex(2, 1);
 
-                // parse next vertex
-                if (nMode == 0) {
-                    // "f v1 v2 v3"
-                    t.set_vertex(j, parse_v(tokens[ti + 1]));
-
-                } else if (nMode == 1) {
-                    // "f v1//vn1 v2//vn2 v3//vn3"
-                    string[] parts = tokens[ti + 1].Split(this.splitDoubleSlash, StringSplitOptions.RemoveEmptyEntries);
-                    t.set_vertex(j, parse_v(parts[0]), parse_n(parts[1]));
-
-                } else if (nMode == 2) {
-                    string[] parts = tokens[ti + 1].Split(this.splitSlash, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length == 2) {
-                        // "f v1/vt1 v2/vt2 v3/vt3"
-                        t.set_vertex(j, parse_v(parts[0]), -1, parse_u(parts[1]));
-                    } else if (parts.Length == 3) {
-                        // "f v1/vt1/vn1 v2/vt2/vn2 v3/vt3/vn3"
-                        t.set_vertex(j, parse_v(parts[0]), parse_n(parts[2]), parse_u(parts[1]));
-                    } else {
-                        emit_warning("parse_triangle unexpected face component " + tokens[j]);
-                    }
-                }
-
+                set_corner(ref t, j, tokens[ti + 1]);
 
                 // do append
                 if (ti >= 2) {
@@ -676,38 +646,26 @@ namespace g3
         }
 
         private void parse_triangle(string[] tokens, ref Triangle t ){
-            int nMode = 0;
-            if (tokens[1].IndexOf("//") != -1)
-                nMode = 1;
-            else if (tokens[1].IndexOf('/') != -1)
-                nMode = 2;
-
             t.clear();
+            for (int j = 0; j < 3; ++j)
+                set_corner(ref t, j, tokens[j + 1]);
+        }
 
-            for (int j = 0; j < 3; ++j) {
-                if (nMode == 0) {
-                    // "f v1 v2 v3"
-                    t.set_vertex(j, parse_v(tokens[j + 1]));
-
-                } else if (nMode == 1) {
-                    // "f v1//vn1 v2//vn2 v3//vn3"
-                    string[] parts = tokens[j + 1].Split(this.splitDoubleSlash, StringSplitOptions.RemoveEmptyEntries);
-                    t.set_vertex(j, parse_v(parts[0]), parse_n(parts[1]));
-
-                } else if (nMode == 2) {
-                    string[] parts = tokens[j + 1].Split(this.splitSlash, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length == 2) {
-                        // "f v1/vt1 v2/vt2 v3/vt3"
-                        t.set_vertex(j, parse_v(parts[0]), -1, parse_u(parts[1]));
-                    } else if (parts.Length == 3) {
-                        // "f v1/vt1/vn1 v2/vt2/vn2 v3/vt3/vn3"
-                        t.set_vertex(j, parse_v(parts[0]), parse_n(parts[2]), parse_u(parts[1]));
-                    } else {
-                        emit_warning("parse_triangle unexpected face component " + tokens[j]);
-                    }
-                }
+        // one face corner: v, v/vt, v//vn or v/vt/vn. Every corner is read by its own form: the forms can differ within a face
+        private void set_corner(ref Triangle t, int j, string token)
+        {
+            if (token.IndexOf('/') < 0) {
+                t.set_vertex(j, parse_v(token));
+                return;
             }
-
+            string[] parts = token.Split(this.splitSlash);
+            if (parts.Length > 3 || parts[0].Length == 0) {
+                emit_warning("parse_triangle unexpected face component " + token);
+                return;
+            }
+            int ni = (parts.Length == 3 && parts[2].Length > 0) ? parse_n(parts[2]) : -1;
+            int ui = (parts[1].Length > 0) ? parse_u(parts[1]) : -1;
+            t.set_vertex(j, parse_v(parts[0]), ni, ui);
         }
 
 
