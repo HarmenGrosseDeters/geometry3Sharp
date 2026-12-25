@@ -226,6 +226,69 @@ namespace g3
             return true;
         }
 
+        // (samplePoints) the contact edges of closed parts at each triangle, and those that are crossed now: a proposal may leave no more of them (section 9.3; in an
+        // open part they may cross in the exact result too)
+        readonly Dictionary<int, List<ContactEdge>> sampleContacts = new Dictionary<int, List<ContactEdge>>();
+        readonly HashSet<ContactEdge> sampleCrossedNow = new HashSet<ContactEdge>();
+        readonly HashSet<ContactEdge> sampleSeen = new HashSet<ContactEdge>();
+        readonly Dictionary<Vector3d, Vector3d> samplePlaces = new Dictionary<Vector3d, Vector3d>();
+
+        List<ContactEdge> sample_find_contacts()
+        {
+            sampleContacts.Clear();
+            sampleCrossedNow.Clear();
+            var crossed = new List<ContactEdge>();
+            List<ContactEdge> edges = contact_edges();
+            if (edges.Count == 0)
+                return crossed;
+            var none = new Vector3d(double.NaN, double.NaN, double.NaN);
+            HashSet<int> open = triangles_of_open_parts();
+            foreach (ContactEdge e in edges) {
+                if (e.Tris.Exists(open.Contains))
+                    continue;
+                foreach (int t in e.Tris) {
+                    List<ContactEdge> at;
+                    if (sampleContacts.TryGetValue(t, out at) == false)
+                        sampleContacts[t] = at = new List<ContactEdge>();
+                    at.Add(e);
+                }
+                if (has_flat_triangle(e) == false && is_crossed(e, none, none)) {
+                    sampleCrossedNow.Add(e);
+                    crossed.Add(e);
+                }
+            }
+            crossed.Sort(compare_edges);
+            return crossed;
+        }
+
+        // how many contact edges at the moved triangles are crossed now, and with the proposal (now - after; false if after is more)
+        bool sample_uncrosses(out int gain)
+        {
+            gain = 0;
+            if (sampleContacts.Count == 0)
+                return true;
+            sampleSeen.Clear();
+            samplePlaces.Clear();
+            foreach (int v in sampleOrder)
+                samplePlaces[key(Mesh.GetVertex(v))] = sampleAt[v];
+            int after = 0, now = 0;
+            foreach (int t in sampleTris) {
+                List<ContactEdge> at;
+                if (sampleContacts.TryGetValue(t, out at) == false)
+                    continue;
+                foreach (ContactEdge e in at)
+                    if (sampleSeen.Add(e)) {
+                        ExactPairTests++;
+                        if (sampleCrossedNow.Contains(e))
+                            now++;
+                        if (is_crossed(e, Vector3d.Zero, Vector3d.Zero, samplePlaces))
+                            after++;
+                    }
+            }
+            gain = now - after;
+            return gain >= 0;
+        }
+
         // for tests, after Apply: is this proposal within the cheap tests, with at most mostBad degenerate triangles; and its crossings with the rest
         // (pairTestsMost: the pair tests it may take)
         internal bool SampleForTests(IEnumerable<KeyValuePair<int, Vector3d>> at, int mostBad, int mostCross, long pairTestsMost = long.MaxValue / 2)
@@ -357,7 +420,10 @@ namespace g3
                 }
                 if (sample_valid(oldBad) == false)
                     continue;
-                int mostCross = Math.Min(oldCross, oldCross + oldBad - sampleBad - (contact ? 0 : 1));
+                int uncrossed = 0;
+                if (samplePoints && sample_uncrosses(out uncrossed) == false)
+                    continue;
+                int mostCross = Math.Min(oldCross, oldCross + oldBad + uncrossed - sampleBad - (contact ? 0 : 1));
                 if (mostCross < 0 || sample_crossings(mostCross) == false)
                     continue;
                 // (not over a separate part, and none to the wrong side of the surface: all moves as one step, #3463)
@@ -427,6 +493,7 @@ namespace g3
                         with.Add(k == 0 ? p.b : p.a);
                     }
                 var badSet = new HashSet<int>(bad);
+                List<ContactEdge> crossedEdges = samplePoints ? sample_find_contacts() : null;
                 // (first a few proposals at every defect: two defects at one place often go with a repair at one of them)
                 for (int pass = 0; pass < rounds.Length && any == false; ++pass) {
                     int from = pass == 0 ? 0 : samplePoints ? rounds[pass - 1] : JointSampleFirstTries, to = rounds[pass];
@@ -440,6 +507,10 @@ namespace g3
                         foreach (List<int> g in false_contacts())
                             if (any == false)
                                 any = sample_defect(g, crossed, badSet, from, to, true);
+                    if (sampleCrossedContacts)
+                        foreach (ContactEdge e in crossedEdges)
+                            if (any == false)
+                                any = sample_defect(sample_corners(e.Tris), crossed, badSet, from, to);
                 }
                 if (any) {
                     pairs = intersecting_pairs();
@@ -449,26 +520,34 @@ namespace g3
         }
 
         // the stage once more with whole points, for what is left after every other stage
-        void open_edge_stage(ref List<Index2i> pairs, ref List<int> bad)
+        // (crossedContacts: the crossed contact edges are defects to remove as well)
+        bool sampleCrossedContacts;
+        void open_edge_stage(ref List<Index2i> pairs, ref List<int> bad, bool crossedContacts)
         {
             if ((long)pairs.Count + bad.Count > OpenEdgeMaxDefects)
                 return;
             samplePoints = true;
+            sampleCrossedContacts = crossedContacts;
             try {
                 joint_sample_stage(ref pairs, ref bad);
             } finally {
-                samplePoints = false;
+                samplePoints = sampleCrossedContacts = false;
+                sampleContacts.Clear();
+                sampleCrossedNow.Clear();
+                sampleSeen.Clear();
             }
         }
 
-        List<int> sample_corners(int a, int b)
+        List<int> sample_corners(int a, int b) { return sample_corners(new List<int>() { a, b }); }
+
+        List<int> sample_corners(List<int> tris)
         {
-            Index3i ta = Mesh.GetTriangle(a), tb = Mesh.GetTriangle(b);
             var corners = new List<int>(6);
-            for (int k = 0; k < 6; ++k) {
-                int v = k < 3 ? ta[k] : tb[k - 3];
-                if (corners.Contains(v) == false)
-                    corners.Add(v);
+            foreach (int t in tris) {
+                Index3i tv = Mesh.GetTriangle(t);
+                for (int k = 0; k < 3; ++k)
+                    if (corners.Contains(tv[k]) == false)
+                        corners.Add(tv[k]);
             }
             corners.Sort(conflict_order);
             return corners;
