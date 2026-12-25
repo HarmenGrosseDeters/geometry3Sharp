@@ -58,6 +58,23 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 - **Zero-allocation & concurrency:** Buffer-taking queries clear the output buffer first; pre-size buffers or use struct visitors (`IQuadtreeVisitor2d`) for zero-allocation traversal. Concurrent read-only queries with separate caller-owned buffers are safe; inserts/removals must not overlap queries.
 - **Validation:** Coordinates must be finite, boxes ordered, and tolerances finite and non-negative (`maxDistance` on nearest queries may be `+Infinity`). `parallelBuild` affects build speed only, not query semantics.
 
+### All Levels of a Surface Over a Plan Point (`MeshSheetQuery2d`, experimental)
+
+- **Class:** `g3.MeshSheetQuery2d`. **Example:** [SheetQueryExample.cs](../examples/SheetQueryExample.cs).
+- **For:** surfaces with several heights over one plan point (faults, overhangs, walls, cliffs), z up. It copies a `DMesh3` and returns each height with its sheet, triangle and barycentric weights.
+- **Sheets:** triangles joined through edges without a change of plan orientation, so walls (vertical triangles) and fold lines end a sheet; `splitAtGroups` also ends it at a change of triangle group. A spiral ramp is one sheet with two heights. Joining is by vertex id: weld unwelded copies first.
+- **One hit per sheet:** a shared edge or vertex counts once per sheet, not once per triangle; both sheets report a fold line. Containment is exact, without tolerance.
+- **Walls:** the status is `OnVertical` on the plan line of a wall, and the walls' z ranges are returned. A wall that is vertical only up to rounding (a rotated model) has thin triangles that can join the sheets above and below: set `wallNormalZ`.
+- **Wall threshold:** at least twice the rounding step of the coordinates divided by the smallest altitude of a wall triangle. That is `2e-2` for millimetre coordinates and altitudes of 0.1 m, and `1e-6` only for coordinates that were never rounded. Slopes this close to vertical become walls too.
+- **Winding:** the mesh must be wound consistently, or a turned triangle becomes its own sheet and a fold can go unseen. Orient it first (`gs.MeshRepairOrientation.OrientComponents`).
+
+```csharp
+var query = new MeshSheetQuery2d(mesh);
+var hits = new List<SheetHit>();
+var walls = new List<VerticalHit>();
+SheetQueryStatus status = query.Query(new Vector2d(3, 1), hits, walls);
+```
+
 ---
 
 ## Comparison, Quality & Shape Analysis
