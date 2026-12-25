@@ -200,7 +200,7 @@ def scan_transitive_includes(entry_scad: pathlib.Path, search_roots: list) -> li
     return found
 
 
-def extract_leaf_calls_from_csg(csg_text: str):
+def extract_leaf_calls_from_csg(csg_text: str, tree_out=None):
     """Find pre-order 3D leaf primitive calls matching CsgEvaluator's active traversal.
 
     Honors the first non-disabled/non-background '!' root modifier, skips subtrees marked
@@ -358,6 +358,8 @@ def extract_leaf_calls_from_csg(csg_text: str):
     active_roots = [root_override] if root_override is not None else roots
     for r in active_roots:
         walk(r, in_2d=False)
+    if tree_out is not None:
+        tree_out.extend((r, to_source) for r in active_roots)
     return leaves, unsupported
 
 
@@ -533,6 +535,49 @@ def export_leaves_with_budget(
             missing_leaves.append({"index": li, "name": lname, "error": err_leaf or "export_failed", "stderr": stderr_leaf[:200]})
             break
     return missing_leaves, leaf_export_ms
+
+
+def bisect_diagnosis(mid, csg_text, work, args, scad_cwd, scad_env, sanitize_roots):
+    """Diagnosis only: find the lowest .csg nodes where g3 and OpenSCAD disagree. Prints node names and numbers."""
+    tree = []
+    extract_leaf_calls_from_csg(csg_text, tree)
+    budget = [60]
+
+    def judge(node, to_source):
+        budget[0] -= 1
+        d = work / f"bisect_{budget[0]}"
+        d.mkdir(parents=True, exist_ok=True)
+        sub = to_source(node)
+        csg, ref, out = d / "n.csg", d / "ref.off", d / "g3.g3mesh"
+        csg.write_text(sub, encoding="utf-8")
+        ok = run_openscad(args.openscad, ["--backend=Manifold", "-o", str(ref), str(csg)],
+                          args.timeout, cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots)[0]
+        leaves, _ = extract_leaf_calls_from_csg(sub)
+        export_leaves_with_budget(args.openscad, leaves, d / "leaves", args.fn, args.timeout, scad_cwd, scad_env, sanitize_roots)
+        stdout = run_dotnet(["dotnet", args.dll, "--eval", str(csg), "--leaves", str(d / "leaves"), "--base", scad_cwd,
+                             "--fn", str(args.fn), "--timeout-ms", str(args.timeout * 1000), "--output", str(out)]
+                            + (["--compare", str(ref)] if ok and has_nonempty_file(ref) else []),
+                            args.timeout + 15, sanitize_roots)[1]
+        try:
+            ev = json.loads(stdout)
+        except Exception:
+            ev = {}
+        cmp_ = ev.get("comparison") or {}
+        return ev.get("status"), cmp_.get("volume_rel_diff"), cmp_.get("hausdorff_upper"), ok, ev.get("triangles"), ev.get("volume")
+
+    def visit(node, to_source, path):
+        if budget[0] <= 0 or node[0] in ("*", "%"):
+            return
+        status, vol, h, ok, tris, g3vol = judge(node, to_source)
+        kids = [c[1] for c in node[4]]
+        bad = (vol is not None and vol > 1e-4) or (h is not None and h > 0.1)
+        print(f"BISECT {mid} {path} {node[1]} bad={bad} status={status} ref={ok} vol_rel={vol} hausdorff={h} g3_tris={tris} children={len(kids)}:{','.join(kids[:12])}", flush=True)
+        if bad or vol is None:
+            for k, child in enumerate(node[4]):
+                visit(child, to_source, f"{path}.{k}")
+
+    for k, (root, to_source) in enumerate(tree):
+        visit(root, to_source, str(k))
 
 
 def judge_ref_clean(dll: str, ref_path: pathlib.Path, prefix: str, rec: dict, timeout_s: float, sanitize_roots=()):
@@ -1079,6 +1124,10 @@ def main():
                     export_and_judge_refs()
                 record_and_flush(rec)
                 print(f"[{idx:02d}/{len(rows)}] {mid}: {rec['g3_status']} {rec['unsupported_counts']}", flush=True)
+                continue
+
+            if os.environ.get("G3_BISECT") == "1":
+                bisect_diagnosis(mid, csg_text, work, args, scad_cwd, scad_env, sanitize_roots)
                 continue
 
             leaf_dir = work / "leaves"
