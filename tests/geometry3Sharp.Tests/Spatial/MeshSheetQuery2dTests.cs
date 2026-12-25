@@ -277,6 +277,8 @@ namespace geometry3Sharp.Tests
                 Assert.Throws<ArgumentOutOfRangeException>(() => new MeshSheetQuery2d(new DMesh3(), wallNormalZ: bad));
             DMesh3 broken = Mesh(new[] { new[] { 0.0, 0, double.NaN }, new[] { 1.0, 0, 0 }, new[] { 0.0, 1, 0 } }, new[] { 0, 1, 2 });
             Assert.Throws<ArgumentException>(() => new MeshSheetQuery2d(broken));
+            DMesh3 last = Mesh(new[] { new[] { 0.0, 0, 0 }, new[] { 1.0, 0, 0 }, new[] { 0.0, 1, double.PositiveInfinity } }, new[] { 0, 1, 2 });
+            Assert.Throws<ArgumentException>(() => new MeshSheetQuery2d(last));
         }
 
         [Fact]
@@ -379,6 +381,62 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, new MeshSheetQuery2d(mesh).SheetCount);
             new gs.MeshRepairOrientation(mesh).OrientComponents();
             Assert.Equal(1, new MeshSheetQuery2d(mesh).SheetCount);
+        }
+
+        // Thin triangles whose areas plain double arithmetic loses: heights and weights against whole numbers (plan in units of 2^-40), in the middle and close to a corner.
+        [Fact]
+        public void ThinTriangles_WeightsAndHeights_AgainstWholeNumbers()
+        {
+            var random = new Random(11);
+            int hit = 0;
+            for (int k = 0; k < 300; ++k) {
+                double bx = random.Next(1 << 28, 1 << 30), by = random.Next(1 << 28, 1 << 30), t = 0.2 + 0.6 * random.NextDouble();
+                var corners = new[] { new Vector3d(0, 0, 1), new Vector3d(bx, by, 9), new Vector3d(Math.Round(t * bx) + random.Next(-2, 3), Math.Round(t * by) + 1, -7) };
+                Vector3d mid = (corners[0] + corners[1] + corners[2]) / 3;
+                double unit = Math.Pow(2, 40), near = k % 2 == 0 ? 1 : Math.Pow(2, -28);
+                var p = new Vector2d(Math.Round(near * mid.x * unit) / unit, Math.Round(near * mid.y * unit) / unit);
+                var mesh = new DMesh3();
+                for (int i = 0; i < 3; ++i) mesh.AppendVertex(corners[(i + k / 2) % 3]);
+                mesh.AppendTriangle(0, 1, 2);
+                var hits = new List<SheetHit>();
+                if (new MeshSheetQuery2d(mesh).Query(p, hits) != SheetQueryStatus.Hit) continue;
+                ++hit;
+                System.Numerics.BigInteger Area(Vector2d a, Vector2d b, Vector2d c) {
+                    System.Numerics.BigInteger Unit(double x) => new System.Numerics.BigInteger(x * unit);
+                    return (Unit(b.x) - Unit(a.x)) * (Unit(c.y) - Unit(a.y)) - (Unit(b.y) - Unit(a.y)) * (Unit(c.x) - Unit(a.x));
+                }
+                Vector2d v0 = mesh.GetVertex(0).xy, v1 = mesh.GetVertex(1).xy, v2 = mesh.GetVertex(2).xy;
+                double total = (double)Area(v0, v1, v2);
+                var w = new Vector3d((double)Area(p, v1, v2) / total, (double)Area(v0, p, v2) / total, (double)Area(v0, v1, p) / total);
+                double height = w.x * mesh.GetVertex(0).z + w.y * mesh.GetVertex(1).z + w.z * mesh.GetVertex(2).z;
+                for (int i = 0; i < 3; ++i) Assert.Equal(w[i], hits[0].Barycentric[i], 11);
+                Assert.Equal(height, hits[0].Height, 10);
+            }
+            Assert.True(hit > 100, $"too few points inside: {hit}");
+        }
+
+        // A 3-4-5 slope has a unit normal of z = 0.6, whichever way it faces.
+        [Fact]
+        public void WallThreshold_IsTheZOfTheUnitNormal()
+        {
+            foreach (var d in new[] { new Vector2d(3, 0), new Vector2d(0, 3), new Vector2d(-3, 0), new Vector2d(0, -3) }) {
+                DMesh3 mesh = Mesh(new[] { new[] { 0.0, 0, 0 }, new[] { d.x, d.y, 4 }, new[] { -d.y, d.x, 0 } }, new[] { 0, 1, 2 });
+                Assert.Equal(0, new MeshSheetQuery2d(mesh, wallNormalZ: 0.59).SheetOf(0));
+                Assert.Equal(-1, new MeshSheetQuery2d(mesh, wallNormalZ: 0.61).SheetOf(0));
+            }
+        }
+
+        // A leaning wall gives its height for both windings, also at a point inside its thin plan triangles.
+        [Fact]
+        public void LeaningWall_OfEitherWinding()
+        {
+            foreach (bool turned in new[] { false, true }) {
+                DMesh3 mesh = Strip(new[] { 0.0, 0 }, new[] { 2.0, 0 }, new[] { 2.0 + 1.0 / 1048576, 3 }, new[] { 4.0, 3 });
+                if (turned) mesh.ReverseOrientation();
+                Answer a = Ask(new MeshSheetQuery2d(mesh, wallNormalZ: 1e-5), 2.0 + 1.0 / 2097152, 1);
+                Assert.Equal(SheetQueryStatus.OnVertical, a.Status);
+                Assert.Equal(1.5, Assert.Single(a.Walls).MinHeight, 9);
+            }
         }
 
         // Heights and weights where plain double arithmetic loses them: a thin triangle far from the origin.

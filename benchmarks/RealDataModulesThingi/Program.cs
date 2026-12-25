@@ -36,6 +36,7 @@ static partial class Program
         string module = args[1];
         if (args.Length > 2) budgetS = double.Parse(args[2], ci);
         row = new Dictionary<string, object> { ["id"] = id, ["module"] = module };
+        if (module == "sheets") row["case"] = id;   // (before the load, so the row of an unreadable file has it too: the summary of thingi_modules.py keeps one row per case)
         DMesh3 mesh = LoadSweepProcedural(args[0], id, module) ?? (id == "canary-lbracket" ? MakeLBracket() : id == "canary-sheets" ? MakeSheetCanary() : Load(args[0]));
         if (mesh == null || mesh.TriangleCount == 0) { Emit("load-failed"); return 0; }
         mesh = Compact(mesh);

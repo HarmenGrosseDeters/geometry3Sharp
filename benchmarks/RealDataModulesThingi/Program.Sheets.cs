@@ -112,7 +112,6 @@ static partial class Program
 
     static void Sheets(DMesh3 mesh, ulong seed, string id)
     {
-        row["case"] = id;   // (the summary of thingi_modules.py keeps one row per case)
         if (id == "canary-sheets") {
             var hits = new List<SheetHit>();
             new MeshSheetQuery2d(mesh).Query(new Vector2d(3, 1), hits);
