@@ -42,7 +42,7 @@ namespace g3
         // conversion operators
         public static implicit operator Line3d(Line3f v)
         {
-            return new Line3d(v.Origin, v.Direction);
+            return new Line3d(v.Origin, ((Vector3d)v.Direction).Normalized);
         }
         public static explicit operator Line3f(Line3d v)
         {

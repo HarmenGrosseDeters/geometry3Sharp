@@ -109,6 +109,12 @@ namespace gs
         /// <summary> output: the fill of the last Apply() is the refined and faired one (see <see cref="RefineAndFair"/>) </summary>
         public bool RefinedAndFaired { get; private set; }
 
+        /// <summary>
+        /// output: the fill of the last successful Apply() went without its Laplacian smoothing (<see cref="EnableLaplacianSmooth"/>), at least once, because the solve
+        /// failed (see <see cref="LaplacianMeshSmoother.TryRegionSmooth"/>). The fill passed the same checks as any other, but it can be less smooth. false after a failed Apply()
+        /// </summary>
+        public bool SmoothingFailed { get; private set; }
+
         /// <summary> output: the volume guard replaced the unconstrained fill by the constrained one </summary>
         public bool VolumeGuardRetried { get; private set; }
 
@@ -163,6 +169,7 @@ namespace gs
             SurroundingsRemeshed = false;
             FlatTriangleCount = 0;
             RefinedAndFaired = false;
+            SmoothingFailed = false;
             EdgeLoop useLoop = null;
 
             if (FillLoop == null) {
@@ -228,6 +235,7 @@ namespace gs
             for (int next = 0; next < order.Count; ++next) {
                 int attempt = order[next];
                 ++AttemptCount;
+                SmoothingFailed = false;
                 FillTriangles = new int[0];
                 FillVertices = new int[0];
                 bool fromLiepa = attempt >= lengths.Count;
@@ -289,6 +297,7 @@ namespace gs
                     }
                     if (guarded && RefineAndFair && FillVertices.Length > 0)
                         RefinedAndFaired = refine_and_fair(useLoop, savedNormals);
+                    if (RefinedAndFaired) SmoothingFailed = false;     // (another surface)
                     FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
                     return true;
                 }
@@ -313,6 +322,7 @@ namespace gs
                         Mesh.SetVertexNormal(kv.Key, kv.Value);
             }
             FillTriangles = new int[0];
+            SmoothingFailed = false;
             FillVertices = new int[0];
             return false;
         }
@@ -328,6 +338,7 @@ namespace gs
             AttemptCount += c.AttemptCount;
             FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
             FlatTriangleCount = c.FlatTriangleCount;
+            SmoothingFailed = c.SmoothingFailed;
             RefinedAndFaired = c.RefinedAndFaired;
         }
 
@@ -358,6 +369,7 @@ namespace gs
             if (ok) {
                 FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
                 RefinedAndFaired = c.RefinedAndFaired;
+                SmoothingFailed = c.SmoothingFailed;
                 return true;
             }
             // (a declined constrained fill leaves the mesh and its normals as it found them)
@@ -1142,7 +1154,7 @@ namespace gs
         void smooth_and_remesh_preserve(MeshFaceSelection tris, bool bFinal, double targetEdgeLength)
         {
             if (EnableLaplacianSmooth) {
-                LaplacianMeshSmoother.RegionSmooth(Mesh, tris, 2, 2, true);
+                if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, true) == false) SmoothingFailed = true;
             }
 
             if (RemeshAfterSmooth) {
@@ -1169,7 +1181,7 @@ namespace gs
         void smooth_and_remesh(MeshFaceSelection tris, double targetEdgeLength)
         {
             if (EnableLaplacianSmooth) {
-                LaplacianMeshSmoother.RegionSmooth(Mesh, tris, 2, 2, false);
+                if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, false) == false) SmoothingFailed = true;
             }
 
             if (RemeshAfterSmooth) {
