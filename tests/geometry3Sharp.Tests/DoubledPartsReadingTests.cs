@@ -409,6 +409,77 @@ namespace geometry3Sharp.Tests
             Assert.Equal(4, Invariance.Volume(cut.Kept), 9);
         }
 
+        static DMesh3 Reversed(DMesh3 m) { var r = new DMesh3(m); r.ReverseOrientation(); return r; }
+
+        // a cube that was cut out of a box of 4 x 4 x 4 cubes, filled and cut out again: the same triangles as a hollow cell that a solid with both sides fills exactly. At a corner of the box, and beside another cut cube
+        [Theory]
+        [InlineData(3, 3, 3, false)] [InlineData(1, 1, 1, true)]
+        public void ExactBoolean_ACubeCutTwice_StaysEmpty(int x, int y, int z, bool beside)
+        {
+            DMesh3 cube = Cubes(x, y, z, x + 1, y + 1, z + 1), hole = new DMesh3(cube);
+            hole.ReverseOrientation();
+            DMesh3 m = Join(Join(Join(Cubes(0, 0, 0, 4, 4, 4), hole), cube), hole);
+            if (beside) {
+                DMesh3 next = Cubes(x + 1, y, z, x + 2, y + 1, z + 1);
+                next.ReverseOrientation();
+                m = Join(m, next);
+            }
+            var o = new ExactMeshBoolean(m, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(o.Compute(), o.Error);
+            Assert.Equal(beside ? 63 : 64, Invariance.Volume(o.Result), 9);
+            Assert.True(o.DoubledInputs[0].UnclearSides);
+        }
+
+        // a cube cut twice, over an edge beside one that was cut and filled: the file is right as given, and the mark says that it can be read in two ways
+        [Fact]
+        public void ExactBoolean_ACubeCutTwiceBesideAFilledOne_IsMarked()
+        {
+            DMesh3 a = Cubes(2, 1, 1, 3, 2, 2), b = Cubes(1, 2, 1, 2, 3, 2);
+            DMesh3 m = Join(Join(Cubes(0, 0, 0, 4, 4, 4), Join(Reversed(a), a)), Join(Join(Reversed(b), b), Reversed(b)));
+            var o = new ExactMeshBoolean(m, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(o.Compute(), o.Error);
+            Assert.Equal(64, Invariance.Volume(o.Result), 9);
+            Assert.True(o.DoubledInputs[0].UnclearSides);
+        }
+
+        // cells of a box cut out at random, some of them filled again: never another solid than as given
+        [Fact]
+        public void DoubledPartsReading_CutAndFilledCells_StayAsGiven()
+        {
+            for (int seed = 0; seed < 300; ++seed) {
+                var random = new Random(seed);
+                DMesh3 m = Cubes(0, 0, 0, 4, 4, 4);
+                int solid = 64;
+                double share = 0.05 + 0.6 * random.NextDouble();
+                for (int c = 0; c < 64; ++c) {
+                    if (random.NextDouble() > share)
+                        continue;
+                    int x = c % 4, y = c / 4 % 4, z = c / 16;
+                    DMesh3 cube = Cubes(x, y, z, x + 1, y + 1, z + 1);
+                    m = Join(m, Reversed(cube));
+                    if (random.Next(2) == 0)
+                        m = Join(m, cube);
+                    else
+                        solid--;
+                }
+                gs.DoubledParts d = gs.DoubledParts.Find(m, 0.45);
+                double volume = Invariance.Volume(d == null ? m : d.OneSide(m));
+                Assert.True(Math.Abs(volume - solid) < 1e-9, "seed " + seed + ": " + volume + " in place of " + solid);
+            }
+        }
+
+        // a cube with both sides on a slab that is stored three times: their common wall is there five times, two of the five are the cube's own
+        [Theory]
+        [InlineData(1)] [InlineData(3)]
+        public void ExactBoolean_ADoubledCubeOnASolidStoredThreeTimes_IsRead(int size)
+        {
+            DMesh3 slab = Cubes(0, 0, 0, size, size, 1), cube = Cubes(0, 0, 1, 1, 1, 2);
+            DMesh3 m = Join(Join(Join(slab, Reversed(slab)), slab), Join(cube, Reversed(cube)));
+            var o = new ExactMeshBoolean(m, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(o.Compute(), o.Error);
+            Assert.Equal(size * size + 2, Invariance.Volume(o.Result), 9);
+        }
+
         // a box of 4 x 4 x 4 cubes, some of them cut out as cubes inside out, and some of those filled again with a cube. A cut cube beside a filled one has walls that are there three times: two of the
         // three are the two sides of the filled cube, not of a solid in the cut one
         [Theory]

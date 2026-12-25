@@ -460,8 +460,11 @@ namespace gs
                     if (b == f)
                         continue;
                     if (Cancels(body[k], groups)) {
-                        pairs[b] += body[k].Area;
-                        pairs[f] += body[k].Area;
+                        // (a wall that is there twice only is no wall of a hollow cell that was filled and cut again)
+                        if (body[k].Triangles.Exists(i => groups[i].Copies.Count == 2)) {
+                            pairs[b] += body[k].Area;
+                            pairs[f] += body[k].Area;
+                        }
                         if (chambers.IsSolid(b, Flat) && chambers.IsSolid(f, Flat)) {
                             partitions.Add(new Index2i(b, f));
                             if (body[k].Triangles.Exists(i => groups[i].Copies.Count == 2)) {
@@ -480,13 +483,14 @@ namespace gs
                         int net = groups[i].Net * face[i] * with;
                         // (a wall that is there three times, with a chamber on its full side that has both sides everywhere: the two sides are those of that chamber, a body that fills a hollow space
                         // exactly. On the empty side the wall counts like one that is stored once, unless that side has another wall that shows it to be a solid)
-                        bool bothB = both && !(net < 0 && own[b] == false), bothF = both && !(net > 0 && own[f] == false);
+                        bool three = groups[i].Copies.Count == 3;
+                        bool bothB = both && !(three && net < 0 && own[b] == false), bothF = both && !(three && net > 0 && own[f] == false);
                         if (groups[i].Net != 0) {
-                            thrice[b] += bothB ? area : 0;
-                            thrice[f] += bothF ? area : 0;
+                            thrice[b] += both ? area : 0;
+                            thrice[f] += both ? area : 0;
                         }
-                        doubled[b] += bothB ? area : 0;
-                        doubled[f] += bothF ? area : 0;
+                        doubled[b] += both ? area : 0;
+                        doubled[f] += both ? area : 0;
                         solid[b] += bothB || net > 0 ? area : 0;
                         solid[f] += bothF || net < 0 ? area : 0;
                         walls[b] += area;
@@ -544,7 +548,7 @@ namespace gs
 
             /// <summary>
             /// a chamber whose walls speak for a solid may still be a room, so it is not read: some of its walls say so, or those of the chambers that hang together with it (hollow cells behind the skin of a body, whose outer
-            /// walls cancel with the skin, are the same triangles as solids side by side), or all its walls are there three times (it fills a hollow space, or the body itself is stored three times)
+            /// walls cancel with the skin, are the same triangles as solids side by side), or all its walls are there at least three times (it fills a hollow space, alone or with others, or the body itself is stored three times)
             /// </summary>
             public bool Mixed(int c)
             {
