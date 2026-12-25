@@ -1682,7 +1682,29 @@ namespace LigniteDesktop
         public DgmTileStore Original { get; private set; }
 
         /// <summary> remember the current terrain as the original surface of the difference map (call once after loading) </summary>
-        public void CaptureOriginal() { Original = Clone(); }
+        public void CaptureOriginal() { Original = Clone(); ShownBase = null; }
+
+        /// <summary> the ground the picture takes as already there: <see cref="Original"/> plus the site preparation of a start; null while that is <see cref="Original"/> itself </summary>
+        public DgmTileStore ShownBase { get; private set; }
+        /// <summary> true while the difference view is shown: <see cref="ComputeDeltaTile"/> then measures from <see cref="Original"/>, site preparation included </summary>
+        public bool DeltaFromOriginal { get; set; }
+
+        /// <summary>
+        /// Takes every cell that changed since <paramref name="before"/> (a clone taken before the change) into <see cref="ShownBase"/>: stand planums and belt trenches
+        /// that exist when operation starts are drawn as ground, not as freshly dug. Heights, volumes and the difference view are not changed. No-op without an original.
+        /// </summary>
+        public void AdoptAsExisting(DgmTileStore before)
+        {
+            if (Original == null || before == null) return;
+            for (int idx = 0; idx < Tiles.Length; ++idx) {
+                ushort[] now = Tiles[idx], then = before.Tiles[idx];
+                if (ReferenceEquals(now, then)) continue;
+                ShownBase ??= Original.Clone();
+                ushort[] shown = ShownBase.WritableTile(idx);
+                for (int i = 0; i < now.Length; ++i)
+                    if ((now[i] >> 1) != (then[i] >> 1)) shown[i] = now[i];
+            }
+        }
 
         TerrainEdit _recording;
         /// <summary> true while an edit is recording (<see cref="BeginEdit"/> .. <see cref="EndEdit"/>) </summary>
@@ -1745,14 +1767,15 @@ namespace LigniteDesktop
         }
 
         /// <summary>
-        /// Fills <paramref name="dst"/> (TileSize^2, same layout as the tile) with the height change since <see cref="Original"/> in quantisation steps
+        /// Fills <paramref name="dst"/> (TileSize^2, same layout as the tile) with the height change since <see cref="Original"/> (or <see cref="ShownBase"/>) in quantisation steps
         /// (current minus original; one step is (ZMax - ZMin) / 32767 m). Returns false and leaves zeros when the tile is untouched.
         /// </summary>
         public bool ComputeDeltaTile(int idx, short[] dst)
         {
             Array.Clear(dst, 0, dst.Length);
-            if (Original == null || ReferenceEquals(Tiles[idx], Original.Tiles[idx])) return false;
-            ushort[] cur = Tiles[idx], org = Original.Tiles[idx];
+            DgmTileStore baseline = DeltaFromOriginal || ShownBase == null ? Original : ShownBase;
+            if (baseline == null || ReferenceEquals(Tiles[idx], baseline.Tiles[idx])) return false;
+            ushort[] cur = Tiles[idx], org = baseline.Tiles[idx];
             bool any = false;
             for (int i = 0; i < cur.Length; ++i) {
                 int d = (cur[i] >> 1) - (org[i] >> 1);
