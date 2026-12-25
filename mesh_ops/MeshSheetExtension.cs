@@ -1441,7 +1441,8 @@ namespace gs
 
             void Unite()
             {
-                var union = new ExactMeshBoolean(new List<DMesh3> { W }, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RoundingConflictSearch = false };
+                // (only its volume is used: no safe rounding is needed)
+                var union = new ExactMeshBoolean(new List<DMesh3> { W }, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, SafeRounding = false };
                 union.Compute();
                 solidVolume = union.Status == ExactMeshBoolean.BooleanStatus.Success && union.Result != null ? Math.Abs(Volume(union.Result)) : double.NaN;
                 hasSolidVolume = united = true;
