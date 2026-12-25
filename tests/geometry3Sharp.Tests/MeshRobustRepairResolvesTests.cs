@@ -15,7 +15,7 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class MeshRobustRepairResolvesTests
     {
-        static DMesh3 Box(Vector3d center, double half, int n = 2)
+        internal static DMesh3 Box(Vector3d center, double half, int n = 2)
         {
             DMesh3 m = new GridBox3Generator() { Box = new Box3d(center, half * Vector3d.One), EdgeVertices = n + 1, NoSharedVertices = false }.Generate().MakeDMesh();
             if (Invariance.Volume(m) < 0) m.ReverseOrientation();
