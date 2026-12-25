@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Speedups of the Reducer that must not change its result (2026-11-08, reducer profile in
-    /// docs/roadmap/alpha-wrap-and-repair.md): the cell size of the self-intersection grid, the per-vertex bowtie
+    /// docs/internal/roadmap/alpha-wrap-and-repair.md): the cell size of the self-intersection grid, the per-vertex bowtie
     /// states, and the self-intersection check without allocations per collapse. Each is compared with the slower
     /// reference, bit for bit.
     /// </summary>

@@ -1,7 +1,7 @@
 # Boolean property coverage follow-up
 
 Task brief: tier M, test-only quality assurance following the Z3 pilot. Close the
-family-coverage gap in [the accepted plan](../../../docs/design/BOOLEAN_PROPERTY_TESTS.md).
+family-coverage gap in [the accepted plan](../../../docs/internal/design/BOOLEAN_PROPERTY_TESTS.md).
 Scope is the existing Boolean tests/helpers and their documentation. No production
 Boolean/arithmetic code, dependencies, public API, CI or mutation tooling changes.
 If a real production defect appears, retain the procedural repro and report it

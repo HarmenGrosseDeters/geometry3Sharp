@@ -1,4 +1,4 @@
-// QuadFlow3BGate: the gate measurement of stage 3B (pure quads, QuadRemesher.PureQuads; docs/design/QUAD_REMESHING.md).
+// QuadFlow3BGate: the gate measurement of stage 3B (pure quads, QuadRemesher.PureQuads; docs/internal/design/QUAD_REMESHING.md).
 // 9 procedural shapes x 6 variations (scale 1, 0.8, 1.25, 1.5 at ratio 0.5; ratio 0.35 and 0.7 at scale 1) = 54 runs. Every run is classified
 //   clean            PureQuadStatus.Success and the independent checks on the result pass (manifold, only quads, finite, no quad facing away
 //                    from the input surface at its nearest point)

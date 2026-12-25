@@ -802,7 +802,7 @@ namespace geometry3Sharp.Tests
             Assert.True(off > 0 && off < arc, $"closing corner maps to {off} outside (0, {arc})");
         }
 
-        // ToWorld / FromWorld before finding G2 (docs/ISSUE_CASE_FINDINGS.md), rebuilt from the public signposts of an
+        // ToWorld / FromWorld before finding G2 (docs/internal/ISSUE_CASE_FINDINGS.md), rebuilt from the public signposts of an
         // unflipped triangulation (the same as the input ones): the corners between the projected edge directions, the
         // first edge at 0. A vertex without a zero-length edge must still give exactly this
         static void ReferenceWedges(IntrinsicTriangulation T, DMesh3 mesh, int vid, out List<double> sign, out List<double> world,

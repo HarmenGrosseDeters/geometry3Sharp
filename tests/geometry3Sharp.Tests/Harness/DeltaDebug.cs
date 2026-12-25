@@ -6,7 +6,7 @@ using System.Text;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> options of MeshMinimizer and DeltaDebug.MinimizeBytes (docs/QA.md 2.9) </summary>
+    /// <summary> options of MeshMinimizer and DeltaDebug.MinimizeBytes (docs/internal/QA.md 2.9) </summary>
     public sealed class MinimizeOptions
     {
         /// <summary>

@@ -1,4 +1,4 @@
-// Rows of the certified patch bound (#848, docs/design/CERTIFIED_PATCH_BOUND.md section 10): the library's own
+// Rows of the certified patch bound (#848, docs/internal/design/CERTIFIED_PATCH_BOUND.md section 10): the library's own
 // MeshHausdorffDistance with CertifiedUpper, one-sided A -> B, without and with the patch bound (MeshHausdorffDistance.PatchBound, an
 // internal field, set by reflection). Same cases and tolerance (1e-4 of the diagonal) as the `patch` mode, whose "patch oracle"
 // columns are the uncertified patch bound in a benchmark-local cascade.

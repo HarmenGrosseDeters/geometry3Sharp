@@ -449,7 +449,7 @@ namespace g3
             double eb = exactPQ ? 2.5 * U * Math.Abs(b) + AbsErr : TErr(en2, eQ, ri, b);
             // (a bound is a number (|a| + ea <= 1e290, the relative bounds hold), or certainly beyond every number that the other bounds and the
             // limits of the caller can reach, with their errors: an infinity, compared with the other bounds; anything between is undecided.
-            // docs/design/BOX3_EXACT_FILTER.md "The infinite bounds")
+            // docs/internal/design/BOX3_EXACT_FILTER.md "The infinite bounds")
             int ka = Kind(a, ea, n1, eP, aq, eQ), kb = Kind(b, eb, n2, eP, aq, eQ);
             if (ka == 2 || kb == 2)
                 return 3;
