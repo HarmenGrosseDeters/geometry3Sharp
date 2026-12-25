@@ -63,7 +63,8 @@ By default a segment's protected area is a narrow lens up to an angle bound of 2
 
 - Coordinates beyond 1e70 are rejected. Wide ratios of scale (around 2^41 in aspect) can give `Empty`.
 - Where the input has a very small angle, the triangles in that corner keep it.
-- Refining near a locked segment (never split) can leave bad triangles whose circumcentre lies behind it.
+- Refining near a locked segment (never split) can leave bad triangles whose circumcentre lies behind it. Off the grid a
+  refinement point within rounding of a locked segment counts as on it: a vertex there would leave a triangle without area.
 - On strongly graded domains this mesher makes more triangles than the best known reference.
 
 ## Measured

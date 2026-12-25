@@ -403,23 +403,43 @@ namespace g3
                 return Math.Abs(p.x) / grid.W < limit && Math.Abs(p.y) / grid.W < limit;
             }
 
-            /// <summary> p lies on a constrained edge of triangle at (which holds it) </summary>
+            /// <summary> p lies on a constrained edge of triangle at (which holds it), a locked one also within rounding </summary>
             bool OnConstrainedEdge(int at, Vector2d p)
             {
                 for (int e = 3 * at; e < 3 * at + 3; ++e)
                     if (k.Seg[e] >= 0 && ExactPredicates.Orient2d(k.Point(k.V[e]), k.Point(k.V[Next(e)]), p) == 0) return true;
-                return false;
+                return anyLocked && LockedEdgeAt(at, p) >= 0;
             }
 
-            /// <summary> a locked constrained edge of triangle at on whose open segment p lies, or -1 </summary>
+            /// <summary> a locked constrained edge of triangle at on whose open segment p lies, exactly or (off the grid) within rounding
+            /// (<see cref="OnSide"/>), or -1. On a grid a side through a pixel refuses its centre anyway (ConstraintInPixel) </summary>
             int LockedEdgeAt(int at, Vector2d p)
             {
                 for (int e = 3 * at; e < 3 * at + 3; ++e) {
                     if (k.Seg[e] < 0 || !Locked(e)) continue;
                     var u = k.Point(k.V[e]); var w = k.Point(k.V[Next(e)]);
-                    if (p != u && p != w && ExactPredicates.Orient2d(u, w, p) == 0) return e;
+                    if (p != u && p != w && (ExactPredicates.Orient2d(u, w, p) == 0 || (grid == null && OnSide(u, w, p)))) return e;
                 }
                 return -1;
+            }
+
+            /// <summary>
+            /// p lies on the segment uw as far as doubles can tell: beside it (between its ends) and nearer to its line than 64 units of
+            /// roundoff of the coordinates. A locked side is never split, so a vertex there would leave the triangle (u, w, p) without
+            /// area in the mesh; a circumcentre or an off-centre of a triangle at the side often lands there (issue #4061).
+            /// </summary>
+            internal static bool OnSide(Vector2d u, Vector2d w, Vector2d p)
+            {
+                Vector2d d = w - u, q = p - u;
+                // (all in the frame scaled by the side's power of two: no product overflows or underflows, and scaling the input by a
+                // power of two gives the same answer)
+                int ex = ScaleOf(d.x, d.y, 0, 0);
+                Vector2d ds = ScaleB(d, -ex), qs = ScaleB(q, -ex);
+                double length2 = ds.LengthSquared, along = ds.Dot(qs);
+                if (!(along > 0 && along < length2)) return false;
+                double coordinate = Math.Max(Math.Max(Math.Abs(u.x), Math.Abs(u.y)), Math.Max(Math.Abs(w.x), Math.Abs(w.y)));
+                double slack = 64 * (1.0 / (1L << 53)) * Math.Max(ExactPoint3.ScaleB(coordinate, -ex), Math.Sqrt(length2));
+                return Math.Abs(ds.x * qs.y - ds.y * qs.x) <= slack * Math.Sqrt(length2);
             }
 
             bool InCircle(int t, Vector2d p) => ExactPredicates.InCircle(k.Point(k.V[3 * t]), k.Point(k.V[3 * t + 1]), k.Point(k.V[3 * t + 2]), p) > 0;
