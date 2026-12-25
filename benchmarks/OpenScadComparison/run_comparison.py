@@ -382,7 +382,7 @@ def run_dotnet(cmd: list, timeout_s: float, sanitize_roots=()):
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=eff_timeout)
         dt_ms = round((time.monotonic() - t0) * 1000)
-        stderr = sanitize_text(r.stderr or "", sanitize_roots)
+        stderr = sanitize_text(r.stderr or "", sanitize_roots, 100000)
         return r.returncode, r.stdout, dt_ms, None, stderr
     except subprocess.TimeoutExpired:
         dt_ms = round((time.monotonic() - t0) * 1000)
