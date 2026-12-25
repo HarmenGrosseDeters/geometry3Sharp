@@ -176,7 +176,7 @@ namespace gs
         public bool Build()
         {
             // (a second call starts from scratch)
-            facesOfA.Clear(); facesOfB.Clear(); noSnap.Clear(); catchOwn.Clear(); nudged.Clear();
+            facesOfA.Clear(); facesOfB.Clear(); noSnap.Clear(); catchOwn.Clear(); nudged.Clear(); notJoined.Clear();
             alongEdge = false;
             RegionFailed = false; Builds = 0; RegionFailures = 0;
             if (Partner != null) {

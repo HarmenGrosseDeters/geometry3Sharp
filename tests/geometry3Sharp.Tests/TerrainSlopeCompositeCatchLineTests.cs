@@ -276,6 +276,10 @@ namespace geometry3Sharp.Tests
             double change = one.Composite.VertexIndices().Select(v => one.Composite.GetVertex(v)).Where(p => height[p.xy].Any())
                 .GroupBy(p => p.xy).Max(g => height[g.Key].Max(z => g.Min(p => Math.Abs(p.z - z))));
             Assert.Equal(ExactInterval.Up(change), one.MaxJoin);
+            // (a second Build does not keep the refusals of the first)
+            two.JoinCheck = (g, p, q, r) => true;
+            Assert.True(two.Build(), two.Problem);
+            Assert.Equal("", Invariance.Difference(one.Composite, two.Composite));
         }
 
         // the terrain crosses the toe in two of its corners, on terrain vertices: the one vertex there is the terrain's
@@ -326,6 +330,82 @@ namespace geometry3Sharp.Tests
             Assert.Equal(d.CatchLines.Sum(l => Segments(l)), d.IllConditionedCatchLine.Count);
             Assert.Equal(d.IllConditionedCatchLine.Count, d.IllConditionedCatchLine.Distinct().Count());
             Assert.All(d.IllConditionedCatchLine, x => Assert.InRange(x.b, 0, Segments(d.CatchLines[x.a]) - 1));
+        }
+
+        static DMesh3 Ground(int n, double step, Vector3d at, Func<int, int, double> z, Func<int, int, bool> other, int slit = -1)
+        {
+            var m = new DMesh3();
+            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) m.AppendVertex(at + new Vector3d(i * step, j * step, z(i, j)));
+            var twin = new int[n];
+            if (slit >= 0) for (int j = 0; j < n; ++j) twin[j] = m.AppendVertex(m.GetVertex(j * n + slit));
+            for (int j = 0; j < n - 1; ++j)
+                for (int i = 0; i < n - 1; ++i) {
+                    int a = j * n + i, b = a + 1, c = a + n + 1, d = a + n;
+                    if (i == slit) { a = twin[j]; d = twin[j + 1]; }
+                    if (other(i, j)) { m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d); }
+                    else { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); }
+                }
+            return m;
+        }
+
+        // designs that need one of the exact checks of a mixed run: of the joined heights in the composite (scene 0), of the region's
+        // slopes (1, 2) and of the region's toe (3). Without it a triangle that is too steep, or above its toe, is returned as Success
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void EveryTriangleOfAMixedDesign_KeepsItsSlope(int scene)
+        {
+            // (heights of the nodes in whole metres, f is 0)
+            string[] rough = (
+                "efffhgehdehefg fhddeddhdgdgfd hehfhgddgdfffe gfedddfddhhhef egeddehgfffgfe edfhfgefedgefh eifhfgghgfeefh dhfegdhhedefeg " +
+                "fefgghffcgdhge fdfdeeffgegfde gffdfhffhfgffg hhegfffdfddheh fddehdgfddfghh ddfhhhghihhggf").Split(' ');
+            string[] steps = (
+                "efgfehfgeeeeegefffe gfgefgdggeeeeefgfee gfggfdfgegfegdgegee fgeefgegeegggfegfeg feegggegfeeeffegeff eeeefgeeggfefgeggee " +
+                "eeegfgggeefgeeegfee ggggeeeggffgffgfeee fefeggfgeefeffffffe ggfggfffgeefgffggef gegegffeefddfegefef fgeegfgfffegfegfeef " +
+                "gefefggegfgfgfffgfg efegggegfggfgeeeeef gegeeegeeehfhgeeggf ffeeffeeeegeffegfee ggefggfegffeefgfege fgedgefgfegefgfgffg " +
+                "efgeeffgffggeefgfgg").Split(' ');
+            Func<string[], Func<int, int, double>> of = rows => (i, j) => rows[j][i] - 'f';
+            Func<int, int, bool> odd = (i, j) => ((i + j) & 1) == 1;
+            DMesh3 terrain; double[] xy; double z, ratio; bool closed = false; var side = SlopeToe.Sides.Left;
+            if (scene == 0) {
+                terrain = Ground(14, 1.146351168093435, new Vector3d(412345.5, 5654321.25, -1), of(rough), (i, j) => true, 11);
+                xy = new[] { 412348.9512825926, 5654325.2012825925, 412353.9512825926, 5654325.2012825925, 412353.9512825926, 5654328.2012825925, 412348.9512825926, 5654328.2012825925 };
+                z = 0; ratio = 1; closed = true; side = SlopeToe.Sides.Outside;
+            } else if (scene == 1) {
+                const double amp = 0.45569207577765547;
+                terrain = Ground(21, 1.3994171841998666, Vector3d.Zero, (i, j) => Math.Round(amp * Math.Abs(i - 10) * .4 - amp * Math.Abs(j - 10) * .3) + 1, odd);
+                xy = new[] { 13.494171841998664, 11.994171841998666, 15.994171841998664, 9.994171841998666, 18.494171841998664, 9.994171841998666, 19.994171841998664, 12.494171841998666 };
+                z = 1; ratio = 0.5; side = SlopeToe.Sides.Right;
+            } else if (scene == 2) {
+                const double amp = 0.5376444099180607;
+                terrain = Ground(19, 0.9587632705265485, Vector3d.Zero, (i, j) => Math.Round((amp * Math.Abs(i - 9) * .4 - amp * Math.Abs(j - 9) * .3) / 0.5) * 0.5 - 1.5, (i, j) => false);
+                xy = new[] { 4.768399558695644, 3.25786932398121, 9.380770412110504, 5.735254951144409, 6.284038378156507, 11.500718517912984, 1.671667524741646, 9.023332890749787 };
+                z = -0.5; ratio = 1.5;
+            } else {
+                terrain = Ground(19, 1, Vector3d.Zero, of(steps), odd);
+                xy = new[] { 6.5, 8.0, 6.5, 14 };
+                z = 0; ratio = 0.5;
+            }
+            var toe = Enumerable.Range(0, xy.Length / 2).Select(i => new Vector3d(xy[2 * i], xy[2 * i + 1], z)).ToList();
+            var d = new TerrainSlopeDesign { Terrain = terrain, Tolerance = 0.05, BuildComposite = true, Direction = Directions.Auto };
+            d.Toes.Add(SlopeToe.Constant(toe, closed, side, SlopeSpec.Ratio(ratio)));
+            if (d.Compute() == false) {
+                // (scene 3 is refused: the region of its first try passes the toe, that of its second is not simple)
+                Assert.True(scene == 3, $"{d.Status} {d.Message}");
+                Assert.Null(d.Composite);
+                return;
+            }
+            TerrainSlopeCatchLineTests.AssertRegionNeverSteeper(d);
+            foreach (int t in d.Composite.TriangleIndices()) {
+                int g = d.Composite.GetTriangleGroup(t);
+                if (g >= d.Pieces.Count) continue;
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                d.Composite.GetTriVertices(t, ref a, ref b, ref c);
+                if (d.Pieces[g].Direction == Directions.Fill) { a.z = -a.z; b.z = -b.z; c.z = -c.z; }
+                Assert.True(Slope.IsNotSteeper(a, b, c, d.Pieces[g].Spec), $"triangle {t} of the composite is steeper than its slope");
+            }
         }
 
         static readonly Lazy<TerrainSlopeDesign> reference = new Lazy<TerrainSlopeDesign>(() => Computed(34, Similarity.Identity, Directions.Auto));

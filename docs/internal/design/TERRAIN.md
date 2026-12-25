@@ -953,8 +953,10 @@ documentation says so.
   is there, else the cut's. `SlopeRegion` keeps both.
   - The slope triangles of the composite at such a vertex differ from those of `SlopeRegion` by that height. They still
     get the exact check of steepness; where one fails (a needle a few nm wide), that crossing keeps its two vertices.
-    Their planes can pass the toe's ends on the wrong side by a few times λ (at most 1.4e-7 m in 203 designs), which the
-    check of the region does not allow.
+    Within a triangle the surface moves by at most the change of height, 4 (λ_cut + λ_fill). Its plane, extended to the
+    ends of the toe segment, can pass them on the wrong side by more, as a short triangle's tilt grows with the
+    distance: 2.0e-4 m at most in 2,727 designs with such a crossing, without a proven bound. The check of the region
+    does not allow that.
   - The largest change of a height is added to the snap certificate below.
 - **The move of the catch points and its certificate** (item (b) of section 11). The snap above, the merge of catch
   points nearer than `MinFeatureSize` and, in a mixed run, the snap of the fill run's points on the toe to the cut

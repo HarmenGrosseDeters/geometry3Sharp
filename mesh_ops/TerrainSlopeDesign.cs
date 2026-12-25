@@ -345,7 +345,8 @@ namespace gs
         /// vertices along the catch lines; the slope ends at the lowered toe (z - UsedToeLowering), with a step to the
         /// terrain there and at the lateral limits, where the caller's design goes. With Direction Auto, the cut and the
         /// fill share one vertex where the terrain crosses the toe; in SlopeRegion each has its own there, by about their two
-        /// toe lowerings apart in height
+        /// toe lowerings apart in height. The triangles at such a vertex are checked for steepness, but their planes can pass the
+        /// toe's ends on the wrong side, up to 2.0e-4 m in measured designs, without a bound; those of SlopeRegion do not
         /// </summary>
         public DMesh3 Composite;
         /// <summary>
