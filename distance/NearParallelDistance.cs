@@ -9,7 +9,7 @@ namespace g3
     /// to <see cref="TryFind"/> once <c>1 - (d0.d1)^2</c> is below <see cref="MathUtil.ZeroTolerance"/> (R38).
     /// The 3D classes (<see cref="DistLine3Ray3"/>, <see cref="DistLine3Segment3"/>, <see cref="DistRay3Ray3"/>,
     /// <see cref="DistRay3Segment3"/>) switch to <see cref="TryFind3D"/> (after GTE) below
-    /// <see cref="SmallDetThreshold"/> or when <c>c &gt; CancelFactor * sqrDist</c> (R65).
+    /// <see cref="SmallDetThreshold"/> or when <c>c &gt; CancelFactor * sqrDist</c> (R65), or the squared parameters are (#3916).
     /// Idea: the squared distance is a convex quadratic in the two parameters; if its unconstrained minimum lies
     /// in the parameter box it is the answer, otherwise the minimum is on the box boundary, where one parameter is at an
     /// endpoint and the other is the clamped projection (point to line, ray or segment).
@@ -20,7 +20,8 @@ namespace g3
         /// Below this squared sine of the angle between the directions (an angle of 1e-8) the objects count as parallel
         /// (the caller keeps its parallel branch): directions of lines meant to be parallel carry rounding of 1e-16 up to
         /// about 1e-10 (normalised differences of large coordinates), so a crossing of such a pair is noise, and
-        /// the old branch is off by at most the length times the angle, below 1e-8 of the size.
+        /// the old branch is off by at most the length times the angle: below 1e-8 of the size for segments. Lines and rays
+        /// have no end, so a pair that would meet far away is not found to meet: its distance is the one near the origins.
         /// </summary>
         internal const double MinSinSquared = 1e-16;
 
@@ -37,6 +38,25 @@ namespace g3
         /// cancellation, so the 3D classes fall back to <see cref="TryFind3D"/> and <c>|p0 - p1|^2</c> (R65).
         /// </summary>
         internal const double CancelFactor = 65536.0;
+
+        /// <summary> A direction whose squared length is this close to 1 counts as a unit vector (the rounding of a normalized vector, 2^-50) </summary>
+        internal const double UnitTolerance = 1.0 / (1L << 50);
+
+        /// <summary>
+        /// The direction with length 1 and the length it had: the formulas below assume unit directions, but those of
+        /// Line3d, Ray3d and Segment3d may be off by 5e-9 (<see cref="Vector3d.IsNormalized"/>) or, from the float types, by 1e-7,
+        /// and then the distance is wrong by the root of that, times the distance along the line (#3916). A direction of length 0
+        /// (a segment that is a point) or that is not finite is returned as it is, with length 1.
+        /// </summary>
+        internal static Vector3d UnitDirection(Vector3d d, out double length)
+        {
+            double sqr = d.LengthSquared;
+            length = 1;
+            if (Math.Abs(sqr - 1) <= UnitTolerance || !(sqr > 0) || double.IsInfinity(sqr))
+                return d;
+            length = Math.Sqrt(sqr);
+            return d / length;
+        }
 
         /// <summary>
         /// Distance of two objects with nearly parallel unit directions. Returns false (outputs undefined) when the
@@ -124,8 +144,8 @@ namespace g3
         }
 
         /// <summary>
-        /// When the expanded <c>+ c</c> quadratic form in a parallel 3D branch cancels (<c>c &gt; CancelFactor * sqrDist</c>),
-        /// recomputes squared distance directly as <c>|p0 - p1|^2</c> while keeping the parallel parameters.
+        /// When the expanded quadratic form cancels (one of <c>c, s0^2, s1^2 &gt; CancelFactor * sqrDist</c>, the size of its terms),
+        /// recomputes squared distance directly as <c>|p0 - p1|^2</c> while keeping the parameters.
         /// Returns false (leaving the caller's result unchanged) when there is no cancellation or on overflow / NaN.
         /// </summary>
         internal static bool TryRecomputeCancelled3D(double c, double sqrDist,
@@ -133,7 +153,7 @@ namespace g3
                                                      Vector3d c1, Vector3d d1, double s1,
                                                      out double directSqrDist)
         {
-            if (c > CancelFactor * sqrDist) {
+            if (Math.Max(c, Math.Max(s0 * s0, s1 * s1)) > CancelFactor * sqrDist) {
                 Vector3d p0 = c0 + s0 * d0;
                 Vector3d p1 = c1 + s1 * d1;
                 double d2 = (p0 - p1).LengthSquared;
@@ -152,7 +172,7 @@ namespace g3
         }
 
         // a * b - c * d to about one rounding of the result (Dekker's product, no FMA: netstandard2.0)
-        static double DiffProd(double a, double b, double c, double d)
+        internal static double DiffProd(double a, double b, double c, double d)
         {
             double p = a * b, pe = ProdError(a, b, p);
             double q = c * d, qe = ProdError(c, d, q);
