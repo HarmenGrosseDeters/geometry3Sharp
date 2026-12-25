@@ -36,7 +36,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rounding-leftovers-3913
+  group: rounding-leftovers-3913-review
   cancel-in-progress: false
 
 jobs:
@@ -112,6 +112,7 @@ jobs:
       - name: Build
         run: |
           dotnet build benchmarks/RoundingLeftoversG8 -c Release -o "$RUNNER_TEMP/tool"
+          dotnet build benchmarks/RoundingLeftoversJudge -c Release -o "$RUNNER_TEMP/judge"
           python3 -c "import numpy" || pip install numpy
           git rev-parse HEAD
       - name: Every case with all arms, canaries first
@@ -120,8 +121,9 @@ jobs:
           SHARDS: ${{ inputs.shards }}
           SHARD: ${{ matrix.shard }}
         run: |
+          if [ "$SHARD" = 0 ] && [ "$SET" = confirm_default ]; then python3 benchmarks/RoundingLeftoversG8/overlap.py sets; fi
           p=$(find sets -name "$SET.json" | head -n 1)
-          python3 benchmarks/RoundingLeftoversG8/evaluate.py run --dll "$RUNNER_TEMP/tool/RoundingLeftoversG8.dll" --set "$p" --shards "$SHARDS" --shard "$SHARD" --out "eval-$SHARD.tsv"
+          python3 benchmarks/RoundingLeftoversG8/evaluate.py run --dll "$RUNNER_TEMP/tool/RoundingLeftoversG8.dll" --set "$p" --shards "$SHARDS" --shard "$SHARD" --out "eval-$SHARD.tsv" --judge "$RUNNER_TEMP/judge/RoundingLeftoversJudge.dll"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

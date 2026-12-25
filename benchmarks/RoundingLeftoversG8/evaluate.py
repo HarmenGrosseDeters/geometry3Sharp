@@ -43,6 +43,10 @@ def case(a, spec, tmp, arms=None):
             L = open(cured).read().split("\n"); k = max((i for i, l in enumerate(L) if l.startswith("at ")), key=lambda i: span(L, L[i]))
             open(os.path.join(s, spec["id"] + "_false3.txt"), "w").write("\n".join(L[:k] + L[k + 1:]))
         for f in sorted(os.listdir(s)):
+            if a.judge:                                                          # the second judge (review of #3913): no code of audit.py
+                r = subprocess.run(["dotnet", a.judge, os.path.join(s, f)], capture_output=True, text=True, timeout=a.timeout)
+                rows.append((spec["id"], "judge" + which(f)[5:], r.stdout.strip() or "WRONG no output " + " ".join(r.stderr.split())[-300:]))
+                print(rows[-1][2], flush=True)
             try:
                 r = subprocess.run([sys.executable, os.path.join(HERE, "audit.py"), os.path.join(s, f)], capture_output=True, text=True, timeout=a.timeout)
                 rows.append((spec["id"], which(f), r.stdout.strip() or "FAIL no output " + " ".join(r.stderr.split())[-200:]))
@@ -105,6 +109,6 @@ def total(a):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run"); r.add_argument("--dll", required=True); r.add_argument("--set", required=True); r.add_argument("--shard", type=int, default=0); r.add_argument("--shards", type=int, default=1)
-    r.add_argument("--timeout", type=float, default=900); r.add_argument("--arms", default="cure,retry3,next"); r.add_argument("--out", required=True)
+    r.add_argument("--timeout", type=float, default=900); r.add_argument("--arms", default="cure,retry3,next"); r.add_argument("--out", required=True); r.add_argument("--judge", default="")
     s = sub.add_parser("sum"); s.add_argument("rows", nargs="+")
     a = ap.parse_args(); (run if a.cmd == "run" else total)(a)

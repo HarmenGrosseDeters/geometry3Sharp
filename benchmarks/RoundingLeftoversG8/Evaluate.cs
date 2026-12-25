@@ -75,7 +75,7 @@ namespace RoundingLeftoversG8
             var sw = Stopwatch.StartNew(); try { op.Compute(); } catch (OperationCanceledException) { return "timeout"; }
             MeshRoundingRepair r = op.Rounding; if (r == null) return "none " + op.Status;
             string state = r.IsClean ? "clean" : r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts > 0 ? "leftover" : "marked";
-            return $"{state} status={op.Status} I={r.RemainingIntersections} D={r.RemainingDegenerate} FC={r.RemainingFalseContacts} T={r.Mesh.TriangleCount} area={MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).y:R} ms={sw.ElapsedMilliseconds}";
+            return $"{state} status={op.Status} I={r.RemainingIntersections} D={r.RemainingDegenerate} FC={r.RemainingFalseContacts} T={r.Mesh.TriangleCount} area={MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).y:R} volume={MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).x:G9} turned={op.ReorientedTriangles} ms={sw.ElapsedMilliseconds}";
         }
     }
 }
