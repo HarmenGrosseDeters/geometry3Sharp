@@ -134,6 +134,23 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Dgm_CellsThatAreSquareOnlyNearly_NeedALargerTolerance()
+        {
+            string path = m.Path_("nearly.xyz");
+            var sb = new System.Text.StringBuilder();
+            for (int j = 0; j < 101; ++j) for (int i = 0; i < 101; ++i) sb.Append(F(i)).Append(' ').Append(F(j * 1.0005)).Append(" 1\n");
+            File.WriteAllText(path, sb.ToString());
+            Assert.Contains("non_square_cells", Run("dgm", path, m.Path_("n1.asc")).result.ToJsonString());
+            foreach (string command in new[] { "dgm", "dgm_tin" }) {
+                string[] more = command == "dgm" ? new string[0] : new[] { "--epsilon", "0.1" };
+                var (exit, r) = Run(new[] { command, path, m.Path_(command == "dgm" ? "n2.asc" : "n2.g3mesh"), "--grid-tolerance", "0.02" }.Concat(more).ToArray());
+                Assert.True(exit == 0, r.ToJsonString());
+                foreach (string bad in new[] { "0", "-1", "0.5" })
+                    Assert.Equal(ResultCodes.InvalidArguments, S(Run(new[] { command, path, m.Path_(command == "dgm" ? "n3.asc" : "n3.g3mesh"), "--grid-tolerance", bad }.Concat(more).ToArray()).result["code"]));
+            }
+        }
+
+        [Fact]
         public void Dgm_XyzOutput_WarnsWhenTheBorderHasNoData()
         {
             string path = m.Path_("border.asc");

@@ -50,7 +50,7 @@ namespace g3
         public GeoTiffCompression Compression = GeoTiffCompression.None;
         /// <summary>Write tiled layout instead of strips (default false).</summary>
         public bool Tiled = false;
-        /// <summary>Tile width and height in pixels when <see cref="Tiled"/> is true (must be a positive multiple of 16; default 256).</summary>
+        /// <summary>Tile width and height in pixels when <see cref="Tiled"/> is true (must be a positive multiple of 16; default 256). <see cref="GeoTiffReader"/> refuses a compressed tile of more than 64 MB.</summary>
         public int TileSize = 256;
         /// <summary>Rows per strip when <see cref="Tiled"/> is false (0 selects an automatic ~64 KiB strip height).</summary>
         public int RowsPerStrip = 0;
@@ -92,6 +92,7 @@ namespace g3
         const ushort TagImageLength = 257;
         const ushort TagBitsPerSample = 258;
         const ushort TagCompression = 259;
+        const ushort TagPhotometricInterpretation = 262;
         const ushort TagStripOffsets = 273;
         const ushort TagOrientation = 274;
         const ushort TagSamplesPerPixel = 277;
@@ -221,6 +222,7 @@ namespace g3
             entries.Add(MakeLong(TagImageLength, (uint)ny, le));
             entries.Add(MakeShort(TagBitsPerSample, (ushort)bps, le));
             entries.Add(MakeShort(TagCompression, (ushort)options.Compression, le));
+            entries.Add(MakeShort(TagPhotometricInterpretation, 1, le));      // BlackIsZero; TIFF 6.0 requires the tag
             entries.Add(MakeShort(TagOrientation, 1, le));
             entries.Add(MakeShort(TagSamplesPerPixel, 1, le));
             entries.Add(MakeShort(TagPlanarConfiguration, 1, le));

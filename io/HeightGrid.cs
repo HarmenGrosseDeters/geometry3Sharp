@@ -37,6 +37,7 @@ namespace g3
         public int ValidNodeCount()
         {
             int n = 0;
+            if (Z == null) return 0;
             foreach (double z in Z) if (IsData(z)) ++n;
             return n;
         }
