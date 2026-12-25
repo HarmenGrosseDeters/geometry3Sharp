@@ -436,18 +436,21 @@ namespace RoundingLeftoversG8
         // INTRINSIC ROTATION- & SCALE-INVARIANT LOCAL FRAME UTILITIES
         // =========================================================================
 
+        /// <summary>v / |v| without the absolute floor of Vector3d.Normalized (normals of small triangles are shorter than it).</summary>
+        static Vector3d Unit(Vector3d v) { double l = v.Length; return l > 0 ? v / l : Vector3d.Zero; }
+
         static void BuildLocalFrame(Vector3d primary, Vector3d secondaryHint, out Vector3d e1, out Vector3d e2, out Vector3d e3)
         {
-            e1 = primary.Length > 0 ? primary.Normalized : Vector3d.AxisX;
+            e1 = primary.Length > 0 ? Unit(primary) : Vector3d.AxisX;
             Vector3d perp = secondaryHint - secondaryHint.Dot(e1) * e1;
-            if (perp.Length > 1e-12 * Math.Max(1.0, secondaryHint.Length)) {
-                e2 = perp.Normalized;
+            if (perp.Length > 1e-12 * secondaryHint.Length) {
+                e2 = Unit(perp);
             } else {
                 // Deterministic orthogonal fallback only when completely collinear
                 Vector3d fb = Math.Abs(e1.x) < 0.8 ? Vector3d.AxisX : Vector3d.AxisY;
-                e2 = (fb - fb.Dot(e1) * e1).Normalized;
+                e2 = Unit(fb - fb.Dot(e1) * e1);
             }
-            e3 = e1.Cross(e2).Normalized;
+            e3 = Unit(e1.Cross(e2));
         }
 
         static Vector3d RandomUnitInFrame(Random rng, Vector3d e1, Vector3d e2, Vector3d e3)
@@ -462,12 +465,12 @@ namespace RoundingLeftoversG8
         {
             Vector3d d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
             double a = d1.Dot(d1), e = d2.Dot(d2), f = d2.Dot(r);
-            double s, t;
-            if (a <= 1e-30 && e <= 1e-30) return p1.Distance(p2);
-            if (a <= 1e-30) { s = 0; t = Math.Clamp(f / e, 0.0, 1.0); }
+            double s, t, point = 1e-30 * Math.Max(r.Dot(r), Math.Max(a, e));   // relative: a segment this short is a point
+            if (a <= point && e <= point) return p1.Distance(p2);
+            if (a <= point) { s = 0; t = Math.Clamp(f / e, 0.0, 1.0); }
             else {
                 double c = d1.Dot(r);
-                if (e <= 1e-30) { t = 0; s = Math.Clamp(-c / a, 0.0, 1.0); }
+                if (e <= point) { t = 0; s = Math.Clamp(-c / a, 0.0, 1.0); }
                 else {
                     double b = d1.Dot(d2), denom = a * e - b * b;
                     s = denom != 0 ? Math.Clamp((b * f - c * e) / denom, 0.0, 1.0) : 0.0;
@@ -495,7 +498,7 @@ namespace RoundingLeftoversG8
             public ClosedBoxSpatialGrid(DMesh3 m, double fineCellSize, double coarseCellSize)
             {
                 mesh = m;
-                fineSize = Math.Max(fineCellSize, 1e-30);
+                fineSize = Math.Max(fineCellSize, 1e-300);
                 coarseSize = Math.Max(coarseCellSize, fineSize * 8.0);
                 foreach (int t in m.TriangleIndices()) Insert(t);
             }
@@ -821,7 +824,7 @@ namespace RoundingLeftoversG8
                     Vector3d a = mRef.GetVertex(tv.a), b = mRef.GetVertex(tv.b), c = mRef.GetVertex(tv.c);
                     Vector3d n = (b - a).Cross(c - a);
                     if (n.Length > 0) {
-                        Vector3d un = n.Normalized;
+                        Vector3d un = Unit(n);
                         AddU(un);
                         sumN += un;
                     }
@@ -829,7 +832,7 @@ namespace RoundingLeftoversG8
                     foreach (var e in es) {
                         double el = e.Length;
                         if (el > longestLen) { longestLen = el; longestEdge = e; }
-                        if (el > 0 && n.Length > 0) AddU(n.Normalized.Cross(e / el));
+                        if (el > 0 && n.Length > 0) AddU(Unit(n).Cross(e / el));
                     }
                 }
                 BuildLocalFrame(longestEdge, sumN, out var e1, out var e2, out var e3);
@@ -1558,7 +1561,7 @@ namespace RoundingLeftoversG8
                     double b = P.TriCarry[t] + d;
                     if (!(b <= Scale * P.TriMl[t])) {
                         res.DriftOk = false;
-                        if (computeSmooth) smooth += 1e3 * (b - Scale * P.TriMl[t]) / Math.Max(P.TriMl[t], 1e-30);
+                        if (computeSmooth) smooth += 1e3 * (b - Scale * P.TriMl[t]) / Math.Max(P.TriMl[t], 1e-300);
                     }
                 }
 
@@ -1575,7 +1578,7 @@ namespace RoundingLeftoversG8
                     double b = P.GhostCarry[g] + dmax;
                     if (!(b <= Scale * P.GhostMl[g])) {
                         res.GhostsOk = false;
-                        if (computeSmooth) smooth += 1e3 * (b - Scale * P.GhostMl[g]) / Math.Max(P.GhostMl[g], 1e-30);
+                        if (computeSmooth) smooth += 1e3 * (b - Scale * P.GhostMl[g]) / Math.Max(P.GhostMl[g], 1e-300);
                     }
                 }
 
@@ -1611,9 +1614,9 @@ namespace RoundingLeftoversG8
                         double aEps = P.TriAreaEps[t];
                         if (!(area >= aEps) || ExactTriangleIntersection.IsDegenerate(ref tris[t])) {
                             deg++;
-                            if (computeSmooth) smooth += 1.0 + Math.Max(0.0, 1.05 * aEps - area) / Math.Max(aEps, 1e-30);
+                            if (computeSmooth) smooth += 1.0 + Math.Max(0.0, 1.05 * aEps - area) / Math.Max(aEps, 1e-300);
                         } else if (computeSmooth && area < 1.05 * aEps) {
-                            smooth += 0.05 * (1.05 * aEps - area) / Math.Max(aEps, 1e-30);
+                            smooth += 0.05 * (1.05 * aEps - area) / Math.Max(aEps, 1e-300);
                         }
                     } else {
                         Vector3d a = P.OrigPos[tv.a], b = P.OrigPos[tv.b], c = P.OrigPos[tv.c];
@@ -1632,7 +1635,7 @@ namespace RoundingLeftoversG8
                         int j = ActiveTris[aj];
                         if (ExactVerifier.BoxesTouch(bi, boxes[j]) && ExactTriangleIntersection.IntersectsBeyondShared(cidx[i], ref tris[i], cidx[j], ref tris[j])) {
                             cross++;
-                            if (computeSmooth) smooth += 1.0 + PenetrationProxy(ref tris[i], ref tris[j]) / Math.Max(P.PatchMaxLength, 1e-30);
+                            if (computeSmooth) smooth += 1.0 + PenetrationProxy(ref tris[i], ref tris[j]) / Math.Max(P.PatchMaxLength, 1e-300);
                         }
                     }
                     // Active vs Static (binary search upper bound on staticMinX <= bi.Max.x, walk backward while staticMaxXPrefix >= bi.Min.x)
@@ -1642,7 +1645,7 @@ namespace RoundingLeftoversG8
                         int j = staticSorted[sk];
                         if (ExactVerifier.BoxesTouch(bi, boxes[j]) && ExactTriangleIntersection.IntersectsBeyondShared(cidx[i], ref tris[i], cidx[j], ref tris[j])) {
                             cross++;
-                            if (computeSmooth) smooth += 1.0 + PenetrationProxy(ref tris[i], ref tris[j]) / Math.Max(P.PatchMaxLength, 1e-30);
+                            if (computeSmooth) smooth += 1.0 + PenetrationProxy(ref tris[i], ref tris[j]) / Math.Max(P.PatchMaxLength, 1e-300);
                         }
                     }
                 }
@@ -2297,7 +2300,7 @@ namespace RoundingLeftoversG8
                 Index3i tv = P.TriV[t];
                 Vector3d n = (P.OrigPos[tv.b] - P.OrigPos[tv.a]).Cross(P.OrigPos[tv.c] - P.OrigPos[tv.a]);
                 if (n.Length > 0) {
-                    Vector3d un = n.Normalized;
+                    Vector3d un = Unit(n);
                     AddUnique(defectNormals, un);
                     domNormal += un;
                 }
@@ -2319,7 +2322,7 @@ namespace RoundingLeftoversG8
                     if (!eval.IsActiveTri[t]) continue;
                     Index3i tv = P.TriV[t];
                     Vector3d n = (P.OrigPos[tv.b] - P.OrigPos[tv.a]).Cross(P.OrigPos[tv.c] - P.OrigPos[tv.a]);
-                    if (n.Length > 0) domNormal += n.Normalized;
+                    if (n.Length > 0) domNormal += Unit(n);
                 }
             }
             BuildLocalFrame(spanL.Length > 0 ? spanL : domNormal, domNormal.Length > 0 ? domNormal : spanL, out frameE1, out frameE2, out frameE3);

@@ -28,12 +28,13 @@ namespace RoundingLeftoversG8
         /// <summary>The boolean again with one limit of the library lifted (or one existing switch on).</summary>
         public static int RunLibraryLifts(string[] args)
         {
-            string specs = null, dir = null, only = null, lift = "none"; double sec = 100;
+            string specs = null, dir = null, only = null, lift = "none", save = null; double sec = 100;
             for (int i = 0; i < args.Length; ++i) {
                 if (args[i] == "--specs") specs = args[++i];
                 else if (args[i] == "--thingi-dir") dir = args[++i];
                 else if (args[i] == "--only") only = args[++i];
                 else if (args[i] == "--lift") lift = args[++i];
+                else if (args[i] == "--save") save = args[++i];
                 else if (args[i] == "--sec") sec = double.Parse(args[++i]);
             }
             Generators.RealTimeoutSeconds = sec;
@@ -47,7 +48,22 @@ namespace RoundingLeftoversG8
                     else if (l == "noconflict") b.RoundingConflictSearch = false;
                 };
                 foreach (var (_, spec) in PrototypeBenchmarks.LoadSpecs(specs, null, only)) {
-                    var o = Generators.Execute(spec, thingiDir: dir);
+                    var o = Generators.Execute(spec, thingiDir: dir, computeRaw: save != null);
+                    if (l == "again" && o.Repair != null) {
+                        // what a user can do today: the self-union of the marked result, once or twice more
+                        DMesh3 m = o.BoolOp.Result; var line = new List<string>();
+                        for (int k = 0; k < 2; ++k) {
+                            var b = new ExactMeshBoolean(new DMesh3(m), new DMesh3(), ExactMeshBoolean.Operations.Union) { RoundingConflictSearch = true, AllowOpenMeshes = true, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
+                            var sw = System.Diagnostics.Stopwatch.StartNew(); b.Compute(); var r = b.Rounding;
+                            line.Add(r == null ? b.Status.ToString() : $"clean={r.IsClean} I={r.RemainingIntersections} D={r.RemainingDegenerate} FC={r.RemainingFalseContacts} T={r.Mesh.TriangleCount} drift/bound={r.MaxDrift / r.MaxLength:G3} {sw.Elapsed.TotalSeconds:F1}s");
+                            var again = r == null ? null : RepairSnapshot.Extract(r).PointIdF;
+                            if (r != null && save != null) SaveForAudit(System.IO.Path.Combine(save, $"{spec.Id}_again{k + 1}.txt"), RepairSnapshot.Extract(o.Repair), r.Mesh, o.RawBeforeRepair, v => 1000000000 + again(v));
+                            if (r == null || r.IsClean) break;
+                            m = b.Result;
+                        }
+                        Console.WriteLine($"{spec.Id} again: before D={o.Degenerate} I={o.Intersections} FC={o.FalseContacts} T={o.FullTriangles} | " + string.Join(" | ", line)); Console.Out.Flush();
+                        continue;
+                    }
                     Console.WriteLine($"{spec.Id} {l}: clean={o.IsClean} defects={o.HasGeometricDefect} I={o.Intersections} D={o.Degenerate} FC={o.FalseContacts} CC={o.CrossedContacts} rem={o.Repair?.RemovedResolvable} limit={o.EvalLimitReached} drift/bound={o.MaxDrift / o.MaxLength:G3} T={o.FullTriangles} {o.BooleanWithRepairMs / 1000:F1}s {o.Note}");
                     Console.Out.Flush();
                 }
@@ -144,16 +160,16 @@ namespace RoundingLeftoversG8
         }
 
         /// <summary>The mesh before and after and the unrepaired rounded result, with all bits, for the separate audit (a temporary folder, never committed).</summary>
-        static void SaveForAudit(string path, RepairSnapshot snap, DMesh3 after, DMesh3 raw)
+        static void SaveForAudit(string path, RepairSnapshot snap, DMesh3 after, DMesh3 raw, Func<int, int> afterId = null)
         {
             string H(Vector3d p) => $"{BitConverter.DoubleToInt64Bits(p.x):x} {BitConverter.DoubleToInt64Bits(p.y):x} {BitConverter.DoubleToInt64Bits(p.z):x}";
             using var w = new System.IO.StreamWriter(path);
             w.WriteLine($"limit {snap.MaxLengthC.Max():R} area {snap.AreaEpsC.Max():R}");
-            void Mesh(string tag, DMesh3 m, bool ids) {
-                foreach (int v in m.VertexIndices()) if (m.GetVtxEdgeCount(v) > 0) w.WriteLine($"{tag}v {v} {(ids ? snap.PointIdF(v) : -1)} {H(m.GetVertex(v))}");
+            void Mesh(string tag, DMesh3 m, Func<int, int> id) {
+                foreach (int v in m.VertexIndices()) if (m.GetVtxEdgeCount(v) > 0) w.WriteLine($"{tag}v {v} {id(v)} {H(m.GetVertex(v))}");
                 foreach (int t in m.TriangleIndices()) { var tv = m.GetTriangle(t); w.WriteLine($"{tag}t {tv.a} {tv.b} {tv.c}"); }
             }
-            Mesh("b", snap.OrigMesh, true); Mesh("a", after, true); if (raw != null) Mesh("r", raw, false);
+            Mesh("b", snap.OrigMesh, snap.PointIdF); Mesh("a", after, afterId ?? snap.PointIdF); if (raw != null) Mesh("r", raw, _ => -1);
         }
 
         static void Census(string id, RunOutcome o)

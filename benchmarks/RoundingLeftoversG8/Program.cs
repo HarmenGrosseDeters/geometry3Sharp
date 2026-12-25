@@ -30,6 +30,7 @@ namespace RoundingLeftoversG8
                 case "verify-moves": return VerifyMovesCli(args.Skip(1).ToArray());
                 case "audit-witnesses": return AuditWitnessesCli(args.Skip(1).ToArray());
                 case "collect": return Step2Collect.Run(args);
+                case "seam-cure": return HybridCurePrototype.RunSeamCure(args.Skip(1).ToArray());
                 case "census": return HybridCurePrototype.RunCensus(args.Skip(1).ToArray());
                 case "library-lifts": return HybridCurePrototype.RunLibraryLifts(args.Skip(1).ToArray());
                 case "prototype-lifts": return HybridCurePrototype.RunPrototypeLifts(args.Skip(1).ToArray());

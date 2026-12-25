@@ -44,6 +44,8 @@ namespace RoundingLeftoversG8
         /// <summary>Diagnostics only: change the options of the boolean before it runs (one limit lifted at a time).</summary>
         public static Action<ExactMeshBoolean> BeforeCompute;
         public static double RealTimeoutSeconds = 45;
+        /// <summary>Tests only: the loaded models times this (a power of two must give the same result bit for bit).</summary>
+        public static double InputScale = 1;
 
         // ---- 1. Terrain block (MeshRoundingRepairTestsJointSample) ----
 
@@ -265,6 +267,13 @@ namespace RoundingLeftoversG8
         // ---- 5. Load real mesh (OBJ / STL / OFF) ----
 
         public static DMesh3 LoadMesh(string path)
+        {
+            DMesh3 m = ReadMesh(path);
+            if (m != null && InputScale != 1) foreach (int v in m.VertexIndices()) m.SetVertex(v, InputScale * m.GetVertex(v));
+            return m;
+        }
+
+        static DMesh3 ReadMesh(string path)
         {
             var builder = new DMesh3Builder();
             var opts = ReadOptions.Defaults;
