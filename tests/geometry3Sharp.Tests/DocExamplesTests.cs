@@ -790,6 +790,41 @@ namespace geometry3Sharp.Tests
             Assert.Throws<InvalidOperationException>(() => SolidPlaneCutExample.Run(sphere, Vector3d.Zero, Vector3d.AxisZ));
         }
 
+        // #3922: the pieces of oblique planes fit bit for bit, and their exact union is the solid without a wall inside
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void CutSolidByPlanesExample_ThePiecesFitAndJoinAgain(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 solid = Invariance.Transformed(Torus(2, 0.7, 20, 10), s);
+            Vector3d[] origins = new[] { new Vector3d(0.1, 0.05, 0.02), new Vector3d(-0.2, 0.3, 0.1), new Vector3d(0.3, -0.4, 0.05) }.Select(s.Apply).ToArray();
+            Vector3d[] normals = new[] { new Vector3d(1, 0.3, 0.2), new Vector3d(-0.2, 1, 0.4), new Vector3d(0.3, 0.8, -0.3) }.Select(s.ApplyDirection).ToArray();
+
+            // the second plane cuts the part below the first one, the third plane the part above
+            List<DMesh3> tree = CutSolidByPlanesExample.Run(solid, origins, normals, above => above[0] ? (above[2] ? 1 : 2) : (above[1] ? 3 : 4));
+            Assert.Equal(4, tree.Count);
+            List<DMesh3> all = CutSolidByPlanesExample.Run(solid, origins, normals);
+            Assert.InRange(all.Count, 5, 8);
+            foreach (List<DMesh3> pieces in new[] { tree, all }) {
+                Assert.All(pieces, p => Assert.Equal("", MeshRobustRepair.NotCleanReason(p)));
+                Assert.Equal(1, pieces.Sum(Volume) / Volume(solid), 6);
+
+                // a triangle that no other piece has reversed, bit for bit, is on the surface of the solid
+                var reversed = new HashSet<(Vector3d, Vector3d, Vector3d)>();
+                foreach (DMesh3 p in pieces)
+                    foreach (int tid in p.TriangleIndices())
+                        for (int j = 0; j < 3; ++j)
+                            reversed.Add((p.GetTriVertex(tid, j), p.GetTriVertex(tid, (j + 2) % 3), p.GetTriVertex(tid, (j + 1) % 3)));
+                double outside = pieces.Sum(p => p.TriangleIndices().Where(t => !reversed.Contains((p.GetTriVertex(t, 0), p.GetTriVertex(t, 1), p.GetTriVertex(t, 2)))).Sum(p.GetTriArea));
+                Assert.Equal(1, outside / solid.TriangleIndices().Sum(solid.GetTriArea), 5);
+
+                var union = new ExactMeshBoolean(pieces.ToArray(), ExactMeshBoolean.Operations.Union);
+                Assert.True(union.Compute(), union.Error);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(union.Result));
+                Assert.Equal(1, union.Result.TriangleIndices().Sum(union.Result.GetTriArea) / solid.TriangleIndices().Sum(solid.GetTriArea), 5);
+            }
+        }
+
         static DMesh3 Torus(double R, double r, int nu, int nv)
         {
             var mesh = new DMesh3();
