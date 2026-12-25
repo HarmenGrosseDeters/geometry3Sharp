@@ -53,7 +53,7 @@ namespace geometry3Sharp.Tests
                     input.RemoveTriangle(t);
             Assert.False(input.IsClosed());
             MeshOffset.BandRayCastsForTests = 0;
-            MeshOffset.CertifyBand(input, surface, 0.2, 0.05, out double dev, out int unc, 6, parallel);
+            double dev = MeshOffset.band_deviation(input, new DMeshAABBTree3(input, true), surface, 0.2, 0.05, 6, parallel, out int unc);     // (CertifyBand refuses it)
             Assert.Equal(963, unc);
             Assert.Equal(0.0, dev - 0.433497, 5);
             if (!parallel)
@@ -74,9 +74,82 @@ namespace geometry3Sharp.Tests
             DMesh3 surface = Sphere(1.2, 40);
             MeshTransforms.Translate(surface, new Vector3d(-0.3, 0.2, -0.1));
             MeshOffset.BandRayCastsForTests = 0;
-            Assert.False(MeshOffset.CertifyBand(input, surface, 0.2, 0.06, out _, out int unc, 4, false));
+            Assert.True(MeshOffset.band_deviation(input, new DMeshAABBTree3(input, true), surface, 0.2, 0.06, 4, false, out int unc) > 0.06);
             Assert.True(unc > 0);
             Assert.True(MeshOffset.BandRayCastsForTests > surface.TriangleCount / 2);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CertifyBand_OpenInput_IsRefused(bool parallel)
+        {
+            // #3873: behind a small hole the ray misses the surface, so the signed distance jumps from 0.1 to -0.1 inside a triangle of the
+            // surface; no centre of a part met that spot, and the surface was certified with 0.05 although points of it are 0.2 off
+            DMesh3 closed = Sphere(1.0, 60), surface = Sphere(1.1, 20), open = new DMesh3(closed);
+            const int hole = 7940;
+            open.RemoveTriangle(hole);
+            // a point of the surface where the ray of IsInside enters the ball and leaves it through the hole
+            var back = new Ray3d(closed.GetTriCentroid(hole), -new Vector3d(0.331960519038825, 0.462531727525156, 0.822111072077288).Normalized);
+            int hit = new DMeshAABBTree3(surface, true).FindNearestHitTriangle(back);
+            Vector3d p = back.PointAt(MeshQueries.TriangleIntersection(surface, hit, back).RayParameter);
+            Assert.True(new DMeshAABBTree3(open, true).IsInside(p));
+            Assert.False(new DMeshAABBTree3(closed, true).IsInside(p));
+            Assert.True(MeshOffset.band_deviation(open, new DMeshAABBTree3(open, true), surface, 0.1, 0.05, 6, parallel, out int _) <= 0.05);       // (what it said before)
+
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 c = Invariance.Transformed(closed, s), o = Invariance.Transformed(open, s), f = Invariance.Transformed(surface, s);
+                double d = 0.1 * s.Scale, tol = 0.05 * s.Scale;
+                Assert.True(MeshOffset.CertifyBand(c, f, d, tol, out double dev, out int unc, 6, parallel), s.Name);
+                Assert.Equal(0, unc);
+                Assert.InRange(dev, 0, tol);
+                Assert.False(MeshOffset.CertifyBand(o, f, d, tol, out dev, out unc, 6, parallel), s.Name);
+                Assert.Equal(double.PositiveInfinity, dev);
+                Assert.Equal(surface.TriangleCount, unc);
+                Assert.False(MeshOffset.CertifyBand(o, f, d, double.PositiveInfinity, out dev, out unc, 6, parallel), s.Name);     // (at any tolerance)
+            }
+        }
+
+        [Theory]
+        [InlineData(double.NaN)]
+        [InlineData(double.PositiveInfinity)]
+        public void CertifyBand_NonFiniteVertex_IsRefused(double x)
+        {
+            DMesh3 input = Sphere(1.0), surface = Sphere(1.2);
+            input.SetVertex(3, new Vector3d(x, 0, 0));
+            Assert.True(input.IsClosed());
+            Assert.False(MeshOffset.CertifyBand(input, surface, 0.2, 100, out double dev, out int unc, 4, false));
+            Assert.Equal(double.PositiveInfinity, dev);
+            Assert.Equal(surface.TriangleCount, unc);
+        }
+
+        [Theory]
+        [InlineData(double.NaN)]
+        [InlineData(double.NegativeInfinity)]
+        public void CertifyBand_NonFiniteVertex_AtAnyCorner_IsRefused_AnUnusedOneIsNot(double x)
+        {
+            // (vertex 3 is the last corner of all its triangles)
+            DMesh3 Tetrahedron()
+            {
+                var m = new DMesh3();
+                foreach (var v in new[] { new Vector3d(1, 1, 1), new Vector3d(1, -1, -1), new Vector3d(-1, 1, -1), new Vector3d(-1, -1, 1), new Vector3d(5, 5, 5) }) m.AppendVertex(v);
+                m.AppendTriangle(0, 1, 2); m.AppendTriangle(1, 0, 3); m.AppendTriangle(2, 1, 3); m.AppendTriangle(0, 2, 3);
+                return m;
+            }
+            // a small triangle at distance 1 above the middle of triangle (0, 1, 2)
+            Vector3d normal = new Vector3d(1, 1, -1).Normalized, c = new Vector3d(1, 1, -1) / 3 + normal, u = new Vector3d(0, 1, 1).Normalized, w = normal.Cross(u);
+            var surface = new DMesh3();
+            surface.AppendVertex(c); surface.AppendVertex(c + 0.01 * u); surface.AppendVertex(c + 0.01 * w);
+            surface.AppendTriangle(0, 1, 2);
+            Assert.True(MeshOffset.CertifyBand(Tetrahedron(), surface, 1, 0.1, out double whole, out _));
+            for (int vid = 0; vid < 5; ++vid) {
+                DMesh3 input = Tetrahedron();
+                input.SetVertex(vid, new Vector3d(0.5, x, 0.5));
+                bool unused = vid == 4;
+                Assert.Equal(unused, MeshOffset.CertifyBand(input, surface, 1, 0.1, out double dev, out int unc));
+                Assert.Equal(unused ? whole : double.PositiveInfinity, dev);
+                Assert.Equal(unused ? 0 : 1, unc);
+            }
         }
 
         class Ball : ImplicitFunction3d

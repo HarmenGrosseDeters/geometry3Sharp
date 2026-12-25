@@ -31,6 +31,12 @@ namespace g3
             return q;
         }
 
+        // the interpolated vertex normal at bary in the triangle, or the triangle's own normal
+        static Vector3d frame_normal(DMesh3 mesh, int tID, Vector3d bary, bool bForceFaceNormal)
+        {
+            return (mesh.HasVertexNormals && bForceFaceNormal == false) ? mesh.GetTriBaryNormal(tID, bary.x, bary.y, bary.z) : mesh.GetTriNormal(tID);
+        }
+
         /// <summary>
         /// Find point-normal(Z) frame at closest point to queryPoint on mesh, using spatial to find the nearest triangle.
         /// Returns interpolated vertex-normal frame if available (and bForceFaceNormal is false), otherwise tri-normal frame.
@@ -39,11 +45,8 @@ namespace g3
         public static Frame3f NearestPointFrame(DMesh3 mesh, ISpatial spatial, Vector3d queryPoint, bool bForceFaceNormal = false)
         {
             int tid = spatial.FindNearestTriangle(queryPoint);
-            Vector3d surfPt = TriangleDistance(mesh, tid, queryPoint).TriangleClosest;
-            if (mesh.HasVertexNormals && bForceFaceNormal == false)
-                return SurfaceFrame(mesh, tid, surfPt);
-            else
-                return new Frame3f(surfPt, mesh.GetTriNormal(tid));
+            DistPoint3Triangle3 near = TriangleDistance(mesh, tid, queryPoint);
+            return new Frame3f(near.TriangleClosest, frame_normal(mesh, tid, near.TriangleBaryCoords, bForceFaceNormal));
         }
 
 
@@ -54,11 +57,8 @@ namespace g3
         public static Frame3d NearestPointFrameD(DMesh3 mesh, ISpatial spatial, Vector3d queryPoint, bool bForceFaceNormal = false)
         {
             int tid = spatial.FindNearestTriangle(queryPoint);
-            Vector3d surfPt = TriangleDistance(mesh, tid, queryPoint).TriangleClosest;
-            if (mesh.HasVertexNormals && bForceFaceNormal == false)
-                return SurfaceFrameD(mesh, tid, surfPt);
-            else
-                return new Frame3d(surfPt, mesh.GetTriNormal(tid));
+            DistPoint3Triangle3 near = TriangleDistance(mesh, tid, queryPoint);
+            return new Frame3d(near.TriangleClosest, frame_normal(mesh, tid, near.TriangleBaryCoords, bForceFaceNormal));
         }
 
 
@@ -181,10 +181,7 @@ namespace g3
             if (isect.Result != IntersectionResult.Intersects)
                 return false;
             Vector3d surfPt = ray.PointAt(isect.RayParameter);
-            if (mesh.HasVertexNormals && bForceFaceNormal == false)
-                hitPosFrame = SurfaceFrame(mesh, tid, surfPt);      // TODO isect has bary-coords already!!
-            else
-                hitPosFrame = new Frame3f(surfPt, mesh.GetTriNormal(tid));
+            hitPosFrame = new Frame3f(surfPt, frame_normal(mesh, tid, isect.TriangleBaryCoords, bForceFaceNormal));
             return true;
         }
 
@@ -202,10 +199,7 @@ namespace g3
             if (isect.Result != IntersectionResult.Intersects)
                 return false;
             Vector3d surfPt = ray.PointAt(isect.RayParameter);
-            if (mesh.HasVertexNormals && bForceFaceNormal == false)
-                hitPosFrame = SurfaceFrameD(mesh, tid, surfPt);
-            else
-                hitPosFrame = new Frame3d(surfPt, mesh.GetTriNormal(tid));
+            hitPosFrame = new Frame3d(surfPt, frame_normal(mesh, tid, isect.TriangleBaryCoords, bForceFaceNormal));
             return true;
         }
 
@@ -257,7 +251,7 @@ namespace g3
         public static Vector3d BaryCoords(DMesh3 mesh, int tID, Vector3d point)
         {
             if (!mesh.IsTriangle(tID))
-                throw new Exception("MeshQueries.SurfaceFrame: triangle " + tID + " does not exist!");
+                throw new Exception("MeshQueries.BaryCoords: triangle " + tID + " does not exist!");
             Triangle3d tri = new Triangle3d();
             mesh.GetTriVertices(tID, ref tri.V0, ref tri.V1, ref tri.V2);
             return tri.BarycentricCoords(point);
@@ -278,169 +272,11 @@ namespace g3
         // the same for the corners of a triangle
         internal static double TriDistanceSqr(ref Vector3d V0, ref Vector3d V1, ref Vector3d V2, ref Vector3d point)
         {
-            Vector3d diff = V0 - point;
-            Vector3d edge0 = V1 - V0;
-            Vector3d edge1 = V2 - V0;
-            double a00 = edge0.LengthSquared;
-            double a01 = edge0.Dot(ref edge1);
-            double a11 = edge1.LengthSquared;
-            double b0 = diff.Dot(ref edge0);
-            double b1 = diff.Dot(ref edge1);
-            double c = diff.LengthSquared;
-            double det = Math.Abs(a00 * a11 - a01 * a01);
-            double s = a01 * b1 - a11 * b0;
-            double t = a01 * b0 - a00 * b1;
-            double sqrDistance;
-            // degenerate (zero area, or nearly): the nearest of the three edges, instead of NaN; or products outside the range where the
-            // algorithm below is accurate (DistPoint3Triangle3.ProductsAreSafe): the scaled computation there
-            if (!(det > 1e-12 * a00 * a11) || a00 <= 0 || a11 <= 0 || !DistPoint3Triangle3.ProductsAreSafe(a00, a11)) {
-                Triangle3d tri = new Triangle3d(V0, V1, V2);
-                return DistPoint3Triangle3.DistanceSqr(ref point, ref tri, out Vector3d cp, out Vector3d bc);
-            }
-
-            if (s + t <= det) {
-                if (s < 0) {
-                    if (t < 0) { // region 4
-                        if (b0 < 0) {
-                            t = 0;
-                            if (-b0 >= a00) {
-                                s = 1;
-                                sqrDistance = a00 + (2) * b0 + c;
-                            } else {
-                                s = -b0 / a00;
-                                sqrDistance = b0 * s + c;
-                            }
-                        } else {
-                            s = 0;
-                            if (b1 >= 0) {
-                                t = 0;
-                                sqrDistance = c;
-                            } else if (-b1 >= a11) {
-                                t = 1;
-                                sqrDistance = a11 + (2) * b1 + c;
-                            } else {
-                                t = -b1 / a11;
-                                sqrDistance = b1 * t + c;
-                            }
-                        }
-                    } else { // region 3
-                        s = 0;
-                        if (b1 >= 0) {
-                            t = 0;
-                            sqrDistance = c;
-                        } else if (-b1 >= a11) {
-                            t = 1;
-                            sqrDistance = a11 + (2) * b1 + c;
-                        } else {
-                            t = -b1 / a11;
-                            sqrDistance = b1 * t + c;
-                        }
-                    }
-                } else if (t < 0) { // region 5
-                    t = 0;
-                    if (b0 >= 0) {
-                        s = 0;
-                        sqrDistance = c;
-                    } else if (-b0 >= a00) {
-                        s = 1;
-                        sqrDistance = a00 + (2) * b0 + c;
-                    } else {
-                        s = -b0 / a00;
-                        sqrDistance = b0 * s + c;
-                    }
-                } else { // region 0
-                    // minimum at interior point
-                    double invDet = (1) / det;
-                    s *= invDet;
-                    t *= invDet;
-                    sqrDistance = s * (a00 * s + a01 * t + (2) * b0) +
-                        t * (a01 * s + a11 * t + (2) * b1) + c;
-                }
-            } else {
-                double tmp0, tmp1, numer, denom;
-                if (s < 0) { // region 2
-                    tmp0 = a01 + b0;
-                    tmp1 = a11 + b1;
-                    if (tmp1 > tmp0) {
-                        numer = tmp1 - tmp0;
-                        denom = a00 - (2) * a01 + a11;
-                        if (numer >= denom) {
-                            s = 1;
-                            t = 0;
-                            sqrDistance = a00 + (2) * b0 + c;
-                        } else {
-                            s = numer / denom;
-                            t = 1 - s;
-                            sqrDistance = s * (a00 * s + a01 * t + (2) * b0) +
-                                t * (a01 * s + a11 * t + (2) * b1) + c;
-                        }
-                    } else {
-                        s = 0;
-                        if (tmp1 <= 0) {
-                            t = 1;
-                            sqrDistance = a11 + (2) * b1 + c;
-                        } else if (b1 >= 0) {
-                            t = 0;
-                            sqrDistance = c;
-                        } else {
-                            t = -b1 / a11;
-                            sqrDistance = b1 * t + c;
-                        }
-                    }
-                } else if (t < 0) {  // region 6
-                    tmp0 = a01 + b1;
-                    tmp1 = a00 + b0;
-                    if (tmp1 > tmp0) {
-                        numer = tmp1 - tmp0;
-                        denom = a00 - (2) * a01 + a11;
-                        if (numer >= denom) {
-                            t = 1;
-                            s = 0;
-                            sqrDistance = a11 + (2) * b1 + c;
-                        } else {
-                            t = numer / denom;
-                            s = 1 - t;
-                            sqrDistance = s * (a00 * s + a01 * t + (2) * b0) +
-                                t * (a01 * s + a11 * t + (2) * b1) + c;
-                        }
-                    } else {
-                        t = 0;
-                        if (tmp1 <= 0) {
-                            s = 1;
-                            sqrDistance = a00 + (2) * b0 + c;
-                        } else if (b0 >= 0) {
-                            s = 0;
-                            sqrDistance = c;
-                        } else {
-                            s = -b0 / a00;
-                            sqrDistance = b0 * s + c;
-                        }
-                    }
-                } else {  // region 1
-                    numer = a11 + b1 - a01 - b0;
-                    if (numer <= 0) {
-                        s = 0;
-                        t = 1;
-                        sqrDistance = a11 + (2) * b1 + c;
-                    } else {
-                        denom = a00 - (2) * a01 + a11;
-                        if (numer >= denom) {
-                            s = 1;
-                            t = 0;
-                            sqrDistance = a00 + (2) * b0 + c;
-                        } else {
-                            s = numer / denom;
-                            t = 1 - s;
-                            sqrDistance = s * (a00 * s + a01 * t + (2) * b0) +
-                                t * (a01 * s + a11 * t + (2) * b1) + c;
-                        }
-                    }
-                }
-            }
-
-            if (sqrDistance < 0) 
-                sqrDistance = 0;
-            return sqrDistance;
+            double distSqr = DistPoint3Triangle3.DistanceSqrRegular(ref V0, ref V1, ref V2, ref point, out _, out _, out _);
+            if (distSqr != DistPoint3Triangle3.NotRegular)
+                return distSqr;
+            Triangle3d tri = new Triangle3d(V0, V1, V2);
+            return DistPoint3Triangle3.DistanceSqrNotRegular(ref point, ref tri, out _, out _);
         }
 
 
@@ -560,7 +396,7 @@ namespace g3
 
         /// <summary>
         /// Compute min/max/average edge length of mesh. If samples &gt; 0, only about that many edges are visited
-        /// (in a deterministic stride order) to estimate the statistics. All values are 0 if the mesh has no edges.
+        /// (in a deterministic stride order over the edge IDs; all of them if no visited ID is an edge) to estimate the statistics. All values are 0 if the mesh has no edges.
         /// </summary>
         public static void EdgeLengthStats(DMesh3 mesh, out double minEdgeLen, out double maxEdgeLen, out double avgEdgeLen, int samples = 0)
         {
@@ -569,7 +405,7 @@ namespace g3
             avgEdgeLen = 0;
             int avg_count = 0;
             int MaxID = mesh.MaxEdgeID;
-            if (MaxID == 0) {       // no edges
+            if (mesh.EdgeCount == 0) {
                 minEdgeLen = maxEdgeLen = 0;
                 return;
             }
@@ -593,13 +429,18 @@ namespace g3
                 eid = (eid + nPrime) % MaxID;
             } while (eid != 0 && count++ < max_count);
 
+            // the samples can all fall into gaps of the IDs (a mesh with most of its triangles removed)
+            if (avg_count == 0) {
+                EdgeLengthStats(mesh, out minEdgeLen, out maxEdgeLen, out avgEdgeLen);
+                return;
+            }
             avgEdgeLen /= (double)avg_count;
         }
 
 
 
         /// <summary>
-        /// Compute min/max/average edge length over the given edges (invalid edge IDs are skipped).
+        /// Compute min/max/average edge length over the given edges (invalid edge IDs are skipped). All values are 0 if there are none.
         /// The samples parameter is currently ignored.
         /// </summary>
         public static void EdgeLengthStatsFromEdges(DMesh3 mesh, IEnumerable<int> EdgeItr, out double minEdgeLen, out double maxEdgeLen, out double avgEdgeLen, int samples = 0)
@@ -621,6 +462,10 @@ namespace g3
                     avg_count++;
                 }
             };
+            if (avg_count == 0) {
+                minEdgeLen = maxEdgeLen = 0;
+                return;
+            }
             avgEdgeLen /= (double)avg_count;
         }
 

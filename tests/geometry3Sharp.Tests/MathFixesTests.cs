@@ -5,7 +5,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Bugs in math/ from the class-by-class review (docs/Analyse-2026-10.md, section 2.1).
+    /// Bugs in math/ from the class-by-class review (docs/internal/Analyse-2026-10.md, section 2.1).
     /// </summary>
     public class MathFixesTests
     {
@@ -248,6 +248,8 @@ namespace geometry3Sharp.Tests
         {
             var xf = new TransformSequence2().Scale(new Vector2d(2, 2));
             Assert.Equal(2, WithThrowingDevAssert(() => xf.TransformScalar(1)));
+            var mirror = new TransformSequence2().Scale(new Vector2d(-2, 2));
+            Assert.Equal(2, WithThrowingDevAssert(() => mirror.TransformScalar(1)));
             var around = new TransformSequence2().Scale(new Vector2d(3, 3), new Vector2d(1, 1));
             Assert.Equal(3, WithThrowingDevAssert(() => around.TransformScalar(1)));
             Assert.Equal(1, WithThrowingDevAssert(() => around.TransformN(new Vector2d(1, 0))).x, 12);

@@ -1,6 +1,6 @@
 """Z3 lemmas: the error that TerrainSlopeMap.prefilter_skips assumes for the corners of a face (mesh_ops/TerrainSlopeMap.cs,
 e = 4e-12 (|x| + |y|) + the smallest double) covers what ExactSlopeKernel.approx_position (math/ExactSlopeKernel.cs)
-accepts. docs/qa/exact-bound-inventory.md, gap G1: the prefilter culls faces without an exact recheck; without the corner
+accepts. docs/internal/qa/exact-bound-inventory.md, gap G1: the prefilter culls faces without an exact recheck; without the corner
 error a face smaller than e was skipped (the comment of prefilter_skips). The constants are in two files; this couples
 them.
 

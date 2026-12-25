@@ -6,7 +6,7 @@ using System.Runtime.CompilerServices;
 namespace g3
 {
     /// <summary>
-    /// A box tree of linearly moving primitives (docs/design/CCD.md 10.15). A primitive and a node have a box at t = 0
+    /// A box tree of linearly moving primitives (docs/internal/design/CCD.md 10.15). A primitive and a node have a box at t = 0
     /// and a box at t = 1. A point of the primitive at time t is (1 - t) p0 + t p1, so each of its coordinates lies between
     /// the same combination of the two boxes' bounds: the box interpolated to time t contains the primitive at time t. Two
     /// such boxes are apart on one side of an axis while a function that is linear in t is positive, so the times at which

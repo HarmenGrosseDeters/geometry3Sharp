@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MeshSweepCollision (docs/design/CCD.md): approaching and missing meshes with known contact times, the broad phase
+    /// MeshSweepCollision (docs/internal/design/CCD.md): approaching and missing meshes with known contact times, the broad phase
     /// against a brute-force pair loop, the self sweep, reuse, determinism (parallel equals serial) and invariance.
     /// </summary>
     public class MeshSweepCollisionTests

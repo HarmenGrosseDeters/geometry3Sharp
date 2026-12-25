@@ -82,7 +82,7 @@ def source_contracts():
 # Review tripwire, not a semantic check: these whole-file hashes only force a re-review when either file changes.
 # The link between find_iso and the FP model is a review obligation; updating the hashes after a change (eg one
 # that restores the endpoint nudge) keeps this pilot green. The semantic content is the table certificate.
-SOURCE_SHA = {'MarchingCubes': 'eed986a3ea6bf1f982b0fcac6d6ddfc1b1bac773e952405e10fca31375632b8a', 'MarchingCubesPro': '49d593faa6dda9e7e1a8f31edce6417e27e81883bb46ecf4a145a3e96b0385c1'}
+SOURCE_SHA = {'MarchingCubes': 'eed986a3ea6bf1f982b0fcac6d6ddfc1b1bac773e952405e10fca31375632b8a', 'MarchingCubesPro': 'be014c3b66c8ad587997af51e95f99f820f3980f369a325ee378225ca17ccc02'}
 METHOD_SHA = {'MarchingCubes': '46dc0c63f9101a7eb27d973c83e49f5678859f49dc80a42a37717aa95a534d50', 'MarchingCubesPro': 'd8518302aa3c50c58a16164a4d0c849bc9f32468b0cb534413aeb912978a90d8'}  # Reviewed bodies.
 
 

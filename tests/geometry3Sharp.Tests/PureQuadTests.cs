@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// QuadRemesher.PureQuads (docs/design/QUAD_REMESHING.md stage 3B; QuadFlowRepair after Huang et al., "QuadriFlow", CGF 2018): the
+    /// QuadRemesher.PureQuads (docs/internal/design/QUAD_REMESHING.md stage 3B; QuadFlowRepair after Huang et al., "QuadriFlow", CGF 2018): the
     /// opt-in mesh of quads only: the success path (all quads, manifold, no fold), the fallback contract (every failed check gives
     /// the stage 2 mesh, face for face, and a status that says why), the default (off, unchanged), the exact integer map, the
     /// budgets and the checks one by one, invariance under similarities, reuse and determinism.

@@ -12,7 +12,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The open items O2 to O4 of stage 1 of the determinism proof (docs/design/DETERMINISM_PROOF.md section 5.4): the mutable statics of
+    /// The open items O2 to O4 of stage 1 of the determinism proof (docs/internal/design/DETERMINISM_PROOF.md section 5.4): the mutable statics of
     /// the scope are exactly the registered test knobs and only tests write them (O2), the dictionary of `SnapRounding2` that no consumer
     /// may enumerate is not visible (O3), and the index tie-break of the parallel sort's merge, which no run of the sort can reach, is
     /// attacked directly (O4).
@@ -75,7 +75,7 @@ namespace geometry3Sharp.Tests
         }
 
         // The library never writes a knob: only a test does. The one exception is the counter PermutedTrees, which `permute_for_tests`
-        // increments after it has permuted (it runs only for a seed that a test set, and nothing reads the counter for a result).
+        // increments (atomically) after it has permuted (it runs only for a seed that a test set, and nothing reads the counter for a result).
         [Fact]
         public void Knobs_AreNotWrittenByTheScope()
         {
@@ -93,14 +93,22 @@ namespace geometry3Sharp.Tests
                         || (up is ArgumentSyntax arg && !arg.RefKindKeyword.IsKind(SyntaxKind.None));
                     if (!write) continue;
                     var method = id.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
-                    bool allowed = id.Identifier.Text == "PermutedTrees" && method != null && method.Identifier.Text == "permute_for_tests";
+                    bool allowed = id.Identifier.Text == "PermutedTrees" && method != null && method.Identifier.Text == "permute_for_tests"
+                        && atomic_increment(up);
                     if (!allowed) writes.Add(f + ": " + up.ToString());
                 }
             }
             Assert.Empty(writes);
             // (the exception exists, so that the scan is seen to find writes at all)
-            Assert.Contains(Parse("mesh_ops/ExactMeshArrangement.cs").GetRoot().DescendantNodes().OfType<PostfixUnaryExpressionSyntax>(),
-                x => x.Operand.ToString() == "PermutedTrees");
+            Assert.Contains(Parse("mesh_ops/ExactMeshArrangement.cs").GetRoot().DescendantNodes().OfType<ArgumentSyntax>(),
+                x => x.Expression.ToString() == "PermutedTrees" && atomic_increment(x));
+        }
+
+        // `ref PermutedTrees` as the argument of Interlocked.Increment: the trees of several meshes are built in parallel
+        static bool atomic_increment(SyntaxNode node)
+        {
+            return node is ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax call }
+                && call.Expression.ToString().EndsWith("Interlocked.Increment");
         }
 
         // the static readonly arrays of the scope have mutable elements: nothing in the scope writes one (Alpha, AlphaInt, AlphaLimb and the

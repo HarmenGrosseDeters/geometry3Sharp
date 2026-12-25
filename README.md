@@ -52,8 +52,8 @@ Use `geometry3Sharp_netstandard.csproj`; the older `geometry3Sharp.csproj` is ou
 
 ### A first program
 
-Put this into `MyApp/Program.cs` and run `dotnet run --project MyApp`. It builds two overlapping spheres, checks and
-repairs one, unites them, simplifies the result, asks two questions about it and writes `result.ply`:
+Put this into `MyApp/Program.cs` and run `dotnet run --project MyApp`. It builds two overlapping spheres, checks one,
+unites them into a mesh of about 2000 triangles, asks two questions about it and writes `result.ply`:
 
 ```csharp
 using System;
@@ -73,24 +73,15 @@ DMesh3 a = Sphere(0), b = Sphere(1);
 // 1. Check: an empty string means closed, manifold, no self-intersections, no degenerate triangles
 Console.WriteLine($"problem: '{MeshRobustRepair.NotCleanReason(a)}'");
 
-// 2. Repair (it changes the mesh you give it, so pass a copy). Models from files often need this, b as well as a
-var repair = new MeshRobustRepair(new DMesh3(a));
-if (repair.Apply())
-    a = repair.Mesh;
-
-// 3. Boolean: both inputs must be closed, with triangles facing outward
-var boolean = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
-if (!boolean.Compute() || !boolean.RoundingClean) {
-    Console.WriteLine("the boolean failed");
+// 2. Unite, and simplify the result to 2000 triangles. An open or inside-out input is refused, and Error says why
+var pipeline = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Union) { TargetTriangleCount = 2000 };
+if (!pipeline.Compute()) {
+    Console.WriteLine($"refused: {pipeline.Status}: {pipeline.Error}");
     return;
 }
-DMesh3 union = boolean.Result;
+DMesh3 union = pipeline.Result;
 
-// 4. Simplify to 2000 triangles, without creating self-intersections
-var reducer = new Reducer(union) { PreventSelfIntersections = true };
-reducer.ReduceToTriangleCount(2000);
-
-// 5. Queries: is a point inside, and how far is another one from the surface?
+// 3. Queries: is a point inside, and how far is another one from the surface?
 var tree = new DMeshAABBTree3(union, autoBuild: true);
 bool inside = tree.IsInside(Vector3d.Zero);
 var point = new Vector3d(3, 0, 0);
@@ -108,7 +99,10 @@ problem: ''
 2000 triangles, origin inside: True, distance: 0.999
 ```
 
-Operations report failure through their return value and status fields, so check them before you use a result. More on
+Operations report failure through their return value and status fields, so check them before you use a result.
+`SolidBooleanPipeline` refuses open, inconsistently oriented and inside-out input instead of guessing; closed input that
+crosses itself is united. Models from files often are like that: the next step is to repair them with `MeshRobustRepair` and to check the
+repaired shape, because a repair can lose thin walls. More on
 the conventions: [getting started](docs/guides/getting-started.md). Longer walk-throughs: [tutorials](docs/guides/tutorials/README.md).
 
 ---
@@ -141,9 +135,17 @@ Sources:
 - 2D [#2743](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2743)
 - winding numbers [WindingAgreementThingi](benchmarks/WindingAgreementThingi/README.md#results)
 
-Exact boolean speed: about 2.6 to 4.1 times the time of Manifold on Thingi10K pairs, depending on the runner CPU (less above 100k triangles); see [the algorithm document](docs/design/BOOLEAN_ALGORITHM.md#12-theoretical-floor-and-current-gap).
+Exact boolean speed: about 2.6 to 4.1 times the time of Manifold on Thingi10K pairs, depending on the runner CPU (less above 100k triangles); see [the algorithm document](docs/algorithms/BOOLEAN_ALGORITHM.md#12-theoretical-floor-and-current-gap).
 
 ### Usable with stated limits
+
+Measured on random Thingi10K samples, small ones:
+
+- sweep along a line: 120 of 120 sweeps of 20 models clean, at most 14.5 s ([#3085](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3085));
+- Minkowski sum with a cube or icosahedron: 40 of 40 sums of 20 models of at most 15,000 triangles clean, at most 9.8 s
+  (larger sums can take 30 s and more); one operand must be convex ([#3077](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3077));
+- collision of moving meshes: no missed hit in 396 judged sweeps of 99 pairs; the default mode reports 11 very close
+  passes as contact, `ExactCertification` none ([CollisionThingi](benchmarks/CollisionThingi/README.md)).
 
 Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (use the guarded modes), deformation (a motion can cross the mesh over itself), tetrahedral meshing (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
 
@@ -188,14 +190,14 @@ dotnet test tests/geometry3Sharp.Clipper2.Tests             # Clipper2 add-on te
 dotnet pack geometry3Sharp_netstandard.csproj -c Release -o artifacts   # includes the API check against 1.0.324
 ```
 
-Local SDK setup and test tiers: [docs/QA.md](docs/QA.md#5-local-setup). .NET 11 applications use the `net10.0` build.
+Local SDK setup and test tiers: [docs/internal/QA.md](docs/internal/QA.md#5-local-setup). .NET 11 applications use the `net10.0` build.
 
 ---
 
 ## More documentation
 
 - [Documentation hub](docs/README.md), by reader: users, command line, contributors.
-- [Roadmap](docs/ROADMAP.md) and [open topics](docs/OPEN_TOPICS.md): where the project is going.
+- [Roadmap](docs/internal/ROADMAP.md) and [open topics](docs/internal/OPEN_TOPICS.md): where the project is going.
 - [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md): rules for contributors and coding agents.
 
 ---
