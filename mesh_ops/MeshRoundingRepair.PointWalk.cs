@@ -21,9 +21,8 @@ namespace g3
 
         // steps without a commit before the walk starts again from the mesh, and the sizes of a step (the ball of the point over 2^j)
         internal int PointWalkRestart = 2000;
-        const int PointWalkSizes = 12;
         // one step of this many may add a defect
-        const int PointWalkUphill = 12;
+        const int PointWalkUphill = 24;
 
         int walk_count { get { return walkCross.Count + walkBad.Count + walkEdges.Count; } }
 
@@ -104,6 +103,8 @@ namespace g3
             sampleState = (ulong)seed * 7919 + 1;
             for (int restart = 0; pairTests < samplePairTestsEnd; ++restart) {
                 walk_reset(pairs, bad, edges);
+                // (the first step sizes of the walks: the ball of the point over 2^1, 2^6, 2^12, 2^22, then any up to 2^28)
+                int size = 4 * (restart % 5 == 0 ? 1 : restart % 5 == 1 ? 6 : restart % 5 == 2 ? 12 : restart % 5 == 3 ? 22 : sample_next(29)), refused = 0;
                 for (int step = 0; step < PointWalkRestart && pairTests < samplePairTestsEnd; ++step) {
                     ExactPairTests++;       // (a step that tests no pair counts too)
                     // a defect, and a point of its triangles (in a fixed order: the sets are filled in the same order in every run)
@@ -141,11 +142,21 @@ namespace g3
                         r = Math.Min(r, ball.Radius);
                     if (!(r > 0))
                         continue;
-                    double s = r / (1 << sample_next(PointWalkSizes)) / (1 << 19);
+                    double s = r / (1 << (size / 4)) / (1 << 19) * (1 - 0.125 * (size & 3));
                     int x = sample_next(1 << 20), y = sample_next(1 << 20), z = sample_next(1 << 20);
                     Vector3d old = sample_pos(v), p = sample_pull(old + s * new Vector3d(x - (1 << 19), y - (1 << 19), z - (1 << 19)), b);
-                    if (walk_step(v, old, p, sample_next(PointWalkUphill) == 0 ? 1 : 0) == false)
+                    if (walk_step(v, old, p, sample_next(PointWalkUphill) == 0 ? 1 : 0) == false) {
+                        if (++refused >= 14) {
+                            refused = 0;
+                            size += 4;
+                            if (size >= 4 * 30)
+                                size = 4 * sample_next(29);
+                        }
                         continue;
+                    }
+                    refused = 0;
+                    if (size > 0)
+                        size--;
                     if (walk_count < start && walkCross.Count <= pairs.Count && walkBad.Count <= bad.Count && walkEdges.Count <= edges.Count && walk_commit(pairs, bad))
                         return true;
                     if (walk_count == 0)
