@@ -178,6 +178,12 @@ namespace gs
                 Counts["surface_tolerance_finish"] = better ? 1 : 0;
             }
             Counts["surface_tolerance"] = 1; Counts["surface_tolerance_vertices"] = s.VertexCount;
+            if (FlatSink != null) {
+                var back = new TetMesh3();
+                foreach (Vector3d p in Result.Vertices) back.Vertices.Add(new Vector3d(ExactPoint3.ScaleB(p.x, -exponent), ExactPoint3.ScaleB(p.y, -exponent), ExactPoint3.ScaleB(p.z, -exponent)));
+                back.Tets.AddRange(Result.Tets); back.BoundaryTriangles.AddRange(Result.BoundaryTriangles);
+                FlatCensus(inner, back, m, d, exponent);
+            }
             Status = TetStatus.Success;
             return true;
         }

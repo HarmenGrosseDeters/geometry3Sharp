@@ -1,6 +1,6 @@
 name: Tet meshing runner sample
 
-# RUN BRANCH ONLY, not for merge: FinishSurfaceTolerance on 100 random models (registered on #2964, comment 8071319198), dispatched with ref=claude/tet-finish-run.
+# RUN BRANCH ONLY, not for merge: census of the flat tets left by FinishSurfaceTolerance on 24 models (#2964), dispatched with ref=claude/tet-finish-run.
 # Numbers per model id only; meshes are fetched at run time and deleted.
 on:
   workflow_dispatch:
@@ -44,91 +44,38 @@ jobs:
           G_QUESTION: ${{ inputs.question }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
           G_FULL_REASON: ${{ inputs.full_reason }}
-          G_MODELS: '100'
-          G_SHARDS: '5'
-          G_SEC_PER_CASE: '300'
+          G_MODELS: '24'
+          G_SHARDS: '2'
+          G_SEC_PER_CASE: '400'
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/dispatch_guard.py
 
-  # 5 models as pilot; the other 95 in four jobs, only if the canaries are right and no route result is wrong
-  first:
+  census:
     needs: guard
-    runs-on: ubuntu-latest
-    timeout-minutes: 350
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 7d7ac5a3ec35397990526c922f91f56d97b2781f
-          path: base
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - name: Canaries, then the models one at a time, every arm in turn
-        env:
-          PART: pilot
-        run: |
-          echo "commit=$(git rev-parse HEAD) base=$(git -C base rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
-          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q pytetwild==0.4.2 pyvista
-          mv base "$RUNNER_TEMP/base"
-          B=benchmarks/TetRouteTrial
-          ids=$(python3 -I - "$PART" <<'PY'
-          import sys
-          a = open('benchmarks/TetRouteTrial/ids.txt').read().split(); p = sys.argv[1]
-          print(','.join(a[:5] if p == 'pilot' else a[5 + int(p)::4]))
-          PY
-          )
-          "$RUNNER_TEMP/venv/bin/python" $B/run.py --out "$RUNNER_TEMP/run" --base "$RUNNER_TEMP/base" --ids "$ids"
-          python3 -I $B/gate.py "$RUNNER_TEMP/run/rows.csv"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rows-pilot
-          path: ${{ runner.temp }}/run/rows.csv
-          if-no-files-found: error
-
-  rest:
-    needs: first
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        part: ['0', '1', '2', '3']
+        part: ['0', '1']
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 7d7ac5a3ec35397990526c922f91f56d97b2781f
-          path: base
-          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Canaries, then the models one at a time, every arm in turn
+      - name: Canaries, then the census one model at a time
         env:
           PART: ${{ matrix.part }}
         run: |
-          echo "commit=$(git rev-parse HEAD) base=$(git -C base rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q pytetwild==0.4.2 pyvista
-          mv base "$RUNNER_TEMP/base"
-          B=benchmarks/TetRouteTrial
-          ids=$(python3 -I - "$PART" <<'PY'
-          import sys
-          a = open('benchmarks/TetRouteTrial/ids.txt').read().split(); p = sys.argv[1]
-          print(','.join(a[:5] if p == 'pilot' else a[5 + int(p)::4]))
-          PY
-          )
-          "$RUNNER_TEMP/venv/bin/python" $B/run.py --out "$RUNNER_TEMP/run" --base "$RUNNER_TEMP/base" --ids "$ids"
-          python3 -I $B/gate.py "$RUNNER_TEMP/run/rows.csv"
+          ids=$(python3 -I -c "import sys; a=open('benchmarks/TetRouteTrial/ids-flat.txt').read().split(); print(','.join(a[int(sys.argv[1])::2]))" "$PART")
+          "$RUNNER_TEMP/venv/bin/python" benchmarks/TetRouteTrial/diag.py --out "$RUNNER_TEMP/run" --ids "$ids"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rows-${{ matrix.part }}
-          path: ${{ runner.temp }}/run/rows.csv
+          name: census-${{ matrix.part }}
+          path: ${{ runner.temp }}/run/census.csv
           if-no-files-found: error
