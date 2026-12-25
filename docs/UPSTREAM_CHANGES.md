@@ -279,6 +279,10 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
+| `Box3d.Contain(points)` | Fitted the box to the points and dropped what it held before | Keeps what it held. `Box3d.FitExtents(points)` is new and does the old refit; `ContOrientedBox3` uses it and gives the same boxes |
+| `Box3d.Scale`, `Box3f.Scale` | Multiplied the extents along the wrong axes for a turned box, gave axes that were not perpendicular, negative extents, NaN axes for a factor of 0 | The scaled box where it stays a box, else a box around it; unit axes, same handedness, extents at least 0 |
+| `Box2d`, `Box2f` of an empty `AxisAlignedBox2d` / `2f`; `Box2d`, `Box3d` of a segment that is a point | Negative or infinite extents; axes of length 0 | Extent 0 along an empty axis (as `Box3d`); unit axes |
+| `Interval1d.Empty` times 0, `Interval1i.Empty` and `Infinite` with `+`, `-`, `*` | `[0, 0]`; integers ran over | Stay empty and infinite (infinite times 0 is `[0, 0]`) |
 | `TriangulatedPolygonGenerator` (#3816, #3780) | Cut the polygon into a rectangle with rounded tests; could throw, or return a wrong area without an error | Triangulates with `ConstrainedDelaunayMesh2`: other triangles, same orientation and UVs; inside the outer ring and in no hole, each ring by itself read by even-odd |
 | `TriangulatedPolygonGenerator`, new refusals and results | A hole in a hole or equal to the outer ring gave a wrong area or threw | Empty mesh where nothing is inside; a ring point lost because its ring comes within 2^-41 of the extent of itself throws |
 | `TriangulatedPolygonGenerator.ComputeResult` | `insertion` held the state of the cut | `insertion` holds the ring loops on the result, their edges and all triangles; loop vertices are the ring vertices |
