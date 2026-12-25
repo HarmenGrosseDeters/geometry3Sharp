@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using g3;
@@ -7,11 +8,19 @@ using g3;
 namespace geometry3Sharp.Tests.BugHuntG6.T1
 {
     /// <summary>
-    /// Independent oracle for Bug Hunt Wave T1.
+    /// Independent oracle for Bug Hunt Wave T1 (upgraded per issue #3930 comment 8068949601 Step 1).
     /// Reads ONLY vertex coordinates (VertexIndices, GetVertex) and triangle triples (TriangleIndices, GetTriangle)
     /// from DMesh3 — shares ZERO code with MeshRobustRepair, MeshAutoRepair, MeshPostRepairCleanup,
     /// hole fillers, MeshWindingNumberSolidify, DMeshAABBTree3, MeshRepairMetrics, MeshMeasurements,
     /// MeshConnectedComponents, ExactTriangleIntersection, or DistPoint3Triangle3.
+    ///
+    /// Never skips checks silently:
+    /// - CheckExactIntersections checks meshes of any size (no 4,000-triangle skip; throws if an explicit cap is exceeded).
+    /// - Non-finite vertices throw / fail explicitly (never silently cast to BigInteger or skipped).
+    /// - SurfaceDistanceBothWays evaluates 10 deterministic points per triangle in both directions via exact PointTriangleDistSq.
+    /// - ComparePartVolumes checks both total signed volume and every matched connected component's volume.
+    /// - CompareSolid requires checkedPts > 0, checks exact integer winding match (catching doubled parts w=2 vs w=1),
+    ///   and samples every expected and actual component explicitly.
     /// </summary>
     public static class T1IndependentOracle
     {
@@ -23,6 +32,8 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
             public double Area;
             public Vector3d Min;
             public Vector3d Max;
+            public Vector3d Center => 0.5 * (Min + Max);
+            public double Diag => (Max - Min).Length;
         }
 
         public sealed class ExactIntersectionReport
@@ -33,23 +44,292 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
             public int CrossingPairs;
             public int CoplanarOverlapPairs;
             public int SharedEdgeOverlapPairs;
+            public int TrianglesChecked;
             public string FirstDetail = "";
 
             public int TotalIntersections => CrossingPairs + CoplanarOverlapPairs + SharedEdgeOverlapPairs;
+        }
+
+        /// <summary>
+        /// Two-sided surface distance measured with 10 deterministic points per triangle
+        /// (3 corners, 3 edge midpoints, centroid, 3 symmetric interior points) via exact PointTriangleDistSq.
+        /// Reports "lost" (expected -> actual) and "added" (actual -> expected) separately.
+        /// </summary>
+        public sealed class SurfaceDistanceReport
+        {
+            public const int DefaultSamplesPerTriangle = 10;
+
+            public double LostMax;
+            public Vector3d LostPoint;
+            public int LostExpectedTri = -1;
+            public int ExpectedSamplesEvaluated;
+
+            public double AddedMax;
+            public Vector3d AddedPoint;
+            public int AddedActualTri = -1;
+            public int ActualSamplesEvaluated;
+
+            public int SamplesPerTriangle = DefaultSamplesPerTriangle;
+
+            public double SymmetricMax => Math.Max(LostMax, AddedMax);
+
+            public override string ToString() =>
+                string.Format(CultureInfo.InvariantCulture,
+                    "lost={0:G6} (tri {1} at ({2:G6},{3:G6},{4:G6}), {5} pts), added={6:G6} (tri {7} at ({8:G6},{9:G6},{10:G6}), {11} pts)",
+                    LostMax, LostExpectedTri, LostPoint.x, LostPoint.y, LostPoint.z, ExpectedSamplesEvaluated,
+                    AddedMax, AddedActualTri, AddedPoint.x, AddedPoint.y, AddedPoint.z, ActualSamplesEvaluated);
+        }
+
+        /// <summary>
+        /// Per-method geometric and volume acceptance bounds (comment 8068949601 Step 1b).
+        /// Always choose the limit matching the method and stage under test — never one blanket limit for all.
+        /// </summary>
+        public sealed class MethodLimit
+        {
+            public string MethodName;
+            /// <summary> Max allowed expected -> actual surface distance ("lost") in model units. </summary>
+            public double LostDistLimit;
+            /// <summary> Max allowed actual -> expected surface distance ("added") in model units. </summary>
+            public double AddedDistLimit;
+            /// <summary> Relative tolerance on total signed volume. </summary>
+            public double TotalVolumeRelTol;
+            /// <summary> Relative tolerance on each matched component's signed volume. </summary>
+            public double PartVolumeRelTol;
+            /// <summary>
+            /// Additional volume slack = PartVolumeAreaFactor * partArea * max(LostDistLimit, AddedDistLimit)
+            /// for grid/remeshing methods where a 1-cell surface shift scales volume error with area * cellSize.
+            /// Always 0 for exact/input-preserving methods.
+            /// </summary>
+            public double PartVolumeAreaFactor;
+            /// <summary> Surface exclusion band (in model units) for solid-angle winding probes. </summary>
+            public double WindingMargin;
+            /// <summary> Require 1-to-1 matched component count between expected and actual. </summary>
+            public bool RequireExactComponentCount = true;
+            /// <summary> Require exact zero self-intersections and zero degenerate triangles. </summary>
+            public bool CheckIntersections = true;
+            public string Rationale;
+
+            public double SurfaceDistLimit => Math.Max(LostDistLimit, AddedDistLimit);
+        }
+
+        /// <summary>
+        /// Documented per-method limits for every T1 operation (comment 8068949601 Step 1b).
+        /// </summary>
+        public static class MethodLimits
+        {
+            /// <summary>
+            /// Result must equal the input or an exact cut (MeshRobustRepair PassThrough, untouched closed mesh,
+            /// planar hole filler on exact planar face without remeshing): 1e-9 of diagonal.
+            /// </summary>
+            public static MethodLimit ExactInputOrCut(string name, double diag) => new MethodLimit {
+                MethodName = name,
+                LostDistLimit = 1e-9 * diag,
+                AddedDistLimit = 1e-9 * diag,
+                TotalVolumeRelTol = 1e-6,
+                PartVolumeRelTol = 1e-5,
+                PartVolumeAreaFactor = 0.0,
+                WindingMargin = 1e-6 * diag,
+                RequireExactComponentCount = true,
+                CheckIntersections = true,
+                Rationale = "1e-9 of diagonal where result must equal input or exact cut"
+            };
+
+            /// <summary>
+            /// MeshPostRepairCleanup: documented MaxCollapseDisplacement * diag (default 1e-4 * diag)
+            /// and volume guard 0.5 * area * sqrt(DegenerateAreaFactor) * diag (MeshPostRepairCleanup.cs:25-70).
+            /// </summary>
+            public static MethodLimit PostRepairCleanup(double diag, double maxCollapseDisplacement = 1e-4)
+            {
+                double dist = maxCollapseDisplacement > 0
+                    ? Math.Max(1e-9 * diag, maxCollapseDisplacement * diag)
+                    : 1e-9 * diag;
+                return new MethodLimit {
+                    MethodName = "MeshPostRepairCleanup",
+                    LostDistLimit = dist,
+                    AddedDistLimit = dist,
+                    TotalVolumeRelTol = 1e-3,
+                    PartVolumeRelTol = 2e-3,
+                    PartVolumeAreaFactor = 0.0,
+                    WindingMargin = Math.Max(1e-6 * diag, dist),
+                    RequireExactComponentCount = true,
+                    CheckIntersections = true,
+                    Rationale = $"MeshPostRepairCleanup documented MaxCollapseDisplacement={maxCollapseDisplacement:G3} * diag"
+                };
+            }
+
+            /// <summary>
+            /// MeshAutoRepair: documented EffectiveRepairTolerance (2x merge pass, default 1e-8 * diag),
+            /// EffectiveMinEdgeLength (default 1e-6 * diag), and PostRepairCleanup MaxCollapseDisplacement (1e-4 * diag)
+            /// when enabled (MeshAutoRepair.cs:64-92). Pass holeSagittaBound > 0 only when reconstructing a curved hole.
+            /// </summary>
+            public static MethodLimit AutoRepair(
+                double diag,
+                double effectiveRepairTol = 0,
+                double effectiveMinEdge = 0,
+                bool postRepairCleanup = true,
+                double holeSagittaBound = 0)
+            {
+                double cleanupLim = postRepairCleanup ? 1e-4 * diag : 1e-9 * diag;
+                double tolLim = Math.Max(2.0 * effectiveRepairTol, effectiveMinEdge);
+                double dist = Math.Max(Math.Max(cleanupLim, tolLim), Math.Max(1e-9 * diag, holeSagittaBound));
+                double volRel = holeSagittaBound > 0 ? 5e-3 : 1e-3;
+                return new MethodLimit {
+                    MethodName = "MeshAutoRepair",
+                    LostDistLimit = dist,
+                    AddedDistLimit = dist,
+                    TotalVolumeRelTol = volRel,
+                    PartVolumeRelTol = 2.0 * volRel,
+                    PartVolumeAreaFactor = holeSagittaBound > 0 ? 0.5 : 0.0,
+                    WindingMargin = Math.Max(1e-6 * diag, dist),
+                    RequireExactComponentCount = true,
+                    CheckIntersections = true,
+                    Rationale = $"MeshAutoRepair documented tol max(2*repairTol, minEdge, cleanup={(postRepairCleanup ? "1e-4*diag" : "1e-9*diag")}, holeBound={holeSagittaBound:G3})"
+                };
+            }
+
+            /// <summary>
+            /// MeshRobustRepair ExactResolve stage: documented SafeRounding displacement bound
+            /// (RoundingMaxDisplacement * largestPartDiag, default 1e-5) + post-resolve cleanup (1e-4 * largestPartDiag).
+            /// </summary>
+            public static MethodLimit ExactResolve(
+                double diag,
+                double largestPartDiag,
+                double roundingMaxDisplacement = 1e-5,
+                double roundingAbsTol = 0,
+                double holeSagittaBound = 0)
+            {
+                double refDiag = largestPartDiag > 0 ? largestPartDiag : diag;
+                double dist = Math.Max(
+                    Math.Max(1e-9 * diag, Math.Max(roundingMaxDisplacement * refDiag, roundingAbsTol)),
+                    Math.Max(1e-4 * refDiag, holeSagittaBound));
+                return new MethodLimit {
+                    MethodName = "MeshRobustRepair.ExactResolve",
+                    LostDistLimit = dist,
+                    AddedDistLimit = dist,
+                    TotalVolumeRelTol = 2e-3,
+                    PartVolumeRelTol = 5e-3,
+                    PartVolumeAreaFactor = holeSagittaBound > 0 ? 0.5 : 0.0,
+                    WindingMargin = Math.Max(1e-6 * diag, dist),
+                    RequireExactComponentCount = true,
+                    CheckIntersections = true,
+                    Rationale = $"ExactResolve rounding ({roundingMaxDisplacement:G3}) + cleanup (1e-4) * largestPartDiag"
+                };
+            }
+
+            /// <summary>
+            /// Grid methods (MeshWindingNumberSolidify and MeshRobustRepair Solidify stage):
+            /// DualContouring (Hermite sharp-feature projection): 1 grid cell side (UsedCellSize) in both directions.
+            /// MarchingCubes (documented as rounding sharp edges/corners): 1 grid cell diagonal (sqrt(3) * UsedCellSize).
+            /// Per-part volume bound scales with partArea * surfaceDistLimit (plus 5% floor).
+            /// </summary>
+            public static MethodLimit GridSolidify(string name, double cellSize, double diag, bool isMarchingCubes = false, bool requireExactComponents = true)
+            {
+                if (!IsFinite(cellSize) || cellSize <= 0)
+                    throw new ArgumentException($"GridSolidify requires positive finite cellSize, got {cellSize:R}");
+                double distLim = isMarchingCubes ? Math.Sqrt(3.0) * cellSize : cellSize;
+                return new MethodLimit {
+                    MethodName = name,
+                    LostDistLimit = distLim,
+                    AddedDistLimit = distLim,
+                    TotalVolumeRelTol = 0.05,
+                    PartVolumeRelTol = 0.05,
+                    PartVolumeAreaFactor = 1.0,
+                    WindingMargin = distLim,
+                    RequireExactComponentCount = requireExactComponents,
+                    CheckIntersections = true,
+                    Rationale = isMarchingCubes
+                        ? $"Grid method (MarchingCubes, rounds sharp corners): 1 cell diagonal = sqrt(3) * {cellSize:G6} = {distLim:G6} (diag={diag:G6})"
+                        : $"Grid method (DualContouring): 1 cell = {cellSize:G6} (diag={diag:G6})"
+                };
+            }
+
+            /// <summary>
+            /// MeshRobustRepair AlphaWrap stage: documented UsedOffset (x1.5 when simplified) outside the input,
+            /// plus UsedAlpha for bridged concavities (docs/guides/repair-and-wrapping.md).
+            /// </summary>
+            public static MethodLimit AlphaWrap(double usedOffset, double usedAlpha, double diag, bool simplified = true)
+            {
+                double addedLim = (simplified ? 1.5 : 1.0) * usedOffset + 1e-6 * diag;
+                double lostLim = usedOffset + usedAlpha + 1e-6 * diag;
+                return new MethodLimit {
+                    MethodName = "MeshRobustRepair.AlphaWrap",
+                    LostDistLimit = lostLim,
+                    AddedDistLimit = addedLim,
+                    TotalVolumeRelTol = 0.10,
+                    PartVolumeRelTol = 0.10,
+                    PartVolumeAreaFactor = 1.5,
+                    WindingMargin = Math.Max(addedLim, usedOffset),
+                    RequireExactComponentCount = false,
+                    CheckIntersections = true,
+                    Rationale = $"AlphaWrap documented Offset={usedOffset:G4}, Alpha={usedAlpha:G4}, simplified={simplified}"
+                };
+            }
+
+            /// <summary>
+            /// PlanarHoleFiller: documented merge tolerance ~1e-6 * max(loopBounds.Width, loopBounds.Height)
+            /// (PlanarHoleFiller.cs:22).
+            /// </summary>
+            public static MethodLimit PlanarHoleFiller(double diag, double loopBoundsMaxSide)
+            {
+                double dist = Math.Max(1e-9 * diag, 2e-6 * Math.Max(loopBoundsMaxSide, diag));
+                return new MethodLimit {
+                    MethodName = "PlanarHoleFiller",
+                    LostDistLimit = dist,
+                    AddedDistLimit = dist,
+                    TotalVolumeRelTol = 1e-5,
+                    PartVolumeRelTol = 1e-4,
+                    PartVolumeAreaFactor = 0.0,
+                    WindingMargin = Math.Max(1e-6 * diag, dist),
+                    RequireExactComponentCount = true,
+                    CheckIntersections = true,
+                    Rationale = "PlanarHoleFiller documented ~1e-6 * loopBounds merge tolerance"
+                };
+            }
+
+            /// <summary>
+            /// Hole fillers (SimpleHoleFiller, MinimalHoleFill, LiepaHoleFill, SmoothedHoleFill,
+            /// BiharmonicHoleFill, AutoHoleFill): 1e-9 * diag on planar holes (holeSagittaBound == 0),
+            /// or explicit sagitta/chord bound on curved holes.
+            /// </summary>
+            public static MethodLimit HoleFiller(string name, double diag, double holeSagittaBound = 0)
+            {
+                double dist = Math.Max(1e-9 * diag, holeSagittaBound);
+                double volRel = holeSagittaBound > 0 ? 5e-3 : 1e-6;
+                return new MethodLimit {
+                    MethodName = name,
+                    LostDistLimit = dist,
+                    AddedDistLimit = dist,
+                    TotalVolumeRelTol = volRel,
+                    PartVolumeRelTol = holeSagittaBound > 0 ? 1e-2 : 1e-5,
+                    PartVolumeAreaFactor = holeSagittaBound > 0 ? 0.5 : 0.0,
+                    WindingMargin = Math.Max(1e-6 * diag, dist),
+                    RequireExactComponentCount = true,
+                    CheckIntersections = true,
+                    Rationale = holeSagittaBound > 0
+                        ? $"{name} curved hole sagitta bound {holeSagittaBound:G4}"
+                        : $"{name} planar hole exact bound 1e-9 * diag"
+                };
+            }
         }
 
         public static bool IsFinite(double x) => !double.IsNaN(x) && !double.IsInfinity(x);
         public static bool IsFinite(Vector3d v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
 
         /// <summary>
-        /// Checks that mesh is non-empty, all used vertices are finite, every triangle has 3 distinct vertices,
-        /// every directed edge (u,v) appears exactly once with its reverse (v,u), and every vertex has a single fan (no bowties).
+        /// Checks that mesh is non-empty, ALL vertices (including unreferenced ones) are finite,
+        /// every triangle has 3 distinct vertices, every directed edge (u,v) appears exactly once
+        /// with its reverse (v,u), and every vertex has a single fan (no bowties).
         /// Returns "" if valid, otherwise describes the violation.
         /// </summary>
         public static string ClosedManifold(DMesh3 m)
         {
             if (m == null) return "null mesh";
             if (m.TriangleCount == 0) return "empty mesh";
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v);
+                if (!IsFinite(p))
+                    return $"non-finite vertex {v}: ({p.x},{p.y},{p.z})";
+            }
             var dir = new Dictionary<(int, int), int>();
             var at = new Dictionary<int, List<Index3i>>();
             foreach (int t in m.TriangleIndices()) {
@@ -58,9 +338,6 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
                     return $"degenerate index triangle {t}: ({tv.a},{tv.b},{tv.c})";
                 for (int k = 0; k < 3; ++k) {
                     int v = tv[k];
-                    Vector3d p = m.GetVertex(v);
-                    if (!IsFinite(p))
-                        return $"non-finite vertex {v}: ({p.x},{p.y},{p.z})";
                     int u = tv[(k + 1) % 3];
                     int w = tv[(k + 2) % 3];
                     var e = (v, u);
@@ -95,12 +372,17 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
 
         /// <summary>
         /// Checks open or closed manifoldness and orientation consistency across interior edges.
+        /// Checks all vertices for finiteness.
         /// </summary>
         public static string ManifoldConsistent(DMesh3 m, out int boundaryEdgeCount)
         {
             boundaryEdgeCount = 0;
             if (m == null) return "null mesh";
             if (m.TriangleCount == 0) return "empty mesh";
+            foreach (int v in m.VertexIndices()) {
+                if (!IsFinite(m.GetVertex(v)))
+                    return $"non-finite vertex {v}";
+            }
             var dir = new Dictionary<(int, int), int>();
             var undir = new Dictionary<(int, int), int>();
             foreach (int t in m.TriangleIndices()) {
@@ -109,7 +391,6 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
                     return $"degenerate index triangle {t}";
                 for (int k = 0; k < 3; ++k) {
                     int a = tv[k], b = tv[(k + 1) % 3];
-                    if (!IsFinite(m.GetVertex(a))) return $"non-finite vertex {a}";
                     var de = (a, b);
                     dir.TryGetValue(de, out int dc);
                     dir[de] = dc + 1;
@@ -131,9 +412,6 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
             return "";
         }
 
-        /// <summary>
-        /// Counts distinct directed boundary edges of m (edges (u,v) where (v,u) is absent).
-        /// </summary>
         public static List<(int u, int v)> BoundaryDirectedEdges(DMesh3 m)
         {
             var dir = new Dictionary<(int, int), int>();
@@ -153,13 +431,8 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
             return open;
         }
 
-        /// <summary>
-        /// Captures the directed boundary edges of an EdgeLoop by exact vertex coordinates (or vertex IDs).
-        /// Note: a boundary edge of a triangle (a,b,c) runs (a->b); the fill triangle must run (b->a).
-        /// </summary>
         public static List<(int a, int b, Vector3d pa, Vector3d pb)> CaptureLoopBoundaryEdges(DMesh3 m, EdgeLoop loop)
         {
-            // Determine each loop edge's existing triangle direction from raw triangles
             var dir = new HashSet<(int, int)>();
             foreach (int t in m.TriangleIndices()) {
                 Index3i tv = m.GetTriangle(t);
@@ -182,10 +455,6 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
             return result;
         }
 
-        /// <summary>
-        /// Verifies that every captured loop edge (u->v) now has a matching opposite triangle edge (v->u),
-        /// checking by vertex IDs (or by exact coordinate match if vertices were remapped/compacted).
-        /// </summary>
         public static string VerifyLoopClosed(DMesh3 m, List<(int a, int b, Vector3d pa, Vector3d pb)> loopEdges, bool matchByPosition = false)
         {
             if (!matchByPosition) {
@@ -240,6 +509,8 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
                 Index3i tv = m.GetTriangle(t);
                 for (int k = 0; k < 3; ++k) {
                     Vector3d p = m.GetVertex(tv[k]);
+                    if (!IsFinite(p))
+                        throw new InvalidOperationException($"Bounds: non-finite vertex {tv[k]}: ({p.x},{p.y},{p.z})");
                     if (!any) { lo = hi = p; any = true; }
                     else {
                         if (p.x < lo.x) lo.x = p.x; if (p.y < lo.y) lo.y = p.y; if (p.z < lo.z) lo.z = p.z;
@@ -252,7 +523,8 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
         }
 
         /// <summary>
-        /// Independent edge-connected component decomposition, with signed volume and area per component.
+        /// Independent edge-connected component decomposition, with per-component signed volume
+        /// (computed relative to each component's own origin for UTM accuracy) and surface area.
         /// </summary>
         public static List<ComponentInfo> Components(DMesh3 m)
         {
@@ -284,7 +556,11 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
             for (int i = 0; i < tris.Length; ++i) {
                 int r = Find(i);
                 if (!map.TryGetValue(r, out var info)) {
-                    info = new ComponentInfo { IsClosed = true, Min = new Vector3d(double.MaxValue, double.MaxValue, double.MaxValue), Max = new Vector3d(double.MinValue, double.MinValue, double.MinValue) };
+                    info = new ComponentInfo {
+                        IsClosed = true,
+                        Min = new Vector3d(double.MaxValue, double.MaxValue, double.MaxValue),
+                        Max = new Vector3d(double.MinValue, double.MinValue, double.MinValue)
+                    };
                     map[r] = info;
                     list.Add(info);
                 }
@@ -318,6 +594,14 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
         public static double SignedVolume(DMesh3 m)
         {
             if (m == null || m.TriangleCount == 0) return 0;
+            var comps = Components(m);
+            bool allClosed = true;
+            foreach (var c in comps) if (!c.IsClosed) { allClosed = false; break; }
+            if (allClosed) {
+                double total = 0;
+                foreach (var c in comps) total += c.SignedVolume;
+                return total;
+            }
             Vector3d o = Vector3d.Zero;
             foreach (int t in m.TriangleIndices()) { o = m.GetVertex(m.GetTriangle(t).a); break; }
             double s = 0;
@@ -343,6 +627,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
 
         /// <summary>
         /// Independent Van Oosterom-Strackee (1983) generalized winding number (sum of signed solid angles / 4pi).
+        /// Returns NaN if p coincides with a mesh vertex (never silently skips a triangle).
         /// </summary>
         public static double Winding(DMesh3 m, Vector3d p)
         {
@@ -354,7 +639,8 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
                 Vector3d b = m.GetVertex(tv.b) - p;
                 Vector3d c = m.GetVertex(tv.c) - p;
                 double la = a.Length, lb = b.Length, lc = c.Length;
-                if (la == 0 || lb == 0 || lc == 0) continue;
+                if (la == 0 || lb == 0 || lc == 0)
+                    return double.NaN;
                 double num = a.Dot(b.Cross(c));
                 double den = la * lb * lc + a.Dot(b) * lc + b.Dot(c) * la + c.Dot(a) * lb;
                 sum += 2.0 * Math.Atan2(num, den);
@@ -411,13 +697,495 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
                 double d2 = PointTriangleDistSq(p, m.GetVertex(tv.a), m.GetVertex(tv.b), m.GetVertex(tv.c));
                 if (d2 < best) best = d2;
             }
-            return Math.Sqrt(best);
+            return best == double.MaxValue ? double.PositiveInfinity : Math.Sqrt(best);
+        }
+
+        // ============ Independent Sorted-Axis Exact Brute-Force Distance Index ============
+
+        /// <summary>
+        /// Zero-dependency sorted-axis exact triangle distance structure.
+        /// Uses ONLY exact closed AABB lower bounds + prefixMax pruning + PointTriangleDistSq.
+        /// Mathematically guaranteed to return the exact same squared distance as an O(N) brute-force scan.
+        /// </summary>
+        sealed class ExactSortedTriSet
+        {
+            public readonly int Count;
+            readonly int axis; // 0=X, 1=Y, 2=Z
+            readonly Vector3d[] A, B, C;
+            readonly double[] Min0, Max0, Min1, Max1, Min2, Max2; // axis-permuted AABBs
+            readonly double[] PrefixMax0;
+
+            public ExactSortedTriSet(DMesh3 m)
+            {
+                var tids = m.TriangleIndices().ToArray();
+                Count = tids.Length;
+                if (Count == 0) {
+                    A = B = C = new Vector3d[0];
+                    Min0 = Max0 = Min1 = Max1 = Min2 = Max2 = PrefixMax0 = new double[0];
+                    return;
+                }
+
+                var rawA = new Vector3d[Count];
+                var rawB = new Vector3d[Count];
+                var rawC = new Vector3d[Count];
+                var xLo = new double[Count]; var xHi = new double[Count];
+                var yLo = new double[Count]; var yHi = new double[Count];
+                var zLo = new double[Count]; var zHi = new double[Count];
+                double gx0 = double.MaxValue, gx1 = double.MinValue;
+                double gy0 = double.MaxValue, gy1 = double.MinValue;
+                double gz0 = double.MaxValue, gz1 = double.MinValue;
+                double sumSx = 0, sumSy = 0, sumSz = 0;
+
+                for (int i = 0; i < Count; ++i) {
+                    Index3i tv = m.GetTriangle(tids[i]);
+                    Vector3d a = m.GetVertex(tv.a), b = m.GetVertex(tv.b), c = m.GetVertex(tv.c);
+                    if (!IsFinite(a) || !IsFinite(b) || !IsFinite(c))
+                        throw new InvalidOperationException($"ExactSortedTriSet: non-finite vertex in triangle {tids[i]}");
+                    rawA[i] = a; rawB[i] = b; rawC[i] = c;
+                    double lx = Math.Min(a.x, Math.Min(b.x, c.x)), hx = Math.Max(a.x, Math.Max(b.x, c.x));
+                    double ly = Math.Min(a.y, Math.Min(b.y, c.y)), hy = Math.Max(a.y, Math.Max(b.y, c.y));
+                    double lz = Math.Min(a.z, Math.Min(b.z, c.z)), hz = Math.Max(a.z, Math.Max(b.z, c.z));
+                    xLo[i] = lx; xHi[i] = hx; yLo[i] = ly; yHi[i] = hy; zLo[i] = lz; zHi[i] = hz;
+                    if (lx < gx0) gx0 = lx; if (hx > gx1) gx1 = hx;
+                    if (ly < gy0) gy0 = ly; if (hy > gy1) gy1 = hy;
+                    if (lz < gz0) gz0 = lz; if (hz > gz1) gz1 = hz;
+                    sumSx += hx - lx; sumSy += hy - ly; sumSz += hz - lz;
+                }
+
+                // Pick axis with smallest average relative triangle span (maximizes pruning)
+                double rx = gx1 > gx0 ? sumSx / (gx1 - gx0) : double.PositiveInfinity;
+                double ry = gy1 > gy0 ? sumSy / (gy1 - gy0) : double.PositiveInfinity;
+                double rz = gz1 > gz0 ? sumSz / (gz1 - gz0) : double.PositiveInfinity;
+                if (rx <= ry && rx <= rz) axis = 0;
+                else if (ry <= rz) axis = 1;
+                else axis = 2;
+
+                double[] keyLo = axis == 0 ? xLo : (axis == 1 ? yLo : zLo);
+                var order = new int[Count];
+                for (int i = 0; i < Count; ++i) order[i] = i;
+                Array.Sort(order, (i, j) => keyLo[i].CompareTo(keyLo[j]));
+
+                A = new Vector3d[Count]; B = new Vector3d[Count]; C = new Vector3d[Count];
+                Min0 = new double[Count]; Max0 = new double[Count];
+                Min1 = new double[Count]; Max1 = new double[Count];
+                Min2 = new double[Count]; Max2 = new double[Count];
+                PrefixMax0 = new double[Count];
+
+                double runMax = double.NegativeInfinity;
+                for (int k = 0; k < Count; ++k) {
+                    int idx = order[k];
+                    A[k] = rawA[idx]; B[k] = rawB[idx]; C[k] = rawC[idx];
+                    if (axis == 0) {
+                        Min0[k] = xLo[idx]; Max0[k] = xHi[idx];
+                        Min1[k] = yLo[idx]; Max1[k] = yHi[idx];
+                        Min2[k] = zLo[idx]; Max2[k] = zHi[idx];
+                    } else if (axis == 1) {
+                        Min0[k] = yLo[idx]; Max0[k] = yHi[idx];
+                        Min1[k] = zLo[idx]; Max1[k] = zHi[idx];
+                        Min2[k] = xLo[idx]; Max2[k] = xHi[idx];
+                    } else {
+                        Min0[k] = zLo[idx]; Max0[k] = zHi[idx];
+                        Min1[k] = xLo[idx]; Max1[k] = xHi[idx];
+                        Min2[k] = yLo[idx]; Max2[k] = yHi[idx];
+                    }
+                    if (Max0[k] > runMax) runMax = Max0[k];
+                    PrefixMax0[k] = runMax;
+                }
+            }
+
+            public double DistanceSq(Vector3d p, ref int hintIdx)
+            {
+                if (Count == 0) return double.PositiveInfinity;
+                double p0, p1, p2;
+                if (axis == 0) { p0 = p.x; p1 = p.y; p2 = p.z; }
+                else if (axis == 1) { p0 = p.y; p1 = p.z; p2 = p.x; }
+                else { p0 = p.z; p1 = p.x; p2 = p.y; }
+
+                // Binary search for first triangle with Min0[i] >= p0
+                int lo = 0, hi = Count;
+                while (lo < hi) {
+                    int mid = (lo + hi) >> 1;
+                    if (Min0[mid] < p0) lo = mid + 1;
+                    else hi = mid;
+                }
+                int start = lo;
+
+                double bestSq = double.PositiveInfinity;
+                int bestIdx = hintIdx >= 0 && hintIdx < Count ? hintIdx : (start < Count ? start : Count - 1);
+                if (bestIdx >= 0 && bestIdx < Count) {
+                    bestSq = PointTriangleDistSq(p, A[bestIdx], B[bestIdx], C[bestIdx]);
+                    if (bestSq == 0.0) { hintIdx = bestIdx; return 0.0; }
+                }
+                if (start < Count && start != bestIdx) {
+                    double d2 = PointTriangleDistSq(p, A[start], B[start], C[start]);
+                    if (d2 < bestSq) { bestSq = d2; bestIdx = start; if (bestSq == 0.0) { hintIdx = bestIdx; return 0.0; } }
+                }
+                if (start > 0 && start - 1 != bestIdx) {
+                    double d2 = PointTriangleDistSq(p, A[start - 1], B[start - 1], C[start - 1]);
+                    if (d2 < bestSq) { bestSq = d2; bestIdx = start - 1; if (bestSq == 0.0) { hintIdx = bestIdx; return 0.0; } }
+                }
+
+                // Scan right: Min0[i] is sorted ascending, so once (Min0[i] - p0)^2 >= bestSq, stop.
+                for (int i = start; i < Count; ++i) {
+                    double d0 = Min0[i] - p0;
+                    double d0Sq = d0 > 0 ? d0 * d0 : 0.0;
+                    if (d0Sq >= bestSq) break;
+                    double d1 = p1 < Min1[i] ? Min1[i] - p1 : (p1 > Max1[i] ? p1 - Max1[i] : 0.0);
+                    double boxSq = d0Sq + d1 * d1;
+                    if (boxSq >= bestSq) continue;
+                    double d2 = p2 < Min2[i] ? Min2[i] - p2 : (p2 > Max2[i] ? p2 - Max2[i] : 0.0);
+                    if (boxSq + d2 * d2 >= bestSq) continue;
+                    double triSq = PointTriangleDistSq(p, A[i], B[i], C[i]);
+                    if (triSq < bestSq) {
+                        bestSq = triSq;
+                        bestIdx = i;
+                        if (bestSq == 0.0) { hintIdx = bestIdx; return 0.0; }
+                    }
+                }
+
+                // Scan left: PrefixMax0[i] = max_{j<=i} Max0[j], so once (p0 - PrefixMax0[i])^2 >= bestSq, stop.
+                for (int i = start - 1; i >= 0; --i) {
+                    double pfx = p0 - PrefixMax0[i];
+                    if (pfx > 0 && pfx * pfx >= bestSq) break;
+                    double d0 = p0 > Max0[i] ? p0 - Max0[i] : 0.0;
+                    double d0Sq = d0 * d0;
+                    if (d0Sq >= bestSq) continue;
+                    double d1 = p1 < Min1[i] ? Min1[i] - p1 : (p1 > Max1[i] ? p1 - Max1[i] : 0.0);
+                    double boxSq = d0Sq + d1 * d1;
+                    if (boxSq >= bestSq) continue;
+                    double d2 = p2 < Min2[i] ? Min2[i] - p2 : (p2 > Max2[i] ? p2 - Max2[i] : 0.0);
+                    if (boxSq + d2 * d2 >= bestSq) continue;
+                    double triSq = PointTriangleDistSq(p, A[i], B[i], C[i]);
+                    if (triSq < bestSq) {
+                        bestSq = triSq;
+                        bestIdx = i;
+                        if (bestSq == 0.0) { hintIdx = bestIdx; return 0.0; }
+                    }
+                }
+
+                hintIdx = bestIdx;
+                return bestSq;
+            }
+        }
+
+        // 10 deterministic barycentric sample points per triangle:
+        // 3 corners, 3 edge midpoints, centroid, and 3 symmetric inner points.
+        static readonly (double u, double v, double w)[] TriSamples10 = {
+            (1.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0),
+            (0.0, 0.0, 1.0),
+            (0.5, 0.5, 0.0),
+            (0.0, 0.5, 0.5),
+            (0.5, 0.0, 0.5),
+            (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0),
+            (2.0 / 3.0, 1.0 / 6.0, 1.0 / 6.0),
+            (1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0),
+            (1.0 / 6.0, 1.0 / 6.0, 2.0 / 3.0),
+        };
+
+        /// <summary>
+        /// Computes one-sided directed surface distance from every triangle of <paramref name="source"/>
+        /// (10 deterministic points per triangle) to <paramref name="target"/> via exact PointTriangleDistSq.
+        /// </summary>
+        public static double DirectedSurfaceDistance(
+            DMesh3 source,
+            DMesh3 target,
+            out Vector3d worstPoint,
+            out int worstTri,
+            out int samplesEvaluated)
+        {
+            worstPoint = Vector3d.Zero;
+            worstTri = -1;
+            samplesEvaluated = 0;
+            if (source == null || source.TriangleCount == 0)
+                return 0.0;
+            if (target == null || target.TriangleCount == 0)
+                return double.PositiveInfinity;
+
+            var targetSet = new ExactSortedTriSet(target);
+            double maxSq = -1.0;
+            int hint = 0;
+            foreach (int tid in source.TriangleIndices()) {
+                Index3i tv = source.GetTriangle(tid);
+                Vector3d a = source.GetVertex(tv.a), b = source.GetVertex(tv.b), c = source.GetVertex(tv.c);
+                if (!IsFinite(a) || !IsFinite(b) || !IsFinite(c))
+                    throw new InvalidOperationException($"DirectedSurfaceDistance: non-finite vertex in source triangle {tid}");
+                for (int s = 0; s < TriSamples10.Length; ++s) {
+                    var (u, v, w) = TriSamples10[s];
+                    Vector3d p = u * a + v * b + w * c;
+                    double d2 = targetSet.DistanceSq(p, ref hint);
+                    samplesEvaluated++;
+                    if (d2 > maxSq) {
+                        maxSq = d2;
+                        worstPoint = p;
+                        worstTri = tid;
+                    }
+                }
+            }
+            return maxSq <= 0.0 ? 0.0 : Math.Sqrt(maxSq);
         }
 
         /// <summary>
-        /// Compares a repaired closed solid against the known undamaged reference solid:
-        /// volume, component count (optional), and solid-angle winding at deterministic interior/exterior/cavity samples.
-        /// Returns "" if matching within tolerances, else a diagnostic failure string.
+        /// Computes two-sided surface distance with 10 points per triangle in both directions
+        /// using independent exact PointTriangleDistSq. Reports "lost" (expected -> actual)
+        /// and "added" (actual -> expected) separately (comment 8068949601 Step 1a).
+        /// </summary>
+        public static SurfaceDistanceReport SurfaceDistanceBothWays(DMesh3 expected, DMesh3 actual)
+        {
+            var rep = new SurfaceDistanceReport { SamplesPerTriangle = TriSamples10.Length };
+            rep.LostMax = DirectedSurfaceDistance(expected, actual, out rep.LostPoint, out rep.LostExpectedTri, out rep.ExpectedSamplesEvaluated);
+            rep.AddedMax = DirectedSurfaceDistance(actual, expected, out rep.AddedPoint, out rep.AddedActualTri, out rep.ActualSamplesEvaluated);
+            return rep;
+        }
+
+        // ============ Per-Part and Total Volume Comparison (Step 1d) ============
+
+        /// <summary>
+        /// Compares both total signed volume and per-component signed volumes between expected and actual
+        /// (comment 8068949601 Step 1d). Matches components 1-to-1 by volume sign and spatial proximity.
+        /// Returns "" if matching within limits, else a diagnostic failure string.
+        /// </summary>
+        public static string ComparePartVolumes(
+            DMesh3 expectedClean,
+            DMesh3 actual,
+            MethodLimit limit)
+        {
+            var (_, _, diagE) = Bounds(expectedClean);
+            if (diagE <= 0) return "reference mesh has zero diagonal";
+            var expComps = Components(expectedClean);
+            var actComps = Components(actual);
+            if (expComps.Count == 0) return "reference mesh has 0 components";
+            if (actComps.Count == 0) return "actual mesh has 0 components";
+
+            for (int j = 0; j < actComps.Count; ++j) {
+                if (!actComps[j].IsClosed)
+                    return $"actual component {j} ({actComps[j].Triangles.Count} tris) is open";
+            }
+
+            double vExpTotal = 0, vActTotal = 0;
+            foreach (var c in expComps) vExpTotal += c.SignedVolume;
+            foreach (var c in actComps) vActTotal += c.SignedVolume;
+
+            double totalErr = Math.Abs(vActTotal - vExpTotal);
+            double totalScale = Math.Max(Math.Abs(vExpTotal), 1e-12 * diagE * diagE * diagE);
+            double totalAreaSlack = limit.PartVolumeAreaFactor > 0
+                ? limit.PartVolumeAreaFactor * expComps.Sum(c => c.Area) * limit.SurfaceDistLimit
+                : 0.0;
+            double totalAllowed = Math.Max(limit.TotalVolumeRelTol * totalScale, totalAreaSlack);
+            if (totalErr > totalAllowed)
+                return $"total volume mismatch ({limit.MethodName}): actual={vActTotal:R}, expected={vExpTotal:R}, err={totalErr:G4} > allowed={totalAllowed:G4}";
+
+            if (limit.RequireExactComponentCount && actComps.Count != expComps.Count) {
+                string expList = string.Join(",", expComps.Select(c => c.SignedVolume.ToString("G4")));
+                string actList = string.Join(",", actComps.Select(c => c.SignedVolume.ToString("G4")));
+                return $"part count mismatch ({limit.MethodName}): actual={actComps.Count} [{actList}] vs expected={expComps.Count} [{expList}]";
+            }
+
+            if (actComps.Count == expComps.Count) {
+                // Match 1-to-1 by same sign and minimum center distance (greedy on sorted candidate pairs)
+                var pairs = new List<(double cost, int ei, int ai)>();
+                for (int i = 0; i < expComps.Count; ++i) {
+                    for (int j = 0; j < actComps.Count; ++j) {
+                        bool sameSign = (expComps[i].SignedVolume >= 0 && actComps[j].SignedVolume >= 0)
+                            || (expComps[i].SignedVolume < 0 && actComps[j].SignedVolume < 0);
+                        if (!sameSign) continue;
+                        double scale = Math.Max(expComps[i].Diag, 1e-12 * diagE);
+                        double centerDist = (expComps[i].Center - actComps[j].Center).Length / scale;
+                        double volDiff = Math.Abs(actComps[j].SignedVolume - expComps[i].SignedVolume) /
+                            Math.Max(Math.Abs(expComps[i].SignedVolume), 1e-12 * scale * scale * scale);
+                        pairs.Add((centerDist + 0.25 * volDiff, i, j));
+                    }
+                }
+                pairs.Sort((a, b) => a.cost.CompareTo(b.cost));
+                var usedE = new bool[expComps.Count];
+                var usedA = new bool[actComps.Count];
+                int matched = 0;
+                foreach (var (_, ei, ai) in pairs) {
+                    if (usedE[ei] || usedA[ai]) continue;
+                    usedE[ei] = true;
+                    usedA[ai] = true;
+                    matched++;
+
+                    var ec = expComps[ei];
+                    var ac = actComps[ai];
+                    double err = Math.Abs(ac.SignedVolume - ec.SignedVolume);
+                    double partScale = Math.Max(Math.Abs(ec.SignedVolume), 1e-12 * diagE * diagE * diagE);
+                    double areaSlack = limit.PartVolumeAreaFactor > 0
+                        ? limit.PartVolumeAreaFactor * ec.Area * limit.SurfaceDistLimit
+                        : 0.0;
+                    double allowed = Math.Max(limit.PartVolumeRelTol * partScale, areaSlack);
+                    if (err > allowed)
+                        return $"part {ei} volume mismatch ({limit.MethodName}): actual={ac.SignedVolume:R}, expected={ec.SignedVolume:R}, err={err:G4} > allowed={allowed:G4} (part center {ec.Center:G4})";
+                }
+                if (matched != expComps.Count) {
+                    return $"part sign/matching mismatch ({limit.MethodName}): only {matched}/{expComps.Count} components matched with same orientation sign";
+                }
+            }
+            return "";
+        }
+
+        /// <summary>
+        /// Full independent verification of a closed solid result against a known undamaged reference solid
+        /// using the method-specific <see cref="MethodLimit"/>:
+        /// 1. ClosedManifold
+        /// 2. CheckExactIntersections (no 4,000-triangle skip) + ZeroAreaTriangles == 0
+        /// 3. SurfaceDistanceBothWays (10 pts/tri, checking lost <= LostDistLimit and added <= AddedDistLimit separately)
+        /// 4. ComparePartVolumes (per-part and total signed volume)
+        /// 5. Solid-angle winding probes (exact integer winding match, catching doubled parts w=2 and inside-out parts w=-1)
+        /// Returns "" if all checks pass, else the first detailed violation.
+        /// </summary>
+        public static string VerifyResult(
+            DMesh3 expectedClean,
+            DMesh3 actual,
+            MethodLimit limit,
+            int sampleCount = 120,
+            int seed = 1001,
+            List<Vector3d> extraProbePoints = null)
+        {
+            string cm = ClosedManifold(actual);
+            if (cm != "")
+                return $"[{limit.MethodName}] manifold: {cm}";
+
+            if (limit.CheckIntersections) {
+                var si = CheckExactIntersections(actual);
+                if (si.ZeroAreaTriangles > 0)
+                    return $"[{limit.MethodName}] exact-si: {si.ZeroAreaTriangles} exact zero-area triangles";
+                if (si.TotalIntersections > 0)
+                    return $"[{limit.MethodName}] exact-si: {si.TotalIntersections} intersections (cross={si.CrossingPairs}, cop={si.CoplanarOverlapPairs}, edge={si.SharedEdgeOverlapPairs}; {si.FirstDetail})";
+            }
+
+            var sd = SurfaceDistanceBothWays(expectedClean, actual);
+            if (sd.LostMax > limit.LostDistLimit)
+                return $"[{limit.MethodName}] surface-lost: {sd.LostMax:G6} > limit {limit.LostDistLimit:G6} ({sd})";
+            if (sd.AddedMax > limit.AddedDistLimit)
+                return $"[{limit.MethodName}] surface-added: {sd.AddedMax:G6} > limit {limit.AddedDistLimit:G6} ({sd})";
+
+            string pv = ComparePartVolumes(expectedClean, actual, limit);
+            if (pv != "")
+                return $"[{limit.MethodName}] volume: {pv}";
+
+            string w = CompareWindingProbes(expectedClean, actual, sampleCount, seed, limit.WindingMargin, true, extraProbePoints);
+            if (w != "")
+                return $"[{limit.MethodName}] winding: {w}";
+
+            return "";
+        }
+
+        /// <summary>
+        /// Checks solid-angle winding numbers at deterministic stratified probes covering EVERY expected
+        /// component, EVERY actual component, and the combined bounding box.
+        /// Requires exact integer winding agreement (|wAct - wExp| <= 1e-3), catching lost parts,
+        /// filled hollows, inside-out parts (w=-1), and doubled shells (w=2 vs w=1).
+        /// Never silently succeeds with 0 checked probes.
+        /// </summary>
+        public static string CompareWindingProbes(
+            DMesh3 expectedClean,
+            DMesh3 actual,
+            int sampleCount,
+            int seed,
+            double marginAbs,
+            bool checkExactMultiplicity = true,
+            List<Vector3d> extraProbePoints = null)
+        {
+            var (loE, hiE, diagE) = Bounds(expectedClean);
+            var (loA, hiA, diagA) = Bounds(actual);
+            if (diagE <= 0) return "reference mesh has zero diagonal";
+            if (diagA <= 0 || !IsFinite(diagA)) return $"actual mesh invalid diagonal {diagA:R}";
+
+            Vector3d lo = new Vector3d(Math.Min(loE.x, loA.x), Math.Min(loE.y, loA.y), Math.Min(loE.z, loA.z));
+            Vector3d hi = new Vector3d(Math.Max(hiE.x, hiA.x), Math.Max(hiE.y, hiA.y), Math.Max(hiE.z, hiA.z));
+            double pad = 0.1 * Math.Max(diagE, diagA);
+            lo -= new Vector3d(pad, pad, pad);
+            hi += new Vector3d(pad, pad, pad);
+
+            var probes = new List<Vector3d>();
+            if (extraProbePoints != null)
+                probes.AddRange(extraProbePoints);
+
+            var compsExp = Components(expectedClean);
+            var compsAct = Components(actual);
+            var rng = new Random(seed);
+
+            // Stratified probes inside every expected component AND every actual component
+            // (ensures small parts, cavities, extra balls, and doubled parts are ALWAYS probed!)
+            void AddComponentProbes(List<ComponentInfo> comps)
+            {
+                foreach (var c in comps) {
+                    probes.Add(c.Center);
+                    Vector3d cDiag = c.Max - c.Min;
+                    int perComp = Math.Max(12, sampleCount / Math.Max(1, comps.Count * 2));
+                    for (int i = 0; i < perComp; ++i) {
+                        probes.Add(new Vector3d(
+                            c.Min.x + rng.NextDouble() * cDiag.x,
+                            c.Min.y + rng.NextDouble() * cDiag.y,
+                            c.Min.z + rng.NextDouble() * cDiag.z));
+                    }
+                }
+            }
+            AddComponentProbes(compsExp);
+            AddComponentProbes(compsAct);
+
+            for (int i = 0; i < sampleCount; ++i) {
+                probes.Add(new Vector3d(
+                    lo.x + rng.NextDouble() * (hi.x - lo.x),
+                    lo.y + rng.NextDouble() * (hi.y - lo.y),
+                    lo.z + rng.NextDouble() * (hi.z - lo.z)));
+            }
+
+            var expTriSet = new ExactSortedTriSet(expectedClean);
+            var actTriSet = new ExactSortedTriSet(actual);
+            double marginSq = marginAbs * marginAbs;
+            int hintE = 0, hintA = 0;
+
+            int checkedPts = 0, badPts = 0;
+            string firstBad = "";
+            foreach (Vector3d p in probes) {
+                double dExpSq = expTriSet.DistanceSq(p, ref hintE);
+                if (dExpSq < marginSq)
+                    continue;
+                double wExp = Winding(expectedClean, p);
+                if (!IsFinite(wExp) || Math.Abs(wExp - Math.Round(wExp)) > 1e-3)
+                    continue;
+                double wAct = Winding(actual, p);
+                if (!IsFinite(wAct)) {
+                    // Point is far from expected surface (>= margin) yet sits directly on an actual vertex!
+                    checkedPts++;
+                    badPts++;
+                    if (firstBad == "")
+                        firstBad = $"at ({p.x:G6},{p.y:G6},{p.z:G6}): p sits on actual vertex while >= margin from expected (wExp={wExp:F4})";
+                    continue;
+                }
+
+                checkedPts++;
+                double rExp = Math.Round(wExp);
+                double rAct = Math.Round(wAct);
+                bool integral = Math.Abs(wAct - rAct) < 1e-3;
+                bool wantIn = rExp > 0.5;
+                bool gotIn = rAct > 0.5;
+                bool negWinding = wAct < -0.25;
+                bool multMismatch = checkExactMultiplicity && Math.Abs(wAct - wExp) > 1e-3;
+
+                if (wantIn != gotIn || !integral || negWinding || multMismatch) {
+                    // Only allow margin forgiveness near actual surface if winding isn't negative or doubled (|wAct| > 1.25)
+                    bool severe = negWinding || wAct > 1.25;
+                    if (marginAbs > 0 && !severe && actTriSet.DistanceSq(p, ref hintA) < marginSq)
+                        continue;
+                    badPts++;
+                    if (firstBad == "")
+                        firstBad = $"at ({p.x:G6},{p.y:G6},{p.z:G6}): wAct={wAct:F4}, wExp={wExp:F4} (wantIn={wantIn})";
+                }
+            }
+            if (checkedPts == 0)
+                return $"winding check evaluated 0 usable probes (margin={marginAbs:G4}, diag={diagE:G4})";
+            if (badPts > 0)
+                return $"solid-angle mismatch: {badPts}/{checkedPts} probes wrong, first {firstBad}";
+            return "";
+        }
+
+        /// <summary>
+        /// Backwards-compatible wrapper used by existing T1ConfirmedFindingsTests (F03, F08),
+        /// now backed by the upgraded per-part volume + exact-multiplicity winding checks
+        /// with no silent 0-probe skip.
         /// </summary>
         public static string CompareSolid(
             DMesh3 expectedClean,
@@ -431,95 +1199,30 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
             bool checkNoNegativeWinding = true,
             List<Vector3d> extraProbePoints = null)
         {
-            var (loE, hiE, diagE) = Bounds(expectedClean);
-            var (loA, hiA, diagA) = Bounds(actual);
+            var (_, _, diagE) = Bounds(expectedClean);
             if (diagE <= 0) return "reference mesh has zero diagonal";
-            if (diagA <= 0 || !IsFinite(diagA)) return $"actual mesh invalid diagonal {diagA:R}";
+            var lim = new MethodLimit {
+                MethodName = "CompareSolid",
+                LostDistLimit = Math.Max(1e-9 * diagE, surfaceMarginRel * diagE),
+                AddedDistLimit = Math.Max(1e-9 * diagE, surfaceMarginRel * diagE),
+                TotalVolumeRelTol = volumeRelTol,
+                PartVolumeRelTol = volumeRelTol,
+                PartVolumeAreaFactor = 0.0,
+                WindingMargin = surfaceMarginRel * diagE,
+                RequireExactComponentCount = checkComponentCount,
+                CheckIntersections = false
+            };
 
-            double vExp = SignedVolume(expectedClean);
-            double vAct = SignedVolume(actual);
-            double volErr = Math.Abs(vAct - vExp);
-            double volScale = Math.Max(Math.Abs(vExp), 1e-12 * diagE * diagE * diagE);
-            if (volErr > volumeRelTol * volScale)
-                return $"volume mismatch: actual={vAct:R}, expected={vExp:R}, relErr={volErr / volScale:G4} > {volumeRelTol:G4}";
-
-            var compsAct = Components(actual);
-            if (checkComponentCount) {
-                int wantComps = expectedComponentCount > 0 ? expectedComponentCount : Components(expectedClean).Count;
-                if (compsAct.Count != wantComps)
-                    return $"component count mismatch: actual={compsAct.Count}, expected={wantComps}";
+            if (checkComponentCount && expectedComponentCount > 0) {
+                var compsAct = Components(actual);
+                if (compsAct.Count != expectedComponentCount)
+                    return $"component count mismatch: actual={compsAct.Count}, expected={expectedComponentCount}";
             }
 
-            // Check if any component is inside-out without being enclosed (when requested)
-            if (checkNoNegativeWinding) {
-                foreach (var c in compsAct) {
-                    if (c.IsClosed && c.SignedVolume < -1e-12 * diagE * diagE * diagE) {
-                        // Must be a genuine cavity (total winding just inside it should be ~0, not -1)
-                        // Checked directly by winding probes below!
-                    }
-                }
-            }
+            string pv = ComparePartVolumes(expectedClean, actual, lim);
+            if (pv != "") return pv;
 
-            // Build combined sampling box expanded by 10%
-            Vector3d lo = new Vector3d(Math.Min(loE.x, loA.x), Math.Min(loE.y, loA.y), Math.Min(loE.z, loA.z));
-            Vector3d hi = new Vector3d(Math.Max(hiE.x, hiA.x), Math.Max(hiE.y, hiA.y), Math.Max(hiE.z, hiA.z));
-            double pad = 0.1 * Math.Max(diagE, diagA);
-            lo -= new Vector3d(pad, pad, pad);
-            hi += new Vector3d(pad, pad, pad);
-            double margin = surfaceMarginRel * diagE;
-
-            var probes = new List<Vector3d>();
-            if (extraProbePoints != null)
-                probes.AddRange(extraProbePoints);
-
-            // Add per-component stratified probes (guarantees small parts and cavities are sampled!)
-            var compsExp = Components(expectedClean);
-            var rng = new Random(seed);
-            foreach (var c in compsExp) {
-                Vector3d cDiag = c.Max - c.Min;
-                int perComp = Math.Max(12, sampleCount / Math.Max(1, compsExp.Count * 2));
-                for (int i = 0; i < perComp; ++i) {
-                    probes.Add(new Vector3d(
-                        c.Min.x + rng.NextDouble() * cDiag.x,
-                        c.Min.y + rng.NextDouble() * cDiag.y,
-                        c.Min.z + rng.NextDouble() * cDiag.z));
-                }
-            }
-            for (int i = 0; i < sampleCount; ++i) {
-                probes.Add(new Vector3d(
-                    lo.x + rng.NextDouble() * (hi.x - lo.x),
-                    lo.y + rng.NextDouble() * (hi.y - lo.y),
-                    lo.z + rng.NextDouble() * (hi.z - lo.z)));
-            }
-
-            int checkedPts = 0, badPts = 0;
-            string firstBad = "";
-            foreach (Vector3d p in probes) {
-                // Skip points too close to the reference surface (within surfaceMarginRel * diag)
-                if (BruteForceDistance(expectedClean, p) < margin)
-                    continue;
-                double wExp = Winding(expectedClean, p);
-                double wAct = Winding(actual, p);
-                // Reference solid must be clearly decided
-                if (Math.Abs(wExp - Math.Round(wExp)) > 1e-3)
-                    continue;
-                checkedPts++;
-                bool wantIn = wExp > 0.5;
-                bool gotIn = wAct > 0.5;
-                bool integral = Math.Abs(wAct - Math.Round(wAct)) < 1e-3;
-                bool negWinding = checkNoNegativeWinding && wAct < -0.25;
-                if (wantIn != gotIn || !integral || negWinding) {
-                    // For approximate methods, also skip if very close to actual surface when margin > 0
-                    if (margin > 0 && !negWinding && BruteForceDistance(actual, p) < margin)
-                        continue;
-                    badPts++;
-                    if (firstBad == "")
-                        firstBad = $"at ({p.x:G6},{p.y:G6},{p.z:G6}): wAct={wAct:F4}, wExp={wExp:F4} (wantIn={wantIn})";
-                }
-            }
-            if (badPts > 0)
-                return $"solid-angle mismatch: {badPts}/{checkedPts} probes wrong, first {firstBad}";
-            return "";
+            return CompareWindingProbes(expectedClean, actual, sampleCount, seed, surfaceMarginRel * diagE, checkNoNegativeWinding, extraProbePoints);
         }
 
         // ============ Exact BigInteger 3D Geometry (independent of library ExactPredicates) ============
@@ -527,6 +1230,8 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
         static BigInteger ToBigInt(double x, int minExp)
         {
             if (x == 0.0) return BigInteger.Zero;
+            if (!IsFinite(x))
+                throw new InvalidOperationException($"ToBigInt: non-finite coordinate {x}");
             long bits = BitConverter.DoubleToInt64Bits(x);
             int e = (int)((bits >> 52) & 0x7FF);
             long m = bits & 0xFFFFFFFFFFFFFL;
@@ -542,7 +1247,9 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
             foreach (var p in pts) {
                 for (int c = 0; c < 3; ++c) {
                     double x = c == 0 ? p.x : c == 1 ? p.y : p.z;
-                    if (x == 0.0 || !IsFinite(x)) continue;
+                    if (!IsFinite(x))
+                        throw new InvalidOperationException($"FindMinExp: non-finite coordinate {x}");
+                    if (x == 0.0) continue;
                     long bits = BitConverter.DoubleToInt64Bits(x);
                     int e = (int)((bits >> 52) & 0x7FF);
                     long m = bits & 0xFFFFFFFFFFFFFL;
@@ -625,9 +1332,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
         static bool CoplanarTrisOverlap(BigPt[] t1, BigPt[] t2, int[] v1, int[] v2, int sharedCount, int dropAxis)
         {
             if (sharedCount == 2) {
-                // Find the unshared vertex of each triangle
-                int u1 = -1, u2 = -1;
-                int s0 = -1, s1 = -1;
+                int u1 = -1, u2 = -1, s0 = -1, s1 = -1;
                 for (int i = 0; i < 3; ++i) {
                     if (v1[i] != v2[0] && v1[i] != v2[1] && v1[i] != v2[2]) u1 = i;
                     else if (s0 < 0) s0 = i; else s1 = i;
@@ -636,27 +1341,23 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
                     if (v2[i] != v1[0] && v2[i] != v1[1] && v2[i] != v1[2]) u2 = i;
                 int o1 = Orient2dProj(t1[s0], t1[s1], t1[u1], dropAxis);
                 int o2 = Orient2dProj(t1[s0], t1[s1], t2[u2], dropAxis);
-                return o1 * o2 > 0; // Same side of shared edge => folded coplanar overlap!
+                return o1 * o2 > 0;
             }
             if (sharedCount == 1) {
-                // Shared vertex s: check if the opposite edge of one intersects the other, or non-shared vertex lies inside/on other
                 int s1 = -1, s2 = -1;
                 for (int i = 0; i < 3; ++i)
                     for (int j = 0; j < 3; ++j)
                         if (v1[i] == v2[j]) { s1 = i; s2 = j; }
-                // Check non-shared vertices of t1 against t2 and vice versa
                 for (int i = 0; i < 3; ++i) {
                     if (i != s1 && PointInTri2d(t1[i], t2[0], t2[1], t2[2], dropAxis, false)) return true;
                     if (i != s2 && PointInTri2d(t2[i], t1[0], t1[1], t1[2], dropAxis, false)) return true;
                 }
-                // Check opposite edges against all edges of the other
                 BigPt a1 = t1[(s1 + 1) % 3], b1 = t1[(s1 + 2) % 3];
                 BigPt a2 = t2[(s2 + 1) % 3], b2 = t2[(s2 + 2) % 3];
                 for (int j = 0; j < 3; ++j) {
                     if (SegsIntersect2d(a1, b1, t2[j], t2[(j + 1) % 3], dropAxis, false)) return true;
                     if (SegsIntersect2d(a2, b2, t1[j], t1[(j + 1) % 3], dropAxis, false)) return true;
                 }
-                // Also check if an edge incident to shared vertex lies strictly inside the other triangle's angle
                 int o1a = Orient2dProj(t1[s1], t1[(s1 + 1) % 3], t2[(s2 + 1) % 3], dropAxis);
                 int o1b = Orient2dProj(t1[s1], t1[(s1 + 2) % 3], t2[(s2 + 1) % 3], dropAxis);
                 int refO = Orient2dProj(t1[s1], t1[(s1 + 1) % 3], t1[(s1 + 2) % 3], dropAxis);
@@ -666,7 +1367,6 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
                 if (o2a * refO > 0 && o2b * (-refO) > 0) return true;
                 return false;
             }
-            // Disjoint vertices: any vertex inside other or any edge crossing
             for (int i = 0; i < 3; ++i) {
                 if (PointInTri2d(t1[i], t2[0], t2[1], t2[2], dropAxis, false)) return true;
                 if (PointInTri2d(t2[i], t1[0], t1[1], t1[2], dropAxis, false)) return true;
@@ -682,7 +1382,6 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
         {
             if (dp == 0 && dq == 0) return false;
             if ((dp > 0 && dq > 0) || (dp < 0 && dq < 0)) return false;
-            // Ensure p is on positive side (or 0) and q on negative side (or 0) so orientations are consistent
             if (dp < 0 || dq > 0) { var tmp = p; p = q; q = tmp; }
             int s0 = Orient3dSign(p, q, a, b);
             int s1 = Orient3dSign(p, q, b, c);
@@ -691,67 +1390,77 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
         }
 
         /// <summary>
-        /// Exact independent triangle-triangle intersection test (returns: 0=none, 1=crossing, 2=coplanar overlap, 3=shared-edge overlap).
+        /// Exact independent triangle-triangle intersection test (0=none, 1=crossing, 2=coplanar overlap, 3=shared-edge fold).
+        /// Fast-paths shared==2 (1 exact Orient3d instead of 3) and shared==1 (2 exact Orient3d instead of 3).
         /// </summary>
         static int ExactTriTriIntersect(BigPt[] t1, int[] v1, BigPt[] t2, int[] v2)
         {
-            int shared = 0;
+            int shared = 0, s1 = -1, s2 = -1;
             for (int i = 0; i < 3; ++i)
                 for (int j = 0; j < 3; ++j)
-                    if (v1[i] == v2[j]) shared++;
+                    if (v1[i] == v2[j]) { shared++; s1 = i; s2 = j; }
             if (shared == 3) return 2;
 
-            // Orientations of t2 vertices wrt plane of t1
+            if (shared == 2) {
+                int u2 = -1;
+                for (int j = 0; j < 3; ++j)
+                    if (v2[j] != v1[0] && v2[j] != v1[1] && v2[j] != v1[2]) { u2 = j; break; }
+                // Non-coplanar triangles sharing an edge cannot intersect elsewhere!
+                if (Orient3dSign(t1[0], t1[1], t1[2], t2[u2]) != 0)
+                    return 0;
+                BigPt n1 = Cross(t1[1] - t1[0], t1[2] - t1[0]);
+                return CoplanarTrisOverlap(t1, t2, v1, v2, 2, DominantAxis(n1)) ? 3 : 0;
+            }
+
+            if (shared == 1) {
+                int j1 = (s2 + 1) % 3, j2 = (s2 + 2) % 3;
+                int dj1 = Orient3dSign(t1[0], t1[1], t1[2], t2[j1]);
+                int dj2 = Orient3dSign(t1[0], t1[1], t1[2], t2[j2]);
+                if (dj1 == 0 && dj2 == 0) {
+                    BigPt n1 = Cross(t1[1] - t1[0], t1[2] - t1[0]);
+                    return CoplanarTrisOverlap(t1, t2, v1, v2, 1, DominantAxis(n1)) ? 2 : 0;
+                }
+                if ((dj1 > 0 && dj2 > 0) || (dj1 < 0 && dj2 < 0)) return 0;
+
+                int i1 = (s1 + 1) % 3, i2 = (s1 + 2) % 3;
+                int ei1 = Orient3dSign(t2[0], t2[1], t2[2], t1[i1]);
+                int ei2 = Orient3dSign(t2[0], t2[1], t2[2], t1[i2]);
+                if ((ei1 > 0 && ei2 > 0) || (ei1 < 0 && ei2 < 0)) return 0;
+
+                if (SegmentHitsTriNonCoplanar(t2[j1], t2[j2], t1[0], t1[1], t1[2], dj1, dj2)) return 1;
+                if (SegmentHitsTriNonCoplanar(t1[i1], t1[i2], t2[0], t2[1], t2[2], ei1, ei2)) return 1;
+                int drop1 = DominantAxis(Cross(t1[1] - t1[0], t1[2] - t1[0]));
+                int drop2 = DominantAxis(Cross(t2[1] - t2[0], t2[2] - t2[0]));
+                if (dj1 == 0 && PointInTri2d(t2[j1], t1[0], t1[1], t1[2], drop1, false)) return 1;
+                if (dj2 == 0 && PointInTri2d(t2[j2], t1[0], t1[1], t1[2], drop1, false)) return 1;
+                if (ei1 == 0 && PointInTri2d(t1[i1], t2[0], t2[1], t2[2], drop2, false)) return 1;
+                if (ei2 == 0 && PointInTri2d(t1[i2], t2[0], t2[1], t2[2], drop2, false)) return 1;
+                return 0;
+            }
+
+            // Disjoint vertices
             int d0 = Orient3dSign(t1[0], t1[1], t1[2], t2[0]);
             int d1 = Orient3dSign(t1[0], t1[1], t1[2], t2[1]);
             int d2 = Orient3dSign(t1[0], t1[1], t1[2], t2[2]);
-
             if (d0 == 0 && d1 == 0 && d2 == 0) {
                 BigPt n1 = Cross(t1[1] - t1[0], t1[2] - t1[0]);
-                int drop = DominantAxis(n1);
-                if (CoplanarTrisOverlap(t1, t2, v1, v2, shared, drop))
-                    return shared == 2 ? 3 : 2;
-                return 0;
+                return CoplanarTrisOverlap(t1, t2, v1, v2, 0, DominantAxis(n1)) ? 2 : 0;
             }
-            if (shared == 2) return 0; // Non-coplanar triangles sharing an edge cannot intersect elsewhere!
-
             if ((d0 > 0 && d1 > 0 && d2 > 0) || (d0 < 0 && d1 < 0 && d2 < 0)) return 0;
 
-            // Orientations of t1 vertices wrt plane of t2
             int e0 = Orient3dSign(t2[0], t2[1], t2[2], t1[0]);
             int e1 = Orient3dSign(t2[0], t2[1], t2[2], t1[1]);
             int e2 = Orient3dSign(t2[0], t2[1], t2[2], t1[2]);
             if ((e0 > 0 && e1 > 0 && e2 > 0) || (e0 < 0 && e1 < 0 && e2 < 0)) return 0;
 
-            if (shared == 1) {
-                // Only the opposite edge of each triangle can pierce the other triangle
-                int s1 = -1, s2 = -1;
-                for (int i = 0; i < 3; ++i)
-                    for (int j = 0; j < 3; ++j)
-                        if (v1[i] == v2[j]) { s1 = i; s2 = j; }
-                int i1 = (s1 + 1) % 3, i2 = (s1 + 2) % 3;
-                int j1 = (s2 + 1) % 3, j2 = (s2 + 2) % 3;
-                int[] d = { d0, d1, d2 };
-                int[] e = { e0, e1, e2 };
-                if (SegmentHitsTriNonCoplanar(t2[j1], t2[j2], t1[0], t1[1], t1[2], d[j1], d[j2])) return 1;
-                if (SegmentHitsTriNonCoplanar(t1[i1], t1[i2], t2[0], t2[1], t2[2], e[i1], e[i2])) return 1;
-                // Also check if a non-shared vertex lies ON the other triangle
-                if (d[j1] == 0 && PointInTri2d(t2[j1], t1[0], t1[1], t1[2], DominantAxis(Cross(t1[1] - t1[0], t1[2] - t1[0])), false)) return 1;
-                if (d[j2] == 0 && PointInTri2d(t2[j2], t1[0], t1[1], t1[2], DominantAxis(Cross(t1[1] - t1[0], t1[2] - t1[0])), false)) return 1;
-                if (e[i1] == 0 && PointInTri2d(t1[i1], t2[0], t2[1], t2[2], DominantAxis(Cross(t2[1] - t2[0], t2[2] - t2[0])), false)) return 1;
-                if (e[i2] == 0 && PointInTri2d(t1[i2], t2[0], t2[1], t2[2], DominantAxis(Cross(t2[1] - t2[0], t2[2] - t2[0])), false)) return 1;
-                return 0;
-            }
-
-            // Disjoint vertices: check all 3 edges of t2 against t1 and all 3 edges of t1 against t2
             int[] da = { d0, d1, d2 };
             int[] ea = { e0, e1, e2 };
-            int drop1 = DominantAxis(Cross(t1[1] - t1[0], t1[2] - t1[0]));
-            int drop2 = DominantAxis(Cross(t2[1] - t2[0], t2[2] - t2[0]));
+            int dropA = DominantAxis(Cross(t1[1] - t1[0], t1[2] - t1[0]));
+            int dropB = DominantAxis(Cross(t2[1] - t2[0], t2[2] - t2[0]));
             for (int k = 0; k < 3; ++k) {
                 int kn = (k + 1) % 3;
-                if (da[k] == 0 && PointInTri2d(t2[k], t1[0], t1[1], t1[2], drop1, false)) return 1;
-                if (ea[k] == 0 && PointInTri2d(t1[k], t2[0], t2[1], t2[2], drop2, false)) return 1;
+                if (da[k] == 0 && PointInTri2d(t2[k], t1[0], t1[1], t1[2], dropA, false)) return 1;
+                if (ea[k] == 0 && PointInTri2d(t1[k], t2[0], t2[1], t2[2], dropB, false)) return 1;
                 if (SegmentHitsTriNonCoplanar(t2[k], t2[kn], t1[0], t1[1], t1[2], da[k], da[kn])) return 1;
                 if (SegmentHitsTriNonCoplanar(t1[k], t1[kn], t2[0], t2[1], t2[2], ea[k], ea[kn])) return 1;
             }
@@ -759,10 +1468,12 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
         }
 
         /// <summary>
-        /// Completely independent exact intersection & degeneracy scan over m (optionally restricting to pairs touching subsetTris).
-        /// Uses closed AABB overlap prefilter (NEVER open Intersects!) + exact BigInteger Orient3d.
+        /// Completely independent exact intersection &amp; degeneracy scan over m (optionally restricting to pairs touching subsetTris).
+        /// Uses best-axis sweep with closed AABB overlap prefilter (NEVER open Intersects!) + exact BigInteger Orient3d.
+        /// NEVER skips silently: default maxTriangles=0 checks meshes of any size. If a positive maxTriangles cap is passed
+        /// and exceeded, throws InvalidOperationException instead of returning 0 (comment 8068949601 Step 1c).
         /// </summary>
-        public static ExactIntersectionReport CheckExactIntersections(DMesh3 m, HashSet<int> subsetTris = null, int maxTriangles = 4000)
+        public static ExactIntersectionReport CheckExactIntersections(DMesh3 m, HashSet<int> subsetTris = null, int maxTriangles = 0)
         {
             var rep = new ExactIntersectionReport();
             if (m == null || m.TriangleCount == 0) return rep;
@@ -770,8 +1481,9 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
             double areaEps = 1e-12 * diag * diag;
 
             var tids = m.TriangleIndices().ToArray();
-            if (subsetTris == null && tids.Length > maxTriangles)
-                return rep; // Skip brute-force only if huge; callers keep procedural inputs small
+            if (maxTriangles > 0 && subsetTris == null && tids.Length > maxTriangles)
+                throw new InvalidOperationException($"CheckExactIntersections: mesh has {tids.Length} triangles, exceeding explicit maxTriangles={maxTriangles} (never skip silently)");
+            rep.TrianglesChecked = tids.Length;
 
             var usedVerts = new Dictionary<int, Vector3d>();
             var posCounts = new Dictionary<(double, double, double), int>();
@@ -781,6 +1493,8 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
                     int v = tv[k];
                     if (!usedVerts.ContainsKey(v)) {
                         Vector3d p = m.GetVertex(v);
+                        if (!IsFinite(p))
+                            throw new InvalidOperationException($"CheckExactIntersections: non-finite vertex {v}: ({p.x},{p.y},{p.z})");
                         usedVerts[v] = p;
                         var key = (p.x + 0.0, p.y + 0.0, p.z + 0.0);
                         posCounts.TryGetValue(key, out int c);
@@ -805,6 +1519,11 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
             var isDeg = new bool[n];
             var inSubset = new bool[n];
 
+            double gx0 = double.MaxValue, gx1 = double.MinValue;
+            double gy0 = double.MaxValue, gy1 = double.MinValue;
+            double gz0 = double.MaxValue, gz1 = double.MinValue;
+            double sumSx = 0, sumSy = 0, sumSz = 0;
+
             for (int i = 0; i < n; ++i) {
                 int tid = tids[i];
                 Index3i tv = m.GetTriangle(tid);
@@ -812,9 +1531,14 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
                 BigPt a = bigPts[tv.a], b = bigPts[tv.b], c = bigPts[tv.c];
                 triBig[i] = new[] { a, b, c };
                 Vector3d va = usedVerts[tv.a], vb = usedVerts[tv.b], vc = usedVerts[tv.c];
-                minX[i] = Math.Min(va.x, Math.Min(vb.x, vc.x)); maxX[i] = Math.Max(va.x, Math.Max(vb.x, vc.x));
-                minY[i] = Math.Min(va.y, Math.Min(vb.y, vc.y)); maxY[i] = Math.Max(va.y, Math.Max(vb.y, vc.y));
-                minZ[i] = Math.Min(va.z, Math.Min(vb.z, vc.z)); maxZ[i] = Math.Max(va.z, Math.Max(vb.z, vc.z));
+                double lx = Math.Min(va.x, Math.Min(vb.x, vc.x)), hx = Math.Max(va.x, Math.Max(vb.x, vc.x));
+                double ly = Math.Min(va.y, Math.Min(vb.y, vc.y)), hy = Math.Max(va.y, Math.Max(vb.y, vc.y));
+                double lz = Math.Min(va.z, Math.Min(vb.z, vc.z)), hz = Math.Max(va.z, Math.Max(vb.z, vc.z));
+                minX[i] = lx; maxX[i] = hx; minY[i] = ly; maxY[i] = hy; minZ[i] = lz; maxZ[i] = hz;
+                if (lx < gx0) gx0 = lx; if (hx > gx1) gx1 = hx;
+                if (ly < gy0) gy0 = ly; if (hy > gy1) gy1 = hy;
+                if (lz < gz0) gz0 = lz; if (hz > gz1) gz1 = hz;
+                sumSx += hx - lx; sumSy += hy - ly; sumSz += hz - lz;
                 inSubset[i] = subsetTris == null || subsetTris.Contains(tid);
 
                 if (IsCollinear(a, b, c)) {
@@ -826,19 +1550,55 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
                     rep.NearDegenerateTriangles++;
             }
 
-            // Sweep along X with closed AABB comparisons (<= and >=)
-            var order = Enumerable.Range(0, n).OrderBy(i => minX[i]).ToArray();
+            // Pick best sweep axis (smallest relative triangle span) and permute AABB arrays for cache locality
+            double rx = gx1 > gx0 ? sumSx / (gx1 - gx0) : double.PositiveInfinity;
+            double ry = gy1 > gy0 ? sumSy / (gy1 - gy0) : double.PositiveInfinity;
+            double rz = gz1 > gz0 ? sumSz / (gz1 - gz0) : double.PositiveInfinity;
+            int sweepAxis = (rx <= ry && rx <= rz) ? 0 : (ry <= rz ? 1 : 2);
+            double[] primaryLo = sweepAxis == 0 ? minX : (sweepAxis == 1 ? minY : minZ);
+
+            var order = new int[n];
+            for (int i = 0; i < n; ++i) order[i] = i;
+            Array.Sort(order, (i, j) => primaryLo[i].CompareTo(primaryLo[j]));
+
+            var sMin0 = new double[n]; var sMax0 = new double[n];
+            var sMin1 = new double[n]; var sMax1 = new double[n];
+            var sMin2 = new double[n]; var sMax2 = new double[n];
+            var sDeg = new bool[n];
+            var sSub = new bool[n];
+            for (int k = 0; k < n; ++k) {
+                int idx = order[k];
+                sDeg[k] = isDeg[idx];
+                sSub[k] = inSubset[idx];
+                if (sweepAxis == 0) {
+                    sMin0[k] = minX[idx]; sMax0[k] = maxX[idx];
+                    sMin1[k] = minY[idx]; sMax1[k] = maxY[idx];
+                    sMin2[k] = minZ[idx]; sMax2[k] = maxZ[idx];
+                } else if (sweepAxis == 1) {
+                    sMin0[k] = minY[idx]; sMax0[k] = maxY[idx];
+                    sMin1[k] = minZ[idx]; sMax1[k] = maxZ[idx];
+                    sMin2[k] = minX[idx]; sMax2[k] = maxX[idx];
+                } else {
+                    sMin0[k] = minZ[idx]; sMax0[k] = maxZ[idx];
+                    sMin1[k] = minX[idx]; sMax1[k] = maxX[idx];
+                    sMin2[k] = minY[idx]; sMax2[k] = maxY[idx];
+                }
+            }
+
+            // Sweep along best axis with closed AABB comparisons (<= and >=)
             for (int ii = 0; ii < n; ++ii) {
+                if (sDeg[ii]) continue;
+                double max0i = sMax0[ii], min1i = sMin1[ii], max1i = sMax1[ii], min2i = sMin2[ii], max2i = sMax2[ii];
+                bool subi = sSub[ii];
                 int i = order[ii];
-                if (isDeg[i]) continue;
                 for (int jj = ii + 1; jj < n; ++jj) {
-                    int j = order[jj];
-                    if (minX[j] > maxX[i]) break;
-                    if (isDeg[j]) continue;
-                    if (!inSubset[i] && !inSubset[j]) continue;
-                    if (minY[j] > maxY[i] || maxY[j] < minY[i] || minZ[j] > maxZ[i] || maxZ[j] < minZ[i])
+                    if (sMin0[jj] > max0i) break;
+                    if (sDeg[jj]) continue;
+                    if (!subi && !sSub[jj]) continue;
+                    if (sMin1[jj] > max1i || sMax1[jj] < min1i || sMin2[jj] > max2i || sMax2[jj] < min2i)
                         continue;
 
+                    int j = order[jj];
                     int kind = ExactTriTriIntersect(triBig[i], triVerts[i], triBig[j], triVerts[j]);
                     if (kind == 1) {
                         rep.CrossingPairs++;
@@ -855,14 +1615,20 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
             return rep;
         }
 
-        /// <summary>
-        /// Computes maximum dihedral fold angle (0..180 deg; 180 = folded back onto itself) across
-        /// (a) seam edges between subsetTris and outside triangles, and (b) interior edges between two subsetTris.
-        /// </summary>
         public static void MaxFoldAngles(DMesh3 m, HashSet<int> subsetTris, out double maxSeamDeg, out double maxInteriorDeg)
+        {
+            MaxFoldAngles(m, subsetTris, out maxSeamDeg, out maxInteriorDeg, out _);
+        }
+
+        /// <summary>
+        /// Computes maximum dihedral fold angle (0..180 deg) across seam and interior edges of subsetTris,
+        /// reporting any edges skipped due to degenerate zero-normal triangles (never silent).
+        /// </summary>
+        public static void MaxFoldAngles(DMesh3 m, HashSet<int> subsetTris, out double maxSeamDeg, out double maxInteriorDeg, out int degenerateEdges)
         {
             maxSeamDeg = 0;
             maxInteriorDeg = 0;
+            degenerateEdges = 0;
             var edgeTris = new Dictionary<(int, int), List<int>>();
             foreach (int t in m.TriangleIndices()) {
                 Index3i tv = m.GetTriangle(t);
@@ -879,7 +1645,10 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
                 bool in0 = subsetTris.Contains(t0), in1 = subsetTris.Contains(t1);
                 if (!in0 && !in1) continue;
                 Vector3d n0 = TriNormal(m, t0), n1 = TriNormal(m, t1);
-                if (n0.LengthSquared < 0.5 || n1.LengthSquared < 0.5) continue;
+                if (n0.LengthSquared < 0.5 || n1.LengthSquared < 0.5) {
+                    degenerateEdges++;
+                    continue;
+                }
                 double dot = Math.Max(-1.0, Math.Min(1.0, n0.Dot(n1)));
                 double deg = Math.Acos(dot) * (180.0 / Math.PI);
                 if (in0 && in1) {
@@ -899,9 +1668,6 @@ namespace geometry3Sharp.Tests.BugHuntG6.T1
             return len > 0 ? n / len : Vector3d.Zero;
         }
 
-        /// <summary>
-        /// Checks exact geometric equality of two meshes as multisets of directed coordinate triangles.
-        /// </summary>
         public static bool SameTriangleSet(DMesh3 a, DMesh3 b)
         {
             if (a.TriangleCount != b.TriangleCount) return false;
