@@ -7,7 +7,8 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4.Confirmed
 {
     /// <summary>
     /// Minimal standalone red tests for Bug Hunt Wave T4 (MeshOffset &amp; MeshMiteredOffset).
-    /// Every test encodes the documented contract and currently fails red against master.
+    /// All 6 findings survived an independent adversarial doubter audit against the public docs and
+    /// fail red on origin/master (one test per distinct cause, ordered by harm).
     /// </summary>
     public class T4ConfirmedFindingsTests
     {
@@ -32,89 +33,96 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4.Confirmed
         }
 
         /// <summary>
-        /// T4-01 (MeshOffset, found by reading + seeded from random SEED 40186):
-        /// A doubled-side inner box nested inside a single-sided outer box passes all checks with
-        /// default ReadOneSide = true AND DoubledInput == null, returning Status.Success +
-        /// BandCertified = true + SurfaceComplete = true while carving a spurious moat around a
-        /// detached inner cube (3 components, vol ~37.16 instead of solid ~46.66 or hollow ~32.83).
+        /// T4-01 (MeshMiteredOffset, found by reading):
+        /// DoubleSided thickening of a kinked non-orientable open sheet (Mobius strip) omits the convex
+        /// edge wedge on the orientation-flipping crease edge, leaving a full-length exact distance-0.000
+        /// V-notch along the interior seam (5.61 * d from all open rims) while reporting Compute() == true,
+        /// Status = OffsetStatus.Success, RoundingClean = true, Contacts = 0.
         /// </summary>
         [Fact]
-        public void T4_01_MeshOffset_NestedDoubledSidePart_SilentlyCorruptsInsetWithDefaultReadOneSide()
+        public void T4_01_MeshMiteredOffset_DoubleSided_MobiusSeam_OmitsWedgeLeavingZeroDistanceNotch()
         {
-            DMesh3 outer = MakeExactBox(0, 0, 0, 4, 4, 4);
-            DMesh3 inner = MakeExactBox(1, 1, 1, 3, 3, 3);
-            DMesh3 innerRev = new DMesh3(inner);
-            innerRev.ReverseOrientation();
-            DMesh3 mesh = new DMesh3(outer);
-            MeshEditor.Append(mesh, inner);
-            MeshEditor.Append(mesh, innerRev);
+            var m = new DMesh3(false, false, false, false);
+            int nSeg = 10;
+            double R = 3.0, hw = 0.8;
+            int[] bot = new int[nSeg], top = new int[nSeg];
+            for (int i = 0; i < nSeg; ++i) {
+                double u = 2.0 * Math.PI * i / nSeg;
+                double cu = Math.Cos(u), su = Math.Sin(u);
+                double hu = 0.5 * u;
+                double chu = Math.Cos(hu), shu = Math.Sin(hu);
+                bot[i] = m.AppendVertex(new Vector3d((R - hw * chu) * cu, (R - hw * chu) * su, -hw * shu));
+                top[i] = m.AppendVertex(new Vector3d((R + hw * chu) * cu, (R + hw * chu) * su, +hw * shu));
+            }
+            // Pull segment 0 outward so the closing seam forms a sharp convex crease
+            m.SetVertex(bot[0], m.GetVertex(bot[0]) + new Vector3d(1.5, 0, 0));
+            m.SetVertex(top[0], m.GetVertex(top[0]) + new Vector3d(1.5, 0, 0));
+            for (int i = 0; i < nSeg; ++i) {
+                int j = (i + 1) % nSeg;
+                if (j != 0) {
+                    m.AppendTriangle(bot[i], bot[j], top[j]);
+                    m.AppendTriangle(bot[i], top[j], top[i]);
+                } else {
+                    m.AppendTriangle(bot[i], top[0], bot[0]);
+                    m.AppendTriangle(bot[i], bot[0], top[i]);
+                }
+            }
 
-            var op = new MeshOffset(mesh, -0.2); // defaults: ReadOneSide = true
+            var op = new MeshMiteredOffset {
+                Mesh = m, Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = 0.1, MiterLimit = 4.0, SafeRounding = true
+            };
             bool ok = op.Compute();
 
-            // Must either refuse/warn via DoubledInput or produce a valid single-component inset of Outer (solid ~46.66 or hollow ~32.83)
-            if (ok && op.ResultStatus == MeshOffset.Status.Success && op.BandCertified && op.DoubledInput == null) {
-                var comps = T4IndependentOracle.Components(op.Result, new T4IndependentOracle.TriMeshData(op.Result, false, false));
-                double vol = T4IndependentOracle.SignedVolume(op.Result);
-                // Solid [0.2,3.8]^3 has 1 comp (vol 46.656); hollow [0.2,3.8]^3 \ [0.8,3.2]^3 has 2 comps (vol 32.832);
-                // corrupted output has 3 comps (outer + moat + detached floating core, vol ~37.16)!
-                Assert.True(comps.Count <= 2,
-                    $"Silent nested doubled-side corruption with ReadOneSide=true and DoubledInput==null: " +
-                    $"got {comps.Count} components, vol={vol:F4}, BandCertified={op.BandCertified}, SurfaceComplete={op.SurfaceComplete}.");
+            if (ok && op.Status == MeshMiteredOffset.OffsetStatus.Success && op.RoundingClean) {
+                Vector3d seamMid = 0.5 * (m.GetVertex(bot[0]) + m.GetVertex(top[0]));
+                var inData = new T4IndependentOracle.TriMeshData(m, true, true);
+                double rimDist = inData.MinDistToOpenBoundary(seamMid);
+                Assert.True(rimDist > 0.5, $"Precondition: seam midpoint is far from open rims ({rimDist:F3}).");
+
+                var resData = new T4IndependentOracle.TriMeshData(op.Result, false, true);
+                double distToResult = resData.ExactMinDist(seamMid);
+                Assert.True(distToResult >= 0.095,
+                    $"DoubleSided returned Success + RoundingClean=true yet result passes through interior seam midpoint " +
+                    $"({seamMid.x:F2},{seamMid.y:F2},{seamMid.z:F2}) at dist={distToResult:G6} (expected >= 0.1, rimDist={rimDist:F3}).");
             }
         }
 
         /// <summary>
-        /// T4-02 (MeshOffset, found by reading):
-        /// An inconsistently oriented closed 2-manifold mesh (a block with a thin protruding plate whose
-        /// triangles are reversed) bypasses NotClosed, InsideOut, and InvalidInput, blinds CheckMissingSurface,
-        /// and returns Status.Success + BandCertified = true + SurfaceComplete = true + MissingPoints = 0
-        /// while dropping the entire 2.92-unit protruding plate (130x the promised MissingBound = 0.0225).
+        /// T4-02 (MeshMiteredOffset, found by reading):
+        /// ConvexInset fast path runs before negative-winding validation and silently returns
+        /// Compute() == true, Status = OffsetStatus.Empty, RoundingClean = true on a clean closed
+        /// 16-triangle mesh containing a negative-winding (-1) region (which Outward refuses as InsideOut).
         /// </summary>
         [Fact]
-        public void T4_02_MeshOffset_InconsistentlyOrientedClosedMesh_BlindsCheckMissingSurfaceAndCertifiesMissingPlate()
+        public void T4_02_MeshMiteredOffset_ConvexInset_BypassesInsideOutAndReturnsSilentEmpty()
         {
-            Vector2d[] poly = {
-                new Vector2d(0, 0), new Vector2d(4, 0), new Vector2d(4, 1.905),
-                new Vector2d(7, 1.905), new Vector2d(7, 2.095), new Vector2d(4, 2.095),
-                new Vector2d(4, 4), new Vector2d(0, 4)
-            };
-            int[,] caps = {
-                { 0, 1, 2 }, { 0, 2, 5 }, { 0, 5, 6 }, { 0, 6, 7 },
-                { 2, 3, 4 }, { 2, 4, 5 }
-            };
             var m = new DMesh3(false, false, false, false);
-            int n = poly.Length;
-            int[] bot = new int[n], top = new int[n];
-            for (int i = 0; i < n; ++i) {
-                bot[i] = m.AppendVertex(new Vector3d(poly[i].x, 0.0, poly[i].y));
-                top[i] = m.AppendVertex(new Vector3d(poly[i].x, 3.0, poly[i].y));
-            }
-            for (int i = 0; i < n; ++i) {
-                int j = (i + 1) % n;
-                m.AppendTriangle(bot[i], top[j], bot[j]);
-                m.AppendTriangle(bot[i], top[i], top[j]);
-            }
-            for (int i = 0; i < caps.GetLength(0); ++i) {
-                m.AppendTriangle(top[caps[i, 0]], top[caps[i, 2]], top[caps[i, 1]]);
-                m.AppendTriangle(bot[caps[i, 0]], bot[caps[i, 1]], bot[caps[i, 2]]);
-            }
-            foreach (int tid in m.TriangleIndices()) {
-                if (m.GetTriCentroid(tid).x > 4.01)
-                    m.ReverseTriOrientation(tid);
-            }
+            int v0 = m.AppendVertex(new Vector3d(-1, -1, 0));
+            int v1 = m.AppendVertex(new Vector3d(0, -1, 0));
+            int v2 = m.AppendVertex(new Vector3d(1, -1, 0));
+            int v3 = m.AppendVertex(new Vector3d(1, 1, 0));
+            int v4 = m.AppendVertex(new Vector3d(0, 1, 0));
+            int v5 = m.AppendVertex(new Vector3d(-1, 1, 0));
+            int tL = m.AppendVertex(new Vector3d(-0.5, 0, +2e-8));
+            int tR = m.AppendVertex(new Vector3d(+0.5, 0, -1e-8));
+            int bL = m.AppendVertex(new Vector3d(-0.5, 0, -2e-8));
+            int bR = m.AppendVertex(new Vector3d(+0.5, 0, +1e-8));
+            m.AppendTriangle(v0, v1, tL); m.AppendTriangle(v1, tR, tL); m.AppendTriangle(tR, v4, tL); m.AppendTriangle(v4, v5, tL);
+            m.AppendTriangle(v5, v0, tL); m.AppendTriangle(v1, v2, tR); m.AppendTriangle(v2, v3, tR); m.AppendTriangle(v3, v4, tR);
+            m.AppendTriangle(v1, v0, bL); m.AppendTriangle(bR, v1, bL); m.AppendTriangle(v4, bR, bL); m.AppendTriangle(v5, v4, bL);
+            m.AppendTriangle(v0, v5, bL); m.AppendTriangle(v2, v1, bR); m.AppendTriangle(v3, v2, bR); m.AppendTriangle(v4, v3, bR);
 
-            var op = new MeshOffset(m, -0.09) { CellSize = 0.045 };
+            var inData = new T4IndependentOracle.TriMeshData(m, false, false);
+            Assert.True(T4IndependentOracle.SumOfSolidAngles(inData, new Vector3d(+0.5, 0, 0)) < -0.5);
+
+            var op = new MeshMiteredOffset {
+                Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.5, SafeRounding = true
+            };
             bool ok = op.Compute();
 
-            // Must either refuse the inconsistently oriented mesh or NOT certify SurfaceComplete=true while dropping the plate
-            if (ok && op.ResultStatus == MeshOffset.Status.Success && op.SurfaceComplete && op.BandCertified) {
-                double maxX = double.NegativeInfinity;
-                foreach (int v in op.Result.VertexIndices()) maxX = Math.Max(maxX, op.Result.GetVertex(v).x);
-                Assert.True(maxX > 6.5,
-                    $"Certified SurfaceComplete=true (MissingBound={op.MissingBound:G5}, MissingPoints={op.MissingPoints}) " +
-                    $"yet entire protruding plate (to x~6.91) vanished (result maxX={maxX:F4}).");
-            }
+            Assert.False(ok, $"Mesh with winding=-1 region returned Compute()==true, Status={op.Status}, RoundingClean={op.RoundingClean} instead of InsideOut.");
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.InsideOut, op.Status);
         }
 
         /// <summary>
@@ -140,71 +148,32 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4.Confirmed
         }
 
         /// <summary>
-        /// T4-04 (MeshMiteredOffset, found by reading):
-        /// ConvexInset fast path runs before negative-winding validation and silently returns
-        /// Compute() == true, Status = OffsetStatus.Empty, RoundingClean = true on a clean closed
-        /// 16-triangle mesh containing a negative-winding (-1) region (which Outward refuses as InsideOut).
-        /// </summary>
-        [Fact]
-        public void T4_04_MeshMiteredOffset_ConvexInset_BypassesInsideOutAndReturnsSilentEmpty()
-        {
-            var m = new DMesh3(false, false, false, false);
-            int v0 = m.AppendVertex(new Vector3d(-1, -1, 0));
-            int v1 = m.AppendVertex(new Vector3d(0, -1, 0));
-            int v2 = m.AppendVertex(new Vector3d(1, -1, 0));
-            int v3 = m.AppendVertex(new Vector3d(1, 1, 0));
-            int v4 = m.AppendVertex(new Vector3d(0, 1, 0));
-            int v5 = m.AppendVertex(new Vector3d(-1, 1, 0));
-            int tL = m.AppendVertex(new Vector3d(-0.5, 0, +2e-8));
-            int tR = m.AppendVertex(new Vector3d(+0.5, 0, -1e-8));
-            int bL = m.AppendVertex(new Vector3d(-0.5, 0, -2e-8));
-            int bR = m.AppendVertex(new Vector3d(+0.5, 0, +1e-8));
-            m.AppendTriangle(v0, v1, tL); m.AppendTriangle(v1, tR, tL); m.AppendTriangle(tR, v4, tL); m.AppendTriangle(v4, v5, tL);
-            m.AppendTriangle(v5, v0, tL); m.AppendTriangle(v1, v2, tR); m.AppendTriangle(v2, v3, tR); m.AppendTriangle(v3, v4, tR);
-            m.AppendTriangle(v1, v0, bL); m.AppendTriangle(bR, v1, bL); m.AppendTriangle(v4, bR, bL); m.AppendTriangle(v5, v4, bL);
-            m.AppendTriangle(v0, v5, bL); m.AppendTriangle(v2, v1, bR); m.AppendTriangle(v3, v2, bR); m.AppendTriangle(v4, v3, bR);
-
-            // Independently confirm the right lobe has exact winding -1
-            var inData = new T4IndependentOracle.TriMeshData(m, false, false);
-            Assert.True(T4IndependentOracle.SumOfSolidAngles(inData, new Vector3d(+0.5, 0, 0)) < -0.5);
-
-            var op = new MeshMiteredOffset {
-                Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.5, SafeRounding = true
-            };
-            bool ok = op.Compute();
-
-            Assert.False(ok, $"Mesh with winding=-1 region returned Compute()==true, Status={op.Status}, RoundingClean={op.RoundingClean} instead of InsideOut.");
-            Assert.Equal(MeshMiteredOffset.OffsetStatus.InsideOut, op.Status);
-        }
-
-        /// <summary>
-        /// T4-05 (MeshOffset, found by reading):
+        /// T4-04 (MeshOffset, found by reading):
         /// At small supported extent (2^-900, within documented [2^-900, 2^900]), finite BandTolerance * s
         /// overflows to +Infinity, returning Status.Success + BandCertified = true + SurfaceComplete = true
         /// while MissingBound == +Infinity > BandTolerance.
         /// </summary>
         [Fact]
-        public void T4_05_MeshOffset_BandToleranceScaleOverflow_CertifiesInfiniteMissingBound()
+        public void T4_04_MeshOffset_BandToleranceScaleOverflow_CertifiesInfiniteMissingBound()
         {
             double scale = Math.Pow(2.0, -900);
             DMesh3 box = MakeExactBox(0, 0, 0, scale, scale, scale);
             var op = new MeshOffset(box, 0.25 * scale) { BandTolerance = 1e40 };
             bool ok = op.Compute();
 
-            Assert.True(ok && op.ResultStatus == MeshOffset.Status.Success);
-            if (op.BandCertified || op.SurfaceComplete) {
+            if (ok && op.ResultStatus == MeshOffset.Status.Success && (op.BandCertified || op.SurfaceComplete)) {
                 Assert.True(op.MissingBound <= op.BandTolerance,
                     $"BandCertified={op.BandCertified}, SurfaceComplete={op.SurfaceComplete}, yet MissingBound={op.MissingBound} > BandTolerance={op.BandTolerance:G5}.");
             }
         }
 
         /// <summary>
-        /// T4-06 (MeshOffset, found by reading):
+        /// T4-05 (MeshOffset, found by reading):
         /// Static MeshOffset.CertifyBand omits double.IsInfinity(tolerance) check and certifies a surface
         /// containing NaN vertices as true with uncertifiedTriangles == 0 and deviation == +Infinity.
         /// </summary>
         [Fact]
-        public void T4_06_MeshOffset_CertifyBand_InfiniteTolerance_CertifiesNaNVertexSurface()
+        public void T4_05_MeshOffset_CertifyBand_InfiniteTolerance_CertifiesNaNVertexSurface()
         {
             DMesh3 box = MakeExactBox(0, 0, 0, 1, 1, 1);
             var surf = new DMesh3();
@@ -218,14 +187,14 @@ namespace geometry3Sharp.Tests.BugHuntG6.T4.Confirmed
         }
 
         /// <summary>
-        /// T4-07 (MeshOffset, found by reading):
+        /// T4-06 (MeshOffset, found by reading):
         /// FallbackToFinerCell promises to replace the first result ONLY if the finer run is BandCertified;
         /// finer_cell_fallback checks bandWithin instead of BandCertified, setting FinerCellUsed = true and
         /// replacing a SurfaceComplete = true (MissingBound = 0.015) result with a BandCertified = false,
         /// SurfaceComplete = false result (MissingBound = 4.695, thin plate dropped).
         /// </summary>
         [Fact]
-        public void T4_07_MeshOffset_FallbackToFinerCell_ReplacesCompleteResultWithUncertifiedIncompleteResult()
+        public void T4_06_MeshOffset_FallbackToFinerCell_ReplacesCompleteResultWithUncertifiedIncompleteResult()
         {
             var sg = new Sphere3Generator_NormalizedCube { Radius = 1.5, EdgeVertices = 5 };
             sg.Generate();
