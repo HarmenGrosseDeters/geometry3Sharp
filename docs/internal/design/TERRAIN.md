@@ -536,7 +536,9 @@ terminates.
 review and a spike; the band merge is implemented, `SlopeMap.BandMerge`, the band flips are not).** Before it,
 the realization repaired by thresholds that scale with e_xy:
 - the merge of positions and the needle flips (`SlopeMap.FlipNeedles`) act below r = 64·e_xy;
-- `CollapseShortEdges` acts on edges shorter than `MinFeatureSize`;
+- `CollapseShortEdges` acts on edges shorter than `MinFeatureSize`; the kept end then stands for the removed one on the
+  barriers of both (`JoinBarriers`), or the edge along a toe whose end was removed would no longer count as a toe edge, and
+  its whole slope would be missing from the region (two toes whose ends are 1 cm apart at map coordinates);
 - δ covers only triangles with h_min ≥ `MinFeatureSize` ≈ 16·e_xy/δ.
 
 A cap needle (long edges, small altitude) with r ≤ h < `MinFeatureSize` is covered by none of them.

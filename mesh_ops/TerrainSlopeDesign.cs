@@ -2208,6 +2208,8 @@ namespace gs
             } else {
                 SlopeMap.ReplayCollapses(mesh, collapsesMade.Made);
             }
+            // (a kept end stands for the removed one: it is on the barriers of both, or the edge along a toe whose end went would be no toe edge)
+            map.JoinBarriers(collapsesMade.Made);
             // (the targeted merge of the band, TERRAIN.md 5.4: the short edges of failing needles with different plane
             // sets, chains included, every position moved by at most the band radius; decided anew on each realization,
             // as which triangles fail depends on λ and δ, and the lowering need below is this realization's)

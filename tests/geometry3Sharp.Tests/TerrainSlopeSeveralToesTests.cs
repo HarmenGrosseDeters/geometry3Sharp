@@ -267,5 +267,51 @@ namespace geometry3Sharp.Tests
                 Assert.InRange(o.Volume, d.Volume - 1e-6, d.Volume + 1e-6);
             }
         }
+
+        // two toes whose ends are 1 cm apart at map coordinates, nearer than UsedMinFeatureSize: the short edge between the end of the first toe
+        // and the limit there collapses onto the limit's point, and the edge along the toe has to stay known as a toe, or its slope is lost
+        [Theory]
+        [InlineData(true, 412357.0, 5654331.84, 412361.62, 5654332.0, 412361.63, 5654332.0, 412367.0, 5654330.67)]
+        [InlineData(true, 412357.12, 5654330.4, 412361.34, 5654331.94, 412361.35, 5654331.94, 412367.15, 5654330.44)]
+        [InlineData(false, 412365.12, 5654327.98, 412361.65, 5654332.68, 412361.65, 5654332.69, 412360.5, 5654336.84)]
+        public void EndsNearerThanTheSmallestFeature_KeepBothSlopes(bool cut, params double[] xy)
+        {
+            var map = new Vector3d(412350, 5654320, 0);
+            Func<DMesh3> ground = () => {
+                var m = Ground(13, (i, j) => 0, Similarity.Identity);
+                foreach (int v in m.VertexIndices()) {
+                    Vector3d p = m.GetVertex(v);
+                    m.SetVertex(v, map + new Vector3d(2 * p.x, 2 * p.y, cut ? 1.5 : -1.5));
+                }
+                return m;
+            };
+            Func<int, SlopeToe> toe = k => SlopeToe.Constant(new List<Vector3d> { new Vector3d(xy[4 * k], xy[4 * k + 1], 0), new Vector3d(xy[4 * k + 2], xy[4 * k + 3], 0) },
+                false, SlopeToe.Sides.Left, SlopeSpec.Ratio(1.5));
+            Func<SlopeToe[], TerrainSlopeDesign> run = toes => {
+                var d = Design(ground(), cut, Similarity.Identity, toes);
+                d.Tolerance = 0.02;
+                Assert.True(d.Compute(), d.Status + " " + d.Message);
+                return d;
+            };
+            double each = run(new[] { toe(0) }).Volume + run(new[] { toe(1) }).Volume;
+            TerrainSlopeDesign both = run(new[] { toe(0), toe(1) });
+            Assert.True(both.UsedMinFeatureSize > 0.01);
+            Assert.InRange(both.Volume, 0.9 * each, 1.02 * each);
+        }
+
+        // the same toes in the other direction: the end line that counts is the first one of its toe
+        [Theory]
+        [InlineData(0.0)]
+        [InlineData(0.001)]
+        [InlineData(0.3)]
+        public void SlopeEndsAtItsOwnEndLine_ToesReversed(double dy)
+        {
+            Similarity s = Similarity.Identity;
+            var d = Design(Ground(41, (i, j) => 91, s), true, s,
+                Toe(SlopeToe.Sides.Left, 90, s, 20, 16, 20, 14, 16, 14),
+                Toe(SlopeToe.Sides.Right, 90, s, 32, 16 + dy, 32, 19 + dy, 25, 19 + dy, 25, 21 + dy, 17, 21 + dy));
+            AssertClean(d, "dy " + dy);
+            Assert.InRange(d.Volume, 13.45, 13.47);
+        }
     }
 }

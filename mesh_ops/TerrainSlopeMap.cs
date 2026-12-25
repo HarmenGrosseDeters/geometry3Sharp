@@ -1592,6 +1592,17 @@ namespace gs
         /// <summary> Realize: the barriers (toe segments first, then the lateral limits) through each rounded position on one </summary>
         public readonly Dictionary<Vector2d, List<int>> BarriersAt = new Dictionary<Vector2d, List<int>>();
         public int ToeBarrierCount { get { return toeBarriers; } }
+        /// <summary> after collapses (kept end, removed end): the kept position is on the barriers of both </summary>
+        internal void JoinBarriers(List<Vector2d[]> made)
+        {
+            foreach (Vector2d[] m in made) {
+                List<int> kept, removed;
+                if (BarriersAt.TryGetValue(m[1], out removed) == false) continue;
+                if (BarriersAt.TryGetValue(m[0], out kept) == false) { kept = new List<int>(); BarriersAt[m[0]] = kept; }
+                foreach (int bar in removed) if (kept.Contains(bar) == false) kept.Add(bar);
+                kept.Sort();
+            }
+        }
         /// <summary> Realize: a triangle would make the mesh non-manifold (a merge can; caught to realize without it) </summary>
         public sealed class NonManifoldRealization : InvalidOperationException
         {
