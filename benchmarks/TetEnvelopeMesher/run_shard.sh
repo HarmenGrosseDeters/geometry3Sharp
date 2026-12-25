@@ -1,5 +1,5 @@
 #!/bin/bash
-# One shard of the run on fresh models (#2964). Usage: run_shard.sh <known | pilot | full> <shard> <shards> <TetEnvelopeMesher dll> <out file>
+# One shard of the run on fresh models (#2964). Usage: run_shard.sh <known | pilot | full | trace> <shard> <shards> <TetEnvelopeMesher dll> <out file>
 # known: the 20 models of gate 3 and of the review of PR 4016 (the method was changed after them, so they are no fresh test); pilot: the first 5 ids of fresh100.txt; full: the other 95.
 # Always with the canary 218730 in shard 0. One process at a time, all arms of a model on the same machine.
 # A model is fetched at run time and deleted after use. 600 s for the method (a longer one counts as cut off), 900 s with the judge.
@@ -7,6 +7,11 @@ set -u
 MODE=$1; SHARD=$2; SHARDS=$3; DLL=$4; OUT=$5; DIR=$(mktemp -d)
 LIST="$(dirname "$0")/fresh100.txt"
 KNOWN="83852 1772294 92417 852089 195682 94662 126286 65587 264707 39880 95418 69932 99911 734962 557384 1036464 886948 120756 40986 117682"
+# trace: a hash after every step of 83852, on several machines: where do their results part
+if [ "$MODE" = trace ]; then
+  curl -fsSL --retry 4 -m 600 -o "$DIR/83852.stl" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/83852.stl"
+  timeout 600 dotnet "$DLL" mesh "$DIR/83852.stl" -v -bits | cut -c1-300 | tee -a "$OUT"; rm -rf "$DIR"; exit 0
+fi
 case "$MODE" in known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
 [ "$SHARD" = 0 ] && IDS="$IDS 218730"
 k=0

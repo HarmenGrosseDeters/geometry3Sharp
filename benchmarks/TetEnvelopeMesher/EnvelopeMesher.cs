@@ -22,7 +22,9 @@ namespace TetEnvelopeMesher
 
         TetComplex M; DMesh3 input, S, Plain; double diagonal, eps; int exponent;
         readonly Stopwatch clock = new Stopwatch(); double last;        // (for the log only)
-        void step(string s) { double now = clock.Elapsed.TotalSeconds; Log($"  {now - last,7:F2} s  {s}"); last = now; }
+        void step(string s) { double now = clock.Elapsed.TotalSeconds; Log($"  {now - last,7:F2} s  {s}{(Bits && M != null ? " | bits " + M.Bits() : "")}"); last = now; }
+        /// <summary> the log gets a hash of the mesh after every step and round: where two machines part </summary>
+        public bool Bits = false;
 
         /// <summary> tries it once more with half the tolerance if the first result is refused for its shape (thin walls: a deviation far below the tolerance is already a large part of their volume) </summary>
         public bool Retry = true;
@@ -40,8 +42,9 @@ namespace TetEnvelopeMesher
 
         TetMesh3 compute(DMesh3 given)
         {
-            shapeRefused = false; Refused = null; Rounds = 0; LostThin = 0;
+            M = null; shapeRefused = false; Refused = null; Rounds = 0; LostThin = 0;
             prepare(given);
+            if (Bits) Log("  bits of the surface " + TetComplex.Hash(S.Vertices().SelectMany(p => new[] { p.x, p.y, p.z }), S.Triangles().SelectMany(t => new[] { t.a, t.b, t.c })));
             step($"input {input.TriangleCount} triangles, surface {S.TriangleCount} after its long edges were halved");
             int[] sv = background();
             step($"background {M.NV} vertices, {M.Count} tets");
@@ -211,7 +214,7 @@ namespace TetEnvelopeMesher
 
         void improve()
         {
-            var imp = new Improver(M, with_covers_of_openings(), eps, EdgeLength * diagonal) { Log = Log }; if (KeepThin) { imp.Guard = new ThinGuard(M, input, new DMeshAABBTree3(input, true), eps); step($"points on rims of thin walls and gaps: {imp.Guard.Count}"); }
+            var imp = new Improver(M, with_covers_of_openings(), eps, EdgeLength * diagonal) { Log = Log, Bits = Bits }; if (KeepThin) { imp.Guard = new ThinGuard(M, input, new DMeshAABBTree3(input, true), eps); step($"points on rims of thin walls and gaps: {imp.Guard.Count}"); }
             int cured = imp.Repair(0.2 * eps); if (cured > 0) step($"places where the border was not a surface: {cured}"); if (KeepThin) step($"thin places at the start: farthest {imp.Guard.Farthest / eps:F2} of the envelope, lost {imp.Guard.Lost}"); volume("repaired"); imp.Run(); Rounds = imp.Rounds; volume("improved");
             if (KeepThin) { long refused = imp.Guard.Refused; imp.Guard.Attach(3 * eps); LostThin = imp.Guard.Lost; step($"thin places at the end: farthest {imp.Guard.Farthest / eps:F2} of the envelope, lost {LostThin}, steps refused {refused}"); }
             step($"improved in {imp.Rounds} rounds");

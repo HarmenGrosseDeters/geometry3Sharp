@@ -17,7 +17,7 @@ namespace TetEnvelopeMesher
         readonly TetComplex M; readonly DMeshAABBTree3 inputTree; readonly TriangleDeviationBounds bounds;
         public double Eps, Length, TargetEnergy = 10; public int MaxRounds = 80;
         public double OutsideWeight = 0.1, KeepBelow = 7;      // a collapse may raise the energy of its surroundings up to KeepBelow
-        public Action<string> Log = _ => { };
+        public Action<string> Log = _ => { }; public bool Bits;
         public long Splits, Collapses, Swaps, FaceSwaps, Moves, EnvelopeAsked, EnvelopeRefused; public int Rounds;
 
         /// <summary> null: no thin walls are looked for </summary>
@@ -459,15 +459,16 @@ namespace TetEnvelopeMesher
             return total;
         }
 
+        void trace(string pass) { if (Bits) Log($"      {pass}: bits {M.Bits()}, asked {EnvelopeAsked}, refused {EnvelopeRefused}, at rims {(Guard == null ? 0 : Guard.Refused)}"); }
         public void Run()
         {
             collapse_pass(); swap_pass(); round++;
             double last = worst(out int bad, out int inside); Log($"    start: {M.Count} tets, {inside} inside, worst energy {last:G4}, {bad} above {TargetEnergy}");
             int lastBad = bad, still = 0; double leastWorst = last; int leastBad = bad;
             for (Rounds = 1; Rounds <= MaxRounds; ++Rounds) {
-                split_pass(); collapse_pass(); swap_pass(); round++; smooth_pass(); round++;
+                split_pass(); trace("split"); collapse_pass(); trace("collapse"); swap_pass(); trace("swap"); round++; smooth_pass(); round++;
                 double w = worst(out bad, out inside);
-                Log($"    round {Rounds}: {M.Count} tets, {inside} inside, worst energy {w:G4}, {bad} above {TargetEnergy}; splits {Splits}, collapses {Collapses}, swaps {Swaps} {FaceSwaps}, moves {Moves}, envelope refused {EnvelopeRefused} of {EnvelopeAsked}");
+                Log($"    round {Rounds}: {M.Count} tets, {inside} inside, worst energy {w:G4}, {bad} above {TargetEnergy}; splits {Splits}, collapses {Collapses}, swaps {Swaps} {FaceSwaps}, moves {Moves}, envelope refused {EnvelopeRefused} of {EnvelopeAsked}{(Bits ? " | bits " + M.Bits() : "")}");
                 if (w < TargetEnergy) break;
                 if (w > 0.9 * last && bad > 0.9 * lastBad) refine();
                 last = w; lastBad = bad;

@@ -15,7 +15,7 @@ on:
         description: 'Reason to dispatch while other measurement runs are queued or running'
         default: ''
       mode:
-        description: 'known (the 20 models of the earlier tests), pilot (5 fresh models) or full (the other 95); always with the canary'
+        description: 'trace (one model, hashes), known (the 20 models of the earlier tests), pilot (5 fresh models) or full (the other 95); always with the canary'
         default: 'pilot'
       shards:
         description: number of shard jobs

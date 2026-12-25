@@ -36,6 +36,20 @@ namespace TetEnvelopeMesher
         public static readonly int[] F = { 1, 2, 3, 0, 3, 2, 0, 1, 3, 0, 2, 1 };
         public static readonly int[] E = { 0, 1, 0, 2, 0, 3, 1, 2, 1, 3, 2, 3 };
 
+        /// <summary> of the positions in use, the tets and the labels </summary>
+        public string Bits()
+        {
+            var p = new List<double>(); var t = new List<int>();
+            for (int v = 0; v < NV; ++v) if (VT[v].N > 0) { p.Add(P[v].x); p.Add(P[v].y); p.Add(P[v].z); }
+            for (int i = 0; i < NT; ++i) if (Alive(i)) { for (int k = 0; k < 4; ++k) t.Add(V[4 * i + k]); t.Add(Label[i]); }
+            return Hash(p, t);
+        }
+        public static string Hash(IEnumerable<double> p, IEnumerable<int> t)
+        {
+            var b = new System.IO.MemoryStream(); var w = new System.IO.BinaryWriter(b); foreach (double x in p) w.Write(x); foreach (int i in t) w.Write(i);
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(b.ToArray())).Substring(0, 12);
+        }
+
         public int AddVertex(Vector3d p, bool hull = false)
         {
             if (NV == P.Length) { Array.Resize(ref P, 2 * NV); Array.Resize(ref VT, 2 * NV); Array.Resize(ref Hull, 2 * NV); }

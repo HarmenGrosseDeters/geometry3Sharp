@@ -10,7 +10,7 @@ namespace TetEnvelopeMesher
 {
     /// <summary>
     /// #2964. insertion &lt;files or shape names&gt;: gate 1, the mesh after insertion and labels, checked by IndependentChecker. mesh &lt;...&gt;: the whole method. judge &lt;arm&gt; &lt;...&gt;: an arm with the common judge. With -i also IndependentChecker. judge-faults: planted faults for the judge.
-    /// Shapes: cube, plate, hollow, antenna, inward, one-inward, open, fin. Option -v: the log of the steps; -t=0.0005: the envelope, of the diagonal.
+    /// Shapes: cube, plate, hollow, antenna, inward, one-inward, open, fin. Option -v: the log of the steps, with -bits a hash of the mesh after each; -t=0.0005: the envelope, of the diagonal.
     /// </summary>
     public static class Program
     {
@@ -34,7 +34,7 @@ namespace TetEnvelopeMesher
             foreach (string name in names) {
                 Surf surf = Shapes.Get(name) ?? IndependentChecker.ReadStl(name);
                 DMesh3 mesh = Shapes.Get(name) != null ? ToDMesh(surf) : StandardMeshReader.ReadMesh(name);
-                var m = new EnvelopeMesher { Improve = args[0] != "insertion", Tolerance = tolerance, KeepThin = !args.Contains("-nothin") }; if (verbose) m.Log = Console.WriteLine; m.Diagnose = args.Contains("-d");
+                var m = new EnvelopeMesher { Improve = args[0] != "insertion", Tolerance = tolerance, KeepThin = !args.Contains("-nothin") }; if (verbose) m.Log = Console.WriteLine; m.Diagnose = args.Contains("-d"); m.Bits = args.Contains("-bits");
                 var sw = Stopwatch.StartNew(); TetMesh3 r = m.Compute(mesh); double s = sw.Elapsed.TotalSeconds;
                 if (verbose) Console.WriteLine("  mesh check: " + (m.CheckMesh() ?? "ok"));
                 CheckReport rep = IndependentChecker.Check(surf, ToTets(r)); string hash = Hash(r);
