@@ -187,6 +187,17 @@ namespace geometry3Sharp.Tests
             } finally { MeshOffset.SparseTestSegmentForTests = 0; }
         }
 
+        // a limit of no nodes, or a negative one, refuses the grid; it does not throw
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-1)]
+        [InlineData(-2)]
+        [InlineData(-1000)]
+        public void SparseGrid_LimitOfNoNodes_IsGridTooLarge(long limit)
+        {
+            Assert.Equal(MeshOffset.Status.GridTooLarge, Run(Sphere(), 0.2, 0.25, true, configure: o => o.MaxStoredNodes = limit).ResultStatus);
+        }
+
         // cells kept at the edge of the grid must not store nodes beyond it: the inset of 0.3 of a box of 0.5 leaves nothing, but the pruning keeps cells around the middle plane
         [Fact]
         public void SparseGrid_StoresOnlyNodesOfTheGrid()

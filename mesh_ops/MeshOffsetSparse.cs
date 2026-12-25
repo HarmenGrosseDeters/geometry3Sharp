@@ -349,7 +349,7 @@ namespace gs
                 // large has many times the cells of the limit; the same verdict as testing all of them first)
                 bool[] pass = new bool[Math.Min(curCount, SparseTestSegmentForTests > 0 ? SparseTestSegmentForTests : SparseTestSegment)];
                 long[] src = cur; int shift = k;
-                int room = (int)Math.Min(curCount, (long)capFinest + pass.Length);
+                int room = (int)Math.Max(0, Math.Min(curCount, maxStored + pass.Length));      // (a negative limit refuses everything)
                 if (kept == null || kept.Length < room) kept = new long[room];
                 keptCount = 0;
                 for (int from = 0; from < curCount && keptCount <= capFinest; from += pass.Length) {
