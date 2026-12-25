@@ -240,6 +240,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, SolidBooleanPipeline.CopyDifference.VolumeIn(d.LeftOut, null, new List<SolidBooleanPipeline.Space>()));
             d = SolidBooleanPipeline.CopyDifference.Find(Join(Block(), BothSides(Box(9, 0, 0, 10, 1, 1))), Block(), false, () => false);
             Near(1, SolidBooleanPipeline.CopyDifference.VolumeIn(d.LeftOut, null, new List<SolidBooleanPipeline.Space>()));
+            // the same for the top of a full block whose copy has a pit there: its rim lies on the copy like that of a lid, but it bounds a solid of the file
+            DMesh3 full = Join(Pit(), Square(0.3, 0.3, 1.7, 1.7, 2));
+            foreach (int t in full.TriangleIndices().ToList()) {
+                Vector3d c = full.GetTriCentroid(t);      // (the walls and the bottom of the pit)
+                if (Math.Abs(c.x - 1) < 0.71 && Math.Abs(c.y - 1) < 0.71 && c.z > 0.1 && c.z < 1.99)
+                    full.RemoveTriangle(t);
+            }
+            d = SolidBooleanPipeline.CopyDifference.Find(full, Pit(), false, () => false);
+            Assert.Single(d.Parts);
+            Assert.Equal(0, SolidBooleanPipeline.CopyDifference.VolumeIn(d.LeftOut, null, new List<SolidBooleanPipeline.Space>()));
         }
 
         // with flipped triangles the winding number of the other input says "outside" everywhere, although Orientation makes a solid of it
