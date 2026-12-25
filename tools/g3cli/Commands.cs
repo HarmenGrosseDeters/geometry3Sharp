@@ -530,7 +530,7 @@ namespace g3cli
             return list;
         }
 
-        /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, NoArea, LostFarPart, LostFarOpenPart, LostSeparatePart, LostHollowSpace, WrapTooCoarse, NestingAmbiguous, HollowFilled, InsideOutPartLost, ThinShellWrap, WrapMissingVolume, SolidifyTooCoarse and WrapPartNotKept reasons, else null (a test checks that every reason constant has one) </summary>
+        /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, NoArea, LostFarPart, LostFarOpenPart, LostSeparatePart, LostHollowSpace, WrapTooCoarse, NestingAmbiguous, HollowFilled, InsideOutPartLost, ThinShellWrap, WrapMissingVolume, SolidifyTooCoarse, WrapPartNotKept, OpenSurfaceInput and OpenSurfaceLost reasons, else null (a test checks that every reason constant has one) </summary>
         internal static JsonNode ReasonCode(string reason)
         {
             // (MeshRobustRepair appends text to a reason: the code is set where the constant's text is part of it)
@@ -551,6 +551,8 @@ namespace g3cli
             if (reason.Contains(MeshRobustRepair.SolidifyTooCoarse)) return "solidify_too_coarse";
             if (reason.Contains(MeshRobustRepair.WrapPartNotKept)) return "wrap_part_not_kept";
             if (reason.Contains(MeshRobustRepair.WrapMissingVolume)) return "wrap_missing_volume";
+            if (reason.Contains(MeshRobustRepair.OpenSurfaceInput)) return "open_surface_input";
+            if (reason.Contains(MeshRobustRepair.OpenSurfaceLost)) return "open_surface_lost";
             return null;
         }
 
