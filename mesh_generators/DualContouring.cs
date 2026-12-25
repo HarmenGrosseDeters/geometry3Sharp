@@ -38,7 +38,8 @@ namespace g3
     /// dual contouring. The result stays closed and manifold.
     ///
     /// Notes:
-    ///   - inside is where the field is greater than IsoValue (eg winding number); set InsideIsLess for SDFs
+    ///   - inside is where the field is greater than IsoValue (eg winding number); set InsideIsLess for SDFs. The
+    ///     triangles face away from the inside, also around a cavity (a result of negative volume) and on open surfaces
     ///   - Supported input range (ExactHermite, the default; dense mode, ie Implicit sampled on the whole grid): neither the
     ///     size of the values of Implicit nor the size of the geometry is part of the result. The normals of Implicit, the
     ///     crossing tests and the normals of the quad diagonal choice are relative, so a level set whose gradient is far
@@ -835,12 +836,7 @@ namespace g3
                     if (Mesh.IsVertex(v) && Mesh.GetVertex(v) != qefPositions[v]) Diagnostics.ResolveMovedVertices++;
             }
 
-            // safety net: closed results must have positive volume (relative to the center: results with
-            // holes are not closed)
-            Vector3d center = Bounds.Center;
-            ResultReversed = ReverseResult ?? (Mesh.TriangleCount > 0 && MeshMeasurements.VolumeArea(Mesh, Mesh.TriangleIndices(), (vid) => Mesh.GetVertex(vid) - center).x < 0);
-            if (ResultReversed)
-                Mesh.ReverseOrientation(false);
+            // (every polygon is oriented by the signs at the ends of its grid edge. The mesh is not turned over where its volume is negative: a cavity)
             phase("mesh");
             if (GenerateFinished != null)
                 GenerateFinished(this);
@@ -1844,10 +1840,6 @@ namespace g3
         /// area below 1e-12 of the squared box diagonal) calls degenerate; MeshOffset sets it to that threshold of its grid (#2211).
         /// </summary>
         internal double AreaFloor;
-        /// <summary> the last result was turned over (its volume was negative) </summary>
-        internal bool ResultReversed { get; private set; }
-        /// <summary> set for a part of a surface, whose volume means nothing: as the whole surface was (ResultReversed) </summary>
-        internal bool? ReverseResult;
         /// <summary> sparse mode, for a part of a surface: the search goes on only into coarse cells where this holds (else along the whole connected surface); the vertices of the cells at the rim are not those of the whole </summary>
         internal Func<Vector3i, bool> SearchWithinF;
         bool below_floor(Vector3d a, Vector3d b, Vector3d c) { return BelowFloor(AreaFloor, a, b, c); }
