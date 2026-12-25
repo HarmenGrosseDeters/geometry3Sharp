@@ -50,6 +50,32 @@ namespace geometry3Sharp.Tests
             Assert.True(mesh.IsCompact);
         }
 
+        // the scan of trim reads block by block (2048 entries), 16 at a time where the CPU can: holes beyond the first
+        // block, at both sides of the block ends and in the rest of less than 16
+        [Fact]
+        public void Trim_AcrossBlocks_KeepsTheHolesOfEveryBlock()
+        {
+            var v = new RefCountVector();
+            for (int i = 0; i < 5000; ++i)
+                v.allocate();
+            int[] holes = { 3, 2047, 2048, 2053, 4095, 4096, 4101, 4597 };
+            foreach (int h in holes)
+                v.decrement(h);
+            v.decrement(4800);      // cut off
+
+            v.trim(4600);
+
+            Assert.Equal(4600, v.max_index);
+            Assert.Equal(4600 - holes.Length, v.count);
+            Assert.False(v.is_dense);
+            foreach (int h in holes)
+                Assert.False(v.isValid(h));
+            for (int i = holes.Length - 1; i >= 0; --i)
+                Assert.Equal(holes[i], v.allocate());
+            Assert.True(v.is_dense);
+            Assert.Equal(4600, v.allocate());
+        }
+
         [Fact]
         public void Trim_OnSparseVector_PreservesValidCountIsDenseAndFreeList()
         {
