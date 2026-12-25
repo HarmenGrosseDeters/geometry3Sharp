@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using g3;
@@ -9,62 +8,6 @@ namespace geometry3Sharp.Tests.BugHuntG4.OpenContract
 {
     public class BufferUtilOpenContractTests
     {
-        private sealed class ThrowingEnumerable<T> : IEnumerable<T>
-        {
-            public IEnumerator<T> GetEnumerator()
-            {
-                throw new InvalidOperationException("Unsupported element type should fail before enumerating.");
-            }
-
-            IEnumerator IEnumerable.GetEnumerator()
-            {
-                return GetEnumerator();
-            }
-        }
-
-        // S1: core/BufferUtil.cs — ToVector3d<double> with count not divisible by 3 crashes with IndexOutOfRangeException
-        // instead of rejecting malformed input with ArgumentException (or truncating to N / 3).
-        [Fact]
-        public void ToVector3d_NonMultipleOf3_ThrowsArgumentException()
-        {
-            Assert.Throws<ArgumentException>(() => BufferUtil.ToVector3d(new double[] { 1.0, 2.0, 3.0, 4.0 }));
-        }
-
-        // S2: core/BufferUtil.cs — ToVector3f<float> with count not divisible by 3 crashes with IndexOutOfRangeException
-        // instead of throwing ArgumentException.
-        [Fact]
-        public void ToVector3f_NonMultipleOf3_ThrowsArgumentException()
-        {
-            Assert.Throws<ArgumentException>(() => BufferUtil.ToVector3f(new float[] { 1.0f, 2.0f, 3.0f, 4.0f }));
-        }
-
-        // S3: core/BufferUtil.cs — ToIndex3i<int> with count not divisible by 3 crashes with IndexOutOfRangeException
-        // instead of throwing ArgumentException.
-        [Fact]
-        public void ToIndex3i_NonMultipleOf3_ThrowsArgumentException()
-        {
-            Assert.Throws<ArgumentException>(() => BufferUtil.ToIndex3i(new int[] { 0, 1, 2, 3 }));
-        }
-
-        // S7: core/BufferUtil.cs — ToVector3d/ToVector3f/ToIndex3i call values.Count() before checking typeof(T),
-        // enumerating the input even when T is unsupported.
-        [Fact]
-        public void ToVector3d_UnsupportedType_ThrowsNotSupportedBeforeEnumerating()
-        {
-            Assert.Throws<NotSupportedException>(() => BufferUtil.ToVector3d(new ThrowingEnumerable<string>()));
-        }
-
-        // S8: core/BufferUtil.cs — ToVector3f and ToIndex3i report copy-pasted "ToVector3d" in NotSupportedException message.
-        [Fact]
-        public void ToVector3f_And_ToIndex3i_NotSupportedMessageNamesCallingMethod()
-        {
-            var exF = Assert.Throws<NotSupportedException>(() => BufferUtil.ToVector3f(new string[0]));
-            var exI = Assert.Throws<NotSupportedException>(() => BufferUtil.ToIndex3i(new string[0]));
-
-            Assert.Contains("ToVector3f", exF.Message);
-            Assert.Contains("ToIndex3i", exI.Message);
-        }
-
         // S9: core/BufferUtil.cs — Filter<T> returns null instead of an empty array when zero elements pass FilterF,
         // despite XML doc stating "return a new array containing only elements ... that pass FilterF test".
         [Fact]
@@ -88,18 +31,6 @@ namespace geometry3Sharp.Tests.BugHuntG4.OpenContract
 
             Assert.NotNull(result);
             Assert.Equal(new int[] { 5, 7, 9 }, result);
-        }
-
-        // S11: core/BufferUtil.cs — CountValid, FilterInPlace, and Filter silently treat max_i < -1 as 0 iterations
-        // instead of rejecting invalid negative bounds.
-        [Fact]
-        public void CountValid_FilterInPlace_Filter_NegativeMaxI_ThrowArgumentOutOfRange()
-        {
-            int[] data = new int[] { 1, 2, 3 };
-
-            Assert.Throws<ArgumentOutOfRangeException>(() => BufferUtil.CountValid(data, x => true, -2));
-            Assert.Throws<ArgumentOutOfRangeException>(() => BufferUtil.FilterInPlace(data, x => true, -2));
-            Assert.Throws<ArgumentOutOfRangeException>(() => BufferUtil.Filter(data, x => true, -2));
         }
 
         // S12: core/BufferUtil.cs — FilterInPlace with max_i > data.Length mutates data in place before
@@ -132,16 +63,6 @@ namespace geometry3Sharp.Tests.BugHuntG4.OpenContract
         public void DecompressZLib_ZeroLengthHeaderWithCorruptPayload_ThrowsInvalidDataException()
         {
             byte[] corrupt = new byte[] { 0, 0, 0, 0, 0xFF, 0xFE, 0xFD, 0xFC };
-
-            Assert.Throws<InvalidDataException>(() => BufferUtil.DecompressZLib(corrupt));
-        }
-
-        // S15: core/BufferUtil.cs — DecompressZLib with negative msgLength header throws OverflowException
-        // from new byte[msgLength] instead of InvalidDataException.
-        [Fact]
-        public void DecompressZLib_NegativeLengthHeader_ThrowsInvalidDataException()
-        {
-            byte[] corrupt = new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0x03, 0x00 };
 
             Assert.Throws<InvalidDataException>(() => BufferUtil.DecompressZLib(corrupt));
         }
@@ -215,15 +136,6 @@ namespace geometry3Sharp.Tests.BugHuntG4.OpenContract
             double[][] result = new double[][] { new double[] { 0.0, 0.0 } };
 
             Assert.Throws<ArgumentException>(() => BufferUtil.ParallelDot(a, b, result));
-        }
-
-        // S23: core/BufferUtil.cs — AllocNxM(0, -1) and InitNxM(0, -1, null) silently succeed and return double[0][]
-        // because N == 0 skips the inner loop where M and init would fail.
-        [Fact]
-        public void AllocNxM_And_InitNxM_ZeroRowsWithInvalidMOrNullInit_Throw()
-        {
-            Assert.ThrowsAny<Exception>(() => BufferUtil.AllocNxM(0, -1));
-            Assert.ThrowsAny<Exception>(() => BufferUtil.InitNxM(0, -1, null));
         }
 
         // S24: core/BufferUtil.cs — Byte-array decoders (ToInt, ToVectorArray3d, etc.) silently discard

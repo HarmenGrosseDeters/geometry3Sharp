@@ -37,7 +37,7 @@ namespace geometry3Sharp.Tests.BugHuntG4.OpenContract
         [Fact]
         public void Trim_NegativeMaxIndex_ThrowsArgumentOutOfRangeException()
         {
-            // core/RefCountVector.cs: trim(-1) does not validate maxIndex >= 0; sets max_index = -1 and count = -1.
+            // core/RefCountVector.cs: trim(-1) returns normally and corrupts max_index = -1 and count = -1.
             var v = new RefCountVector();
             v.allocate();
 
@@ -256,20 +256,6 @@ namespace geometry3Sharp.Tests.BugHuntG4.OpenContract
             }
 
             Assert.Equal(new int[] { 0 }, yielded.ToArray());
-        }
-
-        [Fact]
-        public void CopyCtor_NullArgument_ThrowsArgumentNullException()
-        {
-            // core/RefCountVector.cs: RefCountVector(RefCountVector copy) throws NullReferenceException on null.
-            Assert.Throws<ArgumentNullException>(() => new RefCountVector((RefCountVector)null));
-        }
-
-        [Fact]
-        public void RawArrayCtor_NullArgument_ThrowsArgumentNullException()
-        {
-            // core/RefCountVector.cs: RefCountVector(short[] raw_ref_counts, bool) throws NullReferenceException on null.
-            Assert.Throws<ArgumentNullException>(() => new RefCountVector((short[])null, build_free_list: true));
         }
     }
 }

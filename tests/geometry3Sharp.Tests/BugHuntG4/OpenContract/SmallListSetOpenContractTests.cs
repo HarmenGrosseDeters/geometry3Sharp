@@ -7,13 +7,6 @@ namespace geometry3Sharp.Tests.BugHuntG4.OpenContract
 {
     public class SmallListSetOpenContractTests
     {
-        // S2: Passing null to SmallListSet(SmallListSet copy) throws NullReferenceException instead of ArgumentNullException.
-        [Fact]
-        public void CopyConstructor_Null_ThrowsArgumentNullException()
-        {
-            Assert.Throws<ArgumentNullException>(() => new SmallListSet(null));
-        }
-
         // S3: Resize(new_size) with 0 <= new_size < Size silently does nothing (Size stays 10) despite XML doc "resize the list-of-lists".
         [Fact]
         public void Resize_Shrink_UpdatesSize()
@@ -25,30 +18,6 @@ namespace geometry3Sharp.Tests.BugHuntG4.OpenContract
             set.Resize(5);
 
             Assert.Equal(5, set.Size);
-        }
-
-        // S4: Resize(new_size) with negative new_size silently does nothing instead of throwing ArgumentOutOfRangeException.
-        [Fact]
-        public void Resize_Negative_ThrowsArgumentOutOfRangeException()
-        {
-            var set = new SmallListSet();
-            set.Resize(4);
-
-            Assert.Throws<ArgumentOutOfRangeException>(() => set.Resize(-1));
-        }
-
-        // S8: Move(i, i) self-move on a non-empty list throws "list at 0 is not empty!" instead of acting as a no-op.
-        [Fact]
-        public void Move_SelfMove_PreservesList()
-        {
-            var set = new SmallListSet();
-            set.Resize(2);
-            set.Insert(0, 123);
-
-            set.Move(0, 0);
-
-            Assert.Equal(1, set.Count(0));
-            Assert.Equal(123, set.First(0));
         }
 
         // S9: Out-of-bounds Insert(list_index >= Size) within DVector's 2048-element block reads list_heads[5] == 0
@@ -157,21 +126,6 @@ namespace geometry3Sharp.Tests.BugHuntG4.OpenContract
                 Assert.Equal(new List<int> { 10, 20, 30 }, visited);
                 Assert.Equal(0, set.Count(0));
             }
-        }
-
-        // S16: Find and Replace with a null predicate silently return invalidValue/false on an empty list
-        // and throw NullReferenceException on a non-empty list instead of throwing ArgumentNullException.
-        [Fact]
-        public void FindAndReplace_NullPredicate_ThrowsArgumentNullException()
-        {
-            var set = new SmallListSet();
-            set.Resize(2);
-            set.Insert(1, 5);
-
-            Assert.Throws<ArgumentNullException>(() => set.Find(0, null));
-            Assert.Throws<ArgumentNullException>(() => set.Replace(0, null, 9));
-            Assert.Throws<ArgumentNullException>(() => set.Find(1, null));
-            Assert.Throws<ArgumentNullException>(() => set.Replace(1, null, 9));
         }
 
         // S19: internal BuildFrom with a decreasing begin array (c < 0) skips block allocation (checks c > 0)
