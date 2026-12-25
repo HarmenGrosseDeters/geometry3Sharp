@@ -48,10 +48,10 @@ namespace g3
             }
         }
 
-        // the unit of a proposal is a point, all vertices of one position and one exact point,
-        // and one at an open edge or between two fans may move too. An edge of more than two triangles is stored as several open edges, whose copies
-        // stay together this way. samplePoints: this stage runs, not the joint sample of single vertices. sampleUnit: the smallest vertex of the point of a moved vertex
+        // this stage runs, not the joint sample of single vertices: the unit of a proposal is a point, that is all vertices of one position and one exact point, and
+        // one at an open edge or between two fans may move too. An edge of more than two triangles is stored as several open edges, whose copies stay together this way
         bool samplePoints;
+        // of a moved vertex the smallest vertex of its point
         readonly Dictionary<int, int> sampleUnit = new Dictionary<int, int>();
         readonly List<int> sampleCopies = new List<int>();
 
