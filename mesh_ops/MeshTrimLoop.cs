@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 
 namespace g3
 {
@@ -20,10 +21,15 @@ namespace g3
     /// for trim loop, instead of solving this problem for them?
     /// (But basically there is no way around having a full mesh copy...)
     /// 
+    /// The mesh can have several parts and open borders: parts that the curve does not touch, and borders away from the
+    /// curve, are kept. Trim() returns false if the cut would run into an open border.
+    /// 
+    /// The curve should be at least about twice as wide as the triangles around it are long. The triangles it crosses are
+    /// removed and the border left by them is pulled onto the curve: for a smaller curve, triangles there can fold over.
+    /// Refine the mesh there first, or insert the curve as edges (MeshInsertProjectedPolygon).
     /// 
     /// TODO:
     /// - output boundary EdgeLoop that has been aligned w/ trim curve
-    /// - handle cases where input mesh has open borders
     /// </summary>
     public class MeshTrimLoop
 	{
@@ -32,15 +38,17 @@ namespace g3
         public DCurve3 TrimLine;
 
         public int RemeshBorderRings = 2;
-        public double SmoothingAlpha = 1.0;     // valid range is [0,1]
+        public double SmoothingAlpha = 1.0;     // valid range is [0,1]; the border is moved onto the curve for any value
         public double TargetEdgeLength = 0;     // if 0, will use average border edge length
         public int RemeshRounds = 20;
 
         int seed_tri = -1;
-        Vector3d seed_pt = Vector3d.MaxValue;
+        Vector3d? seed_pt = null;
+        bool trimmed = false;
 
         /// <summary>
-        /// Remove the region of mesh enclosed by the closed curve trimline. tSeedTID is a triangle inside that region.
+        /// Remove the region of mesh enclosed by the closed curve trimline. tSeedTID is a triangle inside that region
+        /// (if the curve crosses it: a triangle whose centroid is inside).
         /// If provided, spatial must be built on a separate copy of the input mesh (it is used for reprojection).
         /// </summary>
         public MeshTrimLoop(DMesh3 mesh, DCurve3 trimline, int tSeedTID, DMeshAABBTree3 spatial = null)
@@ -80,78 +88,45 @@ namespace g3
 
         /// <summary>
         /// Remove the triangles enclosed by <see cref="TrimLine"/> and remesh the resulting boundary loop to conform to it.
-        /// On closed, bowtie-free single-component meshes whose cut forms a single simple loop, a read-only pass verifies the
-        /// cut and extracts the loop before modifying <see cref="Mesh"/> (no copy). On open or more complex inputs, the cut
-        /// runs twice (first on a copy to confirm a single valid boundary loop, then on <see cref="Mesh"/>) so failed calls
-        /// leave <see cref="Mesh"/> unchanged.
+        /// The cut is checked before <see cref="Mesh"/> is modified: if its border is not a single simple loop, or touches
+        /// an open border of the mesh, the result is false and <see cref="Mesh"/> is unchanged; the same holds
+        /// for a seed exactly on the curve. An open curve is closed from its last point to the first. The enclosed region is
+        /// gone after a successful call, so a further call on the same object returns false.
         /// </summary>
 		public virtual bool Trim()
 		{
+            if (trimmed || TrimLine.VertexCount == 0)
+                return false;
+
+            DCurve3 curve = TrimLine;
+            if (curve.Closed == false)
+                curve = new DCurve3(TrimLine) { Closed = true };
+
             if ( Spatial == null ) {
                 Spatial = new DMeshAABBTree3(new DMesh3(Mesh, false, MeshComponents.None));
                 Spatial.Build();
             }
 
-            if ( seed_tri == -1 ) {
-                seed_tri = Spatial.FindNearestTriangle(seed_pt);
-            }
-
-            MeshFacesFromLoop loop = new MeshFacesFromLoop(Mesh, TrimLine, Spatial, seed_tri);
+            int seed = seed_pt.HasValue ? Spatial.FindNearestTriangle(seed_pt.Value) : seed_tri;
+            MeshFacesFromLoop loop = new MeshFacesFromLoop(Mesh, curve, Spatial, seed, seed_pt);
+            if (loop.SeedHasSide == false)
+                return false;
 
             MeshFaceSelection selection = loop.ToSelection();
             selection.LocalOptimize(true, true);
 
-            if (selection.Count >= Mesh.TriangleCount)
-                return false;
-
             int[] loopVerts;
             int[] loopEdges;
-            if (try_verify_single_trim_loop_readonly(selection, out loopVerts, out loopEdges)) {
-                MeshEditor editor = new MeshEditor(Mesh);
-                editor.RemoveTriangles(selection, true);
-            } else {
-                if (can_extract_single_trim_loop(selection) == false)
-                    return false;
+            if (extend_to_single_trim_loop(selection, out loopVerts, out loopEdges) == false)
+                return false;
 
-                MeshEditor editor = new MeshEditor(Mesh);
-                editor.RemoveTriangles(selection, true);
-
-                MeshConnectedComponents components = new MeshConnectedComponents(Mesh);
-                components.FindConnectedT();
-                if ( components.Count > 1 ) {
-                    int keep = components.LargestByCount;
-                    for ( int i = 0; i < components.Count; ++i ) {
-                        if ( i != keep )
-                            editor.RemoveTriangles(components[i].Indices, true);
-                    }
-                }
-                editor.RemoveAllBowtieVertices(true);
-
-                MeshBoundaryLoops loops = new MeshBoundaryLoops(Mesh);
-                bool loopsOK = false;
-                try {
-                    loopsOK = loops.Compute();
-                } catch (Exception) {
-                    return false;
-                }
-                if (!loopsOK)
-                    return false;
-
-                // [TODO] to support trimming mesh w/ existing holes, we need to figure out which
-                // loop we created in RemoveTriangles above!
-                if (loops.Count != 1)
-                    return false;
-
-                loopVerts = loops[0].Vertices;
-                loopEdges = loops[0].Edges;
-            }
+            MeshEditor editor = new MeshEditor(Mesh);
+            editor.RemoveTriangles(selection, true);
+            trimmed = true;
 
             MeshFaceSelection borderTris = new MeshFaceSelection(Mesh);
             borderTris.SelectVertexOneRings(loopVerts);
             borderTris.ExpandToOneRingNeighbours(RemeshBorderRings);
-
-            RegionRemesher remesh = new RegionRemesher(Mesh, borderTris.ToArray()) { MinTriangleQuality = 0 };
-            remesh.Region.MapVerticesToSubmesh(loopVerts);
 
             double target_len = TargetEdgeLength;
             if (target_len <= 0) {
@@ -160,13 +135,58 @@ namespace g3
                 target_len = avge;
             }
 
+            // Sharp edges keep their place. Where that folds triangles or leaves some without area (on a rough surface, whose
+            // bumps count as sharp edges, or where the curve runs close beside an edge), the border is remeshed without it.
+            int[] region = borderTris.ToArray();
+            RegionRemesher remesh = remesh_border(region, loopVerts, curve, target_len, true, out bool holdsEdges);
+            if (holdsEdges) {
+                (int flat, int bad) = count_bad_triangles(remesh.Region.SubMesh);
+                if (bad > 0) {
+                    RegionRemesher free = remesh_border(region, loopVerts, curve, target_len, false, out _);
+                    (int freeFlat, int freeBad) = count_bad_triangles(free.Region.SubMesh);
+                    if (freeFlat < flat || (freeFlat == flat && freeBad < bad))
+                        remesh = free;
+                }
+            }
+
+            remesh.BackPropropagate();
+
+            // [TODO] output loop somehow...use MeshConstraints.FindConstrainedEdgesBySetID(3)...
+
+            return true;
+
+        } // Trim()
+
+        // Remesh these triangles, in a copy, so that the loop comes to lie on the curve. holdsEdges: some sharp edges, apart
+        // from the borders of the copy, were held in place
+        RegionRemesher remesh_border(int[] region, int[] loopVerts, DCurve3 curve, double target_len, bool keepSharpEdges, out bool holdsEdges)
+        {
+            RegionRemesher remesh = new RegionRemesher(Mesh, region) { MinTriangleQuality = 0 };
+            loopVerts = (int[])loopVerts.Clone();
+            remesh.Region.MapVerticesToSubmesh(loopVerts);
+
             MeshProjectionTarget meshTarget = new MeshProjectionTarget(Spatial.Mesh, Spatial);
             remesh.SetProjectionTarget(meshTarget);
             remesh.SetTargetEdgeLength(target_len);
-            remesh.SmoothSpeedT = SmoothingAlpha;
+            // The smoothing pass is also what moves the border onto the curve, and the remesher skips it at 0: a weight that
+            // moves the other vertices by less than their rounding error stands for 0.
+            remesh.SmoothSpeedT = (SmoothingAlpha == 0) ? 1e-20 : SmoothingAlpha;
 
-            DCurveProjectionTarget curveTarget = new DCurveProjectionTarget(TrimLine);
+            DCurveProjectionTarget curveTarget = new DCurveProjectionTarget(curve);
             SequentialProjectionTarget multiTarget = new SequentialProjectionTarget(curveTarget, meshTarget);
+
+            // The edges to the rest of the mesh and open borders keep their place too. Only the new border moves (constrained
+            // last: it overrides the others).
+            if (keepSharpEdges)
+                MeshConstraintUtil.PreserveBoundaryAndFeatures(remesh);
+            else
+                remesh.SetExternalConstraints(new MeshConstraints());
+            holdsEdges = remesh.Region.SubMesh.EdgeIndices().Any(eid => remesh.Constraints.HasEdgeConstraint(eid) && !remesh.Region.SubMesh.IsBoundaryEdge(eid));
+            MeshConstraintUtil.FixSubmeshBoundaryEdges(remesh.Constraints, remesh.Region);
+            foreach (int eid in remesh.Region.BaseBoundaryE) {
+                Index2i ev = remesh.Region.MapVerticesToSubmesh(Mesh.GetEdgeV(eid));
+                MeshConstraintUtil.FixEdges(remesh.Constraints, remesh.Region.SubMesh, new[] { remesh.Region.SubMesh.FindEdge(ev.a, ev.b) });
+            }
 
             int set_id = 3;
             MeshConstraintUtil.ConstrainVtxLoopTo(remesh, loopVerts, multiTarget, set_id);
@@ -174,39 +194,160 @@ namespace g3
             for (int i = 0; i < RemeshRounds; ++i) {
                 remesh.BasicRemeshPass();
             }
+            return remesh;
+        }
 
-            remesh.BackPropropagate();
+        // flat: the triangles without area up to rounding; bad: these, the thin ones, and those that are turned against the
+        // input surface
+        (int flat, int bad) count_bad_triangles(DMesh3 mesh)
+        {
+            int flat = 0, bad = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                Vector3d normal = (b - a).Cross(c - a);
+                double quality = 2 * Math.Sqrt(3) * normal.Length / (a.DistanceSquared(b) + b.DistanceSquared(c) + c.DistanceSquared(a));   // 1: equilateral
+                if (!(quality > 0.05) || normal.Dot(Spatial.Mesh.GetTriNormal(Spatial.FindNearestTriangle((a + b + c) / 3))) < 0)
+                    ++bad;
+                if (!(quality > 1e-6))
+                    ++flat;
+            }
+            return (flat, bad);
+        }
 
-            // [TODO] output loop somehow...use MeshConstraints.FindConstrainedEdgesBySetID(set_id)...
-
-            return true;
-
-        } // Trim()
-
-        internal bool try_verify_single_trim_loop_readonly(MeshFaceSelection selection, out int[] loopVerts, out int[] loopEdges)
+        /// <summary>
+        /// Extend the selection (the triangles to remove) until the rest of the mesh borders on it in one simple loop: islands
+        /// that the cut leaves in the part it cuts, and the triangles around a vertex that it would leave as a bowtie, are
+        /// added. Returns false if that does not give one loop, or if the loop touches an open border of the mesh.
+        /// loopVerts / loopEdges run along the loop, in the direction of the triangles that are kept. Mesh is only read.
+        /// </summary>
+        internal bool extend_to_single_trim_loop(MeshFaceSelection selection, out int[] loopVerts, out int[] loopEdges)
         {
             loopVerts = null;
             loopEdges = null;
 
-            int selCount = selection.Count;
-            int triCount = Mesh.TriangleCount;
-            if (selCount <= 0 || selCount >= triCount)
-                return false;
-            if (Mesh.IsClosed() == false)
-                return false;
-            foreach (int vid in Mesh.VertexIndices()) {
-                if (Mesh.IsBowtieVertex(vid))
-                    return false;
-            }
-
-            int maxTid = Mesh.MaxTriangleID;
-            bool[] inSelection = new bool[maxTid];
+            bool[] selected = new bool[Mesh.MaxTriangleID];
             foreach (int tid in selection)
-                inSelection[tid] = true;
+                selected[tid] = true;
+
+            bool extended;
+            do {
+                List<int> keptAtCut = find_kept_triangles_at_cut(selection, selected);
+                extended = add_islands(selection, selected, keptAtCut);
+                if (extended == false && add_bowties(selection, selected, keptAtCut, out extended) == false)
+                    return false;
+            } while (extended);
+
+            return find_single_loop(selection, selected, out loopVerts, out loopEdges);
+        }
+
+        // the triangles that are kept and share an edge with a selected one, in increasing order
+        List<int> find_kept_triangles_at_cut(MeshFaceSelection selection, bool[] selected)
+        {
+            HashSet<int> kept = new HashSet<int>();
+            foreach (int tid in selection) {
+                Index3i nbrs = Mesh.GetTriNeighbourTris(tid);
+                for (int j = 0; j < 3; ++j) {
+                    if (nbrs[j] != DMesh3.InvalidID && selected[nbrs[j]] == false)
+                        kept.Add(nbrs[j]);
+                }
+            }
+            List<int> result = new List<int>(kept);
+            result.Sort();
+            return result;
+        }
+
+        // Of the pieces that the cut leaves (connected along edges), keep the one with the most triangles. Parts of the mesh
+        // without a cut are none of them.
+        bool add_islands(MeshFaceSelection selection, bool[] selected, List<int> keptAtCut)
+        {
+            bool[] visited = new bool[Mesh.MaxTriangleID];
+            List<List<int>> pieces = new List<List<int>>();
+            int largest = -1;
+            foreach (int start in keptAtCut) {
+                if (visited[start])
+                    continue;
+                List<int> piece = new List<int>() { start };
+                visited[start] = true;
+                for (int i = 0; i < piece.Count; ++i) {
+                    Index3i nbrs = Mesh.GetTriNeighbourTris(piece[i]);
+                    for (int j = 0; j < 3; ++j) {
+                        int nbr = nbrs[j];
+                        if (nbr == DMesh3.InvalidID || visited[nbr] || selected[nbr])
+                            continue;
+                        visited[nbr] = true;
+                        piece.Add(nbr);
+                    }
+                }
+                if (largest == -1 || piece.Count > pieces[largest].Count)
+                    largest = pieces.Count;
+                pieces.Add(piece);
+            }
+            for (int i = 0; i < pieces.Count; ++i) {
+                if (i != largest)
+                    select(selection, selected, pieces[i]);
+            }
+            return pieces.Count > 1;
+        }
+
+        // Around a vertex of the cut, the kept triangles must form one fan, whose two outer edges are edges of the cut. If
+        // they form several, all are added to the selection. False if an outer edge is an open border of the mesh.
+        bool add_bowties(MeshFaceSelection selection, bool[] selected, List<int> keptAtCut, out bool extended)
+        {
+            extended = false;
+            HashSet<int> done = new HashSet<int>();
+            List<int> bowties = new List<int>();
+            foreach (int tid in keptAtCut) {
+                Index3i te = Mesh.GetTriEdges(tid);
+                for (int j = 0; j < 3; ++j) {
+                    Index2i et = Mesh.GetEdgeT(te[j]);
+                    int other = (et.a == tid) ? et.b : et.a;
+                    if (other == DMesh3.InvalidID || selected[other] == false)
+                        continue;
+                    Index2i ev = Mesh.GetEdgeV(te[j]);
+                    for (int k = 0; k < 2; ++k) {
+                        if (done.Add(ev[k]) == false)
+                            continue;
+                        int outer = 0;
+                        foreach (int eid in Mesh.VtxEdgesItr(ev[k])) {
+                            Index2i t = Mesh.GetEdgeT(eid);
+                            bool keptA = selected[t.a] == false;
+                            if (t.b == DMesh3.InvalidID) {
+                                if (keptA)
+                                    return false;
+                            } else if (keptA != (selected[t.b] == false)) {
+                                outer++;
+                            }
+                        }
+                        if (outer != 2)
+                            bowties.Add(ev[k]);
+                    }
+                }
+            }
+            foreach (int vid in bowties)
+                select(selection, selected, Mesh.VtxTrianglesItr(vid));
+            extended = bowties.Count > 0;
+            return true;
+        }
+
+        static void select(MeshFaceSelection selection, bool[] selected, IEnumerable<int> triangles)
+        {
+            foreach (int tid in triangles) {
+                if (selected[tid])
+                    continue;
+                selected[tid] = true;
+                selection.Select(tid);
+            }
+        }
+
+        // the edges between selected and kept triangles as one loop, starting at the edge with the smallest id
+        bool find_single_loop(MeshFaceSelection selection, bool[] selected, out int[] loopVerts, out int[] loopEdges)
+        {
+            loopVerts = null;
+            loopEdges = null;
 
             Dictionary<int, int> nextV = new Dictionary<int, int>();
             Dictionary<int, int> nextE = new Dictionary<int, int>();
-            int seedKeptTri = DMesh3.InvalidID;
             int minFrontierEid = int.MaxValue;
             int startV = DMesh3.InvalidID;
             int frontierEdges = 0;
@@ -217,11 +358,8 @@ namespace g3
                     int eid = te[j];
                     Index2i et = Mesh.GetEdgeT(eid);
                     int other = (et.a == tid) ? et.b : et.a;
-                    if (other == DMesh3.InvalidID || inSelection[other])
+                    if (other == DMesh3.InvalidID || selected[other])
                         continue;
-
-                    if (seedKeptTri == DMesh3.InvalidID)
-                        seedKeptTri = other;
 
                     Index2i ev = Mesh.GetEdgeV(eid);
                     Index3i ot = Mesh.GetTriangle(other);
@@ -262,66 +400,9 @@ namespace g3
             if (cur != startV || steps != frontierEdges)
                 return false;
 
-            int keptCount = triCount - selCount;
-            bool[] visited = new bool[maxTid];
-            int[] stack = new int[keptCount];
-            int top = 0;
-            visited[seedKeptTri] = true;
-            stack[top++] = seedKeptTri;
-            int visitedCount = 1;
-            while (top > 0) {
-                int t = stack[--top];
-                Index3i nbrs = Mesh.GetTriNeighbourTris(t);
-                int a = nbrs.a, b = nbrs.b, c = nbrs.c;
-                if (a != DMesh3.InvalidID && !visited[a] && !inSelection[a]) {
-                    visited[a] = true;
-                    stack[top++] = a;
-                    visitedCount++;
-                }
-                if (b != DMesh3.InvalidID && !visited[b] && !inSelection[b]) {
-                    visited[b] = true;
-                    stack[top++] = b;
-                    visitedCount++;
-                }
-                if (c != DMesh3.InvalidID && !visited[c] && !inSelection[c]) {
-                    visited[c] = true;
-                    stack[top++] = c;
-                    visitedCount++;
-                }
-            }
-            if (visitedCount != keptCount)
-                return false;
-
             loopVerts = verts;
             loopEdges = edges;
             return true;
-        }
-
-        bool can_extract_single_trim_loop(MeshFaceSelection selection)
-        {
-            DMesh3 probe = new DMesh3(Mesh, false, MeshComponents.None);
-            MeshEditor probeEditor = new MeshEditor(probe);
-            probeEditor.RemoveTriangles(selection, true);
-
-            MeshConnectedComponents probeComponents = new MeshConnectedComponents(probe);
-            probeComponents.FindConnectedT();
-            if (probeComponents.Count > 1) {
-                int keep = probeComponents.LargestByCount;
-                for (int i = 0; i < probeComponents.Count; ++i) {
-                    if (i != keep)
-                        probeEditor.RemoveTriangles(probeComponents[i].Indices, true);
-                }
-            }
-            probeEditor.RemoveAllBowtieVertices(true);
-
-            MeshBoundaryLoops probeLoops = new MeshBoundaryLoops(probe);
-            bool probeOK = false;
-            try {
-                probeOK = probeLoops.Compute();
-            } catch (Exception) {
-                return false;
-            }
-            return probeOK && probeLoops.Count == 1;
         }
 	}
 }
