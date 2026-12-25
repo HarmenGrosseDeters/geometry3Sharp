@@ -11,6 +11,12 @@ namespace gs
         /// <summary> run branch only: receives the census lines </summary>
         public static Action<string> FlatSink;
 
+        static void TetMeshQualityResult(TetMesh3 r, double slide, double envelope, System.Diagnostics.Stopwatch watch, ref string line)
+        {
+            var q = TetMeshQuality.Measure(r);
+            line += $";slide{slide} env{envelope}:{q.MinDihedralBelow5} min {q.MinDihedral.Worst.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)} tets {r.Tets.Count} {watch.Elapsed.TotalSeconds:F0}s{(TetMeshQuality.NotValidReason(r) == null ? "" : " INVALID")}";
+        }
+
         static double Wedge(Vector3d p, Vector3d q, Vector3d r, Vector3d s)     // interior angle at edge pq between the faces (p,q,r) and (q,p,s), outward
         {
             Vector3d n1 = (q - p).Cross(r - p), n2 = (p - q).Cross(s - q);
@@ -82,12 +88,20 @@ namespace gs
                 FlatSink($"FLAT;{cls};{F(q)};{nv};{nf};{sheets};{F(outWedge)};{F(inWedge)};{F(R / d)};{count("Eb")};{count("B:budget")};{count("B:refused_input")};{count("B:refused_self")};{count("B:not_better") + count("B:no_gradient")};{count("B+") + count("E+") + count("F+") + count("S+")};{F(oc.x)};{F(oc.y)};{F(oc.z)};{F(R0)};{why.Split(' ')[1]}");
             }
             FlatSink($"FLATCHECK;{line};{imp.DiagnosticLines.Count}");
-            // what more of the same, or more room, would leave
-            TetMesh3 again = inner.FinishOnEnvelope(tets);
-            double keep = inner.EnvelopeDistance; inner.EnvelopeDistance = 4 * keep;
-            TetMesh3 wide = inner.FinishOnEnvelope(tets);
-            inner.EnvelopeDistance = keep;
-            FlatSink($"FLATMORE;{TetMeshQuality.Measure(tets).MinDihedralBelow5};{TetMeshQuality.Measure(again).MinDihedralBelow5};{TetMeshQuality.Measure(wide).MinDihedralBelow5}");
+            // what more of the same, or more room, would leave. The envelope check bounds the surface in every case but "tolerance x4"
+            TetMeshImprover run(TetMesh3 from, double slide, double envelope)
+            {
+                double keep = inner.EnvelopeDistance; inner.EnvelopeDistance = envelope * keep;
+                var r = inner.KeepSurfaceImprover(from); r.StopAtFirstPercentile = 0; r.StallStopAtTarget = 0; r.StallStopPasses = 3;
+                r.BoundarySlideLimit = slide * keep;
+                r.Run(); inner.EnvelopeDistance = keep; return r;
+            }
+            var line2 = $"FLATMORE;{TetMeshQuality.Measure(tets).MinDihedralBelow5}";
+            foreach (var (slide, envelope) in new[] { (1.0, 1.0), (16.0, 1.0), (128.0, 1.0), (1.0, 4.0), (4.0, 4.0) }) {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                TetMeshQualityResult(run(tets, slide, envelope).Result(), slide, envelope, watch, ref line2);
+            }
+            FlatSink(line2);
         }
     }
 }

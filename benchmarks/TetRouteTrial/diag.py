@@ -30,7 +30,7 @@ def main():
     # canaries: without the finishing run the cylinder has flat tets, one per FLAT line, and more running removes them; the fin has a sharp edge of 2.25 degrees
     c = run(["dotnet", dll["census"], "cyl0", "cyl0"], 900, work) or ""; f = run(["dotnet", dll["census"], "fin", "fin"], 900, work) or ""
     for l in (c + f).splitlines(): say("canary;" + l)
-    if "FLATCHECK;2;2" not in c or "FLATMORE;2;0;0" not in c or "SHARP;1;2.2508" not in f: say("# INVALID RUN: a canary is wrong"); sys.exit(1)
+    if "FLATCHECK;2;2" not in c or "slide1 env1:0 " not in c or "SHARP;1;2.2508" not in f: say("# INVALID RUN: a canary is wrong"); sys.exit(1)
     for i in [x for x in a.ids.split(",") if x]:
         src = os.path.join(work, i + ".stl")
         for k in range(6):

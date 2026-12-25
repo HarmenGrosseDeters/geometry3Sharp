@@ -79,6 +79,9 @@ namespace gs
             return b.MinDihedral.Worst1Percent >= percentileDegrees && b.MinDihedral.Worst >= a.MinDihedral.Worst && b.MinDihedralBelow5 <= a.MinDihedralBelow5;
         }
 
+        /// <summary> run branch only: the shares of the tolerance the two simplification steps may use </summary>
+        public static double ReducerShare = 0.8, RemeshShare = 1;
+
         // false with Status Cancelled, or with SurfaceToleranceRefusal
         bool ComputeWithinTolerance()
         {
@@ -123,10 +126,10 @@ namespace gs
 
             var s = new DMesh3(m, true);
             // (EdgeFlipTolerance: the normal of a needle says nothing, and the check on it would keep edges far shorter than the tolerance; crossings are checked)
-            new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = 0.8 * d, MaxDeviationTwoSided = true, PreventSelfIntersections = true, Progress = new ProgressCancel(CancelF) }.ReduceToTriangleCount(4);
+            new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = ReducerShare * d, MaxDeviationTwoSided = true, PreventSelfIntersections = true, Progress = new ProgressCancel(CancelF) }.ReduceToTriangleCount(4);
             if (CancelF()) return cancelled();
             s = new DMesh3(s, true);
-            new RemeshQualityPass(s, m) { MaxDeviation = d, TwoSided = true, CancelF = CancelF }.Compute();
+            new RemeshQualityPass(s, m) { MaxDeviation = RemeshShare * d, TwoSided = true, CancelF = CancelF }.Compute();
             if (CancelF()) return cancelled();
             s = new DMesh3(s, true);
             if (s.VertexCount > SurfaceToleranceMaxVertices) return refuse("the simplified input has " + s.VertexCount + " vertices, too many for an exact mesh in a sensible time");
