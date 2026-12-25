@@ -634,3 +634,4 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
 
+- `Remesher`, `Reducer`: two vertices that are not `Fixed` and lie on different targets are no longer merged when their constraints were made without a constructor (`FixedSetID` 0); `AllowCollapseFixedVertsWithSameSetID` now holds for fixed vertices only.

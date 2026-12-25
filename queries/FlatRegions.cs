@@ -10,7 +10,7 @@ namespace g3
     ///
     /// A region is a set of triangles connected over edges, whose corners are all within Tolerance of one plane and whose normals are
     /// within 60 degrees of the plane's normal. Every triangle is in at most one region; regions of fewer than MinTriangles
-    /// triangles are not kept.
+    /// triangles are not kept. A triangle whose corners lie on a line up to rounding is in no region (has_area).
     ///
     /// Why Covers is right (it is point 2 and 4 of patch_bound's comment, for a set found beforehand):
     ///  1. All triangles of a region are positively oriented in the projection to its plane. Let w(y) be the number of them above y. It
@@ -92,7 +92,7 @@ namespace g3
             Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
             Vector3d normal = (b - a).Cross(c - a);
             double len = normal.Length, len1 = (b - a).Length;
-            if (!(len > 0) || !(len < double.MaxValue) || !(len1 > 0))
+            if (!has_area(b - a, c - a, len) || !(len < double.MaxValue))
                 return;
             normal /= len;
             Vector3d x = (b - a) / len1;
@@ -124,14 +124,25 @@ namespace g3
             regions.Add(region);
         }
 
+        // Is the direction of the cross product of the two edges, of length cross, a normal? For corners on a line up to rounding it
+        // is noise: a region's plane taken from it skews the projection, and a triangle without area covers nothing
+        static bool has_area(Vector3d e1, Vector3d e2, double cross)
+        {
+            return cross > MinSine * e1.Length * e2.Length;
+        }
+        const double MinSine = 1.0 / (1L << 32);
+
         bool fits(Region r, int tid)
         {
             Index3i t = mesh.GetTriangle(tid);
             Vector3d a = mesh.GetVertex(t.a) - r.Origin, b = mesh.GetVertex(t.b) - r.Origin, c = mesh.GetVertex(t.c) - r.Origin;
             if (!(Math.Abs(a.Dot(r.Normal)) <= Tolerance && Math.Abs(b.Dot(r.Normal)) <= Tolerance && Math.Abs(c.Dot(r.Normal)) <= Tolerance))
                 return false;
-            Vector3d n = (b - a).Cross(c - a);
-            return n.Dot(r.Normal) > 0.5 * n.Length;
+            // (the edges from the corners as they are: moved to the origin they round at its distance)
+            Vector3d v = mesh.GetVertex(t.a), e1 = mesh.GetVertex(t.b) - v, e2 = mesh.GetVertex(t.c) - v;
+            Vector3d n = e1.Cross(e2);
+            double len = n.Length;
+            return n.Dot(r.Normal) > 0.5 * len && has_area(e1, e2, len);
         }
 
         void finish(Region r, List<int> members, int id)
