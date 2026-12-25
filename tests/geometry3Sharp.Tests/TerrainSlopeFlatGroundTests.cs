@@ -117,7 +117,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(d.Terrain.TriangleCount, d.Composite.TriangleCount);
         }
 
-        // the floor at the toe's height changes nothing of the cut into the wall: the volume of a floor 1e-6 lower, which
+        // the floor at the toe's height changes nothing of the cut into the wall: the volume of a floor 1e-6 higher, which
         // needs no toe band (the two differ by at most 1e-6 over the plan area)
         [Theory]
         [InlineData(TerrainSlopeDesign.Directions.Cut)]
@@ -126,7 +126,7 @@ namespace geometry3Sharp.Tests
         {
             var d = Basin(ToeZ, direction, Similarity.Identity);
             Computes(d);
-            var lower = Basin(ToeZ - 1e-6, TerrainSlopeDesign.Directions.Cut, Similarity.Identity);
+            var lower = Basin(ToeZ + 1e-6, TerrainSlopeDesign.Directions.Cut, Similarity.Identity);
             Computes(lower);
             Assert.Equal(0.0, lower.UsedToeBand);
             Assert.True(lower.CutVolume > 0 || lower.Volume > 0);
@@ -231,11 +231,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(a.CatchLineBandSlack, b.CatchLineBandSlack);
         }
 
-        // the toe starts at the foot of the basin's wall. With the floor at the toe's height or a little below it, the wall
-        // next to the start is reached only at a point, or behind a strip that needs no work: it stays, and is named. With
-        // the floor a little above, it is cut and nothing is named
+        // the toe starts at the foot of the basin's wall. With the floor at the toe's height or above, the floor lies beyond
+        // the slope (which starts λ below the toe) and joins the wall to the toe: the wall is cut, also where the second run
+        // counts the floor's sliver as no work (#3870). With the floor below, nothing joins them: the wall stays, and is named
         [Theory]
-        [InlineData(0.0, true)]
+        [InlineData(0.0, false)]
         [InlineData(-1e-5, true)]
         [InlineData(-1e-3, true)]
         [InlineData(1e-5, false)]
