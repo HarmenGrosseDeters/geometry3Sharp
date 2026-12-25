@@ -63,124 +63,21 @@ jobs:
   compare:
     needs: guard
     if: github.repository == 'harmengrossedeters/geometry3Sharp'
-    runs-on: windows-latest   # GitHub-hosted only, never self-hosted
-    timeout-minutes: 330
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Log the commit under test
-        shell: pwsh
-        env:
-          REF: ${{ inputs.ref }}
-        run: |
-          $sha = (git rev-parse HEAD).Trim()
-          "commit under test: $sha (ref input: $env:REF)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Check the inputs
-        shell: pwsh
+      - name: The path of the repair app on large models, with a profile (measurement only)
+        shell: bash
         env:
-          STRATUM: ${{ inputs.stratum }}
-          ROUNDS: ${{ inputs.rounds }}
-          RUNTIMES: ${{ inputs.runtimes }}
+          IDS: "93842 372090 376253"
         run: |
-          if ($env:STRATUM -notin @('boolean-thingi-tail', 'boolean-thingi')) { throw 'stratum: boolean-thingi-tail or boolean-thingi' }
-          if ($env:ROUNDS -notmatch '^[0-9]+$' -or [int]$env:ROUNDS -lt 1 -or [int]$env:ROUNDS -gt 9) { throw 'rounds: 1 to 9' }
-          foreach ($r in ($env:RUNTIMES -split ',')) { if ($r -notmatch '^(net10\.0|net48|net10\.0-pgo0|net10\.0-ns20)$') { throw "runtime not allowed: $r" } }
-          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors | Format-List
-      - name: Build both runtimes
-        shell: pwsh
-        env:
-          RUNTIMES: ${{ inputs.runtimes }}
-        run: |
-          # the smoke canary also runs the small-wrap and repair tools, so all three are built
-          foreach ($n in 'BooleanComparison', 'SmallInputWrapBenchmark', 'MeshRepairBenchmark') {
-            dotnet build "benchmarks\$n\$n.csproj" -c Release -p:BenchNet48=true -v q -nologo
-            if ($LASTEXITCODE -ne 0) { throw "build of $n failed" }
-          }
-          if ($env:RUNTIMES -split ',' -contains 'net10.0-ns20') {
-            # (arm B of the net48 profile: the net10.0 host with the netstandard2.0 build of the library, its own output folder)
-            dotnet build benchmarks\BooleanComparison\BooleanComparison.csproj -c Release -p:BenchNs20=true -o benchmarks\BooleanComparison\bin\Release\net10.0-ns20 -v q -nologo
-            if ($LASTEXITCODE -ne 0) { throw 'build of BooleanComparison for net10.0-ns20 failed' }
-          }
-      - name: Fetch and export the models
-        shell: pwsh
-        env:
-          STRATUM: ${{ inputs.stratum }}
-        run: |
-          $B = Join-Path $HOME 'bdata'
-          $ids = @('42327', '107554')
-          if ($env:STRATUM -eq 'boolean-thingi') {
-              $ids = (Get-Content benchmarks\BooleanComparison\perf\cases-thingi.txt | ForEach-Object { Split-Path -Leaf $_ }) + $ids
-          }
-          New-Item -ItemType Directory -Force "$B\thingi-src" | Out-Null
-          foreach ($id in ($ids | Select-Object -Unique)) {
-              if ($id -notmatch '^[0-9]+$') { throw 'not a numeric Thingi10K id' }
-              $stl = "$B\thingi-src\$id.stl"
-              if (-not (Test-Path $stl)) { Invoke-WebRequest "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" -OutFile $stl }
-              # (SHA256 of every download: checked against benchmarks\net48-compare\thingi-sha256.txt where the id is pinned there, else logged to be pinned)
-              $hash = (Get-FileHash -Algorithm SHA256 $stl).Hash.ToLowerInvariant()
-              if ((Get-Item $stl).Length -eq 0) { throw "empty download for $id" }
-              $pin = $null
-              foreach ($line in (Get-Content benchmarks\net48-compare\thingi-sha256.txt -ErrorAction SilentlyContinue)) { if ($line -match "^$id\s+([0-9a-f]{64})\s*$") { $pin = $Matches[1] } }
-              if ($pin -and $pin -ne $hash) { throw "SHA256 of model $id differs from the pinned value ($hash)" }
-              $status = if ($pin) { 'pinned, equal' } else { 'unpinned' }
-              "model $id sha256 $hash ($status)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
-              dotnet benchmarks\BooleanComparison\bin\Release\net10.0\BooleanComparison.dll export $stl "$B\cases\thingi\$id" | Out-Null
-              if ($LASTEXITCODE -ne 0) { throw "export of a model failed" }
-          }
-          "BDATA=$B" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Canary (tiny procedural cases, one round; the harness is valid only if the hashes agree between the runtimes)
-        shell: pwsh
-        run: |
-          & benchmarks\net48-compare\run.ps1 -Smoke -NoBuild -OutDir (Join-Path $env:RUNNER_TEMP 'net48-smoke')
-          if ($LASTEXITCODE -ne 0) { throw 'canary failed: the result hashes of the tiny procedural cases differ between net10.0 and net48, or a run failed; the measurement is not valid' }
-          'canary: tiny procedural cases give equal hashes on net10.0 and net48' | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-      - name: Measure
-        shell: pwsh
-        env:
-          STRATUM: ${{ inputs.stratum }}
-          ROUNDS: ${{ inputs.rounds }}
-          RUNTIMES: ${{ inputs.runtimes }}
-        run: |
-          $out = Join-Path $env:RUNNER_TEMP 'net48-results'
-          & benchmarks\net48-compare\run.ps1 -Stratum $env:STRATUM -Rounds ([int]$env:ROUNDS) -Runtimes ($env:RUNTIMES -split ',') -BData $env:BDATA -OutDir $out -NoBuild
-          $code = $LASTEXITCODE
-          "OUTDIR=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          exit $code
-      - name: Summary (medians and ranges per runtime, ratio net48 / net10.0)
-        if: always()
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "$env:OUTDIR\runs.csv")) { 'no runs.csv' | Out-File $env:GITHUB_STEP_SUMMARY -Append; exit 0 }
-          $rows = Import-Csv "$env:OUTDIR\runs.csv"
-          $lines = @('### net48 against net10.0 (#929)', '', '| stratum | threads | runtime | rounds | median ms | min ms | max ms | hashes |', '|---|---|---|---:|---:|---:|---:|---|')
-          $med = @{}
-          foreach ($g in ($rows | Group-Object stratum, threads, runtime)) {
-              $t = $g.Group | ForEach-Object { [double]$_.time_ms } | Sort-Object
-              $m = $t[[int][math]::Floor(($t.Count - 1) / 2)]
-              $h = ($g.Group | ForEach-Object { $_.hash } | Select-Object -Unique).Count
-              $first = $g.Group[0]
-              $med["$($first.stratum)|$($first.threads)|$($first.runtime)"] = $m
-              $lines += ('| {0} | {1} | {2} | {3} | {4:N0} | {5:N0} | {6:N0} | {7} |' -f $first.stratum, $first.threads, $first.runtime, $t.Count, $m, $t[0], $t[-1], $(if ($h -eq 1) { 'equal' } else { "$h DIFFERENT" }))
-          }
-          $lines += ''
-          foreach ($k in $med.Keys) {
-              if ($k -like '*|net48') {
-                  $base = $k -replace '\|net48$', '|net10.0'
-                  if ($med.ContainsKey($base) -and $med[$base] -gt 0) { $lines += ('net48 / net10.0 for {0}: {1:N2}' -f ($k -replace '\|net48$', ''), ($med[$k] / $med[$base])) }
-              }
-          }
-          $lines += ''
-          $lines += '(Hosted runner: judge the ratio and the range, not the absolute times.)'
-          $lines | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-          Get-Content "$env:OUTDIR\settings.json" -ErrorAction SilentlyContinue | Out-String | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-      - name: Phases (per runtime and phase, in the job summary only; nothing is uploaded)
-        if: always()
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "$env:OUTDIR\phases.csv")) { 'no phases.csv' | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8; exit 0 }
-          python benchmarks\net48-compare\phase_summary.py "$env:OUTDIR\phases.csv" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          free -g; nproc; lscpu | grep "Model name"
+          bash ab/run.sh | tee "$RUNNER_TEMP/rows.txt"
+          { echo '```'; cat "$RUNNER_TEMP/rows.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
