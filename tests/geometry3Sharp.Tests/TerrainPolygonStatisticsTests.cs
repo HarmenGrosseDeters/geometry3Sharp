@@ -618,5 +618,57 @@ namespace geometry3Sharp.Tests
                 TerrainPolygonStatisticsStatus.PartialFailure);
             Assert.Equal("ring 0: edges 0 and 2 cross or touch", r[0].Message);
         }
+
+
+        /// <summary>
+        /// Rings and gaps with edges on the axes: the margin of an edge's box is relative, so there is none at 0, and an edge there only touches the
+        /// boxes beside it. The terrain is a set of unit cells, so the areas can be counted.
+        /// </summary>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
+        [InlineData(5)]
+        [InlineData(6)]
+        public void EdgesOnTheAxes_AreNotLost(int pattern)
+        {
+            bool Cell(int i, int j) => (((3 * i + 5 * j + i * j + pattern) % 7) + 7) % 7 > 2;
+            var mesh = new DMesh3();
+            for (int i = -4; i < 4; ++i)
+                for (int j = -4; j < 4; ++j) {
+                    if (!Cell(i, j)) continue;
+                    int a = mesh.AppendVertex(new Vector3d(i, j, 1)), b = mesh.AppendVertex(new Vector3d(i + 1, j, 1));
+                    int c = mesh.AppendVertex(new Vector3d(i + 1, j + 1, 1)), d = mesh.AppendVertex(new Vector3d(i, j + 1, 1));
+                    mesh.AppendTriangle(a, b, c);
+                    mesh.AppendTriangle(a, c, d);
+                }
+            var polygons = new List<GeneralPolygon2d>();
+            var expected = new List<int>();
+            for (int x0 = -3; x0 <= 0; ++x0)
+                for (int x1 = Math.Max(0, x0 + 1); x1 <= 3; ++x1)
+                    for (int y0 = -3; y0 <= 0; ++y0)
+                        for (int y1 = Math.Max(0, y0 + 1); y1 <= 3; ++y1) {
+                            var corners = new[] { new Vector2d(x0, y0), new Vector2d(x1, y0), new Vector2d(x1, y1), new Vector2d(x0, y1) };
+                            var ring = new Polygon2d();
+                            for (int c = 0; c < 4; ++c)
+                                for (int k = 0; k < 8; ++k)
+                                    ring.AppendVertex(corners[c] + (k / 8.0) * (corners[(c + 1) % 4] - corners[c]));
+                            polygons.Add(new GeneralPolygon2d(ring));
+                            int count = 0;
+                            for (int i = x0; i < x1; ++i)
+                                for (int j = y0; j < y1; ++j)
+                                    if (Cell(i, j)) ++count;
+                            expected.Add(count);
+                        }
+            var op = new TerrainPolygonStatistics(mesh, polygons);
+            op.Compute();
+            Assert.Equal(expected.Count, op.Results.Count);
+            for (int p = 0; p < expected.Count; ++p) {
+                Assert.Equal(expected[p], op.Results[p].CoveredArea, 12);
+                if (expected[p] > 0) Assert.Equal(expected[p], op.Results[p].Integral, 12);
+            }
+        }
     }
 }
