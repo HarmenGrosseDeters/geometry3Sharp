@@ -176,18 +176,16 @@ namespace gs
             if ( PerVertex ) {
                 vertices = new bool[Mesh.MaxVertexID];
 
-                MeshNormals normals = null;
-                if (Mesh.HasVertexNormals == false) {
-                    normals = new MeshNormals(Mesh);
-                    normals.Compute();
-                }
+                // (not the normals stored in the mesh: a reader gives a vertex without one the default (0, 1, 0), which can point inwards)
+                MeshNormals normals = new MeshNormals(Mesh);
+                normals.Compute();
 
                 gParallel.ForEach(Mesh.VertexIndices(), (vid) => {
                     if (cancel) return;
                     if (vid % 10 == 0) cancel = Cancelled();
 
                     Vector3d c = Mesh.GetVertex(vid);
-                    Vector3d n = (normals == null) ? Mesh.GetVertexNormal(vid) : normals[vid];
+                    Vector3d n = normals[vid];
                     c += n * EffectiveNormalOffset;
                     vertices[vid] = isOccludedF(c);
                 });

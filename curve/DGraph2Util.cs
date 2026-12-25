@@ -278,7 +278,7 @@ namespace g3
         /// connected, and all the other edges are disconnected
         /// 
         /// [TODO] currently there is no DGraph2.SetEdge(), so the 'other' edges
-        /// are deleted and new edges inserted. Hence, edge IDs are not preserved.
+        /// are deleted and new edges inserted, with the group of the old ones. Hence, edge IDs are not preserved.
         /// </summary>
         public static int DisconnectJunctions(DGraph2 graph)
         {
@@ -316,12 +316,11 @@ namespace g3
                     if (nbr_verts[k] == best_aligned.a || nbr_verts[k] == best_aligned.b)
                         continue;
                     int eid = graph.FindEdge(vid, nbr_verts[k]);
-                    graph.RemoveEdge(eid, true);
-                    if (graph.IsVertex(nbr_verts[k])) {
-                        Vector2d newpos = Vector2d.Lerp(graph.GetVertex(nbr_verts[k]), v, 0.99);
-                        int newv = graph.AppendVertex(newpos);
-                        graph.AppendEdge(nbr_verts[k], newv);
-                    }
+                    int gid = graph.GetEdgeGroup(eid);
+                    graph.RemoveEdge(eid, false);       // not the neighbour, which may have no other edge
+                    Vector2d newpos = Vector2d.Lerp(graph.GetVertex(nbr_verts[k]), v, 0.99);
+                    int newv = graph.AppendVertex(newpos, graph.GetVertexColor(vid));
+                    graph.AppendEdge(nbr_verts[k], newv, gid);
                 }
             }
 
@@ -333,19 +332,25 @@ namespace g3
         /// <summary>
         /// foreach edge [vid,b] connected to junction vertex vid, remove, add new vertex c, 
         /// and then add new edge [b,c]. Optionally move c a bit back along edge from vid.
+        /// The new edge has the group of the old one, and c the color of vid. The vertex vid is removed with its last edge (one of the
+        /// new vertices can get its id).
         /// </summary>
         public static void DisconnectJunction(DGraph2 graph, int vid, double shrinkFactor = 1.0)
         {
             Vector2d v = graph.GetVertex(vid);
+            if (graph.IsVertex(vid) == false)
+                return;
+            Vector3f color = graph.GetVertexColor(vid);
             int[] nbr_verts = graph.VtxVerticesItr(vid).ToArray();
             for (int k = 0; k < nbr_verts.Length; ++k) {
                 int eid = graph.FindEdge(vid, nbr_verts[k]);
-                graph.RemoveEdge(eid, true);
-                if (graph.IsVertex(nbr_verts[k])) {
-                    Vector2d newpos = Vector2d.Lerp(graph.GetVertex(nbr_verts[k]), v, shrinkFactor);
-                    int newv = graph.AppendVertex(newpos);
-                    graph.AppendEdge(nbr_verts[k], newv);
-                }
+                int gid = graph.GetEdgeGroup(eid);
+                graph.RemoveEdge(eid, false);       // not the neighbour, which may have no other edge
+                if (graph.GetVtxEdgeCount(vid) == 0)
+                    graph.RemoveVertex(vid, false);
+                Vector2d newpos = Vector2d.Lerp(graph.GetVertex(nbr_verts[k]), v, shrinkFactor);
+                int newv = graph.AppendVertex(newpos, color);
+                graph.AppendEdge(nbr_verts[k], newv, gid);
             }
         }
 
