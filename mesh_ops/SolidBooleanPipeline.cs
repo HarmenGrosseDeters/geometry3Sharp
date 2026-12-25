@@ -387,6 +387,11 @@ namespace gs
         /// </summary>
         public bool RepairVolumeNotConfirmed;
         /// <summary>
+        /// with SolidBooleanPipeline.RepairOnRefusalRefuseNotConfirmed: the run with repaired copies had a result, but it is not confirmed by the inputs as given, so the first refusal stands.
+        /// The step RepairOnRefusal of Route says why; without that option the result is returned, marked with RepairVolumeNotConfirmed
+        /// </summary>
+        public bool RepairResultRefused;
+        /// <summary>
         /// with RepairOnRefusal, for a result made from repaired copies: the share of the solid that the operation on the inputs as given should have and that is on the wrong side
         /// in the result (missing and added), estimated by sample points; the inputs are read by their winding number (an open surface with contradicting triangles both ways). NaN where it was not measured (no repair, a cutting surface among the inputs, or no
         /// sample point in that solid or in the result: it is empty or too thin). Where no error is seen and too few points

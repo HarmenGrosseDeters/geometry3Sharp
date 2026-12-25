@@ -805,6 +805,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal((1, 0), Counts(Join(Cells(all.Except(pocket)), Reversed(angle), part)));
         }
 
+        // a doubled cube that fills a cut-out cell of a block: a solid of its own, not one nested in a hollow space
+        [Fact]
+        public void APartOnTheSkin_IsNotNested()
+        {
+            Assert.Equal((1, 0), Counts(Join(Cells(Block(3, 3, 3)), BothSides(Cells(new[] { new Vector3i(1, 1, 3) })))));
+        }
+
         static (int, int) Counts(DMesh3 file) { DoubledParts d = DoubledParts.Find(file, 0.45); return (d.Parts, d.Nested); }
 
         // a cube that was cut out of a box of 4 x 4 x 4 cubes, filled and cut out again: the same triangles as a hollow cell that a solid with both sides fills exactly. In the box, at its corner, and beside
