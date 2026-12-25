@@ -248,6 +248,48 @@ namespace geometry3Sharp.Tests
         }
 
         // the outer ring's box reaches beyond the hole that surrounds all of its area
+        // the second turn moved by more than rounding: what the even-odd rule leaves between the turns is no shape
+        [Theory]
+        [InlineData(1e-9)]
+        [InlineData(1e-8)]
+        [InlineData(1e-6)]
+        public void RingThatRunsTwiceMovedALittle_IsRefused(double d)
+        {
+            Vector2d[] outer = Ring(0, 0, 4, 0.1, 4.2, 4, 0.1, 4.3);
+            Vector2d[] Twice(Vector2d[] ring, double by) => ring.Concat(ring.Select(p => p + new Vector2d(by, -by / 2))).ToArray();
+            foreach (var move in new[] { d, -d }) {
+                Vector2d[] hole = outer.Select(p => new Vector2d(1.4, 1.4) + 0.3 * p).ToArray();
+                Assert.Contains("almost no area", Assert.Throws<Exception>(() => Mesh(Twice(outer, move))).Message);
+                Assert.Contains("almost no area", Assert.Throws<Exception>(() => Mesh(outer, Twice(hole, move))).Message);
+            }
+        }
+
+        // one of the two turns with a small crossed loop: the ring then turns once in all, like a simple one
+        [Fact]
+        public void RingThatRunsTwiceWithACrossedLoop_IsRefused()
+        {
+            Vector2d[] second = Ring(1e-7, 1e-7, 4 - 1e-7, 1e-7, 4 - 1e-7, 2, 4 + 2e-7, 2 + 2e-7, 4 + 2e-7, 2 - 2e-7, 4 - 1e-7, 2 + 4e-7, 4 - 1e-7, 4 - 1e-7, 1e-7, 4 - 1e-7);
+            Vector2d[] ring = Square.Concat(second).ToArray();
+            Assert.Contains("almost no area", Assert.Throws<Exception>(() => Mesh(ring)).Message);
+        }
+
+        // turns that leave a band of a real share of the size are a shape by the even-odd rule
+        [Fact]
+        public void RingThatRunsTwiceWithAWideBandBetween_IsMeshed()
+        {
+            Vector2d[] ring = Square.Concat(Square.Select(p => new Vector2d(2, 2) + 0.999 * (p - new Vector2d(2, 2)))).ToArray();
+            double area = Area(Mesh(ring));
+            Assert.InRange(area, 0.02, 0.05);
+        }
+
+        // a real hole may leave almost nothing
+        [Fact]
+        public void HoleThatLeavesAlmostNothing_IsMeshed()
+        {
+            Vector2d[] hole = Ring(1e-7, 1e-7, 4 - 1e-7, 1e-7, 4 - 1e-7, 4 - 1e-7, 1e-7, 4 - 1e-7);
+            Assert.InRange(Area(Mesh(Square, hole)), 1e-6, 2e-6);
+        }
+
         [Fact]
         public void HoleAroundTheOuterRingWithASpike_LeavesNothing()
         {

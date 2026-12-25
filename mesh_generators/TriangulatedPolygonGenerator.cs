@@ -16,7 +16,8 @@ namespace g3
     /// shape. A hole of fewer than three different vertices is left out; such an outer ring is refused.
     /// The triangles lie inside the outer ring and in no hole; each ring by itself is read by the even-odd rule, and a
     /// ring that runs several times over the same points, or within the tolerance of them, counts once. Turns that differ by
-    /// more are read as they are: the even-odd rule may leave almost nothing between them.
+    /// more are read as they are; where the even-odd rule leaves almost nothing of such a ring (less than 1e-5 of its
+    /// signed area), an exception is thrown.
     /// </remarks>
     public class TriangulatedPolygonGenerator : MeshGenerator
     {
@@ -124,7 +125,7 @@ namespace g3
             // a ring that covers its own region an even number of times would vanish without a word
             foreach (Polygon2d ring in rings) {
                 if (cancels_itself(ring, repeat))
-                    throw new Exception("TriangulatedPolygonGenerator: a ring runs over itself and encloses no area");
+                    throw new Exception("TriangulatedPolygonGenerator: a ring runs over itself and encloses almost no area");
             }
 
             ConstrainedTriangulation2Result result = new ConstrainedDelaunayMesh2().Compute(input);
@@ -259,10 +260,12 @@ namespace g3
         }
 
 
-        // Comes to a point twice, is not a line, and encloses next to nothing by the even-odd rule.
+        // Is not a line, and encloses next to nothing by the even-odd rule: no area where it comes to a point twice, or
+        // almost none of the area it runs around (turns of a ring that differ by more than rounding).
         static bool cancels_itself(Polygon2d ring, double distance)
         {
-            if (comes_back(ring, distance) == false || in_a_line(ring, distance))
+            bool repeats = comes_back(ring, distance), narrow = has_wide_part(ring) == false;
+            if ((repeats == false && narrow == false) || in_a_line(ring, distance))
                 return false;
             var input = new ConstrainedMesh2Input();
             var indices = new int[ring.VertexCount];
@@ -281,7 +284,38 @@ namespace g3
                     area += Math.Abs((result.Mesh.Vertices[t.b] - a).Cross(result.Mesh.Vertices[t.c] - a)) / 2;
                 }
             }
-            return area <= distance * ring.Perimeter;
+            if (repeats && area <= distance * ring.Perimeter)
+                return true;
+            return narrow && area < AlmostNoArea * Math.Abs(ring.SignedArea);
+        }
+
+
+        // of a ring's signed area: below this share the even-odd rule has left almost nothing of it
+        const double AlmostNoArea = 1e-5;
+
+        // Some horizontal line lies in the ring's even-odd region over a real share of the ring's width. Then the rule has
+        // not left almost nothing, and the area need not be computed. Rings that run twice around their region, moved a
+        // little, show only the narrow gaps between the turns.
+        static bool has_wide_part(Polygon2d ring)
+        {
+            AxisAlignedBox2d box = ring.GetBounds();
+            var crossings = new List<double>();
+            foreach (double share in new[] { 0.2371, 0.5137, 0.7719 }) {
+                double y = box.Min.y + share * box.Height;
+                crossings.Clear();
+                for (int i = 0, j = ring.VertexCount - 1; i < ring.VertexCount; j = i++) {
+                    Vector2d a = ring[j], b = ring[i];
+                    if ((a.y > y) != (b.y > y))
+                        crossings.Add((b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x);
+                }
+                crossings.Sort();
+                double inside = 0;
+                for (int i = 0; i + 1 < crossings.Count; i += 2)
+                    inside += crossings[i + 1] - crossings[i];
+                if (inside > 1e-3 * box.Width)
+                    return true;
+            }
+            return false;
         }
 
 
