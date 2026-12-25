@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 
@@ -40,6 +40,10 @@ namespace g3
 
 		public void Prepend(IParametricCurve2d c) {
 			curves.Insert(0, c);
+		}
+
+		internal void Clear() {
+			curves.Clear();
 		}
 
 

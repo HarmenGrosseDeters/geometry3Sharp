@@ -36,7 +36,7 @@ namespace g3
         public IOWriteResult WriteGLB(Stream stream, List<WriteMesh> vMeshes, WriteOptions options)
         {
             IOWriteResult nonFinite;
-            if (MeshIOUtil.CheckFinite(vMeshes, options, false, true, true, out nonFinite) == false)
+            if (MeshIOUtil.CheckFinite(vMeshes, options, false, true, true, out nonFinite, checkSeparateUVs: false) == false)
                 return nonFinite;      // a coordinate that is not finite: the file would be unusable (#1873)
             byte[] bin;
             string json = build(vMeshes, options, false, out bin);
@@ -67,7 +67,7 @@ namespace g3
         public IOWriteResult WriteGLTF(TextWriter writer, List<WriteMesh> vMeshes, WriteOptions options)
         {
             IOWriteResult nonFinite;
-            if (MeshIOUtil.CheckFinite(vMeshes, options, false, true, true, out nonFinite) == false)
+            if (MeshIOUtil.CheckFinite(vMeshes, options, false, true, true, out nonFinite, checkSeparateUVs: false) == false)
                 return nonFinite;      // a coordinate that is not finite: the file would be unusable (#1873)
             byte[] bin;
             string json = build(vMeshes, options, true, out bin);

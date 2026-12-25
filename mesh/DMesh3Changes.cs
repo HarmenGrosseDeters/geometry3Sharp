@@ -8,6 +8,8 @@ namespace g3
     /// <summary>
     /// Mesh change for vertex deformations. Currently minimal support for initializing buffers.
     /// AppendNewVertex() can be used to accumulate modified vertices and their initial positions.
+    /// Every call saves the values the vertex has at that moment. Revert() sets them back last first, so a vertex appended
+    /// twice gets those of the first call.
     /// </summary>
     public class ModifyVerticesMeshChange
     {
@@ -143,7 +145,7 @@ namespace g3
                 mesh.ColorsBuffer.copy(NewColors);
             if (mesh.HasVertexUVs && NewUVs != null)
                 mesh.UVBuffer.copy(NewUVs);
-            mesh.updateTimeStamp(NewPositions != null);     // (the buffers do not know the mesh: caches and trees would stay as they were)
+            stamp(mesh, NewPositions, NewNormals, NewColors, NewUVs);
             if (OnApplyF != null)
                 OnApplyF(this);
         }
@@ -159,9 +161,18 @@ namespace g3
                 mesh.ColorsBuffer.copy(OldColors);
             if (mesh.HasVertexUVs && OldUVs != null)
                 mesh.UVBuffer.copy(OldUVs);
-            mesh.updateTimeStamp(OldPositions != null);
+            stamp(mesh, OldPositions, OldNormals, OldColors, OldUVs);
             if (OnRevertF != null)
                 OnRevertF(this);
+        }
+
+
+        // the buffers were written past the mesh's setters: count the change, so that eg a spatial tree sees it is outdated
+        static void stamp(DMesh3 mesh, DVector<double> positions, DVector<float> normals, DVector<float> colors, DVector<float> uvs)
+        {
+            if (positions != null || (mesh.HasVertexNormals && normals != null) || (mesh.HasVertexColors && colors != null)
+                    || (mesh.HasVertexUVs && uvs != null))
+                mesh.BuffersChanged(positions != null);
         }
     }
 
@@ -180,6 +191,7 @@ namespace g3
     /// Remove triangles from mesh and store necessary data to be able to reverse the change.
     /// Vertex and Triangle IDs will be restored on Revert()
     /// Currently does *not* restore the same EdgeIDs
+    /// A triangle that is listed twice counts once.
     /// </summary>
     public class RemoveTrianglesMeshChange
     {
@@ -378,6 +390,8 @@ namespace g3
     /// Add triangles from mesh and store necessary data to be able to reverse the change.
     /// Vertex and Triangle IDs will be restored on Revert()
     /// Currently does *not* restore the same EdgeIDs
+    /// Revert() removes the listed triangles and the listed vertices, and no other vertex. A listed vertex that another
+    /// triangle still uses stays.
     /// </summary>
     public class AddTrianglesMeshChange
     {

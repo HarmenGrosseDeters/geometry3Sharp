@@ -100,6 +100,7 @@ namespace gs
             Mesh = new DMesh3();
 
             check_linear_edges_grid(65535);
+            check_bounded_grid();
             int nx = MathUtil.ToIntSaturating(Bounds.Width / CubeSize) + 1;
             int ny = MathUtil.ToIntSaturating(Bounds.Height / CubeSize) + 1;
             int nz = MathUtil.ToIntSaturating(Bounds.Depth / CubeSize) + 1;
@@ -128,6 +129,7 @@ namespace gs
 
             // (the continuation also visits the cells of index nx, ny, nz: GridBounds.Contains is inclusive)
             check_linear_edges_grid(65534);
+            check_bounded_grid();
             int nx = MathUtil.ToIntSaturating(Bounds.Width / CubeSize) + 1;
             int ny = MathUtil.ToIntSaturating(Bounds.Height / CubeSize) + 1;
             int nz = MathUtil.ToIntSaturating(Bounds.Depth / CubeSize) + 1;
@@ -160,6 +162,14 @@ namespace gs
             LastGridBounds = GridBounds;
         }
 
+
+
+        // unbounded bounds (a half-space) have no cell count in int; name the cause, not an overflow further on
+        void check_bounded_grid()
+        {
+            if (Bounds.Width / CubeSize >= int.MaxValue || Bounds.Height / CubeSize >= int.MaxValue || Bounds.Depth / CubeSize >= int.MaxValue)
+                throw new ArgumentException("MarchingCubesPro: the bounds must be finite and each cell axis must fit in int");
+        }
 
 
         /// <summary>

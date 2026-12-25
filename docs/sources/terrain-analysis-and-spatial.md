@@ -214,6 +214,18 @@ Delaunay mesher (`QualityMesh2`), with an exact error scan that follows from the
 vertices; elementary). Context only: greedy insertion for terrain TINs (Garland and Heckbert 1995, see above), constrained Delaunay triangulation with breaklines (Chew 1989), and
 the usual GIS distinction between constrained and conforming TINs with breaklines.
 
+## Scattered-point TIN (`TerrainScatteredTIN`, issue #2973)
+
+`mesh_ops/TerrainScatteredTIN.cs`, design in [TERRAIN_SCATTERED_TIN.md](../design/TERRAIN_SCATTERED_TIN.md). No external code read or ported (no Triangle / Triangle.NET, CGAL, GEOS, or proprietary LiDAR tools).
+
+| Part | Source |
+|---|---|
+| Sequential greedy insertion minimizing `L_inf` vertical error on a TIN | M. Garland, P. S. Heckbert, *Fast Polygonal Approximation of Terrains and Height Fields*, CMU-CS-95-181, 1995; P. S. Heckbert, M. Garland, *Survey of Polygonal Surface Simplification Algorithms*, SIGGRAPH '97 course notes, 1997 |
+| Exact 2D convex hull seed (monotone chain with exact `Orient2d`) | A. M. Andrew, *Another efficient algorithm for convex hulls in two dimensions*, Inf. Process. Lett. 9(5), 1979 |
+| Exact incremental Delaunay insertion and Lawson legalization (`DelaunayKernel2`) | A. Bowyer 1981; D. F. Watson 1981; C. L. Lawson 1977 (existing repo kernel, see `docs/sources/meshing-and-repair.md`) |
+| Context: feature-point TINs, minimal roughness, data-dependent triangulations, streaming LiDAR TINs | R. J. Fowler, J. J. Little, SIGGRAPH 1979; S. Rippa, CAGD 7, 1990; N. Dyn, D. Levin, S. Rippa, IMA J. Numer. Anal. 10(1), 1990; M. Isenburg, Y. Liu, J. Shewchuk, J. Snoeyink, ACM TOG 25(3), 2006 (papers only) |
+| Floating-point plane-evaluation rounding guard and exact `BigInteger` boundary check | N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002 (standard model); exact IEEE 754 binary64 decomposition over `BigInteger` (own code) |
+
 ## ALKIS cadastral data (2D mesher benchmark, `benchmarks/Meshing2Benchmark/corpus/alkis_*.py`)
 
 | Item | Source and license |
@@ -414,3 +426,25 @@ Implemented from the published algorithm (no third-party code read or referenced
 | Part | Source |
 |---|---|
 | Canonical vertex-index diagonal rule subdividing triangular prisms into 3 conforming tetrahedra (`(min_bot, max_top)` per vertical quad face), preserving exact shared interfaces and pinch-outs | J. Dompierre, P. Labbé, M.-G. Vallet, R. Camarero, *How to Subdivide Pyramids, Prisms, and Hexahedra into Tetrahedra*, Proc. 8th International Meshing Roundtable, 1999, pp. 195–204 |
+
+---
+
+## Clean-room uncompressed LAS point-cloud reader (`LasReader`)
+
+Implemented from the official ASPRS LAS specifications without reading or copying external LAS/LAZ library code (specifically, `laszip.net`, which is LGPL-2.1, was never read).
+
+| Part | Source |
+|---|---|
+| LAS 1.5 public header (393 bytes), VLRs, EVLRs, point data record formats 6–10, OGC WKT CRS (`LASF_Projection`, record ID 2112), superseded VLR (`LASF_Spec`, record ID 7) | American Society for Photogrammetry and Remote Sensing (ASPRS), *LAS Specification 1.5 - R00* (<https://lasformat.org/latest/02.00_definition.html>, <https://github.com/ASPRSorg/LAS/releases>) |
+| Legacy LAS 1.0–1.4 public headers (227/235/375 bytes) and point data record formats 0–5 (3-bit return numbers, 5-bit classes, 3-bit flags, RGB offsets) | ASPRS, *LAS Specification 1.4 - R16* (<https://github.com/ASPRSorg/LAS/releases>) |
+| LAZ detection (`Compressed` status: high bit `0x80` on the point data record format byte and/or `laszip encoded` VLR record ID 22204) | Public LASzip header convention (confirmed on real LAZ files and via `laspy`, BSD-2-Clause, used strictly as an outside validation tool and not committed) |
+
+## Terrain contours and height profiles (`TerrainContours`, `TerrainProfile`)
+
+Own implementation from standard triangle linear-interpolation rules and existing exact predicates (`ExactPredicates.Orient2d`, `TriangleQuadtree2d`). No GPL contouring code read or ported.
+
+| Part | Source |
+|---|---|
+| Unsmoothed per-triangle linear contour extraction on TINs (prior art reference) | Esri ArcGIS Pro documentation, *How Surface Contour works* (<https://doc.esri.com/en/arcgis-pro/3.7/tool-reference/3d-analyst/how-surface-contour-works.html>) |
+| Exact `z >= level` half-edge orientation, 1D knife-edge cancellation, saddle simple-cycle split, and exact rational `Orient2d` segment-triangle profile clipping | Own construction using existing `ExactPredicates.Orient2d` (Shewchuk 1997) and `TriangleQuadtree2d` |
+| External real-data verification tiles (not committed; fetched to temp storage for testing only) | Copernicus DEM GLO-30 (ESA / DLR / Airbus, AWS Open Data Registry), Copernicus DEM Open Data Licence (<https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf>) |
