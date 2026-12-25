@@ -71,7 +71,9 @@ namespace g3
             Vector3d o = tri[base0], p1 = tri[base1], p2 = tri[apex];
             baryCoords = Vector3d.Zero;
 
-            if (apex != 0) {
+            // (from the wide corner, unless its shorter edge is lost in the rounding of the longest one: then the triangle is that edge,
+            // and the edges below give the distance without the rounding of two coordinates)
+            if (apex != 0 && Math.Min(l0, Math.Min(l1, l2)) > 1e-32 * Math.Max(l0, Math.Max(l1, l2))) {
                 double regular = DistanceSqrRegular(ref p2, ref o, ref p1, ref point, out double s, out double t, out closestPoint);
                 if (regular != NotRegular) {
                     baryCoords[apex] = 1 - s - t; baryCoords[base0] = s; baryCoords[base1] = t;
