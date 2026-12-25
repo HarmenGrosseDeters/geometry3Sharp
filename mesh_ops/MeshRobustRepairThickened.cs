@@ -113,7 +113,7 @@ namespace gs
             double radius = Around * diagonal;
             for (int j = 0; j < points.Length; ++j) {
                 Vector3d d = points[j] - points[i];
-                if (d.LengthSquared <= radius * radius && Math.Abs(d.Dot(normals[i])) <= Beside * diagonal && Math.Abs(normals[i].Dot(normals[j])) > 0.7) {
+                if (d.LengthSquared <= radius * radius && Math.Abs(d.Dot(normals[i])) <= Beside * diagonal) {
                     ++near;
                     sheets += sheet[j] ? 1 : 0;
                 }

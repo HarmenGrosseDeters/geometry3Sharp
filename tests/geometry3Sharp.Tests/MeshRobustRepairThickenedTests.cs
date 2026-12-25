@@ -170,6 +170,22 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Share(m, made), 0.8 * flag, 1.05 * flag);
         }
 
+        // also where it lies close above the solid, like an awning: the solid's surface is not in its plane
+        [Fact]
+        public void AnAwning_Counts()
+        {
+            // (joined along a short piece of the box's top edge, 2 long, in place of a triangle of the top: then the box under it is read as a solid as before)
+            DMesh3 m = Box(Vector3d.Zero, new Vector3d(5, 5, 5), 6);
+            int[] top = m.VertexIndices().Where(v => m.GetVertex(v).x > 4.9 && m.GetVertex(v).z > 4.9 && Math.Abs(m.GetVertex(v).y) < 1.1).OrderBy(v => m.GetVertex(v).y).ToArray();
+            Index2i sides = m.GetEdgeT(m.FindEdge(top[0], top[1]));
+            m.RemoveTriangle(m.GetTriNormal(sides.a).z > 0.5 ? sides.a : sides.b);
+            int a = m.AppendVertex(new Vector3d(5, -1, 5.42)), b = m.AppendVertex(new Vector3d(5, 1, 5.42)), c = m.AppendVertex(new Vector3d(-5, -5, 5.42)), d = m.AppendVertex(new Vector3d(-5, 5, 5.42));
+            Assert.True(m.AppendTriangle(top[0], top[1], b) >= 0 && m.AppendTriangle(top[0], b, a) >= 0 && m.AppendTriangle(a, b, d) >= 0 && m.AppendTriangle(a, d, c) >= 0);
+            DMesh3 made = Join(Box(Vector3d.Zero, new Vector3d(5.05, 5.05, 5.05)), Box(new Vector3d(0, 0, 5.42), new Vector3d(5.05, 5.05, 0.05)));
+            double awning = 60 / m.TriangleIndices().Sum(m.GetTriArea);
+            Assert.InRange(Share(m, made), 0.8 * awning, 1.05 * awning);
+        }
+
         // a large backdrop of which the grid keeps only a scrap is a sheet, whatever became of the rest
         [Fact]
         public void AScrapOfASheet_Counts()
@@ -185,6 +201,8 @@ namespace geometry3Sharp.Tests
             DMesh3 box = Box(Vector3d.Zero, new Vector3d(5, 0.18, 0.08)), walls = Without(box, t => Math.Abs(box.GetTriNormal(t).z) < 0.5), made = Box(Vector3d.Zero, new Vector3d(5.01, 0.19, 0.09));
             Assert.Equal(0, Share(walls, made));
             Assert.Equal(1, Share(Without(walls, t => walls.GetTriCentroid(t).z > 0), made));
+            // (and holes in them make no sheet of it)
+            Assert.InRange(Share(Without(walls, t => t % 12 == 0), made), 0, 0.02);
         }
 
         // a solid that came back hollow has lost its inside, but its wall was no sheet
