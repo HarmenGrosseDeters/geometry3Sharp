@@ -106,13 +106,14 @@ namespace TetEnvelopeMesher
         {
             if (M.Hull[u]) return false;
             // cheap first: the energy and the orientation
-            double before = 0, after = 0; Vector3d pv = M.P[v];
+            double before = 0, after = 0, insideBefore = KeepBelow, insideAfter = 0; Vector3d pv = M.P[v];
             foreach (int t in M.VT[u].Span) {
-                before = Math.Max(before, energy[t]); if (M.Has(t, v)) continue;
+                before = Math.Max(before, energy[t]); if (M.Label[t] == 1) insideBefore = Math.Max(insideBefore, energy[t]); if (M.Has(t, v)) continue;
                 int o = 4 * t; int a = M.V[o], b = M.V[o + 1], c = M.V[o + 2], d = M.V[o + 3];
                 double e = weighted(Energy(a == u ? pv : M.P[a], b == u ? pv : M.P[b], c == u ? pv : M.P[c], d == u ? pv : M.P[d]), M.Label[t]);
-                after = Math.Max(after, e);
+                after = Math.Max(after, e); if (M.Label[t] == 1) insideAfter = Math.Max(insideAfter, e);
             }
+            if (insideAfter > insideBefore) return false;      // (a bad outside is no reason to spoil the inside)
             if (after > KeepBelow && !(after < before)) return false;
             bool bu = on_border(u);
             if (bu) {
@@ -172,8 +173,8 @@ namespace TetEnvelopeMesher
         bool swap(int p, int q)
         {
             // the ring r[0], r[1], ... : tet i is (p, q, r[i], r[i+1]) and positive, up to an even permutation
-            around.Clear(); double before = 0;
-            foreach (int t in M.VT[p].Span) if (M.Has(t, q)) { around.Add(t); before = Math.Max(before, energy[t]); }
+            around.Clear(); double before = 0, insideBefore = KeepBelow;
+            foreach (int t in M.VT[p].Span) if (M.Has(t, q)) { around.Add(t); before = Math.Max(before, energy[t]); if (M.Label[t] == 1) insideBefore = Math.Max(insideBefore, energy[t]); }
             int n = around.Count; if (n < 3 || n > MaxRing) return false;
             Span<int> from = stackalloc int[n], to = stackalloc int[n], r = stackalloc int[n]; Span<byte> lab = stackalloc byte[n], ringLab = stackalloc byte[n];
             for (int i = 0; i < n; ++i) {
@@ -202,10 +203,10 @@ namespace TetEnvelopeMesher
                 Span<int> rr = stackalloc int[n]; for (int k = 0; k < n; ++k) rr[k] = r[(k + c0) % n]; rr.CopyTo(r);
                 byte l0 = ringLab[c0], l1 = ringLab[c1]; int c = c1 - c0;
                 double after = 0;
-                if (c > 1) { if (!triangulate(p, q, r, 0, c, l0, out double e) || !(e < before)) return false; after = e; pick_triangles(r, 0, c, l0); }
+                if (c > 1) { if (!triangulate(p, q, r, 0, c, l0, out double e) || !(e < before) || l0 == 1 && e > insideBefore) return false; after = e; pick_triangles(r, 0, c, l0); }
                 if (n - c > 1) {
                     for (int k = 0; k < n; ++k) rr[k] = r[(k + c) % n];
-                    if (!triangulate(p, q, rr, 0, n - c, l1, out double e) || !(e < before)) return false; after = Math.Max(after, e); pick_triangles(rr, 0, n - c, l1);
+                    if (!triangulate(p, q, rr, 0, n - c, l1, out double e) || !(e < before) || l1 == 1 && e > insideBefore) return false; after = Math.Max(after, e); pick_triangles(rr, 0, n - c, l1);
                 }
                 int x = r[0], y = r[c];
                 border_star(x, starU); foreach (var (s, u) in starU) if (s == y || u == y) return false;
@@ -257,10 +258,10 @@ namespace TetEnvelopeMesher
         bool smooth(int v)
         {
             if (M.Hull[v]) return false;
-            bool border = on_border(v); Vector3d p = M.P[v]; double before = 0, sum0 = 0;
+            bool border = on_border(v); Vector3d p = M.P[v]; double before = 0, sum0 = 0, insideBefore = KeepBelow;
             Array.Clear(g); Array.Clear(H);
             foreach (int t in M.VT[v].Span) {
-                double e = energy[t]; before = Math.Max(before, e); sum0 += e * e * e;
+                double e = energy[t]; before = Math.Max(before, e); sum0 += e * e * e; if (M.Label[t] == 1) insideBefore = Math.Max(insideBefore, e);
                 int i = M.IndexOf(t, v), o = 4 * t; Vector3d a = M.P[M.V[o + TetComplex.F[3 * i]]], b = M.P[M.V[o + TetComplex.F[3 * i + 1]]], c = M.P[M.V[o + TetComplex.F[3 * i + 2]]];
                 // 6 volume = (a - v) x (b - v) . (c - v) up to sign; its gradient in v is minus the area vector of the face
                 Vector3d n = (b - a).Cross(c - a); double vol = M.Vol6(t); if (!(vol > 0)) return false;
@@ -289,7 +290,7 @@ namespace TetEnvelopeMesher
                 foreach (int t in M.VT[v].Span) {
                     int o = 4 * t, a = M.V[o], b = M.V[o + 1], c = M.V[o + 2], d = M.V[o + 3];
                     double e = weighted(Energy(a == v ? x : M.P[a], b == v ? x : M.P[b], c == v ? x : M.P[c], d == v ? x : M.P[d]), M.Label[t]);
-                    after = Math.Max(after, e); sum += e * e * e; if (e > before) { ok = false; break; }
+                    after = Math.Max(after, e); sum += e * e * e; if (e > before || M.Label[t] == 1 && e > insideBefore) { ok = false; break; }
                 }
                 if (!ok || !(sum < 0.999 * sum0)) continue;
                 foreach (int t in M.VT[v].Span) {

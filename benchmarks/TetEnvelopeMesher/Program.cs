@@ -9,7 +9,7 @@ using gs;
 namespace TetEnvelopeMesher
 {
     /// <summary>
-    /// #2964. insertion &lt;files or shape names&gt;: gate 1, the mesh after insertion and labels, checked by IndependentChecker. mesh &lt;...&gt;: the whole method.
+    /// #2964. insertion &lt;files or shape names&gt;: gate 1, the mesh after insertion and labels, checked by IndependentChecker. mesh &lt;...&gt;: the whole method. judge &lt;arm&gt; &lt;...&gt;: an arm with the common judge of gate 3.
     /// Shapes: cube, plate, hollow, antenna. Option -v: the log of the steps.
     /// </summary>
     public static class Program
@@ -18,6 +18,16 @@ namespace TetEnvelopeMesher
         {
             bool verbose = args.Contains("-v"); var names = args.Where(a => a[0] != '-').Skip(1).ToList();
             if (args.Length == 0) { Console.WriteLine("insertion | mesh <stl files or cube, plate, hollow, antenna> [-v]"); return 2; }
+            if (args[0] == "judge") {       // judge <arm> <files or shapes>
+                foreach (string name in names.Skip(1)) {
+                    Surf surf = Shapes.Get(name) ?? IndependentChecker.ReadStl(name); DMesh3 mesh = Shapes.Get(name) != null ? ToDMesh(surf) : StandardMeshReader.ReadMesh(name);
+                    var sw = Stopwatch.StartNew(); TetMesh3 r = Judge.Run(names[0], mesh, out string note); double s = sw.Elapsed.TotalSeconds;
+                    string arm = File.Exists(names[0]) ? "program" : names[0], id = Path.GetFileNameWithoutExtension(name);
+                    Console.WriteLine($"{id} | {arm} | {s:F1} s | {Judge.Line(r, mesh, out _)} | {note}");
+                    if (r != null && r.Tets.Count > 0) Console.WriteLine($"{id} | {arm} | independent: {IndependentChecker.Check(surf, ToTets(r)).Line()}");
+                }
+                return 0;
+            }
             foreach (string name in names) {
                 Surf surf = Shapes.Get(name) ?? IndependentChecker.ReadStl(name);
                 DMesh3 mesh = Shapes.Get(name) != null ? ToDMesh(surf) : StandardMeshReader.ReadMesh(name);

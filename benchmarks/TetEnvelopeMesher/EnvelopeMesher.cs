@@ -18,7 +18,7 @@ namespace TetEnvelopeMesher
         public DMesh3 Inserted { get; private set; }
         public int NeverInserted { get; private set; }
 
-        TetComplex M; DMesh3 input, S; double diagonal, eps; int exponent;
+        TetComplex M; DMesh3 input, S, Plain; double diagonal, eps; int exponent;
         readonly Stopwatch clock = new Stopwatch(); double last;        // (for the log only)
         void step(string s) { double now = clock.Elapsed.TotalSeconds; Log($"  {now - last,7:F2} s  {s}"); last = now; }
 
@@ -26,7 +26,7 @@ namespace TetEnvelopeMesher
         {
             clock.Restart(); last = 0;
             prepare(given);
-            step($"input {input.TriangleCount} triangles, surface {S.TriangleCount}");
+            step($"input {input.TriangleCount} triangles, surface {S.TriangleCount} after its long edges were halved");
             int[] sv = background();
             step($"background {M.NV} vertices, {M.Count} tets");
             var ins = new SurfaceInserter(M, S, sv) { Delta = 1e-3 * eps, MinVol6 = 1e-24, Log = Diagnose ? Log : null };
@@ -58,8 +58,25 @@ namespace TetEnvelopeMesher
                 s = new DMesh3(s, true);
                 if (shells_and_euler(s) == shells_and_euler(input)) S = s; else Log("  simplified surface dropped: other parts or holes");
             }
+            Plain = S; halve_long_edges(EdgeLength * diagonal);
             Inserted = new DMesh3(S, true);
             foreach (int v in Inserted.VertexIndices()) Inserted.SetVertex(v, scaled(Inserted.GetVertex(v), exponent));
+        }
+        // the planes of long triangles side by side cut each other's tets again and again (91340: 5,806 triangles gave 6.8 million tets). With points on their edges the Delaunay mesh
+        // already nearly holds them and every triangle cuts only what is next to it. The longest edge first; new edges are never longer than the longest
+        void halve_long_edges(double limit)
+        {
+            if (ReferenceEquals(S, input)) S = new DMesh3(input, true);
+            var queue = new PriorityQueue<int, (double, int)>();
+            double len(int e) { Index2i v = S.GetEdgeV(e); return S.GetVertex(v.a).Distance(S.GetVertex(v.b)); }
+            void push(int e) { double l = len(e); if (l > limit) queue.Enqueue(e, (-l, e)); }
+            foreach (int e in S.EdgeIndices()) push(e);
+            while (queue.TryDequeue(out int e, out var key)) {
+                if (!S.IsEdge(e) || len(e) != -key.Item1) continue;
+                if (S.SplitEdge(e, out DMesh3.EdgeSplitInfo info) != MeshResult.Ok) continue;
+                push(e); push(info.eNewBN); push(info.eNewCN); if (info.eNewDN != DMesh3.InvalidID) push(info.eNewDN);
+            }
+            S = new DMesh3(S, true);
         }
         static Vector3d scaled(Vector3d p, int e) => new Vector3d(Math.ScaleB(p.x, e), Math.ScaleB(p.y, e), Math.ScaleB(p.z, e));
         static (int, int) shells_and_euler(DMesh3 m)
@@ -117,7 +134,7 @@ namespace TetEnvelopeMesher
         // that a gap between two covers, which is never wider than that distance, does not let the sides mix
         void label()
         {
-            var tree = new DMeshAABBTree3(S, true); double sure = 2e-3 * eps;
+            var tree = new DMeshAABBTree3(Plain, true); tree.FastWindingNumber(Vector3d.Zero); double sure = 2e-3 * eps;
             var known = new bool[M.NT]; var queue = new PriorityQueue<int, (double, int)>(); int slivers = 0; int order = 0; double narrow = double.MaxValue;
             void push(int t) {
                 for (int f = 0; f < 4; ++f) {
@@ -127,13 +144,13 @@ namespace TetEnvelopeMesher
                     queue.Enqueue(4 * t + f, (M.Tag[o + f] != 0 ? 1 / Math.Max(area, 1e-300) : -area, order++));       // (covered faces only when nothing else is left, the smallest first)
                 }
             }
-            for (int t = 0; t < M.NT; ++t) {
-                if (!M.Alive(t)) continue;
+            System.Threading.Tasks.Parallel.For(0, M.NT, t => {        // (every tet by itself: the same answers on any number of threads)
+                if (!M.Alive(t)) return;
                 Vector3d c = M.Centroid(t);
-                if (tree.FindNearestTriangle(c, out _, sure) != DMesh3.InvalidID) { slivers++; continue; }
+                if (tree.FindNearestTriangle(c, out _, sure) != DMesh3.InvalidID) return;
                 known[t] = true; M.Label[t] = (byte)(tree.FastWindingNumber(c) > 0.5 ? 1 : 0);
-            }
-            for (int t = 0; t < M.NT; ++t) if (known[t]) push(t);
+            });
+            for (int t = 0; t < M.NT; ++t) if (known[t]) push(t); else if (M.Alive(t)) slivers++;
             while (queue.TryDequeue(out int face, out var key)) {
                 int t = face / 4, nb = M.Neighbour(t, face % 4);
                 if (nb < 0 || known[nb]) continue;
