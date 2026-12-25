@@ -221,6 +221,7 @@ class Script(unittest.TestCase):
         for part in ("right, all files: 1 of 5", "wrong: 1 of 5", "looked at, not counted as right: 2 of 5; if all of them are right, all files: 3 of 5", "b look_lid SILENT; c look_sheets\n", "lowest value for solids): 1 of 5"):
             self.assertIn(part, t)
         self.assertIn("some modes of e", text(rows[:-1], 3))
+        self.assertIn("lowest value for solids): 1 of 5", text(rows[:-2] + [{"source": "web", "id": "e", "mode": "load", "verdict": "load_failed"}], 0))
         with self.assertRaises(SystemExit):
             text(rows, 0, without={"nothing"})
 

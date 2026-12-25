@@ -174,6 +174,8 @@ def glb_features(path):
             g = json.loads(f.read(n))
     except (OSError, ValueError, struct.error):
         return []
+    except RecursionError:
+        return ["not_understood"]
     try:
         return _glb_features(g)
     except (TypeError, AttributeError):     # (JSON of another shape than the format says)
@@ -204,6 +206,8 @@ def compare(ours, ref):
     out.update(ref_repeats=rb, repeats=ra)
     if len(B) and (ra > rb or flat > ref_flat):       # (they may go, but none may come)
         return {**out, "verdict": "wrong", "reason": "repeats_added" if ra > rb else "flat_triangles_added"}
+    if len(B) and len(ours) > len(ref):               # (near repeats and slivers would find a partner below)
+        return {**out, "verdict": "wrong", "reason": "triangles_added"}
     if len(B) == 0:     # (nothing to compare with: we may have read what trimesh skips)
         return {**out, "verdict": "both_empty" if len(A) == 0 else "look", "reason": "no_triangles" if len(A) == 0 else "only_we_read_triangles"}
     ka, kb = row_keys(A), row_keys(B)
@@ -408,7 +412,7 @@ def complete(cases, rows, shards):
     want, got = set(map(name, read(cases))), set(map(name, found))
     lost = sorted(want - got)
     bad = len(cases) != shards or len(rows) != shards or lost or not want
-    none = ("missing_input", "input_unreadable", "ref_unsupported", "timeout", "crash")
+    none = ("missing_input", "input_unreadable", "ref_unsupported", "refused_invalid", "no_mesh_geometry", "timeout", "crash")
     empty = [f"{r['id']} {r.get('regime', '')} {r.get('status') or r.get('verdict')}" for r in found if r.get("status", "") in none or r.get("verdict") in none]
     print(f"{len(want)} cases planned in {len(cases)} of {shards} shards, {len(want & got)} have a row. {len(empty)} of them without a result (the tables below leave some of these out of their totals; a rate of all files counts them as not right): {', '.join(empty) or 'none'}" + ("" if not bad else "\nINCOMPLETE, no rate may be taken from this run: " + ", ".join(" ".join(x) for x in lost[:20])))
     return 3 if bad else 0

@@ -34,6 +34,11 @@ class ReadFormats(unittest.TestCase):
         self.assertEqual(rf.compare(np.concatenate([T, T]), T)["reason"], "repeats_added")
         self.assertEqual(rf.compare(np.concatenate([T, flat]), T)["reason"], "flat_triangles_added")
         self.assertEqual(rf.compare(T, np.concatenate([T, T[:3], flat]))["verdict"], "right")
+        needle, thin = np.array([[[0, 0, 0], [1, 0, 0], [0.5, 0, 0]]], float), np.array([[[0, 0, 0], [1, 0, 0], [0.5, 1e-4, 0]]])
+        for more in (T[:1] + 1e-9, T + 1e-7, needle):
+            self.assertEqual(rf.compare(np.concatenate([T, more]), T)["reason"], "triangles_added")
+        self.assertEqual(rf.compare(np.concatenate([T, T[:0], thin * 1e-2]), np.concatenate([T, needle]))["verdict"], "right")
+        self.assertEqual(rf.compare(np.concatenate([T, thin]), np.concatenate([T, needle]))["verdict"], "wrong")
         self.assertEqual(rf.compare(np.concatenate([T, T[:3], flat]), np.concatenate([T, T[:3], flat]))["verdict"], "right")
 
     def test_what_is_no_sliver(self):
@@ -91,6 +96,11 @@ class ReadFormats(unittest.TestCase):
                 w.write("".join(json.dumps(x) + "\n" for x in cases[1:]))
             self.assertEqual(rf.complete([c], [r], 1), 3)
             self.assertIn("a main none", out.getvalue())
+            for bad in ({"status": "timeout"}, {"status": "missing_input"}, {"verdict": "refused_invalid"}, {"verdict": "crash"}):
+                with open(r, "w") as w:
+                    w.write("".join(json.dumps({**x, **(bad if x is cases[0] else {"verdict": "right"})}) + "\n" for x in cases))
+                self.assertEqual(rf.complete([c], [r], 1), 0)
+                self.assertIn("1 of them without a result", out.getvalue().splitlines()[-1])
 
     def test_polygons_of_other_formats(self):
         with tempfile.TemporaryDirectory() as td:
@@ -132,6 +142,10 @@ class ReadFormats(unittest.TestCase):
                 with open(p, "wb") as w:
                     w.write(b"glTF" + struct.pack("<IIII", 2, 0, len(g), 0) + g)
                 self.assertEqual(rf.glb_features(p), ["not_understood"], odd)
+            g = b"[" * 200000
+            with open(p, "wb") as w:
+                w.write(b"glTF" + struct.pack("<IIII", 2, 0, len(g), 0) + g)
+            self.assertEqual(rf.glb_features(p), ["not_understood"])
 
     def test_plan_and_summary(self):
         with tempfile.TemporaryDirectory() as td:

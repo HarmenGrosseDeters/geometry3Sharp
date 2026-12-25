@@ -238,6 +238,7 @@ def summary(paths, planned=0, shards=0, without=()):
         solid = {i for i, r in facts.items() if r["vis_two_sided"] <= SOLID_SHARE}
         broken = {i for i, r in facts.items() if defects_in(r)}
         hidden = files - set(facts)
+        print("settings that ran: " + ", ".join(m for m in MODES if m in ran))
         print(f"inputs that the judge could measure {len(facts)} (the other {len(hidden)} count as all files and as files with a defect): with a defect {len(broken)}, solids (at least half of the seen surface is seen from one side only) {len(solid)}\n")
         for mode in MODES:
             mr = [r for r in rs if r["mode"] == mode]
