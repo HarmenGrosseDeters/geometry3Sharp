@@ -287,7 +287,7 @@ namespace geometry3Sharp.Tests
             EdgeLoop inner = loops.Single(l => l.Vertices.Any(v => mesh.GetVertex(v).x == 1));
             var filler = new PlanarHoleFiller(mesh);
             filler.AddFillLoop(loops.Single(l => l != inner));
-            filler.AddFillLoop(EdgeLoop.FromVertices(mesh, inner.Vertices.Reverse().ToArray()));
+            filler.AddFillLoop(EdgeLoop.FromVertices(mesh, Enumerable.Reverse(inner.Vertices).ToArray()));
             filler.SetPlane(new Vector3d(0, 0, 4), Vector3d.AxisZ);
             Assert.False(filler.Fill());
         }
