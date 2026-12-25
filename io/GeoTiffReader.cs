@@ -445,8 +445,8 @@ namespace g3
                 return HeightGridReadResult.Fail(status, msg ?? "missing TileLength tag");
             if (tileWU == 0 || tileLU == 0)
                 return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "tile dimensions must be positive");
-            // a tile may be larger than the image (its rest is padding). What it can cost is bounded below: an uncompressed one has to be in the file, a compressed one
-            // is limited by the expansion ratio and by MaxDecodedChunkBytes
+            // a tile may be larger than the image (its rest is padding), and MaxNodes does not limit it. What it can cost is bounded below: an uncompressed one has to be in
+            // the file, a compressed one is limited by the expansion ratio and by MaxDecodedChunkBytes (64 MB)
             if ((ulong)tileWU * tileLU > (ulong)(int.MaxValue / bytesPerSample))
                 return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "tile byte size exceeds integer limit");
             int tileW = (int)tileWU;

@@ -37,6 +37,8 @@ namespace geometry3Sharp.Tests
         [InlineData("500000, 5700000, 12,5")]
         [InlineData("500000 , 5700000 , 12,5")]
         [InlineData("500000,5700000 12")]
+        [InlineData("500000;5700000;1.234,5")]              // (a thousands point)
+        [InlineData("500000.5 ,5700000;12")]
         [InlineData("500000;5700000;;12")]                  // (no height: was the fourth column)
         [InlineData("500000,5700000,,12")]
         [InlineData("500000, 5700000, , 12")]
@@ -65,6 +67,9 @@ namespace geometry3Sharp.Tests
         [InlineData("500000   5700000\t 12.5 a,b")]
         [InlineData("500000 5700000 1.25e1")]
         [InlineData("500000 5700000 12.5,")]
+        [InlineData("500000;5700000;12.5,255")]             // (a number with a decimal point has no decimal comma)
+        [InlineData("500000.0,5700000.00;12.5")]
+        [InlineData("500000.0000,5700000.0 12.5")]
         public void Xyz_ClearSeparatorsAreRead_AndFurtherColumnsDoNotMatter(string line)
         {
             HeightGridReadResult r = Xyz(line + "\n500001 5700000 1\n500000 5700001 2\n500001 5700001 3\n");
@@ -90,7 +95,9 @@ namespace geometry3Sharp.Tests
         [InlineData(3, 101, 1, 1.0009, true)]               // (the long side gives the cell size)
         [InlineData(101, 3, 1, 1.0009, true)]
         [InlineData(101, 101, 1, 1.000009, true)]
-        [InlineData(101, 101, 1, 1.00003, false)]
+        [InlineData(101, 101, 1, 1.00003, true)]            // (a cell size between the two fits both)
+        [InlineData(101, 101, 1, 1.000039, true)]
+        [InlineData(101, 101, 1, 1.000041, false)]
         [InlineData(101, 101, 0.1, 0.10000000000000002, true)]
         public void Xyz_EveryPointIsAtItsNode_OrTheCellsAreNotSquare(int nx, int ny, double dx, double dy, bool ok)
         {
@@ -101,7 +108,7 @@ namespace geometry3Sharp.Tests
                 double tol = 1.0001e-3 * Math.Max(dx, dy);
                 for (int i = 0; i < nx; ++i) Assert.True(Math.Abs(r.Grid.X(i) - i * dx) <= tol, "column " + i);
                 for (int j = 0; j < ny; ++j) Assert.True(Math.Abs(r.Grid.Y(j) - j * dy) <= tol, "row " + j);
-                if (nx == ny) Assert.Equal(Vector2d.Zero, new Vector2d(r.Grid.X0, r.Grid.Y0));       // (the first point stays the origin where that fits)
+                if (nx == ny && dy < 1.00001) Assert.Equal(Vector2d.Zero, new Vector2d(r.Grid.X0, r.Grid.Y0));       // (the first point stays the origin where that fits)
             }
             // a caller who accepts more says so
             HeightGridReadResult wide = Xyz(Points(nx, ny, dx, dy), new HeightGridReadOptions { GridTolerance = 0.05 });
@@ -116,6 +123,56 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Ok, r.Message);
             Assert.Equal(1, r.Grid.CellSize);
             Assert.Equal(0, r.Grid.Y0, 12);
+        }
+
+        [Theory]
+        [InlineData(0.7071, 3, 30, 30)]
+        [InlineData(5.123, 2, 10, 10)]                      // (0.98 of the tolerance)
+        [InlineData(0.512345, 3, 10, 10)]
+        [InlineData(6.1234, 2, 5, 5)]
+        [InlineData(5.123, 2, 40, 3)]
+        public void Xyz_CoordinatesRoundedByNearlyTheTolerance_AreSquare(double cell, int decimals, int nx, int ny)
+        {
+            var rng = new Random(1);
+            for (int run = 0; run < 200; ++run) {
+                double x0 = 500000 + rng.NextDouble() * 100, y0 = 5700000 + rng.NextDouble() * 100;
+                double[] xs = Enumerable.Range(0, nx).Select(i => Math.Round(x0 + i * cell, decimals)).ToArray(), ys = Enumerable.Range(0, ny).Select(j => Math.Round(y0 + j * cell, decimals)).ToArray();
+                var sb = new StringBuilder();
+                foreach (double y in ys) foreach (double x in xs) sb.Append(x.ToString("R", CultureInfo.InvariantCulture)).Append(' ').Append(y.ToString("R", CultureInfo.InvariantCulture)).Append(" 1\n");
+                HeightGridReadResult r = Xyz(sb.ToString());
+                Assert.True(r.Ok, "run " + run + ": " + r.Message);
+                double tol = 1e-3 * r.Grid.CellSize + 1e-8;
+                for (int i = 0; i < nx; ++i) Assert.True(Math.Abs(r.Grid.X(i) - xs[i]) <= tol, "run " + run + ", column " + i);
+                for (int j = 0; j < ny; ++j) Assert.True(Math.Abs(r.Grid.Y(j) - ys[j]) <= tol, "run " + run + ", row " + j);
+            }
+        }
+
+        [Fact]
+        public void Xyz_EveryPointWithItsOwnDeviation_LiesWithinTheToleranceOfTheGrid()
+        {
+            var rng = new Random(2);
+            int common = 0;
+            for (int run = 0; run < 100; ++run) {
+                int nx = 30 + run % 5, ny = 32;
+                var pts = new List<Vector2d>();
+                var sb = new StringBuilder();
+                for (int j = 0; j < ny; ++j)
+                    for (int i = 0; i < nx; ++i) {
+                        // (the first row and column are exact, so that the deviations of the others count)
+                        double off = i == 0 || j == 0 ? 0 : 0.0005;
+                        var p = new Vector2d(1000 + i * 1.00005 + off * (2 * rng.NextDouble() - 1), 2000 + j + off * (2 * rng.NextDouble() - 1));
+                        pts.Add(p);
+                        sb.Append(p.x.ToString("R", CultureInfo.InvariantCulture)).Append(' ').Append(p.y.ToString("R", CultureInfo.InvariantCulture)).Append(" 1\n");
+                    }
+                HeightGridReadResult r = Xyz(sb.ToString());
+                if (!r.Ok) { Assert.True(r.Status == HeightGridStatus.NonSquareCells, r.Message); continue; }
+                ++common;
+                for (int k = 0; k < pts.Count; ++k) {
+                    double ex = Math.Abs(r.Grid.X(k % nx) - pts[k].x), ey = Math.Abs(r.Grid.Y(k / nx) - pts[k].y);
+                    Assert.True(Math.Max(ex, ey) <= 1.0001e-3, "run " + run + ", point " + k + ": " + ex + ", " + ey);
+                }
+            }
+            Assert.True(common > 20, common + " grids read");
         }
 
         [Fact]
@@ -225,6 +282,9 @@ namespace geometry3Sharp.Tests
             HeightGridReadResult r = HeightGridReader.ReadEsriAscii(new StringReader(s));
             Assert.Equal(ok ? HeightGridStatus.Ok : HeightGridStatus.BadHeader, r.Status);
             if (ok) Assert.Equal(new[] { double.NaN, 4, 1, 2 }, r.Grid.Z);
+            // nan in the header does not switch off the caller's value
+            r = HeightGridReader.ReadEsriAscii(new StringReader(s.Replace("\n1 2\n", "\n1 -77\n")), new HeightGridReadOptions { NoDataValue = -77 });
+            if (ok) Assert.Equal(noData.StartsWith("-") ? -77 : double.NaN, r.Grid[1, 1]);
             foreach (string entry in new[] { "cellsize 1", "ncols 2", "xllcenter 500000" })
                 Assert.Equal(HeightGridStatus.BadHeader, HeightGridReader.ReadEsriAscii(new StringReader(s.Replace(entry, entry.Split(' ')[0] + " nan"))).Status);
         }
@@ -273,6 +333,8 @@ namespace geometry3Sharp.Tests
         [InlineData(500000, 5700000, 0.2)]
         [InlineData(-500000.3, 5700000.7, 0.3)]
         [InlineData(0.1, 0.2, 0.7)]
+        [InlineData(4194305, 4194305, 0.1)]                 // (just above a power of two the rounding is largest)
+        [InlineData(4194305, 4194305, 0.3)]
         public void ErrorOfTin_SeesEveryNode(double x0, double y0, double cell)
         {
             const int n = 12;

@@ -70,9 +70,9 @@ namespace g3
     public class HeightGridReadOptions
     {
         /// <summary> a height equal to this is no data (NaN in the grid). XYZ files have no header for it; ESRI ASCII
-        /// takes NODATA_value from its header, and this value is used if the header has none. null: none. </summary>
+        /// takes NODATA_value from its header, and this value is used if the header has none (or nan). null: none. </summary>
         public double? NoDataValue = null;
-        /// <summary> the largest number of grid nodes read (guards memory) </summary>
+        /// <summary> the largest number of grid nodes read (guards memory). A GeoTIFF read from a file or a stream may have at most 8 bytes per node of it, and 16 MB more </summary>
         public long MaxNodes = 1L << 26;     // (capped at 2^27 whatever is set: arrays stay below 1 GB, and below the 2 GB limit of .NET Framework)
         /// <summary> XYZ: a grid with more than this many nodes per point read (and more than 1024) is rejected as TooSparse </summary>
         public int MaxNodesPerPoint = 64;
@@ -213,6 +213,8 @@ namespace g3
             for (int k = 0; k < n; ++k) size = Math.Max(size, Math.Max(Math.Abs(px[k]), Math.Abs(py[k])));
             double tol = options.GridTolerance * cell + 4 * size * 2.220446049250313e-16;
             if (!FitsCell(px, ref gridX0, dx, cell, tol) || !FitsCell(py, ref gridY0, dy, cell, tol))
+                cell = CommonCell(px, x0, dx, py, y0, dy, tol, out gridX0, out gridY0);
+            if (double.IsNaN(cell))
                 return HeightGridReadResult.Fail(HeightGridStatus.NonSquareCells, "spacing " + dx.ToString("R", CultureInfo.InvariantCulture) + " in x, " + dy.ToString("R", CultureInfo.InvariantCulture)
                     + " in y: over " + nx + " x " + ny + " nodes this is more than GridTolerance");
 
@@ -237,23 +239,27 @@ namespace g3
         }
 
         /// <summary>
-        /// null, or what makes the first three fields of a line unclear: a comma that may be a decimal comma, because other separators are there too and no blank
-        /// follows it, or an empty field, whose place a later column would take
+        /// null, or what makes the first three fields of a line unclear: a comma that may be a decimal comma, because other separators are there too, no blank follows it
+        /// and the field has no decimal point (1.234,5 can be a number with a thousands point), or an empty field between commas or semicolons, whose place a later column
+        /// would take
         /// </summary>
         static string UnclearSeparator(string line)
         {
             line = line.Trim(' ', '\t', '\r');
             bool others = line.IndexOfAny(OtherSeparators) >= 0;
             bool inField = false, afterSeparator = true;        // (afterSeparator: only blanks since the last comma or semicolon, or since the start)
-            int fields = 0;
+            int fields = 0, point = -1;
             for (int k = 0; k < line.Length && fields < 3; ++k) {
                 char c = line[k];
                 if (Array.IndexOf(Separators, c) < 0) {
+                    if (c == '.' || inField == false)
+                        point = c == '.' ? k : -1;
                     inField = true;
                     afterSeparator = false;
                     continue;
                 }
-                if (c == ',' && others && k + 1 < line.Length && Array.IndexOf(Separators, line[k + 1]) < 0)
+                if (c == ',' && others && k + 1 < line.Length && Array.IndexOf(Separators, line[k + 1]) < 0
+                    && (inField == false || point < 0 || k - point == 4))
                     return "has a comma without a blank after it beside other separators (decimal commas?)";
                 if (inField)
                     ++fields;
@@ -276,12 +282,53 @@ namespace g3
             if (step == cell) return true;
             double lo = double.PositiveInfinity, hi = double.NegativeInfinity;
             foreach (double u in v) {
-                double at = u - Math.Round((u - origin) / step) * cell;
+                double at = u - origin - Math.Round((u - origin) / step) * cell;
                 lo = Math.Min(lo, at); hi = Math.Max(hi, at);
             }
-            if (hi - origin <= tol && origin - lo <= tol) return true;
-            origin = lo + 0.5 * (hi - lo);
+            if (hi <= tol && -lo <= tol) return true;
+            origin += lo + 0.5 * (hi - lo);
             return hi - lo <= 2 * tol;
+        }
+
+        /// <summary>
+        /// The cell size with the smallest deviation from both lattices, with their origins; NaN if that is more than tol. For coordinates that are rounded by nearly the
+        /// tolerance: the spacing between the ends of one direction holds the rounding of two values, which the other direction cannot bear as well
+        /// </summary>
+        static double CommonCell(List<double> px, double x0, double dx, List<double> py, double y0, double dy, double tol, out double gridX0, out double gridY0)
+        {
+            double[][] x = Extremes(px, x0, dx), y = Extremes(py, y0, dy);
+            // (the spread of the deviations is a convex function of the cell size; each direction is best near its own spacing, so the best common one lies between them)
+            double a = Math.Min(dx, dy), b = Math.Max(dx, dy);
+            for (int k = 0; k < 100; ++k) {
+                double c = a + (b - a) / 3, d = b - (b - a) / 3;
+                if (Math.Max(Spread(x, c, out _), Spread(y, c, out _)) <= Math.Max(Spread(x, d, out _), Spread(y, d, out _))) b = d; else a = c;
+            }
+            double cell = 0.5 * (a + b);
+            double sx = Spread(x, cell, out double midX), sy = Spread(y, cell, out double midY);
+            gridX0 = x0 + midX; gridY0 = y0 + midY;
+            return Math.Max(sx, sy) <= 2 * tol ? cell : double.NaN;
+        }
+
+        // per lattice position: the position, and the smallest and largest value there relative to the origin
+        static double[][] Extremes(List<double> v, double origin, double step)
+        {
+            var at = new Dictionary<double, double[]>();
+            foreach (double u in v) {
+                double d = u - origin, position = Math.Round(d / step);
+                if (at.TryGetValue(position, out double[] e)) { e[1] = Math.Min(e[1], d); e[2] = Math.Max(e[2], d); }
+                else at[position] = new[] { position, d, d };
+            }
+            var list = new double[at.Count][];
+            at.Values.CopyTo(list, 0);
+            return list;
+        }
+
+        static double Spread(double[][] extremes, double cell, out double middle)
+        {
+            double lo = double.PositiveInfinity, hi = double.NegativeInfinity;
+            foreach (double[] e in extremes) { lo = Math.Min(lo, e[1] - e[0] * cell); hi = Math.Max(hi, e[2] - e[0] * cell); }
+            middle = lo + 0.5 * (hi - lo);
+            return hi - lo;
         }
 
         /// <summary>
@@ -485,7 +532,7 @@ namespace g3
             y0 = hasCenterY ? cy : ty + cell / 2;
 
             double? noData = options.NoDataValue;
-            if (h.TryGetValue("nodata_value", out double nd)) noData = nd;
+            if (h.TryGetValue("nodata_value", out double nd) && double.IsNaN(nd) == false) noData = nd;
 
             // the values grow with the input: a header that claims more than the file holds allocates nothing
             var vals = new List<double>((int)Math.Min(nodes, 1 << 16));
