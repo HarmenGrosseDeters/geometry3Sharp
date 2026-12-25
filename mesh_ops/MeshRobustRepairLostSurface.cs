@@ -96,8 +96,8 @@ namespace gs
                     GenusAfter = c.GenusAfter;
                     HollowSpacesPutBack = c.HollowSpacesPutBack;
                     RepairVolumeIoU = c.RepairVolumeIoU;
-                    if (MeasureResultVolumeIoU)
-                        ResultVolumeIoU = final_volume_iou(OrientedReference(given) ?? given, Mesh);
+                    if (measures_volume)
+                        measure_result_volume(OrientedReference(given) ?? given, Mesh);
                     if (MeasureLostArea) {
                         LostTriangleIds.Clear();
                         measure_lost_area(given, Mesh);
@@ -149,8 +149,8 @@ namespace gs
             LostSurfaceAttempt = attempt;
             if (space.BuriedShare(Mesh, NarrowTolerance) > LostSurfaceMarkShare)
                 ResultLosses |= Losses.NarrowSpace;
-            if (MeasureResultVolumeIoU)
-                ResultVolumeIoU = final_volume_iou(reference, Mesh);
+            if (measures_volume)
+                measure_result_volume(reference, Mesh);
             if (MeasureLostArea) {
                 LostTriangleIds.Clear();
                 if (measure_lost_area(given, Mesh) == false)

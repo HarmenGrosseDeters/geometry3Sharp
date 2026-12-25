@@ -195,7 +195,7 @@ namespace gs
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             LostParts = new LostPart[0];
             LostPartsSearched = false;
-            ResultVolumeIoU = double.NaN;       // (of a thicker solid, or of one where the file has none: it says nothing)
+            ResultVolumeIoU = MeasuredVolumeIoU = ResultVolumeMissing = ResultVolumeExtra = double.NaN;       // (of a thicker solid, or of one where the file has none: it says nothing)
             UsedSurfaceThickness = wrap.AlphaWrap.UsedOffset;
             InputWrapReason = reason;
             if (marks_lost_surface)

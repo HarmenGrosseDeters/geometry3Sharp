@@ -158,6 +158,7 @@ public static class RepairSession
                 MeasureAddedSurface = true,
                 MeasureFilledSpace = true,
                 MeasureResultVolumeIoU = options.MeasureVolumeIoU,
+                ResultVolumeSamples = options.MeasureVolumeIoU ? Math.Max(1000, options.VolumeSamples) : 0,
                 MeasureLostArea = options.MeasureLostArea,
                 CancelF = cancelF
             };
@@ -205,7 +206,14 @@ public static class RepairSession
             double volIoU = double.NaN;
             double volMissing = double.NaN;
             double volExtra = double.NaN;
-            if (hasResult && options.MeasureVolumeIoU && input.TriangleCount > 0)
+            if (hasResult && options.MeasureVolumeIoU && applied && double.IsFinite(repair.MeasuredVolumeIoU))
+            {
+                // (the repair has measured it with the search trees it had built: seconds saved on models of millions of triangles)
+                volIoU = repair.MeasuredVolumeIoU;
+                volMissing = repair.ResultVolumeMissing;
+                volExtra = repair.ResultVolumeExtra;
+            }
+            else if (hasResult && options.MeasureVolumeIoU && input.TriangleCount > 0)
             {
                 progress?.Report(new ProgressUpdate("Measuring lost & added volume...", sw.Elapsed.TotalSeconds));
                 cancellationToken.ThrowIfCancellationRequested();

@@ -449,6 +449,19 @@ namespace gs
         /// </summary>
         public double ResultVolumeIoU = double.NaN;
         /// <summary>
+        /// Report, changes no result: with more than 0, a successful Apply() measures how much volume the final result lost and added, from this many random points (100000: about 0.001 of the
+        /// solid; outputs MeasuredVolumeIoU, ResultVolumeMissing, ResultVolumeExtra). The figures of MeshRepairMetrics.VolumeIoU(input, result, ..., ResultVolumeSamples, 1) for the solid the repair
+        /// reads, but with the search trees that the repair has built already: on large models a small part of the time of that call. Default 0: not measured
+        /// </summary>
+        public int ResultVolumeSamples = 0;
+        /// <summary> output (ResultVolumeSamples): the volume common to input and result over the volume of both together, from all samples (ResultVolumeIoU stops as soon as it is clear). NaN: not measured, or the input encloses nothing </summary>
+        public double MeasuredVolumeIoU { get; private set; } = double.NaN;
+        /// <summary> output (ResultVolumeSamples): the share of the input's solid that the result lacks. NaN: not measured, or the input encloses nothing </summary>
+        public double ResultVolumeMissing { get; private set; } = double.NaN;
+        /// <summary> output (ResultVolumeSamples): the volume of the result outside the input's solid, relative to that solid. NaN: not measured, or not judged (see MeshRepairMetrics.VolumeIoU) </summary>
+        public double ResultVolumeExtra { get; private set; } = double.NaN;
+        bool measures_volume { get { return MeasureResultVolumeIoU || ResultVolumeSamples > 0; } }
+        /// <summary>
         /// Report, additive (changes no result, status or other output): measure how much of the INPUT's surface the result does not represent
         /// (LostArea, LostAreaShare, LostTriangleIds, LostAreaMaxDistance). Off by default: then no extra pass, no copy of the input and no
         /// allocation for it. On, it copies the input and costs one nearest-triangle query per sample (a few samples per input triangle; about 40 % of
@@ -1083,7 +1096,7 @@ namespace gs
             HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = 0;
             HollowsAskedTwice = false;
             HollowSpacesPutBack = false;
-            ResultVolumeIoU = double.NaN;
+            ResultVolumeIoU = MeasuredVolumeIoU = ResultVolumeMissing = ResultVolumeExtra = double.NaN;
             reset_lost_area();
             ResultPath = ResultPaths.None;
             PassedThroughTriangles = 0;
@@ -1290,6 +1303,7 @@ namespace gs
                 outward.ReverseOrientation();
             MeshRobustRepair c = cluster_instance(outward);
             c.MeasureResultVolumeIoU = MeasureResultVolumeIoU;
+            c.ResultVolumeSamples = ResultVolumeSamples;
             c.MeasureLostArea = MeasureLostArea;
             c.MarkLostSurface = marks_lost_surface;     // (the copy has no WrapInput, which asks for the mark too; apply_or_complete puts the caller's setting back)
             c.MeasureAddedSurface = MeasureAddedSurface;
@@ -1524,14 +1538,14 @@ namespace gs
             bool far = parts != null && global_scale_share(Mesh) > 0;
             end_phase("pre_parts");
             // (the capped input: the volume checks and ResultVolumeIoU read the solid the repair works on, its caps included)
-            DMesh3 givenInput = MeasureResultVolumeIoU ? copy_to_read() : null;
+            DMesh3 givenInput = measures_volume ? copy_to_read() : null;
             // (the solid the volume checks used, for ResultVolumeIoU: see OrientedReference)
             // the welded, oriented copy of the input, once for the whole Apply() (apply_core, the volume IoU and the nesting reading take it)
             givenWelded = welded_reading(Mesh, CancelF, RepeatedTrianglesDropped > 0, out inputTouching);
 
             givenFor = Mesh;
             givenStamp = Mesh.ShapeTimestamp;
-            DMesh3 givenSolid = MeasureResultVolumeIoU ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
+            DMesh3 givenSolid = measures_volume ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
             end_phase("pre_reference");
             // (HollowSpacesFilled: a copy, apply_checked() may change the input in place; null without a shell that may lie inside another, the common case)
             DMesh3 hollowGiven = MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? new DMesh3(Mesh) : null;
@@ -1628,8 +1642,8 @@ namespace gs
                 }
                 end_phase("inside_out");
             }
-            if (ok && givenInput != null && MeasureResultVolumeIoU) {
-                ResultVolumeIoU = final_volume_iou(givenSolid, Mesh);
+            if (ok && givenInput != null && measures_volume) {
+                measure_result_volume(givenSolid, Mesh);
                 end_phase("result_iou");
             }
             ComponentsFlippedByNesting = nested;
@@ -1802,13 +1816,13 @@ namespace gs
 
         static double LostAreaTerm(double x) { return x >= 0 && x < double.PositiveInfinity ? x : 0; }
 
-        // the volume IoU of the final result against the input as the repair works on it (ResultVolumeIoU): as given, but for the caps of
+        // the volume of the final result against the input as the repair works on it (ResultVolumeIoU, ResultVolumeSamples): as given, but for the caps of
         // curved open sheets that cross a solid (CapCurvedSheets, #2011)
-        double final_volume_iou(DMesh3 input, DMesh3 result)
+        void measure_result_volume(DMesh3 input, DMesh3 result)
         {
-            double iou;
+            ResultVolumeIoU = MeasuredVolumeIoU = ResultVolumeMissing = ResultVolumeExtra = double.NaN;
             if (input.TriangleCount == 0)
-                return double.NaN;
+                return;
             // the solid that the volume checks of the last apply_core() used, if its reference was input or an exact copy of it (coreReference), as every step of building it is deterministic
             // (not that of RawInputReference)
             bool same = applyCache != null && inputSolid != null && coreReference != null && ReferenceEquals(inputSolidOf, coreReference) && coreReference.ShapeTimestamp == coreReferenceStamp
@@ -1823,7 +1837,18 @@ namespace gs
             }
             FinalInputSolidReused = same;
             var resultSolid = unoriented_solid(result);
-            double atLeast = MinVolumeIoU > 0 ? MinVolumeIoU : 0.99;
+            if (MeasureResultVolumeIoU)
+                ResultVolumeIoU = final_volume_iou(reference, resultSolid, same);
+            if (ResultVolumeSamples > 0) {
+                MeasuredVolumeIoU = MeshRepairMetrics.VolumeIoU(reference, resultSolid, out double missing, out double extra, ResultVolumeSamples, 1);
+                ResultVolumeMissing = double.IsNaN(MeasuredVolumeIoU) ? double.NaN : missing;
+                ResultVolumeExtra = double.IsNaN(MeasuredVolumeIoU) ? double.NaN : extra;
+            }
+        }
+
+        double final_volume_iou(MeshRepairMetrics.SolidReference reference, MeshRepairMetrics.SolidReference resultSolid, bool same)
+        {
+            double iou, atLeast = MinVolumeIoU > 0 ? MinVolumeIoU : 0.99;
             // (the same two solids, bound and seed: the last volume check has the answer)
             if (same && resultSolid.Checked != null && resultSolid.Checked.Answers(reference, atLeast, SampleCellsInVolumeCheck, SampleCellsChildBudget)) {
                 FinalVolumeIoUReused = true;
@@ -2138,6 +2163,7 @@ namespace gs
             c.passThroughOff = false;
             c.besidePassed = c.looseTrianglesDropped = false;
             c.MeasureResultVolumeIoU = false;       // (measured on the union by this instance)
+            c.ResultVolumeSamples = 0;
             c.MeasureLostArea = false;
             c.MarkLostSurface = false;
             c.RepairLostSurface = false;

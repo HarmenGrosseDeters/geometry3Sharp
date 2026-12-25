@@ -762,7 +762,7 @@ namespace gs
                 return VolumeIoU(scaled(input, scale), scaled(result, scale), out missing, out extra, samples, seed);
             // the solid the solidify fallback sees: inside-out inputs (winding number -1 inside) count as
             // their solid, not as none
-            return volume_iou_oriented(OrientedForVolume(input) ?? WindingContouring.OrientedCopy(input), input, result, out missing, out extra, samples, seed);
+            return volume_iou_of(new SolidReference(input), SolidReference.Unoriented(result), out missing, out extra, samples, seed);
         }
 
         /// <summary>
@@ -776,29 +776,38 @@ namespace gs
             return input.TriangleCount > 0 && InconsistentlyOrientedEdges(input) > 0 ? MeshRobustRepair.OrientedReference(input) : null;
         }
 
-        // VolumeIoU of an input whose oriented copy is given (original: the input itself, for the closed parts). Without a solid
-        // in the oriented copy (NaN) but with closed parts that no open body encloses, and only then, the reference is the solid of those
-        // closed parts (ClosedReference) and only what the result lacks of it is judged (#1932)
-        static double volume_iou_oriented(DMesh3 oriented, DMesh3 original, DMesh3 result, out double missing, out double extra, int samples, int seed)
+        /// <summary> VolumeIoU of two solids whose inside tests (and trees) exist already </summary>
+        internal static double VolumeIoU(SolidReference input, SolidReference result, out double missing, out double extra, int samples, int seed)
         {
-            Func<Vector3d, bool> inside = winding_inside(oriented);
-            SampleRegion region = sample_region(oriented, result);
-            double iou = volume_iou(inside, region, result, out missing, out extra, samples, seed);
+            missing = extra = 0;
+            if (input.Mesh.TriangleCount == 0)
+                return 0;
+            double scale = normalizing_scale(input.Mesh, result.Mesh);
+            if (scale != 1)
+                return volume_iou_of(input.Scaled(scale), SolidReference.Unoriented(scaled(result.Mesh, scale)), out missing, out extra, samples, seed);
+            return volume_iou_of(input, result, out missing, out extra, samples, seed);
+        }
+
+        // Without a solid in the input's oriented copy (NaN) but with closed parts that no open body encloses, and only then, the reference is the solid of those
+        // closed parts (ClosedReference) and only what the result lacks of it is judged (#1932)
+        static double volume_iou_of(SolidReference input, SolidReference result, out double missing, out double extra, int samples, int seed)
+        {
+            SampleRegion region = sample_region(input.Mesh, result.Mesh);
+            double iou = volume_iou(input.Inside, region, result.Inside, out missing, out extra, samples, seed, false);
             if (double.IsNaN(iou)) {
-                if (has_solid(inside, oriented, seed, region)) {
+                if (has_solid(input.Inside, input.Mesh, seed, region)) {
                     missing = extra = double.NaN;
                     return 0;
                 }
-                DMesh3 closed = ClosedReference(original);
+                SolidReference closed = input.ClosedOnly();
                 if (closed != null) {
-                    Func<Vector3d, bool> closedInside = winding_inside(closed);
-                    double share = missing_share(closedInside, closed_region(closed), SolidInside(result), samples, seed, false, double.NaN, 0);
+                    double share = missing_share(closed.Inside, closed_region(closed.Mesh), result.Inside, samples, seed, false, double.NaN, 0);
                     if (double.IsNaN(share) == false) {
                         missing = share;
                         extra = double.NaN;     // (extra volume is not judged: open parts of the input may be closed in the result)
                         return 1 - share;
                     }
-                    if (has_solid(closedInside, closed, seed)) {
+                    if (has_solid(closed.Inside, closed.Mesh, seed)) {
                         missing = extra = double.NaN;
                         return 0;
                     }
