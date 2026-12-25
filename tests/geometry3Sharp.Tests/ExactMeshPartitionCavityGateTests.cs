@@ -356,12 +356,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void CavityInAShellThatTouchesItselfAlongAnEdge_IsRefusedNotCalledClean()
+        public void CavityInAShellThatTouchesItselfAlongAnEdge_IsValidOutput()
         {
             // material 1: boxes A and B that touch along an edge (x = 2, y = 2), joined by a slab C on top, so one shell whose own
-            // surface meets itself at that edge (a pinch inside one shell, #2205), with a thick cavity in A filled by material 2.
-            // The cavity cannot be judged on a 2-manifold copy of that shell, so it is refused rather than called clean (a
-            // splitting of the edge as in ExtractMaterial is a follow-up under #2205)
+            // surface meets itself at that edge (a pinch inside one shell, valid: #2205), with a thick cavity in A filled by material 2.
+            // The cavity is judged on a copy that is separated at the edge as ExtractMaterial separates it (#3982; refused before)
             var a = Box(new Vector3d(0, 0, 0), new Vector3d(2, 2, 2));
             var b = Box(new Vector3d(2, 2, 0), new Vector3d(4, 4, 2));
             var c = Box(new Vector3d(0, 0, 2), new Vector3d(4, 4, 3));
@@ -369,12 +368,31 @@ namespace geometry3Sharp.Tests
             var p = new ExactMeshPartition(new[] { a, b, c, d }) {
                 Rule = PartitionMaterialRule.Custom,
                 MaterialOf = w => w[3] > 0 ? 2 : (w[0] > 0 || w[1] > 0 || w[2] > 0) ? 1 : 0,
-                SafeRounding = true, AbsorbThinCells = true, StrictRounding = false
+                SafeRounding = true, AbsorbThinCells = true, StrictRounding = true
             };
             Assert.True(p.Compute(), p.Error);
-            Assert.False(p.RoundingClean);
-            // (the reason is the extraction: material 1 is not clean by NotCleanReason, the contact along the edge)
-            Assert.NotEqual("", MeshRobustRepair.NotCleanReason(p.ExtractMaterial(1), checkSelfIntersections: true));
+            Assert.True(p.RoundingClean);
+            Assert.Empty(p.AbsorbedCells);
+            DMesh3 m = p.ExtractMaterial(1);
+            Assert.True(m.IsClosed());
+            Assert.Equal(8 + 8 + 16 - 1, MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x, 12);
+            Assert.Equal(2, MeshConnectedComponents.Separate(m).Count());
+        }
+
+        // the other side of the rule above: the sub-ulp void of seed 1001886 in a box that also has a hollow which touches itself along an
+        // edge (two cubes that meet there). The separated copy must still show the void
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SubUlpVoid_NextToAHollowThatTouchesItself_IsStillFound(bool absorb)
+        {
+            DMesh3 two = Box(new Vector3d(0.25, 0.25, 0.25), new Vector3d(0.75, 0.75, 0.75));
+            MeshEditor.Append(two, Box(new Vector3d(0.75, 0.75, 0.25), new Vector3d(1.25, 1.25, 0.75)));
+            ExactMeshPartition p = Run(GrazingTetScenePlus(1001886, two), absorb: absorb, strict: false);
+            Assert.True(p.Status == PartitionStatus.Success, $"{p.Status} {p.Error}");
+            Assert.Equal(absorb, p.RoundingClean);
+            Assert.Equal(absorb ? 1 : 0, p.AbsorbedCells.Count);
+            Assert.Contains(4, p.MaterialIds);
         }
 
         [Fact]
