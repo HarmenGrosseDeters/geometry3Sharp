@@ -124,7 +124,7 @@ namespace geometry3Sharp.Tests
         public void FloatDirections_GiveTheTrueDistance()
         {
             // B25: Segment3f and Ray3f have directions that are 1e-7 off
-            Segment3d s = new Segment3f(Vector3f.Zero, new Vector3f(19, 20, 20).Normalized, 2e6f);
+            var s = new Segment3d(Vector3d.Zero, new Vector3f(19, 20, 20).Normalized, 2e6);
             Vector3d u = s.Direction, n = u.Cross(Vector3d.AxisX).Normalized, v = u.Cross(n).Normalized;
             Assert.True(Math.Abs(u.LengthSquared - 1) > 1e-8);
             var q = new DistLine3Segment3(new Line3d(1e6 * u + 5000 * n, v), s).Compute();
