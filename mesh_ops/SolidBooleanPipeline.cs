@@ -105,7 +105,8 @@ namespace gs
         /// <summary>
         /// with MeshRobustRepair: the shells inside the solid of the input that run the same way as it (MeshRobustRepair.UnclearShellsFilled), eg the wall of a hollow space with the wrong
         /// orientation. The input does not say which it is; they are taken for solid (nonzero rule), so a cut does not open them. For an input that needs no repair see
-        /// SolidBooleanReport.InputsWithWindingOutsideZeroOne. Not a fault by itself
+        /// SolidBooleanReport.InputsWithWindingOutsideZeroOne. Not a fault by itself; where the run was refused as InsideOutInput first, it sets
+        /// Report.RepairVolumeNotConfirmed
         /// </summary>
         public int UnclearShellsFilled;
         /// <summary> with MeshRobustRepair: the repair had filled a hollow space and its wall was put back (MeshRobustRepair.HollowSpacesPutBack) </summary>
@@ -383,7 +384,7 @@ namespace gs
         /// <summary>
         /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError) or lost a part of them (RepairLostParts),
         /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
-        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
+        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or RepairOnRefusal did so for inputs refused as inside out (SolidBooleanInputRepair.UnclearShellsFilled) or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
         /// </summary>
         public bool RepairVolumeNotConfirmed;
         /// <summary>

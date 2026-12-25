@@ -336,7 +336,7 @@ namespace gs
             }
             string rejected = destroyed ? "its result is empty although the first input is not" : null;
             // (SheetRole of the run that gave the result: a first run that took an open tool for a cutting surface does not count)
-            bool marked = done && !destroyed && markRepaired(given, repairs, route.Exists(r => r.Name == "SheetRole"));
+            bool marked = done && !destroyed && markRepaired(given, repairs, route.Exists(r => r.Name == "SheetRole"), firstStatus);
             if (notClean && done && !destroyed) {
                 SolidBooleanResultKind kind = KindOf(Status, Result, Report, ThinInputs, Operation);
                 if (kind != SolidBooleanResultKind.Solid && kind != SolidBooleanResultKind.SolidWithContacts)
@@ -381,8 +381,12 @@ namespace gs
         internal Action BeforeResultCheckForTests;
 
         // sets Report.RepairVolumeNotConfirmed (returned) and RepairResultError of a result with repaired copies
-        bool markRepaired(List<DMesh3> given, List<SolidBooleanInputRepair> repairs, bool sheets)
+        bool markRepaired(List<DMesh3> given, List<SolidBooleanInputRepair> repairs, bool sheets, PipelineStatus firstStatus)
         {
+            // (an input refused as inside out has a negative winding number somewhere; a shell that the repair then takes for solid may
+            // be a hollow that was meant, eg one stored more often than the solid around it, and the check below reads the inputs as
+            // the repair does, so it cannot see that)
+            bool filled = firstStatus == PipelineStatus.InsideOutInput && repairs.Exists(r => r.UnclearShellsFilled > 0);
             // (a cutting surface has no solid that a point can be in: there the volumes of the repaired copies decide, also where one is NaN)
             for (int i = 0; i < given.Count; ++i)
                 sheets |= statedSheet(i);
@@ -397,7 +401,7 @@ namespace gs
             bool differs = decides ? check.Exceeds(RepairOnRefusalMaxResultError) : !sheets || !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
             // (an input that encloses nothing, VolumeIoU NaN, has no solid that the result could be compared with)
             // (a tool closed although it may be a cutting surface, ClosedSurface, is open by more than that too)
-            return Report.RepairVolumeNotConfirmed |= differs || Report.RepairLostParts > 0 || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU) && r.OpenPartsLost == 0);
+            return Report.RepairVolumeNotConfirmed |= differs || filled || Report.RepairLostParts > 0 || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU) && r.OpenPartsLost == 0);
         }
 
         // the route with the copies in place of the inputs. destroyed: it gave an empty result that is not taken (as in the other retries: the first run had a boolean
