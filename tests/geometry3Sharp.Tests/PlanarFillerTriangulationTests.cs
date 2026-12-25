@@ -137,6 +137,28 @@ namespace geometry3Sharp.Tests
             Assert.Equal(12, Math.Abs(Volume(mesh)) / (s.Scale * s.Scale), 5);
         }
 
+        // 2^k frames: the same triangles and, scaled back, the same vertices bit for bit
+        [Theory]
+        [InlineData(double.MaxValue)]
+        [InlineData(0.3)]
+        public void Fill_IsBitIdenticalAtPowersOfTwo(double edgeLength)
+        {
+            Vector2d Turn(Vector2d p) => new Vector2d(Math.Cos(0.3) * p.x - Math.Sin(0.3) * p.y, Math.Sin(0.3) * p.x + Math.Cos(0.3) * p.y);
+            (List<Vector3d>, List<Index3i>) Closed(double scale)
+            {
+                DMesh3 mesh = Walls(Square.Select(p => scale * Turn(p)).ToArray(), Hole.Select(p => scale * Turn(p)).ToArray());
+                CloseBothEnds(mesh, edgeLength == double.MaxValue ? edgeLength : scale * edgeLength);
+                return (mesh.VertexIndices().Select(v => mesh.GetVertex(v)).Select(v => new Vector3d(v.x / scale, v.y / scale, v.z)).ToList(),
+                    mesh.TriangleIndices().Select(mesh.GetTriangle).ToList());
+            }
+            var (vertices, triangles) = Closed(1);
+            foreach (double scale in new[] { 1.0 / 1024, 1024.0 }) {
+                var (v, t) = Closed(scale);
+                Assert.Equal(vertices, v);
+                Assert.Equal(triangles, t);
+            }
+        }
+
         static DMesh3 SpansFill(Vector2d[] points, out bool ok)
         {
             var mesh = new DMesh3();
@@ -157,6 +179,25 @@ namespace geometry3Sharp.Tests
                     fill.AppendVertex(mesh.GetVertex(t.c)));
             }
             return fill;
+        }
+
+        [Fact]
+        public void Spans_ThatShareTheirEnds_AreOnePolygon()
+        {
+            var mesh = new DMesh3();
+            int[] v = Square.Select(p => mesh.AppendVertex(new Vector3d(p.x, p.y, 0))).ToArray();
+            int apex = mesh.AppendVertex(new Vector3d(0, 0, -5));
+            for (int i = 0; i < 4; ++i)
+                mesh.AppendTriangle(v[i], v[(i + 1) % 4], apex);
+            var spans = new List<EdgeSpan> {
+                EdgeSpan.FromVertices(mesh, new[] { v[0], v[1], v[2] }), EdgeSpan.FromVertices(mesh, new[] { v[2], v[3], v[0] })
+            };
+            var filler = new PlanarSpansFiller(mesh, spans);
+            filler.SetPlane(Vector3d.Zero, Vector3d.AxisZ);
+
+            Assert.True(filler.Fill());
+            var fill = mesh.TriangleIndices().Where(t => t >= 4).ToList();
+            Assert.Equal(16, fill.Sum(t => mesh.GetTriArea(t)), 9);
         }
 
         [Fact]

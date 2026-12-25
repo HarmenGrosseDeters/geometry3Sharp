@@ -12,15 +12,11 @@ namespace g3
     /// 
     /// PlanarComplex is used to sort the input 2D polyons. 
     /// 
-    /// MeshInsertUVPolyCurve is used to insert each 2D polygon into a generated planar mesh.
-    /// The resolution of the generated mesh is controlled by .FillTargetEdgeLen
+    /// Each planar solid is filled with the ConstrainedDelaunayMesh2 triangulation of its loops, whose points are kept.
+    /// The resolution of the fill is controlled by .FillTargetEdgeLen: it adds points of a grid with about that spacing.
     /// 
-    /// In theory this approach can handle more geometric degeneracies than Delaunay triangluation.
-    /// However, the current code requires that MeshInsertUVPolyCurve produce output boundary loops that
-    /// have a 1-1 correspondence with the input polygons. This is not always possible.
-    /// 
-    /// Currently these failure cases are not handled properly. In that case the loops will
-    /// not be stitched.
+    /// A loop that does not bound the fill edge for edge, eg because it crosses or touches itself, is counted in
+    /// .FailedInsertions and Fill() returns false.
     ///
     /// Usage: construct, AddFillLoop(s), SetPlane, Fill() (or construct from a MeshPlaneCut, which sets loops
     /// and plane). The loop vertices must lie in the plane (within about 1e-6 times the larger side of the loops' bounds in the plane, the merge tolerance), otherwise

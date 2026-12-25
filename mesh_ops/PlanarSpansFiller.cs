@@ -155,9 +155,13 @@ namespace g3
             for ( int i = 0; i < FillSpans.Count; ++i ) {
                 foreach (int vid in FillSpans[i].Vertices) {
                     Vector2d v = to2D(Mesh.GetVertex(vid));
-                    SpansPoly.AppendVertex(v);
+                    // spans that follow each other share their end vertex
+                    if (SpansPoly.VertexCount == 0 || SpansPoly[SpansPoly.VertexCount - 1] != v)
+                        SpansPoly.AppendVertex(v);
                 }
             }
+            if (SpansPoly.VertexCount > 1 && SpansPoly[SpansPoly.VertexCount - 1] == SpansPoly[0])
+                SpansPoly.RemoveVertex(SpansPoly.VertexCount - 1);
 
             Bounds = SpansPoly.Bounds;
         }
