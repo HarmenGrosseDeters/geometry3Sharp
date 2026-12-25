@@ -8,6 +8,8 @@ namespace g3
     /// <summary>
     /// Mesh change for vertex deformations. Currently minimal support for initializing buffers.
     /// AppendNewVertex() can be used to accumulate modified vertices and their initial positions.
+    /// Append each vertex once: every call saves the values the vertex has at that moment, and Revert() sets them in the
+    /// order of the calls, so a vertex appended twice gets those of the second call.
     /// </summary>
     public class ModifyVerticesMeshChange
     {
@@ -139,6 +141,7 @@ namespace g3
                 mesh.ColorsBuffer.copy(NewColors);
             if (mesh.HasVertexUVs && NewUVs != null)
                 mesh.UVBuffer.copy(NewUVs);
+            stamp(mesh, NewPositions, NewNormals, NewColors, NewUVs);
             if (OnApplyF != null)
                 OnApplyF(this);
         }
@@ -154,8 +157,18 @@ namespace g3
                 mesh.ColorsBuffer.copy(OldColors);
             if (mesh.HasVertexUVs && OldUVs != null)
                 mesh.UVBuffer.copy(OldUVs);
+            stamp(mesh, OldPositions, OldNormals, OldColors, OldUVs);
             if (OnRevertF != null)
                 OnRevertF(this);
+        }
+
+
+        // the buffers were written past the mesh's setters: count the change, so that eg a spatial tree sees it is outdated
+        static void stamp(DMesh3 mesh, DVector<double> positions, DVector<float> normals, DVector<float> colors, DVector<float> uvs)
+        {
+            if (positions != null || (mesh.HasVertexNormals && normals != null) || (mesh.HasVertexColors && colors != null)
+                    || (mesh.HasVertexUVs && uvs != null))
+                mesh.BuffersChanged(positions != null);
         }
     }
 
@@ -174,6 +187,8 @@ namespace g3
     /// Remove triangles from mesh and store necessary data to be able to reverse the change.
     /// Vertex and Triangle IDs will be restored on Revert()
     /// Currently does *not* restore the same EdgeIDs
+    /// List each triangle once. InitializeFromApply() skips an id that is already gone; after InitializeFromExisting()
+    /// with an id listed twice, Apply() throws.
     /// </summary>
     public class RemoveTrianglesMeshChange
     {
@@ -359,6 +374,8 @@ namespace g3
     /// Add triangles from mesh and store necessary data to be able to reverse the change.
     /// Vertex and Triangle IDs will be restored on Revert()
     /// Currently does *not* restore the same EdgeIDs
+    /// Revert() removes the listed triangles and the listed vertices, and no other vertex. A listed vertex that another
+    /// triangle still uses stays.
     /// </summary>
     public class AddTrianglesMeshChange
     {
@@ -447,9 +464,18 @@ namespace g3
             int N = AddedT.size;
             for (int i = 0; i < N; ++i) {
                 int tid = AddedT[i];
-                MeshResult result = mesh.RemoveTriangle(AddedT[i], true, false);
+                MeshResult result = mesh.RemoveTriangle(AddedT[i], false, false);
                 if (result != MeshResult.Ok)
                     throw new Exception("AddTrianglesMeshChange.Apply: error in RemoveTriangle(" + tid.ToString() + "): " + result.ToString());
+            }
+
+            for (int i = 0; i < AddedV.size; ++i) {
+                int vid = AddedV[i];
+                if (mesh.IsVertex(vid) && mesh.GetVtxEdgeCount(vid) == 0) {
+                    MeshResult result = mesh.RemoveVertex(vid, false, false);
+                    if (result != MeshResult.Ok)
+                        throw new Exception("AddTrianglesMeshChange.Revert: error in RemoveVertex(" + vid.ToString() + "): " + result.ToString());
+                }
             }
 
             if ( OnRevertF != null )

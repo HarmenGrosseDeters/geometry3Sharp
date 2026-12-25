@@ -139,7 +139,7 @@ namespace geometry3Sharp.Tests
         /// <summary> Published survey noise band (95 % half-width, m) for Hambach E2 - E0 (docs/design/LIGNITE_STRESS_TEST.md §4). </summary>
         public const double HambachNoiseBandM = 0.7;
 
-        /// <summary> Owner-approved Phase 2 pivot threshold (docs/design/LIGNITE_DESIGN_SURFACE.md §4). </summary>
+        /// <summary> Owner-approved Phase 2 pivot threshold (docs/internal/design/LIGNITE_DESIGN_SURFACE.md §4). </summary>
         public const double DefaultPivotIoUThreshold = 0.3;
 
         /// <summary> Maximum cell count permitted in <see cref="Compare"/>. </summary>

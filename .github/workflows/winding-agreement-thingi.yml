@@ -11,10 +11,10 @@ on:
   workflow_dispatch:
     inputs:
       question:
-        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/internal/qa/benchmark-rules.md'
         default: ''
       full_reason:
-        description: 'Required above 8 models or for the whole list: why a pilot of 5 models cannot settle the question. docs/qa/benchmark-rules.md'
+        description: 'Required above 8 models or for the whole list: why a pilot of 5 models cannot settle the question. docs/internal/qa/benchmark-rules.md'
         default: ''
       queue_override:
         description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
@@ -69,7 +69,7 @@ jobs:
           sparse-checkout: tools/dispatch_guard.py
           path: guard
           persist-credentials: false
-      - name: Dispatch guard (question, pilot first, shards, queue; docs/qa/benchmark-rules.md)
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/internal/qa/benchmark-rules.md)
         env:
           G_WORKFLOW: winding-agreement-thingi
           G_MODELS: ${{ inputs.count }}

@@ -8,7 +8,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The choice of the pair path per coplanar plane (#2293, B2 lever 1; docs/design/COPLANAR_REGION_CLIPPING.md "Choosing the pair
+    /// The choice of the pair path per coplanar plane (#2293, B2 lever 1; docs/internal/design/COPLANAR_REGION_CLIPPING.md "Choosing the pair
     /// path"): a plane is put up for the Stage 5 proxy path iff S + 300 kmin &gt;= K N (S: the corner degrees of its triangles, kmin: the
     /// smaller side of two meshes' overlap on it, N: its triangles, K = LinearProxyCostRatio), decided before Step 2. Every case checks
     /// that the arrangement is the legacy one: the choice changes the work only.

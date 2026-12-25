@@ -1,19 +1,19 @@
 name: CI
 
 on:
-  # Two stages on a pull request (owner 2026-11-23, runner load; docs/QA.md "Test tiers", docs/qa/ci-and-gates.md "Two-stage PR CI"):
+  # Two stages on a pull request (owner 2026-11-23, runner load; docs/internal/QA.md "Test tiers", docs/internal/qa/ci-and-gates.md "Two-stage PR CI"):
   # every event of a ready PR runs the job `quick` (the builds and the net10.0 tests of the changed areas, a signal); the full
   # matrix (linux, netstandard with net48, windows-net10, determinism, new-tests-on-base with `bugfix`) runs only while the PR has the label `full-ci` (set by the
   # coordinator, like `bugfix`): the labeled event starts it on the current head; a later push removes the label (job `scope`).
   # The merge gate is the commit status `full-ci` (job full-ci-status): green only from a full run on the PR's head.
   # Master (owner 2026-11-23): no run per merge. A run every 2 hours (schedule) tests master's head if anything the library tests
   # read changed since the last tested head (tools/master_batch.py); a red batch is narrowed down with tools/master_bisect.py.
-  # Tags and workflow_dispatch run the full matrix as before, except a dispatch with `batch`, which decides like the schedule. CI audit 2026-12-08 (docs/qa/ci-and-gates.md 2.19): the jobs isolated and
+  # Tags and workflow_dispatch run the full matrix as before, except a dispatch with `batch`, which decides like the schedule. CI audit 2026-12-08 (docs/internal/qa/ci-and-gates.md 2.19): the jobs isolated and
   # time-rule (the 5 s / 10 s rule judged alone) run on master batches, workflow_dispatch and tags only, not on a PR; the steps that had no
   # failure in 30 days run on a PR only when their area changed (tools/ci_scope.py path_gates); new-tests-on-base runs on a PR with the label
-  # `bugfix`; the tier rule is a step of the leg `linux`. The jobs net11 (the suite on .NET 11, #2261) and the net48 shards b and c run on master,
-  # tags and workflow_dispatch only. The net48 job runs the whole net48 suite (shards a/b/c) on master, tags and
-  # workflow_dispatch only; on a PR it runs the build, the changed areas and a platform set (owner 2026-12-03, job netstandard).
+  # `bugfix`; the tier rule is a step of the leg `linux`. The job net11 (the suite on .NET 11, #2261) runs on master, tags and
+  # workflow_dispatch only. The net48 job runs the whole net48 suite on tags and manual runs (and nightly.yml daily); a PR and a
+  # batched master run build it and run a smaller set (owner 2026-12-03 and 2026-12-25, job netstandard).
   # docs-only changes skip CI (CLAUDE.md, "Before every push"), except the design docs that a test checks: the bound
   # table (GeneratedPredicatesTests) and the stage 0 ledger of the determinism proof (DeterminismScopeAnalyzerTests). Branches other
   # than master run through their pull request only. A branch without a PR: workflow_dispatch.
@@ -28,7 +28,7 @@ on:
   # The Markdown in the paths is what the tests or the tier rule read (tools/ci_scope.py CI_MARKDOWN, kept equal by its tests).
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled, closed]
-    paths: ['**', '!**/*.md', 'docs/OPERATIONS.md', 'docs/ROBUSTNESS_SWEEP.md', 'docs/design/EXACT_FALLBACK_MONOMIALS.md', 'docs/design/FIXED_WIDTH_EXACT_POINTS.md', 'docs/design/DETERMINISM_PROOF.md', 'docs/design/INDIRECT_PREDICATES.md', 'docs/design/BISECTOR_PREDICATES.md', 'docs/design/MESHING2D_GOLDEN_FORMAT.md', 'docs/design/MESHING2D_CATALOGUE.md', 'docs/guides/**']
+    paths: ['**', '!**/*.md', 'docs/OPERATIONS.md', 'docs/ROBUSTNESS_SWEEP.md', 'docs/internal/design/EXACT_FALLBACK_MONOMIALS.md', 'docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md', 'docs/internal/design/DETERMINISM_PROOF.md', 'docs/internal/design/INDIRECT_PREDICATES.md', 'docs/internal/design/BISECTOR_PREDICATES.md', 'docs/internal/design/MESHING2D_GOLDEN_FORMAT.md', 'docs/internal/design/MESHING2D_CATALOGUE.md', 'docs/guides/**']
   schedule:
     - cron: '41 */2 * * *'     # every 2 hours: the batched master run (skipped when there is nothing new to test)
   # `batch` (owner 2026-12-22, GitHub drops most scheduled runs): a dispatch that behaves like the scheduled run, ie it tests
@@ -50,7 +50,7 @@ concurrency:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  # Two tiers (docs/QA.md, "Test tiers"): the library tests of a draft PR skip the tests tagged [Trait("Category", "Slow")]
+  # Two tiers (docs/internal/QA.md, "Test tiers"): the library tests of a draft PR skip the tests tagged [Trait("Category", "Slow")]
   # (5 s and more); a PR that is ready for review, master and manual runs run all of them.
   FULL_TIER: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
 
@@ -88,6 +88,7 @@ jobs:
       mesher2d: ${{ steps.scope.outputs.mesher2d }}
       printprep: ${{ steps.scope.outputs.printprep }}
       full: ${{ steps.full.outputs.full }}
+      net48_legs: ${{ steps.full.outputs.net48_legs }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -139,6 +140,13 @@ jobs:
             *)
               echo "full=true" | tee -a "$GITHUB_OUTPUT" ;;
           esac
+          # the legs of the job netstandard (tools/net48_split.py): the full net48 suite only on manual runs and tags (and daily in
+          # nightly.yml); a PR and a batched master run have one leg with the build and a smaller set
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = schedule ]; then
+            echo 'net48_legs=[{"name":"netstandard","shard":"pr","first":true}]' >> "$GITHUB_OUTPUT"
+          else
+            python3 tools/net48_split.py legs --summary "$GITHUB_STEP_SUMMARY" | sed 's/^legs=/net48_legs=/' | tee -a "$GITHUB_OUTPUT"
+          fi
       # (review of #1469, N1) a full run on a head that already has a full-ci status (a bugfix re-run, a re-run of the jobs) sets
       # it back to pending at once, so a stale green never stands while the head is being tested again; full-ci-status posts the
       # result. Fork PRs: a read-only token, a warning.
@@ -252,7 +260,7 @@ jobs:
           dotnet-version: 10.0.x
       - name: Build
         run: dotnet build geometry3Sharp_netstandard.csproj -c Release
-      # Tier rule (golden-master policy, docs/design/DETERMINISM.md 6b; the workflow tier-rule.yml stays for a manual run): a documented
+      # Tier rule (golden-master policy, docs/internal/design/DETERMINISM.md 6b; the workflow tier-rule.yml stays for a manual run): a documented
       # operation of tier 1 may not gain a call path to the platform libm. A step of this leg since 2026-12-08 (it was a job of its own with
       # the same build; CI audit item 4): it reads the library built above, and a failure fails `linux`.
       - name: Tier rule (self-test and the libm reach of the documented tier 1 operations)
@@ -333,6 +341,7 @@ jobs:
           python3 -m unittest discover -s tools -p 'test_review_triggers.py' -v
           python3 -m unittest discover -s tools -p 'test_check_docs.py' -v
           python3 -m unittest discover -s tools -p 'test_dispatch_guard.py' -v
+          python3 -m unittest discover -s tools -p 'test_net48_split.py' -v
           python3 tools/check_docs.py
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 'a'
@@ -344,7 +353,7 @@ jobs:
 
   # The benchmark, predicate-compiler, error-bound-audit, 2D-mesher-gate and benchmark-analysis steps (about 6 min) were steps of leg b of the job
   # `linux` since 2026-12-07; a job of their own runs them in parallel with the three test legs, so leg b is only tests (owner 2026-12-14, the
-  # CI time analysis: leg b was the critical path with 5.7 min of non-test steps; docs/qa/ci-and-gates.md 2.18). Same conditions as before; a
+  # CI time analysis: leg b was the critical path with 5.7 min of non-test steps; docs/internal/qa/ci-and-gates.md 2.18). Same conditions as before; a
   # failure fails the status `full-ci` (full-ci-status needs it) and, on master, tools/master_batch.py (NEWER) counts it.
   linux-tools:
     needs: scope
@@ -420,7 +429,7 @@ jobs:
           TERRAIN_BENCHMARK_DLL="$PWD/benchmarks/TerrainBenchmark/bin/Release/net10.0/TerrainBenchmark.dll" python3 -m unittest discover -s benchmarks/TerrainBenchmark -p 'test_*.py' -v
 
   # The time rule of CLAUDE.md ("Test time") is judged on the time of a test alone: in a full run the test classes and the
-  # library's parallel loops compete for the cores, so a test takes several times its time alone (docs/QA.md, "Judged
+  # library's parallel loops compete for the cores, so a test takes several times its time alone (docs/internal/QA.md, "Judged
   # alone"). This job runs the tests that can be above the rule, the tests tagged Slow and the methods of SLOW_BACKLOG.txt, one
   # class after the other, in parallel to the job linux (it needs no result of it). The job time-rule judges.
   # Master batches, workflow_dispatch and tags only (owner 2026-12-08, CI audit: 27 % of the PR Linux minutes, no catch in 30 days, and the rule
@@ -541,20 +550,14 @@ jobs:
           fi
           python3 tools/trx_durations.py full/net10-a.trx full/net10-b.trx full/net10-c.trx --by-class 25 "${iso[@]}" "${slow[@]}" --threshold 5 --backlog tests/geometry3Sharp.Tests/SLOW_BACKLOG.txt "${base[@]}" $([ "$RATCHET_ENFORCE" = 1 ] || echo --report-only) --summary "$GITHUB_STEP_SUMMARY"
 
-  # The net48 job (.NET Framework against the netstandard2.0 build of the library). Owner 2026-12-03 (30-day cost audit,
-  # docs/qa/ci-and-gates.md 2.16): the two net48 shards cost 2,128 of 3,930 runner hours a month (54 % of this workflow) and found one
-  # library defect (#882); their other catches were a PR's own new tests on another platform (formatting, missing APIs, libm) and
-  # flaky timing tests. So the leg depends on the event (the matrix below):
-  # - a pull request (full stage): ONE job `netstandard` (shard pr), not the a/b pair: the net48 build of the test project (missing
-  #   APIs), the net48 tests of the changed areas (the --quick selection of tools/ci_scope.py, the same scope logic as the job quick)
-  #   and the fixed platform set NET48_PLATFORM_PREFIXES of tools/ci_scope.py (formatting and locale, libm and CoreMath, casts and
-  #   bit patterns, determinism), plus the Clipper2 and benchmark steps of shard a. One job, since the selection is a few minutes of
-  #   tests: a second Windows job would cost its setup and build again for nothing. The check name `netstandard` (and the result
-  #   that full-ci-status reads) stays.
-  # - master (schedule batch), workflow_dispatch and tags: the full net48 suite in three shards with complementary
-  #   filters (tools/ci_scope.py NET48_SHARD_A / NET48_SHARD_B: shards a and b are those classes, shard c everything else;
-  #   test_ci_scope.py checks that every test is in exactly one), check names `netstandard`, `netstandard-b` and `netstandard-c`
-  #   (tools/master_batch.py REQUIRED).
+  # The net48 job (.NET Framework against the netstandard2.0 build of the library). Its legs come from the job scope:
+  # - a pull request (full stage) and a batched master run: ONE leg `netstandard`: the net48 build of the test project (missing
+  #   APIs), the fixed platform set NET48_PLATFORM_PREFIXES of tools/ci_scope.py (formatting and locale, libm and CoreMath, casts and
+  #   bit patterns, determinism), on a PR also the net48 tests of the changed areas, and the Clipper2 and benchmark steps;
+  # - manual runs and tags: the full net48 suite in legs `netstandard`, `netstandard-2`, ... split by measured time
+  #   (tools/net48_split.py). The same split runs once a day in nightly.yml (owner 2026-12-25; docs/internal/qa/ci-and-gates.md "The daily
+  #   net48 run"). Owner 2026-12-03 and 2026-12-25: the full net48 suite cost most of the runner hours of this workflow and found
+  #   one library defect (#882); in three fixed shards it reached the 60-minute job timeout.
   netstandard:
     name: ${{ matrix.name }}
     needs: scope
@@ -566,38 +569,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"name":"netstandard","shard":"pr"}]' || '[{"name":"netstandard","shard":"a"},{"name":"netstandard-b","shard":"b"},{"name":"netstandard-c","shard":"c"}]') }}
-    # (2026-12-22, owner OK: three shards; the former shard b reached the 60-minute job timeout in 3 of 6 master batches.)
-    # (the shard filters of the full suite were the matrix's `filter` entries here until 2026-12-03; they are NET48_SHARD_A in
-    # tools/ci_scope.py now, unchanged, so that the PR leg and the shards come from one place.)
-    # (2026-11-29, summed net48 durations of the scheduled master run 46288027154: a 5023 s (4666 tests), b 10609 s (18888 tests); the test
-    # step took 22 min in a (plus Clipper2, 85 s summed) and 46 min in b, so wall time follows the summed time (0.26 s per summed second in
-    # both). Seventeen classes (about 2776 s) moved from b to a: ScenarioS2BooleanChain, QuadRemeshBooleanScenario, RoundingDirtyTree,
-    # TetMeshLocalAlpha (also matches CoverageGate2DTetMeshLocalAlphaTests), TetMeshingMaxDihedral, SafeRoundingDegenerateInput,
-    # MeshRoundingRepairTestsJointMove, DefectFreeReduce, DMesh3Property, AlphaWrapTarget, ExactMeshBooleanTestsLocalFilter, RobustnessSweep,
-    # BooleanCertificate, QuadRemesherSurfaceRepairRegression, TetRefinementWorkBound, ScenarioS1PrintPrep, ExactBooleanCoverageRound2.
-    # After: a about 7799 s (7884 with Clipper2), b about 7833 s. The benchmark steps of a are not in the trx and not counted.
-    # tools/test_ci_scope.py checks that the two filters stay exact complements.)
-    # (2026-11-15, net10.0 summed durations of a full run after the Meshing2 self-check fix: a 1720 s, b 2462 s; the three classes after
-    # Terrain moved from b to a to balance the summed time. Shard b is the exact complement of a, so every test runs once. Before the fix
-    # a/b were 1912/2668 s; the Windows jobs took 28 and 31 min. The first split measured on net48 (PR #954): the test step took 682 s in
-    # a (1720 net10 s) and 1438 s in b (2462 net10 s), so net48 costs about 0.40 s per net10 second in a and 0.58 in b; six more classes
-    # (about 270 net10 s) moved from b to a.)
-    # (2026-11-09: the terrain tests moved to shard a; the mesher tests got cheaper (sparse tag check), shard a was at 14 min and
-    # shard b at 32. Summed net10.0 durations of the full run: a 2050 s, b 2113 s.)
-    # (the filter's &Category!=Slow part is dead on a draft since the Windows jobs run only in the full tier; it stays for a manual run
-    # of a branch, and keeps the shards complementary. A PR that changes only
-    # tools, benchmarks or docs the tests do not read skips the library tests; the job still starts, as the check names
-    # are fixed, and runs the PowerShell regression of shard a when benchmarks/MeshRepairBenchmark changed. The Clipper2 and benchmark steps
-    # run in shard a and in the PR leg: `matrix.shard != 'b' && matrix.shard != 'c'`.)
+        include: ${{ fromJSON(needs.scope.outputs.net48_legs) }}
     steps:
       - uses: actions/checkout@v4
-        if: needs.scope.outputs.library == 'true' || matrix.shard == 'pr' || (matrix.shard != 'b' && matrix.shard != 'c' && needs.scope.outputs.ps1 == 'true')
+        if: needs.scope.outputs.library == 'true' || matrix.shard == 'pr' || (matrix.first && needs.scope.outputs.ps1 == 'true')
         with:
           # (the PR leg diffs the merge commit against its first parent, the base, like the job quick)
           fetch-depth: 2
       - uses: actions/setup-dotnet@v4
-        if: needs.scope.outputs.library == 'true' || matrix.shard == 'pr' || (matrix.shard != 'b' && matrix.shard != 'c' && needs.scope.outputs.ps1 == 'true')
+        if: needs.scope.outputs.library == 'true' || matrix.shard == 'pr' || (matrix.first && needs.scope.outputs.ps1 == 'true')
         with:
           dotnet-version: 10.0.x
       # A net48 shard hung until the 60-minute timeout without a trx or a name (#824). --blame-hang kills the test host after 10 minutes
@@ -605,23 +585,27 @@ jobs:
       # dump into test-results/, which the artifact step below uploads; the Blame summary step names the tests that did not complete.
       # No ProcDump is installed: vstest takes the dump of the .NET Framework test host by itself (probe on windows-latest, 2026-11-13).
       # No test of the suite runs near 10 minutes (CLAUDE.md: 5 s, 10 s with the Slow tag), so a healthy run is unchanged.
-      # The filter of the leg (tools/ci_scope.py --net48): shard a, b or c of the full suite, or on a PR the platform set plus the
-      # --quick selection of the changed paths. Without Nightly; outside the full tier also without Slow.
+      # The tests of the leg: the set of tools/ci_scope.py --net48 pr (leg `pr`: on a PR with the changed areas; without Slow outside
+      # the full tier), or one job of tools/net48_split.py, whose filter is too long for a command line. Without Nightly.
       - name: Which tests
         if: needs.scope.outputs.library == 'true'
         shell: bash
         run: |
-          if [ "${{ matrix.shard }}" = pr ]; then git diff --name-only --no-renames HEAD^1 HEAD > changed.txt; else : > changed.txt; fi
-          python tools/ci_scope.py --net48 "${{ matrix.shard }}" --summary "$GITHUB_STEP_SUMMARY" < changed.txt > which.txt
-          sed -n 's/^filter=//p' which.txt > filter.txt
-          [ -s filter.txt ] || { echo "::error::tools/ci_scope.py --net48 gave no filter"; exit 1; }
-          cat filter.txt
+          if [ "${{ matrix.shard }}" = pr ]; then
+            if [ "${{ github.event_name }}" = pull_request ]; then git diff --name-only --no-renames HEAD^1 HEAD > changed.txt; else : > changed.txt; fi
+            python tools/ci_scope.py --net48 pr --summary "$GITHUB_STEP_SUMMARY" < changed.txt > which.txt
+            sed -n 's/^filter=//p' which.txt > filter.txt
+            [ -s filter.txt ] || { echo "::error::tools/ci_scope.py --net48 gave no filter"; exit 1; }
+            cat filter.txt
+          else
+            python tools/net48_split.py settings --leg "${{ matrix.shard }}" > shard.runsettings
+          fi
       # The same net48 build of the changed net48-capable projects as in the job quick (tools/ci_scope.py --net48-builds), so that it is
       # part of the merge gate: quick does not run in the full stage. Only the PR leg has a changed list. Independent of `library`: a
       # benchmark-only PR (library false, the #2270 case) starts this job (the checkout and setup of the PR leg are unconditional) and builds.
       - name: Which net48-capable projects changed
         id: net48
-        if: matrix.shard == 'pr'
+        if: matrix.shard == 'pr' && github.event_name == 'pull_request'
         shell: bash
         run: |
           git diff --name-only --no-renames HEAD^1 HEAD | python tools/ci_scope.py --net48-builds --summary "$GITHUB_STEP_SUMMARY" > net48-builds.txt
@@ -640,9 +624,15 @@ jobs:
       - name: Test (net48 / netstandard2.0)
         if: needs.scope.outputs.library == 'true'
         shell: bash
-        run: dotnet test tests/geometry3Sharp.Tests -c Release -f net48 --blame --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type mini --filter "$(cat filter.txt)${{ env.FULL_TIER != 'true' && '&Category!=Slow' || '' }}" --logger "trx;LogFileName=net48-${{ matrix.shard }}.trx" --results-directory test-results
+        run: |
+          if [ "${{ matrix.shard }}" = pr ]; then
+            which=(--filter "$(cat filter.txt)${{ env.FULL_TIER != 'true' && '&Category!=Slow' || '' }}")
+          else
+            which=(--settings shard.runsettings)
+          fi
+          dotnet test tests/geometry3Sharp.Tests -c Release -f net48 --blame --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type mini "${which[@]}" --logger "trx;LogFileName=net48-${{ matrix.name }}.trx" --results-directory test-results
       - name: Test the Clipper2 package (net48 / netstandard2.0)
-        if: needs.scope.outputs.library == 'true' && matrix.shard != 'b' && matrix.shard != 'c'
+        if: needs.scope.outputs.library == 'true' && matrix.first
         run: dotnet test tests/geometry3Sharp.Clipper2.Tests -c Release -f net48 --blame --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type mini --logger "trx;LogFileName=clipper2-net48.trx" --results-directory test-results
       - name: Blame summary (the tests that did not complete)
         if: (failure() || cancelled()) && needs.scope.outputs.library == 'true'
@@ -651,20 +641,20 @@ jobs:
       # A PR that changes only a benchmark script (ps1 without library) runs no net48 test build, which is what builds the netstandard2.0
       # library the two checks below read: build it here (a PR with a new thread_scaling.ps1 failed 'Build the netstandard2.0 library')
       - name: Build the netstandard2.0 library (ps1-only changes)
-        if: matrix.shard != 'b' && matrix.shard != 'c' && needs.scope.outputs.library != 'true' && needs.scope.outputs.ps1 == 'true'
+        if: matrix.first && needs.scope.outputs.library != 'true' && needs.scope.outputs.ps1 == 'true'
         run: dotnet build geometry3Sharp_netstandard.csproj -c Release -f netstandard2.0
       - name: Benchmark reporting regression (MeshRepairBenchmark)
-        if: matrix.shard != 'b' && matrix.shard != 'c' && (needs.scope.outputs.library == 'true' || needs.scope.outputs.ps1 == 'true')
+        if: matrix.first && (needs.scope.outputs.library == 'true' || needs.scope.outputs.ps1 == 'true')
         shell: powershell
         run: benchmarks/MeshRepairBenchmark/test_validity_reporting.ps1
       # net48 / net10.0 benchmark comparison (benchmarks/net48-compare, #929): the build of the three benchmarks for both runtimes and a smoke run
       # of tiny procedural cases (no data, one round, no timing judged); it fails if a result hash differs between the runtimes.
       - name: net48 benchmark build and smoke run (Windows PowerShell)
-        if: matrix.shard != 'b' && matrix.shard != 'c' && (needs.scope.outputs.library == 'true' || needs.scope.outputs.ps1 == 'true')
+        if: matrix.first && (needs.scope.outputs.library == 'true' || needs.scope.outputs.ps1 == 'true')
         shell: powershell
         run: benchmarks/net48-compare/run.ps1 -Smoke -OutDir smoke-results
       - name: net48 benchmark smoke run (PowerShell 7)
-        if: matrix.shard != 'b' && matrix.shard != 'c' && (needs.scope.outputs.library == 'true' || needs.scope.outputs.ps1 == 'true')
+        if: matrix.first && (needs.scope.outputs.library == 'true' || needs.scope.outputs.ps1 == 'true')
         shell: pwsh
         run: benchmarks/net48-compare/run.ps1 -Smoke -NoBuild -OutDir smoke-results-pwsh
       - uses: actions/upload-artifact@v4
@@ -673,7 +663,7 @@ jobs:
           name: ${{ matrix.name }}-results
           path: test-results/
 
-  # The Windows net10.0 leg (owner 2026-11-27, #1713; docs/qa/ci-and-gates.md): the platform libm differs between the Windows CRT and
+  # The Windows net10.0 leg (owner 2026-11-27, #1713; docs/internal/qa/ci-and-gates.md): the platform libm differs between the Windows CRT and
   # glibc, and the netstandard jobs above run .NET Framework, whose libm is another one again, so a result that depends on Math.Sin /
   # Cos / Atan2 ... showed up only in a local Windows run (QuadRemesherCrossingTests gear/18). The net10.0 tests of the changed areas
   # (tools/ci_scope.py --platform: the selection of the quick stage) plus a fixed platform-sensitive set (the quad pipeline and the

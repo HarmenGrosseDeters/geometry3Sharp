@@ -446,7 +446,7 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(index, serial.BoneIndex);
                     Assert.Equal(weight, serial.Weight);
                 }
-            } finally { gParallel.SerialOnThisThread = false; }
+            } finally { gParallel.SerialOnThisThread = false; gParallel.SerialOrderOnThisThread = 0; }
         }
 
         static double Girth(DMesh3 rest, DMesh3 moved, double x)

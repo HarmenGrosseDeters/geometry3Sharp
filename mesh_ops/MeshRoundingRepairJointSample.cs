@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace g3
 {
-    // the joint sample stage: docs/design/SAFE_ROUNDING.md section 9.5
+    // the joint sample stage: docs/internal/design/SAFE_ROUNDING.md section 9.5
     public partial class MeshRoundingRepair
     {
         /// <summary>defects that the joint sample stage removed (ConflictSearch): several vertices around the defect, moved at once</summary>
@@ -11,6 +11,11 @@ namespace g3
         /// <summary>the vertices those repairs moved (also in Moves)</summary>
         public int JointSampleMoves;
         internal long JointSampleProposals;
+        /// <summary>
+        /// for what every other stage leaves (crossings, degenerate triangles, contacts the rounding made): the joint sample once more, where points at open edges
+        /// and edges of more than two triangles may move too, all copies of a point together. false by default: without it no vertex at an open edge moves
+        /// </summary>
+        public bool MovePointsAtOpenEdges = false;
         internal int JointSampleLastTry = -1;
         // whether the stage runs where degenerate triangles are left but no crossing and no contact. ExactMeshBoolean sets it to false with
         // RoundingRetryOrders: its other edit orders answer that case, and a call that they answer keeps its result
@@ -51,12 +56,40 @@ namespace g3
             return sampleAt.TryGetValue(v, out p) ? p : Mesh.GetVertex(v);
         }
 
+        // the second run of the stage (MovePointsAtOpenEdges, section 9.8): the unit of a proposal is a point, all vertices of one position and one exact point,
+        // and one at an open edge or between two fans may move too. An edge of more than two triangles is stored as several open edges, whose copies
+        // stay together this way. sampleUnit: the smallest vertex of the point of a moved vertex
+        bool samplePoints;
+        readonly Dictionary<int, int> sampleUnit = new Dictionary<int, int>();
+        readonly List<int> sampleCopies = new List<int>();
+
+        // the vertices of v's point (samplePoints), in id order; v alone without copies
+        void sample_copies(int v, List<int> copies)
+        {
+            copies.Clear();
+            List<int> list;
+            if (samplePoints && atPosition != null && atPosition.TryGetValue(key(Mesh.GetVertex(v)), out list) && list.Count > 1) {
+                int id = PointIdF != null ? PointIdF(v) : -1;
+                foreach (int u in list)
+                    if (u == v || (Mesh.GetVtxEdgeCount(u) > 0 && (PointIdF == null || (id >= 0 && PointIdF(u) == id))))
+                        copies.Add(u);
+                copies.Sort();
+            } else {
+                copies.Add(v);
+            }
+        }
+
+        bool sample_movable(int v) { return samplePoints ? hard_fixed(v) == false : conflict_movable(v); }
+
         Triangle3d sample_triangle(Index3i t) { return new Triangle3d(sample_pos(t.a), sample_pos(t.b), sample_pos(t.c)); }
 
-        // canonical for the proposal: a moved vertex is alone at its position (sample_valid refuses an occupied one)
+        // canonical for the proposal: a moved point is alone at its position (sample_valid refuses an occupied one)
         int sample_canonical(int v)
         {
-            if (atPosition == null || sampleAt.ContainsKey(v))
+            int unit;
+            if (sampleUnit.TryGetValue(v, out unit))
+                return unit;
+            if (atPosition == null)
                 return v;
             int best = v;
             List<int> list;
@@ -83,7 +116,7 @@ namespace g3
                             if (sampleAt.ContainsKey(u) == false)
                                 return false;
                     foreach (int u in sampleOrder)
-                        if (u != v && key(sampleAt[u]) == p)
+                        if (sampleUnit[u] != sampleUnit[v] && key(sampleAt[u]) == p)
                             return false;
                 }
             int bad = 0;
@@ -157,6 +190,7 @@ namespace g3
             sample_clear();
             foreach (KeyValuePair<int, Vector3d> a in at) {
                 sampleOrder.Add(a.Key);
+                sampleUnit[a.Key] = a.Key;
                 sampleAt[a.Key] = a.Value;
                 foreach (int t in Mesh.VtxTrianglesItr(a.Key))
                     sampleTris.Add(t);
@@ -188,23 +222,29 @@ namespace g3
             return pairs.Count;
         }
 
-        void sample_clear() { sampleAt.Clear(); sampleTris.Clear(); sampleOrder.Clear(); }
+        void sample_clear() { sampleAt.Clear(); sampleTris.Clear(); sampleOrder.Clear(); sampleUnit.Clear(); }
 
         // proposals at one defect (corners: of its triangles): one of its corners and up to JointSampleVertices - 1 more
         // vertices of it and its neighbours, each moved by its room over 2^j times a point of the cube [-0.5, 0.5]^3. The first proposal that leaves fewer
         // defects, and no kind of defect more, is made
-        bool sample_defect(List<int> corners, Dictionary<int, List<int>> crossed, HashSet<int> bad, int from, int to)
+        // (contact: the corners are the vertices of a contact the rounding made, which a move of one of its points removes: as many other defects may stay)
+        bool sample_defect(List<int> corners, Dictionary<int, List<int>> crossed, HashSet<int> bad, int from, int to, bool contact = false)
         {
             sampleState = (ulong)from + 1;
             var starts = new List<int>();
             var ring = new List<int>();
             var room = new Dictionary<int, double>();
             var seen = new HashSet<int>();
+            var chosen = new List<int>();
             void add(int v, bool start)
             {
-                if (seen.Add(v) == false || conflict_movable(v) == false)
+                sample_copies(v, sampleCopies);
+                v = sampleCopies[0];
+                if (seen.Add(v) == false || sampleCopies.TrueForAll(sample_movable) == false)
                     return;
-                double r = room_at(v);
+                double r = double.MaxValue;
+                foreach (int u in sampleCopies)
+                    r = Math.Min(r, room_at(u));
                 if (!(r > 0))
                     return;
                 room[v] = r;
@@ -216,26 +256,36 @@ namespace g3
                 add(c, true);
             if (starts.Count == 0)
                 return false;
-            foreach (int c in corners)
-                foreach (int n in Mesh.VtxVerticesItr(c))
-                    add(n, false);
+            foreach (int c in corners) {
+                sample_copies(c, sampleCopies);
+                foreach (int u in sampleCopies.ToArray())
+                    foreach (int n in Mesh.VtxVerticesItr(u))
+                        add(n, false);
+            }
             ring.Sort(conflict_order);
             int most = Math.Min(JointSampleVertices, ring.Count);
             for (int i = from; i < to && JointSampleProposals < JointSampleBudget && pairTests < samplePairTestsEnd; ++i) {
                 int k = most < 2 ? 1 : 2 + i % (most - 1);
                 sample_clear();
-                sampleOrder.Add(starts[sample_next(starts.Count)]);
-                while (sampleOrder.Count < k) {
+                chosen.Clear();
+                chosen.Add(starts[sample_next(starts.Count)]);
+                while (chosen.Count < k) {
                     int v = ring[sample_next(ring.Count)];
-                    if (sampleOrder.Contains(v) == false)
-                        sampleOrder.Add(v);
+                    if (chosen.Contains(v) == false)
+                        chosen.Add(v);
                 }
-                foreach (int v in sampleOrder) {
+                foreach (int v in chosen) {
                     double s = room[v] / (1 << sample_next(SearchSizes)) / (1 << 20);
                     int x = sample_next(1 << 20), y = sample_next(1 << 20), z = sample_next(1 << 20);
-                    sampleAt[v] = Mesh.GetVertex(v) + s * new Vector3d(x - (1 << 19), y - (1 << 19), z - (1 << 19));
-                    foreach (int t in Mesh.VtxTrianglesItr(v))
-                        sampleTris.Add(t);
+                    Vector3d p = Mesh.GetVertex(v) + s * new Vector3d(x - (1 << 19), y - (1 << 19), z - (1 << 19));
+                    sample_copies(v, sampleCopies);
+                    foreach (int u in sampleCopies) {
+                        sampleOrder.Add(u);
+                        sampleUnit[u] = v;
+                        sampleAt[u] = p;
+                        foreach (int t in Mesh.VtxTrianglesItr(u))
+                            sampleTris.Add(t);
+                    }
                 }
                 JointSampleProposals++;
                 // (the defects of the moved triangles now: the proposal must leave fewer)
@@ -251,7 +301,7 @@ namespace g3
                 }
                 if (sample_valid(oldBad) == false)
                     continue;
-                int mostCross = Math.Min(oldCross, oldCross + oldBad - sampleBad - 1);
+                int mostCross = Math.Min(oldCross, oldCross + oldBad - sampleBad - (contact ? 0 : 1));
                 if (mostCross < 0 || sample_crossings(mostCross) == false)
                     continue;
                 // (not over a separate part, and none to the wrong side of the surface: all moves as one step, #3463)
@@ -329,11 +379,27 @@ namespace g3
                     foreach (Index2i p in pairs)
                         if (any == false && in_inside_out_component(p.a, insideOut) == false && in_inside_out_component(p.b, insideOut) == false)
                             any = sample_defect(sample_corners(p.a, p.b), crossed, badSet, from, to);
+                    if (samplePoints && any == false && PointIdF != null && atPosition != null)
+                        foreach (List<int> g in false_contacts())
+                            if (any == false)
+                                any = sample_defect(g, crossed, badSet, from, to, true);
                 }
                 if (any) {
                     pairs = intersecting_pairs();
                     bad = degenerate_triangles();
                 }
+            }
+        }
+
+        // the stage once more with whole points, for what is left after every other stage
+        void open_edge_stage(ref List<Index2i> pairs, ref List<int> bad)
+        {
+            JointSampleProposals = 0;
+            samplePoints = true;
+            try {
+                joint_sample_stage(ref pairs, ref bad);
+            } finally {
+                samplePoints = false;
             }
         }
 

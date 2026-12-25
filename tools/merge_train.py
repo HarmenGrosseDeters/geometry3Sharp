@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merge train: land several review-approved PRs with ONE full CI run (docs/qa/ci-and-gates.md "Merge train").
+"""Merge train: land several review-approved PRs with ONE full CI run (docs/internal/qa/ci-and-gates.md "Merge train").
 
 Why: a full run per PR head is about 0.9 runner-hours; with about 57 a day the 20 parallel jobs of the repository saturate and the queue,
 not the jobs, makes full-ci take 30+ minutes (measured 2026-12-14). One run for a batch of about 4 PRs cuts that load by three quarters.
@@ -230,7 +230,7 @@ def build(gh, repo, batch, now=None, git=None):
 
 def open_train_pr(gh, repo, state):
     """the pull request train/<time> -> master with the label full-ci (its run is the full tier); returns its number"""
-    body = ("Merge train: " + ", ".join(f"#{n}" for n in state["prs"]) + f" in one full run (docs/qa/ci-and-gates.md 2.20). Master was {state['base_sha'][:10]} "
+    body = ("Merge train: " + ", ".join(f"#{n}" for n in state["prs"]) + f" in one full run (docs/internal/qa/ci-and-gates.md 2.20). Master was {state['base_sha'][:10]} "
             "when the batch was built; merged only if it still is and `full-ci` is green on this head." + FOOTER)
     pr = gh.post(f"repos/{repo}/pulls", {"title": f"Merge train {state['branch'][6:]}: " + ", ".join(f"#{n}" for n in state["prs"]),
                                           "head": state["branch"], "base": BASE, "body": body})

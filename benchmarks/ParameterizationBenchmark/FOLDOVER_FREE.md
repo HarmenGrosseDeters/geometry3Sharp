@@ -2,7 +2,7 @@
 
 Paper-based implementation of Garanzha et al. 2021. Owner approved the Tier-L design, the bounded resumed
 budget (not a passed original small-effort gate), and targeted hand mutations without mutation-tooling edits.
-See [design](../../docs/design/FOLDOVER_FREE_MAPS.md). No authors' implementation was read or ported.
+See [design](../../docs/internal/design/FOLDOVER_FREE_MAPS.md). No authors' implementation was read or ported.
 
 ## Reproduce the quality comparison
 

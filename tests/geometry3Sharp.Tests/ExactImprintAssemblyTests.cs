@@ -12,7 +12,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// ExactMeshImprint on procedural contact assemblies (Harness/ContactAssemblies.cs, ContactAssemblyFixtures.cs): closed parts whose faces touch exactly,
     /// with an analytical ground truth. Each part is imprinted with its neighbour and the shared contact is checked from both sides. Only what
-    /// docs/design/EXACT_IMPRINT.md promises is asserted:
+    /// docs/internal/design/EXACT_IMPRINT.md promises is asserted:
     ///   G1  closed manifold target gives closed manifold result, target vertices and untouched triangles unchanged, pieces oriented as their source;
     ///   G2  before rounding, the imprinted curves are the arrangement's intersection curves as exact points: so both sides of a contact carry the
     ///       same curve edges and vertices (the arrangement is symmetric in the two parts);

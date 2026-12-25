@@ -9,7 +9,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 2 of docs/design/COPLANAR_REGION_CLIPPING.md (#1630): with RegionClipping the flat edges of a region cut nothing and a piece is output from the stack's
+    /// Stage 2 of docs/internal/design/COPLANAR_REGION_CLIPPING.md (#1630): with RegionClipping the flat edges of a region cut nothing and a piece is output from the stack's
     /// region of the lowest rank. The result is the same surface as without it (the exact difference is empty both ways) with another triangulation of coplanar clusters.
     /// </summary>
     public class ExactMeshBooleanRegionClippingTests

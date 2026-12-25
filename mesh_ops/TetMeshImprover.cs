@@ -6,7 +6,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Tet mesh improvement (docs/design/TET_MESHING.md, stage 2), after B. M. Klingner and J. R. Shewchuk, "Aggressive tetrahedral mesh
+    /// Tet mesh improvement (docs/algorithms/TET_MESHING.md, stage 2), after B. M. Klingner and J. R. Shewchuk, "Aggressive tetrahedral mesh
     /// improvement", IMR 2007 (paper only): hill climbing on the smallest dihedral angle with
     ///   - edge removal (the m tets around an interior edge replaced by the 2 (m - 2) tets of the best triangulation of the ring,
     ///     found by dynamic programming over the ring polygon; m = 3 is the 3-2 flip),
@@ -895,7 +895,7 @@ namespace gs
             }
         }
 
-        // ---- diagnosis (docs/design/TET_MESHING.md): why the tets left below the target stay there ----
+        // ---- diagnosis (docs/algorithms/TET_MESHING.md): why the tets left below the target stay there ----
 
         bool dry;
         double lastDp;

@@ -7,7 +7,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> ContourLoftStack.LoweredSaddle: the roof of a contained branching or merging group (docs/design/CONTOUR_LOFT.md section 10.11). </summary>
+    /// <summary> ContourLoftStack.LoweredSaddle: the roof of a contained branching or merging group (docs/internal/design/CONTOUR_LOFT.md section 10.11). </summary>
     public class ContourLoftStackLedgeTests
     {
         static List<Vector3d> Disc(int n, double r, double z, double cx = 0, double cy = 0) => ContourLoftStackHolesTests.Disc(n, r, z, cx, cy);

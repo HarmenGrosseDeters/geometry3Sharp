@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// TerrainSlopeDesign on flat ground (docs/design/TERRAIN.md 5.5): a lateral limit through terrain vertices on an
+    /// TerrainSlopeDesign on flat ground (docs/internal/design/TERRAIN.md 5.5): a lateral limit through terrain vertices on an
     /// edge along y = 0 or x = 0 (#3817), and terrain at the height of the toe (#3818).
     /// </summary>
     public class TerrainSlopeFlatGroundTests
@@ -117,7 +117,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(d.Terrain.TriangleCount, d.Composite.TriangleCount);
         }
 
-        // the floor at the toe's height changes nothing of the cut into the wall: the volume of a floor 1e-6 lower, which
+        // the floor at the toe's height changes nothing of the cut into the wall: the volume of a floor 1e-6 higher, which
         // needs no toe band (the two differ by at most 1e-6 over the plan area)
         [Theory]
         [InlineData(TerrainSlopeDesign.Directions.Cut)]
@@ -126,7 +126,7 @@ namespace geometry3Sharp.Tests
         {
             var d = Basin(ToeZ, direction, Similarity.Identity);
             Computes(d);
-            var lower = Basin(ToeZ - 1e-6, TerrainSlopeDesign.Directions.Cut, Similarity.Identity);
+            var lower = Basin(ToeZ + 1e-6, TerrainSlopeDesign.Directions.Cut, Similarity.Identity);
             Computes(lower);
             Assert.Equal(0.0, lower.UsedToeBand);
             Assert.True(lower.CutVolume > 0 || lower.Volume > 0);
@@ -231,11 +231,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(a.CatchLineBandSlack, b.CatchLineBandSlack);
         }
 
-        // the toe starts at the foot of the basin's wall. With the floor at the toe's height or a little below it, the wall
-        // next to the start is reached only at a point, or behind a strip that needs no work: it stays, and is named. With
-        // the floor a little above, it is cut and nothing is named
+        // the toe starts at the foot of the basin's wall. With the floor at the toe's height or above, the floor lies beyond
+        // the slope (which starts λ below the toe) and joins the wall to the toe: the wall is cut, also where the second run
+        // counts the floor's sliver as no work (#3870). With the floor below, nothing joins them: the wall stays, and is named
         [Theory]
-        [InlineData(0.0, true)]
+        [InlineData(0.0, false)]
         [InlineData(-1e-5, true)]
         [InlineData(-1e-3, true)]
         [InlineData(1e-5, false)]
@@ -260,6 +260,33 @@ namespace geometry3Sharp.Tests
                 Assert.True(d.Compute());
                 Assert.Equal(again, d.TerrainLeftAtToe);
             }
+        }
+
+        // a floor at the toe's height with one block on it: the second run cuts what a toe a little below the floor cuts,
+        // which needs no toe band. Each scene goes wrong when one part of what joins the toe is taken from the lowered
+        // terrain (the signs at the slope's vertices, those at the terrain's, the seeds), or when the signs or the kind of
+        // an edge are ignored
+        [Theory]
+        [InlineData(16, 16, 21, 19, 3, new[] { 19, 15, 11, 3, 5, 17 }, false, 1.8293)]
+        [InlineData(12, 14, 17, 18, 2, new[] { 13, 9, 10, 15 }, false, 2.1346)]
+        [InlineData(9, 17, 11, 22, 3, new[] { 9, 16, 20, 9 }, true, 4.0099)]
+        [InlineData(11, 12, 12, 17, 3, new[] { 9, 16, 10, 9 }, true, 0.0)]
+        public void BlockBesideTheToe_CutAsWithTheToeBelowTheFloor(int x0, int y0, int x1, int y1, int height, int[] toeXY, bool left, double volume)
+        {
+            var volumes = new List<double>();
+            foreach (double below in new[] { 0, 1e-5 }) {
+                var terrain = Grid(25, 0, 0, (i, j) => i >= x0 && i <= x1 && j >= y0 && j <= y1 ? ToeZ + height : ToeZ);
+                var toe = Enumerable.Range(0, toeXY.Length / 2).Select(i => new Vector3d(toeXY[2 * i], toeXY[2 * i + 1], ToeZ - below));
+                var d = Design(terrain, toe, left ? SlopeToe.Sides.Left : SlopeToe.Sides.Right, TerrainSlopeDesign.Directions.Cut, Similarity.Identity);
+                Assert.True(d.Compute(), d.Status + " " + d.Message);
+                // (the toe step is λ, less the rounding of a height)
+                TerrainSlopeCatchLineTests.AssertComposite(d, false, 0.5 * d.UsedToeLowering);
+                Assert.Equal(below == 0, d.UsedToeBand > 0);
+                Assert.Empty(d.TerrainLeftAtToe);
+                volumes.Add(d.Volume);
+            }
+            Assert.Equal(volume, volumes[1], 1e-3);
+            Assert.Equal(volumes[1], volumes[0], 1e-3);
         }
 
         // (that the cases above reach the second run)

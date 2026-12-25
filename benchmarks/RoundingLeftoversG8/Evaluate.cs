@@ -56,6 +56,13 @@ namespace RoundingLeftoversG8
                     Say(spec, "retry3", q.Repair == null ? "none " + q.Note : $"{State(q)} boolean_ms={q.BooleanWithRepairMs:F0}");
                     if (q.IsClean && save != null) HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + "_retry3.txt"), RepairSnapshot.Extract(o.Repair), q.Repair.Mesh, o.RawBeforeRepair, Ids(q.Repair));
                 }
+                if (on.Contains("lib")) {
+                    // the library's own option
+                    Generators.BeforeCompute = b => b.RoundingLeftoverCure = true;
+                    RunOutcome q = Generators.Execute(spec, thingiDir: dir); Generators.BeforeCompute = null;
+                    Say(spec, "lib", q.Repair == null ? "none " + q.Note : $"{State(q)} boolean_ms={q.BooleanWithRepairMs:F0} sample_moves={q.Repair.JointSampleMoves}");
+                    if (q.IsClean && save != null) HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + "_lib.txt"), RepairSnapshot.Extract(o.Repair), q.Repair.Mesh, o.RawBeforeRepair, Ids(q.Repair));
+                }
                 if (on.Contains("both")) {
                     // the retries first, then the cure on what they leave
                     Generators.BeforeCompute = b => b.RoundingRetryOrders = 3;

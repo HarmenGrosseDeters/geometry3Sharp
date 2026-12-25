@@ -12,7 +12,7 @@ namespace geometry3Sharp.Tests
     /// (IntrTriangle3Triangle3.Find): every operation's Err bounds its distance to the exact value (property tests against
     /// BigInteger fractions), a tie or near tie is never certified (the exact route rounds half to even), and each
     /// coordinate of Find's end points is the correctly rounded exact value, on random, axis-aligned and tie inputs.
-    /// docs/design/TRI3TRI3_DOUBLE_WORD.md.
+    /// docs/internal/design/TRI3TRI3_DOUBLE_WORD.md.
     /// </summary>
     public class IntrTriangle3Triangle3DoubleWordTests
     {

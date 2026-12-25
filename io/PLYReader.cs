@@ -308,7 +308,7 @@ namespace g3
                             PlyProperty p = elem.Properties[pi];
                             if (p.IsList == false) {
                                 double scalar = readValue(p.Type);
-                                if (pi == iGroup && scalar == Math.Floor(scalar) && Math.Abs(scalar) <= int.MaxValue)
+                                if (pi == iGroup && scalar == Math.Floor(scalar) && scalar >= int.MinValue && scalar <= int.MaxValue)
                                     group = (int)scalar;
                                 continue;
                             }

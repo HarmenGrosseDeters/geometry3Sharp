@@ -285,7 +285,7 @@ namespace g3
                         break;
                     }
                     for (int i = 0; i < subloops.Count; ++i)
-                        Loops.Add(subloops[i]);
+                        add_simple(subloops[i]);
                 } else {
                     EdgeLoop loop = new EdgeLoop(Mesh);
                     loop.Vertices = loop_verts.ToArray();
@@ -302,6 +302,21 @@ namespace g3
                 return compute_closed_walks_fallback();
 
             return true;
+        }
+
+
+        // A part that extract_subloops cut out can still pass a vertex twice (three corners of the region at one vertex):
+        // split it there. Any other loop is added as it is.
+        void add_simple(EdgeLoop loop)
+        {
+            if (new HashSet<int>(loop.Vertices).Count == loop.Vertices.Length) {
+                Loops.Add(loop);
+                return;
+            }
+            MeshBoundaryLoops.SplitWalkIntoSimpleLoops(new List<int>(loop.Vertices), new List<int>(loop.Edges), loop.Vertices[0],
+                (vertices, edges_in_loop) => Loops.Add(new EdgeLoop(Mesh) {
+                    Vertices = vertices.ToArray(), Edges = edges_in_loop.ToArray(), BowtieVertices = loop.BowtieVertices
+                }));
         }
 
 
