@@ -91,18 +91,36 @@ namespace g3
 
 
         /// <summary>
-        /// connect open boundary vertices within distThresh, by inserting new segments
+        /// connect open boundary vertices within distThresh, by inserting new segments. The two ends of a single segment are not a gap: each looks for the nearest end
+        /// of another one that it faces, ie that is not nearer to its other end. Ends that are left over then are connected to the nearest open end, unless that is
+        /// the other end of their own segment
         /// </summary>
         public void ConnectOpenBoundaries(double distThresh)
         {
             int max_vid = Graph.MaxVertexID;
+            // the other end of each segment that stands alone; found before the first connection, which closes ends
+            int[] other_end = new int[max_vid];
             for (int vid = 0; vid < max_vid; ++vid) {
+                other_end[vid] = -1;
+                if (Graph.IsBoundaryVertex(vid)) {
+                    foreach (int nbr in Graph.VtxVerticesItr(vid))
+                        other_end[vid] = Graph.IsBoundaryVertex(nbr) ? nbr : -1;
+                }
+            }
+
+            for (int k = 0; k < 2 * max_vid; ++k) {
+                int vid = k % max_vid;
+                bool facing = k < max_vid;
                 if (Graph.IsBoundaryVertex(vid) == false)
                     continue;
 
                 Vector2d v = Graph.GetVertex(vid);
-                int snap_with = find_nearest_boundary_vertex(v, distThresh, vid);
-                if (snap_with != -1) {
+                int other = other_end[vid];
+                Vector2d vOther = (other == -1) ? v : Graph.GetVertex(other);
+                int snap_with = find_nearest_boundary_vertex(v, distThresh, (b) => {
+                    return b == vid || (facing && other != -1 && vOther.Distance(Graph.GetVertex(b)) < v.Distance(Graph.GetVertex(b)));
+                });
+                if (snap_with != -1 && Graph.FindEdge(vid, snap_with) == DGraph2.InvalidID) {
                     Vector2d v2 = Graph.GetVertex(snap_with);
                     Insert(v, v2);
                 }
@@ -280,10 +298,14 @@ namespace g3
         /// </summary>
         protected int find_nearest_boundary_vertex(Vector2d pt, double searchRadius, int ignore_vid = -1)
         {
+            return find_nearest_boundary_vertex(pt, searchRadius, (vid) => { return vid == ignore_vid; });
+        }
+        int find_nearest_boundary_vertex(Vector2d pt, double searchRadius, Func<int, bool> ignoreF)
+        {
             KeyValuePair<int, double> found = 
                 PointHash.FindNearestInRadius(pt, searchRadius,
                             (b) => { return pt.Distance(Graph.GetVertex(b)); },
-                            (vid) => { return Graph.IsBoundaryVertex(vid) == false || vid == ignore_vid; });
+                            (vid) => { return Graph.IsBoundaryVertex(vid) == false || ignoreF(vid); });
             if (found.Key == PointHash.InvalidValue)
                 return -1;
             return found.Key;

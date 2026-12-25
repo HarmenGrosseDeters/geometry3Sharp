@@ -222,6 +222,8 @@ namespace g3
             c2.mDer2CtrlPoint = (Vector2d[])this.mDer2CtrlPoint.Clone();
             c2.mDer3CtrlPoint = (this.mDer3CtrlPoint == null) ? null : (Vector2d[])this.mDer3CtrlPoint.Clone();
             c2.mChoose = new DenseMatrix(this.mChoose);
+            c2.mTMin = this.mTMin;
+            c2.mTMax = this.mTMax;
             return c2;
         }
 

@@ -450,6 +450,8 @@ namespace g3
             c2.mBasis = this.mBasis.Clone();
             c2.mReplicate = this.mReplicate;
             c2.is_closed = this.is_closed;
+            c2.mTMin = this.mTMin;
+            c2.mTMax = this.mTMax;
             return c2;
         }
 
@@ -480,7 +482,7 @@ namespace g3
 
 
 		// similar to GetParamIntervals, but leaves out knots of
-		// multiplicity 1, where curve would be continuous. Idea is to
+		// multiplicity 1, where the curve is smooth (unless its degree is 1: then it has a corner at every knot). Idea is to
 		// get "smooth" intervals, for sampling/etc, because some real-world
 		// curves have crazy #'s of knots/CVs.
 		// [TODO] knot multiplicity does not mean non-smoothness. EG Bezier represnted
@@ -491,12 +493,13 @@ namespace g3
 			//l.Add(0);
 			double cur_knot = -1;
 			int cur_knot_count = 0;
+			int min_count = (mBasis.GetDegree() > 1) ? 2 : 1;
 			for ( int i = 0; i < mBasis.KnotCount; ++i ) {
 				double k = mBasis.GetKnot(i);
 				if ( k == cur_knot ) {
 					cur_knot_count++;
 				} else {
-					if ( cur_knot_count > 1 && cur_knot >= 0 && cur_knot < 1.0 )
+					if ( cur_knot_count >= min_count && cur_knot >= 0 && cur_knot < 1.0 )
 						l.Add(cur_knot);
 					cur_knot = k;
 					cur_knot_count = 1;

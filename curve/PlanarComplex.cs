@@ -44,11 +44,16 @@ namespace g3
                 get { return has_set_color; }
             }
 
+            internal void CopyColor(Element from)
+            {
+                color = from.color;
+                has_set_color = from.has_set_color;
+            }
+
             protected void copy_to(Element new_element)
             {
                 new_element.ID = this.ID;
-                new_element.color = this.color;
-                new_element.has_set_color = this.has_set_color;
+                new_element.CopyColor(this);
                 if (source != null)
                     new_element.source = this.source.Clone();
             }
@@ -252,6 +257,8 @@ namespace g3
 			foreach ( Element e in vElements ) {
 				if ( e is SmoothCurveElement ) {
 					SmoothCurveElement s = e as SmoothCurveElement;
+					if ( s.polyLine.VertexCount == 0 )
+						continue;
 					yield return new ComplexEndpoint2d() {
 						v = s.polyLine.Start, isStart = true, element = s
 					};
@@ -277,19 +284,23 @@ namespace g3
 
 		public void SplitAllLoops() {
 			List<Element> vRemove = new List<Element>();
-			List<IParametricCurve2d> vAdd = new List<IParametricCurve2d>();
+			List<KeyValuePair<Element, List<IParametricCurve2d>>> vAdd = new List<KeyValuePair<Element, List<IParametricCurve2d>>>();
 
 			foreach ( SmoothLoopElement loop in LoopsItr() ) {
 				if ( loop.source is IMultiCurve2d ) {
 					vRemove.Add(loop);
-					find_sub_elements(loop.source as IMultiCurve2d, vAdd);
+					List<IParametricCurve2d> curves = new List<IParametricCurve2d>();
+					find_sub_elements(loop.source as IMultiCurve2d, curves);
+					vAdd.Add(new KeyValuePair<Element, List<IParametricCurve2d>>(loop, curves));
 				}
 			}
 
 			foreach ( var e in vRemove )
 				Remove(e);
-			foreach ( var c in vAdd )
-				Add(c);
+			foreach ( var parts in vAdd ) {
+				foreach ( var c in parts.Value )
+					Add(c).CopyColor(parts.Key);
+			}
 		}
 		private void find_sub_elements(IMultiCurve2d multicurve, List<IParametricCurve2d> vAdd) {
 			foreach ( IParametricCurve2d curve in multicurve.Curves ) {
@@ -347,6 +358,7 @@ namespace g3
 					SmoothLoopElement loop = new SmoothLoopElement() {
 						ID = id_generator++, source = joined.source
 					};
+					loop.CopyColor(joined);
 					vElements.Remove(joined);
 					vElements.Add(loop);
 					UpdateSampling(loop);
@@ -381,6 +393,7 @@ namespace g3
 				SmoothLoopElement loop = new SmoothLoopElement() {
 					ID = id_generator++, source = curve.source
 				};
+				loop.CopyColor(curve);
 				vElements.Remove(curve);
 				vElements.Add(loop);
 				UpdateSampling(loop);
@@ -407,6 +420,8 @@ namespace g3
 			}
 
 			cTo.source = use;
+			if ( cTo.HasSetColor == false )
+				cTo.CopyColor(cAppend);
 			UpdateSampling(cTo);
 		}
 
@@ -931,7 +946,7 @@ namespace g3
 			IParametricCurve2d[] curves = new IParametricCurve2d[maxid];
 			foreach (var v in curveElems) {
 				PolyLine2d p = new PolyLine2d(v.polyLine);
-				if (fClusterTol > 0 || fDeviationTol > 0)
+				if (p.VertexCount > 0 && (fClusterTol > 0 || fDeviationTol > 0))
 					p.Simplify(fClusterTol, fDeviationTol);
 				polylines[v.ID] = p;
 				curves[v.ID] = v.source;

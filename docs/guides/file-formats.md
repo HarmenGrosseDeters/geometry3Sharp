@@ -60,7 +60,7 @@ if (mesh != null) {
 | Tetrahedral meshes | `gs.TetMeshWriter`, `gs.TetMeshReader` | `.mesh` (Medit), `.msh` (Gmsh 4.1 / 2.2; the reader also takes 4.2), `.vtk` (legacy ASCII) | Read & write ASCII with boundary patch markers & region refs; reader uses status results and bounded allocations |
 | Height grids (DGM / DTM) | `g3.HeightGridReader`, `g3.GeoTiffReader`, `g3.HeightGridWriter`, `g3.GeoTiffWriter` | `.xyz` (regular lattice), `.asc` (ESRI ASCII Grid), `.tif` / `.tiff` (single-band float32/float64 GeoTIFF: read uncompressed/LZW/Deflate, write uncompressed/Deflate; stripped or tiled) | Status-based error reporting, no-data gaps; feeds `TerrainGridTin`; reader bounds compressed chunks (`MaxNodes`, expansion ratio, 64 MiB/chunk) |
 | Laser scans (experimental) | `g3.LasReader`, `g3.LasPointCloud`, `g3.LasReadOptions` | `.las` (uncompressed ASPRS LAS 1.0–1.5, formats 0–10; 1.5 formats 6–10) | Status-based (`LasStatus`, LAZ returns `Compressed`), double coordinates, classification/flags/RGB, raw WKT CRS, class filter, non-seekable streams; [LasReaderExample.cs](../examples/LasReaderExample.cs) |
-| 2D vector export | `g3.SVGWriter` | `.svg` | Exports 2D curves, polygons, and polylines |
+| 2D vector export | `g3.SVGWriter` | `.svg` | Exports 2D curves, polygons, and polylines (ellipses and splines as sampled lines) |
 | Triangle 2D meshes (CLI) | `g3cli mesh2d` | `.poly`, `.node`, `.ele` | Exchange format for 2D constrained/quality meshing ([g3cli README](../../tools/g3cli/README.md)) |
 
 `TetMeshReader` reads 4-node tetrahedra and 3-node triangles and leaves out points and lines. A file with another surface or

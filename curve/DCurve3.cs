@@ -303,7 +303,8 @@ namespace g3
         /// <summary>
         /// Resample curve so that:
         ///   - if opening angle at vertex is > sharp_thresh, we emit two more vertices at +/- corner_t, where the t is used in prev/next lerps
-        ///   - if opening angle is > flat_thresh, we skip the vertex entirely (simplification)
+        ///   - if opening angle is > flat_thresh, we skip the vertex entirely (simplification). A closed curve keeps its size: up to three
+        ///     such vertices stay if there are fewer than three others, or if they lie far (a tenth of the distance between the first vertex and the farthest from it) from the polygon of the others
         /// This is mainly useful to get nicer polylines to use as the basis for (eg) creating 3D tubes, rendering, etc
         /// 
         /// [TODO] skip tiny segments?
@@ -313,11 +314,24 @@ namespace g3
             int NV = vertices.Count;
             DCurve3 resampled = new DCurve3() { Closed = this.Closed };
             double prev_t = 1.0 - corner_t;
+            // a loop would shrink to its corners: keep those of three vertices that span it that are far from the polygon of the corners
+            Index3i keep = new Index3i(-1, -1, -1);
+            if (Closed && NV >= 3) {
+                DCurve3 corners = new DCurve3() { Closed = true };
+                for (int k = 0; k < NV; ++k)
+                    if (!(Math.Abs(OpeningAngleDeg(k)) > flat_thresh)) corners.AppendVertex(vertices[k]);
+                if (corners.VertexCount < NV) {
+                    keep = CurveResampler.SpanningVertices(this);
+                    double far = 0.01 * vertices[keep.a].DistanceSquared(vertices[keep.b]);
+                    for (int j = 0; j < 3 && corners.VertexCount >= 3; ++j)
+                        if (!(corners.DistanceSquared(vertices[keep[j]]) > far)) keep[j] = -1;
+                }
+            }
             for (int k = 0; k < NV; ++k) {
                 double open_angle = Math.Abs(OpeningAngleDeg(k));
-                if (open_angle > flat_thresh && k > 0 && (Closed || k < NV - 1)) {     // an open curve keeps its end
+                if (open_angle > flat_thresh && k != keep.a && k != keep.b && k != keep.c && (Closed || (k > 0 && k < NV - 1))) {     // an open curve keeps its end
                     // ignore skip this vertex
-                } else if (open_angle > sharp_thresh || (!Closed && (k == 0 || k == NV - 1))) {
+                } else if (open_angle > sharp_thresh || open_angle > flat_thresh || (!Closed && (k == 0 || k == NV - 1))) {
                     resampled.AppendVertex(vertices[k]);
                 } else {
                     Vector3d n = vertices[(k + 1) % NV];
@@ -327,9 +341,6 @@ namespace g3
                     resampled.AppendVertex(Vector3d.Lerp(vertices[k], n, corner_t));
                 }
             }
-            // a finely sampled loop can be flat at every vertex
-            if (Closed && resampled.VertexCount < 3 && NV >= 3)
-                return new DCurve3(CurveResampler.SpanningTriangle(this), true);
             return resampled;
         }
 

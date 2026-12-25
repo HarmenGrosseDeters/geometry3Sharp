@@ -302,6 +302,14 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `CurveResampler.SplitCollapseResample` (open curve) | A short last edge dropped the end point | The end point is kept |
 | `CurveResampler.SplitCollapseResample` (closed curve) | A loop shorter than about 3 min-edge lengths became one vertex or a back-and-forth segment | Three well spread input vertices are returned |
 | `DCurve3.ResampleSharpTurns` with `flat_thresh` below 180 or `sharp_thresh` of 180 or more | An open curve lost its end; a finely sampled loop became one vertex | The ends are kept and nothing is added beyond them; a loop keeps at least three vertices |
+| `CurveResampler.SplitCollapseResample` (#3898) | An edge shorter than `fMinEdgeLen` between two longer ones stayed (0, 10, 10.1, 20 with 1); an empty open curve threw, also in `SplitResample` | A vertex nearer than `fMinEdgeLen` to the last kept one is left out, also at the end; `null` |
+| `DCurve3.ResampleSharpTurns` (closed curve, #3898) | A flat first vertex stayed; a loop could shrink to a few corners that lie close together | Skipped like the others; up to three flat vertices stay where the corners do not span the loop |
+| `NURBSCurve2.Clone`, `BezierCurve2.Clone`, `NURBSCurve2.GetContinuousParamIntervals` (#3898) | The copy had the time interval 0 to 1; a curve of degree 1 was one interval | The interval of the original; an interval ends at each corner |
+| `PlanarComplex.SplitAllLoops`, `JoinElements`, `ConvertToLoop`, `FindOpenCurves`, `EndpointsItr` (#3898) | New elements lost the colour; an empty polyline threw | The colour is kept; an empty polyline is left out |
+| `Arrangement2d.ConnectOpenBoundaries` (#3898) | A segment shorter than the gap to the next one was not connected, or its outer end to the wrong one | Connected with the end that it faces |
+| `SVGWriter` (#3898) | `AddComplex` left out ellipses, elliptic arcs, NURBS and Bézier curves; arcs bulged the wrong way with `FlipY = false`, and a full turn was not drawn, one of nearly 360 degrees inaccurately; an object added twice got the last style twice | Drawn (sampled); each entry has its own style |
+| `SVGWriter.QuickWrite` (#3898) | Said nothing if the file could not be written | Throws an `IOException` |
+| `BlockTimer.TimeFormatString`, `LocalProfiler` (#3898) | Hours and days were left out, and in `Elapsed` and `AllTicks` the minutes too | `01:00:05.0000000`, `1.01:02:03.0000000` |
 | `Segment2d`/`Segment2f.FastDistanceSquared` | Segments shorter than about `3e-7` (float `3e-4`) were treated as their first point | Only a segment of length 0 is |
 | `Polygon2d.SignedArea` (and `Area`, `IsClockwise`, `PlanarComplex`) | Absolute shoelace terms cancelled far from origin | Summed relative to first vertex (translation-invariant; minor last-bit differences on ordinary inputs) |
 | `GeneralPolygon2d.Contains(Polygon2d)` | Accepted polygons overlapping a hole | Rejects polygons overlapping holes |
