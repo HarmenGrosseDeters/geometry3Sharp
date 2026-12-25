@@ -5,7 +5,7 @@ using System.Linq;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR4b
+namespace geometry3Sharp.Tests.BugHuntCloudR4b.OpenContract
 {
     public class EdgeSelA_01_BitmapAfterMeshGrowth
     {

@@ -1,11 +1,26 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR4b
+namespace geometry3Sharp.Tests.BugHuntCloudR4b.Confirmed
 {
+    // Everyday inputs for findings that the readers showed with unusual ones (hand calculations).
+    public class Everyday_01_InverseOfPlainShift
+    {
+        // A plain 2D shift by (2000, 3000): det = 1 exactly, the inverse is the shift by (-2000, -3000).
+        [Fact] public void Matrix3f_ShiftBy2000And3000()
+        {
+            var m = new Matrix3f(1, 0, 2000, 0, 1, 3000, 0, 0, 1);
+            Matrix3f inv = default(Matrix3f);
+            Exception e = Record.Exception(() => { inv = m.Inverse(); });
+            Assert.True(e == null, "expected the shift by (-2000,-3000), actual exception: " + (e == null ? "" : e.Message));
+            Assert.True(inv[0, 2] == -2000 && inv[1, 2] == -3000 && inv[0, 0] == 1 && inv[1, 1] == 1 && inv[2, 2] == 1, "actual " + inv);
+        }
+    }
+
     // Promise (comment in Matrix3d.Inverse): "relative to the Hadamard bound |det| <= |Row0|*|Row1|*|Row2|, so the test is independent
     // of the matrix scale and catches determinants that are only round-off".
     // Input: M = rows (1e7, 1/4, 0), (1e7, 0, 1/4), (1e7, 0, 0).

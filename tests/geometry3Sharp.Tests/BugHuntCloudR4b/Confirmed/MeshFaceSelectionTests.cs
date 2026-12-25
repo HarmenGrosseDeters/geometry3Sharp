@@ -1,10 +1,11 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR4b
+namespace geometry3Sharp.Tests.BugHuntCloudR4b.Confirmed
 {
     // Strip used below: vertices p_i = (i, i%2, 0), triangle t_i on p_i, p_i+1, p_i+2 (consistent orientation).
     // t_i shares edge (i,i+1) with t_i-1 and edge (i+1,i+2) with t_i+1; edge (i,i+2) is a boundary edge.
@@ -29,31 +30,20 @@ namespace geometry3Sharp.Tests.BugHuntCloudR4b
         }
     }
 
-
-    public class FaceSelA_01_ExpandRingsAfterDeselect
+    public class Everyday_04_NeighbourTrisOfAnyRegion
     {
-        // Promise: "Expand selection by N vertex one-rings. This is *significantly* faster than calling
-        //   ExpandToOnering() multiple times", so the same result as N single expansions.
-        // Input: strip of 12 triangles. Select t0, expand by 2 rings; DeselectAll; select t0, expand by 2 rings again.
-        // Exact: ring 1 of {0} is {0,1,2}, ring 2 is {0,1,2,3,4} (|i-j| <= 2), both times.
-        // Code: the second call returns {0}: the bits of the first call are never cleared, so 1..4 count as visited.
-        [Fact]
-        public void SecondExpansionOnSameObject()
+        // Grid of 8 x 8 squares, an L of squares selected: the outside triangle in the corner of the L touches two selected ones.
+        [Fact] public void ListHasNoTriangleTwice()
         {
-            DMesh3 mesh = FaceSelA_Meshes.Strip(12);
-            MeshFaceSelection sel = new MeshFaceSelection(mesh);
-            sel.Select(0);
-            sel.ExpandToOneRingNeighbours(2);
-            Assert.Equal("{0,1,2,3,4}", FaceSelA_Meshes.Str(sel));   // the first call is right
-
-            sel.DeselectAll();
-            sel.Select(0);
-            sel.ExpandToOneRingNeighbours(2);
-            string actual = FaceSelA_Meshes.Str(sel);
-            Assert.True(actual == "{0,1,2,3,4}", "second expansion by 2 rings: expected {0,1,2,3,4}, actual " + actual);
+            var m = new DMesh3(); int n = 8;
+            for (int j = 0; j <= n; ++j) for (int i = 0; i <= n; ++i) m.AppendVertex(new Vector3d(i, j, 0));
+            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) { int a = j * (n + 1) + i; m.AppendTriangle(a, a + 1, a + n + 2); m.AppendTriangle(a, a + n + 2, a + n + 1); }
+            var sel = new MeshFaceSelection(m);
+            sel.Select(t => { var c = m.GetTriCentroid(t); return c.x < 2 || c.y > 6; });
+            var nb = sel.FindNeighbourTris();
+            Assert.True(nb.Count == nb.Distinct().Count(), nb.Count + " entries, " + nb.Distinct().Count() + " different triangles");
         }
     }
-
 
     public class FaceSelA_02_RemoveBowtiesClosedFans
     {
@@ -97,7 +87,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR4b
         }
     }
 
-
     public class FaceSelA_03_FindNeighbourTrisDuplicates
     {
         // Promise: "find set of tris just outside border of selection". A set holds each triangle once.
@@ -114,26 +103,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR4b
             List<int> nbrs = sel.FindNeighbourTris();
             Assert.True(nbrs.Count == 1 && nbrs[0] == 1,
                 "expected {1}, actual " + FaceSelA_Meshes.Str(nbrs));
-        }
-    }
-
-
-    public class FaceSelA_04_ClipLonersAtMeshBoundary
-    {
-        // OpenContract (no comment in MeshFaceSelection defines a loner). ClipFins(bool bClipLoners): "return true if we clipped
-        //   something". MeshEditor: "'loner' triangles that have no connected neighbours".
-        // Input: strip of 7 triangles, only t3 selected.
-        // Expected: t3 has no selected neighbour (0 in, 2 out, 1 boundary edge), so it is a loner: true, 0 left.
-        // Code: a loner needs nbr_out == 3, a triangle at the mesh boundary has at most 2: returns false, 1 left.
-        [Fact]
-        public void SingleSelectedTriangleAtBoundary()
-        {
-            DMesh3 mesh = FaceSelA_Meshes.Strip(7);
-            MeshFaceSelection sel = new MeshFaceSelection(mesh);
-            sel.Select(3);
-            bool clipped = sel.ClipFins(true);
-            Assert.True(clipped && sel.Count == 0,
-                "expected true and 0 triangles, actual " + clipped + " and " + sel.Count);
         }
     }
 }

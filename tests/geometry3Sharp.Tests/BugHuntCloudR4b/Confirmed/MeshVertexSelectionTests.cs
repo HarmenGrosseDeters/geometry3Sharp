@@ -1,10 +1,11 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR4b
+namespace geometry3Sharp.Tests.BugHuntCloudR4b.Confirmed
 {
     public class VertSelA_01_FloodFillStopsAtOldSelection
     {

@@ -1,10 +1,11 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR4b
+namespace geometry3Sharp.Tests.BugHuntCloudR4b.Confirmed
 {
     // Promise (Box2.cs, comment of the struct): "A box has center C, axis directions U[0] and U[1] (perpendicular and unit-length
     // vectors) [...] point X = C+y[0]*U[0]+y[1]*U[1] is inside or on the box whenever |y[i]| <= e[i] for all i."
@@ -60,7 +61,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR4b
             return max;
         }
     }
-
 
     // Promise (Box2.cs, comment of the struct): "extents e[0] and e[1] (nonnegative numbers)"; the 3D sibling Box3d(AxisAlignedBox3d) says
     // "this should produce Empty for aaBox.Empty..." and gives extents 0.

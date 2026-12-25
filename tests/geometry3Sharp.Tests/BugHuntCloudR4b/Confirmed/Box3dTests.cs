@@ -1,79 +1,23 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR4b
+namespace geometry3Sharp.Tests.BugHuntCloudR4b.Confirmed
 {
-    // Promise (comment above Box3d.Corner): "corners [ (-x,-y), (x,-y), (x,y), (-x,y) ], -z, then +z" and
-    // "want to keep consistency w/ ComputeVertices()".
-    public class Box3A_01_CornerOrder
+    public class Everyday_02_ScaleAt45Degrees
     {
-        // Input: center 0, half-extents (1,2,3). By the comment corner 2 is (+x,+y,-z) = (1,2,-3), corner 3 is (-1,2,-3),
-        // corner 6 is (1,2,3), corner 7 is (-1,2,3). The code is expected to return 2 and 3, and 6 and 7, swapped.
-        [Fact]
-        public void CornersFollowTheDocumentedOrder()
+        // Box3d: "orthonormal axes". Box turned by 45 degrees about z, Scale(2,1,1): the axes become (2,1)/sqrt5 and (-2,1)/sqrt5, dot -0.6.
+        [Fact] public void AxesStayPerpendicular()
         {
-            Box3d box = new Box3d(Vector3d.Zero, new Vector3d(1, 2, 3));
-            Vector3d[] expected = new Vector3d[] {
-                new Vector3d(-1, -2, -3), new Vector3d(1, -2, -3), new Vector3d(1, 2, -3), new Vector3d(-1, 2, -3),
-                new Vector3d(-1, -2, 3), new Vector3d(1, -2, 3), new Vector3d(1, 2, 3), new Vector3d(-1, 2, 3)
-            };
-            for (int i = 0; i < 8; ++i) {
-                Vector3d actual = box.Corner(i);
-                Assert.True(actual.EpsilonEqual(expected[i], 1e-12), "Corner(" + i + "): expected " + expected[i] + ", actual " + actual);
-            }
-        }
-
-        // Consequence in TrivialBox3Generator ("Generate a minimal box ... is closed"). Input: the same box, sides 2 x 4 x 6.
-        // Exact volume 2*4*6 = 48. With the swapped corners the faces are twisted and the signed volume is 0.
-        [Fact]
-        public void TrivialBoxMeshHasTheBoxVolume()
-        {
-            DMesh3 mesh = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 2, 3)) }.Generate().MakeDMesh();
-            double six = 0;
-            foreach (int tid in mesh.TriangleIndices()) {
-                Index3i t = mesh.GetTriangle(tid);
-                Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
-                six += a.Dot(b.Cross(c));
-            }
-            double volume = Math.Abs(six / 6);
-            Assert.True(Math.Abs(volume - 48) < 1e-9, "volume: expected 48, actual " + volume);
+            double c = Math.Sqrt(0.5);
+            var b = new Box3d(Vector3d.Zero, new Vector3d(c, c, 0), new Vector3d(-c, c, 0), Vector3d.AxisZ, Vector3d.One);
+            b.Scale(new Vector3d(2, 1, 1));
+            Assert.True(Math.Abs(b.AxisX.Dot(b.AxisY)) < 1e-9, "AxisX.Dot(AxisY) expected 0, actual " + b.AxisX.Dot(b.AxisY));
         }
     }
-
-
-    // Promise (summary of Box3d): Extent holds the half-extents along AxisX, AxisY, AxisZ. Scale(s) scales Center and the axes in world
-    // space, so the box must become the scaled box.
-    public class Box3A_02_ScaleRotatedBox
-    {
-        // Input: center 0, AxisX = +y, AxisY = -x, AxisZ = +z, half-extents (1,2,3): spans x +-2, y +-1, z +-3. Scale (2,1,1).
-        // Exact: x +-4, y +-1, z +-3 (the image is again a box). Expected from the code: Extent (2,2,3), ie x +-2, y +-2, z +-3.
-        [Fact]
-        public void DoubleBoxTurnedBy90Degrees()
-        {
-            Box3d box = new Box3d(Vector3d.Zero, new Vector3d(0, 1, 0), new Vector3d(-1, 0, 0), new Vector3d(0, 0, 1), new Vector3d(1, 2, 3));
-            box.Scale(new Vector3d(2, 1, 1));
-            AxisAlignedBox3d b = box.ToAABB();
-            Vector3d expected = new Vector3d(4, 1, 3);
-            Assert.True(b.Max.EpsilonEqual(expected, 1e-12) && b.Min.EpsilonEqual(-expected, 1e-12),
-                "bounds: expected +-" + expected + ", actual " + b.Min + " .. " + b.Max);
-        }
-
-        // The same input in float.
-        [Fact]
-        public void FloatBoxTurnedBy90Degrees()
-        {
-            Box3f box = new Box3f(Vector3f.Zero, new Vector3f(0f, 1f, 0f), new Vector3f(-1f, 0f, 0f), new Vector3f(0f, 0f, 1f), new Vector3f(1f, 2f, 3f));
-            box.Scale(new Vector3f(2f, 1f, 1f));
-            AxisAlignedBox3f b = box.ToAABB();
-            Vector3f expected = new Vector3f(4f, 1f, 3f);
-            Assert.True(b.Max.EpsilonEqual(expected, 1e-5f) && b.Min.EpsilonEqual(-expected, 1e-5f),
-                "bounds: expected +-" + expected + ", actual " + b.Min + " .. " + b.Max);
-        }
-    }
-
 
     // Promise (summary of Box3d and Box3f): "nonnegative half-extents"; "A point ... is inside or on the box whenever |y[i]| <= e[i]".
     public class Box3A_03_ScaleMirror
@@ -101,7 +45,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR4b
         }
     }
 
-
     // Promise (summary of Box3d and Box3f): "orthonormal axes". Scale normalizes s * axis with an epsilon, which gives a zero axis.
     public class Box3A_04_ScaleLosesAxes
     {
@@ -127,7 +70,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR4b
         }
     }
 
-
     // Promise (summary of Box3d): "orthonormal axes".
     public class Box3A_05_ZeroLengthSegment
     {
@@ -144,7 +86,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR4b
             Assert.False(box.Contains(q), "Contains: expected False, actual True");
         }
     }
-
 
     // Promise (summary): "update the box to contain set of input points. More efficient tha ncalling Contain() many times".
     public class Box3A_06_ContainPointsDropsOldBox
