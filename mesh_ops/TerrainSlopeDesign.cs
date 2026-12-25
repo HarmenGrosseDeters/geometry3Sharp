@@ -615,7 +615,7 @@ namespace gs
         {
             if (m == null)
                 return null;
-            HashSet<Vector3d> given = null;
+            HashSet<Vector2d> given = null;     // (XY: the design may move such a vertex in height)
             string at = null;
             int count = 0;
             foreach (int v in m.VertexIndices()) {
@@ -625,12 +625,12 @@ namespace gs
                 if (on_toe(p.xy))
                     continue;
                 if (given == null) {
-                    given = new HashSet<Vector3d>();
+                    given = new HashSet<Vector2d>();
                     if (Terrain != null)
                         foreach (int tv in Terrain.VertexIndices())
-                            if (Terrain.IsBowtieVertex(tv)) given.Add(Terrain.GetVertex(tv));
+                            if (Terrain.IsBowtieVertex(tv)) given.Add(Terrain.GetVertex(tv).xy);
                 }
-                if (given.Contains(p))
+                if (given.Contains(p.xy))
                     continue;
                 if (stays != null && stays(v) == false)
                     continue;

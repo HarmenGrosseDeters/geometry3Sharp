@@ -123,6 +123,33 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // two cells without data that touch in a corner (a grid with gaps): the terrain has a bowtie vertex there, and the cut lowers it.
+        // It is still the terrain's, so the design says that it has no daylight and keeps its meshes
+        [Theory]
+        [InlineData(TerrainSlopeDesign.CompositeKinds.Full, false)]
+        [InlineData(TerrainSlopeDesign.CompositeKinds.Replacement, false)]
+        [InlineData(TerrainSlopeDesign.CompositeKinds.Full, true)]
+        [InlineData(TerrainSlopeDesign.CompositeKinds.Replacement, true)]
+        public void BowtieOfTheTerrainLoweredByTheCut_IsNotTheDesigns(TerrainSlopeDesign.CompositeKinds kind, bool local)
+        {
+            const int n = 13;
+            var terrain = new DMesh3();
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) terrain.AppendVertex(new Vector3d(i, j, 3));
+            for (int j = 0; j < n - 1; ++j)
+                for (int i = 0; i < n - 1; ++i) {
+                    if ((i == 5 && j == 6) || (i == 6 && j == 7)) continue;
+                    int k = j * n + i;
+                    terrain.AppendTriangle(k, k + 1, k + n + 1); terrain.AppendTriangle(k, k + n + 1, k + n);
+                }
+            Assert.True(terrain.IsBowtieVertex(7 * n + 6));
+            var d = new TerrainSlopeDesign { Terrain = terrain, Tolerance = 0.05, BuildComposite = true, CompositeKind = kind, Direction = TerrainSlopeDesign.Directions.Cut, LocalFrame = local };
+            d.Toes.Add(SlopeToe.Constant(new List<Vector3d> { new Vector3d(3.5, 5.5, 0), new Vector3d(8.5, 5.5, 0) }, false, SlopeToe.Sides.Left, SlopeSpec.Ratio(1)));
+            d.Compute();
+            Assert.True(d.Status == TerrainSlopeDesign.Statuses.NoDaylight, d.Status + " " + d.Message);
+            Assert.NotNull(kind == TerrainSlopeDesign.CompositeKinds.Full ? d.Composite : d.Replacement);
+        }
+
         [Theory]
         [MemberData(nameof(Cases))]
         public void WithLocalFrame_IsValid(int i)
