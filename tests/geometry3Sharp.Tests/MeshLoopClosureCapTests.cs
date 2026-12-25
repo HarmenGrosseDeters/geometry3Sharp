@@ -86,6 +86,8 @@ namespace geometry3Sharp.Tests
             List<int> cap = InGroup(m, Cap);
             Assert.All(cap.SelectMany(t => m.GetTriangle(t).array), v => Assert.Equal(planeY, m.GetVertex(v).y, 5));
             Assert.InRange(cap.Sum(t => m.GetTriArea(t)) / area, 1 - 1e-5, 1 + 1e-5);
+            // no triangle of the wall lies in the plane, across a corner of the outline
+            Assert.DoesNotContain(m.TriangleIndices(), t => m.GetTriangleGroup(t) != Cap && m.GetTriangle(t).array.All(v => Math.Abs(m.GetVertex(v).y - planeY) < 1e-5));
         }
 
         public static IEnumerable<object[]> Openings()
@@ -221,6 +223,36 @@ namespace geometry3Sharp.Tests
             Assert.All(m.TriangleIndices().Where(t => m.GetTriCentroid(t).y > -0.999 && m.GetTriCentroid(t).y < 0),
                 t => Assert.Equal(Math.Max(wallGroup, 0), m.GetTriangleGroup(t)));
             Assert.All(m.TriangleIndices().Where(t => m.GetTriCentroid(t).y > 0 && m.GetTriCentroid(t).y < 1.3), t => Assert.Equal(0, m.GetTriangleGroup(t)));
+        }
+
+        // the remesh left triangles of the wall that lie across a corner of the outline, in the plane (the cap was up to 3 %
+        // larger) or in the opening; at a convex corner they cover the cap, and the straight wall took the place of the remeshed one
+        [Theory]
+        [InlineData(1, 0)]
+        [InlineData(2, 0)]
+        [InlineData(3, 0)]
+        [InlineData(3, 0.1)]
+        [InlineData(4, 0.15)]
+        public void RaggedOpeningOfASphere_NoWallAcrossACorner(int seed, double length)
+        {
+            var random = new Random(seed);
+            DMesh3 m = Defects.Sphere(Vector3d.Zero, 1, 8);
+            m.EnableTriangleGroups(0);
+            foreach (int t in m.TriangleIndices().ToList())
+                if (m.GetTriCentroid(t).z > 0.6) m.RemoveTriangle(t, true, false);
+            m = new DMesh3(m, true);
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, m.GetVertex(v) + 0.02 * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5));
+            EdgeLoop loop = new MeshBoundaryLoops(m).Loops.Single();
+            double area = Math.Abs(new Polygon2d(loop.Vertices.Select(v => m.GetVertex(v).xy)).SignedArea);
+            var close = new MeshLoopClosure(m, loop) { FlatClosePlane = new Frame3f(new Vector3f(0, 0, 1.25f), Vector3f.AxisZ, 1), TargetEdgeLen = length, FillGroup = Cap, ExtrudeGroup = 9 };
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+            ResultChecks.AssertValid(m);
+            Assert.True(m.IsClosed());
+            Assert.InRange(m.TriangleIndices().Where(t => m.GetTriangle(t).array.All(v => Math.Abs(m.GetVertex(v).z - 1.25) < 1e-6)).Sum(t => m.GetTriArea(t)) / area, 1 - 1e-5, 1 + 1e-5);
+            Assert.True(InGroup(m, 9).Count > 2 * loop.VertexCount);
+            Assert.DoesNotContain(InGroup(m, 9), t => m.GetTriangle(t).array.All(v => loop.Vertices.Contains(v)));
         }
 
         [Fact]

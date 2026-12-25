@@ -219,11 +219,17 @@ namespace geometry3Sharp.Tests
             foreach (int t in m.TriangleIndices().ToList())
                 if (m.GetTriCentroid(t).z > c.z + 0.6) m.RemoveTriangle(t, true, false);
             m = new DMesh3(m, true);
+            // no equal lengths and angles, where rounding would choose the edge that the remesh flips. (With a shorter target
+            // length the remesh does so many steps that the rounded normal of the rotated plane leads to other triangles.)
+            var random = new Random(3);
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, m.GetVertex(v) + 0.02 * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5));
             m = Invariance.Transformed(m, s);
             Vector3d origin = s.Apply(c + new Vector3d(0, 0, 1.25));
             var plane = new Frame3f((Vector3f)origin, (Vector3f)s.ApplyDirection(Vector3d.AxisZ), 1);
-            var close = new MeshLoopClosure(m, new MeshBoundaryLoops(m).Loops[0]) { FlatClosePlane = plane };
+            var close = new MeshLoopClosure(m, new MeshBoundaryLoops(m).Loops[0]) { FlatClosePlane = plane, TargetEdgeLen = 0.4 * s.Scale };
             Assert.True(close.Close(), s.Name);
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
             return m;
         }
 

@@ -171,8 +171,6 @@ namespace g3
             List<int> new_roi = new List<int>(wall);
             new_roi.AddRange(cap);
 
-            FaceGroupUtil.SetGroupToGroup(Mesh, extrude_group, (ExtrudeGroup == -1) ? 0 : ExtrudeGroup);
-
             /*  clean up via remesh
              *     - the outline of the cap stays as it is: the cap keeps the size and shape of the opening
              */
@@ -202,9 +200,14 @@ namespace g3
             r.SmoothSpeedT = 0.25f;
             for (int k = 0; k < 10; ++k)
                 r.BasicRemeshPass();
+            int[] join_loop = (int[])fill_loop.Vertices.Clone();
+            r.Region.MapVerticesToSubmesh(join_loop);
+            uncover_corners(r.Mesh, extrude_group, top_loop);
+            uncover_corners(r.Mesh, extrude_group, join_loop);
             Debug.Assert(Mesh.CheckValidity());
 
             r.BackPropropagate();
+            FaceGroupUtil.SetGroupToGroup(Mesh, extrude_group, (ExtrudeGroup == -1) ? 0 : ExtrudeGroup);
 
             // where another part of the mesh is in the way, or the outline of the cap crosses itself, the new part is not
             // clean. Then take the straight closure if it is clean, else keep this result, which Close refuses
@@ -216,6 +219,37 @@ namespace g3
                     refused_input = before;
                 } else
                     note_unused(UnusedLength.RemeshRejected);
+            }
+        }
+
+
+
+        // The remesh can leave triangles of the wall with all corners on one of its two borders: they lie across a corner of
+        // the outline, not on the wall, and at a convex corner on the cap. Flips the edge across the corner back
+        static void uncover_corners(DMesh3 mesh, int wall_group, int[] border)
+        {
+            var on_border = new HashSet<int>(border);
+            Func<int, bool> across = tid => {
+                Index3i tv = mesh.GetTriangle(tid);
+                return mesh.GetTriangleGroup(tid) == wall_group && on_border.Contains(tv.a) && on_border.Contains(tv.b) && on_border.Contains(tv.c);
+            };
+            var open = new List<int>();
+            foreach (int tid in mesh.TriangleIndices()) {
+                if (across(tid))
+                    open.Add(tid);
+            }
+            for (int left = 0; open.Count != left; ) {
+                left = open.Count;
+                foreach (int tid in open) {
+                    for (int j = 0; j < 3 && across(tid); ++j) {
+                        int eid = mesh.GetTriEdge(tid, j);
+                        Index2i et = mesh.GetEdgeT(eid);
+                        int other = (et.a == tid) ? et.b : et.a;
+                        if (other != DMesh3.InvalidID && mesh.GetTriangleGroup(other) == wall_group && !across(other))
+                            mesh.FlipEdge(eid, out DMesh3.EdgeFlipInfo flip);
+                    }
+                }
+                open.RemoveAll(tid => !across(tid));
             }
         }
 
