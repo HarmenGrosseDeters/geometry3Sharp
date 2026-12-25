@@ -239,6 +239,8 @@ namespace g3 {
                 else if (dotz > pmax[2]) pmax[2] = dotz;
             }
             for (int j = 0; j < 3; ++j) {
+                if (keepOld && double.IsInfinity(Extent[j]))
+                    continue;       // (holds every point already)
                 Center += (((double)0.5) * (pmin[j] + pmax[j])) * Axis(j);
                 Extent[j] = ((double)0.5) * (pmax[j] - pmin[j]);
             }
@@ -278,7 +280,7 @@ namespace g3 {
         {
             Center *= s;
             if (s.x == s.y && s.y == s.z) {
-                Extent *= Math.Abs(s.x);
+                Extent = (s.x == 0) ? Vector3d.Zero : Extent * Math.Abs(s.x);      // (infinite times 0 is no number)
                 return;
             }
 
@@ -288,7 +290,7 @@ namespace g3 {
             Vector3d[] scaled = new Vector3d[] { AxisX * f, AxisY * f, AxisZ * f };
             int first = 0;
             for (int i = 1; i < 3; ++i) {
-                double edge = Math.Abs(Extent[i]) * scaled[i].Length, longest = Math.Abs(Extent[first]) * scaled[first].Length;
+                double edge = edge_length(Extent[i], scaled[i].Length), longest = edge_length(Extent[first], scaled[first].Length);
                 if (edge > longest || (edge == longest && scaled[i].Length > scaled[first].Length))
                     first = i;
             }
@@ -330,6 +332,8 @@ namespace g3 {
             AxisX = result[0]; AxisY = result[1]; AxisZ = result[2];
             Extent = extent;
         }
+
+        static double edge_length(double extent, double scale) { return scale == 0 ? 0 : Math.Abs(extent) * scale; }
 
         public void ScaleExtents(Vector3d s)
         {

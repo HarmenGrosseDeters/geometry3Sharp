@@ -233,6 +233,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new Vector3d(1, double.PositiveInfinity, 2), infinite.Extent);
         }
 
+        // infinite times 0 is no number, and neither is the middle of an infinite range
+        [Fact]
+        public void InfiniteBoxes_FlattenedOrGrown_StayValid()
+        {
+            double inf = double.PositiveInfinity;
+            foreach (Vector3d s in new[] { new Vector3d(0, 1, 1), new Vector3d(0, 0, 1), Vector3d.Zero }) {
+                var box = new Box3d(Vector3d.Zero, new Vector3d(inf, 2, 3));
+                box.Scale(s);
+                Assert.Equal(new Box3d(Vector3d.Zero, new Vector3d(0, 2 * s.y, 3 * s.z)), box);
+            }
+            var slab = new Box3d(Vector3d.Zero, new Vector3d(inf, 1, 1));
+            slab.Contain(new List<Vector3d>() { new Vector3d(5, 3, 0), new Vector3d(6, 0, 0) });
+            Assert.Equal(new Box3d(new Vector3d(0, 1, 0), new Vector3d(inf, 2, 1)), slab);
+        }
+
         // flattened to a line: one axis lies along it, a second one is the old axis furthest from it, made perpendicular
         [Fact]
         public void Scale_ToALine_KeepsAnOldAxis()
