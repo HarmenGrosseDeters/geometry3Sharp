@@ -21,7 +21,9 @@ before you upgrade. Remove a reference to upstream's
 - Mesh repair with a checked result (`MeshRobustRepair`) and alpha wrapping (`MeshAlphaWrap`).
 - Reading and writing PLY, 3MF and glTF/GLB, and `ReadMergedMesh` for files with several parts.
 - Exact 2D Delaunay, constrained and quality triangulation.
-- Certified offsets, tetrahedral meshing, exact geodesics, UV atlases, terrain tools.
+- Certified offsets, tetrahedral meshing, exact geodesics, UV atlases.
+- Terrain tools: surfaces from scattered points, contours and profiles, slope design, and a LAS point reader.
+- Exact swept volumes along a line and Minkowski sums with one convex operand.
 - `g3cli`, a command-line tool and MCP server.
 - Targets `net10.0` and `netstandard2.0`.
 
@@ -56,31 +58,44 @@ now be refused or differ.
 
 Cases where the library reports success and the result can be wrong:
 
-- `MeshRobustRepair` can lose a part that is inside out and joined to the rest, and report a clean success. It repairs most
-  such results once more (`ResolveLostParts`); where that does not help, `ResultLosses` lists the loss ([#3413](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3413)).
+- `MeshRobustRepair` can lose an open part that is inside out and lies beside another part.
+- `MeshRobustRepair`: its solidify step can fill narrow gaps and close an open shell with a false lid, without a mark in
+  `ResultLosses` ([#3719](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3719)).
 - `MeshRobustRepair` can end in the alpha wrap with only a thin skin around the surface and most of the solid missing.
   `RefuseWrapMissingVolume` (off by default) refuses such a result ([#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494)).
-- `MeshRobustRepair`, and `MeshAutoRepair`: triangles stored a second time with their own vertices can turn an edge of the
-  surface in a file that also has gaps or turned triangles ([#3654](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3654); files with no other fault are repaired right).
+- `MeshRobustRepair` and `MeshAutoRepair`: in a file that has triangles stored twice and also gaps or turned triangles, an
+  edge of the surface can be turned.
 - `MeshRobustRepair`, when it falls back to its grid: a body with walls thinner than a grid cell can lose walls. Such
-  bodies are put back where possible; `BodiesLost` counts only those that are more than half missing ([#3513](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3513)).
+  bodies are put back where possible; `BodiesLost` counts only those that are more than half missing.
 - `MeshAutoRepair` on its own can drop almost the whole surface of a cracked file and return `true`, when the cracks are just
-  wider than the welding distance. `SolidBooleanPipeline` with `InputRepair` checks for this ([#3414](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3414)).
-- Found on 2026-12-24 and still open: `MeshAutoRepair` can return `true` with zero-area triangles ([#3809](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3809)), hole fillers
-  can succeed with degenerate triangles ([#3789](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3789)), and `OBJReader` reads a normal as a texture index in faces that mix
-  corner forms ([#3864](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3864)).
+  wider than the welding distance. `SolidBooleanPipeline` with `InputRepair` checks for this.
+- `SolidBooleanPipeline`: a solid that the input holds twice, both copies inside out, is left out of the result
+  without a mark ([#4035](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4035)).
+- `TerrainSlopeDesign` with several toes: the end line of an open toe can cut off the slopes of the other toes, so the
+  volume is too small ([#4045](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4045)).
+- `TerrainSlopeDesign`: a wall that a toe reaches only at its start can stay uncut. `TerrainLeftAtToe` names such places
+  only within `Tolerance` of the toe ([#3870](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3870)).
+- `QualityMesh2` with locked sides and `MaxArea` can return triangles of zero area ([#4061](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4061)).
+- `TerrainSlopeDesign` without `LocalFrame`, at map coordinates: catch lines can lie up to 5 mm off the slope surface
+  ([#3908](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3908)).
+- `TerrainSlopeDesign` with two open toes: the slope of one can reach past its end ([#3891](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3891)).
 - `MeshOffset` can leave out surface or gaps thinner than about a grid cell with status `Success`. `SurfaceComplete` and
   `BandCertified` are then false, except for parts thinner than about 0.02 cells and at most a cell away
   ([#2623](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2623)).
 - `PointCloudNormals`: two thin slabs with a narrow gap, or a wall sampled much more sparsely on one side, can give
-  confident normals that point the wrong way ([#3428](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3428), [#3465](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3465)).
+  confident normals that point the wrong way. This is a limit of the method (see the point cloud guide).
 - `MeshRobustRepair` can remove thin walls of web and game models and still report success. `ResultLosses` and
   `LostSurfaceShare` say so.
 - `ExactMeshBoolean` expects closed, outward-oriented solids. An inside-out input returns `Success` with a wrong solid. Use
   `SolidBooleanPipeline`, which refuses it.
 
+A check of the less used classes is still running and finds wrong results in some of them
+([#3930](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3930)).
+
 Other limits:
 
+- `TerrainSlopeDesign` without `LocalFrame`, at map coordinates, can refuse a design because of a pinched vertex
+  ([#3896](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3896)); `LocalFrame` can avoid it.
 - Exact booleans: some results with parts that touch along an edge still cross themselves there. They are reported as not
   clean ([#3379](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3379)).
 - Nearly coplanar terrain sheets can, rarely, give results that are reported as not clean (the case that was open is closed,
@@ -106,5 +121,5 @@ not on NuGet. The assembly is still `geometry3Sharp.dll` with the namespaces `g3
 
 ## Before publishing (not part of the notes)
 
-- Update the limits and rates against the released commit (limits and defaults checked against `9ca7df4d` on 2026-12-25);
-  several fixes are in review.
+- Update the limits and rates against the released commit. Last checked on 2026-12-25 against `e5f2c951` (with batch
+  four).

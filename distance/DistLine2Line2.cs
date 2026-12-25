@@ -60,50 +60,30 @@ namespace g3
 			if (DistanceSquared >= 0)
 				return DistanceSquared;
 
-            Vector2d diff = line1.Origin - line2.Origin;
-            double a01 = -line1.Direction.Dot(line2.Direction);
-            double b0 = diff.Dot(line1.Direction);
-            double c = diff.LengthSquared;
-            double det = Math.Abs(1.0 - a01*a01);
-            double b1, s0, s1, sqrDist;
-
-            if (det >= MathUtil.ZeroTolerance)
+            Vector2d d1 = NearParallelDistance.UnitDirection(line1.Direction, out double length1), d2 = NearParallelDistance.UnitDirection(line2.Direction, out double length2);
+            if (NearParallelDistance.TryFind2D(line1.Origin, d1, double.NegativeInfinity, double.PositiveInfinity,
+                                               line2.Origin, d2, double.NegativeInfinity, double.PositiveInfinity,
+                                               out double s0, out double s1, out double sqrDist) == false)
             {
-                // Lines are not parallel.
-                b1 = -diff.Dot(line2.Direction);
-                double invDet = ((double)1)/det;
-                s0 = (a01*b1 - b0)*invDet;
-                s1 = (a01*b0 - b1)*invDet;
-                sqrDist = (double)0;
-            }
-            else if (NearParallelDistance.TryFind(
-                         new Vector3d(line1.Origin.x, line1.Origin.y, 0), new Vector3d(line1.Direction.x, line1.Direction.y, 0), double.NegativeInfinity, double.PositiveInfinity,
-                         new Vector3d(line2.Origin.x, line2.Origin.y, 0), new Vector3d(line2.Direction.x, line2.Direction.y, 0), double.NegativeInfinity, double.PositiveInfinity,
-                         true, out s0, out s1, out sqrDist))
-            {
-                // Nearly parallel (an angle below about 1e-4) but not parallel: the lines cross.
-            }
-            else
-            {
-                // Lines are parallel, select any closest pair of points.
-                s0 = -b0;
-                s1 = (double)0;
-                sqrDist = b0*s0 + c;
-                // far from the first line's origin the two terms cancel: the cross product does not
-                if (c > NearParallelDistance.CancelFactor * sqrDist) {
-                    double cross = diff.Cross(line1.Direction);
+                Vector2d diff = line1.Origin - line2.Origin;
+                if (d1 == Vector2d.Zero) {
+                    // the first line is its origin (Line2d.FromPoints of two equal points)
+                    s0 = (double)0;
+                    s1 = diff.Dot(d2);
+                    sqrDist = (diff - s1*d2).LengthSquared;
+                } else {
+                    // Lines are parallel, select any closest pair of points.
+                    s0 = -diff.Dot(d1);
+                    s1 = (double)0;
+                    double cross = diff.Cross(d1);
                     sqrDist = cross * cross;
                 }
-
-                // Account for numerical round-off errors.
-                if (sqrDist < (double)0)
-                    sqrDist = (double)0;
             }
 
-            Line1Parameter = s0;
-            Line1Closest = line1.Origin + s0*line1.Direction;
-            Line2Parameter = s1;
-            Line2Closest = line2.Origin + s1*line2.Direction;
+            Line1Parameter = s0 / length1;
+            Line1Closest = line1.Origin + s0*d1;
+            Line2Parameter = s1 / length2;
+            Line2Closest = line2.Origin + s1*d2;
 
             DistanceSquared = sqrDist;
 			return sqrDist;
