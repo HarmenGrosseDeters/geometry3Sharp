@@ -591,7 +591,7 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // CancelF is polled from parallel code, so the number of calls differs from run to run: the cancel is placed relative to marks in the run
+        // CancelF is also polled by a timer while the booleans run, so the number of calls differs from run to run: the cancel is placed relative to marks in the run
         [Fact]
         public void CancelWhileFinishing()
         {
@@ -600,7 +600,7 @@ namespace geometry3Sharp.Tests
             bool starting = false;
             MeshTetrahedralization tm = Finish(m, set: t => { t.FinishStartingForTest = () => starting = true; t.CancelF = () => starting; });
             Assert.True(starting); AssertCancelled(tm);
-            // at each check of its tets in turn, the last one included, until a run has no check left to cancel at
+            // at each check of its tets in turn until a run has no check left to cancel at (on a loaded machine the last ones may be skipped)
             int at = 1;
             for (; at < 100; ++at) {
                 bool done = false, fired = false; int calls = 0;
