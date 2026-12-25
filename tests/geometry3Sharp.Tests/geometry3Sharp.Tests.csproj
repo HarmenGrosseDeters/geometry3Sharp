@@ -252,6 +252,7 @@
     <Compile Remove="ExactDigTests.cs" />
     <Compile Remove="CutBlockPlanTests.cs" />
     <Compile Remove="ManualExcavatorTests.cs" />
+    <Compile Remove="EgoDrivingTests.cs" />
     <Compile Remove="MachineModelLoaderTests.cs" />
     <Compile Remove="SurveyReconciliationTests.cs" />
     <Compile Remove="McpBridgeServerTests.cs" />

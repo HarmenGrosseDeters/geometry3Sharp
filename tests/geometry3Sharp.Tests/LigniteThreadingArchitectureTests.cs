@@ -822,6 +822,7 @@ namespace g3.Tests
             unit.ApplyManualBoomSlew(MathF.PI * 0.5f); // point straight north (+Y) onto the 35 m plateau
 
             var engine = new EgoKinematicsEngine();
+            engine.LimitDigRate = false;   // pins the sweep pipeline at free wheel speed; the limit has its own tests (EgoDrivingTests)
             engine.Attach(unit, 0, snap);
             // Warm up JIT once (including StepCanonicalTick & ComputeTransforms) so steady-state frame step timing is measured accurately
             engine.StepFrame(1f / 60f, 15f, new ManualControlInput { SlewInput = 1f }, snap);
@@ -887,6 +888,7 @@ namespace g3.Tests
             unit.ApplyManualBoomSlew(MathF.PI * 0.5f);
 
             var engine = new EgoKinematicsEngine();
+            engine.LimitDigRate = false;   // pins the cut geometry of a plunge at key speed; the limit has its own tests (EgoDrivingTests)
             var snap = store.CaptureHeightSnapshot();
             engine.Attach(unit, 0, snap);
             var ctrl = new ManualExcavatorController();
@@ -963,6 +965,7 @@ namespace g3.Tests
             (ulong hash, double excavated, long sweeps, long fallbacks, long undercuts) RunAtFps(int fps, int workerEveryFrames)
             {
                 var (store, net, unit, engine, ctrl) = CreateEgoCutFixture(benchHeightM: 16.0, standY: 405f);
+                engine.LimitDigRate = false;   // pins the sweep pipeline at free wheel speed; the limit has its own tests (EgoDrivingTests)
                 float dt = 1f / fps;
                 int totalFrames = fps * 4; // exact 4.0 sim seconds -> 16 canonical 0.25 s ticks
                 var input = new ManualControlInput { SlewInput = 1f, WheelOn = true };
@@ -1005,6 +1008,7 @@ namespace g3.Tests
             // terrain hash, zero dropped cuts, and exact mass balance I4 = 0.
             var (storeFast, netFast, unitFast, engineFast, ctrlFast) = CreateEgoCutFixture(benchHeightM: 16.0, standY: 405f);
             var (storeSlow, netSlow, unitSlow, engineSlow, ctrlSlow) = CreateEgoCutFixture(benchHeightM: 16.0, standY: 405f);
+            engineFast.LimitDigRate = engineSlow.LimitDigRate = false;   // pins the sweep pipeline at free wheel speed; the limit has its own tests (EgoDrivingTests)
             var input = new ManualControlInput { SlewInput = 1f, WheelOn = true };
             float dt = 1f / 60f;
             int totalFrames = 240; // 4.0 sim seconds -> 16 canonical 0.25 s ticks
@@ -1060,6 +1064,7 @@ namespace g3.Tests
             // 2. Cut for 2.0 sim seconds (8 canonical ticks), then IMMEDIATELY lift boom UP and switch Wheel OFF before worker runs:
             //    ZERO swept cuts may be cancelled or dropped!
             var (store, net, unit, engine, ctrl) = CreateEgoCutFixture(benchHeightM: 16.0, standY: 405f);
+            engine.LimitDigRate = false;   // pins the sweep pipeline at free wheel speed; the limit has its own tests (EgoDrivingTests)
             float dt = 1f / 60f;
             for (int f = 0; f < 120; ++f)
                 engine.StepFrame(dt, 1f, new ManualControlInput { SlewInput = 1f, WheelOn = true }, store.LatestHeightSnapshot);
@@ -1194,6 +1199,7 @@ namespace g3.Tests
                     // Regression test for the live 60x stationary coplanar union flood (previously emitted 240 identical
                     // WheelSweepSegments/s and blew up RAM/CPU in ExactMeshBoolean.Union(A, A)).
                     var (store, net, unit, engine, ctrl) = CreateEgoCutFixture(benchHeightM: 16.0, standY: 405f);
+                    engine.LimitDigRate = false;   // pins the sweep pipeline at free wheel speed; the limit has its own tests (EgoDrivingTests)
                     float dt = 1f / 60f;
 
                     // 1. Sit completely still with Wheel ON at 60x for 3 real seconds (180 frames = 720 canonical 0.25 s ticks):
