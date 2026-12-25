@@ -49,5 +49,17 @@ namespace geometry3Sharp.Tests
             foreach (double c in scales)
                 Assert.True(at1 == Design(toe, side, direction, ratio, c), "another mesh at scale " + c);
         }
+
+        // far outside the usual sizes: at 2^25 the crossing of the two lateral limits was found with a point at distance 1,
+        // at 2^60 the side of the slope too
+        [Theory]
+        [InlineData(new double[] { 15, 17, 16, 13, 8, 13 })]
+        [InlineData(new double[] { 18, 7, 10, 8, 17, 13 })]
+        public void ScalingByLargePowersOfTwo_GivesTheSameMesh(double[] toe)
+        {
+            string at1 = Design(toe, SlopeToe.Sides.Right, TerrainSlopeDesign.Directions.Cut, 1, 1);
+            foreach (int k in new[] { -40, 25, 40, 60 })
+                Assert.True(at1 == Design(toe, SlopeToe.Sides.Right, TerrainSlopeDesign.Directions.Cut, 1, Math.Pow(2, k)), "another mesh at scale 2^" + k);
+        }
     }
 }

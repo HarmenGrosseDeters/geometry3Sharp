@@ -346,8 +346,9 @@ namespace gs
         {
             Vector2d u0Loc = to_local(u0), wLoc = to_local(w);
             double best = double.PositiveInfinity;
+            // (b: the other end of a segment, or the direction of a ray. A point at distance 1 on the ray would depend on the scale)
             Func<Vector2d, Vector2d, bool, double> hit = (a, b, isRay) => {
-                Vector2d r = b - a;
+                Vector2d r = isRay ? b : b - a;
                 double den = d.x * r.y - d.y * r.x;
                 if (den == 0) return double.PositiveInfinity;
                 Vector2d q = a - u0Loc;
@@ -363,7 +364,7 @@ namespace gs
                     best = Math.Min(best, hit(a, b, false));
                 }
             }
-            best = Math.Min(best, hit(wLoc, wLoc + e, true));
+            best = Math.Min(best, hit(wLoc, e, true));
             return best;
         }
 
@@ -386,7 +387,7 @@ namespace gs
             barToe.Add(toe); barSeg.Add(seg);
             Vector2d far = u0 + R * dir;
             line = K.PointLine(u0, far);
-            barDomainSign.Add(ExactPredicates.Orient2d(u0, far, u0 + domainDir));
+            barDomainSign.Add(ExactPredicates.Orient2d(u0, far, u0 + R * domainDir));
             // ahead of u0: negative side of the line through u0 and u0 + perp(dir)
             int ahead = K.PointLine(u0, u0 + R * new Vector2d(-dir.y, dir.x));
             int nf = fEdge.Count;
