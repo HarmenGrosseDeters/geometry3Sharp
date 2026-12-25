@@ -38,6 +38,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `DistTriangle3Triangle3`, `DistLine3Triangle3`, `MeshQueries.TrianglesDistance` | Squared distances `<= 1e-8` returned `0`; triangles `< 1e-8` treated as parallel | `0` only within 16 ULPs of size/coordinates; `DistLine3Triangle3` handles tiny triangles without parallel cutoff |
 | `PointHashGrid2d/3d`, `SegmentHashGrid2d` (`FindNearestInRadius`) | Cell range cast to `int` looped forever or missed points beyond `2^31` cells; empty ranges scanned slowly | Range computed in `double`; large/out-of-range queries scan occupied cells in deterministic order |
 | `PlaneIntersectionTarget.RayIntersect` | Computed in `float` (up to `0.5` error at UTM); non-finite rays returned `true` | Computed in `double` (`PlaneFrame` remains `Frame3f`); non-finite hits return `false` |
+| `GaussPointsFit3`, `ContOrientedBox3` | Axes could be left-handed, so the box mesh (`TrivialBox3Generator`) was inside out, for about 300 of 1000 random point clouds | Right-handed: `AxisZ` is negated where needed; the box holds the same points, all else is the same bit for bit |
 
 ### Notes on Spatial & Intersection Changes
 
