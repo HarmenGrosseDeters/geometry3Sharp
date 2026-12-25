@@ -89,6 +89,62 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3, c.Paths.Count);
         }
 
+        /// <summary> The ends that meet at 0 are exactly epsilon apart from the other ends of the same paths: the loop goes around once. </summary>
+        [Fact]
+        public void Chain_GapOfEpsilon_LoopDoesNotTurnBack()
+        {
+            var c = new DGraph2Util.Curves() { Loops = new List<Polygon2d>(), Paths = new List<PolyLine2d>() { Path(0, 0, 5, 5, 0.25, 0), Path(0, 0, -3, 1, -3, -1, 0.25, 0) } };
+            DGraph2Util.ChainOpenPaths(c, 0.25);
+            Assert.Empty(c.Paths);
+            Assert.Equal(new[] { V(0, 0), V(5, 5), V(0.25, 0), V(-3, -1), V(-3, 1) }, Assert.Single(c.Loops).Vertices);
+        }
+
+        /// <summary> Ends 1.5 epsilon apart do not meet, at the start of a path or at its end. </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Chain_EndsFartherThanEpsilon_DoNotMeet(bool turned)
+        {
+            // at (0,0) the two ends meet; at (5,0) they are 0.15 apart, and a closed path keeps the two from being dangling
+            PolyLine2d p = Path(0, 0, 2, 3, 5, 0), q = Path(0, 0, 2, -3, 5.15, 0);
+            if (turned) { p.Reverse(); q.Reverse(); }
+            var c = new DGraph2Util.Curves() { Loops = new List<Polygon2d>(), Paths = new List<PolyLine2d>() { p, q, Path(5, 0, 6, 1, 6, 0.5, 5, 0), Path(5.15, 0, 6, -1, 6, -0.5, 5.15, 0) } };
+            DGraph2Util.ChainOpenPaths(c, 0.1);
+            Assert.Empty(c.Loops);
+            Assert.Equal(new[] { 4, 4, 5 }, c.Paths.Select(l => l.VertexCount).OrderBy(n => n));
+        }
+
+        /// <summary> A path that is closed within epsilon stays a path, also with a closing piece shorter than epsilon. </summary>
+        [Fact]
+        public void Chain_ClosedWithinEpsilon_StaysAPath()
+        {
+            var c = new DGraph2Util.Curves() { Loops = new List<Polygon2d>(), Paths = new List<PolyLine2d>() { Path(0, 0, 10, 0, 10, 10, 0, 0.05), Path(0, 0.05, 0, 0) } };
+            DGraph2Util.ChainOpenPaths(c, 0.1);
+            Assert.Empty(c.Loops);
+            Assert.Equal(2, c.Paths.Count);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
+        public void Chain_Invariance(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            var rnd = new Random(6);
+            for (int k = 0; k < 50; ++k) {
+                Vector2d[] pts = Enumerable.Range(0, 12).Select(i => V(10 * rnd.NextDouble(), 10 * rnd.NextDouble())).ToArray();
+                Vector2d[] moved = pts.Select(s.Apply2d).ToArray();
+                int[][] ids = Enumerable.Range(0, 12).Select(i => new[] { rnd.Next(6), 6 + rnd.Next(6), rnd.Next(6) }).ToArray();
+                string chained(Vector2d[] p, double scale)
+                {
+                    var c = new DGraph2Util.Curves() { Loops = new List<Polygon2d>(), Paths = ids.Select(t => new PolyLine2d(t.Select(i => p[i]))).ToList() };
+                    DGraph2Util.ChainOpenPaths(c, 1e-4 * scale);
+                    string name_of(IEnumerable<Vector2d> v) => string.Join(" ", v.Select(x => Array.IndexOf(p, x)));
+                    return string.Join(" | ", c.Loops.Select(l => "loop " + name_of(l.Vertices)).Concat(c.Paths.Select(l => name_of(l.Vertices))));
+                }
+                Assert.Equal(chained(pts, 1), chained(moved, s.Scale));
+            }
+        }
+
         /// <summary>
         /// Random paths between points of a small grid, against the plain definition: dangling paths are peeled off, then each point where exactly two
         /// path ends meet joins them, so the number of loops and paths follows from the ends alone. No length is lost.
@@ -167,6 +223,31 @@ namespace geometry3Sharp.Tests
             Assert.True(valid);
         }
 
+        [Theory]
+        [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
+        public void VertexLaplacian_Invariance(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            var xy = new double[] { 0.3, 0.1, 4, 0.7, 0.2, 3, -2, 3.1, -1, -4 };
+            DGraph2 g = Graph(xy, 0, 1, 0, 2, 0, 3, 0, 4);
+            Vector2d lap = DGraph2Util.VertexLaplacian(g, 0, out bool valid), expected = s.Apply2d(V(0.3, 0.1) + lap);
+            Assert.True(valid);
+            Assert.True(lap.Distance(V(0.0, 0.6)) < 1e-14, lap.ToString());
+            DGraph2 moved = Moved(g, s);
+            Vector2d got = DGraph2Util.VertexLaplacian(moved, 0, out valid);
+            Assert.True(valid);
+            if (s.IsExact) Assert.Equal(s.Scale * lap, got);
+            else Assert.True((moved.GetVertex(0) + got).Distance(expected) < 100 * s.Scale * s.Resolution(4), got.ToString());
+        }
+
+        static DGraph2 Moved(DGraph2 g, Similarity s)
+        {
+            var moved = new DGraph2();
+            foreach (int vid in g.VertexIndices()) moved.AppendVertex(s.Apply2d(g.GetVertex(vid)));
+            foreach (int e in g.EdgeIndices()) { Index2i ev = g.GetEdgeV(e); moved.AppendEdge(ev.a, ev.b); }
+            return moved;
+        }
+
         // ---- FindRayIntersection -------------------------------------------------------------------------------------------
 
         [Theory]
@@ -216,6 +297,46 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2.0, t2);
         }
 
+        /// <summary> A start exactly on a slanted edge, in any direction, does not hit that edge, so it does not hide the next one. </summary>
+        [Fact]
+        public void Ray_StartOnASlantedEdge_HitsTheNextOne()
+        {
+            Vector2d d0 = V(0.15045559554054566, 0.9886167678987342);
+            DGraph2 g = Graph(new double[] { 13, 14, -51, -58, -100, 0, 100, 0 }, 0, 1, 2, 3);
+            Assert.True(DGraph2Util.FindRayIntersection(V(-43, -49), d0, out int eid, out double t, g));
+            Assert.Equal(1, eid);
+            Assert.Equal(49 / d0.y, t, 10);
+
+            var rnd = new Random(9);
+            for (int k = 0; k < 20000; ++k) {
+                Vector2d o = V(rnd.Next(-50, 50), rnd.Next(-50, 50)), e = V(rnd.Next(-9, 10), rnd.Next(-9, 10));
+                int m = rnd.Next(5), n = 1 + rnd.Next(5);
+                Vector2d a = o - m * e, b = o + n * e;
+                if (e == Vector2d.Zero) continue;
+                double angle = 2 * Math.PI * rnd.NextDouble();
+                g = Graph(new double[] { a.x, a.y, b.x, b.y }, 0, 1);
+                Assert.False(DGraph2Util.FindRayIntersection(o, V(Math.Cos(angle), Math.Sin(angle)), out _, out t, g), "case " + k + " t " + t);
+            }
+        }
+
+        /// <summary> An edge one rounding step after the start is hit, one before it is not: also where the distance rounds to 0. </summary>
+        [Fact]
+        public void Ray_EdgeNextToTheStart_IsHitOnItsSideOnly()
+        {
+            var rnd = new Random(10);
+            for (int k = 0; k < 20000; ++k) {
+                Vector2d a = V(10 * rnd.NextDouble(), 10 * rnd.NextDouble()), b = V(10 * rnd.NextDouble(), 10 * rnd.NextDouble());
+                Vector2d o = Vector2d.Lerp(a, b, 0.25 + 0.5 * rnd.NextDouble());        // off the line by its rounding error
+                double side = ExactPredicates.Orient2d(a, b, o), angle = 2 * Math.PI * rnd.NextDouble();
+                Vector2d d = V(Math.Cos(angle), Math.Sin(angle));
+                double turn = (b - a).DotPerp(d);
+                if (Math.Abs(turn) < 1e-3) continue;
+                bool hit = DGraph2Util.FindRayIntersection(o, d, out _, out double t, Graph(new double[] { a.x, a.y, b.x, b.y }, 0, 1));
+                Assert.True(hit == (side * turn < 0), "case " + k);
+                if (hit) Assert.InRange(t, 0, 1e-10);
+            }
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
         public void Ray_Invariance(string name)
@@ -224,10 +345,7 @@ namespace geometry3Sharp.Tests
             var rnd = new Random(4);
             double[] xy = Enumerable.Range(0, 40).Select(i => 10 * rnd.NextDouble()).ToArray();
             int[] edges = Enumerable.Range(0, 40).Select(i => i / 2 + (i % 2) * (1 + i % 3)).Select(i => i % 20).ToArray();
-            DGraph2 g = Graph(xy, edges), moved = new DGraph2();
-            foreach (int vid in g.VertexIndices()) moved.AppendVertex(s.Apply2d(g.GetVertex(vid)));
-            foreach (int e in g.EdgeIndices()) { Index2i ev = g.GetEdgeV(e); moved.AppendEdge(ev.a, ev.b); }
-            Vector2d turned = V(Math.Cos(s.Angle2d), Math.Sin(s.Angle2d));
+            DGraph2 g = Graph(xy, edges), moved = Moved(g, s);
             int hits = 0;
             for (int k = 0; k < 50; ++k) {
                 Vector2d o = V(10 * rnd.NextDouble(), 10 * rnd.NextDouble());
@@ -289,6 +407,31 @@ namespace geometry3Sharp.Tests
             DGraph2 g = Graph(ShortEdgeInTheMiddle, 0, 1, 1, 2, 2, 3);
             new DGraph2Resampler(g).CollapseToMinEdgeLength(0.5);
             Assert.Equal(new[] { 0.0, 1.05, 3.0 }, g.Vertices().Select(v => v.x).OrderBy(x => x));
+        }
+
+        /// <summary> The three operations one after the other on a noisy curve with a junction and a fixed edge: the same edges and moved vertices. </summary>
+        [Theory]
+        [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
+        public void Collapse_Invariance(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            for (int k = 0; k < 20; ++k) {
+                var rnd = new Random(k);
+                double[] xy = Enumerable.Range(0, 40).SelectMany(i => new[] { i + 0.9 * rnd.NextDouble(), 0.4 * rnd.NextDouble() }).ToArray();
+                int[] edges = Enumerable.Range(0, 39).SelectMany(i => new[] { i, i + 1 }).Concat(new[] { 5, 30 }).ToArray();
+                DGraph2 g = Graph(xy, edges), moved = Moved(g, s);
+                foreach ((DGraph2 graph, double scale) in new[] { (g, 1.0), (moved, s.Scale) }) {
+                    var r = new DGraph2Resampler(graph) { FixedEdgeFilterF = e => e == 17 };
+                    r.CollapseDegenerateEdges(0.3 * scale);
+                    r.CollapseToMinEdgeLength(1.1 * scale);
+                    r.CollapseFlatVertices(12);
+                }
+                Assert.True(g.VertexCount < 35 && g.IsEdge(17));
+                Assert.Equal(g.VertexIndices(), moved.VertexIndices());
+                Assert.True(g.EdgeIndices().Select(g.GetEdgeV).SequenceEqual(moved.EdgeIndices().Select(moved.GetEdgeV)));
+                foreach (int v in g.VertexIndices())
+                    Assert.True(s.Apply2d(g.GetVertex(v)).Distance(moved.GetVertex(v)) <= (s.IsExact ? 0 : 100 * s.Scale * s.Resolution(40)));
+            }
         }
 
         // the loop CollapseFlatVertices had, without its limit of 200 passes: every pass visits all vertices

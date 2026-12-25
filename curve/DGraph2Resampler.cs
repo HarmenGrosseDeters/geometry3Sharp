@@ -217,8 +217,9 @@ namespace g3
 
 
         /// <summary>
-        /// Collapse edges shorter than fMinLen to their middle, or to the vertex that has to keep its position: one of a fixed edge, one
-        /// that does not have two edges, or a sharp corner. An edge between two such vertices stays.
+        /// Collapse edges shorter than fMinLen to their middle. A vertex of a fixed edge and one that does not have two edges keep their
+        /// position: the edge is collapsed to such a vertex (also from a sharp corner), and stays if it is between two of them. Otherwise it is
+        /// collapsed to its sharp corner (below 140 degrees), and stays between two of these.
         /// </summary>
         public void CollapseToMinEdgeLength(double fMinLen)
         {

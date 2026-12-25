@@ -137,7 +137,7 @@ namespace g3
         /// two paths become one, and a chain that comes back to its start becomes a member of c.Loops.
         /// Does *not* extract closed loops that contain junction vertices,
         /// unless the 'other' end of those junctions is dangling. The dangling paths themselves are not chained, and a path that is
-        /// closed by itself (Start and End are the same point) stays a path; a junction it touches counts both of its ends.
+        /// closed by itself (Start and End closer than epsilon) stays a path; a junction it touches counts both of its ends.
         /// Also, horribly innefficient!
         /// </summary>
         public static void ChainOpenPaths(Curves c, double epsilon = MathUtil.Epsilon)
@@ -166,29 +166,27 @@ namespace g3
 
             // now incrementally merge together unique matches
             // [TODO] this will not match across junctions!
-            // Each round joins two paths. The joined path goes to the end of the list.
-            bContinue = true;
-            while (bContinue) {
-                bContinue = false;
-                foreach (PolyLine2d p in to_process) {
-                    bool match_start0, match_start1;        // is it the start of the other path that meets the start (0) or end (1) of p
-                    PolyLine2d at_start = find_unique_match(p, true, to_process, epsilon, out match_start0);
-                    PolyLine2d at_end = find_unique_match(p, false, to_process, epsilon, out match_start1);
-                    PolyLine2d other = at_start ?? at_end;
-                    if (other == null)
-                        continue;
-                    PolyLine2d merged = null;
-                    if (at_start == at_end)
-                        c.Loops.Add(to_loop(p, other, epsilon));
-                    else
-                        merged = (at_start != null) ? merge_paths(at_start, match_start0, p, true) : merge_paths(p, false, at_end, match_start1);
-                    to_process.Remove(p);
-                    to_process.Remove(other);
-                    if (merged != null)
-                        to_process.Add(merged);
-                    bContinue = true;
-                    break;      // the list has changed
+            // The joined path goes to the end of the list. The two ends that meet are gone then, but no other end was close to them, so a path
+            // without a match keeps having none and is not looked at again.
+            for (int i = 0; i < to_process.Count; ) {
+                PolyLine2d p = to_process[i];
+                bool match_start0, match_start1;        // is it the start of the other path that meets the start (0) or end (1) of p
+                PolyLine2d at_start = find_unique_match(p, true, to_process, epsilon, out match_start0);
+                PolyLine2d at_end = find_unique_match(p, false, to_process, epsilon, out match_start1);
+                PolyLine2d other = at_start ?? at_end;
+                if (other == null) {
+                    ++i;
+                    continue;
                 }
+                PolyLine2d merged = null;
+                if (at_start == at_end)
+                    c.Loops.Add(to_loop(p, other, match_start1));
+                else
+                    merged = (at_start != null) ? merge_paths(at_start, match_start0, p, true) : merge_paths(p, false, at_end, match_start1);
+                to_process.Remove(p);
+                to_process.Remove(other);
+                if (merged != null)
+                    to_process.Add(merged);
             }
 
             c.Paths.AddRange(to_process);
@@ -255,12 +253,12 @@ namespace g3
             }
             return count;
         }
-        // p2 connects p1.End back to p1.Start. Its end vertices are p1's, so they are not appended again.
-        static Polygon2d to_loop(PolyLine2d p1, PolyLine2d p2, double eps = MathUtil.Epsilon)
+        // p2 connects p1.End, where its start (or its end) is, back to p1.Start. Its end vertices are p1's, so they are not appended again.
+        static Polygon2d to_loop(PolyLine2d p1, PolyLine2d p2, bool start2)
         {
             Polygon2d p = new Polygon2d(p1.Vertices);
             List<Vector2d> rest = new List<Vector2d>(p2.Vertices);
-            if (p1.End.Distance(p2.Start) > eps)
+            if (start2 == false)
                 rest.Reverse();
             for (int i = 1; i < rest.Count - 1; ++i)
                 p.AppendVertex(rest[i]);
@@ -398,9 +396,10 @@ namespace g3
 
 
         /// <summary>
-        /// Find the nearest point after the start of the ray (hit_ray_t > 0) where it meets an edge. d must have unit length, else nothing is hit.
-        /// The decision is exact: a ray through a vertex hits, and for an edge that lies along the ray hit_ray_t is that of the end that comes
-        /// first. An edge that the ray starts on is not hit. If several edges are met at the same point, the first of them in the graph is returned.
+        /// Find the nearest point after the start of the ray where it meets an edge. d must have unit length, else nothing is hit.
+        /// Whether an edge is hit is decided exactly: a ray through a vertex hits, and for an edge that lies along the ray hit_ray_t is that of
+        /// the end that comes first. An edge that the ray starts on is not hit. (hit_ray_t is rounded: it can be 0 for an edge very close to the
+        /// start, and where several edges are met at the same point any of them can be returned.)
         /// </summary>
         public static bool FindRayIntersection(Vector2d o, Vector2d d, out int hit_eid, out double hit_ray_t, DGraph2 graph)
         {
@@ -423,12 +422,17 @@ namespace g3
                 if (side_a == 0 && side_b == 0) {
                     // both ends must be after the start, else the ray starts on this edge or has passed it
                     t = Math.Min(IntrExact2d.ParameterAlong(o, d, a), IntrExact2d.ParameterAlong(o, d, b));
+                    if (t <= 0)
+                        continue;
                 } else {
+                    // the line is crossed after the start if the start is off the edge's line, on the side that d comes from
+                    if (IntrExact2d.LineRef.FromPoints(a, b).Side(o) * (side_b - side_a) <= 0)
+                        continue;
                     Vector2d hit = (side_a == 0) ? a : (side_b == 0) ? b :
                         IntrExact2d.Lerp(a, b, IntrExact2d.FractionOnSegment(o, d, a, b));
-                    t = IntrExact2d.ParameterAlong(o, d, hit);
+                    t = Math.Max(IntrExact2d.ParameterAlong(o, d, hit), 0);
                 }
-                if (t > 0 && t < hit_ray_t) {
+                if (t < hit_ray_t) {
                     hit_eid = eid;
                     hit_ray_t = t;
                 }
