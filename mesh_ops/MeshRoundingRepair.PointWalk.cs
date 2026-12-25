@@ -9,107 +9,10 @@ namespace g3
         /// <summary>defects that the walk removed (MovePointsAtOpenEdges): the points around a group of defects, moved one after the other</summary>
         public int PointWalkRepairs;
 
-        /// <summary>triangles that MovePointsAtOpenEdges took out of open parts: two of their corners were copies of one point, so they were only an edge</summary>
-        public int PointTrianglesRemoved;
-
-        // a degenerate triangle with two corners at one exact point is only the edge from that point to its third corner, and no move of whole points can
-        // change that. In an open part it goes, if another triangle has that edge (the surface as a set of points stays as it is); in a closed part the
-        // passes contract its edge of length 0
-        bool remove_point_triangles(List<int> bad)
-        {
-            bool any = false;
-            HashSet<int> open = null;
-            foreach (int t in bad) {
-                Index3i tv = Mesh.GetTriangle(t);
-                for (int k = 0; k < 3; ++k) {
-                    int a = tv[k], b = tv[(k + 1) % 3], c = tv[(k + 2) % 3];
-                    sample_copies(a, sampleCopies);
-                    if (sampleCopies.Contains(b) == false || locked(a, b) || locked(b, c) || locked(c, a))
-                        continue;
-                    if (open == null)
-                        open = triangles_of_open_parts();
-                    if (open.Contains(t) == false)
-                        break;
-                    // another triangle with the edge
-                    int[] at = sampleCopies.ToArray();
-                    sample_copies(c, sampleCopies);
-                    int a1 = -1, c1 = -1;
-                    foreach (int u in at)
-                        foreach (int w in sampleCopies) {
-                            int e = a1 < 0 ? Mesh.FindEdge(u, w) : DMesh3.InvalidID;
-                            if (e == DMesh3.InvalidID)
-                                continue;
-                            Index2i et = Mesh.GetEdgeT(e);
-                            if (is_other(et.a, t, at) || is_other(et.b, t, at)) { a1 = u; c1 = w; }
-                        }
-                    if (a1 < 0)
-                        break;
-                    take_out(t, k, a1, c1);
-                    any = true;
-                    break;
-                }
-            }
-            return any;
-        }
-
-        // a triangle other than t that has at most one corner in the point
-        bool is_other(int x, int t, int[] point)
-        {
-            if (x == DMesh3.InvalidID || x == t)
-                return false;
-            Index3i tv = Mesh.GetTriangle(x);
-            int at = 0;
-            for (int k = 0; k < 3; ++k)
-                if (Array.IndexOf(point, tv[k]) >= 0)
-                    at++;
-            return at == 1;
-        }
-
-        // t (corners k and k + 1 at the point of a, k + 2 at that of c) out of the mesh: a ghost on the edge a-c, which stays
-        void take_out(int t, int k, int a, int c)
-        {
-            Index3i tv = Mesh.GetTriangle(t), at = Index3i.Zero;
-            at[k] = at[(k + 1) % 3] = a;
-            at[(k + 2) % 3] = c;
-            var g = new Ghost { at = at, a0 = refAnchor[3 * t], a1 = refAnchor[3 * t + 1], a2 = refAnchor[3 * t + 2], carry = refCarry[t] };
-            list_ghost(a, g);
-            list_ghost(c, g);
-            var before = new Vector3d[3];
-            for (int j = 0; j < 3; ++j)
-                before[j] = Mesh.GetVertex(tv[j]);
-            remove_triangle(t, true);
-            for (int j = 0; j < 3; ++j) {
-                int v = tv[j];
-                if (Mesh.IsVertex(v))
-                    continue;
-                position_remove(v, before[j]);
-                // (its ghosts: at the copy that stays)
-                int to = j == (k + 2) % 3 ? c : a;
-                List<Ghost> list;
-                if (ghostsAt.TryGetValue(v, out list)) {
-                    ghostsAt.Remove(v);
-                    foreach (Ghost h in list) {
-                        h.at = new Index3i(h.at.a == v ? to : h.at.a, h.at.b == v ? to : h.at.b, h.at.c == v ? to : h.at.c);
-                        list_ghost(to, h);
-                    }
-                }
-            }
-            PointTrianglesRemoved++;
-        }
-
-        void list_ghost(int v, Ghost g)
-        {
-            List<Ghost> list;
-            if (ghostsAt.TryGetValue(v, out list) == false)
-                ghostsAt[v] = list = new List<Ghost>();
-            if (list.Contains(g) == false)
-                list.Add(g);
-        }
-
         // the state of the walk: the proposal of the joint sample (sampleAt, sampleOrder, sampleTris) and its defects now
-        readonly HashSet<long> walkCross = new HashSet<long>(EdgeKeyComparer.Instance);
-        readonly HashSet<int> walkBad = new HashSet<int>();
-        readonly HashSet<ContactEdge> walkEdges = new HashSet<ContactEdge>();
+        readonly List<long> walkCross = new List<long>();
+        readonly List<int> walkBad = new List<int>();
+        readonly List<ContactEdge> walkEdges = new List<ContactEdge>();
         readonly List<int> walkStar = new List<int>();
         readonly HashSet<int> walkInStar = new HashSet<int>();
         readonly List<long> walkCrossBefore = new List<long>(), walkCrossAfter = new List<long>();
@@ -219,23 +122,26 @@ namespace g3
             return b;
         }
 
-        // the corners of the triangles of one of the defects of the state (in a fixed order: the sets are filled in the same order in every run)
+        // the corners of the triangles of one of the defects of the state
         void walk_pick_defect()
         {
-            int k = sample_next(walk_count), i = 0;
+            int k = sample_next(walk_count);
             walkCorners.Clear();
-            void take(int t) { Index3i c = Mesh.GetTriangle(t); walkCorners.Add(c.a); walkCorners.Add(c.b); walkCorners.Add(c.c); }
             if (k < walkCross.Count) {
-                foreach (long key in walkCross)
-                    if (i++ == k) { take((int)(key >> 32)); take((int)(key & 0xffffffff)); return; }
-            } else if ((k -= walkCross.Count) < walkBad.Count) {
-                foreach (int t in walkBad)
-                    if (i++ == k) { take(t); return; }
+                walk_take((int)(walkCross[k] >> 32));
+                walk_take((int)(walkCross[k] & 0xffffffff));
+            } else if (k < walkCross.Count + walkBad.Count) {
+                walk_take(walkBad[k - walkCross.Count]);
             } else {
-                k -= walkBad.Count;
-                foreach (ContactEdge e in walkEdges)
-                    if (i++ == k) { foreach (int t in e.Tris) take(t); return; }
+                foreach (int t in walkEdges[k - walkCross.Count - walkBad.Count].Tris)
+                    walk_take(t);
             }
+        }
+
+        void walk_take(int t)
+        {
+            Index3i c = Mesh.GetTriangle(t);
+            walkCorners.Add(c.a); walkCorners.Add(c.b); walkCorners.Add(c.c);
         }
 
         // a point of the picked defect, or (one time in four) a neighbour of one, by at most the ball of the point over 2^(size / 4), into the step
@@ -251,10 +157,7 @@ namespace g3
             List<SampleBall> b = walk_balls(v);
             if (b == null || stepPoints.Contains(v))
                 return;
-            double r = double.MaxValue;
-            foreach (SampleBall ball in b)
-                r = Math.Min(r, ball.Radius);
-            double s = r / (1 << (size / 4)) / (1 << 19) * (1 - 0.125 * (size & 3));
+            double s = smallest_ball(b) / (1 << (size / 4)) / (1 << 19) * (1 - 0.125 * (size & 3));
             int x = sample_next(1 << 20), y = sample_next(1 << 20), z = sample_next(1 << 20);
             Vector3d old = sample_pos(v);
             stepPoints.Add(v);
@@ -378,12 +281,12 @@ namespace g3
                 if (sampleTris.Add(t))
                     added.Add(t);
             if (walk_places_free() && walk_try(uphill, cost)) {
-                foreach (long k in walkCrossBefore) walkCross.Remove(k);
-                foreach (long k in walkCrossAfter) walkCross.Add(k);
-                foreach (int t in walkBadBefore) walkBad.Remove(t);
-                foreach (int t in walkBadAfter) walkBad.Add(t);
-                foreach (ContactEdge e in walkEdgesBefore) walkEdges.Remove(e);
-                foreach (ContactEdge e in walkEdgesAfter) walkEdges.Add(e);
+                walkCross.RemoveAll(walkCrossBefore.Contains);
+                walkCross.AddRange(walkCrossAfter);
+                walkBad.RemoveAll(walkBadBefore.Contains);
+                walkBad.AddRange(walkBadAfter);
+                walkEdges.RemoveAll(walkEdgesBefore.Contains);
+                walkEdges.AddRange(walkEdgesAfter);
                 return true;
             }
             for (int i = 0; i < stepPoints.Count; ++i) {
@@ -418,6 +321,8 @@ namespace g3
         {
             walkBadAfter.Clear(); walkEdgesBefore.Clear(); walkEdgesAfter.Clear();
             foreach (int t in walkStar) {
+                if (pointTriangles.Contains(t))
+                    continue;
                 Index3i tv = Mesh.GetTriangle(t);
                 Triangle3d T = sample_triangle(tv);
                 if (0.5 * (T.V1 - T.V0).Cross(T.V2 - T.V0).Length < areaEps_of(tv.a) || ExactTriangleIntersection.IsDegenerate(ref T))
@@ -491,6 +396,7 @@ namespace g3
         // the defects in groups that share a point or a triangle, or lie next to each other
         bool walk_stage(List<Index2i> pairs, List<int> bad, List<ContactEdge> edges)
         {
+            bad = bad.FindAll(t => pointTriangles.Contains(t) == false);
             var parent = new Dictionary<int, int>();
             int find(int x)
             {

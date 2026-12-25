@@ -11,16 +11,6 @@ namespace g3
         /// <summary>the vertices those repairs moved (also in Moves)</summary>
         public int JointSampleMoves;
         internal long JointSampleProposals;
-        /// <summary>
-        /// for what every other stage leaves (crossings, degenerate triangles, contacts the rounding made): the joint sample once more, where points at open edges
-        /// and edges of more than two triangles may move too, all copies of a point together. false by default: without it no vertex at an open edge moves
-        /// </summary>
-        public bool MovePointsAtOpenEdges = false;
-        /// <summary> the work limit of MovePointsAtOpenEdges: exact pair tests (with the box neighbours, as MaxPairTests) of that stage at most </summary>
-        public long OpenEdgeMaxPairTests = 12500000;
-        // more defects than this are not tried (a tangle: none of the known ones with more than 97 was ever cured), and the proposals per defect, in rounds over all of them
-        internal const int OpenEdgeMaxDefects = 1000;
-        static readonly int[] OpenEdgeRounds = { 512, 8192 };
         internal int JointSampleLastTry = -1;
         // whether the stage runs where degenerate triangles are left but no crossing and no contact. ExactMeshBoolean sets it to false with
         // RoundingRetryOrders: its other edit orders answer that case, and a call that they answer keeps its result
@@ -59,73 +49,6 @@ namespace g3
         {
             Vector3d p;
             return sampleAt.TryGetValue(v, out p) ? p : Mesh.GetVertex(v);
-        }
-
-        // the second run of the stage (MovePointsAtOpenEdges, section 9.8): the unit of a proposal is a point, all vertices of one position and one exact point,
-        // and one at an open edge or between two fans may move too. An edge of more than two triangles is stored as several open edges, whose copies
-        // stay together this way. sampleUnit: the smallest vertex of the point of a moved vertex
-        bool samplePoints;
-        readonly Dictionary<int, int> sampleUnit = new Dictionary<int, int>();
-        readonly List<int> sampleCopies = new List<int>();
-
-        // the vertices of v's point (samplePoints), in id order; v alone without copies
-        void sample_copies(int v, List<int> copies)
-        {
-            copies.Clear();
-            List<int> list;
-            if (samplePoints && atPosition != null && atPosition.TryGetValue(key(Mesh.GetVertex(v)), out list) && list.Count > 1) {
-                int id = PointIdF != null ? PointIdF(v) : -1;
-                foreach (int u in list)
-                    if (u == v || (Mesh.GetVtxEdgeCount(u) > 0 && (PointIdF == null || (id >= 0 && PointIdF(u) == id))))
-                        copies.Add(u);
-                copies.Sort();
-            } else {
-                copies.Add(v);
-            }
-        }
-
-        // (samplePoints) the balls that a point must stay in: around the anchors of its corners in its triangles and ghosts, with what their carried bounds leave
-        struct SampleBall { public Vector3d Centre; public double Radius; }
-
-        void sample_add_balls(int v, List<SampleBall> balls)
-        {
-            double most = maxLength_of(v);
-            foreach (int t in Mesh.VtxTrianglesItr(v)) {
-                Index3i tv = Mesh.GetTriangle(t);
-                balls.Add(new SampleBall() { Centre = refAnchor[3 * t + (tv.a == v ? 0 : tv.b == v ? 1 : 2)], Radius = most - refCarry[t] });
-            }
-            List<Ghost> list;
-            if (ghostsAt.TryGetValue(v, out list))
-                foreach (Ghost g in list)
-                    if (g.lost == false) {
-                        if (g.at.a == v) balls.Add(new SampleBall() { Centre = g.a0, Radius = most - g.carry });
-                        if (g.at.b == v) balls.Add(new SampleBall() { Centre = g.a1, Radius = most - g.carry });
-                        if (g.at.c == v) balls.Add(new SampleBall() { Centre = g.a2, Radius = most - g.carry });
-                    }
-        }
-
-        // p pulled into the balls, a few times into the one it is farthest out of (sample_valid checks the bound, so a point that stays outside is refused)
-        const int SamplePulls = 8;
-        static Vector3d sample_pull(Vector3d p, List<SampleBall> balls)
-        {
-            for (int k = 0; k < SamplePulls; ++k) {
-                double most = 0, dist = 0;
-                int far = -1;
-                for (int i = 0; i < balls.Count; ++i) {
-                    double d = p.Distance(balls[i].Centre), over = d - balls[i].Radius;
-                    if (over > most) { most = over; far = i; dist = d; }
-                }
-                if (far < 0)
-                    break;
-                p = balls[far].Centre + balls[far].Radius * (1 - 1.0 / (1 << 20)) / dist * (p - balls[far].Centre);
-            }
-            return p;
-        }
-
-        // (a vertex of no known exact point that shares its position stays: which of the others are its copies is not known)
-        bool sample_movable(int v)
-        {
-            return samplePoints ? hard_fixed(v) == false && (PointIdF == null || PointIdF(v) >= 0 || atPosition[key(Mesh.GetVertex(v))].Count == 1) : conflict_movable(v);
         }
 
         Triangle3d sample_triangle(Index3i t) { return new Triangle3d(sample_pos(t.a), sample_pos(t.b), sample_pos(t.c)); }
@@ -230,69 +153,6 @@ namespace g3
             return true;
         }
 
-        // (samplePoints) the contact edges of closed parts at each triangle, and those that are crossed now: a proposal may leave no more of them (section 9.3; in an
-        // open part they may cross in the exact result too)
-        readonly Dictionary<int, List<ContactEdge>> sampleContacts = new Dictionary<int, List<ContactEdge>>();
-        readonly HashSet<ContactEdge> sampleCrossedNow = new HashSet<ContactEdge>();
-        readonly HashSet<ContactEdge> sampleSeen = new HashSet<ContactEdge>();
-        readonly Dictionary<Vector3d, Vector3d> samplePlaces = new Dictionary<Vector3d, Vector3d>();
-
-        List<ContactEdge> sample_find_contacts()
-        {
-            sampleContacts.Clear();
-            sampleCrossedNow.Clear();
-            var crossed = new List<ContactEdge>();
-            List<ContactEdge> edges = contact_edges();
-            if (edges.Count == 0)
-                return crossed;
-            var none = new Vector3d(double.NaN, double.NaN, double.NaN);
-            HashSet<int> open = triangles_of_open_parts();
-            foreach (ContactEdge e in edges) {
-                if (e.Tris.Exists(open.Contains))
-                    continue;
-                foreach (int t in e.Tris) {
-                    List<ContactEdge> at;
-                    if (sampleContacts.TryGetValue(t, out at) == false)
-                        sampleContacts[t] = at = new List<ContactEdge>();
-                    at.Add(e);
-                }
-                if (has_flat_triangle(e) == false && is_crossed(e, none, none)) {
-                    sampleCrossedNow.Add(e);
-                    crossed.Add(e);
-                }
-            }
-            crossed.Sort(compare_edges);
-            return crossed;
-        }
-
-        // how many contact edges at the moved triangles are crossed now, and with the proposal (now - after; false if after is more)
-        bool sample_uncrosses(out int gain)
-        {
-            gain = 0;
-            if (sampleContacts.Count == 0)
-                return true;
-            sampleSeen.Clear();
-            samplePlaces.Clear();
-            foreach (int v in sampleOrder)
-                samplePlaces[key(Mesh.GetVertex(v))] = sampleAt[v];
-            int after = 0, now = 0;
-            foreach (int t in sampleTris) {
-                List<ContactEdge> at;
-                if (sampleContacts.TryGetValue(t, out at) == false)
-                    continue;
-                foreach (ContactEdge e in at)
-                    if (sampleSeen.Add(e)) {
-                        ExactPairTests++;
-                        if (sampleCrossedNow.Contains(e))
-                            now++;
-                        if (is_crossed(e, Vector3d.Zero, Vector3d.Zero, samplePlaces))
-                            after++;
-                    }
-            }
-            gain = now - after;
-            return gain >= 0;
-        }
-
         // for tests, after Apply: is this proposal within the cheap tests, with at most mostBad degenerate triangles; and its crossings with the rest
         // (pairTestsMost: the pair tests it may take)
         internal bool SampleForTests(IEnumerable<KeyValuePair<int, Vector3d>> at, int mostBad, int mostCross, long pairTestsMost = long.MaxValue / 2)
@@ -359,9 +219,7 @@ namespace g3
                     var b = new List<SampleBall>();
                     foreach (int u in sampleCopies)
                         sample_add_balls(u, b);
-                    r = double.MaxValue;
-                    foreach (SampleBall ball in b)
-                        r = Math.Min(r, ball.Radius);
+                    r = smallest_ball(b);
                     balls[v] = b;
                 } else {
                     r = room_at(v);
@@ -479,7 +337,7 @@ namespace g3
         void joint_sample_stage(ref List<Index2i> pairs, ref List<int> bad)
         {
             // (a budget of its own, as the measured stage: the steps before may have used up the repair's)
-            samplePairTestsEnd = pairTests + (samplePoints ? OpenEdgeMaxPairTests : part_pair_budget(pairs, bad) / JointSamplePairTestsDivisor);
+            samplePairTestsEnd = pairTests + (samplePoints ? OpenEdgeMaxPairTests - OpenEdgePairTests : part_pair_budget(pairs, bad) / JointSamplePairTestsDivisor);
             int[] rounds = samplePoints ? OpenEdgeRounds : new[] { Math.Min(JointSampleFirstTries, JointSampleTries), JointSampleTries };
             var insideOut = new Dictionary<int, bool>();
             bool any = true;
@@ -502,7 +360,7 @@ namespace g3
                 for (int pass = 0; pass < rounds.Length && any == false; ++pass) {
                     int from = pass == 0 ? 0 : samplePoints ? rounds[pass - 1] : JointSampleFirstTries, to = rounds[pass];
                     foreach (int t in bad)
-                        if (any == false && in_inside_out_component(t, insideOut) == false)
+                        if (any == false && pointTriangles.Contains(t) == false && in_inside_out_component(t, insideOut) == false)
                             any = sample_defect(sample_corners(t, t), crossed, badSet, from, to);
                     foreach (Index2i p in pairs)
                         if (any == false && in_inside_out_component(p.a, insideOut) == false && in_inside_out_component(p.b, insideOut) == false)
@@ -522,29 +380,6 @@ namespace g3
                     pairs = intersecting_pairs();
                     bad = degenerate_triangles();
                 }
-            }
-        }
-
-        // the stage once more with whole points, for what is left after every other stage
-        // (crossedContacts: the crossed contact edges are defects to remove as well)
-        bool sampleCrossedContacts;
-        void open_edge_stage(ref List<Index2i> pairs, ref List<int> bad, bool crossedContacts)
-        {
-            if ((long)pairs.Count + bad.Count > OpenEdgeMaxDefects)
-                return;
-            samplePoints = true;
-            sampleCrossedContacts = crossedContacts;
-            try {
-                if (bad.Count > 0 && remove_point_triangles(bad)) {
-                    pairs = intersecting_pairs();
-                    bad = degenerate_triangles();
-                }
-                joint_sample_stage(ref pairs, ref bad);
-            } finally {
-                samplePoints = sampleCrossedContacts = false;
-                sampleContacts.Clear();
-                sampleCrossedNow.Clear();
-                sampleSeen.Clear();
             }
         }
 
