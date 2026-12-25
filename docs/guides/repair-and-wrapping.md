@@ -274,6 +274,15 @@ About a quarter of web models are no solids but surfaces without thickness: stag
 - **What stays as it is:** a repair that ends clean and unmarked stays bit for bit, unless it filled a large space. So does the outcome where the wrap is not clean, or where the parts lie far apart (the largest part is under about 7 % of the scene's diagonal). A cancelled repair is not wrapped. After a wrap, `ResultVolumeIoU` is NaN.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairSurfaces`).
 
+### Refusing surfaces without thickness (`RefuseOpenSurfaces`)
+
+For callers that need the solid of a real body, `RefuseOpenSurfaces = true` (off by default) refuses a file of surfaces instead of making a solid of it. Cracks and missing patches are repaired as without it.
+
+- **Before the repair:** a file that is not closed, and of whose visible surface less than `MinSolidShare` (0.5) bounds a solid, is refused with `OpenSurfaceInput`; the mesh is not repaired. A box without its lid passes at 0.5, and a higher share refuses it.
+- **After the repair:** a result that lacks open surfaces of the file or holds them as plates (`OpenSurface` or `ThickenedSurface` in `ResultLosses`, more than 1 % of the area), or has a part without thickness, is refused with `OpenSurfaceLost`; the result stays in `Mesh`. One small sheet beside a solid is enough.
+- **No wraps of the file:** `WrapInput` is taken as `None`, and `MarkLostSurface` as on.
+- **Not seen:** open surfaces below 1 % of the area that the repair drops, and a closed file (it is not asked for its share).
+
 ---
 
 ## Hole Filling

@@ -48,9 +48,58 @@ namespace gs
         internal double SurfaceWrapAlpha = 1.0 / 300, SurfaceWrapOffset = 1.0 / 3000;
         /// <summary>
         /// WrapInput: the share (0 to 1) of the input's visible surface that bounds a solid: by the winding number (without its sign) at least 3/4 on one side and at most 1/4 on the other. An open sheet has about
-        /// 1/2 on both sides. NaN if not measured (option off, or the input is closed)
+        /// 1/2 on both sides. NaN if not measured (WrapInput and RefuseOpenSurfaces off, or the input is closed)
         /// </summary>
         public double SurfaceInputSolidShare { get; private set; } = double.NaN;
+        /// <summary>
+        /// Refuse a file of surfaces without thickness instead of making a solid of it, for callers that need the solid of a real body (cracks and missing
+        /// patches are fine). An input that is not closed and whose SurfaceInputSolidShare is below MinSolidShare is refused before any repair: Apply() false,
+        /// ResultReason OpenSurfaceInput, ResultPath None, the mesh not repaired. A result that lacks open surfaces of the file or holds them as thin plates
+        /// (OpenSurface or ThickenedSurface in ResultLosses, more than LostSurfaceMarkShare of the area; MarkLostSurface is taken as on), or has a part
+        /// without thickness (at most a millionth of the diagonal: a sheet closed into a sliver), is refused too:
+        /// Apply() false, ResultReason OpenSurfaceLost, the result in Mesh. That includes one small fin or sheet beside a solid. No wrap of the file as given
+        /// is taken (WrapInput is taken as None). A closed input is not asked for its share. Default false
+        /// </summary>
+        public bool RefuseOpenSurfaces = false;
+        /// <summary> RefuseOpenSurfaces: an input that is not closed is refused below this SurfaceInputSolidShare; above 0 and at most 1. A higher value refuses more, eg a box without its lid </summary>
+        public double MinSolidShare = SurfaceInputMaxSolidShare;
+        /// <summary> ResultReason (RefuseOpenSurfaces): the file is mostly surfaces without thickness, and was not repaired </summary>
+        public const string OpenSurfaceInput = "the file is mostly surfaces without thickness";
+        /// <summary> ResultReason (RefuseOpenSurfaces): the result lacks open surfaces of the file, or holds them as thin plates </summary>
+        public const string OpenSurfaceLost = "open surfaces of the file are lost or thickened in the result";
+
+        // RefuseOpenSurfaces, in the working frame, before any repair. A cancel: true as well, the caller asks CancelF
+        bool refuse_surface_input()
+        {
+            if (Mesh.TriangleCount == 0 || Mesh.IsClosed())
+                return false;
+            double share = SurfaceInputSolidShare = MeshRobustRepairSurfaceInput.SolidShare(Mesh, CancelF);
+            end_phase("surface.share");
+            if (CancelF())
+                return true;
+            if (!(share < MinSolidShare))
+                return false;
+            ResultReason = OpenSurfaceInput;
+            return true;
+        }
+
+        // a sheet that is not quite flat can be closed into a solid of no volume, which no mark sees: a part whose thickness (twice its
+        // volume by its area) is a millionth of the diagonal of the result or less
+        internal static bool has_part_without_thickness(DMesh3 m)
+        {
+            double limit = 1e-6 * MeshRepairMetrics.TriangleBounds(m).DiagonalLength;
+            var parts = new MeshConnectedComponents(m);
+            parts.FindConnectedT();
+            foreach (MeshConnectedComponents.Component part in parts) {
+                // (about a vertex of the part: far from the origin the volume would be lost in the rounding)
+                Vector3d o = m.GetVertex(m.GetTriangle(part.Indices[0]).a);
+                Vector2d volumeArea = MeshMeasurements.VolumeArea(m, part.Indices, v => m.GetVertex(v) - o);
+                if (!(2 * Math.Abs(volumeArea.x) > limit * volumeArea.y))
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary> WrapInput: how far the result lies outside the surfaces of the input, in its units (the offset of the wrap; around a single sheet up to 1.5 times as far at some spots, and where surfaces meet or lie close, and the wrap bridges the corner or the gap, up to about 4 times); 0 if the result is no such wrap </summary>
         public double UsedSurfaceThickness { get; private set; }
 

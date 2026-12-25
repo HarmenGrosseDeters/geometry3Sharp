@@ -784,6 +784,8 @@ namespace gs
         /// </returns>
         public bool Apply()
         {
+            if (RefuseOpenSurfaces && !(MinSolidShare > 0 && MinSolidShare <= 1))
+                throw new ArgumentOutOfRangeException(nameof(MinSolidShare), "MinSolidShare must be above 0 and at most 1");
             // (CheckInsideOut) an input that is inside out as a whole is reversed first, so that every stage, and the nonzero rule, see its mirror
             DMesh3 given = Mesh;
             bool reversed = CheckInsideOut && given != null && given.TriangleCount > 0 && WindingContouring.InsideOutAsAWhole(given);
