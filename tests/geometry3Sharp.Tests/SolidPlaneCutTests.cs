@@ -921,6 +921,18 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a half that counts as empty beside a thin layer has groups as well, as an empty one of the cut itself
+        [Fact]
+        public void TagCutFaces_AVanishingLayerGivesAnEmptyHalfWithGroups()
+        {
+            DMesh3 box = Box(0, 0, 0, 1, 1, 1);
+            var cut = new SolidPlaneCut(box, new Vector3d(0, 0, 1 - 1e-11 * box.CachedBounds.DiagonalLength), Vector3d.AxisZ) { TagCutFaces = true, SkipFastPath = true };
+            Assert.True(cut.Compute(), cut.Error);
+            Assert.Equal(0, cut.Removed.TriangleCount);
+            Assert.True(cut.Removed.HasTriangleGroups);
+            Assert.True(cut.Kept.HasTriangleGroups);
+        }
+
         [Fact]
         public void TagCutFaces_ChangesNothingOnAMeshWithGroups()
         {
