@@ -1816,7 +1816,7 @@ namespace gs
                 var map = new SlopeMap(kernel);
                 string why;
                 Index2i where;
-                if (map.BuildDomain(toePts, Toes.Select(t => t.Closed).ToList(), Toes.Select(t => t.Side).ToList(), box2, out why, out where) == false) {
+                if (map.BuildDomain(toePts, Toes.Select(t => t.Closed).ToList(), Toes.Select(t => t.Side).ToList(), box2, out why, out where, Tolerance) == false) {
                     ToeProblems.Add(where);
                     return fail(Statuses.InvalidInput, why);
                 }
