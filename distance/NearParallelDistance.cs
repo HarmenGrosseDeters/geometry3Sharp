@@ -20,7 +20,8 @@ namespace g3
         /// Below this squared sine of the angle between the directions (an angle of 1e-8) the objects count as parallel
         /// (the caller keeps its parallel branch): directions of lines meant to be parallel carry rounding of 1e-16 up to
         /// about 1e-10 (normalised differences of large coordinates), so a crossing of such a pair is noise, and
-        /// the old branch is off by at most the length times the angle, below 1e-8 of the size.
+        /// the old branch is off by at most the length times the angle: below 1e-8 of the size for segments. Lines and rays
+        /// have no end, so a pair that would meet far away is not found to meet: its distance is the one near the origins.
         /// </summary>
         internal const double MinSinSquared = 1e-16;
 
