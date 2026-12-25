@@ -32,8 +32,8 @@ namespace g3
         public void set_vertex(int j, int vi, int ni = -1, int ui = -1)
         {
             vIndices[j] = vi;
-            if (ni != -1) vNormals[j] = ni;
-            if (ui != -1) vUVs[j] = ui;
+            vNormals[j] = ni;       // (-1 too: in a polygon the slot still holds the corner before)
+            vUVs[j] = ui;
         }
 
         public void move_vertex(int jFrom, int jTo)
@@ -659,10 +659,8 @@ namespace g3
                 return;
             }
             string[] parts = token.Split(this.splitSlash);
-            if (parts.Length > 3 || parts[0].Length == 0) {
-                emit_warning("parse_triangle unexpected face component " + token);
-                return;
-            }
+            if (parts.Length > 3 || parts[0].Length == 0)
+                throw new FormatException("the face corner '" + token + "' is not v, v/vt, v//vn or v/vt/vn");
             int ni = (parts.Length == 3 && parts[2].Length > 0) ? parse_n(parts[2]) : -1;
             int ui = (parts[1].Length > 0) ? parse_u(parts[1]) : -1;
             t.set_vertex(j, parse_v(parts[0]), ni, ui);
