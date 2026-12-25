@@ -133,6 +133,8 @@ namespace geometry3Sharp.Tests
             Assert.Same(kept, memory.Of(m));
             Assert.Same(kept, memory.For(m));
             Assert.Null(memory.Of(new DMesh3(m)));
+            var other = new SolidBooleanRepairMemory();
+            SolidBooleanRepairCache keptThere = other.For(m);
             int last = m.VertexIndices().Last(), t = m.TriangleIndices().Last();
             if (what == "position") m.VerticesBuffer[3 * last + 1] += 1e-12;
             else if (what == "triangle") { int x = m.TrianglesBuffer[3 * t]; m.TrianglesBuffer[3 * t] = m.TrianglesBuffer[3 * t + 1]; m.TrianglesBuffer[3 * t + 1] = x; }
@@ -142,7 +144,7 @@ namespace geometry3Sharp.Tests
             else if (what == "uv") m.UVBuffer[2 * last + 1] = 0.5f;
             else { Vector3d p = m.GetVertex(last); m.SetVertex(last, p + Vector3d.AxisX); m.SetVertex(last, p); }
             Assert.Null(memory.Of(m));
-            Assert.NotSame(kept, memory.For(m));
+            Assert.NotSame(keptThere, other.For(m));
         }
 
         [Fact]

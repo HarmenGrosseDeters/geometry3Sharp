@@ -12,6 +12,14 @@ namespace geometry3Sharp.Tests
     /// <summary> What a result was made without (SolidBooleanReport.LeftOutParts) and what a repair added (AddedSurfaceShare, ClosedOpeningVolumeShare), and the marks that follow (#1786) </summary>
     public class SolidBooleanPipelineLeftOutTests
     {
+        // a frame 1 high, a wall on every side: from hi - 4 to hi - 1 in x its thick one
+        static DMesh3 Ring(double lo, double hi)
+        {
+            var p = new SolidBooleanPipeline(Box(lo - 1, -6, 0.25, hi - 1, 10, 1.25), Box(lo, -5, 0, hi - 4, 9, 2), Ops.Difference);
+            Assert.True(p.Compute());
+            return p.Result;
+        }
+
         static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
             => new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1))) }.Generate().MakeDMesh();
         static DMesh3 Join(params DMesh3[] parts)
@@ -232,22 +240,79 @@ namespace geometry3Sharp.Tests
         {
             foreach (Similarity s in Similarity.All()) {
                 DMesh3 far = Invariance.Transformed(Box(9, 0, 0, 13, 4, 4), s);
-                // no top: 16 of 96 are new, and a dome over it could have 16 * 4 sqrt(2) / 3 of the 128
+                // no top: 16 of 96 are new, and a dome over it could have 16 * 4 / 3 of the 128
                 SolidBooleanPipeline p = Run(Invariance.Transformed(Only(Block(), n => n.z < 0.5), s), far, Ops.Union);
                 Assert.True(p.Status == PS.Success, Text(p));
                 Assert.InRange(Assert.Single(p.Report.RepairedInputs).AddedSurfaceShare, 0.15, 1.0 / 6);
                 Assert.True(p.Report.ClosedOpeningNotConfirmed && !p.Report.RepairVolumeNotConfirmed);
                 if (s == Similarity.Identity)
-                    Assert.InRange(p.Report.ClosedOpeningVolumeShare, 0.23, 0.24);
+                    Assert.InRange(p.Report.ClosedOpeningVolumeShare, 0.166, 0.167);
                 Assert.Empty(p.Report.LeftOutParts);
-                // a hole of a cell of 1 x 1 : 0.5 of area, 0.5 * sqrt(2) / 3 of 128
+                // a hole of a cell of 1 x 1 : 0.5 of area, with a width of 4 * 0.5 / (2 + sqrt(2))
                 p = Run(Invariance.Transformed(Holed(4), s), far, Ops.Union);
                 Assert.True(p.Status == PS.Success, Text(p));
                 Assert.InRange(Assert.Single(p.Report.RepairedInputs).AddedSurfaceShare, 0.004, 0.5001 / 96);
                 Assert.False(p.Report.ClosedOpeningNotConfirmed);
                 if (s == Similarity.Identity)
-                    Near(0.5 * Math.Sqrt(2) / 3 / p.Report.RepairedInputs[0].VolumeAfter * p.Report.RepairedInputs[0].VolumeAfter / 128, p.Report.ClosedOpeningVolumeShare);
+                    Near(0.5 * 2 / (2 + Math.Sqrt(2)) / 3 / 128, p.Report.ClosedOpeningVolumeShare);
             }
+        }
+
+        // a corner beside the block in the box of the other input, a ring around it, but not in the ring itself: the piece can't change what the two have in common
+        [Fact]
+        public void APieceOutsideTheSolidOfTheOtherInput_DoesNotCount()
+        {
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 ring = Ring(-2, 16);
+                foreach (bool inRing in new[] { false, true }) {
+                    DMesh3 a = Invariance.Transformed(Join(Block(), Box(12, 3, 0, 15, 5, 2), Corner(inRing ? 13.5 : 7, 1)), s), b = Invariance.Transformed(ring, s);
+                    var p = new SolidBooleanPipeline(a, b, Ops.Intersection);
+                    Assert.True(p.Compute(), s.Name + Text(p));
+                    Assert.Single(p.Report.LeftOutParts);
+                    Assert.True(inRing == p.Report.RepairVolumeNotConfirmed, s.Name + p.Report.LeftOutVolumeShare);
+                    p = new SolidBooleanPipeline(b, a, Ops.Difference);
+                    Assert.True(p.Compute(), s.Name + Text(p));
+                    Assert.True(inRing == (p.Report.LeftOutVolumeShare > 0), s.Name + p.Report.LeftOutVolumeShare);
+                    // (in a Union it counts wherever it is)
+                    p = new SolidBooleanPipeline(a, b, Ops.Union);
+                    Assert.True(p.Compute(), s.Name + Text(p));
+                    Assert.True(p.Report.LeftOutVolumeShare > 0);
+                }
+            }
+        }
+
+        // web pair 861: a sheet that is flat but for the last digits of a file with float coordinates, in the solid of the other input, and nothing else in common
+        [Fact]
+        public void AFlatSheetWithTheDigitsOfAFloat_EnclosesNothing()
+        {
+            foreach (double off in new[] { 3e-7, 3e-3 }) {
+                DMesh3 sheet = Only(Box(9, 0, 0, 13, 4, 4), n => n.z > 0.5);
+                sheet.SetVertex(sheet.VertexIndices().First(), sheet.GetVertex(sheet.VertexIndices().First()) + off * Vector3d.AxisZ);
+                foreach (Similarity s in Similarity.All()) {
+                    var p = new SolidBooleanPipeline(Invariance.Transformed(Join(Block(), BothSides(sheet)), s), Invariance.Transformed(Box(8, -1, 2, 14, 5, 6), s), Ops.Intersection);
+                    Assert.True(p.Compute(), s.Name + Text(p));
+                    Assert.Single(p.Report.LeftOutParts);
+                    Assert.True((off > 1e-5) == double.IsPositiveInfinity(p.Report.LeftOutVolumeShare), s.Name + p.Report.LeftOutVolumeShare);
+                    Assert.Equal(off > 1e-5, p.Report.RepairVolumeNotConfirmed);
+                }
+            }
+        }
+
+        // web pair 749: a slit counts by its width, not by its length
+        [Fact]
+        public void ASlit_CountsByItsWidth()
+        {
+            // the top in three strips, the middle one of 0.3 x 4 is missing
+            DMesh3 Slit() {
+                DMesh3 m = Only(Block(), n => n.z < 0.5);
+                foreach ((double y0, double y1) in new[] { (0.0, 2.0), (2.3, 4.0) })
+                    m = Join(m, Only(Box(0, y0, 3, 4, y1, 4), n => n.z > 0.5));
+                return m;
+            }
+            var p = Run(Slit(), Box(9, 0, 0, 13, 4, 4), Ops.Union, false);
+            Assert.True(p.Status == PS.Success, Text(p));
+            Assert.InRange(p.Report.ClosedOpeningVolumeShare, 1e-4, 0.3 * 4 * 0.6 / 3 / 128 * 1.01);
+            Assert.False(p.Report.ClosedOpeningNotConfirmed);
         }
 
         [Fact]

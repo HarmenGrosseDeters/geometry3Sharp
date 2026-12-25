@@ -173,6 +173,9 @@ namespace gs
             }
             Report.DoubledInputs = found;
             Report.TurnedInputs = turned;
+            // (a report that is kept does not keep the copies)
+            foreach (SolidBooleanInputRepair r in Report.RepairedInputs)
+                r.Copy = null;
             Report.RepairResultRefused |= !done && dustRefused;
             Report.RepairVolumeNotConfirmed |= done && readingNotConfirmed(Report.RepairedInputs);
             if (read != null) {

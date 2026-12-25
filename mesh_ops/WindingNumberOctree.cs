@@ -883,7 +883,7 @@ namespace gs
             return any;
         }
 
-        static bool triangles_overlap(DMesh3 mesh, DMeshAABBTree3 spatial, Vector3d center, Vector3d halfExtents)
+        internal static bool triangles_overlap(DMesh3 mesh, DMeshAABBTree3 spatial, Vector3d center, Vector3d halfExtents)
         {
             AxisAlignedBox3d box = new AxisAlignedBox3d(center - halfExtents, center + halfExtents);
             bool found = false;
