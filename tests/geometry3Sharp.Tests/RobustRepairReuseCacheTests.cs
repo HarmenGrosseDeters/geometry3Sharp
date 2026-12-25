@@ -636,8 +636,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, cacheA.OrientedCopyHits);
             Assert.True(ReferenceEquals(copyA, copyA2));
 
-            // 3. M9 direction B: when unchanged == false (InsideOutAsAWhole flips the whole mesh, leaving a small
-            //    closed component inverted), copy MUST NOT be seeded as clean/self-oriented!
+            // 3. M9 direction B: when unchanged == false (InsideOutAsAWhole flips the mesh; the small closed
+            //    box keeps its direction, #3930), copy MUST NOT be seeded as clean/self-oriented!
             DMesh3 inwardOpen = MakeGridBox(Vector3d.Zero, 10.0, 3);
             inwardOpen.RemoveTriangle(inwardOpen.TriangleIndices().First(), false, false);
             inwardOpen.ReverseOrientation(false);
@@ -646,10 +646,11 @@ namespace geometry3Sharp.Tests
 
             var cacheB = new MeshRobustRepair.RepairApplyCache();
             DMesh3 copyB = cacheB.GetOrientedCopy(inwardOpen);
-            // InsideOutAsAWhole flipped everything, so smallOutward is now inverted in copyB.
-            var invOnCopyB = MeshPostRepairCleanup.OrientationFlips(copyB, cacheB.Inverted);
-            Assert.Single(invOnCopyB);
+            int invertedHits = cacheB.Inverted.Hits, misses = cacheB.OrientedCopyMisses;
+            Assert.Empty(MeshPostRepairCleanup.OrientationFlips(copyB, cacheB.Inverted));
+            Assert.Equal(invertedHits, cacheB.Inverted.Hits);
             DMesh3 reorientedB = cacheB.GetOrientedCopy(copyB);
+            Assert.Equal(misses + 1, cacheB.OrientedCopyMisses);
             Assert.Equal(MeshHash(WindingContouring.OrientedCopy(copyB)), MeshHash(reorientedB));
             Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(reorientedB));
         }
