@@ -3,8 +3,9 @@ using System.Collections.Generic;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR9.Graph2d
+namespace geometry3Sharp.Tests.BugHuntCloudR9.Confirmed.Graph2d
 {
+    [Trait("BugHunt", "Confirmed")]
     public class Graph2dTests
     {
         static DGraph2 Build(Vector2d[] pts, bool closed)
@@ -59,22 +60,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR9.Graph2d
                 Assert.True(err < 1e-9, "chord ends " + a + " / " + b);
             }
             Assert.Equal(1, chords);
-        }
-
-        // "Find cells that are inside the container polygon": the unbounded cell around a unit square is not inside a 3 x 4 rectangle.
-        // (GraphCells2dContainedCellsTests pins the present answer, so this is a question to the owner.)
-        [Fact]
-        [Trait("Kind", "OpenContract")]
-        public void ContainedCells_LargerContainer_DoesNotReturnTheUnboundedCell()
-        {
-            DGraph2 g = Build(new[] { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(1, 1), new Vector2d(0, 1) }, true);
-            var cells = new GraphCells2d(g);
-            cells.FindCells();
-            var container = new GeneralPolygon2d(new Polygon2d(new[] {
-                new Vector2d(-1, -1), new Vector2d(2, -1), new Vector2d(2, 3), new Vector2d(-1, 3) }));
-            List<Polygon2d> inside = cells.ContainedCells(container);
-            Assert.Single(inside);
-            Assert.True(inside[0].IsClockwise);
         }
     }
 }

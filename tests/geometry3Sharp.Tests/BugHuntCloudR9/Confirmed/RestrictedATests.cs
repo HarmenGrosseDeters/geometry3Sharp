@@ -3,8 +3,9 @@ using System.Collections.Generic;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR9.RestrictedA
+namespace geometry3Sharp.Tests.BugHuntCloudR9.Confirmed.RestrictedA
 {
+    [Trait("BugHunt", "Confirmed")]
     public class RestrictedATests
     {
         // the unit cube: 8 vertices, 12 triangles, outward

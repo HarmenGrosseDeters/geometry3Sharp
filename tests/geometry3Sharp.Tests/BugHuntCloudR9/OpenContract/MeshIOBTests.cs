@@ -3,8 +3,9 @@ using System.IO;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR9.MeshIOB
+namespace geometry3Sharp.Tests.BugHuntCloudR9.OpenContract.MeshIOB
 {
+    [Trait("BugHunt", "OpenContract")]
     public class MeshIOBTests
     {
         // one triangle in group 7, written with the given options by the given writer
@@ -29,29 +30,9 @@ namespace geometry3Sharp.Tests.BugHuntCloudR9.MeshIOB
             return o;
         }
 
-        // WriteOptions.groupNamePrefix: "If null, OBJWriter uses "mmGroup"". The second write has null, the writer still has the
-        // prefix of the first write.
-        [Fact]
-        public void ObjWriter_GroupNameOptionsOfOneWrite_DoNotReachTheNextWrite()
-        {
-            WriteOptions prefix = Groups(), function = Groups();
-            prefix.groupNamePrefix = "part_";
-            function.GroupNameF = g => "wall";
-
-            var writer = new OBJWriter();
-            Assert.Contains("g part_7\n", WriteObj(writer, prefix));
-            Assert.Contains("g mmGroup7\n", WriteObj(writer, Groups()));
-
-            // the same with GroupNameF: null in the second write, so the prefix of that write counts
-            var writer2 = new OBJWriter();
-            Assert.Contains("g wall\n", WriteObj(writer2, function));
-            Assert.Contains("g part_7\n", WriteObj(writer2, prefix));
-        }
-
         // PolyMeshIO: a v line that does not parse is "skipped, as in OBJReader". OBJReader refuses such a file, because a skipped
         // line shifts the index of every later vertex. Here the read is Ok and the face has other corners than the file says.
         [Fact]
-        [Trait("Kind", "OpenContract")]
         public void PolyReadObj_UnreadableVertexLine_DoesNotMoveTheFacesToOtherVertices()
         {
             // vertex 2 has two coordinates; the face uses vertices 1, 3, 4

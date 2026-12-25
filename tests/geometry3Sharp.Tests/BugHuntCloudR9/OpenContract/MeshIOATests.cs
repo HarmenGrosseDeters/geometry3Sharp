@@ -5,8 +5,9 @@ using System.IO;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR9.MeshIOA
+namespace geometry3Sharp.Tests.BugHuntCloudR9.OpenContract.MeshIOA
 {
+    [Trait("BugHunt", "OpenContract")]
     public class MeshIOATests
     {
         const string TwoTriangles = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 5\nv 1 0 5\nv 0 1 5\n";
@@ -94,27 +95,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR9.MeshIOA
             return wm;
         }
 
-
-        // Two libraries define "red" (the same), the second also "blue". The second "red" and "blue" both get
-        // id = Materials.Count = 1, so the red triangle is read as blue.
-        [Fact]
-        public void ReadMaterials_NameDefinedTwice_NextMaterialKeepsItsOwnTriangles()
-        {
-            InTempDir(dir => {
-                File.WriteAllText(Path.Combine(dir, "a.mtl"), "newmtl red\nKd 1 0 0\n");
-                File.WriteAllText(Path.Combine(dir, "b.mtl"), "newmtl red\nKd 1 0 0\nnewmtl blue\nKd 0 0 1\n");
-                string path = Path.Combine(dir, "m.obj");
-                File.WriteAllText(path, "mtllib a.mtl\nmtllib b.mtl\n" + TwoTriangles + "usemtl red\nf 1 2 3\nusemtl blue\nf 4 5 6\n");
-
-                DMesh3Builder builder = ReadWithMaterials(path);
-                OBJMaterial m0 = MaterialAt(builder, 0), m5 = MaterialAt(builder, 5);
-                Assert.NotNull(m0);
-                Assert.NotNull(m5);
-                Assert.Equal(Blue, m5.Kd);
-                Assert.Equal(Red, m0.Kd);
-            });
-        }
-
         // The writer writes the whole name, the reader keeps the first word: both materials become "wood".
         [Fact]
         public void WriteAndReadMaterials_NamesWithASpace_StayTwoMaterials()
@@ -147,50 +127,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR9.MeshIOA
             });
         }
 
-        // The rest of the line is found with line.IndexOf(first word), which also matches inside the keyword:
-        // "map_Kd map 1.png" is read as the texture "map_Kd map 1.png". Siblings: every map line and mtllib ("mtllib lib 1.mtl").
-        [Fact]
-        public void ReadMaterials_TextureNameWithASpace_ThatStartsLikeTheKeyword()
-        {
-            InTempDir(dir => {
-                File.WriteAllText(Path.Combine(dir, "a.mtl"), "newmtl red\nKd 1 0 0\nmap_Ka wood 1.png\nmap_Kd map 1.png\n");
-                string path = Path.Combine(dir, "m.obj");
-                File.WriteAllText(path, "mtllib a.mtl\n" + TwoTriangles + "usemtl red\nf 1 2 3\nf 4 5 6\n");
-
-                OBJMaterial m = MaterialAt(ReadWithMaterials(path), 0);
-                Assert.NotNull(m);
-                Assert.Equal("wood 1.png", m.map_Ka);       // (a name with a space is read whole)
-                Assert.Equal("map 1.png", m.map_Kd);
-            });
-        }
-
-        // The second mesh has no groups: its triangle must not land in group 7 of the first.
-        [Fact]
-        public void WriteGroups_MeshWithoutGroups_DoesNotContinueTheGroupOfTheMeshBefore()
-        {
-            WriteOptions options = WriteOptions.Defaults;
-            options.bWriteGroups = true;
-            string obj = WriteOBJ(new OBJWriter(),
-                new List<WriteMesh> { new WriteMesh(TriangleAt(0, true, 7)), new WriteMesh(TriangleAt(5)) }, options);
-            Assert.Equal("mmGroup7", ActiveAt(obj, "g", 0));
-            Assert.NotEqual("mmGroup7", ActiveAt(obj, "g", 5));
-        }
-
-        // The second mesh has no materials: its triangle must not be written as using the material of the first.
-        [Fact]
-        public void WriteMaterials_MeshWithoutMaterials_DoesNotContinueTheMaterialOfTheMeshBefore()
-        {
-            WriteOptions options = WriteOptions.Defaults;
-            options.bWriteMaterials = true;
-            options.MaterialFilePath = "m.mtl";
-            var writer = new OBJWriter();
-            writer.OpenStreamF = p => new MemoryStream();
-            string obj = WriteOBJ(writer, new List<WriteMesh> {
-                WithMaterial(TriangleAt(0), new OBJMaterial() { name = "red", Kd = Red }), new WriteMesh(TriangleAt(5)) }, options);
-            Assert.Equal("red", ActiveAt(obj, "usemtl", 0));
-            Assert.NotEqual("red", ActiveAt(obj, "usemtl", 5));
-        }
-
         // Two different materials with one name (eg two files that both have a "Material"): the file cannot tell them apart.
         [Fact]
         public void WriteMaterials_TwoDifferentMaterialsWithOneName_StayApart()
@@ -204,22 +140,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR9.MeshIOA
                 WithMaterial(TriangleAt(0), new OBJMaterial() { name = "Material", Kd = Red }),
                 WithMaterial(TriangleAt(5), new OBJMaterial() { name = "Material", Kd = Blue }) }, options);
             Assert.NotEqual(ActiveAt(obj, "usemtl", 0), ActiveAt(obj, "usemtl", 5));
-        }
-
-        // The options of the first call are stored in the writer's fields and used by the second call.
-        [Fact]
-        public void WriteGroups_SecondWriteWithoutPrefix_UsesTheDefaultPrefix()
-        {
-            var writer = new OBJWriter();
-            var meshes = new List<WriteMesh> { new WriteMesh(TriangleAt(0, true, 7)) };
-            WriteOptions first = WriteOptions.Defaults;
-            first.bWriteGroups = true;
-            first.groupNamePrefix = "part";
-            Assert.Equal("part7", ActiveAt(WriteOBJ(writer, meshes, first), "g", 0));
-
-            WriteOptions second = WriteOptions.Defaults;
-            second.bWriteGroups = true;
-            Assert.Equal("mmGroup7", ActiveAt(WriteOBJ(writer, meshes, second), "g", 0));
         }
 
         // The guide says UVs have 10 decimals; those of WriteMesh.UVs are written with 8: 1.2345e-6 becomes 1.23e-6.

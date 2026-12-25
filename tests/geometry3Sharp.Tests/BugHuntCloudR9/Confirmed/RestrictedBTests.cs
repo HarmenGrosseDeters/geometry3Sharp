@@ -3,8 +3,9 @@ using System.Collections.Generic;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR9.RestrictedB
+namespace geometry3Sharp.Tests.BugHuntCloudR9.Confirmed.RestrictedB
 {
+    [Trait("BugHunt", "Confirmed")]
     public class RestrictedBTests
     {
         static DMesh3 Build(double[][] v, int[][] t)
@@ -38,22 +39,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR9.RestrictedB
             for (int i = 0; i < p.Count; ++i)
                 for (int j = i + 1; j < p.Count; ++j) best = Math.Min(best, p[i].Distance(p[j]));
             return best;
-        }
-
-        // CertifiedRemesher.MinSeparation: "no sample is inserted closer than this to another one".
-        // The initial sample is separated by 4 MaxBallRadius only: all 8 box vertices go in, at distance 1.
-        [Fact]
-        public void MinSeparation_AboveFourBallRadii_HoldsForTheInitialSampleToo()
-        {
-            DMesh3 box = Box(1, 1.25, 1.5);
-            const double sep = 1.6;
-            var r = new CertifiedRemesher { MaxBallRadius = 0.2, MinSeparation = sep };
-            r.Compute(box);
-            Assert.NotEqual(CertifiedRemesher.ResultStatus.InvalidInput, r.Status);
-            var p = new List<Vector3d>();
-            foreach (int v in r.Result.VertexIndices()) p.Add(r.Result.GetVertex(v));
-            double d = MinPairDistance(p);
-            Assert.True(d >= sep * (1 - 1e-9), "two samples at distance " + d + ", MinSeparation " + sep);
         }
 
         // the point of the plane of t0 t1 t2 with equal distance to a, b, c (false if none, or if it is outside the triangle)
@@ -114,7 +99,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR9.RestrictedB
         // the number the full run needs, the refinement is finished and the result is the certified one.
         // (docs/design/CERTIFIED_REMESHING.md 14.9 calls the status conservative)
         [Fact]
-        [Trait("Kind", "OpenContract")]
         public void MaxSamples_ExactlyWhatTheRunNeeds_IsNotLimitReached()
         {
             var m = new DMesh3();

@@ -2,8 +2,9 @@ using g3;
 using gs;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR9.EnvelopeB
+namespace geometry3Sharp.Tests.BugHuntCloudR9.OpenContract.EnvelopeB
 {
+    [Trait("BugHunt", "OpenContract")]
     public class EnvelopeBTests
     {
         static void AddTriangle(DMesh3 m, Vector3d o)
@@ -17,7 +18,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR9.EnvelopeB
         // The first triangle gets a polyhedron, the second (coordinates 1e7, epsilon 1e-7) is TooThin.
         // The failed envelope contains nothing, but PolyhedronCount is 1; MeshEnvelope.PrismCount is 0.
         [Fact]
-        [Trait("Kind", "OpenContract")]
         public void PolyhedronCount_AfterFailure_IsZeroLikeMeshEnvelope()
         {
             var m = new DMesh3();

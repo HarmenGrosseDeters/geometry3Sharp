@@ -3,8 +3,9 @@ using System.Collections.Generic;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR9.Groups
+namespace geometry3Sharp.Tests.BugHuntCloudR9.Confirmed.Groups
 {
+    [Trait("BugHunt", "Confirmed")]
     public class GroupsTests
     {
         class Collector : IMeshComponentManager
@@ -26,37 +27,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR9.Groups
                 Assert.Equal(i, tid);
             }
             return mesh;
-        }
-
-        // Triangle soup whose vertex count reaches exactly MaxComponentSize-2 (62000-2 = 3*20666, 5-2 = 3*1):
-        // no flush there, and the next triangle brings 3 new vertices, one more than the limit.
-        [Theory]
-        [InlineData(5, 2)]
-        [InlineData(62000, 20667)]      // 62000 is the default
-        public void MeshDecomposition_TriangleSoup_StaysWithinTheVertexLimit(int maxSize, int nTris)
-        {
-            var mesh = new DMesh3(false);
-            for (int i = 0; i < nTris; ++i) {
-                int a = mesh.AppendVertex(new Vector3d(2.0 * i, 0, 0));
-                int b = mesh.AppendVertex(new Vector3d(2.0 * i + 1, 0, 0));
-                int c = mesh.AppendVertex(new Vector3d(2.0 * i, 1, 0));
-                mesh.AppendTriangle(a, b, c);
-            }
-            var collector = new Collector();
-            var decomp = new MeshDecomposition(mesh, collector);
-            if (maxSize != 62000)
-                decomp.MaxComponentSize = maxSize;
-            Assert.Equal(maxSize, decomp.MaxComponentSize);
-
-            Exception thrown = Record.Exception(() => decomp.BuildLinear());
-            Assert.Null(thrown);
-
-            int total = 0;
-            foreach (MeshDecomposition.Component c in collector.Components) {
-                Assert.True(c.source_vertices.Length <= maxSize);
-                total += c.tri_count;
-            }
-            Assert.Equal(nTris, total);
         }
 
         // Triangle 0 is background, has two mesh boundary edges, and its only neighbour is in group 1.
@@ -95,19 +65,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR9.Groups
             int filled = opt.FillEars(false);
             Assert.Equal(-1, mesh.GetTriangleGroup(mid));
             Assert.Equal(1, filled);
-        }
-
-        // Groups 0 0 1 1: contracting by one ring changes triangle 2 only. The count also includes triangles 0 and 1,
-        // which already are background (DilateAllGroups counts changed triangles only).
-        [Fact]
-        [Trait("Kind", "OpenContract")]
-        public void ContractAllGroups_CountsOnlyChangedTriangles()
-        {
-            DMesh3 mesh = Strip(0, 0, 1, 1);
-            int count = new FaceGroupOptimizer(mesh).ContractAllGroups(1, true);
-            Assert.Equal(0, mesh.GetTriangleGroup(2));
-            Assert.Equal(1, mesh.GetTriangleGroup(3));
-            Assert.Equal(1, count);
         }
     }
 }

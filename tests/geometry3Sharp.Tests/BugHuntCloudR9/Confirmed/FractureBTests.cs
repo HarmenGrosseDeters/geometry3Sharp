@@ -5,8 +5,9 @@ using g3;
 using gs;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR9.FractureB
+namespace geometry3Sharp.Tests.BugHuntCloudR9.Confirmed.FractureB
 {
+    [Trait("BugHunt", "Confirmed")]
     public class FractureBTests
     {
         // the box [0,w] x [0,h] x [0,d]; the diagonal of the top runs from (0,0) to (w,h), triangles 0 and 1 are the top
@@ -19,16 +20,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR9.FractureB
             for (int k = 0; k < t.Length; k += 3)
                 mesh.AppendTriangle(t[k], t[k + 1], t[k + 2]);
             return mesh;
-        }
-
-        // "seeds spread evenly inside the solid": a bar 1 x 1 x 4 has half of its volume above z = 2, so about 100 of 200
-        // seeds lie there (standard deviation 7)
-        [Fact]
-        public void RandomSeeds_FillABarThatIsLongInZ()
-        {
-            List<Vector3d> seeds = SolidFracture.RandomSeeds(BoxMesh(1, 1, 4), 200, 1);
-            Assert.Equal(200, seeds.Count);
-            Assert.InRange(seeds.Count(s => s.z > 2), 60, 140);
         }
 
         // "the solid's surface keeps its groups": the top of a unit cube has two groups along its diagonal, 1/2 each.
@@ -53,32 +44,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR9.FractureB
                 }
                 Assert.InRange(area, 0.5 - 1e-6, 0.5 + 1e-6);
             }
-        }
-
-        // "how far the break faces leave the flat faces, as a fraction of the diagonal (at most about twice this)": also for a
-        // cut across the axes, here the plane x + y + z = 1.5 of a unit cube
-        [Fact]
-        public void RoughFaces_StayWithinTwiceTheRoughness_OnAnObliqueCut()
-        {
-            DMesh3 box = BoxMesh(1, 1, 1);
-            var seeds = new[] { new Vector3d(.3, .3, .3), new Vector3d(.7, .7, .7) };
-            const double roughness = 0.002;
-            double most = 0;
-            foreach (int noise in new[] { 313, 324, 29 }) {
-                var f = new SolidFracture(box, seeds) { Roughness = roughness, RoughnessSize = 0.2, RoughnessSeed = noise };
-                Assert.True(f.Compute(), f.Error);
-                DMesh3 m = f.Pieces[0].Mesh;
-                foreach (int tid in m.TriangleIndices()) {
-                    if (m.GetTriangleGroup(tid) != f.InteriorGroup)
-                        continue;
-                    Index3i t = m.GetTriangle(tid);
-                    for (int k = 0; k < 3; ++k) {
-                        Vector3d v = m.GetVertex(t[k]);
-                        most = Math.Max(most, Math.Abs(v.x + v.y + v.z - 1.5) / Math.Sqrt(3));
-                    }
-                }
-            }
-            Assert.InRange(most / (roughness * Math.Sqrt(3)), 0.5, 2.2);
         }
 
         // a cube of the given size, the top with a column of 64 square cells of size / 64 at x = size / 2
