@@ -74,6 +74,9 @@ namespace RoundingLeftoversG8
             public double Carry;
         }
 
+        /// <summary>Diagnostics only: the distance limit times this (1 in every real check).</summary>
+        public static double DistanceFactor = 1;
+
         public static RepairSnapshot Extract(MeshRoundingRepair r)
         {
             const BindingFlags F = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance;
@@ -84,7 +87,7 @@ namespace RoundingLeftoversG8
                 RefCarry = (double[])T.GetField("refCarry", F).GetValue(r),
                 ComponentOf = (int[])T.GetField("componentOf", F).GetValue(r),
                 AreaEpsC = (double[])T.GetField("areaEpsC", F).GetValue(r),
-                MaxLengthC = (double[])T.GetField("maxLengthC", F).GetValue(r),
+                MaxLengthC = ((double[])T.GetField("maxLengthC", F).GetValue(r)).Select(x => x * DistanceFactor).ToArray(),
                 PointIdF = (Func<int, int>)T.GetField("PointIdF", F).GetValue(r),
                 FixedVertexF = r.FixedVertexF,
                 FixedHard = r.FixedHard,
@@ -820,11 +823,15 @@ namespace RoundingLeftoversG8
             return p.Distance(a + t * ab);
         }
 
+        /// <summary>Diagnostics only: above 0, open edges may leave their curve by this many distance limits.</summary>
+        public static double OpenBoundaryFreedom = 0;
+
         static (bool Ok, double MaxDrift, string Msg) AuditOpenBoundary(
             DMesh3 orig, DMesh3 cured, RepairSnapshot snap,
             HashSet<int> movedVids, HashSet<int> addedVids, double diag)
         {
             double tol = diag > 0 ? 1e-12 * diag : 1e-12;
+            if (OpenBoundaryFreedom > 0) tol = OpenBoundaryFreedom * snap.MaxLengthC.Max();
             var origBndEdges = new List<(int A, int B, Vector3d PA, Vector3d PB)>();
             var origBndInc = new Dictionary<int, List<(int Other, Vector3d PA, Vector3d PB)>>();
             foreach (int eid in orig.BoundaryEdgeIndices()) {

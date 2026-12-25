@@ -41,6 +41,10 @@ namespace RoundingLeftoversG8
     {
         static readonly CultureInfo CI = CultureInfo.InvariantCulture;
 
+        /// <summary>Diagnostics only: change the options of the boolean before it runs (one limit lifted at a time).</summary>
+        public static Action<ExactMeshBoolean> BeforeCompute;
+        public static double RealTimeoutSeconds = 45;
+
         // ---- 1. Terrain block (MeshRoundingRepairTestsJointSample) ----
 
         static DMesh3 Block(Func<int, int, double> height, int n, double bottom)
@@ -282,6 +286,17 @@ namespace RoundingLeftoversG8
             return (new DMesh3(a), b);
         }
 
+        /// <summary>Two different models: the second scaled to the diagonal of the first, its center moved by a quarter of the first one's box.</summary>
+        public static (DMesh3 A, DMesh3 B) MakeModelPair(DMesh3 a, DMesh3 other)
+        {
+            DMesh3 b = new DMesh3(other);
+            AxisAlignedBox3d ba = a.CachedBounds, bb = b.CachedBounds;
+            MeshTransforms.Translate(b, -bb.Center);
+            MeshTransforms.Scale(b, ba.DiagonalLength / bb.DiagonalLength);
+            MeshTransforms.Translate(b, ba.Center + 0.25 * new Vector3d(ba.Width, ba.Height, ba.Depth));
+            return (new DMesh3(a), b);
+        }
+
         // ---- Execute any CaseSpec to get its ExactMeshBoolean + MeshRoundingRepair + pre-repair S0 ----
 
         public static RunOutcome Execute(CaseSpec spec, string thingiDir = null, bool computeRaw = false, bool disableJointSample = false)
@@ -395,29 +410,37 @@ namespace RoundingLeftoversG8
                         return new RunOutcome { Spec = spec, IsClean = false, Note = mo.Status + " " + mo.Error };
                     }
                     case "thingi_rot":
+                    case "thingi_pair":
                     case "thingi_self": {
-                        // params: id:Op (e.g. 838003:Difference or 357788:Union)
+                        // params: id:Op (e.g. 838003:Difference or 357788:Union), for thingi_pair id,id:Op; a third part is RoundingMaxDisplacement
                         string[] p = spec.Params.Split(':');
-                        string id = p[0];
+                        string[] ids = p[0].Split(',');
+                        string id = ids[0];
                         Ops bOp = (Ops)Enum.Parse(typeof(Ops), p[1]);
                         if (string.IsNullOrEmpty(thingiDir))
                             return new RunOutcome { Spec = spec, Note = "no thingiDir" };
                         string file = Directory.GetFiles(thingiDir, id + ".*").FirstOrDefault();
                         if (file == null)
                             return new RunOutcome { Spec = spec, Note = "model file not found: " + id };
-                        DMesh3 a = LoadMesh(file);
+                        DMesh3 a = LoadMesh(file), other = null;
+                        if (spec.Family == "thingi_pair") {
+                            string second = Directory.GetFiles(thingiDir, ids[1] + ".*").FirstOrDefault();
+                            other = second == null ? null : LoadMesh(second);
+                            if (other == null)
+                                return new RunOutcome { Spec = spec, Note = "second model missing: " + ids[1] };
+                        }
                         if (a == null)
                             return new RunOutcome { Spec = spec, Note = "load failed: " + id };
-                        cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(45));
-                        if (spec.Family == "thingi_rot") {
-                            var (ma, mb) = MakeRotatedPair(a);
+                        cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(RealTimeoutSeconds));
+                        if (spec.Family != "thingi_self") {
+                            var (ma, mb) = other != null ? MakeModelPair(a, other) : MakeRotatedPair(a);
                             op = new ExactMeshBoolean(ma, mb, bOp) {
                                 RoundingConflictSearch = true, AllowOpenMeshes = true,
                                 Orientation = ExactMeshBoolean.OrientationModes.AreaMajority,
                                 Cancellation = cts.Token
                             };
                             if (computeRaw) {
-                                var (ra, rb) = MakeRotatedPair(a);
+                                var (ra, rb) = other != null ? MakeModelPair(a, other) : MakeRotatedPair(a);
                                 raw = new ExactMeshBoolean(ra, rb, bOp) { SafeRounding = false, AllowOpenMeshes = true, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
                             }
                         } else {
@@ -435,6 +458,9 @@ namespace RoundingLeftoversG8
                         throw new ArgumentException("Unknown family: " + spec.Family);
                 }
 
+                if (spec.Family.StartsWith("thingi_") && spec.Params.Split(':').Length > 2)
+                    op.RoundingMaxDisplacement = double.Parse(spec.Params.Split(':')[2], CI);
+                BeforeCompute?.Invoke(op);
                 var swOp = System.Diagnostics.Stopwatch.StartNew();
                 op.Compute();
                 swOp.Stop();

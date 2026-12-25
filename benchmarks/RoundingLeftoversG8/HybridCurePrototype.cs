@@ -35,11 +35,24 @@ namespace RoundingLeftoversG8
         public bool AllowContactSeparation = true;
         public int RngSeed = 42;
 
+        // Diagnostics of step 1 on real leftovers (all off in the prototype): lift one limit, and go on after a cluster that fails
+        public bool LiftBoundaryLock = false;
+        public bool KeepGoing = false;
+        public bool IgnoreContactOrderOfOpenSheets = false;
+        public Action<ClusterReport> OnCluster = null;
+
         public string Describe()
         {
             return $"S1(steps={Stage1MaxTotalSteps},passes={Stage1MaxDegPasses},blockers={Stage1MaxBlockers},checks={Stage1MaxCandidateChecks},lookahead={Stage1MaxMoveLookaheadChecks}); " +
                    $"S2(clusters={Stage2MaxClusters},totalEvals={Stage2MaxTotalEvalsPerMesh},sweep={Stage2MaxSweepEvalsPerTier},ccSep={Stage2MaxContactSepAttemptsPerScale},t1a={Stage2MaxTier1aEvals},t1b={Stage2MaxTier1bEvals},t2={Stage2MaxTier2Evals},hSolve={Stage2MaxHomotopySolveEvals},hShrink={Stage2MaxHomotopyShrinkEvals},hScales=[{string.Join(",", Stage2HomotopyScales)}],contactSep={AllowContactSeparation},seed={RngSeed})";
         }
+    }
+
+    public sealed class ClusterReport
+    {
+        public int Triangles, ActiveTriangles, Locked, Evals;
+        public string Outcome = "";
+        public bool Homotopy;
     }
 
     public sealed class PrototypeRunResult
@@ -73,7 +86,7 @@ namespace RoundingLeftoversG8
     /// All work limits are strictly by operation count (never by wall clock), and all geometry directions and
     /// step sizes are intrinsic to the local mesh frame and relative to MaxLength (scale- and rotation-invariant).
     /// </summary>
-    public static class HybridCurePrototype
+    public static partial class HybridCurePrototype
     {
         static readonly double[] RelativeSweepScales = { 1e-10, 1e-9, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 5e-2, 0.2, 0.6 };
         static readonly double[] RelativeLookaheadScales = { 1e-9, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 0.1, 0.5 };
@@ -1332,6 +1345,7 @@ namespace RoundingLeftoversG8
             public Vector3d[,] TriAnchor;
             public double[] TriCarry, TriAreaEps, TriMl;
             public bool[] TriDefect;
+            public bool[] TriOpen;           // null: the order at contact edges is asked of open sheets too
 
             public int[,] GhostPatchV;
             public Vector3d[,] GhostAnchor;
@@ -1705,7 +1719,7 @@ namespace RoundingLeftoversG8
                     bool flat = false;
                     foreach (var it in kv.Value) {
                         sum += it.Dir;
-                        if (IsCollinearExact(kv.Key.Item1, kv.Key.Item2, it.Far)) flat = true;
+                        if (IsCollinearExact(kv.Key.Item1, kv.Key.Item2, it.Far) || (P.TriOpen != null && P.TriOpen[it.Tid])) flat = true;
                     }
                     if (sum != 0 || flat) continue;
                     if (!AlternatesExact(kv.Key.Item1, kv.Key.Item2, kv.Value)) bad++;
@@ -1818,6 +1832,7 @@ namespace RoundingLeftoversG8
                 lockedOpenBnd.Add(ev.a);
                 lockedOpenBnd.Add(ev.b);
             }
+            if (limits.LiftBoundaryLock) lockedOpenBnd.Clear();
             if (frozenExtraVerts != null)
                 foreach (int v in frozenExtraVerts) lockedOpenBnd.Add(v);
 
@@ -1893,10 +1908,16 @@ namespace RoundingLeftoversG8
             }
 
             int usedEvals = 0;
+            bool anyFailed = false;
+            var openTris = limits.IgnoreContactOrderOfOpenSheets ? FindOpenComponentTris(work) : null;
             for (int ci = 0; ci < clusters.Count && usedEvals < evalBudget; ++ci) {
                 var clTris = clusters[ci];
-                var prob = BuildClusterProblem(work, snap, compMap, lockedOpenBnd, posToVerts, ghostsByV, customAnchor, customCarry, clTris, scan, limits);
-                if (prob == null || prob.NT == 0) return allMoves;
+                var prob = BuildClusterProblem(work, snap, compMap, lockedOpenBnd, posToVerts, ghostsByV, customAnchor, customCarry, clTris, scan, limits, openTris);
+                if (prob == null || prob.NT == 0) {
+                    limits.OnCluster?.Invoke(new ClusterReport { Triangles = clTris.Count, Outcome = "too large" });
+                    if (limits.KeepGoing) { anyFailed = true; continue; }
+                    return allMoves;
+                }
                 stats.Stage2ClustersAttempted++;
 
                 int rem = evalBudget - usedEvals;
@@ -1905,6 +1926,26 @@ namespace RoundingLeftoversG8
                 stats.Stage2TotalEvals += clEvals;
                 if (usedHomotopy) stats.Stage2UsedHomotopy = true;
 
+                if (limits.OnCluster != null) {
+                    // the search does not count a defect whose corners are all kept; the report does
+                    bool stillThere = false;
+                    if (clusterClean) {
+                        var at = new Dictionary<Vector3d, int>();
+                        for (int t = 0; t < prob.NT; ++t) {
+                            Vector3d a = solvedPos[prob.TriV[t].a], b = solvedPos[prob.TriV[t].b], c = solvedPos[prob.TriV[t].c]; var T3 = new Triangle3d(a, b, c);
+                            if (prob.TriDefect[t] && (!(0.5 * (b - a).Cross(c - a).Length >= prob.TriAreaEps[t]) || ExactTriangleIntersection.IsDegenerate(ref T3))) stillThere = true;
+                        }
+                        for (int v = 0; v < prob.NV; ++v)
+                            if (prob.IsCore[v]) { if (!at.TryAdd(ExactVerifier.NormPos(solvedPos[v]), prob.PointId[v]) && at[ExactVerifier.NormPos(solvedPos[v])] != prob.PointId[v]) stillThere = true; }
+                    }
+                    int lockedCorners = 0;
+                    for (int v = 0; v < prob.NV; ++v) if (prob.IsCore[v] && prob.IsLockedOpenBnd[v]) lockedCorners++;
+                    limits.OnCluster(new ClusterReport {
+                        Triangles = clTris.Count, ActiveTriangles = prob.NT, Locked = lockedCorners, Evals = clEvals, Homotopy = usedHomotopy,
+                        Outcome = clusterClean ? (stillThere ? "defect at kept corners" : "cured") : clEvals == 0 && HasAreaImpossibleTri(prob) ? "area bound" : clEvals <= 1 ? "nothing may move" : "search ended"
+                    });
+                }
+                if (!clusterClean && limits.KeepGoing) { anyFailed = true; continue; }
                 if (!clusterClean) {
                     // Disjoint clusters are separated by > 4*ml: if one fails, full mesh cannot be clean -> fail fast!
                     return allMoves;
@@ -1927,7 +1968,7 @@ namespace RoundingLeftoversG8
                     lst.Add(v);
                 }
             }
-            allClustersClean = true;
+            allClustersClean = !anyFailed;
             return allMoves;
         }
 
@@ -1935,7 +1976,7 @@ namespace RoundingLeftoversG8
             DMesh3 work, RepairSnapshot snap, int[] compMap, HashSet<int> lockedOpenBnd,
             Dictionary<Vector3d, List<int>> posToVerts, Dictionary<int, List<RepairSnapshot.GhostRec>> ghostsByV,
             Dictionary<int, (Vector3d a0, Vector3d a1, Vector3d a2)> customAnchor, Dictionary<int, double> customCarry,
-            List<int> clTris, DefectScan scan, PrototypeLimits limits)
+            List<int> clTris, DefectScan scan, PrototypeLimits limits, HashSet<int> openTris = null)
         {
             var coreVerts = new HashSet<int>();
             bool hasCC = false;
@@ -2066,7 +2107,7 @@ namespace RoundingLeftoversG8
                 prob.IsClose[i] = closeVerts.Contains(ov);
                 prob.IsRing1[i] = ring1Verts.Contains(ov);
                 prob.IsOrigFixed[i] = snap.FixedVertexF != null && ov < snap.ComponentOf.Length && snap.FixedVertexF(ov);
-                prob.IsLockedOpenBnd[i] = lockedOpenBnd.Contains(ov) || work.IsBoundaryVertex(ov);
+                prob.IsLockedOpenBnd[i] = lockedOpenBnd.Contains(ov) || (!limits.LiftBoundaryLock && work.IsBoundaryVertex(ov));
                 prob.VertBalls[i] = new List<BallConstraint>();
             }
 
@@ -2087,6 +2128,7 @@ namespace RoundingLeftoversG8
                 prob.TriAreaEps[i] = snap.AreaEpsC[ci];
                 prob.TriMl[i] = snap.MaxLengthC[ci];
                 prob.TriDefect[i] = clSet.Contains(tid);
+                if (openTris != null) (prob.TriOpen ??= new bool[ptList.Count])[i] = openTris.Contains(tid);
                 for (int k = 0; k < 3; ++k)
                     prob.VertBalls[prob.TriV[i][k]].Add(new BallConstraint {
                         Center = prob.TriAnchor[i, k], Carry = prob.TriCarry[i], BaseMl = prob.TriMl[i]

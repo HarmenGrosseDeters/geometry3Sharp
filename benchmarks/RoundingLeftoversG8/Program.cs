@@ -29,6 +29,11 @@ namespace RoundingLeftoversG8
                 case "extract": return ExtractCorpus(args.Skip(1).ToArray());
                 case "verify-moves": return VerifyMovesCli(args.Skip(1).ToArray());
                 case "audit-witnesses": return AuditWitnessesCli(args.Skip(1).ToArray());
+                case "collect": return Step2Collect.Run(args);
+                case "census": return HybridCurePrototype.RunCensus(args.Skip(1).ToArray());
+                case "library-lifts": return HybridCurePrototype.RunLibraryLifts(args.Skip(1).ToArray());
+                case "prototype-lifts": return HybridCurePrototype.RunPrototypeLifts(args.Skip(1).ToArray());
+                case "dump-cluster": return HybridCurePrototype.RunDump(args.Skip(1).ToArray());
                 case "cure": return PrototypeBenchmarks.RunCure(args.Skip(1).ToArray());
                 case "check-clean-noop": return PrototypeBenchmarks.RunCheckCleanNoop(args.Skip(1).ToArray());
                 case "check-invariance": return PrototypeBenchmarks.RunCheckInvariance(args.Skip(1).ToArray());
