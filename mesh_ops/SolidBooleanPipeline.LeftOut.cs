@@ -21,7 +21,7 @@ namespace gs
     {
         /// <summary>
         /// What the mesh that the boolean used in place of an input lacks and what it added (#1786). A closed mesh can hold no open sheet, so a repair leaves it out, and a sheet stored with both
-        /// sides cancels in every boolean. Whether that matters nobody can say from the sheet alone, but it can enclose no more than its convex hull, and with the surface that it lies on no more than its area times its distance. Likewise the repair has to close
+        /// sides cancels in every boolean. Whether that matters nobody can say from the sheet alone, but it can enclose no more than its convex hull, with the surface that it lies on no more than its area times its distance, and as a lid over a pit what lies between it and the bottom. Likewise the repair has to close
         /// an opening somehow, and the missing surface may have been flat or curved: a half ball over a round opening of area A and width d has the volume A d / 3. Where another input has no solid,
         /// neither can change an Intersection or what a tool cuts away.
         /// </summary>
@@ -49,8 +49,8 @@ namespace gs
             const double Together = 1e-3;
             const long MaxPairs = 1 << 24;
 
-            /// <summary> null if cancel. newSurface: the copy comes from a grid or a wrap. cancelled: it is the input without the triangles that cancel </summary>
-            public static CopyDifference Find(DMesh3 given, DMesh3 copy, bool newSurface, Func<bool> cancel, bool cancelled = false)
+            /// <summary> null if cancel. newSurface: the copy comes from a grid or a wrap. cancelled: it is the input without the triangles that cancel, of which folded (null: none) have no equal one </summary>
+            public static CopyDifference Find(DMesh3 given, DMesh3 copy, bool newSurface, Func<bool> cancel, bool cancelled = false, List<int> folded = null)
             {
                 var d = new CopyDifference();
                 double size = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
@@ -70,7 +70,7 @@ namespace gs
                     for (int k = 0; k < lost.Count; ++k)
                         if (outside[k])
                             gone.Add(lost[k]);
-                    if (d.AddLeftOut(given, gone, copy, cancelled, cancel) == false)
+                    if (d.AddLeftOut(given, gone, copy, cancelled, folded, cancel) == false)
                         return null;
                 }
                 List<int> added = FarFrom(copy, given, AddedDistance * size, cancel, out d.AddedShare);
@@ -98,17 +98,29 @@ namespace gs
                 return rim > 0 ? 4 * area / rim : double.PositiveInfinity;
             }
 
-            /// <summary> for an input that is used as given: the triangles that cancel each other and lie outside the solid of the others. null if cancelled </summary>
-            public static CopyDifference Cancelling(DMesh3 given, Func<bool> cancel)
+            /// <summary>
+            /// for an input that is used as given: the triangles that cancel each other and lie outside the solid of the others. null if cancelled. byArea: the boolean turns triangles first
+            /// (Orientation = AreaMajority), so a sheet that is stored twice the same way round cancels as well, also where its copies have other triangles
+            /// </summary>
+            public static CopyDifference Cancelling(DMesh3 given, Func<bool> cancel, bool byArea = false)
             {
                 var d = new CopyDifference();
-                if (MeshRobustRepairRepeats.HasEqualKeys(given) == false)
+                DMesh3 used = given;
+                var folded = new List<int>();
+                if (byArea) {
+                    ExactMeshBoolean.PreparedInput p = ExactMeshBoolean.prepare_input(given, null, true);
+                    if (p.Closed && p.Input != given) {
+                        used = p.Input;
+                        AddFolded(given, p, folded);
+                    }
+                }
+                if (folded.Count == 0 && MeshRobustRepairRepeats.HasEqualKeys(given) == false)
                     return d;
                 int[] pos = ResultCheck.Weld(given);
                 var net = new Dictionary<Index3i, int>();
                 var keys = new Dictionary<int, Index3i>();
                 foreach (int tid in given.TriangleIndices()) {
-                    Index3i t = given.GetTriangle(tid);
+                    Index3i t = used.GetTriangle(tid);      // (a turned triangle keeps its id)
                     int a = pos[t.a], b = pos[t.b], c = pos[t.c];
                     if (a == b || b == c || c == a)
                         continue;
@@ -121,14 +133,38 @@ namespace gs
                 foreach (var k in keys)
                     if (net[k.Value] == 0)
                         rest.RemoveTriangle(k.Key);
+                foreach (int t in folded)
+                    if (rest.IsTriangle(t))
+                        rest.RemoveTriangle(t);
                 if (rest.TriangleCount == given.TriangleCount)
                     return d;
-                CopyDifference found = Find(given, rest, false, cancel, true);
+                CopyDifference found = Find(given, rest, false, cancel, true, folded);
                 if (found == null)
                     return null;
                 d.Parts.AddRange(found.Parts);
                 d.LeftOut.AddRange(found.LeftOut);
                 return d;
+            }
+
+            // the closed components without a volume that are so only because some of their triangles were turned: a sheet with a second copy of it. (The mean thickness is 2 volume / area; copies with
+            // inner vertices of their own, rounded to float, are up to about 1e-7 of the size apart)
+            static void AddFolded(DMesh3 given, ExactMeshBoolean.PreparedInput p, List<int> folded)
+            {
+                for (int c = 0; c + 1 < p.ComponentStart.Length; ++c) {
+                    var part = new List<int>();
+                    bool turned = false;
+                    double volume = 0;
+                    Vector3d o = p.Input.GetVertex(p.Input.GetTriangle(p.ComponentTriangles[p.ComponentStart[c]]).a);
+                    for (int k = p.ComponentStart[c]; k < p.ComponentStart[c + 1]; ++k) {
+                        int t = p.ComponentTriangles[k];
+                        part.Add(t);
+                        Index3i v = p.Input.GetTriangle(t);
+                        turned |= v != given.GetTriangle(t);
+                        volume += (p.Input.GetVertex(v.a) - o).Dot((p.Input.GetVertex(v.b) - o).Cross(p.Input.GetVertex(v.c) - o)) / 6;
+                    }
+                    if (turned && Math.Abs(volume) <= 1e-7 * BoxOf(given, part, out double area).DiagonalLength * area)
+                        folded.AddRange(part);
+                }
             }
 
             // Pieces without a free rim: every edge that has only one triangle of the piece (its two sides are one) is an edge of the surface that stays, eg the wall between two hollow cells. What lies on
@@ -153,7 +189,7 @@ namespace gs
 
             static (Vector3d, Vector3d)[] EdgesOf((Vector3d a, Vector3d b, Vector3d c) t) { return new[] { (t.a, t.b), (t.b, t.c), (t.a, t.c) }; }
 
-            bool AddLeftOut(DMesh3 given, List<int> gone, DMesh3 copy, bool cancelled, Func<bool> cancel)
+            bool AddLeftOut(DMesh3 given, List<int> gone, DMesh3 copy, bool cancelled, List<int> folded, Func<bool> cancel)
             {
                 List<List<int>> patches = PatchesOf(given, gone, out DMesh3 mesh, out int[] toGiven);
                 if (patches.Count == 0)
@@ -178,16 +214,20 @@ namespace gs
                 // (a layer that lies on the surface of the copy can enclose with it no more than its area times its distance)
                 double[] away = DistancesOf(mesh, copy);
                 bool[] counts = EnclosesNothing(given, mesh);
+                DMeshAABBTree3 copyTree = copy.TriangleCount > 0 ? new DMeshAABBTree3(copy, true) : null;
                 HashSet<(Vector3d, Vector3d)> kept = null;
                 if (cancelled) {
                     kept = new HashSet<(Vector3d, Vector3d)>();
                     foreach (int t in copy.TriangleIndices())
                         kept.UnionWith(EdgesOf(CornersOf(copy, t)));
                 }
+                // (the two copies of a folded sheet have the same rim, so it looks like none)
+                var twice = new HashSet<int>(folded ?? new List<int>());
                 var layers = new List<Reach>[count];
                 var points = new List<Vector3d>[count];
                 var around = new AxisAlignedBox3d[count];
                 var areas = new double[count];
+                var covered = new double[count];
                 double thin = LostDistance / 2 * MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
                 for (int g = 0; g < count; ++g) {
                     points[g] = new List<Vector3d>();
@@ -197,7 +237,8 @@ namespace gs
                 for (int i = 0; i < patches.Count; ++i) {
                     around[group[i]].Contain(boxes[i]);
                     double farthest = 0;
-                    if (kept != null && HasFreeRim(mesh, patches[i], kept) == false)
+                    bool foldedPatch = patches[i].Exists(t => twice.Contains(toGiven[t]));
+                    if (kept != null && foldedPatch == false && HasFreeRim(mesh, patches[i], kept) == false)
                         continue;
                     double area = 0;
                     foreach (int t in patches[i]) {
@@ -212,7 +253,12 @@ namespace gs
                     }
                     AxisAlignedBox3d near = boxes[i];
                     near.Expand(farthest);
-                    layers[group[i]].Add(new Reach { Box = near, Volume = area * farthest });
+                    AxisAlignedBox3d lid = boxes[i];
+                    double under = Covered(mesh, patches[i], counts, away, boxes[i].DiagonalLength, copyTree, foldedPatch, ref lid);
+                    near.Contain(lid);
+                    around[group[i]].Contain(lid);
+                    covered[group[i]] += under;
+                    layers[group[i]].Add(new Reach { Box = near, Volume = Math.Max(area * farthest, under) });
                     areas[group[i]] += area;
                 }
                 for (int g = 0; g < count; ++g) {
@@ -220,9 +266,66 @@ namespace gs
                         return false;
                     double hull = points[g].Count == 0 ? 0 : HullVolume(points[g], around[g]);
                     // (thinner than the rounding may move a vertex: flat but for the digits of the file. Without this an empty result would make it infinitely large)
-                    LeftOut.Add(new Reach { Box = around[g], Volume = hull <= areas[g] * thin ? 0 : hull, Layers = layers[g] });
+                    LeftOut.Add(new Reach { Box = around[g], Volume = Math.Max(hull <= areas[g] * thin ? 0 : hull, covered[g]), Layers = layers[g] });
                 }
                 return true;
+            }
+
+            // the volume that a piece whose rim ends near the surface of the copy closes off with it, eg a flat lid over a pit: the way from each triangle along its normal to that surface, on the
+            // side where it is longer. Its hull and the distance of its corners say nothing about that. reach grows by the space it closes off
+            const double RimNear = 0.05;
+            static double Covered(DMesh3 mesh, List<int> patch, bool[] counts, double[] away, double width, DMeshAABBTree3 copy, bool twice, ref AxisAlignedBox3d reach)
+            {
+                if (copy == null)
+                    return 0;
+                var once = new List<int>();      // (a sheet stored with both sides is one lid)
+                var seen = new HashSet<(Vector3d, Vector3d, Vector3d)>();
+                var rim = new Dictionary<(Vector3d, Vector3d), (int count, int net, double away)>();
+                foreach (int t in patch) {
+                    if (seen.Add(CornersOf(mesh, t)) == false)
+                        continue;
+                    once.Add(t);
+                    Index3i v = mesh.GetTriangle(t);
+                    for (int j = 0; j < 3; ++j) {
+                        int a = v[j], b = v[(j + 1) % 3];
+                        Vector3d p = mesh.GetVertex(a), q = mesh.GetVertex(b);
+                        bool forward = Less(p, q);
+                        var e = forward ? (p, q) : (q, p);
+                        rim.TryGetValue(e, out var had);
+                        rim[e] = (had.count + 1, had.net + (forward ? 1 : -1), Math.Max(away[a], away[b]));
+                    }
+                }
+                // (two copies the same way round run along their rim twice in one direction. A closed piece has no rim and closes nothing off with the copy)
+                bool ends = false;
+                foreach (var e in rim.Values)
+                    if (twice ? e.net != 0 : e.count % 2 == 1) {
+                        ends = true;
+                        if (e.away > RimNear * width)
+                            return 0;
+                    }
+                if (ends == false)
+                    return 0;
+                double sum = 0;
+                foreach (int t in once) {
+                    if (counts[t] == false)
+                        continue;
+                    double most = 0;
+                    Vector3d c = mesh.GetTriCentroid(t), n = mesh.GetTriNormal(t), way = Vector3d.Zero;
+                    foreach (int side in new[] { -1, 1 }) {
+                        var ray = new Ray3d(c, side * n);
+                        int hit = copy.FindNearestHitTriangle(ray);
+                        double d = hit == DMesh3.InvalidID ? 0 : MeshQueries.TriangleIntersection(copy.Mesh, hit, ray).RayParameter;
+                        if (d > most) {
+                            most = d;
+                            way = d * side * n;
+                        }
+                    }
+                    sum += mesh.GetTriArea(t) * most;
+                    Index3i v = mesh.GetTriangle(t);
+                    for (int j = 0; j < 3; ++j)
+                        reach.Contain(mesh.GetVertex(v[j]) + way);
+                }
+                return sum;
             }
 
             // for each triangle of the pieces whether it bounds no solid of the input: the winding number of the input says solid on both sides or on none. What bounds a solid the check of the result
@@ -447,7 +550,7 @@ namespace gs
                     continue;
                 SolidBooleanInputRepair last = repairs.Count > 0 ? repairs[repairs.Count - 1] : null;
                 if (last == null)
-                    reportDifference(given, i, CopyDifference.Cancelling(given[i], cancel), null, Report.RepairedInputs);
+                    reportDifference(given, i, CopyDifference.Cancelling(given[i], cancel, Orientation == ExactMeshBoolean.OrientationModes.AreaMajority), null, Report.RepairedInputs);
                 else if (last.Copy != null)
                     reportDifference(given, i, CopyDifference.Find(given[i], last.Copy, last.Method == "MeshRobustRepair", cancel), last, Report.RepairedInputs);
             }
