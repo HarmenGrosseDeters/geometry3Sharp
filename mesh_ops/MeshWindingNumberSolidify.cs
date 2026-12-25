@@ -598,12 +598,14 @@ namespace gs
             // The grid ends two cells outside the mesh. In front of a large opening the iso surface of an open mesh
             // bulges further out and was cut off there: where a node on the border of the grid is still inside, pad the
             // grid (by unreferenced vertices, whole cells below the first one so the nodes stay where they are) and redo.
-            // A bulge reaches about the size of the opening: at most that of the mesh is added on each side. No
-            // padding for an iso value of 0 or less, where the outside is inside.
-            double cap = WindingIso > 0 ? Math.Max(8, Math.Ceiling(2 * (high - low).MaxAbs / cellSize)) : 0;
+            // A bulge reaches about the size of the opening: at most twice the longest side of the mesh is added on each
+            // side. How far it reaches is first looked up on a grid of 4 times the cell. No padding for a closed mesh, which
+            // has no opening (only rough winding numbers at a tiny iso value reach its grid border), nor for an iso value of 0
+            // or less, where the outside is inside.
+            double cap = WindingIso > 0 && !Mesh.IsClosed() ? Math.Max(8, Math.Ceiling(2 * (high - low).MaxAbs / cellSize)) : 0;
             MeshWindingNumberGrid mwn;
-            int evaluations = 0;
-            for (int padding = 0; ; padding = (padding == 0) ? 8 : 2 * padding) {
+            int evaluations = 0, nextPadding = 0;
+            for (int padding = 0; ; padding = nextPadding) {
                 mwn = new MeshWindingNumberGrid(wc.Meshes[0], wc.Spatials[0], cellSize);
                 mwn.WindingIsoValue = (float)WindingIso;
                 mwn.UseFastWindingNumber = !UseExactWinding;
@@ -615,12 +617,27 @@ namespace gs
                 WindingEvaluations = evaluations;
                 if (Cancelled())
                     return null;
-                if (!border_is_inside(mwn.Grid, (float)WindingIso))
+                if (cap == 0 || !border_is_inside(mwn.Grid, (float)WindingIso))
                     break;
                 int next = (padding == 0) ? 8 : 2 * padding;
+                if (padding == 0) {      // how far the bulge reaches, on a grid of 4 times the cell
+                    for (; 2 * next <= cap; next *= 2) {
+                        var probe = new DMesh3(shifted);
+                        probe.AppendVertex(low - next * cellSize * Vector3d.One);
+                        probe.AppendVertex(high + next * cellSize * Vector3d.One);
+                        var cg = new MeshWindingNumberGrid(probe, contouring_of(probe).Spatials[0], 4 * cellSize) { WindingIsoValue = (float)WindingIso, UseFastWindingNumber = !UseExactWinding, BufferCells = 0, CancelF = Cancelled };
+                        cg.Compute();
+                        evaluations += cg.WindingEvaluations;
+                        if (Cancelled())
+                            return null;
+                        if (!border_is_inside(cg.Grid, (float)WindingIso))
+                            break;
+                    }
+                }
                 Vector3d n = (high - low) / cellSize + (2 * next + 16) * Vector3d.One;
                 if (next > cap || !(n.x * n.y * n.z <= (GridNodeLimitForTests > 0 ? GridNodeLimitForTests : DualContouring.MaxGridNodes)))
                     break;      // the contour is closed at the border, as before
+                nextPadding = next;
                 var padded = new DMesh3(shifted);
                 padded.AppendVertex(low - next * cellSize * Vector3d.One);
                 padded.AppendVertex(high + next * cellSize * Vector3d.One);

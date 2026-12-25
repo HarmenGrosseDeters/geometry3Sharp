@@ -107,6 +107,68 @@ namespace geometry3Sharp.Tests
             Assert.InRange(volume, 245, 265);
         }
 
+        static MeshWindingNumberSolidify Solidified(DMesh3 mesh, double cell, double iso)
+        {
+            var solidify = new MeshWindingNumberSolidify(mesh) { CellSize = cell, WindingIso = iso };
+            Assert.True(solidify.Compute(), solidify.ResultReason);
+            return solidify;
+        }
+
+        static DMesh3 DoubledOpenBox()
+        {
+            DMesh3 mesh = OpenBox(0, 6, 0, -1);
+            MeshEditor.Append(mesh, OpenBox(0.2, 5.8, 0, -1));
+            return mesh;
+        }
+
+        // at a tiny iso value the inside reaches far out of the opening: the padding stops at twice the longest side
+        [Fact]
+        public void Solidify_Padding_IsLimitedByTheSizeOfTheMesh()
+        {
+            AxisAlignedBox3d bounds = Solidified(OpenBox(0, 6, 0, -1), 0.25, 0.001).Result.CachedBounds;
+            output.WriteLine($"{bounds}");
+            Assert.InRange(bounds.Min.x, -13, -3);
+            Assert.InRange(bounds.Max.y, 6, 19);
+        }
+
+        // for an iso value of 0 the outside is inside: no padding
+        [Fact]
+        public void Solidify_IsoZero_IsNotPadded()
+        {
+            Assert.InRange(Solidified(OpenBox(0, 6, 0, -1), 0.25, 0).Result.CachedBounds.Min.x, -1, 0);
+        }
+
+        // (the first grid has 64,000 nodes, the padded one 175,616)
+        [Fact]
+        public void Solidify_Padding_IsLimitedByTheNodeCount()
+        {
+            MeshWindingNumberSolidify.GridNodeLimitForTests = 100000;
+            try {
+                Assert.InRange(Solidified(DoubledOpenBox(), 0.25, 0.5).Result.CachedBounds.Min.x, -0.8, -0.5);
+            } finally {
+                MeshWindingNumberSolidify.GridNodeLimitForTests = 0;
+            }
+        }
+
+        // the first grid, the look ahead on the coarse one and the padded grid; about 37,000 in all
+        [Fact]
+        public void Solidify_Padding_CountsAllEvaluations()
+        {
+            int evaluations = Solidified(DoubledOpenBox(), 0.25, 0.5).WindingEvaluations;
+            output.WriteLine($"{evaluations}");
+            Assert.InRange(evaluations, 33000, 40000);     // (varies a little with the thread schedule)
+        }
+
+        // rough winding numbers far from a closed mesh can pass a tiny iso value: a closed mesh is not padded
+        [Fact]
+        public void Solidify_ClosedMesh_IsNotPadded()
+        {
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 20 }.Generate().MakeDMesh();
+            int evaluations = Solidified(sphere, 0.05, 0.02).WindingEvaluations;
+            output.WriteLine($"{evaluations}");
+            Assert.InRange(evaluations, 1, 32000);
+        }
+
         // a row start below the iso value is filled with 0, as before
         [Fact]
         public void NarrowBand_OpenMesh_RowStartOutsideStaysZero()
