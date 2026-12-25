@@ -20,8 +20,8 @@ namespace g3
         public readonly Vector2d AxisX, AxisY;
 
         /// <summary>
-        /// The transform keeps shapes: it only moves, turns, mirrors and scales by the same factor in all directions (up to 1.2e-7 of that
-        /// factor, as in TransformSequence2). Also true for a curve of size 0: a point stays a point.
+        /// The transform keeps shapes: it only moves, turns, mirrors and scales by the same factor in all directions (up to 1e-6 of that
+        /// factor). Also true for a curve of size 0: a point stays a point.
         /// </summary>
         public readonly bool IsSimilarity;
 
@@ -31,21 +31,22 @@ namespace g3
         /// <summary> For a curve of this size at this place </summary>
         public LinearTransform2(ITransform2 xform, Vector2d center, double size)
         {
-            // Measure over the size of the curve (or 1e-6 of the coordinates, if that is longer: their rounding). A transform need not be
-            // affine, eg a map correction, so what it does far away does not count.
+            // Measure over the size of the curve (or 1/4096 of the coordinates, if that is longer: their rounding, also in a transform that
+            // calculates in float). A transform need not be affine, eg a map correction.
             Vector2d moved = xform.TransformP(center);
             double coordinates = Math.Max(Math.Max(Math.Abs(center.x), Math.Abs(center.y)), Math.Max(Math.Abs(moved.x), Math.Abs(moved.y)));
             size = Math.Abs(size);
-            double step = Math.Max(size, coordinates / (1 << 20));
+            double step = Math.Max(size, coordinates / 4096);
             measure(xform, center, moved, step, out AxisX, out AxisY);
             scale = Math.Max(AxisX.Length, AxisY.Length);
+            rounding = 16 * MathUtil.Epsilon * coordinates / step;
 
-            // Rounding can make this look like a stretch: if the transform goes through large coordinates on the way, or scales down and then
-            // moves far. An affine transform shows its true factors over a long distance; it is one if both agree but for the rounding.
+            // Rounding can make this look like a stretch: if the transform calculates in float, goes through large coordinates on the way, or
+            // scales down and then moves far. An affine transform shows its true factors over a long distance; it is one if both agree but
+            // for the rounding. So a stretch that is only local is not seen if it is below 1e-3, or 3e-3 for small curves far out.
             measure(xform, center, moved, (1 << 20) * Math.Max(size, coordinates), out Vector2d farX, out Vector2d farY);
             farScale = Math.Max(farX.Length, farY.Length);
-            rounding = 16 * MathUtil.Epsilon * coordinates / step;
-            double tolerance = 1e-3 * farScale + rounding;
+            double tolerance = 1e-3 * farScale + 4 * MathUtil.Epsilonf * coordinates / step;
             if (!(farX.Distance(AxisX) <= tolerance && farY.Distance(AxisY) <= tolerance))
                 farScale = double.NaN;
 
@@ -62,7 +63,7 @@ namespace g3
         static bool is_similarity(Vector2d axisX, Vector2d axisY)
         {
             double x = axisX.Length, y = axisY.Length, scale = Math.Max(x, y);
-            return !(Math.Abs(x - y) > MathUtil.Epsilonf * scale || Math.Abs(axisX.Dot(axisY)) > MathUtil.Epsilonf * scale * scale);
+            return !(Math.Abs(x - y) > 1e-6 * scale || Math.Abs(axisX.Dot(axisY)) > 1e-6 * scale * scale);
         }
 
         public Vector2d Transform(Vector2d v)

@@ -205,7 +205,7 @@ namespace geometry3Sharp.Tests
 
                         // with a stretch the curve has the directions and sizes at its centre
                         warp.stretch = 3;
-                        double error = 1e-6 * size + 1e-8 + 20 * k * size * size;
+                        double error = 3e-6 * size + 1e-8 + 20 * k * size * size;
                         var segment = new Segment2d(centre, centre + V(size, size));
                         Vector2d p0 = warp.TransformP(segment.P0), p1 = warp.TransformP(segment.P1);
                         segment.Transform(warp);
@@ -218,10 +218,41 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // stretches x by 1.5 near 0, but not over long distances
+        // moves and turns, points in single precision
+        sealed class FloatMotion : ITransform2
+        {
+            public double angle, scale = 1; public Vector2d move;
+            public Vector2d TransformP(Vector2d p) => (Vector2d)(Vector2f)(scale * (new Matrix2d(angle) * p) + move);
+            public Vector2d TransformN(Vector2d n) => new Matrix2d(angle) * n;
+            public double TransformScalar(double s) => scale * s;
+        }
+
+        [Fact]
+        public void FloatTransform_KeepsShapes()
+        {
+            var random = new Random(4);
+            for (int i = 0; i < 2000; ++i) {
+                double far = Math.Pow(10, 7 * random.NextDouble()), size = Math.Pow(10, 4 * random.NextDouble() - 3);
+                Vector2d centre = far * V(random.NextDouble() - 0.5, random.NextDouble() - 0.5);
+                var motion = new FloatMotion() { angle = 6 * random.NextDouble(), scale = i % 2 == 0 ? 1 : Math.Pow(10, 4 * random.NextDouble() - 2), move = far * V(random.NextDouble() - 0.5, i % 3) };
+                var circle = new Circle2d(centre, size);
+                circle.Transform(motion);
+                Assert.Equal(motion.scale * size, circle.Radius);
+                var segment = new Segment2d(centre, V(0, 1), size);
+                segment.Transform(motion);
+                Assert.Equal(motion.scale * size, segment.Extent);
+                var ellipse = new Ellipse2d(centre, 0, size, 2 * size);
+                ellipse.Transform(motion);
+                Assert.Equal(motion.scale * V(size, 2 * size), ellipse.Extent);
+                Assert.Equal(motion.TransformN(V(1, 0)), ellipse.Axis0);
+            }
+        }
+
+        // stretches x by 1 + stretch near x0, but not over long distances
         sealed class Wave : ITransform2
         {
-            public Vector2d TransformP(Vector2d p) => new Vector2d(p.x + 0.5 * Math.Sin(p.x), p.y);
+            public double x0, stretch = 0.5, length = 1;
+            public Vector2d TransformP(Vector2d p) => new Vector2d(p.x + stretch * length * Math.Sin((p.x - x0) / length), p.y);
             public Vector2d TransformN(Vector2d n) => n;
             public double TransformScalar(double s) => s;
         }
@@ -235,6 +266,12 @@ namespace geometry3Sharp.Tests
                 var ellipse = Assert.IsType<Ellipse2d>(CurveUtils2.TransformCurve(new Circle2d(Vector2d.Zero, radius), new Wave()));
                 Assert.True(ellipse.Extent.EpsilonEqual(V(1.5 * radius, radius), 1e-6));
             }
+            // a small stretch of a small circle far out
+            var wave = new Wave() { x0 = 632117.25, stretch = 0.005, length = 1e5 };
+            var small = Assert.IsType<Ellipse2d>(CurveUtils2.TransformCurve(new Circle2d(V(632117.25, 5712043.5), 1), wave));
+            Assert.True(small.Extent.EpsilonEqual(V(1.005, 1), 1e-6));
+            // little is still a stretch
+            Assert.Throws<InvalidOperationException>(() => new Circle2d(V(1, 2), 1).Transform(new TransformSequence2().Scale(V(1.00001, 1))));
         }
 
         [Fact]
