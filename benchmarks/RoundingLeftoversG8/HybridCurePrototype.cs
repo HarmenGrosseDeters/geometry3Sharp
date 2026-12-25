@@ -1547,6 +1547,59 @@ namespace RoundingLeftoversG8
                 for (int i = 0; i < grp.Count; ++i) pos[grp[i]] = newP;
             }
 
+            // The search moves few corners at a time, so most pairs of triangles were tested before in just this place: remember the answers.
+            (Triangle3d G, Index3i C, long Id)[][] seenTri; long nextId; readonly Dictionary<(long, long), bool> seenPair = new Dictionary<(long, long), bool>(); long[] triId;
+
+            void Remember(int t)
+            {
+                seenTri ??= new (Triangle3d G, Index3i C, long Id)[P.NT][]; triId ??= new long[P.NT];
+                var l = seenTri[t] ??= new (Triangle3d G, Index3i C, long Id)[4]; Triangle3d g = tris[t]; Index3i c = cidx[t]; int k = 0;
+                while (k < 4 && !(l[k].Id > 0 && l[k].G.V0 == g.V0 && l[k].G.V1 == g.V1 && l[k].G.V2 == g.V2 && l[k].C.a == c.a && l[k].C.b == c.b && l[k].C.c == c.c)) k++;
+                (Triangle3d G, Index3i C, long Id) e = k < 4 ? l[k] : (g, c, ++nextId);
+                for (int i = Math.Min(k, 3); i > 0; --i) l[i] = l[i - 1];      // last used first
+                l[0] = e; triId[t] = e.Id;
+            }
+
+            bool Crosses(int i, int j)
+            {
+                var key = (triId[i], triId[j]);
+                if (seenPair.TryGetValue(key, out bool r)) return r;
+                if (seenPair.Count > 2000000) seenPair.Clear();
+                return seenPair[key] = ExactTriangleIntersection.IntersectsBeyondShared(cidx[i], ref tris[i], cidx[j], ref tris[j]);
+            }
+
+            int[][] nearPairs; (long I, long J, bool Hit)[][] lastTests; AxisAlignedBox3d[] reach;
+
+            /// <summary>Lists once which pairs can meet while every corner stays within the limit; false if a triangle left that reach (then all pairs are tested).</summary>
+            bool NearPairs()
+            {
+                if (nearPairs == null) {
+                    reach = new AxisAlignedBox3d[ActiveTris.Length]; double far = 0;
+                    foreach (int t in ActiveTris) far = Math.Max(far, 2.5 * Math.Max(1, Scale) * P.TriMl[t]);
+                    for (int ai = 0; ai < reach.Length; ++ai) {
+                        Index3i tv = P.TriV[ActiveTris[ai]]; var b = new AxisAlignedBox3d(P.OrigPos[tv.a]); b.Contain(P.OrigPos[tv.b]); b.Contain(P.OrigPos[tv.c]); b.Expand(far); reach[ai] = b;
+                    }
+                    var lists = new List<int>[reach.Length]; for (int ai = 0; ai < reach.Length; ++ai) lists[ai] = new List<int>();
+                    var byX = Enumerable.Range(0, reach.Length).OrderBy(i => reach[i].Min.x).ToArray();
+                    for (int k = 0; k < byX.Length; ++k)
+                        for (int l = k + 1; l < byX.Length && reach[byX[l]].Min.x <= reach[byX[k]].Max.x; ++l)
+                            if (ExactVerifier.BoxesTouch(reach[byX[k]], reach[byX[l]])) lists[Math.Min(byX[k], byX[l])].Add(Math.Max(byX[k], byX[l]));
+                    nearPairs = new int[reach.Length][];
+                    for (int ai = 0; ai < reach.Length; ++ai) {
+                        lists[ai].Sort(); var l = lists[ai].Select(x => ActiveTris[x]).ToList();
+                        for (int sk = UpperBoundStaticX(reach[ai].Max.x) - 1; sk >= 0 && staticMaxXPrefix[sk] >= reach[ai].Min.x; --sk)
+                            if (ExactVerifier.BoxesTouch(reach[ai], boxes[staticSorted[sk]])) l.Add(staticSorted[sk]);
+                        nearPairs[ai] = l.ToArray();
+                    }
+                    lastTests = nearPairs.Select(l => new (long I, long J, bool Hit)[2 * l.Length]).ToArray();
+                }
+                for (int ai = 0; ai < reach.Length; ++ai) {
+                    AxisAlignedBox3d b = boxes[ActiveTris[ai]], r = reach[ai];
+                    if (!(b.Min.x >= r.Min.x && b.Min.y >= r.Min.y && b.Min.z >= r.Min.z && b.Max.x <= r.Max.x && b.Max.y <= r.Max.y && b.Max.z <= r.Max.z)) return false;
+                }
+                return true;
+            }
+
             public ClusterEval Evaluate(Vector3d[] pos, bool computeSmooth = true)
             {
                 var res = new ClusterEval { DriftOk = true, GhostsOk = true };
@@ -1622,18 +1675,37 @@ namespace RoundingLeftoversG8
                         Vector3d a = P.OrigPos[tv.a], b = P.OrigPos[tv.b], c = P.OrigPos[tv.c];
                         cidx[t] = new Index3i(firstAtPos[ExactVerifier.NormPos(a)], firstAtPos[ExactVerifier.NormPos(b)], firstAtPos[ExactVerifier.NormPos(c)]);
                     }
+                    Remember(t);
                 }
                 res.Degenerate = deg;
 
                 // 5. Exact closed-box intersections involving >= 1 active triangle (active-active + X-pruned active-static)
                 int cross = 0;
+                bool near = NearPairs();
                 for (int ai = 0; ai < ActiveTris.Length; ++ai) {
                     int i = ActiveTris[ai];
                     var bi = boxes[i];
                     // Active vs Active
+                    if (near) {
+                        // the same pairs in the same order (the sum below depends on it), without those that can never meet
+                        int[] js = nearPairs[ai]; var last = lastTests[ai]; long idI = triId[i];
+                        for (int k = 0; k < js.Length; ++k) {
+                            int j = js[k]; long idJ = triId[j]; bool hit;
+                            if (last[2 * k].I == idI && last[2 * k].J == idJ) hit = last[2 * k].Hit;
+                            else {
+                                hit = last[2 * k + 1].I == idI && last[2 * k + 1].J == idJ ? last[2 * k + 1].Hit : ExactVerifier.BoxesTouch(bi, boxes[j]) && Crosses(i, j);
+                                last[2 * k + 1] = last[2 * k]; last[2 * k] = (idI, idJ, hit);
+                            }
+                            if (hit) {
+                                cross++;
+                                if (computeSmooth) smooth += 1.0 + PenetrationProxy(ref tris[i], ref tris[j]) / Math.Max(P.PatchMaxLength, 1e-300);
+                            }
+                        }
+                        continue;
+                    }
                     for (int aj = ai + 1; aj < ActiveTris.Length; ++aj) {
                         int j = ActiveTris[aj];
-                        if (ExactVerifier.BoxesTouch(bi, boxes[j]) && ExactTriangleIntersection.IntersectsBeyondShared(cidx[i], ref tris[i], cidx[j], ref tris[j])) {
+                        if (ExactVerifier.BoxesTouch(bi, boxes[j]) && Crosses(i, j)) {
                             cross++;
                             if (computeSmooth) smooth += 1.0 + PenetrationProxy(ref tris[i], ref tris[j]) / Math.Max(P.PatchMaxLength, 1e-300);
                         }
@@ -1643,7 +1715,7 @@ namespace RoundingLeftoversG8
                     for (int sk = hi - 1; sk >= 0; --sk) {
                         if (staticMaxXPrefix[sk] < bi.Min.x) break;
                         int j = staticSorted[sk];
-                        if (ExactVerifier.BoxesTouch(bi, boxes[j]) && ExactTriangleIntersection.IntersectsBeyondShared(cidx[i], ref tris[i], cidx[j], ref tris[j])) {
+                        if (ExactVerifier.BoxesTouch(bi, boxes[j]) && Crosses(i, j)) {
                             cross++;
                             if (computeSmooth) smooth += 1.0 + PenetrationProxy(ref tris[i], ref tris[j]) / Math.Max(P.PatchMaxLength, 1e-300);
                         }
@@ -1697,13 +1769,15 @@ namespace RoundingLeftoversG8
                 return best;
             }
 
+            Dictionary<(Vector3d, Vector3d), List<(int Dir, Vector3d Far, int Tid)>> staticEdges;
+            readonly Dictionary<(Vector3d, Vector3d), List<(int Dir, Vector3d Far, int Tid)>> movingEdges = new Dictionary<(Vector3d, Vector3d), List<(int Dir, Vector3d Far, int Tid)>>();
+
             int CountPatchCrossedContacts(Vector3d[] pos)
             {
-                var edges = new Dictionary<(Vector3d, Vector3d), List<(int Dir, Vector3d Far, int Tid)>>();
-                var edgeActive = new Dictionary<(Vector3d, Vector3d), bool>();
-                for (int t = 0; t < P.NT; ++t) {
+                if (P.TriOpen != null && P.TriOpen.All(x => x)) return 0;           // the order at open sheets is not judged
+                void Add(Dictionary<(Vector3d, Vector3d), List<(int Dir, Vector3d Far, int Tid)>> edges, int t)
+                {
                     Index3i f = P.TriV[t];
-                    bool act = IsActiveTri[t];
                     for (int j = 0; j < 3; ++j) {
                         Vector3d a = ExactVerifier.NormPos(pos[f[j]]);
                         Vector3d b = ExactVerifier.NormPos(pos[f[(j + 1) % 3]]);
@@ -1712,21 +1786,28 @@ namespace RoundingLeftoversG8
                         var key = dir > 0 ? (a, b) : (b, a);
                         if (!edges.TryGetValue(key, out var lst)) edges[key] = lst = new List<(int, Vector3d, int)>(4);
                         lst.Add((dir, ExactVerifier.NormPos(pos[f[(j + 2) % 3]]), t));
-                        if (act) edgeActive[key] = true;
                     }
                 }
+                // triangles without a movable corner stay where they are; only edges of the others are judged
+                if (staticEdges == null) {
+                    staticEdges = new Dictionary<(Vector3d, Vector3d), List<(int Dir, Vector3d Far, int Tid)>>();
+                    for (int t = 0; t < P.NT; ++t) if (!IsActiveTri[t]) Add(staticEdges, t);
+                }
+                movingEdges.Clear();
+                for (int ai = 0; ai < ActiveTris.Length; ++ai) Add(movingEdges, ActiveTris[ai]);
                 int bad = 0;
-                foreach (var kv in edges) {
-                    if (kv.Value.Count <= 2) continue;
-                    if (!edgeActive.TryGetValue(kv.Key, out bool act) || !act) continue;
+                foreach (var kv in movingEdges) {
+                    var at = kv.Value;
+                    if (staticEdges.TryGetValue(kv.Key, out var still)) at = at.Concat(still).OrderBy(x => x.Tid).ToList();
+                    if (at.Count <= 2) continue;
                     int sum = 0;
                     bool flat = false;
-                    foreach (var it in kv.Value) {
+                    foreach (var it in at) {
                         sum += it.Dir;
                         if (IsCollinearExact(kv.Key.Item1, kv.Key.Item2, it.Far) || (P.TriOpen != null && P.TriOpen[it.Tid])) flat = true;
                     }
                     if (sum != 0 || flat) continue;
-                    if (!AlternatesExact(kv.Key.Item1, kv.Key.Item2, kv.Value)) bad++;
+                    if (!AlternatesExact(kv.Key.Item1, kv.Key.Item2, at)) bad++;
                 }
                 return bad;
             }
