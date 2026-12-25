@@ -70,6 +70,8 @@ namespace gs
         /// with the side that faces out of each such part, as SolidBooleanPipeline.DoubledPartsMode does. false: Mesh as given
         /// </summary>
         public bool ReadOneSide = true;
+        /// <summary> if Mesh has no triangle groups, give them to the halves: 1 (CutGroupID) on the cut faces, 0 elsewhere (default false: the halves have none either). No effect on a mesh with groups </summary>
+        public bool TagCutFaces = false;
 
         // Outputs
         /// <summary> the half on the side the normal points away from (compact, may be empty), or null </summary>
@@ -88,7 +90,7 @@ namespace gs
         /// in rare cases near the rounding of the coordinates also where it is false: then each half got its own cut face, and the faces can differ by a rounding
         /// </summary>
         public bool CutFacesMatch { get; private set; }
-        /// <summary> the triangle group of the cut faces in both halves, if Mesh has triangle groups (else -1): one that Mesh does not use. The other triangles keep theirs </summary>
+        /// <summary> the triangle group of the cut faces in both halves, if Mesh has triangle groups or TagCutFaces is set (else -1, and the cut faces are not marked): one that Mesh does not use. The other triangles keep theirs </summary>
         public int CutGroupID { get; private set; }
         /// <summary> the parts of Mesh that are stored with both sides, or null if there are none. With UnclearSides look at the halves: a solid may be missing in them; with NestedParts a hollow space may be filled </summary>
         public SolidBooleanDoubledInput DoubledInput { get; private set; }
@@ -221,6 +223,8 @@ namespace gs
             }
             if (Mesh.HasTriangleGroups)
                 CutGroupID = unused_group();
+            else if (TagCutFaces)
+                CutGroupID = 1;
 
             if (!set_origin(n, bounds))
                 return fail(CutStatus.InvalidInput, "the plane origin is too far from the mesh to place the plane: give a point of the plane near the mesh");
@@ -403,6 +407,8 @@ namespace gs
             cut = new MeshPlaneCut(mesh, origin, n) { SnapVerticesOnPlane = snap };
             try {
                 cut.Cut();
+                if (CutGroupID >= 0)
+                    mesh.EnableTriangleGroups(0);
             } catch (Exception) {      // (an edge that cannot be split)
                 return null;
             }

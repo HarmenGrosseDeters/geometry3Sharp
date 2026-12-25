@@ -372,7 +372,7 @@ Three settings carry what the segments alone do not say:
 - **Refusals:** `Status` and `Error` say why: `InvalidInput`, `OpenInput`, `InconsistentOrientation` (also an inside-out component that is no hollow; a hollow that breaks through the surface may count as one), or `Failed`. Repair the mesh first with `MeshRobustRepair`.
 - **Solids stored with both sides of every triangle** cancel to nothing in the winding number. By default (`ReadOneSide`) the cut uses a copy with the side that faces out; `DoubledInput` names such parts and says with `UnclearSides` that the side was a guess. See [booleans-and-imprint.md](booleans-and-imprint.md).
 - **Many planes:** `SolidPlaneCut.CutEach(mesh, origins, normals)` cuts one mesh with each plane on its own (in parallel from as many planes as cores) and returns one object per plane with its `Status`. The results are those of single cuts, bit for bit. Single objects are also safe on several threads: one object per plane, the mesh shared and unchanged.
-- **Attributes:** With triangle groups the cut faces of both halves get `CutGroupID`; all other triangles keep their group. Vertex normals, colors and UVs are kept only while `IsExact` is `false`.
+- **Attributes:** With triangle groups the cut faces of both halves get `CutGroupID`; all other triangles keep their group. A mesh without groups gives halves without groups and `CutGroupID` = -1; set `TagCutFaces = true` to get group 1 on the cut faces and 0 elsewhere. `CutEach` has no such setting: call `EnableTriangleGroups()` on the mesh first. Vertex normals, colors and UVs are kept only while `IsExact` is `false`.
 - **Example:** [SolidPlaneCutExample.cs](../examples/SolidPlaneCutExample.cs)
 
 ---
