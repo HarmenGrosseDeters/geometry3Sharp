@@ -90,16 +90,43 @@ namespace TetNoWrapPrototype
             }
             bool closed = EnvelopeSizing.CountOpenEdges(solid) == 0;
 
-            // 4. Library TetMeshFidelity.Measure + Judge
+            // 4. Dihedral & quality stats via TetMeshQuality.Measure (fast, <0.05s)
+            TetQualityStatistics stats = TetMeshQuality.Measure(result);
+            r.MinDihedral = stats.MinDihedral.Worst;
+            r.P1Dihedral = stats.MinDihedral.Worst1Percent;
+            r.MedianDihedral = stats.MinDihedral.Median;
+            r.TetsBelow5 = stats.MinDihedralBelow5;
+            r.TetsBelow10 = stats.MinDihedralBelow10;
+
+            // 5. Library TetMeshFidelity.Measure + Judge
             var shared = new TetInputStructures();
             TetMeshFidelity fid = TetMeshFidelity.Measure(result, solid, shared);
             fid.Judge(result, solid, shared);
             r.Topology = fid.Topology;
 
+            // 6. Cavity preservation check when FillEnclosedCavities == false
+            if (!fillEnclosedCavities && closed && cavities.Count > 0) {
+                var inParts = new MeshConnectedComponents(solid); inParts.FindConnectedT();
+                var outParts = new MeshConnectedComponents(boundary); outParts.FindConnectedT();
+                if (outParts.Count < inParts.Count) {
+                    r.CavityShellCountOk = false;
+                }
+            }
+
+            bool alreadyFailed = r.Topology == TetMeshFidelity.TopologyResult.Different
+                || !r.CavityShellCountOk
+                || (requireAngles && !(r.P1Dihedral >= minP1Degrees));
+
             if (closed) {
                 // ALWAYS measure exact symmetric volume difference on closed inputs (never trust |VolumeDrift| alone!)
+                // Cap at 15s ONLY if mesh already failed topology/angles so bad runs don't stall for 120s;
+                // keep full cancelF budget on every potential PASS!
+                var exactSw = Stopwatch.StartNew();
+                Func<bool> exactCancel = alreadyFailed
+                    ? (() => (cancelF != null && cancelF()) || exactSw.Elapsed.TotalSeconds > 15.0)
+                    : cancelF;
                 var exactFid = new TetMeshFidelity();
-                if (exactFid.MeasureVolumesExactly(result, solid, cancelF) && !double.IsNaN(exactFid.VolumeError)) {
+                if (exactFid.MeasureVolumesExactly(result, solid, exactCancel) && !double.IsNaN(exactFid.VolumeError)) {
                     r.VolumeError = exactFid.VolumeError;
                     r.VolumeExact = true;
                 } else {
@@ -113,23 +140,6 @@ namespace TetNoWrapPrototype
                 r.VolumeError = fid.VolumeError;
                 r.VolumeExact = false;
             }
-
-            // 5. Cavity preservation check when FillEnclosedCavities == false (prevents silent cavity fill passing compare_topology!)
-            if (!fillEnclosedCavities && closed && cavities.Count > 0) {
-                var inParts = new MeshConnectedComponents(solid); inParts.FindConnectedT();
-                var outParts = new MeshConnectedComponents(boundary); outParts.FindConnectedT();
-                if (outParts.Count < inParts.Count) {
-                    r.CavityShellCountOk = false;
-                }
-            }
-
-            // 6. Dihedral & quality stats via TetMeshQuality.Measure
-            TetQualityStatistics stats = TetMeshQuality.Measure(result);
-            r.MinDihedral = stats.MinDihedral.Worst;
-            r.P1Dihedral = stats.MinDihedral.Worst1Percent;
-            r.MedianDihedral = stats.MinDihedral.Median;
-            r.TetsBelow5 = stats.MinDihedralBelow5;
-            r.TetsBelow10 = stats.MinDihedralBelow10;
 
             // 7. Strict verdict
             var fails = new List<string>();

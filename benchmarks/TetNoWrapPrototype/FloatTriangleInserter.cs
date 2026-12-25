@@ -81,7 +81,7 @@ namespace TetNoWrapPrototype
                     continue;
                 }
                 double epsF = (triEps != null && tid < triEps.Length && triEps[tid] > 0) ? triEps[tid] : 1e-3;
-                double delta = isRetryPass ? epsZero : Math.Max(epsZero, 1e-3 * epsF);
+                double delta = isRetryPass ? Math.Max(epsZero, 0.05 * epsF) : Math.Max(epsZero, 1e-3 * epsF);
                 if (InsertOne(ref tri, epsF, delta, epsZero)) {
                     InsertedCount++;
                 } else {
@@ -94,9 +94,9 @@ namespace TetNoWrapPrototype
 
         bool try_tag_existing_face(Vector3d p0, Vector3d p1, Vector3d p2)
         {
-            if (!posToVert.TryGetValue(p0 + Vector3d.Zero, out int v0)) return false;
-            if (!posToVert.TryGetValue(p1 + Vector3d.Zero, out int v1)) return false;
-            if (!posToVert.TryGetValue(p2 + Vector3d.Zero, out int v2)) return false;
+            if (!posToVert.TryGetValue(p0 + Vector3d.Zero, out int v0) || mesh.VTets[v0].Count == 0) return false;
+            if (!posToVert.TryGetValue(p1 + Vector3d.Zero, out int v1) || mesh.VTets[v1].Count == 0) return false;
+            if (!posToVert.TryGetValue(p2 + Vector3d.Zero, out int v2) || mesh.VTets[v2].Count == 0) return false;
             if (v0 == v1 || v1 == v2 || v0 == v2) return false;
 
             List<int> star = mesh.VTets[v0];
@@ -153,9 +153,9 @@ namespace TetNoWrapPrototype
                 }
             }
 
-            // Fixed-point snap of edges whose plane intersection falls within delta of an endpoint (capped at 4 rounds)
+            // Fixed-point snap of edges whose plane intersection falls within delta of an endpoint (capped at 8 rounds)
             cutEdgePos.Clear();
-            for (int round = 0; round < 4; ++round) {
+            for (int round = 0; round < 8; ++round) {
                 bool snappedAny = false;
                 foreach (int tid in cutTets) {
                     Index4i t = mesh.Tets[tid];
@@ -177,7 +177,7 @@ namespace TetNoWrapPrototype
                     }
                 }
                 if (!snappedAny) break;
-                if (round == 3) {
+                if (round == 7) {
                     RollbacksSnapCap++;
                     return false;
                 }
@@ -347,8 +347,8 @@ namespace TetNoWrapPrototype
 
         void tag_tracked_faces(IEnumerable<int> tets, ref Triangle3d tri, Vector3d normal, double delta, double epsF)
         {
-            double planeTol = Math.Max(delta * 4, epsF);
-            double dist2Max = Math.Max(epsF * epsF * 4, 1e-10);
+            double planeTol = Math.Max(delta * 4, 1e-6);
+            double dist2Max = Math.Max(planeTol * planeTol * 4, 1e-10);
             foreach (int tid in tets) {
                 if (!mesh.Alive[tid]) continue;
                 for (int f = 0; f < 4; ++f) {
@@ -474,11 +474,12 @@ namespace TetNoWrapPrototype
 
         void seed_point(Vector3d p)
         {
-            if (posToVert.TryGetValue(p + Vector3d.Zero, out int v)) {
+            if (posToVert.TryGetValue(p + Vector3d.Zero, out int v) && mesh.VTets[v].Count > 0) {
                 List<int> star = mesh.VTets[v];
+                int added = 0;
                 for (int i = 0; i < star.Count; ++i)
-                    if (mesh.Alive[star[i]]) { locateHint = star[i]; enqueue(star[i]); }
-                return;
+                    if (mesh.Alive[star[i]]) { locateHint = star[i]; enqueue(star[i]); added++; }
+                if (added > 0) return;
             }
             int t = mesh.Locate(p, locateHint);
             if (t >= 0) { locateHint = t; enqueue(t); }

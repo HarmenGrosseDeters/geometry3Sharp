@@ -18,6 +18,8 @@ namespace TetNoWrapPrototype
         public readonly List<Index4i> Neigh = new List<Index4i>();
         // TrackedFaceMask[t]: bit f = 1 iff face opposite local vertex f is a tracked input surface face
         public readonly List<byte> TrackedFaceMask = new List<byte>();
+        // Optional per-tet inside/outside classification (set after Stage 6A winding + manifold extraction)
+        public readonly List<bool> IsInside = new List<bool>();
         public readonly List<List<int>> VTets = new List<List<int>>();
 
         // Per-vertex metadata (used in Step 3 & Step 4)
@@ -74,6 +76,7 @@ namespace TetNoWrapPrototype
                 mesh.Alive.Add(true);
                 mesh.Neigh.Add(new Index4i(-1, -1, -1, -1));
                 mesh.TrackedFaceMask.Add(0);
+                mesh.IsInside.Add(false);
                 mesh.AliveTetCount++;
                 mesh.VTets[tv.a].Add(tid);
                 mesh.VTets[tv.b].Add(tid);
@@ -193,7 +196,8 @@ namespace TetNoWrapPrototype
         public List<int> ReplaceRegion(
             HashSet<int> oldTets,
             List<Index4i> newTets,
-            List<byte> newTrackedMasks)
+            List<byte> newTrackedMasks,
+            List<bool> newInside = null)
         {
             // 1. Record outer boundary neighbors of the cavity (keyed by the outward face as seen from the cavity)
             var outerNeighbor = new Dictionary<(int, int, int), (int nbTet, int nbFace, bool tracked)>();
@@ -239,6 +243,7 @@ namespace TetNoWrapPrototype
                 Neigh.Add(new Index4i(-1, -1, -1, -1));
                 byte mask = newTrackedMasks != null ? newTrackedMasks[k] : (byte)0;
                 TrackedFaceMask.Add(mask);
+                IsInside.Add(newInside != null && newInside[k]);
                 AliveTetCount++;
                 created.Add(tid);
 
@@ -257,11 +262,14 @@ namespace TetNoWrapPrototype
                         openFaces.Remove(rev);
                         Index4i nA = Neigh[tid]; nA[f] = partner.tid; Neigh[tid] = nA;
                         Index4i nB = Neigh[partner.tid]; nB[partner.f] = tid; Neigh[partner.tid] = nB;
-                        // Synchronize tracked flag across both sides of the shared facet
+                        // Synchronize tracked flag across both sides of the shared facet AND mark vertices on surface!
                         bool tr = (((TrackedFaceMask[tid] >> f) & 1) != 0) || (((TrackedFaceMask[partner.tid] >> partner.f) & 1) != 0);
                         if (tr) {
                             TrackedFaceMask[tid] = (byte)(TrackedFaceMask[tid] | (1 << f));
                             TrackedFaceMask[partner.tid] = (byte)(TrackedFaceMask[partner.tid] | (1 << partner.f));
+                            VertexOnSurface[face.a] = true;
+                            VertexOnSurface[face.b] = true;
+                            VertexOnSurface[face.c] = true;
                         }
                     } else if (outerNeighbor.TryGetValue(key, out var ext)) {
                         // Boundary facet matching an external tet (or outer box boundary -1)
@@ -271,10 +279,14 @@ namespace TetNoWrapPrototype
                             nExt[ext.nbFace] = tid;
                             Neigh[ext.nbTet] = nExt;
                         }
-                        if (ext.tracked) {
+                        bool tr = ext.tracked || (((TrackedFaceMask[tid] >> f) & 1) != 0);
+                        if (tr) {
                             TrackedFaceMask[tid] = (byte)(TrackedFaceMask[tid] | (1 << f));
                             if (ext.nbTet >= 0)
                                 TrackedFaceMask[ext.nbTet] = (byte)(TrackedFaceMask[ext.nbTet] | (1 << ext.nbFace));
+                            VertexOnSurface[face.a] = true;
+                            VertexOnSurface[face.b] = true;
+                            VertexOnSurface[face.c] = true;
                         }
                     } else if ((VertexBBoxMask[face.a] & VertexBBoxMask[face.b] & VertexBBoxMask[face.c]) != 0) {
                         // Subdivided outer bounding-box face (external neighbor is -1)
@@ -320,6 +332,54 @@ namespace TetNoWrapPrototype
                         TrackedFaceMask[nb] = (byte)(TrackedFaceMask[nb] | (1 << nf));
                         break;
                     }
+            }
+        }
+
+        /// <summary>
+        /// Authoritative O(deg(v)) check whether vertex v belongs to ANY alive tracked surface face.
+        /// Eliminates any risk of stale VertexOnSurface flags causing surface vertices to collapse/smooth off-surface!
+        /// </summary>
+        public bool IsVertexOnTrackedSurface(int v)
+        {
+            List<int> star = VTets[v];
+            for (int i = 0; i < star.Count; ++i) {
+                int tid = star[i];
+                if (!Alive[tid]) continue;
+                byte tm = TrackedFaceMask[tid];
+                if (tm == 0) continue;
+                Index4i t = Tets[tid];
+                for (int f = 0; f < 4; ++f) {
+                    if (((tm >> f) & 1) != 0 && t[f] != v) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Recompute TrackedFaceMask and VertexOnSurface directly from the exact solid boundary IsInside[t] != IsInside[nb].
+        /// Used right after Stage 6A classification + make_manifold so Stage 6B optimizes ONLY the true extracted solid!
+        /// </summary>
+        public void SyncTrackedMasksFromInside()
+        {
+            for (int v = 0; v < VertexOnSurface.Count; ++v) VertexOnSurface[v] = false;
+            for (int tid = 0; tid < Tets.Count; ++tid) {
+                TrackedFaceMask[tid] = 0;
+                if (!Alive[tid]) continue;
+                bool inA = IsInside[tid];
+                Index4i nb = Neigh[tid];
+                byte mask = 0;
+                for (int f = 0; f < 4; ++f) {
+                    int n = nb[f];
+                    bool inB = n >= 0 && Alive[n] && IsInside[n];
+                    if (inA != inB) {
+                        mask |= (byte)(1 << f);
+                        Index3i fv = FaceOf(tid, f);
+                        VertexOnSurface[fv.a] = true;
+                        VertexOnSurface[fv.b] = true;
+                        VertexOnSurface[fv.c] = true;
+                    }
+                }
+                TrackedFaceMask[tid] = mask;
             }
         }
 

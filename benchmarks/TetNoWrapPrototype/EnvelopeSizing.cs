@@ -29,6 +29,7 @@ namespace TetNoWrapPrototype
             public int EnclosedCavityCount;
             public double EpsGlobal;
             public double EpsReduce;
+            public double EpsOpt;
             public double WallThicknessP10;
             public double WallThicknessMin;
             public double[] TriEps;
@@ -129,9 +130,10 @@ namespace TetNoWrapPrototype
                 }
             }
 
-            // Sample local wall thickness via MeshWallThickness(Methods.Ray) on up to 8,000 triangles
+            // Sample local wall thickness & outward gap via rays on up to 8,000 triangles
             var tree = new DMeshAABBTree3(mWork, true);
             var thicknesses = new List<double>();
+            var gaps = new List<double>();
             double hMin = double.PositiveInfinity;
             var triEps = new double[mWork.MaxTriangleID];
             Array.Fill(triEps, epsGlobal);
@@ -159,7 +161,8 @@ namespace TetNoWrapPrototype
                     hLocal = Math.Min(hLocal, 0.015 * tIn);
                 }
                 if (tOut > minRay) {
-                    hLocal = Math.Min(hLocal, 0.20 * tOut);
+                    gaps.Add(tOut);
+                    hLocal = Math.Min(hLocal, 0.15 * tOut);
                 }
                 if (!double.IsInfinity(hLocal))
                     triEps[tid] = Math.Clamp(Math.Min(epsGlobal, hLocal), epsFloor, epsGlobal);
@@ -170,13 +173,25 @@ namespace TetNoWrapPrototype
                 thicknesses.Sort();
                 p10 = thicknesses[(int)(0.10 * (thicknesses.Count - 1))];
             }
+            double gapP10 = res.DiagonalUnit;
+            if (gaps.Count > 0) {
+                gaps.Sort();
+                gapP10 = gaps[(int)(0.10 * (gaps.Count - 1))];
+            }
             res.WallThicknessP10 = p10;
             res.WallThicknessMin = double.IsInfinity(hMin) ? p10 : hMin;
 
-            // Safe reduction tolerance: respects both 0.8 * epsGlobal, analytical V/A cap, and 0.015 * p10 thin-wall cap
-            double epsReduce = Math.Min(0.8 * epsGlobal, Math.Min(globalVolAreaCap, 0.015 * p10));
+            // Safe reduction tolerance (global simplification): tight 0.015 * h_p10 & 0.02 * V/A keeps initial surface < 0.5% vol error.
+            double epsReduce = Math.Min(0.8 * epsGlobal, Math.Min(globalVolAreaCap, Math.Min(0.015 * p10, 0.15 * gapP10)));
             epsReduce = Math.Clamp(epsReduce, epsFloor, 0.8 * epsGlobal);
             res.EpsReduce = epsReduce;
+
+            // Local sliver-rescue envelope (ONLY used on < 6.5 deg slivers in Stage 6B Phase B and Stage 7!):
+            // Still 12.5x thinner than wall thickness (0.08 * p10) and 4x smaller than gaps (0.25 * gapP10),
+            // while large enough (atan(0.08) ~ 4.6 deg) to lift boundary slivers above 5-8 deg without bridging gaps!
+            double optVolCap = Math.Min(epsGlobal, 2.5 * globalVolAreaCap);
+            double epsOpt = Math.Min(0.8 * epsGlobal, Math.Min(optVolCap, Math.Min(0.08 * p10, 0.25 * gapP10)));
+            res.EpsOpt = Math.Clamp(Math.Max(epsReduce, epsOpt), epsFloor, 0.8 * epsGlobal);
 
             // Fill unsampled triEps with capped baseline
             for (int tid = 0; tid < triEps.Length; ++tid)

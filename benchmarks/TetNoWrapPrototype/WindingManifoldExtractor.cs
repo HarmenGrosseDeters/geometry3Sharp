@@ -24,13 +24,13 @@ namespace TetNoWrapPrototype
         }
 
         /// <summary>
-        /// Build an oriented copy of M_work (fixing globally inverted closed components via OrientationFlips)
-        /// and classify every alive tet in ambient mesh, then enforce an embedded closed 2-manifold boundary.
+        /// Stage 6A: Classify alive tets into Inside/Outside via OrientationFlips + ExactWindingCache,
+        /// enforce an embedded closed 2-manifold boundary via Jordan-cycle regularization, store the result
+        /// in mesh.IsInside, and sync mesh.TrackedFaceMask + VertexOnSurface to the exact solid boundary.
         /// </summary>
-        public static TetMesh3 Extract(
+        public static bool ClassifyAndMakeManifold(
             AmbientTetMesh mesh,
             DMesh3 mWork,
-            int scaleExponent,
             bool isOpenInput,
             out ExtractionStats stats,
             Func<bool> cancelF = null)
@@ -57,6 +57,12 @@ namespace TetNoWrapPrototype
             stats.UsedAbsWinding = useAbs;
 
             // 2. Classify alive tets by centroid winding number (never mark box-touching tets as Inside!)
+            // Exact theorem: for any simple surface (or any closed surface), every point strictly outside
+            // oriented.GetBounds() sees the surface inside one open hemisphere -> |W(c)| < 0.5!
+            AxisAlignedBox3d surfBox = oriented.GetBounds();
+            surfBox.Expand(1e-7);
+            bool canBoxSkip = !isOpenInput || !MeshRepairMetrics.HasSelfIntersections(oriented);
+
             int nTets = mesh.Tets.Count;
             var inside = new bool[nTets];
             var touchesBox = new bool[nTets];
@@ -68,8 +74,9 @@ namespace TetNoWrapPrototype
                     touchesBox[tid] = true;
                     continue;
                 }
-                if ((tid & 511) == 0 && cancelF != null && cancelF()) return null;
+                if ((tid & 511) == 0 && cancelF != null && cancelF()) return false;
                 Vector3d c = 0.25 * (mesh.Pos[t.a] + mesh.Pos[t.b] + mesh.Pos[t.c] + mesh.Pos[t.d]);
+                if (canBoxSkip && !surfBox.Contains(c)) continue;
                 bool isIn = useAbs ? winding.EvaluateAbsAbove(c, 0.5) : winding.EvaluateAbove(c, 0.5);
                 if (isIn) {
                     inside[tid] = true;
@@ -77,13 +84,32 @@ namespace TetNoWrapPrototype
                 }
             }
 
-            if (stats.InitialInsideTets == 0)
-                return new TetMesh3();
+            if (stats.InitialInsideTets == 0) {
+                for (int tid = 0; tid < nTets; ++tid) mesh.IsInside[tid] = false;
+                return false;
+            }
 
             // 3. Enforce closed 2-manifold boundary on 'inside' via Jordan-cycle star regularization
             make_manifold(mesh, inside, touchesBox, stats, cancelF);
 
-            // 4. Compact & rescale back to original coordinates via exact ExactPoint3.ScaleB
+            int finalIn = 0;
+            for (int tid = 0; tid < nTets; ++tid) {
+                bool isIn = mesh.Alive[tid] && inside[tid];
+                mesh.IsInside[tid] = isIn;
+                if (isIn) finalIn++;
+            }
+            stats.FinalInsideTets = finalIn;
+            if (finalIn == 0) return false;
+
+            mesh.SyncTrackedMasksFromInside();
+            return true;
+        }
+
+        /// <summary>
+        /// Compact all alive tets with mesh.IsInside[tid] == true into a standalone TetMesh3 rescaled via ExactPoint3.ScaleB.
+        /// </summary>
+        public static TetMesh3 BuildTetMeshFromInside(AmbientTetMesh mesh, int scaleExponent)
+        {
             var result = new TetMesh3();
             var vidMap = new Dictionary<int, int>();
             int MapVert(int v)
@@ -100,16 +126,16 @@ namespace TetNoWrapPrototype
                 return nv;
             }
 
+            int nTets = mesh.Tets.Count;
             for (int tid = 0; tid < nTets; ++tid) {
-                if (!mesh.Alive[tid] || !inside[tid]) continue;
-                stats.FinalInsideTets++;
+                if (!mesh.Alive[tid] || !mesh.IsInside[tid]) continue;
                 Index4i t = mesh.Tets[tid];
                 Index4i mapped = new Index4i(MapVert(t.a), MapVert(t.b), MapVert(t.c), MapVert(t.d));
                 result.Tets.Add(mapped);
                 Index4i nb = mesh.Neigh[tid];
                 for (int f = 0; f < 4; ++f) {
                     int n = nb[f];
-                    if (n < 0 || !mesh.Alive[n] || !inside[n]) {
+                    if (n < 0 || !mesh.Alive[n] || !mesh.IsInside[n]) {
                         result.BoundaryTriangles.Add(new Index3i(
                             mapped[Delaunay3.FacetIndices[f, 0]],
                             mapped[Delaunay3.FacetIndices[f, 1]],
@@ -118,6 +144,19 @@ namespace TetNoWrapPrototype
                 }
             }
             return result;
+        }
+
+        public static TetMesh3 Extract(
+            AmbientTetMesh mesh,
+            DMesh3 mWork,
+            int scaleExponent,
+            bool isOpenInput,
+            out ExtractionStats stats,
+            Func<bool> cancelF = null)
+        {
+            if (!ClassifyAndMakeManifold(mesh, mWork, isOpenInput, out stats, cancelF))
+                return new TetMesh3();
+            return BuildTetMeshFromInside(mesh, scaleExponent);
         }
 
         static double tet_vol(AmbientTetMesh mesh, int tid)
