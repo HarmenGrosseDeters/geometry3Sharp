@@ -87,7 +87,7 @@ namespace geometry3Sharp.Tests
             // #3873: behind a small hole the ray misses the surface, so the signed distance jumps from 0.1 to -0.1 inside a triangle of the
             // surface; no centre of a part met that spot, and the surface was certified with 0.05 although points of it are 0.2 off
             DMesh3 closed = Sphere(1.0, 60), surface = Sphere(1.1, 20), open = new DMesh3(closed);
-            int hole = closed.TriangleCount / 3;
+            const int hole = 7940;
             open.RemoveTriangle(hole);
             // a point of the surface where the ray of IsInside enters the ball and leaves it through the hole
             var back = new Ray3d(closed.GetTriCentroid(hole), -new Vector3d(0.331960519038825, 0.462531727525156, 0.822111072077288).Normalized);
@@ -95,6 +95,7 @@ namespace geometry3Sharp.Tests
             Vector3d p = back.PointAt(MeshQueries.TriangleIntersection(surface, hit, back).RayParameter);
             Assert.True(new DMeshAABBTree3(open, true).IsInside(p));
             Assert.False(new DMeshAABBTree3(closed, true).IsInside(p));
+            Assert.True(MeshOffset.band_deviation(open, new DMeshAABBTree3(open, true), surface, 0.1, 0.05, 6, parallel, out int _) <= 0.05);       // (what it said before)
 
             foreach (Similarity s in Similarity.All()) {
                 DMesh3 c = Invariance.Transformed(closed, s), o = Invariance.Transformed(open, s), f = Invariance.Transformed(surface, s);
