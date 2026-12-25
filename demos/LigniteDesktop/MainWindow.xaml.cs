@@ -43,6 +43,7 @@ namespace LigniteDesktop
         {
             Environment.CurrentDirectory = AppContext.BaseDirectory;
             InitializeComponent();
+            FitToScreen();
             Viewport.OnTerrainClicked += Viewport_OnTerrainClicked;
             Viewport.OnTerrainLeftDown += HandleTerrainLeftDown;
             Viewport.OnTerrainDrag += HandleTerrainDrag;
@@ -68,6 +69,17 @@ namespace LigniteDesktop
             bool mcpOk = _mcp.TryStart();
             if (McpStatusText != null)
                 McpStatusText.Text = mcpOk ? "MCP Server: http://127.0.0.1:5199/mcp" : "MCP Server: Port 5199 busy";
+        }
+
+        /// <summary>
+        /// The XAML size (1600 x 980 device independent units) is larger than many screens at 125 % scaling and above, which put the title bar out of reach.
+        /// The restore size is cut to the primary work area and the window starts maximized on whatever screen it opens on.
+        /// </summary>
+        void FitToScreen()
+        {
+            Rect work = SystemParameters.WorkArea;
+            (Width, Height) = WindowFit.Size(Width, Height, work.Width, work.Height);
+            WindowState = WindowState.Maximized;
         }
 
         async void MainWindow_Loaded(object sender, RoutedEventArgs e)

@@ -63,15 +63,21 @@
                     <Style TargetType="Slider">
                         <Setter Property="Margin" Value="0,0,0,6" />
                     </Style>
+                    <!-- long option texts wrap in the side panel instead of being cut off -->
+                    <DataTemplate x:Key="WrappingContent">
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                    </DataTemplate>
                     <Style TargetType="CheckBox">
                         <Setter Property="Margin" Value="0,3,0,3" />
                         <Setter Property="Foreground" Value="#E2E8F0" />
                         <Setter Property="FontSize" Value="13" />
+                        <Setter Property="ContentTemplate" Value="{StaticResource WrappingContent}" />
                     </Style>
                     <Style TargetType="RadioButton">
                         <Setter Property="Margin" Value="0,3,0,3" />
                         <Setter Property="Foreground" Value="#E2E8F0" />
                         <Setter Property="FontSize" Value="13" />
+                        <Setter Property="ContentTemplate" Value="{StaticResource WrappingContent}" />
                     </Style>
                     <Style TargetType="Expander">
                         <Setter Property="Margin" Value="0,0,0,8" />
