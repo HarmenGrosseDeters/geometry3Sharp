@@ -372,13 +372,31 @@ namespace g3
 			if ( ! this.GetBounds().Intersects( o.GetBounds() ) )
 				return false;
 
-			foreach ( Segment2d seg in SegmentItr() ) {
-				foreach ( Segment2d oseg in o.SegmentItr() ) {
-                    if ( seg.Intersects(oseg) )
+			// on the corners themselves, with the exact predicate: a shared corner or a corner on an edge is not lost in
+			// the rounded centre and direction of a Segment2d
+			for (int i = 0, N = vertices.Count; i < N; ++i) {
+				Vector2d a = vertices[i], b = vertices[(i + 1) % N];
+				for (int j = 0, M = o.vertices.Count; j < M; ++j) {
+					if (edges_meet(a, b, o.vertices[j], o.vertices[(j + 1) % M]))
 						return true;
 				}
 			}
 			return false;
+		}
+
+		// do the closed segments ab and cd have a point in common
+		static bool edges_meet(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
+		{
+			// (separate boxes: nothing to decide)
+			if (Math.Max(a.x, b.x) < Math.Min(c.x, d.x) || Math.Max(c.x, d.x) < Math.Min(a.x, b.x)
+				|| Math.Max(a.y, b.y) < Math.Min(c.y, d.y) || Math.Max(c.y, d.y) < Math.Min(a.y, b.y))
+				return false;
+			int sc = ExactPredicates.Orient2d(a, b, c), sd = ExactPredicates.Orient2d(a, b, d);
+			if (sc * sd > 0)
+				return false;
+			int sa = ExactPredicates.Orient2d(c, d, a), sb = ExactPredicates.Orient2d(c, d, b);
+			// (all four on one line, with boxes that meet: they overlap)
+			return sa * sb <= 0;
 		}
 
         /// <summary>
@@ -439,6 +457,15 @@ namespace g3
 		public Vector2d GetNormal(int iSeg, double segT)
 		{
 			Segment2d seg = new Segment2d(vertices[iSeg], vertices[(iSeg + 1) % vertices.Count]);
+			// an edge of no length (a repeated point) has no normal of its own: that of the next edge with a length
+			if (seg.Extent == 0) {
+				for (int k = 1; k < vertices.Count; ++k) {
+					Vector2d a = vertices[(iSeg + k) % vertices.Count], d = vertices[(iSeg + k + 1) % vertices.Count] - a;
+					if (d != Vector2d.Zero)
+						return d.Normalized.Perp;
+				}
+				return Vector2d.Zero;
+			}
 			double t = ( (segT / seg.Extent) + 1.0) / 2.0;
 
 			Vector2d n0 = GetNormal(iSeg);
@@ -467,7 +494,8 @@ namespace g3
 				if ( d < dist ) {
 					dist = d;
 					iNearSeg = vi;
-					fNearSegT = t;
+					// (the position of the nearest point: PointAt(iNearSeg, fNearSegT) is at this distance)
+					fNearSegT = MathUtil.Clamp(t, -seg.Extent, seg.Extent);
 				}
 			}
 			return dist;
@@ -579,13 +607,15 @@ namespace g3
                 Vector2d v = vertices[k], next = nexts[k], prev = prevs[k];
                 Vector2d dn = (next - v).Normalized;
                 Vector2d dp = (prev - v).Normalized;
-                Line2d ln = new Line2d(v + dist * dn.Perp, dn);
-                Line2d lp = new Line2d(v - dist * dp.Perp, dp);
+                // (the two lines relative to the corner: in map coordinates their intersection loses the small offset)
+                Line2d ln = new Line2d(dist * dn.Perp, dn);
+                Line2d lp = new Line2d(-dist * dp.Perp, dp);
 
-                newv[k] = ln.IntersectionPoint(ref lp);
-                if (newv[k] == Vector2d.MaxValue) {
-                    newv[k] = v + dist * face_avg_normal(prev, v, next);
+                Vector2d offset = ln.IntersectionPoint(ref lp);
+                if (offset == Vector2d.MaxValue) {
+                    offset = dist * face_avg_normal(prev, v, next);
                 }
+                newv[k] = v + offset;
             }
             for (int k = 0; k < vertices.Count; ++k)
                 vertices[k] = newv[k];
@@ -645,6 +675,11 @@ namespace g3
 
 
 
+		/// <summary>
+		/// Removes vertices closer than clusterTol to the one kept before, then those that Douglas-Peucker finds within
+		/// lineDeviationTol of the line. With bSimplifyStraightLines = false the points of a straight stretch (on the
+		/// segment between the points before and after) are kept, the second step removes only the others
+		/// </summary>
 		public void Simplify( double clusterTol = 0.0001,
 		                      double lineDeviationTol = 0.01,
 							  bool bSimplifyStraightLines = true )
@@ -711,6 +746,9 @@ namespace g3
                 nv += 2;
             }
 
+			if (bSimplifyStraightLines == false)
+				PolySimplification2.keep_straight_points(vt, k - 1, mk, true);
+
 			// copy marked vertices back to this polygon
 			vertices = new List<Vector2d>();
 			for (i = 0; i < k-1; ++i) {   // last vtx is copy of first, and definitely marked
@@ -730,28 +768,36 @@ namespace g3
             if (IsClockwise)
                 throw new Exception("must be ccw?");
 
+            // A repeated point, or an edge shorter than 1e-9 of the polygon's size, is one corner (the first of the two
+            // points): skipping both of its ends cut the corner off. Relative, so the same at every scale
+            AxisAlignedBox2d box = GetBounds();
+            double same = 1e-9 * Math.Max(box.Width, box.Height);
+            List<Vector2d> corners = new List<Vector2d>(vertices.Count);
+            foreach (Vector2d v in vertices) {
+                if (corners.Count == 0 || corners[corners.Count - 1].Distance(v) > same)
+                    corners.Add(v);
+            }
+            while (corners.Count > 1 && corners[corners.Count - 1].Distance(corners[0]) <= same)
+                corners.RemoveAt(corners.Count - 1);
+            if (corners.Count < 3)
+                return;
+
             List<Vector2d> NewV = new List<Vector2d>();
-            int N = Vertices.Count;
+            int N = corners.Count;
 
             int iCur = 0;
             do {
-                Vector2d center = Vertices[iCur];
+                Vector2d center = corners[iCur];
 
                 int iPrev = (iCur == 0) ? N - 1 : iCur - 1;
-                Vector2d prev = Vertices[iPrev];
+                Vector2d prev = corners[iPrev];
                 int iNext = (iCur + 1) % N;
-                Vector2d next = Vertices[iNext];
+                Vector2d next = corners[iNext];
 
                 Vector2d cp = prev - center;
-                double cpdist = cp.Normalize();
+                double cpdist = cp.Normalize(0);
                 Vector2d cn = next - center;
-                double cndist = cn.Normalize();
-
-                // if degenerate, skip this vert
-                if (cpdist < MathUtil.ZeroTolerancef || cndist < MathUtil.ZeroTolerancef) {
-                    iCur = iNext;
-                    continue;
-                }
+                double cndist = cn.Normalize(0);
 
                 double angle = Vector2d.AngleD(cp, cn);
                 // Perp = (y,-x): for the counter-clockwise polygons required here, a convex (left) turn
