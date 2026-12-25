@@ -633,4 +633,4 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `OBJWriter` and `StandardMeshWriter` via `MeshIOUtil.CheckFinite` (#3926): check separate `WriteMesh.UVs` layers for non-finite coordinates when writing OBJ, refusing with `IOCode.WriterError` before writing.
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
-
+- `ContourLoftStack` (fork-only; #3930): lengths, areas and size functions of `CapMesher` and `SaddleMesher` are in input units (they acted in an internal scaled frame). A hole lying inside the other under a branching group passes its intermediate plane where the direct band would cross the surface (`SelfIntersecting` before). `LoweredSaddle` leaves a hole that goes on one to one as a band.

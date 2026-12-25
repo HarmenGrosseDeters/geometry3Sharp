@@ -53,9 +53,16 @@ namespace g3
 
         readonly bool roofs;            // LoweredSaddle for this run (the caller runs again without it when the roofs make a run fail)
 
-        public ContourLoftStackRun(ContourLoftStack options, IList<IList<IList<Vector3d>>> input, CancellationToken ct, bool roofs = false)
+        // send the holes through their parents' intermediate plane also where one lies inside the other (the caller does, when
+        // the direct bands make a run fail)
+        readonly bool holesThroughPlane;
+        /// <summary> a hole group went by its parents' intermediate plane: a run with holesThroughPlane can differ </summary>
+        public bool HoleSkippedPlane { get; private set; }
+
+        public ContourLoftStackRun(ContourLoftStack options, IList<IList<IList<Vector3d>>> input, CancellationToken ct,
+            bool roofs = false, bool holesThroughPlane = false)
         {
-            o = options; this.input = input; this.ct = ct; this.roofs = roofs;
+            o = options; this.input = input; this.ct = ct; this.roofs = roofs; this.holesThroughPlane = holesThroughPlane;
         }
 
         ContourLoftStackResult Failed(ContourLoftStackStatus s, string why) =>
@@ -521,15 +528,22 @@ namespace g3
                 plans.Add(plan);
                 foreach (int c in lower.Concat(upper)) planOf[c] = plan;
             }
+            bool parentUsesInter(List<int> members) => members.Any(c => contours[c].Parent >= 0 && planOf.TryGetValue(contours[c].Parent, out var p) && p.UsesInter);
+            // a branching hole group under such a parent, whose holes lie inside each other, has no plane of its own
+            for (int i = 0; i < plans.Count; ++i) {
+                if (plans[i].UsesInter || !parentUsesInter(plans[i].Lower.Concat(plans[i].Upper).ToList())) continue;
+                if (holesThroughPlane) plans[i] = Prepare(s, ov, plans[i].Lower, plans[i].Upper, true);
+                else HoleSkippedPlane = true;
+            }
             // a hole group whose parent group has an intermediate plane passes it too (its wall must not run through the pieces)
             foreach (var (lower, upper) in deferred) {
-                int pa = contours[lower[0]].Parent, pb = contours[upper[0]].Parent;
-                bool inter = (pa >= 0 && planOf.TryGetValue(pa, out var qa) && qa.UsesInter) || (pb >= 0 && planOf.TryGetValue(pb, out var qb) && qb.UsesInter);
-                if (!inter) {
+                if (!parentUsesInter(lower.Concat(upper).ToList())) {
                     Band(contours[lower[0]].P3, contours[lower[0]].Ids, contours[upper[0]].P3, contours[upper[0]].Ids, contours[lower[0]].Depth);
                     continue;
                 }
-                plans.Add(Prepare(s, ov, lower, upper));
+                var plan = Prepare(s, ov, lower, upper, holesThroughPlane);
+                if (!plan.UsesInter) HoleSkippedPlane = true;
+                plans.Add(plan);
             }
             // the intermediate contours of all groups of the slab: the bridges keep clear of every one of them
             var interEdges = new List<Loop>();
@@ -537,7 +551,7 @@ namespace g3
             foreach (var plan in plans) Assemble(s, plan, interEdges);
         }
 
-        Plan Prepare(int s, Overlay ov, List<int> lower, List<int> upper)
+        Plan Prepare(int s, Overlay ov, List<int> lower, List<int> upper, bool throughPlane = false)
         {
             var mesh = ov.Mesh;
             var lowerSet = new HashSet<int>(lower); var upperSet = new HashSet<int>(upper);
@@ -581,7 +595,8 @@ namespace g3
             // does every piece equal its lower contour (merge of contained contours) or its upper contour (branch into contained ones)?
             var plan = new Plan {
                 Lower = lower, Upper = upper, Lobes = lobes, Depth = contours[lower[0]].Depth,
-                BottomOnly = lobes.All(l => SameLoop(ov, l, contours[l.Lower])), TopOnly = lobes.All(l => SameLoop(ov, l, contours[l.Upper]))
+                BottomOnly = !throughPlane && lobes.All(l => SameLoop(ov, l, contours[l.Lower])),
+                TopOnly = !throughPlane && lobes.All(l => SameLoop(ov, l, contours[l.Upper]))
             };
             if (plan.UsesInter) {
                 // general: intermediate contours at the fraction of the slab
@@ -603,18 +618,20 @@ namespace g3
         void Assemble(int s, Plan plan, List<Loop> interEdges)
         {
             var lobes = plan.Lobes; int depth = plan.Depth;
+            // the lowered saddle is for groups that branch or merge: a hole that goes on one to one keeps its band
+            bool mayRoof = roofs && plan.Lower.Count + plan.Upper.Count > 2;
             if (!plan.UsesInter) {
                 // the pieces are the contours of one side themselves: no intermediate plane
                 if (plan.BottomOnly) {
                     foreach (int d in plan.Upper) {
-                        if (roofs && TryRoof(s, d, lobes.Where(l => l.Upper == d).Select(l => l.Lower).ToList(), false, plan.Depth)) continue;
+                        if (mayRoof && TryRoof(s, d, lobes.Where(l => l.Upper == d).Select(l => l.Lower).ToList(), false, plan.Depth)) continue;
                         var set = lobes.Where(l => l.Upper == d).Select(l => AsLoop(contours[l.Lower])).ToList();
                         Loop comp = Compose(set, contours[d].P2, SliceEdges(s), s, "merge");
                         Band(comp.P3, comp.Ids, contours[d].P3, contours[d].Ids, depth);
                     }
                 } else {
                     foreach (int c in plan.Lower) {
-                        if (roofs && TryRoof(s, c, lobes.Where(l => l.Lower == c).Select(l => l.Upper).ToList(), true, plan.Depth)) continue;
+                        if (mayRoof && TryRoof(s, c, lobes.Where(l => l.Lower == c).Select(l => l.Upper).ToList(), true, plan.Depth)) continue;
                         var set = lobes.Where(l => l.Lower == c).Select(l => AsLoop(contours[l.Upper])).ToList();
                         Loop comp = Compose(set, contours[c].P2, SliceEdges(s + 1), s + 1, "branch");
                         Band(contours[c].P3, contours[c].Ids, comp.P3, comp.Ids, depth);
@@ -746,7 +763,7 @@ namespace g3
             }
             ConstrainedTriangulation2Result res;
             try {
-                res = (o.SaddleMesher ?? new QualityMesh2()).Compute(inp, ct);
+                res = (InFrame(o.SaddleMesher, 0.5 * (sliceHeight[s] + sliceHeight[s + 1])) ?? new QualityMesh2()).Compute(inp, ct);
             } catch (ArgumentException) {
                 return false;
             }
@@ -987,6 +1004,34 @@ namespace g3
             return !Touch(p, q, a, b);
         }
 
+        // ---------------------------------------------------------------- the callers' meshers
+
+        // Caps and roofs are meshed in the internal frame (input scaled by 2^-e, turned and centred), the lengths, areas and
+        // the size function of the caller's mesher are in input units: a copy with them in the internal frame. The size
+        // function gets the two input coordinates besides the main axis of the stacking direction, as ContourLoft gives them.
+        QualityMesh2 InFrame(QualityMesh2 mesher, double height)
+        {
+            if (mesher == null) return null;
+            QualityMesh2 m = mesher.Copy();
+            if (m.MaxArea != null) m.MaxArea = ExactPoint3.ScaleB(m.MaxArea.Value, -2 * e);
+            int? places = m.OutputDecimalPlaces;
+            if (places >= 0 && places <= 15 && (m.SnapTolerance == 0 || m.SnapTolerance == Math.Pow(10, -places.Value))) {
+                m.SnapTolerance = Math.Pow(10, -places.Value);     // the same grid, as a tolerance that can be scaled
+                m.OutputDecimalPlaces = null;
+            }
+            m.SnapTolerance = ExactPoint3.ScaleB(m.SnapTolerance, -e);
+            m.WedgeTolerance = ExactPoint3.ScaleB(m.WedgeTolerance, -e);
+            Func<double, double, double> size = m.SizeFunction;
+            if (size != null) {
+                int axis = Math.Abs(fn.x) >= Math.Abs(fn.y) && Math.Abs(fn.x) >= Math.Abs(fn.z) ? 0 : Math.Abs(fn.y) >= Math.Abs(fn.z) ? 1 : 2;
+                m.SizeFunction = (x, y) => {
+                    Vector3d p = Lift(new Vector2d(x, y), height);
+                    return ExactPoint3.ScaleB(size(p[(axis + 1) % 3], p[(axis + 2) % 3]), -e);
+                };
+            }
+            return m;
+        }
+
         // ---------------------------------------------------------------- terminal contours and caps
 
         void MarkEnds()
@@ -1048,7 +1093,7 @@ namespace g3
             }
             ConstrainedTriangulation2Result res;
             try {
-                res = (o.CapMesher ?? new QualityMesh2 { MinAngle = 0 }).Compute(inp, ct);
+                res = (InFrame(o.CapMesher, sliceHeight[root.Slice]) ?? new QualityMesh2 { MinAngle = 0 }).Compute(inp, ct);
             } catch (ArgumentException ex) {
                 throw Fail(ContourLoftStackStatus.CapFailed, "the cap mesher rejected a contour: " + ex.Message);
             }
