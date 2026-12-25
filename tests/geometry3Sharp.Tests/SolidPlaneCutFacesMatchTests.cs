@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using g3;
 using gs;
@@ -229,6 +230,105 @@ namespace geometry3Sharp.Tests
             Assert.True(part.FillHoles(0));
             part.LoopFillTriangles[0] = part.LoopFillTriangles[0].Skip(1).ToArray();
             Assert.False(Side(box, -normal).FillHolesLike(part, 0));
+        }
+
+        // three corners within the rounding of the plane, in a thin triangle of a wall: moved onto the plane they are in one line, so they stay where they are
+        [Fact]
+        public void AcrossAnAxis_CornersThatWouldFoldAWallStay()
+        {
+            Vector3d center = new Vector3d(3e5, 4e5, 5e5), origin = new Vector3d(3e5, 4e5, 500000.01);
+            var mesh = new DMesh3();
+            foreach (double y in new[] { -1.0, 1.0 })
+                foreach (var (x, z) in new[] { (-1, -1), (1, -1), (1, 1), (-1, 1) })
+                    mesh.AppendVertex(center + new Vector3d(x, y, z));
+            foreach (var (x, z) in new[] { (-0.37274, -1.6974e-9), (0.87941, 9.2584e-10), (0.4734, 3.9703e-10) })
+                mesh.AppendVertex(new Vector3d(center.x + x, center.y - 1, origin.z + z));
+            foreach (Index3i t in new[] {
+                new Index3i(8, 9, 10), new Index3i(0, 1, 9), new Index3i(0, 9, 8), new Index3i(1, 2, 9), new Index3i(9, 2, 10), new Index3i(10, 2, 3), new Index3i(10, 3, 8), new Index3i(8, 3, 0),
+                new Index3i(4, 6, 5), new Index3i(4, 7, 6), new Index3i(0, 4, 5), new Index3i(0, 5, 1), new Index3i(1, 5, 6), new Index3i(1, 6, 2),
+                new Index3i(2, 6, 7), new Index3i(2, 7, 3), new Index3i(3, 7, 4), new Index3i(3, 4, 0) })
+                mesh.AppendTriangle(t);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh));
+            SolidPlaneCut cut = Cut(mesh, origin, Vector3d.AxisZ);
+            Assert.False(cut.IsExact);
+            // (that triangle counts as in the plane, so each half has it, and a cut face on another side of it)
+            Assert.False(cut.CutFacesMatch);
+            foreach (DMesh3 half in new[] { cut.Kept, cut.Removed }) {
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(half));
+                Assert.Contains(mesh.GetVertex(10), half.Vertices());
+            }
+        }
+
+        // the middle of a cap is moved into the plane only where its loop is there: not where the loop goes around a part that was not cut
+        [Fact]
+        public void PlainCut_ALoopOutsideThePlaneKeepsTheMiddleOfItsCap()
+        {
+            DMesh3 box = Box(2, 2, 2, Vector3d.Zero, 30);
+            MeshTransforms.Translate(box, -box.CachedBounds.Center);
+            var cut = new MeshPlaneCut(box, new Vector3d(0.6, 0, 0), Vector3d.AxisX) { CutFaceSet = new MeshFaceSelection(box) };
+            cut.CutFaceSet.Select(box.TriangleIndices().Where(t => box.GetTriCentroid(t).x < 0.1));
+            Assert.True(cut.Cut());
+            Assert.Contains(cut.CutLoops, l => l.Vertices.Max(v => box.GetVertex(v).x) > 0.7);
+            var before = new HashSet<int>(box.VertexIndices());
+            cut.FillHoles(0);
+            AssertMiddles(cut, before);
+
+            // nor where the mesh was moved before the fill
+            box = Box(2, 2, 2, Vector3d.Zero, 0);
+            cut = new MeshPlaneCut(box, new Vector3d(0, 0, 0.3), Vector3d.AxisZ);
+            Assert.True(cut.Cut());
+            MeshTransforms.Translate(box, new Vector3d(0, 0, 10));
+            before = new HashSet<int>(box.VertexIndices());
+            Assert.True(cut.FillHoles(0));
+            AssertMiddles(cut, before);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(box));
+        }
+
+        // each new vertex is the mean of its loop
+        static void AssertMiddles(MeshPlaneCut cut, HashSet<int> before)
+        {
+            Vector3d[] added = cut.Mesh.VertexIndices().Where(v => !before.Contains(v)).Select(cut.Mesh.GetVertex).ToArray();
+            Assert.NotEmpty(added);
+            Assert.All(added, m => Assert.Contains(cut.CutLoops, l => {
+                Vector3d sum = Vector3d.Zero;
+                foreach (int v in l.Vertices)
+                    sum += cut.Mesh.GetVertex(v);
+                return (sum / l.VertexCount).EpsilonEqual(m, 1e-12);
+            }));
+        }
+
+        // a closed piece of two triangles is clipped at the plane: its new corners keep the coordinate that both ends share, and have that of the plane
+        [Fact]
+        public void PlainCut_TwoTrianglePiece_NewCornersAreExact()
+        {
+            for (int i = 1; i < 50; ++i) {
+                double x = 0.0371 * i, y = 0.1 + 0.013 * i;
+                var mesh = new DMesh3();
+                mesh.AppendVertex(new Vector3d(-0.3, y, 0.2));
+                mesh.AppendVertex(new Vector3d(2.1, y, 0.9));
+                mesh.AppendVertex(new Vector3d(-0.7, y, 1.3));
+                mesh.AppendTriangle(0, 1, 2);
+                mesh.AppendTriangle(0, 2, 1);
+                var cut = new MeshPlaneCut(mesh, new Vector3d(x, 0, 0), Vector3d.AxisX);
+                Assert.True(cut.Cut());
+                Assert.Equal(2, mesh.Vertices().Count(v => v.x == x));
+                Assert.All(mesh.Vertices(), v => Assert.Equal(y, v.y));
+            }
+        }
+
+        // coordinates near their rounding: the short edges of the cut collapse another way in the second half, so the cut face of the first does not fit. The
+        // second half gets its own then, and CutFacesMatch says so
+        [Fact]
+        public void ACutFaceThatDoesNotFit_TheSecondHalfGetsItsOwn()
+        {
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 6, NoSharedVertices = false }.Generate().MakeDMesh();
+            MeshTransforms.Translate(sphere, new Vector3d(-26430548.57683859, 42410482.32298833, 39786067.460564));
+            SolidPlaneCut cut = Cut(sphere, new Vector3d(-26430549.24016241, 42410481.659664996, 39786067.80697355), new Vector3d(0.5475030629175344, 0.7815665547810343, -0.2989884889818049));
+            Assert.False(cut.IsExact);
+            Assert.False(cut.CutFacesMatch);
+            Assert.Equal(SolidPlaneCut.HalfKind.Solid, cut.KeptKind);
+            Assert.Equal(SolidPlaneCut.HalfKind.Solid, cut.RemovedKind);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Removed));
         }
     }
 }

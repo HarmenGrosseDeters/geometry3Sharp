@@ -102,8 +102,11 @@ namespace g3
 		/// <summary> on a plane across an axis, vertices of Mesh that count as on the plane are moved onto it (by the rounding of their distance) </summary>
 		internal bool SnapVerticesOnPlane = false;
 
-		// the vertices that FillHoles() added in the middle of a fan
-		HashSet<int> fan_centers = new HashSet<int>();
+		/// <summary> (after Cut) SnapVerticesOnPlane changed a vertex </summary>
+		internal bool SnappedVertices { get; private set; }
+
+		// from Cut(): a vertex whose signed distance is below it counts as on the plane
+		double on_plane_tol = 0;
 
 		// from Cut() for CutDefects: the vertices on the plane, and those that the collapse of short edges kept
 		Func<int, bool> on_plane;
@@ -178,6 +181,7 @@ namespace g3
 				double maxAbs = Math.Max(bounds.Min.MaxAbs, Math.Max(bounds.Max.MaxAbs, PlaneOrigin.MaxAbs));
 				zeroTol = 16 * MathUtil.Epsilon * maxAbs;
 			}
+			on_plane_tol = zeroTol;
 
 			// compute signs; a vertex within zeroTol of the plane gets sign 0 exactly, so that the on-plane test below
 			// and the removal of the positive side (sign > 0) agree (a vertex with a positive noise sign was removed with
@@ -194,10 +198,12 @@ namespace g3
 			});
 
 			int axis = plane_axis();
+			SnappedVertices = false;
 			if (SnapVerticesOnPlane && axis >= 0) {
 				foreach (int vid in Mesh.VertexIndices()) {
 					if (signs[vid] == 0) {
 						Vector3d v = Mesh.GetVertex(vid);
+						SnappedVertices |= v[axis] != PlaneOrigin[axis];
 						v[axis] = PlaneOrigin[axis];
 						Mesh.SetVertex(vid, v);
 					}
@@ -564,7 +570,6 @@ namespace g3
 			}
 
 			// in loop order, so that the fans before the first planar fill are as they always were
-			fan_centers.Clear();
 			int axis = plane_axis();
 			LoopFillTriangles = new List<int[]>(n);
 			for ( int i = 0; i < n; ++i ) {
@@ -585,13 +590,10 @@ namespace g3
 				SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, CutLoops[i]);
 				int gid = (constantGroupID >= 0) ? constantGroupID : Mesh.AllocateTriangleGroup();
 				if ( filler.Fill(gid) ) {
-					if ( filler.NewVertex != DMesh3.InvalidID ) {
-						fan_centers.Add(filler.NewVertex);
-						if ( axis >= 0 ) {
-							Vector3d center = Mesh.GetVertex(filler.NewVertex);
-							center[axis] = PlaneOrigin[axis];
-							Mesh.SetVertex(filler.NewVertex, center);
-						}
+					if ( filler.NewVertex != DMesh3.InvalidID && axis >= 0 && is_on_plane(CutLoops[i]) ) {
+						Vector3d center = Mesh.GetVertex(filler.NewVertex);
+						center[axis] = PlaneOrigin[axis];
+						Mesh.SetVertex(filler.NewVertex, center);
 					}
 					LoopFillTriangles.Add(filler.NewTriangles);
 				} else {
@@ -607,6 +609,17 @@ namespace g3
 		} // FillHoles
 
 
+		// all corners of the loop are on the plane as Cut() decides it. Not so where the loop goes around a part that was not cut (CutFaceSet), or where the
+		// mesh was moved after Cut()
+		bool is_on_plane(EdgeLoop loop)
+		{
+			foreach (int vid in loop.Vertices)
+				if (!(Math.Abs((Mesh.GetVertex(vid) - PlaneOrigin).Dot(PlaneNormal)) < on_plane_tol))
+					return false;
+			return true;
+		}
+
+
 		/// <summary>
 		/// Fill the loops with the caps of other, reversed, so that the two cut faces are the same triangles with the same corners bit for bit. other is the cut,
 		/// filled by FillHoles(), of a copy of the same mesh (with the same ids) with the same plane from the other side. The ids of both cuts agree but for
@@ -615,7 +628,10 @@ namespace g3
 		/// </summary>
 		internal bool FillHolesLike(MeshPlaneCut other, int constantGroupID)
 		{
-			fan_centers.Clear();
+			// (a cap has the corners of its loops, and only a fan one more, in the middle)
+			var corners = new HashSet<int>();
+			foreach (EdgeLoop loop in other.CutLoops)
+				corners.UnionWith(loop.Vertices);
 			var added = new List<int>();
 			var centers = new Dictionary<int, int>();
 			foreach (int[] tids in other.LoopFillTriangles) {
@@ -623,12 +639,10 @@ namespace g3
 					Index3i t = other.Mesh.GetTriangle(tid);
 					for (int j = 0; j < 3; ++j) {
 						Vector3d v = other.Mesh.GetVertex(t[j]);
-						if (other.fan_centers.Contains(t[j])) {
+						if (!corners.Contains(t[j])) {
 							int center;
-							if (!centers.TryGetValue(t[j], out center)) {
+							if (!centers.TryGetValue(t[j], out center))
 								centers.Add(t[j], center = Mesh.AppendVertex(v));
-								fan_centers.Add(center);
-							}
 							t[j] = center;
 						} else if (!Mesh.IsVertex(t[j]) || !Mesh.GetVertex(t[j]).Equals(v))
 							return false;
