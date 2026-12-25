@@ -135,6 +135,9 @@ namespace g3
                 }
             }
 
+            // the neighbours of all active triangles in one array: the search below jumps from triangle to triangle, and on large meshes looking each one up in the mesh took most of its time
+            int[] nbrs = Mesh.neighbour_tris_of(active, 0);
+
             // temporary buffers
             List<int> queue = new List<int>(NT / 10);
             List<int> cur_comp = new List<int>(NT / 10);
@@ -161,9 +164,8 @@ namespace g3
                     active[cur_t] = 2;   // tri has been processed
                     cur_comp.Add(cur_t);
 
-                    Index3i nbrs = Mesh.GetTriNeighbourTris(cur_t);
                     for ( int j = 0; j < 3; ++j ) {
-                        int nbr_t = nbrs[j];
+                        int nbr_t = nbrs[3 * cur_t + j];
                         if ( nbr_t != DMesh3.InvalidID && active[nbr_t] == 0 ) {
                             queue.Add(nbr_t);
                             active[nbr_t] = 1;           // in queue

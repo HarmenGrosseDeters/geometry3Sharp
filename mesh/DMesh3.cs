@@ -649,6 +649,19 @@ namespace g3
             } else
                 return InvalidTriangle;
         }
+        /// <summary> GetTriNeighbourTris(t) for all triangles t with which[t] == value (valid ids) at 3t, 3t+1, 3t+2; the entries of the others mean nothing </summary>
+        internal int[] neighbour_tris_of(byte[] which, byte value)
+        {
+            int[] nbrs = triangle_edges.ToArray();
+            for (int t = 0; t < which.Length; ++t) {
+                if (which[t] != value) continue;
+                for (int i = 3 * t; i < 3 * t + 3; ++i) {
+                    int ei = 4 * nbrs[i], first = edges[ei + 2];
+                    nbrs[i] = first == t ? edges[ei + 3] : first;
+                }
+            }
+            return nbrs;
+        }
         public IEnumerable<int> TriTrianglesItr(int tID) {
             if (triangles_refcount.isValid(tID)) {
                 int tei = 3 * tID;
