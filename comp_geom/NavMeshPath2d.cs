@@ -23,7 +23,7 @@ namespace g3
     {
         public NavPathStatus Status { get; }
         public bool Ok => Status == NavPathStatus.Success;
-        /// <summary> The shortest path inside <see cref="Corridor"/>: the start, the corners (vertices of the mesh) and the end; no corner lies on the straight segment between its neighbours. </summary>
+        /// <summary> The shortest path inside <see cref="Corridor"/>: the start, the corners (vertices of the mesh) and the end (at least two points: the same point twice if start and end are equal); no corner lies on the straight segment between its neighbours. </summary>
         public IReadOnlyList<Vector2d> Path { get; }
         /// <summary> The triangles of the corridor, from the start's triangle to the end's. </summary>
         public IReadOnlyList<int> Corridor { get; }
@@ -246,6 +246,8 @@ namespace g3
                     clean.RemoveAt(clean.Count - 1);
                 clean.Add(p);
             }
+            // (a path from a point to itself has a start and an end too)
+            if (clean.Count == 1) clean.Add(to);
             return new NavPathResult(NavPathStatus.Success, clean, corridor);
         }
 
