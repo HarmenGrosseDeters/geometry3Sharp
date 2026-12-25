@@ -65,6 +65,8 @@ namespace gs
         public Vector3d PlaneNormal;
         /// <summary> also compute Removed (default true). If one half fails, both are null. false: crossing shells on the removed side alone are not noticed </summary>
         public bool ComputeRemoved = true;
+        /// <summary> if Mesh has no triangle groups, give them to the halves: 1 (CutGroupID) on the cut faces, 0 elsewhere (default false: the halves have none either). No effect on a mesh with groups </summary>
+        public bool TagCutFaces = false;
 
         // Outputs
         /// <summary> the half on the side the normal points away from (compact, may be empty), or null </summary>
@@ -77,7 +79,7 @@ namespace gs
         public HalfKind RemovedKind { get; private set; }
         /// <summary> the halves come from the exact boolean (both, so that they add up also where it merged shells; false where one is empty and the other did not need it, nor a shell inside another that faces the same way) </summary>
         public bool IsExact { get; private set; }
-        /// <summary> the triangle group of the cut faces in both halves, if Mesh has triangle groups (else -1): one that Mesh does not use. The other triangles keep theirs </summary>
+        /// <summary> the triangle group of the cut faces in both halves, if Mesh has triangle groups or TagCutFaces is set (else -1, and the cut faces are not marked): one that Mesh does not use. The other triangles keep theirs </summary>
         public int CutGroupID { get; private set; }
         /// <summary> the outcome </summary>
         public CutStatus Status { get; private set; }
@@ -188,6 +190,8 @@ namespace gs
             }
             if (Mesh.HasTriangleGroups)
                 CutGroupID = unused_group();
+            else if (TagCutFaces)
+                CutGroupID = 1;
 
             if (!set_origin(n, bounds))
                 return fail(CutStatus.InvalidInput, "the plane origin is too far from the mesh to place the plane: give a point of the plane near the mesh");
@@ -338,6 +342,8 @@ namespace gs
             var cut = new MeshPlaneCut(mesh, origin, n);
             try {
                 cut.Cut();
+                if (CutGroupID >= 0)
+                    mesh.EnableTriangleGroups(0);
             } catch (Exception) {      // (an edge that cannot be split)
                 return null;
             }
