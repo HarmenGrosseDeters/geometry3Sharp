@@ -618,6 +618,8 @@ def bisect_diagnosis(mid, csg_text, work, args, scad_cwd, scad_env, sanitize_roo
     tree = []
     extract_leaf_calls_from_csg(csg_text, tree)
     budget = [60]
+    if os.environ.get("G3_SNAP_BISECT"):
+        os.environ["G3_SNAP"] = os.environ["G3_SNAP_BISECT"]
 
     def judge(node, to_source):
         budget[0] -= 1
