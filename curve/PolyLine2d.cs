@@ -200,7 +200,7 @@ namespace g3
                 vi++;
                 next_len = vertices[vi].Distance(vertices[vi + 1]);
             }
-            if (vi == NV-2 && (next_len == 0 || (accum_len+next_len) <= dist))
+            if (vi == NV-2 && (accum_len+next_len) <= dist)
                 return false;
             double t = (dist - accum_len) / next_len;
             Vector2d pt = t == 0 ? vertices[vi] : Segment(vi).PointBetween(t);
@@ -225,7 +225,7 @@ namespace g3
                 vi--;
                 next_len = vertices[vi].Distance(vertices[vi-1]);
             }
-            if (vi == 1 && (next_len == 0 || (accum_len + next_len) <= dist))
+            if (vi == 1 && (accum_len + next_len) <= dist)
                 return false;
             double t = (dist - accum_len) / next_len;
             Vector2d pt = t == 0 ? vertices[vi] : Segment(vi-1).PointBetween(1-t);

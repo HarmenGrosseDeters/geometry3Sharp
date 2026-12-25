@@ -19,6 +19,13 @@ namespace geometry3Sharp.Tests
         static PolyLine2d Line(params double[] xy) => new PolyLine2d(Poly(xy).Vertices);
         static Polygon2d Square(double x0, double y0, double size) => Poly(x0, y0, x0 + size, y0, x0 + size, y0 + size, x0, y0 + size);
 
+        // the similarity in the plane: its scale and shift, and a turn where it turns
+        static Func<Vector2d, Vector2d> InPlane(Similarity f)
+        {
+            double angle = f.Rotation.Row0.x == 1 ? 0 : 0.7, c = Math.Cos(angle), s = Math.Sin(angle);
+            return v => new Vector2d(f.Scale * (c * v.x - s * v.y + f.Translation.x), f.Scale * (s * v.x + c * v.y + f.Translation.y));
+        }
+
         // row 1
         [Fact]
         public void DistanceSquared_PositionIsThatOfTheNearestPoint()
@@ -147,7 +154,7 @@ namespace geometry3Sharp.Tests
         public void SharedCornerAreaDistanceAndChamfer_InEveryFrame()
         {
             foreach (Similarity f in Similarity.All()) {
-                Vector2d M(Vector2d v) { Vector3d w = f.Apply(new Vector3d(v.x, v.y, 0)); return new Vector2d(w.x, w.y); }
+                Func<Vector2d, Vector2d> M = InPlane(f);
                 Polygon2d Moved(Polygon2d q) => new Polygon2d(q.Vertices.Select(M));
                 Assert.True(Moved(Poly(0, 0, 7, 2, 2, 7)).Intersects(Moved(Poly(0, 0, -11, -3, -3, -11))), f.Name);
                 double s = M(new Vector2d(1, 0)).Distance(M(Vector2d.Zero)), rel = 1e-6 * s * s;
@@ -171,7 +178,7 @@ namespace geometry3Sharp.Tests
         public void Simplify_WithoutStraightLines_KeepsTheirPoints()
         {
             foreach (Similarity f in Similarity.All()) {
-                Vector2d M(Vector2d v) { Vector3d w = f.Apply(new Vector3d(v.x, v.y, 0)); return new Vector2d(w.x, w.y); }
+                Func<Vector2d, Vector2d> M = InPlane(f);
                 PolyLine2d line = new PolyLine2d(new[] { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(2, 0), new Vector2d(3, 0) });
                 line.Simplify(0, 0.01, false);
                 Assert.Equal(4, line.VertexCount);
@@ -183,6 +190,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(5, p.VertexCount);
             p.Simplify(0.0001, 0.01);
             Assert.Equal(4, p.VertexCount);
+            // a small step back is no point of a straight stretch
+            PolyLine2d back = Line(0, 0, 5.005, 0, 5, 0);
+            back.Simplify(0, 0.01, false);
+            Assert.Equal(2, back.VertexCount);
             // a point near a line but not on it is still removed
             Polygon2d bent = Poly(0, 0, 10, 0, 10, 10, 5, 10.001, 0, 10);
             bent.Simplify(0.0001, 0.01, false);
