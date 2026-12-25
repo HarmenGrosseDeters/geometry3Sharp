@@ -634,3 +634,5 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
 
+- `TpmsLattice` (#3930): a `CancelF` that returns true once gives `Cancelled` (was `NotClean`, or `Ok` with part of the lattice); a `TwoLevelSheet` with a NaN `VolumeFractionAt` is `ContouringFailed` (was `Ok` on a shifted grid); a plain Sheet with no wall left is `NotResolved` (was `ContouringFailed` "empty").
+- `TpmsLattice` with a `LinearGrade` whose bound is more than 96 times the sampled phase gradient (#3930, an extent hundreds of times the domain): the field is normalised as with a `PhaseMap` (was up to the solid box as `Ok`); such results change, some thin sheets are now `NotResolved`.

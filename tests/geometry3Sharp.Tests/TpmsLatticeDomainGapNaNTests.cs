@@ -163,5 +163,26 @@ namespace geometry3Sharp.Tests
             lattice.Compute();
             Assert.True(lattice.Status == TpmsStatus.ContouringFailed, lattice.Status + ": " + lattice.Message);
         }
+
+        // TwoLevelMarchingTetrahedra throws at a node without a finite half width, and Compute took the throw for a bad grid: it moved
+        // the grid past the NaN and returned Ok. The nodes of the first grid are at (i - 3.5) / 8, so 0.5625 is one.
+        [Theory]
+        [InlineData(0.05, false)]
+        [InlineData(0.0, false)]
+        [InlineData(0.0, true)]
+        [InlineData(10.0, false)]     // NaN everywhere: every grid throws
+        public void TwoLevelSheet_VolumeFractionNaNAtANode_IsContouringFailed(double nanRadius, bool parallel)
+        {
+            var c = new Vector3d(0.5625, 0.5625, 0.5625);
+            var lattice = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1, Divisions = 8, TwoLevelSheet = true, ParallelCompute = parallel,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 1)),
+                VolumeFractionAt = p => (p - c).Length <= nanRadius ? double.NaN : 0.3
+            };
+            lattice.Compute();
+            Assert.True(lattice.Status == TpmsStatus.ContouringFailed, lattice.Status + " after " + lattice.GridShiftsUsed + " grid shifts: " + lattice.Message);
+            Assert.Contains("NaN", lattice.Message);
+            Assert.Null(lattice.Mesh);
+        }
     }
 }
