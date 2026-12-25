@@ -60,7 +60,9 @@ def what_failed(p):
 
 def last_stage(out):
     """where a scene stopped; the judge itself can be what is slow"""
-    s = [l[6:].strip() for l in (out or b"").decode(errors="replace").splitlines() if l.startswith("stage ")]
+    if isinstance(out, bytes):      # (Windows gives text)
+        out = out.decode(errors="replace")
+    s = [l[6:].strip() for l in (out or "").splitlines() if l.startswith("stage ")]
     return "during: " + (s[-1] if s else "start")
 
 def measure(c, d, timeout, tool, plant):
@@ -69,7 +71,7 @@ def measure(c, d, timeout, tool, plant):
         p = subprocess.run(["dotnet", tool, "scene", c["kind"], str(c["seed"]), str(timeout // 2)] + (["plant"] if plant else []) + [tw.mesh_path(d, k) for k in c["ids"]],
                            capture_output=True, text=True, errors="replace", timeout=timeout)
         got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
-        r = got[0] if p.returncode == 0 and got else {"verdict": "process failed", "error": what_failed(p) + ", " + last_stage(p.stdout.encode())}
+        r = got[0] if p.returncode == 0 and got else {"verdict": "process failed", "error": what_failed(p) + ", " + last_stage(p.stdout)}
     except subprocess.TimeoutExpired as e:
         r = {"verdict": "timeout", "error": last_stage(e.stdout)}
     r["ids"] = [c["ids"][i] for i in r.pop("files_used", [])] or c["ids"]
