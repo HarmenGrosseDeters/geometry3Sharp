@@ -240,6 +240,17 @@ namespace gs
                 }
             }
             toeBarriers = barToe.Count;
+            // open toes whose two end limits are one line, run towards each other (a U with level ends and the slope inside):
+            // the limit is the segment between the ends
+            var mouth = new bool[toes.Count];
+            for (int t = 0; t < toes.Count; ++t) {
+                if (closed[t] || ends_face_each_other(toes, closed, t, domainSign[t], S) == false) continue;
+                int a = toeIndex[t] + toes[t].Count - 1, b = toeIndex[t];
+                cdt.InsertConstraint(a, b);
+                segOf[key(a, b)] = barToe.Count;
+                barToe.Add(t); barSeg.Add(0); barDomainSign.Add(domainSign[t]);
+                mouth[t] = true;
+            }
             cdt.MakeDelaunay();
 
             // faces from the triangles inside the box
@@ -286,7 +297,7 @@ namespace gs
 
             // lateral limits: the normal rays at the ends of open toes
             for (int t = 0; t < toes.Count; ++t) {
-                if (closed[t]) continue;
+                if (closed[t] || mouth[t]) continue;
                 var p = toes[t];
                 int n = p.Count;
                 Vector2d u0 = (p[1].xy - p[0].xy).Normalized, u1 = (p[n - 1].xy - p[n - 2].xy).Normalized;
@@ -318,7 +329,7 @@ namespace gs
                             if (verdict == 0) verdict = v;
                             else if (verdict != v) {
                                 int b = hBar[h];
-                                why = $"the sides of the toes do not agree (toe {barToe[b]}): a region lies on the slope side of one toe and the design side of another";
+                                why = $"the sides of the toes do not agree (toe {barToe[b]}): a region lies on the slope side of one toe and the design side of another. Check the side of each toe; an open toe's slope is limited by the normals at its two ends, so where they run past each other (a U with the slope inside and ends that are not level) end both arms level or close the toe";
                                 where = new Index2i(barToe[b], barSeg[b]);
                                 return false;
                             }
@@ -336,6 +347,47 @@ namespace gs
                 return false;
             }
             return true;
+        }
+
+        // the normals at both ends of open toe t point along the segment between the ends, towards the other end (to within
+        // 1e-9 of the size, so that a turned or shifted U counts as the U it is), and no toe crosses that segment
+        bool ends_face_each_other(List<List<Vector3d>> toes, List<bool> closed, int t, int sign, double S)
+        {
+            var p = toes[t];
+            int n = p.Count;
+            if (n < 3) return false;
+            Vector2d a = p[0].xy, b = p[n - 1].xy, d = b - a;
+            // (and no finer than the rounding of the coordinates themselves, which a small design far from the origin has)
+            double far = Math.Max(Math.Max(Math.Abs(a.x), Math.Abs(a.y)), Math.Max(Math.Abs(b.x), Math.Abs(b.y)));
+            double length = d.Length, eps = Math.Max(1e-9 * S, 8 * MathUtil.Epsilon * far);
+            if (!(length > eps)) return false;
+            Vector2d u0 = (p[1].xy - a).Normalized, u1 = (b - p[n - 2].xy).Normalized;
+            // (the normals are perpendicular to the end segments, so they run along d where the segments are perpendicular to it; with each normal towards the other end, both end segments then lie on the
+            // slope side of the segment between the ends)
+            if (Math.Abs(d.Dot(u0)) > eps || Math.Abs(d.Dot(u1)) > eps) return false;
+            Vector2d n0 = sign > 0 ? new Vector2d(-u0.y, u0.x) : new Vector2d(u0.y, -u0.x);
+            Vector2d n1 = sign > 0 ? new Vector2d(-u1.y, u1.x) : new Vector2d(u1.y, -u1.x);
+            if (!(d.Dot(n0) > 0 && d.Dot(n1) < 0)) return false;
+            // (nothing of any toe between the two ends)
+            for (int k = 0; k < toes.Count; ++k) {
+                int m = toes[k].Count, segments = closed[k] ? m : m - 1;
+                for (int i = 0; i < segments; ++i) {
+                    Vector2d c0 = toes[k][i].xy, c1 = toes[k][(i + 1) % m].xy;
+                    if (k == t && (i == 0 || i == n - 2)) continue;
+                    if (segments_meet(a, b, c0, c1)) return false;
+                }
+            }
+            return true;
+        }
+
+        static bool segments_meet(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
+        {
+            int c0 = ExactPredicates.Orient2d(a, b, c), c1 = ExactPredicates.Orient2d(a, b, d);
+            int a0 = ExactPredicates.Orient2d(c, d, a), a1 = ExactPredicates.Orient2d(c, d, b);
+            if (c0 == 0 && c1 == 0)
+                return Math.Max(Math.Min(a.x, b.x), Math.Min(c.x, d.x)) <= Math.Min(Math.Max(a.x, b.x), Math.Max(c.x, d.x))
+                    && Math.Max(Math.Min(a.y, b.y), Math.Min(c.y, d.y)) <= Math.Min(Math.Max(a.y, b.y), Math.Max(c.y, d.y));
+            return c0 * c1 <= 0 && a0 * a1 <= 0;
         }
 
         // the distance along the ray from u0 (direction d, unit) to its first crossing with a toe segment that does not
