@@ -67,7 +67,8 @@ namespace g3
 
         // The constrained Delaunay triangulation of the polygon in the plane of its normal, as n - 2 triangles of corner
         // indices, or null if it has none with a vertex per corner: the outline crosses itself, or touches itself (within the
-        // tolerance of the triangulation, 2^-41 of its size) other than along whole edges. An outline may run along an edge twice, there and back: that is how files write
+        // tolerance of the triangulation, 2^-41 of its size) other than along the edge to a
+        // hole or an inward slit. An outline may run along an edge twice, there and back: that is how files write
         // a face with holes. The triangulation has one vertex where such an outline has two corners, so each triangle corner
         // is given to the outline corner whose sector it lies in.
         static List<Index3i> Delaunay(IReadOnlyList<Vector3d> corners, Vector3d normal)
@@ -77,18 +78,20 @@ namespace g3
             normal.Normalize(0);
             Vector3d.MakePerpVectors(ref normal, out Vector3d u, out Vector3d w);
             var points = new Vector2d[n];
-            double size = 0;
+            double size = 0, largest = 0;
             for (int k = 0; k < n; ++k) {
                 Vector3d d = corners[k] - corners[0];
                 points[k] = new Vector2d(d.Dot(u), d.Dot(w));
                 size = Math.Max(size, Math.Max(Math.Abs(points[k].x), Math.Abs(points[k].y)));
+                largest = Math.Max(largest, corners[k].MaxAbs);
             }
             if (!(size <= DelaunayMesh2.CoordinateLimit))
                 return null;
 
             // (a corner that the triangulation would merge with the one before it, eg the end of an arc computed twice, is
-            // an ear without area, cut first)
-            double merge = 2 * ConstrainedDelaunayMesh2.AutoToleranceFactor * size;
+            // an ear without area, cut first; far from the origin a few rounding steps of the coordinates are more than the
+            // tolerance of the triangulation)
+            double merge = Math.Max(2 * ConstrainedDelaunayMesh2.AutoToleranceFactor * size, largest / (1L << 50));
             var triangles = new List<Index3i>(n - 2);
             var ring = new List<int>(n);
             for (int k = 0; k < n; ++k) {

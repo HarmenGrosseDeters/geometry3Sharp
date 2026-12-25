@@ -315,6 +315,24 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the same at map coordinates, where one rounding step is 1e-10 to 1e-9
+        [Theory]
+        [InlineData(1, 0)]
+        [InlineData(-1, 0)]
+        [InlineData(0, 1)]
+        [InlineData(1, -1)]
+        public void LargeFace_CornersARoundingStepApart_FarFromTheOrigin_DoNotOverlap(int stepX, int stepY)
+        {
+            List<Vector3d> gear = Gear(75).Select(p => p + new Vector3d(632000, 5712000, 100)).ToList();
+            for (int at = 0; at < 300; ++at) {
+                var outline = new List<Vector3d>(gear);
+                outline.Insert(at + 1, gear[at] + new Vector3d(stepX * Math.Pow(2, -33), stepY * Math.Pow(2, -30), 0));
+                Assert.NotEqual(outline[at], outline[at + 1]);
+                Assert.NotNull(PolygonTriangles.Ears(outline, out bool overlaps));
+                Assert.False(overlaps, $"corner {at}");
+            }
+        }
+
         // too large for the triangulation in the plane (1e70): the fan, no exception
         [Fact]
         public void LargeFace_HugeCoordinates_KeepsTheFan()
