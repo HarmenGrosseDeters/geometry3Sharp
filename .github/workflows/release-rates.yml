@@ -6,7 +6,8 @@ name: Release rates (repair and file formats)
 #   write   our writers read back by trimesh and lib3mf: run_group_a.py, models that no earlier run used
 #   3mf     our 3MF reader against lib3mf and trimesh: run_group_a.py, all files of its list
 # The judges use none of our code (trimesh MIT, lib3mf BSD, own C++). The models are fetched into the runner's temporary folder, deleted there and never committed or uploaded;
-# a row holds ids, counts, shares and verdicts and is also printed to the log as "row| <json>". Every shard first runs its canary and planted faults.
+# a row holds ids, counts, shares and verdicts (no text of a reader, which could quote a file) and is also printed to the log as "row| <json>". Every shard first runs its canary,
+# planted faults and unit tests; the report fails if a planned file or a shard is missing.
 # GitHub-hosted runners, read-only token, no secrets.
 on:
   workflow_dispatch:
@@ -34,10 +35,10 @@ on:
         options: [web, thingi, written, stl, obj, glb]
         default: web
       first:
-        description: 'repair and read: position in the random list. write: files of its list to leave out (130 were used before)'
-        default: '1600'
+        description: 'repair and read: position in the random list (empty: 1600). write: files of its list to leave out (empty: 130, they were used before)'
+        default: ''
       count:
-        description: 'Files (3mf: always its whole list, give 180)'
+        description: 'Files (3mf: up to 70 of those that no earlier run used, or 180 for its whole list)'
         default: '5'
       stress:
         description: 'write: further models that are also written far from the origin and very small (4 places each)'
@@ -52,7 +53,7 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  PACKAGES: numpy==2.5.5 scipy==1.18.1 trimesh==5.2.6 lib3mf==2.5.0 lxml==6.2.1 networkx==3.7
+  PACKAGES: numpy==2.5.5 scipy==1.18.1 trimesh==5.2.6 lib3mf==2.5.0 lxml==6.2.1 networkx==3.7 charset_normalizer==3.5.3
 
 concurrency:
   group: release-rates-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch)
@@ -78,13 +79,17 @@ jobs:
       - name: Dispatch guard (question, pilot first, shards, queue; docs/internal/qa/benchmark-rules.md)
         env:
           G_WORKFLOW: release-rates
-          G_MODELS: ${{ inputs.count }}
+          COUNT: ${{ inputs.count }}
+          STRESS: ${{ inputs.what == 'write' && inputs.stress || '0' }}      # (each is written at 4 places: G_MODELS counts them all)
           G_SHARDS: ${{ inputs.shards }}
           G_QUESTION: ${{ inputs.question }}
           G_FULL_REASON: ${{ inputs.full_reason }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I guard/tools/dispatch_guard.py
+        run: |
+          [[ "$COUNT" =~ ^[1-9][0-9]{0,3}$ && "$STRESS" =~ ^[0-9]{1,2}$ ]] || { echo "count or stress is not a number in range"; exit 1; }
+          export G_MODELS=$((COUNT + 4 * 10#$STRESS))
+          python3 -I guard/tools/dispatch_guard.py
       - id: m
         env:
           REF: ${{ inputs.ref }}
@@ -96,13 +101,13 @@ jobs:
           SHARDS: ${{ inputs.shards }}
         run: |
           [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "ref must be a full commit id"; exit 1; }
-          [[ "$FIRST" =~ ^[0-9]{1,5}$ && "$COUNT" =~ ^[1-9][0-9]{0,3}$ && "$STRESS" =~ ^[0-9]{1,2}$ ]] || { echo "first, count or stress is not a number in range"; exit 1; }
+          [[ "$FIRST" =~ ^[0-9]{0,5}$ && "$COUNT" =~ ^[1-9][0-9]{0,3}$ && "$STRESS" =~ ^[0-9]{1,2}$ ]] || { echo "first, count or stress is not a number in range"; exit 1; }
           [[ "$SHARDS" =~ ^([1-9]|1[0-9]|2[0-4])$ ]] || { echo "shards must be 1 to 24"; exit 1; }
           case "$WHAT/$LIST" in
             repair/web|repair/thingi|read/written|read/stl|read/obj|read/glb|write/*|3mf/*) ;;
             *) echo "$WHAT does not know the list $LIST"; exit 1;;
           esac
-          if [ "$WHAT" = 3mf ] && [ "$COUNT" != 180 ]; then echo "3mf runs its whole list: count must be 180"; exit 1; fi
+          if [ "$WHAT" = 3mf ] && [ "$COUNT" != 180 ] && [ "$COUNT" -gt 70 ]; then echo "3mf: count must be 1 to 70, or 180 for the whole list"; exit 1; fi
           echo "shards=[$(seq -s, 0 $((SHARDS - 1)))]" >> "$GITHUB_OUTPUT"
 
   measure:
@@ -148,7 +153,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rows"
           C="$RUNNER_TEMP/cases.jsonl"; D="$RUNNER_TEMP/data"; R="$RUNNER_TEMP/rows/rows-$SHARD.jsonl"
           PY="$RUNNER_TEMP/venv/bin/python"; F=benchmarks/FileWritersAnd3mfImport
-          mine() { awk -v n="$SHARDS" -v s="$SHARD" '(NR - 1) % n == s' "$C.all" > "$C"; wc -l "$C.all" "$C"; }
+          mine() { awk -v n="$SHARDS" -v s="$SHARD" '(NR - 1) % n == s' "$C.all" > "$C"; wc -l "$C.all" "$C"; cp "$C" "$RUNNER_TEMP/rows/cases-$SHARD.jsonl"; }
+          if [ -z "$FIRST" ]; then FIRST=1600; if [ "$WHAT" = write ]; then FIRST=130; fi; fi
+          if [ "$WHAT" = repair ]; then (cd benchmarks/MeshAutoRepairThingi && python3 -m unittest test_random_rates); else (cd $F && "$PY" -m unittest test_read_formats); fi
           case "$WHAT" in
             repair)
               S=benchmarks/MeshAutoRepairThingi/random_rates.py
@@ -161,14 +168,15 @@ jobs:
               "$PY" $F/run_group_a.py plan-writers "$D" "$C.all" --pilot "$FIRST" --main "$COUNT" --stress "$STRESS"
               grep -v '"split": "pilot"' "$C.all" > "$C.new" && mv "$C.new" "$C.all"; mine
               "$PY" $F/run_group_a.py fetch-writers "$D" "$C"
-              "$PY" $F/run_group_a.py run-writers "$D" "$C" "$R" --split all ;;
+              "$PY" $F/run_group_a.py run-writers "$D" "$C" "$RUNNER_TEMP/raw.jsonl" --split all > "$RUNNER_TEMP/run.log" ;;
             3mf)
               mkdir -p "$D"
-              "$PY" $F/run_group_a.py plan-3mf "$C.all" --pilot 110 --main 70; mine
+              "$PY" $F/run_group_a.py plan-3mf "$C.all" --pilot 110 --main 70
+              if [ "$COUNT" != 180 ]; then grep '"split": "main"' "$C.all" | sed -n "1,${COUNT}p" > "$C.new"; mv "$C.new" "$C.all"; fi; mine
               "$PY" $F/run_group_a.py fetch-3mf "$D" "$C"
-              "$PY" $F/run_group_a.py run-3mf "$D" "$C" "$R" --split all ;;
+              "$PY" $F/run_group_a.py run-3mf "$D" "$C" "$RUNNER_TEMP/raw.jsonl" --split all > "$RUNNER_TEMP/run.log" ;;
           esac
-          if [ "$WHAT" = write ] || [ "$WHAT" = 3mf ]; then sed 's/^/row| /' "$R"; fi
+          if [ "$WHAT" = write ] || [ "$WHAT" = 3mf ]; then "$PY" $F/read_formats.py clean "$RUNNER_TEMP/raw.jsonl" "$R"; fi   # (run.log and the raw rows can quote a file: they stay here)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -194,8 +202,10 @@ jobs:
         env:
           WHAT: ${{ inputs.what }}
           COUNT: ${{ inputs.count }}
+          SHARDS: ${{ inputs.shards }}
         run: |
           set -o pipefail
+          shopt -s nullglob
           F=benchmarks/FileWritersAnd3mfImport
           if [ "$WHAT" != repair ]; then
             python3 -m venv "$RUNNER_TEMP/venv"
@@ -203,11 +213,13 @@ jobs:
           fi
           PY="$RUNNER_TEMP/venv/bin/python"
           case "$WHAT" in
-            repair) python3 benchmarks/MeshAutoRepairThingi/random_rates.py summary art/rows-*.jsonl --planned "$COUNT" ;;
-            read) "$PY" $F/read_formats.py summary art/rows-*.jsonl ;;
-            write) "$PY" $F/run_group_a.py summary-writers art/rows-*.jsonl --split main; "$PY" $F/run_group_a.py summary-writers art/rows-*.jsonl --split stress ;;
-            3mf) echo "Files that no earlier run used:"; "$PY" $F/run_group_a.py summary-3mf art/rows-*.jsonl --split main
-                 echo; echo "Files of the run of 2026-12-22:"; "$PY" $F/run_group_a.py summary-3mf art/rows-*.jsonl --split pilot ;;
+            repair) python3 benchmarks/MeshAutoRepairThingi/random_rates.py summary art/rows-*.jsonl --planned "$COUNT" --shards "$SHARDS" ;;
+            read) "$PY" $F/read_formats.py summary art/rows-*.jsonl --planned "$COUNT" --shards "$SHARDS" ;;
+            write) "$PY" $F/read_formats.py complete --shards "$SHARDS" --cases art/cases-*.jsonl --rows art/rows-*.jsonl || bad=3
+                   "$PY" $F/run_group_a.py summary-writers art/rows-*.jsonl --split main; if grep -q '"split": "stress"' art/cases-*.jsonl; then "$PY" $F/run_group_a.py summary-writers art/rows-*.jsonl --split stress; fi; exit ${bad:-0} ;;
+            3mf) "$PY" $F/read_formats.py complete --shards "$SHARDS" --cases art/cases-*.jsonl --rows art/rows-*.jsonl || bad=3
+                 echo "Files that no earlier run used:"; "$PY" $F/run_group_a.py summary-3mf art/rows-*.jsonl --split main
+                 if [ "$COUNT" = 180 ]; then echo; echo "Files of the run of 2026-12-22:"; "$PY" $F/run_group_a.py summary-3mf art/rows-*.jsonl --split pilot; fi; exit ${bad:-0} ;;
           esac | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()

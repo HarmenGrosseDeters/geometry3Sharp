@@ -90,6 +90,39 @@ class Judge(unittest.TestCase):
             self.assertEqual(rr.classify_robust(OK, {**j, k: None})[0], "not_judged")
         self.assertEqual(rr.classify_robust(OK, {**j, "vis_samples": 0})[0], "not_judged")
 
+    def test_large_meshes_use_all_threads(self):
+        n, rows = 40, range(41)
+        flat = [(x, y, 0.0) for x in rows for y in rows]
+        tris = [t for x in range(n) for y in range(n) for a in [x * (n + 1) + y] for t in ((a, a + n + 1, a + n + 2), (a, a + n + 2, a + 1))]
+        for at in (0, len(flat) - 1) * 4:        # (one far point, in the first or in the last block of work)
+            bent = list(flat)
+            bent[at] = (*bent[at][:2], 30.0)
+            j = judged(flat, tris, bent, tris)
+            self.assertAlmostEqual(j["hd_out_to_in"], 30.0, places=6)
+            self.assertAlmostEqual(j["hd_out_to_in_outside_holes_rel"] + j["hd_out_to_in_excess_rel"], self.first(j), places=9)
+            self.assertGreater(j["hd_out_to_in_excess_rel"], 0)
+            self.assertAlmostEqual(judged(bent, tris, flat, tris)["hd_in_to_out"], 30.0, places=6)
+
+    def first(self, j):
+        self.known = getattr(self, "known", None) or j["hd_out_to_in_outside_holes_rel"] + j["hd_out_to_in_excess_rel"]
+        return self.known
+
+    def test_hidden_body_lost(self):
+        hollow = merge(*self.big, *box(1, 1, 1, 9, 9, 9, invert=True))
+        given = merge(*hollow, *box(4, 4, 4, 5.2, 5.2, 5.2))
+        j = judged(*given, *hollow)
+        self.assertEqual((j["vis_lost_one"], j["vis_lost_two"], j["lost_comp_count"]), (0, 0, 1))
+        self.assertEqual(rr.classify_robust(OK, {**j, "wn_iou": 0.95})[0], "lost_body")
+        self.assertEqual(rr.classify_robust(OK, {**j, "wn_iou": 0.95, "lost_comp_area_frac": 0, "invented_comp_area_frac": 0.5})[0], "added_body")
+
+    def test_limit_of_the_crossing_count(self):
+        j = dict(judged(*self.big, *self.big), in_exact_si_pairs=0, out_exact_si_pairs=0)
+        full = dict(j, in_si_capped=True, in_exact_si_pairs=200000)
+        self.assertEqual(rr.classify("default", OK, full)[0], "right")                                          # fewer than the file has
+        self.assertEqual(rr.classify("default", OK, dict(j, out_si_capped=True, out_exact_si_pairs=200000))[0], "wrong_self_intersection")
+        self.assertEqual(rr.classify("default", OK, dict(full, out_si_capped=True, out_exact_si_pairs=200000))[0], "not_judged")
+        self.assertEqual(rr.classify("robust", OK, dict(full, out_si_capped=True, out_exact_si_pairs=200000))[0], "wrong_self_intersection")
+
 
 class Script(unittest.TestCase):
     def test_canary_through_the_library(self):
@@ -129,8 +162,16 @@ class Script(unittest.TestCase):
                 with open(f, "w") as w:
                     w.write("".join(json.dumps(r) + "\n" for r in rows[1:]))
                 self.assertEqual(rr.summary([f]), 2)      # (no canary)
+                with open(f, "w") as w:
+                    w.write("".join(json.dumps(r) + "\n" for r in rows))
+                self.assertEqual(rr.summary([f], 5, 1), 0)
+                self.assertEqual(rr.summary([f], 6, 1), 3)
+                self.assertEqual(rr.summary([f], 5, 2), 3)
+                self.assertEqual(rr.summary([f], 5, 1, {"a"}), 0)
         t = out.getvalue()
-        for part in ("right, all files: 1 of 4", "right, solids: 1 of 3", "solids with a defect: 0 of 1", "a success but wrong: 2 of 4", "(silent): 1 of 4", "load_failed 1 (e)"):
+        for part in ("right, all files: 1 of 5", "files with a defect: 0 of 2", "right, solids: 1 of 3", "solids with a defect: 0 of 1", "a success but wrong: 2 of 5", "(silent): 1 of 5", "load_failed 1 (e)",
+                     "measure 4 (the other 1 ", "was not compared because the directions of the faces in the file contradict each other or enclose too little: 1 of 1 (a)",
+                     "missing are 1 of 6 files", "missing are 1 of 2 shards", "right, all files: 0 of 4"):
             self.assertIn(part, t)
 
 

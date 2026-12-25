@@ -178,6 +178,9 @@ of Objaverse, CC BY and CC0), so its shares are rates. Every file goes through `
   is used. At most 0.1 % of the seen surface may be farther than 1 % of the diagonal from the result. Surface seen from both sides, such as an open sheet, is counted apart
   (`vis_two_sided`, verdict `lost_open_surface`).
 - `marks` is `ResultLosses`. A wrong result with `None` there is a silent one.
+- Files that could not be fetched, read or judged and time-outs count under "all files". A run with a missing file or shard gives no rate (`--planned`, `--shards`; exit code 3).
+- Inside: where more than 5 % of the edges join faces of contradicting directions, the inside of the file is unknown and only its surface is compared. A room that was filled there
+  still counts as right; the summary names these files, so that somebody looks at them.
 - Not seen: a filled space behind an opening (an attic), and small bodies closer than 1 % of the diagonal to something that stays.
 
 ```bash

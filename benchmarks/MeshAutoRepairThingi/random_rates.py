@@ -27,7 +27,7 @@ LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv"}
 BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"}
 MODES = ["robust"] + ra.MODES
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
-JUDGE_TIMEOUT_S = 180.0
+JUDGE_TIMEOUT_S = 300.0
 MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep
 CANARY = "canary-boxes"     # two overlapping unit boxes, union volume 1.5
 SOLID_SHARE = 0.5           # a file counts as a solid if at most this share of the seen surface is seen from both sides
@@ -82,6 +82,12 @@ def classify_robust(drv, j):
 
 
 def classify(mode, drv, j, **kw):
+    # (the count of crossings stops at a limit: where only one of the two meshes reaches it, the comparison is still certain)
+    if isinstance(j, dict) and isinstance(j.get("in_si_capped"), bool) and isinstance(j.get("out_si_capped"), bool):
+        if mode == "robust":
+            j = dict(j, out_si_capped=False)        # (any crossing in the result is a fault)
+        elif j["in_si_capped"] != j["out_si_capped"]:
+            j = dict(j, in_si_capped=False, out_si_capped=False)
     if any(kw.values()) or not isinstance(drv, dict) or not isinstance(j, dict) or mode != "robust":
         return ra.classify_autorepair_verdict(drv, j, **kw)
     return classify_robust(drv, j)
@@ -190,35 +196,45 @@ def share(k, n):
     return f"{k} of {n} = {100.0 * k / n:.1f} % ({100 * lo:.1f} to {100 * hi:.1f})" if n else "0 of 0"
 
 
-def summary(paths, planned=0):
+def summary(paths, planned=0, shards=0, without=()):
+    """planned, shards: how many files and shards the run had; 0 if unknown. Returns 0, 2 (canary) or 3 (files or shards are missing)"""
     canary, rows = load_rows(paths)
+    missing = [f"{planned - len({r['id'] for r in rows})} of {planned} files"] if planned and len({r["id"] for r in rows}) != planned else []
+    missing += [f"{shards - len(canary)} of {shards} shards"] if shards and len(canary) != shards else []
+    rows = [r for r in rows if r["id"] not in without]
     bad_canary = not canary or not all(canary_ok(r) for r in canary)
     print(f"canary {CANARY}: {'FAIL or missing, the run is invalid' if bad_canary else f'PASS in {len(canary)} shards'}; commits {sorted({r['library_commit'] for r in canary})}\n")
     for source in sorted({r["source"] for r in rows}):
         rs = [r for r in rows if r["source"] == source]
         files = {r["id"] for r in rs}
-        print(f"## {source}: {len(files)} files" + (f" of {planned} planned" if planned else ""))
-        states = Counter(r["verdict"] for r in rs if r["mode"] == "load")
+        print(f"## {source}: {len(files)} files" + (f" of {planned} planned" if planned else "") + (f", {len(without)} ids left out" if without else ""))
+        unread = [r for r in rs if r["mode"] == "load"]
+        states = Counter(r["verdict"] for r in unread)
         if states:
             print("no repair was tried: " + ", ".join(f"{k} {v} ({', '.join(r['id'] for r in rs if r['mode'] == 'load' and r['verdict'] == k)})" for k, v in states.items()))
         facts = {r["id"]: r for r in rs if r.get("vis_samples")}      # (the measures of the input are the same in every mode)
         solid = {i for i, r in facts.items() if r["vis_two_sided"] <= SOLID_SHARE}
         broken = {i for i, r in facts.items() if defects_in(r)}
-        print(f"judged inputs {len(facts)}: with a defect {len(broken)}, solids (at least half of the seen surface is seen from one side only) {len(solid)}\n")
+        print(f"inputs that the judge could measure {len(facts)} (the other {len(files) - len(facts)} count as all files and as files with a defect, they are not in the lines on solids): with a defect {len(broken)}, solids (at least half of the seen surface is seen from one side only) {len(solid)}\n")
         for mode in MODES:
             mr = [r for r in rs if r["mode"] == mode]
             if not mr:
                 continue
             print(f"### {source}, {mode}")
-            for name, sub in (("all files", mr), ("files with a defect", [r for r in mr if r["id"] in broken or r["id"] not in facts]), ("solids", [r for r in mr if r["id"] in solid]),
+            for name, sub in (("all files", mr + unread), ("files with a defect", [r for r in mr + unread if r["id"] in broken or r["id"] not in facts]), ("solids", [r for r in mr if r["id"] in solid]),
                               ("solids with a defect", [r for r in mr if r["id"] in solid & broken])):
                 print(f"- right, {name}: {share(sum(r['verdict'] == 'right' for r in sub), len(sub))}")
             ok = [r for r in mr if r["verdict"] == "right"]
             wrong = [r for r in mr if r["verdict"] not in ("right", "refused", "timeout", "crash", "not_judged")]
+            blind = [r for r in ok if not r.get("wn_iou_valid")]
+            print(f"- right, but the inside was not compared because the directions of the faces in the file contradict each other or enclose too little: {len(blind)} of {len(ok)}"
+                  + (f" ({', '.join(r['id'] for r in blind)})" if blind else ""))
             if mode == "robust":
                 silent = [r for r in wrong if r.get("marks", "None") == "None"]
-                print(f"- reported as a success but wrong: {share(len(wrong), len(mr))}; without any mark (silent): {share(len(silent), len(mr))}; right results that carry a mark: {sum(r.get('marks', 'None') != 'None' for r in ok)}")
+                print(f"- reported as a success but wrong: {share(len(wrong), len(mr + unread))}; without any mark (silent): {share(len(silent), len(mr + unread))}; right results that carry a mark: {sum(r.get('marks', 'None') != 'None' for r in ok)}")
                 print("- made by: " + ", ".join(f"{k} {v} ({sum(r['verdict'] == 'right' for r in mr if r.get('path') == k)} right)" for k, v in Counter(r.get("path", "no answer") for r in mr).most_common()))
+            else:
+                print(f"- reported as a success but wrong: {share(len(wrong), len(mr + unread))}")
             ms = sorted(r["ms"] for r in mr)
             lost = sum(r["ms"] for r in mr if r["verdict"] in ("timeout", "crash", "not_judged"))
             print(f"- time: median {ms[len(ms) // 2] / 1000:.2f} s, above 20 s {sum(m > 20000 for m in ms)}, share of the time without a result {100.0 * lost / max(1, sum(ms)):.0f} %\n")
@@ -230,7 +246,9 @@ def summary(paths, planned=0):
                 ex = "" if v == "right" else "; ".join(f"{r['id']} {r.get('reason') or r['detail']}" for r in sub[:6])
                 print(f"| {v} | {n} | {quiet} | {tris[len(tris) // 2]} | {ex} |")
             print()
-    return 2 if bad_canary else 0
+    if missing:
+        print("INCOMPLETE, no rate may be taken from this run: missing are " + " and ".join(missing))
+    return 2 if bad_canary else 3 if missing else 0
 
 
 def main(argv=None):
@@ -240,6 +258,7 @@ def main(argv=None):
     p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default=",".join(MODES))
     p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0)
+    p.add_argument("--shards", type=int, default=0); p.add_argument("--without", default="", help="ids to leave out, separated by commas")
     a = ap.parse_args(argv)
     if a.cmd == "plan":
         plan(a.out, a.source, a.first, a.count, a.shard, a.shards, [i for i in a.ids.replace(" ", "").split(",") if i])
@@ -249,7 +268,7 @@ def main(argv=None):
         if any(m not in MODES for m in modes):
             sys.exit(f"modes are {MODES}")
         return run(a.cases, a.rows, a.data, modes)
-    return summary(a.rows, a.planned)
+    return summary(a.rows, a.planned, a.shards, {i for i in a.without.replace(" ", "").split(",") if i})
 
 
 if __name__ == "__main__":

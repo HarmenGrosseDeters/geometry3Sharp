@@ -6,7 +6,9 @@
 
   read_formats.py plan  cases.jsonl --kind written|stl|obj|glb --first N --count N [--shard 0 --shards 4]
   read_formats.py run   cases.jsonl rows.jsonl --data DIR        (DIR outside the repository; each file is fetched, used and deleted)
-  read_formats.py summary rows*.jsonl
+  read_formats.py summary rows*.jsonl [--planned N --shards N]
+  read_formats.py clean raw.jsonl rows.jsonl                     (rows of run_group_a.py without the texts of readers and programs)
+  read_formats.py complete --shards N --cases cases*.jsonl --rows rows*.jsonl      (does every planned case have a row?)
   read_formats.py selfcheck
 
 A row holds ids, counts, shares, times and verdicts: no geometry, no path, no text of a reader (it could quote the file).
@@ -15,12 +17,14 @@ import argparse
 import csv
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
 import tempfile
 import time
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
 
@@ -41,7 +45,7 @@ def plan(out, kind, first, count, shard=0, shards=1):
         rows = [{"idx": i, "source": source, "kind": kind, "id": r["file_id"], "path": r["path"]} for i, r in enumerate(csv.DictReader(f))]
     if kind == "obj":
         rows = [r for r in rows if os.path.splitext(r["path"])[1].lower() in (".obj", ".off", ".ply")]
-    if first < 0 or count < 1 or first >= len(rows):
+    if first < 0 or count < 1 or first + count > len(rows):
         sys.exit(f"{len(rows)} files: first {first} and count {count} do not fit")
     rows = rows[first:first + count][shard::shards]
     with open(out, "w") as w:
@@ -115,16 +119,38 @@ def unmatched_within(A, B, tol):
     return A[~np.isfinite(d)]
 
 
-def obj_polygons(path):
-    """(faces with more than 3 corners, faces with more than 256) of an OBJ file"""
+def polygons(path, ext):
+    """(faces with more than 3 corners, faces with more than 256) of an OBJ, OFF or PLY file; None if this simple reading cannot tell"""
     many = huge = 0
-    with open(path, encoding="utf-8", errors="replace") as f:
-        for line in f:
-            if line.startswith("f "):
-                n = len(line.split()) - 1
+    with open(path, "rb") as f:
+        data = f.read()
+    if ext == "obj":
+        for line in data.splitlines():
+            if line[:2] in (b"f ", b"f\t"):
+                n = len(line.split(b"#")[0].split()) - 1
                 many += n > 3
                 huge += n > 256
-    return many, huge
+        return many, huge
+    try:
+        if ext == "off":
+            t = [x.split(b"#")[0].split() for x in data.splitlines()]
+            t = [x for x in t if x]
+            if t[0][0].upper().endswith(b"OFF"):
+                t[0] = t[0][1:]
+                t = t if t[0] else t[1:]
+            nv, nf = int(t[0][0]), int(t[0][1])
+            sizes = [int(x[0]) for x in t[1 + nv:1 + nv + nf]]
+        else:
+            head, body = re.split(rb"end_header\r?\n", data, maxsplit=1)
+            kinds = [x.split() for x in head.splitlines()]
+            if [b"format", b"ascii", b"1.0"] not in kinds:
+                return None     # (binary: whoever reads the row looks at the triangle counts)
+            elements = [(x[1], int(x[2])) for x in kinds if x[:1] == [b"element"]]
+            at = sum(n for name, n in elements[:[name for name, _ in elements].index(b"face")])
+            sizes = [int(x.split()[0]) for x in body.splitlines()[at:at + dict(elements)[b"face"]]]
+    except (ValueError, IndexError, KeyError):
+        return None
+    return sum(n > 3 for n in sizes), sum(n > 256 for n in sizes)
 
 
 def glb_features(path):
@@ -151,13 +177,16 @@ def glb_features(path):
 
 def compare(ours, ref):
     """verdict of our triangles against those of the file. ours, ref: (n, 3, 3)"""
-    A, ra = distinct(ours)
-    B, rb = distinct(ref)
-    out = {"tris": len(ours), "ref_tris": len(ref), "ref_repeats": rb, "repeats": ra}
-    if len(B) == 0:
-        return {**out, "verdict": "right" if len(A) == 0 else "wrong", "reason": "no_triangles" if len(A) == 0 else "extra"}
+    out = {"tris": len(ours), "ref_tris": len(ref)}
     if not np.isfinite(ref).all():
         return {**out, "verdict": "not_judged", "reason": "file_not_finite"}
+    if not np.isfinite(ours).all():
+        return {**out, "verdict": "wrong", "reason": "not_finite"}
+    A, ra = distinct(ours)
+    B, rb = distinct(ref)
+    out.update(ref_repeats=rb, repeats=ra)
+    if len(B) == 0:     # (nothing to compare with: we may have read what trimesh skips)
+        return {**out, "verdict": "both_empty" if len(A) == 0 else "look", "reason": "no_triangles" if len(A) == 0 else "only_we_read_triangles"}
     ka, kb = row_keys(A), row_keys(B)
     keep = lambda R, other: R[[bytes(x) not in other for x in np.ascontiguousarray(R, dtype="<f8")]] if len(R) else R
     lost, extra = keep(B, kb & ka), keep(A, ka & kb)
@@ -194,8 +223,9 @@ def judge(path, fmt, work):
     if p.returncode != 0 or "crash" in info or not info:
         return {**row, "verdict": "crash", "reason": info.get("crash", "no_answer").split(":")[0]}
     row.update({k: info[k] for k in ("code", "said", "refused_tris", "parts", "read_ms")})
-    if ext == "obj":
-        row["polygons"], row["polygons_over_256"] = obj_polygons(path)
+    if ext in ("obj", "off", "ply"):
+        n = polygons(path, ext)
+        row["polygons"], row["polygons_over_256"] = n if n else (None, None)
     if ext == "glb":
         row["features"] = glb_features(path)
     try:
@@ -205,6 +235,8 @@ def judge(path, fmt, work):
             err = None
     except ga._CaseTimeout:
         return {**row, "verdict": "not_judged", "reason": "trimesh_timeout"}
+    except ImportError as e:    # (a fault of this environment, not of the file)
+        raise SystemExit(f"a package that trimesh needs is missing: {e.name}")
     except Exception as e:      # (the reference refuses the file: whatever it raises)
         ref, err = None, type(e).__name__
     if info["code"] != "Ok":
@@ -221,6 +253,8 @@ def judge(path, fmt, work):
             row.update(compare(ours, ref))
     except ga._CaseTimeout:
         return {**row, "verdict": "not_judged", "reason": "compare_timeout"}
+    except Exception as e:
+        return {**row, "verdict": "not_judged", "reason": "compare_" + type(e).__name__}
     # a difference that the file's own content explains and that this comparison cannot settle; it is counted apart and looked at by hand
     if row["verdict"] == "wrong" and (row.get("polygons") or row.get("features")):
         row["verdict"] = "look"
@@ -260,8 +294,13 @@ def selfcheck():
         p = os.path.join(td, "cut.stl")
         with open(p, "wb") as x:        # (a header that promises 24 triangles, and 10 of them)
             x.write(b"x" * 80 + struct.pack("<I", 24) + b"".join(struct.pack("<12fH", 0, 0, 0, *t.ravel(), 0) for t in T[:10]))
-        if judge(p, "stl", td)["verdict"] not in ("refused_by_both", "not_judged") and not judge(p, "stl", td).get("said"):
-            bad.append("a cut off STL file was read without a word")
+        r = judge(p, "stl", td)
+        if r.get("code", "Ok") == "Ok" and not r.get("said"):      # (whatever trimesh makes of it)
+            bad.append(f"a cut off STL file was read without a word: {r}")
+        p = os.path.join(td, "latin.stl")
+        with open(p, "wb") as x:        # (a name that is not UTF-8)
+            x.write(b"solid K\xf6rper\n" + b"".join(b"facet normal 0 0 0\nouter loop\n" + b"".join(b"vertex %r %r %r\n" % tuple(map(float, c)) for c in t) + b"endloop\nendfacet\n" for t in T) + b"endsolid K\xf6rper\n")
+        want("a name that is not UTF-8", judge(p, "stl", td), "right", "ok")
     return bad
 
 
@@ -291,7 +330,7 @@ def run(cases, out, data):
             try:
                 ga.tp.fetch_file(BASES[c["source"]] + c["path"], path)
             except Exception as e:
-                emit(w, {**head, "format": "", "verdict": "not_fetched", "reason": type(e).__name__})
+                emit(w, {**head, "format": "" if c["kind"] == "written" else os.path.splitext(path)[1].lower().lstrip("."), "verdict": "not_fetched", "reason": type(e).__name__})
                 continue
             if c["kind"] != "written":
                 fmt = os.path.splitext(path)[1].lower().lstrip(".")
@@ -309,10 +348,53 @@ def run(cases, out, data):
                 continue
             for fmt in WRITTEN:
                 with tempfile.TemporaryDirectory(prefix="g3_rw_") as d:
-                    emit(w, {**head, **judge(write_with_trimesh(V, F, fmt, d), fmt, td)})
+                    try:
+                        path = write_with_trimesh(V, F, fmt, d)
+                    except Exception as e:
+                        emit(w, {**head, "format": fmt, "verdict": "not_judged", "reason": "trimesh_writes_" + type(e).__name__})
+                        continue
+                    emit(w, {**head, **judge(path, fmt, td)})
 
 
-def summary(paths):
+TEXTS = {"message", "our_msg", "load_error", "error", "warnings", "lib3mf_err", "ref_err", "exception"}
+
+
+def clean_row(x, key=""):
+    """a row of run_group_a.py without the texts of readers, writers and programs, which can quote a file or name a folder: their first word stays if it is a name"""
+    if isinstance(x, dict):
+        crash = x.get("verdict") == "crash" or x.get("status") == "crash"
+        return {k: clean_row(v, "error" if crash and k == "reason" else k) for k, v in x.items()}
+    if key in TEXTS and x:
+        if isinstance(x, list):
+            return len(x)
+        words = re.match(r"((driver_crash|writer_exception|reader_exception):)?[A-Za-z_][A-Za-z0-9_.]*(?=:|$)", str(x))
+        return words.group(0) if words else "text"
+    return [clean_row(v, key) for v in x] if isinstance(x, list) else x
+
+
+def clean(raw, out):
+    with open(raw, encoding="utf-8") as f, open(out, "w") as w:
+        for x in f:
+            line = json.dumps(clean_row(json.loads(x)))
+            w.write(line + "\n")
+            print("row|", line)
+
+
+def complete(cases, rows, shards):
+    """the planned cases without a row, by the fields that name a case; 3 if any case or shard is missing"""
+    name = lambda r: tuple(str(r.get(k)) for k in ("id", "split", "regime"))
+    def read(paths):
+        return [json.loads(x) for p in paths for x in Path(p).read_text(encoding="utf-8").splitlines() if x.startswith("{")]
+    found = read(rows)
+    want, got = set(map(name, read(cases))), set(map(name, found))
+    lost = sorted(want - got)
+    bad = len(cases) != shards or len(rows) != shards or lost or not want
+    empty = sum("missing_input" in (r.get("status"), r.get("verdict")) for r in found)
+    print(f"{len(want)} cases planned in {len(cases)} of {shards} shards, {len(want & got)} have a row, {empty} of them only say that the file could not be fetched" + ("" if not bad else "\nINCOMPLETE, no rate may be taken from this run: " + ", ".join(" ".join(x) for x in lost[:20])))
+    return 3 if bad else 0
+
+
+def summary(paths, planned=0, shards=0):
     rows = []
     for p in paths:
         with open(p, encoding="utf-8") as f:
@@ -321,28 +403,33 @@ def summary(paths):
                 if x.startswith("{"):
                     rows.append(json.loads(x))
     canary = [r for r in rows if r["kind"] == "canary"]
-    print(f"selfcheck in {len(canary)} shards; commits {sorted({r['commit'] for r in canary})}\n")
+    print(f"selfcheck in {len(canary)}" + (f" of {shards}" if shards else "") + f" shards; commits {sorted({r['commit'] for r in canary})}\n")
     seen = {}
     for r in rows:
         if r["kind"] != "canary":
             seen.setdefault((r["kind"], r["id"], r["format"]), r)
     rows = list(seen.values())
-    print("| files | format | judged | right (95 % Wilson) | wrong | refused | crash or time-out | look by hand | both refuse or empty | not judged | median ms | slowest ms |\n|---|---|---|---|---|---|---|---|---|---|---|---|")
+    files = {r["id"] for r in rows}
+    no_file = [r for r in rows if r["verdict"] in ("not_fetched", "no_input")]
+    print("| files | format | judged | right of the judged (95 % Wilson) | right of all files that hold triangles | wrong | refused | crash or time-out | look by hand | both refuse or empty | not judged | median ms | slowest ms |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for kind, fmt in sorted({(r["kind"], r["format"]) for r in rows if r["format"]}):
         sub = [r for r in rows if r["kind"] == kind and r["format"] == fmt]
         c = Counter(r["verdict"] for r in sub)
         n = sum(c[v] for v in ("right", "wrong", "refused", "crash", "timeout", "look"))
         lo, hi = ga.wilson(c["right"], n)
+        every = len(sub) + sum(r["kind"] == kind and not r["format"] for r in no_file) - c["both_empty"] - c["refused_empty"]
         ms = sorted(r["read_ms"] for r in sub if "read_ms" in r) or [0]
-        print(f"| {'written by trimesh' if kind == 'written' else 'real'} | {fmt} | {n} | {c['right']} ({lo:.1f} to {hi:.1f} %) | {c['wrong']} | {c['refused']} | {c['crash'] + c['timeout']} | {c['look']} | "
-              f"{c['refused_by_both'] + c['refused_empty']} | {c['not_judged']} | {ms[len(ms) // 2]:.0f} | {ms[-1]:.0f} |")
-    other = [r for r in rows if r["verdict"] in ("not_fetched", "no_input")]
-    if other:
-        print("\nfiles without a result: " + ", ".join(f"{r['id']} {r['reason']}" for r in other))
+        print(f"| {'written by trimesh' if kind == 'written' else 'real'} | {fmt} | {n} | {c['right']} ({lo:.1f} to {hi:.1f} %) | {c['right']} of {every} | {c['wrong']} | {c['refused']} | {c['crash'] + c['timeout']} | {c['look']} | "
+              f"{c['refused_by_both'] + c['refused_empty'] + c['both_empty']} | {c['not_judged'] + c['not_fetched']} | {ms[len(ms) // 2]:.0f} | {ms[-1]:.0f} |")
+    if no_file:
+        print("\nfiles without a result: " + ", ".join(f"{r['id']} {r['reason']}" for r in no_file))
     print("\nnot right:")
     for r in rows:
         if r["verdict"] not in ("right", "not_fetched", "no_input"):
             print("  " + json.dumps({k: v for k, v in r.items() if k not in ("source", "idx", "case_s")}))
+    if (planned and len(files) != planned) or (shards and len(canary) != shards):
+        print(f"\nINCOMPLETE, no rate may be taken from this run: {len(files)} of {planned} files, {len(canary)} of {shards} shards")
+        return 3
     return 0 if canary else 2
 
 
@@ -352,7 +439,9 @@ def main(argv=None):
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--kind", choices=("written", "stl", "obj", "glb"), required=True); p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1)
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True)
-    p = sp.add_parser("summary"); p.add_argument("rows", nargs="+")
+    p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0); p.add_argument("--shards", type=int, default=0)
+    p = sp.add_parser("clean"); p.add_argument("raw"); p.add_argument("out")
+    p = sp.add_parser("complete"); p.add_argument("--shards", type=int, required=True); p.add_argument("--cases", nargs="+", required=True); p.add_argument("--rows", nargs="+", required=True)
     sp.add_parser("selfcheck")
     a = ap.parse_args(argv)
     if a.cmd == "plan":
@@ -360,7 +449,11 @@ def main(argv=None):
     elif a.cmd == "run":
         run(a.cases, a.rows, a.data)
     elif a.cmd == "summary":
-        return summary(a.rows)
+        return summary(a.rows, a.planned, a.shards)
+    elif a.cmd == "clean":
+        clean(a.raw, a.out)
+    elif a.cmd == "complete":
+        return complete(a.cases, a.rows, a.shards)
     else:
         bad = selfcheck()
         print("\n".join(bad) if bad else "SELFCHECK OK")

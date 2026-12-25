@@ -214,7 +214,8 @@ python benchmarks/FileWritersAnd3mfImport/run_group_a.py summary-3mf "$DATA/rows
 `StandardMeshReader` against `trimesh`, triangle by triangle: files that `trimesh` wrote in the 9 formats (`written`), and real files (`stl`, `obj` for all OBJ, OFF and PLY files of
 Thingi10K, `glb` for web models). **Right**: every triangle of the file is there with the same direction, within 1e-6 of the diagonal, and none is added; triangles with two equal
 corners, repeated ones and slivers (together below 1e-9 of the area) may go. A file with polygons, skins, morph targets or compressed meshes that differs gets `look`: there
-`trimesh` can be the one that is wrong (it cuts a concave polygon as a fan). Groups, materials, colours, normals and UVs are not compared.
+`trimesh` can be the one that is wrong (it cuts a concave polygon as a fan). Files without a triangle (`both_empty`)
+are not counted as right. Files that could not be fetched or judged stay in the column "of all files". A run with a missing file or shard gives no rate (exit code 3). Groups, materials, colours, normals and UVs are not compared.
 
 ```bash
 S=benchmarks/FileWritersAnd3mfImport/read_formats.py
@@ -224,4 +225,5 @@ python $S summary rows.jsonl
 python -m unittest benchmarks/FileWritersAnd3mfImport/test_read_formats.py
 ```
 
-On GitHub: `.github/workflows/release-rates.yml` (manual), `what` = `read`, `write` (models that the runs above did not use: `first` 130) or `3mf` (all files of the list).
+On GitHub: `.github/workflows/release-rates.yml` (manual), `what` = `read`, `write` (models that the runs above did not use: `first` 130) or `3mf` (`count` 180:
+all files of the list; up to 70: files that the run above did not use). There, `clean` removes the texts of readers and programs from the rows, because they can quote a file.
