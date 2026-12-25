@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 
 namespace g3
 {
@@ -762,9 +763,10 @@ namespace g3
 		}
 
 		// the cap triangles are proved to meet only in corners and edges that they share: in space (projected along a coordinate axis, which is exact), and as
-		// they lie in the plane, as has_bad_cap compares them
+		// they lie in the plane, as has_bad_cap compares them. Not proved for a corner that is not finite (its triangle can have an infinite area)
 		bool caps_are_apart(HashSet<int> cap, Vector3d normal, Vector3d axisX, Vector3d axisY, Vector3d first)
 		{
+			Vector2d flat(Vector3d p) => new Vector2d((p - first).Dot(axisX), (p - first).Dot(axisY));
 			var triangles = new List<Index3i>(cap.Count);
 			var index = new Dictionary<int, int>();
 			var corners = new List<Vector3d>();
@@ -775,6 +777,8 @@ namespace g3
 					if (!index.TryGetValue(t[j], out v)) {
 						index.Add(t[j], v = corners.Count);
 						corners.Add(Mesh.GetVertex(t[j]));
+						if (!corners[v].IsFinite || !flat(corners[v]).IsFinite)
+							return false;
 					}
 					t[j] = v;
 				}
@@ -787,7 +791,7 @@ namespace g3
 			if (!ExactMeshCapCheck.CoversOnce(triangles, projected))
 				return false;
 			for (int i = 0; i < projected.Length; ++i)
-				projected[i] = new Vector2d((corners[i] - first).Dot(axisX), (corners[i] - first).Dot(axisY));
+				projected[i] = flat(corners[i]);
 			return ExactMeshCapCheck.CoversOnce(triangles, projected);
 		}
 
@@ -795,16 +799,7 @@ namespace g3
 		bool any_wall_crossing(HashSet<int> cap, Matrix3d frame, Func<Index3i, bool> reaches, double rounding, out bool touches)
 		{
 			touches = false;
-			Interval1d heights = Interval1d.Empty;
-			foreach (int tid in cap) {
-				Triangle3d t = triangle(tid);
-				for (int j = 0; j < 3; ++j) {
-					AxisAlignedBox3d corner = ExactMeshCapCheck.Walls.Corner(ref frame, t[j]);
-					heights.Contain(corner.Min.z);
-					heights.Contain(corner.Max.z);
-				}
-			}
-			var walls = new ExactMeshCapCheck.Walls(frame, heights.a, heights.b);
+			var walls = new ExactMeshCapCheck.Walls(frame, cap.Select(triangle));
 			foreach (int tid in Mesh.TriangleIndices()) {
 				if (cap.Contains(tid) || !reaches(Mesh.GetTriangle(tid)))
 					continue;

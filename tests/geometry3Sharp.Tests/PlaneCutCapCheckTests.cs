@@ -85,6 +85,67 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // one corner more than that, on a ring of corners in the plane: no fan
+        [Fact]
+        public void ACapWithOneCornerMoreThanAFanCanHave_IsTriangulated()
+        {
+            const int N = 32767;
+            var mesh = new DMesh3();
+            for (int i = 0; i < N; ++i) {
+                double t = 3.0 * i / N;
+                Vector2d p = Triangle[(int)t] + (t - (int)t) * (Triangle[((int)t + 1) % 3] - Triangle[(int)t]);
+                foreach (double x in new[] { -1.0, 0, 1 })
+                    mesh.AppendVertex(new Vector3d(x, p.x, p.y));
+            }
+            for (int i = 0; i < N; ++i)
+                for (int k = 0; k < 2; ++k) {
+                    int a = 3 * i + k, b = 3 * ((i + 1) % N) + k;
+                    mesh.AppendTriangle(a, b, a + 1);
+                    mesh.AppendTriangle(b, b + 1, a + 1);
+                }
+            MeshPlaneCut cut = Cut(mesh, Vector3d.Zero, Vector3d.AxisX, false, out bool filled);
+            Assert.True(filled);
+            Assert.Equal(N, cut.CutLoops[0].VertexCount);
+            Assert.Equal(N - 2, cut.LoopFillTriangles[0].Length);
+        }
+
+        // a corner of a cap, or of another triangle, that is not finite: no exception, and the same result as with all pairs
+        [Fact]
+        public void CornersThatAreNotFinite_GiveTheResultOfAllPairs()
+        {
+            foreach (double bad in new[] { double.PositiveInfinity, double.NegativeInfinity, double.NaN })
+                foreach (bool atTheCap in new[] { true, false }) {
+                    DMesh3 mesh = new DMesh3();
+                    foreach (double z in new[] { -1.0, 1.0 })
+                        foreach (Vector2d q in new[] { new Vector2d(0, 0.1), new Vector2d(1, 0.3), new Vector2d(0.2, 1) })
+                            mesh.AppendVertex(new Vector3d(q.x, q.y, z));
+                    for (int i = 0; i < 3; ++i) {
+                        int j = (i + 1) % 3;
+                        mesh.AppendTriangle(i, j, 3 + j);
+                        mesh.AppendTriangle(i, 3 + j, 3 + i);
+                    }
+                    MeshFaceSelection part = null;
+                    if (atTheCap)
+                        mesh.SetVertex(3, new Vector3d(0, bad, 1));
+                    else {
+                        int[] cutPart = mesh.TriangleIndices().ToArray();
+                        mesh.AppendTriangle(mesh.AppendVertex(new Vector3d(0.3, 0.4, -1)), mesh.AppendVertex(new Vector3d(0.4, 0.4, 1)), mesh.AppendVertex(new Vector3d(0.4, bad, 1)));
+                        part = new MeshFaceSelection(mesh);
+                        part.Select(cutPart);
+                    }
+                    MeshPlaneCut[] cuts = new[] { false, true }.Select(all => {
+                        var cut = new MeshPlaneCut(new DMesh3(mesh), Vector3d.Zero, new Vector3d(1, 0, 1).Normalized) { CapCheckAllPairs = all, CutFaceSet = part };
+                        cut.Cut();
+                        Assert.Equal(cut.FillHoles(), !cut.CapNotClean && cut.LoopFillTriangles.All(t => t != null));
+                        return cut;
+                    }).ToArray();
+                    Assert.Equal(cuts[1].CapNotClean, cuts[0].CapNotClean);
+                    Assert.Equal(cuts[1].CutDefects, cuts[0].CutDefects);
+                    if (!atTheCap)
+                        Assert.True(cuts[0].CapWallPairs >= 0);
+                }
+        }
+
         // straight sides with many corners: the pairs compared grow with the corners, not with their square (all pairs of boxes: more than 100 times as many
         // here), for a fan and for a triangulated cap, for walls across the plane and oblique ones, and in every frame
         [Theory]
@@ -97,6 +158,8 @@ namespace geometry3Sharp.Tests
                     foreach (Vector3d normal in new[] { Vector3d.AxisX, new Vector3d(1, 0.1, -0.1).Normalized }) {
                         DMesh3 mesh = Invariance.Transformed(Prism(polygon, 2000 / polygon.Length, lean), s);
                         MeshPlaneCut cut = Cut(mesh, s.Apply(Origin), s.ApplyDirection(normal), false, out bool filled);
+                        if (s.IsExact)
+                            Assert.Equal(Cut(Prism(polygon, 2000 / polygon.Length, lean), Origin, normal, false, out _).CapWallPairs, cut.CapWallPairs);
                         Assert.True(filled);
                         Assert.False(cut.CapNotClean);
                         Assert.Equal(MeshRobustRepair.Defects.None, cut.CutDefects);
@@ -292,11 +355,46 @@ namespace geometry3Sharp.Tests
             Assert.False(CoversOnce(Points(0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1), 0, 1, 2, 3, 4, 5));
             Assert.False(CoversOnce(Points(0, 0, 1, 0, 0, 1, 1, 1), 0, 1, 2, 1, 2, 3));
             Assert.False(CoversOnce(Points(0, 0, 1, 0, 2, 0, 0, 1), 0, 1, 2, 0, 2, 3));
+            // over the side of a triangle, at the height of its tip
+            Assert.True(CoversOnce(Points(-4, -4, 4, -4, 0, 0, 2, 0, 6, 1, 3, 3), 0, 1, 2, 3, 4, 5));
+            // folded over their common edge
+            Assert.False(CoversOnce(Points(0, 0, 4, 0, 0, 4, 1, 1), 0, 1, 2, 1, 0, 3));
             // around a corner and on over the first triangle: twice around
             Vector2d[] around = Enumerable.Range(0, 10).Select(i => new Vector2d(Math.Cos(0.7 * i * Math.PI), Math.Sin(0.7 * i * Math.PI))).Concat(new[] { Vector2d.Zero }).ToArray();
             Assert.False(CoversOnce(around, Enumerable.Range(0, 10).SelectMany(i => new[] { 10, i, (i + 1) % 10 }).ToArray()));
             Assert.False(CoversOnce(around, Enumerable.Range(0, 5).SelectMany(i => new[] { 10, i, i + 1 }).ToArray()));
             Assert.True(CoversOnce(around, Enumerable.Range(0, 2).SelectMany(i => new[] { 10, i, i + 1 }).ToArray()));
+        }
+
+        // many loops in a row, along x or y or turned, and in a frame around all of them: no loop is compared with all before it
+        [Fact]
+        public void CoversOnce_ManyLoopsInARow()
+        {
+            const int N = 5000;
+            foreach (bool framed in new[] { false, true })
+                foreach (Vector2d step in new[] { new Vector2d(2, 0), new Vector2d(0, 2), new Vector2d(2, 1) }) {
+                    var at = new List<Vector2d>();
+                    var corners = new List<int>();
+                    for (int i = 0; i < N; ++i) {
+                        corners.AddRange(new[] { 0, 1, 2, 0, 2, 3 }.Select(k => at.Count + k));
+                        foreach (Vector2d c in new[] { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(1, 1), new Vector2d(0, 1) })
+                            at.Add(i * step + c);
+                    }
+                    if (framed) {
+                        corners.AddRange(Ring.Select(k => at.Count + k));
+                        double far = 3 * N;
+                        at.AddRange(new[] { new Vector2d(-2, -2), new Vector2d(far, -2), new Vector2d(far, far), new Vector2d(-2, far),
+                            new Vector2d(-1, -1), new Vector2d(far - 1, -1), new Vector2d(far - 1, far - 1), new Vector2d(-1, far - 1) });
+                    }
+                    var triangles = Enumerable.Range(0, corners.Count / 3).Select(k => new Index3i(corners[3 * k], corners[3 * k + 1], corners[3 * k + 2])).ToList();
+                    Assert.True(ExactMeshCapCheck.CoversOnce(triangles, at.ToArray()));
+                    Assert.InRange(ExactMeshCapCheck.LastRayEdges, 1, 8 * N);
+                    // one more in the last square
+                    triangles.Add(new Index3i(at.Count, at.Count + 1, at.Count + 2));
+                    Vector2d last = (N - 1) * step;
+                    at.AddRange(new[] { last + new Vector2d(0.25, 0.25), last + new Vector2d(0.75, 0.25), last + new Vector2d(0.25, 0.5) });
+                    Assert.False(ExactMeshCapCheck.CoversOnce(triangles, at.ToArray()));
+                }
         }
 
         // random triangles on a small grid (many corners in line, on edges and at the same place): never "covers once" where two triangles meet beyond what they
@@ -362,16 +460,9 @@ namespace geometry3Sharp.Tests
                 }
                 var frame = new Matrix3d(turn * Vector3d.AxisX, turn * Vector3d.AxisY, turn * Vector3d.AxisZ, true);
                 Triangle3d[] caps = Enumerable.Range(0, 4).Select(_ => new Triangle3d(Point(0), Point(0), Point(0))).ToArray();
-                Interval1d heights = Interval1d.Empty;
-                foreach (Triangle3d cap in caps)
-                    for (int j = 0; j < 3; ++j) {
-                        AxisAlignedBox3d corner = ExactMeshCapCheck.Walls.Corner(ref frame, cap[j]);
-                        heights.Contain(corner.Min.z);
-                        heights.Contain(corner.Max.z);
-                    }
                 double Height() => random.Next(4) == 0 ? 0 : random.Next(4) == 0 ? 1e-9 * random.NextDouble() : reach * (random.NextDouble() - 0.7);
                 Triangle3d[] others = Enumerable.Range(0, 40).Select(_ => new Triangle3d(Point(Height()), Point(Height()), Point(Height()))).ToArray();
-                var walls = new ExactMeshCapCheck.Walls(frame, heights.a, heights.b);
+                var walls = new ExactMeshCapCheck.Walls(frame, caps);
                 for (int k = 0; k < others.Length; ++k)
                     walls.Add(k, others[k].V0, others[k].V1, others[k].V2);
                 for (int c = 0; c < caps.Length; ++c) {
@@ -422,12 +513,61 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Walls_WithoutFiniteBoxes_AreFound()
         {
-            var walls = new ExactMeshCapCheck.Walls(Matrix3d.Identity, -1, 1);
-            walls.Add(7, new Vector3d(0, 0, 0), new Vector3d(1, 0, 1e308), new Vector3d(0, 1, -1e308));
+            var caps = new[] { new Triangle3d(new Vector3d(-1, -1, 0), new Vector3d(2, -1, 0), new Vector3d(0, 2, 0)) };
+            var walls = new ExactMeshCapCheck.Walls(Matrix3d.Identity, caps);
+            walls.Add(7, new Vector3d(0, 0, -1.7e308), new Vector3d(1, 0, 1.7e308), new Vector3d(0, 1, 1.7e308));
             walls.Add(8, new Vector3d(0, 0, 5), new Vector3d(1, 0, 6), new Vector3d(0, 1, 7));
             var hits = new List<int>();
-            walls.Near(new Vector3d(-1, -1, 0), new Vector3d(2, -1, 0), new Vector3d(0, 2, 0), hits);
+            walls.Near(caps[0].V0, caps[0].V1, caps[0].V2, hits);
             Assert.Equal(new[] { 7 }, hits);
+        }
+
+        // the heights of a cap's corners in the frame are known only up to their rounding: a wall that touches the cap from below is found
+        [Fact]
+        public void Walls_ATouchAtTheRoundingOfTheHeights_IsFound()
+        {
+            Vector3d normal = new Vector3d(1, 0, -1).Normalized;
+            var frame = new Matrix3d(new Vector3d(1, 0, 1).Normalized, Vector3d.AxisY, normal, true);
+            var cap = new Triangle3d(new Vector3d(-1000, -1000, -1000), new Vector3d(1000, -1000, 1000), new Vector3d(0, 1000, 0));
+            foreach (int side in new[] { 1, -1 }) {
+                var walls = new ExactMeshCapCheck.Walls(frame, new[] { cap });
+                walls.Add(3, Vector3d.Zero, side * new Vector3d(1, 0, -1), side * new Vector3d(1, 1, -1));
+                var hits = new List<int>();
+                walls.Near(cap.V0, cap.V1, cap.V2, hits);
+                Assert.Equal(new[] { 3 }, hits);
+            }
+        }
+
+        // corners known only by wide boxes (whole numbers, so that the points are exact): the box holds every point in the range of heights of every triangle with
+        // its corners in them, and is no larger than needed for boxes of one point
+        [Fact]
+        public void Walls_TheBoxHoldsThePartInTheRange()
+        {
+            var random = new Random(6);
+            Vector3d Whole(int size) => new Vector3d(random.Next(-size, size + 1), random.Next(-size, size + 1), random.Next(-size, size + 1));
+            int inside = 0, small = 0;
+            for (int i = 0; i < 4000; ++i) {
+                int wide = i % 2 == 0 ? 0 : 1 + random.Next(6), bottom = random.Next(-8, 6), top = bottom + random.Next(4);
+                AxisAlignedBox3d[] corners = Enumerable.Range(0, 3).Select(_ => { Vector3d m = Whole(16); return new AxisAlignedBox3d(m - wide * Vector3d.One, m + wide * Vector3d.One); }).ToArray();
+                bool any = ExactMeshCapCheck.Walls.in_range(corners[0], corners[1], corners[2], bottom, top, out AxisAlignedBox3d box);
+                var part = AxisAlignedBox3d.Empty;
+                for (int k = 0; k < 40; ++k) {
+                    Vector3d[] c = corners.Select(b => b.Center + wide * new Vector3d(random.Next(-1, 2), random.Next(-1, 2), random.Next(-1, 2))).ToArray();
+                    for (int u = 0; u <= 16; ++u)
+                        for (int v = 0; u + v <= 16; ++v) {
+                            Vector3d p = (u * c[0] + v * c[1] + (16 - u - v) * c[2]) / 16;
+                            if (p.z < bottom || p.z > top)
+                                continue;
+                            Assert.True(any && box.Contains(p), i + ": " + p);
+                            part.Contain(p);
+                            ++inside;
+                        }
+                    if (wide == 0)
+                        break;
+                }
+                small += wide == 0 && any && box.MaxDim < 0.5 * Math.Max(corners[0].Center.Distance(corners[1].Center), corners[0].Center.Distance(corners[2].Center)) ? 1 : 0;
+            }
+            Assert.True(inside > 100000 && small > 200, inside + " " + small);
         }
     }
 }

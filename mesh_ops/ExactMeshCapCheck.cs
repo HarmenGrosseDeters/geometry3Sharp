@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace g3
 {
@@ -130,16 +131,19 @@ namespace g3
             return a.x < b.x || (a.x == b.x && a.y < b.y);
         }
 
-        // condition (e): the winding number of the other loops at the first corner of each loop (in the order of before()), by the edges that cross the ray
-        // from there towards smaller x. An edge is taken from its lower end up to but without its upper end. No other loop goes through the corner, and
-        // the loop itself has nothing before its first corner
+        // (tests) the edges that nested_as_holes looked at one by one in the last call on this thread
+        [ThreadStatic] internal static long LastRayEdges;
+
+        // condition (e): the winding number of the other loops at the first corner p of each loop (in the order of before()), by the edges that cross the ray
+        // from there towards smaller x. An edge is taken from its lower end up to but without its upper end. No other loop goes through p, and
+        // the loop itself has nothing before p.
+        // The loops are taken in the order of p.x. Edges that end before p.x cross the ray if p.y is in their range: they are counted together, as sums over the
+        // sorted y (a Fenwick tree), so that a row of loops is not quadratic. For the others that reach p.x, whose boxes contain p, Orient2d decides
         static bool nested_as_holes(List<int> starts, int[] next, int[] previous, Vector2d[] at, TriangleBoxTree tree)
         {
+            LastRayEdges = 0;
             var seen = new bool[next.Length];
-            double left = double.PositiveInfinity;
-            foreach (int a in starts)
-                left = Math.Min(left, at[a].x);
-            var hits = new List<int>();
+            var firsts = new List<int>();
             foreach (int start in starts) {
                 if (seen[start])
                     continue;
@@ -149,11 +153,30 @@ namespace g3
                     if (before(at[v], at[first]))
                         first = v;
                 }
+                firsts.Add(first);
+            }
+            firsts.Sort((a, b) => at[a].x.CompareTo(at[b].x));
+            double[] ends = starts.Select(a => Math.Max(at[a].x, at[next[a]].x)).ToArray();
+            int[] byEnd = starts.ToArray();
+            Array.Sort(ends, byEnd);
+            double[] heights = starts.Select(a => at[a].y).Distinct().ToArray();
+            Array.Sort(heights);
+            var sums = new int[heights.Length + 1];
+
+            int passed = 0;
+            var hits = new List<int>();
+            foreach (int first in firsts) {
                 Vector2d p = at[first];
-                int turn = ExactPredicates.Orient2d(at[previous[first]], p, at[next[first]]);
+                for (; passed < ends.Length && ends[passed] < p.x; ++passed) {
+                    int a = byEnd[passed], b = next[a];
+                    // (1 for an edge that goes down, from its lower end on, and back at its upper end; -1 for one that goes up; nothing for a level one)
+                    add(sums, Array.BinarySearch(heights, at[a].y), -1);
+                    add(sums, Array.BinarySearch(heights, at[b].y), 1);
+                }
+                int winding = sum(sums, Array.BinarySearch(heights, p.y));
                 hits.Clear();
-                tree.Query(new AxisAlignedBox3d(left, p.y, 0, p.x, p.y, 0), hits);
-                int winding = 0;
+                tree.Query(new AxisAlignedBox3d(p.x, p.y, 0, p.x, p.y, 0), hits);
+                LastRayEdges += hits.Count;
                 foreach (int hit in hits) {
                     int a = starts[hit], b = next[a];
                     if (a == first || b == first)
@@ -161,15 +184,31 @@ namespace g3
                     bool up = at[a].y <= p.y && p.y < at[b].y, down = at[b].y <= p.y && p.y < at[a].y;
                     if (!up && !down)
                         continue;
-                    // (p on the side away from the ray's end: to the right of the edge as it goes up)
+                    // (p to the right of the edge as it goes up)
                     int s = up ? ExactPredicates.Orient2d(at[a], at[b], p) : ExactPredicates.Orient2d(at[b], at[a], p);
                     if (s < 0)
                         winding += up ? -1 : 1;
                 }
+                int turn = ExactPredicates.Orient2d(at[previous[first]], p, at[next[first]]);
                 if (turn == 0 || winding != (turn > 0 ? 0 : 1))
                     return false;
             }
             return true;
+        }
+
+        // sums of a Fenwick tree: add value at index i; the sum of the values at 0 to i
+        static void add(int[] sums, int i, int value)
+        {
+            for (int k = i + 1; k < sums.Length; k += k & -k)
+                sums[k] += value;
+        }
+
+        static int sum(int[] sums, int i)
+        {
+            int result = 0;
+            for (int k = i + 1; k > 0; k -= k & -k)
+                result += sums[k];
+            return result;
         }
 
 
@@ -188,10 +227,18 @@ namespace g3
             readonly double[] axes = new double[TriangleSeparatingAxes.Stride];
             TriangleBoxTree tree;
 
-            /// <summary> bottom, top: the range of L's third coordinate over the caps (from Corner) </summary>
-            internal Walls(Matrix3d frame, double bottom, double top)
+            /// <summary> for these cap triangles: the range of heights is that of L's third coordinate over their corners </summary>
+            internal Walls(Matrix3d frame, IEnumerable<Triangle3d> caps)
             {
-                this.frame = frame; this.bottom = bottom; this.top = top;
+                this.frame = frame;
+                Interval1d heights = Interval1d.Empty;
+                foreach (Triangle3d t in caps)
+                    for (int j = 0; j < 3; ++j) {
+                        AxisAlignedBox3d corner = Corner(ref frame, t[j]);
+                        heights.Contain(corner.Min.z);
+                        heights.Contain(corner.Max.z);
+                    }
+                bottom = heights.a; top = heights.b;
             }
 
             /// <summary> a box around L(p) (infinite where a value is not finite) </summary>
@@ -209,16 +256,23 @@ namespace g3
             {
                 Matrix3d f = frame;
                 AxisAlignedBox3d a = Corner(ref f, v0), b = Corner(ref f, v1), c = Corner(ref f, v2);
-                // (the part below the top and the part above the bottom each contain the part in the range, and so does what their boxes have in common)
-                AxisAlignedBox3d below = part(a, b, c, top, 1), above = part(a, b, c, -bottom, -1);
-                var box = new AxisAlignedBox3d(
-                    Math.Max(below.Min.x, above.Min.x), Math.Max(below.Min.y, above.Min.y), Math.Max(below.Min.z, above.Min.z),
-                    Math.Min(below.Max.x, above.Max.x), Math.Min(below.Max.y, above.Max.y), Math.Min(below.Max.z, above.Max.z));
-                if (box.Min.x > box.Max.x || box.Min.y > box.Max.y || box.Min.z > box.Max.z)
+                AxisAlignedBox3d box;
+                if (!in_range(a, b, c, bottom, top, out box))
                     return;
                 boxes.Add(box);
                 ids.Add(id);
                 tree = null;
+            }
+
+            // A box that contains the points between the heights bottom and top of every triangle with its corners in a, b, c; false if there are none
+            internal static bool in_range(AxisAlignedBox3d a, AxisAlignedBox3d b, AxisAlignedBox3d c, double bottom, double top, out AxisAlignedBox3d box)
+            {
+                // (the part below the top and the part above the bottom each contain the part in the range, and so does what their boxes have in common)
+                AxisAlignedBox3d below = part(a, b, c, top, 1), above = part(a, b, c, -bottom, -1);
+                box = new AxisAlignedBox3d(
+                    Math.Max(below.Min.x, above.Min.x), Math.Max(below.Min.y, above.Min.y), Math.Max(below.Min.z, above.Min.z),
+                    Math.Min(below.Max.x, above.Max.x), Math.Min(below.Max.y, above.Max.y), Math.Min(below.Max.z, above.Max.z));
+                return !(box.Min.x > box.Max.x || box.Min.y > box.Max.y || box.Min.z > box.Max.z);
             }
 
             // A box that contains the points of the triangle with sign * height <= limit; a, b, c: boxes around its corners. These points are the convex hull of
@@ -235,7 +289,8 @@ namespace g3
             // Adds a box around the points of the edge from p (in the box a) to q (in the box b) with sign * height <= limit, if p can be among them.
             // With h = sign * height, these are p + t (q - p) with 0 <= t <= 1 and t (h_q - h_p) <= limit - h_p. For h_q > h_p that is t <= (limit - h_p) / (h_q - h_p).
             // The numerator is at most limit - (smallest h_p) and the denominator at least (smallest h_q) - (largest h_p), and where that is
-            // positive t is at most their quotient. Three roundings of at most u each are covered by the factor 1 + 8u. Else the whole edge is added.
+            // positive t is at most their quotient. Four roundings of at most u each (two differences, quotient,
+            // product) are covered by the factor 1 + 8u, and an error of a subnormal quotient, at most 2^-1074, by the margin below. Else the whole edge is added.
             // The coordinate x_p + t (x_q - x_p) = (1 - t) x_p + t x_q is monotonic in t, so its extremes are at t = 0 and at the largest t, and there
             // it lies between the values with the lower and with the upper ends of the two boxes. Such a value is computed as fl(x + fl(t fl(y - x))) with an
             // error below u |y - x| (difference) + u |t (y - x)| (1 + u) (product) + u |result| (sum) + 2^-1074 < 8u max(|x|, |y|) + 2^-1074; the margin
