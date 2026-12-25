@@ -22,6 +22,9 @@ It returns a number `w'` and a bound `e` of `|w' - w|`, where `w` is what `FastW
 within `e` of `w'`, or `w' - e` and `w' + e` do not round to the same `float`, `FastWindingNumber` is asked. So the
 outcome is the same on every machine, also where the fast sum does not exist (no 256-bit vectors, netstandard2.0).
 
+`FastWindingBetween(p, t, t2, less)` also compares `w - less`, as the check for lost parts does (`MeshRepairMetrics.LosesAPartOrCavity`: is `p` solid only by this part?).
+The difference is rounded in both sums, so it adds `1e-15 (|w'| + |less| + 1)` to the bound, more than four times that rounding.
+
 ## 2. The same terms
 
 - **Triangles.** `top` and `bottom` are computed with the operations of `MathUtil.TriSolidAngle` in its order, so they have the same bits. A badly

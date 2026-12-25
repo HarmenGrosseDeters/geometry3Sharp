@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using g3;
 using g3.CoreMathPort;
 
@@ -943,7 +944,7 @@ namespace gs
         /// of the reading at least 3/4, without the part at most 1/4: between them the winding number of an open mesh does not decide) is sampled in the part's box until 64 of at most 2048 points lie in it; the
         /// part is lost if fewer than half of them lie in the result. For the wall of a cavity it is the space that
         /// is empty in the reading, solid without the wall, and lost if more than half of it is solid in the result. Parts with fewer than 8 such points (sheets, wide open parts, walls thin against their box, parts inside others) and parts below MinComponentDiagonal of the largest are not
-        /// judged; at most maxParts, the largest boxes first. Deterministic (seed). Unlike LostComponents, which leaves open parts out.
+        /// judged; at most maxParts, the largest boxes first. Deterministic (seed); stops at the first lost part, and at each part where the rest of its points cannot change the answer. Unlike LostComponents, which leaves open parts out.
         /// </summary>
         internal static bool LosesAPartOrCavity(SolidReference reading, SolidReference result, int maxParts = 1000, int seed = 1)
         {
@@ -961,8 +962,11 @@ namespace gs
             }
             double min = MinComponentDiagonal * parts.Max(p => p.Key);
             parts = parts.Where(p => p.Key > 0 && p.Key >= min).OrderByDescending(p => p.Key).Take(maxParts).ToList();
-            var lost = new bool[parts.Count];
+            // (the first lost part decides: the others stop. No answer but this one leaves the loop, so it does not depend on their order)
+            bool found = false;
             gParallel.ForEach(Interval1i.Range(parts.Count), (k) => {
+                if (Volatile.Read(ref found))
+                    return;
                 var part = new DMesh3();
                 var map = new Dictionary<int, int>();
                 Func<int, int> vertex = (v) => {
@@ -980,19 +984,24 @@ namespace gs
                 AxisAlignedBox3d box = TriangleBounds(part);
                 var rnd = new Random(seed + 7919 * k);
                 int inside = 0, covered = 0;
-                for (int tries = 0; tries < 2048 && inside < 64; ++tries) {
+                // (up to where half of the 64 points are covered, or more than half are not: the rest cannot change the answer)
+                for (int tries = 0; tries < 2048 && covered < 32 && inside - covered <= 32; ++tries) {
+                    if (Volatile.Read(ref found))
+                        return;
                     var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
-                    double all = reading.Winding(p), without = all - reading.Counted(parts[k].Value[0], own.FastWindingNumber(p));
-                    bool solid = all >= DecidedInside && without <= DecidedOutside;
-                    if (solid == false && !(all <= DecidedOutside && without >= DecidedInside))
+                    double byPart = reading.Counted(parts[k].Value[0], own.FastWindingNumber(p));
+                    int side = reading.SolidByPart(p, byPart, DecidedInside, DecidedOutside);
+                    if (side == 0)
                         continue;
+                    bool solid = side > 0;
                     inside++;
                     if (result.Inside(p) == solid)
                         covered++;
                 }
-                lost[k] = inside >= 8 && 2 * covered < inside;
+                if (inside >= 8 && 2 * covered < inside)
+                    Volatile.Write(ref found, true);
             });
-            return lost.Any(l => l);
+            return found;
         }
 
         /// <summary>
@@ -1227,6 +1236,17 @@ namespace gs
             internal double WindingFor(Vector3d p, double t, double t2)
             {
                 return signs == null ? Tree.FastWindingFor(p, t, t2) : Winding(p);
+            }
+            /// <summary>
+            /// 1 if p is solid (Winding at least inside) only by a part that adds byPart to it (without it at most outside), -1 if it is empty only by that part, otherwise 0
+            /// </summary>
+            internal int SolidByPart(Vector3d p, double byPart, double inside, double outside)
+            {
+                // (both cases need this much of the part. The slack is far above the rounding of the difference below)
+                if (Math.Abs(byPart) < inside - outside - 1e-6)
+                    return 0;
+                double all = signs == null ? Tree.FastWindingBetween(p, inside, outside, byPart) : Winding(p), without = all - byPart;
+                return all >= inside && without <= outside ? 1 : all <= outside && without >= inside ? -1 : 0;
             }
             /// <summary> what the connected part that starts with this triangle adds to Winding, for its own winding number w </summary>
             internal double Counted(int firstTriangle, double w)
