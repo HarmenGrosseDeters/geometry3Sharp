@@ -49,7 +49,8 @@ namespace geometry3Sharp.Tests
             var origin = scale * new Vector2d(632117.25, 5712043.5);
             var dir = new Vector2d(3, 7).Normalized;
             for (int i = 1; i < 500; i++) {
-                var seg = new Segment2d(origin + (10.0 * i) * dir, origin + (10.0 * i + 3) * dir);
+                // (long enough that the rounding of the ends leaves the direction within DotThreshold)
+                var seg = new Segment2d(origin + (scale * 10 * i) * dir, origin + (scale * (10 * i + 3)) * dir);
                 var q = new IntrLine2Segment2(new Line2d(origin, dir), seg) { IntervalThreshold = double.Epsilon };
                 Assert.True(q.Find() && q.Type == IntersectionType.Segment, $"segment {i}: {q.Type}");
             }
