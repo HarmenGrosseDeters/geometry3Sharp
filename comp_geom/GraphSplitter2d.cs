@@ -59,7 +59,7 @@ namespace g3
 
         /// <summary>
         /// split all graph edges that intersect line, and insert segments
-        /// connecting these points
+        /// connecting these points (with a single crossing: only the split)
         /// </summary>
         public void InsertLine(Line2d line, int insert_edges_id = -1)
         {
@@ -227,27 +227,8 @@ namespace g3
                         continue;
                 }
 
-                if (vi == -1) {
-                    DGraph2.EdgeSplitInfo split;
-                    Index2i ends = Graph.GetEdgeV(hits[i].hit_eid);
-                    var result = Graph.SplitEdge(hits[i].hit_eid, out split);
-                    if (result != MeshResult.Ok)
-                        throw new Exception("GraphSplitter2d.Split: first edge split failed!");
-                    vi = split.vNew;
-                    Graph.SetSplitVertex(vi, hits[i].hit_pos, ends);
-                    edge_hit tmp = hits[i]; tmp.hit_vid = vi; hits[i] = tmp;
-                }
-
-                if ( vj == -1) {
-                    DGraph2.EdgeSplitInfo split;
-                    Index2i ends = Graph.GetEdgeV(hits[j].hit_eid);
-                    var result = Graph.SplitEdge(hits[j].hit_eid, out split);
-                    if (result != MeshResult.Ok)
-                        throw new Exception("GraphSplitter2d.Split: second edge split failed!");
-                    vj = split.vNew;
-                    Graph.SetSplitVertex(vj, hits[j].hit_pos, ends);
-                    edge_hit tmp = hits[j]; tmp.hit_vid = vj; hits[j] = tmp;
-                }
+                vi = split_edge_at(i);
+                vj = split_edge_at(j);
 
                 // check if we actually want to add this segment
                 if ( InsideTestF != null ) {
@@ -260,9 +241,25 @@ namespace g3
                     Graph.AppendEdge(vi, vj, insert_gid);
             }
 
-
+            // the crossings without a segment above: the only one, or one at the same place on the line as its neighbours
+            for (int i = 0; i < N; ++i)
+                split_edge_at(i);
         }
 
+        // splits the edge of hits[i] at the crossing unless that is a vertex already; returns the vertex
+        int split_edge_at(int i)
+        {
+            edge_hit hit = hits[i];
+            if (hit.hit_vid >= 0)
+                return hit.hit_vid;
+            Index2i ends = Graph.GetEdgeV(hit.hit_eid);
+            if (Graph.SplitEdge(hit.hit_eid, out DGraph2.EdgeSplitInfo split) != MeshResult.Ok)
+                throw new Exception("GraphSplitter2d.Split: edge split failed!");
+            Graph.SetSplitVertex(split.vNew, hit.hit_pos, ends);
+            hit.hit_vid = split.vNew;
+            hits[i] = hit;
+            return hit.hit_vid;
+        }
 
 
     }
