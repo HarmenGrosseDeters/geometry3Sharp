@@ -936,6 +936,7 @@ def verify_candidate(scene: Dict[str, Any], candidate: Dict[str, Any]) -> List[s
         else:
             prev_seg_idx = -1
             prev_start_st = -math.inf
+            shared: Dict[Any, str] = {}
             for si, (es, gs) in enumerate(zip(exp_m.segments, got_segs)):
                 sp = f"{prefix}.seg[{si}]"
                 if not isinstance(gs, dict):
@@ -993,6 +994,15 @@ def verify_candidate(scene: Dict[str, Any], candidate: Dict[str, Any]) -> List[s
                 prev_seg_idx = g_k if isinstance(g_k, int) else prev_seg_idx
                 prev_start_st = s0
 
+                # Points with exactly the same value must have bit-identical doubles.
+                for st, h, sv, hv in ((es.start_station, es.h0, s0, h0), (es.end_station, es.h1, s1, h1)):
+                    for key, val in ((st, sv), ((st, h), hv)):
+                        first = shared.setdefault(key, val.hex())
+                        if first != val.hex():
+                            violations.append(
+                                f"{sp}: a shared point has two numbers: {float.fromhex(first)!r} and {val!r}"
+                            )
+
                 # Tight exact numeric bounds for station and height.
                 s0_tol = Fraction(0) if es.start_station == 0 else station_tol
                 s1_tol = Fraction(0) if es.end_station == 0 else station_tol
@@ -1012,7 +1022,8 @@ def verify_candidate(scene: Dict[str, Any], candidate: Dict[str, Any]) -> List[s
                 h_tol = (
                     Fraction(0)
                     if es.tri_height_scale == 0
-                    else Fraction(64) * EPS_MACH * es.tri_height_scale
+                    # A subnormal result cannot be closer than one step of the grid.
+                    else max(Fraction(64) * EPS_MACH * es.tri_height_scale, Fraction(1, 1 << 1074))
                 )
                 e_h0 = abs(_to_fraction(h0) - es.h0)
                 e_h1 = abs(_to_fraction(h1) - es.h1)

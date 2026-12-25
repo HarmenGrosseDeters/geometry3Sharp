@@ -109,6 +109,185 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // Every end point of the outline of a closed body must be an end point an even number of times, by equal bits.
+        static void AssertOutlineCloses(MeshPathSectionResult res, string label)
+        {
+            var ends = new Dictionary<(long, long), int>();
+            foreach (PathSectionSegment s in res.Segments) {
+                if (s.IsPointContact) continue;
+                foreach (var key in new[] {
+                    (BitConverter.DoubleToInt64Bits(s.StartStation), BitConverter.DoubleToInt64Bits(s.StartHeight)),
+                    (BitConverter.DoubleToInt64Bits(s.EndStation), BitConverter.DoubleToInt64Bits(s.EndHeight)) }) {
+                    ends.TryGetValue(key, out int count);
+                    ends[key] = count + 1;
+                }
+            }
+            foreach (var pair in ends)
+                Assert.True(pair.Value % 2 == 0, $"{label}: open end at ({BitConverter.Int64BitsToDouble(pair.Key.Item1):R}, {BitConverter.Int64BitsToDouble(pair.Key.Item2):R})");
+        }
+
+        static DMesh3 TurnedBox(double degrees, double offset, bool sloped)
+        {
+            DMesh3 box = MakeBox(-1.5, -1.0, 0.0, 1.5, 1.0, 1.0);
+            double a = degrees * Math.PI / 180.0, c = Math.Cos(a), s = Math.Sin(a);
+            foreach (int vid in box.VertexIndices()) {
+                Vector3d p = box.GetVertex(vid);
+                double z = sloped ? p.z + 0.3 * p.x + 0.17 * p.y : p.z;
+                box.SetVertex(vid, new Vector3d(
+                    offset + Math.Round(c * p.x - s * p.y, 3),
+                    offset + Math.Round(s * p.x + c * p.y, 3),
+                    Math.Round(z, 3)));
+            }
+            return box;
+        }
+
+        [Theory]
+        [InlineData(0.0, false)]
+        [InlineData(350000.0, false)]
+        [InlineData(0.0, true)]
+        [InlineData(350000.0, true)]
+        public void ClosedBodies_OutlineEndPointsAgreeBitForBit_StraightAndBentPaths(double offset, bool sloped)
+        {
+            var paths = new[] {
+                new[] { (-3.0, -0.4), (3.0, 0.28) },
+                new[] { (-3.0, 0.1), (3.0, 0.1) },
+                new[] { (-2.9, -1.3), (2.7, 1.45) },
+                new[] { (-3.0, -0.4), (0.1, 0.23), (3.0, -0.31) },
+                new[] { (-3.0, 0.71), (-0.33, -0.12), (0.41, 0.37), (3.0, 0.05) },
+            };
+            for (int deg = 0; deg < 90; deg += 3) {
+                DMesh3 box = TurnedBox(deg, offset, sloped);
+                for (int pi = 0; pi < paths.Length; ++pi) {
+                    Vector2d[] path = paths[pi].Select(p => new Vector2d(offset + p.Item1, offset + p.Item2)).ToArray();
+                    var sec = new PathSection(new[] { box }, path);
+                    Assert.True(sec.Compute(), sec.Message);
+                    AssertOutlineCloses(sec.Results[0], $"deg {deg} path {pi}");
+                    AssertValidSegmentsAndOrder(sec.Results[0], box, sec.TotalLength);
+                }
+            }
+        }
+
+        // Small inputs that found planted faults. The expected numbers agree with tools/PathSectionJudge (exact
+        // fractions) and are compared bit for bit. Segments: path segment, triangle, kind, station, height, station,
+        // height. Gaps: start, end.
+        static void AssertExactRecords(double[] vertices, int[] triangles, double[] path, double[] segments, double[] gaps)
+        {
+            var mesh = new DMesh3();
+            for (int i = 0; i < vertices.Length; i += 3)
+                mesh.AppendVertex(new Vector3d(vertices[i], vertices[i + 1], vertices[i + 2]));
+            for (int i = 0; i < triangles.Length; i += 3)
+                mesh.AppendTriangle(triangles[i], triangles[i + 1], triangles[i + 2]);
+            var points = new Vector2d[path.Length / 2];
+            for (int i = 0; i < points.Length; ++i)
+                points[i] = new Vector2d(path[2 * i], path[2 * i + 1]);
+
+            var section = new PathSection(new[] { mesh }, points);
+            Assert.True(section.Compute(), section.Message);
+
+            var got = section.Results[0].Segments.SelectMany(s => new[] {
+                s.PathSegmentIndex, s.TriangleId, (double)(int)s.Kind,
+                s.StartStation, s.StartHeight, s.EndStation, s.EndHeight });
+            Assert.Equal(segments.Select(BitConverter.DoubleToInt64Bits), got.Select(BitConverter.DoubleToInt64Bits));
+            var gotGaps = section.Results[0].Gaps.SelectMany(g => new[] { g.StartStation, g.EndStation });
+            Assert.Equal(gaps.Select(BitConverter.DoubleToInt64Bits), gotGaps.Select(BitConverter.DoubleToInt64Bits));
+        }
+
+        [Fact]
+        public void CrossingExactlyAtTheEndOfAPathSegment() => AssertExactRecords(
+            new double[] { 2.1, 2.1, -0.0, 0.1, 2.1, 1, 2.1, 0.1, 0 },
+            new int[] { 0, 1, 2 },
+            new double[] { 1.6, 1.1, 2.1, 0.6 },
+            new double[] { 0, 0, 0, 0, 0.25, 0.7071067811865476, 0 },
+            new double[] {  });
+
+        [Fact]
+        public void CrossingExactlyAtTheStartOfAPathSegment() => AssertExactRecords(
+            new double[] { 2.1, 2.1, -0.0, 0.1, 2.1, 1, 2.1, 0.1, 0 },
+            new int[] { 0, 1, 2 },
+            new double[] { 2.1, 0.6, 1.6, 1.1 },
+            new double[] { 0, 0, 0, 0, 0, 0.7071067811865476, 0.25 },
+            new double[] {  });
+
+        [Fact]
+        public void HeightOfAnEdgeAtThePanelEnd_IsExactlyRounded() => AssertExactRecords(
+            new double[] { 1.1, 0.1, 1.7, 1.0999999999999996, 2.100000000000001, 1.7, 1.1, 0.1, 1, 1.1, 0.1, 1.6999999999999995, 1.1, 2.1, 1.7, 2.1, 2.1, 1 },
+            new int[] { 0, 1, 2, 3, 4, 5 },
+            new double[] { 1.6, 1.6, 1.1, 1.6 },
+            new double[] { 0, 1, 0, 0, 1.3499999999999999, 0.5, 1.7 },
+            new double[] {  });
+
+        [Fact]
+        public void NearlyTouchingStations_KeepTheExactOrder() => AssertExactRecords(
+            new double[] { 0.7, 0, 0.1, 0.1, 1, 0, 0, -5E-324, 1 },
+            new int[] { 0, 1, 2 },
+            new double[] { 0, 0, 0.3, 2.5 },
+            new double[] { 0, 0, 0, 2.5E-323, 1, 0.9791972020455467, 0.002777777777777777 },
+            new double[] { 0, 2.5E-323, 0.9791972020455467, 2.5179356624028344 });
+
+        [Fact]
+        public void NearlyEqualHeights_KeepTheExactOrder() => AssertExactRecords(
+            new double[] { 2, 1, 0.3, 0, 0.1, 0.1, 2, 0.3, 0, 0, 0.1, 0.10000000000000002 },
+            new int[] { 0, 1, 2, 0, 3, 2 },
+            new double[] { 1.5, 2.5, 2, 0.5 },
+            new double[] { 0, 0, 0, 1.5982825177956101, 0.28876404494382024, 2.0615528128088303, 0.08571428571428572, 0, 1, 0, 1.5982825177956101, 0.28876404494382024, 2.0615528128088303, 0.08571428571428572 },
+            new double[] { 0, 1.5982825177956101 });
+
+        [Fact]
+        public void NearlyEqualStationsOfTwoTriangles_AreExactlyRounded() => AssertExactRecords(
+            new double[] { 1, 1, 0, 0.1, 0.09999999999999998, 1.5E-323, 0, 0.1, 0, 1.2999999999999998, 1.0000000000000004, 0.1, 0.3, 1.3, -0.0, 0.1, 1, -0.0 },
+            new int[] { 0, 1, 2, 3, 4, 5 },
+            new double[] { 0.5, 0.5, 0.1, -0.5 },
+            new double[] { 0, 0, 0, 0, 1E-323, 2.76793238901936E-17, 1E-323 },
+            new double[] { 2.76793238901936E-17, 1.077032961426901 });
+
+        [Fact]
+        public void NearlyEqualVerticalCrossings_AreExactlyRounded() => AssertExactRecords(
+            new double[] { 2.1000000000000005, 1.1000000000000008, 0, 0.4, 0.10000000000000003, 1.7, 0.4, 0.1, -0.0, 2.100000000000001, 1.1000000000000005, 0, 0.4, 0.1, 1.7 },
+            new int[] { 0, 1, 2, 3, 4, 2 },
+            new double[] { 0.1, -0.4, 2.1, 1.1 },
+            new double[] { 0, 1, 1, 2.4999999999999996, 0, 2.4999999999999996, 1.3726393759001925E-15 },
+            new double[] { 0, 2.4999999999999996, 2.4999999999999996, 2.5 });
+
+        [Fact]
+        public void HeightNextToAnExactlyRoundedOne_IsRoundedToo() => AssertExactRecords(
+            new double[] { 1.1, 1.1, -0.0, 1.1, 0.1, 1.7, 0.1, 2.1, 0, 1.1, 0.09999999999999999, 1.7 },
+            new int[] { 0, 1, 2, 0, 3, 2 },
+            new double[] { 0.1, 2.1, 2.1, -0.4 },
+            new double[] { 0, 1, 0, 0, 0, 1.6007810593582121, 0.42500000000000016, 0, 0, 0, 0, 0, 1.6007810593582121, 0.42500000000000016 },
+            new double[] { 1.6007810593582121, 3.2015621187164243 });
+
+        [Fact]
+        public void SameStationFromTwoDescriptions_GetsOneNumber() => AssertExactRecords(
+            new double[] { 0, 0, 0, 1, 1, -0.0, 1, 0, 0.1, 1.0000000000000004, 1.0000000000000004, -0.0 },
+            new int[] { 0, 1, 2, 0, 3, 2 },
+            new double[] { -0.5, 2, 1, 0.1 },
+            new double[] { 0, 0, 0, 1.7799585936632656, 0, 2.420743687382041, 0.09000000000000001, 0, 1, 0, 1.7799585936632656, 0, 2.420743687382041, 0.09000000000000001 },
+            new double[] { 0, 1.7799585936632656 });
+
+        [Fact]
+        public void SameHeightFromTwoDescriptions_GetsOneNumber() => AssertExactRecords(
+            new double[] { 350000.3, 350001.3, 0.09999999999999999, 350001.2999999998, 350000.70000000007, 0.1, 350001, 350000.1, 1.7, 350000.3, 350001.3, 0.1, 350001.3000000001, 350000.69999999984, 0.1, 350000.9999999999, 350000.10000000015, 1.7, 350000.7, 350000, 0.1, 350001.3, 350000.7, 0.1 },
+            new int[] { 0, 1, 2, 3, 4, 5, 6, 7, 2 },
+            new double[] { 350001.5, 350000.5, 350000.1, 350000.1 },
+            new double[] { 0, 2, 0, 0.3640054944712218, 0.9, 0.5115752895330038, 0.1, 0, 1, 0, 0.3640054944712218, 0.9, 0.6537241533448082, 1.4061224491586028, 0, 0, 0, 0.3640054945948179, 0.9000000001681554, 0.6537241533342186, 1.406122448964658 },
+            new double[] { 0, 0.3640054944712218, 0.6537241533448082, 1.4560219778848873 });
+
+        [Fact]
+        public void ClippedEndsOutOfStartOrder_AreStillGrouped() => AssertExactRecords(
+            new double[] { 0.1, 2.1, 1.7, 2.1, 2.1, -0.0, 1.1, 2.1, 1.7, 1.1000000000000005, 0.09999999999999999, 1.7, 2.1, 2.1, -1E-323, 0.1, 0.1, 1.7, 2.1, 0.1, 0 },
+            new int[] { 0, 1, 2, 3, 4, 2, 1, 5, 6 },
+            new double[] { 0.4, 0.1, 2.1, 1.6 },
+            new double[] { 0, 2, 0, 0, 1.445, 2.2671568097509267, 0, 0, 1, 0, 0.9335351569562644, 1.7, 1.670536596658578, 0.7605263157894734 },
+            new double[] {  });
+
+        [Fact]
+        public void NegativeZeroHeight_IsZero() => AssertExactRecords(
+            new double[] { 1.3, 0, -1E-323, 0.1, 0, -0.0, 1, 0, -0.0 },
+            new int[] { 0, 1, 2 },
+            new double[] { 0.3, 0, 0, 1.5 },
+            new double[] { 0, 0, 1, 0, 0, 0, 0 },
+            new double[] { 0, 1.5297058540778354 });
+
         [Fact]
         public void Terrain_SlopedPlaneWithHoleAndVerticalCliff_MatchesExactGeometryAndTerrainProfile()
         {

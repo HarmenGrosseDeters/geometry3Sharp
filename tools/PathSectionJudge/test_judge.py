@@ -804,6 +804,27 @@ class TestPlantedErrorRejection(unittest.TestCase):
         c["total_length"] += 1e-10
         self._assert_rejected(c, "wrong_total_length")
 
+    def test_shared_point_with_two_numbers_rejected(self):
+        """One ulp is inside every tolerance; the equality rule alone rejects it."""
+        # Two triangles of a flat square, cut across their common edge.
+        scene = {
+            "meshes": [{
+                "vertices": [[0, 0, 0.3], [1, 0, 0.3], [1, 1, 0.3], [0, 1, 0.3]],
+                "triangles": [[0, 1, 2], [0, 2, 3]],
+            }],
+            "path": [[-1.0, 0.3], [2.0, 0.7]],
+            "up_axis": "Z",
+        }
+        good = judge.solve_exact(scene).to_candidate_dict()
+        self.assertEqual(judge.verify_candidate(scene, good), [])
+        for key, shift in (("end_station", math.inf), ("end_height", math.inf)):
+            bad = copy.deepcopy(good)
+            seg = bad["results"][0]["segments"][0]
+            seg[key] = math.nextafter(seg[key], shift)
+            violations = judge.verify_candidate(scene, bad)
+            self.assertTrue(any("two numbers" in v for v in violations), violations)
+            self.assertTrue(all("two numbers" in v or "gap" in v for v in violations), violations)
+
     def test_cli_round_trip_pass_and_fail(self):
         judge_py = os.path.join(os.path.dirname(os.path.abspath(__file__)), "judge.py")
         with tempfile.TemporaryDirectory() as tmp:

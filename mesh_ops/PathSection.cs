@@ -148,6 +148,10 @@ namespace gs
     /// clipping/ordering, with <see cref="DMeshAABBTree3"/> spatial acceleration cached per unchanged mesh.
     /// </para>
     /// <para>
+    /// Records of one mesh that meet in one point (exactly the same station and height), also across a bend of
+    /// <see cref="Path"/>, carry bit-identical numbers, so outlines can be chained by equality.
+    /// </para>
+    /// <para>
     /// Experimental API: additive surface introduced for multi-mesh path sections; details may adjust before stabilisation.
     /// </para>
     /// </summary>
@@ -348,7 +352,7 @@ namespace gs
                     // Sort in exact canonical path order: (t0, t1, h0, h1, Kind, TriangleId).
                     panelRecords.Sort((x, y) => ComparePending(x, y, A, B));
 
-                    // Resolve double t and height values with exact refinement wherever rounding could invert order.
+                    // Fast double value of every end point; UnifyEndpoints then gives shared points one value.
                     int m = panelRecords.Count;
                     var t0Dbl = new double[m];
                     var t1Dbl = new double[m];
@@ -362,29 +366,12 @@ namespace gs
                     for (int i = 0; i < m; ++i) {
                         PendingSegment rec = panelRecords[i];
                         t0Dbl[i] = ResolveDoubleParam(rec.T0, A, B, out t0Exact[i]);
-                        if (rec.SameT) {
-                            t1Dbl[i] = t0Dbl[i];
-                            t1Exact[i] = t0Exact[i];
-                        } else {
-                            t1Dbl[i] = ResolveDoubleParam(rec.T1, A, B, out t1Exact[i]);
-                            if (t1Dbl[i] < t0Dbl[i] || (t1Dbl[i] - t0Dbl[i]) <= rec.T0.Err + rec.T1.Err) {
-                                if (!t0Exact[i]) { t0Dbl[i] = ResolveExactDoubleParam(rec.T0, A, B); t0Exact[i] = true; }
-                                if (!t1Exact[i]) { t1Dbl[i] = ResolveExactDoubleParam(rec.T1, A, B); t1Exact[i] = true; }
-                            }
-                        }
-
+                        t1Dbl[i] = ResolveDoubleParam(rec.T1, A, B, out t1Exact[i]);
                         h0Dbl[i] = ResolveDoubleHeight(rec.H0, A, B, out h0Exact[i]);
-                        if (rec.SameH) {
-                            h1Dbl[i] = h0Dbl[i];
-                            h1Exact[i] = h0Exact[i];
-                        } else {
-                            h1Dbl[i] = ResolveDoubleHeight(rec.H1, A, B, out h1Exact[i]);
-                            if (rec.SameT && (h1Dbl[i] < h0Dbl[i] || (h1Dbl[i] - h0Dbl[i]) <= rec.H0.Err + rec.H1.Err)) {
-                                if (!h0Exact[i]) { h0Dbl[i] = ResolveExactDoubleHeight(rec.H0, A, B); h0Exact[i] = true; }
-                                if (!h1Exact[i]) { h1Dbl[i] = ResolveExactDoubleHeight(rec.H1, A, B); h1Exact[i] = true; }
-                            }
-                        }
+                        h1Dbl[i] = ResolveDoubleHeight(rec.H1, A, B, out h1Exact[i]);
                     }
+
+                    UnifyEndpoints(panelRecords, A, B, t0Dbl, t1Dbl, t0Exact, t1Exact, h0Dbl, h1Dbl, h0Exact, h1Exact);
 
                     // Discover exact rational coverage gaps and refine any near-touching gap endpoints before emitting segments.
                     interiorGaps.Clear();
@@ -395,18 +382,6 @@ namespace gs
                         CurtainParam nextLo = panelRecords[i].T0;
                         int gapCmp = CompareParam(nextLo, curHi, A, B);
                         if (gapCmp > 0) {
-                            if (t0Dbl[i] < t1Dbl[curHiIdx] || (t0Dbl[i] - t1Dbl[curHiIdx]) <= curHi.Err + nextLo.Err) {
-                                if (!t1Exact[curHiIdx]) {
-                                    t1Dbl[curHiIdx] = ResolveExactDoubleParam(curHi, A, B);
-                                    t1Exact[curHiIdx] = true;
-                                    if (panelRecords[curHiIdx].SameT) { t0Dbl[curHiIdx] = t1Dbl[curHiIdx]; t0Exact[curHiIdx] = true; }
-                                }
-                                if (!t0Exact[i]) {
-                                    t0Dbl[i] = ResolveExactDoubleParam(nextLo, A, B);
-                                    t0Exact[i] = true;
-                                    if (panelRecords[i].SameT) { t1Dbl[i] = t0Dbl[i]; t1Exact[i] = true; }
-                                }
-                            }
                             interiorGaps.Add(new Index2i(curHiIdx, i));
                             curHiIdx = i;
                             curHi = panelRecords[i].T1;
@@ -417,34 +392,17 @@ namespace gs
                     }
                     bool endCovered = curHi.Kind == 1;
 
-                    // Ensure adjacent StartStation values are monotonically non-decreasing in double.
-                    for (int i = 1; i < m; ++i) {
-                        double margin = panelRecords[i - 1].T0.Err + panelRecords[i].T0.Err;
-                        if (t0Dbl[i] < t0Dbl[i - 1] || (t0Dbl[i] - t0Dbl[i - 1]) <= margin) {
-                            if (!t0Exact[i - 1]) {
-                                t0Dbl[i - 1] = ResolveExactDoubleParam(panelRecords[i - 1].T0, A, B);
-                                t0Exact[i - 1] = true;
-                                if (panelRecords[i - 1].SameT) { t1Dbl[i - 1] = t0Dbl[i - 1]; t1Exact[i - 1] = true; }
-                            }
-                            if (!t0Exact[i]) {
-                                t0Dbl[i] = ResolveExactDoubleParam(panelRecords[i].T0, A, B);
-                                t0Exact[i] = true;
-                                if (panelRecords[i].SameT) { t1Dbl[i] = t0Dbl[i]; t1Exact[i] = true; }
-                            }
-                        }
-                    }
-
                     // Emit segments and gaps from the same resolved station arrays so endpoints agree bit-for-bit.
                     var st0Arr = new double[m];
                     var st1Arr = new double[m];
                     for (int i = 0; i < m; ++i) {
                         PendingSegment rec = panelRecords[i];
                         double st0 = ParamToStation(rec.T0.Kind, t0Dbl[i], segStart, segLen, segEnd);
-                        double st1 = rec.SameT ? st0 : ParamToStation(rec.T1.Kind, t1Dbl[i], segStart, segLen, segEnd);
-                        if (!rec.SameT && st1 < st0) st1 = st0;
+                        double st1 = ParamToStation(rec.T1.Kind, t1Dbl[i], segStart, segLen, segEnd);
                         st0Arr[i] = st0;
                         st1Arr[i] = st1;
-                        allSegments.Add(new PathSectionSegment(k, rec.TriangleId, rec.Kind, st0, h0Dbl[i], st1, h1Dbl[i]));
+                        // + 0.0: a vertex height -0.0 and an exact zero are the same point.
+                        allSegments.Add(new PathSectionSegment(k, rec.TriangleId, rec.Kind, st0, h0Dbl[i] + 0.0, st1, h1Dbl[i] + 0.0));
                     }
 
                     if (!startCovered)
@@ -453,7 +411,6 @@ namespace gs
                         Index2i pair = interiorGaps[gi];
                         double gStart = st1Arr[pair.a];
                         double gEnd = st0Arr[pair.b];
-                        if (gEnd < gStart) gEnd = gStart;
                         AppendGap(allGaps, gStart, gEnd, prevEndCovered, true);
                     }
                     if (!endCovered)
@@ -1510,13 +1467,13 @@ namespace gs
             if (oA == 0) {
                 bucket = BucketZero;
                 param = CurtainParam.Zero;
-                height = BuildEdgeCrossingHeight(vA, vB, A, B, ref exactFallbacks);
+                height = EvaluateCollinearEdgeHeightExact(vA, vB, A);
                 return;
             }
             if (oB == 0) {
                 bucket = BucketOne;
                 param = CurtainParam.One;
-                height = BuildEdgeCrossingHeight(vA, vB, A, B, ref exactFallbacks);
+                height = EvaluateCollinearEdgeHeightExact(vA, vB, B);
                 return;
             }
 
@@ -1919,6 +1876,179 @@ namespace gs
             int exp;
             ExactHeightFraction(h, A, B, out num, out den, out exp);
             return ExactPoint3.ToDouble(num, den, exp);
+        }
+
+        // End point e of a panel is record e >> 1, its start (even e) or its end (odd e).
+        // Neighbouring triangles describe a shared point differently (vertex, edge crossing, clip), and the fast
+        // values of two descriptions differ by rounding. So: all end points are walked in exact order of t, and within
+        // one exact t in exact order of h. Points with exactly the same value get one double, exactly rounded unless
+        // their descriptions are identical; two different neighbouring values that lie within their error bounds are
+        // exactly rounded too, which keeps the doubles in exact order.
+        static void UnifyEndpoints(
+            List<PendingSegment> records, Vector2d A, Vector2d B,
+            double[] t0Dbl, double[] t1Dbl, bool[] t0Exact, bool[] t1Exact,
+            double[] h0Dbl, double[] h1Dbl, bool[] h0Exact, bool[] h1Exact)
+        {
+            int m = records.Count;
+            PendingSegment[] recs = records.ToArray(); // end points are read in place, not copied
+            var tVal = new double[2 * m];
+            var hVal = new double[2 * m];
+            var tExact = new bool[2 * m];
+            var hExact = new bool[2 * m];
+            var ends = new int[m];
+            bool endsSorted = true;
+            for (int i = 0; i < m; ++i) {
+                int s = 2 * i, e = s + 1;
+                tVal[s] = t0Dbl[i]; tVal[e] = t1Dbl[i];
+                hVal[s] = h0Dbl[i]; hVal[e] = h1Dbl[i];
+                tExact[s] = t0Exact[i]; tExact[e] = t1Exact[i];
+                hExact[s] = h0Exact[i]; hExact[e] = h1Exact[i];
+                ends[i] = e;
+                if (i > 0 && endsSorted && CompareParam(recs[i - 1].T1, recs[i].T1, A, B) > 0)
+                    endsSorted = false;
+            }
+            // Records are sorted by T0 already; the ends usually are too.
+            if (!endsSorted)
+                Array.Sort(ends, (x, y) => CompareParam(recs[x >> 1].T1, recs[y >> 1].T1, A, B));
+
+            var order = new int[2 * m];
+            for (int n = 0, si = 0, ei = 0; n < order.Length; ++n) {
+                if (ei >= m || (si < m && CompareParam(recs[si].T0, recs[ends[ei] >> 1].T1, A, B) <= 0))
+                    order[n] = 2 * si++;
+                else
+                    order[n] = ends[ei++];
+            }
+
+            // Groups of exactly equal t.
+            var groupStart = new List<int>(order.Length + 1) { 0 };
+            for (int n = 1; n < order.Length; ++n) {
+                ref CurtainParam prev = ref ParamOf(recs, order[n - 1]);
+                ref CurtainParam cur = ref ParamOf(recs, order[n]);
+                if (!SameDescription(prev, cur) && CompareParam(prev, cur, A, B) != 0)
+                    groupStart.Add(n);
+            }
+            int groups = groupStart.Count;
+            groupStart.Add(order.Length);
+
+            var exact = new bool[groups];
+            var err = new double[groups];
+            for (int g = 0; g < groups; ++g) {
+                int first = order[groupStart[g]];
+                for (int n = groupStart[g]; n < groupStart[g + 1]; ++n) {
+                    int e = order[n];
+                    if (tExact[e] || !SameDescription(ParamOf(recs, first), ParamOf(recs, e))) exact[g] = true;
+                    if (ParamOf(recs, e).Err > err[g]) err[g] = ParamOf(recs, e).Err;
+                }
+            }
+            for (int g = 1; g < groups; ++g) {
+                double diff = tVal[order[groupStart[g]]] - tVal[order[groupStart[g - 1]]];
+                if (!(diff > err[g] + err[g - 1])) exact[g] = exact[g - 1] = true;
+            }
+
+            var heightOrder = new Comparison<int>((x, y) => CompareHeight(HeightOf(recs, x), HeightOf(recs, y), A, B));
+            IComparer<int> heightComparer = Comparer<int>.Create(heightOrder);
+            for (int g = 0; g < groups; ++g) {
+                int lo = groupStart[g], hi = groupStart[g + 1];
+                if (exact[g]) {
+                    double value = ResolveExactDoubleParam(ParamOf(recs, order[lo]), A, B);
+                    for (int n = lo; n < hi; ++n)
+                        tVal[order[n]] = value;
+                }
+                UnifyHeights(order, lo, hi, recs, hVal, hExact, A, B, heightComparer);
+            }
+
+            for (int i = 0; i < m; ++i) {
+                t0Dbl[i] = tVal[2 * i]; t1Dbl[i] = tVal[2 * i + 1];
+                h0Dbl[i] = hVal[2 * i]; h1Dbl[i] = hVal[2 * i + 1];
+            }
+        }
+
+        // The same for the heights of the end points order[lo, hi), which all have the same exact t.
+        static void UnifyHeights(
+            int[] order, int lo, int hi, PendingSegment[] recs, double[] hVal, bool[] hExact,
+            Vector2d A, Vector2d B, IComparer<int> heightComparer)
+        {
+            bool allSame = true;
+            for (int n = lo + 1; n < hi && allSame; ++n)
+                allSame = SameDescription(HeightOf(recs, order[lo]), HeightOf(recs, order[n]));
+            if (allSame) return;
+
+            Array.Sort(order, lo, hi - lo, heightComparer);
+
+            int prevStart = -1;
+            double prevVal = 0, prevErr = 0;
+            bool prevExact = false;
+            for (int start = lo; start < hi; ) {
+                int first = order[start];
+                bool exact = hExact[first];
+                double err = HeightOf(recs, first).Err;
+                int end = start + 1;
+                for (; end < hi; ++end) {
+                    ref CurtainHeight prev = ref HeightOf(recs, order[end - 1]);
+                    ref CurtainHeight cur = ref HeightOf(recs, order[end]);
+                    bool same = SameDescription(prev, cur);
+                    if (!same && CompareHeight(prev, cur, A, B) != 0) break;
+                    if (!same || hExact[order[end]]) exact = true;
+                    if (cur.Err > err) err = cur.Err;
+                }
+                double val = hVal[first];
+                if (prevStart >= 0 && !(val - prevVal > err + prevErr)) {
+                    exact = true;
+                    if (!prevExact)
+                        SetHeights(order, prevStart, start, recs, hVal, A, B);
+                }
+                if (exact)
+                    SetHeights(order, start, end, recs, hVal, A, B);
+                prevStart = start;
+                prevVal = val;
+                prevErr = err;
+                prevExact = exact;
+                start = end;
+            }
+        }
+
+        static void SetHeights(
+            int[] order, int lo, int hi, PendingSegment[] recs, double[] hVal, Vector2d A, Vector2d B)
+        {
+            double value = ResolveExactDoubleHeight(HeightOf(recs, order[lo]), A, B);
+            for (int n = lo; n < hi; ++n)
+                hVal[order[n]] = value;
+        }
+
+        static ref CurtainParam ParamOf(PendingSegment[] recs, int e)
+        {
+            if ((e & 1) == 0) return ref recs[e >> 1].T0;
+            return ref recs[e >> 1].T1;
+        }
+
+        static ref CurtainHeight HeightOf(PendingSegment[] recs, int e)
+        {
+            if ((e & 1) == 0) return ref recs[e >> 1].H0;
+            return ref recs[e >> 1].H1;
+        }
+
+        // Identical descriptions give bit-identical fast values.
+        static bool SameDescription(CurtainParam x, CurtainParam y)
+        {
+            if (x.Kind != y.Kind) return false;
+            switch (x.Kind) {
+                case 0:
+                case 1: return true;
+                case 2: return x.P0.x == y.P0.x && x.P0.y == y.P0.y;
+                case 3:
+                    return x.P0.x == y.P0.x && x.P0.y == y.P0.y && x.P1.x == y.P1.x && x.P1.y == y.P1.y;
+                default: return x.ExactNum == y.ExactNum && x.ExactDen == y.ExactDen;
+            }
+        }
+
+        static bool SameDescription(CurtainHeight x, CurtainHeight y)
+        {
+            if (x.Kind != y.Kind) return false;
+            switch (x.Kind) {
+                case 0: return x.Approx == y.Approx;
+                case 1: return x.V0 == y.V0 && x.V1 == y.V1;
+                default: return x.ExactExp == y.ExactExp && x.ExactNum == y.ExactNum && x.ExactDen == y.ExactDen;
+            }
         }
 
         static double ParamToStation(byte kind, double tDbl, double segStart, double segLen, double segEnd)
