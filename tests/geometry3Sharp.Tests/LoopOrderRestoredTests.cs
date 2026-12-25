@@ -52,7 +52,7 @@ namespace geometry3Sharp.Tests
         static bool IsReset(ExpressionSyntax value, string now, bool saved)
         {
             while (value is AssignmentExpressionSyntax chain) value = chain.Right;
-            return value.ToString() is "false" or "null" or "0" or "default" || value.ToString() == now || saved && value is IdentifierNameSyntax
+            return value.ToString() is "false" or "null" or "0" or "default" && now != "true" || value.ToString() == now || saved && value is IdentifierNameSyntax
                 || value is MemberAccessExpressionSyntax m && m.Name.Identifier.Text.StartsWith("Default", StringComparison.Ordinal);
         }
 
@@ -65,8 +65,7 @@ namespace geometry3Sharp.Tests
             var root = CSharpSyntaxTree.ParseText(text).GetRoot();
             foreach (var write in root.DescendantNodes().OfType<AssignmentExpressionSyntax>()) {
                 string key = Key(write.Left);
-                if (key == null || !switches.TryGetValue(key, out string now) || IsReset(write.Right, now, false)) continue;
-                if (write.Ancestors().OfType<FinallyClauseSyntax>().Any()) continue;
+                if (key == null || !switches.TryGetValue(key, out string now) || IsReset(write.Right, now, write.Ancestors().OfType<FinallyClauseSyntax>().Any())) continue;
                 seen++;
                 SyntaxNode function = write.Ancestors().FirstOrDefault(IsFunction);
                 // (a write that the function makes on its caller's thread only: it compares the thread's id first; the caller resets)
@@ -74,7 +73,7 @@ namespace geometry3Sharp.Tests
                 bool Resets(SyntaxNode n) => n.DescendantNodes().OfType<AssignmentExpressionSyntax>().Any(a => Key(a.Left) == key && IsReset(a.Right, now, true));
                 bool restored = function.DescendantNodes().OfType<FinallyClauseSyntax>()
                         .Any(f => f.Ancestors().First(IsFunction) == function && Resets(f))
-                    || function is BaseMethodDeclarationSyntax && function.Parent is TypeDeclarationSyntax type
+                    || function is BaseMethodDeclarationSyntax && function.Parent is TypeDeclarationSyntax type && type.BaseList?.ToString().Contains("IDisposable") == true
                         && type.Members.OfType<MethodDeclarationSyntax>().Any(m => m.Identifier.Text == "Dispose" && Resets(m));
                 if (!restored) left.Add("line " + (write.GetLocation().GetLineSpan().StartLinePosition.Line + 1) + ": " + write);
             }
@@ -107,15 +106,18 @@ namespace geometry3Sharp.Tests
         [InlineData("void T() { try { gParallel.ForEach(r, i => { gParallel.SerialOnThisThread = true; }); } finally { gParallel.SerialOnThisThread = false; } }", 1)]
         [InlineData("void T() { try { foreach (int seed in s) gParallel.SerialOrderOnThisThread = seed; } finally { gParallel.SerialOnThisThread = false; } }", 1)]   // 3914's leak
         [InlineData("void T() { int was = gParallel.SerialOrderOnThisThread; try { gParallel.SerialOrderOnThisThread = 1; } finally { gParallel.SerialOrderOnThisThread = was; } }", 0)]
-        [InlineData("C() { gParallel.SerialOnThisThread = true; } public void Dispose() { gParallel.SerialOnThisThread = false; }", 0)]
+        [InlineData("void T() { MeshOffset.StopFailed = false; Run(); }", 1)]        // on by default: off is the change
+        [InlineData("void T() { try { Run(); } finally { gParallel.SerialOnThisThread = true; } }", 1)]
+        [InlineData("C() { gParallel.SerialOnThisThread = true; } public void Dispose() { gParallel.SerialOnThisThread = false; }", 1)]   // nothing calls this Dispose
+        [InlineData("C() { gParallel.SerialOnThisThread = true; } public void Dispose() { gParallel.SerialOnThisThread = false; }", 0, " : IDisposable")]
         [InlineData("void T() { o.CancelF = () => { gParallel.SerialOnThisThread = true; return false; }; } public void Dispose() { gParallel.SerialOnThisThread = false; }", 1)]
         [InlineData("void T() { try { MeshOffset.PreferSparseNodes = 1; } finally { MeshOffset.PreferSparseNodes = 0; } }", 0)]
         [InlineData("void T() { try { gParallel.SerialOrderOnThisThread = 7; Run(); } finally { gParallel.SerialOrderOnThisThread = 0; } }", 0)]
         [InlineData("void T() { gParallel.ForEach(r, i => { gParallel.SerialOnThisThread = true; try { Run(i); } finally { gParallel.SerialOnThisThread = false; } }); }", 0)]
-        public void TheScanSeesALeak(string method, int leaks)
+        public void TheScanSeesALeak(string method, int leaks, string bases = "")
         {
             int seen = 0;
-            Assert.Equal(leaks, Left("class C { " + method + " }", Switches(), ref seen).Count);
+            Assert.Equal(leaks, Left("class C" + bases + " { " + method + " }", Switches(), ref seen).Count);
         }
     }
 }
