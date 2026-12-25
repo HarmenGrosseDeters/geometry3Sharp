@@ -684,6 +684,9 @@ namespace geometry3Sharp.Tests
             DMesh3 file = Join(parts.ToArray());
             foreach (bool inward in new[] { false, true })
                 Assert.Equal((1, 1), Counts(inward ? Reversed(file) : file));
+            var random = new Random(3729);
+            for (int i = 0; i < 10; ++i)
+                Assert.Equal((1, 1), Counts(Shuffled(file, random)));
             SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
             double volume = all.Length - room.Length + room.Count(inBlock) + 1;
             // (NotCleanReason calls a surface that touches itself along an edge a crossing, so it is asked without the notch only)
@@ -692,6 +695,76 @@ namespace geometry3Sharp.Tests
             Assert.Equal(PS.Success, p.Status);
             Assert.Equal(volume, Invariance.Volume(p.Result), 9);
             Assert.Equal((1, 1, true), (p.Report.DoubledInputs[0].Parts, p.Report.DoubledInputs[0].NestedParts, p.Report.DoubledInputs[0].ReadOneSide));
+        }
+
+        // the same triangles in another order, and the corners too
+        static DMesh3 Shuffled(DMesh3 m, Random random)
+        {
+            int[] order = m.VertexIndices().OrderBy(_ => random.Next()).ToArray(), to = new int[m.MaxVertexID];
+            var s = new DMesh3();
+            foreach (int vid in order)
+                to[vid] = s.AppendVertex(m.GetVertex(vid));
+            foreach (Index3i t in m.Triangles().OrderBy(_ => random.Next()).ToArray())
+                s.AppendTriangle(to[t.a], to[t.b], to[t.c]);
+            return s;
+        }
+
+        // a room that touches the skin of the block with up to a tenth of its walls (more of them set UnclearSides): where the two touch, the skin and the wall of the room cancel, and what is left is a pocket
+        // with a lid that has both sides. The first case is a cube cut out by itself in a room of 6 x 3 x 3
+        [Fact]
+        public void ARoomAtTheSkinCutOutInPieces_IsNamed()
+        {
+            Vector3i[] all = Block(7, 7, 7).ToArray();
+            DMesh3 cut(Vector3i[] room, Vector3i[] block, bool twice = true)
+                => Join(Cells(all), Reversed(Cells(twice ? room.Except(block) : room)), twice ? Reversed(Cells(block)) : new DMesh3());
+            Vector3i[] at_skin = Block(6, 3, 3).Select(c => c + new Vector3i(0, 3, 2)).ToArray(), one = { new Vector3i(3, 4, 3) };
+            foreach (bool inward in new[] { false, true }) {
+                DMesh3 file = cut(at_skin, one);
+                DoubledParts d = DoubledParts.Find(inward ? Reversed(file) : file, 0.45);
+                Assert.Equal((1, 1, false), (d.Parts, d.Nested, d.Unclear));
+            }
+            SolidBooleanPipeline p = Run(cut(at_skin, one), Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
+            AssertSolid(p, 343 - 54 + 1 + 1, 1e-9);
+            Assert.Equal(1, p.Report.DoubledInputs[0].NestedParts);
+            // a part outside of the room is not in it, also where another part is
+            Assert.Equal((2, 1), Counts(Join(cut(at_skin, one), BothSides(Box(10, 0, 0, 11, 1, 1)))));
+            Assert.Equal((1, 0), Counts(Join(cut(at_skin, one, false), BothSides(Box(10, 0, 0, 11, 1, 1)))));
+
+            // the block close to a wall between two pieces of a room, of which only the other one is at the skin
+            var random = new Random(3786);
+            Vector3i[] wide = Block(4, 5, 5).Select(c => c + new Vector3i(2, 1, 1)).ToArray(), near = { new Vector3i(3, 3, 3) };
+            Vector3i[] narrow = Block(1, 5, 5).Select(c => c + new Vector3i(1, 1, 1)).Append(new Vector3i(0, 3, 3)).ToArray();
+            DMesh3 pieces = Join(cut(wide, near), Reversed(Cells(narrow)));
+            for (int i = 0; i < 30; ++i) {
+                DoubledParts d = DoubledParts.Find(Shuffled(pieces, random), 0.45);
+                Assert.Equal((1, 1, false), (d.Parts, d.Nested, d.Unclear));
+            }
+
+            // random rooms with a random block cut out by itself, the rest around it in one to four pieces. Half of the rooms have a cube beside them that reaches the skin: where the block comes back, the report says so
+            int filled = 0, at_the_skin = 0;
+            for (int i = 0; i < 400; ++i) {
+                Vector3i size = new Vector3i(3 + random.Next(4), 3 + random.Next(4), 3 + random.Next(4)), from = new Vector3i(random.Next(8 - size.x), random.Next(8 - size.y), random.Next(8 - size.z));
+                bool cube = i % 4 < 2;
+                if (cube) {
+                    size.x = Math.Min(size.x, 5);
+                    from.x = 1;
+                }
+                Vector3i inner = new Vector3i(1 + random.Next(size.x - 2), 1 + random.Next(size.y - 2), 1 + random.Next(size.z - 2));
+                Vector3i at = from + new Vector3i(1 + random.Next(size.x - inner.x - 1), 1 + random.Next(size.y - inner.y - 1), 1 + random.Next(size.z - inner.z - 1));
+                Vector3i[] room = Block(size.x, size.y, size.z).Select(c => c + from).Concat(cube ? new[] { new Vector3i(0, from.y + random.Next(size.y), from.z + random.Next(size.z)) } : new Vector3i[0]).ToArray();
+                Vector3i[] block = Block(inner.x, inner.y, inner.z).Select(c => c + at).ToArray();
+                int x = i % 2 == 0 ? 0 : from.x + 1 + random.Next(size.x - 1), y = i % 3 < 2 ? 0 : from.y + 1 + random.Next(size.y - 1);
+                DMesh3 file = Join(room.Except(block).GroupBy(c => (c.x < x, c.y < y)).Select(piece => Reversed(Cells(piece))).Prepend(Reversed(Cells(block))).Prepend(Cells(all)).ToArray());
+                file = Shuffled(file, random);
+                DoubledParts d = DoubledParts.Find(file, 0.45);
+                double volume = Invariance.Volume(d == null ? file : d.OneSide(file)), right = 343 - room.Length;
+                if (Math.Abs(volume - right) < 1e-6)
+                    continue;
+                filled++;
+                at_the_skin += room.Any(c => c.x == 0 || c.y == 0 || c.z == 0 || c.x == 6 || c.y == 6 || c.z == 6) && d.Unclear == false ? 1 : 0;
+                Assert.True(d.Nested > 0 || d.Unclear, "room " + i + ": volume " + volume + ", right " + right);
+            }
+            Assert.True(filled > 400 / 4 && at_the_skin > 400 / 100, "filled " + filled + ", at the skin " + at_the_skin);
         }
 
         // triangles whose three corners lie on a line, stored in both directions (a print model of Thingi10K has five of them beside its solid): they enclose nothing, turned in space neither, where the corners are
