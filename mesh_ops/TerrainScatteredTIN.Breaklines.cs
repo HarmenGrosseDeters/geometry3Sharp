@@ -209,6 +209,10 @@ namespace gs
             public readonly List<Piece> LinePieces = new List<Piece>();
             /// <summary> the pieces of rings and hull with the domain on exactly one side </summary>
             public readonly List<Index2i> Border = new List<Index2i>();
+            /// <summary> which of <see cref="Border"/> run along the hull </summary>
+            public readonly HashSet<int> HullPieces = new HashSet<int>();
+            /// <summary> per vertex on the hull the other ends of the hull's pieces there (only with rings) </summary>
+            public readonly Dictionary<int, List<int>> HullNeighbours = new Dictionary<int, List<int>>();
             /// <summary> the places of all vertices of a breakline (plan vertices) </summary>
             public int[][] LineVertices;
             public readonly List<TerrainLineContradiction> Contradictions = new List<TerrainLineContradiction>();
@@ -390,6 +394,14 @@ namespace gs
                     if (odd.Length > 0)
                         ringsOfEdge[new Index2i(Math.Min(mesh.Subsegments[k].A, mesh.Subsegments[k].B), Math.Max(mesh.Subsegments[k].A, mesh.Subsegments[k].B))] = odd;
                 }
+                var hullEdges = new HashSet<Index2i>();
+                for (int k = 0; k < mesh.Subsegments.Count; ++k) {
+                    if (!mesh.SubsegmentSources[k].Any(s => s >= segments.Count && ringOf[s - segments.Count] == 0)) continue;
+                    int a = mesh.Subsegments[k].A, b = mesh.Subsegments[k].B;
+                    hullEdges.Add(new Index2i(Math.Min(a, b), Math.Max(a, b)));
+                    AddTo(HullNeighbours, a, b);
+                    AddTo(HullNeighbours, b, a);
+                }
                 IReadOnlyList<Index3i> tris = mesh.Triangles, neighbours = mesh.Neighbours;
                 var inside = new int[tris.Count][];
                 int[] Across(int t, int k)
@@ -417,9 +429,12 @@ namespace gs
                 for (int t = 0; t < tris.Count; ++t) {
                     if (!Kept(t)) continue;
                     EmptyDomain = false;
-                    for (int k = 0; k < 3; ++k)
-                        if (neighbours[t][k] < 0 || !Kept(neighbours[t][k]))
-                            Border.Add(new Index2i(tris[t][(k + 1) % 3], tris[t][(k + 2) % 3]));
+                    for (int k = 0; k < 3; ++k) {
+                        if (neighbours[t][k] >= 0 && Kept(neighbours[t][k])) continue;
+                        int a = tris[t][(k + 1) % 3], b = tris[t][(k + 2) % 3];
+                        if (hullEdges.Contains(new Index2i(Math.Min(a, b), Math.Max(a, b)))) HullPieces.Add(Border.Count);
+                        Border.Add(new Index2i(a, b));
+                    }
                 }
                 return null;
             }
@@ -428,14 +443,15 @@ namespace gs
             public Dictionary<int, List<int>> FixedNeighbours()
             {
                 var r = new Dictionary<int, List<int>>();
-                void Add(int a, int b)
-                {
-                    if (!r.TryGetValue(a, out List<int> l)) r[a] = l = new List<int>();
-                    l.Add(b);
-                }
-                foreach (Piece p in LinePieces) { Add(p.A, p.B); Add(p.B, p.A); }
-                foreach (Index2i p in Border) { Add(p.a, p.b); Add(p.b, p.a); }
+                foreach (Piece p in LinePieces) { AddTo(r, p.A, p.B); AddTo(r, p.B, p.A); }
+                foreach (Index2i p in Border) { AddTo(r, p.a, p.b); AddTo(r, p.b, p.a); }
                 return r;
+            }
+
+            static void AddTo(Dictionary<int, List<int>> lists, int key, int value)
+            {
+                if (!lists.TryGetValue(key, out List<int> l)) lists[key] = l = new List<int>();
+                l.Add(value);
             }
 
             static int[] Xor(int[] a, int[] b)
@@ -669,8 +685,10 @@ namespace gs
                 height[v] = run.HeightAt(plan.V[v].x, plan.V[v].y, ref hint);
                 if (scanAtRing.TryGetValue(v, out int u)) height[v] = cloud.Z[u];
             }
-            var inside = new List<Refinement.Place>[plan.Border.Count];
             Dictionary<int, List<int>> neighbours = plan.FixedNeighbours();
+            var walls = new Dictionary<Index2i, Vector2d>();
+            HeightsBehindHull(run, plan, ringVertices.Where(v => plan.HullNeighbours.ContainsKey(v) && !scanAtRing.ContainsKey(v)), height, maxError, walls, ref hint);
+            var inside = new List<Refinement.Place>[plan.Border.Count];
             var places = new List<Refinement.Place>();
             int next = firstIndex + ringVertices.Count, total = next;
             for (int i = 0; i < inside.Length; ++i) {
@@ -678,6 +696,8 @@ namespace gs
                 Index2i piece = plan.Border[i];
                 Vector2d a = plan.V[piece.a], b = plan.V[piece.b];
                 if (run.Profile(a, b, ref hint, places)) run.AddHullVertices(a, b, 4 * Unit(a, b), places);
+                LeaveWall(run, plan, piece, places, walls, maxError, ref hint);
+                LeaveWall(run, plan, new Index2i(piece.b, piece.a), places, walls, maxError, ref hint);
                 inside[i] = BorderPoints(plan, piece, height[piece.a], height[piece.b], places, neighbours, maxError);
                 foreach (Refinement.Place p in inside[i]) if (p.Vertex < 0) total++;
             }
@@ -715,26 +735,65 @@ namespace gs
         // at least one unit in the last place of the coordinates of the segment
         static double Unit(Vector2d a, Vector2d b) => Math.Max(Math.Max(Math.Abs(a.x), Math.Abs(a.y)), Math.Max(Math.Abs(b.x), Math.Abs(b.y))) / (1L << 52);
 
+        // Scan points on one straight line are a few units off it after a turn, so the hull passes some of them by, and the surface has a wall
+        // there, too thin for a vertex of the border behind it. A ring vertex on the hull would have the height at the top of the wall and
+        // spread the jump over the whole piece that leads inwards. So it takes the height behind the wall, 16 units straight inside the hull.
+        // Walls: that step inwards, per piece (from the hull vertex a) that starts with a wall.
+        static void HeightsBehindHull(Refinement run, LinePlan plan, IEnumerable<int> onHull, double[] height, double maxError, Dictionary<Index2i, Vector2d> walls, ref int hint)
+        {
+            var top = onHull.ToDictionary(v => v, v => height[v]);
+            for (int i = 0; i < plan.Border.Count && top.Count > 0; ++i) {
+                if (plan.HullPieces.Contains(i)) continue;
+                Index2i piece = plan.Border[i];
+                foreach (Index2i way in new[] { piece, new Index2i(piece.b, piece.a) }) {
+                    if (!top.TryGetValue(way.a, out double z0)) continue;
+                    Vector2d end = plan.V[way.a], d = plan.V[way.b] - end, side = plan.V[plan.HullNeighbours[way.a][0]] - end;
+                    Vector2d step = 16 * Unit(end, plan.V[way.b]) / side.Length * new Vector2d(-side.y, side.x);
+                    if (d.Dot(step) < 0) step = -step;
+                    double z = run.HeightAt(end.x + step.x, end.y + step.y, ref hint);
+                    if (Math.Abs(z - z0) <= maxError) continue;
+                    height[way.a] = z;
+                    walls.Add(way, step);
+                }
+            }
+        }
+
+        // Takes the places out of a piece's profile that lie in the wall at its hull end: less than 16 units inside the hull, with another height
+        // than the surface behind the wall. (At a small angle to the hull rounding moves them along the piece, even behind the next place.)
+        static void LeaveWall(Refinement run, LinePlan plan, Index2i piece, List<Refinement.Place> places, Dictionary<Index2i, Vector2d> walls, double maxError, ref int hint)
+        {
+            if (!walls.TryGetValue(piece, out Vector2d step)) return;
+            int h = hint;
+            places.RemoveAll(q => q.Vertex < 0 && (q.P - plan.V[piece.a]).Dot(step) <= step.LengthSquared
+                                  && Math.Abs(run.HeightAt(q.P.x + step.x, q.P.y + step.y, ref h) - q.Z) > maxError);
+            hint = h;
+        }
+
+        // A rounded place is off its piece by up to 4 units in the last place. Two pieces that share an end could meet when both are bent like
+        // this, so a place must keep 16 units from the others at the end piece.a. Pieces without a common end are the mesher's business: it
+        // keeps vertices 2048 units off segments, but a rounded crossing can come closer (18 units seen in 100 million pairs). Two bent
+        // pieces need 8. Should they ever cross, FixSegment sees it exactly and the run ends with a status.
+        static bool Apart(LinePlan plan, Index2i piece, Vector2d p, Dictionary<int, List<int>> neighbours, double unit)
+        {
+            Vector2d end = plan.V[piece.a];
+            double px = p.x - end.x, py = p.y - end.y;
+            foreach (int x in neighbours[piece.a]) {
+                if (x == piece.b) continue;
+                double dx = plan.V[x].x - end.x, dy = plan.V[x].y - end.y;
+                double off = px * dx + py * dy <= 0 ? Math.Sqrt(px * px + py * py) : Math.Abs(dx * py - dy * px) / Math.Sqrt(dx * dx + dy * dy);
+                if (!(off >= 16 * unit)) return false;
+            }
+            return true;
+        }
+
         // The vertices that the border piece needs between its ends (heights za, zb): those of the surface exactly on it, and as few of the
         // other places of its profile as keep it within maxError of the surface.
         static List<Refinement.Place> BorderPoints(LinePlan plan, Index2i piece, double za, double zb, List<Refinement.Place> places,
                                               Dictionary<int, List<int>> neighbours, double maxError)
         {
-            // A rounded place is off the piece by up to 4 units in the last place. Other pieces stay the mesher's tolerance (2048 units) away,
-            // except those that share an end: a place must keep 16 units from them, so that two pieces bent like this can't meet.
             Vector2d a = plan.V[piece.a], b = plan.V[piece.b];
             double unit = Unit(a, b);
-            bool Apart(int end, int other, Vector2d p)
-            {
-                double px = p.x - plan.V[end].x, py = p.y - plan.V[end].y;
-                foreach (int x in neighbours[end]) {
-                    if (x == other) continue;
-                    double dx = plan.V[x].x - plan.V[end].x, dy = plan.V[x].y - plan.V[end].y;
-                    double off = px * dx + py * dy <= 0 ? Math.Sqrt(px * px + py * py) : Math.Abs(dx * py - dy * px) / Math.Sqrt(dx * dx + dy * dy);
-                    if (!(off >= 16 * unit)) return false;
-                }
-                return true;
-            }
+            var back = new Index2i(piece.b, piece.a);
             bool alongX = Math.Abs(b.x - a.x) >= Math.Abs(b.y - a.y);
             bool Before(Vector2d p, Vector2d q) => alongX ? (b.x > a.x ? p.x < q.x : p.x > q.x) : (b.y > a.y ? p.y < q.y : p.y > q.y);
 
@@ -747,7 +806,7 @@ namespace gs
             });
             var line = new List<Refinement.Place> { new Refinement.Place { P = a, Z = za, Vertex = -1 } };
             foreach (Refinement.Place q in places)
-                if (Before(line[line.Count - 1].P, q.P) && Before(q.P, b) && (q.Vertex >= 0 || Apart(piece.a, piece.b, q.P) && Apart(piece.b, piece.a, q.P)))
+                if (Before(line[line.Count - 1].P, q.P) && Before(q.P, b) && (q.Vertex >= 0 || Apart(plan, piece, q.P, neighbours, unit) && Apart(plan, back, q.P, neighbours, unit)))
                     line.Add(q);
             line.Add(new Refinement.Place { P = b, Z = zb, Vertex = -1 });
 

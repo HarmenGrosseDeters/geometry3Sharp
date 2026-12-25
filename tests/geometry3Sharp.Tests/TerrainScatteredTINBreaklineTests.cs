@@ -383,6 +383,103 @@ namespace geometry3Sharp.Tests
             Assert.InRange(TerrainLineChecker.BorderHeight(TerrainLineChecker.Snapshot.Of(tin), cut.Result), 0.05, 0.1);
         }
 
+        /// <summary>
+        /// The first row of a turned grid is straight only up to rounding: the hull passes some of its points by, and at the row the surface
+        /// falls from the hull to them like a wall. A hole across the row still meets the terrain behind it, not the top of that wall.
+        /// </summary>
+        [Theory]
+        [InlineData(0, 0, 1)]
+        [InlineData(0, 0, 0.01)]    // at small angles to the row
+        [InlineData(E0, N0, 1)]
+        [InlineData(E0, N0, 0.01)]
+        public void HoleAcrossTheEdgeOfATurnedGrid_FollowsTheTerrain(double x0, double y0, double height)
+        {
+            for (int seed = 0; seed < 250; ++seed) {
+                var r = new Random(seed);
+                double turn = 2 * Math.PI * r.NextDouble(), c = Math.Cos(turn), s = Math.Sin(turn);
+                Vector2d P(double x, double y) => new Vector2d(x0 + c * x - s * y, y0 + s * x + c * y);
+                var grid = new Case { MaxError = 0.1 };
+                for (int i = 0; i <= 5; ++i)
+                    for (int j = 0; j <= 3; ++j) {
+                        Vector2d p = P(i, j);
+                        grid.Points.Add(new Vector3d(p.x, p.y, j == 0 && (i == 0 || i == 5) ? 0 : -5));
+                    }
+                grid.Holes.Add(Enumerable.Range(0, r.Next(3, 6)).Select(i => P(1 + 3 * r.NextDouble(), height * r.NextDouble() * (i % 2 == 0 ? -1 : 1.5))).ToArray());
+                TerrainScatteredTIN tin = seed < 20 ? grid.Good() : grid.Make();
+                Assert.True(seed < 20 || tin.Compute(), tin.Message);
+                DMesh3 mesh = tin.Result;
+                foreach (int e in mesh.BoundaryEdgeIndices()) {
+                    Vector3d a = mesh.GetVertex(mesh.GetEdgeV(e).a), b = mesh.GetVertex(mesh.GetEdgeV(e).b);
+                    for (int k = 0; k <= 20; ++k) {
+                        Vector3d p = a + 0.05 * k * (b - a);
+                        double x = c * (p.x - x0) + s * (p.y - y0), y = c * (p.y - y0) - s * (p.x - x0);
+                        if (y > 1e-4 && x >= 1 && x <= 4) Assert.True(Math.Abs(p.z + 5) <= 0.1, seed + ": height " + p.z + " at " + x + ", " + y);
+                    }
+                }
+            }
+        }
+
+        /// <summary> Where no such wall is, a ring vertex has exactly the height of the surface at its place. </summary>
+        [Fact]
+        public void RingVertices_KeepTheHeightAtTheirPlace()
+        {
+            const double O = 1 << 20;
+            TerrainScatteredTIN tin;
+            // on the hull of a slope
+            var c = new Case { MaxError = 0.1 };
+            foreach ((double x, double y) in new[] { (0, 0), (8, 0), (8, 8), (0, 8) }) c.Points.Add(new Vector3d(O + x, O + y, 512 * x + 256 * y));
+            c.Holes.Add(Ring(O + 2, O - 2, O + 6, O - 2, O + 4, O + 2));
+            Assert.Contains(c.Good().Result.Vertices(), v => v == new Vector3d(O + 3, O, 1536));
+
+            // a piece that leaves the hull at a tiny angle, with a cliff 5 mm beside its end: no vertex fits before the cliff
+            c = new Case { Points = Scan(8, 10, (x, y) => x < 4.9975 ? 0 : -5, 1, O, O), MaxError = 0.1 };
+            c.Points.Add(new Vector3d(O + 4.9951171875, O, 0));
+            c.Points.Add(new Vector3d(O + 5, O, -5));
+            c.Holes.Add(Ring(O + 4.990234375, O, O + 9, O + 1e-6, O + 7, O + 3));
+            Assert.Contains(c.Good().Result.Vertices(), v => v == new Vector3d(O + 4.990234375, O, 0));
+
+            // a piece that stays less than 16 units inside the hull for 19 mm, over a wall one unit thick and teeth of 1 m behind it: it follows the teeth
+            c = new Case { MaxError = 0.1 };
+            foreach ((double x, double y, double z) in new[] { (0.0, 0.0, 5.0), (10, 0, 5), (0, 10, -5), (10, 10, -5) }) c.Points.Add(new Vector3d(O + x, O + y, z));
+            for (int i = 0; i <= 32; ++i) c.Points.Add(new Vector3d(O + 4 + i / 512.0, O + 1.0 / (1L << 32), -5 - i % 2));
+            c.Holes.Add(Ring(O + 4.0009765625, O, O + 9, O + 1e-6, O + 7, O - 3));
+            tin = c.Good();
+            Assert.InRange(tin.Result.Vertices().Count(v => v.x > O + 4.001 && v.x < O + 4.019 && v.y < O + 1e-6), 5, 100);
+
+            // a corner inside, on top of a wall 16 units in the last place thick
+            c = new Case { MaxError = 0.1 };
+            for (int y = 0; y <= 10; ++y)
+                foreach ((double x, double z) in new[] { (0.0, 0.0), (5, 0), (5 + 1.0 / (1 << 28), -5), (10, -5) }) c.Points.Add(new Vector3d(O + x, O + y, z));
+            c.Holes.Add(Ring(O + 5, O + 5.5, O + 8, O + 4, O + 8, O + 7));
+            Assert.Contains(c.Good().Result.Vertices(), v => v == new Vector3d(O + 5, O + 5.5, 0));
+        }
+
+        /// <summary>
+        /// Two ring pieces that meet at a tiny angle, with small triangles at that corner: places near it are left out on both, or the bent
+        /// pieces would meet. The corner is the first, the middle or the last point of the ring.
+        /// </summary>
+        [Fact]
+        public void RingPiecesAtATinyAngle_StayApart()
+        {
+            for (int seed = 0; seed < 600; ++seed) {
+                var r = new Random(seed);
+                double U(double a) => a * (2 * r.NextDouble() - 1);
+                var c = new Case { MaxError = seed % 2 * 1e-3 };
+                foreach ((int x, int y) in new[] { (-500, -500), (500, -500), (500, 500), (-500, 500) }) c.Points.Add(new Vector3d(x, y, U(1)));
+                var corner = new Vector2d(U(450), U(450));
+                for (int i = 0; i < 4; ++i) {
+                    double near = Math.Pow(10, -5 * r.NextDouble());
+                    c.Points.Add(new Vector3d(corner.x + U(near), corner.y + U(near), U(1)));
+                }
+                var far = new Vector2d(U(450), U(450));
+                Vector2d d = far - corner, third = corner + (0.3 + 0.7 * r.NextDouble()) * d + Math.Pow(10, -6 - 6 * r.NextDouble()) * new Vector2d(-d.y, d.x);
+                var ring = new[] { corner, far, third };
+                c.Holes.Add(new[] { ring[seed % 3], ring[(seed + 1) % 3], ring[(seed + 2) % 3] });
+                TerrainScatteredTIN tin = c.Make();
+                Assert.True(tin.Compute(), seed + ": " + tin.Message);
+            }
+        }
+
         /// <summary> Rings through points of a coarse grid: surface vertices exactly on the border, and corners at scan points with their own height. </summary>
         [Fact]
         public void RingsThroughGridPoints_FollowTheTerrain()
