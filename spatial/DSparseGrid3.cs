@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 
 namespace g3
@@ -86,6 +85,8 @@ namespace g3
         {
             if ( elements.ContainsKey(index) ) {
                 elements.Remove(index);
+                if (elements.Count == 0)
+                    bounds = AxisAlignedBox3i.Empty;
                 return true;
             }
             return false;
@@ -94,8 +95,8 @@ namespace g3
 
         public void FreeAll()
         {
-            while ( elements.Count > 0 ) 
-                elements.Remove(elements.First().Key);
+            elements.Clear();
+            bounds = AxisAlignedBox3i.Empty;
         }
 
 
@@ -118,6 +119,7 @@ namespace g3
 
         /// <summary>
         /// returns integer-aabb where indices range from [min,max] (inclusive)
+        /// Empty while nothing is allocated; <see cref="Free"/> does not shrink it until the grid is empty.
         /// </summary>
         public AxisAlignedBox3i BoundsInclusive
         {
@@ -127,7 +129,7 @@ namespace g3
 
         public Vector3i Dimensions
         {
-            get { return bounds.Diagonal + Vector3i.One; }
+            get { return elements.Count == 0 ? Vector3i.Zero : bounds.Diagonal + Vector3i.One; }
         }
 
 

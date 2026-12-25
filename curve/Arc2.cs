@@ -22,8 +22,8 @@ namespace g3 {
 			Radius = radius;
 			AngleStartDeg = startDeg;
 			AngleEndDeg = endDeg;
-			if ( AngleEndDeg < AngleStartDeg )
-				AngleEndDeg += 360;
+			if ( AngleEndDeg < AngleStartDeg )		// more than one turn below for eg (400, 10)
+				AngleEndDeg += 360 * Math.Ceiling((AngleStartDeg - AngleEndDeg) / 360);
 
 			// [TODO] handle full arcs, which should be circles?
 		}
@@ -119,7 +119,7 @@ namespace g3 {
 		}
 
 		public Vector2d SampleArcLength(double a) {
-            if (ArcLength < MathUtil.Epsilon)
+            if ( ! (ArcLength > 0))
                 return (a < 0.5) ? SampleT(0) : SampleT(1);
 			double t = a / ArcLength;
 			double theta = (IsReversed) ?
@@ -136,7 +136,7 @@ namespace g3 {
 
         public IParametricCurve2d Clone() {
             return new Arc2d(this.Center, this.Radius, this.AngleStartDeg, this.AngleEndDeg) 
-                { IsReversed = this.IsReversed };
+                { AngleEndDeg = this.AngleEndDeg, IsReversed = this.IsReversed };   // as set, the constructor would add turns to an end below the start
         }
 
 
@@ -146,6 +146,7 @@ namespace g3 {
             Vector2d vCenter = xform.TransformP(Center);
             Vector2d vStart = xform.TransformP((IsReversed) ? P1 : P0);
             Vector2d vEnd = xform.TransformP((IsReversed) ? P0 : P1);
+            double sweep = AngleEndDeg - AngleStartDeg;
 
             // a mirroring transform turns the counter-clockwise arc into a clockwise one: the arc now runs
             // counter-clockwise from vEnd to vStart, and IsReversed flips so that P0 still maps to P0
@@ -157,6 +158,13 @@ namespace g3 {
             } else {
                 SetFromCenterAndPoints(vCenter, vStart, vEnd);
             }
+
+            // the points give the sweep only up to full turns: an arc of 360 degrees has the same points as one of 0
+            double turns = Math.Round((sweep - (AngleEndDeg - AngleStartDeg)) / 360);
+            if (turns != 0)
+                AngleEndDeg += 360 * turns;
+            if (sweep >= 0 && AngleEndDeg < AngleStartDeg)     // rounding
+                AngleEndDeg = AngleStartDeg;
         }
 
 
