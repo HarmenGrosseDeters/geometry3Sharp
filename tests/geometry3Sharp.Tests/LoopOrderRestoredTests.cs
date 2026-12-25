@@ -18,7 +18,10 @@ namespace geometry3Sharp.Tests
             var left = new List<string>();
             int seen = 0;
             foreach (string file in Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories)) {
-                var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(file));
+                string text = File.ReadAllText(file);
+                // (parsing every file takes 6 s)
+                if (!text.Contains("SerialOnThisThread") && !text.Contains("SerialOrderOnThisThread")) continue;
+                var tree = CSharpSyntaxTree.ParseText(text);
                 foreach (var method in tree.GetRoot().DescendantNodes().OfType<BaseMethodDeclarationSyntax>()) {
                     var writes = method.DescendantNodes().OfType<AssignmentExpressionSyntax>()
                         .Select(a => (a, name: a.Left.ToString().Split('.').Last()))
@@ -26,7 +29,7 @@ namespace geometry3Sharp.Tests
                     foreach (string name in writes.Select(w => w.name).Distinct()) {
                         seen++;
                         bool restored = method.DescendantNodes().OfType<FinallyClauseSyntax>().Any(f => f.DescendantNodes().OfType<AssignmentExpressionSyntax>()
-                            .Any(a => a.Left.ToString().Split('.').Last() == name));
+                            .Any(a => a.Left.ToString().Split('.').Last() == name && a.Right.ToString() != "true" && !(a.Right.ToString() != "0" && int.TryParse(a.Right.ToString(), out _))));
                         if (!restored) left.Add(Path.GetFileName(file) + ": " + method.ToString().Split('(')[0].Split(' ').Last() + " leaves " + name + " set");
                     }
                 }
