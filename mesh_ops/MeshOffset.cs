@@ -1143,9 +1143,10 @@ namespace gs
         /// <summary>
         /// The band certificate of docs/design/MESH_OFFSET.md (section 4, option A item 3) for any surface: an upper bound B,
         /// proven, of |sd(x) - distance| over every point x of the triangles of surface, sd the signed distance to input
-        /// (positive outside; input closed, outward, without self-intersections, as for MeshOffset). Triangles whose bound
+        /// (positive outside; input outward, without self-intersections, as for MeshOffset). Triangles whose bound
         /// exceeds tolerance are split into 4 for the check, up to maxDepth times (extraCertDepth = 0; MeshOffset.Compute adds ExtraCertifyDepth when opted in &gt; 0). Returns false for invalid arguments
-        /// (deviation infinite); otherwise deviation is B and the result says whether B &lt;= tolerance. Not scale-normalized:
+        /// (deviation infinite), also if input is not closed or has a vertex that is not finite: its signed distance jumps in free space, so no
+        /// bound can be proven (#3873; all triangles count as uncertified); otherwise deviation is B and the result says whether B &lt;= tolerance. Not scale-normalized:
         /// the bound uses range-guarded hardware-double certified bounds (MO-1..MO-4, CTB-1/CTB-2) falling back to outward-rounded
         /// intervals outside the normal double range, so it is valid at any scale, while its value depends on the rounding there.
         /// </summary>
@@ -1156,6 +1157,7 @@ namespace gs
             if (input == null || surface == null || input.TriangleCount == 0 || double.IsNaN(distance) || double.IsInfinity(distance)
                 || !(tolerance >= 0) || maxDepth < 0)
                 return false;
+            if (!closed_and_finite(input)) { uncertifiedTriangles = surface.TriangleCount; return false; }
             var tree = new DMeshAABBTree3(input, true);
             deviation = band_deviation(input, tree, surface, distance, tolerance, maxDepth, parallel, out uncertifiedTriangles);
             return deviation <= tolerance;
@@ -1209,7 +1211,7 @@ namespace gs
             public bool BudgetExhausted;
             // the last sign this thread proved, with its ball. The side of a point is a fact of a CLOSED input, so which centres
             // a thread saw before cannot change a result (closed and finite input); it only saves the ray cast (neighbouring triangles are far closer
-            // to each other than to the input, #3201). On an open input (CertifyBand does not refuse one) the parity is not
+            // to each other than to the input, #3201). On an open input (refused before, only tests get here with one) the parity is not
             // constant on a ball off the mesh, so Last is not used there: the result would depend on the thread schedule
             public SignWitness Last;
             public readonly bool ShareSigns;
@@ -1252,6 +1254,15 @@ namespace gs
 
         static bool finite_vertex(Vector3d p) { return MathUtil.IsFinite(p.x) && MathUtil.IsFinite(p.y) && MathUtil.IsFinite(p.z); }
 
+        // the inputs with a signed distance that the certificate can bound: a triangle with a NaN or infinite vertex is crossed by no ray, so such a mesh behaves as open
+        static bool closed_and_finite(DMesh3 mesh)
+        {
+            return mesh.IsClosed() && mesh.TriangleIndices().All(t => {
+                Index3i v = mesh.GetTriangle(t);
+                return finite_vertex(mesh.GetVertex(v.a)) && finite_vertex(mesh.GetVertex(v.b)) && finite_vertex(mesh.GetVertex(v.c));
+            });
+        }
+
         // the edge of a block of NearbyTriangles, in mean edges of the surface (its size changes the time only, not the result). (tests) 0: the tree alone
         internal static double NearbyBlockEdges = 4;
         // (tests) false: a failing triangle is split to the end all the same (the time only, not the result)
@@ -1278,11 +1289,7 @@ namespace gs
             bool[] bad = new bool[tris.Length];
             // Overflow-proof: never compute maxDepth + extraCertDepth when maxDepth >= 12 (also prevents shallower re-run).
             int extra = (maxDepth >= 12 || extraCertDepth <= 0) ? 0 : Math.Min(extraCertDepth, 12 - maxDepth);
-            // (closed and finite: a triangle with a NaN or infinite vertex is crossed by no ray, so the mesh then behaves as open)
-            bool closed = input.IsClosed() && input.TriangleIndices().All(t => {
-                Index3i v = input.GetTriangle(t);
-                return finite_vertex(input.GetVertex(v.a)) && finite_vertex(input.GetVertex(v.b)) && finite_vertex(input.GetVertex(v.c));
-            });
+            bool closed = closed_and_finite(input);      // (always true in the library: Compute and CertifyBand refuse other inputs)
             bool cancelled = false;
             double block = closed ? NearbyBlockEdges * mean_edge(surface, tris) : 0;
             var visitOrder = (block > 0) ? new DMeshAABBTree3.NearestOrder(tree) : null;

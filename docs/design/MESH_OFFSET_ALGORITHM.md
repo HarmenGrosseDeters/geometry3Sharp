@@ -330,7 +330,7 @@ On a true return `DualContouring` uses the returned point as the Hermite point o
 
 - For every result triangle, `BandDeviation >=` the maximum of `|sd(x) - d|` over the triangle. `sd` is 1-Lipschitz, so on a triangle within radius `r` of a point `c`, `|sd(x) - sd(c)| <= r`; `sd(c)` is enclosed by range-guarded hardware-double certified bounds (MO-1 to MO-4, CTB-1 and CTB-2), falling back to interval arithmetic outside the normal double range, so the bound is valid at any scale.
 - A triangle whose bound exceeds `tol` is split into 4 up to `MaxBandSplitDepth` times (the result mesh is not changed). The reported deviation of a failing triangle is tightened lazily and capped (#2630: 0.22 to 0.32 d became 0.15 to 0.22 d).
-- The standalone static `CertifyBand` is not scale normalised; inside `Compute()` the bound is computed in the 2^k scaled frame. Error bounds MO-1 to MO-4 and CTB-1, CTB-2 are audited by `tools/ErrorBoundAudit/bounds.py`.
+- The standalone static `CertifyBand` refuses an input that is not closed and finite (its signed distance jumps in free space, so the Lipschitz bound does not hold; #3873). It is not scale normalised; inside `Compute()` the bound is computed in the 2^k scaled frame. Error bounds MO-1 to MO-4 and CTB-1, CTB-2 are audited by `tools/ErrorBoundAudit/bounds.py`.
 
 **Algorithm**
 
