@@ -141,12 +141,43 @@ namespace g3 {
 
 
 
+        // the axes have length 1 up to rounding (those of a box from the float types, or of one made from a segment
+        // that is a point, do not)
+        internal bool HasUnitAxes
+        {
+            get {
+                return Math.Abs(AxisX.LengthSquared - 1) <= NearParallelDistance.UnitTolerance &&
+                       Math.Abs(AxisY.LengthSquared - 1) <= NearParallelDistance.UnitTolerance;
+            }
+        }
+
+        // DistanceSquared and ClosestPoint for axes of any length, 0 too: the box is Center + x AxisX + ... with |x| <= Extent.x
+        // and so on, and an axis of length 0 spans nothing (#3916)
+        internal double DistanceSquaredAnyAxes(Vector2d v, out Vector2d closestPoint)
+        {
+            Vector2d offset = v - this.Center, nearest = Vector2d.Zero;
+            bool inside = true;
+            for (int i = 0; i < 2; ++i) {
+                Vector2d axis = (i == 0) ? AxisX : AxisY;
+                double sqr = axis.LengthSquared;
+                double t = (sqr > 0) ? offset.Dot(axis) / sqr : 0;
+                double clamped = MathUtil.Clamp(t, -Extent[i], Extent[i]);
+                inside = inside && sqr > 0 && clamped == t;
+                nearest += clamped * axis;
+            }
+            closestPoint = inside ? v : Center + nearest;
+            return inside ? 0 : (offset - nearest).LengthSquared;
+        }
+
         /// <summary>
         /// Returns distance to box, or 0 if point is inside box.
         /// Ported from WildMagic5 Wm5DistPoint2Box2.cpp
         /// </summary>
         public double DistanceSquared(Vector2d v)
         {
+            if (HasUnitAxes == false)
+                return DistanceSquaredAnyAxes(v, out _);
+
             // Work in the box's coordinate system.
             v -= this.Center;
 
@@ -176,6 +207,11 @@ namespace g3 {
 
         public Vector2d ClosestPoint(Vector2d v)
         {
+            if (HasUnitAxes == false) {
+                DistanceSquaredAnyAxes(v, out Vector2d closestPoint);
+                return closestPoint;
+            }
+
             // Work in the box's coordinate system.
             Vector2d diff = v - this.Center;
 

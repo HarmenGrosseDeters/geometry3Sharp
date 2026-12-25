@@ -267,12 +267,44 @@ namespace g3 {
 
 
 
+        // the axes have length 1 up to rounding (those of a box from the float types, or of one made from a segment
+        // that is a point, do not)
+        internal bool HasUnitAxes
+        {
+            get {
+                return Math.Abs(AxisX.LengthSquared - 1) <= NearParallelDistance.UnitTolerance &&
+                       Math.Abs(AxisY.LengthSquared - 1) <= NearParallelDistance.UnitTolerance &&
+                       Math.Abs(AxisZ.LengthSquared - 1) <= NearParallelDistance.UnitTolerance;
+            }
+        }
+
+        // DistanceSquared and ClosestPoint for axes of any length, 0 too: the box is Center + x AxisX + ... with |x| <= Extent.x
+        // and so on, and an axis of length 0 spans nothing (#3916)
+        internal double DistanceSquaredAnyAxes(Vector3d v, out Vector3d closestPoint)
+        {
+            Vector3d offset = v - this.Center, nearest = Vector3d.Zero;
+            bool inside = true;
+            for (int i = 0; i < 3; ++i) {
+                Vector3d axis = Axis(i);
+                double sqr = axis.LengthSquared;
+                double t = (sqr > 0) ? offset.Dot(axis) / sqr : 0;
+                double clamped = MathUtil.Clamp(t, -Extent[i], Extent[i]);
+                inside = inside && sqr > 0 && clamped == t;
+                nearest += clamped * axis;
+            }
+            closestPoint = inside ? v : Center + nearest;
+            return inside ? 0 : (offset - nearest).LengthSquared;
+        }
+
         /// <summary>
         /// Returns distance to box, or 0 if point is inside box.
         /// Ported from WildMagic5 Wm5DistPoint3Box3.cpp
         /// </summary>
         public double DistanceSquared(Vector3d v)
         {
+            if (HasUnitAxes == false)
+                return DistanceSquaredAnyAxes(v, out _);
+
             // Work in the box's coordinate system.
             v -= this.Center;
 
@@ -300,11 +332,16 @@ namespace g3 {
 
 
         /// <summary>
-        /// Returns distance to box, or 0 if point is inside box.
+        /// Returns the point of the box closest to v (v itself up to rounding if it is inside).
         /// Ported from WildMagic5 Wm5DistPoint3Box3.cpp
         /// </summary>
         public Vector3d ClosestPoint(Vector3d v)
         {
+            if (HasUnitAxes == false) {
+                DistanceSquaredAnyAxes(v, out Vector3d closestPoint);
+                return closestPoint;
+            }
+
             // Work in the box's coordinate system.
             v -= this.Center;
 
