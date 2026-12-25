@@ -370,6 +370,12 @@ namespace geometry3Sharp.Tests
             var cutter = Box(new Vector3d(1, 0.2, 0), new Vector3d(0.3, 0.5, 1), Matrix3d.Identity);
             var imprint = Run(target, cutter);
             Assert.True(imprint.HasCracks);
+            // the given degenerate triangle left a crack: the pieces touch it, so it stays refused (#3930 T2 F09)
+            Assert.Equal(1, imprint.Counts["rounding_given_degenerate"]);
+            Assert.False(imprint.RoundingClean);
+            var strict = new ExactMeshImprint { Target = target, Cutter = cutter, StrictRounding = true };
+            Assert.False(strict.Compute());
+            Assert.Equal(ExactMeshImprint.ImprintStatus.RoundingNotClean, strict.Status);
             Assert.True(imprint.Counts["unsplit_degenerate_points"] > 0);
             Assert.True(imprint.Result.IsTriangle(d), "the degenerate triangle is kept");
             Assert.Equal(target.GetTriangle(d), imprint.Result.GetTriangle(d));

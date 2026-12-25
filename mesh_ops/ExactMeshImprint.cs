@@ -540,6 +540,7 @@ namespace g3
                 edges.Add(ExactMeshArrangement.EdgeKey((int)(k >> 32), (int)(k & 0xFFFFFFFF)));
             CurveEdges = edges;
             Counts["curve_edges"] = edges.Count;
+            // (with a crack, HasCracks, the pieces touch the unsplit triangle: intersecting pairs, so that is not excused)
             onlyGivenDegenerates = Rounding.CleanExceptAsGiven(target, out int given);
             if (given > 0)
                 Counts["rounding_given_degenerate"] = given;
