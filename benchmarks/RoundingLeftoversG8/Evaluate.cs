@@ -60,7 +60,7 @@ namespace RoundingLeftoversG8
                     // the library's own option
                     Generators.BeforeCompute = b => b.RoundingLeftoverCure = true;
                     RunOutcome q = Generators.Execute(spec, thingiDir: dir); Generators.BeforeCompute = null;
-                    Say(spec, "lib", q.Repair == null ? "none " + q.Note : $"{State(q)} boolean_ms={q.BooleanWithRepairMs:F0} sample_moves={q.Repair.JointSampleMoves}");
+                    Say(spec, "lib", q.Repair == null ? "none " + q.Note : $"{State(q)} boolean_ms={q.BooleanWithRepairMs:F0} sample_moves={q.Repair.JointSampleMoves} {q.Repair.NotCleanReason}");
                     if (q.IsClean && save != null) HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + "_lib.txt"), RepairSnapshot.Extract(o.Repair), q.Repair.Mesh, o.RawBeforeRepair, Ids(q.Repair));
                 }
                 if (on.Contains("both")) {
