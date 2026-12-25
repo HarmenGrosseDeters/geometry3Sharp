@@ -14,6 +14,18 @@ namespace g3
         public const long MaxArrayLength = 0x7FFFFFC7;
 
         /// <summary>
+        /// The number of cells of a dense grid of ni * nj * nk cells (nk = 1 in 2D); ArgumentOutOfRangeException for a
+        /// negative size or more cells than an array holds (the product in int would wrap, eg to 0 or to a short buffer)
+        /// </summary>
+        public static int CellCount(long ni, long nj, long nk = 1)
+        {
+            if (ni < 0 || nj < 0 || nk < 0 || (double)ni * nj * nk > MaxArrayLength)
+                throw new ArgumentOutOfRangeException(ni < 0 ? nameof(ni) : nj < 0 ? nameof(nj) : nameof(nk),
+                    $"a grid of {ni} x {nj} x {nk} cells: a size must not be negative and the cells must fit one array");
+            return (int)(ni * nj * nk);
+        }
+
+        /// <summary>
         /// The number of samples along each axis that cover origin..max with spacing dx, or (-1,-1,-1) if the bounds or
         /// the spacing are not finite or positive, or the grid would have more than maxSamples samples (the array limit
         /// by default).

@@ -101,7 +101,8 @@ namespace geometry3Sharp.Tests
             SameAnswers(m, 1);
         }
 
-        // the lower bound that the certificate computes for a needle can be below its distance by far more than rounding, and it has to count although another triangle is nearer
+        // the lower bound that the certificate computes for a needle can be below its distance by more than the last digits (until #3898 by up to 1e-3), and it has to count
+        // although another triangle is nearer
         [Fact]
         public void CertificateBounds_CountNeedles()
         {
@@ -117,8 +118,8 @@ namespace geometry3Sharp.Tests
                 var m = new DMesh3();
                 m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
                 double needle = Math.Sqrt(MeshQueries.TriDistanceSqr(m, 0, p)), lower = MeshOffset.triangle_lower(m, 0, p);
-                if (!(lower < needle * (1 - 1e-5))) continue;
-                Assert.True(lower > needle * (1 - 1e-3));
+                if (!(lower < needle * (1 - 1e-13))) continue;
+                Assert.True(lower > needle * (1 - 1e-10));
                 ++below;
                 Vector3d near = p + 0.5 * (lower + needle) * n;        // a small triangle on the other side, between the needle's distance and its lower bound
                 m.AppendTriangle(m.AppendVertex(near), m.AppendVertex(near + 0.1 * u), m.AppendVertex(near + 0.1 * w));
