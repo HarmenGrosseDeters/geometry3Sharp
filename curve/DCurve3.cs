@@ -205,9 +205,12 @@ namespace g3
         }
 
 
+        // vertices before and after vertex i, -1 where there is none
         public Index2i Neighbours(int i)
         {
             int NV = vertices.Count;
+            if (NV == 1)
+                return new Index2i(-1, -1);
             if (Closed) {
                 if (i == 0)
                     return new Index2i(NV-1, 1);

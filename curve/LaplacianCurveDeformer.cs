@@ -7,7 +7,7 @@ namespace g3
     /// <summary>
     /// Variant of LaplacianMeshDeformer that can be applied to 3D curve.
     /// 
-    /// Solve in each dimension can be disabled using .SolveX/Y/Z
+    /// Solve in each dimension can be disabled using .SolveX/Y/Z: the curve keeps this coordinate
     /// 
     /// Currently only supports uniform weights (in Initialize)
     /// 
@@ -54,7 +54,9 @@ namespace g3
 
 
         // Appendix C from http://sites.fas.harvard.edu/~cs277/papers/deformation_survey.pdf
+        // Counts when Initialize() runs (the first solve calls it): the matrix is built for one of the two forms.
         public bool UseSoftConstraintNormalEquations = true;
+        bool have_normal_equations;
 
 
         // result
@@ -123,7 +125,7 @@ namespace g3
                 double sum_w = 0;
                 for ( int k = 0; k < 2; ++k ) {
                     int nbrvid = nbrs[k];
-                    if (nbrvid == -1)
+                    if (nbrvid == -1 || (k == 1 && nbrvid == nbrs[0]))      // (closed curve of two vertices: one neighbour)
                         continue;
                     int j = ToIndex[nbrvid];
                     int n2 = nbr_counts[j];
@@ -141,7 +143,8 @@ namespace g3
             }
 
             // transpose(L) * L, but matrix is symmetric...
-            if (UseSoftConstraintNormalEquations) {
+            have_normal_equations = UseSoftConstraintNormalEquations;
+            if (have_normal_equations) {
                 //M = M.Multiply(M);
                 // only works if M is symmetric!!
                 PackedM = M.SquarePackedParallel();
@@ -186,7 +189,7 @@ namespace g3
                 int i = ToIndex[vid];
                 double w = constraint.Value.Weight;
 
-                if (UseSoftConstraintNormalEquations)
+                if (have_normal_equations)
                     w = w * w;
 
                 WeightsM.Set(i, i, w);
@@ -297,6 +300,10 @@ namespace g3
         // Result must be as large as Mesh.MaxVertexID
         public bool SolveMultipleRHS(Vector3d[] Result)
         {
+            // (this solver takes all three dimensions at once)
+            if ((SolveX && SolveY && SolveZ) == false)
+                return SolveMultipleCG(Result);
+
             if (WeightsM == null)
                 Initialize();       // force initialize...
 
