@@ -65,12 +65,19 @@ namespace g3
                                                line2.Origin, d2, double.NegativeInfinity, double.PositiveInfinity,
                                                out double s0, out double s1, out double sqrDist) == false)
             {
-                // Lines are parallel, select any closest pair of points.
                 Vector2d diff = line1.Origin - line2.Origin;
-                s0 = -diff.Dot(d1);
-                s1 = (double)0;
-                double cross = diff.Cross(d1);
-                sqrDist = cross * cross;
+                if (d1 == Vector2d.Zero) {
+                    // the first line is its origin (Line2d.FromPoints of two equal points)
+                    s0 = (double)0;
+                    s1 = diff.Dot(d2);
+                    sqrDist = (diff - s1*d2).LengthSquared;
+                } else {
+                    // Lines are parallel, select any closest pair of points.
+                    s0 = -diff.Dot(d1);
+                    s1 = (double)0;
+                    double cross = diff.Cross(d1);
+                    sqrDist = cross * cross;
+                }
             }
 
             Line1Parameter = s0 / length1;

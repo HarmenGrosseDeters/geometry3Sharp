@@ -66,13 +66,20 @@ namespace g3
             if (NearParallelDistance.TryFind2D(line.Origin, d0, double.NegativeInfinity, double.PositiveInfinity,
                                                segment.Center, d1, -e1, e1,
                                                out double s0, out double s1, out double sqrDist) == false) {
-                // The line and segment are parallel.  Choose the closest pair so that
-                // one point is at segment origin.
                 Vector2d diff = line.Origin - segment.Center;
-                s1 = (double)0;
-                s0 = -diff.Dot(d0);
-                double cross = diff.Cross(d0);
-                sqrDist = cross * cross;
+                if (d0 == Vector2d.Zero) {
+                    // the line is its origin (Line2d.FromPoints of two equal points)
+                    s0 = (double)0;
+                    s1 = MathUtil.Clamp(diff.Dot(d1), -e1, e1);
+                    sqrDist = (diff - s1 * d1).LengthSquared;
+                } else {
+                    // The line and segment are parallel.  Choose the closest pair so that
+                    // one point is at segment origin.
+                    s1 = (double)0;
+                    s0 = -diff.Dot(d0);
+                    double cross = diff.Cross(d0);
+                    sqrDist = cross * cross;
+                }
             }
 
             LineParameter = s0 / length0;

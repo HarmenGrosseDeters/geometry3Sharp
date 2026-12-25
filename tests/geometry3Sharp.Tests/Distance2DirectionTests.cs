@@ -176,6 +176,28 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Theory]
+        [InlineData(1.0)] [InlineData(1 + 1.3e-7)] [InlineData(0.75)] [InlineData(3.0)]
+        public void LineThatIsAPoint_GivesItsDistance(double length)
+        {
+            // Line2d.FromPoints(p, p) has the direction 0: the distance is that of the point, not 0
+            var r = new Random(3);
+            for (int k = 0; k < 500; ++k) {
+                Vector2d u = Dir(6 * r.NextDouble()), c = 1e3 * r.NextDouble() * Dir(6 * r.NextDouble()); double extent = 10 * r.NextDouble(), along = 30 * r.NextDouble() - 15, gap = r.NextDouble();
+                double clamped = MathUtil.Clamp(along, -extent, extent);
+                Vector2d p = c + along * u + gap * u.Perp;
+                Line2d point = Line2d.FromPoints(p, p), line = new Line2d(c, length * u);
+                var s = new DistLine2Segment2(point, new Segment2d(c, length * u, extent / length)).Compute();
+                Assert.True(Math.Abs(s.Get() - p.Distance(c + clamped * u)) < 1e-11 && s.LineClosest == p && s.LineParameter == 0 && s.SegmentClosest.Distance(c + clamped * u) < 1e-11 && Math.Abs(length * s.SegmentParameter - clamped) < 1e-11, $"{k}: {s.Get()}");
+                var a = new DistLine2Line2(point, line).Compute(); var b = new DistLine2Line2(line, point).Compute();
+                Assert.True(Math.Abs(a.Get() - gap) < 1e-11 && a.Line1Closest == p && Math.Abs(length * a.Line2Parameter - along) < 1e-11, $"{k}: {a.Get()}");
+                Assert.True(Math.Abs(b.Get() - gap) < 1e-11 && b.Line2Closest == p && Math.Abs(length * b.Line1Parameter - along) < 1e-11, $"{k}: {b.Get()}");
+                Line2d other = Line2d.FromPoints(c, c);
+                Assert.Equal(p.Distance(c), new DistLine2Line2(point, other).Get(), 11);
+                Assert.Equal(p.Distance(c), new DistLine2Segment2(point, new Segment2d(c, Vector2d.Zero, 0)).Get(), 11);
+            }
+        }
+
         [Fact]
         public void ReusedObject_GivesTheSameAsANewOne_AlsoAfterInputThatIsNotFinite()
         {
