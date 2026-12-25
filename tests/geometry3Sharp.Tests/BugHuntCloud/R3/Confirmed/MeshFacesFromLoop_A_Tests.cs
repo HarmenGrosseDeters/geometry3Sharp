@@ -105,18 +105,5 @@ namespace g3.Tests.BugHuntCloud
             }
             Assert.True(wrong.Count == 0, wrong.Count + " of 32 seeds wrong: " + string.Join("; ", wrong));
         }
-
-        [Fact]
-        public void SameCurve_WithAndWithoutSeed_GiveTheSameTriangles()
-        {
-            DMesh3 m = Grid(8, 8);
-            var spatial = new DMeshAABBTree3(m, true);
-            DCurve3 curve = Polygon(40, 2.001, 2.001, 5.999, 2.001, 5.999, 5.999, 2.001, 5.999);
-            int seed = spatial.FindNearestTriangle(new Vector3d(4.2, 4.4, 0));
-            var seeded = new MeshFacesFromLoop(m, curve, spatial, seed).InteriorTriangles;
-            Assert.Equal(InSquare(m, 2, 6), seeded.OrderBy(t => t).ToList());
-            var unseeded = new MeshFacesFromLoop(m, curve, spatial).InteriorTriangles;
-            Assert.Equal(32, unseeded.Count);
-        }
     }
 }

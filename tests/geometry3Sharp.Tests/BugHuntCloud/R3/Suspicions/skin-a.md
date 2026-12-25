@@ -1,3 +1,5 @@
+> The readers worked on a copy with three planted faults (colour of new vertices in MeshInsertPolygon, sign in MeshSkinWeights.Deform, vertex id in MeshIterativeSmooth.ProjectF). Findings about these three are not faults of the library.
+
 # Reader A: mesh_ops/MeshSkinWeights.cs
 
 Lines read: 1-492 (all), the guide section "Skin Weights for Bones" (docs/guides/remeshing-and-deformation.md 315-353), docs/sources/meshing-and-repair.md 82-89, the example, the tests.

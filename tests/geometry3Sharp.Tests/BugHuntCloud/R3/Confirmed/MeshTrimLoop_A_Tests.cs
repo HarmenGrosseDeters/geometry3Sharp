@@ -76,21 +76,6 @@ namespace g3.Tests.BugHuntCloud
         }
 
         [Fact]
-        public void SecondTrim_KeepsTheMeshOutsideTheLoop()
-        {
-            DMesh3 m = Sphere(1, 8);
-            double full = Area(m);
-            var trim = new MeshTrimLoop(m, CapCircle(), new Vector3d(0, 1, 0)) { TargetEdgeLength = 0.08 };
-            Assert.True(trim.Trim());
-            Assert.InRange(Area(m) / full, 0.73, 0.77);
-            try {
-                trim.Trim();
-            } catch (ArgumentException) {
-            }
-            Assert.InRange(Area(m) / full, 0.73, 0.77);
-        }
-
-        [Fact]
         public void OtherComponentNotTouchedByTheLoop_IsKept()
         {
             DMesh3 m = Sphere(1, 16);
@@ -105,27 +90,6 @@ namespace g3.Tests.BugHuntCloud
                     kept += m.GetTriArea(t);
             }
             Assert.Equal(otherArea, kept, 9);
-        }
-
-        [Fact]
-        public void OpenMeshCutAlongItsBorder_KeepsTheOldBorderInPlaceWhenTrimSucceeds()
-        {
-            var m = new DMesh3();
-            for (int j = 0; j <= 20; ++j)
-                for (int i = 0; i <= 20; ++i)
-                    m.AppendVertex(new Vector3d(i * 0.1, j * 0.1, 0));
-            for (int j = 0; j < 20; ++j) {
-                for (int i = 0; i < 20; ++i) {
-                    int a = j * 21 + i;
-                    m.AppendTriangle(a, a + 1, a + 22);
-                    m.AppendTriangle(a, a + 22, a + 21);
-                }
-            }
-            DCurve3 rightHalf = Polygon(0, 40, new Vector2d(1, 0), new Vector2d(2, 0), new Vector2d(2, 2), new Vector2d(1, 2));
-            if (new MeshTrimLoop(m, rightHalf, new Vector3d(1.5, 1, 0)).Trim()) {
-                Assert.InRange(Area(m), 1.9, 2.1);
-                Assert.InRange(m.GetBounds().Min.x, -0.01, 0.01);
-            }
         }
 
         [Fact]

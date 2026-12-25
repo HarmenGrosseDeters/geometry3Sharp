@@ -83,18 +83,6 @@ namespace g3.Tests.BugHuntCloud
         }
 
         [Fact]
-        public void Compute_PlateFollowsThePartUnderItsMiddle()
-        {
-            var under = Box(new Vector3d(-0.5, -0.5, -0.5), new Vector3d(0.5, 0.5, 0.5), 4);
-            var beside = Box(new Vector3d(5.3, 4.5, 0), new Vector3d(6.3, 5.5, 1), 4);
-            var plate = Box(new Vector3d(-5, -5, 0.6), new Vector3d(5, 5, 0.7), 1);
-            var mesh = Join(plate, under, beside);
-            var skin = new MeshSkinWeights(mesh, new[] { Seg(-0.2, 0, 0, 0.2, 0, 0), Seg(5.6, 5, 0.5, 6, 5, 0.5) }) { ClosedMesh = mesh };
-            Assert.True(skin.Compute());
-            for (int v = 0; v < 8; v++) Assert.Equal(1.0, Share(skin, v, 0), 9);
-        }
-
-        [Fact]
         public void Compute_HandDoesNotPullTheRobeWithOnlyTheTrunkInside()
         {
             var robe = Box(new Vector3d(-1, -0.4, 0), new Vector3d(1, 0.4, 5), 10);

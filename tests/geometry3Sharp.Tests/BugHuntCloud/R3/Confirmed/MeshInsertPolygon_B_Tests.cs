@@ -1,0 +1,52 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using Xunit;
+
+namespace g3.Tests.BugHuntCloud
+{
+    public class MeshInsertPolygon_B_Tests
+    {
+        static Polygon2d Ring(params double[] xy)
+        {
+            return new Polygon2d(Enumerable.Range(0, xy.Length / 2).Select(i => new Vector2d(xy[2 * i], xy[2 * i + 1])));
+        }
+
+        static DMesh3 Cells(int nx, int ny, double size, Func<int, int, bool> has)
+        {
+            var mesh = new DMesh3();
+            for (int y = 0; y <= ny; ++y) {
+                for (int x = 0; x <= nx; ++x)
+                    mesh.AppendVertex(new Vector3d(x * size, y * size, 0));
+            }
+            for (int y = 0; y < ny; ++y) {
+                for (int x = 0; x < nx; ++x) {
+                    if (has(x, y) == false)
+                        continue;
+                    int a = y * (nx + 1) + x, b = a + 1, d = a + nx + 1, c = d + 1;
+                    mesh.AppendTriangle(a, b, c);
+                    mesh.AppendTriangle(a, c, d);
+                }
+            }
+            return mesh;
+        }
+
+        static double Area(DMesh3 mesh, IEnumerable<int> triangles)
+        {
+            return triangles.Sum(t => mesh.GetTriArea(t));
+        }
+
+        [Fact]
+        public void RingThroughAnInnerCornerOfTheMeshBorder_LeavesTheOutlineOfTheMesh()
+        {
+            DMesh3 mesh = Cells(2, 2, 1, (x, y) => y == 1 || x == 0);
+            var insert = new MeshInsertPolygon { Mesh = mesh, Polygon = new GeneralPolygon2d(Ring(0, 1, 2, 1, 2, 2, 0, 2)) };
+
+            Assert.True(insert.Insert());
+
+            Assert.Equal(2, Area(mesh, insert.InteriorTriangles), 9);
+            Assert.Equal(3, Area(mesh, mesh.TriangleIndices()), 9);
+        }
+    }
+}

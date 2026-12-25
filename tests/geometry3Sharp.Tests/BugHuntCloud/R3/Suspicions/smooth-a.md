@@ -1,3 +1,5 @@
+> The readers worked on a copy with three planted faults (colour of new vertices in MeshInsertPolygon, sign in MeshSkinWeights.Deform, vertex id in MeshIterativeSmooth.ProjectF). Findings about these three are not faults of the library.
+
 # Reader A: MeshICP, RigidAlignment, MeshIterativeSmooth, MeshLoopSmooth
 
 All four files were read completely. No guide covers MeshICP, RigidAlignment or MeshLoopSmooth; `docs/guides/remeshing-and-deformation.md` (Surface Smoothing) covers MeshIterativeSmooth.

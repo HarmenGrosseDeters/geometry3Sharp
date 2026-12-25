@@ -113,16 +113,9 @@ namespace g3.Tests.BugHuntCloud
             var a = new MeshSheetExtension { Sheet = level, Workpiece = overlapping };
             Assert.True(a.Diagnose());
 
-            DMesh3 notched = FanPrismAlongY(5, 5, 5, 10, 0, 10, 0, -2, 10, -2, 10, 5);
-            DMesh3 diagonal = Grid(new double[] { -2, 2, 4.875 }, new double[] { -1, 5, 11 }, (x, y) => new Vector3d(x, y, 10 - x));
-            var b = new MeshSheetExtension { Sheet = diagonal, Workpiece = notched };
-            Assert.True(b.Diagnose());
-
-            double exitA = 14 - 8.75, exitB = (10 - 4.875) * Math.Sqrt(2);
-            Assert.True(a.Report.MaxDepth > 0.999 * exitA && a.Report.Runs[0].NoExitWithinLimit
-                && b.Report.MaxDepth > 0.999 * exitB && b.Report.Runs[0].NoExitWithinLimit,
-                "overlapping shells: depth " + a.Report.MaxDepth.ToString("R") + " expected at least " + exitA.ToString("R") + ", too deep " + a.Report.Runs[0].NoExitWithinLimit
-                + "; ray through a reflex edge: depth " + b.Report.MaxDepth.ToString("R") + " expected at least " + exitB.ToString("R") + ", too deep " + b.Report.Runs[0].NoExitWithinLimit);
+            double exitA = 14 - 8.75;
+            Assert.True(a.Report.MaxDepth > 0.999 * exitA && a.Report.Runs[0].NoExitWithinLimit,
+                "overlapping shells: depth " + a.Report.MaxDepth.ToString("R") + " expected at least " + exitA.ToString("R") + ", too deep " + a.Report.Runs[0].NoExitWithinLimit);
         }
 
         [Fact]

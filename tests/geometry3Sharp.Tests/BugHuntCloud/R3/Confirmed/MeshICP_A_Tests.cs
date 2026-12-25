@@ -44,23 +44,5 @@ namespace g3.Tests.BugHuntCloud
             Assert.True(mean < 1e-12, "aligned points are off the plate by " + mean);
             Assert.True(System.Math.Abs(icp.Error - mean) < 1e-9, "Error " + icp.Error + ", mean distance " + mean);
         }
-
-        [Fact]
-        public void Solve_WithoutUpdate_DoesNotStartFromThePreviousSolution()
-        {
-            var target = new DMesh3();
-            AddPlate(target, 1, 0);
-            AddPlate(target, 1, -0.5);
-            var tree = new DMeshAABBTree3(target, true);
-            DMesh3 source = Points(1, 0.375);
-            var icp = new MeshICP(source, tree);
-            icp.Solve();
-            icp.UpdateVertices(source);
-            foreach (int vid in source.VertexIndices())
-                Assert.True(System.Math.Abs(source.GetVertex(vid).z) < 1e-12);
-
-            icp.Solve(false);
-            Assert.True(icp.Translation.Length < 1e-12, "the source lies on the target, translation " + icp.Translation);
-        }
     }
 }

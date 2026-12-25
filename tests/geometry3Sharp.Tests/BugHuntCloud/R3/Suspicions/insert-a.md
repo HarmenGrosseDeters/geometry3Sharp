@@ -1,3 +1,5 @@
+> The readers worked on a copy with three planted faults (colour of new vertices in MeshInsertPolygon, sign in MeshSkinWeights.Deform, vertex id in MeshIterativeSmooth.ProjectF). Findings about these three are not faults of the library.
+
 # MeshInsertPolygon.cs, reader A
 
 Suspicions (written before testing):

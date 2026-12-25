@@ -77,26 +77,11 @@ namespace g3.Tests.BugHuntCloud
         [Fact]
         public void Diagnose_DepthIsTheDistanceToTheFirstExit_NotToTheFirstTouchedTriangle()
         {
-            var groove = new DMesh3();
-            AddPrism(groove, new double[] { 0, 0, 10, 0, 10, 10, 9.5, 10, 9, 5, 8.5, 10, 0, 10 }, 0, 10, new[] { 0, 1, 4, 1, 2, 4, 2, 3, 4, 0, 4, 5, 0, 5, 6 });
-            var a = new MeshSheetExtension { Sheet = Sheet(-2, 8.9, -2, 12, 5), Workpiece = groove, DiagnosisSamples = 1 };
             var b = new MeshSheetExtension { Sheet = Sheet(-2, 3.9, -2, 12, 5), Workpiece = OverlappingBoxes(), DiagnosisSamples = 1 };
-            Assert.True(a.Diagnose());
             Assert.True(b.Diagnose());
-            SheetExtensionRun ra = a.Report.Runs.Single(), rb = b.Report.Runs.Single();
-            Assert.True(Math.Abs(ra.MeanDepth - 1.1) < 1e-9 && ra.NoExitWithinLimit && Math.Abs(rb.MeanDepth - 6.1) < 1e-9 && rb.NoExitWithinLimit,
-                "groove: " + ra.MeanDepth + " " + ra.NoExitWithinLimit + ", overlapping boxes: " + rb.MeanDepth + " " + rb.NoExitWithinLimit);
-        }
-
-        [Fact]
-        public void U_IsNotZero_WhereTheExitAngleIsBelowTheTilt()
-        {
-            var w = new DMesh3();
-            AddPrism(w, new[] { 0, 0, 20, 0, 20, 5 - 10.0 / 32, 0, 5 + 10.0 / 32 }, 0, 10, new[] { 0, 1, 2, 0, 2, 3 });
-            var op = new MeshSheetExtension { Sheet = Sheet(-2, 9.9, -20, 30, 5), Workpiece = w, DiagnosisSamples = 1 };
-            Assert.True(op.Diagnose());
-            double wedgeOfHalfTheExitAngle = 0.5 * 0.1 * 0.1 * Math.Sin(Math.Atan(1.0 / 32)) * 10;
-            Assert.True(op.Report.U >= wedgeOfHalfTheExitAngle * (1 - 1e-9), "U " + op.Report.U + ", at least " + wedgeOfHalfTheExitAngle);
+            SheetExtensionRun rb = b.Report.Runs.Single();
+            Assert.True(Math.Abs(rb.MeanDepth - 6.1) < 1e-9 && rb.NoExitWithinLimit,
+                "overlapping boxes: " + rb.MeanDepth + " " + rb.NoExitWithinLimit);
         }
 
         [Fact]

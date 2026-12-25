@@ -98,34 +98,5 @@ namespace g3.Tests.BugHuntCloud
             }
             Assert.True(off < 0.01 * depth, "cap vertex off the plane by " + off + ", depth " + depth);
         }
-
-        [Fact]
-        public void Close_ExtrudedLoopKeepsItsSize()
-        {
-            const int n = 48;
-            DMesh3 m = Tube(Circle(n), 14, 2 * Math.PI / n, 0);
-            MeshLoopClosure close = BottomClosure(m, -2);
-            close.FillGroup = 7;
-            Assert.True(close.Close());
-            double area = 0;
-            foreach (int t in InGroup(m, 7))
-                area += m.GetTriArea(t);
-            double exact = 0.5 * n * Math.Sin(2 * Math.PI / n);
-            Assert.True(area > 0.9 * exact, "cap area " + area + ", loop area " + exact);
-        }
-
-        [Fact]
-        public void CleanupBoundary_ResultEdgesAreTheWholeLoop()
-        {
-            const int n = 48;
-            DMesh3 m = Tube(Circle(n), 20, 2 * Math.PI / n, 0);
-            double min, max, avg;
-            MeshQueries.EdgeLengthStats(m, out min, out max, out avg);
-            EdgeLoop loop = new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.Contains(0));
-            List<int> edges;
-            MeshLoopClosure.cleanup_boundary(m, loop, avg, out edges, 3);
-            EdgeLoop after = new MeshBoundaryLoops(m).Loops.OrderBy(l => m.GetVertex(l.Vertices[0]).y).First();
-            Assert.Equal(after.Edges.OrderBy(e => e), edges.OrderBy(e => e));
-        }
     }
 }

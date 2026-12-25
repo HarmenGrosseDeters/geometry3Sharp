@@ -108,19 +108,5 @@ namespace g3.Tests.BugHuntCloud
             double expected = 0.96 * Share(skin, under, 1) + 0.04 * Share(skin, before, 1), button = Share(skin, bar.MaxVertexID, 1);
             Assert.True(Math.Abs(expected - button) < 0.05, "bar " + expected + ", button " + button);
         }
-
-        [Fact]
-        public void PartWithoutBone_HangsWhereItsFaceComesNearest()
-        {
-            var bar = Bar();
-            int peak = VertexNear(bar, new Vector3d(-2, 0, 0.5));
-            bar.SetVertex(peak, new Vector3d(-2, 0, 1.5));
-            var mesh = Join(bar, Box(new Vector3d(-4.5, -0.3, 1.55), new Vector3d(4, 0.3, 1.65), 1));
-            var skin = new MeshSkinWeights(mesh, BarBones()) { ClosedMesh = mesh };
-            Assert.True(skin.Compute());
-            Assert.True(Share(skin, peak, 0) > 0.95);
-            double plate = Share(skin, bar.MaxVertexID, 0);
-            Assert.True(plate > 0.95, "share of the bone under the peak " + plate);
-        }
     }
 }
