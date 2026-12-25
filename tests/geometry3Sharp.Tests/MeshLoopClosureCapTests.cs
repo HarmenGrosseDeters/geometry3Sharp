@@ -225,6 +225,41 @@ namespace geometry3Sharp.Tests
             Assert.All(m.TriangleIndices().Where(t => m.GetTriCentroid(t).y > 0 && m.GetTriCentroid(t).y < 1.3), t => Assert.Equal(0, m.GetTriangleGroup(t)));
         }
 
+        // the remesh took half a minute for 2,000 edges of the outline or 200,000 triangles: the closure is built in rows instead,
+        // with inner points in the cap
+        [Theory]
+        [InlineData(1500, 8, 0)]
+        [InlineData(1500, 8, 20)]
+        [InlineData(32, 3, 0.04)]       // the outline is split first
+        public void FineOutlineOrManyTriangles_BuiltInRowsOfTheEdgeLength(int n, int rows, double length)
+        {
+            double step = 2 * Math.PI / n;
+            DMesh3 m = Tube(Circle(n), i => 0, 2, rows), before = new DMesh3(m);
+            double target = length > 0 ? length * step : m.EdgeIndices().Average(e => m.GetEdgePoint(e, 0).Distance(m.GetEdgePoint(e, 1)));
+            MeshLoopClosure close = Closure(m, -0.5, length * step);
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+            AssertCap(m, -0.5, OpeningArea(before), 1);
+            Assert.All(before.VertexIndices(), v => Assert.Equal(before.GetVertex(v), m.GetVertex(v)));
+            Assert.InRange(m.EdgeIndices().Where(e => m.GetEdgePoint(e, 0).y < -1e-6 && m.GetEdgePoint(e, 1).y < -1e-6)
+                .Max(e => m.GetEdgePoint(e, 0).Distance(m.GetEdgePoint(e, 1))), target, 4 * target);
+            // all heights of the wall are multiples of the row height, which no remesh gives
+            int count = (int)Math.Ceiling(0.5 / (2 * target) - 1e-9);
+            Assert.All(m.Vertices().Where(p => p.y < -1e-9), p => Assert.Equal(Math.Round(p.y / 0.5 * count), p.y / 0.5 * count, 4));
+        }
+
+        // more inner points than the cap can get: the straight closure, and Close says so
+        [Fact]
+        public void CapWithTooManyTriangles_IsReported()
+        {
+            DMesh3 m = Tube(Circle(32), i => 0, 2, 3), straight = new DMesh3(m);
+            MeshLoopClosure close = Closure(m, -0.02, 0.003);
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.RemeshRejected, close.TargetEdgeLenUnused);
+            Assert.True(Closure(straight, -0.02, 0.003).CloseStraight());
+            Assert.Equal("", Invariance.Difference(straight, m));
+        }
+
         // the remesh left triangles of the wall that lie across a corner of the outline, in the plane (the cap was up to 3 %
         // larger) or in the opening; at a convex corner they cover the cap, and the straight wall took the place of the remeshed one
         [Theory]

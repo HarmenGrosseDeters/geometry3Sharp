@@ -19,8 +19,8 @@ namespace g3
             /// <summary>No longer used: the mesh next to the loop is not remeshed</summary>
             LoopNotKept,
             /// <summary>
-            /// The remeshed wall did not pass the check, or was not tried: it would have more than about 500000
-            /// triangles, or the opening is far narrower than the length
+            /// The remeshed wall did not pass the check, or was not tried: the wall would have more than about 500000
+            /// triangles, or the cap more than 100000
             /// </summary>
             RemeshRejected
         }
@@ -63,6 +63,9 @@ namespace g3
         }
 
 
+        // set by CloseStraight: with the rows and the spacing it was given
+        bool built_as_asked;
+
         // the mesh as it was, when the last Close_Flat ended with a result that does not pass the check
         DMesh3 refused_input;
 
@@ -83,13 +86,13 @@ namespace g3
 
         // With the automatic edge length, a large wall is built straight, in rows of up to two edge lengths, instead of
         // being remeshed: a wall that is more than LargeWallRows rows high and would get more than LargeWallTriangles
-        // triangles, or one longer than LongWall edge lengths. Above MaxWallTriangles it is left in one row. A
-        // TargetEdgeLen set by the caller always remeshes
+        // triangles, or one longer than LongWall edge lengths. Above MaxWallTriangles it is left in one row
         const double LongWall = 512;
         const int LargeWallRows = 32, LargeWallTriangles = 20000, MaxWallTriangles = 500000;
         const double NarrowOpening = 0.1;   // mean width in edge lengths
+        const int MaxRemeshTriangles = 50000, FineOutline = 1000;
         const double MinCapShare = 0.999;   // of the area of the opening, seen along the normal of the plane
-        const double MaxCapPoints = 100000, MaxCapTests = 2e7;     // inner cap points; and times outline points
+        const double MaxCapPoints = 100000, MaxCapTests = 1e8;     // inner cap points; and times outline points
 
         /// <summary>
         /// As Close, but keeps a result that Close refuses
@@ -119,11 +122,6 @@ namespace g3
             if (TargetEdgeLen <= 0 && (large || length > LongWall * target_edge_len)
                 && CloseStraight(graded ? (int)rows : 1, graded ? 2 * target_edge_len : 0))
                 return;
-            if (remesh_is_hopeless(target_edge_len) && CloseStraight()) {
-                note_unused(UnusedLength.RemeshRejected);
-                return;
-            }
-
             DMesh3 before = new DMesh3(Mesh);
 
             split_long_edges(2 * target_edge_len);
@@ -134,6 +132,21 @@ namespace g3
             if (iloop == -1)
                 iloop = loops.MaxVerticesLoopIndex;
             EdgeLoop fill_loop = loops.Loops[iloop];
+
+            // rows and inner cap points at the wanted distance, without the remesh
+            if (remesh_is_slow(target_edge_len)) {
+                bool fits = 2 * rows * fill_loop.Vertices.Length <= MaxWallTriangles;
+                if (fits && CloseStraight((int)rows, 2 * target_edge_len, fill_loop) && built_as_asked)
+                    return;
+                Mesh.Copy(before);
+                if (CloseStraight()) {
+                    note_unused(UnusedLength.RemeshRejected);
+                    return;
+                }
+                split_long_edges(2 * target_edge_len);
+                loops = new MeshBoundaryLoops(Mesh);
+                fill_loop = loops.Loops[loops.FindLoopContainingEdge(InitialBorderLoop.Edges[0])];
+            }
 
             int extrude_group = allocate_wall_group();
             // decide on projection plane
@@ -255,8 +268,9 @@ namespace g3
 
 
 
-        // too many triangles, or an opening so narrow that the two sides of the wall cross where edges of this length are moved
-        bool remesh_is_hopeless(double edge_length)
+        // the remesh would take more than some seconds, for the number of triangles, or as the vertices of the wall get
+        // hundreds of edges to a fine outline; or in vain: the two sides of a narrow opening cross where edges are moved
+        bool remesh_is_slow(double edge_length)
         {
             Vector3d normal = FlatClosePlane.GetAxis(1), opening = Vector3d.Zero;
             normal.Normalize();
@@ -272,7 +286,8 @@ namespace g3
             double area = Math.Abs(opening.Dot(normal));
             // equilateral triangles with edges in the middle of the range the remesh leaves
             double triangle = Math.Sqrt(3) / 4 * 2.25 * edge_length * edge_length;
-            return (wall + area) / triangle > MaxWallTriangles || 2 * area < NarrowOpening * edge_length * around;
+            return (wall + area) / triangle > MaxRemeshTriangles || 2 * area < NarrowOpening * edge_length * around
+                || (v.Length > FineOutline && around < edge_length * v.Length / 16);
         }
 
 
@@ -443,9 +458,10 @@ namespace g3
         // extrude the loop straight to the plane and cap it with a constrained triangulation of the outline there. Returns
         // false, with the mesh unchanged, unless the plane is beyond the whole mesh, the outline does not cross itself and
         // no wall crosses or folds onto the mesh
-        internal bool CloseStraight(int rows = 1, double capSpacing = 0)
+        internal bool CloseStraight(int rows = 1, double capSpacing = 0, EdgeLoop border = null)
         {
-            int[] loop = InitialBorderLoop.Vertices;
+            border = border ?? InitialBorderLoop;
+            int[] loop = border.Vertices;
             Vector3d n = FlatClosePlane.GetAxis(1);
             n.Normalize();
             Vector3d origin = (Vector3d)FlatClosePlane.Origin;
@@ -481,17 +497,19 @@ namespace g3
             // them, so they are checked again
             DMesh3 before = new DMesh3(Mesh);
             int extrude_group = allocate_wall_group();
-            if (!build_straight(1, 0, n, extrude_group, out int[] walls, out int[] cap) || !is_clean(walls, cap, n, eps)) {
+            if (!build_straight(border, 1, 0, n, extrude_group, out int[] walls, out int[] cap) || !is_clean(walls, cap, n, eps)) {
                 Mesh.Copy(before);
                 return false;
             }
-            if (rows > 1) {
+            built_as_asked = true;
+            if (rows > 1 || capSpacing > 0) {
                 Mesh.Copy(before);
                 extrude_group = allocate_wall_group();
-                if (!build_straight(rows, capSpacing, n, extrude_group, out walls, out cap) || !is_clean(walls, cap, n, eps)) {
+                if (!build_straight(border, rows, capSpacing, n, extrude_group, out walls, out cap) || !is_clean(walls, cap, n, eps)) {
                     Mesh.Copy(before);      // back to one row, which passed
+                    built_as_asked = false;
                     extrude_group = allocate_wall_group();
-                    build_straight(1, 0, n, extrude_group, out walls, out cap);
+                    build_straight(border, 1, 0, n, extrude_group, out walls, out cap);
                 }
             }
             FaceGroupUtil.SetGroupToGroup(Mesh, extrude_group, (ExtrudeGroup == -1) ? 0 : ExtrudeGroup);
@@ -507,10 +525,10 @@ namespace g3
 
 
         // extrude the loop to the plane in the given number of rows and cap it, with inner points at capSpacing if set
-        bool build_straight(int rows, double capSpacing, Vector3d n, int extrude_group, out int[] walls, out int[] cap)
+        bool build_straight(EdgeLoop border, int rows, double capSpacing, Vector3d n, int extrude_group, out int[] walls, out int[] cap)
         {
             cap = null;
-            if (!extrude_wall(rows, InitialBorderLoop, extrude_group, out EdgeLoop end, out walls))
+            if (!extrude_wall(rows, border, extrude_group, out EdgeLoop end, out walls))
                 return false;
             cap = fill_outline(end.Vertices, n, capSpacing);
             return cap != null;
@@ -601,14 +619,16 @@ namespace g3
 
         // a triangular grid inside the outline (the points given so far), away from it by half the spacing. The spacing
         // grows where the grid over the outline's box would get too large
-        static void add_inner_points(IList<Vector2d> points, double spacing)
+        void add_inner_points(IList<Vector2d> points, double spacing)
         {
             var outline = new Polygon2d(points);
             AxisAlignedBox2d box = outline.Bounds;
             double cells = box.Width * box.Height / (spacing * spacing);
             double limit_cells = Math.Min(MaxCapPoints, MaxCapTests / points.Count);
-            if (cells > limit_cells)
+            if (cells > limit_cells) {
                 spacing *= Math.Sqrt(cells / limit_cells);
+                built_as_asked = false;
+            }
             double step = spacing * Math.Sqrt(3) / 2, limit = spacing * spacing / 4;
             for (int row = 1; box.Min.y + row * step < box.Max.y; ++row) {
                 for (double x = box.Min.x + (row % 2 == 0 ? spacing : spacing / 2); x < box.Max.x; x += spacing) {

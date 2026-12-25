@@ -73,6 +73,19 @@ namespace geometry3Sharp.Tests
                 }
             }
 
+            // the remesh took 6 s, and its two sides crossed
+            [Fact]
+            public void VeryNarrowOpening_BuiltInRowsWithoutTheRemesh()
+            {
+                DMesh3 m = Tube(100, 1e-3, Similarity.Identity);
+                MeshLoopClosure close = Closure(m, 100, 1, Similarity.Identity);
+                var clock = Stopwatch.StartNew();
+                Assert.True(close.Close());
+                Assert.True(clock.Elapsed.TotalSeconds < 2.5, $"{clock.Elapsed.TotalSeconds} s");
+                Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+                ResultChecks.AssertValid(m);
+                Assert.Equal(1, new MeshBoundaryLoops(m).Count);
+            }
         }
 
         // the smoothing after the passes moved the other end, so the length was not used
