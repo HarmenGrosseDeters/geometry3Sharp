@@ -248,6 +248,33 @@ namespace geometry3Sharp.Tests
         }
 
 
+        [Fact]
+        public void SeveralThreads_SolveOnOneInstance()
+        {
+            DMesh3 m = Sheet(40, Wavy);
+            var smoother = new LaplacianMeshSmoother(m);
+            foreach (int v in m.VertexIndices())
+                if (m.IsBoundaryVertex(v)) smoother.SetConstraint(v, m.GetVertex(v), 10);
+            foreach (bool rhs in new[] { false, true }) {
+                Vector3d[] alone = new Vector3d[m.MaxVertexID];
+                Assert.True(rhs ? smoother.SolveMultipleRHS(alone) : smoother.SolveMultipleCG(alone));
+                Vector3d[][] results = new Vector3d[4][];
+                var threads = new System.Threading.Thread[results.Length];
+                for (int t = 0; t < threads.Length; ++t) {
+                    int me = t;
+                    threads[t] = new System.Threading.Thread(() => {
+                        var result = new Vector3d[m.MaxVertexID];
+                        if (rhs ? smoother.SolveMultipleRHS(result) : smoother.SolveMultipleCG(result)) results[me] = result;
+                    });
+                }
+                foreach (var t in threads) t.Start();
+                foreach (var t in threads) t.Join();
+                foreach (Vector3d[] result in results)
+                    Assert.Equal(alone, result);
+            }
+        }
+
+
         // ---- the smoother and constraints of deleted vertices
 
         [Theory]

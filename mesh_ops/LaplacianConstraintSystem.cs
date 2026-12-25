@@ -38,7 +38,6 @@ namespace g3
         // follow the constraints
         DiagonalMatrix WeightsM, Preconditioner;
         double[][] B;
-        double[][] X;           // solution of the last solve (kept to save the allocation)
 
 
         public bool IsInitialized { get { return PackedM != null; } }
@@ -170,7 +169,6 @@ namespace g3
             WeightsM = new DiagonalMatrix(N);
             Preconditioner = new DiagonalMatrix(N);
             B = BufferUtil.AllocNxM(3, N);
-            X = BufferUtil.AllocNxM(3, N);
 
             need_solve_update = true;
             update_for_solve();
@@ -215,7 +213,7 @@ namespace g3
         public bool SolveMultipleCG(Vector3d[] result, bool[] solveAxis)
         {
             update_for_solve();
-            start_values();
+            double[][] X = BufferUtil.InitNxM(3, N, P);     // (of this call: several threads may solve at the same time)
 
             Action<double[], double[]> multiply = (x, b) => {
                 PackedM.Multiply_Parallel(x, b);
@@ -244,7 +242,7 @@ namespace g3
                                                              left.ConvertAll((s) => { return s.X; }).ToArray()) == false)
                 return false;
 
-            write_result(result);
+            write_result(X, result);
             return true;
         }
 
@@ -253,7 +251,7 @@ namespace g3
         public bool SolveMultipleRHS(Vector3d[] result)
         {
             update_for_solve();
-            start_values();
+            double[][] X = BufferUtil.InitNxM(3, N, P);     // (of this call: several threads may solve at the same time)
 
             var solver = new SparseSymmetricCGMultipleRHS() {
                 B = B, X = X, UseXAsInitialGuess = true,
@@ -270,19 +268,12 @@ namespace g3
             if (ok == false && solver.Iterations >= solver.MaxIterations)
                 ok = LaplacianDirectSolve.Solve(PackedM, WeightsM.D, B, X);
             if (ok)
-                write_result(result);
+                write_result(X, result);
             return ok;
         }
 
 
-        void start_values()
-        {
-            for (int k = 0; k < 3; ++k)
-                Array.Copy(P[k], X[k], N);
-        }
-
-
-        void write_result(Vector3d[] result)
+        void write_result(double[][] X, Vector3d[] result)
         {
             for (int i = 0; i < N; ++i)
                 result[vertex_of_row[i]] = new Vector3d(X[0][i], X[1][i], X[2][i]) + origin[i];
