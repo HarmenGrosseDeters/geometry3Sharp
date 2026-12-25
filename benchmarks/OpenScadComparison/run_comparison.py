@@ -1141,6 +1141,22 @@ def main():
             rec["unsupported_counts"] = ev.get("unsupported_counts", {})
             rec["warnings"] = [sanitize_text(w, sanitize_roots, 200) for w in (ev.get("warnings") or [])][:10]
 
+            if os.environ.get("G3_CSG_REF") == "1" and ok_m:
+                # diagnosis: does OpenSCAD render its own .csg export like the .scad file?
+                ref_csg = work / "ref_from_csg.off"
+                ok_x = run_openscad(args.openscad, ["--backend=Manifold", "-D", f"$fn={args.fn}", "-o", str(ref_csg), str(csg_file)],
+                                    args.timeout, cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots)[0]
+                for label, left, right in (("csg_vs_scad", ref_csg, ref_m), ("g3_vs_csg", g3_mesh, ref_csg)):
+                    if ok_x and has_nonempty_file(left) and has_nonempty_file(right):
+                        out = run_dotnet(["dotnet", args.dll, "--compare", str(left), str(right)], args.timeout + 15, sanitize_roots)[1]
+                        try:
+                            c = json.loads(out)
+                            print(f"DIAG {mid} {label} vol_rel={c.get('volume_rel_diff')} hausdorff={c.get('hausdorff_upper')}", flush=True)
+                        except Exception:
+                            print(f"DIAG {mid} {label} unreadable", flush=True)
+                    else:
+                        print(f"DIAG {mid} {label} not available", flush=True)
+
             cmp_m = ev.get("comparison") or {}
             rec["manifold_clean"] = cmp_m.get("ref_clean") if isinstance(cmp_m.get("ref_clean"), bool) else None
             rec["manifold_not_clean_reason"] = cmp_m.get("ref_not_clean_reason")
