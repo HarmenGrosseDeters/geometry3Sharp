@@ -22,7 +22,10 @@ namespace gs
         public List<int> Drop = new List<int>();
         /// <summary> volume that the parts enclose (each by itself), and the area of one copy of them </summary>
         public double Volume, Area;
-        /// <summary> of Parts: those that lie inside another one, or are shut in between others. The file does not say whether such a part is a solid or the wall of a hollow space </summary>
+        /// <summary>
+        /// of Parts: those that lie inside another one, are shut in between others, or stand in a hollow space of the file (one that is cut out in two pieces, a block and the rest around it, has the same
+        /// triangles). The file does not say whether such a part is a solid or the wall of a hollow space
+        /// </summary>
         public int Nested;
         /// <summary>
         /// a part with an opening was read whose walls meet in edges of more than two triangles: the side of each wall is a guess then. Or a space whose walls are stored with both sides
@@ -218,7 +221,7 @@ namespace gs
                 }
             }
             found.Drop.Sort();
-            found.Nested = CountNested(groups, points, face, solids);
+            found.Nested = CountNested(groups, points, face, solids, Surfaces(solids.Count > 0 ? groups : new List<Group>(), edges, points));
             return found.Any || found.Unclear ? found : null;
         }
 
@@ -292,6 +295,7 @@ namespace gs
             public bool Enclosed;           // other parts are on the far side of all its walls
             public double Volume, Area;
             public AxisAlignedBox3d Box;
+            public Lazy<SolidBooleanPipeline.ResultCheck.WindingNumber> Winding;       // of Surfaces
         }
 
         static bool Cancels(Patch p, List<Group> groups) { return groups[p.Triangles[0]].Net == 0; }
@@ -626,8 +630,56 @@ namespace gs
             return SolidBooleanPipeline.OpenShare(m);
         }
 
-        // the parts that begin inside another, larger part. A count for the report: nothing is decided by it
-        static int CountNested(List<Group> groups, List<Vector3d> points, int[] face, List<Patch> parts)
+        // the surfaces of the triangles that do not cancel, connected over the edges of two such triangles. An empty place inside one of them is a hollow space: the winding number of the others takes that of
+        // this one away
+        static List<Patch> Surfaces(List<Group> groups, Dictionary<Index2i, List<int>> edges, List<Vector3d> points)
+        {
+            var surfaces = new List<Patch>();
+            var seen = new bool[groups.Count];
+            for (int s = 0; s < groups.Count; ++s) {
+                if (seen[s] || groups[s].Net == 0)
+                    continue;
+                var surface = new Patch { Triangles = new List<int> { s }, Box = AxisAlignedBox3d.Empty };
+                seen[s] = true;
+                for (int k = 0; k < surface.Triangles.Count; ++k) {
+                    Index3i t = groups[surface.Triangles[k]].Corners;
+                    surface.Box.Contain(points[t.a]);
+                    surface.Box.Contain(points[t.b]);
+                    surface.Box.Contain(points[t.c]);
+                    for (int j = 0; j < 3; ++j) {
+                        List<int> on = edges[MeshRobustRepairRepeats.Edge(t, j)].FindAll(o => groups[o].Net != 0);
+                        if (on.Count != 2)
+                            continue;
+                        foreach (int o in on)
+                            if (seen[o] == false) {
+                                seen[o] = true;
+                                surface.Triangles.Add(o);
+                            }
+                    }
+                }
+                surface.Winding = new Lazy<SolidBooleanPipeline.ResultCheck.WindingNumber>(() => new SolidBooleanPipeline.ResultCheck.WindingNumber(MeshOf(surface, groups, points)));
+                surfaces.Add(surface);
+            }
+            return surfaces;
+        }
+
+        static DMesh3 MeshOf(Patch surface, List<Group> groups, List<Vector3d> points)
+        {
+            var m = new DMesh3();
+            var ids = new Dictionary<int, int>();
+            int id(int p) { if (ids.TryGetValue(p, out int v) == false) ids[p] = v = m.AppendVertex(points[p]); return v; }
+            foreach (int i in surface.Triangles) {
+                Index3i t = groups[i].Corners;
+                if (groups[i].Net > 0)
+                    m.AppendTriangle(id(t.a), id(t.b), id(t.c));
+                else
+                    m.AppendTriangle(id(t.a), id(t.c), id(t.b));
+            }
+            return m;
+        }
+
+        // the parts that begin inside another, larger part or stand in a hollow space. A count for the report: nothing is decided by it
+        static int CountNested(List<Group> groups, List<Vector3d> points, int[] face, List<Patch> parts, List<Patch> surfaces)
         {
             for (int i = 0; i < parts.Count; ++i) {
                 Patch p = parts[i];
@@ -647,6 +699,10 @@ namespace gs
                 // (just inside of the part: its walls can be walls of the other one)
                 int own = parts[i].Triangles[0];
                 Vector3d q = Beside(groups[own].Corners, points, -parts[i].Turn[0] * face[own]);
+                if (surfaces.Exists(s => s.Box.Contains(parts[i].Box) && Math.Abs(s.Winding.Value.At(q)) > 0.5)) {
+                    nested++;
+                    continue;
+                }
                 for (int j = 0; j < parts.Count; ++j) {
                     if (j == i || !(parts[j].Volume > parts[i].Volume) || parts[j].Box.Contains(parts[i].Box) == false)
                         continue;

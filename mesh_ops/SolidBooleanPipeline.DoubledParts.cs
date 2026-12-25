@@ -12,7 +12,10 @@ namespace gs
         public int Index;
         /// <summary> the parts (triangles connected over edges), and those of them that have a small opening (SolidBooleanPipeline.OpenShare up to 0.45) </summary>
         public int Parts, OpenParts;
-        /// <summary> parts inside another one, or shut in between others: the file does not say whether they are solids or the walls of hollow spaces. Read as solids </summary>
+        /// <summary>
+        /// parts inside another one, shut in between others, or in a hollow space of the file: the file does not say whether they are solids or the walls of hollow spaces (a room that is cut out as a block
+        /// and the rest around it has the same triangles as a solid with both sides in the room). Read as solids
+        /// </summary>
         public int NestedParts;
         /// <summary>
         /// a part with an opening consists of walls that meet in edges of more than two triangles, so it is a guess which side of a wall faces out; or a closed space between touching solids has walls
