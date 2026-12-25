@@ -57,9 +57,29 @@ namespace gs
 
         /// <summary>
         /// RepairOnRefusal: keeps the repaired copies for further runs with the same input meshes, so that a Union, an Intersection and a Difference of the same two inputs repair each of them once
-        /// (the repair takes most of the time of such a run). The results are the same as without it. null (default): every run repairs its inputs itself
+        /// (the repair takes most of the time of such a run). The results are the same as without it. null (default): RepairOnRefusalRemember decides
         /// </summary>
         public SolidBooleanRepairCache RepairOnRefusalCache = null;
+
+        /// <summary>
+        /// RepairOnRefusal without a RepairOnRefusalCache: true (default) keeps the repaired copies of the last few inputs of all pipelines for further runs with the same mesh objects. The
+        /// results are the same as without it. A mesh that was changed since, also through its raw buffers, is repaired again. A copy is kept no longer than its input: it goes when nobody
+        /// else holds that mesh. false: every run repairs its inputs itself, and nothing is kept
+        /// </summary>
+        public bool RepairOnRefusalRemember = true;
+
+        internal SolidBooleanRepairMemory RepairMemory = SolidBooleanRepairMemory.Shared;      // (tests: one of their own)
+
+        // what earlier runs kept for the mesh, null if nothing; with add the place to keep something for it, null if nothing is to be kept
+        SolidBooleanRepairCache keptFor(DMesh3 mesh, bool add)
+        {
+            if (RepairOnRefusalCache != null)
+                return RepairOnRefusalCache;
+            // (a repair that a test has changed is not one that another run may use)
+            if (!RepairOnRefusal || !RepairOnRefusalRemember || RobustRepairSetupForTests != null)
+                return null;
+            return add ? RepairMemory.For(mesh) : RepairMemory.Of(mesh);
+        }
 
         /// <summary>
         /// RepairOnRefusal: may the repair make a new surface (MeshRobustRepair.NewSurfaceFallback: Solidify, AlphaWrap) where its exact stages give no clean solid? Default true. A new surface closes
@@ -473,7 +493,7 @@ namespace gs
             sheets |= check != null && !decides;
             bool differs = decides ? check.Exceeds(RepairOnRefusalMaxResultError) : !sheets || !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
             foreach (SolidBooleanInputRepair r in repairs)
-                reportDifference(given, r.Index, r.Difference, r);
+                reportDifference(given, r.Index, r.Difference, r, repairs);
             // (an input that encloses nothing, VolumeIoU NaN, has no solid that the result could be compared with)
             // (a tool closed although it may be a cutting surface, ClosedSurface, is open by more than that too)
             return Report.RepairVolumeNotConfirmed |= differs || Report.RepairLostParts > 0 || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU) && r.OpenPartsLost == 0);
@@ -570,7 +590,7 @@ namespace gs
         {
             refused = null;
             var clock = Stopwatch.StartNew();
-            SolidBooleanRepairCache.Entry e = RepairOnRefusalCache?.Find(given[i], RepairOnRefusalNewSurface);
+            SolidBooleanRepairCache.Entry e = keptFor(given[i], false)?.Find(given[i], RepairOnRefusalNewSurface);
             bool reused = e != null;
             if (!reused) {
                 e = new SolidBooleanRepairCache.Entry(given[i], RepairOnRefusalNewSurface);
@@ -597,7 +617,7 @@ namespace gs
                         e.OpenPartsLostAreaShare += part.AreaShare;
                     }
                 }
-                RepairOnRefusalCache?.Add(e);
+                keptFor(given[i], true)?.Add(e);
             }
             if (e.Refused != null) {
                 refused = "MeshRobustRepair refused input " + i + " (" + e.Refused + ")";
@@ -607,6 +627,7 @@ namespace gs
                 return true;
             var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, UnclearShellsFilled = e.UnclearShellsFilled, HollowSpacesPutBack = e.HollowSpacesPutBack, OpenPartsLost = e.OpenPartsLost, OpenPartsLostAreaShare = e.OpenPartsLostAreaShare, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
             r.Difference = e.Difference;
+            r.Copy = e.Repaired;
             MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);
             MeasureInput(e.Repaired, out r.VolumeAfter, out r.AreaAfter);
             r.Milliseconds = clock.ElapsedMilliseconds;

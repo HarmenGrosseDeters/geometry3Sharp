@@ -22,7 +22,8 @@ namespace gs
         /// <summary>
         /// What the mesh that the boolean used in place of an input lacks and what it added (#1786). A closed mesh can hold no open sheet, so a repair leaves it out, and a sheet stored with both
         /// sides cancels in every boolean. Whether that matters nobody can say from the sheet alone, but it can enclose no more than its convex hull, and with the surface that it lies on no more than its area times its distance. Likewise the repair has to close
-        /// an opening somehow, and the missing surface may have been flat or curved: a half ball over a round opening of area A and width d has the volume A d / 3.
+        /// an opening somehow, and the missing surface may have been flat or curved: a half ball over a round opening of area A and width d has the volume A d / 3. Where another input has no solid,
+        /// neither can change an Intersection or what a tool cuts away.
         /// </summary>
         internal sealed class CopyDifference
         {
@@ -77,11 +78,24 @@ namespace gs
                     return null;
                 foreach (List<int> patch in PatchesOf(copy, added, out DMesh3 mesh, out _)) {
                     AxisAlignedBox3d box = BoxOf(mesh, patch, out double area);
-                    double width = box.DiagonalLength;
+                    double width = Math.Min(box.DiagonalLength, WidthOf(mesh, patch, area));
                     box.Expand(width / 2);
                     d.Openings.Add(new Reach { Box = box, Volume = area * width / 3 });
                 }
                 return d;
+            }
+
+            // 4 area / rim: the width of a disc, twice that of a long slit. Infinite without a rim
+            static double WidthOf(DMesh3 mesh, List<int> patch, double area)
+            {
+                double rim = 0;
+                foreach (int t in patch) {
+                    Index3i e = mesh.GetTriEdges(t);
+                    for (int j = 0; j < 3; ++j)
+                        if (mesh.IsBoundaryEdge(e[j]))
+                            rim += mesh.GetEdgePoint(e[j], 0).Distance(mesh.GetEdgePoint(e[j], 1));
+                }
+                return rim > 0 ? 4 * area / rim : double.PositiveInfinity;
             }
 
             /// <summary> for an input that is used as given: the triangles that cancel each other and lie outside the solid of the others. null if cancelled </summary>
@@ -173,6 +187,8 @@ namespace gs
                 var layers = new List<Reach>[count];
                 var points = new List<Vector3d>[count];
                 var around = new AxisAlignedBox3d[count];
+                var areas = new double[count];
+                double thin = LostDistance / 2 * MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
                 for (int g = 0; g < count; ++g) {
                     points[g] = new List<Vector3d>();
                     layers[g] = new List<Reach>();
@@ -194,12 +210,17 @@ namespace gs
                             farthest = Math.Max(farthest, away[v[j]]);
                         }
                     }
-                    layers[group[i]].Add(new Reach { Box = boxes[i], Volume = area * farthest });
+                    AxisAlignedBox3d near = boxes[i];
+                    near.Expand(farthest);
+                    layers[group[i]].Add(new Reach { Box = near, Volume = area * farthest });
+                    areas[group[i]] += area;
                 }
                 for (int g = 0; g < count; ++g) {
                     if (cancel())
                         return false;
-                    LeftOut.Add(new Reach { Box = around[g], Volume = points[g].Count == 0 ? 0 : HullVolume(points[g], around[g]), Layers = layers[g] });
+                    double hull = points[g].Count == 0 ? 0 : HullVolume(points[g], around[g]);
+                    // (thinner than the rounding may move a vertex: flat but for the digits of the file. Without this an empty result would make it infinitely large)
+                    LeftOut.Add(new Reach { Box = around[g], Volume = hull <= areas[g] * thin ? 0 : hull, Layers = layers[g] });
                 }
                 return true;
             }
@@ -314,25 +335,62 @@ namespace gs
                 return box;
             }
 
-            /// <summary> the volume that these can be worth in the region that counts (null: everywhere) </summary>
-            public static double VolumeIn(List<Reach> reaches, AxisAlignedBox3d? region)
+            /// <summary> the volume that these can be worth in the region that counts (null: everywhere) and in every one of the solids </summary>
+            public static double VolumeIn(List<Reach> reaches, AxisAlignedBox3d? region, List<Space> solids)
             {
                 double sum = 0;
                 foreach (Reach r in reaches) {
-                    if (region != null && r.Box.Intersects(region.Value) == false)
+                    if ((region != null && r.Box.Intersects(region.Value) == false) || solids.Exists(s => s.IsOutside(r.Box)))
                         continue;
                     double most = region == null ? r.Volume : Math.Min(r.Volume, Math.Max(0, r.Box.Intersect(region.Value).Volume));
                     // (a flat piece has a box without volume, so each counts as a whole or not at all)
                     if (r.Layers != null) {
                         double layers = 0;
                         foreach (Reach l in r.Layers)
-                            layers += region == null || l.Box.Intersects(region.Value) ? l.Volume : 0;
+                            layers += region == null || (l.Box.Intersects(region.Value) && !solids.Exists(s => s.IsOutside(l.Box))) ? l.Volume : 0;
                         most = Math.Min(most, layers);
                     }
                     sum += most;
                 }
                 return sum;
             }
+        }
+
+        // the solid of an input: its mesh as given, and the one the boolean used in its place (null: none)
+        internal sealed class Space
+        {
+            readonly List<(DMeshAABBTree3 tree, ResultCheck.WindingNumber winding)> meshes = new List<(DMeshAABBTree3, ResultCheck.WindingNumber)>();
+
+            public Space(DMesh3 given, DMesh3 used)
+            {
+                foreach (DMesh3 m in new[] { given, used })
+                    if (m != null && m.TriangleCount > 0)
+                        meshes.Add((new DMeshAABBTree3(m, true), new ResultCheck.WindingNumber(m)));
+            }
+
+            // no triangle comes near the box, and its center is not in the solid: neither is any other point of it
+            public bool IsOutside(AxisAlignedBox3d box)
+            {
+                box.Expand(1e-9 * box.DiagonalLength);      // (rounding)
+                foreach (var m in meshes) {
+                    // (a file with holes has fractions: half is what the check of the result takes for solid)
+                    if (WindingNumberOctree.triangles_overlap(m.tree.Mesh, m.tree, box.Center, 0.5 * box.Diagonal) || Math.Abs(m.winding.At(box.Center)) >= 0.5)
+                        return false;
+                }
+                return true;
+            }
+        }
+
+        // the solids that a point has to lie in for input i to change the result there
+        List<Space> solidsAround(List<DMesh3> given, int i, List<SolidBooleanInputRepair> repairs)
+        {
+            var solids = new List<Space>();
+            if (Operation == ExactMeshBoolean.Operations.Union || (Operation == ExactMeshBoolean.Operations.Difference && i == 0))
+                return solids;
+            for (int k = 0; k < given.Count; ++k)
+                if (k != i && (k == 0 || Operation == ExactMeshBoolean.Operations.Intersection))
+                    solids.Add(new Space(given[k], repairs.FindLast(r => r.Index == k)?.Copy));
+            return solids;
         }
 
         // where input i can change the result of the operation: null: everywhere
@@ -352,7 +410,7 @@ namespace gs
         }
 
         // Report.LeftOutParts, LeftOutVolumeShare, ClosedOpeningVolumeShare and the marks that follow from them, for the result in Result. Counts every input once: called again it looks at those not looked at yet
-        void reportDifference(List<DMesh3> given, int i, CopyDifference d, SolidBooleanInputRepair repair)
+        void reportDifference(List<DMesh3> given, int i, CopyDifference d, SolidBooleanInputRepair repair, List<SolidBooleanInputRepair> repairs)
         {
             if (d == null)
                 return;
@@ -363,9 +421,10 @@ namespace gs
             if (d.LeftOut.Count == 0 && d.Openings.Count == 0)
                 return;
             AxisAlignedBox3d? region = regionOf(given, i);
+            List<Space> solids = solidsAround(given, i, repairs);
             double solid = Result == null || Result.TriangleCount == 0 ? 0 : Math.Abs(MeshMeasurements.VolumeArea(Result, Result.TriangleIndices(), Result.GetVertex).x);
             Func<List<CopyDifference.Reach>, double> share = reaches => {
-                double v = CopyDifference.VolumeIn(reaches, region);
+                double v = CopyDifference.VolumeIn(reaches, region, solids);
                 return v > 0 ? (solid > 0 ? v / solid : double.PositiveInfinity) : 0;
             };
             Report.LeftOutVolumeShare += share(d.LeftOut);
@@ -388,9 +447,9 @@ namespace gs
                     continue;
                 SolidBooleanInputRepair last = repairs.Count > 0 ? repairs[repairs.Count - 1] : null;
                 if (last == null)
-                    reportDifference(given, i, CopyDifference.Cancelling(given[i], cancel), null);
+                    reportDifference(given, i, CopyDifference.Cancelling(given[i], cancel), null, Report.RepairedInputs);
                 else if (last.Copy != null)
-                    reportDifference(given, i, CopyDifference.Find(given[i], last.Copy, last.Method == "MeshRobustRepair", cancel), last);
+                    reportDifference(given, i, CopyDifference.Find(given[i], last.Copy, last.Method == "MeshRobustRepair", cancel), last, Report.RepairedInputs);
             }
         }
     }

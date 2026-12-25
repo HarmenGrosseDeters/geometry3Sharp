@@ -83,7 +83,8 @@ namespace gs
                 DMesh3 copy = null;
                 SolidBooleanDoubledInput d = null;
                 SolidBooleanTurnedInput u = null;
-                bool cached = (oneSide || turn) && RepairOnRefusalCache != null && RepairOnRefusalCache.FindReading(given[i], turn, oneSide, out copy, out d, out u);
+                SolidBooleanRepairCache kept = oneSide || turn ? keptFor(given[i], false) : null;
+                bool cached = kept != null && kept.FindReading(given[i], turn, oneSide, out copy, out d, out u);
                 if (!cached) {
                     DoubledParts parts = DoubledParts.Find(given[i], DoubledMaxOpenShare);
                     if (parts != null)
@@ -101,8 +102,9 @@ namespace gs
                             copy = TurnedParts.Turned(copy ?? given[i], inward);
                         }
                     }
-                    if (oneSide || turn)
-                        RepairOnRefusalCache?.AddReading(given[i], turn, oneSide, copy, d, u);
+                    // (without a cache of the caller only a copy is worth keeping: its repair is found by it)
+                    if ((oneSide || turn) && (RepairOnRefusalCache != null || copy != null))
+                        keptFor(given[i], true)?.AddReading(given[i], turn, oneSide, copy, d, u);
                 }
                 if (d != null) {
                     d.Index = i;
@@ -171,6 +173,9 @@ namespace gs
             }
             Report.DoubledInputs = found;
             Report.TurnedInputs = turned;
+            // (a report that is kept does not keep the copies)
+            foreach (SolidBooleanInputRepair r in Report.RepairedInputs)
+                r.Copy = null;
             Report.RepairResultRefused |= !done && dustRefused;
             Report.RepairVolumeNotConfirmed |= done && readingNotConfirmed(Report.RepairedInputs);
             if (read != null) {

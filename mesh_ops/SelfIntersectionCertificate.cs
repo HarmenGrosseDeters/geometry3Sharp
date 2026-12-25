@@ -124,7 +124,7 @@ namespace g3
         }
 
         // a 64-bit mixing step (SplitMix64's finalizer on the sum), order dependent
-        static ulong mix(ulong h, ulong x)
+        internal static ulong mix(ulong h, ulong x)
         {
             ulong z = h + 0x9E3779B97F4A7C15UL + x * 0xBF58476D1CE4E5B9UL;
             z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
