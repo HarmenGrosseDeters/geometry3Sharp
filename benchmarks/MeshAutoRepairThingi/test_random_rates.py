@@ -64,6 +64,16 @@ class Judge(unittest.TestCase):
         self.assertEqual(j["vis_lost_one"], 0)
         self.assertEqual(rr.classify_robust(OK, j)[0], "lost_open_surface")
 
+    def test_sheets_made_thick_are_told_apart(self):
+        plate = [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)], [(0, 1, 2), (0, 2, 3)]
+        thick, thin = box(0, 0, -0.05, 10, 10, 0.05), box(0, 0, -0.05, 9, 10, 0.05)
+        said = {"apply_ok": True, "marks": "OpenSurface, ThickenedSurface"}
+        self.assertEqual(self.verdict(plate, thick, said), "thickened_sheet")
+        self.assertEqual(self.verdict(plate, thin, said), "lost_open_surface")
+        self.assertEqual(self.verdict(merge(*self.big, [(12, 0, 0), (12, 3, 0), (12, 3, 3)], [(0, 1, 2)]), self.big, said), "lost_open_surface")
+        hollow = merge(*self.big, *box(2, 2, 2, 8, 8, 8, invert=True))
+        self.assertEqual(self.verdict(hollow, self.big, said), "other_solid")        # (a solid gets no such excuse)
+
     def test_direction_of_the_faces_does_not_matter(self):
         turned = box(0, 0, 0, 10, 10, 10, invert=True)
         j = judged(*turned, *self.big)

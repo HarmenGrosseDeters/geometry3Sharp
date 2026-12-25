@@ -32,6 +32,8 @@ MAX_LOST = 0.001            # share of the surface seen from outside that may be
 CANARY = "canary-boxes"     # two overlapping unit boxes, union volume 1.5
 SOLID_SHARE = 0.5           # a file counts as a solid if at most this share of the seen surface is seen from both sides
 
+NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", "thickened_sheet")       # (only the first counts as right)
+
 
 def plan(out, source, first, count, shard=0, shards=1, ids=()):
     path = os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS[source])
@@ -70,6 +72,8 @@ def classify_robust(drv, j):
         return "lost_surface", f"vis_lost_one={j['vis_lost_one']:.4f}"
     if j["hd_out_to_in_outside_holes_rel"] > ra.HD_SYM_REL_MAX or j["hd_out_to_in_excess_rel"] > 0:
         return "added_surface", f"outside_holes={j['hd_out_to_in_outside_holes_rel']:.4f}, excess={j['hd_out_to_in_excess_rel']:.4f}"
+    if j["vis_two_sided"] > SOLID_SHARE and "ThickenedSurface" in str(drv.get("marks")) and j["vis_lost_two"] <= MAX_LOST:
+        return "thickened_sheet", f"vis_two_sided={j['vis_two_sided']:.4f}"      # (the file bounds no solid to compare with, and the result says that it made the sheets thick)
     if j["wn_iou_valid"] and j["wn_iou"] < ra.WN_IOU_MIN:
         return "other_solid", f"wn_iou={j['wn_iou']:.4f}"
     if j["wn_iou_valid"] and j["lost_comp_area_frac"] > ra.LOST_COMP_AREA_FRAC_MAX:
@@ -225,7 +229,7 @@ def summary(paths, planned=0, shards=0, without=()):
                               ("solids with a defect", [r for r in mr if r["id"] in solid & broken])):
                 print(f"- right, {name}: {share(sum(r['verdict'] == 'right' for r in sub), len(sub))}")
             ok = [r for r in mr if r["verdict"] == "right"]
-            wrong = [r for r in mr if r["verdict"] not in ("right", "refused", "timeout", "crash", "not_judged")]
+            wrong = [r for r in mr if r["verdict"] not in NOT_WRONG]
             blind = [r for r in ok if not r.get("wn_iou_valid")]
             print(f"- right, but the inside was not compared because the directions of the faces in the file contradict each other or enclose too little: {len(blind)} of {len(ok)}"
                   + (f" ({', '.join(r['id'] for r in blind)})" if blind else ""))
@@ -242,7 +246,7 @@ def summary(paths, planned=0, shards=0, without=()):
             for v, n in Counter(r["verdict"] for r in mr).most_common():
                 sub = [r for r in mr if r["verdict"] == v]
                 tris = sorted(r["tris"] for r in sub)
-                quiet = sum(r.get("marks", "None") == "None" for r in sub) if mode == "robust" and v not in ("right", "refused", "timeout", "crash", "not_judged") else ""
+                quiet = sum(r.get("marks", "None") == "None" for r in sub) if mode == "robust" and v not in NOT_WRONG else ""
                 ex = "" if v == "right" else "; ".join(f"{r['id']} {r.get('reason') or r['detail']}" for r in sub[:6])
                 print(f"| {v} | {n} | {quiet} | {tris[len(tris) // 2]} | {ex} |")
             print()
