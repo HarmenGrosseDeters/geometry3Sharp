@@ -77,8 +77,9 @@ namespace g3
         public int DiagonalLength
         {
             get {
-                return MathUtil.ToIntSaturating(Math.Sqrt((Max.x - Min.x) * (Max.x - Min.x))
-                    + (Max.y - Min.y) * (Max.y - Min.y) + (Max.z - Min.z) * (Max.z - Min.z));
+                if (this == Empty) return 0;
+                double dx = (double)Max.x - Min.x, dy = (double)Max.y - Min.y, dz = (double)Max.z - Min.z;
+                return MathUtil.ToIntSaturating(Math.Sqrt(dx*dx + dy*dy + dz*dz));
             }
         }
         public int MaxDim
@@ -88,7 +89,7 @@ namespace g3
 
         public Vector3i Diagonal
         {
-            get { return new Vector3i(Max.x - Min.x, Max.y - Min.y, Max.z - Min.z); }
+            get { return (this == Empty) ? Vector3i.Zero : new Vector3i(Max.x - Min.x, Max.y - Min.y, Max.z - Min.z); }
         }
         public Vector3i Extents
         {
@@ -99,6 +100,16 @@ namespace g3
             get { return new Vector3i((Min.x + Max.x)/2, (Min.y + Max.y)/2, (Min.z + Max.z)/2); }
         }
 
+        // [min,max] scaled about its middle. The width is exact; if the middle lets the ends fall between two integers, both move down by a half.
+        static void scale_side(ref int min, ref int max, int s) {
+            decimal width = ((decimal)max - min) * s;
+            decimal lo = Math.Floor(((decimal)min + max - width) / 2);
+            min = saturate(lo);
+            max = saturate(lo + width);
+        }
+        static int saturate(decimal d) {
+            return (d >= int.MaxValue) ? int.MaxValue : ((d <= int.MinValue) ? int.MinValue : (int)d);
+        }
 
         public static bool operator ==(AxisAlignedBox3i a, AxisAlignedBox3i b) {
             return a.Min == b.Min && a.Max == b.Max;
@@ -137,22 +148,24 @@ namespace g3
         //! value is subtracted from min and added to max
         public void Expand(int nRadius)
         {
+            if (this == Empty) return;      // (its int.MaxValue / int.MinValue limits would wrap around)
             Min.x -= nRadius; Min.y -= nRadius; Min.z -= nRadius;
             Max.x += nRadius; Max.y += nRadius; Max.z += nRadius;
         }
         //! value is added to min and subtracted from max
         public void Contract(int nRadius)
         {
+            if (this == Empty) return;      // (its int.MaxValue / int.MinValue limits would wrap around)
             Min.x += nRadius; Min.y += nRadius; Min.z += nRadius;
             Max.x -= nRadius; Max.y -= nRadius; Max.z -= nRadius;
         }
 
         public void Scale(int sx, int sy, int sz)
         {
-            Vector3i c = Center;
-            Vector3i e = Extents; e.x *= sx; e.y *= sy; e.z *= sz;
-            Min = new Vector3i(c.x - e.x, c.y - e.y, c.z - e.z);
-            Max = new Vector3i(c.x + e.x, c.y + e.y, c.z + e.z);
+            if (this == Empty) return;      // (a factor <= 0 would give another box)
+            scale_side(ref Min.x, ref Max.x, sx);
+            scale_side(ref Min.y, ref Max.y, sy);
+            scale_side(ref Min.z, ref Max.z, sz);
         }
 
         public void Contain(Vector3i v)
@@ -226,9 +239,9 @@ namespace g3
 
         public double DistanceSquared(Vector3i v)
         {
-            int dx = (v.x < Min.x) ? Min.x - v.x : (v.x > Max.x ? v.x - Max.x : 0);
-            int dy = (v.y < Min.y) ? Min.y - v.y : (v.y > Max.y ? v.y - Max.y : 0);
-            int dz = (v.z < Min.z) ? Min.z - v.z : (v.z > Max.z ? v.z - Max.z : 0);
+            double dx = (v.x < Min.x) ? (double)Min.x - v.x : (v.x > Max.x ? (double)v.x - Max.x : 0);
+            double dy = (v.y < Min.y) ? (double)Min.y - v.y : (v.y > Max.y ? (double)v.y - Max.y : 0);
+            double dz = (v.z < Min.z) ? (double)Min.z - v.z : (v.z > Max.z ? (double)v.z - Max.z : 0);
             return dx * dx + dy * dy + dz * dz;
         }
         public int Distance(Vector3i v)
@@ -271,12 +284,14 @@ namespace g3
         //! relative translation
         public void Translate(Vector3i vTranslate)
         {
+            if (this == Empty) return;      // (its int.MaxValue / int.MinValue limits would wrap around)
             Min.Add(vTranslate);
             Max.Add(vTranslate);
         }
 
         public void MoveMin(Vector3i vNewMin)
         {
+            if (this == Empty) return;      // (its int.MaxValue / int.MinValue limits would wrap around)
             Max.x = vNewMin.x + (Max.x - Min.x);
             Max.y = vNewMin.y + (Max.y - Min.y);
             Max.z = vNewMin.z + (Max.z - Min.z);
@@ -284,6 +299,7 @@ namespace g3
         }
         public void MoveMin(int fNewX, int fNewY, int fNewZ)
         {
+            if (this == Empty) return;      // (its int.MaxValue / int.MinValue limits would wrap around)
             Max.x = fNewX + (Max.x - Min.x);
             Max.y = fNewY + (Max.y - Min.y);
             Max.z = fNewZ + (Max.z - Min.z);
