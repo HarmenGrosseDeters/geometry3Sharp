@@ -20,7 +20,7 @@ namespace geometry3Sharp.Tests
         {
             var mesh = new DMesh3();
             for (int r = 0; r < rings.Length; ++r) {
-                Vector2d[] ring = r == 0 ? rings[r] : rings[r].Reverse().ToArray();
+                Vector2d[] ring = r == 0 ? rings[r] : Enumerable.Reverse(rings[r]).ToArray();
                 int n = ring.Length;
                 int[] low = ring.Select(p => mesh.AppendVertex(new Vector3d(p.x, p.y, 0))).ToArray();
                 int[] high = ring.Select(p => mesh.AppendVertex(new Vector3d(p.x, p.y, 1))).ToArray();
