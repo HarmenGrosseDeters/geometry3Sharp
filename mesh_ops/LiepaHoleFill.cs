@@ -67,6 +67,8 @@ namespace gs
         public bool AvoidanceStopped;
         /// <summary> the counted work of the avoidance in the last Apply() (box tests, exact tests count 20; 0 with AvoidMeshIntersections off): deterministic, for tests of the cost </summary>
         internal long AvoidanceWork;
+        /// <summary> how many candidates of the last Apply() needed their exact angles (the others provably could not win): for tests of the cost </summary>
+        internal long ExactAngles;
 
         internal const double AngleTolerance = 1e-9;
         internal const double RelativeTolerance = 1e-9;
@@ -129,6 +131,7 @@ namespace gs
             MaxDihedralAngle = double.NaN;
             AvoidanceStopped = false;
             AvoidanceWork = 0;
+            ExactAngles = 0;
 
             if (Mesh == null)
                 return fail("mesh is null");
@@ -257,6 +260,7 @@ namespace gs
                                 && better(bA, sumArea, maxShape, bA, bR, bS) == false)
                                 continue;
                         }
+                        ++ExactAngles;
                         double ang = Math.Max(Math.Max(NormalAngleR(tUnit, nIM), NormalAngleR(tUnit, nMJ)), inner);
                         if (d == n - 1)     // the whole loop: the closing chord is the loop edge (V[n-1], V[0])
                             ang = Math.Max(ang, NormalAngleR(tUnit, ext[n - 1]));
@@ -344,7 +348,7 @@ namespace gs
         // below 2e-15), so the comparison is certain. -2, below every dot product: nothing is above pi
         static double cos_limit(double angle)
         {
-            return angle >= Math.PI ? -2 : angle <= 0 ? 1 - CosineMargin : g3.CoreMathPort.CoreMath.Cos(angle) - CosineMargin;
+            return angle >= Math.PI ? -2 : g3.CoreMathPort.CoreMath.Cos(angle) - CosineMargin;
         }
         const double CosineMargin = 1e-14;
 
