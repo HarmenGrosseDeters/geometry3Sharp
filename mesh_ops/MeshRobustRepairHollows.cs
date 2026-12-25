@@ -148,7 +148,8 @@ namespace gs
                     double all = tree.FastWindingNumber(p), rest = all - w, asGiven = givenTree == tree ? all : givenTree.FastWindingNumber(p);
                     bool emptyAsGiven = Math.Abs(asGiven) <= 0.25;
                     if (Math.Abs(rest) < (emptyAsGiven ? 0.5 : 0.75)) {
-                        ++outside;
+                        // (between 1/2 and 3/4: near a hole of the body around it, which does not decide)
+                        if (Math.Abs(rest) < 0.5) ++outside;
                         return;
                     }
                     // (what the file as given has solid is no hollow space: the weld can keep only one of two sides)

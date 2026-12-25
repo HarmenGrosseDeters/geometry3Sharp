@@ -152,10 +152,8 @@ namespace gs
             foreach (int[] comp in flagged)
                 foreach (int tid in comp)
                     copy.ReverseTriOrientation(tid);
-            bool reversedWhole = InsideOutAsAWhole(copy);
-            if (reversedWhole)
-                copy.ReverseOrientation(false);
-            unchanged = flagged.Count == 0 && reversedWhole == false;
+            bool turned = turn_open(copy);
+            unchanged = flagged.Count == 0 && turned == false;
             return copy;
         }
 
@@ -170,9 +168,27 @@ namespace gs
             foreach (int[] comp in flagged)
                 foreach (int tid in comp)
                     copy.ReverseTriOrientation(tid);
-            if (InsideOutAsAWhole(copy))
-                copy.ReverseOrientation(false);
+            turn_open(copy);
             return copy;
+        }
+
+        // turns what is still inside out in copy, whose closed components follow their nesting: the whole (InsideOutAsAWhole), except the parts whose own direction is clear and contradicts that
+        // (OpenPartDirections, #3930). True if a triangle was turned
+        static bool turn_open(DMesh3 copy)
+        {
+            bool whole = InsideOutAsAWhole(copy);
+            List<int[]> against = OpenPartDirections.AgainstTheWhole(copy, whole);
+            if (against.Count == 0) {
+                if (whole)
+                    copy.ReverseOrientation(false);
+                return whole;
+            }
+            if (whole)
+                copy.ReverseOrientation(false);
+            foreach (int[] part in against)
+                foreach (int tid in part)
+                    copy.ReverseTriOrientation(tid);
+            return true;
         }
 
         /// <summary>
@@ -332,8 +348,7 @@ namespace gs
             foreach (int[] comp in MeshPostRepairCleanup.OrientationFlips(copy, null))
                 foreach (int tid in comp)
                     copy.ReverseTriOrientation(tid);
-            if (InsideOutAsAWhole(copy))
-                copy.ReverseOrientation(false);
+            turn_open(copy);
             return copy;
         }
 

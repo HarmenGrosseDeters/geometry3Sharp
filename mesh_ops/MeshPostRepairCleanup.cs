@@ -1668,7 +1668,7 @@ namespace gs
         /// do not depend on the unit. inverted: the component has negative volume, its normals point inwards.
         /// If no candidate is a proper triangle, the plain centroids are returned.
         /// </summary>
-        static List<Vector3d> interior_samples(DMesh3 mesh, int[] tris, bool inverted, double maxOffset)
+        internal static List<Vector3d> interior_samples(DMesh3 mesh, int[] tris, bool inverted, double maxOffset)
         {
             const int nSamples = 9, nCandidates = 4 * nSamples;
             int n = Math.Min(nCandidates, tris.Length);
