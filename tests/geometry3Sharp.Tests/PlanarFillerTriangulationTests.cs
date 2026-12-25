@@ -66,6 +66,39 @@ namespace geometry3Sharp.Tests
             Assert.Equal(12, Math.Abs(Volume(mesh)), 9);
         }
 
+        // points along a side are on a line only up to rounding, so the triangulation has slivers there, on either
+        // side of it: each belongs inside or outside by the side of the ring, not by where its center rounds to
+        [Theory]
+        [InlineData(0.1)]
+        [InlineData(0.7)]
+        [InlineData(1.3)]
+        [InlineData(2.9)]
+        public void SidesWithManyPoints_AreFilledEdgeForEdge(double angle)
+        {
+            Vector2d Turn(Vector2d p) => new Vector2d(100 + Math.Cos(angle) * p.x - Math.Sin(angle) * p.y,
+                100 + Math.Sin(angle) * p.x + Math.Cos(angle) * p.y);
+            Vector2d[] Subdivided(Vector2d[] ring) => Enumerable.Range(0, 50 * ring.Length)
+                .Select(i => Turn(Vector2d.Lerp(ring[i / 50], ring[(i / 50 + 1) % ring.Length], (i % 50) / 50.0))).ToArray();
+            DMesh3 mesh = Walls(Subdivided(Square), Subdivided(Hole));
+            CloseBothEnds(mesh);
+            Assert.Equal(12, Math.Abs(Volume(mesh)), 7);
+        }
+
+        [Fact]
+        public void GriddedFill_HasInnerVerticesClearOfTheLoops()
+        {
+            Vector2d Turn(Vector2d p) => new Vector2d(Math.Cos(0.3) * p.x - Math.Sin(0.3) * p.y, Math.Sin(0.3) * p.x + Math.Cos(0.3) * p.y);
+            Vector2d[] outer = Square.Select(Turn).ToArray(), hole = Hole.Select(Turn).ToArray();
+            DMesh3 mesh = Walls(outer, hole);
+            int walls = mesh.MaxVertexID;
+            CloseBothEnds(mesh, 0.25);
+            var inner = mesh.VertexIndices().Where(v => v >= walls).Select(v => mesh.GetVertex(v).xy).ToList();
+            Assert.True(inner.Count > 100, inner.Count.ToString());
+            // a tenth of the grid step, which is 0.25 here
+            var polygons = new[] { new Polygon2d(outer), new Polygon2d(hole) };
+            Assert.All(inner, p => Assert.True(polygons.Min(r => Math.Sqrt(r.DistanceSquared(p))) > 0.024, p.ToString()));
+        }
+
         [Fact]
         public void LoopWithAShortEdge_IsFilled()
         {

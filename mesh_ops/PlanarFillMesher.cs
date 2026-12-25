@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace g3
 {
     // The fill mesh of PlanarHoleFiller and PlanarSpansFiller, in the unit box of their Fill(): the constrained
-    // Delaunay triangulation of the rings, of which the triangles with their center inside are kept.
+    // Delaunay triangulation of the region of the rings. The first ring is the outer one, the others are holes.
     static class PlanarFillMesher
     {
         // gridded fills keep their grid vertices this far (in grid steps) from the rings
@@ -29,8 +29,10 @@ namespace g3
                 int n = rings[r].VertexCount;
                 for (int i = 0; i < n; ++i)
                     input.Points.Add(rings[r][i]);
+                var indices = new int[n];
                 for (int i = 0; i < n; ++i)
-                    input.Segments.Add(new Mesh2Segment(first[r] + i, first[r] + (i + 1) % n));
+                    indices[i] = first[r] + i;
+                input.Rings.Add(new Mesh2Ring(indices, r > 0));
                 ringVertices[r] = new int[n];
                 for (int i = 0; i < n; ++i)
                     ringVertices[r][i] = DMesh3.InvalidID;
@@ -47,9 +49,6 @@ namespace g3
             for (int i = 0; i < meshID.Length; ++i)
                 meshID[i] = DMesh3.InvalidID;
             foreach (Index3i t in exact.Triangles) {
-                Vector2d center = (exact.Vertices[t.a] + exact.Vertices[t.b] + exact.Vertices[t.c]) / 3;
-                if (inside(center) == false)
-                    continue;
                 Index3i ids = Index3i.Zero;
                 for (int k = 0; k < 3; ++k) {
                     int v = t[k];
