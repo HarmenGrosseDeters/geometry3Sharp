@@ -208,8 +208,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FinerRun_IsDeterministicAndSerialEqualsParallel()
         {
-            DMesh3 m = BoxCyl200();
-            double edge = 0.05 * m.GetBounds().DiagonalLength;
+            DMesh3 m = ThinTorus();
+            double edge = 0.1 * m.GetBounds().DiagonalLength;
             QuadRemesher first = Run(new DMesh3(m), edge, finer: true);
             Assert.Equal(0.85, first.FinerScale);
             ulong h = HashOf(first);
