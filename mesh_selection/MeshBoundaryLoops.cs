@@ -607,8 +607,7 @@ namespace g3
                     comp_opens.Add(ev.b);
             }
 
-            if (comp_opens.Count > 0 && SpanBehavior == SpanBehaviors.ThrowException)
-                throw new MeshBoundaryLoopsException("MeshBoundaryLoops.Compute: found open span at vertex " + comp_opens[0]) { UnclosedLoop = true };
+            int first_open = (comp_opens.Count > 0) ? comp_opens[0] : DMesh3.InvalidID;
 
             // Trace open trails in this component.
             for (int oi = 0; oi < comp_opens.Count; ++oi) {
@@ -664,6 +663,9 @@ namespace g3
                     SplitWalkIntoSimpleLoops(walkV, walkE, curV,
                         (lv, le) => add_loop(lv, le, fallback_orig_deg),
                         (sv, se) => {
+                            // (a trail from an endpoint can close: at a cut bowtie with a flipped triangle)
+                            if (SpanBehavior == SpanBehaviors.ThrowException)
+                                throw new MeshBoundaryLoopsException("MeshBoundaryLoops.Compute: found open span at vertex " + first_open) { UnclosedLoop = true };
                             add_span(sv, se);
                             if (ignored_span_edges != null)
                                 ignored_span_edges.Add(se[0]);
@@ -1077,18 +1079,21 @@ namespace g3
             return subs;
         }
 
+        // find a part of the walk between two passes of bowtieV that follow each other, without another vertex passed twice
         bool is_simple_bowtie_loop(List<int> loopV, List<int> bowties, int bowtieV, out int start_i, out int end_i)
         {
-            start_i = find_index(loopV, 0, bowtieV);
-            end_i = find_index(loopV, start_i + 1, bowtieV);
-
-            if (is_simple_path(loopV, bowties, bowtieV, start_i, end_i)) {
-                return true;
-            } else if (is_simple_path(loopV, bowties, bowtieV, end_i, start_i)) {
-                int tmp = start_i; start_i = end_i; end_i = tmp;
-                return true;
-            } else
-                return false;
+            int first = find_index(loopV, 0, bowtieV);
+            start_i = first;
+            end_i = first;
+            while (true) {
+                int next = find_index(loopV, start_i + 1, bowtieV);
+                end_i = (next == -1) ? first : next;        // the last part runs over the end of the list
+                if (is_simple_path(loopV, bowties, bowtieV, start_i, end_i))
+                    return true;
+                if (next == -1)
+                    return false;
+                start_i = next;
+            }
         }
 
         bool is_simple_path(List<int> loopV, List<int> bowties, int bowtieV, int i1, int i2)
