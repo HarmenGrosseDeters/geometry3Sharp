@@ -385,6 +385,11 @@ namespace OpenScadComparison
                 Fail($"ExactMeshBoolean({op}) failed: status={b.Status}, error={b.Error}");
                 return null;
             }
+            if (Environment.GetEnvironmentVariable("G3_SOLIDS") == "1" && b.Result != null) {
+                string why = MeshRobustRepair.NotCleanReason(b.Result, true);
+                if (why != "")
+                    Console.Error.WriteLine($"DIAGCLEAN boolean#{current.BooleanOps} {op} '{why}' contacts={b.Contacts} roundingClean={b.RoundingClean} tris={b.Result.TriangleCount}");
+            }
             if (b.Result == null || b.Result.TriangleCount == 0)
                 return null;
             return b.Result;
