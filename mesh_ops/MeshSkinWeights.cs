@@ -369,8 +369,8 @@ namespace g3
         }
 
         /// <summary>
-        /// Is a good part of the bone inside this piece, or does it pass through it from one side to the other, however short the piece is (a cuff)? The end of
-        /// a bone that only reaches into the piece (the arm's into the trunk) is not enough.
+        /// Is a good part of the bone inside this piece, or does it pass through it from one side to the other, however short the piece is (a cuff)? A bone that
+        /// ends inside the piece must fill a quarter of its length along the bone (the leg's in short trousers does, the arm's in the trunk does not).
         /// </summary>
         static bool RunsThrough(Segment3d bone, DMeshAABBTree3 piece)
         {
@@ -378,11 +378,11 @@ namespace g3
             // the winding number is negative in a piece that is inside out
             Func<double, bool> inside = (double at) => { var p = Vector3d.Lerp(bone.P0, bone.P1, at); return box.Contains(p) && Math.Abs(piece.FastWindingNumber(p)) > 0.5; };
             for (int k = 1; k < 8; k++) if (inside(k / 8.0)) return true;
-            if (inside(0) || inside(1)) return false;
+            bool endsInside = inside(0) || inside(1);
 
             var ray = new Ray3d(bone.P0, bone.Direction);
             var part = new IntrLine3AxisAlignedBox3(new Line3d(bone.P0, bone.Direction), box);
-            if (!ray.Direction.IsNormalized || !part.Find()) return false;
+            if (!part.Find()) return false;
             // in between two places where it cuts the surface, or, in an open tube, where it comes into its box and leaves it
             double length = bone.Length;
             var cuts = new List<double> { MathUtil.Clamp(part.LineParam0 / length, 0, 1), MathUtil.Clamp(part.LineParam1 / length, 0, 1) };
@@ -390,8 +390,12 @@ namespace g3
             piece.FindAllHitTriangles(ray, hits, length);
             foreach (int t in hits) cuts.Add(MeshQueries.TriangleIntersection(piece.Mesh, t, ray).RayParameter / length);
             cuts.Sort();
-            for (int i = 1; i < cuts.Count; i++) if (inside(0.5 * (cuts[i - 1] + cuts[i]))) return true;
-            return false;
+            double within = 0;
+            for (int i = 1; i < cuts.Count; i++) if (inside(0.5 * (cuts[i - 1] + cuts[i]))) within += cuts[i] - cuts[i - 1];
+            if (!endsInside) return within > 0;
+            var along = Interval1d.Empty;
+            foreach (var p in piece.Mesh.Vertices()) along.Contain((p - bone.P0).Dot(bone.Direction));
+            return within * length >= 0.25 * along.Length;
         }
 
         Status Carry(DMesh3 body, DMeshAABBTree3 tree, double[][] weights)

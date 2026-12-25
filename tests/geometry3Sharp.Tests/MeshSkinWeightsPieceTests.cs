@@ -90,18 +90,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, Enumerable.Range(0, 218).Where(v => skin.Mesh.GetVtxEdgeCount(v) > 0).Max(v => Share(skin, v, 1)));
         }
 
+        // two plates around the arm and a bar below that joins them at their corners: the middle of the piece is empty
+        static DMesh3 Clamp(double a0, double a1, double b0, double b1)
+        {
+            var clamp = Join(Box(a0, -0.5, -0.5, a1, 0.5, 0.5, 4), Box(b0, -0.5, -0.5, b1, 0.5, 0.5, 4), Box(a1, -0.8, -0.5, b0, -0.5, 0.5, 4));
+            foreach (int v in clamp.VertexIndices()) {      // the corners are at one place to the last bit
+                Vector3d p = clamp.GetVertex(v);
+                clamp.SetVertex(v, new Vector3d(Math.Round(p.x, 6), Math.Round(p.y, 6), Math.Round(p.z, 6)));
+            }
+            return clamp;
+        }
+
         [Theory]
         [InlineData(2.05, 2.15, 2.85, 2.95)]
         [InlineData(2.05, 2.1, 2.2, 2.95)]
         [InlineData(2.05, 2.8, 2.9, 2.95)]
         public void ClampWithAGap_FollowsOnlyTheLimbThatRunsThroughItsTwoPlates(double a0, double a1, double b0, double b1)
         {
-            // two plates around the arm and a bar below that joins them at their corners: the middle of the piece is empty
-            var clamp = Join(Box(a0, -0.5, -0.5, a1, 0.5, 0.5, 4), Box(b0, -0.5, -0.5, b1, 0.5, 0.5, 4), Box(a1, -0.8, -0.5, b0, -0.5, 0.5, 4));
-            foreach (int v in clamp.VertexIndices()) {      // the corners are at one place to the last bit
-                Vector3d p = clamp.GetVertex(v);
-                clamp.SetVertex(v, new Vector3d(Math.Round(p.x, 6), Math.Round(p.y, 6), Math.Round(p.z, 6)));
-            }
+            var clamp = Clamp(a0, a1, b0, b1);
             var mesh = Join(clamp, Box(-0.5, -0.3, -0.3, 8.5, 0.3, 0.3, 12), Box(2, 0.4, -0.45, 3, 1.2, 0.45, 4));
             var skin = new MeshSkinWeights(mesh, new[] { Bone(0, 0, 0, 8, 0, 0), Bone(2.4, 0.8, 0, 2.6, 0.8, 0) }) { BoneGroups = new[] { 1, 2 }, SolidResolution = 60 };
             Assert.Equal(0, Most(skin, clamp.MaxVertexID, 1));
@@ -115,6 +121,44 @@ namespace geometry3Sharp.Tests
             var arm = Box(0.9, -0.3, 4, 5, 0.3, 4.6, 8);
             var skin = new MeshSkinWeights(Join(trunk, arm), new[] { Bone(0, 0, 0.3, 0, 0, 4.7), Bone(0.8, 0, 4.3, 4.9, 0, 4.3) }) { BoneGroups = new[] { 0, 1 }, SolidResolution = 50 };
             Assert.Equal(0, Most(skin, trunk.MaxVertexID, 1));
+        }
+
+        [Theory]
+        [InlineData(0.7)]
+        [InlineData(0.5)]
+        [InlineData(0.0)]
+        public void ShortTrousers_FollowTheLegsThatStartInThem(double bottom)
+        {
+            var shorts = Box(-1.05, -0.45, bottom, 1.05, 0.45, 1.6, 10);
+            var mesh = Join(shorts, Box(-1, -0.4, 1, 1, 0.4, 4, 10), Box(-0.8, -0.3, -4, -0.1, 0.3, 1.1, 10), Box(0.1, -0.3, -4, 0.8, 0.3, 1.1, 10));
+            var bones = new[] { Bone(0, 0, 1.1, 0, 0, 3.8), Bone(-0.45, 0, 1, -0.45, 0, -3.8), Bone(0.45, 0, 1, 0.45, 0, -3.8) };
+            var skin = new MeshSkinWeights(mesh, bones) { BoneGroups = new[] { 0, 1, 2 }, SolidResolution = 80 };
+            Assert.True(skin.Compute());
+            var rim = Enumerable.Range(0, shorts.MaxVertexID).Where(v => mesh.GetVertex(v).z == bottom && Math.Abs(mesh.GetVertex(v).x) > 0.3).ToList();
+            Assert.NotEmpty(rim);
+            Assert.All(rim, v => Assert.True(Share(skin, v, mesh.GetVertex(v).x < 0 ? 1 : 2) > 0.5));
+        }
+
+        [Theory]
+        [InlineData(7.6, 8.2, false)]
+        [InlineData(7.8, 8.1, false)]
+        [InlineData(7.8, 8.2, true)]        // around the wrist, where the arm's bone ends and the hand's begins
+        public void CuffAtTheEndOfABone_FollowsOnlyItsLimb(double from, double to, bool hand)
+        {
+            var skin = Cuff(from, to);
+            if (hand)
+                skin = new MeshSkinWeights(Join(skin.Mesh, Box(8.4, -0.3, -0.3, 10.5, 0.3, 0.3, 4)), new[] { skin.Bones[0], skin.Bones[1], Bone(8, 0, 0, 10, 0, 0) }) {
+                    BoneGroups = new[] { 1, 2, 1 }, SolidResolution = 60 };
+            Assert.Equal(0, Most(skin, 218, 1));
+        }
+
+        [Fact]
+        public void BoneWithoutLength_InTheGapOfAPiece_DoesNotRunThroughIt()
+        {
+            var clamp = Clamp(2.05, 2.15, 2.85, 2.95);
+            var mesh = Join(clamp, Box(-0.5, -0.3, -0.3, 8.5, 0.3, 0.3, 12));
+            var skin = new MeshSkinWeights(mesh, new[] { Bone(0, 0, 0, 8, 0, 0), Bone(2.5, 0, 0, 2.5, 0, 0) }) { BoneGroups = new[] { 1, 2 }, SolidResolution = 60 };
+            Assert.Equal(0, Most(skin, clamp.MaxVertexID, 1));
         }
 
         [Theory]
