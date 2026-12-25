@@ -161,14 +161,25 @@ namespace geometry3Sharp.Tests
         public void LinearEdges_FieldThrows_ItsException(bool parallel)
         {
             MarchingCubes mc = Mesher(Similarity.Identity, Modes.LinearEdges, parallel);
-            mc.Implicit = new Throwing();
-            for (int run = 0; run < 20; ++run)
+            for (int run = 0; run < 5; ++run) {
+                mc.Implicit = new Throwing { Middle = mc.Bounds.Center.z };
                 Assert.Throws<ArgumentException>(() => mc.Generate());
+            }
         }
 
         sealed class Throwing : ImplicitFunction3d
         {
-            public double Value(ref Vector3d p) => throw new ArgumentException("outside the field");
+            public double Middle;
+            int waiting;
+            public double Value(ref Vector3d p)
+            {
+                if (p.z < Middle)
+                    return 1;
+                // (two threads throw together; one alone gives up waiting)
+                Interlocked.Increment(ref waiting);
+                SpinWait.SpinUntil(() => Volatile.Read(ref waiting) > 1, 50);
+                throw new ArgumentException("outside the field");
+            }
         }
 
         static List<Vector3d> Corners(DMesh3 mesh) =>
