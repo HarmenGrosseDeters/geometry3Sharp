@@ -290,6 +290,23 @@ namespace geometry3Sharp.Tests
             Assert.False(cut.IsExact);
             Assert.True(cut.CutFacesMatch);
             AssertSharedCutFace(mesh, cut, 0.05);
+            AssertTaggedOnBothHalves(mesh, cut);
+        }
+
+        // with TagCutFaces the same halves, and the cut face marked in both
+        static void AssertTaggedOnBothHalves(DMesh3 mesh, SolidPlaneCut plain)
+        {
+            Assert.False(mesh.HasTriangleGroups);
+            var cut = new SolidPlaneCut(mesh, plain.PlaneOrigin, plain.PlaneNormal) { TagCutFaces = true };
+            Assert.True(cut.Compute(), cut.Error);
+            Assert.Equal(plain.CutFacesMatch, cut.CutFacesMatch);
+            foreach ((DMesh3 half, DMesh3 same) in new[] { (cut.Kept, plain.Kept), (cut.Removed, plain.Removed) }) {
+                Assert.True(half.IsSameMesh(same, true));
+                Assert.True(half.HasTriangleGroups);
+                List<int> marked = half.TriangleIndices().Where(t => half.GetTriangleGroup(t) == cut.CutGroupID).ToList();
+                Assert.NotEmpty(marked);
+                Assert.All(marked, t => Assert.True(Math.Abs(half.GetTriNormal(t).Dot(plain.PlaneNormal.Normalized)) > 0.99));
+            }
         }
 
         // the same with nothing but a thin layer on one side: that half is empty, whichever it is, and the other keeps its corners
@@ -404,6 +421,7 @@ namespace geometry3Sharp.Tests
         public void ACutFaceThatDoesNotFit_TheSecondHalfGetsItsOwn()
         {
             DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 6, NoSharedVertices = false }.Generate().MakeDMesh();
+            sphere.DiscardTriangleGroups();
             MeshTransforms.Translate(sphere, new Vector3d(-26430548.57683859, 42410482.32298833, 39786067.460564));
             SolidPlaneCut cut = Cut(sphere, new Vector3d(-26430549.24016241, 42410481.659664996, 39786067.80697355), new Vector3d(0.5475030629175344, 0.7815665547810343, -0.2989884889818049));
             Assert.False(cut.IsExact);
@@ -411,6 +429,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(SolidPlaneCut.HalfKind.Solid, cut.KeptKind);
             Assert.Equal(SolidPlaneCut.HalfKind.Solid, cut.RemovedKind);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Removed));
+            AssertTaggedOnBothHalves(sphere, cut);
         }
     }
 }
