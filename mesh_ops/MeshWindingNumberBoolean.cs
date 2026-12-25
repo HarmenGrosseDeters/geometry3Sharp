@@ -19,14 +19,14 @@ namespace gs
     /// The result is a new mesh (the input triangulation and attributes are not kept), and features smaller
     /// than CellSize (thin walls, narrow gaps) are lost, and an empty Result is not an error here (the Intersection of disjoint solids is
     /// empty): Compute() is true with an empty Result also when the grid is too coarse for a thin overlap or a thin input (unlike
-    /// MeshWindingNumberSolidify, whose empty result for a closed input with volume is false with ResultReason EmptyResult, #1831); a caller that
+    /// MeshWindingNumberSolidify, whose empty result for a closed input with volume is false with ResultReason EmptyResult); a caller that
     /// expects a non-empty result checks Result.TriangleCount and uses a smaller CellSize. For exact booleans that keep the input geometry,
     /// use ExactMeshBoolean (mesh arrangement) instead. The inputs are not modified.
     ///
-    /// Each input is read as its oriented copy (WindingContouring.OrientedCopy), which reads the nesting of closed shells by the nonzero rule (#2609): the solid
+    /// Each input is read as its oriented copy (WindingContouring.OrientedCopy), which reads the nesting of closed shells by the nonzero rule: the solid
     /// is where the winding number of the oriented shells is not 0, so an outward shell inside another merges and an inward shell inside an outward one is a cavity.
     /// ComponentsFlippedByNestingA and B count the shells that the parity reading (a shell inside an odd number of others is a cavity) would reverse differently;
-    /// MinVolumeIoU refuses an input where that reading and the nonzero one differ by more than half of the volume, an inner shell of over half of its container (#1609). The judgement is per
+    /// MinVolumeIoU refuses an input where that reading and the nonzero one differ by more than half of the volume, an inner shell of over half of its container. The judgement is per
     /// input (an input whose own two readings differ), not per result: the combined result of the operation is not compared with anything.
     /// An insert in a housing with both shells inside-out (inward) merges like the outward case.
     /// </summary>
@@ -81,7 +81,7 @@ namespace gs
         public bool LocalRefinement = true;
 
         /// <summary>
-        /// Each input is its oriented copy (WindingContouring.OrientedCopy), which reads the nesting of closed shells by the nonzero rule (#2609). If an input has
+        /// Each input is its oriented copy (WindingContouring.OrientedCopy), which reads the nesting of closed shells by the nonzero rule. If an input has
         /// shells that the parity reading would treat differently (ComponentsFlippedByNestingA / B above 0) and the solid of the parity reading differs in volume from the
         /// nonzero one by more than 1 - MinVolumeIoU (at most half: the refusal bound is min(MinVolumeIoU, 0.5)), Compute() is false with ResultReason NestingAmbiguous; below that
         /// difference it only reports the counts. 0 or less: no refusal (the counts are still reported). Default 0.99, as MeshRobustRepair.MinVolumeIoU.
@@ -107,7 +107,7 @@ namespace gs
         /// <summary> "" or NestingAmbiguous after the last Compute(); the other failures (see Compute()) leave it empty </summary>
         public string ResultReason { get; private set; } = "";
 
-        /// <summary> return true to cancel; Compute() then returns false and Result is null (also when the cancel is first seen after the post-processing, #1818); it is polled until it returns true once, and that is remembered for the Compute(). A null CancelF counts as never cancelled (it used to throw a NullReferenceException) </summary>
+        /// <summary> return true to cancel; Compute() then returns false and Result is null (also when the cancel is first seen after the post-processing); it is polled until it returns true once, and that is remembered for the Compute(). A null CancelF counts as never cancelled (it used to throw a NullReferenceException) </summary>
         public Func<bool> CancelF = () => { return false; };
 
         // outputs
@@ -127,7 +127,7 @@ namespace gs
         public double UsedCellSize;
         /// <summary> local refinement: number of cells (of CellSize) refined, and the refinement factor (CellSize / UsedCellSize) </summary>
         public int RefinedCells, RefineFactor = 1;
-        /// <summary> the milliseconds per phase of the last Compute(); "nesting" (#1609) only if the check found an outward shell inside another input shell </summary>
+        /// <summary> the milliseconds per phase of the last Compute(); "nesting" only if the check found an outward shell inside another input shell </summary>
         public Dictionary<string, long> PhaseMilliseconds = new Dictionary<string, long>();
 
 

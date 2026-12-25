@@ -26,7 +26,7 @@ the harness, `benchmarks/CoreMathBenchmark` or the workflow, and on demand.
 
 ## Documented operations, generators and the cross-runtime probes
 
-Added for the cross-runtime study ([DETERMINISM_CROSS_RUNTIME_2026-11.md](../../docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md)):
+Added for the cross-runtime study ([DETERMINISM_CROSS_RUNTIME_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md)):
 
 - **`examples.*`** (`Examples.cs`): every public static method of the compiled examples of `docs/OPERATIONS.md` (`docs/examples/*.cs`,
   compiled into the harness) on fixed arguments; a method with an enum parameter is one case per value. Arguments are chosen by type

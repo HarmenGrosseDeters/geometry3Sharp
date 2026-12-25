@@ -910,23 +910,6 @@ namespace g3
                 }
             }
         }
-        // do full tree traversal below iBox and make sure that all points are further
-        // than box-distance-sqr
-        void debug_check_child_point_distances(int iBox, Vector3d p)
-        {
-            double fBoxDistSqr = box_distance_sqr(iBox, ref p);
-
-            TreeTraversal t = new TreeTraversal() {
-                NextPointF = (vID) => {
-                    Vector3d v = points.GetVertex(vID);
-                    double fDistSqr = p.DistanceSquared(v);
-                    if (fDistSqr < fBoxDistSqr)
-                        if ( Math.Abs(fDistSqr - fBoxDistSqr) > MathUtil.ZeroTolerance*100 )
-                            Util.gBreakToDebugger();
-                }
-            };
-            tree_traversal(iBox, 0, t);
-        }
 
         // do full tree traversal below iBox to make sure that all child points are contained
         void debug_check_child_points_in_box(int iBox)

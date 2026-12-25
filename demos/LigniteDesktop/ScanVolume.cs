@@ -235,40 +235,28 @@ namespace LigniteDesktop
             return vol;
         }
 
-        /// <summary> Height of a height-field mesh at (x, y) (null outside its footprint), by a bin lookup of its triangles. </summary>
-        public static Func<double, double, double?> HeightLookup(DMesh3 mesh, Window w)
+        /// <summary> Height of a height-field mesh at (x, y) (null outside its footprint), by <see cref="TriangleQuadtree2d"/>. </summary>
+        public static Func<double, double, double?> HeightLookup(DMesh3 mesh)
         {
-            double bs = 2 * w.Cell;
-            var bins = new Dictionary<(int, int), List<int>>();
+            var index = HeightIndex(mesh);
+            return (x, y) => index.TryGetHeight(new Vector2d(x, y), out double z, 1e-6) ? z : null;
+        }
+
+        static TriangleQuadtree2d HeightIndex(DMesh3 mesh)
+        {
+            var triangles = new Triangle3d[mesh.TriangleCount];
+            int n = 0;
             foreach (int t in mesh.TriangleIndices()) {
                 Index3i tri = mesh.GetTriangle(t);
-                Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
-                int i0 = (int)Math.Floor((Math.Min(a.x, Math.Min(b.x, c.x)) - w.X0) / bs), i1 = (int)Math.Floor((Math.Max(a.x, Math.Max(b.x, c.x)) - w.X0) / bs);
-                int j0 = (int)Math.Floor((Math.Min(a.y, Math.Min(b.y, c.y)) - w.Y0) / bs), j1 = (int)Math.Floor((Math.Max(a.y, Math.Max(b.y, c.y)) - w.Y0) / bs);
-                for (int i = i0; i <= i1; i++) for (int j = j0; j <= j1; j++) {
-                    if (!bins.TryGetValue((i, j), out List<int> l)) bins[(i, j)] = l = new List<int>();
-                    l.Add(t);
-                }
+                triangles[n++] = new Triangle3d(mesh.GetVertex(tri.a), mesh.GetVertex(tri.b), mesh.GetVertex(tri.c));
             }
-            return (x, y) => {
-                if (!bins.TryGetValue(((int)Math.Floor((x - w.X0) / bs), (int)Math.Floor((y - w.Y0) / bs)), out List<int> l)) return null;
-                foreach (int t in l) {
-                    Index3i tri = mesh.GetTriangle(t);
-                    Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
-                    double d = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-                    if (d == 0) continue;
-                    double u = ((x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y)) / d, v = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) / d;
-                    if (u < -1e-9 || v < -1e-9 || u + v > 1 + 1e-9) continue;
-                    return a.z + u * (b.z - a.z) + v * (c.z - a.z);
-                }
-                return null;
-            };
+            return TriangleQuadtree2d.Over(triangles);
         }
 
         /// <summary> Vertical distance of a height-field mesh from the scan points (the 99th percentile): the honest accuracy, as the points are the data. Points outside the footprint are skipped. </summary>
         public static double RawP99(DMesh3 mesh, IReadOnlyList<Vector3d> scan, Window w)
         {
-            var look = HeightLookup(mesh, w);
+            var look = HeightLookup(mesh);
             var err = new List<double>(scan.Count);
             foreach (Vector3d p in scan) { double? z = look(p.x, p.y); if (z.HasValue) err.Add(Math.Abs(z.Value - p.z)); }
             if (err.Count == 0) return double.NaN;
@@ -279,7 +267,7 @@ namespace LigniteDesktop
         /// <summary> Largest vertical distance of the mesh from the nodes of the grid it was built from (what the grid paths guarantee); nodes outside the footprint are skipped. </summary>
         public static double NodeError(DMesh3 mesh, HeightGrid g, Window w)
         {
-            var look = HeightLookup(mesh, w);
+            var look = HeightLookup(mesh);
             double max = 0;
             for (int i = 0; i < g.NX; i++) for (int j = 0; j < g.NY; j++) { double? z = look(g.X(i), g.Y(j)); if (z.HasValue) max = Math.Max(max, Math.Abs(z.Value - g[i, j])); }
             return max;

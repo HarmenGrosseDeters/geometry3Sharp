@@ -567,6 +567,9 @@ namespace g3
 
 
 
+        // vertices of other inserted curves, which Simplify() leaves where they are
+        internal HashSet<int> KeepVertices;
+
         /// <summary>
         /// Generally after calling Apply(), we have over-triangulated the mesh, because we have split
         /// the original edges multiple times, etc. This function will walk the edges and collapse 
@@ -626,6 +629,13 @@ namespace g3
                 int ec = Mesh.FindEdge(discard, c);
                 int ed = Mesh.FindEdge(discard, d);
                 if (OnCutEdges.Contains(ec) || OnCutEdges.Contains(ed)) {
+                    remaining_edges.Add(eid);
+                    continue;
+                }
+
+                // another ring runs through these vertices: taking one away, or moving it, would bend that ring
+                if (KeepVertices != null && (KeepVertices.Contains(discard)
+                        || (KeepVertices.Contains(keep) && set_to != Mesh.GetVertex(keep)))) {
                     remaining_edges.Add(eid);
                     continue;
                 }

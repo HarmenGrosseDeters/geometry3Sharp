@@ -299,7 +299,7 @@ namespace g3
         /// the segment hull of its corners: with a shared vertex s it meets the other triangle beyond s iff one of its
         /// segments from s lies in the other's plane and leaves s into the other's closed corner (or, both degenerate,
         /// lies on a ray of the other from s); with a shared edge iff both are degenerate and extend beyond the same end
-        /// of the edge (#1551).
+        /// of the edge.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
         public static bool IntersectsBeyondShared(Index3i ia, ref Triangle3d A, Index3i ib, ref Triangle3d B)
@@ -417,7 +417,7 @@ namespace g3
         }
 
         /// <summary>
-        /// IntersectsBeyondShared for two non-degenerate triangles whose corners are known to lie in one plane (the caller has the Orient3d of the far corners, all 0): the same result for such triangles (not for degenerate ones, which IntersectsBeyondShared decides by their segments since #1551), without
+        /// IntersectsBeyondShared for two non-degenerate triangles whose corners are known to lie in one plane (the caller has the Orient3d of the far corners, all 0): the same result for such triangles (not for degenerate ones, which IntersectsBeyondShared decides by their segments), without
         /// the Orient3d calls that are then 0 (the coplanar branches of IntersectsBeyondShared and of
         /// SegmentIntersectsTriangle, in the same order, with the same projections). ExactMeshArrangement's pair
         /// search calls it for coplanar neighbours (docs/design/CHEAPER_CONSTRUCTIONS.md, section 4.1).

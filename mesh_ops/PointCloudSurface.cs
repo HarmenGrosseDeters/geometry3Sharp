@@ -66,7 +66,7 @@ namespace gs
         /// stop (GridTooLarge) if the grid has more nodes. The value of every node of the grid is remembered in a dense array of 8 bytes per
         /// node (#1842: marching cubes asks for each node up to four times), allocated for the grid of the run only: 8 bytes times the nodes
         /// with a margin of one layer on each axis, about 162 MB for a cubic grid at the default limit of 20 million nodes (plus about 2 bytes per node while the cells near the surface are
-        /// followed, and the values at the edge points of the surface, #3412) and up to 1.5 times
+        /// followed, and the values at the edge points of the surface) and up to 1.5 times
         /// that for a flat one (the remembered winding numbers of the band took about 50 bytes per band node before, so a grid with less than
         /// about 16 % of its nodes in the band needs more memory now; a sphere of 8000 points, 23 % in the band: 23 MB against 32 MB). Above
         /// 2^27 nodes (a raised limit), or if the array cannot be allocated, only the band is remembered, as before: slower, the same result
@@ -96,7 +96,7 @@ namespace gs
         /// <summary>
         /// small components removed. A surface of the field that no point is near (and that does not reach the first cell layer in x) is not
         /// built at all and not counted, whatever its size and whatever MinComponentAreaFraction; a cloud that was NotClean only because of
-        /// such a surface is a Success (#3412)
+        /// such a surface is a Success
         /// </summary>
         public int ComponentsRemoved;
         /// <summary> removed area as a fraction of the area before the cleanup </summary>

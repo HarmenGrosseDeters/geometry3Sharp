@@ -394,7 +394,6 @@ namespace gs
         //
 
         Dictionary<long, double> corner_values = new Dictionary<long, double>(EdgeKeyComparer.Instance);
-        SpinLock corner_values_lock = new SpinLock();
 
         double corner_value(ref Vector3i idx)
         {
@@ -407,23 +406,6 @@ namespace gs
                 corner_values[hash] = value;
             } 
             return value;
-        }
-        void initialize_cell_values(GridCell cell, bool shift)
-        {
-            bool taken = false;
-            corner_values_lock.Enter(ref taken);
-
-            if ( shift ) {
-                cell.f[1] = corner_value(ref cell.i[1]);
-                cell.f[2] = corner_value(ref cell.i[2]);
-                cell.f[5] = corner_value(ref cell.i[5]);
-                cell.f[6] = corner_value(ref cell.i[6]);
-            } else {
-                for (int i = 0; i < 8; ++i)
-                    cell.f[i] = corner_value(ref cell.i[i]);
-            }
-
-            corner_values_lock.Exit();
         }
 
 
@@ -539,12 +521,10 @@ namespace gs
             cell.i[6] = new Vector3i(idx.x + 1, idx.y + 1, idx.z + 1);
             cell.i[7] = new Vector3i(idx.x + 0, idx.y + 1, idx.z + 1);
 
-            //initialize_cell_values(cell, false);
             if (RootMode == RootfindingModes.LinearEdges)
                 initialize_cell_values_nohash(cell, false);
             else
                 initialize_cell_values_grid(cell, false);
-            //initialize_cell_values_nohash(cell, false);
         }
 
 
@@ -561,12 +541,10 @@ namespace gs
             cell.i[0].x = xi; cell.i[1].x = xi+1; cell.i[2].x = xi+1; cell.i[3].x = xi;
             cell.i[4].x = xi; cell.i[5].x = xi+1; cell.i[6].x = xi+1; cell.i[7].x = xi;
 
-            //initialize_cell_values(cell, true);
             if (RootMode == RootfindingModes.LinearEdges)
                 initialize_cell_values_nohash(cell, true);
             else
                 initialize_cell_values_grid(cell, true);
-            //initialize_cell_values_nohash(cell, true);
         }
 
 

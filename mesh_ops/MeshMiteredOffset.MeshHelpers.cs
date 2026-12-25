@@ -688,7 +688,7 @@ namespace gs
         }
 
         /// <summary>
-        /// (#2214) Returns the bounding-box midpoint along <paramref name="axis"/> if and only if subtracting it
+        /// Returns the bounding-box midpoint along <paramref name="axis"/> if and only if subtracting it
         /// from every vertex coordinate along that axis is IEEE-754 exact (Knuth TwoDiff residual == 0 with finite
         /// intermediates), else 0.0. Always returns the midpoint when Sterbenz's Lemma holds (e.g. UTM coordinates),
         /// preserves exact dyadic centerings, is strictly 2^k scale-equivariant, and guarantees |workVerts| &lt; 4.

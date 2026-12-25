@@ -48,7 +48,7 @@ namespace gs
 		public double DegenerateAreaFactor = 1e-10;
 
 		/// <summary>
-		/// The rays of ComputeStatistics go through a tree that holds long oblique triangles as several boxes (#2359): the same hits, the same
+		/// The rays of ComputeStatistics go through a tree that holds long oblique triangles as several boxes: the same hits, the same
 		/// result, bit for bit, but the rays of a mesh with many long oblique triangles (a CAD model with long thin strips, rotated off the
 		/// axes) pay for their big boxes in the plain tree (20 to 43 s for 1.4M rays on 718k triangles). null (default): used where at
 		/// least 200 triangles and one per thousand of the component have a box of at least 100 times their area (decided per component); true: always; false: never (the plain tree).

@@ -5,7 +5,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// The per-part guard of <see cref="MeshRobustRepair"/> (#1882): the solidify grid and the wrap's alpha are sized from the box of all triangles,
+    /// The per-part guard of <see cref="MeshRobustRepair"/>: the solidify grid and the wrap's alpha are sized from the box of all triangles,
     /// so where the parts of the input lie far apart a cell can be as large as a small part, which the stage then replaces by a blob (more volume
     /// than the part) or a speck (less), both within about a cell of the part, which no other check sees (the lost-part check only asks whether the
     /// result reaches the part). Here the result is compared with the parts of the stage's input:

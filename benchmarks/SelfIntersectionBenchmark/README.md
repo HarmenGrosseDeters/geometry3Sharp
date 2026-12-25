@@ -334,7 +334,7 @@ each triangle's normal once and deciding the plane-side signs of `ExactTriangleI
 products: an ideal filter (no bound, no fallback) saves at most 0.02 % of the reducer and remesher cases and 1.1-8.0 %
 of the three boolean cases; the exact tri-tri test is at most 5.3 % (reducer box grid), while
 `TriangleTriangleFilter` itself is 13-40 %. Stop; details, the table and the method in
-[docs/research/TRI_TRI_FILTER_UPPER_BOUND_2026-11.md](../../docs/research/TRI_TRI_FILTER_UPPER_BOUND_2026-11.md). To
+[docs/research/TRI_TRI_FILTER_UPPER_BOUND_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/TRI_TRI_FILTER_UPPER_BOUND_2026-11.md). To
 re-run (master ecd6f8e; the probe is a patch, never merged):
 
 ```
@@ -361,7 +361,7 @@ Thingi10K runs not started, the procedural bound is already below the threshold.
 
 **(g) The candidate pairs: where `TriangleTriangleFilter`'s time goes (24 November 2026).** Probe and in-place upper
 bounds of fewer candidate pairs, a plane pretest of neighbours and a cheaper filter call, in
-[docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md](../../docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md):
+[docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md):
 - Built: the pretest (`TriangleTriangleFilter.BeyondSharedNeighbours`). Reducer box grid 1793 -> 1491 ms (-17 %), bumpy
   sphere 247 -> 240 ms (-3 %), the rest within the ±10 % noise of the machine, fingerprints the same. Before/after
   table in the note.

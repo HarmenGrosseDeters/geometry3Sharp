@@ -20,31 +20,84 @@ namespace geometry3Sharp.Tests
 
         static bool Solid(DMesh3 m, double x, double y, double z) => new DMeshAABBTree3(m, true).WindingNumber(new Vector3d(x, y, z)) > 0.5;
 
-        [Theory]
-        [InlineData(MeshRobustRepair.InputWraps.GridFilledSpaces)]
-        [InlineData(MeshRobustRepair.InputWraps.SurfaceFilesAndFailures)]
-        public void AFilledAttic_IsReplacedByTheWrap(MeshRobustRepair.InputWraps wraps)
+        [Fact]
+        public void TheGrid_FillsTheAttic()
         {
-            MeshRobustRepair off = Grid(Attic(), MeshRobustRepair.InputWraps.None), on = Grid(Attic(), wraps);
+            MeshRobustRepair off = Grid(Attic(), MeshRobustRepair.InputWraps.None);
             off.MeasureFilledSpace = true;
             Assert.True(off.Apply(), off.ResultReason);
             Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, off.ResultPath);
             Assert.True(off.FilledSpaceShare > 0.02);
             Assert.True(Solid(off.Mesh, 4, 3, 4.5));
-            for (int run = 0; run < 2; ++run) {
-                // (the second time on the same instance, with the number)
-                on.Mesh = Attic();
-                on.MeasureFilledSpace = run == 1;
-                Assert.True(on.Apply(), on.ResultReason);
-                Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
-                Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
-                Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
-                Assert.Equal(run == 0 ? double.NaN : 0, on.FilledSpaceShare);
-                Assert.Equal(wraps, on.WrapInput);
-                Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
-                Assert.False(Solid(on.Mesh, 4, 3, 4.5), "the attic is open");
-                Assert.True(Solid(on.Mesh, 1.15, 3, 1.5), "the wall is there");
+        }
+
+        [Theory]
+        [InlineData(MeshRobustRepair.InputWraps.GridFilledSpaces)]
+        [InlineData(MeshRobustRepair.InputWraps.SurfaceFiles)]
+        [InlineData(MeshRobustRepair.InputWraps.SurfaceFilesAndFailures)]
+        public void AFilledAttic_IsReplacedByTheWrap(MeshRobustRepair.InputWraps wraps)
+        {
+            MeshRobustRepair on = Grid(Attic(), wraps);
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
+            Assert.Equal(double.NaN, on.FilledSpaceShare);
+            Assert.Equal(wraps, on.WrapInput);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+            Assert.False(Solid(on.Mesh, 4, 3, 4.5), "the attic is open");
+            Assert.True(Solid(on.Mesh, 1.15, 3, 1.5), "the wall is there");
+        }
+
+        [Fact]
+        public void TwiceOnOneInstance_TheSameWrap_WithTheNumberToo()
+        {
+            MeshRobustRepair on = Grid(Attic(), MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.True(on.Apply(), on.ResultReason);
+            DMesh3 first = on.Mesh;
+            on.Mesh = Attic();
+            on.MeasureFilledSpace = true;
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
+            Assert.Equal(0, on.FilledSpaceShare);
+            Assert.Equal("", Invariance.Difference(first, on.Mesh));
+        }
+
+        // the default, without any setting of the caller
+        [Fact]
+        public void AFilledAttic_IsReplacedByDefault_ButNotWithoutWraps()
+        {
+            Assert.Equal(MeshRobustRepair.InputWraps.GridFilledSpaces, new MeshRobustRepair(new DMesh3()).WrapInput);
+            MeshRobustRepair off = Grid(Attic(), MeshRobustRepair.InputWraps.None), noWrap = Grid(Attic(), new MeshRobustRepair(new DMesh3()).WrapInput);
+            Assert.True(off.Apply(), off.ResultReason);
+            noWrap.AlphaWrapFallback = false;
+            Assert.True(noWrap.Apply(), noWrap.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, noWrap.ResultPath);
+            Assert.Equal("", noWrap.InputWrapReason);
+            Assert.Equal("", Invariance.Difference(off.Mesh, noWrap.Mesh));
+            noWrap.Mesh = Attic();
+            noWrap.AlphaWrapFallback = true;
+            Assert.True(noWrap.Apply(), noWrap.ResultReason);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, noWrap.InputWrapReason);
+        }
+
+        // a wrap has added thickness: no solid for a boolean
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void ABoolean_RepairsItsInputsWithoutIt(bool onRefusal)
+        {
+            var asked = new List<MeshRobustRepair.InputWraps>();
+            var p = new SolidBooleanPipeline(Attic(), Box(-1, -1, -1, 0.5, 0.5, 0.5), ExactMeshBoolean.Operations.Union) {
+                RobustRepairSetupForTests = r => { asked.Add(r.WrapInput); r.SolidifyResolution = 24; } };
+            if (onRefusal)
+                p.RepairOnRefusal = true;
+            else {
+                p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
+                p.SkipAutoRepairForTests = true;
             }
+            p.Compute();
+            Assert.NotEmpty(asked);
+            Assert.All(asked, w => Assert.Equal(MeshRobustRepair.InputWraps.None, w));
         }
 
         // neither the volume checks nor the mark have to be on
@@ -178,6 +231,30 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Apply(), r.ResultReason);
             Assert.NotEqual(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
             Assert.True(r.FilledSpaceShare > MeshRobustRepair.FilledSpaceLimit);
+        }
+
+        // the same beside a loose sheet that faces the box, a ground plate or a wall: it takes a third from the winding number in the box, whose own surface still closes it in
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void AWrapThatEmptiesABody_BesideASheet_IsNotTaken(bool ground)
+        {
+            DMesh3 sheet = ground ? Sheet(new Vector3d(6, -4, -0.3), new Vector3d(12, 0, 0), new Vector3d(0, 12, 0)) : Sheet(new Vector3d(15, -4, -1), new Vector3d(0, 0, 8), new Vector3d(0, 12, 0));
+            DMesh3 m = Join(Attic(), Cracked(Box(10, 0, 0, 14, 4, 4), 0.9), sheet);
+            MeshRobustRepair off = Grid(m, MeshRobustRepair.InputWraps.None), on = Grid(m, MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.True(off.Apply(), off.ResultReason);
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.True(Solid(off.Mesh, 12, 2, 2) && Solid(on.Mesh, 12, 2, 2), "the box is solid");
+            Assert.Equal("", on.InputWrapReason);
+            Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
+        }
+        static DMesh3 Sheet(Vector3d corner, Vector3d u, Vector3d v)
+        {
+            var m = new DMesh3();
+            foreach (Vector3d p in new[] { corner, corner + u, corner + u + v, corner + v })
+                m.AppendVertex(p);
+            m.AppendTriangle(0, 1, 2);
+            m.AppendTriangle(0, 2, 3);
+            return m;
         }
 
         // a box beside the attic with a crack that is wider than the wrap's ball: the wrap would empty the box, so the grid result stays
