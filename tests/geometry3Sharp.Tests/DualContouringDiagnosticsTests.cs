@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    // The diagnostics hook of DualContouring (measurement for docs/design/DC_INTERSECTION_FREE.md) is a mutable static:
+    // The diagnostics hook of DualContouring (measurement for docs/internal/design/DC_INTERSECTION_FREE.md) is a mutable static:
     // these tests do not run in parallel with each other or with other collections.
     [CollectionDefinition("DualContouringDiagnostics", DisableParallelization = true)]
     public class DualContouringDiagnosticsCollection { }

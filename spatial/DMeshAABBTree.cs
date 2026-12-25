@@ -36,7 +36,7 @@ namespace g3
     ///   - FastWindingNumber(point)
     ///   - DoTraversal(generic_traversal_object)
     /// 
-    /// Supported input range (docs/QA.md 2.5a): coordinate magnitudes up to 2^1000 (about 1e301) for the ray queries,
+    /// Supported input range (docs/internal/QA.md 2.5a): coordinate magnitudes up to 2^1000 (about 1e301) for the ray queries,
     /// IsInside and the winding numbers (fuzzed to there, MeshFuzzPilot); the squared distances of the nearest queries
     /// are representable for a mesh extent between 2^-450 and 2^450. Subnormal coordinates are fine for the queries, but
     /// a scaling by 2^k is exact only for normal numbers. Non-finite coordinates are outside.
@@ -2027,7 +2027,7 @@ namespace g3
         int[] fast_winding_slot;
         // the corners of the triangles of the leaves: ax ay az bx by bz cx cy cz per triangle, the leaves in the order in which a traversal meets them (so that the leaves next
         // to each other fill the vectors of the fast sum together), and three triangles more; and the first triangle of a leaf. Stored once: on a mesh of millions of triangles
-        // this structure is larger than the mesh (docs/design/FAST_WINDING_DECISIONS.md)
+        // this structure is larger than the mesh (docs/internal/design/FAST_WINDING_DECISIONS.md)
         double[][] fast_winding_corners;
         int[] fast_winding_leaf_start;
         int fast_winding_boxes;     // (how many boxes a traversal can meet)
@@ -2307,7 +2307,7 @@ namespace g3
         }
 
         // Dimensionless signed order-3 octupole tensor and conservative cubic moment for
-        // fast-winding error certification (docs/design/FWN_OPEN_PROPAGATION_BOUND.md).
+        // fast-winding error certification (docs/internal/design/FWN_OPEN_PROPAGATION_BOUND.md).
         // Normalized by RBound = max(R, max_v |v - cen|) * (1 + 1e-12) so cache entries stay O(1) across 2^k scales.
         struct FWNBoundInfo
         {

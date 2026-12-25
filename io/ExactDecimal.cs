@@ -11,7 +11,7 @@ namespace g3
     /// integer arithmetic. .NET Framework's double.Parse is not correctly rounded for long digit strings (a 20 digit string
     /// can be one ulp off) and reads "-0" as +0; .NET Core 3.0 and later are correct. MeshIOUtil uses this class only where
     /// a start-up probe finds the platform parser wrong, so the readers give the same vertices on every framework
-    /// (docs/design/DETERMINISM.md, C2).
+    /// (docs/internal/design/DETERMINISM.md, C2).
     ///
     /// Method (from the description of the problem in W. D. Clinger, "How to Read Floating Point Numbers Accurately",
     /// PLDI 1990, and D. M. Gay, "Correctly rounded binary-decimal and decimal-binary conversions", 1990): the value is

@@ -665,7 +665,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(CavitiesOffFingerprint, Fingerprint(Run(CavitiesAtACorner(), D, 0)));
         }
 
-        // (EdgePinchOffFingerprint and HandleOffFingerprint re-pinned for V2 of lever S2, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9,
+        // (EdgePinchOffFingerprint and HandleOffFingerprint re-pinned for V2 of lever S2, docs/internal/design/PLANAR_SIMPLIFY_REGIONS.md section 9,
         // and again for #2230 / #2257 Step B dynamic min-degree removal order; cocircular tie / triangle order)
         const ulong EdgePinchOffFingerprint = 5614473234217462615UL, HandleOffFingerprint = 5547147349925016545UL, CavitiesOffFingerprint = 5239713679286966689UL;
 

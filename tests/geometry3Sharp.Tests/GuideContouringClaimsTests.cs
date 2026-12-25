@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Claims of docs/guides/contouring-and-offsets.md that no test pinned (the contract audit of #1786, docs/qa/guide-claims.md):
+    /// Claims of docs/guides/contouring-and-offsets.md that no test pinned (the contract audit of #1786, docs/internal/qa/guide-claims.md):
     /// defaults, thresholds at their edges and the constants the guide names. Each test fails for the mutation named in its comment.
     /// </summary>
     public class GuideContouringClaimsTests

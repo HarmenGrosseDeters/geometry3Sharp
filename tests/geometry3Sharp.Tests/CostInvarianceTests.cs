@@ -12,7 +12,7 @@ using Op = geometry3Sharp.Tests.RobustnessSweepTests.Op;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Relation C1 / C2 of docs/design/METAMORPHIC_RELATIONS.md (owner 2026-11-13): the work of an operation does not depend on the
+    /// Relation C1 / C2 of docs/internal/design/METAMORPHIC_RELATIONS.md (owner 2026-11-13): the work of an operation does not depend on the
     /// frame of its input. C1 compares the size of the result (vertices, triangles; for the mesher the Steiner points it had to add)
     /// on a transformed copy with the original: equal under the exact transformations (the 2^k scales, which are bit for bit), at most
     /// a factor of 2 more otherwise (a rotation or a scale by 1e-3 may change ties, never the order of magnitude). C2 (nightly)

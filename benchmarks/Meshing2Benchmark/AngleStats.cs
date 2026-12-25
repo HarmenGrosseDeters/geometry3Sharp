@@ -7,7 +7,7 @@ using System.Linq;
 namespace Meshing2Acceptance
 {
     /// <summary>
-    /// The quality statistics of the 2D quality mesher (step 0 of the grading work, docs/design/MESHING2D_GRADING.md section 5):
+    /// The quality statistics of the 2D quality mesher (step 0 of the grading work, docs/internal/design/MESHING2D_GRADING.md section 5):
     /// per case and minimum angle the triangle and vertex counts, the smallest and largest angle, an angle histogram (share of
     /// triangles with a smallest angle below 20 / 30 degrees, a largest angle above 90 / 120 / 150 degrees), the mesher time (median
     /// of --repeats), the oracle's verdict and, for the cluster cases, the vertices per octave of distance from the cluster.

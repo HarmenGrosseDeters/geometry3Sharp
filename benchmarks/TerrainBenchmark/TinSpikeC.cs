@@ -1,4 +1,4 @@
-// Spike, variant (c) of docs/design/TERRAIN_DGM_TO_TIN.md (owner 2026-11-09): TerrainGreedyTIN (+RemoveVertices) selects the
+// Spike, variant (c) of docs/internal/design/TERRAIN_DGM_TO_TIN.md (owner 2026-11-09): TerrainGreedyTIN (+RemoveVertices) selects the
 // nodes, QualityMesh2 triangulates them once as a constrained Delaunay triangulation with the locked breaklines (and a hole for
 // gaps), then a correction pass enforces the SURFACE guarantee on that output: exact overlay check on the real mesh; where the
 // surface error exceeds eps, a node of the cell is added, a breakline / hole-boundary segment is split, or the cell's diagonal is

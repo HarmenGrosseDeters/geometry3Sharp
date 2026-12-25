@@ -7,7 +7,7 @@ using g3;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Procedural contact assemblies: closed parts whose faces touch exactly, with an analytical ground truth (docs/design/EXACT_IMPRINT.md,
+    /// Procedural contact assemblies: closed parts whose faces touch exactly, with an analytical ground truth (docs/internal/design/EXACT_IMPRINT.md,
     /// tests in ExactImprintAssemblyTests). All coordinates are integers of a lattice of <see cref="LatticeSolid.Unit"/> = 1/8, so every
     /// vertex is an exact double and every transform by a power of two is exact. Parts are built from horizontal faces (triangulated by the
     /// library's exact constrained Delaunay triangulation, with optional jittered Steiner points) and vertical walls (quad strips with a chosen
