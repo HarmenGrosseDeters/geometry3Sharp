@@ -24,7 +24,8 @@ namespace gs
     /// will have more segments than the input polygon, in general. If you set
     /// SimplifyInsertion = true, then we collapse these extra edges, so you (should)
     /// get back an edge loop with the same number of vertices. However, on a non-planar
-    /// mesh this means the edges will no longer lie on the input surface.
+    /// mesh this means the edges will no longer lie on the input surface: vertices of the
+    /// mesh on a side of the polygon go away, which straightens a curved surface there.
     /// 
     /// If RemovePolygonInterior = true, the faces inside the polygon are deleted
     /// 
@@ -33,9 +34,12 @@ namespace gs
     ///       You can use this to access the modified mesh
     ///       
     ///   InsertedPolygonVerts: the output vertex ID for Polygon[i]. This *does not* 
-    ///   include the intermediate vertices, it's a 1-1 correspondence.
+    ///   include the intermediate vertices, it's a 1-1 correspondence. With RemovePolygonInterior
+    ///   a corner that only the inside used (on the border of the mesh) is gone with it, and left out.
     ///       
-    ///   InsertedLoop: inserted edge loop on output mesh
+    ///   InsertedLoop: inserted edge loop on output mesh. Null if it does not close, or, with
+    ///     RemovePolygonInterior, if an edge of it has only triangles inside the polygon among those the
+    ///     polygon was cut into (a side on the border of the mesh, or on the edges of a face of a box).
     ///       
     ///   InteriorTriangles: the triangles inside the polygon, null if RemovePolygonInterior=true
     ///   
@@ -120,6 +124,8 @@ namespace gs
 
         public bool Insert()
         {
+            InsertedLoop = null;
+
             // the triangles under the polygon, that face the same way as the seed triangle
             MeshFaceSelection faceROI = find_region();
             if (faceROI == null)
@@ -193,6 +199,10 @@ namespace gs
             if (RemovePolygonInterior) {
                 MeshEditor editor = new MeshEditor(roiMesh);
                 editor.RemoveTriangles(interiorT, true);
+                // a side on the border or on a fold has no other triangle here: its edges went with the inside
+                insertedPolyVerts = Array.FindAll(insertedPolyVerts, roiMesh.IsVertex);
+                if (insertedLoop != null && Array.TrueForAll(insertedLoop.Edges, roiMesh.IsEdge) == false)
+                    insertedLoop = null;
             }
             InteriorTriangles = null;
 

@@ -252,5 +252,50 @@ namespace geometry3Sharp.Tests
             else
                 Assert.True(m.IsSameMesh(before, true));
         }
+
+        // a side of the polygon on the border of an open sheet: its edges have no triangle outside
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Insert_ASideOnTheBorderOfTheMesh(bool remove)
+        {
+            DMesh3 m = BugHuntMeshes.Grid(10);
+            var polygon = rect(2.5, 0, 7.5, 6);
+            var insert = new MeshInsertProjectedPolygon(m, polygon, new Frame3f(Vector3d.Zero), seed(m, 2.5, 0)) { RemovePolygonInterior = remove };
+
+            Assert.True(insert.Insert());
+
+            Assert.Equal(remove ? 100 - polygon.Area : 100, plane_area(m), 9);
+            Assert.All(insert.InsertedPolygonVerts, v => Assert.True(m.IsVertex(v)));
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            if (remove)
+                Assert.Null(insert.InsertedLoop);
+            else
+                Assert.Equal(4, insert.InsertedPolygonVerts.Length);
+        }
+
+        // the polygon is exactly the top of a box: its sides are edges to the walls, which stay
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Insert_ExactlyTheTopOfABox(bool remove)
+        {
+            DMesh3 m = BugHuntMeshes.Box(2);
+            var polygon = rect(-1, -1, 1, 1);
+            int top = m.TriangleIndices().First(t => m.GetTriNormal(t).z > 0.9);
+            var insert = new MeshInsertProjectedPolygon(m, polygon, new Frame3f(new Vector3d(0, 0, 1)), top) { RemovePolygonInterior = remove };
+
+            Assert.True(insert.Insert());
+
+            Assert.Equal(remove ? 10 : 12, m.TriangleCount);
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(!remove, m.IsClosed());
+            Assert.All(insert.InsertedPolygonVerts, v => Assert.True(m.IsVertex(v)));
+            // (the walls, which still have the edges, are not among the triangles the polygon was cut into)
+            if (remove)
+                Assert.Null(insert.InsertedLoop);
+            else
+                Assert.Equal(4, insert.InsertedLoop.VertexCount);
+        }
     }
 }
