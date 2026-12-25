@@ -121,6 +121,9 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(5000000.3, 4000000.6, 100.25)]
         [InlineData(100.25, -4000000.6, 500000.3)]
+        // whole coordinates are exact in float, the corners next to them are not
+        [InlineData(5000000, 4000000, 100)]
+        [InlineData(500000, 5700000, 100)]
         public void PointSplats_FarFromOrigin_KeepTheirPlaceAndSize(double x, double y, double z)
         {
             Vector3d p = new Vector3d(x, y, z);
@@ -132,6 +135,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(area, m.GetTriArea(0), 6);
             for (int vid = 0; vid < 3; ++vid)
                 Assert.Equal(radius, m.GetVertex(vid).Distance(p), 6);
+        }
+
+        [Fact]
+        public void PointSplats_AtWholeCoordinatesInMapRange_HaveTheirCornersAtTheRadius()
+        {
+            var rnd = new Random(3930);
+            for (int k = 0; k < 2000; ++k) {
+                // one large coordinate, on each axis in turn, and a splat plane that holds that axis
+                Vector3d p = new Vector3d(rnd.Next(0, 1000), rnd.Next(0, 1000), rnd.Next(0, 1000));
+                p[k % 3] = rnd.Next(100000, 6000000);
+                Vector3d normal = k % 3 == 0 ? Vector3d.AxisZ : Vector3d.AxisX;
+                double radius = 0.05 + rnd.NextDouble();
+                DMesh3 m = PointSplatsGenerator.Generate(new[] { 0 }, i => p, i => normal, radius);
+                for (int vid = 0; vid < 3; ++vid)
+                    Assert.InRange(m.GetVertex(vid).Distance(p), 0.998 * radius, 1.002 * radius);
+            }
         }
 
         // normals outside the range of the float frame: short ones were taken for zero, the splat lay in the xy plane

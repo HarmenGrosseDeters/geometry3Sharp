@@ -213,7 +213,7 @@ namespace g3
     {
         public float Width = 1.0f;
         public float Height = 1.0f;
-        /// <summary> Corner radius; used as half the shorter side where it is larger. </summary>
+        /// <summary> Corner radius; used as half the shorter side where it is larger (the middle strips then have triangles without area, as for exactly that half). </summary>
         public float Radius = 0.1f;
         public int CornerSteps = 4;
 

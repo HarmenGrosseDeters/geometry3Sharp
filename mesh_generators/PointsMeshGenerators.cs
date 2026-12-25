@@ -49,10 +49,10 @@ namespace g3
                     dir = (n / size).Normalized;
                     nf = (Vector3f)dir;
                 }
-                // and so is its origin: where rounding the point to float would move the splat by more than 1e-3 of the radius,
-                // the corners are added to the point in double
-                Vector3d rounded = (Vector3d)(Vector3f)v;
-                bool far = Math.Max(Math.Abs(rounded.x - v.x), Math.Max(Math.Abs(rounded.y - v.y), Math.Abs(rounded.z - v.z))) > 1e-3 * Math.Abs(Radius);
+                // and so is its origin and its corners: where the floats at the point are spaced by more than 1e-3 of the radius (a float
+                // is off by up to 6e-8 of its size), the corners are added to the point in double. Not from the rounding of the point
+                // itself: a point with whole coordinates is exact in float, the corners next to it are not
+                bool far = Math.Max(Math.Abs(v.x), Math.Max(Math.Abs(v.y), Math.Abs(v.z))) * 6e-8 > 1e-3 * Math.Abs(Radius);
                 Frame3f f = new Frame3f(far ? Vector3d.Zero : v, dir);
                 Func<Vector2f, Vector3d> place = c => far ? v + (Vector3d)f.FromPlaneUV(c, 2) : (Vector3d)f.FromPlaneUV(c, 2);
                 normals[vi] = normals[vi + 1] = normals[vi + 2] = nf;
