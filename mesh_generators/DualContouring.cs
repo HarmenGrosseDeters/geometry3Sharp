@@ -151,7 +151,8 @@ namespace g3
         /// leaves and re-enters along the edge (a gap narrower than a cell, invisible to the node signs).
         /// The cells there merge both sides of the gap, which can make the surfaces intersect.
         /// Counted in HiddenGapEdges; refining the grid until there are none avoids this.
-        /// Called at most once per grid edge (results are kept across FindCrossings calls).
+        /// Called at most once per grid edge: the results are kept across FindCrossings calls, as long as Bounds.Min,
+        /// CellSize and the function itself stay the same.
         /// </summary>
         public Func<Vector3d, Vector3d, bool> HiddenGapF = null;
         /// <summary>
@@ -212,7 +213,8 @@ namespace g3
         /// two). fineCandidateCells are cells of the fine grid (cell (i,j,k) spans Bounds.Min + CellSize / factor
         /// * [i,i+1] x ...) inside the refined cells where the surface may pass, fineNodeValueF the field at
         /// fine grid nodes (it is not called at nodes of the coarse grid, those come from NodeValueF). Call
-        /// FindCrossings or Generate afterwards. Replaces an earlier refinement.
+        /// FindCrossings or Generate afterwards. Replaces an earlier refinement; it stays for later sparse runs (its cells and
+        /// values are those of the present Bounds.Min and CellSize) until the next call or a dense run (CandidateCells null).
         /// </summary>
         public void SetRefinement(int factor, IEnumerable<Vector3i> refinedCells, IEnumerable<Vector3i> fineCandidateCells, Func<Vector3i, double> fineNodeValueF)
         {
@@ -231,6 +233,7 @@ namespace g3
             FineNodeValueF = fineNodeValueF;
             UnpropagatedFineNodeValueF = null;
             crossings = null;
+            searchUsed = false;     // (the search for the new cells takes over what stays the same)
         }
         Func<Vector3i, double> FineNodeValueF;
         List<Vector3i> fineCandidates;
@@ -240,10 +243,6 @@ namespace g3
         internal bool LastFindCrossingsIncremental { get; private set; }
 
 
-        /// <summary>
-        /// Finds the sign-changing grid edges (and in sparse mode the hidden gap / wall edges), the first part
-        /// of Generate. Can be called again after SetRefinement.
-        /// </summary>
         // Sparse mode (with or without refinement): the nodes the cells can reach must be finite, as those of a dense grid (see below).
         // Node indices are in units of h = CellSize / F: a coarse candidate cell c has the nodes F c .. F (c + 1), a fine one c .. c + 1,
         // and the cells around a crossing add one cell (at most F nodes) on each side. The position is monotonic in the index, so the
@@ -272,16 +271,82 @@ namespace g3
 
         static bool IsFiniteNode(double origin, double h, double n) { double last = origin + h * (n - 1); return !(double.IsNaN(last) || double.IsInfinity(last)); }
 
+        /// <summary>
+        /// Finds the sign-changing grid edges (and in sparse mode the hidden gap / wall edges), the first part
+        /// of Generate. Can be called again after SetRefinement. The next Generate uses these edges if the settings of the
+        /// grid and the field are still the same, any other Generate searches itself.
+        /// </summary>
         public void FindCrossings()
         {
+            search();
+            searchedByCaller = true;
+        }
+
+        // What the crossings depend on. A field that gives other values without another Implicit or NodeValueF does not show here:
+        // so a search serves one Generate only.
+        struct SearchSettings
+        {
+            public ImplicitFunction3d Implicit;
+            public double IsoValue, CellSize;
+            public bool InsideIsLess, ExactHermite;
+            public AxisAlignedBox3d Bounds;
+            public IEnumerable<Vector3i> CandidateCells;
+            public Func<Vector3i, double> NodeValueF, UnpropagatedNodeValueF, UnpropagatedFineNodeValueF;
+            public Func<Vector3d, Vector3d, bool> HiddenGapF, HiddenWallF;
+            public Func<Vector3i, bool> SearchWithinF;
+
+            public bool Same(SearchSettings o)
+            {
+                return ReferenceEquals(Implicit, o.Implicit) && IsoValue == o.IsoValue && CellSize == o.CellSize
+                    && InsideIsLess == o.InsideIsLess && ExactHermite == o.ExactHermite && Bounds == o.Bounds
+                    && ReferenceEquals(CandidateCells, o.CandidateCells) && Equals(NodeValueF, o.NodeValueF)
+                    && Equals(UnpropagatedNodeValueF, o.UnpropagatedNodeValueF) && Equals(UnpropagatedFineNodeValueF, o.UnpropagatedFineNodeValueF)
+                    && Equals(HiddenGapF, o.HiddenGapF) && Equals(HiddenWallF, o.HiddenWallF) && Equals(SearchWithinF, o.SearchWithinF);
+            }
+        }
+        SearchSettings search_settings()
+        {
+            return new SearchSettings() {
+                Implicit = Implicit, IsoValue = IsoValue, CellSize = CellSize, InsideIsLess = InsideIsLess, ExactHermite = ExactHermite, Bounds = Bounds,
+                CandidateCells = CandidateCells, NodeValueF = NodeValueF, UnpropagatedNodeValueF = UnpropagatedNodeValueF,
+                UnpropagatedFineNodeValueF = UnpropagatedFineNodeValueF, HiddenGapF = HiddenGapF, HiddenWallF = HiddenWallF, SearchWithinF = SearchWithinF
+            };
+        }
+        SearchSettings searched;        // of the last search
+        bool searchedByCaller;          // the last search was the caller's FindCrossings, not one inside Generate
+        bool searchUsed;                // a Generate has used the crossings of the last search
+
+        // the caller searched for the present settings: Generate then gives the uniform contour
+        bool caller_search_fits() { return crossings != null && searchedByCaller && searched.Same(search_settings()); }
+
+        // a dense run has cells of one size
+        void drop_refinement()
+        {
+            F = 1;
+            refined = null; refinedList = null; fineCandidates = null;
+            FineNodeValueF = UnpropagatedFineNodeValueF = null;
+            incValid = false;
+        }
+
+        void search()
+        {
+            if (searchUsed) incValid = false;       // (the field may have changed since that Generate: no value of the search is kept)
+            crossings = null;       // (a search that is cancelled or refused leaves none of another grid)
+            searchedByCaller = searchUsed = false;
             CertificateRun = null;
             LastFindCrossingsIncremental = false;
+            if (CandidateCells == null)
+                drop_refinement();
+            searched = search_settings();
+            keep_hidden_results();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             origin = Bounds.Min;
             h = CellSize / F;
             sparse = (CandidateCells != null);
             List<Vector3i> incDelta = null;
             bool incremental = false;
+            ImposedEdges = ImposedFaces = 0;
+            ImposedCells = new List<Vector3i>();
             if (sparse) {
                 if (NodeValueF == null)
                     throw new Exception("DualContouring: sparse mode requires NodeValueF");
@@ -292,11 +357,10 @@ namespace g3
                     edgeDecisions = new ConcurrentDictionary<EdgeKey, EdgeDecision>();
                     faceDecisions = new ConcurrentDictionary<EdgeKey, FaceDecision>();
                 }
-                ImposedEdges = ImposedFaces = 0;
                 imposedCells = new ConcurrentDictionary<long, Vector3i>(EdgeKeyComparer.Instance);
+                CornerDimensions = Vector3i.Zero;
                 check_sparse_nodes_finite();
             } else {
-                incValid = false;
                 Vector3d size = Bounds.Diagonal;
                 double ni = Math.Ceiling(size.x / CellSize) + 1, nj = Math.Ceiling(size.y / CellSize) + 1, nk = Math.Ceiling(size.z / CellSize) + 1;
                 if (!(ni * nj * nk <= MaxGridNodes) || ni < 1 || nj < 1 || nk < 1)
@@ -366,19 +430,41 @@ namespace g3
         bool simplify_applies()
         {
             return Simplify && SimplifyTolerance > 0 && SimplifyMaxLevel >= 1 && Implicit != null && HermiteF == null && HermiteLazyF == null && ExactHermite
-                && ResolveSelfIntersections && CandidateCells == null && NodeValueF == null && F == 1 && refined == null && crossings == null
+                && ResolveSelfIntersections && CandidateCells == null && NodeValueF == null && !caller_search_fits()
                 && HiddenGapF == null && HiddenWallF == null && !RecordCertificateData && !CollectDiagnostics && GenerateFinished == null
                 && !RecordVertexCrossings && !SkipResolveForTests;
         }
 
+        /// <summary>
+        /// Contours the field with the present settings, also on an instance that was used before (each call samples the field
+        /// again, but for the crossings of a FindCrossings just before it with the same settings). Mesh is null if CancelF stopped it before the mesh was built.
+        /// </summary>
         public void Generate()
         {
+            Mesh = null;
+            NonManifoldTriangles = TransitionErrors = 0;
+            NonManifoldCells = new List<Vector3i>();
+            SelfIntersectionFree = false;
+            SelfIntersectionsFound = SelfIntersectionsLeft = 0;
+            ResolveMilliseconds = 0;
+            CoveredTriangles = CheckedTriangles = ForcedDiagonals = EdgeVertices = 0;
+            DegenerateSplitsAvoided = 0;
+            FaceVertices = ClampedFaceVertices = 0;
+            CertificateRun = null;
             if (simplify_applies()) generate_simplified();
             else generate_uniform();
         }
 
         void generate_simplified()
         {
+            // nothing of an earlier uniform contour stays
+            drop_refinement();
+            crossings = null;
+            certificate = null;
+            Diagnostics = null;
+            HiddenEdges = new List<HiddenEdge>();
+            HiddenGapEdges = HiddenWallEdges = ImposedEdges = ImposedFaces = 0;
+            ImposedCells = new List<Vector3i>();
             var ad = new AdaptiveDualContouring() {
                 Implicit = Implicit, IsoValue = IsoValue, InsideIsLess = InsideIsLess, Bounds = Bounds, CellSize = CellSize,
                 Tolerance = SimplifyTolerance, MaxLevel = SimplifyMaxLevel, QEFEigenTolerance = QEFEigenTolerance, QEFCellMargin = QEFCellMargin,
@@ -396,26 +482,26 @@ namespace g3
                 FaceVertices = b.FaceVertices; ClampedFaceVertices = b.ClampedFaceVertices; EdgeVertices = b.EdgeVertices;
                 ForcedDiagonals = b.ForcedDiagonals; DegenerateSplitsAvoided = b.DegenerateSplitsAvoided;
                 SelfIntersectionsFound = b.SelfIntersectionsFound; SelfIntersectionsLeft = b.SelfIntersectionsLeft;
-                CoveredTriangles = b.CoveredTriangles; CheckedTriangles = b.CheckedTriangles; TransitionErrors = b.TransitionErrors;
+                TransitionErrors = b.TransitionErrors;
                 NonManifoldCells = b.NonManifoldCells; ResolveMilliseconds = b.ResolveMilliseconds;
             }
+            // (the envelopes are those of the uniform contour: the check of the simplified mesh takes all of its triangles)
+            CheckedTriangles = Mesh == null ? 0 : Mesh.TriangleCount;
         }
 
         void generate_uniform()
         {
-            SelfIntersectionFree = false;
             Diagnostics = CollectDiagnostics ? new DiagnosticCounts() : null;
-            ResolveMilliseconds = 0;
-            CoveredTriangles = CheckedTriangles = ForcedDiagonals = EdgeVertices = 0;
-            DegenerateSplitsAvoided = 0;
             coveredTriangles = new HashSet<int>();
             edgeVertexIds = new HashSet<int>();
             faceVertexIds = new HashSet<int>();
-            FaceVertices = ClampedFaceVertices = 0;
             certificate = RecordCertificateData ? new CertificateRecord() : null;
-            CertificateRun = null;
-            if (crossings == null)
-                FindCrossings();
+            if (searchUsed || !caller_search_fits()) {
+                bool byCaller = caller_search_fits();       // (the uniform contour again, and again the next time)
+                search();
+                searchedByCaller = byCaller;
+            }
+            searchUsed = true;      // (also of a run that is cancelled now: the next one keeps no value of this search)
             if (CancelF() || crossings == null) return;
             var timer = System.Diagnostics.Stopwatch.StartNew();
             Action<string> phase = (name) => { add_phase(name, timer.ElapsedMilliseconds); timer.Restart(); };
