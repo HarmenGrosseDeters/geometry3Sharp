@@ -178,13 +178,22 @@ namespace g3
 			if ( triangle_groups != null )
 				CheckOrFailF(triangle_groups.size == triangles.size/3);
 
-            // vertices and edges of the triangles must exist (first: the checks below index the buffers with these ids)
+            // every id in the buffers must exist (first: the checks below index the buffers with these ids)
             foreach (int tID in TriangleIndices()) {
                 Index3i tv = GetTriangle(tID), te = GetTriEdges(tID);
                 for (int j = 0; j < 3; ++j) {
                     CheckOrFailF(IsVertex(tv[j]));
                     CheckOrFailF(IsEdge(te[j]));
                 }
+            }
+            foreach (int eID in EdgeIndices()) {
+                Index2i ev = GetEdgeV(eID), et = GetEdgeT(eID);
+                CheckOrFailF(IsVertex(ev[0]) && IsVertex(ev[1]));
+                CheckOrFailF(IsTriangle(et[0]) && (et[1] == InvalidID || IsTriangle(et[1])));
+            }
+            foreach (int vID in VertexIndices()) {
+                foreach (int eID in vertex_edges.ValueItr(vID))
+                    CheckOrFailF(IsEdge(eID));
             }
             if (is_ok == false)
                 return false;
@@ -222,9 +231,6 @@ namespace g3
                         continue;
                     }
 
-                    CheckOrFailF(IsTriangle(tOther));
-                    if (is_ok == false)
-                        return false;
                     CheckOrFailF( tri_has_neighbour_t(tOther, tID) == true);
 
                     // edge must have same two verts as tri for same index
@@ -264,7 +270,8 @@ namespace g3
                 }
             }
 
-            // vertex edges must exist and reference this vert
+            // vertex edges must exist and reference this vert, and every edge is listed once at each end
+            int listed = 0;
             foreach( int vID in VertexIndices()) { 
                 CheckOrFailF(IsVertex(vID));
 
@@ -275,10 +282,10 @@ namespace g3
                 CheckOrFailF(double.IsInfinity(v.x) == false && double.IsInfinity(v.y) == false && double.IsInfinity(v.z) == false);
 
                 foreach(int edgeid in vertex_edges.ValueItr(vID)) { 
-                    CheckOrFailF(IsEdge(edgeid));
+                    ++listed;
+                    CheckOrFailF(edge_has_v(edgeid, vID));
                     if (is_ok == false)
                         return false;
-                    CheckOrFailF(edge_has_v(edgeid, vID));
 
                     int otherV = edge_other_v(edgeid, vID);
                     int e2 = find_edge(vID, otherV);
@@ -323,6 +330,7 @@ namespace g3
 				}
 				CheckOrFailF(vRemoveTris.Count == 0);
             }
+            CheckOrFailF(listed == 2 * EdgeCount);
 
             return is_ok;
         }

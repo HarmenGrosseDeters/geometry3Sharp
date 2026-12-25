@@ -143,11 +143,9 @@ namespace geometry3Sharp.Tests
                 int before = m.Timestamp;
                 edits[i]();
                 Assert.NotEqual(before, m.Timestamp);
-                if (i < 4) {
-                    before = m.Timestamp;
-                    edits[i]();         // already there
-                    Assert.Equal(before, m.Timestamp);
-                }
+                before = m.Timestamp;
+                edits[i]();         // already there, or already gone
+                Assert.Equal(before, m.Timestamp);
             }
             Assert.Equal(shape, m.ShapeTimestamp);
         }
@@ -199,6 +197,27 @@ namespace geometry3Sharp.Tests
                     Assert.True(((normalY ? f.Z : f.Y) - (Vector3f)(normalY ? -other : other)).Length < 1e-5f);
                     Assert.Equal((Vector3f)m.GetVertex(0), f.Origin);
                 }
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void GetVertexFrame_Invariant(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 a = new Sphere3Generator_NormalizedCube() { EdgeVertices = 5 }.Generate().MakeDMesh();
+            MeshNormals.QuickCompute(a);
+            DMesh3 b = Invariance.Transformed(a, s);
+            foreach (int v in a.VertexIndices())
+                b.SetVertexNormal(v, (Vector3f)s.ApplyDirection((Vector3d)a.GetVertexNormal(v)));
+            double tolerance = 1e-5 + 32 * s.Resolution(1);
+            foreach (int v in a.VertexIndices()) {
+                Frame3f f = a.GetVertexFrame(v), g = b.GetVertexFrame(v);
+                Assert.True((s.ApplyDirection((Vector3d)f.X) - (Vector3d)g.X).Length < tolerance);
+                Assert.True((s.ApplyDirection((Vector3d)f.Y) - (Vector3d)g.Y).Length < tolerance);
+                Assert.True((s.ApplyDirection((Vector3d)f.Z) - (Vector3d)g.Z).Length < tolerance);
+                if (s.IsExact)
+                    Assert.Equal((f.X, f.Y, f.Z), (g.X, g.Y, g.Z));
             }
         }
 
@@ -364,22 +383,56 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // every entry of the buffers replaced by every other small id, and by ids far outside
+        [Theory]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void CheckValidity_ReturnOnly_ReportsBrokenBuffersWithoutAnException(int n)
+        {
+            DMesh3 m = Grid(n);
+            Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+            int[] ids = Enumerable.Range(-3, m.MaxEdgeID + 6).Concat(new[] { int.MinValue, int.MaxValue }).ToArray();
+            foreach (DVector<int> buffer in new[] { m.TrianglesBuffer, m.EdgesBuffer, TriangleEdges(m) }) {
+                for (int i = 0; i < buffer.Length; ++i) {
+                    int old = buffer[i];
+                    foreach (int id in ids) {
+                        buffer[i] = id;
+                        foreach (bool bowties in new[] { false, true })
+                            Assert.True(m.CheckValidity(bowties, FailMode.ReturnOnly) == (id == old), i + ": " + old + " to " + id);
+                    }
+                    buffer[i] = old;
+                }
+            }
+            for (int v = 0; v < m.MaxVertexID; ++v) {
+                foreach (int id in ids) {
+                    DMesh3 broken = Grid(n);
+                    broken.VertexEdges.Insert(v, id);
+                    Assert.False(broken.CheckValidity(true, FailMode.ReturnOnly), "vertex " + v + ", edge " + id);
+                }
+            }
+        }
+
         [Fact]
-        public void CheckValidity_ReturnOnly_ReportsBrokenBuffersWithoutAnException()
+        public void CheckValidity_ReturnOnly_SeveralBrokenIds()
         {
             var rand = new Random(3898);
-            int broken = 0;
-            for (int k = 0; k < 400; ++k) {
-                DMesh3 m = Grid(3);
-                Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
-                DVector<int> buffer = (k % 2 == 0) ? m.TrianglesBuffer : m.EdgesBuffer;
-                int i = rand.Next(buffer.Length), old = buffer[i];
-                buffer[i] = (k % 4 < 2) ? rand.Next(-3, 40) : (rand.Next(2) == 0 ? int.MaxValue : int.MinValue);
-                if (buffer[i] == old) continue;
-                ++broken;
-                Assert.False(m.CheckValidity(true, FailMode.ReturnOnly), k + ": " + i + " " + old + " to " + buffer[i]);
+            for (int k = 0; k < 3000; ++k) {
+                DMesh3 m = Grid(2 + k % 2);
+                var buffers = new[] { m.TrianglesBuffer, m.EdgesBuffer, TriangleEdges(m) };
+                var before = buffers.Select(b => Enumerable.Range(0, b.Length).Select(i => b[i]).ToArray()).ToArray();
+                bool listed = false;
+                for (int j = 0; j < 4; ++j) {
+                    int id = rand.Next(4) == 0 ? (rand.Next(2) == 0 ? 1000 : -5) : rand.Next(-2, m.MaxEdgeID + 2), k0 = rand.Next(4);
+                    if (k0 == 3) {
+                        m.VertexEdges.Insert(rand.Next(m.MaxVertexID), id);
+                        listed = true;
+                    } else {
+                        buffers[k0][rand.Next(buffers[k0].Length)] = id;
+                    }
+                }
+                bool changed = listed || Enumerable.Range(0, 3).Any(b => before[b].Where((x, i) => buffers[b][i] != x).Any());
+                Assert.Equal(changed == false, m.CheckValidity(true, FailMode.ReturnOnly));
             }
-            Assert.True(broken > 300);
         }
 
         static DVector<int> TriangleEdges(DMesh3 m)
@@ -387,23 +440,12 @@ namespace geometry3Sharp.Tests
             return (DVector<int>)typeof(DMesh3).GetField("triangle_edges", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(m);
         }
 
-        [Theory]
-        [InlineData(1000)]
-        [InlineData(int.MaxValue)]
-        [InlineData(-5)]
-        public void CheckValidity_ReturnOnly_ReportsEdgeIdsThatDoNotExist(int id)
+        [Fact]
+        public void CheckValidity_Throw_AtAnEdgeThatDoesNotExist()
         {
-            for (int vid = 0; vid < 9; ++vid) {
-                DMesh3 m = Grid(3);
-                m.VertexEdges.Insert(vid, id);
-                Assert.False(m.CheckValidity(true, FailMode.ReturnOnly));
-                Assert.Throws<Exception>(() => m.CheckValidity(true, FailMode.Throw));
-            }
-            for (int i = 0; i < 24; ++i) {
-                DMesh3 m = Grid(3);
-                TriangleEdges(m)[i] = id;
-                Assert.False(m.CheckValidity(true, FailMode.ReturnOnly));
-            }
+            DMesh3 m = Grid(3);
+            m.VertexEdges.Insert(4, 1000);
+            Assert.Throws<Exception>(() => m.CheckValidity(true, FailMode.Throw));
         }
     }
 }

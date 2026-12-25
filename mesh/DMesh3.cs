@@ -1401,6 +1401,8 @@ namespace g3
             updateTimeStamp(false);
         }
         public void DiscardVertexNormals() {
+            if (HasVertexNormals == false)
+                return;
             normals = null;
             updateTimeStamp(false);
         }
@@ -1421,6 +1423,8 @@ namespace g3
             updateTimeStamp(false);
         }
         public void DiscardVertexColors() {
+            if (HasVertexColors == false)
+                return;
             colors= null;
             updateTimeStamp(false);
         }
@@ -1440,6 +1444,8 @@ namespace g3
             updateTimeStamp(false);
         }
         public void DiscardVertexUVs() {
+            if (HasVertexUVs == false)
+                return;
             uv = null;
             updateTimeStamp(false);
         }
@@ -1457,6 +1463,8 @@ namespace g3
             updateTimeStamp(false);
         }
         public void DiscardTriangleGroups() {
+            if (HasTriangleGroups == false)
+                return;
             triangle_groups = null;
             max_group_id = 0;
             updateTimeStamp(false);

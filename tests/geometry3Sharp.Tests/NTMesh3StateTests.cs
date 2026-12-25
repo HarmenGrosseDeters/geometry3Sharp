@@ -124,6 +124,9 @@ namespace geometry3Sharp.Tests
                 int before = m.Timestamp;
                 edit();
                 Assert.NotEqual(before, m.Timestamp);
+                before = m.Timestamp;
+                edit();             // already there, or already gone
+                Assert.Equal(before, m.Timestamp);
             }
             Assert.Equal(shape, m.ShapeTimestamp);
         }
