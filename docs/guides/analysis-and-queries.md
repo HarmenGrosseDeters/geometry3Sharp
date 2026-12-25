@@ -81,6 +81,7 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 - **`MeshCurvature`:** Handles degenerate triangles, boundaries, and bowtie vertices gracefully (marking affected vertices `Valid == false` rather than producing NaN or infinite values).
 - **`MeshHausdorffDistance`:** Automatically normalizes extreme scales (`< 2^-32` or `>= 2^65`) and far-from-origin coordinates (`> 2^24 * extent`) via exact power-of-two shifts/scales, and splits `MaxSubdivisions` fairly across both directions when `Symmetric = true`.
 - **`MeshHausdorffDistance` trees:** `SpatialA` / `SpatialB` are used only while they belong to the current `MeshA` / `MeshB` and are valid; a stale or foreign tree of the caller is ignored (left in the field) and one is built. Trees built by the class are replaced when their mesh is replaced. Isolated vertices are ignored.
+- **3D segment-segment distance (`g3.DistSegment3Segment3`):** **Experimental:** the class may change. Computes the minimum Euclidean distance and closest points between two `Segment3d` values, handling crossing, touching, parallel, zero-length, nearly parallel, and large map/UTM coordinate pairs without quadratic-form cancellation.
 
 ---
 
