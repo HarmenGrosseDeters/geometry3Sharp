@@ -34,6 +34,12 @@ namespace RoundingLeftoversG8
                 if (on.Contains("cure")) {
                     r = HybridCurePrototype.SeamCure(o.Repair);
                     Say(spec, "cure", $"{(r.Cured ? "CURED" : "no")} {r.Describe()}");
+                    if (on.Contains("time")) {
+                        // once more, now that the code is compiled: time, work, and the same mesh
+                        HybridCurePrototype.SearchWork = 0; var again = HybridCurePrototype.SeamCure(o.Repair);
+                        RunOutcome warm = Generators.Execute(spec, thingiDir: dir);
+                        Say(spec, "time", $"cure_ms={again.TotalMs:F0} edits_ms={again.EditMs:F0} moves_ms={again.MoveMs:F0} gate_ms={again.GateMs:F0} evals={again.MoveEvals} work={HybridCurePrototype.SearchWork} same={(HybridCurePrototype.Hash(again) == HybridCurePrototype.Hash(r) ? 1 : 0)} boolean_ms={warm.BooleanWithRepairMs:F0}");
+                    }
                     if (r.Cured && save != null) HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + ".txt"), r.Before, r.Mesh, o.RawBeforeRepair, v => 1000000000 + r.After.PointIdF(v));
                 }
                 if (on.Contains("false") && save != null && r != null && r.Cured) {
@@ -49,6 +55,16 @@ namespace RoundingLeftoversG8
                     RunOutcome q = Generators.Execute(spec, thingiDir: dir); Generators.BeforeCompute = null;
                     Say(spec, "retry3", q.Repair == null ? "none " + q.Note : $"{State(q)} boolean_ms={q.BooleanWithRepairMs:F0}");
                     if (q.IsClean && save != null) HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + "_retry3.txt"), RepairSnapshot.Extract(o.Repair), q.Repair.Mesh, o.RawBeforeRepair, Ids(q.Repair));
+                }
+                if (on.Contains("both")) {
+                    // the retries first, then the cure on what they leave
+                    Generators.BeforeCompute = b => b.RoundingRetryOrders = 3;
+                    RunOutcome q = Generators.Execute(spec, thingiDir: dir); Generators.BeforeCompute = null;
+                    if (q.Repair != null && !q.IsClean) {
+                        var c = HybridCurePrototype.SeamCure(q.Repair);
+                        Say(spec, "both", $"{(c.Cured ? "CURED" : "no")} after {State(q)} boolean_ms={q.BooleanWithRepairMs:F0} cure_ms={c.TotalMs:F0}");
+                        if (c.Cured && save != null) HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + "_both.txt"), c.Before, c.Mesh, o.RawBeforeRepair, v => 1000000000 + c.After.PointIdF(v));
+                    } else Say(spec, "both", $"retry alone {State(q)} boolean_ms={q.BooleanWithRepairMs:F0}");
                 }
                 if (on.Contains("next")) {
                     // what the leftover does to the next step of a user: the marked result, and the cured one, cut in half by a box

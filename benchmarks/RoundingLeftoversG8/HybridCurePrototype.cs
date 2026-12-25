@@ -1367,6 +1367,9 @@ namespace RoundingLeftoversG8
             public bool IsClean => TotalDefects == 0 && DriftOk && GhostsOk;
         }
 
+        /// <summary>Measurement only: near pairs looked at in all tries on this thread.</summary>
+        [ThreadStatic] public static long SearchWork;
+
         sealed class ClusterEvaluator
         {
             public readonly ClusterProblem P;
@@ -1681,7 +1684,7 @@ namespace RoundingLeftoversG8
 
                 // 5. Exact closed-box intersections involving >= 1 active triangle (active-active + X-pruned active-static)
                 int cross = 0;
-                bool near = NearPairs();
+                bool near = NearPairs(); if (near) foreach (var l in lastTests) SearchWork += l.Length / 2;
                 for (int ai = 0; ai < ActiveTris.Length; ++ai) {
                     int i = ActiveTris[ai];
                     var bi = boxes[i];

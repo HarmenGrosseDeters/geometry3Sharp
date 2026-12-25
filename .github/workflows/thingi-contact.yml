@@ -28,6 +28,9 @@ on:
       set:
         description: 'Evaluate this set instead of a draw: study_default, study_tight, heldout_default, heldout_tight, or confirm_default (count fresh ones by seed)'
         default: ''
+      arms:
+        description: 'Arms of the evaluation (cure, retry3, both, next, time)'
+        default: 'cure,retry3,next'
       sets_run:
         description: 'Run id of the draw that made the sets'
         default: '51816168762'
@@ -117,11 +120,12 @@ jobs:
       - name: Every case with all arms, canaries first
         env:
           SET: ${{ inputs.set }}
+          ARMS: ${{ inputs.arms }}
           SHARDS: ${{ inputs.shards }}
           SHARD: ${{ matrix.shard }}
         run: |
           p=$(find sets -name "$SET.json" | head -n 1)
-          python3 benchmarks/RoundingLeftoversG8/evaluate.py run --dll "$RUNNER_TEMP/tool/RoundingLeftoversG8.dll" --set "$p" --shards "$SHARDS" --shard "$SHARD" --out "eval-$SHARD.tsv"
+          python3 benchmarks/RoundingLeftoversG8/evaluate.py run --dll "$RUNNER_TEMP/tool/RoundingLeftoversG8.dll" --set "$p" --arms "$ARMS" --shards "$SHARDS" --shard "$SHARD" --out "eval-$SHARD.tsv"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
