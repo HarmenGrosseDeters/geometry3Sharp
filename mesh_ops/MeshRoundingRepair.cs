@@ -4225,7 +4225,7 @@ namespace g3
             int[] t0v = Mesh.GetTriangle(et.a).array, t1v = Mesh.GetTriangle(et.b).array;
             int c = IndexUtil.orient_tri_edge_and_find_other_vtx(ref a, ref b, t0v);
             int d = IndexUtil.find_tri_other_vtx(a, b, t1v);
-            if (c < 0 || d < 0 || Mesh.FindEdge(c, d) >= 0)
+            if (c < 0 || d < 0 || c == d || Mesh.FindEdge(c, d) >= 0)
                 return false;
             bool degenerateFlip = false;
             if (has_locks && locked(a, b)) {

@@ -494,8 +494,7 @@ namespace g3
 				return MeshResult.Failed_BrokenTopology;
 			}
 
-			// c == d: a closed two-triangle piece, the flipped edge would join a vertex with itself (find_edge(c,c) finds
-			// some edge of c or none, depending on the vertex ids)
+			// c == d: a closed two-triangle piece, the flipped edge would join a vertex with itself (find_edge(c,c) finds none)
 			int flipped = (c == d) ? eab : find_edge(c,d);
 			if ( flipped != InvalidID )
 				return MeshResult.Failed_FlippedEdgeExists;
