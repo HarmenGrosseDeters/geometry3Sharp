@@ -524,7 +524,7 @@ def export_leaves_with_budget(
             missing_leaves.append({"index": li, "name": lname, "error": "leaf_budget_timeout", "stderr": ""})
             break
         lscad = leaf_dir / f"leaf_{li}.scad"
-        loff = leaf_dir / f"leaf_{li}.off"
+        loff = leaf_dir / f"leaf_{li}.{'stl' if os.environ.get('G3_LEAF_STL') else 'off'}"
         lscad.write_text(f"{snippet}\n", encoding="utf-8")
         ok_leaf, dt_leaf, _, err_leaf, stderr_leaf = run_openscad(
             openscad_bin, build_leaf_openscad_args(openscad_fn, loff, lscad),

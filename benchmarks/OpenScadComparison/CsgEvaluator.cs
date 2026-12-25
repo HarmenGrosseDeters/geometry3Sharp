@@ -855,6 +855,12 @@ namespace OpenScadComparison
                 if (det < 0.0)
                     mesh.ReverseOrientation();
             }
+            if (int.TryParse(Environment.GetEnvironmentVariable("G3_SNAP"), out int snap)) {
+                foreach (int vid in mesh.VertexIndices()) {
+                    Vector3d p = mesh.GetVertex(vid);
+                    mesh.SetVertex(vid, new Vector3d(Math.Round(p.x, snap), Math.Round(p.y, snap), Math.Round(p.z, snap)));
+                }
+            }
             return mesh;
         }
 
