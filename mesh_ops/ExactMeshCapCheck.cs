@@ -9,16 +9,30 @@ namespace g3
     /// MeshRepairMetrics are quadratic there: the long thin triangles between two straight sides with many corners run at an angle, so the box of each
     /// contains many others and many walls, in every frame.
     ///
-    /// 1. Cap against cap: CoversOnce proves in O(n log n) that the triangles, as they lie in a plane, form a triangulation without overlap.
+    /// 1. Cap against cap: CoversOnce proves that the triangles, as they lie in a plane, form a triangulation without overlap. It compares only edges of the outline.
     /// 2. Cap against the rest: Walls keeps of each other triangle only a box of its part in the range of heights of the caps, which is small in the plane
     ///    also for a long or oblique wall, and searches with the thin cap triangle itself (TriangleSeparatingAxes.BoxApart) and not with its box.
+    ///
+    /// Many long sides at an angle to the frame (turned fins, nested diamonds) have wide boxes here too, while the joins above turn the frame or set such triangles apart.
+    /// So both stop at Limit pairs, in proportion to the triangles, and the caller compares all pairs with overlapping boxes as before: the time is
+    /// O(n log n) more than that at most.
     ///
     /// Both only leave out pairs that are proved to have nothing in common beyond the corners they share, so the verdict is that of a test of all pairs.
     /// </summary>
     internal static class ExactMeshCapCheck
     {
+        /// <summary> the pairs that a search over count edges or triangles may compare: a cap with many corners on straight sides needs about 12 per triangle </summary>
+        internal static long Limit(int count)
+        {
+            return 10000 + 32L * count;
+        }
+
+        // (tests: the last call on this thread) the pairs of edges, and of a loop and an edge, that CoversOnce looked at
+        [ThreadStatic] internal static long LastEdgePairs;
+
         /// <summary>
-        /// True if the triangles, with the corner positions at[], are proved to meet only at corners and edges that they share by id. False: not proved.
+        /// True if the triangles, with the corner positions at[], are proved to meet only at corners and edges that they share by id. False: not proved, or too many
+        /// pairs of edges (Limit).
         ///
         /// Conditions, all decided exactly (comparisons of doubles and ExactPredicates.Orient2d):
         ///   (a) every triangle has the same strict orientation as listed (mirrored if it is clockwise, so counter-clockwise below);
@@ -46,6 +60,7 @@ namespace g3
         /// </summary>
         internal static bool CoversOnce(List<Index3i> triangles, Vector2d[] at)
         {
+            LastEdgePairs = 0;
             if (triangles.Count == 0)
                 return true;
             int side = orientation(triangles[0], at);
@@ -87,9 +102,10 @@ namespace g3
                 boxes.Add(edge_box(at[a], at[next[a]]));
             var tree = new TriangleBoxTree(boxes);
             bool simple = true;
+            long limit = Limit(starts.Count);
             foreach (Index2i task in tree.SelfPairTasks(1))
                 if (simple)
-                    tree.SelfPairs(task, (i, j) => simple = apart(starts[i], next[starts[i]], starts[j], next[starts[j]], at));
+                    tree.SelfPairs(task, (i, j) => simple = ++LastEdgePairs <= limit && apart(starts[i], next[starts[i]], starts[j], next[starts[j]], at));
             return simple && nested_as_holes(starts, next, previous, at, tree);
         }
 
@@ -131,9 +147,6 @@ namespace g3
             return a.x < b.x || (a.x == b.x && a.y < b.y);
         }
 
-        // (tests) the edges that nested_as_holes looked at one by one in the last call on this thread
-        [ThreadStatic] internal static long LastRayEdges;
-
         // condition (e): the winding number of the other loops at the first corner p of each loop (in the order of before()), by the edges that cross the ray
         // from there towards smaller x. An edge is taken from its lower end up to but without its upper end. No other loop goes through p, and
         // the loop itself has nothing before p.
@@ -141,7 +154,6 @@ namespace g3
         // sorted y (a Fenwick tree), so that a row of loops is not quadratic. For the others that reach p.x, whose boxes contain p, Orient2d decides
         static bool nested_as_holes(List<int> starts, int[] next, int[] previous, Vector2d[] at, TriangleBoxTree tree)
         {
-            LastRayEdges = 0;
             var seen = new bool[next.Length];
             var firsts = new List<int>();
             foreach (int start in starts) {
@@ -176,7 +188,8 @@ namespace g3
                 int winding = sum(sums, Array.BinarySearch(heights, p.y));
                 hits.Clear();
                 tree.Query(new AxisAlignedBox3d(p.x, p.y, 0, p.x, p.y, 0), hits);
-                LastRayEdges += hits.Count;
+                if ((LastEdgePairs += hits.Count) > Limit(starts.Count))
+                    return false;
                 foreach (int hit in hits) {
                     int a = starts[hit], b = next[a];
                     if (a == first || b == first)

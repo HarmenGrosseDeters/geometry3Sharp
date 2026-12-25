@@ -146,6 +146,27 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // many triangles beside a cap that lie at an angle to it, so that their boxes are over it: all pairs are compared as before, after few of these
+        [Fact]
+        public void ManyLongObliqueWalls_AreLeftToAllPairs()
+        {
+            DMesh3 mesh = Prism(Triangle, 100);
+            int[] cutPart = mesh.TriangleIndices().ToArray();
+            for (int i = 0; i < 800; ++i) {
+                double d = 20 + 0.01 * i;
+                mesh.AppendTriangle(mesh.AppendVertex(new Vector3d(0.3, 50 + d, -50)), mesh.AppendVertex(new Vector3d(0.3, -50 + d, 50)), mesh.AppendVertex(new Vector3d(2.3, d, 0)));
+            }
+            var part = new MeshFaceSelection(mesh);
+            part.Select(cutPart);
+            foreach (bool allPairs in new[] { false, true }) {
+                var cut = new MeshPlaneCut(new DMesh3(mesh), Origin, Vector3d.AxisX) { CapCheckAllPairs = allPairs, CutFaceSet = part };
+                Assert.True(cut.Cut());
+                Assert.True(cut.FillHoles());
+                Assert.Equal(-1, cut.CapWallPairs);
+                Assert.Equal(MeshRobustRepair.Defects.None, cut.CutDefects);
+            }
+        }
+
         // straight sides with many corners: the pairs compared grow with the corners, not with their square (all pairs of boxes: more than 100 times as many
         // here), for a fan and for a triangulated cap, for walls across the plane and oblique ones, and in every frame
         [Theory]
@@ -357,6 +378,8 @@ namespace geometry3Sharp.Tests
             Assert.False(CoversOnce(Points(0, 0, 1, 0, 2, 0, 0, 1), 0, 1, 2, 0, 2, 3));
             // over the side of a triangle, at the height of its tip
             Assert.True(CoversOnce(Points(-4, -4, 4, -4, 0, 0, 2, 0, 6, 1, 3, 3), 0, 1, 2, 3, 4, 5));
+            // over a side that starts left of its first corner and ends right of it
+            Assert.False(CoversOnce(Points(-10, 0, 0, -10, 10, 0, 0, 10, 5, -4, 5.5, -4, 5, -3.5), 0, 1, 2, 0, 2, 3, 4, 5, 6));
             // folded over their common edge
             Assert.False(CoversOnce(Points(0, 0, 4, 0, 0, 4, 1, 1), 0, 1, 2, 1, 0, 3));
             // around a corner and on over the first triangle: twice around
@@ -388,13 +411,40 @@ namespace geometry3Sharp.Tests
                     }
                     var triangles = Enumerable.Range(0, corners.Count / 3).Select(k => new Index3i(corners[3 * k], corners[3 * k + 1], corners[3 * k + 2])).ToList();
                     Assert.True(ExactMeshCapCheck.CoversOnce(triangles, at.ToArray()));
-                    Assert.InRange(ExactMeshCapCheck.LastRayEdges, 1, 8 * N);
+                    Assert.InRange(ExactMeshCapCheck.LastEdgePairs, 1, 8 * N);
                     // one more in the last square
                     triangles.Add(new Index3i(at.Count, at.Count + 1, at.Count + 2));
                     Vector2d last = (N - 1) * step;
                     at.AddRange(new[] { last + new Vector2d(0.25, 0.25), last + new Vector2d(0.75, 0.25), last + new Vector2d(0.25, 0.5) });
                     Assert.False(ExactMeshCapCheck.CoversOnce(triangles, at.ToArray()));
                 }
+        }
+
+        // loops with long sides at an angle, whose boxes all overlap: given up after a number of pairs in proportion to the edges
+        [Fact]
+        public void CoversOnce_ManyLongObliqueSides_GivesUpEarly()
+        {
+            const int N = 2000;
+            foreach (bool nested in new[] { false, true }) {
+                var at = new List<Vector2d>();
+                var triangles = new List<Index3i>();
+                for (int i = 0; i < N; ++i) {
+                    int v = at.Count;
+                    // (nested: every other square on its tip is a hole's outline, joined to the one around it)
+                    at.AddRange(nested ? Points(-i - 1, 0, 0, -i - 1, i + 1, 0, 0, i + 1) : Points(2 * i, 0, 2 * i + 1, 0, 2 * i + 1 + 2 * N, 2 * N, 2 * i + 2 * N, 2 * N));
+                    if (!nested) {
+                        triangles.Add(new Index3i(v, v + 1, v + 2));
+                        triangles.Add(new Index3i(v, v + 2, v + 3));
+                    } else if (i % 2 == 1)
+                        for (int k = 0; k < 4; ++k) {
+                            int a = v + k, b = v + (k + 1) % 4;
+                            triangles.Add(new Index3i(a, b, b - 4));
+                            triangles.Add(new Index3i(a, b - 4, a - 4));
+                        }
+                }
+                Assert.False(ExactMeshCapCheck.CoversOnce(triangles, at.ToArray()));
+                Assert.InRange(ExactMeshCapCheck.LastEdgePairs, 1, 2 * ExactMeshCapCheck.Limit(4 * N));
+            }
         }
 
         // random triangles on a small grid (many corners in line, on edges and at the same place): never "covers once" where two triangles meet beyond what they
@@ -536,6 +586,24 @@ namespace geometry3Sharp.Tests
                 walls.Near(cap.V0, cap.V1, cap.V2, hits);
                 Assert.Equal(new[] { 3 }, hits);
             }
+        }
+
+        // caps at clearly different heights, every corner in turn the highest or the lowest: a wall at that corner is found
+        [Fact]
+        public void Walls_TheRangeHoldsEveryCornerOfEveryCap()
+        {
+            for (int c = 0; c < 2; ++c)
+                for (int j = 0; j < 3; ++j)
+                    foreach (int side in new[] { 1, -1 }) {
+                        var caps = new[] { new Triangle3d(new Vector3d(0, 0, 0), new Vector3d(4, 0, 0), new Vector3d(0, 4, 0)), new Triangle3d(new Vector3d(9, 0, 0), new Vector3d(13, 0, 0), new Vector3d(9, 4, 0)) };
+                        caps[c][j] += 5 * side * Vector3d.AxisZ;
+                        Vector3d tip = caps[c][j];
+                        var walls = new ExactMeshCapCheck.Walls(Matrix3d.Identity, caps);
+                        walls.Add(6, tip, tip + new Vector3d(1, 0, side), tip + new Vector3d(0, 1, side));
+                        var hits = new List<int>();
+                        walls.Near(caps[c].V0, caps[c].V1, caps[c].V2, hits);
+                        Assert.Equal(new[] { 6 }, hits);
+                    }
         }
 
         // corners known only by wide boxes (whole numbers, so that the points are exact): the box holds every point in the range of heights of every triangle with

@@ -698,7 +698,7 @@ namespace g3
 
 		// (tests) has_bad_cap compares all pairs with overlapping boxes; the pairs of a cap triangle and a wall that it compared otherwise, or -1
 		internal bool CapCheckAllPairs;
-		internal int CapWallPairs = -1;
+		internal long CapWallPairs = -1;
 
 		// a cap triangle below the degenerate area, one that lies on another cap triangle, or one that another triangle of the mesh crosses. Two caps can be
 		// a rounding apart, so they are compared as they lie in the plane (projected); a crossing wall is possible only where a part of the mesh
@@ -741,8 +741,11 @@ namespace g3
 			}
 			// (nearly always: then only the pairs of a cap and another triangle are left. The joins below are quadratic in the corners of straight sides)
 			CapWallPairs = -1;
-			if (!CapCheckAllPairs && caps_are_apart(cap, normal, axisX, axisY, first))
-				return any_wall_crossing(cap, new Matrix3d(axisX, axisY, normal, true), Reaches, rounding, out touches);
+			if (!CapCheckAllPairs && caps_are_apart(cap, normal, axisX, axisY, first)) {
+				bool? crossing = any_wall_crossing(cap, new Matrix3d(axisX, axisY, normal, true), Reaches, rounding, out touches);
+				if (crossing != null)
+					return crossing.Value;
+			}
 
 			DMesh3 near = new DMesh3(), flat = new DMesh3();
 			Dictionary<int, int> nearVertex = new Dictionary<int, int>(), flatVertex = new Dictionary<int, int>();
@@ -795,8 +798,9 @@ namespace g3
 			return ExactMeshCapCheck.CoversOnce(triangles, projected);
 		}
 
-		// any_crossing for the pairs of a cap triangle and another one (of those that reach the caps)
-		bool any_wall_crossing(HashSet<int> cap, Matrix3d frame, Func<Index3i, bool> reaches, double rounding, out bool touches)
+		// any_crossing for the pairs of a cap triangle and another one (of those that reach the caps), or null if there are too many to compare
+		// (ExactMeshCapCheck.Limit)
+		bool? any_wall_crossing(HashSet<int> cap, Matrix3d frame, Func<Index3i, bool> reaches, double rounding, out bool touches)
 		{
 			touches = false;
 			var walls = new ExactMeshCapCheck.Walls(frame, cap.Select(triangle));
@@ -814,6 +818,10 @@ namespace g3
 				hits.Clear();
 				walls.Near(t.V0, t.V1, t.V2, hits);
 				CapWallPairs += hits.Count;
+				if (CapWallPairs > ExactMeshCapCheck.Limit(cap.Count)) {
+					CapWallPairs = -1;
+					return null;
+				}
 				foreach (int hit in hits) {
 					Triangle3d wall = triangle(hit);
 					if (!Remesher.pair_intersects(Mesh.GetTriangle(tid), ref t, Mesh.GetTriangle(hit), ref wall))
