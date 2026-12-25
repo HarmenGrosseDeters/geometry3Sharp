@@ -71,8 +71,8 @@ namespace geometry3Sharp.Tests
         static void Near(double expected, double actual) => Assert.InRange(actual, expected * (1 - 1e-6) - 1e-12, expected * (1 + 1e-6) + 1e-12);
 
         [Theory]
-        [InlineData(2.0, true)]        // at most 4 of 72
-        [InlineData(0.8, false)]       // at most 0.256
+        [InlineData(2.0, true)]        // at most 2.3 of 72
+        [InlineData(0.8, false)]       // at most 0.26 of 72
         public void ASheetThatTheRepairLeavesOut_IsReported_AndRefusedWhereItCouldEncloseMoreThanTheLimit(double size, bool marked)
         {
             foreach (Similarity s in Similarity.All()) {
@@ -87,7 +87,9 @@ namespace geometry3Sharp.Tests
                 double area = 4 * size * size;
                 Near(area * s.Scale * s.Scale, part.Area);
                 Near(area / (96 - 1.0 / 32 + area), part.AreaShare);
-                Assert.InRange(p.Report.LeftOutVolumeShare, 0.999 * size * size * size / 2 / 72, 1.001 * size * size * size / 2 / 72);
+                // (its hull, or its area times its distance from the edge of the block)
+                double most = Math.Min(size * size * size / 2, area * 0.1 * Math.Sqrt(2)) / 72;
+                Assert.InRange(p.Report.LeftOutVolumeShare, 0.999 * most, 1.001 * most);
                 Assert.True(marked == p.Report.RepairVolumeNotConfirmed, s.Name + p.Report.RepairLostParts + p.Report.RepairResultError + " " + p.Report.RepairedInputs[0].OpenPartsLost + Text(p));
                 Assert.False(p.Report.ClosedOpeningNotConfirmed);
 
@@ -163,6 +165,18 @@ namespace geometry3Sharp.Tests
             var q = new SolidBooleanPipeline(Block(), BothSides(Only(Box(-1, -1, 2, 5, 5, 3), n => n.z > 0.5)), Ops.Difference) { InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet } };
             q.Compute();
             Assert.Empty(q.Report.LeftOutParts);
+        }
+
+        // a second skin 0.001 above three faces of the block: its hull is half of the block, but with the block it can enclose no more than 48 * 0.001 (and its other side, stored too)
+        [Fact]
+        public void ALayerOnTheSurface_CountsByItsDistance()
+        {
+            DMesh3 skin = BothSides(Only(Box(-0.001, -0.001, -0.001, 4.001, 4.001, 4.001), n => n.x + n.y + n.z > 0.5));
+            var p = new SolidBooleanPipeline(Join(Block(), skin), Box(9, 0, 0, 13, 4, 4), Ops.Union);
+            Assert.True(p.Compute(), Text(p));
+            Assert.Equal(12, Assert.Single(p.Report.LeftOutParts).Triangles);
+            Assert.InRange(p.Report.LeftOutVolumeShare, 2 * 48 * 0.001 / 128, 2 * 48.1 * 0.00174 / 128);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
         }
 
         [Fact]
