@@ -127,15 +127,38 @@ namespace g3
             borderTris.SelectVertexOneRings(loopVerts);
             borderTris.ExpandToOneRingNeighbours(RemeshBorderRings);
 
-            RegionRemesher remesh = new RegionRemesher(Mesh, borderTris.ToArray()) { MinTriangleQuality = 0 };
-            remesh.Region.MapVerticesToSubmesh(loopVerts);
-
             double target_len = TargetEdgeLength;
             if (target_len <= 0) {
                 double mine, maxe, avge;
                 MeshQueries.EdgeLengthStatsFromEdges(Mesh, loopEdges, out mine, out maxe, out avge);
                 target_len = avge;
             }
+
+            // Sharp edges keep their place. Where that folds triangles or leaves some without area (on a rough surface, whose
+            // bumps count as sharp edges, or where the curve runs close beside an edge), the border is remeshed without it.
+            int[] region = borderTris.ToArray();
+            RegionRemesher remesh = remesh_border(region, loopVerts, curve, target_len, true);
+            int bad = count_bad_triangles(remesh.Region.SubMesh);
+            if (bad > 0) {
+                RegionRemesher free = remesh_border(region, loopVerts, curve, target_len, false);
+                if (count_bad_triangles(free.Region.SubMesh) < bad)
+                    remesh = free;
+            }
+
+            remesh.BackPropropagate();
+
+            // [TODO] output loop somehow...use MeshConstraints.FindConstrainedEdgesBySetID(3)...
+
+            return true;
+
+        } // Trim()
+
+        // Remesh these triangles, in a copy, so that the loop comes to lie on the curve
+        RegionRemesher remesh_border(int[] region, int[] loopVerts, DCurve3 curve, double target_len, bool keepSharpEdges)
+        {
+            RegionRemesher remesh = new RegionRemesher(Mesh, region) { MinTriangleQuality = 0 };
+            loopVerts = (int[])loopVerts.Clone();
+            remesh.Region.MapVerticesToSubmesh(loopVerts);
 
             MeshProjectionTarget meshTarget = new MeshProjectionTarget(Spatial.Mesh, Spatial);
             remesh.SetProjectionTarget(meshTarget);
@@ -147,10 +170,12 @@ namespace g3
             DCurveProjectionTarget curveTarget = new DCurveProjectionTarget(curve);
             SequentialProjectionTarget multiTarget = new SequentialProjectionTarget(curveTarget, meshTarget);
 
-            // Sharp edges and corners of the surface in the remeshed region keep their place, and so do the edges to the rest
-            // of the mesh and open borders. Only the new border moves (constrained last: it overrides the others).
-            // (With the usual 30 degrees, the bumps of a rough surface count as sharp edges, and triangles between them fold.)
-            MeshConstraintUtil.PreserveBoundaryAndFeatures(remesh, 75);
+            // The edges to the rest of the mesh and open borders keep their place too. Only the new border moves (constrained
+            // last: it overrides the others).
+            if (keepSharpEdges)
+                MeshConstraintUtil.PreserveBoundaryAndFeatures(remesh);
+            else
+                remesh.SetExternalConstraints(new MeshConstraints());
             MeshConstraintUtil.FixSubmeshBoundaryEdges(remesh.Constraints, remesh.Region);
             foreach (int eid in remesh.Region.BaseBoundaryE) {
                 Index2i ev = remesh.Region.MapVerticesToSubmesh(Mesh.GetEdgeV(eid));
@@ -163,14 +188,23 @@ namespace g3
             for (int i = 0; i < RemeshRounds; ++i) {
                 remesh.BasicRemeshPass();
             }
+            return remesh;
+        }
 
-            remesh.BackPropropagate();
-
-            // [TODO] output loop somehow...use MeshConstraints.FindConstrainedEdgesBySetID(set_id)...
-
-            return true;
-
-        } // Trim()
+        // the triangles that are turned against the input surface, or (nearly) without area
+        int count_bad_triangles(DMesh3 mesh)
+        {
+            int count = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                Vector3d normal = (b - a).Cross(c - a);
+                double quality = 2 * Math.Sqrt(3) * normal.Length / (a.DistanceSquared(b) + b.DistanceSquared(c) + c.DistanceSquared(a));   // 1: equilateral
+                if (!(quality > 0.05) || normal.Dot(Spatial.Mesh.GetTriNormal(Spatial.FindNearestTriangle((a + b + c) / 3))) < 0)
+                    ++count;
+            }
+            return count;
+        }
 
         /// <summary>
         /// Extend the selection (the triangles to remove) until the rest of the mesh borders on it in one simple loop: islands
