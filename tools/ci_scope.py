@@ -184,7 +184,7 @@ READER_FUZZ_PATHS = ("tools/ReaderFuzzPilot/",)
 MESH_FUZZ_PATHS = ("tools/MeshFuzzPilot/",)
 CLIPPER2_PATHS = ("addons/geometry3Sharp.Clipper2/", "tests/geometry3Sharp.Clipper2.Tests/")
 # the 2D mesher: the sources the acceptance gates of benchmarks/Meshing2Benchmark (`ci`) test, and that benchmark
-MESHER2D_PATHS = ("benchmarks/Meshing2Benchmark/", "comp_geom/ConstrainedDelaunayMesh2.cs", "comp_geom/ConstrainedMesh2",
+MESHER2D_PATHS = ("benchmarks/Meshing2Benchmark/", "comp_geom/ConstrainedDelaunayMesh2.", "comp_geom/ConstrainedMesh2",
                   "comp_geom/DelaunayKernel2", "comp_geom/DelaunayMesh2.cs", "comp_geom/QualityMesh2", "comp_geom/TriangulationMesh2.cs",
                   "math/Exact", "math/AdaptivePredicates.cs")   # (the exact predicates the mesher decides with)
 
