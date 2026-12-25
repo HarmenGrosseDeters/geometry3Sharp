@@ -1,9 +1,9 @@
-// The allow list of the determinism proof scope, stages 0 and 1: the exact kernel and the exact building blocks (docs/design/DETERMINISM_PROOF.md
+// The allow list of the determinism proof scope, stages 0 and 1: the exact kernel and the exact building blocks (docs/internal/design/DETERMINISM_PROOF.md
 // sections 6.1 and 5.4, issue 859). Read by the analyzers G3D0001-9 (tools/analyzers/G3ExactCodeAnalyzers/DeterminismAnalyzers.cs) for the files
 // that .editorconfig names. Every member of another assembly that the kernel uses is listed with the reason why its result
 // is specified on every runtime (assumptions T1 to T3 of the note, section 4.1); the build fails on an unlisted member and
 // on an entry the kernel no longer uses (G3D0009), so the list is exactly the kernel's external surface.
-// Every change of this file also changes the generated ledger line in docs/design/DETERMINISM_PROOF.md section 5.4
+// Every change of this file also changes the generated ledger line in docs/internal/design/DETERMINISM_PROOF.md section 5.4
 // (DeterminismScopeAnalyzerTests.DesignNote_StatesTheGeneratedLedger prints the line to paste).
 //
 //   <doc id> ; [tags] reason                    tags: [NET] used only on one side of an #if NET block;
@@ -460,7 +460,7 @@ F:g3.gParallel.CallerFirstLoop.Errors ; [body:2beab7fc9e4c4541] the failures of 
 F:g3.gParallel.CallerFirstLoop.Idle ; [body:7eb0d19b60bead63] the event the caller waits on while helpers are active (spins before it blocks; never disposed, so a late Set is harmless): scheduling, no value
 
 // ---- stage 1: sites, constructs, casts and conditional compilation of the exact building blocks ----
-// site lines of [form] entries: 'P<n> [tests] why' (the argument form of docs/design/DETERMINISM_PROOF.md 4.3 and the tests that attack it)
+// site lines of [form] entries: 'P<n> [tests] why' (the argument form of docs/internal/design/DETERMINISM_PROOF.md 4.3 and the tests that attack it)
 site M:System.ThreadStaticAttribute.#ctor @ F:g3.TriangleBoxTree.ParallelBuildsOnThisThread ; a counter for tests (parallel builds started on this thread); nothing reads it for a result
 site M:System.ThreadStaticAttribute.#ctor @ F:g3.TriangleBoxTree.queryDepth ; the nesting depth of Query(box, Action) on this thread, restored in finally: indexes the pool above (R14)
 site M:System.ThreadStaticAttribute.#ctor @ F:g3.TriangleBoxTree.queryLists ; per-thread pool of result lists of Query(box, Action), one per nesting depth: each list is cleared before it is filled (R14); a list that grew large is dropped (List.Capacity decides that, performance only)
@@ -1062,7 +1062,7 @@ site M:System.Collections.Generic.List`1.Sort @ M:g3.ExactRestrictedVoronoi.Upda
 site M:System.Collections.Generic.List`1.Sort @ M:g3.RestrictedDelaunayRefinement.Compute(g3.DMesh3) ; P3 [RestrictedDelaunayRefinementTests.RepeatedRuns_BitIdentical, RestrictedDelaunayRefinementTests.IncrementalCells_EqualAFullRecompute] sorts the ids of the changed sites (ints, each once: TakeDirtySites lists each once): the sorted list is unique
 site M:System.Collections.Generic.List`1.Sort @ M:g3.RestrictedDelaunayRefinement.build_output ; P3 [RestrictedDelaunayRefinementTests.RepeatedRuns_BitIdentical, RestrictedDelaunayRefinementTests.IncrementalCells_EqualAFullRecompute] sorts the triple keys (longs, each once: triOf drops repeats) and the site ids (ints, each once: map drops repeats): the sorted lists are unique, so the output's vertex and triangle order is a function of the restricted facets
 
-// ---- exact multi-material partition (mesh_ops/ExactMeshPartition.cs, docs/design/EXACT_MESH_PARTITION.md 4): NTMesh3 output complex,
+// ---- exact multi-material partition (mesh_ops/ExactMeshPartition.cs, docs/internal/design/EXACT_MESH_PARTITION.md 4): NTMesh3 output complex,
 // MeshRoundingRepair.FixedHard for Stage 1 per-sheet rounding, caller MaterialOf delegate, cancellation, and canonical total-order sorts ----
 M:g3.NTMesh3.#ctor(System.Boolean,System.Boolean,System.Boolean) ; [assumed] allocates an empty non-manifold triangle mesh (DVector / RefCountVector / SmallListSet storage, as DMesh3): no arithmetic, no parallel loop, no state outside the new mesh
 M:g3.NTMesh3.EnableTriangleGroups(System.Int32) ; [assumed] allocates the per-triangle group array filled with the given integer default (DVector storage, as DMesh3): no arithmetic, a function of the mesh

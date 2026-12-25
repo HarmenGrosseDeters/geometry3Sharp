@@ -15,7 +15,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The closed world of the determinism proof scope, stages 0 and 1 (docs/design/DETERMINISM_PROOF.md, issue 859): the rules
+    /// The closed world of the determinism proof scope, stages 0 and 1 (docs/internal/design/DETERMINISM_PROOF.md, issue 859): the rules
     /// G3D0001-9 of tools/analyzers/G3ExactCodeAnalyzers/DeterminismAnalyzers.cs on small sources, the allow list
     /// DeterministicApis.txt (well formed, every member and test it names exists), the scope in .editorconfig (exactly the
     /// kernel and the stage 1 files) and the ledger of the design note, which is generated from the list.
@@ -947,9 +947,9 @@ namespace geometry3Sharp.Tests
         public void DesignNote_StatesTheGeneratedLedger()
         {
             string root = ExactCodeAnalyzerTests.RepoRoot();
-            string doc = File.ReadAllText(Path.Combine(root, "docs", "design", "DETERMINISM_PROOF.md")).Replace("\r\n", "\n");
+            string doc = File.ReadAllText(Path.Combine(root, "docs", "internal", "design", "DETERMINISM_PROOF.md")).Replace("\r\n", "\n");
             string ledger = Ledger(DeterministicApiList.Parse(ListText()));
-            Assert.True(doc.Contains(ledger), "docs/design/DETERMINISM_PROOF.md section 5.4 must contain: " + ledger);
+            Assert.True(doc.Contains(ledger), "docs/internal/design/DETERMINISM_PROOF.md section 5.4 must contain: " + ledger);
         }
     }
 }

@@ -110,7 +110,7 @@ namespace g3
     ///
     /// Performance of open inputs: an open mesh's generalized winding number is evaluated at every output piece (one
     /// fast-winding query per piece and open mesh), not once per patch as the exact winding numbers of closed meshes;
-    /// on the open Thingi10K cohort of docs/design/LEVY_CLASSIFICATION.md (21 models, 63 operations) that costs 4.3
+    /// on the open Thingi10K cohort of docs/internal/design/LEVY_CLASSIFICATION.md (21 models, 63 operations) that costs 4.3
     /// times the total time of the per-patch evaluation (classification 18 times; up to 10 times on single
     /// operations, about 100 s). Closed inputs are not affected.
     /// Orientation (Refuse, AreaMajority, ByNesting) and CountInsideOutCells apply to the solid inputs only: a sheet is used as given, never reoriented, never oriented by
@@ -555,7 +555,7 @@ namespace g3
         /// <summary>
         /// SafeRounding's tolerance far from the origin (MeshRoundingRepair.UlpFactor, AbsoluteTolerance): beyond
         /// RoundingMaxDisplacement of the diagonal, up to this many units in the last place of the largest coordinate, or this absolute
-        /// distance (docs/design/SAFE_ROUNDING.md section 5)
+        /// distance (docs/internal/design/SAFE_ROUNDING.md section 5)
         /// </summary>
         public double RoundingUlpFactor = 256, RoundingAbsoluteTolerance = 0;
         /// <summary>
@@ -749,7 +749,7 @@ namespace g3
         // winding numbers were wrong (the reference check of #675: 117959 1818 pieces, 122796 43); its cost grows with the
         // boundary segments times the boundary sums, so a soup (every edge a boundary edge) of 75k triangles took 183 s
         // against 2.0 s with fast winding numbers (docs/OPERATIONS.md). The hierarchical boundary sum (lever 1,
-        // docs/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md) may lift it. Formerly 1000; for tests
+        // docs/internal/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md) may lift it. Formerly 1000; for tests
         internal int AntipodalMaxBoundarySegments = 20000;
         // and only open meshes with fewer input triangles than this (the exact ray's cost grows with the mesh, the fast
         // winding number's about with its logarithm). No limit by default (option A, as above; the boundary cap bounds the
@@ -799,7 +799,7 @@ namespace g3
         /// </summary>
         internal bool TracedOpenWinding = true;
         /// <summary>
-        /// T5 (docs/design/EXACT_BOOLEAN_T5_CROSS_CARRY.md): L2's tracing over clusters of edge-adjacent input triangles of
+        /// T5 (docs/internal/design/EXACT_BOOLEAN_T5_CROSS_CARRY.md): L2's tracing over clusters of edge-adjacent input triangles of
         /// one mesh, the crossing count also carried between pieces of different input triangles (off: within each input
         /// triangle, for A/B tests)
         /// </summary>
@@ -831,7 +831,7 @@ namespace g3
         internal int TraceClusterPieces = 1 << 10;
         /// <summary> T5: a step across an edge only into a block of at most this many pieces (larger ones: their own reference) </summary>
         internal int TraceCrossMaxPieces = 4;
-        // lever 1 (docs/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md): the Antipodal boundary sum over a tree of the boundary
+        // lever 1 (docs/internal/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md): the Antipodal boundary sum over a tree of the boundary
         // chains, far clusters by their chord and dipole, used only where its certified interval decides the threshold of
         // the full sum (the same result, bit for bit); its opening angle, and the smallest boundary that gets a tree; for tests
         internal bool AntipodalHierarchical = true;
@@ -894,7 +894,7 @@ namespace g3
         internal bool FixedWidthPoints = true;
         // for tests: the triangulation's local filter (ExactMeshArrangement.LocalFilters; the same results without it)
         internal bool LocalTriangulationFilters = true;
-        // 4A-1 (docs/design/EXACT_MESH_PARTITION.md §2): patch-level cell-graph DFS activation thresholds and diagnostics.
+        // 4A-1 (docs/internal/design/EXACT_MESH_PARTITION.md §2): patch-level cell-graph DFS activation thresholds and diagnostics.
         // Defaults to >= 2 closed meshes and >= 64 patches (binary < 64 patches stays on per-patch, #1047); tests can lower
         // both to exercise N >= 1 or set CellGraphMinMeshes = int.MaxValue to force per-patch ray casting.
         internal int CellGraphMinMeshes = 2;
@@ -1079,7 +1079,7 @@ namespace g3
         ExactMeshArrangement arr;
 
         /// <summary>
-        /// #1630, stage 2 of docs/design/COPLANAR_REGION_CLIPPING.md (internal, off by default): region clipping. A flat edge of a region (a set of triangles
+        /// #1630, stage 2 of docs/internal/design/COPLANAR_REGION_CLIPPING.md (internal, off by default): region clipping. A flat edge of a region (a set of triangles
         /// of one mesh in one exact plane joined through edges that traverse in opposite directions) does not cut the coplanar triangles of the other
         /// meshes. A piece is output from the stack's first triangle as before: the members of a stack are triangles of other meshes, so the region of the lowest rank is that of the lowest mesh.
         /// The result is the same surface; the triangulation of coplanar clusters differs. The stack walk is not used with it.
@@ -1123,7 +1123,7 @@ namespace g3
         }
 
         /// <summary>
-        /// ExactMeshArrangement.CoverMesh (docs/design/MITERED_COVERED_CUT_LINES.md): closed polyhedra strictly inside which no point is on the result's boundary; the caller
+        /// ExactMeshArrangement.CoverMesh (docs/internal/design/MITERED_COVERED_CUT_LINES.md): closed polyhedra strictly inside which no point is on the result's boundary; the caller
         /// guarantees it (each is part of the operands, and no operand has a negative winding number there). Null (default), or an input that is not closed: the arrangement is complete.
         /// </summary>
         internal DMesh3 CoverMesh;

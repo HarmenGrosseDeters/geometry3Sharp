@@ -3530,7 +3530,7 @@ namespace LigniteDesktop
         }
 
         /// <summary>
-        /// Dump plan layout rule (docs/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md section 9.2, amendment): a dump bench is laid only over the stretch its
+        /// Dump plan layout rule (docs/internal/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md section 9.2, amendment): a dump bench is laid only over the stretch its
         /// spreader can travel by its own step test (<see cref="SpreaderAgent.TraversableRange"/>), so a spreader can never be laid where it cannot move
         /// along its belt. Off: the old layout (the belt line level, the crawler line 45 m beside it on whatever ground is there).
         /// </summary>

@@ -376,7 +376,7 @@ namespace g3cli
         {
             var c = new Command() {
                 Name = "passage_wrap",
-                Description = "Clearance-certified alpha wrap (PassageWrap, docs/design/PASSAGE_WRAP.md): chooses the coarsest alpha " +
+                Description = "Clearance-certified alpha wrap (PassageWrap, docs/internal/design/PASSAGE_WRAP.md): chooses the coarsest alpha " +
                     "that keeps every test pin (polyline axis and radius) open outside the wrap, wraps once, optionally simplifies, " +
                     "and certifies every pin a posteriori (certified clearance interval and outside winding number). Fails without writing " +
                     "output on pin_blocked_by_input, budget_exceeded, wrap_failed, or passage_not_kept (never claims an uncertified pass).",

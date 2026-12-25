@@ -12,9 +12,9 @@ namespace geometry3Sharp.Tests
     /// A dense patch of tiny, well-shaped triangles (Exact Boolean 2.0 item L3, Thingi10K 119829/119830). Those
     /// models carry about 13.4k such triangles each: shortest/longest edge about 0.15, longest edge about 3.3e-6 of the
     /// diagonal. Their area is just under DegenerateArea times the result's squared diagonal, so SafeRounding contracts
-    /// them, as decided (D', docs/design/SAFE_ROUNDING.md section 1). Under the apex rule (before Boolean 2.1) the drift
+    /// them, as decided (D', docs/internal/design/SAFE_ROUNDING.md section 1). Under the apex rule (before Boolean 2.1) the drift
     /// accumulated in the patch and the last few contractions needed slightly more than the bound, so the result was
-    /// valid but not clean; the reference rule (docs/design/SAFE_ROUNDING_D1_DRIFT.md) measures the displacement from the
+    /// valid but not clean; the reference rule (docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md) measures the displacement from the
     /// triangles' reference corners, and the union is clean with a drift of a fraction of the bound.
     /// The patch is built procedurally: a unit sphere, refined around one point by longest-edge splits (new vertices
     /// on the sphere), with B rotated and translated as in the BooleanComparison harness. The patch lies outside B, so

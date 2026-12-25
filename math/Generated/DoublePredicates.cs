@@ -9,7 +9,7 @@ namespace g3
 {
     /// <summary>
     /// Exact sign predicates on double coordinates of any exponent, generated from their formulas by
-    /// tools/PredicateCompiler (the monomial pass; docs/design/EXACT_FALLBACK_MONOMIALS.md). Every finite double is
+    /// tools/PredicateCompiler (the monomial pass; docs/internal/design/EXACT_FALLBACK_MONOMIALS.md). Every finite double is
     /// m 2^e with an integer |m| below 2^53. The predicate is a sum of signed monomials, each a product of d
     /// mantissas (below 2^(53 d): d limbs) times 2^(the sum of its exponents). The positive and the negative monomials
     /// are added, shifted to their exponent, into two magnitude accumulators on the stack, and the sign is the
