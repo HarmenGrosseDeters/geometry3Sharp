@@ -50,7 +50,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/dispatch_guard.py
 
-  # 10 models as pilot; the other 90 in four jobs, only if the canaries are right and no route result is wrong
+  # 5 models as pilot; the other 95 in four jobs, only if the canaries are right and no route result is wrong
   first:
     needs: guard
     runs-on: ubuntu-latest
@@ -78,7 +78,7 @@ jobs:
           ids=$(python3 -I - "$PART" <<'PY'
           import sys
           a = open('benchmarks/TetRouteTrial/ids.txt').read().split(); p = sys.argv[1]
-          print(','.join(a[:10] if p == 'pilot' else a[10 + int(p)::4]))
+          print(','.join(a[:5] if p == 'pilot' else a[5 + int(p)::4]))
           PY
           )
           "$RUNNER_TEMP/venv/bin/python" $B/run.py --out "$RUNNER_TEMP/run" --base "$RUNNER_TEMP/base" --ids "$ids"
@@ -121,7 +121,7 @@ jobs:
           ids=$(python3 -I - "$PART" <<'PY'
           import sys
           a = open('benchmarks/TetRouteTrial/ids.txt').read().split(); p = sys.argv[1]
-          print(','.join(a[:10] if p == 'pilot' else a[10 + int(p)::4]))
+          print(','.join(a[:5] if p == 'pilot' else a[5 + int(p)::4]))
           PY
           )
           "$RUNNER_TEMP/venv/bin/python" $B/run.py --out "$RUNNER_TEMP/run" --base "$RUNNER_TEMP/base" --ids "$ids"
