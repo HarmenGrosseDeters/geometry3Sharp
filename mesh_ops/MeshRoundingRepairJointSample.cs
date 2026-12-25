@@ -20,7 +20,7 @@ namespace g3
         public long OpenEdgeMaxPairTests = 12500000;
         // more defects than this are not tried (a tangle: none of the known ones with more than 97 was ever cured), and the proposals per defect, in rounds over all of them
         internal const int OpenEdgeMaxDefects = 1000;
-        static readonly int[] OpenEdgeRounds = { 512, 8192, 65536 };
+        static readonly int[] OpenEdgeRounds = { 512 };
         internal int JointSampleLastTry = -1;
         // whether the stage runs where degenerate triangles are left but no crossing and no contact. ExactMeshBoolean sets it to false with
         // RoundingRetryOrders: its other edit orders answer that case, and a call that they answer keeps its result
@@ -512,6 +512,8 @@ namespace g3
                             if (any == false)
                                 any = sample_defect(sample_corners(e.Tris), crossed, badSet, from, to);
                 }
+                if (samplePoints && any == false && walk_stage(pairs, bad, crossedEdges))
+                    any = true;
                 if (any) {
                     pairs = intersecting_pairs();
                     bad = degenerate_triangles();
