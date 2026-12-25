@@ -43,6 +43,38 @@ namespace gs
 
         bool apply_or_complete()
         {
+            if (RefuseOpenSurfaces == false)
+                return apply_or_complete_unrefused();
+            if (refuse_surface_input())
+                return false;
+            // (a wrap of the file as given is thickened surface, not the solid of the file; and the refusal below needs the marks)
+            InputWraps wrapInput = WrapInput;
+            bool markLostSurface = MarkLostSurface;
+            WrapInput = InputWraps.None;
+            MarkLostSurface = true;
+            DMesh3 given = copy_to_read();
+            try {
+                bool ok = apply_or_complete_unrefused();
+                if (ok == false)
+                    return false;
+                // (measured after the grid step and the wrap only: the exact step can close a bent sheet into a thin fin, too)
+                if (double.IsNaN(ThickenedSurfaceShare) && ResultPath != ResultPaths.PassThrough)
+                    mark_thickened_surface(given);
+                // (a cancel leaves the marks unmeasured: no success without them)
+                if (CancelF())
+                    return false;
+                if ((ResultLosses & (Losses.OpenSurface | Losses.ThickenedSurface)) == 0 && has_part_without_thickness(Mesh) == false)
+                    return true;
+                ResultReason = OpenSurfaceLost;
+                return false;
+            } finally {
+                WrapInput = wrapInput;
+                MarkLostSurface = markLostSurface;
+            }
+        }
+
+        bool apply_or_complete_unrefused()
+        {
             guardParts = null;
             farPartInput = null;
             secondRefused = null;
