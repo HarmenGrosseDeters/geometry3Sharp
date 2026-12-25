@@ -67,6 +67,11 @@ namespace gs
         public bool ComputeRemoved = true;
         /// <summary> if Mesh has no triangle groups, give them to the halves: 1 (CutGroupID) on the cut faces, 0 elsewhere (default false: the halves have none either). No effect on a mesh with groups </summary>
         public bool TagCutFaces = false;
+        /// <summary>
+        /// solid parts that Mesh stores with both sides of every triangle (files made for renderers have them, #3729) cancel to nothing in the winding number. true (default): the cut uses a copy
+        /// with the side that faces out of each such part, as SolidBooleanPipeline.DoubledPartsMode does. false: Mesh as given
+        /// </summary>
+        public bool ReadOneSide = true;
 
         // Outputs
         /// <summary> the half on the side the normal points away from (compact, may be empty), or null </summary>
@@ -87,6 +92,8 @@ namespace gs
         public bool CutFacesMatch { get; private set; }
         /// <summary> the triangle group of the cut faces in both halves, if Mesh has triangle groups or TagCutFaces is set (else -1, and the cut faces are not marked): one that Mesh does not use. The other triangles keep theirs </summary>
         public int CutGroupID { get; private set; }
+        /// <summary> the parts of Mesh that are stored with both sides, or null if there are none. With UnclearSides look at the halves: a solid may be missing in them; with NestedParts a hollow space may be filled </summary>
+        public SolidBooleanDoubledInput DoubledInput { get; private set; }
         /// <summary> the outcome </summary>
         public CutStatus Status { get; private set; }
         /// <summary> why it failed, or "" </summary>
@@ -120,10 +127,13 @@ namespace gs
                 throw new ArgumentException("origins and normals must have the same length", nameof(normals));
             var cuts = new SolidPlaneCut[origins.Count];
             var errors = new Exception[cuts.Length];
+            // (what the mesh stores with both sides is the same for every plane)
+            var read = new Lazy<DoubledPartsReading>(() => new DoubledPartsReading(mesh, true));
             Action<int> one = (i) => {
                 try {
-                    cuts[i] = new SolidPlaneCut(mesh, origins[i], normals[i]) { ComputeRemoved = computeRemoved };
+                    cuts[i] = new SolidPlaneCut(mesh, origins[i], normals[i]) { ComputeRemoved = computeRemoved, reading = read };
                     cuts[i].Compute();
+                    cuts[i].reading = null;
                     cuts[i].merged = null;      // (kept by a failed cut: not once per plane)
                 } catch (Exception e) {
                     errors[i] = e;
@@ -158,16 +168,32 @@ namespace gs
             CutGroupID = -1;
             Status = CutStatus.NotComputed;
             Error = "";
+            DoubledInput = null;
             MergedProblem = "";
             origin = PlaneOrigin;
             merged = null;
             UsedVanishing = false;
         }
 
+        Lazy<DoubledPartsReading> reading;      // (CutEach: one for all planes)
+
         /// <summary> compute the halves; true for Status Success </summary>
         public bool Compute()
         {
             reset();
+            DMesh3 given = Mesh;
+            DoubledPartsReading read = reading != null ? reading.Value : new DoubledPartsReading(given, ReadOneSide);
+            DoubledInput = read.Doubled;
+            Mesh = read.Mesh;
+            try {
+                return compute();
+            } finally {
+                Mesh = given;
+            }
+        }
+
+        bool compute()
+        {
             if (Mesh == null)
                 return fail(CutStatus.InvalidInput, "no mesh");
             if (!PlaneOrigin.IsFinite || !PlaneNormal.IsFinite)
@@ -495,7 +521,8 @@ namespace gs
                 fail(CutStatus.Failed, "the size of the mesh is zero or too large for the exact cut");
                 return null;
             }
-            var op = new SolidBooleanPipeline(Mesh, box, ExactMeshBoolean.Operations.Intersection);
+            // (compute() has read Mesh already, and the checks below compare with it)
+            var op = new SolidBooleanPipeline(Mesh, box, ExactMeshBoolean.Operations.Intersection) { DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.Report };
             if (CutGroupID >= 0) {
                 op.PreserveTriangleGroups = true;
                 op.GroupOffsets = new int[] { 0, CutGroupID };

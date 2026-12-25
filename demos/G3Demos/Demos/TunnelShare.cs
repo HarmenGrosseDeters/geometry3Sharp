@@ -7,7 +7,7 @@ using gs;
 namespace G3Demos.Demos
 {
     /// <summary>
-    /// Replay and share of a dig sequence (docs/design/TUNNEL_DIGGER_GAME.md section 4j): the share code "seed-digs" is the whole sequence, because every step is
+    /// Replay and share of a dig sequence (docs/internal/design/TUNNEL_DIGGER_GAME.md section 4j): the share code "seed-digs" is the whole sequence, because every step is
     /// deterministic (a small integer generator picks the brush, the position on the 1/16 grid and the axis; the digs are exact Booleans). The same code gives the same
     /// world bits in the browser and natively, which the hash of the world proves. The export joins the chunks by exact unions into one solid (watertight STL).
     /// </summary>

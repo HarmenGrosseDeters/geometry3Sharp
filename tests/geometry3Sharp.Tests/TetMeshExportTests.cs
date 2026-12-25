@@ -10,7 +10,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage P2 of docs/design/TET_MESHING.md: the writers of TetMeshWriter (Medit, Gmsh 4.1 and 2.2, VTK legacy), TetMeshMarkers and the
+    /// Stage P2 of docs/algorithms/TET_MESHING.md: the writers of TetMeshWriter (Medit, Gmsh 4.1 and 2.2, VTK legacy), TetMeshMarkers and the
     /// quality target check (P5(a)). The files are checked through a minimal parser written for the test, independent of the writers:
     /// counts, indices (1-based in Medit and Gmsh, 0-based in VTK), orientation of every tet, references.
     /// </summary>

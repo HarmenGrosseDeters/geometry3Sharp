@@ -57,8 +57,8 @@ namespace g3
             }
 
             public bool ScaleIsUniform {
-                // compare the two scale factors (data.V1 is the pivot of ScaleAroundPoint)
-                get { return Math.Abs(data.V0.x - data.V0.y) < MathUtil.Epsilonf; }
+                // compare the two scale factors (data.V1 is the pivot of ScaleAroundPoint); a mirror image (-s,s) is uniform too
+                get { return Math.Abs(Math.Abs(data.V0.x) - Math.Abs(data.V0.y)) < MathUtil.Epsilonf; }
             }
 
             public ITransform2 NestedITransform2 {
@@ -243,7 +243,8 @@ namespace g3
 
 
         /// <summary>
-        /// Apply transforms to scalar dimension
+        /// Apply transforms to scalar dimension, eg a length or radius. It keeps its sign: a negative scale (a mirror image or
+        /// a half turn) changes points and directions, not the size.
         /// </summary>
         public double TransformScalar(double s)
         {
@@ -261,12 +262,12 @@ namespace g3
 
                     case XFormType.Scale:
                         Util.gDevAssert(Operations[i].ScaleIsUniform);
-                        s *= Operations[i].Scale.x;
+                        s *= Math.Abs(Operations[i].Scale.x);
                         break;
 
                     case XFormType.ScaleAroundPoint:
                         Util.gDevAssert(Operations[i].ScaleIsUniform);
-                        s *= Operations[i].Scale.x;
+                        s *= Math.Abs(Operations[i].Scale.x);
                         break;
 
                     case XFormType.NestedITransform2:

@@ -544,7 +544,7 @@ namespace g3
         
 
         // a vertex count is a short (see DMesh3.vertex_refs_fit, #1684)
-        bool vertex_refs_fit(int vid, int add)
+        internal bool vertex_refs_fit(int vid, int add)
         {
             return vertices_refcount.rawRefCount(vid) + add <= short.MaxValue;
         }

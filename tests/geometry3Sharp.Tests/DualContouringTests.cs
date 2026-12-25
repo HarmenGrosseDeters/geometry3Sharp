@@ -181,7 +181,7 @@ namespace geometry3Sharp.Tests
             Assert.True(plain.Compute());
             Assert.True(plain.HiddenGapEdges > 0);
             // the gap is lost: its two sides merge into one solid (before the face vertices of
-            // docs/design/DC_INTERSECTION_FREE.md option B they also cut through each other)
+            // docs/internal/design/DC_INTERSECTION_FREE.md option B they also cut through each other)
             var plainComps = new MeshConnectedComponents(plain.Result);
             plainComps.FindConnectedT();
             Assert.Equal(1, plainComps.Count);

@@ -1,5 +1,5 @@
 #!/bin/bash
-# One shard of the P4(c) step 1 run on Thingi10K (docs/design/TET_CDT_DESIGN.md section 9; workflow .github/workflows/tet-cdt-step1.yml).
+# One shard of the P4(c) step 1 run on Thingi10K (docs/internal/design/TET_CDT_DESIGN.md section 9; workflow .github/workflows/tet-cdt-step1.yml).
 # Usage: run_step1_shard.sh <shard> <shards> <TetCdtReference dll> <mesh dir> <out csv> <timeout_s> <ids file> <max_verts> <split cap>
 # Same structure as the census shard script: ids with (line index % shards) == shard, one process at a time, meshes fetched at run time and deleted,
 # rows of failed meshes <id>,TIMEOUT / <id>,ERROR_rc<n> / <id>,MISSING_MESH / <id>,NOT_REACHED (time budget G3_STEP1_BUDGET_S, default 19800 s).

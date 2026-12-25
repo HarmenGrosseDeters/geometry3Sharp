@@ -187,7 +187,7 @@ namespace gs
         }
 
         /// <summary>
-        /// Compute the topology certificate of the contour (docs/design/CONTOURING_TOPOLOGY.md): for a clean input (closed,
+        /// Compute the topology certificate of the contour (docs/internal/design/CONTOURING_TOPOLOGY.md): for a clean input (closed,
         /// manifold, consistently oriented, no self-intersections and no triangle of zero area, after merging vertices with
         /// identical coordinates) and the adaptive dual contouring (Adaptive, Methods.DualContouring), exact tests per grid
         /// cell that the level set of the input's winding number (its components across which the winding number steps
@@ -240,7 +240,7 @@ namespace gs
         public bool StoppedOnSelfIntersections;
         /// <summary>
         /// true if the topology certificate (ComputeTopologyCertificate) proves that Result is ambient isotopic to the level
-        /// set of the input's winding number (Theorem 1 of docs/design/CONTOURING_TOPOLOGY.md): the contour is certified
+        /// set of the input's winding number (Theorem 1 of docs/internal/design/CONTOURING_TOPOLOGY.md): the contour is certified
         /// and Result is the contour itself (CleanupResult false and ReduceTolerance 0: the cleanup and the reduction are
         /// not covered by the proof). False if not computed.
         /// </summary>

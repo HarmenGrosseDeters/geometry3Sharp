@@ -8,7 +8,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Found by the site review of the determinism proof stage 2 (docs/design/DETERMINISM_PROOF.md 5.5): the Coplanar list of an input
+    /// Found by the site review of the determinism proof stage 2 (docs/internal/design/DETERMINISM_PROOF.md 5.5): the Coplanar list of an input
     /// triangle that touches coplanar triangles of the other mesh only at shared vertices or edges (PreDecideCoplanar: no point and no segment
     /// is added) was filled by the parallel pair loop and never sorted (prepare_triangle returns early for a triangle without points and
     /// segments), so its order followed the schedule; coplanar_stack turns it into the order of a floating-point sum
