@@ -628,4 +628,9 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `gSerialization.Restore` for `GeneralPolygon2d`, `PlanarSolid2d`, `DCurve3`, `ParametricCurveSequence2`, `PolyLine2d`, `Polygon2d`, and `List<int/float/double>` (#3926): replaces existing destination content instead of appending or retaining previous holes.
 - `gSerialization.Restore`, `SimpleStore.Restore`, and `TransformSequence.Restore` (#3926): reject negative and over-stream element counts via `read_count` instead of silently returning empty results.
 - `DMesh3.RebuildFromEdgeRefcounts` and `gSerialization.Restore(DMesh3)` (#3926): keep `MaxGroupID` at `0` for meshes without triangle groups (and empty grouped meshes) instead of incrementing it to `1`.
+- `OBJReader` and `PolyMeshIO.ReadOBJ` (#3926): normalize OBJ `g` group names to the words after `g` joined by a single space (matching trailing spaces/tabs, extra internal blanks, and names starting with `g`); comments after a group name remain part of the name.
+- `PolyMeshIO.ReadOBJ` (#3926): joins backslash line continuations (`v\`, `f\`) before splitting and reading the keyword, instead of dropping continued vertex/face lines.
+- `OBJWriter` and `StandardMeshWriter` via `MeshIOUtil.CheckFinite` (#3926): check separate `WriteMesh.UVs` layers for non-finite coordinates when writing OBJ, refusing with `IOCode.WriterError` before writing.
+- `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
+- `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
 
