@@ -206,6 +206,10 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Compute(), Text(p));
             Assert.Equal(2, p.Report.LeftOutParts.Count);
             Assert.InRange(p.Report.LeftOutVolumeShare, 0.0113, 0.0114);        // (2 sides of 2 x 2 x 1.001, 0.001 sqrt(2) away at the corner, of a result of 1)
+            // the box ends 0.0003 before the second layer, less than that one is away from the block: what it encloses with the block can reach the box
+            p.Inputs[1] = Box(-1, 3, 3, 2.0002, 5, 5);
+            Assert.True(p.Compute(), Text(p));
+            Assert.InRange(p.Report.LeftOutVolumeShare, 0.0113, 0.0114);
         }
 
         [Fact]
@@ -279,6 +283,26 @@ namespace geometry3Sharp.Tests
                     Assert.True(p.Report.LeftOutVolumeShare > 0);
                 }
             }
+        }
+
+        [Fact]
+        public void TheSolidOfAnInput_IsThatOfTheMeshAsGivenAndOfTheCopyInItsPlace()
+        {
+            AxisAlignedBox3d At(double x, double y, double z) => new AxisAlignedBox3d(new Vector3d(x, y, z), 1);
+            // a tub without its lid: only the copy shows that the box meets the solid where the lid belongs (its middle is just above)
+            DMesh3 closed = Box(0, 0, 0, 16, 16, 16), tub = Only(Box(0, 0, 0, 16, 16, 16), n => n.z < 0.5);
+            Assert.True(new SolidBooleanPipeline.Space(tub, null).IsOutside(At(8, 8, 16.9)));
+            Assert.False(new SolidBooleanPipeline.Space(tub, closed).IsOutside(At(8, 8, 16.9)));
+            Assert.True(new SolidBooleanPipeline.Space(tub, closed).IsOutside(At(8, 8, 17.1)));
+            Assert.False(new SolidBooleanPipeline.Space(null, closed).IsOutside(At(8, 8, 8)));
+            // a piece of two layers of which only one can meet the solid
+            var two = new SolidBooleanPipeline.CopyDifference.Reach { Box = new AxisAlignedBox3d(new Vector3d(15, 7, 7), new Vector3d(25, 9, 9)), Volume = 10, Layers = new List<SolidBooleanPipeline.CopyDifference.Reach> {
+                new SolidBooleanPipeline.CopyDifference.Reach { Box = At(16, 8, 8), Volume = 2 }, new SolidBooleanPipeline.CopyDifference.Reach { Box = At(24, 8, 8), Volume = 3 } } };
+            var reaches = new List<SolidBooleanPipeline.CopyDifference.Reach> { two };
+            var around = new AxisAlignedBox3d(Vector3d.Zero, 100);
+            Assert.Equal(5, SolidBooleanPipeline.CopyDifference.VolumeIn(reaches, around, new List<SolidBooleanPipeline.Space>()));
+            Assert.Equal(2, SolidBooleanPipeline.CopyDifference.VolumeIn(reaches, around, new List<SolidBooleanPipeline.Space> { new SolidBooleanPipeline.Space(closed, null) }));
+            Assert.Equal(0, SolidBooleanPipeline.CopyDifference.VolumeIn(reaches, around, new List<SolidBooleanPipeline.Space> { new SolidBooleanPipeline.Space(Box(50, 50, 50, 51, 51, 51), null) }));
         }
 
         // web pair 861: a sheet that is flat but for the last digits of a file with float coordinates, in the solid of the other input, and nothing else in common
