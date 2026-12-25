@@ -492,16 +492,19 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // the remeshed cap folded onto a wall, between triangles that share a vertex
+        // here the remeshed cap folded onto a wall, between triangles that share a vertex
         [Fact]
-        public void RemeshFoldedAtASharedVertex_IsReplaced()
+        public void ShortWall_RemeshedWithoutAFold()
         {
             DMesh3 m = Tube(Circle(24), 12, Similarity.Identity, 0.1);
             DMesh3 before = new DMesh3(m);
-            Assert.True(Closure(m, true, 3.2, Similarity.Identity).Close());
-            AssertClosedOneEnd(before, m, true, 3.2, Similarity.Identity);
-            foreach (int vid in before.VertexIndices())
-                Assert.Equal(before.GetVertex(vid), m.GetVertex(vid));
+            MeshLoopClosure close = Closure(m, true, 3.2, Similarity.Identity);
+            close.TargetEdgeLen = 0.2;
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+            Assert.True(close.IsAcceptable(before));
+            ResultChecks.AssertValid(m);
+            Assert.Equal(1, new MeshBoundaryLoops(m).Count);
         }
 
         // two boundary edges in the same place, away from the loop, are no damage

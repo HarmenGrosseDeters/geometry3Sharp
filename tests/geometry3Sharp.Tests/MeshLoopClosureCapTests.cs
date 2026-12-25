@@ -1,0 +1,232 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// MeshLoopClosure.Close: the cap lies in the plane and has the size of the opening, the wall gets the edge length, slanted
+    /// openings close, and triangle groups stay (#3930).
+    /// </summary>
+    public class MeshLoopClosureCapTests
+    {
+        const int Cap = 77;
+
+        // a tube up from the opening, whose vertices have these heights; group 0
+        static DMesh3 Tube(IList<Vector2d> section, Func<int, double> height, double top, int rows)
+        {
+            int n = section.Count;
+            var m = new DMesh3();
+            m.EnableTriangleGroups(0);
+            for (int y = 0; y <= rows; ++y)
+                for (int i = 0; i < n; ++i)
+                    m.AppendVertex(new Vector3d(section[i].x, height(i) + (top - height(i)) * y / rows, section[i].y));
+            for (int y = 0; y < rows; ++y)
+                for (int i = 0; i < n; ++i) {
+                    int a = y * n + i, b = y * n + (i + 1) % n;
+                    m.AppendTriangle(a, a + n, b, 0);
+                    m.AppendTriangle(b, a + n, b + n, 0);
+                }
+            return m;
+        }
+
+        static Vector2d[] Circle(int n) =>
+            Enumerable.Range(0, n).Select(i => new Vector2d(Math.Cos(2 * Math.PI * i / n), Math.Sin(2 * Math.PI * i / n))).ToArray();
+
+        static readonly Vector2d[] Square = { new Vector2d(0, 0), new Vector2d(2, 0), new Vector2d(2, 2), new Vector2d(0, 2) };
+
+        // 1 thick, 4 long
+        static Vector2d[] LShape(int perSide)
+        {
+            double[] xy = { 0, 0, 4, 0, 4, 1, 1, 1, 1, 4, 0, 4 };
+            Vector2d Corner(int k) => new Vector2d(xy[2 * (k % 6)], xy[2 * (k % 6) + 1]);
+            return Enumerable.Range(0, 6 * perSide).Select(i => Vector2d.Lerp(Corner(i / perSide), Corner(i / perSide + 1), i % perSide / (double)perSide)).ToArray();
+        }
+
+        static DMesh3 Sheet(int n)
+        {
+            var m = new DMesh3();
+            m.EnableTriangleGroups(0);
+            for (int z = 0; z <= n; ++z)
+                for (int x = 0; x <= n; ++x)
+                    m.AppendVertex(new Vector3d(x, 0, z));
+            for (int z = 0; z < n; ++z)
+                for (int x = 0; x < n; ++x) {
+                    int p = z * (n + 1) + x;
+                    m.AppendTriangle(p, p + n + 1, p + 1, 0);
+                    m.AppendTriangle(p + 1, p + n + 1, p + n + 2, 0);
+                }
+            return m;
+        }
+
+        // the loop with vertex 0, to the plane at this height
+        static MeshLoopClosure Closure(DMesh3 m, double planeY, double targetEdgeLen, Similarity s = null)
+        {
+            s = s ?? Similarity.Identity;
+            return new MeshLoopClosure(m, new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.Contains(0))) {
+                FlatClosePlane = new Frame3f((Vector3f)s.Apply(new Vector3d(0, planeY, 0)), (Vector3f)s.ApplyDirection(Vector3d.AxisY), 1),
+                TargetEdgeLen = s.Scale * targetEdgeLen, FillGroup = Cap
+            };
+        }
+
+        static List<int> InGroup(DMesh3 m, int group) => m.TriangleIndices().Where(t => m.GetTriangleGroup(t) == group).ToList();
+
+        static double OpeningArea(DMesh3 m)
+        {
+            int[] loop = new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.Contains(0)).Vertices;
+            return Math.Abs(new Polygon2d(loop.Select(v => new Vector2d(m.GetVertex(v).x, m.GetVertex(v).z))).SignedArea);
+        }
+
+        static void AssertCap(DMesh3 m, double planeY, double area, int openLoops)
+        {
+            ResultChecks.AssertValid(m);
+            Assert.Equal(openLoops, new MeshBoundaryLoops(m).Count);
+            List<int> cap = InGroup(m, Cap);
+            Assert.All(cap.SelectMany(t => m.GetTriangle(t).array), v => Assert.Equal(planeY, m.GetVertex(v).y, 5));
+            Assert.InRange(cap.Sum(t => m.GetTriArea(t)) / area, 1 - 1e-5, 1 + 1e-5);
+        }
+
+        public static IEnumerable<object[]> Openings()
+        {
+            foreach (double depth in new[] { 0.1, 1, 3 })
+                foreach (double length in new[] { 0, 0.5, 2 })
+                    foreach (string shape in new[] { "round 24", "round 96", "square", "ragged", "sheet", "L" })
+                        if (shape != "round 96" || (length != 0.5 && depth < 3))
+                            yield return new object[] { shape, depth, length };
+        }
+
+        // length: of the target edge, in mean edge lengths of the mesh; 0: automatic
+        [Theory]
+        [MemberData(nameof(Openings))]
+        public void Cap_LiesInThePlane_AndHasTheSizeOfTheOpening(string shape, double depth, double length)
+        {
+            DMesh3 m;
+            if (shape == "sheet")
+                m = Sheet(12);
+            else if (shape == "square")
+                m = Tube(Enumerable.Range(0, 32).Select(i => Vector2d.Lerp(Square[i / 8], Square[(i / 8 + 1) % 4], i % 8 / 8.0)).ToArray(), i => 0, 4, 16);
+            else if (shape == "L")
+                m = Tube(LShape(8), i => 0, 6, 24);
+            else if (shape == "ragged")
+                m = Tube(Circle(32), i => 0.1 * (i * 7 % 5), 4, 20);
+            else {
+                int n = int.Parse(shape.Substring(6));
+                m = Tube(Circle(n), i => 0, 4, (int)Math.Round(4 / (2 * Math.PI / n)));
+            }
+            double area = OpeningArea(m), mean = m.EdgeIndices().Average(e => m.GetEdgePoint(e, 0).Distance(m.GetEdgePoint(e, 1)));
+            Assert.True(Closure(m, -depth, length * mean).Close());
+            AssertCap(m, -depth, area, shape == "sheet" ? 0 : 1);
+        }
+
+        [Theory]
+        [InlineData(24, 0.2, 1)]
+        [InlineData(24, 3, 1)]
+        [InlineData(32, 1, 2)]
+        [InlineData(64, 1, 1)]
+        [InlineData(64, 3, 2)]
+        [InlineData(24, 1, 0.2)]        // finer than the outline of the opening
+        public void TargetEdgeLen_IsUsed(int n, double depth, double length)
+        {
+            double step = 2 * Math.PI / n;
+            DMesh3 m = Tube(Circle(n), i => 0, 4, (int)Math.Round(4 / step));
+            MeshLoopClosure close = Closure(m, -depth, length * step);
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+            double longest = m.EdgeIndices().Where(e => m.GetEdgePoint(e, 0).y < -1e-6 || m.GetEdgePoint(e, 1).y < -1e-6)
+                .Max(e => m.GetEdgePoint(e, 0).Distance(m.GetEdgePoint(e, 1)));
+            Assert.InRange(longest, length * step, 4 * length * step);
+        }
+
+        [Theory]
+        [InlineData(0.5)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void OpeningWithAnInnerCorner_WallGetsTheEdgeLength(double depth)
+        {
+            DMesh3 m = Tube(LShape(8), i => 0, 6, 24);
+            MeshLoopClosure close = Closure(m, -depth, 0.3);
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+            AssertCap(m, -depth, 7, 1);
+        }
+
+        [Theory]
+        [InlineData(0.5)]
+        [InlineData(1)]
+        [InlineData(-2)]
+        public void SlantedOpening_IsClosed(double slope)
+        {
+            DMesh3 m = Tube(Square, i => 3 + slope * Square[i].x, 9, 8);
+            Assert.True(Closure(m, -2, 0).Close());
+            AssertCap(m, -2, 4, 1);
+        }
+
+        [Fact]
+        public void TriangleReachingBelowASlantedOpening_IsRefused()
+        {
+            // the corner of the triangle at the first edge lies in the plane of the wall, below the edge
+            DMesh3 m = Tube(Square, i => 3 + 0.5 * Square[i].x, 9, 8), before;
+            m.SetVertex(4, new Vector3d(m.GetVertex(4).x + 1, 3.2, 0));
+            before = new DMesh3(m);
+            Assert.False(Closure(m, -2, 0).Close());
+            Assert.Equal("", Invariance.Difference(before, m));
+        }
+
+        [Theory]
+        [InlineData(4, 10, 9, -1)]      // the cap in the next free group, which the wall used
+        [InlineData(4, 9, 1, 1)]        // the wall in a group that the mesh has
+        [InlineData(4, 5, 5, 5)]
+        [InlineData(48, 10, 9, -1)]     // remeshed
+        [InlineData(48, 9, 1, 1)]
+        public void Groups_OfTheMeshTheWallAndTheCap(int n, int capGroup, int oldGroup, int wallGroup)
+        {
+            DMesh3 m = Tube(Circle(n), i => 0, 3, 16);
+            var old = m.TriangleIndices().Where(t => m.GetTriCentroid(t).y > 1.5).ToList();
+            old.ForEach(t => m.SetTriangleGroup(t, oldGroup));
+            MeshLoopClosure close = Closure(m, -1, 0);
+            close.FillGroup = capGroup;
+            close.ExtrudeGroup = wallGroup;
+            Assert.True(close.Close());
+            Assert.All(old, t => Assert.Equal(oldGroup, m.GetTriangleGroup(t)));
+            Assert.All(m.TriangleIndices().Where(t => m.GetTriCentroid(t).y < -0.999), t => Assert.Equal(capGroup, m.GetTriangleGroup(t)));
+            Assert.All(m.TriangleIndices().Where(t => m.GetTriCentroid(t).y > -0.999 && m.GetTriCentroid(t).y < 0),
+                t => Assert.Equal(Math.Max(wallGroup, 0), m.GetTriangleGroup(t)));
+            Assert.All(m.TriangleIndices().Where(t => m.GetTriCentroid(t).y > 0 && m.GetTriCentroid(t).y < 1.3), t => Assert.Equal(0, m.GetTriangleGroup(t)));
+        }
+
+        [Fact]
+        public void UsedTwice_SameResult()
+        {
+            DMesh3 m = Tube(Circle(48), i => 0, 3, 23), first = new DMesh3(m);
+            MeshLoopClosure close = Closure(first, -1, 0.2);
+            Assert.True(close.Close());
+            close.Mesh = new DMesh3(m);
+            Assert.True(close.Close());
+            Assert.Equal("", Invariance.Difference(first, close.Mesh));
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void AllSimilarities_CapOfTheSizeOfTheOpening(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 plain = Tube(Circle(48), i => 0.05 * (i % 3), 3, 23), m = new DMesh3(plain);
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, s.Apply(m.GetVertex(v)));
+            double area = OpeningArea(plain);
+            MeshLoopClosure close = Closure(m, -1, 0.2, s);
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+            ResultChecks.AssertValid(m, name);
+            Assert.InRange(InGroup(m, Cap).Sum(t => m.GetTriArea(t)) / (area * s.Scale * s.Scale), 1 - 1e-3, 1 + 1e-3);
+            if (s.IsExact) {
+                Assert.True(Closure(plain, -1, 0.2).Close());
+                foreach (int v in m.VertexIndices())
+                    m.SetVertex(v, s.Inverse(m.GetVertex(v)));
+                Assert.Equal("", Invariance.Difference(plain, m));
+            }
+        }
+    }
+}
