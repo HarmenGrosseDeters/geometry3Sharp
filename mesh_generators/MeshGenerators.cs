@@ -50,11 +50,17 @@ namespace g3
         abstract public MeshGenerator Generate();
 
 
-        /// <summary> Append the generated vertices and triangles to m. Generate() must have been called. </summary>
+        /// <summary> Append the generated vertices, triangles and groups to m, which need not be empty. Generate() must have been called. </summary>
         public virtual void MakeMesh(SimpleMesh m)
         {
+            int nFirst = m.VertexCount;
             m.AppendVertices(vertices, (WantNormals) ? normals : null, null, (WantUVs) ? uv : null);
-            m.AppendTriangles(triangles);
+            IndexArray3i appended = new IndexArray3i(triangles.Count);
+            for (int i = 0; i < triangles.Count; ++i) {
+                Index3i t = triangles[i];
+                appended.Set(i, nFirst + t.a, nFirst + t.b, nFirst + t.c);
+            }
+            m.AppendTriangles(appended, (WantGroups && groups != null && groups.Length == triangles.Count) ? groups : null);
         }
         /// <summary> Create a new SimpleMesh from the generated arrays. Generate() must have been called. </summary>
         public virtual SimpleMesh MakeSimpleMesh()
@@ -184,6 +190,26 @@ namespace g3
             }
         }
 
+
+        // normal of the side of a surface of revolution around Y, from radius r0 to radius r1 over the height h
+        internal static Vector3f side_normal(double cosa, double sina, double r0, double r1, double h)
+        {
+            if (r0 == r1) {
+                Vector3f radial = new Vector3f((float)cosa, 0, (float)sina);
+                radial.Normalize();
+                return radial;
+            }
+            Vector3d n = new Vector3d(h * cosa, r0 - r1, h * sina);
+            n.Normalize();
+            return (Vector3f)n;
+        }
+
+        // normal of the flat start or end face of a wedge around Y that goes from the start to the end angle
+        internal static Vector3f wedge_normal(float angle, bool bEnd, bool bDescending)
+        {
+            double sign = (bEnd != bDescending) ? -1 : 1;
+            return new Vector3f((float)(sign * Math.Sin(angle)), 0, (float)(-sign * Math.Cos(angle)));
+        }
 
         protected void duplicate_vertex_span(int nStart, int nCount)
         {
