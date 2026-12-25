@@ -76,6 +76,7 @@ namespace g3
             SparseNodes.Clear();
             SparseNodePool.ReturnAll();
             max_graph_distance = float.MinValue;
+            max_uv_distance = float.MinValue;
         }
 
 
@@ -118,15 +119,13 @@ namespace g3
                     }
                 }
 
-                float uv_dist_sqr = g.uv.LengthSquared;
-                if (uv_dist_sqr > max_uv_distance)
-                    max_uv_distance = uv_dist_sqr;
+                float uv_dist = g.uv.Length;
+                if (uv_dist > max_uv_distance)
+                    max_uv_distance = uv_dist;
 
                 g.frozen = true;
                 update_neighbours_sparse(g);
             }
-
-            max_uv_distance = (float)Math.Sqrt(max_uv_distance);
         }
 
 
@@ -149,17 +148,20 @@ namespace g3
             get { return max_graph_distance; }
         }
 
+        /// <summary>
+        /// Get the largest length of a computed uv
+        /// </summary>
         public float MaxUVDistance {
             get { return max_uv_distance; }
         }
 
         /// <summary>
-        /// Get the computed uv at node id
+        /// Get the computed uv at node id; <see cref="InvalidUV"/> for a node the computation did not reach
         /// </summary>
         public Vector2f GetUV(int id)
         {
             GraphNode g = SparseNodes[id];
-            if (g == null)
+            if (g == null || !g.frozen)
                 return InvalidUV;
             return g.uv;
         }
@@ -200,13 +202,8 @@ namespace g3
             float fCosTheta = vLocalX.Dot(vAlignedSeedX);
 
             // compute rotated min-dist vector for this particle
-            float fTmp = 1 - fCosTheta * fCosTheta;
-            if (fTmp < 0)
-                fTmp = 0;     // need to clamp so that sqrt works...
-            float fSinTheta = (float)Math.Sqrt(fTmp);
-            Vector3f vCross = vLocalX.Cross(vAlignedSeedX);
-            if (vCross.Dot(fNbr.Z) < 0)    // get the right sign...
-                fSinTheta = -fSinTheta;
+            // (the sine from the cross product, both axes are perpendicular to Z: sqrt(1 - cos^2) turns one rounding unit of a cosine near 1 into 3e-4 rad)
+            float fSinTheta = vLocalX.Cross(vAlignedSeedX).Dot(fNbr.Z);
 
 
             Matrix2f mFrameRotate = new Matrix2f(fCosTheta, fSinTheta, -fSinTheta, fCosTheta);

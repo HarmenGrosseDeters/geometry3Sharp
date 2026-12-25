@@ -50,7 +50,7 @@ namespace gs
             public DMeshAABBTree3 Spatial;
             public AxisAlignedBox3d Bounds;
 
-            // meshes that contain this one
+            // meshes that contain this one (a closed container: all vertices of the other mesh are inside, and no edge of one passes through a triangle of the other)
             public List<ComponentMesh> InsideOf = new List<ComponentMesh>();
 
             // meshes that are inside of this one
@@ -73,12 +73,14 @@ namespace gs
                 this.Spatial.FastWindingNumber(Vector3d.Zero);
 
                 // block-parallel iteration provides a reasonable speedup
-                int NV = mesh2.Mesh.VertexCount;
+                int NV = mesh2.Mesh.MaxVertexID;
                 bool contained = true;
                 gParallel.BlockStartEnd(0, NV - 1, (a, b) => {
                     if (contained == false)
                         return;
                     for (int vi = a; vi <= b && contained; vi++) {
+                        if (!mesh2.Mesh.IsVertex(vi))     // (ids have gaps after removals)
+                            continue;
                         Vector3d v = mesh2.Mesh.GetVertex(vi);
                         if ( Math.Abs(Spatial.FastWindingNumber(v)) < fIso) { 
                             contained = false;
@@ -87,7 +89,55 @@ namespace gs
                     }
                 }, 100);
 
+                // vertices inside are not enough for a non-convex container: a coarse mesh can reach across a gap of it
+                if (contained && IsClosed && Crosses(mesh2))
+                    contained = false;
+
                 return contained;
+            }
+
+            // whether an edge of one of the two meshes passes through the inside of a triangle of the other, from one side to the other (exact). Touching is no
+            // crossing; a passage through the sides or corners of the triangles cannot be told from touching and does not count
+            bool Crosses(ComponentMesh mesh2)
+            {
+                DMesh3 other = mesh2.Mesh;
+                bool crosses = false;
+                foreach (int t in other.TriangleIndices()) {
+                    Triangle3d a = default;
+                    other.GetTriVertices(t, ref a.V0, ref a.V1, ref a.V2);
+                    var box = new AxisAlignedBox3d(a.V0);
+                    box.Contain(a.V1);
+                    box.Contain(a.V2);
+                    Spatial.DoTraversal(new DMeshAABBTree3.TreeTraversal {
+                        NextBoxDF = (bx, depth) => !crosses && bx.Intersects(box),
+                        NextTriangleF = tid => {
+                            if (crosses)
+                                return;
+                            Triangle3d b = default;
+                            Mesh.GetTriVertices(tid, ref b.V0, ref b.V1, ref b.V2);
+                            crosses = EdgeCrosses(ref a, ref b) || EdgeCrosses(ref b, ref a);
+                        }
+                    });
+                    if (crosses)
+                        break;
+                }
+                return crosses;
+            }
+
+            static bool EdgeCrosses(ref Triangle3d edges, ref Triangle3d tri)
+            {
+                int s0 = ExactPredicates.Orient3d(tri.V0, tri.V1, tri.V2, edges.V0), s1 = ExactPredicates.Orient3d(tri.V0, tri.V1, tri.V2, edges.V1),
+                    s2 = ExactPredicates.Orient3d(tri.V0, tri.V1, tri.V2, edges.V2);
+                return (s0 * s1 < 0 && PassesInside(edges.V0, edges.V1, ref tri))
+                    || (s1 * s2 < 0 && PassesInside(edges.V1, edges.V2, ref tri))
+                    || (s2 * s0 < 0 && PassesInside(edges.V2, edges.V0, ref tri));
+            }
+
+            // the line through p and q passes inside the triangle, off its sides and corners
+            static bool PassesInside(Vector3d p, Vector3d q, ref Triangle3d tri)
+            {
+                int a = ExactPredicates.Orient3d(p, q, tri.V0, tri.V1);
+                return a != 0 && ExactPredicates.Orient3d(p, q, tri.V1, tri.V2) == a && ExactPredicates.Orient3d(p, q, tri.V2, tri.V0) == a;
             }
         }
 
