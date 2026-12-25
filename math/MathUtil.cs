@@ -634,11 +634,15 @@ namespace g3
         {
             double a = v1.Distance(ref v2), b = v2.Distance(ref v3), c = v3.Distance(ref v1);
             double s = (a + b + c) / 2.0;
-            if (s - Math.Max(a, Math.Max(b, c)) > 1e-6 * s)
+            double longest = Math.Max(a, Math.Max(b, c));
+            if (s - longest > 1e-6 * s)
                 return (a * b * c) / (8.0 * (s - a) * (s - b) * (s - c));
-            // in a thin triangle these differences cancel and can turn negative: the same with Heron's formula for the area
-            double cross2 = FastNormalDirection(ref v1, ref v2, ref v3).LengthSquared;
-            return (cross2 == 0) ? double.PositiveInfinity : (a * b * c) * (a + b + c) / (4.0 * cross2);
+            // In a thin triangle these differences cancel and can turn negative: there the same with Heron's formula for the area, on the
+            // triangle scaled to a longest edge of 1 (the terms have the fourth power of the size).
+            if (longest == 0)
+                return double.PositiveInfinity;
+            double cross2 = ((v2 - v1) / longest).Cross((v3 - v1) / longest).LengthSquared;
+            return (cross2 == 0) ? double.PositiveInfinity : (a / longest) * (b / longest) * (c / longest) * (2 * s / longest) / (4.0 * cross2);
         }
         public static double AspectRatio(Vector3d v1, Vector3d v2, Vector3d v3) {
             return AspectRatio(ref v1, ref v2, ref v3);
@@ -742,8 +746,9 @@ namespace g3
         }
 
 
-        // For a point that lies on the lines of all three edges: the triangle has no area there and is the longest of its edges, which has the
-        // points of the line inside the bounds of the corners.
+        // For a point on the lines of all three edges by the sign tests: the triangle has no area and is the longest of its edges, whose points
+        // are those of the line inside the bounds of the corners. (Also reached by a point that is not a number, and by triangles below 1e-160,
+        // whose products are 0: outside the bounds is outside there, too.)
         internal static bool InTriangleBounds(ref Vector2d p, Vector2d a, Vector2d b, Vector2d c)
         {
             return p.x >= Math.Min(a.x, Math.Min(b.x, c.x)) && p.x <= Math.Max(a.x, Math.Max(b.x, c.x))

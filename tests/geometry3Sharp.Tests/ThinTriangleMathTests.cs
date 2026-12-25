@@ -148,6 +148,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, MathUtil.AspectRatio(new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1)), 14);
         }
 
+        [Fact]
+        public void AspectRatio_ThinTrianglesOfAnySize()
+        {
+            foreach (double size in new[] { 1e-100, 1e-85, 1e-78, 1e-9, 1e9, 1e78, 1e100 }) {
+                double ratio = MathUtil.AspectRatio(Vector3d.Zero, new Vector3d(2 * size, 0, 0), new Vector3d(size, 1e-4 * size, 0));
+                Assert.True(Math.Abs(ratio / 5e7 - 1) < 1e-7, "size " + size + ": " + ratio);
+            }
+        }
+
+        [Fact]
+        public void ToTriangle_NotANumberIsOutside()
+        {
+            var points = new List<Vector2d> { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(0, 1) };
+            var test = new Vector2d(double.NaN, 0.2);
+            Assert.Equal(1, new Query2d(points).ToTriangle(ref test, 0, 1, 2));
+            Assert.Equal(1, new QueryTuple2d(points[0], points[1], points[2]).ToTriangle(test, 0, 1, 2));
+        }
+
         // MinimalHoleFill flips edges by comparing two of these ratios, which are often equal: other rounding gives other triangles there
         [Fact]
         public void AspectRatio_OrdinaryTrianglesKeepTheirRounding()
