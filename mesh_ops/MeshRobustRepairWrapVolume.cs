@@ -86,18 +86,18 @@ namespace gs
                             continue;
                         Vector3d q = origin;
                         q[axis] += 0.5 * (cuts[c] + cuts[c - 1]);
-                        double w = Math.Abs(givenTree.FastWindingNumber(q));
+                        double w = Math.Abs(givenTree.FastWindingFor(q, 0.5, winding, NestedWinding));
                         // (an open sheet beside a body takes from its winding number, and the rays that meet it are odd: the body's own surface closes the place in all the same. Not in a room whose inner walls are a part of their own: there the whole is empty)
                         DMeshAABBTree3 body = null;
                         for (int p = 0; w > 0.5 && p < partTrees.Count && body == null; ++p)
-                            if (partTrees[p].Bounds.Contains(q) && Math.Abs(partTrees[p].FastWindingNumber(q)) > winding && crossed_oddly(partTrees[p], q, rays))
+                            if (partTrees[p].Bounds.Contains(q) && Math.Abs(partTrees[p].FastWindingFor(q, winding)) > winding && crossed_oddly(partTrees[p], q, rays))
                                 body = partTrees[p];
                         if (body == null && !(w > winding))
                             continue;
-                        if (body == null && referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingNumber(q)) > winding))
+                        if (body == null && referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingFor(q, winding)) > winding))
                             continue;
                         double weight = 1 / (size[axis] / length + size[u] / piece_length(givenTree, q, u, box) + size[v] / piece_length(givenTree, q, v, box));
-                        if (wrapTree.FastWindingNumber(q) > 0.5)
+                        if (wrapTree.FastWindingFor(q, 0.5) > 0.5)
                             kept[i] += weight;
                         else if (body != null || w >= NestedWinding || crossed_oddly(givenTree, q, rays))
                             missing[i] += weight;

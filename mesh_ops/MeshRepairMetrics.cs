@@ -892,7 +892,7 @@ namespace gs
             if (scale != 1)
                 return LosesInsideOutParts(reading.Scaled(scale), asGiven.Scaled(scale), result.Scaled(scale), maxShare, samples, seed, z);
             Func<Vector3d, bool> solid = (p) => {
-                double w = tree.FastWindingNumber(p);
+                double w = tree.FastWindingFor(p, 0.5);
                 return w > 0.5 || (w < -0.5 && reading.Inside(p));
             };
             return missing_share(solid, sample_region(asGiven.Mesh, null), result.Inside, samples, seed, false, maxShare, z) > maxShare;
@@ -916,7 +916,7 @@ namespace gs
             if (scale != 1)
                 return DecidedVolumeIoUAtLeast(reference.Scaled(scale), result.Scaled(scale), minIoU, out iou);
             var decided = reference.With((p) => {
-                double w = reference.Winding(p);
+                double w = reference.WindingFor(p, DecidedInside, DecidedOutside);
                 return w >= DecidedInside || (w > DecidedOutside && result.Inside(p));
             });
             return VolumeIoUAtLeast(decided, result, minIoU, out iou);
@@ -1222,6 +1222,11 @@ namespace gs
             {
                 double w = Tree.FastWindingNumber(p);
                 return signs == null ? w : signs.Winding(p, w);
+            }
+            /// <summary> Winding(p), for comparisons with t and t2 only (DMeshAABBTree3.FastWindingFor) </summary>
+            internal double WindingFor(Vector3d p, double t, double t2)
+            {
+                return signs == null ? Tree.FastWindingFor(p, t, t2) : Winding(p);
             }
             /// <summary> what the connected part that starts with this triangle adds to Winding, for its own winding number w </summary>
             internal double Counted(int firstTriangle, double w)
@@ -1847,7 +1852,7 @@ namespace gs
             var t = new DMeshAABBTree3(mesh, true);
             t.FastWindingNumber(Vector3d.Zero);    // cache before parallel use
             tree = t;
-            return (p) => t.FastWindingNumber(p) > 0.5;
+            return (p) => t.FastWindingFor(p, 0.5) > 0.5;
         }
 
         // Does the input (with no sample of the IoU in its solid) enclose a volume after all, too small to be hit?

@@ -245,7 +245,7 @@ namespace gs
                 }
                 if (visible[i] == false)
                     return;
-                double a = Math.Abs(tree.FastWindingNumber(points[i] + step * normals[i])), b = Math.Abs(tree.FastWindingNumber(points[i] - step * normals[i]));
+                double a = Math.Abs(tree.FastWindingFor(points[i] + step * normals[i], Empty, Solid)), b = Math.Abs(tree.FastWindingFor(points[i] - step * normals[i], Empty, Solid));
                 bounds[i] = Math.Min(a, b) <= Empty && Math.Max(a, b) >= Solid;
             });
             if (cancelF != null && cancelF())
