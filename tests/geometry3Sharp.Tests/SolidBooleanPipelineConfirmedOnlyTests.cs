@@ -253,6 +253,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal(PS.BooleanFailed, p.Status);
             Assert.Null(p.Result);
             Assert.Contains("tiny whole component", Route(p));
+            // (named also where no repair changed an input; not in the next run, which refuses nothing for that)
+            Assert.True(p.Report.RepairResultRefused);
+            p.Inputs[1] = Bowl();
+            p.RobustRepairSetupForTests = Coarse;
+            p.RepairOnRefusalNewSurface = false;
+            Assert.False(p.Compute());
+            Assert.False(p.Report.RepairResultRefused);
         }
 
         [Fact]

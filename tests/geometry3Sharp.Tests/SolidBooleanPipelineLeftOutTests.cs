@@ -217,6 +217,10 @@ namespace geometry3Sharp.Tests
                     Assert.Equal((1, !away), (Assert.Single(p.Report.LeftOutParts).Index, p.Report.RepairVolumeNotConfirmed));
                 }
             }
+            // the tool reaches 0.02 into the box of the corner: no more than that of its hull can show
+            var end = new SolidBooleanPipeline(Join(Block(), Corner(9, 4)), Box(1, 0, 0, 9.02, 4, 4), Ops.Intersection);
+            Assert.True(end.Compute(), Text(end));
+            Near(0.32 / 48, end.Report.LeftOutVolumeShare);
             // nothing is left of an Intersection in which the corner could be: no share, but a mark
             var none = new SolidBooleanPipeline(Join(Block(), Corner(9, 2)), Box(8, 0, 0, 12, 3, 3), Ops.Intersection);
             Assert.True(none.Compute(), Text(none));
