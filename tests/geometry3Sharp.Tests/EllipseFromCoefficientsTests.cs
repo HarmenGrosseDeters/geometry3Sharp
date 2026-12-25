@@ -88,6 +88,49 @@ namespace geometry3Sharp.Tests
             AssertRelative(1e-5, e.Extent.y, 1e-14, "radius");
         }
 
+        /// <summary>
+        /// A circle of radius 1/8 at map coordinates: all coefficients are exact, and the radius is just above what their rounding can hide.
+        /// </summary>
+        [Fact]
+        public void SmallCircle_AtMapCoordinates()
+        {
+            Ellipse2d e = From(new double[] { 33027013163639.797, -1264234.5, -11424087, 1, 0, 1 });
+            Assert.Equal(new Vector2d(632117.25, 5712043.5), e.Center);
+            Assert.Equal(0.125, e.Extent.x);
+            Assert.Equal(0.125, e.Extent.y);
+        }
+
+        /// <summary> Circles of radius 0.25 to 0.5 at map coordinates: the rounding of the coefficients (about 0.004 in r^2) and not more. </summary>
+        [Fact]
+        public void SmallCircles_AtMapCoordinates_KeepTheirRadius()
+        {
+            var rnd = new Random(3);
+            double sum = 0;
+            for (int k = 0; k < 500; ++k) {
+                var center = new Vector2d(632000 + 1000 * rnd.NextDouble(), 5712000 + 1000 * rnd.NextDouble());
+                double radius = 0.25 + 0.25 * rnd.NextDouble();
+                Ellipse2d e = From(new double[] { center.LengthSquared - radius * radius, -2 * center.x, -2 * center.y, 1, 0, 1 });
+                AssertRelative(radius, e.Extent.x, 0.05, "radius");
+                sum += Math.Abs(e.Extent.x - radius) / radius;
+            }
+            Assert.True(sum / 500 < 0.007, $"mean error {sum / 500}");
+        }
+
+        /// <summary> A turned ellipse just above the longest that the coefficients can tell from two parallel lines. All coefficients are exact. </summary>
+        [Fact]
+        public void LongestEllipse_AlongTheDiagonal()
+        {
+            Ellipse2d e = From(new double[] { -1, 0, 0, 1, 2 * (1 - Math.Pow(2, -50)), 1 });
+            AssertRelative(Math.Pow(2, 25), e.Extent.x, 1e-12, "long half axis");
+        }
+
+        /// <summary> Half axes of about 3e156: the result stays in the range of double. </summary>
+        [Fact]
+        public void HugeCircle()
+        {
+            AssertRelative(Math.Sqrt(10) * 1e156, From(new double[] { -1e308, 0, 0, 1e-5, 0, 1e-5 }).Extent.x, 1e-13, "radius");
+        }
+
         /// <summary> x^2 + 1e16 y^2 = 1e14 has the half axes 1e7 and 0.1. All coefficients are exact. </summary>
         [Fact]
         public void LongThinEllipse()
@@ -136,7 +179,7 @@ namespace geometry3Sharp.Tests
             double[] coeff = new Ellipse2d(new Vector2d(1, -2), 30, 3, 1.5).ToCoefficients();
             Ellipse2d e0 = From(coeff);
             AssertRelative(3, e0.Extent.x, 1e-13, "long half axis");
-            foreach (double f in new double[] { -1, 1024, 1.0 / 1024, Math.Pow(2, -60), -Math.Pow(2, 60) }) {
+            foreach (double f in new double[] { -1, 1024, 1.0 / 1024, Math.Pow(2, -60), -Math.Pow(2, 60), Math.Pow(2, 600), Math.Pow(2, 1000), Math.Pow(2, -600), Math.Pow(2, -900) }) {
                 Ellipse2d e = From(Scaled(coeff, f));
                 Assert.Equal(e0.Center, e.Center);
                 Assert.Equal(e0.Axis0, e.Axis0);

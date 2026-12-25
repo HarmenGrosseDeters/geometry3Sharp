@@ -118,8 +118,10 @@ namespace g3
         /// Construct Center, Axis0/1 and Extent from the coefficients a0 through a5 of the quadratic equation (see the comments before the
         /// constructors). The equation can be multiplied with any number except 0. Extent.x is the longer half axis; a circle (up to
         /// rounding) gets Axis0 = (1,0). IsReversed is not changed. Returns false, and leaves the ellipse as it was, if the equation is not
-        /// an ellipse: a hyperbola, a parabola, no points, or a single point. That includes an ellipse the rounding of the coefficients
-        /// hides, eg one that is tiny against its distance from the origin (radius 0.1 at a distance of 1e8).
+        /// an ellipse: a hyperbola, a parabola, no points, or a single point. An ellipse that is too small or too long to be told from these
+        /// in the rounding of the coefficients is refused too: a radius below about 2e-8 times the distance of the center from the origin
+        /// (0.12 at 5.7e6), or half axes in a ratio above about 5e7. Near these limits the result has few correct digits; take the
+        /// coefficients relative to a point near the ellipse instead.
         /// </summary>
         public bool FromCoefficients(double[] coeff)
         {
@@ -130,14 +132,21 @@ namespace g3
             return FromCoefficients(A, B, C);
         }
 
+        const double Rescale = 1.0 / InvRescale, InvRescale = 1.0 / (1L << 62) / (1L << 62);        // 2^124, 2^-124
+
         /// <summary> The same for the equation X^T*A*X + B^T*X + C = 0. Of A only the symmetric part counts. </summary>
         public bool FromCoefficients(Matrix2d A, Vector2d B, double C)
         {
-            // the equation and its negative describe the same ellipse, take the one with positive eigenvalues
-            double sign = (A.m00 < 0) ? -1 : 1;
-            double a00 = sign * A.m00, a11 = sign * A.m11, a01 = sign * 0.5 * (A.m01 + A.m10);
-            B = sign * B;
-            C = sign * C;
+            // Every multiple of the equation describes the same ellipse. Take the sign with positive eigenvalues, and a power of two (no
+            // rounding) that keeps the products of two entries in the range of double.
+            double scale = (A.m00 < 0) ? -1 : 1, largest = Math.Max(Math.Abs(A.m00), Math.Abs(A.m11));
+            for (; largest > 1e120 && largest <= double.MaxValue; largest *= InvRescale)
+                scale *= InvRescale;
+            for (; largest < 1e-120 && largest > 0; largest *= Rescale)
+                scale *= Rescale;
+            double a00 = scale * A.m00, a11 = scale * A.m11, a01 = 0.5 * (scale * A.m01 + scale * A.m10);
+            B = scale * B;
+            C = scale * C;
 
             // Both eigenvalues are positive if and only if a00 and the determinant are. A determinant of the size of its rounding error is
             // that of a parabola as well as that of a very long ellipse. (The negated comparisons are also false for NaN.)
@@ -151,12 +160,13 @@ namespace g3
                 -0.5 * invDet * (a11 * B.x - a01 * B.y),
                 -0.5 * invDet * (a00 * B.y - a01 * B.x));
 
-            // The equation is (X-K)^T*A*(X-K) = rightSide, with rightSide = -(K^T*A*K + B^T*K + C). This form is stationary in K, so the
-            // rounding error of K does not reach it. If it is not above the rounding error of its own terms, the ellipse is empty or a point.
-            double xx = a00 * K.x * K.x, xy = 2 * a01 * K.x * K.y, yy = a11 * K.y * K.y, bx = B.x * K.x, by = B.y * K.y;
-            double rightSide = -(xx + xy + yy + bx + by + C);
-            double magnitude = Math.Abs(xx) + Math.Abs(xy) + Math.Abs(yy) + Math.Abs(bx) + Math.Abs(by) + Math.Abs(C);
-            if (!(rightSide > MathUtil.Epsilon * magnitude))
+            // The equation is (X-K)^T*A*(X-K) = rightSide, with rightSide = -(K^T*A*K + B^T*K + C). Written as below it is stationary in K
+            // (the last term is 0 for the exact K), so the rounding error of K does not reach it. If it is not above the rounding error of
+            // its own terms, the ellipse is empty or a point.
+            double bx = 0.5 * B.x * K.x, by = 0.5 * B.y * K.y;
+            double residual = K.x * (a00 * K.x + a01 * K.y + 0.5 * B.x) + K.y * (a01 * K.x + a11 * K.y + 0.5 * B.y);
+            double rightSide = -(bx + by) - C - residual;
+            if (!(rightSide > MathUtil.Epsilon * (Math.Abs(bx) + Math.Abs(by) + Math.Abs(C))))
                 return false;
 
             // Factor A into R*D*R^T (closed form for symmetric 2x2). The smaller eigenvalue comes from the determinant: mean - r loses its
@@ -175,7 +185,7 @@ namespace g3
             Center = K;
             Axis0 = u0;
             Axis1 = new Vector2d(-u0.y, u0.x);
-            Extent = new Vector2d(Math.Sqrt(rightSide / lambda0), Math.Sqrt(rightSide / lambda1));
+            Extent = new Vector2d(Math.Sqrt(rightSide) / Math.Sqrt(lambda0), Math.Sqrt(rightSide) / Math.Sqrt(lambda1));
             return true;
         }
 
