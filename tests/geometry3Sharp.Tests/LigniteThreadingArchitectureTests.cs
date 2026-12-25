@@ -45,6 +45,59 @@ namespace g3.Tests
             return Convert.ToHexString(sha.Hash!);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void FailedWheelCutter_IsShownForSomeSeconds_AndDigsNothing(bool reallyFun)
+        {
+            var store = MakeBenchedTerrain();
+            var spec = ExcavatorSpec.Presets[0];
+            var bench = new List<Vector2> { new(200, 395), new(600, 395) };
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec, bench, MiningPlan.Build(bench, new MiningOptions()).SelectMany(p => p.Stations).ToList(), new MiningOptions());
+            unit.ControlMode = ControlMode.Manual;
+            unit.SyncGround(store);
+            unit.EnsureManualGeometryInitialized();
+            var snap = store.CaptureHeightSnapshot();
+            var engine = new EgoKinematicsEngine();
+            engine.Attach(unit, 0, snap);
+            var ctrl = new ManualExcavatorController();
+            ctrl.Attach(unit);
+            engine.StepFrame(1f / 60f, 15f, new ManualControlInput { WheelOn = true, ReallyFunMode = reallyFun }, snap);
+
+            // a segment without finite coordinates: the sweep hull refuses it
+            var queue = (System.Collections.Concurrent.ConcurrentQueue<WheelSweepSegment>)typeof(EgoKinematicsEngine)
+                .GetField("_sweepQueue", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(engine);
+            queue.Clear();
+            var bad = new ExcavatorPoseState(new Vector2(float.NaN, 395f), 0.0, 0f, 0f, 0f, 0f, 0f, 0f);
+            queue.Enqueue(new WheelSweepSegment { Seq = 1, UnitId = unit.Id, StartPose = bad, EndPose = new ExcavatorPoseState(new Vector2(float.NaN, 395f), 0.0, 0f, 0f, 0f, 0.1f, 0f, 0f), ReallyFunMode = reallyFun });
+
+            var failed = ctrl.ProcessEgoEngineStep(unit, engine, 0.5f, 0.05f, store, null, new HashSet<int>());
+            Assert.Equal(0.0, failed.RemovedBankM3);
+            Assert.StartsWith("cut failed", unit.LastManualRefusalReason);
+
+            // the next steps must not take the message down, only time does
+            ctrl.ProcessEgoEngineStep(unit, engine, 0.5f, 0.05f, store, null, new HashSet<int>());
+            Assert.StartsWith("cut failed", unit.LastManualRefusalReason);
+            Assert.StartsWith("cut failed", engine.LatestFeedback.SimRefusalReason);
+            ctrl.ProcessEgoEngineStep(unit, engine, 0.5f, ManualExcavatorController.CutterFailureShownS, store, null, new HashSet<int>());
+            Assert.DoesNotContain("cut failed", unit.LastManualRefusalReason);
+        }
+
+        [Fact]
+        public void WheelCutterUnion_ThatFails_ThrowsInsteadOfAppending()
+        {
+            // two overlapping open sheets: no closed union exists
+            static DMesh3 Sheet(double z0, double z1)
+            {
+                var m = new DMesh3();
+                int a = m.AppendVertex(new Vector3d(0, 0, z0)), b = m.AppendVertex(new Vector3d(2, 0, z1)), c = m.AppendVertex(new Vector3d(0, 2, z1));
+                m.AppendTriangle(a, b, c);
+                return m;
+            }
+            var ex = Assert.Throws<InvalidOperationException>(() => ExcavatorWheelKinematics.UnionTwoSolids(Sheet(0, 1), Sheet(1, 0)));
+            Assert.Contains("union failed", ex.Message);
+        }
+
         [Fact]
         public void EgoKinematicsEngine_Full360MidAirSlew_AndDrive_ReadsImmutableSnapshotWithoutBlocking()
         {
