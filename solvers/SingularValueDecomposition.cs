@@ -54,7 +54,16 @@ namespace g3
                 mUVector = new double[(numRows)];
                 mVVector = new double[(numCols)];
                 mWVector = new double[(numRows)];
+                begin_result();
             }
+        }
+
+        // no signs changed and nothing sorted: what a Solve without convergence leaves
+        void begin_result()
+        {
+            for (int i = 0; i < mNumCols; ++i)
+                mFixupDiagonal[i] = 1;
+            mPermutation[0] = -1;
         }
 
         // A copy of the MxN input is made internally.  The order of the singular
@@ -62,13 +71,16 @@ namespace g3
         // (increasing).  When sorted, the columns of the orthogonal matrices
         // are ordered accordingly.  The return value is the number of iterations
         // consumed when convergence occurred, 0xFFFFFFFF when convergence did not
-        // occur or 0 when N <= 1 or M < N was passed to theructor.
+        // occur or 0 when N <= 1 or M < N was passed to the constructor.  Without
+        // convergence the values and matrices are those reached so far, not sorted,
+        // and a singular value can be negative.
         public uint Solve(double[] input, int sortType = -1)
         {
             if (mNumRows > 0) {
                 int numElements = mNumRows * mNumCols;
                 Array.Copy(input, mMatrix, numElements);
                 Bidiagonalize();
+                begin_result();
 
                 // Compute 'threshold = multiplier*epsilon*|B|' as the threshold for
                 // diagonal entries effectively zero; that is, |d| <= |threshold|

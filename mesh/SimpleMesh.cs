@@ -273,10 +273,10 @@ namespace g3
 
 
         public bool IsVertex(int vID) {
-            return vID * 3 < Vertices.Length;
+            return vID >= 0 && vID < Vertices.Length / 3;
         }
         public bool IsTriangle(int tID) {
-            return tID * 3 < Triangles.Length;
+            return tID >= 0 && tID < Triangles.Length / 3;
         }
 
         public bool HasVertexColors

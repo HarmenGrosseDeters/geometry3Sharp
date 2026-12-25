@@ -502,11 +502,14 @@ namespace g3
             return (1.0 - tt) * a + (tt) * b;
         }
 
-        //! if yshift is 0, function approaches y=1 at xZero from y=0. 
-        //! speed (> 0) controls how fast it gets there
-        //! yshift pushes the whole graph upwards (so that it actually crosses y=1 at some point)
+        /// <summary>
+        /// 1 + yshift - (fX - xZero + 1)^-speed, clamped to [0,1]: yshift at xZero, rising towards 1 for larger fX, and 0 for fX at most xZero - 1.
+        /// speed (&gt; 0) controls how fast it rises; yshift pushes the whole graph upwards (so that it reaches 1 at some point).
+        /// </summary>
         public static float SmoothRise0To1(float fX, float yshift, float xZero, float speed)
         {
+            if (fX <= xZero - 1)        // (left of the pole: the other branch of the power, or not a number)
+                return 0;
             double denom = Math.Pow((fX - (xZero - 1)), speed);
             float fY = (float)((1 + yshift) + (1 / -denom));
             return Clamp(fY, 0, 1);
@@ -567,7 +570,7 @@ namespace g3
             x = Math.Abs(x);
             if (x < deadzoneR)
                 return 0.0f;
-            else if (x > R)
+            else if (x >= R)            // (R itself too: 0 / 0 below if there is no ramp)
                 return sign * 1.0f;
             else {
                 x = Math.Min(x, R);
@@ -777,11 +780,15 @@ namespace g3
 
 
 
+        /// <summary>
+        /// The real roots minT &lt;= maxT of a t^2 + b t + c (equal for a double root, and for the one root of a linear function). False without a root.
+        /// If all three are 0, every t is a root: true, with 0 for both.
+        /// </summary>
         public static bool SolveQuadratic(double a, double b, double c, out double minT, out double maxT)
         {
             minT = maxT = 0;
             if (a == 0 && b == 0)   // function is constant...
-                return true;
+                return c == 0;
             if (a == 0) {           // linear: one root
                 minT = maxT = -c / b;
                 return true;

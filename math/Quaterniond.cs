@@ -256,10 +256,36 @@ namespace g3
         public static Quaterniond FromTo(Vector3d vFrom, Vector3d vTo) {
             return new Quaterniond(vFrom, vTo);
         }
+        /// <summary>
+        /// The rotation about the axis vAround (any length) that turns vFrom as near to vTo as a rotation about it can: both are projected
+        /// into the plane perpendicular to the axis. No rotation if the axis or a projection is zero, or so small that it can be rounding
+        /// (less than about 8 * MathUtil.Epsilon of the vector).
+        /// </summary>
         public static Quaterniond FromToConstrained(Vector3d vFrom, Vector3d vTo, Vector3d vAround)
         {
-            double fAngle = MathUtil.PlaneAngleSignedD(vFrom, vTo, vAround);
-            return Quaterniond.AxisAngleD(vAround, fAngle);
+            return from_to_constrained(vFrom, vTo, vAround, 8 * MathUtil.Epsilon);
+        }
+        // rounding: a vector whose part across the axis is a smaller share of it is parallel to the axis
+        internal static Quaterniond from_to_constrained(Vector3d vFrom, Vector3d vTo, Vector3d vAround, double rounding)
+        {
+            Vector3d axis = LargestIsOne(vAround).Normalized;
+            Vector3d from = Across(vFrom, axis, rounding), to = Across(vTo, axis, rounding);
+            if (axis == Vector3d.Zero || from == Vector3d.Zero || to == Vector3d.Zero)
+                return Identity;
+            return Quaterniond.AxisAngleR(axis, Math.Atan2(axis.Dot(from.Cross(to)), from.Dot(to)));
+        }
+        // the direction of v perpendicular to the unit vector axis, zero if only rounding is left of it
+        static Vector3d Across(Vector3d v, Vector3d axis, double rounding)
+        {
+            v = LargestIsOne(v);
+            Vector3d across = v - v.Dot(axis) * axis;
+            return across.Length > rounding * v.Length ? across.Normalized : Vector3d.Zero;
+        }
+        // v scaled so that its square neither overflows nor underflows; zero if v is zero (an infinite one gives NaN, for which Across is zero)
+        static Vector3d LargestIsOne(Vector3d v)
+        {
+            double largest = Math.Max(Math.Abs(v.x), Math.Max(Math.Abs(v.y), Math.Abs(v.z)));
+            return largest > 0 ? new Vector3d(v.x / largest, v.y / largest, v.z / largest) : Vector3d.Zero;
         }
 
 

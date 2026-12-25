@@ -5758,7 +5758,8 @@ namespace gs
         /// > 0.5), sampled just off both sides of its triangles: reversed if the reference has its solid on
         /// the outer side and none on the inner (OrientedCopy guesses a cavity or an inverted part from the
         /// nesting alone, eg makes a part nested in another one a cavity), and turned outwards if the
-        /// reference is solid on both sides (an inner shell of a solid, not a cavity).
+        /// reference is solid on both sides (an inner shell of a solid, not a cavity). Where neither side is solid 1 % of the
+        /// triangle size away, the sides nearer to the surface count (a wall thinner than that, down to 0.01 %), if the surface is that of the reference there.
         /// </summary>
         public static DMesh3 OrientedByReference(DMesh3 mesh, DMesh3 reference)
         {
@@ -5823,8 +5824,21 @@ namespace gs
                     m.GetTriInfo(tid, out n, out area, out c);
                     if (area <= 0 || n.IsNormalized == false)
                         continue;
-                    double eps = 0.01 * Math.Sqrt(area);
-                    bool sIn = tree.FastWindingFor(c - eps * n, 0.5) > 0.5, sOut = tree.FastWindingFor(c + eps * n, 0.5) > 0.5;
+                    bool sIn = false, sOut = false;
+                    double fromReference = -1;
+                    for (double eps = 0.01; eps > 5e-5 && !sIn && !sOut; eps *= 0.1) {
+                        double far = eps * Math.Sqrt(area);
+                        if (eps < 0.01) {
+                            // beside or inside the thin wall of the reference its sides say nothing about this surface
+                            if (fromReference < 0) {
+                                tree.FindNearestTriangle(c, out double distSqr);
+                                fromReference = Math.Sqrt(distSqr);
+                            }
+                            if (!(fromReference < 0.1 * far))
+                                break;
+                        }
+                        sIn = tree.FastWindingFor(c - far * n, 0.5) > 0.5; sOut = tree.FastWindingFor(c + far * n, 0.5) > 0.5;
+                    }
                     total += area;
                     if (sIn && sOut) both += area;
                     else if (sIn) inner += area;

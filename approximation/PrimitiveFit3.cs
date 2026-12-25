@@ -274,10 +274,25 @@ namespace g3
             return distance(fitted, p);
         }
 
-        /// <summary> unit normal of the fitted surface at its point nearest to p </summary>
+        /// <summary>
+        /// unit normal of the fitted surface at its point nearest to p. Where many points are nearest (p on the axis of a cylinder or inside a cone on its axis, or the
+        /// center of a sphere) the normal at one of them; at the apex of a cone the direction of the axis that leads out of it
+        /// </summary>
         public Vector3d SurfaceNormal(Vector3d p)
         {
-            return normal(fitted, p);
+            if (Primitive == Primitives.Plane)
+                return normal(fitted, p);
+            Vector3d w = p - fitted.a, d = fitted.d;
+            if (Primitive == Primitives.Sphere)
+                return w == Vector3d.Zero ? Vector3d.AxisZ : normal(fitted, p);
+            double h = w.Dot(d);
+            if ((w - h * d).Length > 8 * MathUtil.Epsilon * (w.Length + p.Length + fitted.a.Length))      // (else what is left beside the axis is rounding)
+                return normal(fitted, p);
+            Vector3d radial, other;
+            Vector3d.MakePerpVectors(ref d, out radial, out other);
+            if (Primitive == Primitives.Cylinder)
+                return radial;
+            return h > 0 ? (Math.Cos(fitted.r) * radial - Math.Sin(fitted.r) * d).Normalized : -d;
         }
 
 
