@@ -62,6 +62,8 @@ namespace gs
             double solidShare = SurfaceInputSolidShare;
             try {
                 ok = wrapped || apply_reported() || (completes && completed(given));
+                if (ok == false && CancelF() == false)
+                    name_new_surface_needed();
             } finally {
                 guardParts = null;
                 farPartInput = null;
@@ -261,7 +263,7 @@ namespace gs
         {
             if (not_clean_reason(part, CheckSelfIntersections) != "") {
                 var repair = new MeshRobustRepair(part) {
-                    NoCompletion = true, MarkLostSurface = false, MinVolumeIoU = MinVolumeIoU, CheckSelfIntersections = CheckSelfIntersections, AlphaWrapFallback = false, CancelF = CancelF
+                    NoCompletion = true, MarkLostSurface = false, MinVolumeIoU = MinVolumeIoU, CheckSelfIntersections = CheckSelfIntersections, AlphaWrapFallback = false, NewSurfaceFallback = NewSurfaceFallback, CancelF = CancelF
                 };
                 if (repair.Apply() == false)
                     return null;

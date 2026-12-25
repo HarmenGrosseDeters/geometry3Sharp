@@ -2394,7 +2394,7 @@ namespace gs
         void reset_outputs()
         {
             WrapAlphaEscalation = 1;
-            UsedSolidify = SolidifyResolved = false;
+            UsedSolidify = SolidifyResolved = stoppedBeforeNewSurface = false;
             LostPartsPutBack = 0;
             WrapMissingVolumeShare = double.NaN;
             ResultReason = "not repaired";
@@ -2822,8 +2822,10 @@ namespace gs
                 return true;
             if (CancelF())
                 return false;
-            if (stopBeforeSolidify)
+            if (stopBeforeSolidify || NewSurfaceFallback == false) {
+                stoppedBeforeNewSurface = true;
                 return false;
+            }
             bool solidified = false;
             if (SkipSolidifyForTests) {
                 Solidify = null;
