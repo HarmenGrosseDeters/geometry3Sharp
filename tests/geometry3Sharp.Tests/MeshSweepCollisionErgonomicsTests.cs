@@ -175,10 +175,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshSweepStatus.InvalidInput, sNull.Compute());
             Assert.False(string.IsNullOrWhiteSpace(sNull.Error));
 
-            // 2. Non-finite translation
+            // 2. Non-finite translation (including empty mesh where vertex bounds check would not run)
             var sInf = new MeshSweepCollision(a, new Vector3d(double.NaN, 0, 0), b);
             Assert.Equal(MeshSweepStatus.InvalidInput, sInf.Compute());
-            Assert.False(string.IsNullOrWhiteSpace(sInf.Error));
+            Assert.Contains("translation", sInf.Error, StringComparison.OrdinalIgnoreCase);
+
+            var sEmptyInf = new MeshSweepCollision(new DMesh3(), new Vector3d(double.PositiveInfinity, 0, 0), b);
+            Assert.Equal(MeshSweepStatus.InvalidInput, sEmptyInf.Compute());
+            Assert.Contains("translation", sEmptyInf.Error, StringComparison.OrdinalIgnoreCase);
 
             // 3. Short end array
             var sShort = new MeshSweepCollision(a, new Vector3d[1], b, endB);
@@ -318,6 +322,119 @@ namespace geometry3Sharp.Tests
             serial.Compute();
             par.Compute();
             AssertBitIdentical(serial, par, "serial_vs_parallel");
+        }
+
+        [Fact]
+        public void SetEndPositions_AfterRigidTranslationOverload_LeavesShiftMode()
+        {
+            DMesh3 a = Box(new Vector3d(-0.5, 0, 0), 1.0);
+            DMesh3 b = Box(new Vector3d(0.75, 0.25, 0.125), 1.0);
+
+            // Start in rigid-translation mode with a non-colliding shift
+            var sweep = new MeshSweepCollision(a, new Vector3d(0.1, 0, 0), b);
+            Assert.Equal(MeshSweepStatus.NoCollision, sweep.Compute());
+
+            // Switch to explicit per-vertex end positions that collide (must leave shift mode)
+            Vector3d[] hitEndA = TranslateArray(a, new Vector3d(0.5, 0, 0));
+            Vector3d[] stayEndB = TranslateArray(b, Vector3d.Zero);
+            sweep.SetEndPositions(hitEndA, stayEndB);
+            Assert.Equal(MeshSweepStatus.Collision, sweep.Compute());
+
+            var refArray = new MeshSweepCollision(a, hitEndA, b, stayEndB);
+            refArray.Compute();
+            AssertBitIdentical(refArray, sweep, "after_set_end_positions");
+
+            // Short array after switching out of shift mode must be validated and refused
+            sweep.SetEndPositions(new Vector3d[1], stayEndB);
+            Assert.Equal(MeshSweepStatus.InvalidInput, sweep.Compute());
+            Assert.False(string.IsNullOrWhiteSpace(sweep.Error));
+        }
+
+        [Fact]
+        public void CancelInsidePartsInSolid_ReturnsCancelledAndClearsPriorContactsAndTimes()
+        {
+            // Case 1: Disjoint closed boxes with SolidParts = true (would otherwise return NoCollision).
+            // Cancelling on the polls inside parts_in_solid must return Cancelled, not NoCollision.
+            DMesh3 farA = Box(new Vector3d(-3, 0, 0), 1.0);
+            DMesh3 farB = Box(new Vector3d(3, 0, 0), 1.0);
+
+            int noSolidPolls = 0;
+            var probeNoSolid = new MeshSweepCollision(farA, new Vector3d(0.1, 0, 0), farB) {
+                Parallel = false,
+                SolidParts = false,
+                CancelF = () => { noSolidPolls++; return false; }
+            };
+            Assert.Equal(MeshSweepStatus.NoCollision, probeNoSolid.Compute());
+
+            int withSolidPolls = 0;
+            var probeWithSolid = new MeshSweepCollision(farA, new Vector3d(0.1, 0, 0), farB) {
+                Parallel = false,
+                SolidParts = true,
+                CancelF = () => { withSolidPolls++; return false; }
+            };
+            Assert.Equal(MeshSweepStatus.NoCollision, probeWithSolid.Compute());
+            Assert.True(withSolidPolls > noSolidPolls,
+                $"Expected parts_in_solid to poll CancelF ({withSolidPolls} vs {noSolidPolls})");
+
+            for (int cancelAt = noSolidPolls + 1; cancelAt <= withSolidPolls; ++cancelAt) {
+                int p = 0;
+                var cancelledDisjoint = new MeshSweepCollision(farA, new Vector3d(0.1, 0, 0), farB) {
+                    Parallel = false,
+                    SolidParts = true,
+                    CancelF = () => ++p >= cancelAt
+                };
+                Assert.Equal(MeshSweepStatus.Cancelled, cancelledDisjoint.Compute());
+                Assert.False(string.IsNullOrWhiteSpace(cancelledDisjoint.Error));
+                Assert.Empty(cancelledDisjoint.Contacts);
+                Assert.True(double.IsPositiveInfinity(cancelledDisjoint.EarliestTimeOfImpact));
+                Assert.True(double.IsPositiveInfinity(cancelledDisjoint.EarliestNearContactTime));
+                Assert.Equal(ExactCcdTime.NoContact, cancelledDisjoint.ExactEarliestTimeOfImpact);
+            }
+
+            // Case 2: Colliding closed boxes at t = 0.5 > 0 with ExactCertification = true and SolidParts = true.
+            // By the time parts_in_solid runs, Contacts and EarliestTimeOfImpact / EarliestNearContactTime /
+            // ExactEarliestTimeOfImpact have already been populated by the sweep, so finish_cancelled() must clear them all.
+            DMesh3 hitA = Box(new Vector3d(-0.5, 0, 0), 1.0);
+            DMesh3 hitB = Box(new Vector3d(0.75, 0.25, 0.125), 1.0);
+            Vector3d hitDelta = new Vector3d(0.5, 0, 0);
+
+            int hitNoSolidPolls = 0;
+            var hitProbeNoSolid = new MeshSweepCollision(hitA, hitDelta, hitB) {
+                Parallel = false,
+                ExactCertification = true,
+                SolidParts = false,
+                CancelF = () => { hitNoSolidPolls++; return false; }
+            };
+            Assert.Equal(MeshSweepStatus.Collision, hitProbeNoSolid.Compute());
+            Assert.True(hitProbeNoSolid.EarliestTimeOfImpact > 0.0);
+            Assert.NotEmpty(hitProbeNoSolid.Contacts);
+            Assert.True(hitProbeNoSolid.ExactEarliestTimeOfImpact.HasValue);
+
+            int hitWithSolidPolls = 0;
+            var hitProbeWithSolid = new MeshSweepCollision(hitA, hitDelta, hitB) {
+                Parallel = false,
+                ExactCertification = true,
+                SolidParts = true,
+                CancelF = () => { hitWithSolidPolls++; return false; }
+            };
+            Assert.Equal(MeshSweepStatus.Collision, hitProbeWithSolid.Compute());
+            Assert.True(hitWithSolidPolls > hitNoSolidPolls,
+                $"Expected parts_in_solid to poll CancelF on t > 0 collision ({hitWithSolidPolls} vs {hitNoSolidPolls})");
+
+            int cancelInside = hitNoSolidPolls + 1;
+            int hitP = 0;
+            var cancelledAfterContacts = new MeshSweepCollision(hitA, hitDelta, hitB) {
+                Parallel = false,
+                ExactCertification = true,
+                SolidParts = true,
+                CancelF = () => ++hitP >= cancelInside
+            };
+            Assert.Equal(MeshSweepStatus.Cancelled, cancelledAfterContacts.Compute());
+            Assert.False(string.IsNullOrWhiteSpace(cancelledAfterContacts.Error));
+            Assert.Empty(cancelledAfterContacts.Contacts);
+            Assert.True(double.IsPositiveInfinity(cancelledAfterContacts.EarliestTimeOfImpact));
+            Assert.True(double.IsPositiveInfinity(cancelledAfterContacts.EarliestNearContactTime));
+            Assert.Equal(ExactCcdTime.NoContact, cancelledAfterContacts.ExactEarliestTimeOfImpact);
         }
     }
 }
