@@ -15,6 +15,7 @@ What the code does not show. The method is in [MESH_OFFSET_ALGORITHM.md](MESH_OF
 | Joining a refined part | The seam must lie well inside the refined region, else the mesh does not close. An open part has no volume, so take its orientation from the whole contour. |
 | Keeping triangles of the coarse contour far from the origin | They need their own deviation; the maximum plus the way-back rounding loses the certificate. |
 | `sqrt` of the squared distance of `FindNearestTriangle` near the surface | Up to 3e-8 too small, which once gave a wrong proof of `Empty`. Use the closest point. |
+| Coarse grid cells away from the surface's details (#3201) | 0.73 of the time on ten fresh thin models, not the 0.48 of the cases it was tuned on; with a free surface check still 0.62. The time is in contour and certificate. |
 | Testing bit identity of a speed change on one shape | Compare result hashes on several, and `OffsetPointsChecked`: it alone shows a patch left unchecked. |
 | Small test lids for the reuse of rounds | They never reach the code that joins onto a joined part, because the damaged area is over half of the surface. |
 

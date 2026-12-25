@@ -131,6 +131,7 @@ namespace gs
             public readonly List<ThinPatch> Thin = new List<ThinPatch>();
             long thinPatches;
             public Func<Vector3d, bool> Nearby;      // (if set: only the patches there are searched, the others are known to be covered)
+            public CrossingProof Crossing;           // (if set: large pieces are proven at once from the band certificate)
             public bool Cancelled;
             readonly long limit;
             public long ThinLimit;                   // patches of thin_open; what is not decided then counts as missing
@@ -238,6 +239,35 @@ namespace gs
                 under[0] = f0; under[1] = f1; under[2] = f2; under[3] = f3; dir[0] = d0; dir[1] = d1; dir[2] = d2; dir[3] = d3; bulge = bulges;
             }
 
+            // a large piece is settled at once: proven to be near the result, or no point of it is on the offset surface (one triangle is nearer to all of it than |d|, as in open).
+            // Its rectangle: x0 .. x1, y0 .. y1 along u and v from a, over a face with the normal n
+            public bool SettledFace(Vector3d a, Vector3d u, Vector3d v, Vector3d n, double x0, double x1, double y0, double y1, double error)
+            {
+                if (Crossing == null) return false;
+                Vector3d p = a + 0.5 * (x0 + x1) * u + 0.5 * (y0 + y1) * v;
+                double dx = x1 - x0, dy = y1 - y0;
+                if (Crossing.Face(p, n, 0.5 * Math.Sqrt(dx * dx + dy * dy), error)) return true;
+                corners(a + x0 * u + y0 * v, a + x1 * u + y0 * v, a + x0 * u + y1 * v, a + x1 * u + y1 * v, n, n, n, n, 0);
+                return none_here(error);
+            }
+
+            // the same over the edge a + s e, s0 .. s1, with the directions d0 to d1, angle apart
+            public bool SettledEdge(Vector3d a, Vector3d e, double s0, double s1, Vector3d d0, Vector3d d1, double angle, double error)
+            {
+                if (Crossing == null) return false;
+                Vector3d p = a + 0.5 * (s0 + s1) * e;
+                if (Crossing.Edge(p, e, 0.5 * (s1 - s0), d0, d1, angle, error)) return true;
+                Vector3d p0 = a + s0 * e, p1 = a + s1 * e;
+                corners(p0, p1, p0, p1, d0, d0, d1, d1, arc_bulge(ad, angle));
+                return none_here(error);
+            }
+
+            // (the triangle that was in the way of the proof is the likely one)
+            bool none_here(double error)
+            {
+                return Crossing.Blocker != DMesh3.InvalidID && all_near(Crossing.Blocker, 0, ad, error);
+            }
+
             // every point of the patch, moved out by up, is nearer to the triangle than dist
             bool all_near(int tid, double up, double dist, double error)
             {
@@ -274,6 +304,48 @@ namespace gs
                 else { Edge(a, e, n, b, s0, s1, t0, t, error, known); Edge(a, e, n, b, s0, s1, t, t1, error, known); }
             }
 
+            // The directions at vertex c, all together: those with no positive part along a spoke form a convex cone, the hull of its extreme rays, which are normal to two spokes each.
+            // Settled if there is none, or if their small part of the sphere is near one point of the result or on the wrong side
+            const int MostConeSpokes = 12;
+            readonly List<Vector3d> rays = new List<Vector3d>();
+            public bool SettledVertex(Vector3d c, List<Vector3d> spokes)
+            {
+                if (Crossing == null || spokes.Count > MostConeSpokes) return false;
+                rays.Clear();
+                Vector3d sum = Vector3d.Zero;
+                bool pair = false;
+                for (int i = 0; i < spokes.Count; ++i)
+                    for (int j = i + 1; j < spokes.Count; ++j) {
+                        Vector3d x = spokes[i].Cross(spokes[j]);
+                        double len = x.Length;
+                        if (len < 1e-10) continue;      // (the same line: the pairs of either with the others give the rays, up to this angle)
+                        if (len < 1e-4) return false;   // (the direction is not known well enough)
+                        pair = true;
+                        x /= len;
+                        bool up = true, down = true;
+                        for (int k = 0; k < spokes.Count && (up || down); ++k) {
+                            double along = x.Dot(spokes[k]);
+                            if (along > 1e-9) up = false;
+                            if (along < -1e-9) down = false;
+                        }
+                        if (up) { rays.Add(x); sum += x; }
+                        if (down) { rays.Add(-x); sum -= x; }
+                    }
+                if (!pair) return false;
+                if (rays.Count == 0) return true;
+                double length = sum.Length;
+                if (!(length > 0.5)) return false;
+                Vector3d m = sum / length;
+                double least = 1;
+                foreach (Vector3d x in rays) least = Math.Min(least, m.Dot(x));
+                if (!(least > 0.5)) return false;       // (within a right angle around m the hull of the rays holds no direction farther from m than they are)
+                double r = ad * (Math.Sqrt(2 * Math.Max(0, 1 - least)) + 1e-7) + slack;
+                Vector3d y = c + ad * m;
+                if (r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID) return true;
+                // (the ball around y is on one side of the input, or the input is in it and so nearer than |d| to all of them: 2 r)
+                return r < 0.5 * ad && input.IsInside(y) != side;
+            }
+
             // the spherical triangle p q r of the directions at vertex c; spokes: the unit directions of its edges. v is nearest only for directions with no positive part along a spoke
             public void Vertex(Vector3d c, List<Vector3d> spokes, Vector3d p, Vector3d q, Vector3d r, Known known = Known.Nothing)
             {
@@ -285,6 +357,7 @@ namespace gs
                     if (along > radius + 1e-12) return;
                     if (along > 0) on = false;
                 }
+                if (Crossing != null && on && radius < 1 && ad * radius > 0.5 * h && Crossing.Vertex(c, m, radius)) return;
                 if (ad * radius <= 1.5 * tol || ad * radius <= h) {
                     corners(c, c, c, c, p, q, r, r, cap_bulge(ad, radius));
                     if (!open(c, m, ad * radius, 0, on, ref known)) return;
@@ -329,7 +402,9 @@ namespace gs
         static double face_error(double error, double ad, double longest) { return 3 * error * (ad + 2 * longest) + 1e-15 * longest + 1e-14 * ad; }
         const double NeedleError = 1.0 / 2048;      // (in cells: small against the smallest patch)
 
-        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512, long thinLimit = -1, long mostPatches = MaxCoverPatches)
+        // crossing: makes the proof for the larger pieces, given the tree of the result (null: none, the patches alone; the answer is the same)
+        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512, long thinLimit = -1, long mostPatches = MaxCoverPatches,
+            Func<DMeshAABBTree3, CrossingProof> crossing = null)
         {
             double ad = Math.Abs(d), sign = d < 0 ? -1 : 1;
             var resultTree = new DMeshAABBTree3(result, true);
@@ -359,8 +434,9 @@ namespace gs
             long limit = (long)(PatchesPerFirst * Math.Max(block, 512));
             int cappedFrom = turns_of(blocks);      // the first turn that is
             Action<int, int> one = (blk, turn) => {
+                if (done[blk] != null && turn < cappedFrom) return;      // (done already, not capped)
                 if (cancelF()) return;
-                var s = new PatchSearch(tree, resultTree, d, h, tol, turn >= cappedFrom ? 0 : limit, cancelF) { Nearby = nearby, ThinLimit = limit };
+                var s = new PatchSearch(tree, resultTree, d, h, tol, turn >= cappedFrom ? 0 : limit, cancelF) { Nearby = nearby, ThinLimit = limit, Crossing = crossing != null ? crossing(resultTree) : null };
                 if (thinLimit >= 0) s.ThinLimit = thinLimit;
                 for (int k = starts[blk]; k < starts[blk + 1]; ++k) {
                     PatchRows w = items[k];
@@ -373,6 +449,17 @@ namespace gs
             // (which blocks are capped depends on the turns before, all of them done, so not on the threads)
             int turns = turns_of(blocks), capped = 0;
             double used = 0, most = Math.Max(mostPatches, first);
+            // first all of them at once (no thread waits at the end of a turn), as long as the limit is not reached: the same blocks are capped as below, none
+            if (parallel && turns > 1) {
+                long together = 0;
+                gParallel.ForEach(Interval1i.Range(blocks), (k) => {
+                    int blk = blocks - 1 - k;      // (the edges before the faces: a block of a long edge can take a second, and would run alone at the end)
+                    if (System.Threading.Interlocked.Read(ref together) > most) return;
+                    one(blk, 0);
+                    if (done[blk] != null) System.Threading.Interlocked.Add(ref together, done[blk].Patches);
+                });
+                if (together <= most) turns = 0;
+            }
             for (int turn = 0; turn < turns; ++turn) {
                 int inTurn = (blocks - turn + turns - 1) / turns, t = turn;
                 if (parallel) gParallel.ForEach(Interval1i.Range(inTurn), (i) => one(t + i * turns, t));
@@ -447,12 +534,29 @@ namespace gs
             double err = face_error(error, ad, lab);
             double rows, cols;
             face_rows(input, tid, h, out rows, out cols);
-            for (double r = from; r < to; ++r) {
-                double y0 = height * r / rows, y1 = height * (r + 1) / rows, left = y0 / height * foot, right = lab - y0 / height * (lab - foot);
-                cols = Math.Max(1, Math.Ceiling((right - left) / side));
-                for (double q = 0; q < cols; ++q)
-                    search.Face(a, u, v, sign * n, lab, foot, height, left + (right - left) * q / cols, left + (right - left) * (q + 1) / cols, y0, y1, err);
+            // (the rows are halved, and then the patches of a row, as long as the piece is not settled as a whole)
+            Vector3d dir = sign * n;
+            void patches_in(double y0, double y1, double left, double right, double all, double q0, double q1)
+            {
+                double x0 = left + (right - left) * q0 / all, x1 = left + (right - left) * q1 / all;
+                if (!(q1 - q0 > 1)) { search.Face(a, u, v, dir, lab, foot, height, x0, x1, y0, y1, err); return; }
+                double mid = Math.Floor(0.5 * (q0 + q1));
+                if (search.SettledFace(a, u, v, dir, x0, x1, y0, y1, err)) return;
+                patches_in(y0, y1, left, right, all, q0, mid); patches_in(y0, y1, left, right, all, mid, q1);
             }
+            void rows_in(double r0, double r1)
+            {
+                double y0 = height * r0 / rows, y1 = height * r1 / rows, left = y0 / height * foot, right = lab - y0 / height * (lab - foot);
+                if (!(r1 - r0 > 1)) {
+                    double all = Math.Max(1, Math.Ceiling((right - left) / side));
+                    patches_in(y0, y1, left, right, all, 0, all);
+                    return;
+                }
+                double mid = Math.Floor(0.5 * (r0 + r1));
+                if (search.SettledFace(a, u, v, dir, left, right, y0, y1, err)) return;      // (the triangle is widest at the lower side)
+                rows_in(r0, mid); rows_in(mid, r1);
+            }
+            if (to > from) rows_in(from, to);
         }
 
         static void cover_edge(DMesh3 input, int eid, double sign, double ad, double h, double from, double to, PatchSearch search)
@@ -490,9 +594,21 @@ namespace gs
             }
             double rows, cols, arcs = Math.Max(1, Math.Ceiling(ad * (t1 - t0) / (0.5 * h)));
             edge_rows(input, eid, h, out rows, out cols);
-            for (double i = from; i < to; ++i)
+            Vector3d end = Math.Cos(t1) * n0 + Math.Sin(t1) * c;
+            err += 1e-15 * len;
+            void rows_in(double i0, double i1)
+            {
+                double s0 = len * i0 / rows, s1 = len * i1 / rows;
+                if ((i1 - i0) * arcs > 1 && search.SettledEdge(a, e, s0, s1, n0, end, t1, err)) return;
+                if (i1 - i0 > 1) {
+                    double mid = Math.Floor(0.5 * (i0 + i1));
+                    rows_in(i0, mid); rows_in(mid, i1);
+                    return;
+                }
                 for (double j = 0; j < arcs; ++j)
-                    search.Edge(a, e, n0, c, len * i / rows, len * (i + 1) / rows, t1 * j / arcs, t1 * (j + 1) / arcs, err + 1e-15 * len);
+                    search.Edge(a, e, n0, c, s0, s1, t1 * j / arcs, t1 * (j + 1) / arcs, err);
+            }
+            if (to > from) rows_in(from, to);
         }
 
         static void cover_vertex(DMesh3 input, int vid, PatchSearch search)
@@ -504,7 +620,7 @@ namespace gs
                 double len = s.Length;
                 if (len > 0) spokes.Add(s / len);
             }
-            if (spokes.Count == 0) return;
+            if (spokes.Count == 0 || search.SettledVertex(c, spokes)) return;
             for (int o = 0; o < 8; ++o)
                 search.Vertex(c, spokes, new Vector3d((o & 1) == 0 ? 1 : -1, 0, 0), new Vector3d(0, (o & 2) == 0 ? 1 : -1, 0), new Vector3d(0, 0, (o & 4) == 0 ? 1 : -1));
         }

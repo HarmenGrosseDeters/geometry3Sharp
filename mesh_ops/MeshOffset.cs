@@ -851,10 +851,11 @@ namespace gs
             var badTriangles = (RefineUncertified && !suppressRefine) ? new List<int>() : null;
             bool parts = RepairsMissing || badTriangles != null;      // (a part of the contour may be made again)
             var coarseBad = parts ? badTriangles ?? new List<int>() : null;
-            double[] coarseDev = parts ? new double[result.MaxTriangleID] : null;
+            double[] coarseDev = parts || CheckMissingSurface ? new double[result.MaxTriangleID] : null;
             double dev = band_deviation(mesh, tree, result, d, tol, MaxBandSplitDepth, UseParallel, out unc, coarseBad,
                 ExtraCertifyDepth, CancelF, coarseDev);
             if (CancelF()) return fail(Status.Cancelled);
+            DMesh3 measured = result;      // (the one coarseDev is of)
             LocalBase localBase = parts && dcLast != null ? new LocalBase { Coarse = result, CoarseBad = coarseBad, CoarseDev = coarseDev, CoarseFree = SelfIntersectionFree, Cells = cellsLast, Contour = (part) => contourLast(hLast, nodeValueLast, 1, part), Reversed = dcLast.ResultReversed } : null;
             phase("band");
             List<Vector3i> region = null;
@@ -885,7 +886,9 @@ namespace gs
             DMesh3 before = result; double beforeDev = dev; int beforeUnc = unc; bool beforeFree = SelfIntersectionFree; Cover beforeCover = null;
             if (CheckMissingSurface) {
                 double near = Math.Max(0.5 * tol, tol - wayBack);
-                Cover cover = cover_offset(mesh, tree, result, d, h, near, UseParallel, CancelF);
+                // (the bounds are not kept for a result with finer cells around its uncertified triangles)
+                var proof = UseCrossingProof && result == measured && !double.IsInfinity(dev) ? crossing_proof(tree, result, coarseDev, d, near) : null;
+                Cover cover = cover_offset(mesh, tree, result, d, h, near, UseParallel, CancelF, crossing: proof);
                 if (CancelF()) return fail(Status.Cancelled);
                 phase("missing");
                 beforeCover = cover;
