@@ -37,7 +37,9 @@ class ReadFormats(unittest.TestCase):
         needle, thin = np.array([[[0, 0, 0], [1, 0, 0], [0.5, 0, 0]]], float), np.array([[[0, 0, 0], [1, 0, 0], [0.5, 1e-4, 0]]])
         for more in (T[:1] + 1e-9, T + 1e-7, needle):
             self.assertEqual(rf.compare(np.concatenate([T, more]), T)["reason"], "triangles_added")
-        self.assertEqual(rf.compare(np.concatenate([T, T[:0], thin * 1e-2]), np.concatenate([T, needle]))["verdict"], "right")
+        self.assertEqual(rf.compare(np.concatenate([T, thin * 1e-2]), np.concatenate([T, needle]))["verdict"], "right")
+        self.assertEqual(rf.compare(np.concatenate([T, T[:1] + 1e-9]), np.concatenate([T, T[:1]]))["reason"], "triangles_added")
+        self.assertEqual(rf.compare(np.concatenate([T, needle]), np.concatenate([T, flat]))["reason"], "triangles_added")
         self.assertEqual(rf.compare(np.concatenate([T, thin]), np.concatenate([T, needle]))["verdict"], "wrong")
         self.assertEqual(rf.compare(np.concatenate([T, T[:3], flat]), np.concatenate([T, T[:3], flat]))["verdict"], "right")
 

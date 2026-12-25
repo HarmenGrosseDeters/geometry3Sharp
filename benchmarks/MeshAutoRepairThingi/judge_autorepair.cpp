@@ -1415,13 +1415,14 @@ struct ShapeReport {
     double vis_lost_one = 0.0;      // of the seen ones: one-sided and farther than 1 % of the diagonal from the output
     double vis_lost_two = 0.0;      // the same for the two-sided ones
     double vis_lost_one_fine = 0.0; // one-sided and farther than 0.2 % of the diagonal
+    double hollow_filled = 0.0;     // share of all samples: seen from no side, and 1 % of the diagonal beside it the input is empty and the output solid
     double add_far = 0.0;           // share of the output's area farther than 2 % of the diagonal from the input (measured only if hd_out_to_in is above that)
     double add_free = 0.0;          // the part of add_far that closes no opening (see added_surface)
 };
 
 // Which part of the input's surface is seen from outside, and which part of that is missing in the output. No winding number and no orientation is used, so files with
 // turned or doubled faces are judged like others; walls inside a union of bodies are not seen and may go. 4000 area-weighted samples, 64 directions.
-static void visible_surface(const Mesh& In, const MeshReport& ri, const TriBvh& bvh_in, const TriBvh& bvh_out, ShapeReport& sr) {
+static void visible_surface(const Mesh& In, const MeshReport& ri, const Mesh& Out, const TriBvh& bvh_in, const TriBvh& bvh_out, ShapeReport& sr) {
     std::vector<double> cdf;
     double acc = 0.0;
     for (size_t tid = 0; tid < In.F.size(); ++tid) {
@@ -1437,6 +1438,8 @@ static void visible_surface(const Mesh& In, const MeshReport& ri, const TriBvh& 
     SplitMix64 rng(0x5649534942454c45ULL);
     const int N = 4000;
     const double eps = 1e-6 * ri.diag;
+    std::vector<Vec3> beside;   // 1 % of the diagonal to both sides of the first 500 unseen samples
+    int unseen = 0;
     int seen = 0, two = 0, lost1 = 0, lost2 = 0, fine1 = 0;
     for (int i = 0; i < N; ++i) {
         double u = rng.next_unit() * acc;
@@ -1461,7 +1464,13 @@ static void visible_surface(const Mesh& In, const MeshReport& ri, const TriBvh& 
                 }
             }
         }
-        if (!side[0] && !side[1]) continue;
+        if (!side[0] && !side[1]) {
+            if (unseen++ < 500) {
+                beside.push_back(p + n * (0.01 * ri.diag));
+                beside.push_back(p + n * (-0.01 * ri.diag));
+            }
+            continue;
+        }
         seen++;
         double dist = std::sqrt(bvh_out.nearest_dist2(p));
         if (side[0] && side[1]) {
@@ -1471,6 +1480,15 @@ static void visible_surface(const Mesh& In, const MeshReport& ri, const TriBvh& 
             if (dist > 0.01 * ri.diag) lost1++;
             if (dist > 0.002 * ri.diag) fine1++;
         }
+    }
+    if (unseen > 0) {
+        std::vector<char> filled(beside.size(), 0);
+        parallel_for(beside.size(), 4, [&](size_t i, int) {
+            filled[i] = std::fabs(mesh_winding_number(In, beside[i])) < 0.5 && std::fabs(mesh_winding_number(Out, beside[i])) > 0.5;
+        });
+        int k = 0;
+        for (size_t i = 0; i < filled.size(); i += 2) k += filled[i] || filled[i + 1];
+        sr.hollow_filled = k / (0.5 * static_cast<double>(beside.size())) * unseen / static_cast<double>(N);
     }
     sr.vis_samples = seen;
     sr.vis_share = seen / static_cast<double>(N);
@@ -1525,7 +1543,7 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
     bvh_in.build(In);
     bvh_out.build(Out);
 
-    visible_surface(In, ri, bvh_in, bvh_out, sr);
+    visible_surface(In, ri, Out, bvh_in, bvh_out, sr);
     sr.hd_in_to_out = directed_hausdorff_bvh(In, bvh_out);
     HoleLocalHausdorff hl = directed_hausdorff_out_to_in_hole_local(Out, bvh_in, ri.bdr_comp_boxes, ri.diag);
     sr.hd_out_to_in = hl.hd_global;
@@ -1950,6 +1968,7 @@ int main(int argc, char** argv) {
     print_double_json("vis_lost_one", sr.vis_lost_one, true);
     print_double_json("vis_lost_two", sr.vis_lost_two, true);
     print_double_json("vis_lost_one_fine", sr.vis_lost_one_fine, true);
+    print_double_json("hollow_filled", sr.hollow_filled, true);
     print_double_json("add_far", sr.add_far, true);
     print_double_json("add_free", sr.add_free, true);
     print_double_json("area_ratio", sr.area_ratio, true);

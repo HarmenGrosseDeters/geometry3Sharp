@@ -33,7 +33,7 @@ MAX_ADDED = 0.001           # share of the result's surface that may be new and 
 CANARY = "canary-boxes"     # two overlapping unit boxes, union volume 1.5
 SOLID_SHARE = 0.5           # a file counts as a solid if at most this share of the seen surface is seen from both sides
 
-LOOK = ("look_lid", "look_sheets")       # the judge cannot decide these; they are listed, never counted as right, and somebody looks at each
+LOOK = ("look_lid", "look_sheets", "look_hollow")       # the judge cannot decide these; they are listed, never counted as right, and somebody looks at each
 NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
@@ -65,7 +65,7 @@ def classify_robust(drv, j):
     v, detail = ra.classify_autorepair_verdict(drv, dict(j, in_exact_si_pairs=0, in_si_capped=False))
     if v not in ("right", "wrong_shape"):
         return v, detail
-    for k in ("vis_samples", "vis_lost_one", "vis_lost_two", "vis_two_sided", "add_far", "add_free"):
+    for k in ("vis_samples", "vis_lost_one", "vis_lost_two", "vis_two_sided", "add_far", "add_free", "hollow_filled"):
         if not ra._is_finite_number(j.get(k)):
             return "not_judged", f"missing_judge_key:{k}"
     if j["vis_samples"] == 0:
@@ -84,6 +84,8 @@ def classify_robust(drv, j):
         return "lost_body", f"lost_comp_area_frac={j['lost_comp_area_frac']:.4f}"
     if j["wn_iou_valid"] and j["invented_comp_area_frac"] > ra.INVENTED_COMP_AREA_FRAC_MAX:
         return "added_body", f"invented_comp_area_frac={j['invented_comp_area_frac']:.4f}"
+    if j["wn_iou_valid"] and j["hollow_filled"] > MAX_LOST:
+        return "look_hollow", f"hollow_filled={j['hollow_filled']:.4f}"
     if j["vis_lost_two"] > MAX_LOST:
         return "lost_open_surface", f"vis_lost_two={j['vis_lost_two']:.4f}"
     return "right", "ok"

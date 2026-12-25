@@ -116,6 +116,21 @@ class Judge(unittest.TestCase):
         self.assertEqual(self.verdict(hollow, self.big), "other_solid")
         self.assertEqual(self.verdict(self.big, merge(*self.big, *box(12, 0, 0, 14, 2, 2))), "added_surface")
 
+    def test_small_filled_hollows_are_listed(self):
+        hollow = merge(*self.big, *box(4, 4, 4, 7, 7, 7, invert=True))      # (2.7 % of the volume: the overlap alone does not see it)
+        self.assertEqual(self.verdict(hollow, self.big), "look_hollow")
+        self.assertEqual(self.verdict(hollow, hollow), "right")
+        moved = merge(*self.big, *box(4.1, 4.1, 4.1, 6.9, 6.9, 6.9, invert=True))         # (walls moved by 0.6 % of the diagonal: that is no fill)
+        self.assertEqual(self.verdict(hollow, moved), "right")
+        self.assertEqual(self.verdict(hollow, merge(*self.big, *box(4, 4, 4, 7, 7, 7))), "look_hollow")      # (turned into a second body)
+        many = [box(x, y, z, x + 1.2, y + 1.2, z + 1.2, invert=True) for x in (1, 4, 7) for y in (1, 4, 7) for z in (1, 4, 7)]
+        given = self.big
+        for m in many:
+            given = merge(*given, *m)
+        self.assertIn(self.verdict(given, self.big), ("look_hollow", "other_solid"))
+        two = merge(*self.big, *box(5, 1, 1, 15, 9, 9))                      # (walls inside a union are no hollow)
+        self.assertEqual(rr.classify_robust(OK, dict(judged(*two, *two), out_exact_si_pairs=0))[0], "right")
+
     def test_refusal_and_open_result(self):
         self.assertEqual(self.verdict(self.big, self.big, {"apply_ok": False}), "refused")
         self.assertEqual(self.verdict(self.big, (self.big[0], self.big[1][1:])), "open_unrepaired")
