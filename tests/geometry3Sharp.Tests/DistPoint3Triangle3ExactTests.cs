@@ -214,6 +214,13 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(1.0, line.Get(), 12);
                 Assert.True(a.PointAt(line.TriangleBaryCoords).Distance(q) < 1e-12, "line: " + line.TriangleBaryCoords);
             }
+            // (the repeated corner over the inside of the other triangle: only then the edge of the second triangle decides)
+            var wide = new Triangle3d(new Vector3d(-5, -5, -1), new Vector3d(5, -5, -1), new Vector3d(0, 5, -1));
+            foreach (var a in new[] { new Triangle3d(p, Vector3d.AxisZ, p), new Triangle3d(p, p, Vector3d.AxisZ), new Triangle3d(Vector3d.AxisZ, p, p) }) {
+                var d = new DistTriangle3Triangle3(wide, a).Compute();
+                Assert.Equal(1.0, d.Get(), 12);
+                Assert.True(a.PointAt(d.Triangle1BaryCoords).Distance(p) < 1e-12, "second triangle: " + d.Triangle1BaryCoords);
+            }
         }
     }
 }
