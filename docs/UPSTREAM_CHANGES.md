@@ -8,7 +8,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
-| `Frame3f.RayPlaneIntersection`, `PlaneIntersectionTarget.RayIntersect` | Returned the point where the line meets the plane, also behind the ray | No hit (`Vector3f.Invalid`, `false`) if the plane is behind the ray; an origin on the plane is a hit |
+| `Frame3f.RayPlaneIntersection`, `PlaneIntersectionTarget.RayIntersect` | Returned the point where the line meets the plane, also behind the ray | No hit (`Vector3f.Invalid`, `false`) if the plane is behind the ray; an origin exactly on the plane is a hit, one that rounding puts behind it is not |
 | `Frame3f.RayPlaneIntersection`, directions shorter than 1 | A direction of length `1e-7` counted as parallel to every plane | The limit is relative to the length of the direction |
 | `DCurve3BoxTree` queries (`FindClosestRayIntersction`, `SquaredDistance`, `Distance`, `NearestPoint`) | A segment the query only touched or nearly tied (eg radius or `max_dist` 0 at a vertex) was lost by the rounding of the box pruning | The boxes get the rounding error of their terms: every segment within the limit is found, and the nearest is the segments' minimum |
 | `MeshOffset.Compute` (#3113) | The retry at the suggested cell ran on the dense grid where it fits `MaxGridNodes` | It runs on the sparse grid there too: same mesh and status, less time and memory; `UsedSparseGrid` is `true` |
