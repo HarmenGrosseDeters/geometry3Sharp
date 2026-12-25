@@ -1532,6 +1532,17 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TerrainPolygonStatisticsExample_ReportsCutAndFillInTheHoledSquare()
+        {
+            PolygonHeightStatistics r = TerrainPolygonStatisticsExample.CutAndFill();
+            Assert.Equal(PolygonHeightStatisticsStatus.Ok, r.Status);
+            Assert.Equal(new[] { 32.0, 32, 0, -3, 3 }, new[] { r.PolygonArea, r.CoveredArea, r.UncoveredArea, r.Minimum, r.Maximum });
+            Assert.Equal(26.0, r.PositivePart, 9);
+            Assert.Equal(26.0, r.NegativePart, 9);
+            Assert.Equal(0.0, r.Integral, 9);
+        }
+
+        [Fact]
         public void TerrainToolsExample_CertifiesTinComputesCellVolumesAndFiltersGround()
         {
             TerrainGridTin tin = TerrainToolsExample.GridToCertifiedTin(0.05);

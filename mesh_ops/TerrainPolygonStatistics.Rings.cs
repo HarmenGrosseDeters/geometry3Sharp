@@ -1,0 +1,178 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+// The rings of TerrainPolygonStatistics: exact checks and orientation.
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using g3;
+
+namespace gs
+{
+    public sealed partial class TerrainPolygonStatistics
+    {
+        static PlanPolygon Refuse(PolygonHeightStatistics result, PolygonHeightStatisticsStatus status, string message)
+        {
+            result.Status = status;
+            result.Message = message;
+            return null;
+        }
+
+        /// <summary> the checked and oriented outline of one polygon, or null with the status set </summary>
+        static PlanPolygon Prepare(Vector2d[][] rings, Frame frame, PolygonHeightStatistics result)
+        {
+            for (int r = 0; r < rings.Length; ++r)
+                foreach (var v in rings[r]) {
+                    if (double.IsNaN(v.x) || double.IsNaN(v.y) || double.IsInfinity(v.x) || double.IsInfinity(v.y))
+                        return Refuse(result, PolygonHeightStatisticsStatus.NonFinite, "ring " + r + " has a coordinate that is not finite");
+                    if (!Usable(v.x) || !Usable(v.y))
+                        return Refuse(result, PolygonHeightStatisticsStatus.OutOfRange, "ring " + r + " has a coordinate above 2^200");
+                }
+
+            var points = new Point[rings.Length][];
+            var areas = new BigInteger[rings.Length];         // twice the area, positive
+            var all = new List<Edge>[rings.Length];
+            for (int r = 0; r < rings.Length; ++r) {
+                int n = rings[r].Length;
+                if (n < 3)
+                    return Refuse(result, PolygonHeightStatisticsStatus.TooFewPoints, "ring " + r + " has " + n + " points");
+                var p = new Point[n];
+                for (int i = 0; i < n; ++i)
+                    p[i] = frame.Plan(rings[r][i].x, rings[r][i].y);
+
+                Line first = Line.Through(p[0], p[1]);
+                bool flat = true;
+                for (int i = 2; i < n && flat; ++i)
+                    flat = first.Side(p[i]) == 0;
+                if (flat)
+                    return Refuse(result, PolygonHeightStatisticsStatus.NoArea, "ring " + r + " encloses no area");
+
+                var edges = new Edge[n];
+                for (int i = 0; i < n; ++i)
+                    edges[i] = new Edge(p[i], p[(i + 1) % n], Line.Through(p[i], p[(i + 1) % n]));
+                for (int i = 0; i < n; ++i)
+                    for (int j = i + 1; j < n; ++j)
+                        if (RingTouchesItself(edges[i], edges[j], j == i + 1, i == 0 && j == n - 1))
+                            return Refuse(result, PolygonHeightStatisticsStatus.SelfCrossingRing, "ring " + r + ": edges " + i + " and " + j + " cross or touch");
+
+                BigInteger twice = BigInteger.Zero;
+                for (int i = 0; i < n; ++i)
+                    twice += p[i].X * p[(i + 1) % n].Y - p[(i + 1) % n].X * p[i].Y;
+                if (twice.IsZero)
+                    return Refuse(result, PolygonHeightStatisticsStatus.NoArea, "ring " + r + " encloses no area");
+                // outer counter-clockwise, holes clockwise: the inside of the polygon on the left of every edge
+                if ((twice.Sign > 0) != (r == 0)) {
+                    Array.Reverse(p);
+                    for (int i = 0; i < n; ++i)
+                        edges[i] = new Edge(p[i], p[(i + 1) % n], Line.Through(p[i], p[(i + 1) % n]));
+                }
+                points[r] = p;
+                areas[r] = BigInteger.Abs(twice);
+                all[r] = new List<Edge>(edges);
+            }
+
+            // holes: no crossing, no shared piece, inside the outer ring and not inside each other
+            for (int r = 1; r < rings.Length; ++r)
+                for (int q = 0; q < rings.Length; ++q) {
+                    if (q == r) continue;
+                    foreach (var e in all[r])
+                        foreach (var f in all[q])
+                            if (!e.Misses(f) && CrossOrShare(e, f))
+                                return Refuse(result, PolygonHeightStatisticsStatus.HoleOutsideOrCrossing, "ring " + r + " crosses ring " + q + " or shares an edge with it");
+                    if (!OnItsSide(all[r], all[q], q == 0))
+                        return Refuse(result, PolygonHeightStatisticsStatus.HoleOutsideOrCrossing,
+                            q == 0 ? "ring " + r + " is outside the outer ring" : "ring " + r + " is inside ring " + q);
+                }
+
+            BigInteger area = areas[0];
+            for (int r = 1; r < rings.Length; ++r)
+                area -= areas[r];
+            if (area.Sign <= 0)
+                return Refuse(result, PolygonHeightStatisticsStatus.NoArea, "the holes leave no area");
+
+            var polygon = new PlanPolygon { Edges = new List<Edge>(), TwiceArea = area };
+            foreach (var list in all)
+                polygon.Edges.AddRange(list);
+            int origin = 0;
+            for (int i = 1; i < rings[0].Length; ++i)
+                if (rings[0][i].x < rings[0][origin].x || (rings[0][i].x == rings[0][origin].x && rings[0][i].y < rings[0][origin].y))
+                    origin = i;
+            polygon.Origin = frame.Plan(rings[0][origin].x, rings[0][origin].y);
+            polygon.Box = new AxisAlignedBox2d(rings[0][0]);
+            foreach (var v in rings[0])
+                polygon.Box.Contain(v);
+            polygon.Rings = rings;
+            var boxes = new List<AxisAlignedBox2d>();
+            foreach (var ring in rings)
+                for (int i = 0; i < ring.Length; ++i) {
+                    var box = new AxisAlignedBox2d(ring[i]);
+                    box.Contain(ring[(i + 1) % ring.Length]);
+                    boxes.Add(box);
+                }
+            polygon.EdgeBoxes = boxes.ToArray();
+            return polygon;
+        }
+
+        // e before f in the ring; next: f starts where e ends; wraps: e starts where f ends
+        static bool RingTouchesItself(Edge e, Edge f, bool next, bool wraps)
+        {
+            if (next || wraps) {
+                // neighbours share one corner; they touch elsewhere only if they run back along the same line
+                Edge before = next ? e : f, after = next ? f : e;
+                return before.Line.Side(after.V) == 0 && !before.Line.SameDirection(after.Line);
+            }
+            if (e.Misses(f))
+                return false;
+            int t1 = e.Line.Side(f.U), t2 = e.Line.Side(f.V), s1 = f.Line.Side(e.U), s2 = f.Line.Side(e.V);
+            if (t1 * t2 < 0 && s1 * s2 < 0)
+                return true;
+            return On(e, f.U, t1) || On(e, f.V, t2) || On(f, e.U, s1) || On(f, e.V, s2);
+        }
+
+        // p on the closed edge e; side: of p against the line of e
+        static bool On(Edge e, in Point p, int side)
+        {
+            return side == 0 && e.Line.Order(e.U, p) >= 0 && e.Line.Order(p, e.V) >= 0;
+        }
+
+        static bool CrossOrShare(Edge e, Edge f)
+        {
+            int t1 = e.Line.Side(f.U), t2 = e.Line.Side(f.V), s1 = f.Line.Side(e.U), s2 = f.Line.Side(e.V);
+            if (t1 * t2 < 0 && s1 * s2 < 0)
+                return true;
+            if (t1 != 0 || t2 != 0)
+                return false;
+            // collinear: the two share more than a point if the later start is before the earlier end
+            bool same = e.Line.SameDirection(f.Line);
+            Point lo = same ? f.U : f.V, hi = same ? f.V : f.U;
+            Point start = e.Line.Order(e.U, lo) > 0 ? lo : e.U, end = e.Line.Order(e.V, hi) < 0 ? hi : e.V;
+            return e.Line.Order(start, end) > 0;
+        }
+
+        // every piece of ring between the points where it touches the other lies inside it (inside: true) or outside it
+        static bool OnItsSide(List<Edge> ring, List<Edge> other, bool inside)
+        {
+            // the region of a hole is on the right of its edges; the winding number does not care about the direction
+            var cuts = new List<Point>();
+            foreach (var e in ring) {
+                cuts.Clear();
+                cuts.Add(e.U);
+                foreach (var f in other)
+                    if (e.Line.Side(f.U) == 0 && e.Line.Between(e.U, e.V, f.U))
+                        cuts.Add(f.U);
+                foreach (var f in other)
+                    if (f.Line.Side(e.U) * f.Line.Side(e.V) < 0 && e.Line.Side(f.U) * e.Line.Side(f.V) <= 0 && !(e.Line.Side(f.U) == 0 && e.Line.Side(f.V) == 0))
+                        cuts.Add(e.Line.Meet(f.Line));
+                Line along = e.Line;
+                cuts.Sort((a, b) => along.Order(b, a));
+                cuts.Add(e.V);
+                for (int i = 1; i < cuts.Count; ++i) {
+                    Point a = cuts[i - 1], b = cuts[i];
+                    if (a.SameAs(b)) continue;
+                    var mid = new Point(a.X * b.W + b.X * a.W, a.Y * b.W + b.Y * a.W, 2 * a.W * b.W);
+                    if ((Locate(other, mid, e.Line) == Where.Inside) != inside)
+                        return false;
+                }
+            }
+            return true;
+        }
+    }
+}

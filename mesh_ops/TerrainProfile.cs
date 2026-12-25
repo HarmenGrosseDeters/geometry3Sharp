@@ -814,7 +814,7 @@ namespace gs
             den = dA + dB;
         }
 
-        static void AccumMinExp(double value, ref int minExp)
+        internal static void AccumMinExp(double value, ref int minExp)
         {
             if (value == 0.0) return;
             long bits = BitConverter.DoubleToInt64Bits(value);
@@ -823,7 +823,7 @@ namespace gs
             if (exp2 < minExp) minExp = exp2;
         }
 
-        static BigInteger ScaledInt(double value, int baseExp)
+        internal static BigInteger ScaledInt(double value, int baseExp)
         {
             if (value == 0.0) return BigInteger.Zero;
             long bits = BitConverter.DoubleToInt64Bits(value);

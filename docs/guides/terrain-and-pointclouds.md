@@ -181,6 +181,28 @@ var profile = new TerrainProfile(tin) { Path = new[] { new Vector2d(0, 8), new V
 if (profile.Compute()) { /* profile.Samples (Station, Point), profile.Gaps (StartStation, EndStation) */ }
 ```
 
+## Height Statistics in Plan Polygons (`TerrainPolygonStatistics`)
+
+Experimental additive API. For one height field, or two (second minus first), and a list of plan polygons with holes it reports per polygon the areas, the lowest, highest and mean height and the integral with its positive and negative part.
+
+```csharp
+using g3;
+using gs;
+
+var statistics = new TerrainPolygonStatistics(tin, polygons) { Datum = 100 };    // or (before, after, polygons)
+statistics.Compute();
+foreach (PolygonHeightStatistics p in statistics.Results) { /* p.Status, p.CoveredArea, p.Mean, p.PositivePart, p.NegativePart */ }
+```
+
+- **Example:** [TerrainPolygonStatisticsExample.cs](../examples/TerrainPolygonStatisticsExample.cs)
+- **Accuracy:** every number is within the reported bound (`AreaErrorBound`, `ValueErrorBound`, `IntegralErrorBound`) of the exact value for the given doubles. Which triangles and parts count is decided exactly, without a tolerance.
+- **Rings:** closed implicitly, any orientation. A closing point equal to the first and a point repeated directly after itself are dropped. Holes lie inside the outer ring and may touch it or each other at points, not along an edge. Add them with `AddHole(hole, false, false)`.
+- **Per polygon status:** a ring that crosses or touches itself, a hole outside, crossing or inside another hole, no area, fewer than 3 points or a coordinate that is not finite gives that polygon its own status with the ring in `Message`; the other polygons are computed. Polygons are independent: overlapping ones each get their full numbers.
+- **Coverage:** covered means covered by all given surfaces; with two, `FirstOnlyArea`, `SecondOnlyArea` and `NeitherArea` name the rest. A polygon without covered area is `NoCoverage` with NaN heights and integrals. `UncoveredArea` is exactly 0 where the polygon is covered.
+- **Heights and integrals:** with one surface `Minimum`, `Maximum` and `Mean` are heights and the integrals are of height - `Datum`; with two all six are of the difference and `Datum` must be 0. A triangle that only touches the polygon along a line or at a point adds nothing, also at a wall.
+- **Refused calls:** a surface that overlaps itself in plan (`NotHeightField`), one outside the terrain input range (`OutOfRange`), a null or empty input (`InvalidInput`) and a cancelled call give no results. Vertical triangles have no plan area and are allowed.
+- **Determinism:** bit-identical for any triangle and vertex order, serial or parallel, and (scaled) under 2^k scaling inside the input range. `UpAxis` as for the other terrain operations; polygon coordinates are then z, x (Y up) or y, z (X up).
+
 ## Point Cloud Processing
 
 Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using `.xyz` (`x y z` or `x y z nx ny nz`) or face-less `.ply` (loads as a vertex-only `DMesh3`).

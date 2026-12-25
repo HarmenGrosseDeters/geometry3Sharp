@@ -179,6 +179,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [TerrainScatteredTinBench](TerrainScatteredTinBench/README.md) | `TerrainScatteredTIN` (#2973) vs cell-mean / local-plane grid TINs and `TerrainDualContouring` up to 1M points, checked by an independent exact `Orient2d` + `BigInteger` oracle |
 | [TerrainDigBenchmark](TerrainDigBenchmark/README.md) | Terrain cuts as a real-data class for `ExactMeshBoolean`: the lignite demo's excavator cuts replayed on the NRW DGM1 Hambach block, per-cut phase table (library phases, pairs, view update) |
 | [TerrainSafetySlope](TerrainSafetySlope/README.md) | Safety lines on steep ramps: the longest-first refinement against the queue order, and the certificate's work budget (#2044) |
+| [PolygonStatisticsBench](PolygonStatisticsBench/README.md) | `TerrainPolygonStatistics`: areas, heights and integrals in plan polygons, checked by `tools/PolygonStatisticsJudge` on generated and real terrain windows, with time and expected time |
 | [Clipper2Benchmark](Clipper2Benchmark/README.md) | 2D polygon offsets and booleans via `addons/geometry3Sharp.Clipper2` |
 | [Clipper64ReuseBenchmark](Clipper64ReuseBenchmark/README.md) | Procedural before/after wall-time and allocation benchmark for `[ThreadStatic] Clipper64` reuse in `Clipper2Polygons` (#2845) |
 | [SparseCholeskyBenchmark](SparseCholeskyBenchmark/README.md) | `SparseCholesky` AMD ordering, symbolic/numeric factorization, and solve timings |
