@@ -8,7 +8,8 @@ namespace gs
         /// <summary>
         /// Default true: where the exact stages (the repair, the exact resolve) give no clean result, the solidify and the alpha wrap make a new surface around the solid, which moves all of it a little and
         /// closes every opening by a guess. False: they are not tried, the repair is refused with NewSurfaceNeeded (Mesh stays as the exact stages left it). A result that needs neither
-        /// is the same bit for bit. Only the wall of a hollow space inside the solid, repaired by itself and put back, may still come from a solidify
+        /// is the same bit for bit. Only the wall of a hollow space inside the solid, repaired by itself and put back, may still come from a solidify. WrapInput is a
+        /// request of its own: with SurfaceFiles or SurfaceFilesAndFailures such a file still becomes a wrap (the default, GridFilledSpaces, never does here, because it follows a solidify)
         /// </summary>
         public bool NewSurfaceFallback = true;
 

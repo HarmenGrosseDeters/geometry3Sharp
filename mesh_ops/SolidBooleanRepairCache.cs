@@ -27,6 +27,7 @@ namespace gs
             public int OpenPartsLost;
             public double OpenPartsLostAreaShare;
             public string Refused;
+            public SolidBooleanPipeline.CopyDifference Difference;
 
             public Entry(DMesh3 input, bool newSurface = true)
             {

@@ -157,17 +157,21 @@ namespace gs
             List<DMesh3> given = Inputs, read = readParts(oneSide, turn, found, turned);
             readDoubled = found;
             readTurned = turned;
+            dustRefused = false;
             bool refuse = found.Exists(d => d.Parts > 0) && DoubledPartsMode == DoubledPartsModes.Refuse;
             bool done;
             try {
                 if (read != null)
                     Inputs = read;
                 done = refuse ? refuseDoubled(found, total) : computeRouteAsRead(total);
+                if (done)
+                    reportOtherDifferences(Inputs);
             } finally {
                 Inputs = given;
             }
             Report.DoubledInputs = found;
             Report.TurnedInputs = turned;
+            Report.RepairResultRefused |= !done && dustRefused;
             Report.RepairVolumeNotConfirmed |= done && readingNotConfirmed(Report.RepairedInputs);
             if (read != null) {
                 var steps = new List<SolidBooleanRouteStep>();

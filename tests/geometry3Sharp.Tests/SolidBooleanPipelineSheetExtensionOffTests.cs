@@ -108,11 +108,13 @@ namespace geometry3Sharp.Tests
                     continue;       // (added after the hashes were taken, #1805: empty, as in every fixture here, it is the run before it)
                 if ((f.Name == "DoubledInputs" && p.Report.DoubledInputs.Count == 0) || (f.Name == "TurnedInputs" && p.Report.TurnedInputs.Count == 0))
                     continue;       // (#3729, likewise)
-                if ((f.Name == "RepairVolumeNotConfirmed" || f.Name == "RepairResultRefused") && false.Equals(f.GetValue(p.Report)))
+                if ((f.Name == "RepairVolumeNotConfirmed" || f.Name == "RepairResultRefused" || f.Name == "ClosedOpeningNotConfirmed") && false.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise; the fields of SolidBooleanInputRepair in Flat)
                 if (f.Name == "InputDegenerateKept" && 0.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise)
                 if (f.Name == "RepairLostParts" && 0.Equals(f.GetValue(p.Report)))
+                    continue;       // (#1786, likewise)
+                if ((f.Name == "LeftOutParts" && p.Report.LeftOutParts.Count == 0) || ((f.Name == "LeftOutVolumeShare" || f.Name == "ClosedOpeningVolumeShare") && 0.0.Equals(f.GetValue(p.Report))) || (f.Name == "UnconfirmedResult" && p.Report.UnconfirmedResult == null))
                     continue;       // (#1786, likewise)
                 if (f.Name == "RepairResultError" && double.NaN.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise)
@@ -135,6 +137,7 @@ namespace geometry3Sharp.Tests
                 case "UnclearHollowSpaces": case "UnclearShellsFilled": case "OpenPartsLost": return 0.Equals(value);
                 case "OpenPartsLostAreaShare": return 0.0.Equals(value);
                 case "ClosedSurface": case "HollowSpacesPutBack": case "Reused": return false.Equals(value);
+                case "AddedSurfaceShare": return true;      // (measured in every run with a repair)
                 default: return false;
             }
         }
