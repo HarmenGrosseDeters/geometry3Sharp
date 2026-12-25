@@ -24,7 +24,7 @@ namespace RoundingLeftoversG8
             public Vector3d A0, B0, C0;          // anchors
             public double Carry;
             public int Comp, Source;             // Source: the triangle of the start mesh it is a piece of, -1 for a ghost of the library
-            public bool Gone;                    // replaced by its pieces
+            public bool Gone, Flat;              // replaced by its pieces; one of two small triangles that came to lie on each other, back to back, and went
             public int this[int k] => k == 0 ? A : k == 1 ? B : C;
             public Vector3d Anchor(int k) => k == 0 ? A0 : k == 1 ? B0 : C0;
         }
@@ -44,7 +44,7 @@ namespace RoundingLeftoversG8
         readonly HashSet<int> bad = new HashSet<int>();
         readonly HashSet<(int, int, int)> passed = new HashSet<(int, int, int)>();
 
-        public int Contractions, Passes, Pinches, Tests;
+        public int Contractions, Passes, Pinches, Holes, Tests;
         /// <summary>Crumbs: triangles whose edge left the mesh with them; the surface next to them covers them within the limit.</summary>
         public int Crumbs;
         public Dictionary<string, int> Refused = new Dictionary<string, int>();
@@ -98,7 +98,7 @@ namespace RoundingLeftoversG8
         void Leave(Vector3d p, int g) { var l = pointsAt[p]; l.Remove(g); if (l.Count == 0) pointsAt.Remove(p); }
         int Root(int s) { while (slotParent[s] != s) s = slotParent[s] = slotParent[slotParent[s]]; return s; }
         int P(Tri t, int k) => pointOf[t[k]];
-        bool Alive(int i) { Tri t = tris[i]; return !t.Gone && P(t, 0) != P(t, 1) && P(t, 1) != P(t, 2) && P(t, 2) != P(t, 0); }
+        bool Alive(int i) { Tri t = tris[i]; return !t.Gone && !t.Flat && P(t, 0) != P(t, 1) && P(t, 1) != P(t, 2) && P(t, 2) != P(t, 0); }
         bool Has(Tri t, int g) => P(t, 0) == g || P(t, 1) == g || P(t, 2) == g;
         Triangle3d Geo(Tri t) => new Triangle3d(pos[P(t, 0)], pos[P(t, 1)], pos[P(t, 2)]);
         static AxisAlignedBox3d BoxOf(in Triangle3d t) { var b = new AxisAlignedBox3d(t.V0); b.Contain(t.V1); b.Contain(t.V2); return b; }
@@ -153,12 +153,14 @@ namespace RoundingLeftoversG8
         bool Covered(Tri t)
         {
             int a = P(t, 0), b = P(t, 1) != a ? P(t, 1) : P(t, 2);
-            if (OnEdge(t)) return true;
+            if (!t.Flat && OnEdge(t)) return true;
+            int c0 = P(t, 2);
             double room = Limit(t) - Bound(t); if (!(room > 0)) return false;
-            var box = new AxisAlignedBox3d(pos[a]); box.Contain(pos[b]); box.Expand(room);
+            var box = new AxisAlignedBox3d(pos[a]); box.Contain(pos[b]); box.Contain(pos[c0]); box.Expand(room);
             foreach (int i in Near(box)) {
                 Triangle3d g = Geo(tris[i]);
-                if (Math.Sqrt(new DistPoint3Triangle3(pos[a], g).GetSquared()) <= room && Math.Sqrt(new DistPoint3Triangle3(pos[b], g).GetSquared()) <= room) return true;
+                if (Math.Sqrt(new DistPoint3Triangle3(pos[a], g).GetSquared()) <= room && Math.Sqrt(new DistPoint3Triangle3(pos[b], g).GetSquared()) <= room
+                    && Math.Sqrt(new DistPoint3Triangle3(pos[c0], g).GetSquared()) <= room) return true;
             }
             return false;
         }
@@ -170,7 +172,12 @@ namespace RoundingLeftoversG8
             var all = new HashSet<int>(trisAt[u]); all.UnionWith(trisAt[v]); all.RemoveWhere(i => tris[i].Gone);
             // the link condition: a common neighbour must be the third corner of a triangle at the edge, and a rim or seam does not close onto another one
             var nv = Neighbours(v);
-            foreach (int w in Neighbours(u)) if (w != v && nv.Contains(w) && !trisAt[u].Any(i => Alive(i) && Has(tris[i], v) && Has(tris[i], w))) return No("link");
+            // (unless the three points are a hole smaller than the limit: it closes)
+            double lim = all.Min(i => Limit(tris[i])); int holes = 0;
+            foreach (int w in Neighbours(u)) if (w != v && nv.Contains(w) && !trisAt[u].Any(i => Alive(i) && Has(tris[i], v) && Has(tris[i], w))) {
+                if (!pinch || !(Math.Max(pos[u].Distance(pos[v]), Math.Max(pos[u].Distance(pos[w]), pos[v].Distance(pos[w]))) <= lim)) return No("link");
+                holes++;
+            }
             bool pinches = EdgeUse(u, v) == 2 && Irregular(u) && Irregular(v);
             if (pinches && !pinch) return No("pinch");
             if (pointsAt.TryGetValue(p, out var there) && there.Any(g => g != u && g != v) && p != pos[u] && p != pos[v]) return No("taken");
@@ -179,7 +186,8 @@ namespace RoundingLeftoversG8
             int was = before.Count(Small) + Crossings(before).Count + FalseAt(pu) + (pu == pv ? 0 : FalseAt(pv));
             var keepTris = trisAt[u]; var moved = slotsAt[v];
             Leave(pu, u); Leave(pv, v); foreach (int s in moved) pointOf[s] = u; pos[u] = p; trisAt[u] = all; Occupy(p, u);
-            var after = all.Where(Alive).ToList(); string no = all.All(i => Bound(tris[i]) <= Limit(tris[i])) ? Doubled(after) ? "doubled" : "" : "distance"; bool ok = no == ""; List<(int, int)> cross = null;
+            var after = all.Where(Alive).ToList(); var flat = Flatten(after); if (flat.Count > 0) after = after.Where(Alive).ToList();
+            string no = all.All(i => Bound(tris[i]) <= Limit(tris[i])) ? Doubled(after) ? "doubled" : "" : "distance"; bool ok = no == ""; List<(int, int)> cross = null;
             if (ok) {
                 int now = after.Count(Small) + FalseAt(p) + (pu != p ? FalseAt(pu) : 0) + (pv != p && pv != pu ? FalseAt(pv) : 0);
                 ok = free ? now <= was : now < was;
@@ -188,14 +196,29 @@ namespace RoundingLeftoversG8
                 else if (!before.Where(i => !Alive(i)).All(i => Covered(tris[i]))) { ok = false; no = "uncovered"; }
             }
             if (!ok) {
+                foreach (int i in flat) tris[i].Flat = false;
                 Leave(p, u); foreach (int s in moved) pointOf[s] = v; pos[u] = pu; trisAt[u] = keepTris; Occupy(pu, u); Occupy(pv, v);
                 return No("contract: " + no);
             }
             slotsAt[u].AddRange(moved); slotsAt[v] = new List<int>(); trisAt[v] = new HashSet<int>(); isFixed[u] |= isFixed[v];
             foreach (int i in all) JoinSlots(tris[i]);
-            Crumbs += before.Count(i => !Alive(i) && !OnEdge(tris[i]));
-            Update(before, after, cross); Contractions++; if (pinches) Pinches++;
+            Crumbs += before.Count(i => !Alive(i) && (tris[i].Flat || !OnEdge(tris[i])));
+            Update(before, after, cross); Contractions++; if (pinches) Pinches++; Holes += holes;
             return true;
+        }
+
+        /// <summary>Two small triangles with the same three points, back to back, enclose nothing: both go.</summary>
+        List<int> Flatten(List<int> set)
+        {
+            var res = new List<int>(); var first = new Dictionary<(int, int, int), int>();
+            foreach (int i in set) {
+                Tri t = tris[i]; var key = Key(P(t, 0), P(t, 1), P(t, 2));
+                if (!first.TryGetValue(key, out int j)) { first[key] = i; continue; }
+                Tri o = tris[j]; int k = Enumerable.Range(0, 3).First(q => P(o, q) == P(t, 0));
+                if (P(o, (k + 1) % 3) == P(t, 1) || !Small(i) || !Small(j)) continue;
+                t.Flat = o.Flat = true; res.Add(i); res.Add(j); first.Remove(key);
+            }
+            return res;
         }
 
         void JoinSlots(Tri t)
@@ -271,7 +294,7 @@ namespace RoundingLeftoversG8
         static Vector3d Lerp(Vector3d a, Vector3d b, double t) => (1 - t) * a + t * b;
 
         /// <summary>Edits until none helps: first those that lower the number of defects, then also ones that keep it (each lowers the number of
-        /// triangles, or passes an edge not passed before), last those that let a rim touch itself.</summary>
+        /// triangles, or passes an edge not passed before), last those that let a rim touch itself or close a hole smaller than the limit.</summary>
         public void Run()
         {
             int spare = 4 * bad.Count + 16;
@@ -301,6 +324,18 @@ namespace RoundingLeftoversG8
             return false;
         }
 
+        /// <summary>Diagnostics: the defects left, with lengths in limits and why each edit was refused.</summary>
+        public IEnumerable<string> Describe()
+        {
+            foreach (int i in bad.Where(Alive).OrderBy(i => i).ToList()) {
+                Tri t = tris[i]; var g = Geo(t); double lim = Limit(t); Refused.Clear(); Improve(i, true, false);
+                yield return $"{(Small(i) ? "small" : "cross")} {string.Join(" ", Enumerable.Range(0, 3).Select(k => $"P{P(t, k)}-P{P(t, (k + 1) % 3)}: {pos[P(t, k)].Distance(pos[P(t, (k + 1) % 3)]) / lim:G3} x{EdgeUse(P(t, k), P(t, (k + 1) % 3))}"))} area {0.5 * (g.V1 - g.V0).Cross(g.V2 - g.V0).Length / snap.AreaEpsC[t.Comp]:G3} used {Bound(t) / lim:G3} | {string.Join(" ", Refused.Select(x => $"[{x.Key} {x.Value}]"))}";
+            }
+        }
+
+        /// <summary>The start surface that went with crumbs, for the last check: within the limit of the result?</summary>
+        public readonly List<(Triangle3d Start, double Carry, double Limit)> Lost = new List<(Triangle3d, double, double)>();
+
         public int DefectsLeft => bad.Count(Alive);
 
         /// <summary>The edited mesh with the account of its distances: a snapshot the search with vertex moves can go on from.</summary>
@@ -312,7 +347,7 @@ namespace RoundingLeftoversG8
             var anchor = new List<Vector3d>(); var carry = new List<double>(); var ghosts = new List<RepairSnapshot.GhostRec>(); var dead = new List<Tri>();
             for (int i = 0; i < tris.Count; ++i) {
                 Tri t = tris[i]; if (t.Gone) continue;
-                if (!Alive(i)) { dead.Add(t); continue; }
+                if (!Alive(i)) { if (t.Flat || !OnEdge(t)) Lost.Add((new Triangle3d(t.A0, t.B0, t.C0), t.Carry, Limit(t))); else dead.Add(t); continue; }
                 int id = m.AppendTriangle(V(t.A), V(t.B), V(t.C));
                 if (id < 0) { id = m.AppendTriangle(NewV(t.A), NewV(t.B), NewV(t.C)); copied = true; }
                 while (carry.Count <= id) { carry.Add(0); anchor.Add(Vector3d.Zero); anchor.Add(Vector3d.Zero); anchor.Add(Vector3d.Zero); }
@@ -320,7 +355,6 @@ namespace RoundingLeftoversG8
             }
             foreach (int v in m.VertexIndices().ToList()) if (m.GetVtxEdgeCount(v) == 0) m.RemoveVertex(v);
             var some = new Dictionary<int, int>(); foreach (int v in m.VertexIndices()) if (m.GetVtxEdgeCount(v) > 0) some.TryAdd(pid[v], v);
-            // (a dead triangle whose points are gone with a crumb was found covered when it went)
             foreach (Tri t in dead) if (some.TryGetValue(P(t, 0), out int a) && some.TryGetValue(P(t, 1), out int b) && some.TryGetValue(P(t, 2), out int c))
                 ghosts.Add(new RepairSnapshot.GhostRec { At = new Index3i(a, b, c), A0 = t.A0, A1 = t.B0, A2 = t.C0, Carry = t.Carry });
             return new RepairSnapshot { OrigMesh = m, RefAnchor = anchor.ToArray(), RefCarry = carry.ToArray(), ComponentOf = comp.ToArray(), AreaEpsC = snap.AreaEpsC, MaxLengthC = snap.MaxLengthC,
