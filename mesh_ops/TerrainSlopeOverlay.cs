@@ -204,6 +204,44 @@ namespace gs
         public readonly List<int> NearTerrain = new List<int>();
         public AxisAlignedBox2d NearBox = AxisAlignedBox2d.Empty;
 
+        /// <summary> #4045: two boundary edges of A on one line segment (the slope steps there), each with the other </summary>
+        internal readonly Dictionary<int, int> StepTwin = new Dictionary<int, int>();
+        readonly Dictionary<int, List<int>> stepFaces = new Dictionary<int, List<int>>();
+
+        void find_steps()
+        {
+            StepTwin.Clear(); stepFaces.Clear();
+            var at = new Dictionary<Segment2dKey, int>();
+            foreach (int e in A.BoundaryEdgeIndices()) {
+                Index2i ev = A.GetEdgeV(e);
+                Vector2d p = A.GetVertex(ev.a).xy, q = A.GetVertex(ev.b).xy;
+                if (p.x > q.x || (p.x == q.x && p.y > q.y)) { Vector2d s = p; p = q; q = s; }
+                var k = new Segment2dKey() { P = p, Q = q };
+                int o;
+                if (at.TryGetValue(k, out o)) { StepTwin[e] = o; StepTwin[o] = e; } else at[k] = e;
+            }
+        }
+        struct Segment2dKey : IEquatable<Segment2dKey>
+        {
+            public Vector2d P, Q;
+            public bool Equals(Segment2dKey o) { return P == o.P && Q == o.Q; }
+            public override int GetHashCode() { return P.GetHashCode() * 31 + Q.GetHashCode(); }
+        }
+
+        /// <summary> the overlay face in terrain triangle tb at boundary edge e of A (null if none) </summary>
+        internal Face StepNeighbour(int e, int tb)
+        {
+            Index2i ef;
+            return EdgeFaces.TryGetValue(ekey(0, e, tb), out ef) ? Faces[ef.a] : null;
+        }
+
+        bool negative_on(Face f, int e)
+        {
+            foreach (OEdge oe in f.Edges)
+                if (ekind(oe.Key) == 0 && eedge(oe.Key) == e) return Sign[oe.P] < 0 || Sign[oe.Q] < 0;
+            return false;
+        }
+
         public bool Compute()
         {
             // (a second call starts from scratch)
@@ -255,6 +293,7 @@ namespace gs
                 if (overlaps > 0) { Problem = $"{overlaps} pairs of terrain triangles overlap in XY"; NotHeightField = true; return false; }
             }
             PhaseSeconds["index"] = sw.Elapsed.TotalSeconds; sw.Restart();
+            find_steps();
             var hits = new List<int>();
             var uf = new List<int>();
             Func<int, int> find = null;
@@ -303,6 +342,13 @@ namespace gs
 
                     var f = new Face() { TA = ta, TB = tb };
                     int fi = Faces.Count;
+                    if (StepTwin.Count > 0)
+                        foreach (int e in ae)
+                            if (StepTwin.ContainsKey(e)) {
+                                List<int> l;
+                                if (stepFaces.TryGetValue(e, out l) == false) stepFaces[e] = l = new List<int>();
+                                l.Add(fi);
+                            }
                     Faces.Add(f); uf.Add(fi);
                     if (joined != null) joined.Add(fi);
                     FaceOf[fkey(ta, tb)] = fi;
@@ -398,6 +444,21 @@ namespace gs
                         } else EdgeFaces[oe.Key] = new Index2i(fi, -1);
                     }
                     if (changes != 0 && changes != 2) { Problem = $"overlay face ({ta}, {tb}) has {changes} sign changes"; return false; }
+                }
+            }
+
+            foreach (var st in StepTwin) {
+                if (st.Key > st.Value) continue;
+                List<int> l;
+                if (stepFaces.TryGetValue(st.Key, out l) == false) continue;
+                foreach (int fi in l) {
+                    Face g = StepNeighbour(st.Value, Faces[fi].TB);
+                    if (g == null) continue;
+                    if (negative_on(Faces[fi], st.Key) == false || negative_on(g, st.Value) == false) continue;
+                    int fg = FaceOf[fkey(g.TA, g.TB)];
+                    int r0 = find(fi), r1 = find(fg);
+                    if (r0 != r1) uf[Math.Max(r0, r1)] = Math.Min(r0, r1);
+                    if (joined != null) joined.Union(fi, fg);
                 }
             }
 

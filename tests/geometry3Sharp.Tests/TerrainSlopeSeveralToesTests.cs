@@ -96,8 +96,9 @@ namespace geometry3Sharp.Tests
             return z;
         }
 
-        // the volume between the design's composite and that of its toes one by one, each deviation above 0.1 m
-        static double AgainstEachAlone(TerrainSlopeDesign d)
+        // the volume between the design's composite and that of its toes one by one, each deviation above 0.1 m. (No slope passes a closed
+        // toe: beyond it that of another toe alone does not count)
+        internal static double AgainstEachAlone(TerrainSlopeDesign d)
         {
             const int n = 200;
             bool cut = d.Direction == TerrainSlopeDesign.Directions.Cut;
@@ -108,7 +109,15 @@ namespace geometry3Sharp.Tests
                 one.Compute();
                 Assert.NotNull(one.Composite);
                 var z = Heights(one.Composite, box, n);
-                for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) expected[i, j] = cut ? Math.Min(expected[i, j], z[i, j]) : Math.Max(expected[i, j], z[i, j]);
+                double step = box.Width / n;
+                foreach (SlopeToe other in d.Toes.Where(t => t.Closed && t != toe)) {
+                    var pad = new Polygon2d(other.Points.Select(p => p.xy));
+                    bool within = pad.Contains(toe.Points[0].xy);
+                    for (int i = 0; i < n; ++i)
+                        for (int j = 0; j < n; ++j)
+                            if (pad.Contains(box.Min.xy + new Vector2d((i + 0.37) * step, (j + 0.41) * step)) != within) z[i, j] = double.NaN;
+                }
+                for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) if (double.IsNaN(z[i, j]) == false) expected[i, j] = cut ? Math.Min(expected[i, j], z[i, j]) : Math.Max(expected[i, j], z[i, j]);
             }
             var all = Heights(d.Composite, box, n);
             double sum = 0, cell = box.Width / n * box.Width / n;
@@ -312,6 +321,214 @@ namespace geometry3Sharp.Tests
                 Toe(SlopeToe.Sides.Right, 90, s, 32, 16 + dy, 32, 19 + dy, 25, 19 + dy, 25, 21 + dy, 17, 21 + dy));
             AssertClean(d, "dy " + dy);
             Assert.InRange(d.Volume, 13.45, 13.47);
+        }
+
+        // #4045: the end lines of an open toe cut off the slopes of the other toes (184.10 of 226.82 at x = 9.9). The two slopes do not touch
+        [Theory]
+        [InlineData(5)]
+        [InlineData(8)]
+        [InlineData(9)]
+        [InlineData(9.9)]
+        public void EndLines_LimitTheirOwnToeOnly(double x)
+        {
+            var d = EndLines(x, Similarity.Identity);
+            AssertClean(d, "x " + x);
+            double sum = d.Toes.Sum(t => { var one = Design(d.Terrain, true, Similarity.Identity, t); Assert.True(one.Compute()); return one.Volume; });
+            Assert.InRange(d.Volume, sum - 1e-6 * sum, sum + 1e-6 * sum);
+            Assert.Empty(d.SlopesAcrossToes);
+            Assert.Equal("", d.Message);
+            // (toe 1's end line leaves no edge in the slope of toe 0, y from 6 to 20)
+            if (x == 9.9) Assert.DoesNotContain(d.Composite.EdgeIndices(), e => {
+                Index2i v = d.Composite.GetEdgeV(e);
+                Vector3d a = d.Composite.GetVertex(v.a), b = d.Composite.GetVertex(v.b);
+                return Math.Abs(a.x - x) < 1e-6 && Math.Abs(b.x - x) < 1e-6 && a.y < 20;
+            });
+        }
+
+        // random designs: too small by up to 38 % before (the first five), or refused; across: a slope runs across an open toe
+        [Theory]
+        [InlineData(3610, false, true)]
+        [InlineData(3460, false, true)]
+        [InlineData(6954, false, false)]
+        [InlineData(5497, true, true)]
+        [InlineData(4476, true, true)]
+        [InlineData(605, false, false)]
+        [InlineData(830, false, false)]
+        [InlineData(602, true, false)]
+        [InlineData(631, false, true)]
+        [InlineData(640, false, true)]
+        [InlineData(608, true, true)]
+        [InlineData(1953, true, true)]
+        public void EndLinesOfOtherToes_DoNotLimitASlope(int seed, bool rough, bool across)
+        {
+            var d = Random(seed, rough);
+            AssertClean(d, "seed " + seed);
+            Assert.Equal(across, d.SlopesAcrossToes.Count > 0);
+        }
+
+        static TerrainSlopeDesign EndLines(double x, Similarity s) =>
+            Design(Ground(41, (i, j) => 91 + (i * 7 + j * 3) % 5 * 0.2, s), true, s,
+                Toe(SlopeToe.Sides.Outside, 88, s, 10, 10, 20, 10, 20, 16, 10, 16), Toe(SlopeToe.Sides.Right, 88, s, x, 28, 22, 28));
+
+        // an end line inside the slope of another toe: the surface steps there, and the terrain is joined to both sides of the step. The
+        // composite stays one surface: an edge with one triangle only at the toes, the end lines and the border
+        [Theory]
+        [InlineData("identity", true)]
+        [InlineData("identity", false)]
+        [InlineData("utm", true)]
+        [InlineData("scale 2^10", true)]
+        public void StepInsideTheSlope_HasNoGap(string frame, bool cut)
+        {
+            Similarity s = ZUp(frame);
+            var d = Step(s, cut);
+            Assert.True(d.Compute(), d.Status + " " + d.Message);
+            TerrainSlopeCatchLineTests.AssertRegionNeverSteeper(d);
+            if (s.Scale == 1 && s.Translation == Vector3d.Zero) AssertClean(d, "step");
+            AssertOpenOnlyAtToesAndLimits(d, s);
+        }
+
+        // toe 1 lies below the slope of toe 0 and ends there: its slope goes deeper up to its end lines
+        static TerrainSlopeDesign Step(Similarity s, bool cut)
+        {
+            double k = cut ? -1 : 1;
+            return Design(Ground(41, (i, j) => 91 + (i * 7 + j * 3) % 5 * 0.2, s), cut, s,
+                Toe(SlopeToe.Sides.Left, 91 + 6 * k, s, 5.3, 10.3, 35.3, 10.3), Toe(SlopeToe.Sides.Left, 91 + 3.5 * k, s, 15.3, 13.8, 25.3, 13.8));
+        }
+
+        static void AssertOpenOnlyAtToesAndLimits(TerrainSlopeDesign d, Similarity s)
+        {
+            // (segments: the toes, and each open toe's end lines)
+            var lines = new List<Segment2d>();
+            foreach (SlopeToe t in d.Toes) {
+                int n = t.Points.Count;
+                for (int i = 0; i < t.SegmentCount; ++i) lines.Add(new Segment2d(t.Points[i].xy, t.Points[(i + 1) % n].xy));
+                if (t.Closed) continue;
+                double sign = t.Side == SlopeToe.Sides.Left ? 1 : -1;
+                foreach (var (p, q) in new[] { (t.Points[0].xy, t.Points[1].xy - t.Points[0].xy), (t.Points[n - 1].xy, t.Points[n - 1].xy - t.Points[n - 2].xy) })
+                    lines.Add(new Segment2d(p, p + s.ApplyLength(60) * sign * new Vector2d(-q.y, q.x).Normalized));
+            }
+            var box = d.Terrain.GetBounds();
+            double near = Math.Max(1e-6 * s.Scale, 2 * d.UsedMinFeatureSize);
+            int steps = 0;
+            foreach (int e in d.Composite.BoundaryEdgeIndices()) {
+                Index2i ev = d.Composite.GetEdgeV(e);
+                Vector2d a = d.Composite.GetVertex(ev.a).xy, b = d.Composite.GetVertex(ev.b).xy;
+                if (d.Terrain.IsBoundaryVertex(0) && s.IsRotated == false && (a.x == b.x && (a.x == box.Min.x || a.x == box.Max.x) || a.y == b.y && (a.y == box.Min.y || a.y == box.Max.y))) continue;
+                Assert.True(lines.Any(l => l.DistanceSquared(a) <= near * near && l.DistanceSquared(b) <= near * near), $"open edge {a} {b}");
+                ++steps;
+            }
+            Assert.True(steps > 0);
+        }
+
+        // the deeper slope of toe 1 crosses that of toe 0 over its whole width and ends in a step: the part of toe 0's slope beyond the step
+        // belongs to the slope, though it meets the rest only there
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void SlopeBeyondAStep_BelongsToIt(bool cut)
+        {
+            double k = cut ? -1 : 1;
+            Similarity s = Similarity.Identity;
+            var d = Design(Ground(41, (i, j) => 91 + (i * 7 + j * 3) % 5 * 0.2, s), cut, s,
+                Toe(SlopeToe.Sides.Left, 91 + 10 * k, s, 8.25, 10.25, 14.25, 10.25), Toe(SlopeToe.Sides.Right, 91 + 12 * k, s, 7.25, 16.25, 7.25, 18.25));
+            AssertClean(d, "beyond");
+            Assert.Contains(d.SlopeRegion.Vertices(), v => v.y > 19.5);
+        }
+
+        // toe 1 closes the whole way between the end lines of toe 0 and slopes towards it: the slope of toe 0 goes on across toe 1, which lies
+        // below it, or on it (then the same slope is on both sides of toe 1 and joined there)
+        [Theory]
+        [InlineData(true, 1)]
+        [InlineData(false, 1)]
+        [InlineData(true, 0)]
+        [InlineData(false, 0)]
+        public void OpenToeAcrossTheWholeSlope_DoesNotStopIt(bool cut, double below)
+        {
+            double k = cut ? -1 : 1;
+            Similarity s = Similarity.Identity;
+            var d = Design(Ground(41, (i, j) => 91 + (i * 7 + j * 3) % 5 * 0.2, s), cut, s,
+                Toe(SlopeToe.Sides.Left, 91 + 6 * k, s, 8.25, 10.25, 28.25, 10.25), Toe(SlopeToe.Sides.Right, 91 + (3 + below) * k, s, 3.25, 13.25, 33.25, 13.25));
+            AssertClean(d, "across");
+            Assert.Contains(new Index2i(0, 1), d.SlopesAcrossToes);
+            if (below == 0) foreach (DMesh3 mesh in new[] { d.SlopeSurface, d.Composite }) foreach (int e in mesh.BoundaryEdgeIndices()) {
+                Vector3d m = mesh.GetEdgePoint(e, 0.5);
+                Assert.False(Math.Abs(m.y - 13.25) < 1e-6 && m.x > 8.5 && m.x < 28, "gap at " + m);
+            }
+        }
+
+        // a closed toe stops the slope of another toe that comes from its design side: nothing runs across it, so nothing is named
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ClosedToe_StopsASlope_NotNamed(bool turnsLeft)
+        {
+            Similarity s = Similarity.Identity;
+            var pit = turnsLeft ? new double[] { 12.3, 13.3, 28.3, 13.3, 28.3, 27.3, 12.3, 27.3 } : new double[] { 12.3, 13.3, 12.3, 27.3, 28.3, 27.3, 28.3, 13.3 };
+            var d = Design(Ground(41, (i, j) => 91 + (i * 7 + j * 3) % 5 * 0.2, s), true, s,
+                Toe(SlopeToe.Sides.Left, 85, s, 8.3, 10.3, 32.3, 10.3), Toe(SlopeToe.Sides.Inside, 87, s, pit));
+            Assert.True(d.Compute(), d.Status + " " + d.Message);
+            Assert.Empty(d.SlopesAcrossToes);
+            Assert.Equal("", d.Message);
+            // (the slope of toe 0 reaches the closed toe, 1 m above it)
+            Assert.Contains(d.Composite.Vertices(), v => Math.Abs(v.y - 13.3) < 1e-6 && Math.Abs(v.z - 88) < 1e-4);
+        }
+
+        // the slope of toe 0 lies over the design side of toe 1, which does not say how far that goes: built, and both toes named
+        [Fact]
+        public void SlopeAcrossAnotherToe_IsNamed()
+        {
+            Similarity s = Similarity.Identity;
+            var pair = new[] { new Index2i(0, 1) };
+            var d = Step(s, true);
+            for (int i = 0; i < 2; ++i) {
+                Assert.True(d.Compute(), d.Message);
+                Assert.Equal(pair, d.SlopesAcrossToes);
+                Assert.Equal("the slope of toe 0 runs across toe 1 onto its design side", d.Message);
+            }
+            d.Toes.Reverse();
+            Assert.True(d.Compute(), d.Message);
+            Assert.Equal(new[] { new Index2i(1, 0) }, d.SlopesAcrossToes);
+            // (mixed cut and fill: from the cut's run)
+            d = Step(s, true); d.Direction = TerrainSlopeDesign.Directions.Auto;
+            Assert.True(d.Compute(), d.Message);
+            Assert.Equal(pair, d.SlopesAcrossToes);
+            Assert.Contains("toe 0 runs across toe 1", d.Message);
+            // (and from the fill's)
+            d = Step(s, false); d.Direction = TerrainSlopeDesign.Directions.Auto;
+            Assert.True(d.Compute(), d.Message);
+            Assert.Equal(pair, d.SlopesAcrossToes);
+            // (without a terrain: wherever the slope lies)
+            d = Step(s, true); d.Terrain = null; d.BuildComposite = false; d.HeightLimit = 92;
+            Assert.True(d.Compute(), d.Message);
+            Assert.Equal(pair, d.SlopesAcrossToes);
+            // (the ground at toe 1 is below the slope of toe 0: nothing is cut across toe 1)
+            d = Step(s, true);
+            foreach (int v in d.Terrain.VertexIndices()) { Vector3d p = d.Terrain.GetVertex(v); if (p.y >= 13) d.Terrain.SetVertex(v, new Vector3d(p.x, p.y, 88.2)); }
+            Assert.True(d.Compute(), d.Message);
+            Assert.True(d.Volume > 0);
+            Assert.Empty(d.SlopesAcrossToes);
+            Assert.Equal("", d.Message);
+            // (a refused design has no such list)
+            d = Step(s, true); d.Toes[1].Points[1] = new Vector3d(25.3, 5, 87.5);
+            Assert.False(d.Compute());
+            Assert.Empty(d.SlopesAcrossToes);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.NamesExceptExtremeFrame), MemberType = typeof(Similarity))]
+        public void Similarities_WithAStep(string name)
+        {
+            Similarity s = ZUp(name);
+            var r = Step(Similarity.Identity, true); var d = Step(s, true);
+            d.LocalFrame = s.Scale < 0.01 && s.Translation != Vector3d.Zero;    // (a design of millimetres at map coordinates)
+            Assert.True(r.Compute(), r.Message);
+            Assert.True(d.Compute(), d.Status + " " + d.Message);
+            Assert.Equal(r.SlopesAcrossToes, d.SlopesAcrossToes);
+            Assert.InRange(d.Volume / (s.Scale * s.Scale * s.Scale), r.Volume * (1 - 1e-3), r.Volume * (1 + 1e-3));
+            if (s.IsExact == false) return;
+            Assert.Equal("", Invariance.Difference(r.SlopeSurface, Invariance.MappedBack(d.SlopeSurface, s)));
+            Assert.Equal("", Invariance.Difference(r.Composite, Invariance.MappedBack(d.Composite, s)));
+            Assert.Equal(r.Volume * s.Scale * s.Scale * s.Scale, d.Volume);
         }
     }
 }

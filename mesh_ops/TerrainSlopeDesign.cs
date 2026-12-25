@@ -397,6 +397,12 @@ namespace gs
         /// </summary>
         public List<Vector3d> TerrainLeftAtToe = new List<Vector3d>();
         /// <summary>
+        /// several toes: (a, b) where the slope of toe a runs across the open toe b onto its design side; Message names them too.
+        /// An open toe does not say how far its design side goes, so the slope is built there as if toe b were not there. (A closed
+        /// toe stops every slope.) With Terrain only where that slope is worked, else wherever it lies
+        /// </summary>
+        public List<Index2i> SlopesAcrossToes = new List<Index2i>();
+        /// <summary>
         /// the places (boxes in XY) where the slope surface and the terrain come within the band of the proven catch-line
         /// bound (TERRAIN.md 5.5) without a computed catch-line segment nearby: a possible contact away from the computed
         /// line, eg a grazing contact. Not part of any segment's ProvenUncertainty; with a RequiredCatchLineAccuracy they
@@ -497,7 +503,7 @@ namespace gs
             MaxSlopeRatio = 0; UsedSlopeMargin = UsedToeLowering = UsedMinFeatureSize = FacetAngle = 0; FanTolerance = 0;
             CatchMove = 0; CatchLineBandSlack = 0;
             Volume = PlanArea = SlopeArea = 0; CutVolume = FillVolume = CutArea = FillArea = 0;
-            lastOverlay = null; lastPieces = null; TerrainLeftAtToe = new List<Vector3d>(); TargetHeightLines = new List<TargetHeightLine>(); AutoCut = AutoFill = null;
+            lastOverlay = null; lastPieces = null; TerrainLeftAtToe = new List<Vector3d>(); SlopesAcrossToes = new List<Index2i>(); TargetHeightLines = new List<TargetHeightLine>(); AutoCut = AutoFill = null;
             PhaseSeconds = new Dictionary<string, double>(); Attempts = 0; Realizations = 0; PredicateCalls = ExactFallbacks = ExactConstructions = 0;
             MergedPositions = 0; MergeLambdaRequired = 0; NeedleFlips = 0; LastRealized = null; realizationMode = 0; crackAfterStrict = false;
             MaxMergeDistance = 0; BandMerges = 0; RegionNeedles = RegionNeedleHits = 0; SkippedTerrainCopies = 0; CompositeBuilds = 0; UsedMergeRadius = UsedBandMergeRadius = 0; AttemptProblemAltitudes = new List<List<double>>();
@@ -580,6 +586,10 @@ namespace gs
             // (the attempts that ended in an exception of the composite's build, on every path that ends without a result)
             if (AttemptFailures.Count > 0 && Status != Statuses.Success && Status != Statuses.NoDaylight)
                 Message = (Message.Length > 0 ? Message + "; " : "") + "failed attempts: " + string.Join(" | ", AttemptFailures);
+            if (SlopesAcrossToes.Count > 0 && (Status == Statuses.Success || Status == Statuses.NoDaylight || Status == Statuses.CompositeFailed))
+                Message = (Message.Length > 0 ? Message + "; " : "") + string.Join("; ", SlopesAcrossToes.Select(p => $"the slope of toe {p.a} runs across toe {p.b} onto its design side"));
+            else
+                SlopesAcrossToes = new List<Index2i>();
             // (the resolution of the coordinates against the design: said where it cost attempts or the result; an explicit LocalFrame has priority)
             if (Toes != null) {
                 CoordinateRatio = ComputeCoordinateRatio();
@@ -925,6 +935,7 @@ namespace gs
             CatchLines = c.lastOverlay.CatchLines.Concat(f.lastOverlay.CatchLines).ToList();
             CatchLineBandWithoutLine = c.CatchLineBandWithoutLine.Concat(f.CatchLineBandWithoutLine).ToList();
             TerrainLeftAtToe = c.TerrainLeftAtToe.Concat(f.TerrainLeftAtToe).ToList();
+            SlopesAcrossToes = c.SlopesAcrossToes.Union(f.SlopesAcrossToes).OrderBy(p => p.a).ThenBy(p => p.b).ToList();
             CutVolume = c.Volume; CutArea = c.PlanArea; FillVolume = f.Volume; FillArea = f.PlanArea;
             Volume = c.Volume + f.Volume; PlanArea = c.PlanArea + f.PlanArea; SlopeArea = c.SlopeArea + f.SlopeArea;
             MaxSlopeRatio = MathUtil.MaxExact(c.MaxSlopeRatio, f.MaxSlopeRatio);
@@ -1410,10 +1421,10 @@ namespace gs
             var region = SlopeRegion; var composite = Composite; var replacement = Replacement; var replaced = ReplacedTerrainTriangles;
             var tv = CompositeTerrainVertices; var cv = TerrainCompositeVertices;
             double vc = CutVolume, vf = FillVolume, ac = CutArea, af = FillArea, slack = CatchLineBandSlack;
-            var ill = IllConditionedCatchLine; var tangential = TangentialContact; var toeProblems = ToeProblems; var left = TerrainLeftAtToe;
+            var ill = IllConditionedCatchLine; var tangential = TangentialContact; var toeProblems = ToeProblems; var left = TerrainLeftAtToe; var across = SlopesAcrossToes;
             return () => {
                 CutVolume = vc; FillVolume = vf; CutArea = ac; FillArea = af; CatchLineBandSlack = slack;
-                IllConditionedCatchLine = ill; TangentialContact = tangential; ToeProblems = toeProblems; TerrainLeftAtToe = left;
+                IllConditionedCatchLine = ill; TangentialContact = tangential; ToeProblems = toeProblems; TerrainLeftAtToe = left; SlopesAcrossToes = across;
                 SlopeSurface = surface; CatchLines = lines; CatchLineBandWithoutLine = band; lastOverlay = overlay;
                 lastPieces = inPieces; Pieces = pcs; Volume = v; PlanArea = pa; SlopeArea = sa;
                 SlopeRegion = region; Composite = composite; Replacement = replacement; ReplacedTerrainTriangles = replaced;
@@ -1596,7 +1607,7 @@ namespace gs
                         SlopeSurface = br.Mesh;
                         CatchLines = br.CatchLines;
                         CatchLineBandWithoutLine = br.BandWithoutLine;
-                        TerrainLeftAtToe = br.LeftAtToe;
+                        TerrainLeftAtToe = br.LeftAtToe; SlopesAcrossToes = br.AcrossToes;
                         lastOverlay = br.Overlay; lastPieces = pieces;
                         SlopeRegion = br.Region;
                         Composite = CompositeKind == CompositeKinds.Full ? br.Composite : null;
@@ -1680,6 +1691,7 @@ namespace gs
             public List<CatchLine> CatchLines = new List<CatchLine>();
             public List<AxisAlignedBox2d> BandWithoutLine = new List<AxisAlignedBox2d>();
             public List<Vector3d> LeftAtToe = new List<Vector3d>();
+            public List<Index2i> AcrossToes = new List<Index2i>();
             public DMesh3 Region, Composite;
             public SlopeTerrainOverlay Overlay;
             public List<int> Replaced;
@@ -2320,8 +2332,10 @@ namespace gs
                 if (cs != Statuses.Success)
                     return cs;
             }
-            if (Terrain == null)
+            if (Terrain == null) {
+                br.AcrossToes = slopes_across_toes(map, mesh, pieces, null);
                 return Statuses.Success;
+            }
 
             // the overlay with the terrain (TERRAIN.md 5.5)
             checkCancel();
@@ -2344,6 +2358,7 @@ namespace gs
             br.CatchLines = overlay.CatchLines;
             br.Overlay = overlay;
             br.LeftAtToe = overlay.LeftNearToe(Tolerance);
+            br.AcrossToes = slopes_across_toes(map, mesh, pieces, overlay);
             // the gradient and the contact of each catch-line segment (its uncertainty when Compute ends)
             for (int li = 0; li < overlay.CatchLines.Count; ++li) {
                 CatchLine l = overlay.CatchLines[li];
@@ -2493,6 +2508,45 @@ namespace gs
 
         // every boundary edge of the realized surface lies on a toe or lateral limit (both ends on a barrier) or on the
         // level line of the cap (both ends on the cap's plane): no crack inside
+        // SlopesAcrossToes of one run: the triangles at a segment of an open toe, on its design side, of another toe's pieces; with a terrain
+        // those that the region has at that segment
+        List<Index2i> slopes_across_toes(SlopeMap map, DMesh3 mesh, List<InPiece> pieces, SlopeTerrainOverlay overlay)
+        {
+            var found = new HashSet<Index2i>();
+            if (Toes.Count > 1) {
+                var at = new Dictionary<Index2i, Index2i>();        // (edge, triangle) -> the pair
+                foreach (int e in mesh.EdgeIndices()) {
+                    Index2i ev = mesh.GetEdgeV(e), et = mesh.GetEdgeT(e);
+                    List<int> b0, b1;
+                    if (map.BarriersAt.TryGetValue(mesh.GetVertex(ev.a).xy, out b0) == false || map.BarriersAt.TryGetValue(mesh.GetVertex(ev.b).xy, out b1) == false) continue;
+                    foreach (int bar in b0) {
+                        // (a toe segment's barrier is its piece)
+                        if (bar >= map.ToeBarrierCount || b1.Contains(bar) == false || Toes[pieces[bar].Toe].Closed) continue;
+                        InPiece toe = pieces[bar];
+                        int design = Toes[toe.Toe].Side == SlopeToe.Sides.Left ? -1 : 1;
+                        foreach (int t in new[] { et.a, et.b }) {
+                            if (t < 0 || pieces[mesh.GetTriangleGroup(t)].Toe == toe.Toe) continue;
+                            Index3i tv = mesh.GetTriangle(t);
+                            int v = tv.a != ev.a && tv.a != ev.b ? tv.a : tv.b != ev.a && tv.b != ev.b ? tv.b : tv.c;
+                            if (ExactPredicates.Orient2d(toe.A.xy, toe.B.xy, mesh.GetVertex(v).xy) == design)
+                                at[new Index2i(e, t)] = new Index2i(pieces[mesh.GetTriangleGroup(t)].Toe, toe.Toe);
+                        }
+                    }
+                }
+                if (overlay == null) found.UnionWith(at.Values);
+                else if (at.Count > 0)
+                    foreach (SlopeTerrainOverlay.Face f in overlay.Faces) {
+                        if (f.Region == false) continue;
+                        foreach (SlopeTerrainOverlay.OEdge oe in f.Edges) {
+                            Index2i pair;
+                            if (SlopeTerrainOverlay.ekind(oe.Key) == 0 && at.TryGetValue(new Index2i(SlopeTerrainOverlay.eedge(oe.Key), f.TA), out pair)
+                                && (overlay.Sign[oe.P] < 0 || overlay.Sign[oe.Q] < 0)) found.Add(pair);
+                        }
+                    }
+            }
+            return found.OrderBy(p => p.a).ThenBy(p => p.b).ToList();
+        }
+
         static bool boundary_is_toe_limit_or_cap(DMesh3 mesh, SlopeMap map, int cap)
         {
             foreach (int e in mesh.BoundaryEdgeIndices()) {

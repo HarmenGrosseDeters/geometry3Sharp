@@ -1059,6 +1059,19 @@ documentation says so.
   others the sign at their vertices (point location in S̃ plus one `Orient3d`) and at the S̃ vertices inside them
   decides whether they are in or out.
 
+**Several toes (#3891, #4045).** S̃ is the lowest (fill: highest) of the slopes of each toe alone, each within its own limits.
+- **Reach.** The slope of toe t reaches the faces connected to its slope side without crossing t, the limits of t or a
+  closed toe (`SlopeMap.set_reach`). An open toe does not stop another toe's slope: it does not say how far its design side
+  goes, and two open toes can enclose a pocket that only the slope of a third one reaches. Where a slope runs across an
+  open toe onto its design side, it is built and `SlopesAcrossToes` and `Message` name both toes (owner decision 2026-12-25).
+- **Sides.** Each toe by itself must bound its slope side: each area between its segments and its limits, each limit up to its
+  first point on the toe or on the other limit, lies on one side of all of them. Other toes do not enter this check, and all
+  its decisions are exact signs and connections in the map.
+- **Steps.** Where toes reach the two sides of a limit or of an open toe differently, S̃ steps there. `Realize` gives each side
+  its own vertices (`find_sectors`: the corners at a position that are connected without crossing a step share one). The
+  two boundary edges of a step lie on one segment in XY (`SlopeTerrainOverlay.StepTwin`); the region goes on across it where the
+  terrain is beyond the slope on both sides, and the composite's terrain part has an edge there only where exactly one side is worked.
+
 **Ground at the toe height (the toe band, #3818).** The slope is realized λ below the toe (fill: above). Where the
 terrain is within λ of the toe's height, that leaves a region about λ·(horizontal per vertical) wide, narrower than
 the rounding, so its clipped triangles fail the exact check. With Direction Auto the cut and the fill region also
@@ -1092,7 +1105,7 @@ cannot be built is tried once more with such a node kept on a terrain edge that 
 | **No daylight** (cut: the terrain rises faster than s, eg a mountain flank; fill: the terrain falls away faster) | the region reaches the boundary of the terrain footprint: `NoDaylight`, with the boundary parts and the toe ranges that govern them (the pieces of the faces there). The partial result is kept, never presented as complete. In exact arithmetic the region cannot reach the D_max domain boundary; reaching it anyway is reported as an internal error |
 | **Terrain holes, boundary; toe partly outside the terrain** | the overlay covers the common footprint only; catch lines that end at a hole or at the boundary are open and flagged (`CatchLine.Closed` = false, with the end reason) |
 | **Flat slopes, grazing** | exact signs make the topology correct (5.5); the positions are as good as the rounding and `Tolerance` allow. Segments with a large horizontal uncertainty are reported as ill-conditioned (5.5) |
-| **Open toe line** (design edge, not a loop) | decided (2.5): by default the slope is limited laterally by the XY normals at the start and end segment. There is no automatic fan around the ends. Options: explicit lateral limits from the caller (lines or a computation domain), or rounded end caps from the cone envelope. The lateral limits clip the computation domain (S̃ stays continuous inside it). With several toes each toe's pieces go only into the faces connected to its own slope side without crossing the toe or its own limits (#3891): a cone at an end otherwise reached round the end into the area of another toe. Where a slope ends there inside the domain, the limit is a step of S̃. A limit still bounds the domain of the other toes too. The catch line ends at a lateral limit with the reason `LateralLimit`, and in the composite terrain the slope meets the terrain there along a side line, which is returned (a vertical step where they differ in height) |
+| **Open toe line** (design edge, not a loop) | decided (2.5): by default the slope is limited laterally by the XY normals at the start and end segment. There is no automatic fan around the ends. Options: explicit lateral limits from the caller (lines or a computation domain), or rounded end caps from the cone envelope. The lateral limits clip the computation domain (S̃ stays continuous inside it). With several toes each toe's pieces go only into the faces connected to its own slope side without crossing the toe, its own limits or a closed toe (#3891, #4045), and the domain is what at least one toe reaches; see "Several toes" below. The catch line ends at a lateral limit with the reason `LateralLimit`, and in the composite terrain the slope meets the terrain there along a side line, which is returned (a vertical step where they differ in height) |
 | **Side** | the caller chooses the side explicitly: left or right of the direction of travel for open toes, inside or outside for closed ones. This choice is kept and never inferred from "closed" alone |
 | **Several toe lines** (pit floor with islands, several pits or dumps) | all pieces of all toe lines enter one envelope, so they interact correctly (two pits whose walls meet get a ridge) |
 | **Terrain steeper than s inside the cut zone** (gullies where T < S̃) | not generated, so not under the KO criterion. Reported as area and as triangles, because the final wall contains it |
