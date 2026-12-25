@@ -9,7 +9,7 @@ using Kind = g3.MeshRoundingRepair.ScriptKind;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The measured drift of MeshRoundingRepair on long thin triangles (#2764, docs/design/SAFE_ROUNDING_D1_DRIFT.md section 9). The flat top of a box is a fan of thin
+    /// The measured drift of MeshRoundingRepair on long thin triangles (#2764, docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md section 9). The flat top of a box is a fan of thin
     /// triangles about one corner; flips make it a fan about the next corner. The surface has not moved, but each triangle at the start lies over all of
     /// the thin ones now, with no corner near most of them: the measurement halved them down to the width of the bound and ran out of parts, so
     /// the repair kept the used-up bounds and refused. (Members of master only: it fails there.)

@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The work bound of the tet refinement (docs/design/TET_MESHING.md, issue #1138): a refinement that does not end
+    /// The work bound of the tet refinement (docs/algorithms/TET_MESHING.md, issue #1138): a refinement that does not end
     /// (MaxRadiusEdgeRatio near 1) stops with status PointLimitReached, a valid result and Counts["work_limit_reached"], never on the
     /// default path. This file only uses what the library had before the bound (the default value of the bound applies), and every run has
     /// its own call budget as CancelF (CallBudget), so the old code, which does not stop, fails these tests as status Cancelled instead of hanging.

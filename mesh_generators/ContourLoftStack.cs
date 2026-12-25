@@ -9,7 +9,7 @@ namespace g3
     /// <summary> How <see cref="ContourLoftStack.Compute"/> ended; anything but Success has no mesh. </summary>
     public enum ContourLoftStackStatus
     {
-        /// <summary> <see cref="ContourLoftStackResult.Mesh"/> is the lofted surface, checked (docs/design/CONTOUR_LOFT.md section 10). </summary>
+        /// <summary> <see cref="ContourLoftStackResult.Mesh"/> is the lofted surface, checked (docs/internal/design/CONTOUR_LOFT.md section 10). </summary>
         Success,
         /// <summary> Fewer than two slices, a contour with fewer than 3 vertices, a vertex that is not finite or repeated, zero area, planes not increasing. </summary>
         InvalidInput,
@@ -78,7 +78,7 @@ namespace g3
     }
 
     /// <summary>
-    /// Contour lofting through a stack of slices with several contours per slice (stage 2 of docs/design/CONTOUR_LOFT.md section 10):
+    /// Contour lofting through a stack of slices with several contours per slice (stage 2 of docs/internal/design/CONTOUR_LOFT.md section 10):
     /// contours of consecutive slices are related when their faces overlap; one-to-one pairs are stage 1 bands, a contour that splits
     /// or joins is tiled through bridged composite contours (at an intermediate plane when the pieces are cut by the overlap), a
     /// contour without a counterpart ends in a planar cap, holes loft like outer contours (tunnels).
@@ -96,7 +96,7 @@ namespace g3
     /// projection along the stacking direction; the exact check of the assembled mesh protects against slices that are not.</para>
     /// <para>Limits (status Unsupported, never a wrong mesh): a hole of a branching or merging solid group may have no island inside it; a
     /// contour that ends must have only children that end too. A hole of a branching or merging group is lofted through the group's intermediate plane
-    /// (docs/design/CONTOUR_LOFT.md section 10.10); where its pieces lie in different solid pieces there is no bridge (BridgeNotFound). Serial and deterministic.</para>
+    /// (docs/internal/design/CONTOUR_LOFT.md section 10.10); where its pieces lie in different solid pieces there is no bridge (BridgeNotFound). Serial and deterministic.</para>
     /// </remarks>
     public sealed class ContourLoftStack
     {
@@ -116,7 +116,7 @@ namespace g3
         /// <summary>
         /// Opt-in (default false, the results are then unchanged): a branching or merging group whose contours are contained in one contour of
         /// the other slice (no intermediate plane) is lofted as a roof over the region between them instead of a band through bridged composite
-        /// contours: the crotch between the branches is lowered (docs/design/CONTOUR_LOFT.md section 10.11). Groups whose contours have holes, cut pieces
+        /// contours: the crotch between the branches is lowered (docs/internal/design/CONTOUR_LOFT.md section 10.11). Groups whose contours have holes, cut pieces
         /// and contours that touch keep the bridged composite; when the roofs make the stack fail (status BandFailed, SelfIntersecting, BridgeNotFound or CapFailed) it is built again without them.
         /// </summary>
         public bool LoweredSaddle;

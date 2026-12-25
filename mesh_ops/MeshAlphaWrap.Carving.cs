@@ -158,7 +158,7 @@ namespace gs
             PhaseMilliseconds["wrap.insert"] = ticksInsert * 1000 / Stopwatch.Frequency;
         }
 
-        // ---- round-based carving (Alpha Wrap 3.0 lever (B), docs/design/ALPHA_WRAP_ROUNDS.md) ----
+        // ---- round-based carving (Alpha Wrap 3.0 lever (B), docs/internal/design/ALPHA_WRAP_ROUNDS.md) ----
         //
         // A round: pop up to min(RoundWindow, queue / RoundQueueDivisor) gates in heap order; evaluate them in parallel
         // against the triangulation at the start of the round (read only: no cache, counter or triangulation field is
@@ -623,7 +623,7 @@ namespace gs
         // a gate then is stopped: the point p of the offset surface at the first place m of the edge at most alpha from the input is
         // inserted. p is at most alpha - offset from m, and the ball around m through the facet is empty and larger
         // than alpha: p lies at least min(offset, alpha - offset) inside it, so the ball is no longer empty, m leaves the dual edge, and the
-        // separation and with it the termination (the paper's Lemma 2) hold. docs/design/ALPHA_WRAP_PAPER_NOTES.md section 9.
+        // separation and with it the termination (the paper's Lemma 2) hold. docs/internal/design/ALPHA_WRAP_PAPER_NOTES.md section 9.
         bool narrow_passage(int c, int i, Vector3d from, Vector3d to, out Vector3d p, out bool free)
         {
             p = Vector3d.Zero; free = false;
