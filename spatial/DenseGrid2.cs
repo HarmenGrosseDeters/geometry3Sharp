@@ -249,11 +249,12 @@ namespace g3
                 System.Threading.Interlocked.Increment(ref Buffer[i + ni * j]);
         }
 
+        /// <summary> the sum of all values; OverflowException if it does not fit in an int </summary>
         public int sum() {
-            int sum = 0;
+            long sum = 0;
             for (int i = 0; i < Buffer.Length; ++i)
                 sum += Buffer[i];
-            return sum;
+            return checked((int)sum);
         }
 
 

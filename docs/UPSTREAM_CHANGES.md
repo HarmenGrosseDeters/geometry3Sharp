@@ -46,6 +46,10 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `IntrLine2Triangle2`, collinear corners | A line across it could give a segment of rounding length | A point |
 | `IntrRay3AxisAlignedBox3`, `IntrLine3AxisAlignedBox3` `Test` and ray entry | An empty box (bounds of an empty mesh) was hit by oblique rays and lines | Never hit, as `Find` already said |
 | `Intr*` classes with `Quantity`, invalid query | `Quantity` of the query before was kept | 0 |
+| `NormalHistogram.Count`, `SphericalFibonacciPointSet.NearestPoint` | A unit normal with z a rounding below -1 was counted at the north pole | Counted at its pole |
+| `NormalHistogram.CountFaceNormals` | Triangles of zero area voted in one bin (unweighted) or were listed in `UsedBins` | Not counted |
+| `LinearFalloff` with `ConstantRange` 1 | NaN at 1 | 1 |
+| `DenseGrid2i.sum()` | A sum beyond an int wrapped around | `OverflowException` |
 
 ### Notes on Spatial & Intersection Changes
 
