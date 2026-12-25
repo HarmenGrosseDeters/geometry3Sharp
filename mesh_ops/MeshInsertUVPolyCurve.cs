@@ -625,6 +625,32 @@ namespace g3
             }
         }
 
+        // would the collapse of the edge to that point turn a triangle over in x,y? (on a curved surface the normals in 3D
+        // do not show it)
+        bool turns_in_uv(int eid, Vector2d to)
+        {
+            Index2i ev = Mesh.GetEdgeV(eid), et = Mesh.GetEdgeT(eid);
+            for (int k = 0; k < 2; ++k) {
+                foreach (int tid in Mesh.VtxTrianglesItr(ev[k])) {
+                    if (tid == et.a || tid == et.b)
+                        continue;
+                    Index3i t = Mesh.GetTriangle(tid);
+                    Vector2d a = Mesh.GetVertex(t.a).xy, b = Mesh.GetVertex(t.b).xy, c = Mesh.GetVertex(t.c).xy;
+                    double before = (b - a).Cross(c - a);
+                    if (t.a == ev[k])
+                        a = to;
+                    else if (t.b == ev[k])
+                        b = to;
+                    else
+                        c = to;
+                    if (before * (b - a).Cross(c - a) < 0)
+                        return true;
+                }
+            }
+            return false;
+        }
+
+
         // Walk along edge loop and collapse to inserted curve vertices. 
         EdgeLoop simplify(EdgeLoop loop)
         {
@@ -660,7 +686,7 @@ namespace g3
                 // [OPTIMIZATION] May be possible to do this more efficiently because we know we are in
                 //   2D and each tri should have same cw/ccw orientation. But we don't quite "know" we
                 //   are in 2D here, as CollapseEdge function is operating on the mesh coordinates...
-                if (MeshUtil.CheckIfCollapseCreatesFlip(Mesh, eid, set_to)) {
+                if (MeshUtil.CheckIfCollapseCreatesFlip(Mesh, eid, set_to) || turns_in_uv(eid, set_to.xy)) {
                     remaining_edges.Add(eid);
                     continue;
                 }

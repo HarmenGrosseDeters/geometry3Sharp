@@ -232,6 +232,76 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // another part of the mesh in the box of a slanted segment, but away from the ring, is not looked at
+        [Fact]
+        public void TriangleInTheBoxOfASegment_ButAwayFromIt_DoesNotMatter()
+        {
+            DMesh3 mesh = Grid(10, 3);
+            int a = mesh.AppendVertex(new Vector3d(2.5, 1.4, 0)), b = mesh.AppendVertex(new Vector3d(2.7, 1.4, 0)),
+                c = mesh.AppendVertex(new Vector3d(2.6, 1.6, 0));
+            int apart = mesh.AppendTriangle(a, b, c);
+            var insert = Insertion(mesh, Ring(-3, -3, 3, -2, 0, 3));
+            Assert.True(insert.Insert());
+            Assert.Equal(new Index3i(a, b, c), mesh.GetTriangle(apart));
+        }
+
+        // a new vertex in a triangle with almost no area got the height NaN
+        [Fact]
+        public void TriangleWithAlmostNoArea_GivesNoNaN()
+        {
+            var mesh = new DMesh3();
+            foreach (Vector2d p in Ring(0.6, -2.9, -2.5, 2.5, -2.19, 1.9600000000000004, -3.6500000000000004, -1.75,
+                    1.7500000000000002, 1.35))
+                mesh.AppendVertex(new Vector3d(p.x, p.y, 0));
+            mesh.AppendTriangle(0, 1, 3);
+            mesh.AppendTriangle(1, 0, 2);
+            mesh.AppendTriangle(0, 4, 2);
+            mesh.AppendTriangle(2, 4, 1);
+            var insert = Insertion(mesh, Ring(-1.725, 1.1500000000000008, -2.96, 0.8000000000000007, -2.6500000000000004,
+                0.2600000000000007));
+            Assert.True(insert.Insert());
+            Assert.All(mesh.VertexIndices(), v => Assert.Equal(0, mesh.GetVertex(v).z));
+            Assert.True(mesh.CheckValidity(false, FailMode.ReturnOnly));
+        }
+
+        // a part that turns the other way, in an opening of the mesh: its new triangles turn its way too
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void PartThatTurnsTheOtherWay_StaysValid(bool simplify)
+        {
+            DMesh3 mesh = Grid(10, 21);
+            foreach (int t in mesh.TriangleIndices().Where(t => mesh.GetTriCentroid(t).xy.Length < 2.5).ToList())
+                mesh.RemoveTriangle(t);
+            DMesh3 island = Grid(2, 5);
+            island.ReverseOrientation();
+            MeshEditor.Append(mesh, island);
+            mesh = new DMesh3(mesh, true);
+            var insert = Insertion(mesh, Ring(-4, -4.1, 4.1, -4, 4, 4.1, -4.1, 4), Ring(0.1, 0.1, 0.35, 0.12, 0.2, 0.4));
+            insert.SimplifyInsertion = simplify;
+            Assert.True(insert.Insert());
+            Assert.True(mesh.CheckValidity(true, FailMode.ReturnOnly));
+        }
+
+        // on a curved surface the tidy-up turned triangles over in x,y, so that they covered too much
+        [Fact]
+        public void CurvedSurface_IsNotTurnedOverByTheTidyUp()
+        {
+            DMesh3 mesh = Grid(10, 8);
+            foreach (int v in mesh.VertexIndices().ToList()) {
+                Vector3d p = mesh.GetVertex(v);
+                mesh.SetVertex(v, new Vector3d(p.x, p.y, 0.5 * Math.Sin(p.x)));
+            }
+            var insert = Insertion(mesh, Ring(1.8, 2.5, 2.1, 0.5, -2.4, 0.5));
+            Assert.True(insert.Insert());
+            double covered = insert.InteriorTriangles.Sum(t => {
+                Index3i q = mesh.GetTriangle(t);
+                Vector2d a = mesh.GetVertex(q.a).xy;
+                return Math.Abs((mesh.GetVertex(q.b).xy - a).Cross(mesh.GetVertex(q.c).xy - a)) / 2;
+            });
+            Assert.Equal(4.5, covered, 9);
+        }
+
         [Fact]
         public void HoleWoundTwice_ReturnsFalse()
         {

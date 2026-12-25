@@ -321,10 +321,11 @@ namespace g3
         }
 
 
-        // The triangles whose box meets the box of a ring segment. The segments are held in the cells of a grid.
+        // The triangles that a ring segment reaches. The boxes of the segments are held in the cells of a grid.
         List<int> near_triangles(List<Polygon2d> rings)
         {
             var boxes = new List<AxisAlignedBox2d>();
+            var segments = new List<Segment2dEnds>();
             AxisAlignedBox2d all = AxisAlignedBox2d.Empty;
             foreach (Polygon2d ring in rings) {
                 for (int i = 0; i < ring.VertexCount; ++i) {
@@ -333,6 +334,7 @@ namespace g3
                     box.Contain(ring[(i + 1) % ring.VertexCount]);
                     box.Expand(1e-9 * (box.MaxDim + Math.Abs(a.x) + Math.Abs(a.y)));
                     boxes.Add(box);
+                    segments.Add(new Segment2dEnds { A = a, B = ring[(i + 1) % ring.VertexCount] });
                     all.Contain(box);
                 }
             }
@@ -354,9 +356,10 @@ namespace g3
             var taken = new HashSet<int>();
             foreach (int tid in Mesh.TriangleIndices()) {
                 Index3i t = Mesh.GetTriangle(tid);
-                var box = new AxisAlignedBox2d(Mesh.GetVertex(t.a).xy);
-                box.Contain(Mesh.GetVertex(t.b).xy);
-                box.Contain(Mesh.GetVertex(t.c).xy);
+                Vector2d va = Mesh.GetVertex(t.a).xy, vb = Mesh.GetVertex(t.b).xy, vc = Mesh.GetVertex(t.c).xy;
+                var box = new AxisAlignedBox2d(va);
+                box.Contain(vb);
+                box.Contain(vc);
                 if (box.Intersects(all) == false)
                     continue;
                 bool meets = false;
@@ -367,7 +370,7 @@ namespace g3
                         if (list == null)
                             continue;
                         foreach (int i in list) {
-                            if (box.Intersects(boxes[i])) {
+                            if (box.Intersects(boxes[i]) && reaches(va, vb, vc, segments[i])) {
                                 meets = true;
                                 break;
                             }
@@ -379,6 +382,41 @@ namespace g3
             }
 
             return near;
+        }
+
+
+        struct Segment2dEnds
+        {
+            public Vector2d A, B;
+        }
+
+
+        // Does the segment come to the triangle: no line along the segment or along a side has them apart. A small margin
+        // takes along what the segment only comes close to.
+        static bool reaches(Vector2d a, Vector2d b, Vector2d c, Segment2dEnds segment)
+        {
+            Vector2d s0 = segment.A, s1 = segment.B, d = s1 - s0;
+            double length = d.Length;
+            if (length == 0)
+                return true;
+            double margin = 1e-9 * (length + Math.Abs(s0.x) + Math.Abs(s0.y));
+            double x = d.Cross(a - s0) / length, y = d.Cross(b - s0) / length, z = d.Cross(c - s0) / length;
+            if (Math.Min(x, Math.Min(y, z)) > margin || Math.Max(x, Math.Max(y, z)) < -margin)
+                return false;
+            return beside(a, b, c, s0, s1, margin) == false && beside(b, c, a, s0, s1, margin) == false
+                && beside(c, a, b, s0, s1, margin) == false;
+        }
+
+
+        // are both points beyond the line through u and v, away from the third corner w
+        static bool beside(Vector2d u, Vector2d v, Vector2d w, Vector2d p, Vector2d q, double margin)
+        {
+            Vector2d side = v - u;
+            double length = side.Length;
+            if (length == 0)
+                return false;
+            double turn = side.Cross(w - u) < 0 ? -1 : 1;
+            return Math.Max(turn * side.Cross(p - u), turn * side.Cross(q - u)) < -margin * length;
         }
 
 
@@ -563,7 +601,9 @@ namespace g3
                     meshId[v] = Mesh.AppendVertex(at(p, corners, uv, from));
                 }
                 ids = new Index3i(meshId[t.a], meshId[t.b], meshId[t.c]);
-                add.Add(clockwise ? new Index3i(ids.a, ids.c, ids.b) : ids);
+                // the turn of the old triangle it lies in (parts of a mesh can turn the other way), else that of most
+                double turn = (uv[holder, 1] - uv[holder, 0]).Cross(uv[holder, 2] - uv[holder, 0]);
+                add.Add((turn != 0 ? turn < 0 : clockwise) ? new Index3i(ids.a, ids.c, ids.b) : ids);
                 addGroup.Add(groups[holder]);
             }
 
@@ -593,6 +633,7 @@ namespace g3
             int found = bins.FindContainingTriangle(p, holds);
             if (found != DMesh3.InvalidID)
                 return found;
+            found = 0;      // (where all are without area)
             double best = double.MaxValue;
             for (int i = 0; i < count; ++i) {
                 double d = outside_by(uv, i, p);
@@ -610,7 +651,9 @@ namespace g3
         {
             Vector2d a = uv[i, 0], b = uv[i, 1], c = uv[i, 2];
             double orientation = (b - a).Cross(c - a);
-            if (orientation == 0)
+            // (a triangle next to no area holds nothing: its barycentric coordinates are not to be had)
+            double longest2 = Math.Max((b - a).LengthSquared, Math.Max((c - b).LengthSquared, (a - c).LengthSquared));
+            if (Math.Abs(orientation) <= 1e-12 * longest2)
                 return double.MaxValue;
             double s = orientation > 0 ? 1 : -1;
             double d0 = -s * (b - a).Cross(p - a) / (b - a).Length;
@@ -624,6 +667,8 @@ namespace g3
         static NewVertexInfo at(Vector2d p, NewVertexInfo[,] corners, Vector2d[,] uv, int i)
         {
             Vector3d bary = MathUtil.BarycentricCoords(p, uv[i, 0], uv[i, 1], uv[i, 2]);
+            if (double.IsNaN(bary.x + bary.y + bary.z) || double.IsInfinity(bary.x + bary.y + bary.z))
+                bary = new Vector3d(1, 0, 0);
             NewVertexInfo a = corners[i, 0], b = corners[i, 1], c = corners[i, 2];
             var info = new NewVertexInfo {
                 v = new Vector3d(p.x, p.y, bary.x * a.v.z + bary.y * b.v.z + bary.z * c.v.z),
