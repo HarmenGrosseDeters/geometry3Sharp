@@ -25,7 +25,7 @@ namespace g3
 		}
 
 		public void Resize(Vector2i dims) {
-			int size = dims.x * dims.y;
+			int size = SamplingGridSize.CellCount(dims.x, dims.y);
 			Bits = new BitArray(size);
 			dimensions = dims;
 			row_size = dims.x;			
