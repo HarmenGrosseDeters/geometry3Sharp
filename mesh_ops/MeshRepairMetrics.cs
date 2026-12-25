@@ -1101,12 +1101,36 @@ namespace gs
             return VolumeIoUAtLeast(SolidReference.Unoriented(reading), SolidReference.Unoriented(union), NestingBound(minIoU), out iou) == false;
         }
 
+        /// <summary> an answer of VolumeIoUAtLeast (seed and samples by default) with what it was asked with. The reference is held weakly: the answer must not keep its tree in memory </summary>
+        internal sealed class VolumeAnswer
+        {
+            readonly WeakReference<SolidReference> reference;
+            readonly double minIoU;
+            readonly bool useCells;
+            readonly int childBudget;
+            internal readonly double IoU;
+            internal VolumeAnswer(SolidReference reference, double minIoU, bool useCells, int childBudget, double iou)
+            {
+                this.reference = new WeakReference<SolidReference>(reference);
+                this.minIoU = minIoU;
+                this.useCells = useCells;
+                this.childBudget = childBudget;
+                IoU = iou;
+            }
+            internal bool Answers(SolidReference r, double min, bool cells, int budget)
+            {
+                return reference.TryGetTarget(out SolidReference own) && ReferenceEquals(own, r) && minIoU == min && useCells == cells && childBudget == budget;
+            }
+        }
+
         /// <summary>
         /// The input's solid as the metrics see it (its oriented copy and a winding number tree), built once for several
         /// results (eg the stages of MeshRobustRepair)
         /// </summary>
         internal sealed class SolidReference
         {
+            /// <summary> the last answer of VolumeIoUAtLeast for this solid as the result (MeshRobustRepair.volume_check_against), or null </summary>
+            internal VolumeAnswer Checked;
             internal readonly DMesh3 Mesh;
             internal Func<Vector3d, bool> Inside { get; private set; }
             /// <summary> the winding number tree behind Inside (null: none, eg for no triangles or a given inside test) </summary>

@@ -121,6 +121,8 @@ tet.AppendTriangle(v2, v0, v3);
 DMesh3 box = new GridBox3Generator { EdgeVertices = 5 }.Generate().MakeDMesh();
 ```
 
+**Experimental:** `Cylinder3Generator` (the class may change) generates double-precision cylinders, frustums, and cones along an arbitrary `Origin` / `Axis` (or `Frame3d` via `SetFrame`), with optional `Centered`, `Capped`, and `UseApothem` (exact inscribed flat-wall distance) settings.
+
 Compiled example: [MeshConstructionExample.cs](../examples/MeshConstructionExample.cs).
 
 ---
