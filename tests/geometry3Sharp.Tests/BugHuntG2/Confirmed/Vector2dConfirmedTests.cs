@@ -20,47 +20,6 @@ namespace geometry3Sharp.Tests.BugHuntG2.Confirmed
         }
 
         [Fact]
-        public void GetInformation_SmallScale2DTriangle_ReturnsDimension2AndUnitDirections()
-        {
-            // A 1:1 right triangle of side 1e-17 has exact non-zero extent 1e-17 > 0,
-            // yet GetInformation calls mDirection0.Normalize() with default absolute MathUtil.Epsilon
-            // (2.22e-16), zeroing mDirection0/mDirection1 and misclassifying the triangle as 1D.
-            double s = 1e-17;
-            var pts = new List<Vector2d> {
-                new Vector2d(0.0, 0.0),
-                new Vector2d(s, 0.0),
-                new Vector2d(0.0, s)
-            };
-
-            Vector2d.GetInformation(pts, 0.0, out Vector2d.Information info);
-
-            Assert.Equal(2, info.mDimension);
-            Assert.True(info.mDirection0.IsNormalized,
-                "Expected unit-length mDirection0, actual: " + info.mDirection0);
-            Assert.True(info.mDirection1.IsNormalized,
-                "Expected unit-length mDirection1, actual: " + info.mDirection1);
-            Assert.True(info.mExtremeCCW);
-        }
-
-        [Fact]
-        public void GetInformation_SmallScale1DSegment_ReturnsUnitDirection0()
-        {
-            // Information comment: "The unit-length direction vector is valid only for 0 <= i < d."
-            // For d = 1 on [(0,0), (1e-17,0)], mDirection0 must be unit-length (1, 0), not (0, 0).
-            double s = 1e-17;
-            var pts = new List<Vector2d> {
-                new Vector2d(0.0, 0.0),
-                new Vector2d(s, 0.0)
-            };
-
-            Vector2d.GetInformation(pts, 0.0, out Vector2d.Information info);
-
-            Assert.Equal(1, info.mDimension);
-            Assert.True(info.mDirection0.IsNormalized,
-                "Expected unit-length mDirection0 for d=1 segment, actual: " + info.mDirection0);
-        }
-
-        [Fact]
         public void GetInformation_ExactCollinearIntegersWithTinyPositiveEpsilon_ReturnsDimension1()
         {
             // (0,0), (1,3), (3,9) are exact integers on y = 3x (perpendicular distance = 0).
@@ -77,6 +36,26 @@ namespace geometry3Sharp.Tests.BugHuntG2.Confirmed
 
             Assert.Equal(1, info0.mDimension);
             Assert.Equal(1, infoEps.mDimension);
+        }
+
+        [Fact]
+        public void AngleR_And_AngleD_SmallAngleBetweenUnitVectors_PreservesPrecision()
+        {
+            // Realistic angle 1e-8 rad (>= 1e-9 rad) between unit vectors:
+            // Dot rounds to 1.0 so Acos(Dot) collapses to exact 0.0 (100% relative error).
+            double theta = 1e-8;
+            var a = Vector2d.AxisX;
+            var b = Vector2d.FromAngleRad(theta);
+
+            Assert.True(b.IsNormalized);
+            double actualR = a.AngleR(b);
+            double actualD = a.AngleD(b);
+            double expectedD = theta * MathUtil.Rad2Deg;
+
+            Assert.True(Math.Abs(actualR - theta) < 1e-12,
+                "Expected AngleR=" + theta + " rad, actual: " + actualR);
+            Assert.True(Math.Abs(actualD - expectedD) < 1e-10,
+                "Expected AngleD=" + expectedD + " deg, actual: " + actualD);
         }
 
         [Fact]

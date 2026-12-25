@@ -29,43 +29,5 @@ namespace g3.Tests.BugHuntG2.Confirmed
                 CultureInfo.CurrentCulture = original;
             }
         }
-
-        [Fact]
-        public void LengthSquared_CoordinatesNear1e6_DoesNotSilentlyReturnNegative()
-        {
-            Vector3i v = new Vector3i(1000000, 0, 0);
-
-            try
-            {
-                int lenSq = v.LengthSquared;
-                Assert.True(lenSq > 0, string.Format(
-                    CultureInfo.InvariantCulture,
-                    "LengthSquared of non-zero vector ({0}, {1}, {2}) must be > 0 (or throw OverflowException), got {3}.",
-                    v.x, v.y, v.z, lenSq));
-            }
-            catch (OverflowException)
-            {
-                // Explicitly reporting overflow is valid; silently returning a negative squared norm is not.
-            }
-        }
-
-        [Fact]
-        public void LengthSquared_NonZeroVector65536_DoesNotSilentlyReturnZero()
-        {
-            Vector3i v = new Vector3i(65536, 0, 0);
-
-            try
-            {
-                int lenSq = v.LengthSquared;
-                Assert.True(lenSq > 0, string.Format(
-                    CultureInfo.InvariantCulture,
-                    "LengthSquared of non-zero vector ({0}, {1}, {2}) must be > 0 (or throw OverflowException), got {3}.",
-                    v.x, v.y, v.z, lenSq));
-            }
-            catch (OverflowException)
-            {
-                // Explicitly reporting overflow is valid; silently returning 0 for a non-zero vector is not.
-            }
-        }
     }
 }

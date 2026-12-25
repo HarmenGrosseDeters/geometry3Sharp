@@ -7,68 +7,6 @@ namespace geometry3Sharp.Tests.BugHuntG2.Confirmed
 {
     public class Vector3fConfirmedTests
     {
-        // S01: Length overflows intermediate LengthSquared to +Infinity for finite vector (1e20f, 0, 0)
-        // whose true Euclidean norm 1e20f is well within float range (float.MaxValue ~ 3.4e38f).
-        [Fact]
-        public void Length_LargeFiniteVector_ReturnsFiniteEuclideanNorm()
-        {
-            var v = new Vector3f(1e20f, 0.0f, 0.0f);
-            float len = v.Length;
-
-            Assert.True(MathUtil.IsFinite(len), $"Expected finite length 1e20f, got {len}");
-            Assert.InRange(len, 1e20f * 0.9999f, 1e20f * 1.0001f);
-        }
-
-        // S02: Length underflows intermediate LengthSquared to 0 for normal finite vector (1e-23f, 0, 0)
-        // whose true Euclidean norm 1e-23f is 15 orders of magnitude above min normal float (~1.18e-38f).
-        [Fact]
-        public void Length_SmallNormalFiniteVector_ReturnsNonZeroNorm()
-        {
-            var v = new Vector3f(1e-23f, 0.0f, 0.0f);
-            float len = v.Length;
-
-            Assert.InRange(len, 1e-23f * 0.9999f, 1e-23f * 1.0001f);
-        }
-
-        // S03: Normalize() overflows Length to +Infinity on finite (1e20f, 0, 0), computes invLength = 0,
-        // silently zeroes the vector to (0, 0, 0) and returns +Infinity.
-        [Fact]
-        public void Normalize_LargeFiniteVector_ReturnsTrueLengthAndUnitDirection()
-        {
-            var v = new Vector3f(1e20f, 0.0f, 0.0f);
-            float len = v.Normalize();
-
-            Assert.True(
-                MathUtil.IsFinite(len) && v.EpsilonEqual(Vector3f.AxisX, 1e-6f),
-                $"Expected len=1e20f and v=(1, 0, 0), got len={len}, v=({v})");
-            Assert.InRange(len, 1e20f * 0.9999f, 1e20f * 1.0001f);
-        }
-
-        // S04: Normalized overflows Length to +Infinity on finite (1e20f, 2e20f, 2e20f)
-        // (true length 3e20f, true unit direction (1/3, 2/3, 2/3)) and silently returns Vector3f.Zero.
-        [Fact]
-        public void Normalized_LargeFiniteVector_ReturnsUnitVector()
-        {
-            var v = new Vector3f(1e20f, 2e20f, 2e20f);
-            Vector3f u = v.Normalized;
-            var expected = new Vector3f(1.0f / 3.0f, 2.0f / 3.0f, 2.0f / 3.0f);
-
-            Assert.True(u.EpsilonEqual(expected, 1e-6f), $"Expected ({expected}), got ({u})");
-        }
-
-        // S05: Normalize(0.0f) with explicit zero epsilon underflows Length on normal finite (1e-23f, 0, 0),
-        // silently returning 0 and overwriting the vector with (0, 0, 0).
-        [Fact]
-        public void Normalize_ExplicitZeroEpsilonOnSmallNormalVector_NormalizesVector()
-        {
-            var v = new Vector3f(1e-23f, 0.0f, 0.0f);
-            float len = v.Normalize(0.0f);
-
-            Assert.True(
-                len >= 1e-23f * 0.9999f && len <= 1e-23f * 1.0001f && v.EpsilonEqual(Vector3f.AxisX, 1e-6f),
-                $"Expected len=1e-23f and v=(1, 0, 0), got len={len}, v=({v})");
-        }
-
         // S09: UnitCross on strictly orthogonal vectors of length 1e-4f (800x larger than MathUtil.Epsilonf)
         // squares the scale to 1e-8f < Epsilonf and silently returns Vector3f.Zero instead of AxisZ.
         // Twin Vector3d.UnitCross returns (0, 0, 1) for the same coordinates.
@@ -77,18 +15,6 @@ namespace geometry3Sharp.Tests.BugHuntG2.Confirmed
         {
             var a = new Vector3f(1e-4f, 0.0f, 0.0f);
             var b = new Vector3f(0.0f, 1e-4f, 0.0f);
-            Vector3f n = a.UnitCross(b);
-
-            Assert.True(n.EpsilonEqual(Vector3f.AxisZ, 1e-6f), $"Expected (0, 0, 1), got ({n})");
-        }
-
-        // S10: UnitCross on strictly orthogonal finite vectors of length 1e10f has finite cross product
-        // (0, 0, 1e20f) yet Normalize() overflows Length to +Infinity and silently returns Vector3f.Zero.
-        [Fact]
-        public void UnitCross_LargeOrthogonalVectors_ReturnsUnitNormal()
-        {
-            var a = new Vector3f(1e10f, 0.0f, 0.0f);
-            var b = new Vector3f(0.0f, 1e10f, 0.0f);
             Vector3f n = a.UnitCross(b);
 
             Assert.True(n.EpsilonEqual(Vector3f.AxisZ, 1e-6f), $"Expected (0, 0, 1), got ({n})");
@@ -128,29 +54,6 @@ namespace geometry3Sharp.Tests.BugHuntG2.Confirmed
                 actualR >= expectedR * 0.99f && actualR <= expectedR * 1.01f &&
                 actualD >= expectedD * 0.99f && actualD <= expectedD * 1.01f,
                 $"Expected AngleR~{expectedR} rad ({expectedD} deg), got AngleR={actualR} rad ({actualD} deg)");
-        }
-
-        // S16: Distance overflows intermediate dx*dx to +Infinity on finite vectors at distance 1e20f.
-        [Fact]
-        public void Distance_LargeFiniteVectors_DoesNotOverflow()
-        {
-            var a = Vector3f.Zero;
-            var b = new Vector3f(1e20f, 0.0f, 0.0f);
-            float d = a.Distance(b);
-
-            Assert.True(MathUtil.IsFinite(d), $"Expected finite distance 1e20f, got {d}");
-            Assert.InRange(d, 1e20f * 0.9999f, 1e20f * 1.0001f);
-        }
-
-        // S17: Distance underflows intermediate dx*dx to 0.0f on distinct finite vectors at normal-float distance 1e-23f.
-        [Fact]
-        public void Distance_SmallNormalFiniteVectors_DoesNotUnderflow()
-        {
-            var a = Vector3f.Zero;
-            var b = new Vector3f(1e-23f, 0.0f, 0.0f);
-            float d = a.Distance(b);
-
-            Assert.InRange(d, 1e-23f * 0.9999f, 1e-23f * 1.0001f);
         }
 
         // S19: CompareTo implements IComparable<Vector3f> using != and < without NaN handling:

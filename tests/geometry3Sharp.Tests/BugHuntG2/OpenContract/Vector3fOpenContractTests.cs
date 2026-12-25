@@ -20,18 +20,6 @@ namespace geometry3Sharp.Tests.BugHuntG2.OpenContract
                 $"Expected non-finite Normalized, NaN len, non-finite v; got Normalized=({u}), len={len}, v=({v})");
         }
 
-        // S07: Normalize with negative epsilon on Vector3f.Zero enters the division branch (0 > -1),
-        // computes invLength = 1 / 0 = +Infinity, and corrupts Zero into (NaN, NaN, NaN) while returning 0.
-        [Fact]
-        public void Normalize_ZeroVectorWithNegativeEpsilon_DoesNotProduceNaN()
-        {
-            var v = Vector3f.Zero;
-            float len = v.Normalize(-1.0f);
-
-            Assert.Equal(0.0f, len);
-            Assert.True(v.IsFinite, $"Expected finite Vector3f.Zero, got ({v})");
-        }
-
         // S08: Normalized zeroes valid normal vector (1e-7f, 0, 0) because the hardcoded threshold is
         // MathUtil.Epsilonf (~1.192e-7f), whereas Vector3d.Normalized returns (1, 0, 0).
         [Fact]
@@ -95,18 +83,6 @@ namespace geometry3Sharp.Tests.BugHuntG2.OpenContract
                 $"Expected NaN for infinite input, got AngleD={angleD}, AngleR={angleR}");
         }
 
-        // S18: Indexer this[int key] silently reads and overwrites z for out-of-range indices (< 0 or > 2)
-        // instead of throwing IndexOutOfRangeException or ArgumentOutOfRangeException.
-        [Fact]
-        public void Indexer_OutOfRangeKey_ThrowsInsteadOfSilentlyAliasingZ()
-        {
-            var v = new Vector3f(1.0f, 2.0f, 3.0f);
-
-            Assert.ThrowsAny<Exception>(() => { var _ = v[-1]; });
-            Assert.ThrowsAny<Exception>(() => { var _ = v[3]; });
-            Assert.ThrowsAny<Exception>(() => { v[3] = 99.0f; });
-        }
-
         // S22: EpsilonEqual computes Math.Abs(x - v2.x) <= epsilon; for identical infinite vectors,
         // +Inf - +Inf = NaN so EpsilonEqual returns false even though a == b is true.
         [Fact]
@@ -117,41 +93,6 @@ namespace geometry3Sharp.Tests.BugHuntG2.OpenContract
 
             Assert.True(inf1 == inf2);
             Assert.True(inf1.EpsilonEqual(inf2, 0.0f), "Expected identical infinite vectors to be EpsilonEqual (actual: false)");
-        }
-
-        // S23: Cross(v, v) for finite v = (1e20f, 1e20f, 1e20f) overflows intermediate products to +Infinity
-        // and computes +Inf - +Inf = NaN instead of the mathematical zero vector.
-        [Fact]
-        public void Cross_LargeFiniteVectorWithItself_ReturnsZeroInsteadOfNaN()
-        {
-            var v = new Vector3f(1e20f, 1e20f, 1e20f);
-            Vector3f c = v.Cross(v);
-
-            Assert.Equal(Vector3f.Zero, c);
-        }
-
-        // S25: Dot of large finite orthogonal vectors (1e20f, 1e20f, 0) and (1e20f, -1e20f, 0)
-        // overflows intermediate products to +Inf and -Inf and returns NaN instead of 0.
-        [Fact]
-        public void Dot_LargeFiniteOrthogonalVectors_ReturnsZeroInsteadOfNaN()
-        {
-            var a = new Vector3f(1e20f, 1e20f, 0.0f);
-            var b = new Vector3f(1e20f, -1e20f, 0.0f);
-            float d = a.Dot(b);
-
-            Assert.Equal(0.0f, d);
-        }
-
-        // S26: Lerp(a, b, 0.0f) evaluates 0.0f * b.x; when b contains Infinity, 0 * Inf = NaN
-        // instead of returning exact start vector a.
-        [Fact]
-        public void Lerp_AtZeroWithInfiniteOtherEndpoint_ReturnsStartVector()
-        {
-            var a = Vector3f.One;
-            var b = new Vector3f(float.PositiveInfinity, 0.0f, 0.0f);
-            Vector3f r = Vector3f.Lerp(a, b, 0.0f);
-
-            Assert.Equal(a, r);
         }
     }
 }

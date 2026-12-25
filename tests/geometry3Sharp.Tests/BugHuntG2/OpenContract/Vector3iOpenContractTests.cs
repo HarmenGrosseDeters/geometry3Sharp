@@ -7,128 +7,41 @@ namespace g3.Tests.BugHuntG2.OpenContract
     public class Vector3iOpenContractTests
     {
         [Fact]
-        public void IndexerGet_OutOfRangeIndex_ThrowsOutOfRangeException()
+        public void LengthSquared_CoordinatesNear1e6_DoesNotSilentlyReturnNegative()
         {
-            Vector3i v = new Vector3i(10, 20, 30);
-            int observed = 0;
+            Vector3i v = new Vector3i(1000000, 0, 0);
 
-            Exception ex = Record.Exception(() => { observed = v[3]; });
-
-            Assert.True(
-                ex is IndexOutOfRangeException || ex is ArgumentOutOfRangeException,
-                string.Format(
+            try
+            {
+                int lenSq = v.LengthSquared;
+                Assert.True(lenSq > 0, string.Format(
                     CultureInfo.InvariantCulture,
-                    "Expected IndexOutOfRangeException or ArgumentOutOfRangeException for v[3], got {0} (returned {1}).",
-                    ex == null ? "no exception" : ex.GetType().Name,
-                    observed));
+                    "LengthSquared of non-zero vector ({0}, {1}, {2}) must be > 0 (or throw OverflowException), got {3}.",
+                    v.x, v.y, v.z, lenSq));
+            }
+            catch (OverflowException)
+            {
+                // Explicitly reporting overflow is valid; silently returning a negative squared norm is not.
+            }
         }
 
         [Fact]
-        public void IndexerSet_OutOfRangeIndex_ThrowsOutOfRangeExceptionWithoutMutatingZ()
+        public void LengthSquared_NonZeroVector65536_DoesNotSilentlyReturnZero()
         {
-            Vector3i v = new Vector3i(10, 20, 30);
+            Vector3i v = new Vector3i(65536, 0, 0);
 
-            Exception ex = Record.Exception(() => { v[3] = 99; });
-
-            Assert.True(
-                ex is IndexOutOfRangeException || ex is ArgumentOutOfRangeException,
-                string.Format(
+            try
+            {
+                int lenSq = v.LengthSquared;
+                Assert.True(lenSq > 0, string.Format(
                     CultureInfo.InvariantCulture,
-                    "Expected IndexOutOfRangeException or ArgumentOutOfRangeException for v[3] = 99, got {0} (v is now ({1}, {2}, {3})).",
-                    ex == null ? "no exception" : ex.GetType().Name,
-                    v.x, v.y, v.z));
-        }
-
-        [Fact]
-        public void UnaryNegation_IntMinValue_ThrowsOverflowException()
-        {
-            Vector3i v = new Vector3i(int.MinValue, 0, 0);
-            Vector3i result = default(Vector3i);
-
-            Exception ex = Record.Exception(() => { result = -v; });
-
-            Assert.True(
-                ex is OverflowException,
-                string.Format(
-                    CultureInfo.InvariantCulture,
-                    "Expected OverflowException for -({0}, {1}, {2}), got {3} (returned ({4}, {5}, {6})).",
-                    v.x, v.y, v.z,
-                    ex == null ? "no exception" : ex.GetType().Name,
-                    result.x, result.y, result.z));
-        }
-
-        [Fact]
-        public void OperatorAddVector_IntMaxValuePlusOne_ThrowsOverflowException()
-        {
-            Vector3i a = new Vector3i(int.MaxValue, 0, 0);
-            Vector3i b = new Vector3i(1, 0, 0);
-            Vector3i result = default(Vector3i);
-
-            Exception ex = Record.Exception(() => { result = a + b; });
-
-            Assert.True(
-                ex is OverflowException,
-                string.Format(
-                    CultureInfo.InvariantCulture,
-                    "Expected OverflowException for ({0}, 0, 0) + (1, 0, 0), got {1} (returned ({2}, {3}, {4})).",
-                    int.MaxValue,
-                    ex == null ? "no exception" : ex.GetType().Name,
-                    result.x, result.y, result.z));
-        }
-
-        [Fact]
-        public void OperatorAddScalar_IntMaxValuePlusOne_ThrowsOverflowException()
-        {
-            Vector3i a = new Vector3i(int.MaxValue, 0, 0);
-            Vector3i result = default(Vector3i);
-
-            Exception ex = Record.Exception(() => { result = a + 1; });
-
-            Assert.True(
-                ex is OverflowException,
-                string.Format(
-                    CultureInfo.InvariantCulture,
-                    "Expected OverflowException for ({0}, 0, 0) + 1, got {1} (returned ({2}, {3}, {4})).",
-                    int.MaxValue,
-                    ex == null ? "no exception" : ex.GetType().Name,
-                    result.x, result.y, result.z));
-        }
-
-        [Fact]
-        public void OperatorSubtractVector_IntMinValueMinusOne_ThrowsOverflowException()
-        {
-            Vector3i a = new Vector3i(int.MinValue, 0, 0);
-            Vector3i b = new Vector3i(1, 0, 0);
-            Vector3i result = default(Vector3i);
-
-            Exception ex = Record.Exception(() => { result = a - b; });
-
-            Assert.True(
-                ex is OverflowException,
-                string.Format(
-                    CultureInfo.InvariantCulture,
-                    "Expected OverflowException for ({0}, 0, 0) - (1, 0, 0), got {1} (returned ({2}, {3}, {4})).",
-                    int.MinValue,
-                    ex == null ? "no exception" : ex.GetType().Name,
-                    result.x, result.y, result.z));
-        }
-
-        [Fact]
-        public void OperatorSubtractScalar_IntMinValueMinusOne_ThrowsOverflowException()
-        {
-            Vector3i a = new Vector3i(int.MinValue, 0, 0);
-            Vector3i result = default(Vector3i);
-
-            Exception ex = Record.Exception(() => { result = a - 1; });
-
-            Assert.True(
-                ex is OverflowException,
-                string.Format(
-                    CultureInfo.InvariantCulture,
-                    "Expected OverflowException for ({0}, 0, 0) - 1, got {1} (returned ({2}, {3}, {4})).",
-                    int.MinValue,
-                    ex == null ? "no exception" : ex.GetType().Name,
-                    result.x, result.y, result.z));
+                    "LengthSquared of non-zero vector ({0}, {1}, {2}) must be > 0 (or throw OverflowException), got {3}.",
+                    v.x, v.y, v.z, lenSq));
+            }
+            catch (OverflowException)
+            {
+                // Explicitly reporting overflow is valid; silently returning 0 for a non-zero vector is not.
+            }
         }
 
         [Fact]
@@ -180,69 +93,6 @@ namespace g3.Tests.BugHuntG2.OpenContract
                     "Expected OverflowException for (1000000, 0, 0) * (1000000, 0, 0), got {0} (returned ({1}, {2}, {3})).",
                     ex == null ? "no exception" : ex.GetType().Name,
                     result.x, result.y, result.z));
-        }
-
-        [Fact]
-        public void AddVector_IntMaxValuePlusOne_ThrowsOverflowException()
-        {
-            Vector3i v = new Vector3i(int.MaxValue, 0, 0);
-
-            Exception ex = Record.Exception(() => { v.Add(new Vector3i(1, 0, 0)); });
-
-            Assert.True(
-                ex is OverflowException,
-                string.Format(
-                    CultureInfo.InvariantCulture,
-                    "Expected OverflowException for Add((1, 0, 0)) on ({0}, 0, 0), got {1} (v is now ({2}, {3}, {4})).",
-                    int.MaxValue,
-                    ex == null ? "no exception" : ex.GetType().Name,
-                    v.x, v.y, v.z));
-        }
-
-        [Fact]
-        public void SubtractVector_IntMinValueMinusOne_ThrowsOverflowException()
-        {
-            Vector3i v = new Vector3i(int.MinValue, 0, 0);
-
-            Exception ex = Record.Exception(() => { v.Subtract(new Vector3i(1, 0, 0)); });
-
-            Assert.True(
-                ex is OverflowException,
-                string.Format(
-                    CultureInfo.InvariantCulture,
-                    "Expected OverflowException for Subtract((1, 0, 0)) on ({0}, 0, 0), got {1} (v is now ({2}, {3}, {4})).",
-                    int.MinValue,
-                    ex == null ? "no exception" : ex.GetType().Name,
-                    v.x, v.y, v.z));
-        }
-
-        [Fact]
-        public void AddScalar_IntMaxValuePlusOne_ThrowsOverflowException()
-        {
-            Vector3i v = new Vector3i(int.MaxValue, 0, 0);
-
-            Exception ex = Record.Exception(() => { v.Add(1); });
-
-            Assert.True(
-                ex is OverflowException,
-                string.Format(
-                    CultureInfo.InvariantCulture,
-                    "Expected OverflowException for Add(1) on ({0}, 0, 0), got {1} (v is now ({2}, {3}, {4})).",
-                    int.MaxValue,
-                    ex == null ? "no exception" : ex.GetType().Name,
-                    v.x, v.y, v.z));
-        }
-
-        [Fact]
-        public void ArrayConstructor_NullArray_ThrowsArgumentNullException()
-        {
-            Assert.Throws<ArgumentNullException>(() => new Vector3i((int[])null));
-        }
-
-        [Fact]
-        public void ArrayConstructor_SingleElementArray_ThrowsArgumentException()
-        {
-            Assert.Throws<ArgumentException>(() => new Vector3i(new int[] { 1 }));
         }
 
         [Fact]

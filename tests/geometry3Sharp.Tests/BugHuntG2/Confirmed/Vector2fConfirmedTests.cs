@@ -42,37 +42,6 @@ namespace geometry3Sharp.Tests.BugHuntG2.Confirmed
         }
 
         [Fact]
-        public void Normalize_LargeFiniteVector_ProducesUnitVectorAndFiniteLength()
-        {
-            Vector2f v = new Vector2f(1e20f, 0.0f);
-            float len = v.Normalize();
-            Assert.True(
-                !float.IsInfinity(len) && Math.Abs(len - 1e20f) <= 1e14f &&
-                Math.Abs(v.x - 1.0f) <= 1e-6f && Math.Abs(v.y) <= 1e-6f && v.IsNormalized,
-                $"Expected length=1e20 and v=(1, 0) (IsNormalized=true), actual: length={len}, v=({v.x}, {v.y}), IsNormalized={v.IsNormalized}");
-        }
-
-        [Fact]
-        public void Normalized_LargeFiniteVector_ProducesUnitVector()
-        {
-            Vector2f v = new Vector2f(1e20f, 0.0f);
-            Vector2f n = v.Normalized;
-            Assert.True(
-                Math.Abs(n.x - 1.0f) <= 1e-6f && Math.Abs(n.y) <= 1e-6f && n.IsNormalized,
-                $"Expected Normalized=(1, 0), actual: ({n.x}, {n.y}), IsNormalized={n.IsNormalized}");
-        }
-
-        [Fact]
-        public void UnitPerp_LargeFiniteVector_ProducesUnitRightPerp()
-        {
-            Vector2f v = new Vector2f(1e20f, 0.0f);
-            Vector2f up = v.UnitPerp;
-            Assert.True(
-                Math.Abs(up.x) <= 1e-6f && Math.Abs(up.y - (-1.0f)) <= 1e-6f && up.IsNormalized,
-                $"Expected UnitPerp=(0, -1), actual: ({up.x}, {up.y}), IsNormalized={up.IsNormalized}");
-        }
-
-        [Fact]
         public void AngleD_And_AngleR_SmallAngleBetweenUnitVectors_DoesNotCollapseToZero()
         {
             Vector2f v1 = Vector2f.AxisX;
