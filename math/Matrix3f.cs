@@ -203,6 +203,20 @@ namespace g3
 		}
 
 
+        // Entries that are sums (I - n n^T, say) are rounded relative to their row and column, not to themselves, and such a determinant can
+        // be round-off without being small against its terms. An entry that is exactly 0 counts as exact: that keeps shifts invertible
+        bool is_roundoff(float det, float i00, float i01, float i02, float i10, float i11, float i12, float i20, float i21, float i22)
+        {
+            float r0 = Row0.Length, r1 = Row1.Length, r2 = Row2.Length;
+            if (Math.Abs(det) > 8 * MathUtil.Epsilonf * r0 * r1 * r2) return false;
+            float c0 = Column(0).Length, c1 = Column(1).Length, c2 = Column(2).Length;
+            float change = part(Row0.x, r0, c0, i00) + part(Row0.y, r0, c1, i10) + part(Row0.z, r0, c2, i20)
+                + part(Row1.x, r1, c0, i01) + part(Row1.y, r1, c1, i11) + part(Row1.z, r1, c2, i21)
+                + part(Row2.x, r2, c0, i02) + part(Row2.y, r2, c1, i12) + part(Row2.z, r2, c2, i22);
+            return Math.Abs(det) <= 8 * MathUtil.Epsilonf * change;
+        }
+        static float part(float entry, float row, float column, float cofactor) { return entry == 0 ? 0 : Math.Min(row, column) * Math.Abs(cofactor); }
+
         /// <summary>
         /// Returns the inverse. Throws if the determinant is 0 up to rounding.
         /// </summary>
@@ -222,12 +236,13 @@ namespace g3
 
             float det = a11 * i00 + a21 * i01 + a31 * i02;
             // compared with the same sum over the absolute terms: rounding moves det by at most 2.5 epsilon times that sum, and
-            // rounded entries by another 1.5. So the test refuses determinants that are only round-off, does not depend on the
-            // scale of any row or column, and keeps a matrix with a large shift, whose large entries appear in no term
+            // rounded entries by another 1.5. So this test refuses determinants that are only round-off, does not depend on the
+            // scale of any row or column, and keeps a matrix with a large shift, whose large entries appear in no term.
+            // is_roundoff adds the singular matrices whose entries are less exact than that
             float terms = Math.Abs(a11) * (Math.Abs(a33 * a22) + Math.Abs(a32 * a23))
                 + Math.Abs(a21) * (Math.Abs(a33 * a12) + Math.Abs(a32 * a13))
                 + Math.Abs(a31) * (Math.Abs(a23 * a12) + Math.Abs(a22 * a13));
-			if (Math.Abs(det) <= 6 * MathUtil.Epsilonf * terms)
+			if (Math.Abs(det) <= 6 * MathUtil.Epsilonf * terms || is_roundoff(det, i00, i01, i02, i10, i11, i12, i20, i21, i22))
 				throw new Exception("Matrix3f.Inverse: matrix is not invertible");
 			det = 1.0f / det;
 			return new Matrix3f(i00 * det, i01 * det, i02 * det, i10 * det, i11 * det, i12 * det, i20 * det, i21 * det, i22 * det);

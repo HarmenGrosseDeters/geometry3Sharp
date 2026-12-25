@@ -68,14 +68,14 @@ namespace geometry3Sharp.Tests
         }
 
         // rows and columns of (1, 0, 0), (0, 1, 1), (0, 1, 1 + k eps) in all orders: determinant k eps out of two terms of size 1, so
-        // the limit is 12 eps, whichever terms of the formula hold them
+        // the limit is between 12 and 16 eps, whichever terms of the formula hold them
         [Fact]
         public void Inverse_LimitIsRelativeToTheTerms()
         {
             int[][] orders = { new[] { 0, 1, 2 }, new[] { 0, 2, 1 }, new[] { 1, 0, 2 }, new[] { 1, 2, 0 }, new[] { 2, 0, 1 }, new[] { 2, 1, 0 } };
             foreach (int[] row in orders) {
                 foreach (int[] column in orders) {
-                    foreach (int k in new[] { 10, 14 }) {
+                    foreach (int k in new[] { 10, 18 }) {
                         double entry(int r, int c, double eps) { return (r == 0 || c == 0) ? (r == c ? 1 : 0) : (r == 2 && c == 2) ? 1 + k * eps : 1; }
                         var m = new Matrix3d((r, c) => entry(row[r], column[c], MathUtil.Epsilon));
                         var mf = new Matrix3f((r, c) => (float)entry(row[r], column[c], MathUtil.Epsilonf));
@@ -83,6 +83,68 @@ namespace geometry3Sharp.Tests
                         Assert.Equal(k == 10, Throws(() => mf.Inverse()));
                     }
                 }
+            }
+        }
+
+        // flattening along n is singular, but its small entries carry the rounding of 1 - n.x * n.x
+        [Theory]
+        [InlineData(1, 1, 5)]
+        [InlineData(1, 1, 8)]
+        [InlineData(1, 1, 10)]
+        public void Inverse_OfAFlatteningMatrix_Throws(double x, double y, double z)
+        {
+            Vector3d n = new Vector3d(x, y, z).Normalized;
+            Assert.True(Throws(() => new Matrix3d((r, c) => (r == c ? 1 : 0) - n[r] * n[c]).Inverse()));
+        }
+
+        // only one entry, k eps, decides the determinant; it counts as the rest of a sum of size 1 up to 8 eps, wherever it stands
+        [Fact]
+        public void Inverse_OneSmallEntryInAnyPlace()
+        {
+            int[][] orders = { new[] { 0, 1, 2 }, new[] { 0, 2, 1 }, new[] { 1, 0, 2 }, new[] { 1, 2, 0 }, new[] { 2, 0, 1 }, new[] { 2, 1, 0 } };
+            double[,] entries = { { 0, 1, 0 }, { 1, 0, 1 }, { 0, -1, 0 } };
+            foreach (int[] row in orders) {
+                foreach (int[] column in orders) {
+                    foreach (int k in new[] { 6, 10 }) {
+                        double entry(int r, int c, double eps) { return (r == 0 && c == 0) ? k * eps : entries[r, c]; }
+                        var m = new Matrix3d((r, c) => entry(row[r], column[c], MathUtil.Epsilon));
+                        var mf = new Matrix3f((r, c) => (float)entry(row[r], column[c], MathUtil.Epsilonf));
+                        Assert.Equal(k == 6, Throws(() => m.Inverse()));
+                        Assert.Equal(k == 6, Throws(() => mf.Inverse()));
+                    }
+                }
+            }
+        }
+
+        // the same over random directions: such a matrix is refused about as often as by the row lengths alone (98 %)
+        [Fact]
+        public void Inverse_OfFlatteningMatrices_IsRefusedWhereTheRowLengthsRefuseIt()
+        {
+            var random = new Random(40001);
+            double next() { return 2 * random.NextDouble() - 1; }
+            for (int k = 0; k < 20000; ++k) {
+                Vector3d n = new Vector3d(next(), next(), next()).Normalized;
+                var m = new Matrix3d((r, c) => (r == c ? 1 : 0) - n[r] * n[c]);
+                if (Math.Abs(m.Determinant) <= 7.5 * MathUtil.Epsilon * m.Row0.Length * m.Row1.Length * m.Row2.Length)
+                    Assert.True(Throws(() => m.Inverse()), "double, case " + k);
+                Vector3f nf = (Vector3f)n;
+                var mf = new Matrix3f((r, c) => (r == c ? 1f : 0f) - nf[r] * nf[c]);
+                if (Math.Abs(mf.Determinant) <= 7.5f * MathUtil.Epsilonf * mf.Row0.Length * mf.Row1.Length * mf.Row2.Length)
+                    Assert.True(Throws(() => mf.Inverse()), "float, case " + k);
+            }
+        }
+
+        // large shifts of turned matrices stay invertible: their rows are long, but not their short columns
+        [Fact]
+        public void Inverse_OfRotationsWithLargeShifts()
+        {
+            var random = new Random(40002);
+            for (int k = 0; k < 2000; ++k) {
+                double angle = 7 * random.NextDouble(), shift = Math.Pow(10, 15 * random.NextDouble());
+                double c = Math.Cos(angle), s = Math.Sin(angle);
+                var m = new Matrix3d(c, -s, shift, s, c, -0.3 * shift, 0, 0, 1);
+                Matrix3d inverse = m.Inverse();
+                Assert.True(Math.Abs(inverse.Row0.x - c) + Math.Abs(inverse.Row0.y - s) + Math.Abs(inverse.Row2.z - 1) < 1e-14, "case " + k);
             }
         }
 
