@@ -67,7 +67,8 @@ namespace g3
         /// <summary>
         /// Append the generated mesh to m, which should be empty: vertex i of the generator becomes vertex ID i.
         /// Enables vertex normals / UVs / triangle groups on m if they were generated and wanted.
-        /// Generate() must have been called. Triangles that DMesh3 rejects (eg non-manifold) are skipped.
+        /// Generate() must have been called. Triangles that DMesh3 rejects (eg non-manifold) are skipped, except at its limit of 32,766 triangles
+        /// per vertex (the centre of a disc, cone or cylinder cap with more sides): that throws InvalidOperationException, m is then incomplete (#3819).
         /// </summary>
         public virtual void MakeMesh(DMesh3 m)
         {
@@ -95,10 +96,20 @@ namespace g3
             if (WantGroups && groups != null && groups.Length == nT) {
                 m.EnableTriangleGroups();
                 for (int i = 0; i < nT; ++i)
-                    m.AppendTriangle(triangles[i], groups[i]);
+                    append_checked(m, triangles[i], groups[i]);
             } else {
                 for (int i = 0; i < nT; ++i)
-                    m.AppendTriangle(triangles[i]);
+                    append_checked(m, triangles[i], -1);
+            }
+        }
+        // a triangle left out at the vertex limit would open the solid without a word (#3819)
+        static void append_checked(DMesh3 m, Index3i t, int gid)
+        {
+            if (m.AppendTriangle(t, gid) >= 0)
+                return;
+            for (int j = 0; j < 3; ++j) {
+                if (m.IsVertex(t[j]) && m.vertex_refs_fit(t[j], 1) == false)
+                    throw new InvalidOperationException("MeshGenerator.MakeMesh: vertex " + t[j] + " needs more than 32,766 triangles, which a DMesh3 cannot hold; use fewer sides, or MakeSimpleMesh()");
             }
         }
         /// <summary> Create a new DMesh3 from the generated arrays. Generate() must have been called. </summary>
