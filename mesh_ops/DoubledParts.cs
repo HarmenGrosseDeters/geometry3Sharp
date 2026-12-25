@@ -37,6 +37,8 @@ namespace gs
 
         // a part whose volume is less than this share of area^1.5 is flat: the two sides of one sheet
         const double Flat = 1e-9;
+        // the volume of a surface without volume by the rounding of its sums, as a share of size^3
+        const double Rounding = 1e-14;
         // from this share of its walls stored with both sides on, a closed space that is empty in the file may be a solid
         const double UnclearShare = 0.1;
 
@@ -110,7 +112,7 @@ namespace gs
                 // (a solid with both sides that fills a hollow space, and a hollow space that is stored three times, are the same triangles, and nothing cancels. The space stays as the file has it,
                 // and is marked)
                 bool core = open.Count == 0 && body.Count == 1 && body[0].Closed && body[0].Oriented && body[0].Triangles.TrueForAll(i => groups[i].Both)
-                    && Math.Abs(body[0].Volume) > Flat * body[0].Area * Math.Sqrt(body[0].Area);
+                    && Encloses(body[0].Volume, body, groups, points);
                 if (open.Count == 0 && core == false && body.Exists(p => p.Triangles.Exists(i => groups[i].Both)) == false)
                     continue;
                 DoubledPartChambers chambers = body.Count > 1 ? ChambersOf(body, groups, edges, points, face) : null;
@@ -161,20 +163,18 @@ namespace gs
                 foreach (Patch p in open) {
                     if (p.Oriented && p.Closed == false)
                         rest.Add(p);
-                    else if (p.Oriented == false || Math.Abs(p.Volume) > Flat * p.Area * Math.Sqrt(p.Area))
+                    else if (p.Oriented == false || Encloses(p.Volume, new List<Patch> { p }, groups, points))
                         read.Add(p);
                 }
                 // a patch that is open by itself can be one wall of a solid with an opening. So all the open patches that hang together are looked at first, then each by itself
                 if (rest.Count > 1 && OpenShare(groups, points, rest) <= maxOpenShare) {
-                    double volume = MeasureTogether(rest, groups, points, face), area = 0;
-                    foreach (Patch p in rest)
-                        area += p.Area;
+                    double volume = MeasureTogether(rest, groups, points, face);
                     // (two flat sheets with the same outline have no opening, and hold nothing)
-                    if (volume > Flat * area * Math.Sqrt(area))
+                    if (Encloses(volume, rest, groups, points))
                         read.AddRange(rest);
                 } else {
                     foreach (Patch p in rest)
-                        if (Math.Abs(p.Volume) > Flat * p.Area * Math.Sqrt(p.Area) && OpenShare(groups, points, new List<Patch> { p }) <= maxOpenShare)
+                        if (Encloses(p.Volume, new List<Patch> { p }, groups, points) && OpenShare(groups, points, new List<Patch> { p }) <= maxOpenShare)
                             read.Add(p);
                 }
                 foreach (Patch p in read) {
@@ -346,6 +346,23 @@ namespace gs
                 patch.Area += (b - a).Cross(c - a).Length / 2;
             }
             return patch;
+        }
+
+        // is the volume of these patches together more than that of a flat sheet? For triangles whose corners lie on a line, area^1.5 is less than the rounding of the sums: only their size tells
+        static bool Encloses(double volume, List<Patch> patches, List<Group> groups, List<Vector3d> points)
+        {
+            double area = 0;
+            var box = AxisAlignedBox3d.Empty;
+            foreach (Patch p in patches) {
+                area += p.Area;
+                foreach (int i in p.Triangles) {
+                    box.Contain(points[groups[i].Corners.a]);
+                    box.Contain(points[groups[i].Corners.b]);
+                    box.Contain(points[groups[i].Corners.c]);
+                }
+            }
+            double size = box.DiagonalLength;
+            return Math.Abs(volume) > Math.Max(Flat * area * Math.Max(size, Math.Sqrt(area)), Rounding * size * size * size);
         }
 
         // the volumes of patches that make a surface together, over the middle of all their corners: a flat one has none by itself
