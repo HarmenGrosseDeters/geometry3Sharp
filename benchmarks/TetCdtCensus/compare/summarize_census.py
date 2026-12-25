@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summary of the P4(c) step 0 census (docs/design/TET_CDT_DESIGN.md section 9, pre-registration #2736).
+"""Summary of the P4(c) step 0 census (docs/internal/design/TET_CDT_DESIGN.md section 9, pre-registration #2736).
 Usage: summarize_census.py <census.csv> [canary_id] [expected ids file] [selftest output]
 Prints markdown and exits 1 (run invalid) if the canary row is missing or not PLC-valid, expected ids are absent,
 or the selftest output lacks the line SELFTEST OK. Quantiles are floor-indexed (no interpolation)."""

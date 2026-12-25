@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// gs.IntegrableFrames, PositionField.SpacingFactors / RotationAngles and QuadRemesher.SizeAdaptation (docs/design/QUAD_REMESHING.md 4.5):
+    /// gs.IntegrableFrames, PositionField.SpacingFactors / RotationAngles and QuadRemesher.SizeAdaptation (docs/internal/design/QUAD_REMESHING.md 4.5):
     /// the curl of the lattice frames drops, the spacing and rotation stay in range, the option changes the result on smooth closed shapes
     /// (fewer irregular vertices, more quads, still a faithful manifold mesh) and nothing where it does not help, invariance, reuse, determinism.
     /// The pinned default output is in QuadRemesherDefaultOutputTests.
@@ -480,7 +480,7 @@ namespace geometry3Sharp.Tests
         [InlineData("torus")]
         public void IrregularVertices_AreWithinTheRestatedGate_OfTheCurlMass(string name)
         {
-            // docs/design/QUAD_REMESHING.md 4.5: irregular <= 2 S + 4 + 1.25 C (S singular faces, C the curl mass of the uniform spacing), and the curl
+            // docs/internal/design/QUAD_REMESHING.md 4.5: irregular <= 2 S + 4 + 1.25 C (S singular faces, C the curl mass of the uniform spacing), and the curl
             // mass is what the dislocations come from: the count is not far below it (the cones are only part of it)
             QuadRemesher qr = Run(name, SizeAdaptationMode.Scale);
             int irregular = PolyMeshMetrics.Compute(Run(name, SizeAdaptationMode.Off).Result).IrregularVertices;

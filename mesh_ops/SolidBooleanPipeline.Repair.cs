@@ -84,7 +84,7 @@ namespace gs
                 repaired = (openPart.TriangleCount > 0 && closedPart.TriangleCount > 0)
                     ? MeshMiteredOffset.CombinePreservingAll(closedPart, miter.Result)
                     : miter.Result;
-                return new SolidBooleanInputRepair { Index = i, Method = "MeshMiteredOffset", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
+                return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshMiteredOffset", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
             // (cracks wider than the weld distance are closed only in part, and the repair then throws away what it left loose (#3414): a wider weld is tried where the copy is open or lost the solid)
             DMesh3 passed = null;       // the first copy that passes; one of a wider weld that intersects itself (cracks welded in part) only if no later one is better
@@ -130,7 +130,7 @@ namespace gs
                 if (lossyCopy == null)
                     lastClosedInput = i;
                 repaired = passed;
-                return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", UnclearHollowSpaces = unclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
+                return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshAutoRepair", UnclearHollowSpaces = unclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
             if (lossy != null && !Cancellation.IsCancellationRequested) {
                 // (what it lost may lie where the operation does not look: the result decides, see lossyCopyRefused)
@@ -138,7 +138,7 @@ namespace gs
                 lossyInputs.Add(i);
                 lossyCopy = "every closed copy of MeshAutoRepair is another solid than the input: " + (100 * lossyShare).ToString("G3", CultureInfo.InvariantCulture) + " % of it is missing or added";
                 repaired = lossy;
-                return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", UnclearHollowSpaces = lossyUnclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
+                return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshAutoRepair", UnclearHollowSpaces = lossyUnclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
             if (Cancellation.IsCancellationRequested || InputRepair != InputRepairModes.AutoRepairThenRobust || !(robustCopy(i, input, clock, out repaired) is SolidBooleanInputRepair r))
                 return null;
@@ -225,7 +225,7 @@ namespace gs
             }
             if (ExactMeshBoolean.IsWindingClosed(robust.Mesh) && robust.Mesh.TriangleCount > 0) {
                 repaired = robust.Mesh;
-                return new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds, ResultReason = robust.ResultReason, UnclearShellsFilled = robust.UnclearShellsFilled, HollowSpacesPutBack = robust.HollowSpacesPutBack };
+                return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshRobustRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds, ResultReason = robust.ResultReason, UnclearShellsFilled = robust.UnclearShellsFilled, HollowSpacesPutBack = robust.HollowSpacesPutBack };
             }
             return null;
         }

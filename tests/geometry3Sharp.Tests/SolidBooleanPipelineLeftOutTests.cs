@@ -1,0 +1,242 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+using Ops = g3.ExactMeshBoolean.Operations;
+using PS = gs.SolidBooleanPipeline.PipelineStatus;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> What a result was made without (SolidBooleanReport.LeftOutParts) and what a repair added (AddedSurfaceShare, ClosedOpeningVolumeShare), and the marks that follow (#1786) </summary>
+    public class SolidBooleanPipelineLeftOutTests
+    {
+        static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
+            => new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1))) }.Generate().MakeDMesh();
+        static DMesh3 Join(params DMesh3[] parts)
+        {
+            var m = new DMesh3();
+            foreach (DMesh3 p in parts)
+                MeshEditor.Append(m, p);
+            return m;
+        }
+        static DMesh3 Only(DMesh3 m, Func<Vector3d, bool> keep, int drop = 0)
+        {
+            foreach (int t in m.TriangleIndices().Where(t => !keep(m.GetTriNormal(t))).ToArray())
+                m.RemoveTriangle(t);
+            foreach (int t in m.TriangleIndices().Take(drop).ToArray())
+                m.RemoveTriangle(t);
+            return m;
+        }
+        static DMesh3 Turned(DMesh3 m) { m = new DMesh3(m); m.ReverseOrientation(); return m; }
+        static DMesh3 BothSides(DMesh3 m) => Join(m, Turned(m));
+
+        static DMesh3 Block() => Box(0, 0, 0, 4, 4, 4);
+        // a block with a small hole: one of its triangles of a finer grid is missing
+        static DMesh3 Holed(int cells = 16)
+        {
+            DMesh3 m = new GridBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4))), EdgeVertices = cells + 1, NoSharedVertices = false }.Generate().MakeDMesh();
+            int nearest = m.TriangleIndices().OrderBy(t => m.GetTriCentroid(t).Distance(new Vector3d(2.1, 2.05, 4))).First();
+            m.RemoveTriangle(nearest);
+            return m;
+        }
+        // two walls of a box of this size, stored with both sides: too open for a solid, and they can enclose half of the box
+        static DMesh3 Corner(double x, double size) => BothSides(Only(Box(x, 0, 0, x + size, size, size), n => n.x < -0.5 || n.z < -0.5));
+
+        // the same around an edge of the block, 0.1 in front of it: the boxes meet, so the repair does not look at it as a part that may be lost
+        static DMesh3 AroundTheEdge(double size) => BothSides(Only(Box(-0.1, 1, -0.1, size - 0.1, 1 + size, size - 0.1), n => n.x < -0.5 || n.z < -0.5));
+
+        // the block without the sheet and without its hole
+        static DMesh3 Closed(DMesh3 m)
+        {
+            // (the triangles of the block: all but the last 8)
+            var ids = m.TriangleIndices().ToArray();
+            var d = new DMesh3(m);
+            foreach (int t in ids.Skip(ids.Length - 8))
+                d.RemoveTriangle(t);
+            var fill = new MeshBoundaryLoops(d);
+            foreach (EdgeLoop loop in fill)
+                Assert.True(new SimpleHoleFiller(d, loop).Fill());
+            return d;
+        }
+
+        static SolidBooleanPipeline Run(DMesh3 a, DMesh3 b, Ops op, bool strict = true, SolidBooleanRepairCache cache = null, Action<MeshRobustRepair> setup = null)
+        {
+            var p = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = true, RepairOnRefusalNewSurface = false, RepairOnRefusalRefuseNotConfirmed = strict, RepairOnRefusalCache = cache, RobustRepairSetupForTests = setup };
+            p.Compute();
+            return p;
+        }
+        static string Text(SolidBooleanPipeline p) => p.Status + " " + p.Error + " " + string.Join(" | ", p.Report.Route.Select(s => s.Name + ": " + s.Reason + ": " + s.Change));
+        static void Near(double expected, double actual) => Assert.InRange(actual, expected * (1 - 1e-6) - 1e-12, expected * (1 + 1e-6) + 1e-12);
+
+        [Theory]
+        [InlineData(2.0, true)]        // at most 4 of 72
+        [InlineData(0.8, false)]       // at most 0.256
+        public void ASheetThatTheRepairLeavesOut_IsReported_AndRefusedWhereItCouldEncloseMoreThanTheLimit(double size, bool marked)
+        {
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 a = Invariance.Transformed(Join(Holed(), AroundTheEdge(size)), s), b = Invariance.Transformed(Box(1, 1, 2, 3, 3, 6), s);
+                // the repair of the test closes the hole and leaves the sheet out (web pair 671)
+                Action<MeshRobustRepair> closes = r => { if (r.Mesh.TriangleCount > 1000) { r.RepairF = Closed; r.MinVolumeIoU = 0; } };
+                SolidBooleanPipeline p = Run(a, b, Ops.Union, false, null, closes);
+                Assert.True(p.Status == PS.Success, Text(p));
+                SolidBooleanLeftOutPart part = Assert.Single(p.Report.LeftOutParts);
+                Assert.True((0, 8) == (part.Index, part.Triangles), s.Name + " " + part.Triangles + " first " + part.FirstTriangle + " " + p.Report.LeftOutVolumeShare + " " + part.Bounds + " " + Text(p) + " d " + p.Report.DoubledInputs.Count);
+                Assert.Equal(16 * 16 * 12 - 1, part.FirstTriangle);
+                double area = 4 * size * size;
+                Near(area * s.Scale * s.Scale, part.Area);
+                Near(area / (96 - 1.0 / 32 + area), part.AreaShare);
+                Assert.InRange(p.Report.LeftOutVolumeShare, 0.999 * size * size * size / 2 / 72, 1.001 * size * size * size / 2 / 72);
+                Assert.True(marked == p.Report.RepairVolumeNotConfirmed, s.Name + p.Report.RepairLostParts + p.Report.RepairResultError + " " + p.Report.RepairedInputs[0].OpenPartsLost + Text(p));
+                Assert.False(p.Report.ClosedOpeningNotConfirmed);
+
+                SolidBooleanPipeline q = Run(a, b, Ops.Union, true, null, closes);
+                Assert.True(marked == (q.Status != PS.Success), Text(q));
+                Assert.Equal(marked, q.Report.RepairResultRefused);
+                if (marked) {
+                    Assert.Contains("1 part(s) of the inputs are left out that could enclose up to", Text(q));
+                    Assert.Equal(p.Result.TriangleIndices().Select(p.Result.GetTriangle), q.Report.UnconfirmedResult.TriangleIndices().Select(q.Report.UnconfirmedResult.GetTriangle));
+                    Assert.Null(q.Result);
+                } else {
+                    Assert.Single(q.Report.LeftOutParts);
+                    Assert.Null(q.Report.UnconfirmedResult);
+                }
+            }
+        }
+
+        [Fact]
+        public void PartsThatCancelInAnInputWithoutARepair_AreReported_AndMarked()
+        {
+            foreach (bool on in new[] { false, true })
+                foreach (Similarity s in Similarity.All()) {
+                    DMesh3 Move(DMesh3 m) => Invariance.Transformed(m, s);
+                    var p = new SolidBooleanPipeline(Move(Join(Block(), Corner(9, 2))), Move(Box(1, 1, 2, 3, 3, 6)), Ops.Union) { RepairOnRefusal = on, RepairOnRefusalRefuseNotConfirmed = on };
+                    Assert.True(p.Compute(), Text(p));
+                    Assert.Equal((0, 12, 8), (p.Report.LeftOutParts.Single().Index, p.Report.LeftOutParts[0].FirstTriangle, p.Report.LeftOutParts[0].Triangles));
+                    Assert.True(p.Report.RepairVolumeNotConfirmed);
+                    // reuse, and an input without such a part
+                    p.Inputs[0] = Move(Block());
+                    Assert.True(p.Compute());
+                    Assert.Empty(p.Report.LeftOutParts);
+                    Assert.Equal((0.0, 0.0, false), (p.Report.LeftOutVolumeShare, p.Report.ClosedOpeningVolumeShare, p.Report.RepairVolumeNotConfirmed));
+                }
+        }
+
+        // a solid stored with both sides whose triangles do not join: no part that DoubledParts could read, and each triangle by itself is flat. Together they could enclose the solid
+        [Fact]
+        public void ASolidOfLooseTrianglesWithBothSides_IsReportedAndMarked()
+        {
+            var loose = new DMesh3();
+            DMesh3 box = Box(9, 0, 0, 11, 2, 2);
+            int k = 0;
+            foreach (int t in box.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero, d = 1e-6 * ++k * new Vector3d(1, 2, 3);
+                box.GetTriVertices(t, ref a, ref b, ref c);
+                loose.AppendTriangle(loose.AppendVertex(a + d), loose.AppendVertex(b + d), loose.AppendVertex(c + d));
+            }
+            var p = new SolidBooleanPipeline(Box(0, 0, 0, 2, 2, 2), Join(Box(4, 0, 0, 6, 2, 2), BothSides(loose)), Ops.Union);
+            Assert.True(p.Compute(), Text(p));
+            Assert.Equal(12, p.Report.LeftOutParts.Count);
+            Assert.All(p.Report.LeftOutParts, x => Assert.Equal((1, 2), (x.Index, x.Triangles)));
+            Assert.InRange(p.Report.LeftOutVolumeShare, 0.499, 0.501);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        [Fact]
+        public void WhatIsNotLeftOut_IsNotReported()
+        {
+            // the wall where two boxes of one file touch cancels, and lies in the solid; a flat sheet is left out, and encloses nothing
+            var p = new SolidBooleanPipeline(Join(Block(), Box(4, 0, 0, 8, 4, 4)), Box(1, 1, 2, 3, 3, 6), Ops.Union);
+            Assert.True(p.Compute(), Text(p));
+            Assert.Empty(p.Report.LeftOutParts);
+            DMesh3 flat = BothSides(Only(Box(9, 0, 0, 13, 4, 4), n => n.z > 0.5));
+            p.Inputs[0] = Join(Block(), flat);
+            Assert.True(p.Compute(), Text(p));
+            Assert.Equal(4, Assert.Single(p.Report.LeftOutParts).Triangles);
+            Assert.Equal((0.0, false), (p.Report.LeftOutVolumeShare, p.Report.RepairVolumeNotConfirmed));
+            // the same sheet inside the block changes nothing in the solid
+            p.Inputs[0] = Join(Block(), BothSides(Only(Box(1, 1, 1, 3, 3, 3), n => n.z > 0.5 || n.x > 0.5)));
+            Assert.True(p.Compute(), Text(p));
+            Assert.Empty(p.Report.LeftOutParts);
+            // a sheet by its role is not left out
+            var q = new SolidBooleanPipeline(Block(), BothSides(Only(Box(-1, -1, 2, 5, 5, 3), n => n.z > 0.5)), Ops.Difference) { InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet } };
+            q.Compute();
+            Assert.Empty(q.Report.LeftOutParts);
+        }
+
+        [Fact]
+        public void OnlyWhatTheOperationCanShow_Counts()
+        {
+            // the corner lies away from the tool, or in it
+            foreach (bool away in new[] { true, false }) {
+                DMesh3 a = Join(Block(), Corner(9, 2)), b = away ? Box(1, 1, 1, 3, 3, 6) : Box(1, 0, 0, 14, 3, 3);
+                foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
+                    var p = new SolidBooleanPipeline(a, b, op);
+                    Assert.True(p.Compute(), Text(p));
+                    Assert.Single(p.Report.LeftOutParts);
+                    Assert.Equal(op != Ops.Intersection || !away, p.Report.RepairVolumeNotConfirmed);
+                    // (as the tool of a Difference it counts where it reaches the first input)
+                    p = new SolidBooleanPipeline(b, a, Ops.Difference);
+                    Assert.True(p.Compute(), Text(p));
+                    Assert.Equal((1, !away), (Assert.Single(p.Report.LeftOutParts).Index, p.Report.RepairVolumeNotConfirmed));
+                }
+            }
+            // nothing is left of an Intersection in which the corner could be: no share, but a mark
+            var none = new SolidBooleanPipeline(Join(Block(), Corner(9, 2)), Box(8, 0, 0, 12, 3, 3), Ops.Intersection);
+            Assert.True(none.Compute(), Text(none));
+            Assert.True(double.IsPositiveInfinity(none.Report.LeftOutVolumeShare) && none.Report.RepairVolumeNotConfirmed);
+        }
+
+        [Fact]
+        public void AClosedOpening_IsReported_AndMarkedByWhatItsShapeCouldMean_NotRefused()
+        {
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 far = Invariance.Transformed(Box(9, 0, 0, 13, 4, 4), s);
+                // no top: 16 of 96 are new, and a dome over it could have 16 * 4 sqrt(2) / 3 of the 128
+                SolidBooleanPipeline p = Run(Invariance.Transformed(Only(Block(), n => n.z < 0.5), s), far, Ops.Union);
+                Assert.True(p.Status == PS.Success, Text(p));
+                Assert.InRange(Assert.Single(p.Report.RepairedInputs).AddedSurfaceShare, 0.15, 1.0 / 6);
+                Assert.True(p.Report.ClosedOpeningNotConfirmed && !p.Report.RepairVolumeNotConfirmed);
+                if (s == Similarity.Identity)
+                    Assert.InRange(p.Report.ClosedOpeningVolumeShare, 0.23, 0.24);
+                Assert.Empty(p.Report.LeftOutParts);
+                // a hole of a cell of 1 x 1 : 0.5 of area, 0.5 * sqrt(2) / 3 of 128
+                p = Run(Invariance.Transformed(Holed(4), s), far, Ops.Union);
+                Assert.True(p.Status == PS.Success, Text(p));
+                Assert.InRange(Assert.Single(p.Report.RepairedInputs).AddedSurfaceShare, 0.004, 0.5001 / 96);
+                Assert.False(p.Report.ClosedOpeningNotConfirmed);
+                if (s == Similarity.Identity)
+                    Near(0.5 * Math.Sqrt(2) / 3 / p.Report.RepairedInputs[0].VolumeAfter * p.Report.RepairedInputs[0].VolumeAfter / 128, p.Report.ClosedOpeningVolumeShare);
+            }
+        }
+
+        [Fact]
+        public void TheReport_IsTheSame_WithACache_InEveryOperationAndRun_AndForScalesByPowersOfTwo()
+        {
+            string Of(SolidBooleanPipeline p) => p.Status + ";" + p.Report.LeftOutVolumeShare.ToString("R") + ";" + p.Report.ClosedOpeningVolumeShare.ToString("R") + ";" + p.Report.RepairVolumeNotConfirmed + ";" + p.Report.ClosedOpeningNotConfirmed
+                + ";" + string.Join(",", p.Report.LeftOutParts.Select(x => (x.Index, x.FirstTriangle, x.Triangles, x.AreaShare.ToString("R")))) + ";" + string.Join(",", p.Report.RepairedInputs.Select(r => r.AddedSurfaceShare.ToString("R")));
+            DMesh3 A() => Join(Holed(), AroundTheEdge(2), Corner(12, 0.5));
+            DMesh3 B() => Join(Only(Box(1, 1, 2, 3, 3, 9), n => n.z < 0.5), Corner(-3, 1));
+            var cache = new SolidBooleanRepairCache();
+            DMesh3 a = A(), b = B();
+            foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
+                string plain = Of(Run(A(), B(), op, false));
+                Assert.Equal(3, plain.Split(new[] { "), (", "),(" }, StringSplitOptions.None).Length);
+                for (int i = 0; i < 2; ++i)
+                    Assert.Equal(plain, Of(Run(a, b, op, false, cache)));
+                foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large })
+                    Assert.Equal(plain, Of(Run(Invariance.Transformed(A(), s), Invariance.Transformed(B(), s), op, false)));
+            }
+        }
+
+        [Fact]
+        public void InputRepair_ReportsTheSame()
+        {
+            var p = new SolidBooleanPipeline(Only(Block(), n => n.z < 0.5), Box(9, 0, 0, 13, 4, 4), Ops.Union) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
+            Assert.True(p.Compute(), Text(p));
+            Assert.InRange(Assert.Single(p.Report.RepairedInputs).AddedSurfaceShare, 0.15, 1.0 / 6);
+            Assert.True(p.Report.ClosedOpeningNotConfirmed);
+        }
+    }
+}

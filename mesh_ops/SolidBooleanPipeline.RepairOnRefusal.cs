@@ -71,13 +71,17 @@ namespace gs
         /// <summary>
         /// RepairOnRefusal: refuse a result of the repair that would be marked with Report.RepairVolumeNotConfirmed, so that every result with repaired copies is one that the check against the inputs as given
         /// confirms. An input that is open by more than RepairOnRefusalMarkOpenShare is not repaired at all. The first refusal is the result then, Report.RepairResultRefused is set, and the step RepairOnRefusal of the route says what was not confirmed. Default false: such a result is returned, marked.
-        /// A result without a repair is not refused, also where it has a mark of its own (DoubledPartsMode, turned parts)
+        /// A refused result is in Report.UnconfirmedResult
+        /// A result without a repair is not refused, also where it has a mark of its own (DoubledPartsMode, turned parts, LeftOutParts), except one of the step Residue that lost a tiny part of an input
         /// </summary>
         public bool RepairOnRefusalRefuseNotConfirmed = false;
 
         // how the inputs of the running Compute() were read (computeRoute)
         List<SolidBooleanDoubledInput> readDoubled = new List<SolidBooleanDoubledInput>();
         List<SolidBooleanTurnedInput> readTurned = new List<SolidBooleanTurnedInput>();
+
+        // a run refused a result only because a tiny part of an input was lost (RepairOnRefusalRefuseNotConfirmed)
+        bool dustRefused;
 
         // does the reading of the inputs mark the result: a side or a part that is a guess
         bool readingNotConfirmed(List<SolidBooleanInputRepair> repairs)
@@ -117,6 +121,8 @@ namespace gs
                     why.Add("the copy of input " + r.Index + " lacks loose sheets");
             if (readingNotConfirmed(repairs))
                 why.Add("a part of an input can be read in two ways");
+            if (Report.LeftOutVolumeShare > RepairOnRefusalMaxResultError)
+                why.Add(Report.LeftOutParts.Count + " part(s) of the inputs are left out that could enclose up to " + (100 * Report.LeftOutVolumeShare).ToString("G2", CultureInfo.InvariantCulture) + " % of the solid");
             return why.Count > 0 ? string.Join(", ", why) : "it cannot be compared with them well enough";
         }
 
@@ -351,7 +357,7 @@ namespace gs
             List<SolidBooleanRouteStep> firstRoute = route;
             List<SolidBooleanSheetExtension> firstExt = sheetExt;
             long firstExtMs = sheetExtMs;
-            DMesh3 firstResult = Result;
+            DMesh3 firstResult = Result, unconfirmed = null;
             TriangleProvenance[] firstProvenance = ResultProvenance;
             string kept = notClean ? "the first result stays" : "the first refusal is the result";
             var s = new SolidBooleanRouteStep { Name = "RepairOnRefusal", Reason = notClean ? "the result is not clean: " + firstReport.NotCleanReason : firstStatus + ": " + firstError };
@@ -409,8 +415,10 @@ namespace gs
                     rejected = "its result may differ from the operation on the inputs as given";
             }
             bool notConfirmed = RepairOnRefusalRefuseNotConfirmed && done && rejected == null && (marked || readingNotConfirmed(repairs));
-            if (notConfirmed)
+            if (notConfirmed) {
+                unconfirmed = Result;
                 rejected = "its result is not confirmed by the inputs as given (" + notConfirmedText(repairs) + "; RepairOnRefusalRefuseNotConfirmed)";
+            }
             if ((done && rejected == null) || Status == PipelineStatus.Cancelled) {
                 s.Change = before + "the run is done again with repaired copies of the inputs: " + repairsText(repairs);
                 firstRoute.AddRange(route);
@@ -438,6 +446,7 @@ namespace gs
             sheetExtMs = firstExtMs;
             Report = firstReport;
             Report.RepairResultRefused = notConfirmed || hopeless;
+            Report.UnconfirmedResult = unconfirmed;
             Status = firstStatus;
             Error = firstError;
             BooleanStatus = firstBoolean;
@@ -463,6 +472,8 @@ namespace gs
             bool decides = check != null && check.Decides(RepairOnRefusalMaxResultError);
             sheets |= check != null && !decides;
             bool differs = decides ? check.Exceeds(RepairOnRefusalMaxResultError) : !sheets || !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
+            foreach (SolidBooleanInputRepair r in repairs)
+                reportDifference(given, r.Index, r.Difference, r);
             // (an input that encloses nothing, VolumeIoU NaN, has no solid that the result could be compared with)
             // (a tool closed although it may be a cutting surface, ClosedSurface, is open by more than that too)
             return Report.RepairVolumeNotConfirmed |= differs || Report.RepairLostParts > 0 || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU) && r.OpenPartsLost == 0);
@@ -578,6 +589,9 @@ namespace gs
                     e.VolumeIoU = robust.ResultVolumeIoU;
                     e.UnclearShellsFilled = robust.UnclearShellsFilled;
                     e.HollowSpacesPutBack = robust.HollowSpacesPutBack;
+                    e.Difference = CopyDifference.Find(given[i], robust.Mesh, e.Path == MeshRobustRepair.ResultPaths.Solidify || e.Path == MeshRobustRepair.ResultPaths.AlphaWrap, () => Cancellation.IsCancellationRequested);
+                    if (e.Difference == null)
+                        return false;       // (cancelled)
                     foreach (MeshRobustRepair.LostPart part in robust.LostParts) {
                         e.OpenPartsLost++;
                         e.OpenPartsLostAreaShare += part.AreaShare;
@@ -592,6 +606,7 @@ namespace gs
             if (e.Path == MeshRobustRepair.ResultPaths.PassThrough)
                 return true;
             var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, UnclearShellsFilled = e.UnclearShellsFilled, HollowSpacesPutBack = e.HollowSpacesPutBack, OpenPartsLost = e.OpenPartsLost, OpenPartsLostAreaShare = e.OpenPartsLostAreaShare, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
+            r.Difference = e.Difference;
             MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);
             MeasureInput(e.Repaired, out r.VolumeAfter, out r.AreaAfter);
             r.Milliseconds = clock.ElapsedMilliseconds;

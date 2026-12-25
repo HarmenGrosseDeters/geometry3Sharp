@@ -182,6 +182,27 @@ namespace geometry3Sharp.Tests
             Assert.Contains("the copy of input 0 lacks loose sheets", Route(q));
         }
 
+        // the limit of the early refusal is the one of the mark: an input that is open by RepairOnRefusalMarkOpenShare itself, or a little less, has the result it has without the option
+        [Theory]
+        [InlineData(3.0, false)]     // open top: a share of 1/7
+        [InlineData(1.5, false)]     // 1/4, the limit
+        [InlineData(1.25, true)]     // 2/7
+        public void AnInputOpenByLessThanTheLimit_IsNotRefused(double height, bool refused)
+        {
+            DMesh3 open = Without(Box(0, 0, 0, 2, 2, height), n => n.z > 0.5);
+            var results = new List<SolidBooleanPipeline>();
+            foreach (bool strict in new[] { false, true }) {
+                var p = new SolidBooleanPipeline(open, Box(4, 0, 0, 6, 2, 2), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = false, RepairOnRefusalRefuseNotConfirmed = strict };
+                p.Compute();
+                results.Add(p);
+            }
+            Assert.True(results[0].Status == PS.Success && results[0].Report.RepairVolumeNotConfirmed == refused, results[0].Error);
+            Assert.Equal(refused, results[1].Status != PS.Success);
+            Assert.Equal(refused, results[1].Report.RepairResultRefused);
+            if (!refused)
+                Same(results[0].Result, results[1].Result);
+        }
+
         // a tool that may be a cutting surface: it stays one where that works, and is never closed into a solid that would be marked
         [Fact]
         public void AToolThatMayBeACuttingSurface_IsNotClosed()

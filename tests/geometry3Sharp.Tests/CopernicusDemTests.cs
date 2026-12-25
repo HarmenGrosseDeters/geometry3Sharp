@@ -7,7 +7,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> GLO-30 reader and epoch difference of the lignite demo (docs/design/LIGNITE_TIME_MODEL_VALIDATION.md, V2). No network. </summary>
+    /// <summary> GLO-30 reader and epoch difference of the lignite demo (docs/internal/design/LIGNITE_TIME_MODEL_VALIDATION.md, V2). No network. </summary>
     public class CopernicusDemTests
     {
         // reference values computed with PROJ (EPSG:4326 -> EPSG:25832)

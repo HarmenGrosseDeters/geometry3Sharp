@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The size of Orient3dBound (math/ExactPredicates.cs, stage A of Orient3d: (7 + 56 u) u * permanent), checked with
-FPTaylor on a narrow box, and the insufficiency of 4 u by an exact replay (docs/qa/exact-bound-inventory.md, gap G6,
+FPTaylor on a narrow box, and the insufficiency of 4 u by an exact replay (docs/internal/qa/exact-bound-inventory.md, gap G6,
 the hand mutant H5 of #1572).
 
 The bound is semi-static (a constant times the computed permanent), FPTaylor's result is an absolute bound over a box.

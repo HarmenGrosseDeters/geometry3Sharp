@@ -1,0 +1,313 @@
+using System;
+using System.Collections.Generic;
+using g3;
+
+namespace gs
+{
+    /// <summary> A connected piece of surface of an input that the mesh used in its place does not have, neither as surface nor inside its solid (SolidBooleanReport.LeftOutParts) </summary>
+    public sealed class SolidBooleanLeftOutPart
+    {
+        /// <summary> index of the input </summary>
+        public int Index;
+        /// <summary> the first of its triangles in the input as given (its id), and how many there are </summary>
+        public int FirstTriangle, Triangles;
+        /// <summary> the area of these triangles, and its share of the input's area. A sheet stored with both sides counts twice in both </summary>
+        public double Area, AreaShare;
+        /// <summary> the box around them </summary>
+        public AxisAlignedBox3d Bounds;
+    }
+
+    public partial class SolidBooleanPipeline
+    {
+        /// <summary>
+        /// What the mesh that the boolean used in place of an input lacks and what it added (#1786). A closed mesh can hold no open sheet, so a repair leaves it out, and a sheet stored with both
+        /// sides cancels in every boolean. Whether that matters nobody can say from the sheet alone, but it can enclose no more than its convex hull. Likewise the repair has to close
+        /// an opening somehow, and the missing surface may have been flat or curved: a half ball over a round opening of area A and width d has the volume A d / 3.
+        /// </summary>
+        internal sealed class CopyDifference
+        {
+            /// <summary> a piece of space that the difference can be worth: at most Volume, inside Box </summary>
+            internal struct Reach
+            {
+                public AxisAlignedBox3d Box;
+                public double Volume;
+            }
+
+            public readonly List<SolidBooleanLeftOutPart> Parts = new List<SolidBooleanLeftOutPart>();
+            public readonly List<Reach> LeftOut = new List<Reach>(), Openings = new List<Reach>();
+            /// <summary> the share of the copy's area that is farther than AddedDistance from the input </summary>
+            public double AddedShare;
+
+            // surface farther than this from the copy is not in it, as a share of the input's diagonal: twice what the rounding may move a vertex. A grid or a wrap makes a new surface near the old one
+            internal const double LostDistance = 2e-5, LostDistanceNewSurface = 0.02;
+            // surface of the copy is added from here on (MeshRobustRepair.AddedSurfaceTolerance)
+            const double AddedDistance = MeshRobustRepair.AddedSurfaceTolerance;
+            // boxes grown by this share of their size that meet belong together: walls stored one by one can enclose a room
+            const double Together = 1e-3;
+            const long MaxPairs = 1 << 24;
+
+            /// <summary> null if cancelled. newSurface: the copy comes from a grid or a wrap </summary>
+            public static CopyDifference Find(DMesh3 given, DMesh3 copy, bool newSurface, Func<bool> cancel)
+            {
+                var d = new CopyDifference();
+                double size = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
+                List<int> lost = FarFrom(given, copy, (newSurface ? LostDistanceNewSurface : LostDistance) * size, cancel, out _);
+                if (lost == null)
+                    return null;
+                if (lost.Count > 0) {
+                    var solid = copy.TriangleCount > 0 ? new ResultCheck.WindingNumber(copy) : null;
+                    var outside = new bool[lost.Count];
+                    gParallel.ForEach(Interval1i.Range(lost.Count), k => {
+                        if (cancel() == false)
+                            outside[k] = solid == null || Math.Abs(solid.At(given.GetTriCentroid(lost[k]))) < 0.5;
+                    });
+                    if (cancel())
+                        return null;
+                    var gone = new List<int>();
+                    for (int k = 0; k < lost.Count; ++k)
+                        if (outside[k])
+                            gone.Add(lost[k]);
+                    if (d.AddLeftOut(given, gone, cancel) == false)
+                        return null;
+                }
+                List<int> added = FarFrom(copy, given, AddedDistance * size, cancel, out d.AddedShare);
+                if (added == null)
+                    return null;
+                foreach (List<int> patch in PatchesOf(copy, added, out DMesh3 mesh, out _)) {
+                    AxisAlignedBox3d box = BoxOf(mesh, patch, out double area);
+                    double width = box.DiagonalLength;
+                    box.Expand(width / 2);
+                    d.Openings.Add(new Reach { Box = box, Volume = area * width / 3 });
+                }
+                return d;
+            }
+
+            /// <summary> for an input that is used as given: the triangles that cancel each other and lie outside the solid of the others. null if cancelled </summary>
+            public static CopyDifference Cancelling(DMesh3 given, Func<bool> cancel)
+            {
+                var d = new CopyDifference();
+                if (MeshRobustRepairRepeats.HasEqualKeys(given) == false)
+                    return d;
+                int[] pos = ResultCheck.Weld(given);
+                var net = new Dictionary<Index3i, int>();
+                var keys = new Dictionary<int, Index3i>();
+                foreach (int tid in given.TriangleIndices()) {
+                    Index3i t = given.GetTriangle(tid);
+                    int a = pos[t.a], b = pos[t.b], c = pos[t.c];
+                    if (a == b || b == c || c == a)
+                        continue;
+                    Index3i key = MeshRobustRepairRepeats.Sorted(a, b, c, out bool even);
+                    keys[tid] = key;
+                    net.TryGetValue(key, out int n);
+                    net[key] = n + (even ? 1 : -1);
+                }
+                var rest = new DMesh3(given);
+                foreach (var k in keys)
+                    if (net[k.Value] == 0)
+                        rest.RemoveTriangle(k.Key);
+                if (rest.TriangleCount == given.TriangleCount)
+                    return d;
+                CopyDifference found = Find(given, rest, false, cancel);
+                if (found == null)
+                    return null;
+                d.Parts.AddRange(found.Parts);
+                d.LeftOut.AddRange(found.LeftOut);
+                return d;
+            }
+
+            bool AddLeftOut(DMesh3 given, List<int> gone, Func<bool> cancel)
+            {
+                List<List<int>> patches = PatchesOf(given, gone, out DMesh3 mesh, out int[] toGiven);
+                if (patches.Count == 0)
+                    return true;
+                double total = 0;
+                foreach (int t in given.TriangleIndices())
+                    total += given.GetTriArea(t);
+                var boxes = new List<AxisAlignedBox3d>();
+                foreach (List<int> patch in patches) {
+                    AxisAlignedBox3d box = BoxOf(mesh, patch, out double area);
+                    int first = int.MaxValue;
+                    foreach (int t in patch)
+                        first = Math.Min(first, toGiven[t]);
+                    boxes.Add(box);
+                    Parts.Add(new SolidBooleanLeftOutPart { FirstTriangle = first, Triangles = patch.Count, Area = area, AreaShare = total > 0 ? area / total : 0, Bounds = box });
+                }
+                int[] group = MeshRobustRepairSolidifyGuard.group(boxes, Together, out int count, MaxPairs);
+                if (group == null) {
+                    group = new int[boxes.Count];
+                    count = 1;
+                }
+                var points = new List<Vector3d>[count];
+                var around = new AxisAlignedBox3d[count];
+                for (int g = 0; g < count; ++g) {
+                    points[g] = new List<Vector3d>();
+                    around[g] = AxisAlignedBox3d.Empty;
+                }
+                for (int i = 0; i < patches.Count; ++i) {
+                    around[group[i]].Contain(boxes[i]);
+                    foreach (int t in patches[i]) {
+                        Index3i v = mesh.GetTriangle(t);
+                        for (int j = 0; j < 3; ++j)
+                            points[group[i]].Add(mesh.GetVertex(v[j]));
+                    }
+                }
+                for (int g = 0; g < count; ++g) {
+                    if (cancel())
+                        return false;
+                    LeftOut.Add(new Reach { Box = around[g], Volume = HullVolume(points[g], around[g]) });
+                }
+                return true;
+            }
+
+            // the volume of the convex hull; that of the box where there is no hull although the points are not flat
+            internal static double HullVolume(List<Vector3d> points, AxisAlignedBox3d box)
+            {
+                var hull = new ConvexHull3(points) { BuildMesh = false, MergeCoplanarFaces = false };
+                if (hull.Compute() == false)
+                    return hull.Dimension >= 0 && hull.Dimension < 3 ? 0 : box.Volume;
+                double sum = 0;
+                Vector3d c = box.Center;
+                foreach (Index3i t in hull.HullTriangles)
+                    sum += (hull.HullVertices[t.a] - c).Dot((hull.HullVertices[t.b] - c).Cross(hull.HullVertices[t.c] - c)) / 6;
+                return Math.Min(Math.Abs(sum), box.Volume);
+            }
+
+            // the triangles of mesh that have more than half of their area farther than distance from the other mesh (those that both have need no look). share: of the area of mesh that is so far. null if cancelled
+            static List<int> FarFrom(DMesh3 mesh, DMesh3 other, double distance, Func<bool> cancel, out double share)
+            {
+                share = 0;
+                var there = new HashSet<(Vector3d, Vector3d, Vector3d)>();
+                foreach (int t in other.TriangleIndices())
+                    there.Add(CornersOf(other, t));
+                var look = new List<int>();
+                double total = 0;
+                foreach (int t in mesh.TriangleIndices()) {
+                    total += mesh.GetTriArea(t);
+                    if (there.Contains(CornersOf(mesh, t)) == false)
+                        look.Add(t);
+                }
+                if (look.Count == 0 || !(total > 0))
+                    return new List<int>();
+                DSubmesh3 sub = PartOf(mesh, look);
+                MeshRobustRepairLostArea.Report r = MeshRobustRepairLostArea.Measure(sub.SubMesh, other, distance, true, cancel, outsideArea: false, farthest: false);
+                if (r == null)
+                    return null;
+                share = r.LostArea / total;
+                return r.LostTriangles.ConvertAll(t => sub.MapTriangleToBaseMesh(t));
+            }
+
+            static DSubmesh3 PartOf(DMesh3 mesh, List<int> triangles)
+            {
+                var sub = new DSubmesh3(mesh) { ComputeTriMaps = true };
+                sub.Compute(triangles);
+                return sub;
+            }
+
+            // (sorted, so that the orientation does not count)
+            static (Vector3d, Vector3d, Vector3d) CornersOf(DMesh3 m, int t)
+            {
+                Index3i v = m.GetTriangle(t);
+                Vector3d a = m.GetVertex(v.a), b = m.GetVertex(v.b), c = m.GetVertex(v.c);
+                if (Less(b, a)) (a, b) = (b, a);
+                if (Less(c, b)) (b, c) = (c, b);
+                if (Less(b, a)) (a, b) = (b, a);
+                return (a, b, c);
+            }
+            static bool Less(Vector3d p, Vector3d q) { return p.x != q.x ? p.x < q.x : p.y != q.y ? p.y < q.y : p.z < q.z; }
+
+            // the triangles connected at corners of the same position, as ids of mesh
+            static List<List<int>> PatchesOf(DMesh3 whole, List<int> triangles, out DMesh3 mesh, out int[] toWhole)
+            {
+                toWhole = null;
+                mesh = null;
+                if (triangles.Count == 0)
+                    return new List<List<int>>();
+                DSubmesh3 sub = PartOf(whole, triangles);
+                mesh = sub.SubMesh;
+                toWhole = new int[mesh.MaxTriangleID];
+                foreach (int t in mesh.TriangleIndices())
+                    toWhole[t] = sub.MapTriangleToBaseMesh(t);
+                return ResultCheck.Parts(mesh, ResultCheck.Weld(mesh));
+            }
+
+            static AxisAlignedBox3d BoxOf(DMesh3 m, List<int> triangles, out double area)
+            {
+                var box = AxisAlignedBox3d.Empty;
+                area = 0;
+                foreach (int t in triangles) {
+                    area += m.GetTriArea(t);
+                    box.Contain(m.GetTriBounds(t));
+                }
+                return box;
+            }
+
+            /// <summary> the volume that these can be worth in the region that counts (null: everywhere) </summary>
+            public static double VolumeIn(List<Reach> reaches, AxisAlignedBox3d? region)
+            {
+                double sum = 0;
+                foreach (Reach r in reaches)
+                    sum += region == null ? r.Volume : r.Box.Intersects(region.Value) ? Math.Min(r.Volume, Math.Max(0, r.Box.Intersect(region.Value).Volume)) : 0;
+                return sum;
+            }
+        }
+
+        // where input i can change the result of the operation: null: everywhere
+        AxisAlignedBox3d? regionOf(List<DMesh3> given, int i)
+        {
+            if (Operation == ExactMeshBoolean.Operations.Union || (Operation == ExactMeshBoolean.Operations.Difference && i == 0))
+                return null;
+            if (Operation == ExactMeshBoolean.Operations.Difference)
+                return MeshRepairMetrics.TriangleBounds(given[0]);
+            AxisAlignedBox3d? common = null;
+            for (int k = 0; k < given.Count; ++k)
+                if (k != i) {
+                    AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given[k]);
+                    common = common == null ? box : common.Value.Intersect(box);
+                }
+            return common;
+        }
+
+        // Report.LeftOutParts, LeftOutVolumeShare, ClosedOpeningVolumeShare and the marks that follow from them, for the result in Result. Counts every input once: called again it looks at those not looked at yet
+        void reportDifference(List<DMesh3> given, int i, CopyDifference d, SolidBooleanInputRepair repair)
+        {
+            if (d == null)
+                return;
+            foreach (SolidBooleanLeftOutPart p in d.Parts)
+                Report.LeftOutParts.Add(new SolidBooleanLeftOutPart { Index = i, FirstTriangle = p.FirstTriangle, Triangles = p.Triangles, Area = p.Area, AreaShare = p.AreaShare, Bounds = p.Bounds });
+            if (repair != null)
+                repair.AddedSurfaceShare = d.AddedShare;
+            if (d.LeftOut.Count == 0 && d.Openings.Count == 0)
+                return;
+            AxisAlignedBox3d? region = regionOf(given, i);
+            double solid = Result == null || Result.TriangleCount == 0 ? 0 : Math.Abs(MeshMeasurements.VolumeArea(Result, Result.TriangleIndices(), Result.GetVertex).x);
+            Func<List<CopyDifference.Reach>, double> share = reaches => {
+                double v = CopyDifference.VolumeIn(reaches, region);
+                return v > 0 ? (solid > 0 ? v / solid : double.PositiveInfinity) : 0;
+            };
+            Report.LeftOutVolumeShare += share(d.LeftOut);
+            Report.ClosedOpeningVolumeShare += share(d.Openings);
+            Report.RepairVolumeNotConfirmed |= Report.LeftOutVolumeShare > RepairOnRefusalMaxResultError;
+            Report.ClosedOpeningNotConfirmed |= Report.ClosedOpeningVolumeShare > RepairOnRefusalMaxResultError;
+        }
+
+        // the inputs of a successful run that no repair of RepairOnRefusal stood in for (those are looked at before their result is taken)
+        void reportOtherDifferences(List<DMesh3> given)
+        {
+            if (Result == null)
+                return;
+            Func<bool> cancel = () => Cancellation.IsCancellationRequested;
+            for (int i = 0; i < given.Count; ++i) {
+                if (given[i] == null || statedSheet(i))
+                    continue;
+                List<SolidBooleanInputRepair> repairs = Report.RepairedInputs.FindAll(r => r.Index == i);
+                if (repairs.Exists(r => !double.IsNaN(r.AddedSurfaceShare)))
+                    continue;
+                SolidBooleanInputRepair last = repairs.Count > 0 ? repairs[repairs.Count - 1] : null;
+                if (last == null)
+                    reportDifference(given, i, CopyDifference.Cancelling(given[i], cancel), null);
+                else if (last.Copy != null)
+                    reportDifference(given, i, CopyDifference.Find(given[i], last.Copy, last.Method == "MeshRobustRepair", cancel), last);
+            }
+        }
+    }
+}

@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Determinism of the operations with parallel paths (docs/QA.md): the parallel result equals the serial one where
+    /// Determinism of the operations with parallel paths (docs/internal/QA.md): the parallel result equals the serial one where
     /// there is a switch, and repeated runs give bit-identical output. Each check runs several times, since a race shows
     /// only in some schedules. See also RemesherDeterminismTests and ThreadingFixesTests.
     /// </summary>
