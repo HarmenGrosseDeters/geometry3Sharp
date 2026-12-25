@@ -390,7 +390,7 @@ public static class TerrainMeshOps
         if (result.TriangleCount > 0)
         {
             DMesh3 preRepairRef = result;
-            var repair = new MeshRobustRepair(new DMesh3(result));
+            var repair = new MeshRobustRepair(new DMesh3(result)) { WrapInput = MeshRobustRepair.InputWraps.None };
             if (repair.Apply() && repair.Mesh != null)
             {
                 DMesh3 repaired = repair.Mesh;
@@ -649,7 +649,7 @@ public static class TerrainMeshOps
         if (result.TriangleCount > 0)
         {
             DMesh3 preRepairRef = result;
-            var repair = new MeshRobustRepair(new DMesh3(result));
+            var repair = new MeshRobustRepair(new DMesh3(result)) { WrapInput = MeshRobustRepair.InputWraps.None };
             if (repair.Apply() && repair.Mesh != null)
             {
                 DMesh3 repaired = repair.Mesh;
@@ -866,7 +866,7 @@ public static class TerrainMeshOps
         string clean = MeshRobustRepair.NotCleanReason(cutMesh, checkSelfIntersections: true);
         if (!string.IsNullOrEmpty(clean))
         {
-            var repair = new MeshRobustRepair(new DMesh3(cutMesh));
+            var repair = new MeshRobustRepair(new DMesh3(cutMesh)) { WrapInput = MeshRobustRepair.InputWraps.None };
             if (repair.Apply() && repair.Mesh != null && repair.Mesh.TriangleCount > 0)
             {
                 cutMesh = repair.Mesh;
@@ -911,7 +911,7 @@ public static class TerrainMeshOps
             bool usedRepair = false;
             if (!string.IsNullOrEmpty(reason))
             {
-                var repair = new MeshRobustRepair(new DMesh3(shell));
+                var repair = new MeshRobustRepair(new DMesh3(shell)) { WrapInput = MeshRobustRepair.InputWraps.None };
                 if (repair.Apply() && repair.Mesh != null)
                 {
                     shell = repair.Mesh;

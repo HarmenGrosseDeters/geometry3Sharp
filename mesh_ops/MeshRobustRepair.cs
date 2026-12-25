@@ -4483,7 +4483,7 @@ namespace gs
                 for (int j = 0; j < n; ++j)
                     for (int k = 0; k < n; ++k) {
                         Vector3d q = new Vector3d(box.Min.x + (i + 0.5) * d.x, box.Min.y + (j + 0.5) * d.y, box.Min.z + (k + 0.5) * d.z);
-                        if (Math.Abs(tree.FastWindingNumber(q)) > tau)
+                        if (Math.Abs(tree.FastWindingFor(q, tau)) > tau)
                             c++;
                     }
                 count[i] = c;
@@ -5751,7 +5751,7 @@ namespace gs
                     if (area <= 0 || n.IsNormalized == false)
                         continue;
                     double eps = 0.01 * Math.Sqrt(area);
-                    bool sIn = tree.FastWindingNumber(c - eps * n) > 0.5, sOut = tree.FastWindingNumber(c + eps * n) > 0.5;
+                    bool sIn = tree.FastWindingFor(c - eps * n, 0.5) > 0.5, sOut = tree.FastWindingFor(c + eps * n, 0.5) > 0.5;
                     total += area;
                     if (sIn && sOut) both += area;
                     else if (sIn) inner += area;

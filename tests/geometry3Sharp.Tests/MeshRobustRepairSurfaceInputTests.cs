@@ -178,12 +178,13 @@ namespace geometry3Sharp.Tests
         public void Solids_AreRepairedAsWithoutTheOption(string name, DMesh3 m)
         {
             var on = Coarse(new MeshRobustRepair(new DMesh3(m)) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles });
-            var off = new MeshRobustRepair(new DMesh3(m));
+            var off = Coarse(new MeshRobustRepair(new DMesh3(m)));      // (the default: the grid thickens the loose sheet to a blob, so both take the wrap there)
             Assert.Equal(off.Apply(), on.Apply());
             Assert.True(name != "" && Bits(off.Mesh) == Bits(on.Mesh));
             Assert.Equal(off.ResultLosses, on.ResultLosses);
             Assert.Equal(off.ResultPath, on.ResultPath);
-            Assert.Equal(0, on.UsedSurfaceThickness);
+            Assert.Equal(name == "with a loose sheet" ? MeshRobustRepair.InputWrapFilledSpace : "", on.InputWrapReason);
+            Assert.Equal(off.UsedSurfaceThickness, on.UsedSurfaceThickness);
             if (m.IsClosed())
                 Assert.True(double.IsNaN(on.SurfaceInputSolidShare));
             else
