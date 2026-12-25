@@ -15,7 +15,7 @@ runs one method and applies the common judge:
 
 - valid tets, border without crossings, 1st percentile of the dihedral angles at least 5 degrees, no tet below 1 degree;
 - volume error at most 5 % (exact symmetric difference for closed inputs);
-- the exact union of a closed input and the result have the same number of parts, hollow spaces and through holes. Shells smaller than 1 % of the diagonal, and hollows thinner than
+- the exact union of a closed input and the result have the same number of parts (parts that touch may be joined), hollow spaces and through holes. Shells smaller than 1 % of the diagonal, and hollows thinner than
   0.2 %, may be there or not. Bodies stored inside out are read as bodies;
 - neither surface is farther than 2 % of the diagonal from the other. Not counted: places buried in the solid, and gaps narrower than 0.2 %. The result of an open input has to
   close the opening: its border may be far from the input only where the winding number of the input is between 0.2 and 0.8.
@@ -60,40 +60,42 @@ stays in an envelope. Written from the paper; no code of the published program (
 
 No limit depends on the clock; the only parallel loop (the winding numbers) decides every tet by itself. Two runs give the same bits.
 
+`run_shard.sh` runs one part of the registered test on a runner, `evaluate.py <rows>` applies the registered decision to the rows.
+
 ## Results
 
 Registrations and full results: #2964, comments 8071201479 (gates) and after. The 20 models below are known ones (ten of gate 3, ten of the review of PR 4016) and the canary 218730.
-The method was changed after they were seen, so they show the state and give no rate. Run 51839720211 on GitHub runners, 2026-12-25, one process at a time. "Finished": `SurfaceTolerance`
+The method was changed after they were seen, so they show the state and give no rate. Run 51844309104 on GitHub runners, 2026-12-25, one process at a time. "Finished": `SurfaceTolerance`
 = 0.001 with `FinishSurfaceTolerance`. Tets / volume error (exact for closed inputs, else sampled) / smallest angle and its 1st percentile in degrees / time without the judge:
 
 | model | this method | `SurfaceTolerance`, finished | default |
 |---|---|---|---|
-| 83852 | 55,630 / 0.91 % / 7.1, 11.3 / 66 s | **wrong** 336,333 / 4.51 % / 10.0, 11.2 / 21 s | **wrong** 336,333 / 4.51 % / 10.0, 11.2 / 16 s |
-| 1772294 (open) | 14,365 / 0.15 % / 7.7, 17.3 / 112 s | 31,444 / 1.45 % / 10.0, 11.4 / 19 s | 31,444 / 1.45 % / 10.0, 11.4 / 18 s |
-| 92417 | 16,455 / 0.23 % / 7.8, 13.0 / 17 s | 240,150 / 4.44 % / 10.0, 11.7 / 22 s | 240,150 / 4.44 % / 10.0, 11.7 / 6 s |
+| 83852 | 55,630 / 0.91 % / 7.1, 11.3 / 86 s | **wrong** 336,333 / 4.51 % / 10.0, 11.2 / 29 s | **wrong** 336,333 / 4.51 % / 10.0, 11.2 / 23 s |
+| 1772294 (open) | 10,165 / 0.30 % / 9.1, 15.4 / 55 s | 31,444 / 1.45 % / 10.0, 11.4 / 15 s | 31,444 / 1.45 % / 10.0, 11.4 / 16 s |
+| 92417 | 16,455 / 0.23 % / 7.8, 13.0 / 22 s | **wrong** 240,150 / 4.44 % / 10.0, 11.7 / 30 s | **wrong** 240,150 / 4.44 % / 10.0, 11.7 / 8 s |
 | 852089 | 4,362 / 0.15 % / 14.3, 20.9 / 4 s | 1,181 / 0.31 % / 10.0, 10.1 / 3 s | 10,326 / 3.20 % / 10.0, 11.7 / 1 s |
-| 195682 (open) | 18,683 / 1.28 % / 8.3, 18.9 / 23 s | 165,128 / 1.91 % / 10.0, 11.5 / 27 s | 165,128 / 1.91 % / 10.0, 11.5 / 9 s |
-| 94662 | 2,105 / 1.32 % / 9.8, 22.2 / 8 s | 5,287 / 0.95 % / 10.0, 10.2 / 10 s | 36,617 / 1.91 % / 10.0, 11.5 / 3 s |
-| 126286 | 470 / 0.00 % / 10.2, 15.5 / 1 s | 540 / 0.56 % / 10.0, 10.1 / 1 s | 24,489 / 3.54 % / 10.0, 11.2 / 1 s |
-| 65587 | 3,566 / 0.01 % / 9.1, 17.1 / 5 s | 4,822 / 4.05 % / 7.0, 9.1 / 6 s | 319,759 / 2.00 % / 10.0, 11.7 / 10 s |
-| 264707 | 11,558 / 0.16 % / 16.0, 21.4 / 8 s | 10,113 / 1.44 % / 10.0, 11.5 / 17 s | 10,113 / 1.44 % / 10.0, 11.5 / 1 s |
-| 39880 | 12,866 / 1.03 % / 8.3, 15.5 / 15 s | 87,960 / 2.59 % / 6.2, 10.0 / 35 s | 63,850 / 4.46 % / 10.0, 11.4 / 3 s |
-| 95418 | 11,606 / 0.12 % / 10.0, 18.6 / 8 s | **wrong** 14,816 / 3.49 % / 10.0, 11.3 / 2 s | **wrong** 14,816 / 3.49 % / 10.0, 11.3 / 1 s |
-| 69932 | 2,762 / 0.24 % / 13.4, 23.7 / 4 s | 3,253 / 0.57 % / 10.0, 10.1 / 4 s | 154,789 / 0.44 % / 10.0, 11.9 / 6 s |
-| 99911 | 2,567 / 0.44 % / 10.8, 15.6 / 5 s | 29,310 / 1.14 % / 1.6, 6.8 / 26 s | 34,652 / 1.69 % / 10.0, 11.7 / 3 s |
-| 734962 | 10,925 / 1.58 % / 7.8, 16.2 / 13 s | 50,899 / 2.35 % / 3.8, 9.2 / 29 s | 139,567 / 2.05 % / 10.0, 11.5 / 6 s |
-| 557384 | 3,059 / 0.43 % / 17.3, 23.8 / 17 s | 7,089 / 2.83 % / 6.4, 9.6 / 38 s | 71,702 / 3.53 % / 10.0, 11.7 / 3 s |
-| 1036464 | 5,750 / 0.38 % / 11.3, 18.3 / 9 s | 6,179 / 0.60 % / 5.4, 9.9 / 10 s | **wrong** 7,240 / 4.37 % / 10.0, 11.7 / 2 s |
-| 886948 | 14,339 / 0.45 % / 9.1, 15.7 / 30 s | 62,593 / 1.55 % / 10.0, 11.3 / 21 s | 62,593 / 1.55 % / 10.0, 11.3 / 5 s |
+| 195682 (open) | 16,921 / 0.80 % / 9.2, 16.8 / 21 s | 165,128 / 1.91 % / 10.0, 11.5 / 35 s | 165,128 / 1.91 % / 10.0, 11.5 / 11 s |
+| 94662 | 2,105 / 1.32 % / 9.8, 22.2 / 7 s | 5,287 / 0.95 % / 10.0, 10.2 / 9 s | 36,617 / 1.91 % / 10.0, 11.5 / 3 s |
+| 126286 | 470 / 0.00 % / 10.2, 15.5 / 2 s | 540 / 0.56 % / 10.0, 10.1 / 1 s | 24,489 / 3.54 % / 10.0, 11.2 / 2 s |
+| 65587 | 3,566 / 0.01 % / 9.1, 17.1 / 4 s | 4,822 / 4.05 % / 7.0, 9.1 / 6 s | 319,759 / 2.00 % / 10.0, 11.7 / 9 s |
+| 264707 | 11,558 / 0.16 % / 16.0, 21.4 / 11 s | 10,113 / 1.44 % / 10.0, 11.5 / 21 s | 10,113 / 1.44 % / 10.0, 11.5 / 1 s |
+| 39880 | 12,866 / 1.03 % / 8.3, 15.5 / 13 s | 87,960 / 2.59 % / 6.2, 10.0 / 30 s | 63,850 / 4.46 % / 10.0, 11.4 / 3 s |
+| 95418 | 11,606 / 0.12 % / 10.0, 18.6 / 11 s | **wrong** 14,816 / 3.49 % / 10.0, 11.3 / 2 s | **wrong** 14,816 / 3.49 % / 10.0, 11.3 / 2 s |
+| 69932 | 2,762 / 0.24 % / 13.4, 23.7 / 3 s | 3,253 / 0.57 % / 10.0, 10.1 / 4 s | 154,789 / 0.44 % / 10.0, 11.9 / 6 s |
+| 99911 | 2,567 / 0.44 % / 10.8, 15.6 / 5 s | 29,310 / 1.14 % / 1.6, 6.8 / 32 s | 34,652 / 1.69 % / 10.0, 11.7 / 3 s |
+| 734962 | 10,925 / 1.58 % / 7.8, 16.2 / 11 s | 50,899 / 2.35 % / 3.8, 9.2 / 27 s | 139,567 / 2.05 % / 10.0, 11.5 / 5 s |
+| 557384 | 3,104 / 0.39 % / 9.4, 23.8 / 13 s | 7,089 / 2.83 % / 6.4, 9.6 / 51 s | 71,702 / 3.53 % / 10.0, 11.7 / 4 s |
+| 1036464 | 5,750 / 0.38 % / 11.3, 18.3 / 9 s | 6,179 / 0.60 % / 5.4, 9.9 / 10 s | **wrong** 7,240 / 4.37 % / 10.0, 11.7 / 1 s |
+| 886948 | 18,728 / 0.43 % / 10.1, 16.3 / 44 s | 62,593 / 1.55 % / 10.0, 11.3 / 26 s | 62,593 / 1.55 % / 10.0, 11.3 / 6 s |
 | 120756 | 1,875 / 0.00 % / 18.4, 23.7 / 2 s | 235 / 0.73 % / 10.0, 10.1 / 1 s | 53,979 / 1.59 % / 10.0, 11.6 / 2 s |
-| 40986 | 4,572 / 1.43 % / 8.8, 18.9 / 10 s | 5,062 / 1.31 % / 6.0, 10.0 / 12 s | 23,871 / 1.79 % / 10.0, 11.3 / 2 s |
+| 40986 | 4,946 / 1.42 % / 11.1, 18.7 / 12 s | 5,062 / 1.31 % / 6.0, 10.0 / 15 s | 23,871 / 1.79 % / 10.0, 11.3 / 3 s |
 | 117682 (open) | refused | refused | refused |
-| 218730 | 4,389 / 0.26 % / 18.1, 21.4 / 6 s | 3,402 / 0.35 % / 5.7, 9.9 / 9 s | **wrong** 7,730 / 2.92 % / 10.0, 11.6 / 1 s |
+| 218730 | 4,389 / 0.26 % / 18.1, 21.4 / 8 s | 3,402 / 0.35 % / 5.7, 9.9 / 11 s | **wrong** 7,730 / 2.92 % / 10.0, 11.6 / 2 s |
 
-Right by the judge: this method 20 of 21, `SurfaceTolerance` 18 with and without the finish, the default 16. 117682 has loose sheets that enclose nothing; every method refuses it (this one
-since the run: its own check had looked at the middles of triangles only). On the 18 models that both solve, the median 1st percentile of the angles is 18.6 degrees against 10.1
-(higher on all 18), the median tet count 4,480 against 6,634. The very smallest angle is no better (median 10.0 and 10.0). The time is 0.83 of the other's in the median and the
-same in total; the largest input (1772294, 341,349 triangles) takes six times as long.
+Right by the judge: this method 20 of 21, `SurfaceTolerance` 17 with and without the finish, the default 15. 117682 has loose sheets that enclose nothing; every method refuses it.
+92417 has two bodies of which one is 0.12 % of the diagonal thick; the others join them, which the judge refuses since its second version. On the 17 models that both solve, the median
+1st percentile of the angles is 18.3 degrees against 10.1 (higher on all 17), the median tet count 4,389 against 6,179. The very smallest angle is hardly better (median 10.2 and
+10.0). The time is 0.80 of the other's in the median and 224 against 296 s in total; the largest input (1772294, 341,349 triangles) takes 55 against 15 s.
 
 fTetWild (`pytetwild` 0.4.2, black box) gave a manifold border on 6 of the first ten; it does not promise one.
 
@@ -106,7 +108,7 @@ the C library's differs between the two systems in the last bit, and 83852 once 
 ## Limits
 
 - No success rate yet: 100 fresh models are the next test.
-- Time on large inputs: half of it is the simplification.
+- Time on large inputs: the largest one takes 3.6 times as long as with `SurfaceTolerance`.
 - Walls about as thin as the envelope lose volume; where it is more than 5 % the second try with half the envelope helps (83852: 0.9 %).
 - A plate as thin as the envelope itself: 72 s and tets down to 2.5 degrees.
 - Two crossing bodies of which one is inside out: the overlap is empty (winding number 0), as in the rest of the library.

@@ -20,27 +20,28 @@ namespace TetEnvelopeMesher
         public static string Line(TetMesh3 result, DMesh3 given, out bool solved)
         {
             solved = false;
-            if (result == null || result.Tets.Count == 0) return "NOT SOLVED no tets";
-            string invalid = TetMeshQuality.NotValidReason(result); if (invalid != null) return $"NOT SOLVED tets {result.Tets.Count}, not valid: {invalid}";
+            // the kind of input is a matter of the input alone, so every method's row names the same one
+            DMesh3 solid = Welded(given); bool closed = Closed(solid); double size = solid.GetBounds().DiagonalLength;
+            var sw = Stopwatch.StartNew(); DMesh3 union = closed ? Union(solid, () => sw.Elapsed.TotalSeconds > 60) : null; bool touches = union != null && Touches(union);      // (60 s: a limit of the judge, not of the method)
+            string kind = !closed ? "open" : union == null ? "closed, no union" : touches ? "closed, touches itself" : "closed";
+            if (result == null || result.Tets.Count == 0) return $"NOT SOLVED no tets, input {kind};";
+            string invalid = TetMeshQuality.NotValidReason(result); if (invalid != null) return $"NOT SOLVED tets {result.Tets.Count}, not valid: {invalid}, input {kind};";
             var fails = new List<string>(); DMesh3 border = result.ToSurfaceMesh();
             if (MeshRepairMetrics.HasSelfIntersections(border)) fails.Add("border crosses itself");
-            var solid = new DMesh3(given, true); new MergeCoincidentEdges(solid) { MergeDistance = 0 }.Apply(); solid = new DMesh3(solid, true); double size = solid.GetBounds().DiagonalLength;
-            bool closed = !solid.EdgeIndices().Any(e => solid.IsBoundaryEdge(e));
             TetQualityStatistics q = TetMeshQuality.Measure(result); double worst = q.MinDihedral.Worst, p1 = q.MinDihedral.Worst1Percent;
             if (!(p1 >= 5)) fails.Add("1st percentile of the angles below 5"); if (!(worst >= 1)) fails.Add("tet below 1 degree");
-            // the exact solid (a limit of the judge, not of the method; what it cuts off is said)
-            var sw = Stopwatch.StartNew(); DMesh3 union = closed ? Union(solid, () => sw.Elapsed.TotalSeconds > 60) : null;
             var shared = new TetInputStructures(); TetMeshFidelity fid = TetMeshFidelity.Measure(result, solid, shared); fid.Judge(result, solid, shared); var topology = fid.Topology;
             if (topology == TetMeshFidelity.TopologyResult.NotComparable && union != null) topology = TopologyAgainst(union, result);
-            string counts = "parts and hollows not compared", kind = !closed ? "open" : union == null ? "closed, no union" : "closed";
+            string counts = "parts and hollows not compared";
             if (union != null) {
-                Shells got = Count(border, size), want = Count(union, size), raw = Count(solid, size); bool touches = Touches(union); counts = $"parts {got.Parts} of {want.Parts}, hollows {got.Hollows} of {want.Hollows}, holes {got.Holes} of {want.Holes}";
+                Shells got = Count(border, size), want = Count(union, size), raw = Count(solid, size); counts = $"parts {got.Parts} of {want.Parts}, hollows {got.Hollows} of {want.Hollows}, holes {got.Holes} of {want.Holes}";
                 if (want.ThinParts + want.ThinHollows > 0) counts += $" (and {want.ThinParts}, {want.ThinHollows} small or thin)";
                 // (a hollow that touches the outside along a line or in a point is one shell in the union and two in the input: both counts are right)
                 int parts = Math.Max(want.Parts, touches ? raw.Parts : 0) + want.ThinParts, hollows = Math.Max(want.Hollows, touches ? raw.Hollows : 0) + want.ThinHollows;
-                if (got.Parts < want.Parts || got.Parts > parts || got.Hollows < want.Hollows || got.Hollows > hollows) fails.Add("parts or hollows different");
+                int joinable = touches ? TouchingParts(union) : 0;
+                if (got.Parts < want.Parts - joinable || got.Parts > parts || got.Hollows < want.Hollows || got.Hollows > hollows) fails.Add("parts or hollows different");
                 // (the library compares no more than 64 parts)
-                if (topology == TetMeshFidelity.TopologyResult.NotComparable) { if (touches) kind = "closed, touches itself"; else if (got.Holes != want.Holes) topology = TetMeshFidelity.TopologyResult.Different; else topology = TetMeshFidelity.TopologyResult.Same; }
+                if (topology == TetMeshFidelity.TopologyResult.NotComparable) { if (!touches) topology = got.Holes == want.Holes ? TetMeshFidelity.TopologyResult.Same : TetMeshFidelity.TopologyResult.Different; }
             }
             if (topology == TetMeshFidelity.TopologyResult.Different) fails.Add("topology different");
             double error; string how; var exact = new TetMeshFidelity(); sw.Restart();
@@ -56,6 +57,9 @@ namespace TetEnvelopeMesher
             solved = fails.Count == 0;
             return $"{(solved ? "SOLVED" : "NOT SOLVED")} input {kind}; tets {result.Tets.Count}, volume error {100 * error:F2} % {how}, topology {topology}, {counts}, angles: worst {worst:F2}, 1st percentile {p1:F2}, median {q.MinDihedral.Median:F1}, input at most {100 * lost:F2} % from the border, border {100 * added:F2} % from the input{(fails.Count > 0 ? "; " + string.Join(", ", fails) : "")}";
         }
+        static DMesh3 Welded(DMesh3 given) { var m = new DMesh3(given, true); new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply(); return new DMesh3(m, true); }
+        static bool Closed(DMesh3 m) => !m.EdgeIndices().Any(e => m.IsBoundaryEdge(e));
+        internal static bool IsClosed(DMesh3 given) => Closed(Welded(given));
         internal static TetMeshFidelity.TopologyResult TopologyAgainst(DMesh3 union, TetMesh3 result)
         {
             var shared = new TetInputStructures(); var f = TetMeshFidelity.Measure(result, union, shared); f.Judge(result, union, shared); return f.Topology;
@@ -77,6 +81,20 @@ namespace TetEnvelopeMesher
             var at = new HashSet<Vector3d>();
             foreach (int v in m.VertexIndices()) if (m.GetVtxTriangleCount(v) > 0 && (!at.Add(m.GetVertex(v) + Vector3d.Zero) || m.IsBowtieVertex(v))) return true;
             return false;
+        }
+        // how many parts can be one part with others because they touch: a result that joins them there is as right as one that keeps them apart
+        static int TouchingParts(DMesh3 m)
+        {
+            var cc = new MeshConnectedComponents(m); cc.FindConnectedT(); int[] group = Enumerable.Range(0, cc.Count).ToArray(); int root(int i) { while (group[i] != i) i = group[i]; return i; }
+            var at = new Dictionary<Vector3d, int>(); int joined = 0;
+            for (int c = 0; c < cc.Count; ++c) {
+                if (Measure(m, cc[c].Indices).Volume <= 0) continue;
+                foreach (int t in cc[c].Indices) { Index3i tri = m.GetTriangle(t); for (int k = 0; k < 3; ++k) {
+                    Vector3d p = m.GetVertex(tri[k]) + Vector3d.Zero; if (!at.TryGetValue(p, out int other)) { at[p] = c; continue; }
+                    int a = root(c), b = root(other); if (a != b) { group[a] = b; joined++; }
+                } }
+            }
+            return joined;
         }
         struct Shells { public int Parts, Hollows, ThinParts, ThinHollows, Holes; }
         // outer and inner shells, and the through holes of them all. Shells smaller than 1 % of the diagonal, parts thinner than 0.01 % (leftovers of rounding in the union) and hollows thinner than twice

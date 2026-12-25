@@ -80,6 +80,9 @@ namespace TetEnvelopeMesher
             test(false, "hollow space added, open", open, Less(Cube, room), "something added");
             test(false, "blind hole added, open", open, Less(Cube, Box(11, 11, 1, 12, 12, N)), "something added");
             test(false, "body added, open", open, Or(Cube, far), "something added");
+            Solid first = Box(0, 0, 0, 20, 20, 20), second = Box(20, 20, 0, 40, 40, 20), pair = Or(first, second);
+            test(true, "two boxes that touch along an edge, joined there", Joined(Surface(first), Surface(second)), Or(pair, Box(20, 19, 0, 21, 20, 20)), "parts 1 of 2");
+            Solid apart = Or(first, Box(21, 20, 0, 41, 40, 20)); test(false, "two boxes that do not touch, joined by such a bridge", Surface(apart), Or(apart, Box(20, 19, 8, 22, 21, 9)));
             // known limit, said in the README: what sticks out by less than 2 % of the diagonal
             Console.WriteLine($"limit      rib of 2.4 % of the diagonal lost: {Judge.Line(Tets(Cube), Surface(Or(Cube, rib)), out _)}");
             Console.WriteLine(bad == 0 ? "all cases judged right" : $"{bad} cases judged WRONG"); return bad;

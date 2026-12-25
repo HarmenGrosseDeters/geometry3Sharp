@@ -23,6 +23,7 @@ namespace TetEnvelopeMesher
             if (args[0] == "judge") {       // judge <arm> <files or shapes>
                 foreach (string name in names.Skip(1)) {
                     Surf surf = Shapes.Get(name) ?? IndependentChecker.ReadStl(name); DMesh3 mesh = Shapes.Get(name) != null ? ToDMesh(surf) : StandardMeshReader.ReadMesh(name);
+                    Console.WriteLine($"{Path.GetFileNameWithoutExtension(name)} | {names[0]} | starts, {(Judge.IsClosed(mesh) ? "closed" : "open")}, {mesh.TriangleCount} triangles");       // (kept if the method is cut off)
                     var sw = Stopwatch.StartNew(); TetMesh3 r = Judge.Run(names[0], mesh, out string note); double s = sw.Elapsed.TotalSeconds;
                     string arm = File.Exists(names[0]) ? "program" : names[0], id = Path.GetFileNameWithoutExtension(name);
                     Console.WriteLine($"{id} | {arm} | {s:F1} s | computed, {(r == null ? 0 : r.Tets.Count)} tets");       // (kept if the judge is cut off)
