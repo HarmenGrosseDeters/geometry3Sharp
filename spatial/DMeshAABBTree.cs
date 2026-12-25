@@ -1804,25 +1804,7 @@ namespace g3
 
             int idx = box_to_index[iBox];
             if (idx < triangles_end) {            // triange-list case, array is [N t1 t2 ... tN]
-                int num_tris = index_list[idx];
-                Vector3d[] verts = fast_winding_leaf_vertices;
-                int i = 1;
-#if NET8_0_OR_GREATER
-                // (groups of four triangles in the lanes of a vector: the same terms, bit for bit, FastWindingLeafKernel)
-                double[] lanes = fast_winding_leaf_lanes;
-                if (lanes != null && num_tris >= 2 && FastWindingForceScalar == false) {
-                    int lane_o = fast_winding_leaf_lane_start[iBox];
-                    for (; i <= num_tris; i += 4, lane_o += FastWindingLeafKernel.GroupSize) {
-                        int n = Math.Min(4, num_tris - i + 1);
-                        if (FastWindingLeafKernel.TrySum(lanes, lane_o, ref p, n, ref branch_sum) == false)
-                            break;      // a triangle that needs the rescaled path: the scalar loop below, from this group on
-                    }
-                }
-#endif
-                for (; i <= num_tris; ++i) {
-                    int o = 3 * (idx + i);
-                    branch_sum += MathUtil.TriSolidAngle(verts[o], verts[o + 1], verts[o + 2], ref p) / MathUtil.FourPI;
-                }
+                add_leaf_terms(iBox, index_list[idx], ref p, ref branch_sum);
 
             } else {                                // internal node, either 1 or 2 child boxes
                 int iChild1 = index_list[idx];
@@ -1928,6 +1910,25 @@ namespace g3
         }
 
 
+        // adds the exact terms of the triangles of a leaf to sum, one after the other in the order of index_list
+        void add_leaf_terms(int iBox, int num_tris, ref Vector3d p, ref double sum)
+        {
+            double[][] corners = fast_winding_corners;
+            int t = fast_winding_leaf_start[iBox], end = t + num_tris;
+#if NET8_0_OR_GREATER
+            // (groups of four triangles in the lanes of a vector: the same terms, bit for bit, FastWindingLeafKernel)
+            if (num_tris >= 2 && FastWindingForceScalar == false && FastWindingLeafKernel.Available) {
+                for (; t < end; t += 4) {
+                    if (FastWindingLeafKernel.TrySum(corners, t, ref p, Math.Min(4, end - t), ref sum) == false)
+                        break;      // a triangle that needs the rescaled path: the scalar loop below, from this group on
+                }
+            }
+#endif
+            for (; t < end; ++t)
+                sum += MathUtil.TriSolidAngle(new Vector3d(corners[0][t], corners[1][t], corners[2][t]), new Vector3d(corners[3][t], corners[4][t], corners[5][t]),
+                    new Vector3d(corners[6][t], corners[7][t], corners[8][t]), ref p) / MathUtil.FourPI;
+        }
+
         // The traversal of FastWindingNumber on flat arrays: the DVector lookups of box_to_index, index_list, box_centers and
         // box_extents and the construction of a box per test were about half of the time of a query on a mesh whose queries sum
         // hundreds of exact terms. Per box: its bounds (centre -/+ extents, as AxisAlignedBox3d builds them, the extents
@@ -1955,10 +1956,11 @@ namespace g3
                 ref FWFlatBox f = ref flat[i];
                 f.MinX = c.x - e.x; f.MinY = c.y - e.y; f.MinZ = c.z - e.z;
                 f.MaxX = c.x + e.x; f.MaxY = c.y + e.y; f.MaxZ = c.z + e.z;
-                if (fast_winding_cached[i]) {
+                if (fast_winding_slot[i] >= 0) {
+                    ref FWNInfo info = ref FastWindingCache[fast_winding_slot[i]];
                     f.Cached = true;
-                    f.CX = FastWindingCache[i].Center.x; f.CY = FastWindingCache[i].Center.y; f.CZ = FastWindingCache[i].Center.z;
-                    f.R = FastWindingCache[i].R;
+                    f.CX = info.Center.x; f.CY = info.Center.y; f.CZ = info.Center.z;
+                    f.R = info.R;
                 }
             }
             var toIndex = new int[box_to_index.size];
@@ -1998,24 +2000,7 @@ namespace g3
             int idx = fast_winding_flat_to_index[iBox];
             int[] list = fast_winding_flat_index_list;
             if (idx < triangles_end) {
-                int num_tris = list[idx];
-                Vector3d[] verts = fast_winding_leaf_vertices;
-                int i = 1;
-#if NET8_0_OR_GREATER
-                double[] lanes = fast_winding_leaf_lanes;
-                if (lanes != null && num_tris >= 2) {
-                    int lane_o = fast_winding_leaf_lane_start[iBox];
-                    for (; i <= num_tris; i += 4, lane_o += FastWindingLeafKernel.GroupSize) {
-                        int n = Math.Min(4, num_tris - i + 1);
-                        if (FastWindingLeafKernel.TrySum(lanes, lane_o, ref p, n, ref branch_sum) == false)
-                            break;
-                    }
-                }
-#endif
-                for (; i <= num_tris; ++i) {
-                    int o = 3 * (idx + i);
-                    branch_sum += MathUtil.TriSolidAngle(verts[o], verts[o + 1], verts[o + 2], ref p) / MathUtil.FourPI;
-                }
+                add_leaf_terms(iBox, list[idx], ref p, ref branch_sum);
             } else {
                 int iChild1 = list[idx];
                 if (iChild1 < 0) {
@@ -2036,15 +2021,16 @@ namespace g3
             public Matrix3d Order2Mat;
         }
 
-        // per box (indexed by box id), valid where fast_winding_cached is set (arrays: the lookups are in the
-        // inner loop of every evaluation)
+        // the expansions, only of the boxes that have one, and the place of a box in them, negative where it has none (arrays: the
+        // lookups are in the inner loop of every evaluation)
         FWNInfo[] FastWindingCache;
-        bool[] fast_winding_cached;
-        Vector3d[] fast_winding_leaf_vertices;
-        // the leaves of two or more triangles as groups of four in vector lanes (FastWindingLeafKernel), and the start of the
-        // groups of each box; null without 256-bit vectors
-        double[] fast_winding_leaf_lanes;
-        int[] fast_winding_leaf_lane_start;
+        int[] fast_winding_slot;
+        // the corners of the triangles of the leaves: ax ay az bx by bz cx cy cz per triangle, the leaves in the order in which a traversal meets them (so that the leaves next
+        // to each other fill the vectors of the fast sum together), and three triangles more; and the first triangle of a leaf. Stored once: on a mesh of millions of triangles
+        // this structure is larger than the mesh (docs/internal/design/FAST_WINDING_DECISIONS.md)
+        double[][] fast_winding_corners;
+        int[] fast_winding_leaf_start;
+        int fast_winding_boxes;     // (how many boxes a traversal can meet)
         /// <summary> Test hook: FastWindingNumber on the reference path (the DVector traversal, the exact terms one triangle at a time with MathUtil.TriSolidAngle) instead of the flat traversal and FastWindingLeafKernel; the same value bit for bit </summary>
         internal bool FastWindingForceScalar;
         volatile int fast_winding_cache_timestamp = -1;
@@ -2055,8 +2041,8 @@ namespace g3
         internal bool TryGetFastWindingCoefficients(int iBox, out Vector3d center, out double radius, out Vector3d order1, out Matrix3d order2)
         {
             center = Vector3d.Zero; radius = 0; order1 = Vector3d.Zero; order2 = Matrix3d.Zero;
-            if (fast_winding_cached == null || !fast_winding_cached[iBox]) return false;
-            ref FWNInfo info = ref FastWindingCache[iBox];
+            if (fast_winding_slot == null || fast_winding_slot[iBox] < 0) return false;
+            ref FWNInfo info = ref FastWindingCache[fast_winding_slot[iBox]];
             center = info.Center; radius = info.R; order1 = info.Order1Vec; order2 = info.Order2Mat;
             return true;
         }
@@ -2073,51 +2059,56 @@ namespace g3
             // triangles, #693)
             MeshTriInfoCache triCache = new MeshTriInfoCache(mesh, true);
 
-            // the corners of the leaf triangles, in the order of index_list (contiguous for the leaf loop)
-            fast_winding_leaf_vertices = new Vector3d[3 * triangles_end];
-            for (int iBox = 0; iBox < box_to_index.size; ++iBox) {
+            store_leaf_corners();
+            // (a place for every box with two children except the root: build_fast_winding_cache_lists gives an expansion to these. ~place: not computed yet)
+            var slots = new int[box_centers.size];
+            int expansions = 0;
+            for (int iBox = 0; iBox < slots.Length; ++iBox) {
                 int idx = box_to_index[iBox];
-                if (idx >= triangles_end)
-                    continue;
-                int num_tris = index_list[idx];
-                for (int i = 1; i <= num_tris; ++i) {
-                    int o = 3 * (idx + i);
-                    mesh.GetTriVertices(index_list[idx + i], ref fast_winding_leaf_vertices[o], ref fast_winding_leaf_vertices[o + 1], ref fast_winding_leaf_vertices[o + 2]);
-                }
+                slots[iBox] = idx >= triangles_end && index_list[idx] > 0 && iBox != root_index ? ~expansions++ : int.MinValue;
             }
-            fast_winding_leaf_lanes = null;
-            fast_winding_leaf_lane_start = null;
-#if NET8_0_OR_GREATER
-            if (FastWindingLeafKernel.Available && (long)triangles_end * FastWindingLeafKernel.GroupSize < int.MaxValue / 2) {      // (beyond that, about 29M leaf triangles, the scalar path only)
-                int groups = 0;
-                for (int iBox = 0; iBox < box_to_index.size; ++iBox) {
-                    int idx = box_to_index[iBox];
-                    if (idx < triangles_end && index_list[idx] >= 2)
-                        groups += (index_list[idx] + 3) / 4;
-                }
-                var lanes = new double[FastWindingLeafKernel.GroupSize * groups];
-                var starts = new int[box_to_index.size];
-                int next = 0;
-                for (int iBox = 0; iBox < box_to_index.size; ++iBox) {
-                    int idx = box_to_index[iBox];
-                    if (idx >= triangles_end || index_list[idx] < 2)
-                        continue;
-                    int num_tris = index_list[idx];
-                    starts[iBox] = next;
-                    for (int i = 1; i <= num_tris; i += 4, next += FastWindingLeafKernel.GroupSize)
-                        FastWindingLeafKernel.StoreGroup(lanes, next, fast_winding_leaf_vertices, 3 * (idx + i), Math.Min(4, num_tris - i + 1));
-                }
-                fast_winding_leaf_lanes = lanes;
-                fast_winding_leaf_lane_start = starts;
-            }
-#endif
-            FastWindingCache = new FWNInfo[box_centers.size];
-            fast_winding_cached = new bool[box_centers.size];
+            fast_winding_slot = slots;
+            FastWindingCache = new FWNInfo[expansions];
             List<int> root_list;
             build_fast_winding_cache_lists(root_index, 0, WINDING_CACHE_THRESH, out root_list, triCache);
             fast_winding_flat = null;
             build_fast_winding_flat();
         }
+        void store_leaf_corners()
+        {
+            int triangles = 0;
+            for (int iBox = 0; iBox < box_to_index.size; ++iBox)
+                if (box_to_index[iBox] < triangles_end)
+                    triangles += index_list[box_to_index[iBox]];
+            var corners = new double[9][];
+            for (int k = 0; k < 9; ++k)
+                corners[k] = new double[triangles + 3];
+            var starts = new int[box_to_index.size];
+            triangles = 0;
+            fast_winding_boxes = 0;
+            store_leaf_corners(root_index, corners, starts, ref triangles);
+            fast_winding_corners = corners;
+            fast_winding_leaf_start = starts;
+        }
+        void store_leaf_corners(int iBox, double[][] corners, int[] starts, ref int triangles)
+        {
+            ++fast_winding_boxes;
+            int idx = box_to_index[iBox];
+            if (idx >= triangles_end) {
+                int child = index_list[idx];
+                store_leaf_corners(child < 0 ? -child - 1 : child - 1, corners, starts, ref triangles);
+                if (child > 0)
+                    store_leaf_corners(index_list[idx + 1] - 1, corners, starts, ref triangles);
+                return;
+            }
+            starts[iBox] = triangles;
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            for (int i = 1; i <= index_list[idx]; ++i, ++triangles) {
+                mesh.GetTriVertices(index_list[idx + i], ref a, ref b, ref c);
+                FastWindingLeafKernel.StoreTriangle(corners, triangles, a, b, c);
+            }
+        }
+
         // the levels of the tree whose two subtrees build their caches concurrently (2^3 = 8 tasks at most): each
         // subtree writes only the cache entries of its own boxes, its triangle set is its own, and the work per box and
         // the order of its sums are those of the serial build, so the cache is the same bit for bit (0: the plain
@@ -2264,9 +2255,10 @@ namespace g3
         // check if we can use fwn 
         protected bool can_use_fast_winding_cache(int iBox, ref Vector3d q)
         {
-            if (fast_winding_cached[iBox] == false)
+            int slot = fast_winding_slot[iBox];
+            if (slot < 0)
                 return false;
-            ref FWNInfo cacheInfo = ref FastWindingCache[iBox];
+            ref FWNInfo cacheInfo = ref FastWindingCache[slot];
 
             double dist_qp = cacheInfo.Center.Distance(ref q);
             // (a slack of the coordinates' rounding beside beta R, 2^-48 of their magnitude (exact under 2^k): a point on a
@@ -2293,20 +2285,20 @@ namespace g3
         // compute FWN cache for all triangles underneath this box
         protected void make_box_fast_winding_cache(int iBox, IEnumerable<int> triangles, MeshTriInfoCache triCache)
         {
-            Util.gDevAssert(fast_winding_cached[iBox] == false);
+            Util.gDevAssert(fast_winding_slot[iBox] < 0);
 
             // construct cache
             FWNInfo cacheInfo = new FWNInfo();
             FastTriWinding.ComputeCoeffs(Mesh, triangles, ref cacheInfo.Center, ref cacheInfo.R, ref cacheInfo.Order1Vec, ref cacheInfo.Order2Mat, triCache);
 
-            FastWindingCache[iBox] = cacheInfo;
-            fast_winding_cached[iBox] = true;
+            FastWindingCache[~fast_winding_slot[iBox]] = cacheInfo;
+            fast_winding_slot[iBox] = ~fast_winding_slot[iBox];
         }
 
         // evaluate the FWN cache for iBox
         protected double evaluate_box_fast_winding_cache(int iBox, ref Vector3d q)
         {
-            ref FWNInfo cacheInfo = ref FastWindingCache[iBox];
+            ref FWNInfo cacheInfo = ref FastWindingCache[fast_winding_slot[iBox]];
 
             if (FWNApproxOrder == 2)
                 return FastTriWinding.EvaluateOrder2Approx(ref cacheInfo.Center, ref cacheInfo.Order1Vec, ref cacheInfo.Order2Mat, ref q);
@@ -2523,7 +2515,7 @@ namespace g3
                 num_tris_1 = build_fast_winding_bound_lists(iChild1, depth + 1, tri_count_thresh, cache, out tri_list);
                 num_tris_2 = build_fast_winding_bound_lists(iChild2, depth + 1, tri_count_thresh, cache, out child2_list);
             }
-            bool build_cache = fast_winding_cached[iBox] || (num_tris_1 + num_tris_2 > tri_count_thresh);
+            bool build_cache = fast_winding_slot[iBox] >= 0 || (num_tris_1 + num_tris_2 > tri_count_thresh);
             if (depth == 0)
                 return num_tris_1 + num_tris_2;
 
@@ -2542,7 +2534,7 @@ namespace g3
                     tri_list = merged;
                 }
             }
-            if (fast_winding_cached[iBox])
+            if (fast_winding_slot[iBox] >= 0)
                 cache[iBox] = compute_box_bound_info(iBox, tri_list);
             return num_tris_1 + num_tris_2;
         }
@@ -2550,7 +2542,7 @@ namespace g3
         FWNBoundInfo compute_box_bound_info(int iBox, List<int> triangles)
         {
             FWNBoundInfo info = new FWNBoundInfo();
-            ref FWNInfo baseInfo = ref FastWindingCache[iBox];
+            ref FWNInfo baseInfo = ref FastWindingCache[fast_winding_slot[iBox]];
             Vector3d cen = baseInfo.Center;
             if (!MathUtil.IsFinite(cen.x) || !MathUtil.IsFinite(cen.y) || !MathUtil.IsFinite(cen.z)) {
                 info.M3Norm = double.PositiveInfinity;
@@ -2729,24 +2721,7 @@ namespace g3
         double flat_leaf_sum(int iBox, int idx, ref Vector3d p)
         {
             double leafSum = 0.0;
-            int num_tris = fast_winding_flat_index_list[idx];
-            Vector3d[] verts = fast_winding_leaf_vertices;
-            int i = 1;
-#if NET8_0_OR_GREATER
-            double[] lanes = fast_winding_leaf_lanes;
-            if (lanes != null && num_tris >= 2 && FastWindingForceScalar == false) {
-                int lane_o = fast_winding_leaf_lane_start[iBox];
-                for (; i <= num_tris; i += 4, lane_o += FastWindingLeafKernel.GroupSize) {
-                    int n = Math.Min(4, num_tris - i + 1);
-                    if (FastWindingLeafKernel.TrySum(lanes, lane_o, ref p, n, ref leafSum) == false)
-                        break;
-                }
-            }
-#endif
-            for (; i <= num_tris; ++i) {
-                int o = 3 * (idx + i);
-                leafSum += MathUtil.TriSolidAngle(verts[o], verts[o + 1], verts[o + 2], ref p) / MathUtil.FourPI;
-            }
+            add_leaf_terms(iBox, fast_winding_flat_index_list[idx], ref p, ref leafSum);
             return leafSum;
         }
 

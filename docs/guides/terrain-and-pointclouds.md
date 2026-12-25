@@ -12,6 +12,9 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
 - **Guarantees & limits:**
   - `HeightGrid.BuildMesh` builds the full 2-triangles-per-cell grid TIN.
   - `TerrainGridTin` produces a drastically lighter TIN with a **certified exact vertical error**: the exact maximum distance between the TIN and the grid surface is at most `Epsilon` (reported in `SurfaceError`, including output world-coordinate rounding).
+  - For raw scattered `(x, y, z)` points without grid snapping, `gs.TerrainScatteredTIN` builds an exact 2D Delaunay TIN with a guaranteed vertical height error (`MaxError`) against one representative height per unique `(x, y)` position ([design note](../internal/design/TERRAIN_SCATTERED_TIN.md), [example](../examples/TerrainScatteredTINExample.cs), #2973).
+    - **Exact `(x, y)` duplicates:** when duplicates have different heights, no height field can fit all of them; check `RawMaxErrorMet`, `RawAchievedError`, and `Message`.
+    - **Unfiltered noisy scans:** set `MaxVertices` (no cap by default) or filter ground returns first; `MaxError` below noise inserts up to ~2n triangles and worsens true-surface error.
   - Breaklines (`TerrainBreakline`) are preserved as edge chains using either grid heights or surveyed input `z` heights (`TerrainBreaklineHeights`, `BreaklineError`); no-data cells are omitted.
 - **Height at (x, y) on a TIN:** build a `g3.TriangleQuadtree2d` from its triangles and call `TryGetHeight`; `QueryHeights` returns every surface above the point ([semantics](analysis-and-queries.md#2d-loose-quadtrees-loosequadtree2d--adapters)).
 - **CLI:** `g3cli dgm`, `g3cli dgm_tin` ([g3cli README](../../tools/g3cli/README.md)).
@@ -52,7 +55,7 @@ if (design.Status != TerrainSlopeDesign.Statuses.Success
 
 ### Key Options & UTM Local Frame
 
-- **Slope directions & specs:** Cut, fill, or mixed `Directions.Auto`. Specify slopes via `SlopeSpec.Ratio(n)` (`1:n`), `Percent`, `Degrees`, or `Rise` (open toes use `Left`/`Right` sides with lateral limits; closed toes use `Inside`/`Outside`).
+- **Slope directions & specs:** Cut, fill, or mixed `Directions.Auto`. Specify slopes via `SlopeSpec.Ratio(n)` (`1:n`), `Percent`, `Degrees`, or `Rise` (open toes use `Left`/`Right` sides with lateral limits; closed toes use `Inside`/`Outside`). A U-shaped open toe with the slope inside needs level ends (within `Tolerance` where one limit would pass the other end and the other runs into the toe): the two limits are then the segment between them.
 - **Bench levels & ramps:** `TargetHeights` extracts level lines (`TargetHeightLines`); `Ramps` cuts access ramps into cut slopes (`SlopeRamp`, cut-only in phase R1).
 - **Composite modes:** `CompositeKinds.Full` (default) outputs the entire modified terrain; `CompositeKinds.Replacement` outputs only the replaced patch along with `ReplacedTerrainTriangles` and `CompositeTerrainVertices`.
 - **UTM coordinates & `LocalFrame`:** Because output vertices round to world coordinates, `UsedMinFeatureSize` scales with coordinate magnitude (~1.5 cm at UTM with default `SlopeMargin`, micrometers near origin). Enable `LocalFrame = true` to compute in a local origin near the toes (`UsedOrigin`); all outputs are returned in that local frame (add `UsedOrigin` to XY to map back to world coordinates, noting half-ULP rounding is outside exact checks). While `Compute()` runs with `LocalFrame = true`, `Terrain` is translated in place and restored bit-for-bit on return (do not share that `Terrain` across concurrent threads).
@@ -73,7 +76,7 @@ if (design.Status != TerrainSlopeDesign.Statuses.Success
 | `NotImplemented` | `UnsupportedByMethod` | Varying slope along one segment, non-cut ramp, or unsupported ramp turn |
 | `SlopeViolation`, `CatchLineAccuracyNotReached` | `NotCertified` | Could not certify within `Tolerance` or `RequiredCatchLineAccuracy`; widen `Tolerance` or enable `LocalFrame` at UTM |
 | `Cancelled` | `Cancelled` | `CancelF` returned `true`; no result |
-| `CompositeFailed`, `Failed` | `Internal` | Internal failure (`CompositeFailed` still keeps `SlopeSurface` and `CatchLines`) |
+| `CompositeFailed`, `Failed` | `Internal` | Internal failure (`CompositeFailed` still keeps `SlopeSurface` and `CatchLines`), also a surface or a terrain with the slope in it that has a bowtie vertex away from the toes (`LocalFrame` can avoid it at large coordinates) |
 
 ---
 
@@ -143,6 +146,40 @@ A plane at a level also cuts the depressions that a rim keeps apart from the wat
 - **Not covered:** a time-varying inflow over the tree (the tree gives the numbers), and tiles whose edge cuts a basin (the basin is open there; the true level depends on the neighbour tile).
 - **More:** design and the pre-registered check in [TERRAIN_BASINS.md](../internal/design/TERRAIN_BASINS.md); benchmark `benchmarks/TerrainBasinsBench`.
 - **Example:** [TerrainBasinsExample.cs](../examples/TerrainBasinsExample.cs) (`TwoPits`)
+
+---
+
+## Contour Lines and Height Profiles (`TerrainContours`, `TerrainProfile`)
+
+Experimental additive APIs for extracting unsmoothed elevation contours and exact piecewise-linear height profiles on a terrain TIN (`DMesh3` height field along `UpAxis`).
+
+- **Namespace & classes:** `gs.TerrainContours`, `gs.TerrainContourLine`, `gs.TerrainContoursStatus`; `gs.TerrainProfile`, `gs.TerrainProfileSample`, `gs.TerrainProfileGap`, `gs.TerrainProfileStatus`.
+- **Example:** [TerrainContoursAndProfileExample.cs](../examples/TerrainContoursAndProfileExample.cs)
+- **CLI:** `g3cli contours`, `g3cli profile` ([2D & Terrain](../../tools/g3cli/docs/2d-and-terrain.md#contours--profile)).
+
+### Contours (`TerrainContours`)
+
+- **Topology rule:** A vertex with `height >= level` counts as above; only this comparison decides the topology, so lines are bit-identical under power-of-two scaling and independent of triangle or vertex order.
+- **Degenerate features:** A contour line is the boundary between `< level` and `>= level`. Flat triangles at the level count as above: a plateau produces a rim line next to lower ground, while a flat pit bottom at the level produces no line. A peak or 1D ridge crest touching the level from below produces no line; a saddle vertex at the level may be shared by lines that touch without crossing.
+- **Orientation & endpoints:** Open lines start and end on the mesh or hole boundary; closed lines repeat no point and connect last to first. Every line runs with higher ground on its left, with no junctions on a manifold height field and no zero-length segments. Edge crossings are interpolated from the lower to the higher endpoint, with height set to the exact level.
+- **Levels & limits:** Automatic levels use `Base + k * Interval` for integer `k` (never accumulated); for intervals reciprocal to `odd * 2^e` (`0.1`, `0.05`, `0.02`, `0.25`), `k * Interval` is computed by exact division so decimal terraces match their level, while for other decimal intervals (such as `0.3`) explicit `Levels` avoid binary rounding placing a terrace below its level. Non-positive or non-finite intervals, non-finite vertices, non-height-fields (overlapping plan triangles), or requests exceeding `MaxLevels` (default `10,000`) fail cleanly via `Status` and `Message`. Smoothing and labels are out of scope (smoothed lines of neighbouring levels can cross).
+
+### Height Profiles (`TerrainProfile`)
+
+- **Exact crossings:** Samples every path vertex inside or on the terrain and every crossing of the path with a non-vertical triangle edge in plan view, decided by exact `ExactPredicates.Orient2d` with exact rational parameter ordering on ties. `Station` is the cumulative plan length along `Path`.
+- **Vertical walls, gaps & reuse:** A vertical wall emits two samples at the same `Station` (arrival height, then departure height); a path running directly along the foot of a wall takes, per piece, the side with the higher midpoint (if both midpoints are equal, the side depends on path direction). Portions of `Path` outside the terrain or over holes are reported in `Gaps` (`StartStation`, `EndStation`) and never guessed. Reusing one `TerrainProfile` instance for further paths on the same unchanged terrain and `UpAxis` reuses the validated spatial index.
+
+```csharp
+using g3;
+using gs;
+
+var contours = new TerrainContours(tin) { Interval = 2.0, Base = 0.0, UpAxis = TerrainUpAxis.Z };
+if (contours.Compute())
+    foreach (TerrainContourLine line in contours.Lines) { /* line.Level, line.Points, line.Closed */ }
+
+var profile = new TerrainProfile(tin) { Path = new[] { new Vector2d(0, 8), new Vector2d(16, 8) } };
+if (profile.Compute()) { /* profile.Samples (Station, Point), profile.Gaps (StartStation, EndStation) */ }
+```
 
 ## Point Cloud Processing
 

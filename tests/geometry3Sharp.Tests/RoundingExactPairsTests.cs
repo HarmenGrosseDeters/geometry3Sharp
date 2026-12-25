@@ -233,10 +233,10 @@ namespace geometry3Sharp.Tests
             Assert.True(full > 12, $"no search ran again in full ({full} full searches in 11 runs)");
         }
 
-        // the frames of Similarity.All() by index, in three rows (#698: Cluster's base and 8 frames in one row took up to 9.4 s alone and
+        // the frames of Similarity.All() by index, in five rows (#698: Cluster's base and 8 frames in one row took up to 9.4 s alone and
         // 19.5 s in the full run; its "rotated, scale 1e-3, utm" frame: see ClusterFarFrame); each row runs the base, and the rows
         // together are all the frames (FrameRows_AreAllTheFramesOnce)
-        static readonly int[][] FrameRows = { new[] { 7 }, new[] { 0, 1, 2, 5 }, new[] { 3, 4, 6 } };
+        static readonly int[][] FrameRows = { new[] { 7 }, new[] { 0, 1 }, new[] { 2, 5 }, new[] { 3, 4 }, new[] { 6 } };
 
         public static IEnumerable<object[]> CasesExceptFoldedClusterAndFrameRows() =>
             CasesExceptFoldedCluster().SelectMany(c => Enumerable.Range(0, FrameRows.Length).Select(r => new object[] { c[0], r }));

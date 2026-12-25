@@ -35,9 +35,9 @@ library and the test projects of the job `netstandard` are not selected.
 With --platform (the job `windows-net10` of the full stage, owner 2026-11-27) it prints filter=<dotnet test filter>: the --quick
 selection of the changed paths on stdin (none for a run that is not a PR) plus the fixed set PLATFORM_PREFIXES.
 
-With --net48 a|b|c|pr (the job `netstandard` of the full stage, owner 2026-12-03) it prints filter=<dotnet test filter>: shards a,
-b and c of the full net48 suite (master, schedule, dispatch, tags; exact complements), or for a pull request (`pr`) the --quick
-selection of the changed paths on stdin plus the fixed set NET48_PLATFORM_PREFIXES.
+With --net48 pr (the job `netstandard` of a pull request or a batched master run, owner 2026-12-03 and 2026-12-25) it prints
+filter=<dotnet test filter>: the platform set and the --quick selection of the changed paths on stdin. The full net48 suite
+is split by tools/net48_split.py.
 
 Usage:
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py
@@ -46,7 +46,6 @@ Usage:
     python3 tools/ci_scope.py --quick-g3cli    # the filter of the g3cli contract tests of the job quick
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --platform [--summary <file>]
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --net48 pr [--summary <file>]
-    python3 tools/ci_scope.py --net48 a < /dev/null
 """
 
 import fnmatch
@@ -466,36 +465,10 @@ def platform_filter(classes=(), in_global=(), indirect=()):
     return "(" + "|".join(terms) + ")&" + QUICK_FILTER_TAIL
 
 
-# --- the net48 job `netstandard` of ci.yml (owner 2026-12-03, 30-day cost audit; docs/internal/qa/ci-and-gates.md 2.16). On master (batch),
-# schedule, workflow_dispatch and tags it runs the whole net48 suite in three shards with complementary filters (every test exactly
-# once): shard a is the classes of NET48_SHARD_A, shard b those of NET48_SHARD_B (minus what also matches a), shard c everything else. On a pull request it runs one job: the net48 build of the test
-# project (the missing APIs of .NET Framework), the classes of the --quick selection (the PR's own and affected tests, where the
-# audit's real catches were) and the fixed set NET48_PLATFORM_PREFIXES.
-# Shard a: substrings of the FullyQualifiedName (2026-11-29 balance: summed net48 durations a about 7799 s, b about 7833 s; history
-# in the comment of the job in ci.yml).
-NET48_SHARD_A = (
-    "Mesh2", "Meshing2", "Terrain", "PointCloudSurfaceTests", "RemesherSelfIntersectionTests", "MeshFidelityMetricsTests",
-    "RoundingExactPairsTests", "MeshRobustRepairTests", "AlphaWrapQualityPassTests", "RemeshSizingTests", "TpmsLatticeTests",
-    "MeshRoundingRepairIncrementalTests", "ScenarioS2BooleanChainTests", "QuadRemeshBooleanScenarioTests", "RoundingDirtyTreeTests",
-    "TetMeshLocalAlphaTests", "TetMeshingMaxDihedralTests", "SafeRoundingDegenerateInputTests", "MeshRoundingRepairTestsJointMove",
-    "DefectFreeReduceTests", "DMesh3PropertyTests", "AlphaWrapTargetTests", "ExactMeshBooleanTestsLocalFilter", "RobustnessSweepTests",
-    "BooleanCertificateTests", "QuadRemesherSurfaceRepairRegressionTests", "TetRefinementWorkBoundTests", "ScenarioS1PrintPrepTests",
-    "ExactBooleanCoverageRound2Tests",
-    # (2026-12-25: moved from shard c, which reached the 60-minute job limit: 4,083 summed net48 s on 2026-12-24.)
-    "MeshOffsetMissingSurfaceTests", "SolidBooleanPipelineAutoRepairLossTests", "DistanceCoreTests", "CoveredCutLinesTests",
-    "MeshRobustRepairLostSurfaceTests", "MeshRobustRepairWrapMissingVolumeTests", "RobustRepairWrapLostPartRetryTests",
-    "MeshOffsetTipsTests", "MeshOffsetNearbyTests", "MeshOffsetSparseTests", "SolidBooleanPipelineResultCheckWindingTests",
-    "MeshRobustRepairHollowsTests", "MeshRobustRepairCompletionTests", "MeshRobustRepairSurfaceInputTests",
-    "PointCloudNormalsTests", "MeshRobustRepairClusterRepairTests", "MeshRobustRepairTwoReadingsTests",
-    "RepairLostBodiesTests", "InvalidInputGuardTests", "MeshOffsetFrameVerdictTests",
-    "MeshRobustRepairAcceptInputAsGivenTests", "ReferencePartsTests", "MeshConvexDecompositionLinkedPartsTests",
-)
-# Shard b (2026-12-22, owner OK: the former shard b, everything but a, reached the 60-minute job timeout in 3 of 6 master batches):
-# substrings of the FullyQualifiedName, matched after a; dotnet test compares them ignoring case ("Tet" also takes PointTriangle).
-# Summed net48 durations of run 50989249526 (10558 s for the former b): b about 5294 s, c about 5264 s.
-NET48_SHARD_B = (
-    "Quad", "Exact", "Tet", "Reducer", "Remesher", "Rounding",
-)
+# --- the net48 job `netstandard` of ci.yml on a pull request and a batched master run (owner 2026-12-03, 30-day cost audit;
+# docs/internal/qa/ci-and-gates.md 2.16): the net48 build of the test project (the missing APIs of .NET Framework), the classes of the
+# --quick selection (the PR's own and affected tests, where the audit's real catches were) and the fixed set
+# NET48_PLATFORM_PREFIXES. The full net48 suite runs daily, split by measured time (tools/net48_split.py).
 # The fixed platform set of the PR run: class-name prefixes (`.P` matches every class whose name starts with P, and so also test
 # methods named P*, eg the `Determinism_*` methods of other classes). Chosen from what
 # differs between .NET Framework and .NET and from what net48 caught on PRs (the audit: formatting, missing APIs, libm; the
@@ -520,20 +493,12 @@ NET48_FILTER_TAIL = "Category!=Nightly"
 
 
 def net48_filter(shard, classes=(), in_global=(), indirect=()):
-    """the dotnet test filter of a leg of the net48 job: shard `a`, `b` and `c` (complementary, the full suite) or `pr` (the platform set
-    plus the classes of the quick selection); without Nightly (ci.yml adds Category!=Slow outside the full tier)"""
-    if shard == "a":
-        terms = "(" + "|".join(f"FullyQualifiedName~{s}" for s in NET48_SHARD_A) + ")"
-    elif shard == "b":
-        terms = ("(" + "|".join(f"FullyQualifiedName~{s}" for s in NET48_SHARD_B) + ")&("
-                 + "&".join(f"FullyQualifiedName!~{s}" for s in NET48_SHARD_A) + ")")
-    elif shard == "c":
-        terms = "(" + "&".join(f"FullyQualifiedName!~{s}" for s in NET48_SHARD_A + NET48_SHARD_B) + ")"
-    elif shard == "pr":
-        terms = "(" + "|".join(_windows_terms([f"FullyQualifiedName~.{p}" for p in NET48_PLATFORM_PREFIXES], classes, in_global,
-                                              NET48_FILTER_TAIL, indirect)) + ")"
-    else:
-        raise ValueError(f"unknown net48 shard {shard!r} (a, b, c or pr)")
+    """the dotnet test filter of the leg `pr` of the net48 job: the platform set plus the classes of the quick selection; without
+    Nightly (ci.yml adds Category!=Slow outside the full tier)"""
+    if shard != "pr":
+        raise ValueError(f"unknown net48 leg {shard!r} (pr; the full suite is split by tools/net48_split.py)")
+    terms = "(" + "|".join(_windows_terms([f"FullyQualifiedName~.{p}" for p in NET48_PLATFORM_PREFIXES], classes, in_global,
+                                          NET48_FILTER_TAIL, indirect)) + ")"
     return terms + "&" + NET48_FILTER_TAIL
 
 
@@ -542,7 +507,7 @@ def net48_filter(shard, classes=(), in_global=(), indirect=()):
 # 46 min p90; the test step ~20 min on 4 cores with 4304 s of summed test time, so it was already fully parallel and only more jobs
 # cut it). Shard a is the substrings of LINUX_SHARD_A, shard b those of LINUX_SHARD_B (minus a class that also matches a), shard c
 # everything else. The substrings are
-# matched against the FullyQualifiedName like NET48_SHARD_A; prefer whole families. test_ci_scope.py checks that the three are
+# matched against the FullyQualifiedName (dotnet test compares ignoring case); prefer whole families. test_ci_scope.py checks that the three are
 # disjoint and complete and that every substring matches a class. Balance (2026-12-07, summed net10.0 durations of a local full run
 # without Nightly on 4 cores, 30,204 tests, 6022 s; the CI runner is faster, 4304 s summed in run 47918336549, the shares are what
 # counts): a 1996 s (33.1 %), b 2031 s (33.7 %), c 1995 s (33.1 %), each within 1 % of a third. The substrings are whole families
@@ -754,16 +719,14 @@ def main(argv):
         return 0
     if "--net48" in argv:
         shard = argv[argv.index("--net48") + 1]
-        # (shards a and b ignore stdin: the full suite; pr takes the changed paths like --quick)
-        result = quick_tests(sys.stdin.read().split("\n")) if shard == "pr" else None
-        print("filter=" + (net48_filter(shard, result["classes"], result["global"], result["indirect"]) if result else net48_filter(shard)))
+        if shard != "pr":
+            net48_filter(shard)     # raises
+        result = quick_tests(sys.stdin.read().split("\n"))
+        print("filter=" + net48_filter(shard, result["classes"], result["global"], result["indirect"]))
         if "--summary" in argv:
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
-                if result:
-                    f.write("### net48 (pull request): the build, the platform set (" + ", ".join(f"`{p}*`" for p in NET48_PLATFORM_PREFIXES)
-                            + ") and the changed areas; the full net48 suite runs on master\n\n" + quick_summary(result).split("\n", 2)[2])
-                else:
-                    f.write(f"### net48: shard {shard} of the full suite\n")
+                f.write("### net48: the build, the platform set (" + ", ".join(f"`{p}*`" for p in NET48_PLATFORM_PREFIXES)
+                        + ") and the changed areas; the full net48 suite runs daily\n\n" + quick_summary(result).split("\n", 2)[2])
         return 0
     if "--linux" in argv:
         shard = argv[argv.index("--linux") + 1]

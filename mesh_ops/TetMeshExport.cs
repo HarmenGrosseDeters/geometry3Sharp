@@ -118,7 +118,7 @@ namespace gs
     /// <summary>
     /// Writers of a TetMesh3 as text, for solvers and viewers (docs/algorithms/TET_MESHING.md stage P2). Formats, from their published
     /// descriptions (SOURCES.md): Medit / libMeshb ".mesh" (ASCII, version 2), Gmsh ".msh" 4.1 and 2.2 (ASCII), VTK legacy ".vtk"
-    /// (ASCII, unstructured grid). Readers are not provided.
+    /// (ASCII, unstructured grid). TetMeshReader reads all four.
     ///
     /// Every tet is written as in the TetMesh3 (exactly positively oriented, which is the positive orientation of all four formats:
     /// the normal of the triangle (v0, v1, v2) by the right-hand rule points to v3), vertex order unchanged. Boundary triangles are

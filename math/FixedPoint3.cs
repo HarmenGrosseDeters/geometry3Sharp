@@ -967,6 +967,8 @@ namespace g3
                         Array.Copy(ch, grown, ch.Length);
                         chunks = ch = grown;
                     }
+                    // (a plain store that the fast paths read without the lock: in the .NET memory model a reference
+                    // assignment is a release and the read through it is data-dependent, on ARM64 too)
                     if (ch[ci] == null)
                         ch[ci] = new FixedPoint3[Size];
                 }

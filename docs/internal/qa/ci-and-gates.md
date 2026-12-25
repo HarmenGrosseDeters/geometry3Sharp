@@ -171,8 +171,8 @@ The quick stage is a signal; it can miss a test, the full stage cannot.
 **net48 builds in quick** (owner 2026-12-06, after #2270 broke the net48 build of `BooleanComparison` behind a green quick check): the job also builds, for net48, every net48-capable project the PR changes. `tools/ci_scope.py --net48-builds` reads the csproj files (a `TargetFrameworks` element that lists `net48` and whose condition a property can switch on on Linux, `BenchNet48` or `TestNet48`; a Windows-only condition does not count) and maps the changed `.cs`, `.csproj`, `.props` and `.targets` files to the projects: under the project's directory, a source it links, a project it references, the props it imports and the sources next to them, a root build file selects all. The library and the two test projects stay with the job `netstandard`; nothing is built when no such project changed (a README or a script builds nothing). `quick` does not run in the full stage, so the job `netstandard` (PR leg) runs the same selection and build, and the build is part of the gate `full-ci`; `test_ci_scope.py` pins the step in both jobs.
 
 **Full stage**: `linux` (all net10.0 tests in three shards `linux`, `linux-b`, `linux-c`, section 2.18; leg `linux` also the CLI and Clipper2 suites, pack, smoke tests, the fuzz harness and tool steps; the benchmark steps are the parallel job `linux-tools`, section 2.18),
-`netstandard` (net48 against netstandard2.0; on a PR one leg with the build, the changed areas and a platform set, on master the
-full suite as `netstandard` / `netstandard-b` / `netstandard-c`, section 2.16), `windows-net10` (2.15), `isolated` and `time-rule` (master batches, manual runs and tags only since 2026-12-08, 2.19), the tier rule (a step of leg `linux` since 2026-12-08, 2.19; `tier-rule.yml` stays for a manual run), `new-tests-on-base` and `determinism` (reusable workflows that `ci.yml` calls
+`netstandard` (net48 against netstandard2.0; on a PR and a batched master run one leg with the build and a platform set, on a PR
+also the changed areas; on a manual run and a tag the full suite in several legs, section 2.16), `windows-net10` (2.15), `isolated` and `time-rule` (master batches, manual runs and tags only since 2026-12-08, 2.19), the tier rule (a step of leg `linux` since 2026-12-08, 2.19; `tier-rule.yml` stays for a manual run), `new-tests-on-base` and `determinism` (reusable workflows that `ci.yml` calls
 in the PR's context: `new-tests-on-base.yml` with the label `bugfix`, `determinism.yml` when the PR changes what it runs, `tools/ci_scope.py`
 `DETERMINISM_PATHS`; neither has a `pull_request` trigger of its own any more). On a PR it runs only while the PR has the label
 `full-ci`. A push removes the label (owner 2026-12-21): the push runs `quick`, the new head has no green `full-ci`, and setting
@@ -222,7 +222,7 @@ date" stays off (it would re-run the full stage after every merge to master).
 **Batched master CI**: no run per merge. `ci.yml` runs on master every 2 hours (`schedule`, `41 */2 * * *` UTC) and on
 `workflow_dispatch` (see "Starting the batch"); tags run as before. The scheduled run asks `tools/master_batch.py` first. It finds the last master run that
 tested its head among the last 30 completed master runs (events schedule, workflow_dispatch, push: a fork PR from a branch named
-master does not count): every full-stage job ran to a result, success or failure (`linux`, `linux-b`, `linux-c`, `linux-tools`, `netstandard`, `netstandard-b`, `netstandard-c`, and
+master does not count): every full-stage job ran to a result, success or failure (`linux`, `linux-b`, `linux-c`, `linux-tools`, every `netstandard` leg, and
 `tier-rule` where an older run has it; `isolated` and `time-rule` may also be skipped; none cancelled or timed out). It skips when
 that run's head is master's head, or when only Markdown that no test reads changed since then (`docs_only`). A batch of tool or
 benchmark changes only runs the full stage with the library suites skipped (the suites from `tools/ci_scope.py` on the diff), so
@@ -300,12 +300,24 @@ only (the test csproj), so `linux` runs them. One job, not two: the selection is
 pay its setup and build again. `test_ci_scope.py` checks that every prefix names a class that net48 compiles. A filter longer than `MAX_WINDOWS_FILTER_CHARS` (30,000; the Windows command line holds 32,767) replaces the changed classes
 with the smoke set, in this job and in `windows-net10`; the full suites on master cover the rest.
 
-**On master** (the batched runs), `workflow_dispatch` and tags: the full net48 suite, in the shards `netstandard` (a),
-`netstandard-b` (b) and `netstandard-c` (c), which `tools/master_batch.py` requires of a tested master run. The filters are
-`tools/ci_scope.py` `NET48_SHARD_A` and `NET48_SHARD_B` (`--net48 a|b|c`): b is its list without a, c everything else, and
-`test_ci_scope.py` checks that every test class is in exactly one. Three shards since 2026-12-22 (owner): the former b reached the
-60-minute job timeout in 3 of 6 batches. To undo: restore the two shards in these two files and in `master_batch.py`. A net48-only failure (another PR's tests, a hidden platform difference) now shows first in a
-master batch: narrow it down as in 2.14 ("A red batch").
+### The daily net48 run (owner 2026-12-25)
+
+**Batched master runs** build the net48 test project and run the platform set in the one leg `netstandard` (with the Clipper2 and
+benchmark steps), no changed areas. **The full net48 suite** runs once a day in `nightly.yml` (jobs `net48 i/n`), and on manual runs
+and tags of `ci.yml` (legs `netstandard`, `netstandard-2`, ...). Why: in three fixed shards it reached the 60-minute job timeout
+(no complete green master run from 2026-12-24), and it cost about 22 runner hours a day.
+
+**The split** is `tools/net48_split.py`: the test classes of the project, packed largest first into jobs of about 9,000 summed
+seconds (about 40 minutes) with the seconds of `tools/net48_times.json`; a class that is not listed counts 2 s. The number of
+jobs follows the total (at most 8). Every job but the last names its classes, the last takes everything else, so each test runs
+exactly once (`test_net48_split.py`). The filter goes into a runsettings file: a command line cannot hold it. Refresh the table
+from the daily run's reports with `net48_split.py times *.trx` when the jobs drift apart.
+
+**Seeing a failure.** While the daily run is not green (failed, cancelled, timed out or without a plan) the job `net48-report`
+keeps one issue with the label `net48-daily` open, and closes it on the next green run.
+
+**What this loosens:** a failure that only net48 shows can reach master and be found up to a day later, among all merges since the
+last green daily run; narrow it down with `tools/master_bisect.py`, or a manual run of `ci.yml` on a head.
 
 **Expected saving.** A full-stage PR run took a median of 29 min (`netstandard`) plus 37 min (`netstandard-b`) of Windows job
 time (20 sampled runs, 2026-11-24 to 12-03); `windows-net10`, a build plus a filtered set of the same kind, takes a median of

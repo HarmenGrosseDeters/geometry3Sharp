@@ -287,7 +287,8 @@ namespace geometry3Sharp.Tests
             var zone = Box(0, 40, 0, 25, 0, 12);
             var good = PitSafetyZones.Buffer(zone, 8.0);
             Assert.True(good.Ok && good.BandCertified);
-            var r = PitSafetyZones.Buffer(zone, 8.0, op => op.BandTolerance = 1e-9);
+            // (the repair of missing surface would chase such a tolerance up to its work limit, 2 minutes here: issue 3894; a small limit ends it)
+            var r = PitSafetyZones.Buffer(zone, 8.0, op => { op.BandTolerance = 1e-9; op.MaxMissingRefineCells = 1000; });
             Assert.Equal("Success", r.Status);
             Assert.False(r.BandCertified);
             Assert.False(r.Ok);

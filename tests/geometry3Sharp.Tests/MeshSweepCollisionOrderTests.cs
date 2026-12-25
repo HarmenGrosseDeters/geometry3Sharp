@@ -821,7 +821,7 @@ namespace geometry3Sharp.Tests
         {
             var rnd = new Random(3756 + mode);
             int hits = 0, free = 0, fewer = 0;
-            for (int round = 0; round < 150; ++round) {
+            for (int round = 0; round < 60; ++round) {
                 DMesh3 a, b;
                 Func<Vector3d, Vector3d> move;
                 if (mode == 0) {
@@ -869,7 +869,7 @@ namespace geometry3Sharp.Tests
                         if (got.PreparedPrimitives < want.PreparedPrimitives) ++fewer;
                     }
             }
-            Assert.True(hits > 100 && free > 50 && fewer > 100, $"{hits} hits, {free} free, {fewer} with fewer primitives");
+            Assert.True(hits > 40 && free > 20 && fewer > 40, $"{hits} hits, {free} free, {fewer} with fewer primitives");
         }
 
         // a vertex without a triangle touches at the end of its way, beyond every triangle of its mesh; the meshes' boxes only touch

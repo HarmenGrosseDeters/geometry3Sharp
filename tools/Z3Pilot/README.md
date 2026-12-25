@@ -1217,7 +1217,7 @@ python3 -m unittest discover -s tools/Z3Pilot -p test_topology_winding_morton.py
 
 ## Saturating floor conversions
 
-The pilot compares the guarded and .NET 9 definitions for 32- and 64-bit results using the specified cast semantics. It also checks the grid neighbor guard and reproduces the old unchecked-wrap condition at int.MaxValue.
+The pilot compares the guarded and .NET 9 definitions for 32- and 64-bit results using the specified cast semantics. It also checks the guard of the cached grid (`OnAxis`, then the clamped cell): the two sample indices stay on the axis for every converted coordinate and every sample count, and the weight stays in [0, 1].
 
 ```sh
 python3 tools/Z3Pilot/saturating_conversions.py --out /tmp/z3-saturating-conversions-report.json

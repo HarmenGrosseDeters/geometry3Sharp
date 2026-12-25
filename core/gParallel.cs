@@ -647,6 +647,20 @@ namespace g3
             loop.Close();
         }
 
+        /// <summary>
+        /// the largest number of items that one participant of ForEach takes at once from a source that is not a list. 64 in
+        /// general; for a range of indices, whose length is known, at most 1/16 of a participant's share: with a few hundred
+        /// unequal items, one chunk of 64 gave one thread all the costly ones and the loop ran on one core (issue 3919)
+        /// </summary>
+        internal static int EachChunkLimit(object source)
+        {
+            if (!(source is Interval1i))
+                return 64;
+            var range = (Interval1i)source;
+            long count = (long)range.b - range.a + 1;
+            return (int)Math.Max(1, Math.Min(64, count / (16L * Environment.ProcessorCount)));
+        }
+
         /// <summary> body(v) for every v of source, caller first (an IList by index, any other source in growing chunks under a lock) </summary>
         static void caller_first_each<T>(IEnumerable<T> source, Action<T> body)
         {
@@ -656,6 +670,7 @@ namespace g3
                 return;
             }
             var loop = new CallerFirstLoop();
+            int largest = EachChunkLimit(source);
             using (IEnumerator<T> e = source.GetEnumerator()) {
                 bool ended = false;
                 Action work = () => {
@@ -686,8 +701,8 @@ namespace g3
                                 break;
                             for (int k = 0; k < got && !loop.Stop; ++k)
                                 body(items[k]);
-                            if (chunk < items.Length)
-                                chunk *= 2;
+                            if (chunk < largest)
+                                chunk = Math.Min(2 * chunk, largest);
                         }
                     } catch (Exception x) {
                         loop.Fail(x);
