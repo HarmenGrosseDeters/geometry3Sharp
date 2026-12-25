@@ -463,14 +463,16 @@ namespace geometry3Sharp.Tests
         }
 
         // every frame: the same path, count and volume; the 2^k scales bit for bit; and a second Apply() of one instance
-        [Fact]
-        public void InEveryFrame_AndReused_TheSameResult()
+        // the frames in four rows, to keep each under 5 s; every row runs the identity first, the reference of its bit comparisons
+        [Theory]
+        [InlineData(0), InlineData(1), InlineData(2), InlineData(3)]
+        public void InEveryFrame_AndReused_TheSameResult(int row)
         {
             DMesh3 input = Soup(Joined(Box(Vector3d.Zero, 2, 2), Box(new Vector3d(4, 0, 0), 2, 2)), t => t == 5 || t == 60, false, 3);
             foreach (int t in new[] { 11, 12, 40, 77 }) input.ReverseTriOrientation(t);
             DMesh3 first = null;
             var reused = new MeshRobustRepair(new DMesh3());
-            foreach (Similarity sim in Similarity.All()) {
+            foreach (Similarity sim in Similarity.All().Where((s, i) => i == 0 || i % 4 == row)) {
                 DMesh3 m = Invariance.Transformed(input, sim);
                 reused.Mesh = new DMesh3(m);
                 Assert.True(reused.Apply(), sim.Name + " " + reused.ResultReason);
