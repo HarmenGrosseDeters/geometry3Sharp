@@ -356,7 +356,7 @@ namespace geometry3Sharp.Tests
         }
     }
 
-    /// <summary>The worked examples of docs/design/MESHING2D_GOLDEN_FORMAT.md, which a re-implementation in any language checks itself against.</summary>
+    /// <summary>The worked examples of docs/internal/design/MESHING2D_GOLDEN_FORMAT.md, which a re-implementation in any language checks itself against.</summary>
     public class Meshing2FormatDocumentTests
     {
         static string Document => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Meshing2", "MESHING2D_GOLDEN_FORMAT.md"));

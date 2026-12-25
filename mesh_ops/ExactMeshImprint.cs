@@ -13,7 +13,7 @@ namespace g3
     /// target gives a closed manifold result. The target may be open or defective (it is not repaired); the cutters may be open or
     /// self-intersecting (only their intersections with the target are used). Nothing is classified or removed
     /// (<see cref="MeshMeshCut.RemoveContained"/> has no counterpart). The robust replacement for the float <see cref="MeshMeshCut"/>
-    /// (docs/ROBUSTNESS_SWEEP.md R6); design: docs/design/EXACT_IMPRINT.md.
+    /// (docs/ROBUSTNESS_SWEEP.md R6); design: docs/internal/design/EXACT_IMPRINT.md.
     ///
     /// The intersections, the coplanar and contact curves and the triangulation of the touched target triangles are exact
     /// (ExactMeshArrangement of the target and the cutters without self-intersections, triangulating the target only). The curve points are rational:
@@ -23,7 +23,7 @@ namespace g3
     /// untouched triangles are not tested by the repair (they are the target's, defects of the target included). A target that
     /// intersects itself is not repaired: near such a place the repair may still edit pieces. Where the repair leaves a defect, a
     /// final stage lets the locks of the parts of split target edges follow a contraction (the slivers of near contact, eg a
-    /// cutter shifted by one ulp; docs/design/IMPRINT_SLIVER_CLEANUP.md); a result that is clean without it is the same.
+    /// cutter shifted by one ulp; docs/internal/design/IMPRINT_SLIVER_CLEANUP.md); a result that is clean without it is the same.
     ///
     /// Usage: set Target and Cutters (or Cutter), call Compute(), read Result (a new mesh, the inputs are not modified),
     /// CurveEdges and SourceTriangle. Compute() can be called again. Result has the target's attributes for its own vertices and
@@ -34,7 +34,7 @@ namespace g3
     /// target's topology (counted in Counts["unsplit_degenerate_points"]; the guarantee of a closed result holds for targets without
     /// degenerate triangles at the cut).
     ///
-    /// Implemented from the papers cited in ExactMeshArrangement and docs/design/EXACT_IMPRINT.md, no code taken over.
+    /// Implemented from the papers cited in ExactMeshArrangement and docs/internal/design/EXACT_IMPRINT.md, no code taken over.
     /// </summary>
     public class ExactMeshImprint
     {
@@ -72,7 +72,7 @@ namespace g3
         /// <summary>
         /// where the repair leaves a defect, a final stage in which the parts of a split target edge may be contracted with
         /// their locks following the contraction (the slivers of near contact, eg a cutter shifted by one ulp,
-        /// docs/design/IMPRINT_SLIVER_CLEANUP.md); a result that is clean without it is the same. For tests: false gives the repair without it.
+        /// docs/internal/design/IMPRINT_SLIVER_CLEANUP.md); a result that is clean without it is the same. For tests: false gives the repair without it.
         /// </summary>
         internal bool SliverCleanup = true;
         /// <summary> for tests: the locks of the parts of split edges as before #1034 (one LockedEdgeF over the fixed set, no RuleLockedEdges, no stage) </summary>
@@ -480,7 +480,7 @@ namespace g3
                 LockedEdgeF = LegacyPartLocks
                     ? (Func<int, int, bool>)((a, b) => (a < original && b < original && target.FindEdge(a, b) >= 0) || subEdges.Contains(MeshRoundingRepair.LockedKey(a, b)))
                     : (a, b) => a < original && b < original && target.FindEdge(a, b) >= 0,
-                // (the parts of the target's split edges: they follow a contraction in the final stage, docs/design/IMPRINT_SLIVER_CLEANUP.md)
+                // (the parts of the target's split edges: they follow a contraction in the final stage, docs/internal/design/IMPRINT_SLIVER_CLEANUP.md)
                 RuleLockedEdges = LegacyPartLocks ? null : new HashSet<long>(subEdges, EdgeKeyComparer.Instance), RuleLocksFollow = SliverCleanup && LegacyPartLocks == false,
                 StageMaxEvaluationsPerDefect = SliverCleanup && LegacyPartLocks == false ? StageEvaluationsPerDefect : 0,
                 AcceptNeutralContractionsInStage = NeutralContractions && SliverCleanup && LegacyPartLocks == false,

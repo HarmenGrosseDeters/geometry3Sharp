@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print the classes of docs/REVIEW_CHECKLIST.md whose diff trigger matches a diff.
+"""Print the classes of docs/internal/REVIEW_CHECKLIST.md whose diff trigger matches a diff.
 
     python3 tools/review_triggers.py origin/master...HEAD     # a git range (git diff <range>)
     git diff base...head | python3 tools/review_triggers.py - # a unified diff on stdin
@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CHECKLIST = os.path.join(ROOT, "docs", "REVIEW_CHECKLIST.md")
+CHECKLIST = os.path.join(ROOT, "docs", "internal", "REVIEW_CHECKLIST.md")
 HEADING = re.compile(r"^## (\d+a?)\. (.*)$")
 CODE = (".cs", ".py", ".csproj", ".props", ".targets", ".yml", ".sh")
 TRIGGER = re.compile(r"^<!-- trigger: (.*) -->$")
@@ -167,7 +167,7 @@ def main(argv):
     with open(CHECKLIST, encoding="utf-8") as f:
         text = f.read()
     hits, skipped = review_classes(diff, text)
-    print("Check these classes of docs/REVIEW_CHECKLIST.md:")
+    print("Check these classes of docs/internal/REVIEW_CHECKLIST.md:")
     for (n, title, *_), why in hits:
         print("  %s. %s   [%s]" % (n, title, why))
     print("Skipped (no trigger matched; name them in the review): " + ", ".join(c[0] for c, _ in skipped))

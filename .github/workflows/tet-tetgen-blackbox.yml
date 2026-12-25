@@ -1,6 +1,6 @@
 name: TetGen black-box on Thingi10K (P4(c) reference)
 
-# Black-box comparison of the P4(c) design study (docs/design/TET_CDT_DESIGN.md section 9, issue 2736; owner approval 2026-12-13, 21:04 Berlin):
+# Black-box comparison of the P4(c) design study (docs/internal/design/TET_CDT_DESIGN.md section 9, issue 2736; owner approval 2026-12-13, 21:04 Berlin):
 # the TetGen binary of the runner's package manager runs as a program on about 100 PLC-valid Thingi10K models (ids chosen from the step 0 census, seeded):
 # success, time, Steiner points, with `-p` and `-pY`. No TetGen source is read, nothing of it enters the repository, no mesh or output is kept (the artifact has
 # numbers per model id only). Canaries: a unit cube (must give 0 Steiner points) and model 112544 (TetGen is reported to fail there; reported, not asserted).
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       question:
-        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/internal/qa/benchmark-rules.md'
         default: ''
       queue_override:
         description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
@@ -59,7 +59,7 @@ jobs:
           sparse-checkout: tools/dispatch_guard.py
           path: guard
           persist-credentials: false
-      - name: Dispatch guard (question, queue; docs/qa/benchmark-rules.md)
+      - name: Dispatch guard (question, queue; docs/internal/qa/benchmark-rules.md)
         env:
           G_WORKFLOW: tet-tetgen-blackbox
           G_PILOT_RULE: 'off'

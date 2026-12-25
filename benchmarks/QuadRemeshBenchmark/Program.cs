@@ -1,6 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 //
-// Quad remeshing stage 2 benchmark (docs/design/QUAD_REMESHING.md section 4): gs.CrossField, gs.PositionField and gs.QuadRemesher on
+// Quad remeshing stage 2 benchmark (docs/internal/design/QUAD_REMESHING.md section 4): gs.CrossField, gs.PositionField and gs.QuadRemesher on
 // procedural shapes (MarchingCubes, then 20 Remesher passes at edge h = ratio * s) and open shapes. One Markdown table row per shape
 // with the stage 2 gate numbers: quads %, faces above 6 sides (always 0: MaxFaceSides), irregular vertices against the field's
 // singularities, corner deviation p95, one-sided Hausdorff (output to input) over s, manifold, and the times of the stages.

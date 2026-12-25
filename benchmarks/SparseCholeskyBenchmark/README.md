@@ -85,7 +85,7 @@ most 0.22 to 0.26 s.
 ## What is left (2026-11-18)
 
 The speed sequence of `CrossField` stops here (the 2 s per 50k vertices gate is met serially on the sphere and the torus; see
-[QUAD_REMESHING.md](../../docs/design/QUAD_REMESHING.md) 4.1). The measured upper bounds of the remaining levers, on the 55k to 61k
+[QUAD_REMESHING.md](../../docs/internal/design/QUAD_REMESHING.md) 4.1). The measured upper bounds of the remaining levers, on the 55k to 61k
 vertex systems above (one thread now, 4 cores for the bounds, ideal list scheduling of the supernode tree with the measured time of each
 supernode, no overhead):
 
