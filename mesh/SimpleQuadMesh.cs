@@ -121,11 +121,11 @@ namespace g3
 
         public bool IsVertex(int vID)
         {
-            return vID * 3 < Vertices.Length;
+            return vID >= 0 && vID < Vertices.Length / 3;
         }
         public bool IsQuad(int qID)
         {
-            return qID * 4 < Quads.Length;
+            return qID >= 0 && qID < Quads.Length / 4;
         }
 
         public bool HasVertexColors {
@@ -192,9 +192,10 @@ namespace g3
             return new Index4i(Quads[4 * i], Quads[4 * i + 1], Quads[4 * i + 2], Quads[4 * i + 3]);
         }
 
+        /// <summary> the group of quad i; -1 if the mesh has no groups (HasFaceGroups) </summary>
         public int GetFaceGroup(int i)
         {
-            return FaceGroups[i];
+            return HasFaceGroups ? FaceGroups[i] : -1;
         }
 
 
@@ -237,7 +238,7 @@ namespace g3
         {
             int N = QuadCount;
             for (int i = 0; i < N; ++i)
-                yield return FaceGroups[i];
+                yield return GetFaceGroup(i);
         }
 
         public IEnumerable<int> VertexIndices()
