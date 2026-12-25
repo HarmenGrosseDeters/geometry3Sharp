@@ -68,6 +68,43 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // with a tree and ExactBandWidth 0 the search radius was 0: every sample kept the placeholder
+        [Theory]
+        [InlineData(MeshSignedDistanceGrid.ComputeModes.NarrowBandOnly)]
+        [InlineData(MeshSignedDistanceGrid.ComputeModes.FullGrid)]
+        public void BandZero_WithATree_HasTheDistancesAtTheSurface(MeshSignedDistanceGrid.ComputeModes mode)
+        {
+            float[] reference = null;
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 mesh = Cube(10.3, s);
+                var tree = new DMeshAABBTree3(mesh, true);
+                var g = new MeshSignedDistanceGrid(mesh, s.ApplyLength(1), tree) {
+                    ExactBandWidth = 0, ComputeMode = mode, ExpandBounds = s.ApplyLength(3) * Vector3d.One
+                };
+                g.Compute();
+                float[] first = g.Grid.Buffer.ToArray();
+                g.Compute();
+                Assert.Equal(first, g.Grid.Buffer);
+
+                double placeholder = (double)(g.Dimensions.x + g.Dimensions.y + g.Dimensions.z) * g.CellSize;
+                int near = 0;
+                foreach (Vector3i ijk in g.Grid.Indices()) {
+                    double d = Exact(mesh, tree, g, ijk);
+                    if (d < s.ApplyLength(0.87)) {      // (the ends of every edge that crosses the surface among them)
+                        ++near;
+                        Assert.InRange((Math.Abs(g[ijk]) - d) / s.Scale, -1e-4, 1e-4);
+                    }
+                    if (mode == MeshSignedDistanceGrid.ComputeModes.FullGrid)
+                        Assert.InRange(Math.Abs(g[ijk]), d - s.ApplyLength(1e-4), Math.Min(placeholder / 2, d + s.ApplyLength(1)));
+                }
+                Assert.True(near > 100);
+                if (s.Name == Similarity.Identity.Name)
+                    reference = first;
+                else if (s.IsExact)
+                    Assert.Equal(reference, first.Select(v => (float)(v / s.Scale)));
+            }
+        }
+
         // an axis with one sample was never swept
         [Theory]
         [InlineData(0, false)]

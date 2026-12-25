@@ -642,3 +642,4 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
 
 - `MeshSignedDistanceGrid`: `FullGrid` sweeps with `ComputeSigns` false too (an unsigned one now takes as long as a signed one), and grids one sample thick; a narrow flood-fill band no longer misses surface samples and refuses a negative one; `point_triangle_distance` is right on long thin triangles.
+- `MeshSignedDistanceGrid` with `Spatial` set and `ExactBandWidth` 0 gives distances at the surface and a filled `FullGrid` (every sample stayed at its placeholder).
