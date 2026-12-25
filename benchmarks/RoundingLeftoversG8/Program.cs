@@ -28,6 +28,7 @@ namespace RoundingLeftoversG8
                 case "probe-real": return ProbeReal(args.Skip(1).ToArray());
                 case "extract": return ExtractCorpus(args.Skip(1).ToArray());
                 case "verify-moves": return VerifyMovesCli(args.Skip(1).ToArray());
+                case "audit-witnesses": return AuditWitnessesCli(args.Skip(1).ToArray());
                 default:
                     Console.WriteLine("Unknown command: " + args[0]);
                     return 2;
@@ -348,6 +349,149 @@ namespace RoundingLeftoversG8
             var res = ExactVerifier.VerifyVertexMovesOnFullMesh(o, moves);
             Console.WriteLine($"VERIFY {caseId}: CLEAN={res.Clean} | I={res.Intersections} D={res.Degenerate} FC={res.FalseContacts} CC={res.CrossedContacts} | driftOk={res.DriftOk} ({res.MaxTriangleBound:G4}/{res.MaxLengthLimit:G4}) ghostsOk={res.GhostsOk} ({res.MaxGhostBound:G4}) sweptOk={res.SweptOk} | reason={res.FailureReason}");
             return res.Clean ? 0 : 1;
+        }
+
+        static int AuditWitnessesCli(string[] args)
+        {
+            string specFile = null, scratchDir = null, thingiDir = "/tmp/g8_real_models";
+            for (int i = 0; i < args.Length; ++i) {
+                if (args[i] == "--specs") specFile = args[++i];
+                else if (args[i] == "--scratch") scratchDir = args[++i];
+                else if (args[i] == "--thingi-dir") thingiDir = args[++i];
+            }
+            if (specFile == null || scratchDir == null) { Console.WriteLine("--specs and --scratch required"); return 2; }
+
+            // STRICT: load ONLY study + canary splits (NEVER holdout!)
+            var specs = new Dictionary<string, (string Split, CaseSpec Spec)>();
+            using (var doc = JsonDocument.Parse(File.ReadAllText(specFile))) {
+                foreach (var el in doc.RootElement.EnumerateArray()) {
+                    string split = el.GetProperty("split").GetString();
+                    if (split != "study" && split != "canary") continue;
+                    var sp = new CaseSpec {
+                        Id = el.GetProperty("id").GetString(),
+                        Source = el.GetProperty("source").GetString(),
+                        Family = el.GetProperty("family").GetString(),
+                        Params = el.GetProperty("params").GetString(),
+                        IsCanary = split == "canary",
+                        CanaryRole = el.TryGetProperty("canary_role", out var cr) ? cr.GetString() : ""
+                    };
+                    specs[sp.Id] = (split, sp);
+                }
+            }
+
+            var jobs = new List<(string Door, string CaseId, string File, bool IsTopo)>();
+            void ScanMoves(string door, string dir) {
+                if (!Directory.Exists(dir)) return;
+                foreach (string f in Directory.GetFiles(dir, "*.json").OrderBy(x => x)) {
+                    string name = Path.GetFileNameWithoutExtension(f);
+                    string cid = null;
+                    using var doc = JsonDocument.Parse(File.ReadAllText(f));
+                    if (doc.RootElement.TryGetProperty("id", out var idEl)) cid = idEl.GetString();
+                    else {
+                        if (specs.ContainsKey(name)) cid = name;
+                        else {
+                            foreach (string k in specs.Keys.OrderByDescending(x => x.Length))
+                                if (name.StartsWith(k + "_")) { cid = k; break; }
+                        }
+                    }
+                    if (cid != null && specs.ContainsKey(cid))
+                        jobs.Add((door, cid, f, false));
+                }
+            }
+            ScanMoves("A", Path.Combine(scratchDir, "step2_A/witnesses"));
+            ScanMoves("A_alt", Path.Combine(scratchDir, "step2_A/witnesses_alt"));
+            ScanMoves("C", Path.Combine(scratchDir, "step2_C/witnesses"));
+            string dirB = Path.Combine(scratchDir, "step2_B");
+            if (Directory.Exists(dirB)) {
+                foreach (string f in Directory.GetFiles(dirB, "witness_*.json").OrderBy(x => x)) {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(f));
+                    string cid = doc.RootElement.GetProperty("case_id").GetString();
+                    if (specs.ContainsKey(cid))
+                        jobs.Add(("B", cid, f, true));
+                }
+            }
+
+            Console.WriteLine($"Auditing {jobs.Count} earlier witnesses across {specs.Count} study+canary cases with FIXED ExactVerifier.cs...");
+            var byCase = jobs.GroupBy(j => j.CaseId).OrderBy(g => specs[g.Key].Split).ThenBy(g => g.Key);
+            var cleanFullByDoor = new Dictionary<string, HashSet<string>> {
+                ["A"] = new HashSet<string>(),
+                ["A_nosep"] = new HashSet<string>(),
+                ["B"] = new HashSet<string>(),
+                ["C"] = new HashSet<string>()
+            };
+            var studyIds = new HashSet<string>(specs.Where(kv => kv.Value.Split == "study").Select(kv => kv.Key));
+
+            foreach (var grp in byCase) {
+                var (split, sp) = specs[grp.Key];
+                bool noJs = sp.CanaryRole == "section95";
+                var sw = Stopwatch.StartNew();
+                var o = Generators.Execute(sp, thingiDir: thingiDir, disableJointSample: noJs);
+                Console.WriteLine($"\n[{split}] {sp.Id} (orig I={o.Intersections} D={o.Degenerate} FC={o.FalseContacts} CC={o.CrossedContacts}, ml={o.MaxLength:G4}, {sw.ElapsedMilliseconds}ms)");
+                foreach (var job in grp.OrderBy(x => x.Door).ThenBy(x => x.File)) {
+                    CureEdit edit = job.IsTopo ? LoadTopoEdit(job.File) : LoadMoveEdit(job.File, sp.Id);
+                    var r = ExactVerifier.VerifyCureOnFullMesh(o, edit, runSelfUnion: true);
+                    string fn = Path.GetFileName(job.File);
+                    Console.WriteLine($"  [{job.Door,-5}] {fn,-54} | CLEAN={r.Clean,-5} | I={r.Intersections}(fr={r.FreshRepairIntersections}) D={r.Degenerate}(fr={r.FreshRepairDegenerate}) FC={r.FalseContacts} CC={r.CrossedContacts}(ceo={r.ContactEdgeOrderWrong}) | d1={r.DriftOk && r.GhostsOk,-5}({r.MaxD1Ratio:F4}) bnd={r.OpenBoundaryOk,-5}({r.BoundaryCurveDrift:G3}) sep={r.SeparatedContactPairs} su={r.SelfUnionStatus} | {r.FailureReason}");
+                    if (r.Clean && studyIds.Contains(sp.Id)) {
+                        if (job.Door == "A" || job.Door == "A_alt") {
+                            cleanFullByDoor["A"].Add(sp.Id);
+                            if (r.SeparatedContactPairs == 0) cleanFullByDoor["A_nosep"].Add(sp.Id);
+                        } else if (job.Door == "B") {
+                            cleanFullByDoor["B"].Add(sp.Id);
+                        } else if (job.Door == "C") {
+                            cleanFullByDoor["C"].Add(sp.Id);
+                        }
+                    }
+                }
+                Console.Out.Flush();
+            }
+
+            var ab = new HashSet<string>(cleanFullByDoor["A"]); ab.UnionWith(cleanFullByDoor["B"]);
+            var abNoSep = new HashSet<string>(cleanFullByDoor["A_nosep"]); abNoSep.UnionWith(cleanFullByDoor["B"]);
+            Console.WriteLine("\n=== FIXED ExactVerifier.cs STUDY SUMMARY (N=23, full-mesh strict clean <= 1.0x MaxLength) ===");
+            Console.WriteLine($"  A (strict)            : {cleanFullByDoor["A"].Count} / 23");
+            Console.WriteLine($"  A (strict, no sep)    : {cleanFullByDoor["A_nosep"].Count} / 23");
+            Console.WriteLine($"  B (strict)            : {cleanFullByDoor["B"].Count} / 23");
+            Console.WriteLine($"  A u B (strict)        : {ab.Count} / 23");
+            Console.WriteLine($"  A u B (strict, no sep): {abNoSep.Count} / 23");
+            Console.WriteLine($"  C (strict)            : {cleanFullByDoor["C"].Count} / 23");
+            return 0;
+        }
+
+        static CureEdit LoadMoveEdit(string path, string caseId)
+        {
+            var edit = new CureEdit { CaseId = caseId, Method = "moves" };
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            foreach (var item in doc.RootElement.GetProperty("moves").EnumerateArray()) {
+                int oid = item.GetProperty("oid").GetInt32();
+                var hex = item.GetProperty("p").EnumerateArray().Select(x => PatchExtractor.FromHex(x.GetString())).ToArray();
+                edit.MovedVertices[oid] = new Vector3d(hex[0], hex[1], hex[2]);
+            }
+            return edit;
+        }
+
+        static CureEdit LoadTopoEdit(string path)
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            var root = doc.RootElement;
+            var edit = new CureEdit { CaseId = root.GetProperty("case_id").GetString(), Method = "topo" };
+            foreach (var el in root.GetProperty("removed_tids").EnumerateArray())
+                edit.RemovedTids.Add(el.GetInt32());
+            foreach (var av in root.GetProperty("added_vertices").EnumerateArray()) {
+                int lid = av.GetProperty("local_id").GetInt32();
+                var ph = av.GetProperty("p_hex").EnumerateArray().Select(x => PatchExtractor.FromHex(x.GetString())).ToArray();
+                edit.AddedVertices.Add((lid, new Vector3d(ph[0], ph[1], ph[2])));
+            }
+            foreach (var mv in root.GetProperty("moved_vertices").EnumerateArray()) {
+                int oid = mv.GetProperty("oid").GetInt32();
+                var ph = mv.GetProperty("p_hex").EnumerateArray().Select(x => PatchExtractor.FromHex(x.GetString())).ToArray();
+                edit.MovedVertices[oid] = new Vector3d(ph[0], ph[1], ph[2]);
+            }
+            foreach (var at in root.GetProperty("added_triangles").EnumerateArray()) {
+                var arr = at.EnumerateArray().Select(x => x.GetInt32()).ToArray();
+                edit.AddedTriangles.Add(new Index3i(arr[0], arr[1], arr[2]));
+            }
+            return edit;
         }
     }
 }
