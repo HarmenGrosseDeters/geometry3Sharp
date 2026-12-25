@@ -233,7 +233,9 @@ namespace g3
             for (int i = isLoop ? 0 : 1; i < (isLoop ? n : n - 1); ++i) {
                 Vector2d a = v[(i + n - 1) % n], b = v[(i + 1) % n], e = b - a, d = v[i] - a;
                 double len2 = e.LengthSquared, along = d.Dot(e);
-                if (along > 0 && along < len2 && Math.Abs(e.DotPerp(d)) <= 1e-9 * len2)
+                // (and the rounding of the coordinates themselves, eg of map coordinates: 2 units in the last place of the largest)
+                double rounding = 2 * MathUtil.Epsilon * Math.Max(Math.Max(Math.Abs(a.x), Math.Abs(a.y)), Math.Max(Math.Abs(b.x), Math.Abs(b.y)));
+                if (along > 0 && along < len2 && Math.Abs(e.DotPerp(d)) <= 1e-9 * len2 + rounding * Math.Sqrt(len2))
                     mk[i] = true;
             }
         }

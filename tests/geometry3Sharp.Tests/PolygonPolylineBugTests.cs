@@ -211,5 +211,19 @@ namespace geometry3Sharp.Tests
             p.PolyOffset(1);
             Assert.True(p[1].Distance(mid + normal) < 1e-8, $"{p[1].Distance(mid + normal)}");
         }
+
+        /// <summary> points 0.1 apart on a straight line in map coordinates lie on it up to the rounding of the coordinates only </summary>
+        [Fact]
+        public void Simplify_WithoutStraightLines_KeepsTheirPoints_InMapCoordinates()
+        {
+            for (int k = 0; k < 50; ++k) {
+                var u = new Vector2d(Math.Cos(0.03 + 0.12 * k), Math.Sin(0.03 + 0.12 * k));
+                var line = new PolyLine2d();
+                for (int i = 0; i <= 20; ++i)
+                    line.AppendVertex(new Vector2d(5e5, 5.7e6) + 0.1 * i * u);
+                line.Simplify(0.0001, 0.01, false);
+                Assert.Equal(21, line.VertexCount);
+            }
+        }
     }
 }
