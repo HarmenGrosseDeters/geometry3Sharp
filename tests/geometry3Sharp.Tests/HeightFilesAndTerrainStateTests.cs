@@ -39,6 +39,8 @@ namespace geometry3Sharp.Tests
         [InlineData("500000,5700000 12")]
         [InlineData("500000;5700000;1.234,5")]              // (a thousands point)
         [InlineData("500.000,5;5700000;12")]
+        [InlineData("-500.000,5;5700000;12")]
+        [InlineData("500000;5700000;+123.456,7")]
         [InlineData("500000,5700000;12")]
         [InlineData("500000,5 ,5;12")]
         [InlineData("500000.5;5700000,1;12")]            // (the point is in the field before)

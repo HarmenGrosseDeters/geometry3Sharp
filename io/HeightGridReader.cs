@@ -92,7 +92,8 @@ namespace g3
     /// <list type="bullet">
     /// <item>XYZ ASCII: one point per line, "x y z" separated by blanks, tabs, commas or semicolons (further columns are
     /// ignored; empty lines and lines starting with # are skipped). Numbers have a decimal point: a comma beside another separator that has no blank after it
-    /// and no decimal point in the field before it may be a decimal comma ("1;2;3,5", "1.234,5"), and the line is a BadLine, like one with an empty field ("1;2;;4"). The points need not be sorted. They must lie on
+    /// and no decimal point in the field before it may be a decimal comma ("1;2;3,5", "1.234,5"), and the line is a BadLine,
+    /// unless such commas separate all of the first three columns ("1,2,3;4"). A line with an empty field ("1;2;;4") is a BadLine too. The points need not be sorted. They must lie on
     /// one regular square lattice; nodes without a point are NaN (gaps). Otherwise the status says why not.</item>
     /// <item>ESRI ASCII Grid (.asc): the header ncols, nrows, xllcorner | xllcenter, yllcorner | yllcenter, cellsize
     /// (or dx = dy), optional NODATA_value, then nrows rows of ncols values, north row first.</item>
@@ -253,7 +254,7 @@ namespace g3
                 char c = line[k];
                 if (Array.IndexOf(Separators, c) < 0) {
                     if (inField == false) {
-                        start = k;
+                        start = (c == '-' || c == '+') ? k + 1 : k;
                         point = -1;
                     }
                     if (c == '.')
