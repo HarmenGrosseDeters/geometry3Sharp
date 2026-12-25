@@ -15,7 +15,8 @@ namespace gs
         // in the working frame (a share does not depend on it). A cancel ends the mark only: the result is complete
         void mark_thickened_surface(DMesh3 given)
         {
-            if (given.IsClosed())
+            // (a sheet stored as a front and a back that share their rim is closed too, but not once equal positions are joined)
+            if (given.IsClosed() && MeshRobustRepairSurfaceInput.weld(given).IsClosed())
                 return;
             // (the timer still runs from the last phase of this instance: the repair before may have run in copies, whose time is not the mark's)
             phase_timer.Restart();
@@ -33,6 +34,9 @@ namespace gs
         internal const double MaxThickness = 0.02;
         /// <summary> and the plate itself this near: the contour of a grid can run a little beside the surface </summary>
         internal const double Beside = 0.005;
+        /// <summary> at least MinSheetAround of the parallel surface within this share of the diagonal is a sheet too </summary>
+        internal const double Around = 0.05;
+        const double MinSheetAround = 0.4;
         // (a wall that bounds a solid has a winding number near 1 on one side, without its sign; an open sheet about 1/2 on both)
         const double Solid = 0.75, Step = 1e-5;
 
@@ -71,9 +75,22 @@ namespace gs
             if (cancelF != null && cancelF())
                 return double.NaN;
             int of = 0;
-            foreach (bool p in plate)
-                of += p ? 1 : 0;
+            for (int i = 0; i < points.Length; ++i)
+                of += plate[i] && is_sheet_around(points, normals, plate, i, Around * diagonal) ? 1 : 0;
             return of / (double)points.Length;
+        }
+
+        // the wall of a thin solid behind a small hole looks like a sheet, but the surface around it does not
+        static bool is_sheet_around(Vector3d[] points, Vector3d[] normals, bool[] plate, int i, double radius)
+        {
+            int near = 0, sheet = 0;
+            for (int j = 0; j < points.Length; ++j) {
+                if (points[i].DistanceSquared(points[j]) <= radius * radius && Math.Abs(normals[i].Dot(normals[j])) > 0.7) {
+                    ++near;
+                    sheet += plate[j] ? 1 : 0;
+                }
+            }
+            return sheet >= MinSheetAround * near;
         }
 
         // a second wall of the input in the same plate: the two bound a thin solid. Beside a hole in one of them the winding number does not say so

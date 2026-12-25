@@ -128,15 +128,30 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Scale(madeTiny, Math.Pow(2, -95));
             Assert.Equal(0, Share(tiny, madeTiny));
 
-            // a closed plate bounds a solid, however thin and whichever way it is turned. So does one with holes: only the wall behind a hole (1 % of the area) is a sheet
+            // a closed plate bounds a solid, however thin and whichever way it is turned. So does one with holes: the wall behind a hole has the plate around it
             foreach (double half in new[] { 0.05, 0.12 }) {
                 DMesh3 plate = Box(Vector3d.Zero, new Vector3d(5, 5, half), 12), made = Box(Vector3d.Zero, new Vector3d(5.01, 5.01, half + 0.01)), turned = new DMesh3(plate);
                 turned.ReverseOrientation();
                 Assert.Equal(0, Share(plate, made));
                 Assert.Equal(0, Share(turned, made));
-                Assert.InRange(Share(Without(plate, t => t % 100 == 0), made), 0, 0.012);
-                Assert.InRange(Share(Without(plate, t => t % 25 == 0), made), 0, 0.045);
+                Assert.InRange(Share(Without(plate, t => t % 100 == 0), made), 0, 0.005);
+                Assert.InRange(Share(Without(plate, t => t % 25 == 0), made), 0, 0.005);
             }
+        }
+
+        // the wall behind a small hole looks like a sheet, but it is part of a thin solid: many such holes give no mark
+        [Fact]
+        public void AThinSolidWithManyHoles_IsNoSheet()
+        {
+            DMesh3 plate = Box(Vector3d.Zero, new Vector3d(5, 5, 0.05), 16), made = Box(Vector3d.Zero, new Vector3d(5.01, 5.01, 0.06));
+            var rnd = new Random(1);
+            Assert.InRange(Share(Without(plate, t => rnd.Next(10) == 0), made), 0, 0.01);
+            // (a sheet with as many holes stays one)
+            DMesh3 sheet = Sheet(new Vector3d(-5, -5, 0), new Vector3d(10, 0, 0), new Vector3d(0, 10, 0), 15);
+            Assert.Equal(1, Share(Without(sheet, t => rnd.Next(10) == 0), made));
+            // (nor does the solid that a low fin stands on make the fin a part of it: only parallel surface is asked)
+            DMesh3 fin = Join(Box(Vector3d.Zero, new Vector3d(5, 5, 5)), Sheet(new Vector3d(-5, 0, 5), new Vector3d(10, 0, 0), new Vector3d(0, 0, 0.5)));
+            Assert.InRange(Share(fin, Join(Box(Vector3d.Zero, new Vector3d(5.01, 5.01, 5.01)), Box(new Vector3d(0, 0, 5.3), new Vector3d(5.05, 0.05, 0.25)))), 0.006, 0.01);      // (5 of 605)
         }
 
         // a narrow plate without its rim: its two walls bound a thin solid, although the winding number between them is low
@@ -164,6 +179,36 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
             Assert.True(double.IsNaN(r.ThickenedSurfaceShare));
+        }
+
+        // a front and a back joined at the rim: closed, but a sheet
+        [Fact]
+        public void AClosedSheetOfTwoSides_IsMeasured()
+        {
+            const int n = 8;
+            DMesh3 m = Box(Vector3d.Zero, new Vector3d(5, 5, 5));
+            int[,] front = new int[n + 1, n + 1], back = new int[n + 1, n + 1];
+            for (int i = 0; i <= n; ++i) {
+                for (int j = 0; j <= n; ++j) {
+                    var p = new Vector3d(9, i - 4, j - 4);
+                    front[i, j] = m.AppendVertex(p);
+                    back[i, j] = i % n == 0 || j % n == 0 ? front[i, j] : m.AppendVertex(p);
+                }
+            }
+            for (int i = 0; i < n; ++i) {
+                for (int j = 0; j < n; ++j) {
+                    m.AppendTriangle(front[i, j], front[i + 1, j], front[i + 1, j + 1]);
+                    m.AppendTriangle(front[i, j], front[i + 1, j + 1], front[i, j + 1]);
+                    m.AppendTriangle(back[i, j], back[i, j + 1], back[i + 1, j]);
+                    m.AppendTriangle(back[i + 1, j], back[i, j + 1], back[i + 1, j + 1]);
+                }
+            }
+            Assert.True(m.IsClosed());
+            MeshRobustRepair r = Repair(m);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.Equal(Thickened, r.ResultLosses);
+            Assert.True(r.ThickenedSurfaceShare > 0.05, r.ThickenedSurfaceShare.ToString());
         }
 
         // parts far apart are repaired one by one: the mark asks for the whole
