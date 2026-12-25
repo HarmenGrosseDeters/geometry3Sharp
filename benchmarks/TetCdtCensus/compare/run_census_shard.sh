@@ -1,5 +1,5 @@
 #!/bin/bash
-# One shard of the P4(c) step 0 census (docs/design/TET_CDT_DESIGN.md section 9; workflow .github/workflows/tet-cdt-census.yml).
+# One shard of the P4(c) step 0 census (docs/internal/design/TET_CDT_DESIGN.md section 9; workflow .github/workflows/tet-cdt-census.yml).
 # Usage: run_census_shard.sh <shard> <shards> <TetCdtCensus dll> <mesh dir> <out csv> <timeout_s> <ids file>
 # For every id of the ids file with (line index % shards) == shard, one process at a time: `TetCdtCensus row <id>.stl <id>`.
 # Meshes are fetched at run time (Hugging Face mirror of Thingi10K), deleted after use, never published. Rows of failed meshes:

@@ -558,7 +558,7 @@ namespace gs
 
     /// <summary>
     /// Exact empty-rest certificate and conservative component-box cover for generalized winding solids (#2142 lever 2a;
-    /// proof note in <c>docs/design/VOLUME_EMPTY_REST_CERTIFICATE.md</c>).
+    /// proof note in <c>docs/internal/design/VOLUME_EMPTY_REST_CERTIFICATE.md</c>).
     /// <para>
     /// Every winding-closed component (all edges interior manifold with opposite triangle traversal, <c>∂C = 0</c>) has
     /// exact winding number <c>0</c> outside its triangle AABB (halo radius <c>0</c>). Every open component <c>i</c> of

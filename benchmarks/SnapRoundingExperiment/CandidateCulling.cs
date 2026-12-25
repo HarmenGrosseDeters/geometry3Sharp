@@ -6,7 +6,7 @@
 //   cull <case dir with A.off, B.off> <union|intersection|difference> [--serial] [--variants a,b,...] [--parts k] [--visits]
 //
 // Variants (all search from the triangles with a vertex that is not an input position, as the library's search skips the
-// pairs of two exact triangles, docs/design/ROUNDING_EXACT_PAIRS.md; here "exact" is taken from the positions, an
+// pairs of two exact triangles, docs/internal/design/ROUNDING_EXACT_PAIRS.md; here "exact" is taken from the positions, an
 // approximation of the library's flag that is good enough for an upper bound):
 //   box       the library's search: TriangleBoxTree.Query with the triangle's box, then the pair test
 //             (TriangleTriangleFilter.IntersectsBeyondShared) on every hit

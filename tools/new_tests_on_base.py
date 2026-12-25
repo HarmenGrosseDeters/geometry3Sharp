@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the test methods a branch adds against the library of its base (docs/QA.md 4a item 1).
+"""Run the test methods a branch adds against the library of its base (docs/internal/QA.md 4a item 1).
 
 A test added with a change should fail on the old code: otherwise it may not test the change at all (a vacuous
 test). This script

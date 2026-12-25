@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
     /// OBJReader with normal/UV indices that differ from the vertex indices (Triangle.is_complex compared
     /// each index with itself), and the BuildMeshes_ByMaterial path such files now take: it dropped UVs of
     /// meshes without material and all groups, and threw for faces without a normal index.
-    /// See docs/Analyse-2026-10.md.
+    /// See docs/internal/Analyse-2026-10.md.
     /// </summary>
     public class OBJReaderFixesTests
     {

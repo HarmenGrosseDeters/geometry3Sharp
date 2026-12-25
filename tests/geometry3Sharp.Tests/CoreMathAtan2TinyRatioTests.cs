@@ -1,6 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 // #2371 (PR 2): differential, constructed near-midpoint, boundary, procedural flat-face, and invariance tests for
-// CoreMath.Atan2's tiny-ratio fast exit (x > 0, |y / x| <= 2^-53; docs/design/COREMATH_ATAN2_TINY_RATIO.md).
+// CoreMath.Atan2's tiny-ratio fast exit (x > 0, |y / x| <= 2^-53; docs/internal/design/COREMATH_ATAN2_TINY_RATIO.md).
 using System;
 using System.Numerics;
 using System.Text;
