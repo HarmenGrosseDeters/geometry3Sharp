@@ -205,7 +205,11 @@ namespace gs
                 Vector3d n = Mesh.GetTriNormal(tid), c = Mesh.GetVertex(vid);
                 if (n.LengthSquared == 0)
                     return true;
-                return isOccludedF(c + (Mesh.GetTriCentroid(tid) - c) / 64 + n * EffectiveNormalOffset);
+                Vector3d pt = c + (Mesh.GetTriCentroid(tid) - c) / 64 + n * EffectiveNormalOffset;
+                // (a triangle that is stored a second time the other way round takes about a half off the winding number in front of itself; in front of an outer face it is about 0)
+                if (InsideMode == CalculationMode.FastWindingNumber && pt.IsFinite)
+                    return spatial.FastWindingNumber(pt) > WindingIsoValue / 2;
+                return isOccludedF(pt);
             }
 
             RemovedT = new List<int>();

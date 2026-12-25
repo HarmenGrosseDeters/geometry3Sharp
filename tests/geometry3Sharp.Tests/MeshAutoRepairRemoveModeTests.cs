@@ -245,6 +245,29 @@ namespace geometry3Sharp.Tests
         }
 
         // triangle ids with gaps: the triangles that are inside are removed, not those with their place in the list
+        // copies of some triangles of a box, the other way round: the winding number just in front of a copy is about a half
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void CopiesTheOtherWayRoundGo(int seed)
+        {
+            DMesh3 box = Box(Vector3d.Zero, 1, 4), given = new DMesh3(box);
+            var random = new Random(seed);
+            foreach (int tid in box.TriangleIndices().Where(t => random.NextDouble() < 0.2)) {
+                Index3i t = box.GetTriangle(tid);
+                given.AppendTriangle(given.AppendVertex(box.GetVertex(t.a)), given.AppendVertex(box.GetVertex(t.c)), given.AppendVertex(box.GetVertex(t.b)));
+            }
+            Assert.True(given.TriangleCount > box.TriangleCount);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(given, s);
+                Assert.True(new MeshAutoRepair(m) { RemoveMode = MeshAutoRepair.RemoveModes.Interior }.Apply(), s.Name);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+                Assert.Equal(box.TriangleCount, m.TriangleCount);
+                Assert.InRange(Invariance.Volume(m) / Math.Pow(s.Scale, 3), 7.9999, 8.0001);
+            }
+        }
+
         [Fact]
         public void AMeshThatIsNotCompact()
         {
