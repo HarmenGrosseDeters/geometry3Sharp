@@ -12,7 +12,7 @@ self-intersection-free mesh. A CLI / MCP command is its own later PR.
 
 Library (searched 2026-11-12):
 
-- `MarchingCubes` with `RootMode = LinearEdges` ([CONSERVATIVE_MC_AUDIT.md](CONSERVATIVE_MC_AUDIT.md)): linear crossings
+- `MarchingCubes` with `RootMode = LinearEdges` ([CONSERVATIVE_MC_AUDIT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/CONSERVATIVE_MC_AUDIT.md)): linear crossings
   from the original samples, no nudging, no dropped triangles, throws instead of repairing. Streaming slabs,
   `ParallelCompute` is id-identical to serial. This is the contourer.
 - `DualContouring` is **not** used: the benchmark of [DC_INTERSECTION_FREE.md](DC_INTERSECTION_FREE.md) section 2 shows
@@ -384,7 +384,7 @@ Built as designed in 9.2 to 9.5 (`TpmsLattice.SecondType`, `Blend` (`TpmsBlendWe
 ## 10. Thin sheet walls: `TwoLevelSheet` (owner go 2026-11-22; built)
 
 Marching cubes on `F = max((|f| - t) / Lw, d)` sees a wall only where a grid node lies inside it, so a wall thinner than about two
-cubes breaks up (section 5, "wall >= 2 h"). The spike [CONTOURING_SDF_SUBGRID_2026-11.md](../research/CONTOURING_SDF_SUBGRID_2026-11.md)
+cubes breaks up (section 5, "wall >= 2 h"). The spike [CONTOURING_SDF_SUBGRID_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CONTOURING_SDF_SUBGRID_2026-11.md)
 measured the alternative that is built here: the two sides of the wall as the two levels `f = +t` and `f = -t` of the surface function.
 
 - **Option:** `TpmsLattice.TwoLevelSheet` (default false: the output of every existing call is unchanged). Sheet style only; `InvalidOptions`

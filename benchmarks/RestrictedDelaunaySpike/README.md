@@ -80,7 +80,7 @@ Reading against the stop rules of stage 1a:
 cells of the samples in floating point (`RvcCheck.cs`: bisector clipping of the input triangles, security-radius stop,
 propagation) and compares their (C') / R2 verdicts per sample with the proxy's, before the first region round and at the
 end, on the inputs above plus coarse ones (input edges up to 8 r_max). Results and reading:
-[GEOGRAM_MEASUREMENTS_2026-11.md](../../docs/research/GEOGRAM_MEASUREMENTS_2026-11.md), item 3.
+[GEOGRAM_MEASUREMENTS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/GEOGRAM_MEASUREMENTS_2026-11.md), item 3.
 
 ## Stage 1b upper bound: incremental restricted Voronoi cells (2026-11-28)
 

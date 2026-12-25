@@ -5,7 +5,7 @@ using System.Collections.Generic;
 namespace g3
 {
     /// <summary>
-    /// As-rigid-as-possible surface deformation with fixed vertex positions (#886).
+    /// As-rigid-as-possible surface deformation with fixed vertex positions.
     /// Negative cotangent sums are clamped to zero for a nonnegative spokes energy.
     /// The input is not modified. If it has vertex normals, output normals are recomputed
     /// from the deformed faces; caller-authored normals are not preserved.
@@ -19,7 +19,7 @@ namespace g3
             public int MaxIterations = 200;
             public double RelativeTolerance = 1e-8;
             /// <summary>
-            /// Energy-based stop (#2655; default 1e-6 since #2655, 0 = off and then the iteration is bit for bit the one without this option): the iteration also ends with
+            /// Energy-based stop (default 1e-6 since #2655, 0 = off and then the iteration is bit for bit the one without this option): the iteration also ends with
             /// <c>Success</c> when the energy fell by at most this fraction of the current energy over the last <see cref="EnergyWindow"/> iterations. The motion
             /// test <see cref="RelativeTolerance"/> is strict (1e-8 of the extent), so on hard motions a solve runs to <c>MaxIterations</c> long after the energy
             /// has stopped changing visibly; this stop ends such solves early so that a larger <see cref="MaxIterations"/> can be afforded.
@@ -31,7 +31,7 @@ namespace g3
             /// <summary>History length of the Anderson acceleration of the local/global iteration; 0 selects the plain iteration of Sorkine and Alexa. At most 32.</summary>
             public int AccelerationDepth = 5;
             /// <summary>
-            /// Opt-in (#2655; 0 = off, the default, and then the iteration is bit for bit the one without this option): history length of a preconditioned L-BFGS step on the ARAP
+            /// Opt-in (0 = off, the default, and then the iteration is bit for bit the one without this option): history length of a preconditioned L-BFGS step on the ARAP
             /// energy E(p) = min over the rotations of E(p, R), whose gradient is -4 L f with f = G(p) - p the fixed-point residual and L the (factored) Laplacian of the global step;
             /// the initial inverse Hessian is L^-1, so a step without history is the plain local/global step. When above 0 it replaces the Anderson acceleration (<see cref="AccelerationDepth"/>
             /// is ignored). A candidate that does not lower the energy is retried with halved steps (<see cref="QuasiNewtonHalvings"/>), then the history is cleared and the plain step is
@@ -64,7 +64,7 @@ namespace g3
             /// Iteration limit of each trial solve of <see cref="BacktrackToClean"/> (checked only when <see cref="BacktrackToClean"/> is set): 0 uses
             /// <see cref="MaxIterations"/> (default, the behaviour before this option), a positive value sets the iteration limit of each trial to that many, replacing <see cref="MaxIterations"/> for the trials in either direction (a value above <see cref="MaxIterations"/> gives the trials a larger budget than the first solve). A trial only has
             /// to give a mesh the exact check accepts, so a lower limit keeps the guarantee (every returned mesh is checked) and cuts the cost: on real data
-            /// (Thingi10K, #2708) 20 iterations cost a median 3.5x a plain 50-iteration solve instead of 7.0x, with 97.8 % of the intersecting motions still
+            /// (Thingi10K) 20 iterations cost a median 3.5x a plain 50-iteration solve instead of 7.0x, with 97.8 % of the intersecting motions still
             /// clean at a fraction above 0. The accepted trial is then less converged than a full solve at the same fraction, and its <see cref="ResultInfo.Status"/>
             /// is <c>MaxIterations</c> unless it converged earlier. On the same data the converged pose at the returned fraction is itself clean in 63.7 % of the cases with 20
             /// iterations and 79.5 % with 50 (the former default of <see cref="MaxIterations"/>, measured before the default became 200 with the energy stop), so the returned pose is certified clean but is not always the ARAP result at that fraction; the lower the limit the more so. The first solve (the requested motion) always uses <see cref="MaxIterations"/>.

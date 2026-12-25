@@ -231,7 +231,7 @@ namespace g3
         int last = 0;
         /// <summary> point locations that fell back to the linear search (for tests: the walk should find almost all) </summary>
         internal int LinearSearches;
-        /// <summary> edge flips (Lawson, constraint insertion, MakeDelaunay) since Reset (for tests and benchmarks: quadratic in the point count for a monotone insertion order of nearly collinear points, #2451) </summary>
+        /// <summary> edge flips (Lawson, constraint insertion, MakeDelaunay) since Reset (for tests and benchmarks: quadratic in the point count for a monotone insertion order of nearly collinear points) </summary>
         internal int Flips;
         readonly int[] o = new int[3];
         uint rng = 0x9E3779B9;

@@ -173,15 +173,6 @@ namespace g3
             }
         }
 
-        // currently unused
-        void GridToPos(int x, int y, int z, ref Vector3d p) {
-            p.x = Bounds.Min.x + CubeSize * x;
-            p.y = Bounds.Min.y + CubeSize * y;
-            p.z = Bounds.Min.z + CubeSize * z;
-        }
-
-
-
         /// <summary>
         /// compute 3D corner-positions and field values for cell at index
         /// </summary>

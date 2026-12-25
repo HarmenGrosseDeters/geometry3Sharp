@@ -5,7 +5,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// The ray tree of MeshRepairOrientation.ComputeStatistics for meshes with long oblique triangles (#2359, #2431): the nearest triangle hit
+    /// The ray tree of MeshRepairOrientation.ComputeStatistics for meshes with long oblique triangles: the nearest triangle hit
     /// by a ray (the triangle with the smallest computed ray parameter, ties to the lowest position: the answer of a loop over all triangles, and
     /// of DMeshAABBTree3.FindNearestHitTriangle), with long triangles whose axis-aligned box is much larger than the triangle held as several boxes (early split clipping,
     /// Ernst and Greiner 2007: each piece is the box of the part of the triangle in one slab of its longest box axis). A ray that crosses

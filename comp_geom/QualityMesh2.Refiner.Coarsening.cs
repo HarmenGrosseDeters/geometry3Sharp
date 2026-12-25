@@ -17,7 +17,7 @@ namespace g3
         {
             static int Prev(int e) => e % 3 == 0 ? e + 2 : e - 1;
 
-            /// <summary> a coarsening round is idle when it removes fewer than ceil(steiner / this) live Steiner vertices (#1990) </summary>
+            /// <summary> a coarsening round is idle when it removes fewer than ceil(steiner / this) live Steiner vertices </summary>
             internal const int IdleRemovalRatio = 1000;
 
             /// <summary> tests only (per thread): the coarsening rounds the last run started (0 when it did not coarsen) </summary>

@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// PolyhedralGeodesicDistance at WindowLimit (#1966, GEODESICS.md A.11): the run keeps the distances that are final, NaN elsewhere.
+    /// PolyhedralGeodesicDistance at WindowLimit (#1966, GEODESICS_PROOFS.md A.11): the run keeps the distances that are final, NaN elsewhere.
     /// A kept value has the two-sided guarantee of an Ok run; on the tested families it is the complete run's value bit for bit.
     /// Only the public API here, except ChordRule = false in the minimal inputs of the keep test's terms, which the chord rule (#2208) would
     /// otherwise keep at their (right) straight distance.
@@ -125,7 +125,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the default budget (#2208's census: 94 % of the real-data runs that ended in WindowLimit at the former 64 windows per vertex end Ok at 4x):
-        // the saddle 101 x 101 needs more than 64 per vertex (GEODESICS.md A.7 note 6) and finishes at the default; a budget of 64 per vertex still ends in WindowLimit
+        // the saddle 101 x 101 needs more than 64 per vertex (GEODESICS_PROOFS.md A.7 note 6) and finishes at the default; a budget of 64 per vertex still ends in WindowLimit
         [Fact]
         public void DefaultBudget_Is256PerVertex_AndSolvesTheSaddleThatNeeds64Plus()
         {

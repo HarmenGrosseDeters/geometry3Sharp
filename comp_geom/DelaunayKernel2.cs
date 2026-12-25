@@ -1137,8 +1137,6 @@ namespace g3
             }
         }
 
-        Vector2d P(int v) => Pts[v];
-
         static int Find(int[] parent, int x)
         {
             while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }

@@ -152,6 +152,8 @@ namespace g3
                 int copyLen = Math.Min(n, LocalizedSelfIntersectionVertices.Length);
                 if (copyLen > 0)
                     Array.Copy(LocalizedSelfIntersectionVertices, localSiVerts, copyLen);
+                // the collapses that were left out are done again beside the marked region: a crossing can come back there too
+                if (replayRest != null) for (int v = 0; v < n && v < replayRest.Length; ++v) localSiVerts[v] |= replayRest[v];
             }
             if (LocalizedDeviationVertices != null) {
                 int n = mesh.MaxVertexID;

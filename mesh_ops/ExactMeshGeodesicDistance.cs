@@ -8,7 +8,7 @@ namespace g3
     /// <summary>
     /// Certified enclosure [Lower, Upper] of the polyhedral geodesic distance from source vertices, per vertex: the
     /// shortest path along the piecewise flat surface of the mesh lies, for every vertex, between Lower and Upper. A test
-    /// oracle (docs/design/GEODESICS.md, option A; owner and coordinator 2026-11-13: internal, for meshes up to about
+    /// oracle (docs/design/GEODESICS_PROOFS.md; owner and coordinator 2026-11-13: internal, for meshes up to about
     /// 10^4 vertices, serial). Window propagation after Mitchell, Mount and Papadimitriou 1987 and Surazhsky et al. 2005,
     /// in outward-rounded interval arithmetic (ExactInterval); the claims are A1-A7 of the design note, Appendix A:
     ///  - every window keeps an outer interval (the lower side) and an inner interval (the upper side, realised by a real
@@ -21,7 +21,7 @@ namespace g3
     ///    S1); an exactly flat interior vertex (angle sum exactly 2 pi, an exact test without tolerance) emits nothing: a
     ///    shortest path through it is straight and the ordinary windows carry the straight continuation (A7', Appendix A.6;
     ///    the continuation windows of A7 would duplicate them).
-    /// Reach (measured, net10 Release, benchmarks/GeodesicOracleBenchmark, docs/design/GEODESICS.md 6d): terrains of 41 x 41
+    /// Reach (measured, net10 Release, benchmarks/GeodesicOracleBenchmark, docs/design/GEODESICS_NOTES.md): terrains of 41 x 41
     /// vertices in about 0.46 s and of 101 x 101 in about 3.0 s; plane 101 x 101 in 4.5 s while the aligned ridge 101 x 101
     /// reaches the 300k window limit in 5.2 s since A7'; a saddle of 101 x 101 (no flat vertices) reaches the 300k window limit in about 10.6 s (down from 26 s).
     /// Width (measured, #1058): (Upper - Lower) / Lower is at most about 2e-8 on planes, on domes and saddles from exactly

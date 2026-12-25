@@ -725,7 +725,7 @@ namespace g3
 
         /// <summary>
         /// Theorem E1: Exact expected O(n log n) sufficient planar-embedding certificate for a set of
-        /// triangles on plane planeRef (docs/design/COPLANAR_REGION_CLIPPING.md, #1630).
+        /// triangles on plane planeRef (docs/design/COPLANAR_REGION_CLIPPING.md).
         /// Checks conditions (0)-(4):
         ///   (0) No welded edge key shared by >= 3 triangles; 2-triangle edges have strictly opposite sides.
         ///   (1)-(2) Every vertex has pairwise-disjoint sorted open wedges (and no collinear ray overlap),

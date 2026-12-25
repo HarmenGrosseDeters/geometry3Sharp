@@ -169,9 +169,12 @@ namespace g3
                 Blocks[i] = null;
 
             // resize to right number of segments
-            if ( nNumSegs >= Blocks.Count )
-                Blocks.Capacity = nNumSegs;
-            else
+            // (the list of segments at least doubles: insertAt past the end resizes at every new segment, and a list copied each
+            // time makes filling a large vector quadratic)
+            if ( nNumSegs >= Blocks.Count ) {
+                if ( nNumSegs > Blocks.Capacity )
+                    Blocks.Capacity = Math.Max(nNumSegs, 2 * Blocks.Capacity);
+            } else
                 Blocks.RemoveRange(nNumSegs, Blocks.Count - nNumSegs);
 
             // allocate new segments

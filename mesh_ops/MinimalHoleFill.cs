@@ -530,22 +530,6 @@ namespace gs
 
 
 
-        double area_metric(int eid)
-        {
-            Index3i ta, tb, ota, otb;
-            MeshUtil.GetEdgeFlipTris(fillmesh, eid, out ta, out tb, out ota, out otb);
-            double area_a = get_tri_area(fillmesh, ref ta);
-            double area_b = get_tri_area(fillmesh, ref tb);
-            double area_c = get_tri_area(fillmesh, ref ota);
-            double area_d = get_tri_area(fillmesh, ref otb);
-            double avg_ab = (area_a + area_b) * 0.5;
-            double avg_cd = (area_c + area_d) * 0.5;
-            double metric_ab = Math.Abs(area_a - avg_ab) + Math.Abs(area_b - avg_ab);
-            double metric_cd = Math.Abs(area_c - avg_cd) + Math.Abs(area_d - avg_cd);
-            return metric_cd / metric_ab;
-        }
-
-
         double aspect_metric(int eid)
         {
             Index3i ta, tb, ota, otb;
@@ -604,10 +588,6 @@ namespace gs
 
 
 
-        Vector3d get_tri_normal(DMesh3 mesh, Index3i tri)
-        {
-            return MathUtil.Normal(mesh.GetVertex(tri.a), mesh.GetVertex(tri.b), mesh.GetVertex(tri.c));
-        }
         double get_tri_area(DMesh3 mesh, ref Index3i tri)
         {
             return MathUtil.Area(mesh.GetVertex(tri.a), mesh.GetVertex(tri.b), mesh.GetVertex(tri.c));

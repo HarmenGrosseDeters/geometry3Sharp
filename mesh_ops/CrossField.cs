@@ -106,7 +106,7 @@ namespace gs
         public uint Seed = 0;
 
         // ------------------------------------------------------------------ results
-        /// <summary> the status of the last Compute(); NotComputed before the first (it started as Success, so an uncomputed field looked usable, #1786) </summary>
+        /// <summary> the status of the last Compute(); NotComputed before the first (it started as Success, so an uncomputed field looked usable) </summary>
         public CrossFieldStatus Status = CrossFieldStatus.NotComputed;
         public string Error;
         /// <summary> iterations run; Converged: the last change was below Tolerance (a field that did not converge is still returned) </summary>

@@ -105,10 +105,10 @@ namespace geometry3Sharp.Tests
 
         // flat planes far from the origin (|t| / scale 2300 and 3700, ring 1e-2): input rounding leaves origins about 1e-13 off grid lines,
         // whose openings, charged 2 errU, grew xi to the size of the mesh with a sound rule 4 (> 2000 and 780 windows per vertex); the charge of
-        // the opening (GEODESICS.md A.7 (e)) keeps them at 15.6 and 18.0, below master's 21.7 and 27.2
+        // the opening (GEODESICS_PROOFS.md A.7 (e)) keeps them at 15.6 and 18.0, below master's 21.7 and 27.2
         [Theory]
         //
-        // These are also the planes on which rule 4' (GEODESICS.md A.7) collapses windows: their origins lie within xi, but beyond the
+        // These are also the planes on which rule 4' (GEODESICS_PROOFS.md A.7) collapses windows: their origins lie within xi, but beyond the
         // position error, of an edge's line, next to a pseudo-source q that the window reaches. The window and merge counts are pinned, with
         // MaxDistance infinite (4' allowed: 6318 / 1009 and 6778 / 798) and finite but above every distance (4' not allowed, the same distances:
         // 6248 / 1000 and 6581 / 771), so that a change of any of 4''s conditions shows in the counts (the mutants of these conditions
