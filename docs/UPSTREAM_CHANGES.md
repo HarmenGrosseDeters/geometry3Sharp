@@ -634,3 +634,6 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
 
+- `TubeGenerator` ring direction (#3930, upstream bug #176): the difference of the two neighbors leaned towards the longer segment and flattened the tube at corners; a ring is now halfway between its two segments. Paths with equal segments and straight paths give the same result; bent paths with unequal segments change.
+- `TubeGenerator` with a clockwise profile (#3930): the tube was inside out; triangles now face outward for either direction of the profile. A caller who set `Clockwise = true` to make up for it has to remove that.
+- `TubeGenerator` (#3930): repeated path points are passed over (a repeated end point gave a slanted end), and the profile no longer grows on long curved paths.

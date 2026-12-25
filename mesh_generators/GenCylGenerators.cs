@@ -8,6 +8,9 @@ namespace g3
     /// <summary>
     /// Sweep a 2D Profile Polygon along a 3D Path.
     /// Supports closed and open paths, and capping open paths.
+    /// The ring at a path point is halfway between the two segments that meet there (without widening at corners),
+    /// and repeated points are passed over. Triangles face outward for either direction of the profile
+    /// (Clockwise = true turns them inward).
     /// However caps are triangulated using a fan around a center vertex (which you
     /// can set using CapCenter). If Polygon is non-convex, this will have foldovers.
     /// In that case, you have to triangulate and append it yourself.
@@ -96,10 +99,13 @@ namespace g3
             int nCapTris = (Capped && ClosedLoop == false) ? 2 * Slices : 0;
             triangles = new IndexArray3i(nSpanTris + nCapTris);
 
+            // a clockwise profile would give a tube that is inside out
+            bool flip = Clockwise ^ Polygon.IsClockwise;
+
             Frame3f fCur = new Frame3f(Frame);
-            Vector3d dv = CurveUtils.GetTangent(Vertices, 0, ClosedLoop);
+            Vector3d dv = path_direction(0);
             fCur.Origin = (Vector3f)Vertices[0];
-            fCur.AlignAxis(2, (Vector3f)dv);
+            align_to(ref fCur, dv);
             Frame3f fStart = new Frame3f(fCur);
 
             // On a closed loop the propagated frame does not in general come back to fStart, it is
@@ -109,7 +115,7 @@ namespace g3
             if (ClosedLoop) {
                 Frame3f fLoop = new Frame3f(fStart);
                 for (int ri = 1; ri <= NV; ++ri)
-                    fLoop.AlignAxis(2, (Vector3f)CurveUtils.GetTangent(Vertices, ri % NV, ClosedLoop));
+                    align_to(ref fLoop, path_direction(ri % NV));
                 seam_twist = MathUtil.PlaneAngleSignedD(fLoop.X, fStart.X, fStart.Z);
             }
 
@@ -122,9 +128,9 @@ namespace g3
                 int vi = ri % NV;
 
                 // propagate frame
-                Vector3d tangent = CurveUtils.GetTangent(Vertices, vi, ClosedLoop);
+                Vector3d tangent = path_direction(vi);
                 fCur.Origin = (Vector3f)Vertices[vi];
-                fCur.AlignAxis(2, (Vector3f)tangent);
+                align_to(ref fCur, tangent);
                 Frame3f fRing = (seam_twist != 0) ? fCur.Rotated(seam_twist * (float)ri / (float)NV, 2) : fCur;
 
                 // generate vertices
@@ -160,13 +166,13 @@ namespace g3
                 if (ClosedLoop && ri == nStop - 1 && NoSharedVertices == false)
                     r1 = 0;
                 for (int k = 0; k < nRingSize - 1; ++k) {
-                    triangles.Set(ti++, r0 + k, r0 + k + 1, r1 + k + 1, Clockwise);
-                    triangles.Set(ti++, r0 + k, r1 + k + 1, r1 + k, Clockwise);
+                    triangles.Set(ti++, r0 + k, r0 + k + 1, r1 + k + 1, flip);
+                    triangles.Set(ti++, r0 + k, r1 + k + 1, r1 + k, flip);
                 }
                 if (NoSharedVertices == false) {      // last quad if we aren't sharing vertices
                     int M = nRingSize-1;
-                    triangles.Set(ti++, r0 + M, r0, r1, Clockwise);
-                    triangles.Set(ti++, r0 + M, r1, r1 + M, Clockwise);
+                    triangles.Set(ti++, r0 + M, r0, r1, flip);
+                    triangles.Set(ti++, r0 + M, r1, r1 + M, flip);
                 }
             }
 
@@ -196,7 +202,7 @@ namespace g3
                         uv[nStartB + k] = (Vector2f)vuv;
                         normals[nStartB + k] = normals[nBottomC];
                     }
-                    append_disc(Slices, nBottomC, nStartB, true, Clockwise, ref ti);
+                    append_disc(Slices, nBottomC, nStartB, true, flip, ref ti);
 
                     // duplicate second loop and make fan
                     int nExistingT = nRingSize * (nRings - 1);
@@ -206,15 +212,57 @@ namespace g3
                         uv[nStartT + k] = uv[nStartB + k];
                         normals[nStartT + k] = normals[nTopC];
                     }
-                    append_disc(Slices, nTopC, nStartT, true, !Clockwise, ref ti);
+                    append_disc(Slices, nTopC, nStartT, true, !flip, ref ti);
 
                 } else {
-                    append_disc(Slices, nBottomC, 0, true, Clockwise, ref ti);
-                    append_disc(Slices, nTopC, nRingSize * (nRings-1), true, !Clockwise, ref ti);
+                    append_disc(Slices, nBottomC, 0, true, flip, ref ti);
+                    append_disc(Slices, nTopC, nRingSize * (nRings-1), true, !flip, ref ti);
                 }
             }
 
             return this;
+        }
+
+
+        // The direction of the path at vertex i: halfway between the segments that meet there, whatever their
+        // lengths (a difference of the neighbors leans towards the longer segment and flattens the tube at corners).
+        Vector3d path_direction(int i)
+        {
+            Vector3d incoming = direction_to_distinct(i, -1), outgoing = direction_to_distinct(i, 1);
+            incoming = -incoming;
+            Vector3d sum = incoming + outgoing;
+            if (sum.Length < 1e-6)      // the path turns back on itself (or all points are equal)
+                return outgoing;
+            Vector3d halfway = sum.Normalized;
+            // equal segments and straight paths: the difference of the neighbors is the same direction
+            Vector3d chord = CurveUtils.GetTangent(Vertices, i, ClosedLoop);
+            return (halfway.Dot(chord) > 1 - 1e-12) ? chord : halfway;
+        }
+
+        // unit direction from vertex i to the next point before (step -1) or after (step 1) it that differs from
+        // it, or zero if there is none
+        Vector3d direction_to_distinct(int i, int step)
+        {
+            int NV = Vertices.Count;
+            for (int k = 1; k < NV; ++k) {
+                int j = i + k * step;
+                if (ClosedLoop)
+                    j = (j % NV + NV) % NV;
+                else if (j < 0 || j >= NV)
+                    break;
+                Vector3d d = (Vertices[j] - Vertices[i]).Normalized;
+                if (d != Vector3d.Zero)
+                    return d;
+            }
+            return Vector3d.Zero;
+        }
+
+        // the frame is carried along the path in float: without normalizing, the profile grows on long curved paths
+        static void align_to(ref Frame3f f, Vector3d direction)
+        {
+            f.AlignAxis(2, (Vector3f)direction);
+            if (Math.Abs(f.Rotation.LengthSquared - 1) > 1e-5f)
+                f.Rotation = f.Rotation.Normalized;
         }
     }
 }
