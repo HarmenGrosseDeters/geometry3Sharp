@@ -321,12 +321,20 @@ def extract_leaf_calls_from_csg(csg_text: str):
                 return found
         return None
 
+    def to_source(node):
+        mod, name, args_src, is_block, children = node
+        body = "{ " + " ".join(to_source(c) for c in children) + " }" if is_block else ";"
+        return f"{mod or ''}{name}{args_src}{body}"
+
     leaves = []
     unsupported = []
 
     def walk(node, in_2d: bool):
         mod, name, args_src, is_block, children = node
         if mod in ("*", "%"):
+            return
+        if not in_2d and name in ("linear_extrude", "rotate_extrude") and os.environ.get("G3_EXTRUDE_AS_LEAF") == "1":
+            leaves.append((name, to_source(node)))
             return
         if is_block:
             allowed = SUPPORTED_2D_CONTAINERS if in_2d else SUPPORTED_CONTAINERS

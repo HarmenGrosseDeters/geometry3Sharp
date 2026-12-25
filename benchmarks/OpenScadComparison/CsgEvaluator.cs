@@ -74,6 +74,7 @@ namespace OpenScadComparison
         };
 
         public string LeafDirectory;
+        static readonly bool ExtrudeAsLeaf = System.Environment.GetEnvironmentVariable("G3_EXTRUDE_AS_LEAF") == "1";
         public string BaseDirectory;
         public int DefaultFn = DefaultSlices;
         public bool SafeRounding = true;
@@ -199,6 +200,9 @@ namespace OpenScadComparison
             if (SupportedLeaves.Contains(node.Name) && !node.IsBlock)
                 return;
 
+            if (ExtrudeAsLeaf && (node.Name == "linear_extrude" || node.Name == "rotate_extrude"))
+                return;
+
             if (node.Name == "linear_extrude" || node.Name == "rotate_extrude") {
                 var eval2d = new Csg2dEvaluator {
                     DefaultFn = DefaultFn,
@@ -225,6 +229,10 @@ namespace OpenScadComparison
         {
             if (node.Modifier == CsgModifier.Disable || node.Modifier == CsgModifier.Background)
                 return;
+            if (ExtrudeAsLeaf && (node.Name == "linear_extrude" || node.Name == "rotate_extrude")) {
+                leafIds[node] = nextId++;
+                return;
+            }
             if (node.Name == "linear_extrude" || node.Name == "rotate_extrude")
                 return; // 2D subtrees are evaluated directly through Csg2dEvaluator without 3D leaf meshes.
             if (SupportedLeaves.Contains(node.Name) && !node.IsBlock) {
@@ -265,10 +273,10 @@ namespace OpenScadComparison
                     return EvalMinkowski(node.Children, xform);
 
                 case "linear_extrude":
-                    return EvalLinearExtrude(node, xform);
+                    return ExtrudeAsLeaf ? EvalLeaf(node, xform) : EvalLinearExtrude(node, xform);
 
                 case "rotate_extrude":
-                    return EvalRotateExtrude(node, xform);
+                    return ExtrudeAsLeaf ? EvalLeaf(node, xform) : EvalRotateExtrude(node, xform);
 
                 case "multmatrix": {
                     CsgValue mVal = node.GetArg("m", 0);

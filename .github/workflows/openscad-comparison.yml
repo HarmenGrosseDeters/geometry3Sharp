@@ -138,6 +138,7 @@ jobs:
           FN: ${{ inputs.fn }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
           SKIP_CGAL: ${{ inputs.skip_cgal }}
+          G3_EXTRUDE_AS_LEAF: '1'
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
