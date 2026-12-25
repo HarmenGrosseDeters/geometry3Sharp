@@ -29,7 +29,13 @@ namespace g3
         /// <summary>
         /// Experimental: the sweep stopped early because <see cref="MeshSweepCollision.CancelF"/> returned true; nothing is proven
         /// </summary>
-        Cancelled
+        Cancelled,
+        /// <summary>
+        /// Experimental, only with <see cref="MeshSweepCollision.AllowTerminalContact"/>: the first contact is exactly at
+        /// t = 1. Nothing touches in [0, 1) and nothing overlaps at t = 0; <see cref="MeshSweepCollision.Contacts"/> holds
+        /// the pairs that touch at t = 1
+        /// </summary>
+        TerminalContactOnly
     }
 
     /// <summary> The kind of a primitive pair of a sweep </summary>
@@ -153,6 +159,16 @@ namespace g3
         /// Default false: existing conservative behaviour is bit-for-bit unchanged.
         /// </summary>
         public bool ExactCertification = false;
+        /// <summary>
+        /// Experimental: tell apart a sweep whose only contact is at its very end (a part seated flush against its mate)
+        /// from a collision on the way: <see cref="Status"/> is then <see cref="MeshSweepStatus.TerminalContactOnly"/>.
+        /// Requires <see cref="ExactCertification"/> (so Options.MinSeparation == 0) and Options.TimeLimit == 1, else
+        /// <see cref="MeshSweepStatus.InvalidInput"/>. With <see cref="SolidParts"/> (two closed meshes) it also proves that
+        /// the solids do not overlap at any time of the step, t = 1 included; without it the statement is about the surfaces
+        /// only, as for NoCollision. The motion is the straight line between the stored start and end positions, so an end
+        /// position that is rounded can put a flush face slightly before or after t = 1. Default false
+        /// </summary>
+        public bool AllowTerminalContact = false;
         /// <summary>
         /// Experimental: optional cancellation callback polled during preparation and collision search.
         /// When it returns true, <see cref="Compute"/> stops early and returns <see cref="MeshSweepStatus.Cancelled"/>
@@ -341,6 +357,8 @@ namespace g3
                 return fail_invalid("ExactCertification requires Options.MinSeparation == 0");
             if (SolidParts && self)
                 return fail_invalid("SolidParts is not supported for self sweeps");
+            if (AllowTerminalContact && (ExactCertification == false || Options.TimeLimit != 1.0))
+                return fail_invalid("AllowTerminalContact requires ExactCertification and Options.TimeLimit == 1");
             if (is_cancelled())
                 return finish_cancelled();
             AxisAlignedBox3d boundsA, boundsB;
@@ -403,6 +421,9 @@ namespace g3
                     return finish_cancelled();
                 add_start_contacts(inside);
             }
+            // (the earliest exact time over all pairs, the start's overlaps and the contained parts at time 0 included)
+            if (AllowTerminalContact && Status == MeshSweepStatus.Collision && ExactEarliestTimeOfImpact.CompareTo(ExactCcdTime.One) == 0)
+                Status = MeshSweepStatus.TerminalContactOnly;
             return Status;
         }
 
