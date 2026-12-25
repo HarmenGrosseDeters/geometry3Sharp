@@ -43,7 +43,7 @@ namespace g3
         {
             get { return a * a + b * b + c * c; }
         }
-        /// <summary> the length, rounded down (from about 9e7 on, where the squared length passes 2^53, it can be one more) </summary>
+        /// <summary> the length, rounded down (above 2^26, about 6.7e7, it can be one more) </summary>
         public int Length
         {
             get { return MathUtil.ToIntSaturating(Math.Sqrt((double)a * a + (double)b * b + (double)c * c)); }
@@ -197,7 +197,7 @@ namespace g3
         {
             get { return a * a + b * b; }
         }
-        /// <summary> the length, rounded down (from about 9e7 on, where the squared length passes 2^53, it can be one more) </summary>
+        /// <summary> the length, rounded down (above 2^26, about 6.7e7, it can be one more) </summary>
         public int Length
         {
             get { return MathUtil.ToIntSaturating(Math.Sqrt((double)a * a + (double)b * b)); }
@@ -346,7 +346,7 @@ namespace g3
         {
             get { return a * a + b * b + c * c + d*d; }
         }
-        /// <summary> the length, rounded down (from about 9e7 on, where the squared length passes 2^53, it can be one more) </summary>
+        /// <summary> the length, rounded down (above 2^26, about 6.7e7, it can be one more) </summary>
         public int Length
         {
             get { return MathUtil.ToIntSaturating(Math.Sqrt((double)a * a + (double)b * b + (double)c * c + (double)d * d)); }

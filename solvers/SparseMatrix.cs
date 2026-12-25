@@ -216,7 +216,7 @@ namespace g3
         }
 
 
-        /// <summary> true if the matrices have the same size and no entry differs by more than eps (an entry that is not stored is 0) </summary>
+        /// <summary> true if the matrices have the same size and no entry differs by more than eps (an entry that is not stored is 0; a NaN is not noticed) </summary>
         public bool EpsilonEqual(SymmetricSparseMatrix B, double eps = MathUtil.Epsilon)
         {
             if (B.N != N)
