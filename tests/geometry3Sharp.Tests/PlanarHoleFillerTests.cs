@@ -278,6 +278,24 @@ namespace geometry3Sharp.Tests
             Assert.False(filler.Fill());
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void Fill_RimTriangleTurnedOverInOneOfTwoHoles_ReturnsFalse(int turned)
+        {
+            // both orders: the answer of one fill must not replace that of the other
+            DMesh3 mesh = OpenBox(new Vector3d(4, 4, 4)), second = OpenBox(new Vector3d(4, 4, 4));
+            MeshTransforms.Translate(second, new Vector3d(10, 0, 0));
+            MeshEditor.Append(mesh, second);
+            List<EdgeLoop> loops = new MeshBoundaryLoops(mesh).Loops;
+            Assert.Equal(2, loops.Count);
+            mesh.ReverseTriOrientation(mesh.GetEdgeT(loops[turned].Edges[0]).a);
+            var filler = new PlanarHoleFiller(mesh);
+            filler.AddFillLoops(loops);
+            filler.SetPlane(new Vector3d(0, 0, 4), Vector3d.AxisZ);
+            Assert.False(filler.Fill());
+        }
+
         [Fact]
         public void Fill_HoleLoopRunsAgainstItsRim_ReturnsFalse()
         {
