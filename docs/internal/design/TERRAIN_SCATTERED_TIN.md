@@ -1,6 +1,6 @@
 # Scattered-point terrain TIN with guaranteed height error (`TerrainScatteredTIN`)
 
-Status: **implemented as `gs.TerrainScatteredTIN`** (`mesh_ops/TerrainScatteredTIN.cs`, issue #2973). Additive API only; existing terrain classes (`TerrainGreedyTIN`, `TerrainGridTin`, `TerrainDualContouring`) are unchanged.
+Status: **implemented as `gs.TerrainScatteredTIN`** (`mesh_ops/TerrainScatteredTIN.cs`, issues #2973 and #3844). Additive API only; existing terrain classes (`TerrainGreedyTIN`, `TerrainGridTin`, `TerrainDualContouring`) are unchanged.
 
 ## 1. Problem
 
@@ -46,7 +46,40 @@ bool ok = tin.Compute();
 
 Compiled example: [TerrainScatteredTINExample.cs](../../examples/TerrainScatteredTINExample.cs).
 
-## 5. Measured results
+## 5. Breaklines, outline and holes (#3844)
+
+`mesh_ops/TerrainScatteredTIN.Breaklines.cs` adds surveyed lines that become edges, a closed outline and closed holes. Without them the output is bit-identical to a run of the engine without this part. No step moves a line, a ring or a point: what does not fit is reported.
+
+**Construction**
+
+1. *Plan.* All line and ring segments (and the hull, when there are rings) go through `ConstrainedDelaunayMesh2` in a sorted order. It cuts crossings, T-junctions and overlaps. Its pieces are edges of one valid triangulation, so two of them share at most an end point. Four extra corners outside give a single straight line a triangulation too.
+2. *Heights.* A surveyed vertex keeps its height; several at one place give the middle. A crossing without a surveyed vertex gets the middle of the lowest and highest interpolated height. More than `MaxError` between any two of them ends the run with `ContradictingLines` and all such places. The comparison allows for the mesher's tolerance (2^-41 of the largest coordinate) on a sloping line.
+3. *Lines, then points.* The hull corners of points and lines and the line vertices seed the kernel. All pieces are recovered as fixed edges (`Refinement.FixSegment`) before any other point is inserted, then the refinement runs as without lines. A point exactly on a piece or at a line vertex is not inserted; if it is over the bound it is a conflict.
+4. *Rings last.* A ring vertex takes the height of the line or scan point it is on, else that of the surface of step 3. A border piece between two of them would be straight in space and leave the terrain, so it also gets vertices where it crosses edges of that surface: as few as keep it within `MaxError` of it (Douglas and Peucker by height, `BorderPoints`). Then the border of the domain becomes fixed edges, the triangles outside it get a tag (flips and splits hand it on), their points leave the lists, and the refinement continues inside.
+
+**Why no piece can cross another one.** Step 1 gives disjoint pieces, and later steps only add vertices and flip edges that are not fixed. A vertex exactly on a ring piece splits it without moving it. `FixSegment` walks with exact `Orient2d`, splits at a vertex exactly on the segment, and stops with a status at a fixed edge.
+
+Only the places where a border piece crosses an edge of the surface are rounded: they lie up to 4 units in the last place (2^-52 of the largest coordinate) off the piece. For pieces with a common end, places closer than 16 units to the other piece are left out (`Apart`), so two bent pieces can't meet. Pieces without a common end need 8 units between them. That is not guaranteed: the mesher keeps vertices 2048 units off segments, but a rounded crossing can come closer to a third piece (18 units were the closest in 100 million pairs of random plans, found by the exact review of PR 4036). If two pieces ever crossed, `FixSegment` would see it exactly and the run would end with a status, not with a wrong result.
+
+**A wall at the hull.** Scan points on one straight line are, after a turn of the grid, straight only up to rounding. The hull then passes some of them by, and the surface has a wall a few units thin between the hull and these points. No vertex fits behind it on a ring that crosses the hull there, so the jump would spread over the whole first border edge (up to 13 m on hills of 8 m). A ring vertex on the hull therefore takes the height 16 units straight inside the hull, if that differs by more than `MaxError` (`HeightsBehindHull`), and places of the piece inside the wall are left out (`LeaveWall`). The edge along the hull keeps the jump, as without rings.
+
+**The domain** is inside the hull, inside the outline and in no hole, each ring read by the even-odd rule. The parity comes from `SubsegmentSources`, the segments that were cut into a piece. The wider `Markers`, which also name segments within twice the tolerance, serve only for the heights.
+
+**Guaranteed:** every point in the domain is within `MaxError` or listed in `Conflicts` (decided exactly); every line is a chain of edges inside the domain; the border is within `MaxError` of the surface without rings wherever that surface bends (as far as `MaxVertices` let that one be refined). **Only reported:** whether the lines fit the points. `LineHeightGap` compares every line with the surface that the points give without lines (a second run), at its vertices and where it crosses an edge of that surface; both are linear between these places.
+
+**Checked by** `TerrainLineChecker` (tests), which decides in whole numbers without library code: no crossing or flipped triangle, the area of the domain, every line covered by listed pieces, every point within the bound or listed, and the reports. It finds each kind of planted error.
+
+**Limits**
+
+- A scan point exactly on a ring that has to become a vertex keeps its own height. The border can then be up to 3 `MaxError` off the surface without rings beside it.
+- Where a place next to a common end of two pieces is left out, the border can leave the surface on that stretch. At a tiny angle between the pieces this can be up to 1/128 of the shorter one.
+- If `MaxVertices` stops the surface before the rings are cut, the border follows that coarser surface.
+- Lines that contradict each other by more than `MaxError` at one place end the run. Lines derived from a scan often do so where they meet, so expect to clean them.
+- A line that contradicts the points beside it gives near-vertical triangles (`StepTriangles`); the bound still holds.
+- A line on a sharp crest differs from the surface without lines where no point lies near the crest. `LinesAgree` is then false although the line is right.
+- A point whose line was bent by a rounded crossing can lie beside the line by less than the tolerance; it is then inserted, not listed as a conflict.
+
+## 6. Measured results
 
 See [benchmarks/TerrainScatteredTinBench/README.md](../../../benchmarks/TerrainScatteredTinBench/README.md) for the full tables generated by `dotnet run --project benchmarks/TerrainScatteredTinBench -c Release`.
 
@@ -75,10 +108,10 @@ See [benchmarks/TerrainScatteredTinBench/README.md](../../../benchmarks/TerrainS
 
 All results are verified by an independent exact `Orient2d` point-in-triangle + `BigInteger` plane-normal height-error oracle (zero shared code with `TerrainScatteredTIN`). Note that `miss` counts points outside the mesh footprint and excludes them from `p99`/`max`/`rmse`.
 
-## 6. Known limitations and weakest points
+## 7. Known limitations and weakest points
 
 - **Duplicate `(x, y)` heights:** exact duplicates with different heights cannot both be interpolated by a single-valued height field. They occur even in mm-precision classified ground returns (`627` dups, up to `1.13 m` on `12TVK0085`). Always check `RawMaxErrorMet` and `RawAchievedError` if the raw-point bound matters.
 - **Point-wise noise sensitivity:** an exact `L_inf` guarantee inserts every outlier/spike whose error exceeds `MaxError`. On unfiltered scans or when `MaxError` is below noise, vertex counts approach `n` and accuracy against the true surface gets worse (`0.2 → true p99 0.525 m` vs `0.4 → 0.476 m` on the 500 m pit). Set `MaxVertices` or filter ground returns first.
 - **Real-data diversity:** all three real tiles measured locally come from one USGS 3DEP project (`UT_Central_QL2_2018_LAS_2019`); NRW `3dm_l_las` tiles remain unmeasured here because `opengeodata.nrw.de` is unreachable from this VM. Broader city/farmland/forest USGS tiles were measured in the PR #3800 re-review.
 - **Convex-hull coverage:** concave tile outlines and interior data gaps (buildings, water) are spanned by triangles rather than left open and reported (unlike `TerrainDualContouring`'s `GapCells` / `GapArea`).
-- **No breakline constraints or vertex-removal decimation in v1.**
+- **No vertex-removal decimation.**
