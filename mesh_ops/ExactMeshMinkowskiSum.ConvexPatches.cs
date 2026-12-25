@@ -27,6 +27,7 @@ namespace g3
             if (JoinConvexPatches == false || SafeRounding == false) return ok;
             var sw = Stopwatch.StartNew();
             var other = new ExactMeshMinkowskiSum(MeshA, MeshB) {
+                ReadOneSide = false,       // (they are read already)
                 JoinConvexPatches = false, TreeGroupSize = Math.Max(TreeGroupSize, SinglePatchGroupSize), SafeRounding = SafeRounding, StrictRounding = StrictRounding,
                 RoundingMaxDisplacement = RoundingMaxDisplacement, UnionMode = UnionMode, SingleArrangementPatchLimit = SingleArrangementPatchLimit,
                 MaxConvexPointPairs = MaxConvexPointPairs, MaxPatchHulls = MaxPatchHulls, MaxArrangementPieces = MaxArrangementPieces, Cancellation = Cancellation

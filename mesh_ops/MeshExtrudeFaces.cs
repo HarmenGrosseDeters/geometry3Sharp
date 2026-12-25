@@ -80,6 +80,7 @@ namespace g3
             MeshEditor editor = new MeshEditor(Mesh);
 
             bool bOK = editor.SeparateTriangles(Triangles, true, out EdgePairs);
+            separate_point_contacts();
 
             MeshNormals normals = null;
             bool bHaveNormals = Mesh.HasVertexNormals;
@@ -106,6 +107,35 @@ namespace g3
             JoinTriangles = editor.StitchUnorderedEdges(EdgePairs, JoinGroupID, false, out JoinIncomplete);
 
             return JoinTriangles != null && JoinIncomplete == false;
+        }
+
+
+        // A vertex that the region shares with other triangles only at that point lies on no edge between them, so the
+        // separation above left it shared: give the region its own copy, or moving it would drag the neighbors along.
+        void separate_point_contacts()
+        {
+            var region = new HashSet<int>(Triangles);
+            var copies = new Dictionary<int, int>();
+            var shared = new Dictionary<int, bool>();
+            foreach (int tid in region) {
+                Index3i tv = Mesh.GetTriangle(tid);
+                Index3i tv_new = tv;
+                for (int j = 0; j < 3; ++j) {
+                    int vid = tv[j];
+                    if (shared.TryGetValue(vid, out bool outside) == false) {
+                        foreach (int t in Mesh.VtxTrianglesItr(vid))
+                            outside = outside || region.Contains(t) == false;
+                        shared[vid] = outside;
+                    }
+                    if (outside == false)
+                        continue;
+                    if (copies.TryGetValue(vid, out int copy) == false)
+                        copies[vid] = copy = Mesh.AppendVertex(Mesh, vid);
+                    tv_new[j] = copy;
+                }
+                if (tv_new != tv)
+                    Mesh.SetTriangle(tid, tv_new);
+            }
         }
 
 

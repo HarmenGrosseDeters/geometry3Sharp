@@ -208,6 +208,36 @@ g3cli terrain_basins terrain.ply --up-axis z --level 10.5 --closed-only --max-ba
 
 ---
 
+## `contours` & `profile`
+
+### `contours` (`TerrainContours`)
+
+Extracts unsmoothed elevation contour lines from a terrain TIN (`gs.TerrainContours`, experimental) with higher ground on the left, writing RFC 7946 GeoJSON `LineString` features (`properties: { "level", "closed" }`) to `output` and/or inline as `result_geojson`.
+
+```bash
+g3cli contours terrain.ply contours.geojson --interval 2 --base 0 --up-axis z
+g3cli contours terrain.ply --levels "100,105,110" --return-geojson
+```
+
+- **Flags:** `input`, optional `output` (GeoJSON path), `--interval` (default `1.0`, finite `> 0`), `--base` (default `0.0`), `--levels` (comma-separated explicit levels, overriding `--interval`/`--base`), `--max-levels` (default `10000`, `>= 1`), `--up-axis` (`z` default, `y`, `x`), `--return-geojson`.
+- **JSON fields:** `input`, `up_axis`, `level_count`, `line_count`, `open_count`, `closed_count`, `point_count`, optional `output`, optional `result_geojson`, `warnings`.
+- **Errors:** `invalid_arguments` on bad interval/levels/max_levels, `empty_mesh` on empty input, `cancelled`, or `operation_failed` with `contours_status` (`non_finite_coordinate`, `not_height_field`).
+
+### `profile` (`TerrainProfile`)
+
+Extracts the exact piecewise-linear height profile of a terrain TIN along a plan-view polyline (`gs.TerrainProfile`, experimental). Emits a sample at every path vertex and triangle-edge crossing, two samples at one station on a vertical wall, and explicit station `gaps` outside the terrain or over holes.
+
+```bash
+g3cli profile terrain.ply route.geojson profile.geojson
+g3cli profile terrain.ply --points "0,8;16,8" --return-geojson
+```
+
+- **Flags:** `input`, give exactly one of `path` (GeoJSON `LineString`/`Feature`/`FeatureCollection` file), `--path-geojson` (inline GeoJSON), or `--points` (`"u,v;u,v;..."`); optional `output` (GeoJSON `FeatureCollection` split across gaps), `--up-axis` (`z` default, `y`, `x`), `--return-geojson`.
+- **JSON fields:** `input`, `up_axis`, `total_length`, `sample_count`, `gap_count`, `samples[]` (`station`, `point`), `gaps[]` (`start_station`, `end_station`), optional `output`, optional `result_geojson`, `warnings`.
+- **Errors:** `invalid_arguments` on missing/conflicting/malformed path input, `read_error` on unreadable path file, `empty_mesh`, `cancelled`, or `operation_failed` with `profile_status`.
+
+---
+
 ## `point_cloud`
 
 Estimates normals (`gs.PointCloudNormals`) and reconstructs a closed manifold surface mesh (`gs.PointCloudSurface`) from a point cloud or mesh vertices.

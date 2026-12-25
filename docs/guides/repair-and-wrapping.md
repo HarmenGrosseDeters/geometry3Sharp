@@ -294,6 +294,8 @@ About a quarter of web models are no solids but surfaces without thickness: stag
 | `g3.PlanarHoleFiller` | Planar holes (including nested holes, e.g., from a plane cut through a torus) |
 | `g3.SimpleHoleFiller` | Fast topological triangulation of a single `EdgeLoop` without shape smoothing |
 
+A filler that checks its result (`CheckFill`, `SmoothedHoleFill` inside the hole) does not bring the first triangle below the degenerate area of `MeshRobustRepair.NotCleanReason` (1e-12 of the squared diagonal of the mesh bounds) into a mesh; where every triangulation of the loop has one, `Apply()` returns false. A mesh that has such triangles already is filled without this rule. With a `TargetEdgeLength` below the loop's mean edge, `BiharmonicHoleFill` allows them among its refined triangles.
+
 With the default `Minimal`, `MeshAutoRepair` closes every hole it can, also where the minimal fill cuts through the surface. All minimal fills of a pass are then checked in one pass over the mesh, and one that meets another triangle is replaced by the `LiepaHoleFill` fill where there is one.
 
 `MeshAutoRepair.HoleFillMode = HoleFillModes.Liepa` (opt-in; the default stays `Minimal`) fills loops of 4 or more vertices with `LiepaHoleFill` and falls back to `MinimalHoleFill` where it refuses. Note: `CheckFill` scans all mesh triangles per hole (`O(H * M)` across `H` holes on an `M`-triangle mesh). On the 35 procedural holes of [HoleFillBenchmark](../../benchmarks/HoleFillBenchmark/README.md) the worst seam dihedral of `LiepaHoleFill` is 90 degrees against 173 for `MinimalHoleFill`, at 1.3 against 3.3 ms median; it refuses 2 holes that run over a cylinder rim.
