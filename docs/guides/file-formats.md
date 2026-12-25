@@ -29,12 +29,16 @@ if (mesh != null) {
 // Write several named parts into one .3mf file (read back with StandardMeshReader.ReadMeshes)
 var parts = new List<WriteMesh> { new WriteMesh(partA, "part_a"), new WriteMesh(partB, "part_b") };
 IOWriteResult plateRes = StandardMeshWriter.WriteFile("plate.3mf", parts, WriteOptions.Defaults);
+if (plateRes.code != IOCode.Ok)
+    Console.WriteLine(plateRes.message);
 
 // Capture reader warnings (warningEvent is an instance event, not available on static helpers)
 var builder = new DMesh3Builder();
 var reader = new StandardMeshReader { MeshBuilder = builder };
 reader.warningEvent += (msg, _) => Console.WriteLine("warning: " + msg);
 IOReadResult readRes = reader.Read("scan.off", ReadOptions.Defaults);
+if (readRes.code == IOCode.Ok)
+    Console.WriteLine($"{builder.Meshes.Count} meshes");      // the result is in the builder
 ```
 
 ### Supported Formats

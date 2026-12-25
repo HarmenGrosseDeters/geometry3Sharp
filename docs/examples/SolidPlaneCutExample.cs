@@ -16,7 +16,7 @@ namespace g3.Examples
 
         /// <summary>
         /// Enables triangle groups on a copy of the solid before cutting so SolidPlaneCut assigns
-        /// a fresh positive CutGroupID to all newly created cut-face triangles on both halves.
+        /// an unused CutGroupID (>= 0) to all newly created cut-face triangles on both halves.
         /// </summary>
         public static SolidPlaneCut CutWithGroupTag(DMesh3 solid, Vector3d origin, Vector3d normal)
         {
@@ -27,7 +27,7 @@ namespace g3.Examples
             var cut = new SolidPlaneCut(copy, origin, normal) { ComputeRemoved = true };
             if (!cut.Compute() || cut.Status != SolidPlaneCut.CutStatus.Success)
                 throw new System.InvalidOperationException(cut.Status + ": " + cut.Error);
-            return cut;      // cut.CutGroupID > 0 tags the cut cap triangles; cut.KeptKind / cut.RemovedKind report HalfKind
+            return cut;      // cut.CutGroupID tags the cut cap triangles; cut.KeptKind / cut.RemovedKind report HalfKind
         }
 
         /// <summary> Cuts the same solid independently with several planes in parallel via SolidPlaneCut.CutEach. </summary>

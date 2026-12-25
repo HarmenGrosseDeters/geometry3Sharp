@@ -368,7 +368,7 @@ Three settings carry what the segments alone do not say:
 - **Too thin or too far:** `Failed` also for a solid with a mean thickness (twice the volume over the area) below 1e-8 of the diagonal, or below a thousand roundings of its coordinates. `InvalidInput` also for a `PlaneOrigin` so far away that its rounding leaves the plane open; give a point near the mesh.
 - **Refusals:** `Status` and `Error` say why: `InvalidInput`, `OpenInput`, `InconsistentOrientation` (also an inside-out component that is no hollow; a hollow that breaks through the surface may count as one), or `Failed`. Repair the mesh first with `MeshRobustRepair`.
 - **Many planes:** `SolidPlaneCut.CutEach(mesh, origins, normals, computeRemoved: true)` takes `IReadOnlyList<Vector3d>` origins and normals, cuts one mesh with each plane on its own (in parallel from as many planes as cores) and returns `SolidPlaneCut[]` with each cut's `CutStatus` and `HalfKind`. The results are those of single cuts, bit for bit. Single objects are also safe on several threads: one object per plane, the mesh shared and unchanged.
-- **Attributes:** Call `mesh.EnableTriangleGroups()` before cutting if you need cut-face tagging; otherwise `CutGroupID` stays `-1` and no groups are written. With triangle groups enabled, the cut faces of both halves get `CutGroupID` (`> 0`) and all other triangles keep their group. Vertex normals, colors and UVs are kept only while `IsExact` is `false`.
+- **Attributes:** Call `mesh.EnableTriangleGroups()` before cutting if you need cut-face tagging; otherwise `CutGroupID` stays `-1` and no groups are written. With triangle groups enabled, the cut faces of both halves get `CutGroupID` (an unused id, `>= 0`) and all other triangles keep their group. Vertex normals, colors and UVs are kept only while `IsExact` is `false`.
 - **Example:** [SolidPlaneCutExample.cs](../examples/SolidPlaneCutExample.cs)
 
 ```csharp
@@ -377,7 +377,7 @@ using gs;
 
 var copy = new DMesh3(solid, bCompact: true);
 if (!copy.HasTriangleGroups)
-    copy.EnableTriangleGroups(0);                 // required so CutGroupID > 0 tags cut faces
+    copy.EnableTriangleGroups(0);                 // required, else CutGroupID stays -1 and no cut face is tagged
 
 var cut = new SolidPlaneCut(copy, origin, normal) { ComputeRemoved = true };
 if (cut.Compute() && cut.Status == SolidPlaneCut.CutStatus.Success) {

@@ -2172,6 +2172,12 @@ namespace geometry3Sharp.Tests
                     Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
                 }
                 Assert.True(parts[0].CachedBounds.Center.Distance(parts[1].CachedBounds.Center) > 4.0);
+                using (var zip = System.IO.Compression.ZipFile.OpenRead(Path.Combine(dir, "plate.3mf")))
+                using (var model = new StreamReader(zip.Entries.Single(e => e.FullName.EndsWith(".model")).Open())) {
+                    string xml = model.ReadToEnd();
+                    Assert.Contains("name=\"part_a\"", xml);
+                    Assert.Contains("name=\"part_b\"", xml);
+                }
             } finally {
                 Directory.Delete(dir, true);
             }
@@ -2187,7 +2193,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(IOCode.Ok, res.code);
                 Assert.NotNull(mesh);
                 Assert.True(mesh.TriangleCount > 0);
-                Assert.NotEmpty(warnings);
+                Assert.Contains(warnings, w => w.Contains("after the declared vertices and faces"));
             } finally {
                 Directory.Delete(dir, true);
             }
