@@ -241,5 +241,41 @@ namespace geometry3Sharp.Tests
                     Assert.True((l[v] - s.Scale * log[v]).Length <= s.DistanceResolution(4 * s.Scale) + 1e-9 * s.Scale, s + ", " + v + ": " + l[v] + " and " + log[v]);
             }
         }
+
+        // no way between two vertices is shorter than the straight line, and a neighbour over a mesh edge lies at the length of that edge,
+        // also where a flip put another, longer edge between the two (scene 0); a neighbour a long way round gets no shorter length (1)
+        [Theory]
+        [InlineData(0, 2, 4, 10.4881)]
+        [InlineData(1, 2, 4, 8.6518)]
+        public void LogMap_AtNeighboursOverFlippedEdges_HasTheRightLength(int scene, int source, int vid, double exact)
+        {
+            double[] p = scene == 0 ? new double[] { 3, 5, 0, 4, 2, 3, 22, 10, 2, 26, 4, 1, 27, 1, 0, 30, 3, 3 }
+                                    : new double[] { 3, 2, 0, 5, 8, 2, 15, 2, 1, 16, 6, 2, 18, 10, 2, 27, 4, 1 };
+            int[] t = scene == 0 ? new[] { 0, 1, 2, 0, 2, 4, 0, 4, 1, 1, 4, 5, 1, 5, 2, 2, 3, 4, 2, 5, 3, 3, 5, 4 }
+                                 : new[] { 0, 1, 4, 0, 2, 1, 0, 4, 5, 0, 5, 2, 1, 2, 3, 1, 3, 4, 2, 5, 3, 3, 5, 4 };
+            var m = new DMesh3();
+            for (int k = 0; k < p.Length; k += 3) m.AppendVertex(new Vector3d(p[k], p[k + 1], p[k + 2]));
+            for (int k = 0; k < t.Length; k += 3) m.AppendTriangle(t[k], t[k + 1], t[k + 2]);
+            double length = new VectorHeatMethod(m).ComputeLogMap(source)[vid].Length, straight = m.GetVertex(source).Distance(m.GetVertex(vid));
+            Assert.True(length >= straight * (1 - 1e-9), length + ", straight " + straight);
+            Assert.True(Math.Abs(length - exact) < 0.01 * exact, length + ", exact " + exact);
+        }
+
+        // vectors of any size, far from the source and beside another part whose vector is much larger
+        [Theory]
+        [InlineData(1e-135, 0)]
+        [InlineData(1e-139, 0)]
+        [InlineData(1, 1e200)]
+        [InlineData(1e-139, 1)]
+        public void TransportedVector_KeepsItsLength(double size, double other)
+        {
+            DMesh3 m = Grid(640, 3);
+            int n = m.MaxVertexID, a = m.AppendVertex(new Vector3d(0, 9, 0)), b = m.AppendVertex(new Vector3d(1, 9, 0)), c = m.AppendVertex(new Vector3d(0, 10, 0));
+            m.AppendTriangle(a, b, c);
+            Vector2d[] v = new VectorHeatMethod(m).TransportVectors(new[] { At(0, new Vector2d(size, 0)), At(a, new Vector2d(other, 0)) });
+            for (int i = 0; i < n; ++i)
+                Assert.True(Math.Abs(Math.Max(Math.Abs(v[i].x), Math.Abs(v[i].y)) / size - 0.85) < 0.16, i + ": " + v[i].x + " " + v[i].y);
+            Assert.True(v[b].Length > 0.9 * other || other == 0);
+        }
     }
 }

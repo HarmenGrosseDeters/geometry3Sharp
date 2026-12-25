@@ -388,19 +388,21 @@ namespace gs
             check();
             var src = new List<int>();
             var values = new List<Vector2d>();
-            double largest = 0;
+            double[] largest = new double[componentCount];
             foreach (var kv in sources) {
                 int i = index_of(kv.Key);
                 if (i < 0) continue;
                 src.Add(i);
                 values.Add(kv.Value);
-                largest = Math.Max(largest, Math.Max(Math.Abs(kv.Value.x), Math.Abs(kv.Value.y)));
+                largest[component[i]] = Math.Max(largest[component[i]], Math.Max(Math.Abs(kv.Value.x), Math.Abs(kv.Value.y)));
             }
-            // vectors whose squares would overflow or underflow are transported in units of the largest one
-            double unit = (largest > 1e140 || (largest > 0 && largest < 1e-140)) ? largest : 1;
+            // each connected component is transported in units of its largest vector (a power of two, so the bits stay): squares and
+            // products with a small heat neither overflow nor underflow
+            double[] unit = Array.ConvertAll(largest, l => l > 0 && l <= double.MaxValue ? BitConverter.Int64BitsToDouble(Math.Max(BitConverter.DoubleToInt64Bits(l) >> 52, 1) << 52) : 1);
             double[] b = new double[2 * N], bm = new double[N];
             for (int k = 0; k < src.Count; ++k) {
-                Vector2d v = new Vector2d(values[k].x / unit, values[k].y / unit);
+                double scale = unit[component[src[k]]];
+                Vector2d v = new Vector2d(values[k].x / scale, values[k].y / scale);
                 b[2 * src[k]] += v.x; b[2 * src[k] + 1] += v.y;
                 bm[src[k]] += length(v.x, v.y);
             }
@@ -416,7 +418,7 @@ namespace gs
                 if (u[i] == 0) return Vector2d.Zero;        // only zero vectors at the sources
                 double l = length(y[2 * i], y[2 * i + 1]);
                 if (!(l > 0)) return nan;
-                return unit * ((u[i] / phi[i] / l) * new Vector2d(y[2 * i], y[2 * i + 1]));
+                return unit[component[i]] * ((u[i] / phi[i] / l) * new Vector2d(y[2 * i], y[2 * i + 1]));
             }, nan, has);
         }
 
@@ -515,25 +517,32 @@ namespace gs
                 }
                 hh = next;
             } while (hh >= 0 && hh != h0 && ++guard < T.HalfedgeCount);
-            HashSet<int> detours = longer_than_edge_path(sourceVid, shortest);
-            foreach (var kv in along)
-                if (detours.Contains(kv.Key) == false) log[kv.Key] = kv.Value;
+            Dictionary<int, double> detours = longer_than_edge_path(sourceVid, shortest);
+            foreach (var kv in along) {
+                double path;
+                if (detours.TryGetValue(kv.Key, out path) == false) { log[kv.Key] = kv.Value; continue; }
+                // the way round: the direction of the heat, the length between the straight line and that path
+                double l = log[kv.Key].Length, straight = Mesh.GetVertex(sourceVid).Distance(Mesh.GetVertex(T.VertexID(kv.Key)));
+                if (l > 0) log[kv.Key] *= T.Down(MathUtil.Clamp(T.Up(l), straight, path)) / l;
+            }
             return per_vertex(i => T.Up(log[i]), nan, has);
         }
 
 
         // The neighbours (vertex index, length of the intrinsic edge in unit scale) that a path of mesh edges from the source reaches
         // on a shorter way. A mesh edge itself is a straight segment, so no path is shorter: only flipped edges are checked.
-        HashSet<int> longer_than_edge_path(int sourceVid, Dictionary<int, double> neighbours)
+        Dictionary<int, double> longer_than_edge_path(int sourceVid, Dictionary<int, double> neighbours)
         {
-            var longer = new HashSet<int>();
+            var longer = new Dictionary<int, double>();
             var check = new Dictionary<int, double>();      // by mesh vertex id
             double limit = 0;
             foreach (var kv in neighbours) {
                 if (triangulation.IsInserted(kv.Key)) continue;
                 int vid = triangulation.VertexID(kv.Key);
-                if (Mesh.FindEdge(sourceVid, vid) != DMesh3.InvalidID) continue;
                 double l = triangulation.Up(kv.Value);
+                // (the mesh edge itself; a flip can leave another, longer edge between the same two vertices)
+                if (Mesh.FindEdge(sourceVid, vid) != DMesh3.InvalidID
+                    && l <= Mesh.GetVertex(sourceVid).Distance(Mesh.GetVertex(vid)) + 2 * triangulation.MollificationDelta) continue;
                 check[vid] = l;
                 limit = Math.Max(limit, l);
             }
@@ -551,7 +560,7 @@ namespace gs
                 double l;
                 if (check.TryGetValue(v, out l)) {
                     open--;
-                    if (l > d + margin) longer.Add(triangulation.VertexIndex(v));
+                    if (l > d + margin) longer[triangulation.VertexIndex(v)] = d;
                 }
                 foreach (int w in Mesh.VtxVerticesItr(v)) {
                     if (done.Contains(w)) continue;
