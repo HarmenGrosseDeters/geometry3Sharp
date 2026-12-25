@@ -46,7 +46,7 @@ namespace g3
 
         public void resize(int ni, int nj, int nk)
         {
-            Buffer = new float[ni * nj * nk];
+            Buffer = new float[SamplingGridSize.CellCount(ni, nj, nk)];
             this.ni = ni; this.nj = nj; this.nk = nk;
         }
 
@@ -231,7 +231,7 @@ namespace g3
 
         public void resize(int ni, int nj, int nk)
         {
-            Buffer = new int[ni * nj * nk];
+            Buffer = new int[SamplingGridSize.CellCount(ni, nj, nk)];
             this.ni = ni; this.nj = nj; this.nk = nk;
         }
 

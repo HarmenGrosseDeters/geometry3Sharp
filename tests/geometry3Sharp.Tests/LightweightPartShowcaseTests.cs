@@ -132,9 +132,9 @@ namespace geometry3Sharp.Tests
 
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, tets.Status);
             Assert.Equal(0, tets.InvertedTetCount);
-            Assert.Equal(2868, tets.VertexCount);
-            Assert.Equal(10063, tets.TetCount);
-            Assert.InRange(tets.MinDihedralDeg, 10.045, 10.055);
+            Assert.Equal(2866, tets.VertexCount);
+            Assert.Equal(10054, tets.TetCount);
+            Assert.InRange(tets.MinDihedralDeg, 10.033, 10.043);
             Assert.Contains("$MeshFormat", tets.Msh41Text);
             Assert.Contains("4.1 0 8", tets.Msh41Text);
 
@@ -152,7 +152,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(774, lod.LodTriangles);
             Assert.InRange(lod.ReductionRatioPct, 39.40, 39.50);
             // Moved from 0.1889 with #2828 (canonical offset input order retriangulates the bracket).
-            Assert.InRange(lod.HausdorffUpper, 0.18715, 0.18725);
+            Assert.InRange(lod.HausdorffUpper, 0.18726, 0.18736);     // (0.1872 before the exact triangle distances of #3898)
             Assert.True(lod.HausdorffUpper <= lod.MaxDeviationSetting);
             Assert.Equal(EnvelopeStatus.Ready, lod.EnvelopeStatus);
             Assert.Equal(0, lod.EnvelopeOutsideTriangles);
@@ -714,9 +714,9 @@ namespace geometry3Sharp.Tests
             var tets = fixture.Tets;
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, tets.Status);
             Assert.Equal(0, tets.InvertedTetCount);
-            Assert.Equal(2868, tets.VertexCount);
-            Assert.Equal(10063, tets.TetCount);
-            Assert.InRange(tets.MinDihedralDeg, 10.045, 10.055);
+            Assert.Equal(2866, tets.VertexCount);
+            Assert.Equal(10054, tets.TetCount);
+            Assert.InRange(tets.MinDihedralDeg, 10.033, 10.043);
             Assert.Contains("$MeshFormat", tets.Msh41Text);
         }
 
@@ -750,7 +750,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(774, lod.LodTriangles);
             Assert.InRange(lod.ReductionRatioPct, 39.40, 39.50);
             // Moved from 0.1889 with #2828 (canonical offset input order retriangulates the bracket).
-            Assert.InRange(lod.HausdorffUpper, 0.18715, 0.18725);
+            Assert.InRange(lod.HausdorffUpper, 0.18726, 0.18736);     // (0.1872 before the exact triangle distances of #3898)
             Assert.True(lod.HausdorffUpper <= lod.MaxDeviationSetting);
             Assert.Equal(EnvelopeStatus.Ready, lod.EnvelopeStatus);
             Assert.Equal(0, lod.EnvelopeOutsideTriangles);

@@ -135,7 +135,7 @@ namespace geometry3Sharp.Tests
             int n = 0;
             for (int i = 0; i < ids.Length; ++i)
                 for (int j = i + 1; j < ids.Length; ++j)
-                    if (box[i].Intersects(box[j]) && ExactTriangleIntersection.IntersectsBeyondShared(at[i], ref tri[i], at[j], ref tri[j]))
+                    if (box[i].IntersectsOrTouches(box[j]) && ExactTriangleIntersection.IntersectsBeyondShared(at[i], ref tri[i], at[j], ref tri[j]))
                         ++n;
             return n;
         }
