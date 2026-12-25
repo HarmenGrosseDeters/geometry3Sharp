@@ -116,14 +116,14 @@ namespace g3
 
 		// For a nonuniform spline, the knot[i] are modified by SetInteriorKnot(j,value)
         // for j = i+d+1.  That is, you specify j with 0 <= j <= n-d-1, i = j+d+1,
-		// and knot[i] = value.  SetInteriorKnot(j,value) does nothing for indices outside
-        // the j-range or for uniform splines.  
+		// and knot[i] = value.  SetInteriorKnot(j,value) throws for indices outside
+        // the j-range (InteriorKnotCount values) or for uniform splines.
         public void SetInteriorKnot(int j, double value)
         {
             if (!mUniform) {
                 // Access only allowed to elements d+1 <= i <= n.
                 int i = j + mDegree + 1;
-                if (mDegree + 1 <= i && i <= mNumCtrlPoints) {
+                if (mDegree + 1 <= i && i < mNumCtrlPoints) {
                     mKnot[i] = value;
                 } else
                     throw new Exception("BSplineBasis.SetKnot: index out of range: " + j);
@@ -135,7 +135,7 @@ namespace g3
         {
             // Access only allowed to elements d+1 <= i <= n.
             int i = j + mDegree + 1;
-            if (mDegree + 1 <= i && i <= mNumCtrlPoints) {
+            if (mDegree + 1 <= i && i < mNumCtrlPoints) {
                 return mKnot[i];
             }
             //assertion(false, "Knot index out of range.\n");
@@ -145,7 +145,11 @@ namespace g3
 
 		// [RMS] direct access to all knots. Not sure why this was not allowed in
 		//   original code - are there assumptions that some knots are 0/1 ???
+		// The knots have to stay nondecreasing, with knot[degree] = 0 and knot[control points] = 1. A uniform spline whose knot gets
+		// another value is not uniform any more (see IsUniform).
 		public void SetKnot(int j, double value) {
+			if (mKnot[j] != value)
+				mUniform = false;
 			mKnot[j] = value;
 		}
 		public double GetKnot(int j) 
@@ -317,22 +321,31 @@ namespace g3
         //protected void Deallocate(double[,] data);
 
 
-        // Determine knot index i for which knot[i] <= rfTime < knot[i+1].
+        // Determine knot index i for which knot[i] <= rfTime < knot[i+1] (at the end t = 1 of an open spline knot[i] < 1 = knot[i+1]).
+        // Interior knots can be 0 or 1 too, so the first and the last interval with a length have to be looked for.
         protected int GetKey(ref double t)
         {
             if (mOpen) {
                 // Open splines clamp to [0,1].
                 if (t <= 0) {
                     t = 0;
-                    return mDegree;
+                    int first = mDegree;
+                    while (first < mNumCtrlPoints - 1 && mKnot[first + 1] <= 0)
+                        first++;
+                    return first;
                 } else if (t >= 1) {
                     t = 1;
-                    return mNumCtrlPoints - 1;
+                    int last = mNumCtrlPoints - 1;
+                    while (last > mDegree && mKnot[last] >= 1)
+                        last--;
+                    return last;
                 }
             } else {
                 // Periodic splines wrap to [0,1).
                 if (t < 0 || t >= 1) {
                     t -= Math.Floor(t);
+                    if (t >= 1)         // (just below 0 this rounds to 1)
+                        t = 0;
                 }
             }
 
