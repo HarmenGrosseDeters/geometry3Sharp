@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Invariance tests for the core operations (docs/QA.md): the same input translated to UTM coordinates, scaled to
+    /// Invariance tests for the core operations (docs/internal/QA.md): the same input translated to UTM coordinates, scaled to
     /// millimetres or kilometres, rotated, or with its vertices and triangles permuted must give the same result
     /// (mapped back), compared with the result on the original, not with absolute bounds.
     /// </summary>

@@ -1,5 +1,5 @@
 """Z3 lemma: the separation test of ContouringTopologyCertificate.may_meet_box (mesh_ops/ContouringTopologyCertificate.cs)
-is sound. docs/qa/exact-bound-inventory.md, gap G3: the function culls a triangle without an exact recheck, so an `err`
+is sound. docs/internal/qa/exact-bound-inventory.md, gap G3: the function culls a triangle without an exact recheck, so an `err`
 that is too small drops a triangle that meets the cell box, and the certificate is wrong.
 
 The test: with the computed normal n (any vector separates if the projections are apart, so n's own rounding does
