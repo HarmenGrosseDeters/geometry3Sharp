@@ -2194,5 +2194,19 @@ namespace geometry3Sharp.Tests
             Assert.True(tin.Result.TriangleCount > 0);
             Assert.True(tin.Result.CheckValidity(false, FailMode.ReturnOnly));
         }
+
+        [Fact]
+        public void TerrainBreaklinesExample_KeepsTheLinesAndSaysWhetherTheyFit()
+        {
+            var tin = TerrainBreaklinesExample.Run();
+            Assert.True(tin.MaxErrorMet);
+            Assert.Equal(2, tin.BreaklineEdges.Count);
+            Assert.True(tin.PointsOutsideDomain > 0);
+            Assert.Equal(15, tin.Result.VertexCount, 5.0);
+            var raised = TerrainBreaklinesExample.Run(1.0);
+            Assert.True(raised.MaxErrorMet);
+            Assert.False(raised.LinesAgree);
+            Assert.All(raised.LineHeightGap, g => Assert.True(g > 0.8));
+        }
     }
 }

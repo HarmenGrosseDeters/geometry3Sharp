@@ -216,7 +216,7 @@ the usual GIS distinction between constrained and conforming TINs with breakline
 
 ## Scattered-point TIN (`TerrainScatteredTIN`, issue #2973)
 
-`mesh_ops/TerrainScatteredTIN.cs`, design in [TERRAIN_SCATTERED_TIN.md](../design/TERRAIN_SCATTERED_TIN.md). No external code read or ported (no Triangle / Triangle.NET, CGAL, GEOS, or proprietary LiDAR tools).
+`mesh_ops/TerrainScatteredTIN*.cs`, design in [TERRAIN_SCATTERED_TIN.md](../design/TERRAIN_SCATTERED_TIN.md). No external code read or ported (no Triangle / Triangle.NET, CGAL, GEOS, or proprietary LiDAR tools).
 
 | Part | Source |
 |---|---|
@@ -224,6 +224,7 @@ the usual GIS distinction between constrained and conforming TINs with breakline
 | Exact 2D convex hull seed (monotone chain with exact `Orient2d`) | A. M. Andrew, *Another efficient algorithm for convex hulls in two dimensions*, Inf. Process. Lett. 9(5), 1979 |
 | Exact incremental Delaunay insertion and Lawson legalization (`DelaunayKernel2`) | A. Bowyer 1981; D. F. Watson 1981; C. L. Lawson 1977 (existing repo kernel, see `docs/sources/meshing-and-repair.md`) |
 | Context: feature-point TINs, minimal roughness, data-dependent triangulations, streaming LiDAR TINs | R. J. Fowler, J. J. Little, SIGGRAPH 1979; S. Rippa, CAGD 7, 1990; N. Dyn, D. Levin, S. Rippa, IMA J. Numer. Anal. 10(1), 1990; M. Isenburg, Y. Liu, J. Shewchuk, J. Snoeyink, ACM TOG 25(3), 2006 (papers only) |
+| Breaklines, outline and holes (#3844): constrained triangulation, segment recovery by flips, one plan stage that cuts all lines first | S. W. Sloan, *A fast algorithm for generating constrained Delaunay triangulations*, Computers & Structures 47(3), 1993 (existing `DelaunayKernel2` and `ConstrainedDelaunayMesh2`, see `docs/sources/meshing-and-repair.md`); the order of the steps, the heights at crossings and the reports are the library's own |
 | Floating-point plane-evaluation rounding guard and exact `BigInteger` boundary check | N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002 (standard model); exact IEEE 754 binary64 decomposition over `BigInteger` (own code) |
 
 ## ALKIS cadastral data (2D mesher benchmark, `benchmarks/Meshing2Benchmark/corpus/alkis_*.py`)
