@@ -516,11 +516,7 @@ public sealed class Stage1Tests
     [InlineData(300, 300, 120)]
     public void Ramp_OnTheFilesAxes_IsNotTurned(double a, double b, double h)
     {
-        var wedge = new DMesh3(false, false, false, false);
-        foreach (Vector3d p in new Vector3d[] { new(0, 0, 0), new(a, 0, 0), new(0, b, 0), new(0, 0, h), new(a, 0, h), new(0, b, h) })
-            wedge.AppendVertex(p);
-        foreach (Index3i t in new Index3i[] { new(0, 2, 1), new(3, 4, 5), new(0, 1, 4), new(0, 4, 3), new(1, 2, 5), new(1, 5, 4), new(2, 0, 3), new(2, 3, 5) })
-            wedge.AppendTriangle(t);
+        DMesh3 wedge = Wedge(a, b, h);
         SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(wedge, null, "Ramp");
         Assert.Equal(SplitStatus.Success, res.Status);
         Assert.Equal(CutFrame.File, res.Frame);
@@ -553,6 +549,39 @@ public sealed class Stage1Tests
         SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(bar, null, "Tabs");
         Assert.Equal(SplitStatus.Success, res.Status);
         Assert.Equal(CutFrame.File, res.Frame);
+    }
+
+    [Fact]
+    public void RoundPart_IsNotTurnedByAFewFacets()
+    {
+        DMesh3 round = ProceduralParts.TransformCopy(Prism(130, 80, Vector3d.Zero), 1, new Quaterniond(Vector3d.AxisZ, 3), Vector3d.Zero);
+        SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(round, null, "Round");
+        Assert.Equal(SplitStatus.Success, res.Status);
+        Assert.Equal(CutFrame.File, res.Frame);
+    }
+
+    // The same ramps a little turned: their legs hold more surface than the slope, which is the largest face.
+    [Theory]
+    [InlineData(380, 110, 180, 1)]
+    [InlineData(380, 110, 180, 7)]
+    [InlineData(300, 300, 120, 30)]
+    public void TurnedRamp_IsCutAlongItsLegs(double a, double b, double h, double degrees)
+    {
+        var turn = new Quaterniond(Vector3d.AxisZ, degrees);
+        SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(ProceduralParts.TransformCopy(Wedge(a, b, h), 1, turn, Vector3d.Zero), null, "Turned ramp");
+        Assert.Equal(SplitStatus.Success, res.Status);
+        Vector3d x = turn * Vector3d.AxisX;
+        Assert.Contains(new[] { res.Frame.X, res.Frame.Y, res.Frame.Z }, axis => Math.Abs(axis.Dot(x)) > 1 - 1e-9);
+    }
+
+    static DMesh3 Wedge(double a, double b, double h)
+    {
+        var wedge = new DMesh3(false, false, false, false);
+        foreach (Vector3d p in new Vector3d[] { new(0, 0, 0), new(a, 0, 0), new(0, b, 0), new(0, 0, h), new(a, 0, h), new(0, b, h) })
+            wedge.AppendVertex(p);
+        foreach (Index3i t in new Index3i[] { new(0, 2, 1), new(3, 4, 5), new(0, 1, 4), new(0, 4, 3), new(1, 2, 5), new(1, 5, 4), new(2, 0, 3), new(2, 3, 5) })
+            wedge.AppendTriangle(t);
+        return wedge;
     }
 
     [Fact]
@@ -640,6 +669,15 @@ public sealed class Stage1Tests
                 Assert.Equal(SplitStatus.InvalidOptions, stl.RunFile(plate, dir).Status);
                 File.Delete(plate);
                 File.Delete(model);
+
+                // a link that leads nowhere under the input's name in the output folder
+                string elsewhere = dir + "_elsewhere";
+                Directory.CreateDirectory(elsewhere);
+                File.Copy(piece, Path.Combine(elsewhere, "plate_88_piece_00.stl"));
+                File.CreateSymbolicLink(Path.Combine(dir, "plate_88_piece_00.stl"), Path.Combine(dir, "gone.stl"));
+                Assert.Equal(SplitStatus.Success, stl.RunFile(Path.Combine(elsewhere, "plate_88_piece_00.stl"), dir).Status);
+                Directory.Delete(elsewhere, recursive: true);
+                piece = Directory.GetFiles(dir, "plate_*_piece_*.stl").OrderBy(p => p).First();
 
                 Directory.CreateSymbolicLink(link, dir);
                 try

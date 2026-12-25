@@ -438,8 +438,11 @@ public static class PlatePacker
         return new[] { Path.GetFileName(inputPath), Path.GetFileName(target) }.Any(name =>
         {
             string other = Path.Combine(outputDirectory, name);
-            return IsPlateFileName(name) && File.Exists(other)
-                && new FileInfo(File.ResolveLinkTarget(other, returnFinalTarget: true)?.FullName ?? other).Length == new FileInfo(target).Length
+            if (!IsPlateFileName(name) || !File.Exists(other))
+                return false;
+            other = File.ResolveLinkTarget(other, returnFinalTarget: true)?.FullName ?? other;
+            // (a link that leads nowhere holds nothing to lose)
+            return File.Exists(other) && new FileInfo(other).Length == new FileInfo(target).Length
                 && File.ReadAllBytes(other).AsSpan().SequenceEqual(File.ReadAllBytes(target));
         });
     }
