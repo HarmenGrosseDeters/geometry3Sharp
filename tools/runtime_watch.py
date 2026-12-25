@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runtime watch: per master commit, time a fixed list of known extreme cases of the Exact Boolean and the Alpha Wrap
-and report the outliers (docs/QA.md, "Runtime watch"; workflow .github/workflows/runtime-watch.yml).
+and report the outliers (docs/internal/QA.md, "Runtime watch"; workflow .github/workflows/runtime-watch.yml).
 
   validate  <cases.json>                  check the case list (no network, no dotnet)
   run       <cases.json> --out results.json [--only ID,...] [--cache DIR] [--work DIR] [--sha S]

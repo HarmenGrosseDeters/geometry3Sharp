@@ -120,7 +120,7 @@ namespace g3
             Vector3d vTargetPt = SourceToTargetXForm.TransformP(vPoint);
             Vector3d vTargetProjNormal;
             Vector3d vTargetProj = base.Project(vTargetPt, out vTargetProjNormal, identifier);
-            vProjectNormal = TargetToSourceXForm.TransformV(vTargetProjNormal).Normalized;
+            vProjectNormal = TargetToSourceXForm.TransformNormal(vTargetProjNormal).Normalized;
             return TargetToSourceXForm.TransformP(vTargetProj);
         }
     }

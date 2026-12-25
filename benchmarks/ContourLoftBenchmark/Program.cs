@@ -1,4 +1,4 @@
-// Scaling of ContourLoft (docs/design/CONTOUR_LOFT.md section 6): the search is O(m n log n) steps and O(m n) triangle
+// Scaling of ContourLoft (docs/internal/design/CONTOUR_LOFT.md section 6): the search is O(m n log n) steps and O(m n) triangle
 // evaluations; with the argument stack, ContourLoftStack (section 10): slices with one and two contours alternating every 8 slices.
 // Run: dotnet run --project benchmarks/ContourLoftBenchmark -c Release [-- quick | stack | saddle]
 using System;

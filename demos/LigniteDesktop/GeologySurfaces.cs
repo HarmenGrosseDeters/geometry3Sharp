@@ -1266,7 +1266,7 @@ namespace LigniteDesktop
     /// <summary>
     /// Geology of the demo as layers between height grids. Primary data path: triangle meshes (OBJ/STL/PLY via the g3 readers) listed in a manifest JSON
     /// (<see cref="FromManifest"/>); the assumed model of the demo is generated procedurally (<see cref="BuildAssumed"/>) and can be written in the same
-    /// form (<see cref="ExportMeshes"/>), so better data replaces the files and no code. Details: docs/design/GEOTECH_ORACLES.md section 10.
+    /// form (<see cref="ExportMeshes"/>), so better data replaces the files and no code. Details: docs/internal/design/GEOTECH_ORACLES.md section 10.
     /// </summary>
     public sealed class GeologyModel
     {

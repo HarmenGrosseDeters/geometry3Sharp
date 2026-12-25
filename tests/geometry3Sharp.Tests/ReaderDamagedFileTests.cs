@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Damaged OBJ, OFF and PLY files are refused with a read error that names the line (or face), and leave no mesh in the
-    /// builder (#1869, #1871; docs/qa/io-robustness-matrix.md H1, H4, H5). Before, an unreadable vertex line was skipped
+    /// builder (#1869, #1871; docs/internal/qa/io-robustness-matrix.md H1, H4, H5). Before, an unreadable vertex line was skipped
     /// (so every later vertex index shifted) and faces with a missing or out-of-range vertex were dropped, both with status Ok.
     /// The positive controls read valid files of the same shapes.
     /// </summary>

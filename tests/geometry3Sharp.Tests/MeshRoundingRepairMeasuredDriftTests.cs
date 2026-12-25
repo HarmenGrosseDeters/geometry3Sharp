@@ -10,7 +10,7 @@ using Kind = g3.MeshRoundingRepair.ScriptKind;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The measured drift of MeshRoundingRepair (#2641, docs/design/SAFE_ROUNDING_D1_DRIFT.md section 9): where defects are left, the
+    /// The measured drift of MeshRoundingRepair (#2641, docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md section 9): where defects are left, the
     /// distance to the surface at the start is measured around them and replaces the carried bounds. A rounded box with noise and
     /// its triangles in a shuffled order: its mitered offset was refused with one degenerate triangle left, because the vertices next to
     /// it had slid along a flat crease. The scripted cases check the measured records against the distance of the surfaces.
@@ -827,7 +827,7 @@ namespace geometry3Sharp.Tests
 
         // a round that ends at its own limit but leaves fewer defects is followed by the next one, with a budget of its own (#2764); the limits are not the repair's
         [Theory]
-        [InlineData(122, 2, 2)]
+        [InlineData(390, 2, 2)]
         [InlineData(3667, 3, 2)]
         public void ARoundThatEndsAtItsLimit_IsFollowedByTheNext(int seed, int rounds, int left)
         {

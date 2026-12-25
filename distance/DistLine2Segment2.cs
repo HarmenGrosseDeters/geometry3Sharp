@@ -75,6 +75,7 @@ namespace g3
                 sqrDist = cross * cross;
             } else if (det >= MathUtil.ZeroTolerance) {
                 // The line and segment are not parallel.
+                bool crossing = false;
                 b1 = -diff.Dot(segment.Direction);
                 s1 = a01 * b0 - b1;
                 extDet = segment.Extent * det;
@@ -87,6 +88,7 @@ namespace g3
                         s0 = (a01 * b1 - b0) * invDet;
                         s1 *= invDet;
                         sqrDist = (double)0;
+                        crossing = true;
                     } else {
                         // The endpoint e1 of the segment and an interior point of
                         // the line are closest.
@@ -101,6 +103,9 @@ namespace g3
                     s0 = -(a01 * s1 + b0);
                     sqrDist = -s0 * s0 + s1 * (s1 + ((double)2) * b1) + c;
                 }
+                // The terms of the quadratic form above cancel if the distance is small against c (also below 0)
+                if (crossing == false && c > NearParallelDistance.CancelFactor * sqrDist)
+                    sqrDist = (diff + s0 * line.Direction - s1 * segment.Direction).LengthSquared;
             } else if (NearParallelDistance.TryFind(
                            new Vector3d(line.Origin.x, line.Origin.y, 0), new Vector3d(line.Direction.x, line.Direction.y, 0), double.NegativeInfinity, double.PositiveInfinity,
                            new Vector3d(segment.Center.x, segment.Center.y, 0), new Vector3d(segment.Direction.x, segment.Direction.y, 0), -segment.Extent, segment.Extent,

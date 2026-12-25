@@ -31,6 +31,8 @@ namespace g3
         int N;
         int[] ToCurveV, ToIndex;
         double[] Px, Py, Pz;
+        // positions are relative to this point: the tolerance of the solver is relative to the size of the coordinates (as LaplacianMeshSmoother)
+        Vector3d origin = Vector3d.Zero;
         int[] nbr_counts;
         double[] MLx, MLy, MLz;
 
@@ -100,6 +102,10 @@ namespace g3
                 N++;
             }
 
+            origin = (N > 0) ? Curve.GetBoundingBox().Center : Vector3d.Zero;
+            if (origin.IsFinite == false)
+                origin = Vector3d.Zero;
+
             Px = new double[N];
             Py = new double[N];
             Pz = new double[N];
@@ -108,7 +114,7 @@ namespace g3
 
             for (int i = 0; i < N; ++i) {
                 int vid = ToCurveV[i];
-                Vector3d v = Curve.GetVertex(vid);
+                Vector3d v = Curve.GetVertex(vid) - origin;
                 Px[i] = v.x; Py[i] = v.y; Pz[i] = v.z;
                 nbr_counts[i] = (i == 0 || i == N-1) ? 1 : 2;
             }
@@ -190,7 +196,7 @@ namespace g3
                     w = w * w;
 
                 WeightsM.Set(i, i, w);
-                Vector3d pos = constraint.Value.Position;
+                Vector3d pos = constraint.Value.Position - origin;
                 Cx[i] = w * pos.x;
                 Cy[i] = w * pos.y;
                 Cz[i] = w * pos.z;
@@ -204,7 +210,6 @@ namespace g3
             }
 
             // update basic preconditioner
-            // [RMS] currently not using this...it actually seems to make things worse!! 
             for ( int i = 0; i < N; i++ ) {
                 double diag_value = PackedM[i, i] + WeightsM[i, i];
                 Preconditioner.Set(i, i, 1.0 / diag_value);
@@ -259,10 +264,18 @@ namespace g3
             bool[] ok = new bool[Solvers.Count];
 
             gParallel.ForEach(Interval1i.Range(Solvers.Count), (i) => {
-                ok[i] = Solvers[i].Solve();
-                // preconditioned solve is slower =\
-                //ok[i] = solvers[i].SolvePreconditioned();
+                // (not Solve(): with large constraint weights its test accepts wrong positions of the free vertices)
+                ok[i] = Solvers[i].SolvePreconditioned();
             });
+
+            // (a direct solve where the steps were not enough)
+            List<SparseSymmetricCG> left = Solvers.FindAll((solver) => { return ok[Solvers.IndexOf(solver)] == false; });
+            if (left.Count > 0 && left.TrueForAll((solver) => { return solver.Iterations >= solver.MaxIterations; })
+                && LaplacianDirectSolve.Solve(PackedM, WeightsM.D, left.ConvertAll((solver) => { return solver.B; }).ToArray(),
+                                              left.ConvertAll((solver) => { return solver.X; }).ToArray())) {
+                for (int i = 0; i < ok.Length; ++i)
+                    ok[i] = true;
+            }
 
             ConvergeFailed = false;
             foreach ( bool b in ok ) {
@@ -275,7 +288,7 @@ namespace g3
 
             for ( int i = 0; i < N; ++i ) {
                 int vid = ToCurveV[i];
-                Result[vid] = new Vector3d(Sx[i], Sy[i], Sz[i]);
+                Result[vid] = new Vector3d(Sx[i], Sy[i], Sz[i]) + origin;
             }
 
             // apply post-fixed constraints
@@ -313,13 +326,22 @@ namespace g3
                 });
             };
 
+            Action<double[][], double[][]> CombinedPreconditionerMultiply = (Xt, Bt) => {
+                gParallel.ForEach(Interval1i.Range(3), (j) => {
+                    Preconditioner.Multiply(Xt[j], Bt[j]);
+                });
+            };
+
             SparseSymmetricCGMultipleRHS Solver = new SparseSymmetricCGMultipleRHS() {
                 B = B, X = X,
-                MultiplyF = CombinedMultiply, PreconditionMultiplyF = null,
+                MultiplyF = CombinedMultiply, PreconditionMultiplyF = CombinedPreconditionerMultiply,
                 UseXAsInitialGuess = true
             };
 
-            bool ok = Solver.Solve();
+            bool ok = Solver.SolvePreconditioned();
+            // (a direct solve where the steps were not enough)
+            if (ok == false && Solver.Iterations >= Solver.MaxIterations)
+                ok = LaplacianDirectSolve.Solve(PackedM, WeightsM.D, B, X);
 
             ConvergeFailed = !ok;
             if (ok == false)
@@ -327,7 +349,7 @@ namespace g3
 
             for (int i = 0; i < N; ++i) {
                 int vid = ToCurveV[i];
-                Result[vid] = new Vector3d(X[0][i], X[1][i], X[2][i]);
+                Result[vid] = new Vector3d(X[0][i], X[1][i], X[2][i]) + origin;
             }
 
             // apply post-fixed constraints
