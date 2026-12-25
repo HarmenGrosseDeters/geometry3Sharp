@@ -152,9 +152,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(expectedBits, (ulong)BitConverter.DoubleToInt64Bits(actual));
 
         [Fact]
-        public void ZeroExtentWithNonZeroDirection_MatchesOriginMasterBitForBit()
+        public void ZeroExtentWithNonZeroDirection_KeepsItsBits()
         {
-            // Golden IEEE-754 bit patterns captured verbatim from origin/master (upstream 1.0.324)
+            // Golden IEEE-754 bit patterns, from master before #3916 except for last digits that its cross product changed,
             // for Segment2d((1.3, -2.1), (0.6, 0.8), 0.0) against general, parallel, antiparallel,
             // and perpendicular zero-extent segments in both operand orders.
             // Kills branching on segment.Extent == 0 in GetSquared() (which shifts distance by 1 ULP and -0.0 -> +0.0).
@@ -162,21 +162,21 @@ namespace geometry3Sharp.Tests
 
             var gen = new Segment2d(new Vector2d(-0.5, 0.7), new Vector2d(2.4, -1.3));
             var g0 = new DistSegment2Segment2(z0, gen).Compute();
-            AssertBits(0x3FFA572F34D13908UL, g0.DistanceSquared);
+            AssertBits(0x3FFA572F34D13907UL, g0.DistanceSquared);
             AssertBits(0x0000000000000000UL, g0.Segment1Parameter);
             AssertBits(0x3FF4F5F07BA12AF5UL, g0.Segment2Parameter);
             AssertBits(0x40003A4144C68768UL, g0.Segment2Closest.x);
             AssertBits(0xBFF0B3387B1C6D15UL, g0.Segment2Closest.y);
 
             var g1 = new DistSegment2Segment2(gen, z0).Compute();
-            AssertBits(0x3FFA572F34D13908UL, g1.DistanceSquared);
+            AssertBits(0x3FFA572F34D13907UL, g1.DistanceSquared);
             AssertBits(0x3FF4F5F07BA12AF5UL, g1.Segment1Parameter);
             AssertBits(0x0000000000000000UL, g1.Segment2Parameter);
 
             var par = new Segment2d(new Vector2d(0.0, 0.0), new Vector2d(0.6, 0.8), 1.5);
             var p0 = new DistSegment2Segment2(z0, par).Compute();
             AssertBits(0x401528F5C28F5C29UL, p0.DistanceSquared);
-            AssertBits(0x3CA0000000000000UL, p0.Segment1Parameter);
+            AssertBits(0x0000000000000000UL, p0.Segment1Parameter);
             AssertBits(0xBFECCCCCCCCCCCCDUL, p0.Segment2Parameter);
 
             var p1 = new DistSegment2Segment2(par, z0).Compute();
@@ -186,12 +186,12 @@ namespace geometry3Sharp.Tests
 
             var anti = new Segment2d(new Vector2d(2.0, -1.0), new Vector2d(-0.6, -0.8), 2.0);
             var a0 = new DistSegment2Segment2(z0, anti).Compute();
-            AssertBits(0x3F847AE147AE1480UL, a0.DistanceSquared);
+            AssertBits(0x3F847AE147AE1485UL, a0.DistanceSquared);
             AssertBits(0x0000000000000000UL, a0.Segment1Parameter);
             AssertBits(0x3FF4CCCCCCCCCCCDUL, a0.Segment2Parameter);
 
             var a1 = new DistSegment2Segment2(anti, z0).Compute();
-            AssertBits(0x3F847AE147AE1480UL, a1.DistanceSquared);
+            AssertBits(0x3F847AE147AE1485UL, a1.DistanceSquared);
             AssertBits(0x3FF4CCCCCCCCCCCDUL, a1.Segment1Parameter);
             AssertBits(0x0000000000000000UL, a1.Segment2Parameter);
 

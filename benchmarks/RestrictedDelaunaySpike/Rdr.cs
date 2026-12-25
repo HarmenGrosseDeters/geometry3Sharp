@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Stage 1a spike of docs/design/CERTIFIED_REMESHING.md: restricted Delaunay refinement of a clean closed mesh S with
+// Stage 1a spike of docs/internal/design/CERTIFIED_REMESHING.md: restricted Delaunay refinement of a clean closed mesh S with
 // floating-point surface tests. Not library code. The Delaunay triangulation is the exact Delaunay3; the dual
 // Voronoi edge of a facet is tested against S with DMeshAABBTree3.FindAllHitTriangles (exact ray-triangle decisions),
 // the crossing points (surface Delaunay ball centres) are constructed in floating point. The TBP is checked by a

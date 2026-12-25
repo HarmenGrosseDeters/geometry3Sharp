@@ -67,7 +67,7 @@ namespace gs
     ///
     /// Working frame: Apply() scales the mesh by a power of two (exact) to an extent in [1, 2), runs every stage there and scales the result back,
     /// so a scene and its 2^k scaled copy give the same result up to the scale, bit for bit, at every scale of the supported range (design note
-    /// docs/design/ROBUST_REPAIR_SCALE_FREE.md, option A). Lengths set by the caller are in its units and are scaled into the frame
+    /// docs/internal/design/ROBUST_REPAIR_SCALE_FREE.md, option A). Lengths set by the caller are in its units and are scaled into the frame
     /// (RoundingAbsoluteTolerance, the absolute tolerances and CleanupReferenceDiagonal set by ConfigureRepair, as constants: do not derive them from
     /// repair.Mesh, which is in the frame); the callbacks ConfigureRepair and ConfigureWrapQuality see frame objects. ConfigureRepair is called once on an empty
     /// probe first: with ToleranceMode.Absolute, or if it throws there, the frame is not used. The meshes and lengths of the public Solidify and AlphaWrap (Result, Mesh, UsedCellSize,
@@ -111,7 +111,7 @@ namespace gs
     /// whole (NotCleanReason empty; any number of parts, their boxes may meet, eg a cavity) is returned as it is (ResultPath PassThrough), unless ConfigureRepair
     /// is set (a configured tolerance asks for a change of a clean mesh).
     ///
-    /// Supported input range (docs/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^400], no subnormal coordinates, and the extent of the input is
+    /// Supported input range (docs/internal/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^400], no subnormal coordinates, and the extent of the input is
     /// at least 2^-40 of the largest magnitude. Parts that lie far apart
     /// compared to their size are handled up to the limits of ScaleDisparity (Apply() false beyond, the mesh is kept);
     /// the extent of the whole input is below about 1e154 (ScaleNotFinite). Outside the coordinate range the result is not guaranteed.
@@ -381,7 +381,7 @@ namespace gs
         /// connectivity) instead of the dihedral angles of its edges. For unwelded, duplicated, flipped or T-junctioned triangle
         /// soups, where an edge has one triangle and the dihedral finds no crease at all (so the pass did nothing). The same
         /// checks and guarantees; the cost is a measure of the input at 1.75 alpha spacing, built once (about 0.2-0.5 s at
-        /// 100k-triangle CAD soups, docs/design/VARIFOLD_CREASE_INPUT.md). Off by default.
+        /// 100k-triangle CAD soups, docs/internal/design/VARIFOLD_CREASE_INPUT.md). Off by default.
         /// </summary>
         public bool AlphaWrapSharpFeaturesOnSoups = false;
         /// <summary> alpha wrap fallback: true if AlphaWrapSharpFeatures ran and changed the raw wrap </summary>
@@ -445,7 +445,7 @@ namespace gs
         /// where the repair result is the final one. It is not a guard: Apply(), ResultReason and every other output are
         /// the same with or without it. NaN where it is not computed (off, Apply() false, a wrap that WrapInput took, the input encloses no volume: an
         /// open sheet has almost no reference solid; in the fallback of the volume check, #1932, it is 1 - the share of the input's closed parts that the result lacks, as RepairVolumeIoU, and a low value for an open or self-intersecting input may say more about
-        /// the reference than about the result, compare it with MeshFidelityMetrics.OuterVolumeIoU, docs/roadmap/alpha-wrap-and-repair.md).
+        /// the reference than about the result, compare it with MeshFidelityMetrics.OuterVolumeIoU, docs/internal/roadmap/alpha-wrap-and-repair.md).
         /// </summary>
         public double ResultVolumeIoU = double.NaN;
         /// <summary>
@@ -784,6 +784,8 @@ namespace gs
         /// </returns>
         public bool Apply()
         {
+            if (RefuseOpenSurfaces && !(MinSolidShare > 0 && MinSolidShare <= 1))
+                throw new ArgumentOutOfRangeException(nameof(MinSolidShare), "MinSolidShare must be above 0 and at most 1");
             // (CheckInsideOut) an input that is inside out as a whole is reversed first, so that every stage, and the nonzero rule, see its mirror
             DMesh3 given = Mesh;
             bool reversed = CheckInsideOut && given != null && given.TriangleCount > 0 && WindingContouring.InsideOutAsAWhole(given);
@@ -796,6 +798,12 @@ namespace gs
                 if (reversed && ReferenceEquals(Mesh, given))
                     given.ReverseOrientation(false);
                 throw;
+            } finally {
+                // (an instance that its caller keeps holds no tree and no copy of the input)
+                inputSolid = rawReferenceSolid = null;
+                inputSolidOf = coreReference = null;
+                resultTree = null;
+                readCopy = readCopyOf = null;
             }
             // (a refused or failed Apply() that left the input in Mesh leaves it as given)
             if (reversed && ReferenceEquals(Mesh, given) && ok == false) {
@@ -970,6 +978,12 @@ namespace gs
                 return solid;
             }
 
+            /// <summary> the tree of the most recent unoriented solid if it is that of m as it is now, else null </summary>
+            public DMeshAABBTree3 KeptTree(DMesh3 m)
+            {
+                return ReferenceEquals(lastUnorientedMesh, m) && lastUnorientedStamp == m.ShapeTimestamp ? lastUnorientedSolid?.Tree : null;
+            }
+
             public void CopyMeshEntries(DMesh3 source, DMesh3 exactCopy)
             {
                 if (source == null || exactCopy == null || ReferenceEquals(source, exactCopy))
@@ -1059,6 +1073,10 @@ namespace gs
             LostPartCallsRun = 0;
             RetryCountedWork = 0;
             retryPriorWork = 0;
+            coreReference = null;
+            resultTree = null;
+            FinalTreesReused = ReadCopiesMade = 0;
+            FinalInputSolidReused = FinalVolumeIoUReused = false;
             wrapGuardInput = null;
             farParts = false;
             lostFarRejected = false;
@@ -1142,7 +1160,7 @@ namespace gs
         }
 
         /// <summary>
-        /// Stage 0 of the part handling (docs/design/ROBUST_REPAIR_SCALE_FREE.md, option B), on by default: a closed component of the input that is clean on its own
+        /// Stage 0 of the part handling (docs/internal/design/ROBUST_REPAIR_SCALE_FREE.md, option B), on by default: a closed component of the input that is clean on its own
         /// (NotCleanReason of the component alone) and whose bounding box meets the box of no other component is passed through untouched, and only
         /// the other components go through the repair stages (at most 64 components; the result is the union). Where the repair result of the others
         /// reaches the box of a passed part, or the union is not clean by NotCleanReason (a part far away makes its degenerate area too large), the input is repaired as a whole
@@ -1209,7 +1227,7 @@ namespace gs
         // (inside apply_reported, so that ResolveLostParts finds the resolves of the first run; a cancel ends its attempt only: the first result is complete)
         bool apply_readings_with_lost_parts()
         {
-            DMesh3 given = ResolveLostParts ? new DMesh3(Mesh) : null;
+            DMesh3 given = ResolveLostParts ? copy_to_read() : null;
             bool ok = apply_readings();
             if (ok && ResolveLostParts)
                 resolve_lost_parts(given);
@@ -1242,7 +1260,7 @@ namespace gs
             readings = null;
             if (FullReading || plainReadingOnly || MinVolumeIoU <= 0)
                 return apply_one_reading();
-            DMesh3 given = new DMesh3(Mesh), worked = Mesh;
+            DMesh3 given = copy_to_read(), worked = Mesh;
             bool repeats = MeshRobustRepairRepeats.HasRepeats(given);
             var compared = readings = new Readings() { Differ = DisableApplyCacheOnThisThread };
             bool ok = apply_one_reading();
@@ -1254,7 +1272,7 @@ namespace gs
             end_phase("loss");
             // (cancelled, the measure says 0)
             if (CancelF()) {
-                Mesh = given;
+                Mesh = new DMesh3(given);
                 return false;
             }
             if (loss <= MeshRobustRepairLoss.MaxShare)
@@ -1268,6 +1286,7 @@ namespace gs
                 SecondReadingSkipped = true;
                 return ok;
             }
+            resultTree = null;          // (the second repair needs the memory)
             DMesh3 outward = new DMesh3(given);
             if (inward)
                 outward.ReverseOrientation();
@@ -1283,7 +1302,7 @@ namespace gs
             Func<Vector3d, bool> solidBefore = MeshRobustRepairLoss.HasToBeSolid(ok, replacedResult ?? Mesh);
             double lossAgain = again ? c.loss_before(given, solidBefore) : double.PositiveInfinity;
             if (CancelF()) {
-                Mesh = given;
+                Mesh = new DMesh3(given);
                 return false;
             }
             bool take = again ? MeshRobustRepairLoss.IsBetter(ok, loss, lossAgain)
@@ -1312,7 +1331,7 @@ namespace gs
             // (refused because of what the second reading shows. In Mesh stays the better result of the two: the caller of a refused repair may use it, and it should not be worse than before)
             if (again == false && left_worse(c, given)) {
                 if (CancelF()) {
-                    Mesh = given;
+                    Mesh = new DMesh3(given);
                     return false;
                 }
                 RetryCountedWork += c.counted_work();
@@ -1429,11 +1448,53 @@ namespace gs
                     ApplyCacheInvertedHits = applyCache.Inverted.Hits;
                     ApplyCacheOrientedCopyHits = applyCache.OrientedCopyHits;
                     ApplyCacheUnorientedSolidHits = applyCache.UnorientedSolidHits;
+                    // (the measure of the filled space, after the readings, asks the same tree)
+                    resultTree = ok && MeasureFilledSpace ? applyCache.KeptTree(Mesh) : null;
                     applyCache.Clear();
                     applyCache = null;
                 }
             }
         }
+
+        // The repair changes Mesh in place, so its steps keep copies of the input to compare with. One copy serves all that only read it, as long as Mesh is the same mesh in the same state
+        DMesh3 readCopy, readCopyOf;
+        int readCopyStamp, readCopyOfStamp;
+        /// <summary> (tests) copies of the input that the last Apply() made for steps that only read them </summary>
+        internal int ReadCopiesMade { get; private set; }
+        // a copy of Mesh as it is now. Never to be changed, nor to be put into Mesh
+        DMesh3 copy_to_read()
+        {
+            if (DisableApplyCacheOnThisThread)
+                return new DMesh3(Mesh);
+            check_read_copy();
+            if (readCopy == null || ReferenceEquals(readCopyOf, Mesh) == false || readCopyOfStamp != Mesh.Timestamp) {
+                ReadCopiesMade++;
+                readCopy = new DMesh3(Mesh);
+                readCopyStamp = readCopy.Timestamp;
+                readCopyOf = Mesh;
+                readCopyOfStamp = Mesh.Timestamp;
+            }
+            return readCopy;
+        }
+        void check_read_copy()
+        {
+            if (readCopy != null && readCopy.Timestamp != readCopyStamp)
+                throw new InvalidOperationException("MeshRobustRepair: the copy of the input that the checks share was changed");
+        }
+
+        // the tree of the result that the last reading left in Mesh, for the measures after it; null: none. Let go before anything that needs much memory of its own
+        DMeshAABBTree3 resultTree;
+        // t if it is the tree of m as it is now, else null
+        static DMeshAABBTree3 tree_of(DMeshAABBTree3 t, DMesh3 m)
+        {
+            return t != null && ReferenceEquals(t.Mesh, m) && t.IsValid ? t : null;
+        }
+        /// <summary> (tests) trees and answers of the volume checks that the last Apply() took for its final measures instead of computing them again </summary>
+        internal int FinalTreesReused { get; private set; }
+        internal bool FinalInputSolidReused { get; private set; }
+        internal bool FinalVolumeIoUReused { get; private set; }
+        /// <summary> (tests) this instance still holds a tree that only the Apply() before needed </summary>
+        internal bool HoldsTrees { get { return inputSolid != null || rawReferenceSolid != null || resultTree != null || applyCache != null || readCopy != null; } }
 
         // the state of the mesh that the stages got: unchanged where Mesh still is the input
         int inputStamp;
@@ -1444,9 +1505,9 @@ namespace gs
             inputStamp = Mesh.ShapeTimestamp;
             end_phase("pre_input");
             // (#2011) the qualifying curved open sheets capped first; the lost-area report compares with the input as given
-            DMesh3 lostAreaInput = MeasureLostArea || marks_lost_surface ? new DMesh3(given) : null;
+            DMesh3 lostAreaInput = MeasureLostArea || marks_lost_surface ? (ReferenceEquals(given, Mesh) ? copy_to_read() : new DMesh3(given)) : null;
             // (the repair changes the mesh in place: the lost parts are described as they are in the input, before the caps; a copy without repeated triangles has the same ids)
-            DMesh3 partsInput = lostAreaInput ?? (NoLostPartCheck || MinVolumeIoU <= 0 ? null : new DMesh3(given));
+            DMesh3 partsInput = lostAreaInput ?? (NoLostPartCheck || MinVolumeIoU <= 0 ? null : ReferenceEquals(given, Mesh) ? copy_to_read() : new DMesh3(given));
             var partKind = new MeshRobustRepairLostPartKind(partsInput);
             // (not with RepairF or ConfigureRepair: the caller's repair stage, or its settings, own the hole filling)
             int refusedCaps = 0;
@@ -1465,7 +1526,7 @@ namespace gs
             bool far = parts != null && global_scale_share(Mesh) > 0;
             end_phase("pre_parts");
             // (the capped input: the volume checks and ResultVolumeIoU read the solid the repair works on, its caps included)
-            DMesh3 givenInput = MeasureResultVolumeIoU ? new DMesh3(Mesh) : null;
+            DMesh3 givenInput = MeasureResultVolumeIoU ? copy_to_read() : null;
             // (the solid the volume checks used, for ResultVolumeIoU: see OrientedReference)
             // the welded, oriented copy of the input, once for the whole Apply() (apply_core, the volume IoU and the nesting reading take it)
             givenWelded = welded_reading(Mesh, CancelF, RepeatedTrianglesDropped > 0, out inputTouching);
@@ -1581,9 +1642,7 @@ namespace gs
                 ok = false;         // (a check of the result that did not run is no success)
             } else if (nestingToCheck) {
                 double nestingIoU;
-                var readingSolid = applyCache != null
-                    ? new MeshRepairMetrics.SolidReference(nestedReading, applyCache.GetOrientedCopy)
-                    : new MeshRepairMetrics.SolidReference(nestedReading);
+                var readingSolid = solid_of(nestedReading);
                 var unionSolid = unoriented_solid(nestedUnion);
                 // (the repair follows the nonzero rule, so the union stays: only an input whose two readings differ by more than half of the solid, a
                 // hollow body whose inner wall has the wrong orientation or an insert that fills its housing, is refused, #2609)
@@ -1593,6 +1652,9 @@ namespace gs
                 }
                 end_phase("nesting");
             }
+            // (no check after this one asks the input's solid)
+            inputSolid = rawReferenceSolid = null;
+            inputSolidOf = null;
             // (a cancel during the report is a cancel: false, as in every stage; the result stays in Mesh)
             if (MeasureLostArea && lostAreaInput != null && (ok || ResultPath != ResultPaths.None)) {
                 if (measure_lost_area(lostAreaInput, Mesh) == false)
@@ -1653,7 +1715,7 @@ namespace gs
             // (nothing to measure, or coordinates that are not finite: not marked, and LostSurfaceShare says that it was not measured)
             if (input.TriangleCount == 0 || !(tol > 0 && tol < double.PositiveInfinity))
                 return;
-            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, true, Math.Max(tol, stage_term()), farthest: false);
+            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, true, Math.Max(tol, stage_term()), farthest: false, resultTree: kept_tree(result));
             if (rep == null || !(rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity))
                 return;
             LostSurfaceShare = (rep.LostOutsideArea - rep.MovedArea) / rep.InputArea;
@@ -1682,7 +1744,7 @@ namespace gs
                 if (!(tol > 0))
                     return true;
             }
-            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF);
+            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, resultTree: kept_tree(result));
             if (rep == null)
                 return false;
             UsedLostAreaTolerance = tol;
@@ -1737,13 +1799,37 @@ namespace gs
             double iou;
             if (input.TriangleCount == 0)
                 return double.NaN;
-            DMesh3 withoutFlat = WithoutFlatSheets(input);
-            var inputSolid = applyCache != null
-                ? new MeshRepairMetrics.SolidReference(withoutFlat, applyCache.GetOrientedCopy)
-                : new MeshRepairMetrics.SolidReference(withoutFlat);
+            // the solid that the volume checks of the last apply_core() used, if its reference was input or an exact copy of it (coreReference), as every step of building it is deterministic
+            // (not that of RawInputReference)
+            bool same = applyCache != null && inputSolid != null && coreReference != null && ReferenceEquals(inputSolidOf, coreReference) && coreReference.ShapeTimestamp == coreReferenceStamp
+                && ReferenceEquals(inputSolid, rawReferenceSolid) == false;
+            MeshRepairMetrics.SolidReference reference;
+            if (same)
+                reference = inputSolid;
+            else {
+                inputSolid = null;      // (nothing asks it again, and two of them would be in memory)
+                inputSolidOf = null;
+                reference = solid_of(WithoutFlatSheets(input));
+            }
+            FinalInputSolidReused = same;
             var resultSolid = unoriented_solid(result);
-            MeshRepairMetrics.VolumeIoUAtLeast(inputSolid, resultSolid, MinVolumeIoU > 0 ? MinVolumeIoU : 0.99, out iou, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget);
+            double atLeast = MinVolumeIoU > 0 ? MinVolumeIoU : 0.99;
+            // (the same two solids, bound and seed: the last volume check has the answer)
+            if (same && resultSolid.Checked != null && resultSolid.Checked.Answers(reference, atLeast, SampleCellsInVolumeCheck, SampleCellsChildBudget)) {
+                FinalVolumeIoUReused = true;
+                return resultSolid.Checked.IoU;
+            }
+            MeshRepairMetrics.VolumeIoUAtLeast(reference, resultSolid, atLeast, out iou, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget);
             return iou;
+        }
+
+        // the tree of the result that the checks before have built, or null
+        DMeshAABBTree3 kept_tree(DMesh3 result)
+        {
+            DMeshAABBTree3 t = tree_of(applyCache != null ? applyCache.KeptTree(result) : resultTree, result);
+            if (t != null)
+                FinalTreesReused++;
+            return t;
         }
 
         bool wholePassedThrough;
@@ -2058,6 +2144,8 @@ namespace gs
             c.phase_timer = new Stopwatch();
             c.inputSolid = null;
             c.inputSolidOf = null;
+            c.coreReference = null;
+            c.resultTree = null;
             c.applyCache = null;
             c.reset_apply_state();
             return c;
@@ -2233,6 +2321,7 @@ namespace gs
             c.phase_timer = new Stopwatch();
             c.inputSolid = null;
             c.inputSolidOf = null;
+            c.coreReference = null;
             c.lostFarRejected = false;
             c.lostPartInput = null;
             c.raisedResult = null;
@@ -2595,7 +2684,7 @@ namespace gs
 
         bool apply_core()
         {
-            DMesh3 input = new DMesh3(Mesh);
+            DMesh3 input = copy_to_read();
             applyCache?.CopyMeshEntries(Mesh, input);
             wrapEntry = null;
             coreInput = input;
@@ -2605,6 +2694,9 @@ namespace gs
             // (the welded copy of apply_reported, if Mesh is still the mesh it took it from; a pass-through of parts repairs another mesh)
             DMesh3 reference = (givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp)
                 ? (givenWelded != null ? oriented_copy(givenWelded) : input) : oriented_reading(input) ?? input;
+            // (final_volume_iou takes the solid of this reference, if it is that of the input as given)
+            coreReference = coreInputWasGiven ? reference : null;
+            coreReferenceStamp = reference.ShapeTimestamp;
             // (RawInputReference: the checks against this attempt's reference judge against this attempt's own input copy; a pass-through of parts
             // repairs another mesh, the repaired rest, which is judged against its own copy, not the whole input)
             rawReferenceSolid = null;
@@ -3147,7 +3239,7 @@ namespace gs
         public const string ScaleNotFinite = "scale not finite: the diagonal of the input's bounds is not a finite double (coordinates that are not finite, or an extent above about 1e154); not repaired";
         /// <summary>
         /// ResultReason when Apply() returns false because the input is outside the supported range (class comment,
-        /// docs/QA.md 2.5a): a nonzero coordinate with a magnitude outside [2^-200, 2^400] (subnormal numbers
+        /// docs/internal/QA.md 2.5a): a nonzero coordinate with a magnitude outside [2^-200, 2^400] (subnormal numbers
         /// included), or an extent below 2^-40 of the largest coordinate magnitude (a scene far from the origin compared
         /// to its size). Mesh is not replaced. (Such inputs did not terminate beyond about 1e100 from the origin, or
         /// reported a clean result that was not, with subnormal coordinates.)
@@ -3552,8 +3644,7 @@ namespace gs
             input_solid(input);
             if (rawReferenceMesh != null && ReferenceEquals(input, rawReferenceFor)) {
                 if (rawReferenceSolid == null) {
-                    DMesh3 rawFlat = WithoutFlatSheets(rawReferenceMesh);
-                    rawReferenceSolid = applyCache != null ? new MeshRepairMetrics.SolidReference(rawFlat, applyCache.GetOrientedCopy) : new MeshRepairMetrics.SolidReference(rawFlat);
+                    rawReferenceSolid = solid_of(WithoutFlatSheets(rawReferenceMesh));
                 }
                 inputSolid = rawReferenceSolid;
                 inputSolidOf = input;
@@ -3578,7 +3669,9 @@ namespace gs
             VolumeReferenceTriangles = reference.Mesh.TriangleCount;
             var stats = new MeshRepairMetrics.VolumeCheckStats { SortSamplesByMorton = BenchmarkSortVolumeSamplesByMorton };
             VolumeCheckStats.Add(stats);
-            if (MeshRepairMetrics.VolumeIoUAtLeast(reference, resultSolid, MinVolumeIoU, out iou, stats: stats, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false)
+            bool agrees = MeshRepairMetrics.VolumeIoUAtLeast(reference, resultSolid, MinVolumeIoU, out iou, stats: stats, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget);
+            resultSolid.Checked = new MeshRepairMetrics.VolumeAnswer(reference, MinVolumeIoU, SampleCellsInVolumeCheck, SampleCellsChildBudget, iou);
+            if (agrees == false)
                 return VolumeDiffers;
             if (CheckLostComponents && MeshRepairMetrics.LostComponents(reference, resultSolid.Inside) > 0)
                 return PartsLost;
@@ -3639,7 +3732,7 @@ namespace gs
             if (asGivenCandidates.Count == 0 || ReferenceEquals(input, reference))
                 return false;
             DMesh3 flatOut = WithoutFlatSheets(input);
-            var asGiven = applyCache != null ? new MeshRepairMetrics.SolidReference(flatOut, applyCache.GetOrientedCopy) : new MeshRepairMetrics.SolidReference(flatOut);
+            var asGiven = solid_of(flatOut);
             MeshRepairMetrics.SolidReference reading = input_solid(reference);
             List<MeshRobustRepairLostParts.Part> parts = NoLostPartCheck ? null : MeshRobustRepairLostParts.Parts(input);
             bool accepted = false;
@@ -3863,19 +3956,22 @@ namespace gs
         }
         MeshRepairMetrics.SolidReference inputSolid;
         DMesh3 inputSolidOf;
+        // the reference of the last apply_core() that worked on the input as given, and its state; null: it worked on another mesh
+        DMesh3 coreReference;
+        int coreReferenceStamp;
         // RawInputReference: the input copy of the apply_core() attempt (after CapCurvedSheets) and its solid, and the reference it replaces in the checks
         DMesh3 rawReferenceMesh, rawReferenceFor;
         MeshRepairMetrics.SolidReference rawReferenceSolid;
         /// <summary> triangles of the reference mesh of the last volume check (for tests) </summary>
         internal int VolumeReferenceTriangles;
+        // the solid of m, from its oriented copy, with and without the kept data. Not the reading of #3132 (SolidReference without a function: welded, every triangle turned to its neighbours), where
+        // triangles of m disagree in orientation: m is that reading already, or it is the input as given (RawInputReference, AcceptInputAsGiven), which is asked because that reading says no
+        MeshRepairMetrics.SolidReference solid_of(DMesh3 m) { return new MeshRepairMetrics.SolidReference(m, oriented_copy); }
         // the input's solid of the volume checks, once per Apply(): its flat open components left out (WithoutFlatSheets, #2010)
         MeshRepairMetrics.SolidReference input_solid(DMesh3 input)
         {
             if (inputSolid == null || inputSolidOf != input) {
-                DMesh3 withoutFlat = WithoutFlatSheets(input);
-                inputSolid = applyCache != null
-                    ? new MeshRepairMetrics.SolidReference(withoutFlat, applyCache.GetOrientedCopy)
-                    : new MeshRepairMetrics.SolidReference(withoutFlat);
+                inputSolid = solid_of(WithoutFlatSheets(input));
                 inputSolidOf = input;
             }
             return inputSolid;

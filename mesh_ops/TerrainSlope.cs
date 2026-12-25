@@ -5,7 +5,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// A slope as the user specified it (docs/design/TERRAIN.md section 1). The kind of input is kept, so that the
+    /// A slope as the user specified it (docs/internal/design/TERRAIN.md section 1). The kind of input is kept, so that the
     /// check runs against what was entered: a ratio 1:n and a percentage are checked exactly, an angle against the
     /// double S, a proven lower bound of tan(angle) within a few ulps (ExactlyCheckable is false: a slope between S and
     /// the true tangent is rejected, never one above it).
@@ -94,7 +94,7 @@ namespace gs
 
         /// <summary>
         /// a double t with 0 &lt;= t &lt;= tan(a pi / 180), proven, for 0 &lt; a &lt; 90 (0 only where tan is below the smallest
-        /// positive double, a below about 2.8e-322): the largest double not above tan, or the one just below it (docs/design/TERRAIN.md section 1): the
+        /// positive double, a below about 2.8e-322): the largest double not above tan, or the one just below it (docs/internal/design/TERRAIN.md section 1): the
         /// largest double t for which sin_lo(x) &gt;= t cos_hi(x) holds exactly, with x = a pi_lo / 180
         /// &lt;= a pi / 180 (pi_lo = Math.PI plus a double below pi - Math.PI, exactly), and sin_lo, cos_hi the Taylor sums of
         /// sin and cos up to x^47 and x^48, which end with a negative and a positive term of alternating series whose
@@ -195,7 +195,7 @@ namespace gs
 
 
     /// <summary>
-    /// The "never steeper than specified" oracle (docs/design/TERRAIN.md 5.4), exact on the stored doubles, usable
+    /// The "never steeper than specified" oracle (docs/internal/design/TERRAIN.md 5.4), exact on the stored doubles, usable
     /// on any TIN (also results of other tools).
     /// </summary>
     public static class Slope

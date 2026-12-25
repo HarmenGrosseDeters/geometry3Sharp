@@ -5,7 +5,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Stage 0 of the part handling of <see cref="MeshRobustRepair"/> (design note docs/design/ROBUST_REPAIR_SCALE_FREE.md, option B): a closed
+    /// Stage 0 of the part handling of <see cref="MeshRobustRepair"/> (design note docs/internal/design/ROBUST_REPAIR_SCALE_FREE.md, option B): a closed
     /// connected component that is clean on its own (<see cref="MeshRobustRepair.NotCleanReason"/> of the component alone: closed, manifold,
     /// consistently oriented, outside facing, no self-intersections, no degenerate triangle) and whose bounding box meets the box of no other
     /// component is passed through untouched. Only the other components go through the repair stages, so the thresholds of those stages

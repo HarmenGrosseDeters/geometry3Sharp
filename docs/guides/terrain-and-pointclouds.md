@@ -12,13 +12,13 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
 - **Guarantees & limits:**
   - `HeightGrid.BuildMesh` builds the full 2-triangles-per-cell grid TIN.
   - `TerrainGridTin` produces a drastically lighter TIN with a **certified exact vertical error**: the exact maximum distance between the TIN and the grid surface is at most `Epsilon` (reported in `SurfaceError`, including output world-coordinate rounding).
-  - For raw scattered `(x, y, z)` points without grid snapping, `gs.TerrainScatteredTIN` builds an exact 2D Delaunay TIN with a guaranteed vertical height error (`MaxError`) against one representative height per unique `(x, y)` position ([design note](../design/TERRAIN_SCATTERED_TIN.md), [example](../examples/TerrainScatteredTINExample.cs), #2973).
+  - For raw scattered `(x, y, z)` points without grid snapping, `gs.TerrainScatteredTIN` builds an exact 2D Delaunay TIN with a guaranteed vertical height error (`MaxError`) against one representative height per unique `(x, y)` position ([design note](../internal/design/TERRAIN_SCATTERED_TIN.md), [example](../examples/TerrainScatteredTINExample.cs), #2973).
     - **Exact `(x, y)` duplicates:** when duplicates have different heights, no height field can fit all of them; check `RawMaxErrorMet`, `RawAchievedError`, and `Message`.
     - **Unfiltered noisy scans:** set `MaxVertices` (no cap by default) or filter ground returns first; `MaxError` below noise inserts up to ~2n triangles and worsens true-surface error.
   - Breaklines (`TerrainBreakline`) are preserved as edge chains using either grid heights or surveyed input `z` heights (`TerrainBreaklineHeights`, `BreaklineError`); no-data cells are omitted.
 - **Height at (x, y) on a TIN:** build a `g3.TriangleQuadtree2d` from its triangles and call `TryGetHeight`; `QueryHeights` returns every surface above the point ([semantics](analysis-and-queries.md#2d-loose-quadtrees-loosequadtree2d--adapters)).
 - **CLI:** `g3cli dgm`, `g3cli dgm_tin` ([g3cli README](../../tools/g3cli/README.md)).
-- **Further reading:** [TERRAIN_DGM_TO_TIN.md](../design/TERRAIN_DGM_TO_TIN.md)
+- **Further reading:** [TERRAIN_DGM_TO_TIN.md](../internal/design/TERRAIN_DGM_TO_TIN.md)
 
 ---
 
@@ -35,7 +35,7 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
   - **Determinism:** Independent of toe-piece ordering; single-threaded; bit-identical under power-of-two scaling.
 - **Example:** [TerrainSlopeExample.cs](../examples/TerrainSlopeExample.cs)
 - **End-to-end showcase:** [Site Model](showcases/site-model.md) ([SiteModelShowcaseExample.cs](../examples/SiteModelShowcaseExample.cs))
-- **Further reading:** [TERRAIN.md](../design/TERRAIN.md), [TERRAIN_RAMPS.md](../design/TERRAIN_RAMPS.md)
+- **Further reading:** [TERRAIN.md](../internal/design/TERRAIN.md), [TERRAIN_RAMPS.md](../internal/design/TERRAIN_RAMPS.md)
 
 ```csharp
 using g3;
@@ -144,7 +144,7 @@ A plane at a level also cuts the depressions that a rim keeps apart from the wat
 - **Exact part:** connectivity, spill levels and merge order use only comparisons of input heights, so they are bit-identical under translation, rotation of the plane and scaling by a power of two; ties between equal heights are broken by vertex id.
 - **Volumes and areas:** closed-form sums over clipped triangles in double precision, in an order that does not depend on triangle ids or insertion order, so a repeated run is bit-identical. The error is measured in the tests against exact rationals, not certified.
 - **Not covered:** a time-varying inflow over the tree (the tree gives the numbers), and tiles whose edge cuts a basin (the basin is open there; the true level depends on the neighbour tile).
-- **More:** design and the pre-registered check in [TERRAIN_BASINS.md](../design/TERRAIN_BASINS.md); benchmark `benchmarks/TerrainBasinsBench`.
+- **More:** design and the pre-registered check in [TERRAIN_BASINS.md](../internal/design/TERRAIN_BASINS.md); benchmark `benchmarks/TerrainBasinsBench`.
 - **Example:** [TerrainBasinsExample.cs](../examples/TerrainBasinsExample.cs) (`TwoPits`)
 
 ---
@@ -181,12 +181,27 @@ var profile = new TerrainProfile(tin) { Path = new[] { new Vector2d(0, 8), new V
 if (profile.Compute()) { /* profile.Samples (Station, Point), profile.Gaps (StartStation, EndStation) */ }
 ```
 
+### Multi-Mesh Vertical-Curtain Sections (`PathSection`)
+
+Experimental additive API that cuts one or more triangle meshes (terrain TINs, closed solids, and open sheets) with the vertical curtain defined by a 2D polyline `Path` along `UpAxis`.
+
+- **Namespace & classes:** `gs.PathSection`, `gs.MeshPathSectionResult`, `gs.PathSectionSegment`, `gs.PathSectionGap`, `gs.PathSectionSegmentKind`, `gs.PathSectionStatus`, `gs.MeshPathSectionStatus`.
+- **Example:** [PathSectionExample.cs](../examples/PathSectionExample.cs)
+- **Exact curtain rules:** Every side test uses exact `ExactPredicates.Orient2d` and exact rational clipping per curtain panel `Path[k] -> Path[k + 1]`. Nothing is omitted silently: transverse crossings emit `Crossing` or `VerticalCrossing` (for vertical walls), single-vertex touches emit `VertexInCurtain`, in-curtain edges emit `EdgeInCurtain` per incident triangle, coplanar vertical triangles emit the 3, 4, or 5 clipped boundary segments as `TriangleInCurtain` (or 1 segment when collinear), and panel-boundary single-point contacts emit `PointTouch`.
+- **Shared points:** within one mesh, records that meet in one point (the same station and height, exactly) carry the same two numbers, bit for bit, also across a bend of the path. The outline of a closed body can be chained by comparing numbers for equality.
+- **Ordering, gaps & statuses:** Within each mesh, `Segments` are sorted in canonical path order (`PathSegmentIndex`, exact `t0`, `t1`, `h0`, `h1`, `Kind`, `TriangleId`), preserving source `TriangleId` and exact `2^k` scaling invariance. `Gaps` reports maximal uncovered station intervals; isolated point or vertical contacts split gaps rather than hiding inside them. Per-mesh validation reports `Ok`, `NoIntersection`, `EmptyOrNullMesh`, or `NonFiniteCoordinate` in `Results[i]` without dropping sibling meshes. Reusing one `PathSection` instance caches each unchanged mesh's `DMeshAABBTree3`.
+
+```csharp
+var section = new PathSection(new[] { terrain, solid, sheet }, path) { UpAxis = TerrainUpAxis.Z };
+section.Compute(); // Status, TotalLength, Results[i] (Status, Segments, Gaps)
+```
+
 ## Point Cloud Processing
 
 Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using `.xyz` (`x y z` or `x y z nx ny nz`) or face-less `.ply` (loads as a vertex-only `DMesh3`).
 
 - **Example:** [PointCloudExample.cs](../examples/PointCloudExample.cs)
-- **Further reading:** [POINT_CLOUD_RECONSTRUCTION.md](../design/POINT_CLOUD_RECONSTRUCTION.md)
+- **Further reading:** [POINT_CLOUD_RECONSTRUCTION.md](../internal/design/POINT_CLOUD_RECONSTRUCTION.md)
 
 ### 1. Alpha Wrapping Point Clouds (`MeshAlphaWrap`)
 
