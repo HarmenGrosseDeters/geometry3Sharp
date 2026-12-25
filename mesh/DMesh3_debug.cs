@@ -178,15 +178,24 @@ namespace g3
 			if ( triangle_groups != null )
 				CheckOrFailF(triangle_groups.size == triangles.size/3);
 
+            // vertices and edges of the triangles must exist (first: the checks below index the buffers with these ids)
+            foreach (int tID in TriangleIndices()) {
+                Index3i tv = GetTriangle(tID), te = GetTriEdges(tID);
+                for (int j = 0; j < 3; ++j) {
+                    CheckOrFailF(IsVertex(tv[j]));
+                    CheckOrFailF(IsEdge(te[j]));
+                }
+            }
+            if (is_ok == false)
+                return false;
+
             foreach (int tID in TriangleIndices() ) { 
 
                 CheckOrFailF(IsTriangle(tID));
                 CheckOrFailF(triangles_refcount.refCount(tID) == 1);
 
-                // vertices must exist
                 Index3i tv = GetTriangle(tID);
                 for (int j = 0; j < 3; ++j) {
-                    CheckOrFailF(IsVertex(tv[j]));
                     triToVtxRefs[tv[j]] += 1;
                 }
 
@@ -196,6 +205,8 @@ namespace g3
                     int a = tv[j], b = tv[(j + 1) % 3];
                     e[j] = FindEdge(a, b);
                     CheckOrFailF(e[j] != InvalidID);
+                    if (is_ok == false)
+                        return false;
                     CheckOrFailF(edge_has_t(e[j], tID));
                     CheckOrFailF(e[j] == FindEdgeFromTri(a, b, tID));
                 }
@@ -205,13 +216,15 @@ namespace g3
                 Index3i te = GetTriEdges(tID);
                 for (int j = 0; j < 3; ++j) {
                     int eid = te[j];
-                    CheckOrFailF(IsEdge(eid));
                     int tOther = edge_other_t(eid, tID);
                     if (tOther == InvalidID) {
                         CheckOrFailF(tri_is_boundary(tID));
                         continue;
                     }
 
+                    CheckOrFailF(IsTriangle(tOther));
+                    if (is_ok == false)
+                        return false;
                     CheckOrFailF( tri_has_neighbour_t(tOther, tID) == true);
 
                     // edge must have same two verts as tri for same index
@@ -263,6 +276,8 @@ namespace g3
 
                 foreach(int edgeid in vertex_edges.ValueItr(vID)) { 
                     CheckOrFailF(IsEdge(edgeid));
+                    if (is_ok == false)
+                        return false;
                     CheckOrFailF(edge_has_v(edgeid, vID));
 
                     int otherV = edge_other_v(edgeid, vID);

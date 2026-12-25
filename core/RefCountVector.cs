@@ -61,7 +61,7 @@ namespace g3
             get { return ref_counts.size; }
         }
         public bool is_dense {
-            get { return free_indices.Length == 0; }
+            get { return used_count == ref_counts.size; }     // (allocate_at leaves its entry in the free list)
         }
 
 

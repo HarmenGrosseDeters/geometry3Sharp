@@ -61,6 +61,22 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `DMesh3.GetBounds()`, `CachedBounds`, `DGraph2/3.GetBounds()` (empty) | Returned zero-size box at origin | Returns `AxisAlignedBox3d.Empty`; sampling grids throw `ArgumentException` on empty meshes |
 | `DMesh3.AllocateTriangleGroup()` | Skipped an ID (returned `6` for groups `0..4`) | Returns next unused ID (`5`) |
 | `NTMesh3.GetTriFrame` (float) | Left-handed basis (`edge`, `edge × normal`, `normal`) produced wrong quaternion frames | Right-handed basis (`normal × edge`), matching `DMesh3.GetTriFrame` |
+| `DMesh3.CompactCopy`, `DMesh3.Copy(IMesh, ...)` | An empty source left the time stamp, so `CachedBounds`, `CachedIsClosed` and trees kept the old mesh; a mesh with gaps copied into itself became empty; a removed source ID mapped to vertex 0 | The time stamp always changes, a mesh can be copied into itself, and `MapV` gives `int.MinValue` for a removed ID |
+| `DMesh3.EnableVertexNormals`, `DiscardVertexNormals` and the same for colors, UVs and triangle groups | Did not change `Timestamp` | They do when they change the mesh (`ShapeTimestamp` stays) |
+| `DMesh3.GetVertexFrame` | X and the third axis were up to 14 degrees off where the mesh edge is not at right angles to the normal | X is the edge projected into the tangent plane, as documented |
+| `DMesh3.GetVertexGroups` | Returned `false` at exactly 4 groups | Returns `false` only for more than 4 |
+| `DMesh3.FindTriangle` with a repeated vertex, `DMesh3Builder.AppendTriangle` of such a triangle | `(a, b, a)` found a triangle at the edge `a, b` | `InvalidID` |
+| `DMesh3.GetEdge(int)` of an invalid ID, `GetVtxNbrhood` at a boundary edge | Old buffer contents or an exception; `oppV2` kept the caller's value | `Index4i.Max`, as documented; `oppV2` is `InvalidID` |
+| `DMesh3.IsCompact`, `IsCompactV`, `IsCompactT`, `CompactMetric` | `false` after an insert into the last free ID; NaN without triangles | `true` if there is no gap; a mesh without triangles or vertices counts as compact |
+| `gSerialization.Restore(DMesh3, ...)`: `MaxGroupID` without groups | 1 | 0, as in the stored mesh |
+| `DMesh3.CheckValidity(..., FailMode.ReturnOnly)` | Threw on some broken buffers (a vertex, edge or triangle ID out of range) | Returns `false` |
+| `NTMesh3.Copy`, `EnableTriangleGroups`, `GetVertex(..., ref NewVertexInfo, ...)`, `GetBounds` | Cached bounds stayed; the next allocated group was in use; normals were lost on a mesh without colors; an empty mesh had a box at the origin | As `DMesh3`; `Enable...` and `Discard...` change `Timestamp` |
+| `NTMesh3.IsBowtieVertex` | Counted triangles against edges: missed bowties, and reported a corner of a face between two solids | Whether the triangles at the vertex fall into several sets that share no edge there |
+| `NTMesh3.SplitEdge` with several triangles on the same three vertices | Made an edge to the opposite vertex for each of them (`CheckValidity` failed) | They share the new edge |
+| `SetVerticesMeshChange` | `Apply` and `Revert` changed no time stamp: cached bounds and trees stayed as they were | They change it |
+| `AddTrianglesMeshChange.Revert` | Removed vertices that no triangle uses any more, also ones that were there before, and kept an added vertex without triangles | Removes exactly the added vertices of `InitializeFromExisting`; `null` means none was added |
+| `RemoveTrianglesMeshChange`, `ModifyVerticesMeshChange`, `MeshEditor.RemoveTriangles(IEnumerable)` | A repeated ID or an iterator of the mesh (`VtxTrianglesItr`) made them throw or skip triangles; a vertex appended again after `Apply` went back to the second state only | Repeated IDs count once, iterators are read first, and `Revert` restores the first state |
+| `DMesh3Builder.AppendTriangle`, `Build`, `AssignMaterial` with invalid input | Some missing vertices threw; `Build` threw `Exception` on wrong counts; a negative material was stored | `InvalidID` and counted in `RefusedTriangles`; `NotSupportedException`, as documented; `ArgumentOutOfRangeException` below -1 |
 | `DSubmesh3Set.Submeshes` & `KeyToMesh` | Populated in worker completion order | Deterministic `TriangleSetKeys` order; last duplicate key wins |
 | `MeshSpatialSort.Sort` | Invalid bbox comparator; worker-ordered lists accumulated across calls | Deterministic tie-breaking by `Components` order; clears `InsideOf`/`InsideSet` per call |
 | `MeshTransforms.Rotate(mesh, origin, Quaternionf)` | Rotated positions only | Also rotates vertex normals in double precision |

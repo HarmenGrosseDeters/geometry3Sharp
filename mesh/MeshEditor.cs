@@ -382,12 +382,13 @@ namespace g3
         // [TODO] cannot back-out this operation right now
         /// <summary>
         /// Remove the triangles. Returns false if any id is not a triangle (including InvalidID) or a removal
-        /// failed (the others are still removed).
+        /// failed (the others are still removed). The ids are read before the first removal, so an iterator of
+        /// the mesh (eg VtxTrianglesItr) can be passed.
         /// </summary>
         public bool RemoveTriangles(IEnumerable<int> triangles, bool bRemoveIsolatedVerts)
         {
             bool bAllOK = true;
-            foreach ( int tid in triangles ) {
+            foreach ( int tid in (triangles as ICollection<int>) ?? new List<int>(triangles) ) {
                 if (! Mesh.IsTriangle(tid) ) {
                     bAllOK = false;
                     continue;

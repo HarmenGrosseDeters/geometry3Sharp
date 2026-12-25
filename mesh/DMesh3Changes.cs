@@ -65,10 +65,14 @@ namespace g3
         }
 
 
+        /// <summary>
+        /// Set the old positions and attributes, the last entry first: of a vertex that was appended again after an Apply() the first
+        /// (initial) values remain.
+        /// </summary>
         public void Revert(DMesh3 mesh)
         {
             int N = ModifiedV.size;
-            for (int i = 0; i < N; ++i) {
+            for (int i = N-1; i >= 0; --i) {
                 int vid = ModifiedV[i];
                 mesh.SetVertex(vid, OldPositions[i]);
                 if (NewNormals != null)
@@ -139,6 +143,7 @@ namespace g3
                 mesh.ColorsBuffer.copy(NewColors);
             if (mesh.HasVertexUVs && NewUVs != null)
                 mesh.UVBuffer.copy(NewUVs);
+            mesh.updateTimeStamp(NewPositions != null);     // (the buffers do not know the mesh: caches and trees would stay as they were)
             if (OnApplyF != null)
                 OnApplyF(this);
         }
@@ -154,6 +159,7 @@ namespace g3
                 mesh.ColorsBuffer.copy(OldColors);
             if (mesh.HasVertexUVs && OldUVs != null)
                 mesh.UVBuffer.copy(OldUVs);
+            mesh.updateTimeStamp(OldPositions != null);
             if (OnRevertF != null)
                 OnRevertF(this);
         }
@@ -194,12 +200,16 @@ namespace g3
         }
 
 
+        /// <summary>
+        /// Remove the triangles from mesh and record them. Ids that are no triangle, and repeated ids, are skipped. The ids are read
+        /// before the first removal, so an iterator of the mesh (eg VtxTrianglesItr) can be passed.
+        /// </summary>
         public void InitializeFromApply(DMesh3 mesh, IEnumerable<int> triangles)
         {
             initialize_buffers(mesh);
             bool has_groups = mesh.HasTriangleGroups;
 
-            foreach ( int tid in triangles ) { 
+            foreach ( int tid in new List<int>(triangles) ) { 
                 if (!mesh.IsTriangle(tid))
                     continue;
 
@@ -222,14 +232,22 @@ namespace g3
 
 
 
+        /// <summary>
+        /// Record the triangles remove_t of mesh (a repeated id once) without removing them; Apply() removes them.
+        /// </summary>
         public void InitializeFromExisting(DMesh3 mesh, IEnumerable<int> remove_t)
         {
             initialize_buffers(mesh);
             bool has_groups = mesh.HasTriangleGroups;
 
-            HashSet<int> triangles = new HashSet<int>(remove_t);
+            HashSet<int> triangles = new HashSet<int>();
+            List<int> tris = new List<int>();       // in input order, each id once
+            foreach (int tid in remove_t) {
+                if (triangles.Add(tid))
+                    tris.Add(tid);
+            }
             HashSet<int> vertices = new HashSet<int>();
-            IndexUtil.TrianglesToVertices(mesh, remove_t, vertices);
+            IndexUtil.TrianglesToVertices(mesh, tris, vertices);
             List<int> save_v = new List<int>();
             foreach ( int vid in vertices ) {
                 bool all_contained = true;
@@ -247,7 +265,7 @@ namespace g3
                 save_vertex(mesh, vid, true);
             }
 
-            foreach (int tid in remove_t) {
+            foreach (int tid in tris) {
                 Util.gDevAssert(mesh.IsTriangle(tid));
                 Index3i tv = mesh.GetTriangle(tid);
                 Index4i tri = new Index4i(tv.a, tv.b, tv.c,
@@ -335,6 +353,7 @@ namespace g3
         {
             RemovedV = new DVector<int>();
             Positions = new DVector<Vector3d>();
+            Normals = null; Colors = null; UVs = null;      // (from an earlier use on another mesh)
             if (mesh.HasVertexNormals)
                 Normals = new DVector<Vector3f>();
             if (mesh.HasVertexColors)
@@ -380,19 +399,29 @@ namespace g3
         }
 
 
+        /// <summary>
+        /// Record the vertices added_v and the triangles added_t, which have just been added to mesh (a repeated id once). added_v must name
+        /// every added vertex: Revert() removes exactly these, and keeps a vertex that is not in the list (null: no vertex was added).
+        /// </summary>
         public void InitializeFromExisting(DMesh3 mesh, IEnumerable<int> added_v, IEnumerable<int> added_t)
         {
             initialize_buffers(mesh);
             bool has_groups = mesh.HasTriangleGroups;
 
             if (added_v != null) {
+                HashSet<int> seen_v = new HashSet<int>();
                 foreach (int vid in added_v) {
+                    if (seen_v.Add(vid) == false)
+                        continue;
                     Util.gDevAssert(mesh.IsVertex(vid));
                     append_vertex(mesh, vid);
                 }
             }
 
+            HashSet<int> seen_t = new HashSet<int>();
             foreach (int tid in added_t) {
+                if (seen_t.Add(tid) == false)
+                    continue;
                 Util.gDevAssert(mesh.IsTriangle(tid));
 
                 Index3i tv = mesh.GetTriangle(tid);
@@ -418,7 +447,7 @@ namespace g3
                     if (UVs != null) { vinfo.bHaveUV = true; vinfo.uv = UVs[i]; }
                     MeshResult result = mesh.InsertVertex(vid, ref vinfo, true);
                     if (result != MeshResult.Ok)
-                        throw new Exception("AddTrianglesMeshChange.Revert: error in InsertVertex(" + vid.ToString() + "): " + result.ToString());
+                        throw new Exception("AddTrianglesMeshChange.Apply: error in InsertVertex(" + vid.ToString() + "): " + result.ToString());
                 }
                 mesh.EndUnsafeVerticesInsert();
             }
@@ -432,7 +461,7 @@ namespace g3
                     Index3i tri = new Index3i(tdata.a, tdata.b, tdata.c);
                     MeshResult result = mesh.InsertTriangle(tid, tri, tdata.d, true);
                     if (result != MeshResult.Ok)
-                        throw new Exception("AddTrianglesMeshChange.Revert: error in InsertTriangle(" + tid.ToString() + "): " + result.ToString());
+                        throw new Exception("AddTrianglesMeshChange.Apply: error in InsertTriangle(" + tid.ToString() + "): " + result.ToString());
                 }
                 mesh.EndUnsafeTrianglesInsert();
             }
@@ -442,14 +471,28 @@ namespace g3
         }
 
 
+        /// <summary>
+        /// Remove the added triangles, then the added vertices. Other vertices stay, also if no triangle is left at them. An added vertex
+        /// that another triangle uses (one added later and not recorded here) stays, too.
+        /// </summary>
         public void Revert(DMesh3 mesh)
         {
             int N = AddedT.size;
             for (int i = 0; i < N; ++i) {
                 int tid = AddedT[i];
-                MeshResult result = mesh.RemoveTriangle(AddedT[i], true, false);
+                MeshResult result = mesh.RemoveTriangle(tid, false, false);
                 if (result != MeshResult.Ok)
-                    throw new Exception("AddTrianglesMeshChange.Apply: error in RemoveTriangle(" + tid.ToString() + "): " + result.ToString());
+                    throw new Exception("AddTrianglesMeshChange.Revert: error in RemoveTriangle(" + tid.ToString() + "): " + result.ToString());
+            }
+
+            int NV = AddedV.size;
+            for (int i = 0; i < NV; ++i) {
+                int vid = AddedV[i];
+                if (mesh.IsVertex(vid) && mesh.VerticesRefCounts.refCount(vid) > 1)
+                    continue;
+                MeshResult result = mesh.RemoveVertex(vid, false, false);
+                if (result != MeshResult.Ok)
+                    throw new Exception("AddTrianglesMeshChange.Revert: error in RemoveVertex(" + vid.ToString() + "): " + result.ToString());
             }
 
             if ( OnRevertF != null )
@@ -476,6 +519,7 @@ namespace g3
         {
             AddedV = new DVector<int>();
             Positions = new DVector<Vector3d>();
+            Normals = null; Colors = null; UVs = null;      // (from an earlier use on another mesh)
             if (mesh.HasVertexNormals)
                 Normals = new DVector<Vector3f>();
             if (mesh.HasVertexColors)
