@@ -143,6 +143,17 @@ namespace geometry3Sharp.Tests
             Assert.True(fewer > 40 && turned > 10, fewer + " " + turned);
         }
 
+        /// <summary> a few large triangles with most of the area decide alone, wherever they stand in the list </summary>
+        [Fact]
+        public void TheLargeTriangles_AreAskedFirst()
+        {
+            double[] areas = Enumerable.Range(0, 10000).Select(i => i % 100 == 57 ? 1000.0 : 1.0).ToArray();
+            var o = new MeshRepairOrientation(new DMesh3());
+            Assert.True(o.SumsInRoundsForTests(areas, Enumerable.Repeat((sbyte)1, areas.Length).ToArray(), out _, out double front));
+            Assert.InRange(o.RaysAskedFor, 50, 100);
+            Assert.Equal(1000.0 * o.RaysAskedFor, front);
+        }
+
         [Fact]
         public void ALargeBall_AsksLittleMoreThanHalf_RepeatedAndSerialRunsToo()
         {
