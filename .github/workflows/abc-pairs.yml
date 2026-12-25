@@ -178,7 +178,8 @@ jobs:
           [ -n "$URL" ] || { echo "chunk $CHUNK not in the list of the dataset page"; exit 1; }
           echo "chunk URL host: $(echo "$URL" | cut -d/ -f3)"
           sudo mkdir -p /mnt/abc && sudo chown "$USER" /mnt/abc
-          curl -fL --retry 6 --retry-delay 30 --retry-all-errors -C - -o /mnt/abc/chunk.7z "$URL"
+          # a time limit on the whole download: the server can answer 503 with Retry-After of 6 h, and curl --retry then waits that long
+          timeout 900 curl -fL --retry 6 --retry-delay 30 --retry-all-errors -C - -o /mnt/abc/chunk.7z "$URL" || { echo "download failed or took more than 15 min"; exit 1; }
           7z l -slt /mnt/abc/chunk.7z > listing.txt
       - name: Select, extract and filter the models (as abc-chained)
         env:
