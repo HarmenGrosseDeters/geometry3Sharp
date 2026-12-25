@@ -247,7 +247,10 @@ namespace TetEnvelopeMesher
             var shared = new TetInputStructures(); TetMeshFidelity f = TetMeshFidelity.Measure(r, solid, shared); f.Judge(r, solid, shared);
             // (exact for a closed input, as the library does for its own tolerance option; more and more samples took a minute on 83852)
             double off = f.VolumeError; var exact = new TetMeshFidelity(); if (solid.IsClosed() && exact.MeasureVolumesExactly(r, solid, null) && !double.IsNaN(exact.VolumeError)) off = exact.VolumeError; else if (f.VolumeInDoubt(0.05)) { f.SampleVolume(r, solid, shared, 4); off = f.VolumeError; }
-            if (!(off <= 0.05)) why.Add($"volume {100 * off:F1} % off"); if (f.Topology == TetMeshFidelity.TopologyResult.Different) why.Add("other parts or through holes than the input");
+            if (!(off <= 0.05)) why.Add($"volume {100 * off:F1} % off");
+            // (parts that cross have no topology to compare, their exact union has)
+            var topology = f.Topology; if (topology == TetMeshFidelity.TopologyResult.NotComparable && solid.IsClosed() && Judge.Union(solid, null) is DMesh3 union) topology = Judge.TopologyAgainst(union, r);
+            if (topology == TetMeshFidelity.TopologyResult.Different) why.Add("other parts or through holes than the input");
             shapeRefused = why.Count > flat; return why.Count == 0 ? null : string.Join("; ", why);
         }
 

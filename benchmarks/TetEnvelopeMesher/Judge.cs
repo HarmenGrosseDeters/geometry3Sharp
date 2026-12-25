@@ -31,9 +31,7 @@ namespace TetEnvelopeMesher
             // the exact solid (a limit of the judge, not of the method; what it cuts off is said)
             var sw = Stopwatch.StartNew(); DMesh3 union = closed ? Union(solid, () => sw.Elapsed.TotalSeconds > 60) : null;
             var shared = new TetInputStructures(); TetMeshFidelity fid = TetMeshFidelity.Measure(result, solid, shared); fid.Judge(result, solid, shared); var topology = fid.Topology;
-            if (topology == TetMeshFidelity.TopologyResult.NotComparable && union != null) {
-                var s2 = new TetInputStructures(); var f2 = TetMeshFidelity.Measure(result, union, s2); f2.Judge(result, union, s2); topology = f2.Topology;
-            }
+            if (topology == TetMeshFidelity.TopologyResult.NotComparable && union != null) topology = TopologyAgainst(union, result);
             if (topology == TetMeshFidelity.TopologyResult.Different) fails.Add("topology different");
             string counts = "parts and hollows not compared";
             if (union != null) {
@@ -57,8 +55,12 @@ namespace TetEnvelopeMesher
             string kind = !closed ? "open" : union == null ? "closed, no union" : "closed";
             return $"{(solved ? "SOLVED" : "NOT SOLVED")} input {kind}; tets {result.Tets.Count}, volume error {100 * error:F2} % {how}, topology {topology}, {counts}, angles: worst {worst:F2}, 1st percentile {p1:F2}, median {q.MinDihedral.Median:F1}, input at most {100 * lost:F2} % from the border, border {100 * added:F2} % from the input{(fails.Count > 0 ? "; " + string.Join(", ", fails) : "")}";
         }
+        internal static TetMeshFidelity.TopologyResult TopologyAgainst(DMesh3 union, TetMesh3 result)
+        {
+            var shared = new TetInputStructures(); var f = TetMeshFidelity.Measure(result, union, shared); f.Judge(result, union, shared); return f.Topology;
+        }
         // the solid where the winding number is above 0, and that where it is below (parts inside out), each with its front outside; null: cut off or failed
-        static DMesh3 Union(DMesh3 solid, Func<bool> cancel)
+        internal static DMesh3 Union(DMesh3 solid, Func<bool> cancel)
         {
             var both = new DMesh3();
             for (int side = 0; side < 2; ++side) {

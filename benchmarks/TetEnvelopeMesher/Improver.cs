@@ -42,11 +42,20 @@ namespace TetEnvelopeMesher
         }
 
         // ---- energy: tr(J^T J) / det(J)^(2/3) for the map J from the regular tet, 3 at best. For a regular tet of edge 1 the trace is half the sum of the squared edges
+        // the cube root by multiplications and divisions only. Math.Cbrt is the C library's and differs between its versions (Ubuntu 24.04 and 26.04) in the last bit; the swaps choose between nearly equal
+        // energies, and one model came out with other tets
+        internal static double Cbrt(double x)
+        {
+            if (!(x >= 1e-300)) return x > 0 ? 1e-100 : 0;
+            double y = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) / 3 + 0x2A9F7893782DA1CEL);      // (within 4 %; Halley's method then triples the digits)
+            for (int i = 0; i < 3; ++i) { double c = y * y * y; y *= (c + 2 * x) / (2 * c + x); }
+            return y;
+        }
         public static double Energy(in Vector3d a, in Vector3d b, in Vector3d c, in Vector3d d)
         {
             double v = TetComplex.Vol6(a, b, c, d); if (!(v > 0)) return 1e100;
             double s = 0.5 * (a.DistanceSquared(b) + a.DistanceSquared(c) + a.DistanceSquared(d) + b.DistanceSquared(c) + b.DistanceSquared(d) + c.DistanceSquared(d));
-            double e = s / Math.Cbrt(2 * v * v); return e < 1e100 ? e : 1e100;
+            double e = s / Cbrt(2 * v * v); return e < 1e100 ? e : 1e100;
         }
         double weighted(double e, byte label) => label == 1 ? e : OutsideWeight * e;
         void set_energy(int t) { int o = 4 * t; energy[t] = weighted(Energy(M.P[M.V[o]], M.P[M.V[o + 1]], M.P[M.V[o + 2]], M.P[M.V[o + 3]]), M.Label[t]); }
