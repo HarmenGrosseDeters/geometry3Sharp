@@ -182,6 +182,21 @@ var profile = new TerrainProfile(tin) { Path = new[] { new Vector2d(0, 8), new V
 if (profile.Compute()) { /* profile.Samples (Station, Point), profile.Gaps (StartStation, EndStation) */ }
 ```
 
+### Multi-Mesh Vertical-Curtain Sections (`PathSection`)
+
+Experimental additive API that cuts one or more triangle meshes (terrain TINs, closed solids, and open sheets) with the vertical curtain defined by a 2D polyline `Path` along `UpAxis`.
+
+- **Namespace & classes:** `gs.PathSection`, `gs.MeshPathSectionResult`, `gs.PathSectionSegment`, `gs.PathSectionGap`, `gs.PathSectionSegmentKind`, `gs.PathSectionStatus`, `gs.MeshPathSectionStatus`.
+- **Example:** [PathSectionExample.cs](../examples/PathSectionExample.cs)
+- **Exact curtain rules:** Every side test uses exact `ExactPredicates.Orient2d` and exact rational clipping per curtain panel `Path[k] -> Path[k + 1]`. Nothing is omitted silently: transverse crossings emit `Crossing` or `VerticalCrossing` (for vertical walls), single-vertex touches emit `VertexInCurtain`, in-curtain edges emit `EdgeInCurtain` per incident triangle, coplanar vertical triangles emit the 3, 4, or 5 clipped boundary segments as `TriangleInCurtain` (or 1 segment when collinear), and panel-boundary single-point contacts emit `PointTouch`.
+- **Shared points:** within one mesh, records that meet in one point (the same station and height, exactly) carry the same two numbers, bit for bit, also across a bend of the path. The outline of a closed body can be chained by comparing numbers for equality.
+- **Ordering, gaps & statuses:** Within each mesh, `Segments` are sorted in canonical path order (`PathSegmentIndex`, exact `t0`, `t1`, `h0`, `h1`, `Kind`, `TriangleId`), preserving source `TriangleId` and exact `2^k` scaling invariance. `Gaps` reports maximal uncovered station intervals; isolated point or vertical contacts split gaps rather than hiding inside them. Per-mesh validation reports `Ok`, `NoIntersection`, `EmptyOrNullMesh`, or `NonFiniteCoordinate` in `Results[i]` without dropping sibling meshes. Reusing one `PathSection` instance caches each unchanged mesh's `DMeshAABBTree3`.
+
+```csharp
+var section = new PathSection(new[] { terrain, solid, sheet }, path) { UpAxis = TerrainUpAxis.Z };
+section.Compute(); // Status, TotalLength, Results[i] (Status, Segments, Gaps)
+```
+
 ## Point Cloud Processing
 
 Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using `.xyz` (`x y z` or `x y z nx ny nz`) or face-less `.ply` (loads as a vertex-only `DMesh3`).

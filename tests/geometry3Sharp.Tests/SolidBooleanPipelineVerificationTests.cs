@@ -838,10 +838,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheExactSearch_IsTakenWhereTheFastPathCannotDecide_AndNotOnOrdinaryInputs()
         {
-            // the scenario: the fast path alone is wrong for some samples (the test above would fail without the exact search), so the exact search ran
+            // a tiny cube on a big face: until #3898 the squared distances of the tree were noise here and the exact search ran; now the fast path decides
             var big = new SolidBooleanPipeline(StraddlingCube(1e4, 1e-5, 3e-6, 3e-6, false, true), I) { Verification = V.NoInventedSurface };
             Assert.True(big.Compute(), big.Error);
-            Assert.True(big.VerificationFallbacks > 0, "fallbacks " + big.VerificationFallbacks + " of " + big.VerificationSamples);
+            Assert.True(big.VerificationSamples > 0);
+            Assert.Equal(0L, big.VerificationFallbacks);
             Assert.Equal(0.0, big.Report.InventedSurfaceShare);
             // ordinary inputs: the fast path decides every sample
             foreach (string name in new[] { "boxes", "spheres", "coplanar", "touching", "contained" }) {

@@ -100,7 +100,7 @@ namespace g3
         // conversion operators
         public static implicit operator Line2d(Line2f v)
         {
-            return new Line2d(v.Origin, v.Direction);
+            return new Line2d(v.Origin, ((Vector2d)v.Direction).Normalized);
         }
         public static explicit operator Line2f(Line2d v)
         {

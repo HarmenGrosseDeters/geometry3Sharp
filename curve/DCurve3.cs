@@ -288,7 +288,8 @@ namespace g3
                 if (d < dist) {
                     dist = d;
                     iNearSeg = vi;
-                    fNearSegT = t;
+                    // (the position of the nearest point, at the returned distance)
+                    fNearSegT = MathUtil.Clamp(t, -seg.Extent, seg.Extent);
                 }
             }
             return dist;

@@ -34,7 +34,7 @@ namespace geometry3Sharp.Tests
 
         // a box of volume 8 without two of its triangles, and with two others modelled twice: the reading of the input drops the copies, which moves
         // the surface of its winding number solid at the holes (IoU with the box at most 0.982 in every frame, as given at least 0.994)
-        static DMesh3 OpenBoxWithDoubledTriangles()
+        internal static DMesh3 OpenBoxWithDoubledTriangles()
         {
             DMesh3 box = Box(0, 1);
             DMesh3 m = Without(box, 0, 11);
