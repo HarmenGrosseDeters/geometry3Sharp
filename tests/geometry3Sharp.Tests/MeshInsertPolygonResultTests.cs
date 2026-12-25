@@ -165,15 +165,43 @@ namespace geometry3Sharp.Tests
             Assert.Equal(100 - 2 * (2.78656883295 - 1.6023277771204372) * (3.0890852918797567 - 1.0811439392069093), result.area, 8);
         }
 
-        // every triangle center is on its side here, but a ring still runs through a triangle
+        // every triangle center can be on its side while a ring still runs through a triangle: these were not cut through
         [Theory]
         [InlineData(new double[] { -2, 0, -4, -1, 3, -4 }, new double[] { -2, 0, 0, -1, 1, -3 })]
         [InlineData(new double[] { 1, 3, 3, 0, -4, 3 }, new double[] { 1, 3, 2, -4, 3, 1 })]
-        public void RingThroughATriangle_ReturnsFalse(double[] outer, double[] hole)
+        public void RingsThatShareACorner_AreCutThrough(double[] outer, double[] hole)
         {
             Vector2d[] Corners(double[] xy) => Enumerable.Range(0, xy.Length / 2).Select(i => new Vector2d(xy[2 * i], xy[2 * i + 1])).ToArray();
             var generator = new GriddedRectGenerator { Width = 10, Height = 10, EdgeVertices = 3, IndicesMap = new Index2i(1, 2) };
-            Assert.False(Insert(generator.Generate().MakeDMesh(), Corners(outer), Corners(hole)).ok);
+            DMesh3 mesh = generator.Generate().MakeDMesh();
+            var result = Insert(mesh, Corners(outer), Corners(hole));
+            Assert.True(result.ok);
+            AssertCoversThePolygon(mesh, result.insert, Corners(outer), Corners(hole));
+        }
+
+        static bool Inside((Vector2d a, Vector2d b, Vector2d c) t, Vector2d p)
+        {
+            double u = (t.b - t.a).Cross(p - t.a), v = (t.c - t.b).Cross(p - t.b), w = (t.a - t.c).Cross(p - t.c);
+            return (u > 0 && v > 0 && w > 0) || (u < 0 && v < 0 && w < 0);
+        }
+
+        // random points: a point is in exactly one selected triangle where it is in the polygon, and in none elsewhere
+        static void AssertCoversThePolygon(DMesh3 mesh, MeshInsertPolygon insert, Vector2d[] outer, params Vector2d[][] holes)
+        {
+            var selected = insert.InteriorTriangles.Select(tid => {
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                return (a: a.xy, b: b.xy, c: c.xy);
+            }).ToList();
+            var outline = new Polygon2d(outer);
+            var cuts = holes.Select(h => new Polygon2d(h)).ToList();
+            AxisAlignedBox2d box = outline.Bounds;
+            var random = new Random(1);
+            for (int i = 0; i < 4000; ++i) {
+                var p = new Vector2d(box.Min.x + random.NextDouble() * box.Width, box.Min.y + random.NextDouble() * box.Height);
+                bool want = outline.Contains(p) && cuts.All(h => h.Contains(p) == false);
+                Assert.Equal(want ? 1 : 0, selected.Count(t => Inside(t, p)));
+            }
         }
 
         // right results with slivers along a ring, whose centres round to the other side

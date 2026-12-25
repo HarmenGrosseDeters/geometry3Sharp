@@ -1,6 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 //
-// Per-call times of the generated indirect predicates (docs/design/INDIRECT_PREDICATES.md):
+// Per-call times of the generated indirect predicates (docs/internal/design/INDIRECT_PREDICATES.md):
 //   BooleanComparison indirect [rounds]
 // Orient3d of a line-plane point (LPI) and of a three-plane point (TPI) against three points, on integer inputs of
 // 30 bits: general ones (random points; the filter decides) and degenerate ones (the point on the plane a, b, c: the sign is 0, the filter fails and the exact stage decides):

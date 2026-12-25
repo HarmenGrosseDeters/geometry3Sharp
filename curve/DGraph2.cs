@@ -28,6 +28,8 @@ namespace g3
         public DGraph2(DGraph2 copy) : base()
         {
             vertices = new DVector<double>();
+            if (copy.HasVertexColors)
+                EnableVertexColors(Vector3f.One);
             AppendGraph(copy);
         }
 
@@ -161,11 +163,15 @@ namespace g3
         }
 
 
+        /// <summary>
+        /// Adds a copy of graph. Its edges keep their groups, or get gid if that is not -1. Its vertex colors are kept if this graph
+        /// has colors (EnableVertexColors); vertices of a graph without colors become white then.
+        /// </summary>
         public void AppendGraph(DGraph2 graph, int gid = -1)
         {
             int[] mapV = new int[graph.MaxVertexID];
             foreach ( int vid in graph.VertexIndices()) {
-                mapV[vid] = this.AppendVertex(graph.GetVertex(vid));
+                mapV[vid] = this.AppendVertex(graph.GetVertex(vid), graph.GetVertexColor(vid));
             }
             foreach ( int eid in graph.EdgeIndices()) {
                 Index2i ev = graph.GetEdgeV(eid);
@@ -213,7 +219,7 @@ namespace g3
 
 
         /// <summary>
-        /// return edges around vID sorted by angle, in clockwise order
+        /// return edges around vID sorted by angle, in counter-clockwise order (y up), from the direction of the x axis
         /// </summary>
         public int[] SortedVtxEdges(int vID)
         {

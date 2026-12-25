@@ -17,7 +17,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.5.4" />
   </ItemGroup>
 
-  <!-- property-based Boolean tests (docs/design/BOOLEAN_PROPERTY_TESTS.md): CsCheck (Apache-2.0) on net10.0 only -->
+  <!-- property-based Boolean tests (docs/internal/design/BOOLEAN_PROPERTY_TESTS.md): CsCheck (Apache-2.0) on net10.0 only -->
   <!-- Allocation checks (AllocationProbe, #2953): with the quick JIT the first calls of a method run unoptimized code and tier up on the
        calling thread's call count, and the runtime then allocates on that thread (a few KB in one measured call). Without it the library
        and the test code are compiled optimized at the first call and never tier up, so a measured call allocates only what the code does. -->
@@ -41,7 +41,7 @@
     <None Include="test_files\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- the chunked dig engine of the tunnel digger game demo (docs/design/TUNNEL_DIGGER_GAME.md), tested natively; these demo files use only System.Text.Json beyond the library -->
+  <!-- the chunked dig engine of the tunnel digger game demo (docs/internal/design/TUNNEL_DIGGER_GAME.md), tested natively; these demo files use only System.Text.Json beyond the library -->
   <ItemGroup Condition="'$(UseNuGetG3)' != 'true' And '$(TargetFramework)' == 'net10.0'">
     <Compile Include="..\..\demos\G3Demos\Demos\DigChunks.cs" Link="DigDemo\DigChunks.cs" />
     <Compile Include="..\..\demos\G3Demos\Demos\DigGame.cs" Link="DigDemo\DigGame.cs" />
@@ -86,14 +86,14 @@
     <Compile Include="..\..\benchmarks\Meshing2Benchmark\Candidates\*.cs" Link="Meshing2\Candidates\%(Filename)%(Extension)" />
     <Compile Include="..\..\benchmarks\Meshing2Benchmark\MeshCommand.cs" Link="Meshing2\Candidates\MeshCommand.cs" />
     <Compile Include="..\..\tools\g3cli\TrianglePolyFormat.cs" Link="Meshing2\Candidates\TrianglePolyFormat.cs" />
-    <!-- the reader fuzz targets and the mutations their replay test uses (tools/ReaderFuzzPilot, docs/QA.md 2.4) -->
+    <!-- the reader fuzz targets and the mutations their replay test uses (tools/ReaderFuzzPilot, docs/internal/QA.md 2.4) -->
     <Compile Include="..\..\tools\QuadJudge\QuadJudge.cs" Link="QuadJudge\QuadJudge.cs" />
     <Compile Include="..\..\tools\ReaderFuzzPilot\FuzzTarget.cs" Link="ReaderFuzz\FuzzTarget.cs" />
     <Compile Include="..\..\tools\ReaderFuzzPilot\ReaderTargets.cs" Link="ReaderFuzz\ReaderTargets.cs" />
     <Compile Include="..\..\tools\ReaderFuzzPilot\ReplayMutations.cs" Link="ReaderFuzz\ReplayMutations.cs" />
     <None Include="..\..\benchmarks\Meshing2Benchmark\golden\*.json" Link="Meshing2\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\docs\design\MESHING2D_GOLDEN_FORMAT.md" Link="Meshing2\MESHING2D_GOLDEN_FORMAT.md" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\docs\design\MESHING2D_CATALOGUE.md" Link="Meshing2\MESHING2D_CATALOGUE.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\docs\internal\design\MESHING2D_GOLDEN_FORMAT.md" Link="Meshing2\MESHING2D_GOLDEN_FORMAT.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\docs\internal\design\MESHING2D_CATALOGUE.md" Link="Meshing2\MESHING2D_CATALOGUE.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup Condition="'$(UseNuGetG3)' == 'true'">
     <!-- new in this fork: not testable against the old package -->
@@ -128,7 +128,7 @@
   <ItemGroup Condition="'$(UseNuGetG3)' == 'true'">
     <Compile Remove="BaselineHarnessTests.cs" />
   </ItemGroup>
-  <!-- the analyzers of the exact code (ExactCodeAnalyzerTests, LongKeyHashAnalyzerTests, DeterminismScopeAnalyzerTests, DeterminismStage1ObligationTests; Roslyn, net10.0 only) -->
+  <!-- the analyzers of the exact code (ExactCodeAnalyzerTests, LongKeyHashAnalyzerTests, DeterminismScopeAnalyzerTests, DeterminismStage1ObligationTests, LoopOrderRestoredTests; Roslyn, net10.0 only) -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0' And '$(UseNuGetG3)' != 'true'">
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" />
     <ProjectReference Include="..\..\tools\analyzers\G3ExactCodeAnalyzers\G3ExactCodeAnalyzers.csproj" />
@@ -138,6 +138,7 @@
     <Compile Remove="LongKeyHashAnalyzerTests.cs" />
     <Compile Remove="DeterminismScopeAnalyzerTests.cs" />
     <Compile Remove="DeterminismStage1ObligationTests.cs" />
+    <Compile Remove="LoopOrderRestoredTests.cs" />
   </ItemGroup>
   <!-- the predicate compiler (tools/PredicateCompiler): GeneratedPredicatesTests checks its bounds, the kernels against
        them and the design doc's table (.NET only: the compiler uses BigInteger.GetBitLength) -->
@@ -146,16 +147,16 @@
     <Compile Include="..\..\tools\PredicateCompiler\Monomials.cs" Link="PredicateCompiler\Monomials.cs" />
     <Compile Include="..\..\tools\PredicateCompiler\SymbolicTaylorVerify.cs" Link="PredicateCompiler\SymbolicTaylorVerify.cs" />
     <None Include="..\..\tools\PredicateCompiler\doubles.spec" Link="PredicateCompiler\doubles.spec" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\docs\design\EXACT_FALLBACK_MONOMIALS.md" Link="PredicateCompiler\EXACT_FALLBACK_MONOMIALS.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\docs\internal\design\EXACT_FALLBACK_MONOMIALS.md" Link="PredicateCompiler\EXACT_FALLBACK_MONOMIALS.md" CopyToOutputDirectory="PreserveNewest" />
     <!-- (the condition: tools/new_tests_on_base.py builds these tests against the base's library, which has no such file) -->
     <None Include="..\..\math\Generated\DoublePredicates.cs" Link="PredicateCompiler\DoublePredicates.cs.txt" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\math\Generated\DoublePredicates.cs')" />
     <None Include="..\..\tools\PredicateCompiler\predicates.spec" Link="PredicateCompiler\predicates.spec" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\docs\design\FIXED_WIDTH_EXACT_POINTS.md" Link="PredicateCompiler\FIXED_WIDTH_EXACT_POINTS.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\docs\internal\design\FIXED_WIDTH_EXACT_POINTS.md" Link="PredicateCompiler\FIXED_WIDTH_EXACT_POINTS.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\PredicateCompiler\indirect.spec" Link="PredicateCompiler\indirect.spec" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\docs\design\INDIRECT_PREDICATES.md" Link="PredicateCompiler\INDIRECT_PREDICATES.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\docs\internal\design\INDIRECT_PREDICATES.md" Link="PredicateCompiler\INDIRECT_PREDICATES.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\math\Generated\IndirectPredicates.cs" Link="PredicateCompiler\IndirectPredicates.cs.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\PredicateCompiler\bisector.spec" Link="PredicateCompiler\bisector.spec" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\tools\PredicateCompiler\bisector.spec')" />
-    <None Include="..\..\docs\design\BISECTOR_PREDICATES.md" Link="PredicateCompiler\BISECTOR_PREDICATES.md" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\docs\design\BISECTOR_PREDICATES.md')" />
+    <None Include="..\..\docs\internal\design\BISECTOR_PREDICATES.md" Link="PredicateCompiler\BISECTOR_PREDICATES.md" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\docs\internal\design\BISECTOR_PREDICATES.md')" />
     <None Include="..\..\math\Generated\BisectorPredicates.cs" Link="PredicateCompiler\BisectorPredicates.cs.txt" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\math\Generated\BisectorPredicates.cs')" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' != 'net10.0' Or '$(UseNuGetG3)' == 'true'">

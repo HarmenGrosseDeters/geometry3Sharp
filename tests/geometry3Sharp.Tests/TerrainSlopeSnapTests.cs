@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// The composite's catch points move within MinFeatureSize (snapped onto slope vertices, merged, snapped to the
     /// partner's at a toe crossing), and the terrain triangles at them follow: the surface then changes near them by up
-    /// to the terrain's and the slope's gradients times the move, which the tolerance budget did not hold (docs/design/
+    /// to the terrain's and the slope's gradients times the move, which the tolerance budget did not hold (docs/internal/design/
     /// TERRAIN.md 5.4). Below MinFeatureSize (Mixed's 7-gon of radius 11 m scaled by 1e-3, at UTM) that was up to 72 x
     /// Tolerance on a Success. A composite now reserves Tolerance / 4 for the move and certifies it exactly; what it
     /// cannot certify raises the margin, then fails with SlopeViolation (NotCertified).

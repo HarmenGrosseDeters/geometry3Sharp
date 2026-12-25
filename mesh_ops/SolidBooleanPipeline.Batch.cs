@@ -11,7 +11,7 @@ namespace gs
     {
         internal ExactMeshBoolean runBoolean(List<DMesh3> meshes, List<int> active, bool batchLeaf = false)
         {
-            var op = new ExactMeshBoolean(meshes, Operation);
+            var op = new ExactMeshBoolean(meshes, Operation) { ReadOneSide = false };
             op.CertifiedInputs = SelfIntersectionCertificate.ValidOf(meshes);      // (the result of a step of this pipeline that was clean, handed on as it was)
             op.Orientation = Orientation;
             op.CountInsideOutCells = true;      // (the InsideOutInput refusal and Report.InsideOutCells)
@@ -467,7 +467,7 @@ namespace gs
         ExactMeshBoolean runBooleanBatchMerge(DMesh3 left, DMesh3 right, int rightOrigActive)
         {
             var meshes = new List<DMesh3>(2) { left, right };
-            var op = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Union);
+            var op = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Union) { ReadOneSide = false };
             op.Orientation = Orientation;
             op.CountInsideOutCells = rightOrigActive >= 0;
             op.PreserveTriangleGroups = PreserveTriangleGroups;

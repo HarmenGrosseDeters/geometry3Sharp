@@ -1,5 +1,5 @@
-# Bisector predicates for tools/PredicateCompiler (docs/design/BISECTOR_PREDICATES.md): the exact decisions of the
-# restricted Voronoi diagram of sites on a triangle mesh (docs/design/CERTIFIED_REMESHING.md sections 14.4 and 14.8).
+# Bisector predicates for tools/PredicateCompiler (docs/internal/design/BISECTOR_PREDICATES.md): the exact decisions of the
+# restricted Voronoi diagram of sites on a triangle mesh (docs/internal/design/CERTIFIED_REMESHING.md sections 14.4 and 14.8).
 # Format as indirect.spec ('inputs xyz': the coordinates p.x, p.y, p.z of integer points; 'sign e1, e2': the product
 # of the signs). Every formula is written relative to the site a (coordinate differences only, translation invariant).
 #
@@ -106,7 +106,7 @@ ipredicate BisectorSide3(a, b, c, t0, t1, t2, e) bound 64 inputs xyz
     eed = ee * det
     sign eN - eed, det
 
-# The coefficients of the symbolic perturbation (docs/design/BISECTOR_PREDICATES.md section 3): with weights w_s on
+# The coefficients of the symbolic perturbation (docs/internal/design/BISECTOR_PREDICATES.md section 3): with weights w_s on
 # the sites, BisectorSide2 and BisectorSide3 change by terms linear in the weights, whose coefficients are these signs.
 # DotSites: the sign of (p - o).(q1 - q0) (degree 2)
 ipredicate DotSites(o, p, q0, q1) bound 64 inputs xyz
