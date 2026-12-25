@@ -758,7 +758,7 @@ namespace geometry3Sharp.Tests
             Assert.True(m.IsClosed() && m.CheckValidity(eFailMode: FailMode.ReturnOnly));
         }
 
-        static DMesh3 FarBlockWithPlate(int seed)
+        internal static DMesh3 FarBlockWithPlate(int seed)
         {
             var r = new Random(seed);
             double thick = 0.5 + 0.0625 * (0.05 + 0.8 * r.NextDouble());
@@ -770,10 +770,10 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // Far from the origin the finer cells can cross after the way back on every grid, where a later grid is free without them (the second in 1890, the fourth in 11518, after
+        // Far from the origin the finer cells can cross after the way back on every grid, where a later grid is free without them (the second in 1890, the third in 1509, after
         // the two attempts with finer cells): the repair must not make the result worse than with the option off
         [Theory]
-        [InlineData(1890, 2)] [InlineData(11518, 4)]
+        [InlineData(1890, 2)] [InlineData(1509, 3)]
         public void FarFromTheOrigin_TheRepairLeavesTheResultFreeOfCrossings(int seed, int freeGrid)
         {
             DMesh3 m = FarBlockWithPlate(seed);
@@ -785,13 +785,13 @@ namespace geometry3Sharp.Tests
         }
 
         // the result without the finer cells says of itself what the run with the option off says, also when computed again on the same instance.
-        // 706 and 357: from the attempt with finer cells; 1890: from a later grid
+        // 1507 and 357: from the attempt with finer cells; 251: from a later grid
         [Theory]
-        [InlineData(706)] [InlineData(357)] [InlineData(1890)]
+        [InlineData(1507)] [InlineData(357)] [InlineData(251)]
         public void FarFromTheOrigin_TheResultWithoutFinerCells_ReportsWhatIsMissing(int seed)
         {
             DMesh3 m = FarBlockWithPlate(seed);
-            MeshOffset off = Run(new DMesh3(m), -0.25, true, false, set: o => o.CellSize = 0.125), on = Run(m, -0.25, true, true, set: o => { o.CellSize = 0.125; o.MaxAttempts = seed == 1890 ? 4 : 1; });
+            MeshOffset off = Run(new DMesh3(m), -0.25, true, false, set: o => o.CellSize = 0.125), on = Run(m, -0.25, true, true, set: o => { o.CellSize = 0.125; o.MaxAttempts = seed == 251 ? 4 : 1; });
             for (int round = 0; round < 2; ++round) {
                 Assert.Equal("self-intersecting", on.RefineRejectReason);
                 Assert.Equal(1, on.MissingRefineFactor);
@@ -805,9 +805,9 @@ namespace geometry3Sharp.Tests
         }
 
         // Far from the origin a time limit can end in any attempt: a Success is always free of crossings, and where the limit was enough for the run with the option off there is
-        // a result. 706: the first grid is free without the finer cells only; 884: not even that, the second grid is
+        // a result. 1507: the first grid is free without the finer cells only; 884: not even that, the second grid is
         [Theory]
-        [InlineData(706, true)] [InlineData(884, false)]
+        [InlineData(1507, true)] [InlineData(884, false)]
         public void FarFromTheOrigin_ACancelNeverGivesAResultWithCrossings(int seed, bool firstIsFree)
         {
             DMesh3 m = FarBlockWithPlate(seed);

@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
     /// squared-distance form cancelled near the surface (a distance d much below the size E of the nearest triangle) to about
     /// 2^-53 E^2 / d, up to 2^-26 E. With it every bound holds under rounding (outward-rounded
     /// distances to points of the triangles; the float cascade's pieces re-evaluated so). Checked against exact integer distances
-    /// (CertifiedPointMeshDistance.AtLeastDistance). docs/design/HAUSDORFF_CERTIFIED_UPPER.md
+    /// (CertifiedPointMeshDistance.AtLeastDistance). docs/internal/design/HAUSDORFF_CERTIFIED_UPPER.md
     /// </summary>
     public class HausdorffCertifiedUpperTests
     {

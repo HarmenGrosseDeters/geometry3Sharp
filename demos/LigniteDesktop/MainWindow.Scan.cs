@@ -187,7 +187,7 @@ namespace LigniteDesktop
     }
 
     /// <summary>
-    /// Point cloud to surface (issue 2959, docs/design/LIGNITE_POINT_CLOUD_SURFACE.md): a drone scan of the current ground is simulated in real UTM coordinates, or a thinned NRW
+    /// Point cloud to surface (issue 2959, docs/internal/design/LIGNITE_POINT_CLOUD_SURFACE.md): a drone scan of the current ground is simulated in real UTM coordinates, or a thinned NRW
     /// laser scan is downloaded/read, and the surface paths (alpha wrap solid, dual contouring, greedy TIN, grid TIN) are run on it and compared with an independent volume; button and MCP tool <c>scan_surface</c>.
     /// </summary>
     public partial class MainWindow

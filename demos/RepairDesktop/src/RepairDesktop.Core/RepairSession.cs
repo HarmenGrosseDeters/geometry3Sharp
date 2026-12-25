@@ -251,11 +251,15 @@ public static class RepairSession
                 ? new Dictionary<string, long>(repair.PhaseMilliseconds)
                 : new Dictionary<string, long>();
 
+            int lostOpenPieces = LeftoverPieces.CountLostOpenPieces(input, volume.LostTriangleIds);
+            int flatTriangles = hasResult ? LeftoverPieces.CountFlatTriangles(result!) : 0;
+
             (VerdictKind verdict, string headline, List<string> marks) = EvaluateVerdict(
                 options, applied, hasResult, oracleClean, oracleReason,
                 after, repair.ResultLosses, repair.HollowSpacesFilled, repair.ThinHollowSpacesFilled,
                 filledSpaces, volume, refusal, printable,
-                repair.UnclearShellsFilled, repair.ComponentsFlippedByNesting, repair.ResultPath);
+                repair.UnclearShellsFilled, repair.ComponentsFlippedByNesting, repair.ResultPath, repair.LooseTrianglesLeftOut, repair.ThinComponentsRemoved,
+                lostOpenPieces, flatTriangles);
 
             sw.Stop();
             progress?.Report(new ProgressUpdate($"Done: {verdict}", sw.Elapsed.TotalSeconds, headline));
@@ -287,6 +291,10 @@ public static class RepairSession
                 sw.Elapsed.TotalSeconds)
             {
                 UnclearShellsFilled = repair.UnclearShellsFilled,
+                LooseTrianglesLeftOut = repair.LooseTrianglesLeftOut,
+                ThinPiecesLeftOut = repair.ThinComponentsRemoved,
+                OpenPiecesMissing = lostOpenPieces,
+                FlatTrianglesInResult = flatTriangles,
                 SourcePath = sourcePath
             };
         }
@@ -311,7 +319,7 @@ public static class RepairSession
 
     /// <summary>
     /// Strict verdict rule: never returns Clean if refused, unclean, missing checks, rebuilt via
-    /// AlphaWrap/Solidify, carrying ResultLosses flags, filled hollows/unclear shells/spaces,
+    /// AlphaWrap/Solidify, carrying ResultLosses flags, filled hollows/unclear shells/spaces, loose triangles left out,
     /// flipped components by nesting, any NaN required metric, notable lost/added volume,
     /// or missing/failed PrintPrep check.
     /// </summary>
@@ -331,7 +339,11 @@ public static class RepairSession
         PrintableCheck.Result? printable,
         int unclearShellsFilled = 0,
         int componentsFlippedByNesting = 0,
-        MeshRobustRepair.ResultPaths resultPath = MeshRobustRepair.ResultPaths.None)
+        MeshRobustRepair.ResultPaths resultPath = MeshRobustRepair.ResultPaths.None,
+        int looseTrianglesLeftOut = 0,
+        int thinPiecesLeftOut = 0,
+        int openPiecesMissing = 0,
+        int flatTrianglesInResult = 0)
     {
         var marks = new List<string>();
 
@@ -395,6 +407,18 @@ public static class RepairSession
 
         if (resultLosses != MeshRobustRepair.Losses.None)
             marks.Add($"ResultLosses: {resultLosses}");
+
+        if (looseTrianglesLeftOut > 0)
+            marks.Add($"Loose triangles of the file left out of the result: {looseTrianglesLeftOut}");
+
+        if (thinPiecesLeftOut > 0)
+            marks.Add($"Pieces without thickness (loose sheets) left out of the result: {thinPiecesLeftOut}");
+
+        if (openPiecesMissing > 0)
+            marks.Add($"Open pieces of the file missing from the result: {openPiecesMissing}");
+
+        if (flatTrianglesInResult > 0)
+            marks.Add($"Places without thickness in the result (cannot be printed): {flatTrianglesInResult} triangles");
 
         if (unclearShellsFilled > 0)
             marks.Add($"Unclear inner shells filled as solid: {unclearShellsFilled}");

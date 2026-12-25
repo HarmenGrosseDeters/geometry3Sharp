@@ -1014,7 +1014,7 @@ namespace gs
         /// If the oriented input and the result are both winding-closed (ExactMeshBoolean.IsWindingClosed), the
         /// samples are drawn only from the cells of an octree that the surfaces touch (VolumeSampleCells); the cells
         /// no triangle touches lie inside or outside each solid entirely and count with their exact volume. This
-        /// estimates the same IoU with less variance and fewer samples (docs/design/VOLUME_CHECK_SAMPLING.md).
+        /// estimates the same IoU with less variance and fewer samples (docs/internal/design/VOLUME_CHECK_SAMPLING.md).
         /// Otherwise (open meshes) the samples are those of VolumeIoU: with all of them (results close to minIoU) the
         /// answer and iou are those of VolumeIoU.
         /// iou is the estimate from the samples used; NaN (and true) if the input encloses no volume (no solid in its oriented copy
@@ -1984,7 +1984,7 @@ namespace gs
 
         // The region the samples are taken from: the bounds of the triangles (not the vertices: unused ones far away
         // would leave the solid without samples) of both meshes, expanded by 1%.
-        // With #2142 lever 2a (docs/design/VOLUME_EMPTY_REST_CERTIFICATE.md), VolumeEmptyRestCertificate builds a
+        // With #2142 lever 2a (docs/internal/design/VOLUME_EMPTY_REST_CERTIFICATE.md), VolumeEmptyRestCertificate builds a
         // conservative component-box cover for any component count: winding-closed components keep their exact triangle
         // AABB (r = 0), and open components get outward-rounded solid-angle halos certified to keep |w(p)| <= 0.40 < 0.50
         // everywhere outside the cover (rest stratum volume = 0 exactly). Above MaxSampledComponents, the certified

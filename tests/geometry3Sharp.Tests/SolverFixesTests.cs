@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// SingularValueDecomposition and SymmetricEigenSolver bugs from the class-by-class review
-    /// (docs/Analyse-2026-10.md) and upstream issue #168: U*S*V^T did not reproduce A for diagonal,
+    /// (docs/internal/Analyse-2026-10.md) and upstream issue #168: U*S*V^T did not reproduce A for diagonal,
     /// already-reduced and rank-deficient matrices; the eigensolver had the same Householder bug,
     /// GetEigenvector() ignored the sort flag and IsRotation() computed the wrong parity.
     /// </summary>

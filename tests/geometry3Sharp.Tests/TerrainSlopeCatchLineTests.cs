@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Terrain phase 1b: the overlay of the slope surface with the terrain, the catch lines and the region
-    /// (docs/design/TERRAIN.md 5.5, TERRAIN_1B_PLAN.md). Oracles independent of the construction: every catch point lies
+    /// (docs/internal/design/TERRAIN.md 5.5, TERRAIN_1B_PLAN.md). Oracles independent of the construction: every catch point lies
     /// on the terrain (both surfaces are linear on its overlay edge, so only rounding is left) and on the slope surface,
     /// between the exact cones and Tolerance below them; the lines are simple, closed or ending with a reason; the exact
     /// signs of D agree with rational arithmetic.

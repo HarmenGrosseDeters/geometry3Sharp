@@ -360,5 +360,31 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        [Fact]
+        public void PathFromAPointToItself_HasAStartAndAnEnd()
+        {
+            // inside of a triangle, on an edge or side and on a corner of the mesh; it had one point only (#3898, M1-08)
+            foreach (var s in Similarity.All2D())
+            {
+                var mesh = Mesh(new Polygon2d(Rect(0, 0, 8, 8).Vertices.Select(s.Apply2d)));
+                var nav = new NavMeshPath2d(mesh);
+                foreach (Vector2d q in new[] { s.Apply2d(new Vector2d(1, 2)), mesh.Vertices[0], mesh.Vertices[2] })
+                {
+                    var found = nav.Find(q, q);
+                    Assert.True(found.Ok, s.Name);
+                    Assert.Equal(new[] { q, q }, found.Path);
+                    Assert.Equal(0.0, found.Length);
+                }
+            }
+            // a corridor of both triangles of the square, start and end on their common corner
+            var square = Mesh(Rect(0, 0, 8, 8));
+            Assert.Equal(2, square.Triangles.Count);
+            Vector2d corner = square.Vertices.First(v => Inside(square, 0, v) && Inside(square, 1, v));
+            var pulled = new NavMeshPath2d(square).StringPull(new[] { 0, 1 }, corner, corner);
+            Assert.True(pulled.Ok);
+            Assert.Equal(new[] { corner, corner }, pulled.Path);
+            Assert.Equal(new[] { 0, 1 }, pulled.Corridor);
+        }
     }
 }

@@ -467,8 +467,8 @@ namespace gs
             return n;
         }
 
-        // The distance is that of the sample to the nearest point the query returns, not the query's own distance: that one is the square
-        // root of a quadratic form of the triangle's corners and the point whose terms cancel for a point on the triangle, so it is wrong by
+        // The distance is that of the sample to the nearest point the query returns, not the query's own distance: that one was, until #3898, the square
+        // root of a quadratic form of the triangle's corners and the point whose terms cancel for a point on the triangle, so it was wrong by
         // about sqrt(epsilon) times the triangle's size (4.6e-9 on a unit sphere against itself, at any distance from the origin), where the
         // difference of two points near each other is exact to a few units in the last place of the coordinates. Infinity without a result
         static double sample_distance(NearestPointResult[] found, Vector3d[] points, int j)

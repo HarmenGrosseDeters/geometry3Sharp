@@ -67,7 +67,7 @@ namespace gs
     ///
     /// Working frame: Apply() scales the mesh by a power of two (exact) to an extent in [1, 2), runs every stage there and scales the result back,
     /// so a scene and its 2^k scaled copy give the same result up to the scale, bit for bit, at every scale of the supported range (design note
-    /// docs/design/ROBUST_REPAIR_SCALE_FREE.md, option A). Lengths set by the caller are in its units and are scaled into the frame
+    /// docs/internal/design/ROBUST_REPAIR_SCALE_FREE.md, option A). Lengths set by the caller are in its units and are scaled into the frame
     /// (RoundingAbsoluteTolerance, the absolute tolerances and CleanupReferenceDiagonal set by ConfigureRepair, as constants: do not derive them from
     /// repair.Mesh, which is in the frame); the callbacks ConfigureRepair and ConfigureWrapQuality see frame objects. ConfigureRepair is called once on an empty
     /// probe first: with ToleranceMode.Absolute, or if it throws there, the frame is not used. The meshes and lengths of the public Solidify and AlphaWrap (Result, Mesh, UsedCellSize,
@@ -111,7 +111,7 @@ namespace gs
     /// whole (NotCleanReason empty; any number of parts, their boxes may meet, eg a cavity) is returned as it is (ResultPath PassThrough), unless ConfigureRepair
     /// is set (a configured tolerance asks for a change of a clean mesh).
     ///
-    /// Supported input range (docs/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^400], no subnormal coordinates, and the extent of the input is
+    /// Supported input range (docs/internal/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^400], no subnormal coordinates, and the extent of the input is
     /// at least 2^-40 of the largest magnitude. Parts that lie far apart
     /// compared to their size are handled up to the limits of ScaleDisparity (Apply() false beyond, the mesh is kept);
     /// the extent of the whole input is below about 1e154 (ScaleNotFinite). Outside the coordinate range the result is not guaranteed.
@@ -381,7 +381,7 @@ namespace gs
         /// connectivity) instead of the dihedral angles of its edges. For unwelded, duplicated, flipped or T-junctioned triangle
         /// soups, where an edge has one triangle and the dihedral finds no crease at all (so the pass did nothing). The same
         /// checks and guarantees; the cost is a measure of the input at 1.75 alpha spacing, built once (about 0.2-0.5 s at
-        /// 100k-triangle CAD soups, docs/design/VARIFOLD_CREASE_INPUT.md). Off by default.
+        /// 100k-triangle CAD soups, docs/internal/design/VARIFOLD_CREASE_INPUT.md). Off by default.
         /// </summary>
         public bool AlphaWrapSharpFeaturesOnSoups = false;
         /// <summary> alpha wrap fallback: true if AlphaWrapSharpFeatures ran and changed the raw wrap </summary>
@@ -445,7 +445,7 @@ namespace gs
         /// where the repair result is the final one. It is not a guard: Apply(), ResultReason and every other output are
         /// the same with or without it. NaN where it is not computed (off, Apply() false, a wrap that WrapInput took, the input encloses no volume: an
         /// open sheet has almost no reference solid; in the fallback of the volume check, #1932, it is 1 - the share of the input's closed parts that the result lacks, as RepairVolumeIoU, and a low value for an open or self-intersecting input may say more about
-        /// the reference than about the result, compare it with MeshFidelityMetrics.OuterVolumeIoU, docs/roadmap/alpha-wrap-and-repair.md).
+        /// the reference than about the result, compare it with MeshFidelityMetrics.OuterVolumeIoU, docs/internal/roadmap/alpha-wrap-and-repair.md).
         /// </summary>
         public double ResultVolumeIoU = double.NaN;
         /// <summary>
@@ -784,6 +784,8 @@ namespace gs
         /// </returns>
         public bool Apply()
         {
+            if (RefuseOpenSurfaces && !(MinSolidShare > 0 && MinSolidShare <= 1))
+                throw new ArgumentOutOfRangeException(nameof(MinSolidShare), "MinSolidShare must be above 0 and at most 1");
             // (CheckInsideOut) an input that is inside out as a whole is reversed first, so that every stage, and the nonzero rule, see its mirror
             DMesh3 given = Mesh;
             bool reversed = CheckInsideOut && given != null && given.TriangleCount > 0 && WindingContouring.InsideOutAsAWhole(given);
@@ -1158,7 +1160,7 @@ namespace gs
         }
 
         /// <summary>
-        /// Stage 0 of the part handling (docs/design/ROBUST_REPAIR_SCALE_FREE.md, option B), on by default: a closed component of the input that is clean on its own
+        /// Stage 0 of the part handling (docs/internal/design/ROBUST_REPAIR_SCALE_FREE.md, option B), on by default: a closed component of the input that is clean on its own
         /// (NotCleanReason of the component alone) and whose bounding box meets the box of no other component is passed through untouched, and only
         /// the other components go through the repair stages (at most 64 components; the result is the union). Where the repair result of the others
         /// reaches the box of a passed part, or the union is not clean by NotCleanReason (a part far away makes its degenerate area too large), the input is repaired as a whole
@@ -3249,7 +3251,7 @@ namespace gs
         public const string ScaleNotFinite = "scale not finite: the diagonal of the input's bounds is not a finite double (coordinates that are not finite, or an extent above about 1e154); not repaired";
         /// <summary>
         /// ResultReason when Apply() returns false because the input is outside the supported range (class comment,
-        /// docs/QA.md 2.5a): a nonzero coordinate with a magnitude outside [2^-200, 2^400] (subnormal numbers
+        /// docs/internal/QA.md 2.5a): a nonzero coordinate with a magnitude outside [2^-200, 2^400] (subnormal numbers
         /// included), or an extent below 2^-40 of the largest coordinate magnitude (a scene far from the origin compared
         /// to its size). Mesh is not replaced. (Such inputs did not terminate beyond about 1e100 from the origin, or
         /// reported a clean result that was not, with subnormal coordinates.)
@@ -4903,7 +4905,7 @@ namespace gs
                 if (CancelF())
                     return null;
                 timer.Restart();
-                var resolve = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                var resolve = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                     SafeRounding = SafeRounding, RoundingMaxDisplacement = RoundingMaxDisplacement, RoundingUlpFactor = RoundingUlpFactor,
                     RoundingAbsoluteTolerance = RoundingAbsoluteTolerance, StrictRounding = StrictRounding,
                     RoundingMaxPairTests = RoundingMaxPairTests, RoundingPairTestsDefectScale = RoundingPairTestsDefectScale,
@@ -6325,7 +6327,7 @@ namespace gs
         // s * (p - q), exact for a power of two s unless subnormal: the difference first (it cannot overflow where the
         // scaled coordinates would, a tiny extent far from the origin), or, where the difference overflows (an extent
         // above 2^1024), the difference of the scaled coordinates
-        static Vector3d scaled_difference(Vector3d p, Vector3d q, double s)
+        internal static Vector3d scaled_difference(Vector3d p, Vector3d q, double s)
         {
             Vector3d d = p - q;
             if (Math.Abs(d.x) <= double.MaxValue && Math.Abs(d.y) <= double.MaxValue && Math.Abs(d.z) <= double.MaxValue)

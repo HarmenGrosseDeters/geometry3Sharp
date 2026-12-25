@@ -50,7 +50,7 @@ namespace gs
         public double MinAlpha = double.NaN, MaxDelta;
         /// <summary>
         /// the direction estimate U of the run, a volume: a first-order ESTIMATE of how much the cut would change if the true continuation differed from the
-        /// straight one by the sheet's own turning (<c>(1/2) g^2 sin(delta) sin(alpha) / sin(alpha - delta)</c> per unit of rim, summed over the run; docs/design/SHEET_EXTENSION.md
+        /// straight one by the sheet's own turning (<c>(1/2) g^2 sin(delta) sin(alpha) / sin(alpha - delta)</c> per unit of rim, summed over the run; docs/internal/design/SHEET_EXTENSION.md
         /// section 5). It is not a bound: it assumes a straight alternative and a locally flat surface
         /// </summary>
         public double U;
@@ -106,7 +106,7 @@ namespace gs
     /// <summary>
     /// Continues the free rim of a sheet that ends just short of a closed workpiece's surface up to that surface, so that the sheet role of
     /// <see cref="ExactMeshBoolean"/> (or <see cref="SolidBooleanPipeline"/>) can cut with it. Opt-in: nothing in the library calls it. Design and the spike
-    /// it follows: docs/design/SHEET_EXTENSION.md, docs/research/SHEET_EXTENSION_SPIKE_2026-11.md.
+    /// it follows: docs/internal/design/SHEET_EXTENSION.md, docs/research/SHEET_EXTENSION_SPIKE_2026-11.md.
     ///
     /// What it builds. For each free edge of the sheet that meets the interior of the workpiece (chosen per edge, not per end: a long rim edge can pass through
     /// the workpiece while both its ends are outside) the rim vertices are continued along a unit direction (the mean of the two outward normals in the planes of
@@ -131,7 +131,7 @@ namespace gs
     ///
     /// The rules guarantee that the strip's new points are outside, that it meets the workpiece's surface in one connected curve per run and meets nothing else of the
     /// inputs; they do not guarantee that the strip stays in the band up to the first surface the rays meet. A thin neck whose pin stands beyond the first exit and
-    /// touches the strip's polyline is cut through, and the curve rule, which is topological, accepts it when the curve stays connected (docs/design/SHEET_EXTENSION.md, section 5,
+    /// touches the strip's polyline is cut through, and the curve rule, which is topological, accepts it when the curve stays connected (docs/internal/design/SHEET_EXTENSION.md, section 5,
     /// the example of a pin on a neck). New triangles take the triangle group of the rim triangle they continue; new vertices copy the normal, colour and uv of the rim vertex
     /// they come from (the nearer end of the rim edge for a point of subdivision).
     ///
@@ -1382,7 +1382,7 @@ namespace gs
                         roles.Add(O.OtherRoles != null && i < O.OtherRoles.Count ? O.OtherRoles[i] : ExactMeshBoolean.InputRole.Solid);
                     }
                 Lap();
-                var op = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Difference) {
+                var op = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Difference) { ReadOneSide = false,
                     AllowOpenMeshes = true, Roles = roles, SheetUncutSide = O.UncutSide, RoundingConflictSearch = false     // (a check of the strip: decided as before)
                 };
                 op.Compute();

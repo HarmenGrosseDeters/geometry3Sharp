@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.ObjectModel;
 using System.Collections.Generic;
@@ -197,6 +197,8 @@ namespace g3
         /// Create a copy of mesh copy. If bCompact is true the copy has no gaps in its vertex/triangle IDs
         /// (IDs may change, see CompactCopy); otherwise IDs are preserved.
         /// Normals/colors/uvs will only be copied if they exist (and are wanted). Metadata is not copied.
+        /// Triangle groups are always copied if they exist, also by the constructors with MeshComponents flags without FaceGroups
+        /// (DiscardTriangleGroups removes them).
         /// </summary>
         public DMesh3(DMesh3 copy, bool bCompact = false, bool bWantNormals = true, bool bWantColors = true, bool bWantUVs = true)
         {
@@ -223,7 +225,10 @@ namespace g3
         }
 
 
-        /// <summary> Result of CompactCopy: MapV maps vertex IDs of the source mesh to vertex IDs of this mesh </summary>
+        /// <summary>
+        /// Result of CompactCopy: MapV maps vertex IDs of the source mesh to vertex IDs of this mesh. An ID below the source's MaxVertexID that
+        /// is no vertex of the source gives int.MinValue (IndexMap.InvalidIndex), except if the source is compact: then MapV is the identity.
+        /// </summary>
         public struct CompactInfo
         {
             public IIndexMap MapV;
@@ -235,6 +240,9 @@ namespace g3
         /// </summary>
         public CompactInfo CompactCopy(DMesh3 copy, bool bNormals = true, bool bColors = true, bool bUVs = true)
         {
+            if (copy == this)
+                copy = new DMesh3(this);        // the arrays are replaced below, before they are read
+
             if ( copy.IsCompact ) {
                 Copy(copy, bNormals, bColors, bUVs);
                 CompactInfo ci = new CompactInfo() { MapV = new IdentityIndexMap() };
@@ -259,7 +267,7 @@ namespace g3
             // [TODO] if we knew some of these were dense we could copy directly...
 
             NewVertexInfo vinfo = new NewVertexInfo();
-            int[] mapV = new int[copy.MaxVertexID];
+            int[] mapV = new_vertex_map(copy.MaxVertexID);
             foreach ( int vid in copy.vertices_refcount ) {
                 copy.GetVertex(vid, ref vinfo, bNormals, bColors, bUVs);
                 mapV[vid] = AppendVertex(vinfo);
@@ -275,9 +283,20 @@ namespace g3
                 max_group_id = Math.Max(max_group_id, g+1);
             }
 
+            updateTimeStamp(true);      // (the appends count, but a source without vertices has none)
+
             return new CompactInfo() {
-                MapV = new IndexMap(mapV, this.MaxVertexID)
+                MapV = new IndexMap(mapV, mapV.Length)
             };
+        }
+
+        // map of a source mesh's vertex IDs with every entry invalid
+        static int[] new_vertex_map(int maxVertexID)
+        {
+            int[] mapV = new int[maxVertexID];
+            for (int i = 0; i < mapV.Length; ++i)
+                mapV[i] = int.MinValue;     // IndexMap.InvalidIndex
+            return mapV;
         }
 
 
@@ -314,6 +333,9 @@ namespace g3
         /// </summary>
         public CompactInfo Copy(IMesh copy, MeshHints hints, bool bNormals = true, bool bColors = true, bool bUVs = true)
         {
+            if (copy == this)
+                copy = new DMesh3(this);        // the arrays are replaced below, before they are read
+
             vertices = new DVector<double>();
             vertex_edges = new SmallListSet();
             vertices_refcount = new RefCountVector();
@@ -333,7 +355,7 @@ namespace g3
             // [TODO] if we knew some of these were dense we could copy directly...
 
             NewVertexInfo vinfo = new NewVertexInfo();
-            int[] mapV = new int[copy.MaxVertexID];
+            int[] mapV = new_vertex_map(copy.MaxVertexID);
             foreach (int vid in copy.VertexIndices()) {
                 vinfo = copy.GetVertexAll(vid);
                 mapV[vid] = AppendVertex(vinfo);
@@ -349,13 +371,20 @@ namespace g3
                 max_group_id = Math.Max(max_group_id, g + 1);
             }
 
+            updateTimeStamp(true);      // (the appends count, but a source without vertices has none)
+
             return new CompactInfo() {
-                MapV = new IndexMap(mapV, this.MaxVertexID)
+                MapV = new IndexMap(mapV, mapV.Length)
             };
         }
 
 
 
+
+        // for code that writes into the vertex buffers itself
+        internal void BuffersChanged(bool bShapeChange) {
+            updateTimeStamp(bShapeChange);
+        }
 
 		void updateTimeStamp(bool bShapeChange) {
             timestamp++;
@@ -603,7 +632,10 @@ namespace g3
             Vector3d edge = (ov - v);
             edge.Normalize();
 
+            // orthonormal axes, as GetVertexFrameD: the quaternion of a matrix that is no rotation gives other axes
+            normal.Normalize();
             Vector3d other = normal.Cross(edge);
+            other.Normalize();
             edge = other.Cross(normal);
             if (bFrameNormalY)
                 return new Frame3f((Vector3f)v, (Vector3f)edge, (Vector3f)normal, (Vector3f)(-other));
@@ -837,7 +869,7 @@ namespace g3
             Vector3d edge = (ov - v);
             edge.Normalize();
 
-            // orthonormal frame (the float method leaves the axes unnormalized: edge and normal are not orthogonal)
+            // orthonormal frame
             normal.Normalize();
             Vector3d other = normal.Cross(edge);
             other.Normalize();
@@ -962,7 +994,8 @@ namespace g3
         /// </summary>
         public Index4i GetEdge(int eID)
         {
-            debug_check_is_edge(eID);
+            if (IsEdge(eID) == false)
+                return Index4i.Max;
             int i = 4 * eID;
             return new Index4i(edges[i], edges[i + 1], edges[i + 2], edges[i + 3]);
         }
@@ -1370,9 +1403,13 @@ namespace g3
                 normals[vi + 1] = initial_normal.y;
                 normals[vi + 2] = initial_normal.z;
             }
+            updateTimeStamp(false);
         }
         public void DiscardVertexNormals() {
+            if (HasVertexNormals == false)
+                return;
             normals = null;
+            updateTimeStamp(false);
         }
 
         public void EnableVertexColors(Vector3f initial_color)
@@ -1388,9 +1425,13 @@ namespace g3
                 colors[vi + 1] = initial_color.y;
                 colors[vi + 2] = initial_color.z;
             }
+            updateTimeStamp(false);
         }
         public void DiscardVertexColors() {
+            if (HasVertexColors == false)
+                return;
             colors= null;
+            updateTimeStamp(false);
         }
 
         public void EnableVertexUVs(Vector2f initial_uv)
@@ -1405,9 +1446,13 @@ namespace g3
                 uv[vi] = initial_uv.x;
                 uv[vi + 1] = initial_uv.y;
             }
+            updateTimeStamp(false);
         }
         public void DiscardVertexUVs() {
+            if (HasVertexUVs == false)
+                return;
             uv = null;
+            updateTimeStamp(false);
         }
 
         public void EnableTriangleGroups(int initial_group = 0)
@@ -1420,10 +1465,14 @@ namespace g3
             for (int i = 0; i < NT; ++i)
                 triangle_groups[i] = initial_group;
             max_group_id = (NT > 0) ? Math.Max(0, initial_group + 1) : 0;
+            updateTimeStamp(false);
         }
         public void DiscardTriangleGroups() {
+            if (HasTriangleGroups == false)
+                return;
             triangle_groups = null;
             max_group_id = 0;
+            updateTimeStamp(false);
         }
 
 
@@ -1534,10 +1583,12 @@ namespace g3
 
 
         /// <summary>
-        /// Find triangle made up of any permutation of vertices [a,b,c]
+        /// Find triangle made up of any permutation of vertices [a,b,c]. InvalidID if there is none, also if two of the vertices are equal.
         /// </summary>
         public int FindTriangle(int a, int b, int c)
         {
+            if (a == b || b == c || a == c)
+                return InvalidID;
             int eid = find_edge(a, b);
             if (eid == InvalidID)
                 return InvalidID;
@@ -1911,7 +1962,8 @@ namespace g3
 
 
         /// <summary>
-        ///  from edge and vert, returns other vert, two opposing verts, and two triangles
+        ///  from edge and vert, returns other vert, two opposing verts, and two triangles.
+        ///  At a boundary edge oppV2 and t2 are InvalidID.
         /// </summary>
         public void GetVtxNbrhood(int eID, int vID, ref int vOther, ref int oppV1, ref int oppV2, ref int t1, ref int t2)
 		{
@@ -1923,7 +1975,7 @@ namespace g3
 			if ( t2 != InvalidID )
 				oppV2 = IndexUtil.find_tri_other_vtx(vID, vOther, triangles, t2);
 			else
-				t2 = InvalidID;
+				oppV2 = InvalidID;
 		}
 
 
@@ -2153,7 +2205,8 @@ namespace g3
 
 
         /// <summary>
-        /// returns true if more than two group boundary edges meet at vertex (ie 3+ groups meet at this vertex)
+        /// returns true if 3 or more different groups meet at vertex. (Two groups that alternate around the vertex are no junction,
+        /// although more than two group boundary edges meet there.)
         /// </summary>
         public bool IsGroupJunctionVertex(int vID)
         {
@@ -2183,7 +2236,7 @@ namespace g3
 
 
         /// <summary>
-        /// returns up to 4 group IDs at vertex. Returns false if > 4 encountered
+        /// returns up to 4 group IDs at vertex (unused entries are int.MaxValue). Returns false if > 4 encountered
         /// </summary>
         public bool GetVertexGroups(int vID, out Index4i groups)
         {
@@ -2197,17 +2250,19 @@ namespace g3
             foreach (int eID in vertex_edges.Values(vID)) {
                 int et0 = edges[4 * eID + 2];
                 int g0 = triangle_groups[et0];
-                if ( groups.Contains(g0) == false )
+                if ( groups.Contains(g0) == false ) {
+                    if (ng == 4)
+                        return false;
                     groups[ng++] = g0;
-                if (ng == 4)
-                    return false;
+                }
                 int et1 = edges[4 * eID + 3];
                 if ( et1 != InvalidID ) {
                     int g1 = triangle_groups[et1];
-                    if (groups.Contains(g1) == false)
+                    if (groups.Contains(g1) == false) {
+                        if (ng == 4)
+                            return false;
                         groups[ng++] = g1;
-                    if (ng == 4)
-                        return false;
+                    }
                 }
             }
             return true;
@@ -2403,9 +2458,13 @@ namespace g3
             get { return triangles_refcount.is_dense; }
         }
 
-        /// <summary> returns measure of compactness in range [0,1], where 1 is fully compacted </summary>
+        /// <summary> returns measure of compactness in range [0,1], where 1 is fully compacted (also a mesh without vertices or triangles) </summary>
         public double CompactMetric {
-            get { return ((double)VertexCount / (double)MaxVertexID + (double)TriangleCount / (double)MaxTriangleID) * 0.5; }
+            get {
+                double v = (MaxVertexID > 0) ? (double)VertexCount / (double)MaxVertexID : 1;
+                double t = (MaxTriangleID > 0) ? (double)TriangleCount / (double)MaxTriangleID : 1;
+                return (v + t) * 0.5;
+            }
         }
 
 
@@ -2614,10 +2673,12 @@ namespace g3
                 vertices_refcount.increment(b);
                 vertices_refcount.increment(c);
 
-                if (has_groups)
-                    max_group_id = Math.Max(max_group_id, triangle_groups[tid]);
+                if (has_groups) {
+                    int gid = triangle_groups[tid];
+                    if (gid >= max_group_id)
+                        max_group_id = (gid < int.MaxValue) ? gid + 1 : int.MaxValue;
+                }
             }
-            max_group_id++;
 
             vertices_refcount.rebuild_free_list();
             triangles_refcount.rebuild_free_list();
@@ -2704,7 +2765,7 @@ namespace g3
             }
 
             // trim vertices data structures
-            vertices_refcount.trim(VertexCount);
+            vertices_refcount.TrimDense(VertexCount);
             vertices.resize(VertexCount*3);
             if (normals != null)
                 normals.resize(VertexCount * 3);
@@ -2756,7 +2817,7 @@ namespace g3
             }
 
             // trim triangles data structures
-            triangles_refcount.trim(TriangleCount);
+            triangles_refcount.TrimDense(TriangleCount);
             triangles.resize(TriangleCount*3);
             triangle_edges.resize(TriangleCount*3);
             if (triangle_groups != null)
@@ -2804,7 +2865,7 @@ namespace g3
             }
 
             // trim edge data structures
-            edges_refcount.trim(EdgeCount);
+            edges_refcount.TrimDense(EdgeCount);
             edges.resize(EdgeCount*4);
 
             updateTimeStamp(true);      // ids changed, so cached data (bounds, spatial structures) is stale
