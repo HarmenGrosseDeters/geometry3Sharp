@@ -7,7 +7,7 @@ using Xunit.Abstractions;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> Step B of docs/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md (section 8): planned cut blocks with a column cutter and a plan-time reach check. </summary>
+    /// <summary> Step B of docs/internal/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md (section 8): planned cut blocks with a column cutter and a plan-time reach check. </summary>
     public class CutBlockPlanTests
     {
         readonly ITestOutputHelper _out;

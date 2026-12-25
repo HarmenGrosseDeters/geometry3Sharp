@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// PolyhedralGeodesicDistance.TracePath (docs/design/GEODESICS_PROOFS.md A.8): the exact shortest path by backtracing. Checked against the distance of the run (the
+    /// PolyhedralGeodesicDistance.TracePath (docs/internal/design/GEODESICS_PROOFS.md A.8): the exact shortest path by backtracing. Checked against the distance of the run (the
     /// length of the path must equal it to the tolerance of the class), against the geometry (every segment inside its triangle, the path bends only at
     /// vertices of angle >= 2 pi), against FlipOut (never shorter than the exact path), for invariance, reuse, determinism, the statuses, the guard and ties.
     /// </summary>

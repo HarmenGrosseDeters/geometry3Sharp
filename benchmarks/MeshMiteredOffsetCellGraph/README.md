@@ -1,6 +1,6 @@
 # MeshMiteredOffsetCellGraph (#2040)
 
-The exact boolean of `MeshMiteredOffset` classifies its arrangement with the patch-level cell graph (`ExactMeshBoolean` Stage 3A, [BooleanCellGraph](../BooleanCellGraph/README.md)) from 2 meshes and 64 patches on (the boolean's own default is 3 meshes, chosen only so that binary booleans stay untouched at no cost, [EXACT_MESH_PARTITION.md](../../docs/design/EXACT_MESH_PARTITION.md) 2.2; the cell graph's winding numbers are the per-patch rays' bit for bit, 2.2 "bit-identity contract"). The offset's boolean always has two meshes (the input and the union of its polyhedra) and thousands of patches even for a box, so the per-patch rays were half of the time on a smooth non-convex solid.
+The exact boolean of `MeshMiteredOffset` classifies its arrangement with the patch-level cell graph (`ExactMeshBoolean` Stage 3A, [BooleanCellGraph](../BooleanCellGraph/README.md)) from 2 meshes and 64 patches on (the boolean's own default is 3 meshes, chosen only so that binary booleans stay untouched at no cost, [EXACT_MESH_PARTITION.md](../../docs/internal/design/EXACT_MESH_PARTITION.md) 2.2; the cell graph's winding numbers are the per-patch rays' bit for bit, 2.2 "bit-identity contract"). The offset's boolean always has two meshes (the input and the union of its polyhedra) and thousands of patches even for a box, so the per-patch rays were half of the time on a smooth non-convex solid.
 
 ## Command
 

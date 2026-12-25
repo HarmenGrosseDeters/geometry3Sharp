@@ -1,6 +1,6 @@
 # ImprintSliverSweep
 
-Sweep of `ExactMeshImprint` on ulp-shifted near-duplicates (issue #1489, [IMPRINT_SLIVER_CLEANUP.md](../../docs/design/IMPRINT_SLIVER_CLEANUP.md) section 5).
+Sweep of `ExactMeshImprint` on ulp-shifted near-duplicates (issue #1489, [IMPRINT_SLIVER_CLEANUP.md](../../docs/internal/design/IMPRINT_SLIVER_CLEANUP.md) section 5).
 A rotated box (literal corners) and a capped cone frustum (snapped to 2^-24), both libm-free, are shifted by 1 to 12 ulps in both directions along one axis and cut into
 each other both ways: 48 runs per cell. A run is unclean if `Compute` fails, `MeshRobustRepair.NotCleanReason` is not empty or `RoundingClean` is false. The frames: the
 origin, the translated frame of the test harness (`Similarity.Utm`, far from the origin), its negation, mixed signs, and only z translated. Public API only.

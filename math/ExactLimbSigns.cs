@@ -17,7 +17,7 @@ namespace g3
     /// the operands' limbs above MaxOperandLimbs (one wide operand beside small ones stays on the stack), for the
     /// three determinants the operands' limbs and the scratch space above MaxDeterminantLimbs; so does netstandard2.0
     /// (no BigInteger.TryWriteBytes). The limits bound the stack of one call, which calls nothing but FixedArith: 13 KB
-    /// for a side or a dot, 36 KB for a determinant (docs/design/EXACT_LIMB_SIGNS.md, which derives the scratch space).
+    /// for a side or a dot, 36 KB for a determinant (docs/internal/design/EXACT_LIMB_SIGNS.md, which derives the scratch space).
     /// </summary>
     internal static unsafe class ExactLimbSigns
     {

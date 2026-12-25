@@ -10,7 +10,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// I/O bugs from the class-by-class review (docs/Analyse-2026-10.md):
+    /// I/O bugs from the class-by-class review (docs/internal/Analyse-2026-10.md):
     /// locale-dependent parsing/formatting, unflushed .mtl file, leaked .mtl handle,
     /// truncated zlib decompression and worker-thread exceptions in ParallelStream.
     /// </summary>
