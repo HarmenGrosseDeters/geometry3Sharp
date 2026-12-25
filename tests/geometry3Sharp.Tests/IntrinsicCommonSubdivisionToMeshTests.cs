@@ -40,6 +40,11 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(cs.Faces.Sum(f => f.Corners.Length - 2), sub.TriangleCount);
                 Assert.True(Math.Abs(Area(sub) - Area(m)) <= 1e-4 * Area(m), s + ": " + Area(sub) + " of " + Area(m));
                 Assert.True(sub.CheckValidity(true));
+                // each triangle, copied or not, faces the same way as its input triangle
+                int next = 0;
+                foreach (IntrinsicCommonSubdivision.Face f in cs.Faces)
+                    for (int k = 1; k + 1 < f.Corners.Length; ++k, ++next)
+                        Assert.True(sub.GetTriNormal(next).Dot(m.GetTriNormal(f.InputTriangle)) > 0.99, s + ", triangle " + next);
                 // the ids of Points stay the ids of the mesh; copies come after them, at the same places
                 for (int i = 0; i < cs.Points.Count; ++i) Assert.Equal(cs.Points[i], sub.GetVertex(i));
                 for (int i = cs.Points.Count; i < sub.VertexCount; ++i) Assert.Contains(sub.GetVertex(i), cs.Points);
