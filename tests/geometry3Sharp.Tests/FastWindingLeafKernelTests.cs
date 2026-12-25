@@ -161,6 +161,31 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, sum);
         }
 
+        // a leaf of more than four triangles whose first group the kernel sums and a later one declines (a corner so far away that TriSolidAngle rescales): the
+        // scalar loop goes on from that group and does not add the first one again
+        [Fact]
+        public void ALeafWithADeclinedLaterGroup_EqualsTheReferencePath()
+        {
+            int differ = 0;
+            for (int n = 5; n <= 12; ++n)
+                for (int far = 0; far < n; ++far) {
+                    var m = new DMesh3();
+                    int c = m.AppendVertex(Vector3d.Zero);
+                    var ring = new int[n];
+                    for (int i = 0; i < n; ++i)
+                        ring[i] = m.AppendVertex((i == far ? 1e31 : 1) * new Vector3d(Math.Cos(i), Math.Sin(i), 0.3 * i));
+                    for (int i = 0; i < n; ++i)
+                        m.AppendTriangle(c, ring[i], ring[(i + 1) % n]);
+                    var tree = new DMeshAABBTree3(m, false);
+                    tree.Build(DMeshAABBTree3.BuildStrategy.BottomUpFromOneRings);      // (one leaf per one-ring)
+                    var p = new Vector3d(0.1, 0.2, 0.05);
+                    double fast = tree.FastWindingNumber(p);
+                    tree.FastWindingForceScalar = true;
+                    if (Same(fast, tree.FastWindingNumber(p)) == false)
+                        differ++;
+                }
+            Assert.Equal(0, differ);
+        }
 #endif
 
         [Theory]
