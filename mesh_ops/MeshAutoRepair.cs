@@ -523,7 +523,7 @@ namespace gs
 					filled = filler.Fill();
 				} else if ( loop.VertexCount == 4 ) {
 					if (HoleFillMode == HoleFillModes.Liepa)
-						filled = new LiepaHoleFill(Mesh, loop).Apply();
+						filled = new LiepaHoleFill(Mesh, loop) { AllowDegenerate = true }.Apply();   // (unchanged behaviour, #3789)
 					if (filled == false) {
 						MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop) { CheckFill = false };   // (unchanged behaviour, #2657)
 						filled = filler.Apply();
@@ -565,7 +565,7 @@ namespace gs
                 if (HoleFillMode == HoleFillModes.Smoothed && loop.VertexCount > 4)
                     filled = smoothed_fill(loop);
                 else if (HoleFillMode == HoleFillModes.Liepa && loop.VertexCount >= 4)
-                    filled = new LiepaHoleFill(Mesh, loop).Apply();
+                    filled = new LiepaHoleFill(Mesh, loop) { AllowDegenerate = true }.Apply();   // (unchanged behaviour, #3789)
                 if (filled == false) {
                     MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop) { CheckFill = false };   // (unchanged behaviour, #2657)
                     filled = filler.Apply();
@@ -690,7 +690,7 @@ namespace gs
                 Index3i tv = Mesh.GetTriangle(t);
                 local.AppendTriangle(v(tv.a), v(tv.b), v(tv.c));
             }
-            var liepa = new LiepaHoleFill(local, EdgeLoop.FromVertices(local, Array.ConvertAll(loop.Vertices, x => map[x])));
+            var liepa = new LiepaHoleFill(local, EdgeLoop.FromVertices(local, Array.ConvertAll(loop.Vertices, x => map[x]))) { AllowDegenerate = true };   // (as every fill here, #3789)
             if (liepa.Apply() == false)
                 return null;
             return Array.ConvertAll(liepa.FillTriangles, t => {
@@ -770,6 +770,7 @@ namespace gs
                 SmoothedHoleFill fill = new SmoothedHoleFill(Mesh, loop);
                 fill.TargetEdgeLength = len / NV;
                 fill.ConstrainToHoleInterior = true;
+                fill.AllowDegenerate = true;   // (unchanged behaviour, #3789)
                 StageHook?.Invoke();
                 return fill.Apply();
             } catch (Exception e) {
