@@ -1,0 +1,375 @@
+# runtime	.NET 10.0.16
+# serial	True
+# order	0
+# processors	28
+# os	Microsoft Windows 10.0.26300
+# arch	X64
+# machine	Vector<double>.Count=4 Vector128=True Vector256=True Vector512=False x86.Fma=True x86.Avx2=True Arm.AdvSimd=False FastWindingLeafKernel.Available=True IntPtr.Size=8
+libm.sin	2c6ba82476ed4abf	8192
+libm.cos	9652a9092111aa7d	8192
+libm.tan	13070dda566ff93a	8192
+libm.asin	5572f53546272905	8192
+libm.acos	049d73d18835131d	8192
+libm.atan	30996e7caf859123	8192
+libm.exp	01263f015fecf7cd	8192
+libm.log	2741578157dcdd1c	8192
+libm.log10	1457090dea6251fb	8192
+libm.sqrt	c67cc7a64afec8e1	8192
+libm.sinh	f0fea03c9b990e21	8192
+libm.cosh	54300d60db4126d0	8192
+libm.tanh	33dfa905d765f712	8192
+libm.atan2	bf5073df182ff1e1	12288
+libm.pow	41d98e46f5a1b2f1	12288
+libm.pow-int	89663ccb7695afff	12288
+coremath.acos	a1618ea8ba43cadb	8238
+coremath.tan	543542e2ac104fdb	8238
+contourloft.frustum	323efe3f3cb69e82	712
+contourloft.stack	2294a1a42d08b080	1581
+probe.arith-chain	1cdce350e13fbad3	2304
+probe.sort-ties	ef07a172b5a08e59	4480
+probe.double-parse	e0fcb426230f7095	8192
+#   parse "3.845195282743087164e-1" -> 0x3fd89bf7cba722df
+#   parse "5.6348333975312060066e-8" -> 0x3e6e4074bfc9cfd2
+#   parse "3.7336847676409454e-14" -> 0x3d2504ce8c160f4a
+probe.double-format	7d19d098b6113c72	290813
+#   format bf14442e82e5945f: R=-7.730993158856909E-05 G17=-7.7309931588569091E-05 default=-7.730993158856909E-05
+#   format 40790964769e4e50: R=400.5870271858048 G17=400.5870271858048 default=400.5870271858048
+probe.float-cast	96f2f01bf5e2dc55	12288
+probe.format-roundtrip	b99823893332c4a7	79976
+#   values 39988; round trip failures: R 0, G17 0, ladder 0
+io.obj-text	7b9c7e6b2dd9a1c2	16478
+#   roundtrip exact: True; text length 12852; first vertex line: v 0.5066380290214285 -0.5066380290214285 -0.5066380290214285
+io.stl-text	5849a19c3772f709	29763
+#   roundtrip exact: False; text length 27649; first vertex line: vertex 1 -1 -1
+probe.minmax-zero	34fb04000f36ca45	324
+#   Math.Min(+0, -0) = 0x8000000000000000, Math.Min(-0, +0) = 0x8000000000000000, Math.Max(-0, +0) = 0x0000000000000000, Math.Max(+0, -0) = 0x0000000000000000
+probe.cast-range	bf43ab5accfd31f4	150
+#   (int)NaN = 0, (int)1e10 = 2147483647, (int)-1e10 = -2147483648, (long)1e19 = 9223372036854775807, (uint)-1.0 = 0
+probe.random-seeded	85e5c9318a59bcfb	576
+probe.hash-values	b62c72e9bc6c8ca6	72
+probe.hash-seeded	fef53a53b11a7c88	142
+#   new BigInteger(255).GetHashCode() = 255, (1, 2).GetHashCode() = -555728547, "abc".GetHashCode() = 797769299
+probe.hash-enumeration	bf9f5fb5374be1fd	73001
+probe.sort-ties-large	49fd2179a81d1f99	382346
+probe.slope-degrees	a5ad87c8ba34eaa9	4095
+#   SlopeSpec.Degrees(33.7).S = 0x3fe5576285c24960
+probe.bigint-double	9bd65e65c7ae7755	2476
+#   (double)BigInteger on 1238 values, 528 where the two rules differ: equal to round-to-nearest-even 710, equal to truncation 1238, neither 0
+probe.double-bigint	252ea4d968e0ed8b	8499
+#   new BigInteger(double) on 924 values: 0 differ from truncation toward zero; NaN: OverflowException, +Inf: OverflowException, -Inf: OverflowException
+terrain.slope-design	2c98f867df19e3f1	15302
+#   status Success, composite 1264 triangles
+terrain.slope-design.degrees	a0264d2a955f4918	15302
+#   status Success, composite 1264 triangles
+kernel.predicates.double	39930a2362f34990	149500
+kernel.predicates.adaptive	d42590e88efb20dd	108000
+kernel.exactpoint	ba8f89fa73272c52	33522
+kernel.fixedpoint	16e155389ff3f537	14650
+kernel.limbsigns	e205454bd2168725	5400
+kernel.limbsigns.path	f6a227fefb0aa625	5400
+kernel.triangles	81500614da87275c	84000
+kernel.ray	aee904ec99043451	69000
+kernel.slope	654ab747098084f2	39000
+kernel.intervals	6272db21aff1e1e6	39000
+ledger.math	6f700da5aeb181f9	21969
+ledger.biginteger	98d3661813e6a7bf	27902
+boolean.rounding.coplanar.2^-30	960c2e773081c543	1294
+boolean.rounding.coplanar.2^-30.exact	960c2e773081c543	1294
+boolean.rounding.coplanar.2^0	6ce7ef32f71fb1fb	1294
+boolean.rounding.coplanar.2^0.exact	6ce7ef32f71fb1fb	1294
+boolean.rounding.coplanar.2^30	f44d856ad719fffb	1294
+boolean.rounding.coplanar.2^30.exact	f44d856ad719fffb	1294
+boolean.rounding.nearcontact	b574fcfd8cec0a25	11234
+stage1.snaprounding.1.0.5	0cc989d9fa7be305	1944
+stage1.snaprounding.1.0.125	2faf1065d903606d	2668
+stage1.snaprounding.2.0.5	9c40f42e82302b25	1836
+stage1.snaprounding.2.0.125	9837e6a7821feea5	2224
+stage1.snaprounding.3.0.5	b2df51c4fa3fdaa5	1832
+stage1.snaprounding.3.0.125	c4758f52e85fbed1	2824
+stage1.triangulation2.1.20	e2ddd77d27715873	90
+stage1.triangulation2.1.400	13f86b7668919515	2391
+stage1.triangulation2.2.20	a6bcb6952ec9cadc	102
+stage1.triangulation2.2.400	d62a889b55f36bbd	2388
+stage1.boxtree.parallel	db96e5932e0778ff	458
+stage1.boxtree.ties	3963dbac1125afa1	5085
+stage2.coplanar-fan	da115d27624b307b	86
+stage2.touching-boxes.union	6d5032f180cff4f0	696
+stage2.touching-boxes.difference	2e2e51d416539305	520
+stage2.touching-boxes.intersection	e784380f99294985	264
+boolean.union.saferounding	e8a8a7812945d61e	19489
+boolean.intersection.saferounding	1bff31b4780cf6e5	15361
+boolean.difference.saferounding	bc2ac99fed50b248	18145
+boolean.union.exact	e8a8a7812945d61e	19489
+boolean.intersection.exact	1bff31b4780cf6e5	15361
+boolean.difference.exact	bc2ac99fed50b248	18145
+boolean.union.libm-input	21f7e6da35a8ff98	19465
+boolean.box-sphere	36250c95edfcc4b9	10885
+repair.robust	c05dd88b68d4fec7	13692
+alphawrap	937bea40c8e515ca	4633
+solidify.winding	b7c2ae3a27f9a42f	30249
+remesher	ec02fe8f1dbff13a	12900
+remesher.libm-input	91731edae57e5129	13272
+reducer	5cf4cd7c88ff0de6	13992
+dualcontouring.blob	2643e73e1d66db17	2952
+dualcontouring.blob.libm-input	9bdc2b286efd03cf	3168
+marchingcubes.blob	30490e582797b170	13908
+param.lscm	311e607a04f7be36	1239
+param.arap	965640c34a53b577	1239
+param.slim	311e607a04f7be36	1239
+param.bff	40ced013afcb121e	1239
+param.tutte	090e7c64c2edec7b	1239
+geodesic.heat	314bd6bb1f4c0e41	9453
+geodesic.heat.intrinsic	ef7581c663b5bee0	2324
+geodesic.commonsubdivision	e3880206afe07346	24431
+geodesic.vectorheat.logmap	b5ab69f1274560b7	6820
+geodesic.path	732446ebecb8e3e3	8819
+geodesic.bezier	6dc6aa1d069643b5	8963
+geodesic.exact	e318237255b647fa	1385
+geodesic.polyhedral	030dda4cbe2a847f	1385
+examples.AlphaWrap.WrapAndSnap	7357606cf67cae93	6928
+examples.AlphaWrap.WrapOpenSoup	54d9fd87939555e0	7921
+examples.AlphaWrap.WrapWithOpenPassage	7ec6ff9285514e69	2879
+examples.AnalysisBuildingBlocks.FitSphere	feb2057c9d45ac2a	2109
+examples.AnalysisBuildingBlocks.MeasureSlabThickness	2b4a73799f13bfcc	862
+examples.AnalysisBuildingBlocks.MeasureSphereDeviation	dadd30078dae1b33	8612
+examples.BatchQueriesAndCcd.ExactVertexCrossingTriangle	3d6fb3b090d209db	5
+examples.BatchQueriesAndCcd.RunBatchQueries	b335942dd4894ab4	9
+examples.BatchQueriesAndCcd.VertexCrossingTriangle	eea9643ded372892	5
+examples.BooleanAttributeTransfer.Run	371fa2c45537849d	343
+examples.BooleanVolumeGradient.TouchingBoxes	5f6d41533ffb7335	5
+examples.BooleanVolumeOptimizer.Cube	d7bbdc4c5edd4879	84
+examples.BooleanVolumeOptimizer.FitVolume.union	375709a41ed17246	10754
+examples.BooleanVolumeOptimizer.FitVolume.intersection	7ad886b81bd14b58	9742
+examples.BooleanVolumeOptimizer.FitVolume.difference	a4cdd365321decc9	10842
+examples.BooleanVolumeOptimizer.GrowUnion	cf5de95a0cbb1f6c	1554
+examples.BooleanVolumeOptimizer.Sphere	37062191e62b0605	660
+examples.BooleanVolumeOptimizer.ToArrays	f9e71434d58024f6	6194
+examples.BooleanVolumeOptimizer.TouchingBox	5691f5c5d1e18a85	84
+examples.BooleanVolumeOptimizer.WriteTrajectory	89cd31291d2aefa4	1
+#   not run: no argument for Result r
+examples.CertifiedRemesh.RemeshSphere	48134637cdb35983	9610
+examples.ContourLoft.LoftBranchingStack	e8faca50e05bcaef	1305
+examples.ContourLoft.LoftFrustum	5cc4351addd7448b	568
+examples.ConvexDecomposition.Run	3f53e6d187dc72f1	637
+examples.ConvexHull3.Run	792bbec30286722e	97
+examples.ConvexPartition2d.RoomWithPillar	345e181aaa5f550e	286
+examples.CurvatureSizing.Run	299145d5ab605263	12372
+examples.Deformation.DeformStrip	020878db4548f45a	384
+examples.Distances.Geodesic	13ca4f8ffdda9843	3919
+examples.Distances.Hausdorff	d917ce81068e440f	5355
+examples.DualContouringAndOffset.CertifiedOffset	9f9954f28b835c35	1036442
+examples.DualContouringAndOffset.ContourSharpBox	10b69cb28337d15b	128
+examples.ExactMeshBoolean.AtLeastTwoOfThree	2b8f82c943896074	133
+examples.ExactMeshBoolean.NearlyCoincidentUnion	c224f35885c49557	325
+examples.ExactMeshBoolean.Run.union	d21afcbc0710f96e	253
+examples.ExactMeshBoolean.Run.intersection	fa383baaf581275d	85
+examples.ExactMeshBoolean.Run.difference	472cec96bdaac3bd	133
+examples.ExactMeshBoolean.WarmUp	89cd31291d2aefa4	1
+examples.ExactMeshPartition.PartitionByOccupancyMask	6c31ffc4daa85ffa	845
+examples.ExactMeshPartition.PartitionThreeBoxes	6839111b8e4e9e0b	2282
+examples.FidelityMetrics.Compare	d617ca83c4ced82c	5361
+examples.HoleFill.Run	5047e8d0f77d1970	3541
+examples.HoleFill.RunBiharmonic	5047e8d0f77d1970	3541
+examples.HoleFill.RunLiepa	5047e8d0f77d1970	3541
+examples.IntrinsicTriangulation.CommonSubdivision	89cd31291d2aefa4	1
+#   not run: no argument for IntrinsicTriangulation T
+examples.IntrinsicTriangulation.DelaunayCommonSubdivision	2c0bb1a616a4b0e2	8521
+examples.IntrinsicTriangulation.GeodesicPath	ab1eb1a413288821	3593
+examples.IntrinsicTriangulation.RefinedGeodesic	b85ee61c540c073d	3848
+examples.IntrinsicTriangulation.RefinedLaplacian	6a9a45e3f0d1bf3a	3564
+examples.LazyExactMesh.Run	c019dc42ee4eac2b	197
+examples.LightweightPartShowcase.BuildCertifiedLod	079644cc7c8f35c5	5961
+examples.LightweightPartShowcase.BuildLightweightInfill	4d62852ebf934021	14947
+examples.LightweightPartShowcase.BuildParametricBracket	581fef0c93aa39a9	2343
+examples.LightweightPartShowcase.QuadRemeshAndInterchange	e3b8457433cf5ccc	2
+#   threw InvalidOperationException: Quad remeshing failed: NoFaces
+examples.LightweightPartShowcase.TetrahedralizeBracket	88b3ad9cc7e982fd	39964
+examples.Measurements.Run	a798a54dd3509394	3552
+examples.MeshConstruction.Box	a3d306279ef28a18	1164
+examples.MeshConstruction.Tetrahedron	4a31e1c52029c07c	36
+examples.MeshIO.Float32RoundTrip	069a878fba6a432b	2
+examples.MeshIO.Run	bf05638dd843e3e6	10624
+examples.MeshRepair.AutoRepair	73bc88ddb5a69e11	7080
+examples.MeshRepair.LostAreaShare	60351f88ad31dda9	3543
+examples.MeshRepair.RepairAndCheckWalls	806caf0082966e71	7083
+examples.MeshRepair.RepairKeepingWalls	565fb000f884ba51	7082
+examples.MeshRepair.RepairSurfaces	1d479969d00a4a31	7081
+examples.MeshRepair.RobustRepair	c67030560b291b58	7083
+examples.MeshRepair.RobustRepairKeepingCreases	1d479969d00a4a31	7081
+examples.Meshing2D.DelaunayPoints	1d1916808f4946e0	48
+examples.Meshing2D.QualityDomainWithHole	6d734ba3e14df1a2	1893
+examples.MinkowskiSum.Run	9ce504cda48b7525	585
+examples.MiteredOffset.OutwardCubeOffset	3ef2df3016d1ecd0	183
+examples.MiteredOffset.ThickenOpenBracket	7a60b5f2bf8047cc	191
+examples.MiteredOffset.UnionWithThickenedSheet	dd4a697d6a0183a5	545
+examples.NavMeshPath2d.AroundThePillar	15c1d3f338ce8174	15
+examples.OffsetSurface.Run	28a4edd6d5c23566	28320
+examples.PipelineGeodesics.Run	89cd31291d2aefa4	1
+#   not run: no argument for BoundedImplicitFunction3d field
+examples.PlaneCut.Run	14376400c7aa1b40	2978
+examples.PointCloud.EstimateNormals	97292c9b19485571	6090
+examples.PointCloud.ReconstructSurface	557442763db9865a	55393
+examples.PointCloud.SampleUnitSphere	d4b4a17d26a2305b	1201
+examples.PointQueries.NearestInRadius	8cf51a8bfca3883d	1
+examples.PointQueries.NearestVertex	207a77096c4e01b1	3541
+examples.PolyhedralCutCellMesher.MeshHollowBoxCustomPlane	4fcdc431ae2763c3	972
+examples.PolyhedralCutCellMesher.MeshTwoMaterialUniformGrid	63bd04954acf46ea	2310
+examples.ProfileToSolid.Boolean.union	68d4e47cdc33dee3	10177
+examples.ProfileToSolid.Boolean.intersection	e4b166fd13a74fdf	7801
+examples.ProfileToSolid.Boolean.difference	d65b0eec816fcd43	10417
+examples.ProfileToSolid.CertifiedRemesh	fef69a677afd541e	8341
+examples.ProfileToSolid.Cutter	3df7a419169949dd	84
+examples.ProfileToSolid.Extrude	89cd31291d2aefa4	1
+#   not run: no argument for ConstrainedMesh2 mesh2
+examples.ProfileToSolid.FlushCutter	717f578efad87c55	84
+examples.ProfileToSolid.Improve	db3ac0ff855b2426	7110
+examples.ProfileToSolid.MeshProfile	89cd31291d2aefa4	1
+#   not run: no argument for ConstrainedMesh2Input profile
+examples.ProfileToSolid.Profile	c52f65e323fc7d3b	110
+examples.ProfileToSolid.Run	719c012d7ebc76c7	2885
+examples.QuadRemesh.BooleanResult	da2372544980998e	183624
+examples.QuadRemesh.Checked	4cb60e19bef9f818	89139
+examples.QuadRemesh.CrossFieldThenQuads	07f006b80698b24b	35474
+examples.QuadRemesh.Run	b6cb431effe9e680	12945
+examples.QuadtreeQueries.Run	a8ad083228038d3d	1
+examples.RemeshCertificate.Run	547b86032d1147a4	10793
+examples.Remesh.Run	44314a806e455963	10404
+examples.RemeshQuality.Run	19429e963a4df0f6	10350
+examples.RemeshedUVTransfer.Run	0700a6f1ce63f014	4761
+examples.RepairMetrics.Check	6986ec04a77d6605	3544
+examples.RepairMetrics.VolumeIoU	28fd923492d01089	5353
+examples.SheetExtension.Run	364fe08a1fc1667b	10420
+examples.SheetExtension.RunInPipeline	33115e4e01238909	10538
+examples.Simplification.ToTriangleCount	7210d22a37c07cc2	1212
+examples.Simplification.WithMaxDeviation	ad82f88cdd770f26	2556
+examples.SiteModelShowcase.BuildExtrudedBuildingsCompound	4a0360189055534f	228
+examples.SiteModelShowcase.BuildPadAndRoadToe	8c1db9832ed915c1	25
+examples.SiteModelShowcase.BuildSiteMassingAndPrintablePlinth	89cd31291d2aefa4	1
+#   not run: no argument for TerrainAndGradingResult grading
+examples.SiteModelShowcase.BuildUtmTerrainTin	0d29402cb5d240f8	1437
+examples.SiteModelShowcase.EvaluateHillsideZ	f426a4fe7167f21e	1
+examples.SiteModelShowcase.RunTerrainGradingAndVolumeCheck	43864cc655de16c5	17437
+examples.SiteModelShowcase.TetrahedralizeSubsurfaceGround	49605f490c108a03	17205
+examples.SkinWeights.BendBar	4cb11ae9fc47f7cb	31215
+examples.Smoothing.Iterative	fb0676800ad225c4	3540
+examples.Smoothing.Laplacian	904f6e55baccdffe	3541
+examples.SolidBooleanDiagnose.DiagnoseAndRepairOpenInput	49da0ecbafdf8acc	665
+examples.SolidBooleanDiagnose.RefuseNonFiniteVertex	fec57c6028e05a4e	300
+examples.SolidBooleanPipeline.CutWithAFlushSheetOnTheGrid	5dbf5a554c96821a	329
+examples.SolidBooleanPipeline.CutWithAnOpenSheet	3bd681525e69b39a	319
+examples.SolidBooleanPipeline.ImprintBox	011592f03fc8ed83	744
+examples.SolidBooleanPipeline.ReadTheResultKind	89cd31291d2aefa4	1
+#   not run: no argument for SolidBooleanPipeline pipeline
+examples.SolidBooleanPipeline.RefuseAnInventedLid	1e62d43ced5dcfe7	339
+examples.SolidBooleanPipeline.UnionAndReduce	e82fce18f4381d46	4318
+examples.SolidFracture.BreakABox	4e2c6489dae475fc	131243
+examples.SolidPlaneCut.Run	8e0b2d22ccb35b7b	8449
+examples.SpatialQueries.Run	0fa41b4eb9454ef8	3550
+examples.StraightSkeleton.CourtyardRoofAndBevel	79687bb3812f7520	564
+examples.SweptCut.Run	9a3531e381faf474	5353
+examples.SweptVolume.Run	d70c02bc0a4ed01e	779
+examples.TerrainBasins.TwoPits	143229244392334c	517
+examples.TerrainPipeline.Run	89cd31291d2aefa4	1
+#   not run: no argument for HeightGrid before
+examples.TerrainSlope.Run	f61f172f55353d20	14782
+examples.TerrainTools.CellBlockVolumes	0cddd003c881f746	206
+examples.TerrainTools.CellCutFillVolumes	8ec64476065c3247	187
+examples.TerrainTools.ClassifyGround	5a36cd0b1fb64b6f	761
+examples.TerrainTools.GridToCertifiedTin	811a38f87c1896a7	1148
+examples.TetKeepSurface.Run	116949ea7185b71f	193
+examples.TetMesh.Run	ef43b59183ea28c7	9220
+examples.TetMeshSizeControl.Run	c0264e52810e2493	116658
+examples.TetSurfaceTolerance.Run	a40534aa2e42b15e	3870
+examples.ToleranceBandBoolean.EvaluateDifferenceFromNominal	a234e182f37cd3a5	1135
+examples.ToleranceBandBoolean.EvaluateWithExplicitEnvelopes	ab64b0cce372d9da	1506
+examples.TpmsLattice.GyroidSheet	49b30ec2e2818028	18722
+examples.Tutorial01MeshCreationAndQueries.BuildUnitTetrahedron	4a31e1c52029c07c	36
+examples.Tutorial01MeshCreationAndQueries.CompareFileIo	00bdaf6582988f73	3561
+examples.Tutorial01MeshCreationAndQueries.CompareSingleVsBatchQueries	fb9577da0da9e010	3547
+examples.Tutorial01MeshCreationAndQueries.CreateUtmSphere	e4e58291729c6241	8724
+examples.Tutorial01MeshCreationAndQueries.InspectMesh	95b60e1dee1b8cf8	3546
+examples.Tutorial01MeshCreationAndQueries.VerifyWatertightQueries	917afcfe219cdf59	3551
+examples.Tutorial02MeshSimplification.CompareOneSidedVsTwoSidedDeviation	8835066e4c437edb	13
+examples.Tutorial02MeshSimplification.CompareSelfIntersectionGuard	affe9c9108208f99	3
+examples.Tutorial02MeshSimplification.CompareSerialVsPartitionedReducer	c19735638504d4ab	6
+examples.Tutorial02MeshSimplification.CreateBumpedOpenPlate	0f68d4a8a1549e47	840
+examples.Tutorial02MeshSimplification.CreateSphere	4285dadddc47d067	300
+examples.Tutorial02MeshSimplification.CreateSpikedBox	615d0f1332d95287	144
+examples.Tutorial02MeshSimplification.CreateThinGapUChannel	70ada7ea4f0f2371	564
+examples.Tutorial02MeshSimplification.InspectClassicVsUtmAndBoundary	c3ce4cd8767790d0	10
+examples.Tutorial03RemeshingAndRepair.CompareClassicVsSafeRemesh	cb1f4bfc266b5105	11867
+examples.Tutorial03RemeshingAndRepair.CompareRepairEscalation	27fbfaa657b8bdce	23529
+examples.Tutorial03RemeshingAndRepair.CompareUniformVsAdaptiveSizing	28da98e250220112	8545
+examples.Tutorial03RemeshingAndRepair.CreateBrokenAssembly	fa93bfe5b4103922	1308
+examples.Tutorial03RemeshingAndRepair.CreateBrokenSoup	137a7817b171028e	760
+examples.Tutorial03RemeshingAndRepair.CreateCrackedFlippedBox	35c4a7c1185db95e	652
+examples.Tutorial03RemeshingAndRepair.CreateCreasedSteppedPlate	47caf0f2c5bf4be7	2052
+examples.Tutorial03RemeshingAndRepair.CreatePlateWithFinAndBoss	9e737b3ee8807f4e	1056
+examples.Tutorial03RemeshingAndRepair.RunAdaptiveRemesh	64a57119a8c9bb6c	3684
+examples.Tutorial04BooleansAndOffsets.BuildCreasedLBlock	a99bcb773884a218	180
+examples.Tutorial04BooleansAndOffsets.BuildSlottedBlock	617018a3ffcbaa54	756
+examples.Tutorial04BooleansAndOffsets.CompareContouringAndOffsets	c68d9f17b1468071	173644
+examples.Tutorial04BooleansAndOffsets.CompareVoxelVsExactBoolean	bad7ade425e08ac4	21245
+examples.Tutorial04BooleansAndOffsets.RunPipelineDiagnoseAndRepair	08dc2803249a4ad1	384
+examples.Tutorial05VoxelsWindingAndSolidify.CompareNestedShellRules	03962268835cccb1	5122
+examples.Tutorial05VoxelsWindingAndSolidify.CompareVoxelizationVsSolidify	4c944481c608f78d	29193
+examples.Tutorial05VoxelsWindingAndSolidify.CreateCrackedOverlappingBlocks	314ec286a634eba1	1476
+examples.Tutorial05VoxelsWindingAndSolidify.CreateInsideOutHollowBody	26a3049ebf232865	164
+examples.Tutorial05VoxelsWindingAndSolidify.CreateNestedBoxes	81004d9dc2d16408	2468
+examples.Tutorial05VoxelsWindingAndSolidify.VerifyRefusalsAndInsideOut	f53a9770b47acec9	617
+examples.Tutorial06ImplicitAndLattices.CompareThinShellContouring	84035bc9f4e265fd	100045
+examples.Tutorial06ImplicitAndLattices.GenerateTpmsLattices	0b02a3b1e9174e35	84845
+examples.Tutorial06ImplicitAndLattices.LoftContoursAndBranchingStack	708a3001129d49f2	1810
+examples.Tutorial07DMesh3ProvenanceAndGeodesics.CompareExtrinsicVsIntrinsicDelaunay	96cf5577388e758d	669
+examples.Tutorial07DMesh3ProvenanceAndGeodesics.CompareGeodesicsAndBezier	082e3c8432798f71	1366
+examples.Tutorial07DMesh3ProvenanceAndGeodesics.CreateShearedPlanarGrid	14b81ed356d2a81b	232
+examples.Tutorial07DMesh3ProvenanceAndGeodesics.CreateSubdividedUnitCube	8c311fdfb92c0717	302
+examples.Tutorial07DMesh3ProvenanceAndGeodesics.InspectInternalsAndProvenance	adbb0c27f6d6cf6a	1434
+examples.Tutorial08PointCloudsAndReconstruction.ClassifyGroundPoints	cb47fe6b839f098c	1307
+examples.Tutorial08PointCloudsAndReconstruction.CompareFastWindingVsPointCloudSurface	86cad0f1b479d076	51799
+examples.Tutorial08PointCloudsAndReconstruction.SampleEllipsoid	64384ab9f9d4c089	2402
+examples.Tutorial08PointCloudsAndReconstruction.WrapPointCloudAtUtm	5143344b649303f5	4984
+examples.TwoLevelMarchingTetrahedra.ThinBowl	e0cd6ef9d2ae2616	87468
+examples.UVAtlas.Cones	3fe2d14ab8ecdd2d	10052
+examples.UVAtlas.CutAndFlatten	83b10c17ee90227e	7768
+examples.UVAtlas.Run	cf7ac2acfa51a313	10177
+examples.UnionTree.MakeBalls	a5115c3dc8776b85	9313
+examples.UnionTree.MeanBoxOverlapDegree	89cd31291d2aefa4	1
+#   not run: no argument for IList`1 bodies
+examples.UnionTree.UnionOneCall	89cd31291d2aefa4	1
+#   not run: no argument for IList`1 bodies
+examples.UnionTree.UnionTree	89cd31291d2aefa4	1
+#   not run: no argument for IList`1 bodies
+examples.Visibility2d.GuardBehindPillar	76f43b05221b4b73	33
+examples.VolumetricUntangler.Run	dd2d6928c7804621	511
+examples.WindingNumberSolidify.Run	a2dfa1e97617635a	65028
+generators.CappedCylinderGenerator	cb915e22fbbe255d	396
+generators.ConeGenerator	e7d6130f76b0e43c	204
+generators.Curve3Axis3RevolveGenerator	0256acea6ef29f5b	2
+#   threw NullReferenceException: Object reference not set to an instance of an object.
+generators.Curve3Curve3RevolveGenerator	0256acea6ef29f5b	2
+#   threw NullReferenceException: Object reference not set to an instance of an object.
+generators.GridBox3Generator	1c3e2e475d8a6cdd	3540
+generators.GriddedRectGenerator	dd46d95bba586492	652
+generators.OpenCylinderGenerator	ec0d86f8558a25a1	260
+generators.PointSplatsGenerator	08ae7a482d8bb2ca	2
+#   threw ArgumentNullException: Value cannot be null. (Parameter 'source')
+generators.PuncturedDiscGenerator	94232d9f18584c99	516
+generators.Radial3DArrowGenerator	1afcfe2e20264cc1	1060
+generators.RoundRectGenerator	a9d96f04605f7b55	236
+generators.Sphere3Generator_NormalizedCube	bc2cdff8cf131659	3540
+generators.TriangulatedPolygonGenerator	0256acea6ef29f5b	2
+#   threw NullReferenceException: Object reference not set to an instance of an object.
+generators.TrivialBox3Generator	ac6875908c7dd775	84
+generators.TrivialDiscGenerator	2c2d25fcd3241ec2	264
+generators.TrivialRectGenerator	1a558eaae5bfd046	28
+generators.TubeGenerator	0256acea6ef29f5b	2
+#   threw NullReferenceException: Object reference not set to an instance of an object.
+generators.VerticalGeneralizedCylinderGenerator	0256acea6ef29f5b	2
+#   threw NullReferenceException: Object reference not set to an instance of an object.
+boolean.open-winding	54f4f3e75d0de6fe	88599
+winding.values	6c3fd9ce08c3a1f1	11524
+probe.libm-constfold	ed7102eddbed2fd5	120
+probe.linq-sum	6adc2992f4cf805b	72
+probe.round-remainder	fde0394aeccc41e2	26635
+
