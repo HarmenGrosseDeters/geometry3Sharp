@@ -664,6 +664,49 @@ namespace geometry3Sharp.Tests
             Assert.Equal((1, true, true), (q.Report.DoubledInputs[0].Parts, q.Report.DoubledInputs[0].UnclearSides, q.Report.DoubledInputs[0].ReadOneSide));
         }
 
+        // a room of 5 x 7 x 7 in a block of 7 x 9 x 9, cut out in pieces: a block in its middle and the rest around it, in one piece or in three slabs with walls between them. The same triangles are a room
+        // with a solid in it that is stored with both sides. It is read as that solid, and the report says that it can be either
+        [Theory]
+        [InlineData(1, false, false)] [InlineData(3, false, false)] [InlineData(1, true, false)] [InlineData(3, true, false)] [InlineData(1, false, true)] [InlineData(3, true, true)]
+        public void ARoomCutOutInPieces_IsNamedAsNested(int slabs, bool solid, bool notch)
+        {
+            Vector3i[] room = Block(5, 7, 7).ToArray(), all = Block(7, 9, 9).Select(c => new Vector3i(c.x - 1, c.y - 1, c.z - 1)).ToArray();
+            // (a notch along one edge of the block, whose inner edge is an edge of the room: skin and room touch there)
+            if (notch)
+                all = all.Where(c => c.x < 5 || c.y < 7).ToArray();
+            Func<Vector3i, bool> inBlock = c => Math.Max(Math.Abs(c.x - 2), Math.Max(Math.Abs(c.y - 3), Math.Abs(c.z - 3))) < (slabs == 1 ? 2 : 1);
+            DMesh3 block = Cells(room.Where(inBlock));
+            var parts = new List<DMesh3> { Cells(all), Reversed(block) };
+            if (solid)
+                parts.Add(block);
+            for (int k = 0; k < slabs; ++k)
+                parts.Add(Reversed(Cells(room.Where(c => (solid || inBlock(c) == false) && (slabs == 1 || (c.x + 2) / 3 == k)))));
+            DMesh3 file = Join(parts.ToArray());
+            foreach (bool inward in new[] { false, true })
+                Assert.Equal((1, 1), Counts(inward ? Reversed(file) : file));
+            SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
+            double volume = all.Length - room.Length + room.Count(inBlock) + 1;
+            // (NotCleanReason calls a surface that touches itself along an edge a crossing, so it is asked without the notch only)
+            if (notch == false)
+                AssertSolid(p, volume, 1e-9);
+            Assert.Equal(PS.Success, p.Status);
+            Assert.Equal(volume, Invariance.Volume(p.Result), 9);
+            Assert.Equal((1, 1, true), (p.Report.DoubledInputs[0].Parts, p.Report.DoubledInputs[0].NestedParts, p.Report.DoubledInputs[0].ReadOneSide));
+        }
+
+        [Fact]
+        public void APartOutsideOfARoom_IsNotNested()
+        {
+            Vector3i[] all = Block(7, 7, 7).ToArray(), pocket = Block(3, 3, 5).Select(c => new Vector3i(c.x + 3, c.y + 3, c.z + 2)).ToArray();
+            DMesh3 part = BothSides(Cells(new[] { new Vector3i(4, 4, 4) }));
+            // in a pocket that is open to the outside, without a room and with one around two sides of it, whose box holds the part
+            Assert.Equal((1, 0), Counts(Join(Cells(all.Except(pocket)), part)));
+            DMesh3 angle = Cells(Block(6, 6, 6).Where(c => c.x > 0 && c.y > 0 && c.z > 0 && (c.x == 1 || c.y == 1)));
+            Assert.Equal((1, 0), Counts(Join(Cells(all.Except(pocket)), Reversed(angle), part)));
+        }
+
+        static (int, int) Counts(DMesh3 file) { DoubledParts d = DoubledParts.Find(file, 0.45); return (d.Parts, d.Nested); }
+
         // a cube that was cut out of a box of 4 x 4 x 4 cubes, filled and cut out again: the same triangles as a hollow cell that a solid with both sides fills exactly. In the box, at its corner, and beside
         // another cut cube
         [Theory]
