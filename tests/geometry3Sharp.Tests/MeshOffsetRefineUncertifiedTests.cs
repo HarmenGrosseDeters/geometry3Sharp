@@ -113,13 +113,34 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(c.Result, checkSelfIntersections: true) ?? "");
         }
 
+        // a CancelF that switches DualContouring's resolver off while off() is true, on the calling thread only: CancelF also runs on worker threads, and the
+        // switch is per thread, so one set there stays on after the test and spoils the next test that gets this pool thread
+        static Func<bool> SwitchResolver(Func<bool> off)
+        {
+            int caller = Environment.CurrentManagedThreadId;
+            return () => { if (Environment.CurrentManagedThreadId == caller) DualContouring.SkipResolveForTests = off(); return false; };
+        }
+
+        [Fact]
+        public void TheResolverSwitch_StaysOffOnOtherThreads()
+        {
+            bool here, there = true;
+            Func<bool> cancel = SwitchResolver(() => true);
+            var other = new System.Threading.Thread(() => { cancel(); there = DualContouring.SkipResolveForTests; });
+            try { cancel(); here = DualContouring.SkipResolveForTests; } finally { DualContouring.SkipResolveForTests = false; }
+            other.Start();
+            other.Join();
+            Assert.True(here);
+            Assert.False(there);
+        }
+
         // the self-intersection guard: DualContouring's own resolver is switched off after the band phase, so the refined mesh does self-intersect and the
         // round is refused (no natural input exists, the resolver removes the intersections)
         [Fact]
         public void SelfIntersectingRefinedMesh_IsRefused()
         {
             var o = new MeshOffset(TiltedCube(), D) { RefineUncertified = true, UseParallel = false, BandTolerance = TolOverD * Math.Abs(D) };
-            o.CancelF = () => { if (o.PhaseMilliseconds.ContainsKey("band")) DualContouring.SkipResolveForTests = true; return false; };
+            o.CancelF = SwitchResolver(() => o.PhaseMilliseconds.ContainsKey("band"));
             try { Assert.True(o.Compute()); } finally { DualContouring.SkipResolveForTests = false; }
             Assert.Equal(0, o.RefineRounds);
             Assert.Equal("self-intersecting", o.RefineRejectReason);
@@ -192,7 +213,7 @@ namespace geometry3Sharp.Tests
         public void AFirstContourThatMayCrossItself_IsNotRefinedOnAPart()
         {
             var o = new MeshOffset(CubeBesideABall(), D) { RefineMissingSurface = false, CheckMissingSurface = false, RefineUncertified = true, BandTolerance = 0.08 * Math.Abs(D) };
-            o.CancelF = () => { DualContouring.SkipResolveForTests = !o.PhaseMilliseconds.ContainsKey("band"); return false; };
+            o.CancelF = SwitchResolver(() => !o.PhaseMilliseconds.ContainsKey("band"));
             DualContouring.SkipResolveForTests = true;
             try { Assert.True(o.Compute()); } finally { DualContouring.SkipResolveForTests = false; }
             Assert.True(o.RefineFlaggedCells > 0);

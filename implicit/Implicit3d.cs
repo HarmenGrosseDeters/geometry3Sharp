@@ -45,6 +45,9 @@ namespace g3
 
 	/// <summary>
 	/// Implicit half-space. "Inside" is opposite of Normal direction.
+	/// The surface is an unbounded plane, so <see cref="Bounds"/> is <see cref="AxisAlignedBox3d.Infinite"/>: an
+	/// intersection with, or difference from, a bounded operand has that operand's bounds; a union with a half-space
+	/// is unbounded, contour it over a box of your own.
 	/// </summary>
 	public class ImplicitHalfSpace3d : BoundedImplicitFunction3d
 	{
@@ -58,7 +61,7 @@ namespace g3
 
 		public AxisAlignedBox3d Bounds()
 		{
-			return new AxisAlignedBox3d(Origin, MathUtil.Epsilon);
+			return AxisAlignedBox3d.Infinite;
 		}
 	}
 
@@ -374,21 +377,54 @@ namespace g3
 
 
     /// <summary>
+    /// The R-functions of the smooth boolean operators. Where one value is many times the other (eg the huge value a
+    /// grid returns outside its box) the textbook sum of the values and the square root cancels to zero and loses the
+    /// smaller operand; there an equivalent quotient is used.
+    /// </summary>
+    static class ImplicitRFunctions
+    {
+        const double mul = 1.0 / 1.5;
+        const double dominates = 1.0 / (1 << 24);
+
+        public static double Union(double a, double b)
+        {
+            double big = b, small = a;
+            if (Math.Abs(a) > Math.Abs(b)) {
+                big = a; small = b;
+            }
+            if (big > 0 && Math.Abs(small) < big * dominates) {
+                double t = small / big;
+                return 2.0 * small / (t + 1.0 + Math.Sqrt(t * t - t + 1.0));
+            }
+            return mul * (a + b - Math.Sqrt(a * a + b * b - a * b));
+        }
+
+        public static double Intersection(double a, double b) {
+            return -Union(-a, -b);
+        }
+
+        public static bool IsUnbounded(in AxisAlignedBox3d box) {
+            return box.Min.x <= double.MinValue || box.Min.y <= double.MinValue || box.Min.z <= double.MinValue
+                || box.Max.x >= double.MaxValue || box.Max.y >= double.MaxValue || box.Max.z >= double.MaxValue;
+        }
+    }
+
+
+
+    /// <summary>
     /// Continuous R-Function Boolean Union of two implicit functions, A OR B.
     /// Assumption is that both have surface at zero isocontour and 
-    /// negative is inside.
+    /// negative is inside. The zero isocontour is that of <see cref="ImplicitUnion3d"/>.
     /// </summary>
     public class ImplicitSmoothUnion3d : BoundedImplicitFunction3d
     {
         public BoundedImplicitFunction3d A;
         public BoundedImplicitFunction3d B;
 
-        const double mul = 1.0 / 1.5;
-
         public double Value(ref Vector3d pt) {
-			double fA = A.Value(ref pt);
-			double fB = B.Value(ref pt);
-			return mul * (fA + fB - Math.Sqrt(fA*fA + fB*fB - fA*fB));
+            double fA = A.Value(ref pt);
+            double fB = B.Value(ref pt);
+            return ImplicitRFunctions.Union(fA, fB);
         }
 
         public AxisAlignedBox3d Bounds() {
@@ -410,18 +446,19 @@ namespace g3
         public BoundedImplicitFunction3d A;
         public BoundedImplicitFunction3d B;
 
-        const double mul = 1.0 / 1.5;
-
         public double Value(ref Vector3d pt) {
             double fA = A.Value(ref pt);
             double fB = B.Value(ref pt);
-            return mul * (fA + fB + Math.Sqrt(fA*fA + fB*fB - fA*fB));
+            return ImplicitRFunctions.Intersection(fA, fB);
         }
 
+        /// <summary>The union of the operand bounds; if that is unbounded (a half-space), their intersection.</summary>
         public AxisAlignedBox3d Bounds() {
-            var box = A.Bounds();
-            box.Contain(B.Bounds());
-            return box;
+            var a = A.Bounds();
+            var b = B.Bounds();
+            var box = a;
+            box.Contain(b);
+            return ImplicitRFunctions.IsUnbounded(box) ? a.Intersect(b) : box;
         }
     }
 
@@ -438,18 +475,18 @@ namespace g3
         public BoundedImplicitFunction3d A;
         public BoundedImplicitFunction3d B;
 
-        const double mul = 1.0 / 1.5;
-
         public double Value(ref Vector3d pt) {
             double fA = A.Value(ref pt);
             double fB = -B.Value(ref pt);
-            return mul * (fA + fB + Math.Sqrt(fA*fA + fB*fB - fA*fB));
+            return ImplicitRFunctions.Intersection(fA, fB);
         }
 
+        /// <summary>The union of the operand bounds; if that is unbounded (a half-space), the bounds of A.</summary>
         public AxisAlignedBox3d Bounds() {
-            var box = A.Bounds();
+            var a = A.Bounds();
+            var box = a;
             box.Contain(B.Bounds());
-            return box;
+            return ImplicitRFunctions.IsUnbounded(box) ? a : box;
         }
     }
 
@@ -459,6 +496,8 @@ namespace g3
     /// <summary>
     /// Blend of two implicit surfaces. Assumes surface is at zero iscontour.
     /// Uses Pasko blend from http://www.hyperfun.org/F-rep.pdf
+    /// <para><see cref="Bounds"/> contains the surface and the inside if the values of A and B are at least the
+    /// distance to their bounds outside of them (eg signed distances).</para>
     /// </summary>
     public class ImplicitBlend3d : BoundedImplicitFunction3d
 	{
@@ -488,6 +527,8 @@ namespace g3
 		double blend = 2.0;
 
 
+		/// <summary>The bounds grow by at least this fraction of the longest side of the operand bounds, and by more
+		/// where the blend can reach further.</summary>
         public double ExpandBounds = 0.25;
 
 
@@ -505,11 +546,22 @@ namespace g3
             return 0.666666 * (fA + fB - Math.Sqrt(sqr_sum - fA*fB)) - b;
 		}
 
+		// The value is c*R(a,b) - blend/(1 + (a/wa)^2 + (b/wb)^2) with c = 0.666666 and, outside of both operands
+		// (d = min(a,b) > 0), c*R >= c*d and the denominator >= 1 + d^2 (1/wa^2 + 1/wb^2). So no point with
+		// d above the root of c d (1 + k d^2) = blend is inside; both terms bound that root.
+		double MaxBlendReach()
+		{
+			const double c = 0.666666;
+			double k = 1.0 / (weightA * weightA) + 1.0 / (weightB * weightB);
+			return Math.Min(blend / c, Math.Pow(blend / (c * k), 1.0 / 3.0));
+		}
+
 		public AxisAlignedBox3d Bounds()
 		{
 			var box = A.Bounds();
 			box.Contain(B.Bounds());
-            box.Expand(ExpandBounds * box.MaxDim );
+            if (!ImplicitRFunctions.IsUnbounded(box))
+                box.Expand(Math.Max(ExpandBounds * box.MaxDim, MaxBlendReach()));
 			return box;
 		}
 	}

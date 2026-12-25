@@ -584,6 +584,8 @@ namespace g3
 
             MeshVertexSelection cutVerts = new MeshVertexSelection(mesh);
             cutVerts.SelectEdgeVertices(insert.OnCutEdges);
+            // a segment within the tolerance of one point cuts no edge, but that point is on the cut
+            cutVerts.Select(insert.CurveVertices);
 
             MeshTransforms.PerVertexTransform(mesh, (v) => {
                 return c + v.x * e0 + v.y * e1;
