@@ -1,0 +1,31 @@
+using System;
+using System.Diagnostics;
+using g3;
+using gs;
+
+namespace TetEnvelopeMesher
+{
+    /// <summary> TetMeshFidelity.CompareSolid measured (#2964, registration 8078836532): verdict, time, the judge's verdict, the reported distance, and the counts of a much finer alpha wrap </summary>
+    static class CrossingCheck
+    {
+        public static void Run(string id, DMesh3 mesh)
+        {
+            double size = mesh.GetBounds().DiagonalLength;
+            foreach (string arm in new[] { "default", "tolerance" }) {
+                MeshTetrahedralization make(bool check) => new MeshTetrahedralization(mesh) { SurfaceTolerance = arm == "default" ? 0 : 0.001, CheckCrossingInput = check };
+                var sw = Stopwatch.StartNew(); MeshTetrahedralization t = make(false); bool ok = t.Compute(); double s = sw.Elapsed.TotalSeconds;
+                if (!ok) { Console.WriteLine($"{id} | {arm} | {s:F2} s | refused {t.Status}"); continue; }
+                sw.Restart(); t.Fidelity.CompareSolid(t.Result, mesh); double c = sw.Elapsed.TotalSeconds; TetMeshFidelity f = t.Fidelity;
+                Console.WriteLine($"{id} | {arm} | {s:F2} s | check {c:F2} s | {f.Topology} | {f.SolidTopology} | {f.ShapeNote} | input {f.InputShape} | tets {f.ResultShape} | reported distance {100 * f.SurfaceDistance / size:F2} % | {Judge.Line(t.Result, mesh, out _)}");
+                if (arm == "default") { string h = Program.Hash(t.Result); sw.Restart(); MeshTetrahedralization w = make(true); w.Compute(); Console.WriteLine($"{id} | same tets with the check: {Program.Hash(w.Result) == h && w.Status == t.Status} | {sw.Elapsed.TotalSeconds:F2} s | {w.Fidelity.SolidTopology == f.SolidTopology}"); }
+                if (f.InputShape == null || arm != "default") continue;
+                // another algorithm for what is there at a given size: the counts of finer wraps (shells inside are not wrapped)
+                foreach (double alpha in new[] { 200.0, 400, 800 }) {
+                    sw.Restart(); var wrap = new MeshAlphaWrap(mesh) { RelativeAlpha = alpha, RelativeOffset = 25 * alpha }; bool done = wrap.Compute();
+                    Console.WriteLine(done ? $"{id} | wrap {alpha} | {sw.Elapsed.TotalSeconds:F1} s | {TetMeshFidelity.count_shells(wrap.Result, size).Counted()}, {wrap.Result.TriangleCount} triangles" : $"{id} | wrap {alpha} | {sw.Elapsed.TotalSeconds:F1} s | {wrap.Status}");
+                    if (!done || sw.Elapsed.TotalSeconds > 60) break;
+                }
+            }
+        }
+    }
+}

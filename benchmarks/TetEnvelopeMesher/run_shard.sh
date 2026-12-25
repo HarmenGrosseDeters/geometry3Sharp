@@ -12,13 +12,19 @@ if [ "$MODE" = trace ]; then
   curl -fsSL --retry 4 -m 600 -o "$DIR/83852.stl" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/83852.stl"
   timeout 600 dotnet "$DLL" mesh "$DIR/83852.stl" -v -bits | cut -c1-300 | tee -a "$OUT"; rm -rf "$DIR"; exit 0
 fi
-case "$MODE" in known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
+case "$MODE" in xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
 [ "$SHARD" = 0 ] && IDS="$IDS 218730"
 k=0
 for id in $IDS; do
   i=$k; k=$((k + 1)); [ "$id" != 218730 ] && [ $((i % SHARDS)) -ne "$SHARD" ] && continue
   [ "$id" = 218730 ] && [ "$SHARD" != 0 ] && continue
   f="$DIR/$id.stl"; curl -fsSL --retry 4 -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" || { echo "$id | - | MISSING" | tee -a "$OUT"; continue; }
+  # xpilot, xfull: the check for inputs that cross themselves (registration 8078836532)
+  if [ "${MODE:0:1}" = x ]; then
+    timeout 1500 dotnet "$DLL" crossing "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}
+    [ "$rc" -eq 0 ] || echo "$id | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | tee -a "$OUT"
+    rm -f "$f"; continue
+  fi
   for arm in envelope finished tolerance default; do
     timeout 900 dotnet "$DLL" judge $arm "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}
     [ "$rc" -eq 0 ] || echo "$id | $arm | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | tee -a "$OUT"

@@ -19,6 +19,7 @@ namespace TetEnvelopeMesher
             bool verbose = args.Contains("-v"); var names = args.Where(a => a[0] != '-').Skip(1).ToList();
             string tol = args.FirstOrDefault(a => a.StartsWith("-t=")); double tolerance = tol == null ? 1e-3 : double.Parse(tol.Substring(3), System.Globalization.CultureInfo.InvariantCulture);
             if (args.Length == 0) { Console.WriteLine("insertion | mesh <stl files or cube, plate, hollow, antenna, inward, one-inward, open, fin> [-v] | judge <arm> <...> | judge-faults"); return 2; }
+            if (args[0] == "crossing") { foreach (string name in names) CrossingCheck.Run(Path.GetFileNameWithoutExtension(name), StandardMeshReader.ReadMesh(name)); return 0; }
             if (args[0] == "judge-faults") return JudgeFaults.Run() == 0 ? 0 : 1;
             if (args[0] == "judge") {       // judge <arm> <files or shapes>
                 foreach (string name in names.Skip(1)) {
