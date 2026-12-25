@@ -1,6 +1,8 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -213,6 +215,77 @@ namespace g3
             return 0.5 * p - 0.5 * q;
         }
 
+        /// <summary>
+        /// The number of bits that the plain formulas for volume and circumcenter lose because of very different edge lengths. They
+        /// multiply the three edges at a, and that product cancels down to the size of the tetrahedron, which is at most that of the
+        /// product of three short edges that connect the vertices (the minimal spanning tree): so a vertex a far from the others
+        /// loses digits. An estimate from the exponents of the edges, the same at every power-of-two scale. -1 if two vertices coincide.
+        /// </summary>
+        static int LostBits(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
+        {
+            if (!EdgeExp(a, b, out int ab) || !EdgeExp(a, c, out int ac) || !EdgeExp(a, d, out int ad)
+                || !EdgeExp(b, c, out int bc) || !EdgeExp(b, d, out int bd) || !EdgeExp(c, d, out int cd))
+                return -1;
+            // the smallest connection that contains ab: the edges of {a, b} to c and to d, one of them possibly over the other vertex
+            // (another connection is shorter by 2 bits at most: a b is not longer than the sum of the edges of a path from a to b)
+            int toC = Math.Min(ac, bc), toD = Math.Min(ad, bd);
+            return ac + ad - (Math.Min(toC, toD) + Math.Min(Math.Max(toC, toD), cd));
+        }
+
+        // The usual tetrahedra (longest edge up to about 4000 times the shortest) keep the plain formulas and their bits; above, volume and
+        // circumcenter are computed exactly and rounded. So the plain formulas are off by at most about 2^(MaxLostBits - 50) from this.
+        const int MaxLostBits = 24;
+
+        /// <summary>
+        /// A cheap test for almost all tetrahedra (u, v, w the edges at a, lo and hi their smallest and largest MaxAbs): no edge is more than
+        /// 1024 times shorter than hi, so each exponent in LostBits is at most 11 below the largest and the result at most 22
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool SimilarEdges(Vector3d u, Vector3d v, Vector3d w, double lo, double hi)
+        {
+            return 1024 * Math.Min(lo, Math.Min((v - u).MaxAbs, Math.Min((w - u).MaxAbs, (w - v).MaxAbs))) >= hi;
+        }
+
+        /// <summary> the volume (circumcenter false: x.x) or the circumcenter in exact arithmetic, each value rounded once </summary>
+        static Vector3d ExactFormula(Vector3d a, Vector3d b, Vector3d c, Vector3d d, bool circumcenter)
+        {
+            var p = new[] { a, b, c, d };
+            var m = new BigInteger[12];
+            var ex = new int[12];
+            int e = int.MaxValue;
+            for (int k = 0; k < 12; ++k) {
+                ExactPoint3.Decompose(p[k / 3][k % 3], out m[k], out ex[k]);
+                if (!m[k].IsZero && ex[k] < e) e = ex[k];
+            }
+            for (int k = 0; k < 12; ++k) if (!m[k].IsZero) m[k] <<= ex[k] - e;
+            var u = new BigInteger[3]; var v = new BigInteger[3]; var w = new BigInteger[3];
+            for (int k = 0; k < 3; ++k) { u[k] = m[3 + k] - m[k]; v[k] = m[6 + k] - m[k]; w[k] = m[9 + k] - m[k]; }
+            BigInteger[] vw = BigCross(v, w);
+            BigInteger det = BigDot(u, vw);
+            if (!circumcenter) return new Vector3d(ExactPoint3.ToDouble(det, 6, 3 * e), 0, 0);
+            if (det.IsZero) return new Vector3d(double.NaN, double.NaN, double.NaN);
+            BigInteger[] wu = BigCross(w, u), uv = BigCross(u, v);
+            BigInteger uu = BigDot(u, u), vv = BigDot(v, v), ww = BigDot(w, w), den = 2 * det;
+            var x = Vector3d.Zero;
+            for (int k = 0; k < 3; ++k)
+                x[k] = ExactPoint3.ToDouble(m[k] * den + uu * vw[k] + vv * wu[k] + ww * uv[k], den, e);
+            return x;
+        }
+
+        static BigInteger BigDot(BigInteger[] a, BigInteger[] b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+        static BigInteger[] BigCross(BigInteger[] a, BigInteger[] b)
+        {
+            return new[] { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+        }
+
+        // the exponent of the largest component of p - q; false if it is 0
+        static bool EdgeExp(Vector3d p, Vector3d q, out int e)
+        {
+            double m = SafeDiff(p, q, out int pre).MaxAbs;
+            e = m > 0 ? Pow2Exp(m) + pre : 0;
+            return m > 0;
+        }
+
         static double SafeDistance(Vector3d a, Vector3d b)
         {
             if (!a.IsFinite || !b.IsFinite) return double.NaN;
@@ -238,6 +311,7 @@ namespace g3
             return SafeDistance(a, b) <= minSeparation;
         }
 
+        /// <summary> signed volume of cell c (floating point; a cell of a triangulation is positively oriented) </summary>
         public double CellVolume(int c)
         {
             return CellVolume(vertices[cv[4 * c]], vertices[cv[4 * c + 1]], vertices[cv[4 * c + 2]], vertices[cv[4 * c + 3]]);
@@ -253,9 +327,11 @@ namespace g3
             return ec;
         }
 
+        // ((b - a) x (d - a)) . (e - a) / 6
         internal static double CellVolume(Vector3d a, Vector3d b, Vector3d d, Vector3d e)
         {
             Vector3d u = b - a, v = d - a, w = e - a;
+            bool plain = false;
             if (u.IsFinite && v.IsFinite && w.IsFinite) {
                 double mu = u.MaxAbs, mv = v.MaxAbs, mw = w.MaxAbs;
                 double hi = Math.Max(mu, Math.Max(mv, mw));
@@ -264,11 +340,16 @@ namespace g3
                 double my = Math.Max(Math.Abs(u.y), Math.Max(Math.Abs(v.y), Math.Abs(w.y)));
                 double mz = Math.Max(Math.Abs(u.z), Math.Max(Math.Abs(v.z), Math.Abs(w.z)));
                 double loCol = Math.Min(mx, Math.Min(my, mz));
-                if (hi <= FastScaleMax && (hi == 0 || (lo >= FastScaleMin && loCol >= FastScaleMin)))
+                plain = hi <= FastScaleMax && lo >= FastScaleMin && loCol >= FastScaleMin;
+                if (plain && SimilarEdges(u, v, w, lo, hi))
                     return u.Cross(v).Dot(w) / 6.0;
             }
             if (!a.IsFinite || !b.IsFinite || !d.IsFinite || !e.IsFinite)
                 return double.NaN;
+            int lost = LostBits(a, b, d, e);
+            if (lost < 0) return 0;
+            if (lost > MaxLostBits) return ExactFormula(a, b, d, e, false).x;
+            if (plain) return u.Cross(v).Dot(w) / 6.0;
             // Anchor at a vertex of the shortest edge (via an even permutation so the signed volume is unchanged),
             // preventing catastrophic cancellation when two vertices are much closer to each other than to a.
             u = SafeDiff(b, a, out int pu);
@@ -309,21 +390,33 @@ namespace g3
             return Circumcenter(vertices[cv[4 * c]], vertices[cv[4 * c + 1]], vertices[cv[4 * c + 2]], vertices[cv[4 * c + 3]]);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static Vector3d PlainCircumcenter(Vector3d a, Vector3d u, Vector3d v, Vector3d w)
+        {
+            Vector3d vw = v.Cross(w), wu = w.Cross(u), uv = u.Cross(v);
+            double den = 2 * u.Dot(vw);
+            return a + (u.LengthSquared * vw + v.LengthSquared * wu + w.LengthSquared * uv) / den;
+        }
+
+        /// <summary> circumcenter of the tetrahedron a b c d (floating point); NaN if two vertices coincide or a coordinate is not finite </summary>
         public static Vector3d Circumcenter(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
         {
             Vector3d u = b - a, v = c - a, w = d - a;
+            bool plain = false;
             if (u.IsFinite && v.IsFinite && w.IsFinite) {
                 double mu = u.MaxAbs, mv = v.MaxAbs, mw = w.MaxAbs;
                 double hi = Math.Max(mu, Math.Max(mv, mw));
                 double lo = Math.Min(mu, Math.Min(mv, mw));
-                if (hi <= FastScaleMax && lo >= FastScaleMin) {
-                    Vector3d vw = v.Cross(w), wu = w.Cross(u), uv = u.Cross(v);
-                    double den = 2 * u.Dot(vw);
-                    return a + (u.LengthSquared * vw + v.LengthSquared * wu + w.LengthSquared * uv) / den;
-                }
+                plain = hi <= FastScaleMax && lo >= FastScaleMin;
+                if (plain && SimilarEdges(u, v, w, lo, hi))
+                    return PlainCircumcenter(a, u, v, w);
             }
             if (!a.IsFinite || !b.IsFinite || !c.IsFinite || !d.IsFinite)
                 return new Vector3d(double.NaN, double.NaN, double.NaN);
+            int lost = LostBits(a, b, c, d);
+            if (lost < 0) return new Vector3d(double.NaN, double.NaN, double.NaN);
+            if (lost > MaxLostBits) return ExactFormula(a, b, c, d, true);
+            if (plain) return PlainCircumcenter(a, u, v, w);
             u = SafeDiff(b, a, out int pu);
             v = SafeDiff(c, a, out int pv);
             w = SafeDiff(d, a, out int pw);
@@ -421,11 +514,11 @@ namespace g3
         public int CellLabel(int c) { return label[c]; }
         public void SetCellLabel(int c, int value) { label[c] = value; }
 
-        /// <summary> the cells incident to vertex v, into cells (cleared first; RefinementSupport) </summary>
+        /// <summary> the cells incident to vertex v, into cells (cleared first; none if v is not a vertex; RefinementSupport) </summary>
         public void IncidentCells(int v, List<int> cells)
         {
             cells.Clear();
-            int c0 = v < vcell.Length ? vcell[v] : -1;
+            int c0 = v >= 0 && v < vertices.Count && v < vcell.Length ? vcell[v] : -1;
             if (c0 < 0 || !IsCell(c0)) return;
             if (++markValue == int.MaxValue) { Array.Clear(mark, 0, mark.Length); markValue = 1; }
             cells.Add(c0); mark[c0] = markValue;
@@ -447,6 +540,7 @@ namespace g3
         public bool IsEdge(int a, int b, out int cell)
         {
             cell = -1;
+            if (a == b) return false;
             IncidentCells(a, starCells);
             foreach (int c in starCells)
                 if (VertexIndexIn(c, b) >= 0) { cell = c; return true; }
@@ -460,6 +554,7 @@ namespace g3
         public bool IsFacet(int a, int b, int c, out int cell, out int facet)
         {
             cell = facet = -1;
+            if (a == b || b == c || c == a) return false;
             IncidentCells(a, starCells);
             foreach (int t in starCells) {
                 int ib = VertexIndexIn(t, b), ic = VertexIndexIn(t, c);
