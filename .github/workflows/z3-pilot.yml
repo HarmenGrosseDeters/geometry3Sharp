@@ -47,6 +47,7 @@ on:
       - 'math/AxisAlignedBox2d.cs'
       - 'math/MathUtil.cs'
       - 'implicit/CachingGridImplicit3d.cs'
+      - 'implicit/GridImplicits3d.cs'
       - 'mesh_ops/AlphaWrapOracle.cs'
       - 'mesh_ops/IntrinsicIntegerCoordinates.cs'
       # the exact-bound inventory (docs/internal/qa/exact-bound-inventory.md): the expansion range (adaptive_range.py, its source
