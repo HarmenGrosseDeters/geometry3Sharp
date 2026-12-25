@@ -187,6 +187,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(double.PositiveInfinity, MathUtil.AspectRatio(o, d, 4 * d));
             Assert.Equal(double.PositiveInfinity, MathUtil.AspectRatio(o, o, d));
             Assert.Equal(double.PositiveInfinity, MathUtil.AspectRatio(d, d, d));
+            for (int x = -3; x <= 3; ++x) for (int y = -3; y <= 3; ++y) for (int z = 1; z <= 3; ++z) for (int k = 2; k <= 9; ++k) {
+                var step = new Vector3d(x, y, z);
+                Assert.Equal(double.PositiveInfinity, MathUtil.AspectRatio(o, step, k * step));
+                Assert.Equal(double.PositiveInfinity, MathUtil.AspectRatio(o, Math.Pow(2, 300) * step, Math.Pow(2, 300) * (k * step)));
+            }
             // (collinear up to rounding: large, never negative)
             var random = new Random(4);
             for (int i = 0; i < 2000; ++i) {

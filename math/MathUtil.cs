@@ -637,12 +637,13 @@ namespace g3
             double longest = Math.Max(a, Math.Max(b, c));
             if (s - longest > 1e-6 * s)
                 return (a * b * c) / (8.0 * (s - a) * (s - b) * (s - c));
-            // In a thin triangle these differences cancel and can turn negative: there the same with Heron's formula for the area, on the
-            // triangle scaled to a longest edge of 1 (the terms have the fourth power of the size).
+            // In a thin triangle these differences cancel and can turn negative: there the same with Heron's formula for the area. Its terms have
+            // the fourth power of the size, so the triangle is scaled first, by a power of two (exact: collinear corners stay collinear).
             if (longest == 0)
                 return double.PositiveInfinity;
-            double cross2 = ((v2 - v1) / longest).Cross((v3 - v1) / longest).LengthSquared;
-            return (cross2 == 0) ? double.PositiveInfinity : (a / longest) * (b / longest) * (c / longest) * (2 * s / longest) / (4.0 * cross2);
+            double size = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(longest) & 0x7FF0000000000000);
+            double cross2 = ((v2 - v1) / size).Cross((v3 - v1) / size).LengthSquared;
+            return (cross2 == 0) ? double.PositiveInfinity : (a / size) * (b / size) * (c / size) * (2 * s / size) / (4.0 * cross2);
         }
         public static double AspectRatio(Vector3d v1, Vector3d v2, Vector3d v3) {
             return AspectRatio(ref v1, ref v2, ref v3);
