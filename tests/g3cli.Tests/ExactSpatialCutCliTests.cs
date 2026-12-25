@@ -155,6 +155,11 @@ namespace g3cli.Tests
             Assert.True(B(r["rounding_clean"]));
             Assert.Equal(2, I(r["material_count"]));
             Assert.True(Directory.Exists(outDir));
+            Assert.True(D(r["materials"][0]["volume"]["min"]) <= 8 && 8 <= D(r["materials"][0]["volume"]["max"]));
+            Assert.True(D(r["materials"][1]["volume"]["min"]) <= 4 && 4 <= D(r["materials"][1]["volume"]["max"]));
+            // the first box keeps the overlap: its wall to the second is x = 2
+            JsonArray walls = r["interfaces"].AsArray();
+            Assert.Equal(new[] { (1, 0, 20.0), (2, 0, 12.0), (2, 1, 4.0) }, walls.Select(w => (I(w["material_id"]), I(w["other_id"]), Math.Round(D(w["area"]), 12))));
         }
 
         [Fact]

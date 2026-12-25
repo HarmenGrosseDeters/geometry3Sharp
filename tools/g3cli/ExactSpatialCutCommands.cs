@@ -167,7 +167,7 @@ namespace g3cli
             var c = new Command() {
                 Name = "partition",
                 Description = "Exact multi-material conformal partition of 2 or more closed solids in a single exact arrangement (g3.ExactMeshPartition). " +
-                    "Reports certified per-material volume intervals and optionally writes one closed 2-manifold mesh per material into output_dir.",
+                    "Reports certified per-material volume intervals and the walls between the materials with their areas, and optionally writes one closed 2-manifold mesh per material into output_dir.",
             };
             c.Params.Add(new Param("inputs", ParamType.String, "comma-separated input mesh files (at least 2)") { Required = true, Positional = true });
             c.Params.Add(new Param("output_dir", ParamType.String, "optional directory to write mat_<id>.<ext> closed manifold meshes"));
@@ -210,6 +210,7 @@ namespace g3cli
                     DMesh3 matMesh = part.ExtractMaterial(matId);
                     mObj["triangles"] = matMesh?.TriangleCount ?? 0;
                     mObj["vertices"] = matMesh?.VertexCount ?? 0;
+                    mObj["volume"] = IntervalJson(part.ExactMaterialVolumes[matId]);
                     if (outDir != null && matMesh != null && matMesh.TriangleCount > 0) {
                         string outFile = Path.Combine(outDir, $"mat_{matId}.{outExt}");
                         MeshFiles.Write(outFile, matMesh, args.Bool("binary"), warnings: warnings);
@@ -218,6 +219,10 @@ namespace g3cli
                     matsJson.Add(mObj);
                 }
 
+                var wallsJson = new JsonArray();
+                foreach (MaterialInterface w in part.Interfaces())
+                    wallsJson.Add(new JsonObject() { ["material_id"] = w.Material, ["other_id"] = w.Other, ["area"] = MeshReport.Num(w.Area), ["triangles"] = w.TriangleCount });
+
                 return new JsonObject() {
                     ["input_count"] = paths.Length,
                     ["rule"] = ruleStr,
@@ -225,11 +230,17 @@ namespace g3cli
                     ["rounding_clean"] = part.RoundingClean,
                     ["material_count"] = matsJson.Count,
                     ["materials"] = matsJson,
+                    ["interfaces"] = wallsJson,
                     ["warnings"] = WarningsArr(warnings),
                 };
             };
             return c;
         }
+
+        static JsonObject IntervalJson(MaterialVolumeInterval iv) => new JsonObject() {
+            ["min"] = MeshReport.Num(iv.Lo),
+            ["max"] = MeshReport.Num(iv.Hi),
+        };
 
         static Command ToleranceBoolean()
         {
@@ -274,11 +285,6 @@ namespace g3cli
                     throw new CommandException(ResultCodes.OperationFailed, $"tolerance_boolean failed: {tb.Status}",
                         new JsonObject() { ["tolerance_status"] = Snake(tb.Status.ToString()) });
                 }
-
-                static JsonObject IntervalJson(MaterialVolumeInterval iv) => new JsonObject() {
-                    ["min"] = MeshReport.Num(iv.Lo),
-                    ["max"] = MeshReport.Num(iv.Hi),
-                };
 
                 var o = new JsonObject() {
                     ["op"] = opStr,

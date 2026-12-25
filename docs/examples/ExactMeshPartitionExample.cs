@@ -58,5 +58,21 @@ namespace g3.Examples
             partition.Compute();
             return partition;
         }
+
+        /// <summary>
+        /// A block with a core: the area that each pair of materials has in common (each wall once; 0 is the outside),
+        /// the neighbours of the core, and the wall between core and block as a mesh with normals out of the core.
+        /// </summary>
+        public static MaterialInterface[] ListWalls(out int[] neighborsOfCore, out DMesh3 wallOfCore)
+        {
+            DMesh3 core = Box(new Vector3d(1, 1, 0), new Vector3d(2, 2, 3));     // material 1, from the bottom of the block to its top
+            DMesh3 block = Box(new Vector3d(0, 0, 0), new Vector3d(3, 3, 3));    // material 2, the rest of the block
+
+            var partition = new ExactMeshPartition(new[] { core, block }) { StrictRounding = true };
+            partition.Compute();
+            neighborsOfCore = partition.NeighborsOf(1);
+            wallOfCore = partition.ExtractInterface(1, 2);
+            return partition.Interfaces();
+        }
     }
 }

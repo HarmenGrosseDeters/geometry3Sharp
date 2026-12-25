@@ -1717,6 +1717,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ExactMeshPartitionExample_ListsTheWalls()
+        {
+            MaterialInterface[] walls = ExactMeshPartitionExample.ListWalls(out int[] neighborsOfCore, out DMesh3 wallOfCore);
+            Assert.Equal(new[] { (1, 0, 2.0), (2, 0, 52.0), (2, 1, 12.0) }, walls.Select(w => (w.Material, w.Other, Math.Round(w.Area, 12))));
+            Assert.Equal(new[] { 2 }, neighborsOfCore);
+            Assert.Equal(12.0, wallOfCore.TriangleIndices().Sum(t => wallOfCore.GetTriArea(t)), 12);
+            Assert.Equal(2, new MeshBoundaryLoops(wallOfCore).Count);
+        }
+
+        [Fact]
         public void ToleranceBandBooleanExample_ComputesCleanEnclosuresAndMeshes()
         {
             ToleranceBandBoolean explicitOp = ToleranceBandBooleanExample.EvaluateWithExplicitEnvelopes(0.1);
