@@ -17,7 +17,8 @@ namespace g3
     /// merges if every Hermite plane is within Tolerance finest cells of the vertex.
     /// A block with several sheets gives one cluster per connected piece. After the merge the result is checked:
     /// every edge in two triangles, every vertex link one cycle, and (exactly) no intersecting triangle pair that
-    /// involves a merged vertex; clusters involved in a defect lose a level and the check repeats. So the result is
+    /// involves a merged vertex; clusters involved in a defect lose a level and the check repeats. Each connected part of the uniform
+    /// contour must also be left, with its holes and tunnels and not turned over (a rod thinner than Tolerance would collapse). So the result is
     /// closed and manifold if the uniform contour is, and self-intersection free if the uniform contour is
     /// (BaseSelfIntersectionFree). Tolerance 0 gives the uniform contour.
     ///
@@ -111,6 +112,7 @@ namespace g3
                 BaseSelfIntersectionFree = dc.SelfIntersectionFree;
                 SelfIntersectionFree = dc.SelfIntersectionFree;
                 if (!simplify || dc.Mesh.TriangleCount == 0) {
+                    if (dc.Mesh.TriangleCount == 0 && dc.NonManifoldTriangles == 0) BaseSelfIntersectionFree = SelfIntersectionFree = true;     // (nothing to intersect)
                     Mesh = dc.Mesh;
                     return;
                 }
@@ -344,6 +346,8 @@ namespace g3
                     var outMesh = assemble(out clusterOfOut, out Dictionary<Key, int> ids, out List<Key> culprits);
                     if (culprits.Count == 0)
                         culprits = intersection_culprits(outMesh, clusterOfOut);
+                    if (culprits.Count == 0 && ids.Count > 0)
+                        culprits = lost_surface_culprits(outMesh, clusterOfOut, ids);
                     if (culprits.Count == 0 || round > 200) {
                         finish(ids);
                         return outMesh;
@@ -374,10 +378,12 @@ namespace g3
                 return new Key() { Level = 0, Root = v };
             }
 
+            int[] image;        // of the last assemble: the vertex of its mesh for each vertex of the uniform contour
+
             DMesh3 assemble(out List<Key> clusterOfOut, out Dictionary<Key, int> clusterIds, out List<Key> culprits)
             {
                 var outMesh = new DMesh3();
-                var map = new int[NV];
+                var map = image = new int[NV];
                 clusterIds = new Dictionary<Key, int>();
                 clusterOfOut = new List<Key>();
                 var keyOfVertex = new Key[NV];
@@ -513,6 +519,117 @@ namespace g3
                 result.AddRange(bad);
                 result.Sort((p, q) => p.Level != q.Level ? p.Level.CompareTo(q.Level) : p.Root.CompareTo(q.Root));
                 return result;
+            }
+
+            // What the checks before do not see, because they look at the triangles that are left: surface whose triangles all collapsed.
+            // Each part (connected component) of the uniform contour must stay one part with the same Euler characteristic (a border or a tunnel
+            // that closes raises it), and a closed part must not turn over. And a vertex that has no triangle any more (a spike whose rings each
+            // became a point) must lie within a cell of the result. Returns the clusters to take back.
+            List<Key> lost_surface_culprits(DMesh3 m, List<Key> clusterOfOut, Dictionary<Key, int> clusterIds)
+            {
+                var result = new List<Key>();
+                var bad = new HashSet<Key>();
+                // the parts of the uniform contour and of the result, each by its smallest vertex, with V - E + T
+                int[] part = parts_of(M0, out int[] euler), outPart = parts_of(m, out int[] outEuler);
+                var imageOf = new Dictionary<int, int>();       // part of the uniform contour: its part in the result, -2 if there are several
+                var changed = new HashSet<int>();
+                for (int v = 0; v < NV; ++v) {
+                    if (part[v] < 0) continue;
+                    int q = outPart[image[v]], before;
+                    if (!imageOf.TryGetValue(part[v], out before)) { imageOf[part[v]] = q; continue; }
+                    if (q < 0) continue;                         // (this vertex has no triangle left: other vertices of the part tell)
+                    if (before < 0) { if (before == -1) imageOf[part[v]] = q; }
+                    else if (before != q) imageOf[part[v]] = -2;
+                }
+                foreach (var kv in imageOf)
+                    if (kv.Value < 0 || outEuler[kv.Value] != euler[kv.Key]) changed.Add(kv.Key);
+                // (a closed part of a few triangles can turn over: a tetrahedron of the right topology, inside out)
+                double[] volume = volumes_of(M0, part), outVolume = volumes_of(m, outPart);
+                foreach (var kv in imageOf)
+                    if (kv.Value >= 0 && volume[kv.Key] != 0 && (volume[kv.Key] > 0) != (outVolume[kv.Value] > 0)) changed.Add(kv.Key);
+                if (changed.Count > 0) blame_parts(clusterIds, part, changed, bad);
+
+                if (bad.Count == 0) {
+                    var lone = new List<int>();
+                    for (int v = 0; v < NV; ++v) if (part[v] >= 0 && outPart[image[v]] < 0) lone.Add(v);
+                    if (lone.Count > 0) {
+                        var tree = new DMeshAABBTree3(m, true);
+                        foreach (int v in lone) {
+                            double d;
+                            Vector3d p = P0[v];
+                            tree.FindNearestTriangle(p, out d);
+                            if (d <= owner.CellSize * owner.CellSize) continue;
+                            // (a vertex of a cluster has a neighbour in it)
+                            foreach (int nb in M0.VtxVerticesItr(v)) if (clusterOfOut[image[nb]].Level >= 1) bad.Add(clusterOfOut[image[nb]]);
+                        }
+                    }
+                }
+                result.AddRange(bad);
+                result.Sort((p, q) => p.Level != q.Level ? p.Level.CompareTo(q.Level) : p.Root.CompareTo(q.Root));
+                return result;
+            }
+
+            // The clusters that changed the topology of a part. A cluster that keeps it is a disk of the uniform contour: V - E + T = 1 of its
+            // vertices and the edges and triangles between them. If all clusters of the part are disks, they collapsed onto each other (a thin
+            // part that two clusters cover): the largest ones then
+            void blame_parts(Dictionary<Key, int> clusterIds, int[] part, HashSet<int> changed, HashSet<Key> bad)
+            {
+                var partOf = new Dictionary<Key, int>();
+                foreach (Key k in clusterIds.Keys) {
+                    int p = part[k.Root];
+                    if (changed.Contains(p)) partOf[k] = p;
+                }
+                var found = new HashSet<int>();
+                foreach (var kv in partOf) {
+                    var set = new HashSet<int>(members[kv.Key.Level][kv.Key.Root]);
+                    int edges = 0, corners = 0;
+                    foreach (int v in set) {
+                        foreach (int nb in M0.VtxVerticesItr(v)) if (nb > v && set.Contains(nb)) edges++;
+                        foreach (int t in M0.VtxTrianglesItr(v)) {
+                            Index3i it = M0.GetTriangle(t);
+                            if (set.Contains(it.a) && set.Contains(it.b) && set.Contains(it.c)) corners++;
+                        }
+                    }
+                    if (set.Count - edges + corners / 3 == 1) continue;
+                    bad.Add(kv.Key);
+                    found.Add(kv.Value);
+                }
+                var top = new Dictionary<int, int>();
+                foreach (var kv in partOf) {
+                    if (found.Contains(kv.Value)) continue;
+                    int l;
+                    if (!top.TryGetValue(kv.Value, out l) || kv.Key.Level > l) top[kv.Value] = kv.Key.Level;
+                }
+                foreach (var kv in partOf) {
+                    int l;
+                    if (top.TryGetValue(kv.Value, out l) && kv.Key.Level == l) bad.Add(kv.Key);
+                }
+            }
+
+            // the connected part of each vertex with triangles (its smallest vertex, -1: no triangle), and by it vertices - edges + triangles
+            static int[] parts_of(DMesh3 m, out int[] euler)
+            {
+                var p = new int[m.MaxVertexID];
+                for (int v = 0; v < p.Length; ++v) p[v] = m.IsVertex(v) && m.GetVtxEdgeCount(v) > 0 ? v : -1;
+                foreach (int e in m.EdgeIndices()) { Index2i ev = m.GetEdgeV(e); union(p, ev.a, ev.b); }
+                euler = new int[p.Length];
+                for (int v = 0; v < p.Length; ++v) if (p[v] >= 0) { p[v] = find(p, v); euler[p[v]]++; }
+                foreach (int e in m.EdgeIndices()) euler[p[m.GetEdgeV(e).a]]--;
+                foreach (int t in m.TriangleIndices()) euler[p[m.GetTriangle(t).a]]++;
+                return p;
+            }
+
+            // six times the signed volume of each closed part, at its smallest vertex; 0 for a part with border edges
+            static double[] volumes_of(DMesh3 m, int[] part)
+            {
+                var volume = new double[part.Length];
+                foreach (int t in m.TriangleIndices()) {
+                    Index3i it = m.GetTriangle(t);
+                    Vector3d o = m.GetVertex(part[it.a]);
+                    volume[part[it.a]] += (m.GetVertex(it.a) - o).Dot((m.GetVertex(it.b) - o).Cross(m.GetVertex(it.c) - o));
+                }
+                foreach (int e in m.EdgeIndices()) if (m.IsBoundaryEdge(e)) volume[part[m.GetEdgeV(e).a]] = 0;
+                return volume;
             }
 
             void finish(Dictionary<Key, int> ids)

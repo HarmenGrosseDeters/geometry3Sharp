@@ -84,6 +84,20 @@ triangle mesh if the base contour is; vertices are finite; no merged vertex take
 (max plane distance of a merged cluster at most `Tolerance` cells), not against the surface: the distance to the true
 surface is measured (benchmark, tests with analytic shapes), it is small where the Hermite planes are close to the
 surface (curvature adds a sagitta of about block^2 / 8R). The topology of the base is kept, not improved.
+
+The check for lost surface (#3930) runs once the checks above find nothing. They look at the triangles that are left, so they cannot
+see surface whose triangles all collapsed: a rod thinner than the tolerance, whose rings each become a point, or a flat open surface
+that becomes one point. The check compares the result with the uniform contour:
+
+- Each connected part stays one part with the same Euler characteristic V - E + T. A closed border, a closed tunnel or a lost handle
+  raises it. For closed parts the two numbers fix the topology.
+- A closed part keeps the sign of its volume (a crumb of a few triangles can turn over without any crossing).
+- A vertex that has no triangle left lies within one cell of the result (a rod with a ball at its end can shrink back to the ball,
+  with the topology unchanged).
+
+Of a part that changed, the clusters that are no disk of the uniform contour lose a level, or its largest clusters where all are
+disks. A result that lost nothing is the same bit for bit as without the check. Limit: a vertex that keeps triangles is not measured;
+at the ends of parts thinner than a cell it can move a little over a cell (38 of 6,000 random shapes, at most 1.8 cells).
 Reported: base results (`NonManifoldTriangles`, `BaseSelfIntersectionFree`), merges per level, rounds of repair.
 
 ## 5. Cost and limits
