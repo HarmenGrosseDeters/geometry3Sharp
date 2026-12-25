@@ -53,7 +53,7 @@ namespace geometry3Sharp.Tests
                 tree.Build(TopDownMidpoint);
                 var all = new List<string> { tree.TotalVolume().ToString("R") };
                 tree.DoTraversal(new DMeshAABBTree3.TreeTraversal {
-                    NextBoxF = (box, depth) => { all.Add(depth + " " + box.Min.x.ToString("R") + " " + box.Max.y.ToString("R") + " " + box.Max.z.ToString("R")); return true; },
+                    NextBoxF = (box, depth) => { all.Add(depth + " " + box.Min.x.ToString("R") + " " + box.Min.y.ToString("R") + " " + box.Min.z.ToString("R") + " " + box.Max.x.ToString("R") + " " + box.Max.y.ToString("R") + " " + box.Max.z.ToString("R")); return true; },
                     NextTriangleF = (tid) => all.Add("t" + tid)
                 });
                 return all;
@@ -61,6 +61,14 @@ namespace geometry3Sharp.Tests
             List<string> serial = log(true);
             Assert.Equal(mesh.TriangleCount, serial.Count(x => x[0] == 't'));
             Assert.Equal(serial, log(false));
+            // one after the other in other orders: what the loops do must not depend on the schedule, so not on the number of threads
+            gParallel.SerialOnThisThread = true;
+            try {
+                foreach (int order in new[] { 0, -1, 17 }) {
+                    gParallel.SerialOrderOnThisThread = order;
+                    Assert.Equal(serial, log(false));
+                }
+            } finally { gParallel.SerialOnThisThread = false; gParallel.SerialOrderOnThisThread = 0; }
         }
 
         // ---- procedural fixtures ----
