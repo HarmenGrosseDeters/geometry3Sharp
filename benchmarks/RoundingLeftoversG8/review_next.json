@@ -1,0 +1,23 @@
+[
+{
+"id": "53123_rotU",
+"split": "review",
+"source": "real",
+"family": "thingi_rot",
+"params": "53123:Union"
+},
+{
+"id": "94082_rotU",
+"split": "review",
+"source": "real",
+"family": "thingi_rot",
+"params": "94082:Union"
+},
+{
+"id": "65301_rotU",
+"split": "review",
+"source": "real",
+"family": "thingi_rot",
+"params": "65301:Union"
+}
+]
