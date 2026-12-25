@@ -2823,7 +2823,7 @@ namespace gs
             if (CancelF())
                 return false;
             if (stopBeforeSolidify || NewSurfaceFallback == false) {
-                stoppedBeforeNewSurface = true;
+                stoppedBeforeNewSurface = NewSurfaceFallback == false;
                 return false;
             }
             bool solidified = false;

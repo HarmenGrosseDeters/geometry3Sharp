@@ -108,7 +108,7 @@ namespace geometry3Sharp.Tests
                     continue;       // (added after the hashes were taken, #1805: empty, as in every fixture here, it is the run before it)
                 if ((f.Name == "DoubledInputs" && p.Report.DoubledInputs.Count == 0) || (f.Name == "TurnedInputs" && p.Report.TurnedInputs.Count == 0))
                     continue;       // (#3729, likewise)
-                if (f.Name == "RepairVolumeNotConfirmed" && false.Equals(f.GetValue(p.Report)))
+                if ((f.Name == "RepairVolumeNotConfirmed" || f.Name == "RepairResultRefused") && false.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise; the fields of SolidBooleanInputRepair in Flat)
                 if (f.Name == "InputDegenerateKept" && 0.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise)

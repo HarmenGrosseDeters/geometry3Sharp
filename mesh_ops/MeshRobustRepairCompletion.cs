@@ -62,7 +62,7 @@ namespace gs
             double solidShare = SurfaceInputSolidShare;
             try {
                 ok = wrapped || apply_reported() || (completes && completed(given));
-                if (ok == false && CancelF() == false)
+                if (ok == false && stoppedBeforeNewSurface)
                     name_new_surface_needed();
             } finally {
                 guardParts = null;

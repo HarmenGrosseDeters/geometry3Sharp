@@ -15,13 +15,13 @@ namespace gs
         /// <summary> how ResultReason starts for a repair that only a new surface could give (NewSurfaceFallback false); the reason of the exact stages follows </summary>
         public const string NewSurfaceNeeded = "the exact repair gives no clean solid, and a new surface is not allowed (NewSurfaceFallback)";
 
-        // apply_core stopped where the solidify would start
+        // apply_core stopped where the solidify would start, because of NewSurfaceFallback
         bool stoppedBeforeNewSurface;
 
         // after apply_reported and its completion: a refusal without a reason of its own gets one
         void name_new_surface_needed()
         {
-            if (stoppedBeforeNewSurface && ResultReason == "not repaired")
+            if (ResultReason == "not repaired" && CancelF() == false)
                 ResultReason = NewSurfaceNeeded + (ExactResolveReason != "" ? ": " + ExactResolveReason : FallbackReason != "" ? ": " + FallbackReason : "");
         }
     }
