@@ -113,10 +113,20 @@ namespace g3
         }
 
 
+        // twice the atan2 of the difference and the sum of the vectors brought to one length (Kahan): acos of the dot product lost angles up to
+        // about 2e-8 to the rounding next to 1. A zero vector gives a right angle, as acos(0) did
+        double angle_radians(Vector4d v2)
+        {
+            double l1 = Length, l2 = v2.Length;
+            if (l1 == 0 || l2 == 0)
+                return MathUtil.HalfPI;
+            Vector4d u1 = this / l1, u2 = v2 / l2;
+            return 2 * Math.Atan2((u1 - u2).Length, (u1 + u2).Length);
+        }
+
         public double AngleD(Vector4d v2)
         {
-            double fDot = MathUtil.Clamp(Dot(v2), -1, 1);
-            return Math.Acos(fDot) * MathUtil.Rad2Deg;
+            return angle_radians(v2) * MathUtil.Rad2Deg;
         }
         public static double AngleD(Vector4d v1, Vector4d v2)
         {
@@ -124,8 +134,7 @@ namespace g3
         }
         public double AngleR(Vector4d v2)
         {
-            double fDot = MathUtil.Clamp(Dot(v2), -1, 1);
-            return Math.Acos(fDot);
+            return angle_radians(v2);
         }
         public static double AngleR(Vector4d v1, Vector4d v2)
         {

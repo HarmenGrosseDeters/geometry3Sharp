@@ -157,12 +157,15 @@ namespace g3
             return v1.Cross(ref v2);
         }
 
+        /// <summary>
+        /// Unit vector in the direction of the cross product; zero if this and v2 are parallel up to rounding, or one of them is zero.
+        /// </summary>
         public Vector3d UnitCross(ref Vector3d v2) {
             Vector3d n = new Vector3d(
                 y * v2.z - z * v2.y,
                 z * v2.x - x * v2.z,
                 x * v2.y - y * v2.x);
-            n.Normalize();
+            n.Normalize(MathUtil.Epsilon * Math.Min(1.0, 2 * Length * v2.Length));     // (relative for short vectors: edges of 1e-8 have a normal)
             return n;
         }
         public Vector3d UnitCross(Vector3d v2) {
