@@ -48,6 +48,12 @@ namespace gs
         public bool PerVertex = false;
 
         /// <summary>
+        /// with PerVertex: a corner that is inside counts for a triangle only if the point in front of the triangle itself beside this corner is inside too. In front of a corner, along the mean
+        /// normal of its triangles, there can be another body that only touches this one along an edge
+        /// </summary>
+        internal bool AskEachCorner = false;
+
+        /// <summary>
         /// we nudge points out along the normal by this amount to try to counteract numerical issues. A finite
         /// value is an absolute distance. NaN (default): relative to the mesh, MathUtil.ZeroTolerance times the
         /// diagonal of the bounds of its triangles (the 1.0.324 value 1e-8 for a mesh of diagonal 1), at least 16
@@ -194,6 +200,14 @@ namespace gs
             if (Cancelled())
                 return false;
 
+            bool insideBeside(int tid, int vid)
+            {
+                Vector3d n = Mesh.GetTriNormal(tid), c = Mesh.GetVertex(vid);
+                if (n.LengthSquared == 0)
+                    return true;
+                return isOccludedF(c + (Mesh.GetTriCentroid(tid) - c) / 64 + n * EffectiveNormalOffset);
+            }
+
             RemovedT = new List<int>();
             SpinLock removeLock = new SpinLock();
 
@@ -204,7 +218,9 @@ namespace gs
                 bool inside = false;
                 if (PerVertex) {
                     Index3i tri = Mesh.GetTriangle(tid);
-                    inside = vertices[tri.a] || vertices[tri.b] || vertices[tri.c];
+                    inside = false;
+                    for (int k = 0; k < 3 && inside == false; ++k)
+                        inside = vertices[tri[k]] && (AskEachCorner == false || insideBeside(tid, tri[k]));
 
                 } else {
                     Vector3d c = Mesh.GetTriCentroid(tid);

@@ -113,6 +113,81 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // Two unit boxes with one common edge. Four triangles meet at each piece of it, so which of them belong together shows only in their directions; in front of a corner in the middle of
+        // the edge, along the mean normal of its box, lies the other box
+        static DMesh3 TouchingBoxes(string order, int n, bool turned)
+        {
+            DMesh3 a = Box(Vector3d.Zero, 0.5, n), b = Box(new Vector3d(1, 1, 0), 0.5, n);
+            if (turned)
+                b = Rev(b);
+            if (order == "box after box")
+                return All(a, b);
+            var r = new DMesh3(false, false, false, false);
+            var at = new Dictionary<Vector3d, int>();
+            for (int t = 0; t < a.MaxTriangleID; ++t)
+                foreach (DMesh3 m in new[] { a, b }) {
+                    var p = new Vector3d[3];
+                    m.GetTriVertices(t, ref p[0], ref p[1], ref p[2]);
+                    int[] v = p.Select(x => {
+                        if (order == "in turn, joined" && at.TryGetValue(x, out int id)) return id;
+                        return at[x] = r.AppendVertex(x);
+                    }).ToArray();
+                    if (r.AppendTriangle(v[0], v[1], v[2]) < 0)     // (a third one at the common edge)
+                        r.AppendTriangle(r.AppendVertex(p[0]), r.AppendVertex(p[1]), r.AppendVertex(p[2]));
+                }
+            return r;
+        }
+
+        [Theory]
+        [InlineData("box after box", MeshAutoRepair.RemoveModes.Interior)]
+        [InlineData("box after box", MeshAutoRepair.RemoveModes.Occluded)]
+        [InlineData("in turn, joined", MeshAutoRepair.RemoveModes.Interior)]
+        [InlineData("in turn, joined", MeshAutoRepair.RemoveModes.Occluded)]
+        [InlineData("in turn, loose", MeshAutoRepair.RemoveModes.Interior)]
+        [InlineData("in turn, loose", MeshAutoRepair.RemoveModes.Occluded)]
+        public void BoxesThatTouchAlongAnEdgeKeepAllTriangles(string order, MeshAutoRepair.RemoveModes mode)
+        {
+            foreach (int n in new[] { 2, 3, 4 })
+                foreach (bool turned in new[] { false, true }) {
+                    // (one of the boxes inside out: with loose triangles the cracks at the common edge are then closed between the two boxes, as without RemoveMode)
+                    if (turned && order != "box after box")
+                        continue;
+                    DMesh3 given = TouchingBoxes(order, n, turned), first = null;
+                    foreach (Similarity s in Similarity.All()) {
+                        DMesh3 m = Invariance.Transformed(given, s);
+                        Assert.True(new MeshAutoRepair(m) { RemoveMode = mode, PostRepairCleanup = true }.Apply(), s.Name + n);
+                        // (they touch, so NotCleanReason calls them self-intersecting)
+                        Assert.True(m.IsClosed(), order + n);
+                        if (turned == false) {
+                            // (nothing is inside, so the result is that without RemoveMode)
+                            DMesh3 none = Invariance.Transformed(given, s);
+                            Assert.True(new MeshAutoRepair(none) { PostRepairCleanup = true }.Apply(), s.Name + n);
+                            Assert.True(none.IsSameMesh(m, true, Epsilon: 0), order + n + s.Name);
+                        }
+                        // (without RemoveMode too, a later step turns a box whose triangles are joined with those of the other one)
+                        if (order != "in turn, joined")
+                            Assert.InRange(Invariance.Volume(m) / Math.Pow(s.Scale, 3), 0.9999 * 2, 1.0001 * 2);
+                        first = first ?? m;
+                        if (s.IsExact)
+                            Assert.True(first.IsSameMesh(Invariance.MappedBack(m, s), true, Epsilon: 0), s.Name);
+                    }
+                }
+        }
+
+        // a third box in the corner between them has a face in common with each: those faces are inside
+        [Fact]
+        public void FacesBetweenBoxesGo()
+        {
+            foreach (MeshAutoRepair.RemoveModes mode in new[] { MeshAutoRepair.RemoveModes.Interior, MeshAutoRepair.RemoveModes.Occluded }) {
+                DMesh3 m = All(Box(Vector3d.Zero, 0.5, 3), Box(new Vector3d(1, 0, 0), 0.5, 3), Box(new Vector3d(1, 1, 0), 0.5, 3));
+                int n = m.TriangleCount;
+                Assert.True(new MeshAutoRepair(m) { RemoveMode = mode, PostRepairCleanup = true }.Apply());
+                Assert.True(m.IsClosed());
+                Assert.True(m.TriangleCount < n);
+                Assert.Equal(3, Invariance.Volume(m), 9);
+            }
+        }
+
         // the wall of a hollow space: Interior keeps it, Occluded removes it, whichever way the whole faces
         [Theory]
         [InlineData(false)]
@@ -128,6 +203,45 @@ namespace geometry3Sharp.Tests
             var occluded = new DMesh3(given);
             Assert.True(new MeshAutoRepair(occluded) { RemoveMode = MeshAutoRepair.RemoveModes.Occluded, PostRepairCleanup = true }.Apply());
             Assert.Equal(8, Invariance.Volume(occluded), 9);
+        }
+
+        // A sheet of loose triangles with both sides stored: each side goes on as it is, no triangle is turned to the other side
+        [Fact]
+        public void ASheetStoredWithBothSidesKeepsThem()
+        {
+            DMesh3 sheet = new GriddedRectGenerator { EdgeVertices = 4 }.Generate().MakeDMesh(), given = Loose(All(sheet, Rev(sheet)));
+            // (and with the triangles of both sides in random order)
+            var r = new Random(5);
+            IEnumerable<DMesh3> mixed = Enumerable.Range(0, 10).Select(k => {
+                var m = new DMesh3(false, false, false, false);
+                foreach (int t in given.TriangleIndices().OrderBy(t => r.Next()).ToArray()) {
+                    Index3i tv = given.GetTriangle(t);
+                    m.AppendTriangle(m.AppendVertex(given.GetVertex(tv.a)), m.AppendVertex(given.GetVertex(tv.b)), m.AppendVertex(given.GetVertex(tv.c)));
+                }
+                return m;
+            });
+            foreach (DMesh3 m in mixed.Concat(new[] { given, Loose(All(Rev(sheet), sheet)) }).ToArray()) {
+                new MeshAutoRepair(m) { RemoveMode = MeshAutoRepair.RemoveModes.Interior }.Apply();
+                // (one triangle each way at every place)
+                Assert.Equal(given.TriangleCount, m.TriangleCount);
+                foreach (IGrouping<Vector3d, int> place in m.TriangleIndices().GroupBy(t => new Vector3d(Math.Round(m.GetTriCentroid(t).x, 9), Math.Round(m.GetTriCentroid(t).y, 9), Math.Round(m.GetTriCentroid(t).z, 9))))
+                    Assert.Equal(1, place.Count(t => m.GetTriNormal(t).Dot(sheet.GetTriNormal(0)) > 0.5));
+            }
+        }
+
+        // Loose triangles that face different ways, some of them stored twice: nothing is joined at the sides of those, where three meet, and the ball still comes out whole
+        [Fact]
+        public void SomeTrianglesStoredTwice_TheBallComesOutWhole()
+        {
+            DMesh3 ball = Ball(1), given = new DMesh3(ball);
+            foreach (int t in ball.TriangleIndices().Where(t => t % 20 == 3)) {
+                Index3i tv = ball.GetTriangle(t);
+                given.AppendTriangle(given.AppendVertex(ball.GetVertex(tv.a)), given.AppendVertex(ball.GetVertex(tv.c)), given.AppendVertex(ball.GetVertex(tv.b)));
+            }
+            DMesh3 m = Loose(Mixed(given));
+            Assert.True(new MeshAutoRepair(m) { RemoveMode = MeshAutoRepair.RemoveModes.Interior, PostRepairCleanup = true }.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            Assert.Equal(Invariance.Volume(ball), Invariance.Volume(m), 3);
         }
 
         // triangle ids with gaps: the triangles that are inside are removed, not those with their place in the list
