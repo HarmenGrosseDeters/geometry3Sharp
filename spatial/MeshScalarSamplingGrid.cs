@@ -73,6 +73,7 @@ namespace gs
         {
             if (Mesh.VertexCount == 0)      // the grid is sized from the bounds, which are Empty
                 throw new ArgumentException("MeshScalarSamplingGrid.Compute: mesh is empty");
+            mesh_sdf = null;        // (set again by the narrow band if WantMeshSDFGrid)
             // figure out origin & dimensions
             AxisAlignedBox3d bounds = Mesh.CachedBounds;
 
