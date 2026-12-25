@@ -77,6 +77,7 @@ jobs:
         shell: bash
         env:
           IDS: "93842 372090 376253"
+          PROFILE: "376253"
         run: |
           free -g; nproc; lscpu | grep "Model name"
           bash ab/run.sh | tee "$RUNNER_TEMP/rows.txt"

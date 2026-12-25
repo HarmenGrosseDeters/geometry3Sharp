@@ -22,6 +22,7 @@ foreach (Vector3d q in o.ResultMesh!.Vertices()) for (int k = 0; k < 3; k++) h =
 foreach (Index3i q in o.ResultMesh.Triangles()) for (int k = 0; k < 3; k++) h = (h ^ (ulong)q[k]) * 1099511628211;
 pr.Refresh();
 Console.WriteLine($"{o.Verdict} path {o.ResultPath} result {o.ResultMesh.TriangleCount} hash {h:x16} run {run:f1} s, all {all.Elapsed.TotalSeconds:f1} s, peak {pr.PeakWorkingSet64 / 1e9:f2} GB");
+Console.WriteLine($"  values {o.Volume} | before {o.Before?.Defects} {o.Before?.DefectSummary} | after {o.After?.Defects} {o.After?.DefectSummary}");
 Console.WriteLine("  phases " + string.Join(" ", o.PhaseMilliseconds.OrderByDescending(x => x.Value).Where(x => x.Value > 100).Select(x => $"{x.Key}={x.Value / 1000.0:f1}")));
 
 // three corners and a normal of each triangle, as the viewport's buffers
