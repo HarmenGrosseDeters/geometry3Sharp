@@ -411,6 +411,23 @@ namespace geometry3Sharp.Tests
 
         static DMesh3 Reversed(DMesh3 m) { var r = new DMesh3(m); r.ReverseOrientation(); return r; }
 
+        // a room cut out in two pieces, a cube in its middle and the rest around it, has the same triangles as a room with a solid in it that is stored with both sides: read as that solid, and named
+        [Fact]
+        public void ARoomCutOutInTwoPieces_IsNamedAsNested_InEveryOperation()
+        {
+            DMesh3 room = Cubes(1, 1, 1, 6, 6, 6), block = Cubes(3, 3, 3, 4, 4, 4);
+            // (the rest of the room has the walls of the room, and those of the block the other way round)
+            DMesh3 m = Join(Join(Cubes(0, 0, 0, 7, 7, 7), Reversed(room)), Join(block, Reversed(block)));
+            double volume = 343 - 125 + 1;
+            var o = new ExactMeshBoolean(m, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(o.Compute(), o.Error);
+            Assert.Equal(volume + 1, Invariance.Volume(o.Result), 9);
+            Assert.Equal((1, 1), (o.DoubledInputs[0].Parts, o.DoubledInputs[0].NestedParts));
+            var cut = new SolidPlaneCut(m, new Vector3d(0, 0, 20), Vector3d.AxisZ);
+            Assert.True(cut.Compute(), cut.Error);
+            Assert.Equal(1, cut.DoubledInput.NestedParts);
+        }
+
         // a cube that was cut out of a box of 4 x 4 x 4 cubes, filled and cut out again: the same triangles as a hollow cell that a solid with both sides fills exactly. At a corner of the box, and beside another cut cube
         [Theory]
         [InlineData(3, 3, 3, false)] [InlineData(1, 1, 1, true)]
