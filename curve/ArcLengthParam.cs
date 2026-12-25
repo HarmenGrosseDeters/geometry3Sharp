@@ -13,6 +13,7 @@ namespace g3
         }
     }
 
+    /// <summary> A curve by its arc length: the position there, and the direction of the curve as a unit vector. </summary>
     public interface IArcLengthParam
     {
         double ArcLength { get; }
@@ -21,31 +22,29 @@ namespace g3
 
 
 
+    /// <summary>
+    /// The polyline through the samples (at least one) by its arc length. The tangent at an inner sample is the direction between its two
+    /// neighbours, and is blended along the segments; where that has no direction, eg at the tip of a spike, it is the direction of the
+    /// segment. It always has unit length, or is zero if all samples are the same point (within MathUtil.Epsilon).
+    /// </summary>
     public class SampledArcLengthParam : IArcLengthParam
     {
         double[] arc_len;
         Vector3d[] positions;
 
-        public SampledArcLengthParam( IEnumerable<Vector3d> samples, int nCountHint = -1 )
+        /// <param name="samples">the points of the polyline</param>
+        /// <param name="nCountHint">expected number of samples, to reserve memory; any number is right</param>
+        public SampledArcLengthParam(IEnumerable<Vector3d> samples, int nCountHint = -1)
         {
-            int N = (nCountHint == -1) ? samples.Count() : nCountHint;
-            arc_len = new double[N];
-            arc_len[0] = 0;
-            positions = new Vector3d[N];
-
-            int i = 0;
-            Vector3d prev = Vector3f.Zero;
-            foreach ( Vector3d v in samples ) {
-                positions[i] = v;
-                if (i > 0) { 
-                    double d = (v - prev).Length;
-                    arc_len[i] = arc_len[i - 1] + d;
-                }
-                i++;
-                prev = v;
-            }
+            List<Vector3d> points = new List<Vector3d>(Math.Max(Math.Min(nCountHint, 1 << 20), 0));
+            points.AddRange(samples);
+            if (points.Count == 0)
+                throw new ArgumentException("SampledArcLengthParam: no samples", "samples");
+            positions = points.ToArray();
+            arc_len = new double[positions.Length];
+            for (int i = 1; i < positions.Length; ++i)
+                arc_len[i] = arc_len[i - 1] + (positions[i] - positions[i - 1]).Length;
         }
-
 
 
         public double ArcLength
@@ -67,12 +66,8 @@ namespace g3
                 if (f < arc_len[k]) {
                     int a = k - 1;
                     int b = k;
-                    if (arc_len[a] == arc_len[b])
-                        return new CurveSample(new Vector3d(positions[a]), tangent(a));
                     double t = (f - arc_len[a]) / (arc_len[b] - arc_len[a]);
-                    return new CurveSample(
-                        Vector3d.Lerp(positions[a], positions[b], t),
-                        Vector3d.Lerp(tangent(a), tangent(b), t));
+                    return new CurveSample(Vector3d.Lerp(positions[a], positions[b], t), blend_tangents(a, t));
                 }
             }
 
@@ -80,14 +75,35 @@ namespace g3
         }
 
 
+        // the direction at fraction t of the segment from i to i+1, which has a length
+        Vector3d blend_tangents(int i, double t)
+        {
+            Vector3d along = (positions[i + 1] - positions[i]).Normalized;
+            Vector3d t0 = tangent(i), t1 = tangent(i + 1);
+            if (t0 == Vector3d.Zero)
+                t0 = along;
+            if (t1 == Vector3d.Zero)
+                t1 = along;
+            Vector3d blend = Vector3d.Lerp(t0, t1, t);
+            return (blend.Length > MathUtil.ZeroTolerance) ? blend.Normalized : along;     // (opposite tangents cancel)
+        }
+
+
         protected Vector3d tangent(int i)
         {
+            // (samples can repeat the first or the last point: take the next one that is another point)
             int N = arc_len.Length;
-            if (i == 0)
-                return (positions[1] - positions[0]).Normalized;
-            else if (i == N-1)
-                return (positions[N-1] - positions[N-2]).Normalized;
-            else
+            if (i == 0) {
+                int next = 1;
+                while (next < N && positions[next] == positions[0])
+                    next++;
+                return (next < N) ? (positions[next] - positions[0]).Normalized : Vector3d.Zero;
+            } else if (i == N - 1) {
+                int prev = N - 2;
+                while (prev >= 0 && positions[prev] == positions[N - 1])
+                    prev--;
+                return (prev >= 0) ? (positions[N - 1] - positions[prev]).Normalized : Vector3d.Zero;
+            } else
                 return (positions[i + 1] - positions[i - 1]).Normalized;
         }
     }
@@ -115,29 +131,28 @@ namespace g3
     }
 
 
+    /// <summary>
+    /// The polyline through the samples (at least one) by its arc length. The tangent at an inner sample is the direction between its two
+    /// neighbours, and is blended along the segments; where that has no direction, eg at the tip of a spike, it is the direction of the
+    /// segment. It always has unit length, or is zero if all samples are the same point (within MathUtil.Epsilon).
+    /// </summary>
     public class SampledArcLengthParam2d : IArcLengthParam2d
     {
         double[] arc_len;
         Vector2d[] positions;
 
+        /// <param name="samples">the points of the polyline</param>
+        /// <param name="nCountHint">expected number of samples, to reserve memory; any number is right</param>
         public SampledArcLengthParam2d(IEnumerable<Vector2d> samples, int nCountHint = -1)
         {
-            int N = (nCountHint == -1) ? samples.Count() : nCountHint;
-            arc_len = new double[N];
-            arc_len[0] = 0;
-            positions = new Vector2d[N];
-
-            int i = 0;
-            Vector2d prev = Vector2d.Zero;
-            foreach (Vector2d v in samples) {
-                positions[i] = v;
-                if (i > 0) {
-                    double d = (v - prev).Length;
-                    arc_len[i] = arc_len[i - 1] + d;
-                }
-                i++;
-                prev = v;
-            }
+            List<Vector2d> points = new List<Vector2d>(Math.Max(Math.Min(nCountHint, 1 << 20), 0));
+            points.AddRange(samples);
+            if (points.Count == 0)
+                throw new ArgumentException("SampledArcLengthParam2d: no samples", "samples");
+            positions = points.ToArray();
+            arc_len = new double[positions.Length];
+            for (int i = 1; i < positions.Length; ++i)
+                arc_len[i] = arc_len[i - 1] + (positions[i] - positions[i - 1]).Length;
         }
 
 
@@ -158,12 +173,8 @@ namespace g3
                 if (f < arc_len[k]) {
                     int a = k - 1;
                     int b = k;
-                    if (arc_len[a] == arc_len[b])
-                        return new CurveSample2d(new Vector2d(positions[a]), tangent(a));
                     double t = (f - arc_len[a]) / (arc_len[b] - arc_len[a]);
-                    return new CurveSample2d(
-                        Vector2d.Lerp(positions[a], positions[b], t),
-                        Vector2d.Lerp(tangent(a), tangent(b), t));
+                    return new CurveSample2d(Vector2d.Lerp(positions[a], positions[b], t), blend_tangents(a, t));
                 }
             }
 
@@ -171,14 +182,35 @@ namespace g3
         }
 
 
+        // the direction at fraction t of the segment from i to i+1, which has a length
+        Vector2d blend_tangents(int i, double t)
+        {
+            Vector2d along = (positions[i + 1] - positions[i]).Normalized;
+            Vector2d t0 = tangent(i), t1 = tangent(i + 1);
+            if (t0 == Vector2d.Zero)
+                t0 = along;
+            if (t1 == Vector2d.Zero)
+                t1 = along;
+            Vector2d blend = Vector2d.Lerp(t0, t1, t);
+            return (blend.Length > MathUtil.ZeroTolerance) ? blend.Normalized : along;     // (opposite tangents cancel)
+        }
+
+
         protected Vector2d tangent(int i)
         {
+            // (samples can repeat the first or the last point: take the next one that is another point)
             int N = arc_len.Length;
-            if (i == 0)
-                return (positions[1] - positions[0]).Normalized;
-            else if (i == N - 1)
-                return (positions[N - 1] - positions[N - 2]).Normalized;
-            else
+            if (i == 0) {
+                int next = 1;
+                while (next < N && positions[next] == positions[0])
+                    next++;
+                return (next < N) ? (positions[next] - positions[0]).Normalized : Vector2d.Zero;
+            } else if (i == N - 1) {
+                int prev = N - 2;
+                while (prev >= 0 && positions[prev] == positions[N - 1])
+                    prev--;
+                return (prev >= 0) ? (positions[N - 1] - positions[prev]).Normalized : Vector2d.Zero;
+            } else
                 return (positions[i + 1] - positions[i - 1]).Normalized;
         }
     }
