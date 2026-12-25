@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests.BugHuntCloudR6
 {
-    public class R6_BiharmonicMeshDeformer_BTests
+    public class R6_BiharmonicMeshDeformer_B_OpenContractTests
     {
         // Promise (docs/design/BIHARMONIC_DEFORMATION.md, Behaviour): "DegenerateTriangle (exact zero-area test)",
         // "Mesh is null unless Success".

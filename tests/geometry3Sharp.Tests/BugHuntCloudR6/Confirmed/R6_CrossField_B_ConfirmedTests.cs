@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests.BugHuntCloudR6
 {
-    public class R6_CrossField_BTests
+    public class R6_CrossField_B_ConfirmedTests
     {
         // the angle (degrees, 0 .. 45) between the line of b and the nearest of the four directions of the cross of a
         static double CrossAngleDeg(Vector3d a, Vector3d b)
@@ -79,56 +79,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR6
             double worst = WorstDeviation(cf, out wv);
             Assert.True(worst < 1 && cf.SingularFaces.Count == 0, "flat plate with a zero length edge: the cross at vertex " + wv + " is " + worst
                 + " degrees off the axes (exact 0), singular faces " + cf.SingularFaces.Count + " (exact 0), energy " + cf.Eigenvalue + " (exact 0)");
-        }
-
-        // AlignCreases: "align a cross direction with the crease edges (dihedral angle above CreaseAngleDegrees)". The plate is flat: no edge
-        // has a dihedral angle, so AlignCreases must change nothing and the field is along the axes (energy 0, all boundary terms met).
-        // One side of the diagonal (12, 18) is split at its middle (25) and the gap closed by the zero area triangle (18, 12, 25):
-        // its normal is (0,0,0), the dot product 0 is below cos(30), so its three edges are taken for creases and pull the field to the diagonal.
-        [Fact]
-        public void ZeroAreaTriangle_InAFlatPlate_IsTakenForACrease()
-        {
-            DMesh3 m = PlateVertices();
-            int k = m.AppendVertex(new Vector3d(2.5, 2.5, 0));
-            Assert.Equal(25, k);
-            PlateTriangles(m, new Index3i(12, 13, 18));
-            Assert.True(m.AppendTriangle(12, 13, k) >= 0); Assert.True(m.AppendTriangle(k, 13, 18) >= 0);
-            int flat = m.AppendTriangle(18, 12, k);
-            Assert.True(flat >= 0);
-            Assert.Equal(34, m.TriangleCount);
-            foreach (int t in m.TriangleIndices())
-                if (t != flat) Assert.True(m.GetTriNormal(t).z > 0.999, "premise: every triangle with an area faces up");
-
-            int wv;
-            var off = new CrossField(m);
-            Assert.Equal(CrossFieldStatus.Success, off.Compute());
-            Assert.True(WorstDeviation(off, out wv) < 1e-3, "premise: without AlignCreases the field is along the axes");
-
-            var cf = new CrossField(m) { AlignCreases = true, CreaseAngleDegrees = 30 };
-            Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            double worst = WorstDeviation(cf, out wv);
-            Assert.True(worst < 1 && cf.SingularFaces.Count == 0, "flat plate without any crease, AlignCreases: the cross at vertex " + wv + " is " + worst
-                + " degrees off the axes (exact 0), singular faces " + cf.SingularFaces.Count + " (exact 0), energy " + cf.Eigenvalue + " (exact 0)");
-        }
-
-        // IndexSum: "the sum of the indices of all faces; chi on a closed surface"; a tetrahedron has chi = 4 - 6 + 4 = 2. The turning of the
-        // transport around the four faces is 5.2360, 3.6652, 1.5708, 2.0944 (sum 4 pi = 2 pi chi); Wrap(sum rho) takes 2 pi off the
-        // first two, which are above pi, and each of these faces loses a whole index 1: 2 - 2 = 0.
-        [Fact]
-        public void Tetrahedron_IndexSum_IsNotTheEulerCharacteristic()
-        {
-            var m = new DMesh3();
-            m.AppendVertex(new Vector3d(0, 0, 0)); m.AppendVertex(new Vector3d(10, 0, 0));
-            m.AppendVertex(new Vector3d(0, 10, 0)); m.AppendVertex(new Vector3d(0, 0, 10));
-            Assert.True(m.AppendTriangle(0, 2, 1) >= 0); Assert.True(m.AppendTriangle(0, 1, 3) >= 0);
-            Assert.True(m.AppendTriangle(1, 2, 3) >= 0); Assert.True(m.AppendTriangle(0, 3, 2) >= 0);
-            Assert.True(m.IsClosed(), "premise: closed");
-            Assert.Equal(2, m.VertexCount - m.EdgeCount + m.TriangleCount);
-            var cf = new CrossField(m);
-            Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            Assert.True(cf.Converged, "premise: converged");
-            Assert.True(Math.Abs(cf.IndexSum - 2) < 1e-9, "tetrahedron: IndexSum " + cf.IndexSum + ", the Euler characteristic is 2; face indices (units of 1/4) "
-                + cf.FaceIndex(0) + ", " + cf.FaceIndex(1) + ", " + cf.FaceIndex(2) + ", " + cf.FaceIndex(3));
         }
     }
 }

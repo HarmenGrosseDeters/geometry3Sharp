@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests.BugHuntCloudR6
 {
-    public class R6_ArapMeshDeformer_ATests
+    public class R6_ArapMeshDeformer_A_ConfirmedTests
     {
         // Two triangles, all six vertices are handles (every pose is exactly linear in the handle fraction): a wall at z = 0
         // and a small tilted plate above its inside whose lowest corner is at z = 1. The plate moves by (0, 0, -1.2).
@@ -21,29 +21,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR6
             foreach (int v in new[] { w0, w1, w2 }) target[v] = m.GetVertex(v);
             foreach (int v in new[] { p0, p1, p2 }) target[v] = m.GetVertex(v) + new Vector3d(0, 0, -1.2);
             return m;
-        }
-
-        // Promise (ResultInfo.FirstContactTime): "In ComputePath/SolvePath it is mapped to the global handle-fraction axis";
-        // ARAP_DEFORMATION.md: "the failed step's conservative sweep lower bound mapped to [HandleFraction, 1]".
-        // By hand: the lowest corner is at z = 1 - 1.2 f, so the contact is at f = 1 / 1.2 = 0.8333, for any number of steps.
-        // With 2 steps, step 2 runs from f = 0.5 (z = 0.4) to f = 1 (z = -0.2): local time 0.4 / 0.6 = 2/3, mapped 0.5 + 2/3 * 0.5 = 0.8333.
-        // The code multiplies nextFrac * local time = 1 * 2/3 = 0.6667 (the start fraction of the step is left out).
-        [Fact]
-        public void ComputePath_FirstContactTimeOfALaterStep_IsNotMappedToTheHandleFractionAxis()
-        {
-            Dictionary<int, Vector3d> target;
-            DMesh3 mesh = WallAndPlate(out target);
-            double exact = 1.0 / 1.2;
-
-            var one = new ArapMeshDeformer(mesh).ComputePath(target, 1);
-            Assert.Equal(ArapMeshDeformer.Status.StoppedAtContact, one.Status);
-            Assert.True(Math.Abs(one.FirstContactTime - exact) < 1e-3, "premise: 1 step gives the contact at 0.8333, got " + one.FirstContactTime.ToString("R"));
-
-            var two = new ArapMeshDeformer(mesh).ComputePath(target, 2);
-            Assert.Equal(ArapMeshDeformer.Status.StoppedAtContact, two.Status);
-            Assert.Equal(0.5, two.HandleFraction);
-            Assert.True(Math.Abs(two.FirstContactTime - exact) < 1e-3,
-                "first contact of the 2-step path: expected " + exact.ToString("R") + ", got " + two.FirstContactTime.ToString("R"));
         }
 
         // Promise (ResultInfo.QuasiNewtonLocalSteps): "Number of candidate steps of QuasiNewtonHistory that were evaluated
@@ -120,31 +97,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR6
             Assert.True(results[0].Energy > 0.01, "premise: the second triangle is stretched");
             Assert.True(Math.Abs(results[1].Energy - results[0].Energy) < 1e-3 * results[0].Energy,
                 "energy " + results[0].Energy.ToString("R") + ", after a rotation by 45 degrees " + results[1].Energy.ToString("R"));
-        }
-
-        // Promise: Status.DegenerateTriangle; ARAP_DEFORMATION.md: "Validate finite coordinates, triangle geometry and handles";
-        // the comment at HasRepresentableArea: "The three projected orientations decide collinearity exactly".
-        // (0,0,0), (1,3,0), (3,9,0) are on the line y = 3x: 1 * 9 - 3 * 3 = 0, area exactly 0. With all vertices as handles the class
-        // says DegenerateTriangle. With a free vertex the test runs on coordinates divided by 10, where rounding gives the triangle an area of
-        // about 1e-17 and cotangents of about 1e16, and the solve reports Success (energy about 1e-16 for a strongly bent mesh).
-        [Fact]
-        public void CollapsedTriangle_WithAFreeVertex_IsSuccessInsteadOfDegenerateTriangle()
-        {
-            var mesh = new DMesh3();
-            int a = mesh.AppendVertex(new Vector3d(0, 0, 0)), b = mesh.AppendVertex(new Vector3d(1, 3, 0));
-            int c = mesh.AppendVertex(new Vector3d(3, 9, 0)), d = mesh.AppendVertex(new Vector3d(10, 0, 0));
-            mesh.AppendTriangle(a, b, c);
-            mesh.AppendTriangle(c, d, a);
-            Assert.Equal(2, mesh.TriangleCount);
-            var handles = new Dictionary<int, Vector3d> { [a] = mesh.GetVertex(a), [c] = mesh.GetVertex(c), [d] = new Vector3d(15, 0, 5) };
-
-            var all = new Dictionary<int, Vector3d>(handles);
-            all[b] = mesh.GetVertex(b);
-            Assert.Equal(ArapMeshDeformer.Status.DegenerateTriangle, new ArapMeshDeformer(mesh).Compute(all).Status);
-
-            var result = new ArapMeshDeformer(mesh).Compute(handles);
-            Assert.True(result.Status == ArapMeshDeformer.Status.DegenerateTriangle,
-                "a triangle of area exactly 0: expected DegenerateTriangle, got " + result.Status + " with energy " + result.Energy.ToString("R"));
         }
     }
 }

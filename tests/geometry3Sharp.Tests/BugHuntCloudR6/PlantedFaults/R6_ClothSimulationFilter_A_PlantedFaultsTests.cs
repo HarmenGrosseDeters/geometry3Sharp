@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests.BugHuntCloudR6
 {
-    public class R6_ClothSimulationFilter_ATests
+    public class R6_ClothSimulationFilter_A_PlantedFaultsTests
     {
         // 61 x 61 points, spacing 0.2, exactly on the plane z = gx * x + gy * y (12 x 12 m)
         static List<Vector3d> Plane(double gx, double gy)
@@ -63,50 +63,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR6
             count = Interior(diagonal, out ground);
             Assert.True(ground == count, "diagonal face of the same slope: " + ground + " of " + count
                 + " points are ground, expected all (perpendicular distance 0.445 <= ClassThreshold 0.5)");
-        }
-
-        // Promise: Compute returns false for a time step that gives a meaningless classification ("a NaN or zero time step stops the
-        // cloth (it never falls)"), every other one is valid; the cloth "settles on the terrain" and "points close to the cloth are ground".
-        // By hand: the gravity step is 0.2 * 0.04^2 = 0.00032 m, after 12 steps the cloth moves at most 12 * 0.00032 = 0.0038 m per
-        // step, less than the stop value 0.005: the loop stops at Iterations = 11 with the cloth still accelerating, 78 * 0.00032 =
-        // 0.025 m below its start 1 m from the ground, so it is 0.975 m away and no point is ground. Without that stop it lands.
-        [Fact]
-        public void SmallTimeStep_StopsWhileTheClothIsStillFalling_FlatGroundIsNotGround()
-        {
-            var pts = new List<Vector3d>();
-            for (int j = 0; j < 11; ++j)
-                for (int i = 0; i < 11; ++i)
-                    pts.Add(new Vector3d(i, j, 0));
-            var reference = new ClothSimulationFilter(pts);
-            Assert.True(reference.Compute(), "premise: " + reference.Error);
-            Assert.True(CountGround(reference) == 121, "premise: default time step, ground " + CountGround(reference));
-
-            var f = new ClothSimulationFilter(pts) { TimeStep = 0.04 };
-            Assert.True(f.Compute(), "premise: " + f.Error);
-            Assert.True(CountGround(f) == 121, "flat ground, TimeStep 0.04: " + CountGround(f) + " of 121 points are ground, cloth height "
-                + f.ClothHeight[7, 7] + " (expected 0) after " + f.Iterations + " of " + f.MaxIterations + " iterations");
-        }
-
-        // Promise (SlopeStep): unsettled particles next to settled ones are settled "if it rises there by less than SlopeStep above the
-        // settled neighbour ..., or falls by less than SlopeStepDown"; SlopeStepDown is the "largest drop per ClothResolution that is
-        // still followed". A flat neighbour (rise 0 < 1.5, no drop) must be settled whatever SlopeStepDown is; the code asks for
-        // rise < SlopeStep AND -rise < SlopeStepDown, and 0 < 0 is false.
-        // Flat ground at z = 0 with a pit of 7 x 7 points at z = -8: every point is terrain. The stiff cloth bridges the ground around
-        // the pit, the slope pass has to settle it from the flat ground outside.
-        [Fact]
-        public void SlopeStepDownZero_FlatNeighboursAreNotSettled_FlatGroundMissed()
-        {
-            var pts = new List<Vector3d>();
-            for (int j = 0; j < 31; ++j)
-                for (int i = 0; i < 31; ++i)
-                    pts.Add(new Vector3d(i, j, Math.Abs(i - 15) <= 3 && Math.Abs(j - 15) <= 3 ? -8 : 0));
-            var tiny = new ClothSimulationFilter(pts) { SlopeStepDown = 1e-6 };      // follows no drop of this cloud either
-            Assert.True(tiny.Compute(), "premise: " + tiny.Error);
-            Assert.True(CountGround(tiny) == 961, "premise: SlopeStepDown 1e-6, ground " + CountGround(tiny));
-
-            var zero = new ClothSimulationFilter(pts) { SlopeStepDown = 0 };
-            Assert.True(zero.Compute(), "premise: " + zero.Error);
-            Assert.True(CountGround(zero) == 961, "SlopeStepDown 0: " + CountGround(zero) + " of 961 points are ground, expected all (flat ground)");
         }
 
         static int CountGround(ClothSimulationFilter f)

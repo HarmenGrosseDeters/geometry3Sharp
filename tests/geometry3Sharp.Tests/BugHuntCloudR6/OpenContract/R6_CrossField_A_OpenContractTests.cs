@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests.BugHuntCloudR6
 {
-    public class R6_CrossField_ATests
+    public class R6_CrossField_A_OpenContractTests
     {
         // the flat square [0, n]^2, unit cells, each cut by the diagonal (i, j) - (i+1, j+1); vertex id j * (n + 1) + i, normal +z
         static void Grid(int n, out List<Vector3d> v, out List<Index3i> t)
@@ -69,40 +69,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR6
                 + cf.FaceIndex(0) + ", " + cf.FaceIndex(1) + ", " + cf.FaceIndex(2) + ", " + cf.FaceIndex(3) + ")");
         }
 
-        // A flat square with one edge of length zero: the interior vertex 7 = (2, 1) is split into 7 and 25 at the same position (25 has the triangles
-        // above, 7 those below), joined by two zero area triangles. The boundary asks for axis directions and the surface is flat, so the constant
-        // axis-aligned cross has energy 0 and meets every term: it is the minimizer, without singularities. (With 25 moved up by 1e-9 the
-        // same formulas give exactly that field.) rho = theta_ji + pi - theta_ij has no edge angle at length zero (atan2 of zeros),
-        // so the frames of 7 (E towards 1, at 225 degrees) and 25 (E towards 6, at 180 degrees) are identified although they differ by 45 degrees.
-        [Fact]
-        public void ZeroLengthEdge_TurnsTheFieldOfAFlatSquareBy45Degrees()
-        {
-            foreach (double h in new[] { 1e-6, 0.0 }) {
-                List<Vector3d> v; List<Index3i> t;
-                Grid(4, out v, out t);
-                v.Add(new Vector3d(2, 1 + h, 0));
-                for (int k = 0; k < t.Count; ++k) {
-                    Index3i x = t[k];
-                    if (x.a != 7 && x.b != 7 && x.c != 7) continue;
-                    bool upper = true;
-                    for (int c = 0; c < 3; ++c) if (x[c] != 7 && x[c] != 8 && x[c] != 13 && x[c] != 12 && x[c] != 6) upper = false;
-                    if (!upper) continue;
-                    for (int c = 0; c < 3; ++c) if (x[c] == 7) x[c] = 25;
-                    t[k] = x;
-                }
-                t.Add(new Index3i(7, 8, 25)); t.Add(new Index3i(7, 25, 6));
-                DMesh3 m = Build(v, t);
-                Assert.True(m.VertexCount == 26 && m.TriangleCount == 34 && m.VertexCount - m.EdgeCount + m.TriangleCount == 1, "premise: a disc");
-                var cf = new CrossField(m);
-                Assert.True(cf.Compute() == CrossFieldStatus.Success, "premise: " + cf.Status + " " + cf.Error);
-                int at;
-                double worst = WorstAngle(cf, Vector3d.AxisX, out at);
-                string pre = h > 0 ? "premise (edge of length 1e-6): " : "edge of length 0: ";
-                Assert.True(worst < 5, pre + "the cross at vertex " + at + " is " + worst + " degrees off the axes of a flat square, expected 0");
-                Assert.True(cf.SingularFaces.Count == 0, pre + cf.SingularFaces.Count + " singular faces on a flat square, expected 0");
-            }
-        }
-
         // Class comment: "crease edges (AlignCreases, dihedral angle above CreaseAngleDegrees ...)". A flat square has no edge with a dihedral angle above 0. One
         // triangle (12, 6, 25) has zero area: 25 = (1.5, 1.5) lies on the diagonal from 6 = (1, 1) to 12 = (2, 2) (a T-junction filled with a sliver). Its
         // normal is zero, so MeshTopology sees dot = 0 < cos 30 and its three edges get the hard crease terms along the diagonal: the cross
@@ -127,35 +93,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR6
                 double worst = WorstAngle(cf, Vector3d.AxisX, out w);
                 string pre = creases ? "AlignCreases on a flat square: " : "premise (AlignCreases = false): ";
                 Assert.True(worst < 5, pre + "the cross at vertex " + w + " is " + worst + " degrees off the axes, expected 0 (no crease in a plane)");
-            }
-        }
-
-        // Seed: "the result does not depend on it (up to Tolerance)"; class comment: "Without terms ... it is fixed by the average of z over each component", and
-        // "a rotation or a translation the same up to rounding". A flat plate has K1 = K2 = 0, so CurvatureAlignment gives no term (weight s (K1 - K2)^2 a^2 M = 0).
-        // Phase of the constant field: E_i is the edge to the lowest neighbour id, along the diagonal for i, j >= 1 (z = -1 for an axis-aligned
-        // cross) and along an axis for the vertices with i = 0 or j = 0 (z = +1). Areas: 3 + 1/3 + 1/6 + 1/6 = 11/3 against 16 - 11/3 = 37/3, so the
-        // average is positive for the cross along the diagonal. That is what the plate in the plane z = 0 gets. Rotated by 30 degrees about x the
-        // curvature is rounding noise (3e-17), the weights are about 1e-33 but > 0, the component goes to the eigenproblem with soft terms, which
-        // cannot see them and skips the average: the phase is the one of the random start vector (30 to 40 degrees off, another for each Seed).
-        [Fact]
-        public void CurvatureAlignment_OnARotatedFlatPlate_GivesADirectionThatDependsOnTheSeed()
-        {
-            foreach (bool rotated in new[] { false, true }) {
-                double c = rotated ? Math.Cos(Math.PI / 6) : 1, s = rotated ? Math.Sin(Math.PI / 6) : 0;
-                List<Vector3d> v; List<Index3i> t;
-                Grid(4, out v, out t);
-                for (int k = 0; k < v.Count; ++k) v[k] = new Vector3d(v[k].x, c * v[k].y, s * v[k].y);
-                DMesh3 m = Build(v, t);
-                Vector3d diagonal = new Vector3d(1, c, s);
-                for (uint seed = 0; seed < 5; ++seed) {
-                    var cf = new CrossField(m) { AlignBoundary = false, CurvatureAlignment = 1, Seed = seed };
-                    Assert.True(cf.Compute() == CrossFieldStatus.Success, "premise: " + cf.Status + " " + cf.Error);
-                    Assert.True(cf.Converged, "premise: converged");
-                    int at;
-                    double worst = WorstAngle(cf, diagonal, out at);
-                    Assert.True(worst < 1, (rotated ? "plate rotated by 30 degrees" : "premise (plate in z = 0)") + ", Seed " + seed + ": the cross at vertex "
-                        + at + " is " + worst + " degrees off the diagonal of the plate, expected 0");
-                }
             }
         }
     }

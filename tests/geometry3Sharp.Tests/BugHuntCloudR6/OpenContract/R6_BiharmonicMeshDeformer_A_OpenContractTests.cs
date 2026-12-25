@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests.BugHuntCloudR6
 {
-    public class R6_BiharmonicMeshDeformer_ATests
+    public class R6_BiharmonicMeshDeformer_A_OpenContractTests
     {
         // Twice the area of a triangle with small integer coordinates in the plane z = 0: exact in double.
         static double TwiceArea(DMesh3 mesh, int tid)

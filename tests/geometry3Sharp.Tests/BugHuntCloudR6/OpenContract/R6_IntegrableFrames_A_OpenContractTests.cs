@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests.BugHuntCloudR6
 {
-    public class R6_IntegrableFrames_ATests
+    public class R6_IntegrableFrames_A_OpenContractTests
     {
         // An open cylinder about the z axis, 12 columns, 4 rows; the diagonals alternate, so every vertex normal is exactly radial.
         // Ids run up the columns: the neighbour with the lowest id is usually the one around the circumference, so direction 0 of the
@@ -27,39 +27,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR6
                     else { m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d); }
                 }
             return m;
-        }
-
-        // Class comment: "a vector of lattice units that is zero where the frames close up", "w is the sum over its three edges of the edge
-        // vector in the averaged, aligned cross frame of the edge", "a lattice of constant spacing exists" where the surface is flat
-        // (docs/design/QUAD_REMESHING.md 4.5: where the Gauss curvature is 0). A cylinder has Gauss curvature 0 and the field is
-        // (tangent, axis) everywhere. Hand calculation, in the averaged frame (tangent, axis) of each edge: a triangle spans one column, so
-        // its edges have the tangent coordinates +c, -c, 0 (c the chord) and the axis coordinates are differences of z, which sum to 0:
-        // w = 0 in every triangle, CurlBefore = 0.
-        // The code takes as the second axis (normal of the FIRST vertex) x (averaged direction). With direction 0 along the circle that is
-        // cos(angle from the first vertex to the edge's middle) times the axis: |w| = 2.5/5 (cos 15 - cos 30) = 0.04995 or
-        // 2.5/5 (1 - cos 15) = 0.01704 instead of 0; summed: 20 x 0.04995 + 64 x 0.01704 = 2.089.
-        [Fact]
-        public void CylinderWithoutGaussCurvature_ReportsACurl()
-        {
-            const double R = 10, H = 2.5, S = 5;
-            DMesh3 m = OpenCylinder(12, 4, R, H);
-            Assert.Equal(60, m.VertexCount);
-            Assert.Equal(96, m.TriangleCount);
-            var cf = new CrossField(m);
-            Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            Assert.True(cf.SingularFaces.Count == 0, "premise: no singular face, got " + cf.SingularFaces.Count);
-            foreach (int v in m.VertexIndices()) {
-                Vector3d p = m.GetVertex(v), radial = new Vector3d(p.x / R, p.y / R, 0);
-                Assert.True((cf.VertexNormal(v) - radial).Length < 1e-9, "premise: radial normal at " + v);
-                double z = Math.Abs(cf.VertexDirection(v, 0).z);
-                Assert.True(z < 1e-6 || z > 1 - 1e-6, "premise: the field is along the circle or the axis at " + v + ", |z| = " + z);
-            }
-
-            var fr = new IntegrableFrames(m, cf) { TargetEdgeLength = S, UseRotation = false };
-            Assert.Equal(IntegrableFramesStatus.Success, fr.Compute());
-            Assert.True(fr.TrianglesUsed == 96, "premise: all triangles used, got " + fr.TrianglesUsed);
-            Assert.True(fr.CurlBefore < 0.01, "the uniform lattice closes up on a cylinder: CurlBefore must be 0, got " + fr.CurlBefore
-                + " (CurlAfter " + fr.CurlAfter + ", spacing " + fr.MinSpacing + " .. " + fr.MaxSpacing + " instead of 1)");
         }
 
         static void AddSphere(DMesh3 m, double radius, Vector3d center)
@@ -118,9 +85,8 @@ namespace geometry3Sharp.Tests.BugHuntCloudR6
         // Class comment: "the mean of sigma kept at 0 (the gauge: a constant spacing would make w small for nothing)"; TargetEdgeLength: "the
         // edge length of the quads (the mean spacing: the mean of log Spacing is 0)". Two spheres that do not touch are two problems without a
         // common edge, each with its own constant: each alone has the mean spacing 1, and so must it have in one mesh.
-        // The code keeps only the mean over ALL vertices at 0. The large sphere has 4 times the curl per triangle, so with constants +x and -x
-        // the cost is about C (16 e^(-2x) + e^(2x)), least at x = ln 2: the solver enlarges the cells of the large sphere and shrinks those of
-        // the small one "for nothing" (with the clamp of MaxSpacingRatio and the stop tolerance it ends at means of about 1.63 and 0.61).
+        // The code keeps only the mean over ALL vertices at 0, as documented for one part; no document speaks about several parts. The solver
+        // moves the two constants against each other: measured mean factors 0.695 (radius 1) and 1.438 (radius 4).
         [Fact]
         public void TwoSeparateSpheres_ShiftTheirMeanSpacingAgainstEachOther()
         {

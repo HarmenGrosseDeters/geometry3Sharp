@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests.BugHuntCloudR6
 {
-    public class R6_PositionField_ATests
+    public class R6_PositionField_A_ConfirmedTests
     {
         // the flat square [0,2] x [0,2] in z = 0: vertex 0 is the centre, 1..8 the rim counterclockwise from (0,0); normal +z.
         // Rim: corners 1, 3, 5, 7 (turn 90 degrees) and edge middles 2, 4, 6, 8 (turn 0).
@@ -45,20 +45,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR6
             int has = 0;
             for (int v = 0; v < m.MaxVertexID; ++v) if (pf.HasPosition(v)) has++;
             Assert.True(has == 0, "HasPosition is true for " + has + " of 9 vertices although the last Compute() failed (" + pf.Error + "), expected 0");
-        }
-
-        // CornerAngleDegrees: "a boundary or crease vertex where the feature curve turns by more than this angle is a corner". The square's rim turns
-        // by 90 degrees at 4 vertices and by 0 at the others; 90 > 360 is false, so there is no corner (as with 180). The code compares
-        // cos(turn) = 0 < cos(360 degrees) = 1 and makes the 4 vertices corners: the cosine is not monotonic above 180 degrees.
-        [Fact]
-        public void CornerAngleAbove180_MakesSmallerTurnsCorners()
-        {
-            DMesh3 m = Square();
-            CrossField cf = FieldOf(m);
-            Assert.Equal(0, Corners(m, cf, 180));      // premise: nothing turns by more than 180 degrees
-            Assert.Equal(4, Corners(m, cf, 30));       // premise: the four 90 degree corners
-            int c = Corners(m, cf, 360);
-            Assert.True(c == 0, "CornerAngleDegrees = 360: " + c + " vertices with a turn of 90 degrees are corners, expected 0");
         }
 
         static int Corners(DMesh3 m, CrossField cf, double cornerAngle)

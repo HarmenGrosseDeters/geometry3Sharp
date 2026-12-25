@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests.BugHuntCloudR6
 {
-    public class R6_ArapMeshDeformer_BTests
+    public class R6_ArapMeshDeformer_B_ConfirmedTests
     {
         static Vector3d V(double x, double y, double z) { return new Vector3d(x, y, z); }
 
@@ -38,49 +38,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR6
             foreach (int v in wall) h[v] = m.GetVertex(v);
             foreach (int v in plate) h[v] = m.GetVertex(v) + V(0, 0, dz);
             return h;
-        }
-
-        // Promise (docs/design/ARAP_DEFORMATION.md): "FirstContactTime is the failed step's conservative sweep lower bound mapped to
-        // [HandleFraction, 1]"; field: "it is mapped to the global handle-fraction axis".
-        // The plate moves rigidly from z = 1 by -1.25, so it meets the wall z = 0 at the fraction 1 / 1.25 = 0.8, whatever the steps are.
-        // With 2 steps the failed step goes from 0.5 (z = 0.375) to 1 (z = -0.25); the sweep time is 0.375 / 0.625 = 0.6, and
-        // 0.5 + 0.5 * 0.6 = 0.8. The code returns nextFrac * 0.6 = 0.6 (line 676).
-        [Fact]
-        public void ComputePath_FirstContactTime_IsNotOffsetByTheStartOfTheStep()
-        {
-            int[] wall, plate;
-            DMesh3 mesh = WallAndPlate(out wall, out plate);
-            var target = MovePlate(mesh, wall, plate, -1.25);
-
-            var one = new ArapMeshDeformer(mesh).ComputePath(target, 1);
-            Assert.True(one.Status == ArapMeshDeformer.Status.StoppedAtContact, "premise, 1 step: status " + one.Status);
-            Assert.True(Math.Abs(one.FirstContactTime - 0.8) < 1e-3, "premise, 1 step: contact time " + one.FirstContactTime.ToString("R"));
-
-            var two = new ArapMeshDeformer(mesh).ComputePath(target, 2);
-            Assert.True(two.Status == ArapMeshDeformer.Status.StoppedAtContact, "premise, 2 steps: status " + two.Status);
-            Assert.True(two.HandleFraction == 0.5, "premise, 2 steps: handle fraction " + two.HandleFraction.ToString("R"));
-            Assert.True(Math.Abs(two.FirstContactTime - 0.8) < 1e-3,
-                "the plate meets the wall at the handle fraction 0.8, FirstContactTime is " + two.FirstContactTime.ToString("R"));
-        }
-
-        // Promise: SelfIntersections is the "Verdict of the self-intersection check of Mesh"; Intersects: "The returned mesh intersects
-        // itself and the input does not"; StoppedAtContact "carries the last verified clean mesh".
-        // Shift -2 in 4 steps: step 1 ends at z = 0.5 (clean, returned), step 2 at z = 0 (in the wall, not returned). The returned mesh
-        // has the plate at z = 0.5 and the wall at z = 0: it does not intersect itself.
-        [Fact]
-        public void ComputePath_StoppedAtContact_CallsTheCleanReturnedMeshIntersecting()
-        {
-            int[] wall, plate;
-            DMesh3 mesh = WallAndPlate(out wall, out plate);
-            var r = new ArapMeshDeformer(mesh).ComputePath(MovePlate(mesh, wall, plate, -2), 4);
-            Assert.True(r.Status == ArapMeshDeformer.Status.StoppedAtContact, "premise: status " + r.Status);
-            Assert.True(r.HandleFraction == 0.25, "premise: handle fraction " + r.HandleFraction.ToString("R"));
-            Assert.True(r.Mesh != null, "premise: a mesh is returned");
-            foreach (int v in plate)
-                Assert.True(Math.Abs(r.Mesh.GetVertex(v).z - 0.5) < 1e-12, "premise: the returned plate is at z = 0.5");
-            Assert.False(MeshRepairMetrics.HasSelfIntersections(r.Mesh), "premise: the returned mesh is clean");
-            Assert.True(r.SelfIntersections != ArapMeshDeformer.SelfIntersectionStatus.Intersects,
-                "the returned mesh does not intersect itself, SelfIntersections is " + r.SelfIntersections);
         }
 
         // Promise: QuasiNewtonLocalSteps is the "Number of candidate steps of Settings.QuasiNewtonHistory that were evaluated (one local

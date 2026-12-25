@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests.BugHuntCloudR6
 {
-    public class R6_LaplacianMeshDeformer_BTests
+    public class R6_LaplacianMeshDeformer_B_OpenContractTests
     {
         // 2 x 2 quads of side 1 in the plane z = 0, all with the diagonal (i,j)-(i+1,j+1). Vertex 4 is the only interior
         // vertex; its neighbours are 0, 1, 3, 5, 7, 8 with 3, 4, 4, 4, 4, 3 edges

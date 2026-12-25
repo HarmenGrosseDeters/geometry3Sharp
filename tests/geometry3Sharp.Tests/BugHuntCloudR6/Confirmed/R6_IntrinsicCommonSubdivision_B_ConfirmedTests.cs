@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests.BugHuntCloudR6
 {
-    public class R6_IntrinsicCommonSubdivision_BTests
+    public class R6_IntrinsicCommonSubdivision_B_ConfirmedTests
     {
         // Promise: IntrinsicCommonSubdivision.ToMesh "the subdivision as a triangle mesh (each face fanned from its first corner)",
         // and the class comment "The face areas sum to the input triangle areas".

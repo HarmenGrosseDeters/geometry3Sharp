@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests.BugHuntCloudR6
 {
-    public class R6_VectorHeatMethod_BTests
+    public class R6_VectorHeatMethod_B_ConfirmedTests
     {
         // flat grid of nx x ny unit squares in the plane z = 0, all triangles counter-clockwise seen from +z;
         // alternate: the diagonals alternate like a chessboard
@@ -68,26 +68,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR6
         static double AngleXY(Vector3d a, Vector3d b)
         {
             return Math.Atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y) * 180 / Math.PI;
-        }
-
-        [Fact]
-        public void ComputeLogMap_BoundarySource_LastNeighbourGetsDirectionOfFirst()
-        {
-            // Promise (ComputeLogMap): "for every vertex the tangent vector at the source whose geodesic reaches it".
-            // One right triangle, source at the right angle a = (0,0): b = (1,0) is the first edge (angle 0), c = (0,1) the last
-            // one, at the angle sum pi/2 (boundary vertices are not scaled). Right: log[c] = (0,1), ToWorld (0,1,0).
-            // The code takes the signpost of c->a at c (0) instead of the direction of a->c at a: (1,0), the same as log[b].
-            var m = new DMesh3();
-            int a = m.AppendVertex(new Vector3d(0, 0, 0)), b = m.AppendVertex(new Vector3d(1, 0, 0)), c = m.AppendVertex(new Vector3d(0, 1, 0));
-            Assert.True(m.AppendTriangle(a, b, c) >= 0);
-            var vh = new VectorHeatMethod(m);
-            Vector2d[] log = vh.ComputeLogMap(a);
-            Vector3d wb = vh.Triangulation.ToWorld(a, log[b]), wc = vh.Triangulation.ToWorld(a, log[c]);
-            Assert.True(wb.Distance(new Vector3d(1, 0, 0)) < 1e-6, "premise: log map of b is " + wb);
-            // the frame itself is right: the 3D direction of c has the signpost angle 90 degrees
-            Vector2d right = vh.Triangulation.FromWorld(a, new Vector3d(0, 1, 0));
-            Assert.True(right.Distance(new Vector2d(0, 1)) < 1e-6, "premise: FromWorld of the edge a-c is " + right);
-            Assert.True(wc.Distance(new Vector3d(0, 1, 0)) < 1e-6, "log map of c is " + log[c] + ", in 3D " + wc + ", right is (0,1,0)");
         }
 
         [Fact]

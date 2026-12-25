@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests.BugHuntCloudR6
 {
-    public class R6_PositionField_BTests
+    public class R6_PositionField_B_ConfirmedTests
     {
         // flat 4 x 4 grid of unit squares in z = 0, normal +z, vertex (i, j) has the id 5 j + i; the diagonals run from (i+1, j) to (i, j+1),
         // so the neighbour of a vertex of the top row with the lowest id is the one straight below it
