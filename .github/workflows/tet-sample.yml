@@ -56,7 +56,7 @@ jobs:
           G_FULL_REASON: ${{ inputs.full_reason }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
           G_MODELS: ${{ inputs.mode == 'full' && '96' || inputs.mode == 'known' && '21' || '6' }}
-          G_VARIANTS: envelope,tolerance,default
+          G_VARIANTS: envelope,finished,tolerance,default
           G_SEC_PER_CASE: '70'
           G_SHARDS: ${{ inputs.shards }}
           GH_TOKEN: ${{ github.token }}

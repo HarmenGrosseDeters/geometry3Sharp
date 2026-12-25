@@ -119,7 +119,7 @@ namespace TetEnvelopeMesher
             return most;
         }
 
-        /// <summary> arm: envelope, default, tolerance (SurfaceTolerance 0.001), or a file of doubles and ints written from another program's result </summary>
+        /// <summary> arm: envelope, default, tolerance (SurfaceTolerance 0.001), finished (the same with FinishSurfaceTolerance), or a file of doubles and ints written from another program's result </summary>
         public static TetMesh3 Run(string arm, DMesh3 mesh, out string note)
         {
             note = "";
@@ -127,8 +127,8 @@ namespace TetEnvelopeMesher
                 var steps = new List<string>(); var m = new EnvelopeMesher { Log = l => { if (l.StartsWith("  ") && !l.StartsWith("   ") || l.Contains(" s  ")) steps.Add(l.Trim()); } }; TetMesh3 r = m.Compute(mesh);
                 note = $"tolerance {m.UsedTolerance}, rounds {m.Rounds}, never inserted {m.NeverInserted}, bits {Program.Hash(r)} | steps: {string.Join("; ", steps)}"; if (m.Refused != null) note = $"refused: {m.Refused} | {note}"; return m.Refused == null ? r : null;
             }
-            if (arm == "default" || arm == "tolerance") {
-                var t = new MeshTetrahedralization(mesh) { FillEnclosedCavities = false, SurfaceTolerance = arm == "tolerance" ? 0.001 : 0 }; bool ok = t.Compute();
+            if (arm == "default" || arm == "tolerance" || arm == "finished") {
+                var t = new MeshTetrahedralization(mesh) { FillEnclosedCavities = false, SurfaceTolerance = arm == "default" ? 0 : 0.001, FinishSurfaceTolerance = arm == "finished" }; bool ok = t.Compute();
                 note = ok ? "" : $"refused: {t.Status} {t.Error}"; return ok ? t.Result : null;
             }
             var res = new TetMesh3(); using var f = new BinaryReader(File.OpenRead(arm)); int nv = f.ReadInt32(), nt = f.ReadInt32();

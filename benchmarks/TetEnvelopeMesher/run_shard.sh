@@ -19,7 +19,7 @@ for id in $IDS; do
   i=$k; k=$((k + 1)); [ "$id" != 218730 ] && [ $((i % SHARDS)) -ne "$SHARD" ] && continue
   [ "$id" = 218730 ] && [ "$SHARD" != 0 ] && continue
   f="$DIR/$id.stl"; curl -fsSL --retry 4 -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" || { echo "$id | - | MISSING" | tee -a "$OUT"; continue; }
-  for arm in envelope tolerance default; do
+  for arm in envelope finished tolerance default; do
     timeout 900 dotnet "$DLL" judge $arm "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}
     [ "$rc" -eq 0 ] || echo "$id | $arm | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | tee -a "$OUT"
   done
