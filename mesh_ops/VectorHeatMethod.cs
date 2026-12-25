@@ -22,17 +22,19 @@ namespace gs
     /// interior vertices);
     /// Triangulation.ToWorld / FromWorld convert to and from 3D vectors. Results are arrays indexed by
     /// mesh vertex id, NaN for vertices without a source in their connected component (and for vertices
-    /// without triangles).
+    /// without triangles, and for a transported vector where the vectors of several sources cancel exactly).
     ///
     /// The log map is a robust replacement for MeshLocalParam's discrete exponential map, which
     /// accumulates error along Dijkstra paths. Its length is the heat method distance r on the intrinsic
-    /// triangulation. Its direction: by the Gauss lemma the gradient of r^2 / 2 at a vertex is the log map
+    /// triangulation (for neighbours of the source the length of their edge). Its direction: by the Gauss lemma the gradient of r^2 / 2 at a vertex is the log map
     /// vector parallel transported along the geodesic, so measured against the transported reference
     /// vector of the source (vector heat) it gives the angle at the source. (Diffusing outward vectors
     /// from the one-ring of the source instead is biased by the shape of the one-ring, by some 20 degrees
     /// on a mesh whose vertices have six neighbours, independently of the resolution.) r^2 is smooth at
     /// the source, so the direction is well defined up to the cut locus. Like the heat method distance,
-    /// it is less accurate within a few edge lengths of boundary corners. At a boundary source whose angle sum
+    /// it is less accurate within a few edge lengths of boundary corners, and from a source on the boundary: there the heat
+    /// may not leave through the boundary (Neumann heat only, MeshGeodesicDistance takes the mean of both kinds), and directions
+    /// near that boundary are up to about 25 degrees off, at every resolution. At a boundary source whose angle sum
     /// exceeds 2 pi (a ruffled boundary) log map angles beyond 2 pi are exact as signposts, but a tangent
     /// vector only determines its angle modulo 2 pi, so ToWorld maps them into the first corners.
     ///
@@ -311,7 +313,7 @@ namespace gs
         {
             while (true) {
                 double[] b = new double[N];
-                foreach (int s in src) b[s] = 1;
+                foreach (int s in src) b[s] += 1;        // a source given twice counts twice here too: the average
                 double[] phi = new double[N];
                 ops.Scalar.Solve(b, phi);
                 bool underflow = false;
@@ -328,6 +330,17 @@ namespace gs
             bool[] has = new bool[componentCount];
             foreach (int s in src) has[component[s]] = true;
             return has;
+        }
+
+        // length of (x, y); the squares of a heat below about 1e-150, far from the source, would underflow
+        static double length(double x, double y)
+        {
+            double l = Math.Sqrt(x * x + y * y);
+            if (l > 1e-140) return l;
+            double m = Math.Max(Math.Abs(x), Math.Abs(y));
+            if (!(m > 0)) return 0;
+            x /= m; y /= m;
+            return m * Math.Sqrt(x * x + y * y);
         }
 
         T[] per_vertex<T>(Func<int, T> value, T invalid, bool[] hasSource)
@@ -367,18 +380,28 @@ namespace gs
         /// <summary>
         /// Parallel transport of tangent vectors at source vertices to every vertex, along the shortest
         /// geodesic to the nearest source. Result in each vertex' tangent coordinates (see class comment).
+        /// The zero vector goes to the zero vector.
         /// </summary>
         public Vector2d[] TransportVectors(IEnumerable<KeyValuePair<int, Vector2d>> sources)
         {
             check();
             var src = new List<int>();
-            double[] b = new double[2 * N], bm = new double[N];
+            var values = new List<Vector2d>();
+            double largest = 0;
             foreach (var kv in sources) {
                 int i = index_of(kv.Key);
                 if (i < 0) continue;
                 src.Add(i);
-                b[2 * i] += kv.Value.x; b[2 * i + 1] += kv.Value.y;
-                bm[i] += kv.Value.Length;
+                values.Add(kv.Value);
+                largest = Math.Max(largest, Math.Max(Math.Abs(kv.Value.x), Math.Abs(kv.Value.y)));
+            }
+            // vectors whose squares would overflow or underflow are transported in units of the largest one
+            double unit = (largest > 1e140 || (largest > 0 && largest < 1e-140)) ? largest : 1;
+            double[] b = new double[2 * N], bm = new double[N];
+            for (int k = 0; k < src.Count; ++k) {
+                Vector2d v = new Vector2d(values[k].x / unit, values[k].y / unit);
+                b[2 * src[k]] += v.x; b[2 * src[k] + 1] += v.y;
+                bm[src[k]] += length(v.x, v.y);
             }
             if (src.Count == 0) throw new ArgumentException("VectorHeatMethod.TransportVectors: no source vertex with triangles");
             bool[] has = source_components(src);
@@ -389,9 +412,10 @@ namespace gs
             ops.Vector.Solve(b, y);
             Vector2d nan = new Vector2d(double.NaN, double.NaN);
             return per_vertex(i => {
-                double l = Math.Sqrt(y[2 * i] * y[2 * i] + y[2 * i + 1] * y[2 * i + 1]);
+                if (u[i] == 0) return Vector2d.Zero;        // only zero vectors at the sources
+                double l = length(y[2 * i], y[2 * i + 1]);
                 if (!(l > 0)) return nan;
-                return (u[i] / phi[i] / l) * new Vector2d(y[2 * i], y[2 * i + 1]);
+                return unit * ((u[i] / phi[i] / l) * new Vector2d(y[2 * i], y[2 * i + 1]));
             }, nan, has);
         }
 
@@ -443,12 +467,14 @@ namespace gs
                 g /= area2;
                 for (int k = 0; k < 3; ++k) {
                     int h = 3 * t + k;
-                    // triangle to vertex: rotate back by the direction of the corner's edge in the layout
-                    // minus its signpost
+                    // triangle to vertex: rotate by the signpost of the corner's edge minus its direction in the layout.
+                    // The signposts stretch the corner's angle by AngleScale: match them at the corner's bisector, not at
+                    // its first edge, which would turn every gradient to the same side
                     Vector2d e = q[(k + 1) % 3] - q[k];
-                    double rot = T.Signpost(h) - CoreMath.Atan2(e.y, e.x);
-                    double cr = CoreMath.Cos(rot), sr = CoreMath.Sin(rot), w = T.CornerAngle(h);
+                    double rot = T.Signpost(h) - CoreMath.Atan2(e.y, e.x), w = T.CornerAngle(h);
                     int i = tv[k];
+                    rot += 0.5 * w * (T.AngleScale(i) - 1);
+                    double cr = CoreMath.Cos(rot), sr = CoreMath.Sin(rot);
                     gx[i] += w * (cr * g.x - sr * g.y);
                     gy[i] += w * (sr * g.x + cr * g.y);
                     gw[i] += w;
@@ -459,7 +485,7 @@ namespace gs
             Vector2d[] log = new Vector2d[N];
             for (int i = 0; i < N; ++i) {
                 if (has[component[i]] == false) continue;
-                double rl = Math.Sqrt(R[2 * i] * R[2 * i] + R[2 * i + 1] * R[2 * i + 1]);
+                double rl = length(R[2 * i], R[2 * i + 1]);
                 Vector2d G = new Vector2d(gx[i], gy[i]);
                 double gl = G.Length;
                 if (!(rl > 0) || !(gl > 0) || i == x) { log[i] = Vector2d.Zero; continue; }
@@ -467,37 +493,85 @@ namespace gs
                 double cx = (G.x * R[2 * i] + G.y * R[2 * i + 1]) / rl, cy = (G.y * R[2 * i] - G.x * R[2 * i + 1]) / rl;
                 log[i] = (r[i] / gl) * new Vector2d(cx, cy);
             }
-            // the neighbours of the source: exactly along their (shortest) edge
+            // the neighbours of the source: exactly along their (shortest) edge, unless the way along the mesh edges is
+            // shorter (an edge of the Delaunay triangulation is a geodesic, but not always a shortest one)
             var shortest = new Dictionary<int, double>();
+            var along = new Dictionary<int, Vector2d>();
+            Action<int, double, double> neighbour = (j, l, a) => {
+                double cur;
+                if (j == x || (shortest.TryGetValue(j, out cur) && !(l < cur))) return;
+                shortest[j] = l;
+                along[j] = new Vector2d(l * CoreMath.Cos(a), l * CoreMath.Sin(a));
+            };
             int h0 = T.VertexHalfedge(x), hh = h0, guard = 0;
             do {
-                int j = T.Head(hh);
-                double l = T.LengthU(hh), cur;
-                if (j != x && (shortest.TryGetValue(j, out cur) == false || l < cur)) {
-                    shortest[j] = l;
-                    double a = T.Signpost(hh);
-                    log[j] = new Vector2d(l * CoreMath.Cos(a), l * CoreMath.Sin(a));
-                }
+                neighbour(T.Head(hh), T.LengthU(hh), T.Signpost(hh));
                 int next = T.NextAroundVertex(hh);
                 if (next < 0) {
                     // boundary source: the last neighbour is reached by the incoming boundary edge
                     int hin = IntrinsicTriangulation.Prev(hh);
-                    int k = T.Tail(hin);
-                    double lk = T.LengthU(hin);
-                    if (k != x && (shortest.TryGetValue(k, out cur) == false || lk < cur)) {
-                        shortest[k] = lk;
-                        double a = T.ReverseSignpost(hin);
-                        log[k] = new Vector2d(lk * CoreMath.Cos(a), lk * CoreMath.Sin(a));
-                    }
+                    neighbour(T.Tail(hin), T.LengthU(hin), T.ReverseSignpost(hin));
                 }
                 hh = next;
             } while (hh >= 0 && hh != h0 && ++guard < T.HalfedgeCount);
+            HashSet<int> detours = longer_than_edge_path(sourceVid, shortest);
+            foreach (var kv in along)
+                if (detours.Contains(kv.Key) == false) log[kv.Key] = kv.Value;
             return per_vertex(i => T.Up(log[i]), nan, has);
         }
 
 
+        // The neighbours (vertex index, length of the intrinsic edge in unit scale) that a path of mesh edges from the source reaches
+        // on a shorter way. A mesh edge itself is a straight segment, so no path is shorter: only flipped edges are checked.
+        HashSet<int> longer_than_edge_path(int sourceVid, Dictionary<int, double> neighbours)
+        {
+            var longer = new HashSet<int>();
+            var check = new Dictionary<int, double>();      // by mesh vertex id
+            double limit = 0;
+            foreach (var kv in neighbours) {
+                if (triangulation.IsInserted(kv.Key)) continue;
+                int vid = triangulation.VertexID(kv.Key);
+                if (Mesh.FindEdge(sourceVid, vid) != DMesh3.InvalidID) continue;
+                double l = triangulation.Up(kv.Value);
+                check[vid] = l;
+                limit = Math.Max(limit, l);
+            }
+            if (check.Count == 0) return longer;
+            // Dijkstra up to the longest of these edges; mollification makes the edge longer than it is
+            double margin = 2 * triangulation.MollificationDelta;
+            var dist = new Dictionary<int, double>() { { sourceVid, 0 } };
+            var done = new HashSet<int>();
+            var queue = new SortedSet<(double d, int vid)>() { (0, sourceVid) };
+            int open = check.Count;
+            while (queue.Count > 0 && open > 0) {
+                var (d, v) = queue.Min;
+                queue.Remove((d, v));
+                done.Add(v);
+                double l;
+                if (check.TryGetValue(v, out l)) {
+                    open--;
+                    if (l > d + margin) longer.Add(triangulation.VertexIndex(v));
+                }
+                foreach (int w in Mesh.VtxVerticesItr(v)) {
+                    if (done.Contains(w)) continue;
+                    double dw = d + Mesh.GetVertex(v).Distance(Mesh.GetVertex(w)), old;
+                    if (!(dw < limit)) continue;
+                    if (dist.TryGetValue(w, out old)) {
+                        if (!(dw < old)) continue;
+                        queue.Remove((old, w));
+                    }
+                    dist[w] = dw;
+                    queue.Add((dw, w));
+                }
+            }
+            return longer;
+        }
+
+
         // heat method distance from vertex index x (Crane et al. 2013) on the triangulation, given the heat
-        // of the source; on meshes with a boundary the mean of the Neumann and Dirichlet heat
+        // of the source; on meshes with a boundary the mean of the Neumann and Dirichlet heat, for a source on the boundary only
+        // the Neumann heat. (With the mean and a free source, as in MeshGeodesicDistance, the directions far from a boundary source
+        // get about twice as good, but those near it worse, #3930.)
         double[] heat_distance(int x, double[] heat, bool[] has)
         {
             IntrinsicTriangulation T = triangulation;

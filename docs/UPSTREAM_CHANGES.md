@@ -633,4 +633,6 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `OBJWriter` and `StandardMeshWriter` via `MeshIOUtil.CheckFinite` (#3926): check separate `WriteMesh.UVs` layers for non-finite coordinates when writing OBJ, refusing with `IOCode.WriterError` before writing.
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
-
+- `VectorHeatMethod.TransportVectors` and `ComputeLogMap` (fork-only; #3930): vertices more than about 435 edge lengths from the source no longer get NaN or the zero vector; the zero vector is transported to the zero vector, not to NaN; vectors longer than 1e140 or shorter than 1e-140 keep their length.
+- `VectorHeatMethod.ExtendScalar` and `TransportVectors` (fork-only; #3930): a source given twice counts as one with the mean value; before, the values were added.
+- `VectorHeatMethod.ComputeLogMap` (fork-only; #3930): the direction at a vertex whose angle sum is not 360 degrees is no longer turned to one side (7 to 15 degrees at the corner of a cube), and a neighbour of the source no longer gets the length of a long way round.
