@@ -40,7 +40,7 @@ namespace g3
         /// After collapsing straight lines, any segment longer than
         /// this distance is explicitly preserved: its two points follow each other in Result (with input points between them
         /// only where the input leaves the segment, see SimplifyDeviationThreshold). This goes before a short result: a loop that is thinner than
-        /// SimplifyDeviationThreshold and has such a segment keeps all the points that collapsing the straight lines left.
+        /// SimplifyDeviationThreshold keeps the ends of all such segments.
         /// </summary>
         public double PreserveStraightSegLen = 2.0f;
 
@@ -97,11 +97,22 @@ namespace g3
             Array.Clear(keep_seg, 0, keep_seg.Length);
 
             // collapse straight lines
+            three_at_fixed_places = false;
             List<Vector2d> linear = collapse_by_deviation_tol(Vertices, keep_seg, StraightLineDeviationThreshold);
+            bool on_a_line = three_at_fixed_places;
 
             find_constrained_segments(linear, keep_seg);
 
-            Result = restore_far_vertices(collapse_by_deviation_tol(linear, keep_seg, SimplifyDeviationThreshold));
+            bool refused;
+            Result = restore_far_vertices(collapse_by_deviation_tol(linear, keep_seg, SimplifyDeviationThreshold), out refused);
+
+            if (refused && on_a_line) {
+                // the three points taken from a loop on a line can be badly placed: try the ones farthest apart
+                linear = add_far_points(new List<int>() { 0 }, Vertices);
+                Array.Clear(keep_seg, 0, keep_seg.Length);
+                find_constrained_segments(linear, keep_seg);
+                Result = restore_far_vertices(collapse_by_deviation_tol(linear, keep_seg, SimplifyDeviationThreshold), out refused);
+            }
         }
 
 
@@ -111,8 +122,10 @@ namespace g3
         // deviation thresholds from the piece of the result that replaces it, vertices of that piece are added back
         // (Douglas-Peucker) until all are within their sum. Other results are unchanged, and so is one where this would
         // add a self-crossing, or where that cannot be checked.
-        List<Vector2d> restore_far_vertices(List<Vector2d> collapsed)
+        // refused is true if vertices are missing that would add a self-crossing.
+        List<Vector2d> restore_far_vertices(List<Vector2d> collapsed, out bool refused)
         {
+            refused = false;
             double tolerance = SimplifyDeviationThreshold + StraightLineDeviationThreshold;
             List<Vector2d> pieces = collapsed;
             // a line that returns to its start can be left as one point, which has no piece: give it its end
@@ -137,6 +150,7 @@ namespace g3
                 if (crossings >= 0 && crossings <= allowed)
                     return restored;
             }
+            refused = true;
             return collapsed;
         }
 
@@ -403,7 +417,7 @@ namespace g3
 
             // two points going back and forth are not a loop (unless the input is no more than that)
             if (IsLoop && distinct_count(result) < 3 && distinct_count(input) >= 3)
-                return handle_tiny_case(result, input, keep_segments, offset_threshold);
+                return add_far_points(result.ConvertAll(v => input.IndexOf(v)), input);
 
             return result;
         }
@@ -420,23 +434,63 @@ namespace g3
 
 
 
+        // the input points at these indices, in their order. While they are fewer than three different points, the one farthest from them (from the
+        // segment between two) is added, so that a loop keeps an area. The input points can be fewer than three themselves.
+        static List<Vector2d> add_far_points(List<int> indices, List<Vector2d> input)
+        {
+            while (true) {
+                Vector2d a = input[indices[0]], b = a;
+                foreach (int i in indices) {
+                    if (input[i] != a)
+                        b = input[i];
+                }
+                List<Vector2d> points = indices.ConvertAll(i => input[i]);
+                int far_i = -1;
+                double far_sqr = -1;
+                if (distinct_count(points) < 3) {
+                    Segment2d seg = new Segment2d(a, b);
+                    for (int i = 0; i < input.Count; ++i) {
+                        double d = (input[i] == a || input[i] == b) ? -1 : (a == b) ? a.DistanceSquared(input[i]) : seg.DistanceSquared(input[i]);
+                        if (d > far_sqr) {
+                            far_sqr = d;
+                            far_i = i;
+                        }
+                    }
+                }
+                if (far_i == -1)
+                    return points;
+                indices.Add(far_i);
+                indices.Sort();
+            }
+        }
+
+
+
+        bool three_at_fixed_places;         // set if handle_tiny_case took its points without looking at them
+
         List<Vector2d> handle_tiny_case(List<Vector2d> result, List<Vector2d> input, bool[] keep_segments, double offset_threshold)
         {
             // not much we can really do here (a copy, because the caller of Simplify() gets this list)
             int N = input.Count;
-            if (N <= 3 || Array.IndexOf(keep_segments, true, 0, N) >= 0)
+            if (N <= 3)
                 return new List<Vector2d>(input);
 
+            // the ends of the constrained segments have to stay
+            List<int> kept = new List<int>();
+            for (int i = 0; i < N; ++i) {
+                if (keep_segments[i] || keep_segments[(i + N - 1) % N])
+                    kept.Add(i);
+            }
+            if (kept.Count > 0)
+                return add_far_points(kept, input);
+
+            three_at_fixed_places = true;
             result.Clear();
             result.Add(input[0]);
             result.Add(input[N/3]);
             result.Add(input[N-N/3]);
-            if (distinct_count(result) < 3 && distinct_count(input) >= 3) {
-                // repeated points: take the first point that differs from the start, and the next one that differs from both
-                int i1 = input.FindIndex(v => v != input[0]);
-                result[1] = input[i1];
-                result[2] = input.Find(v => v != input[0] && v != input[i1]);
-            }
+            if (distinct_count(result) < 3)
+                return add_far_points(new List<int>() { 0 }, input);
             return result;
         }
 

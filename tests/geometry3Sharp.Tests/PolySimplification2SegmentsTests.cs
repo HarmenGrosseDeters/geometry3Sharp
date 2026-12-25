@@ -40,7 +40,7 @@ namespace geometry3Sharp.Tests
         // the last corner makes (0,0) lie 0.026 off the line to (10,0): more than 0.01, less than 0.2
         static readonly Vector2d[] LongFirstSegment = { V(0, 0), V(10, 0), V(10, 8), V(-1.5, 8), V(-1.5, 0.03) };
         // thinner than the deviation of 0.2, with a side of 3
-        static readonly Vector2d[] ThinWithLongSide = { V(0, 0), V(3, 0), V(2.75, 0.1), V(2, 0.15), V(1, 0.15), V(0.25, 0.1) };
+        static readonly Vector2d[] ThinWithLongSide = { V(0, 0), V(3, 0), V(2.75, 0.1), V(2, 0.15), V(1, 0.14), V(0.25, 0.1) };
         // out and back along two long segments: the start is the tip of a spike
         static readonly Vector2d[] OutAndBack = { V(6.83, 0.05), V(5.6, 3.2), V(6.95, 9.36), V(5.6, 3.2) };
 
@@ -69,8 +69,36 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void LongSegmentOfAThinLoop_Stays()
         {
-            List<Vector2d> r = Simplify(ThinWithLongSide, true);
-            Assert.True(HasEdge(r, V(0, 0), V(3, 0), true), Text(r));
+            Assert.Equal(new[] { V(0, 0), V(3, 0), V(2, 0.15) }, Simplify(ThinWithLongSide, true));      // and the point farthest from it
+            List<Vector2d> r = Simplify(new[] { V(0.33, 0.35), V(2.94, 0), V(2.99, 0.03), V(1.3, 0.36) }, true);
+            Assert.True(HasEdge(r, V(0.33, 0.35), V(2.94, 0), true), Text(r));
+        }
+
+        /// <summary>
+        /// A side of 100 and 999 points back within 0.17 of it: three points hold the side and the rest within the deviation, from whichever point the loop
+        /// starts.
+        /// </summary>
+        [Fact]
+        public void ThinLoopWithManyPoints_IsStillShort()
+        {
+            var rnd = new Random(1);
+            var pts = new List<Vector2d>() { V(0, 0), V(100, 0) };
+            for (int i = 1; i < 1000; ++i)
+                pts.Add(V(100 - 0.1 * i, 0.02 + 0.15 * rnd.NextDouble()));
+            foreach (int start in new[] { 0, 1, 2, 500, 1000 }) {
+                List<Vector2d> r = Simplify(pts.Skip(start).Concat(pts.Take(start)).ToArray(), true);
+                Assert.True(HasEdge(r, V(0, 0), V(100, 0), true), "start " + start);
+                Assert.True(r.Count <= 4, "start " + start + ": " + r.Count);
+            }
+        }
+
+        /// <summary> A strip 0.005 high and 6 long that does not cross itself: the end at (0,0), 2.4 from the other points, stays. </summary>
+        [Fact]
+        public void FlatStrip_KeepsItsEnds()
+        {
+            List<Vector2d> r = Simplify(new[] { V(2.42, 0.0007), V(0, 0), V(4.22, -0.0003), V(5.26, -0.0041), V(5.61, -0.0038), V(6, 0) }, true);
+            Assert.Contains(V(0, 0), r);
+            Assert.Contains(r, v => v.x > 5.5);
         }
 
         /// <summary> A thin loop without a long segment is still cut down to three points. </summary>
@@ -108,6 +136,19 @@ namespace geometry3Sharp.Tests
             var pts = new[] { V(0, 0), V(0.1, 0), V(0, 0), V(0.1, 0.1), V(0, 0), V(0, 0.1) };
             List<Vector2d> r = Simplify(pts, true);
             Assert.True(r.Distinct().Count() >= 3, Text(r));
+
+            // the ends of the long segments are two points that come again and again
+            r = Simplify(new[] { V(6.33, 2.26), V(9.59, 7.22), V(2.71, 0.87), V(9.59, 7.22), V(2.71, 0.87), V(9.59, 7.22) }, true);
+            Assert.Contains(V(6.33, 2.26), r);
+        }
+
+        /// <summary> Small spikes out and back at a loop 3 long: every point stays within twice the two deviations of the result. </summary>
+        [Fact]
+        public void LoopWithSpikesAndRepeatedPoints_StaysClose()
+        {
+            var pts = new[] { V(0, 0), V(0, 0), V(0, 0.2), V(0, 0), V(0, 0), V(1, 0), V(3, 0.2), V(2, 0.1), V(1, 0.2), V(3, 0.2), V(1, 0.2) };
+            var r = new Polygon2d(Simplify(pts, true));
+            Assert.All(pts, v => Assert.True(r.DistanceSquared(v) <= 0.42 * 0.42, "(" + v + ") is off " + Text(r.Vertices)));
         }
 
         /// <summary> The start is the tip of a spike of length 0.3, shorter than the deviation allows: it is cut off as before. </summary>
