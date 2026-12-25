@@ -20,7 +20,7 @@ namespace g3
     /// and either all of them are in one region, or exactly two of its edges separate two regions of different
     /// planes (then both edges lie on the line where the planes meet, on opposite sides of the point). The hole
     /// (a star-shaped polygon) is triangulated by kernel ears (spoke flips from the removed point, kernel_ears; ear
-    /// clipping where its precondition does not hold, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9), then edges inside
+    /// clipping where its precondition does not hold, docs/internal/design/PLANAR_SIMPLIFY_REGIONS.md section 9), then edges inside
     /// regions are flipped towards the Delaunay triangulation of the projection (Lawson), for better shaped triangles. The surface covers the same set, so it stays closed
     /// and keeps its exact volume; the remaining vertices keep their exact coordinates.
     ///

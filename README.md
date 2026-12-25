@@ -141,7 +141,7 @@ Sources:
 - 2D [#2743](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2743)
 - winding numbers [WindingAgreementThingi](benchmarks/WindingAgreementThingi/README.md#results)
 
-Exact boolean speed: about 2.6 to 4.1 times the time of Manifold on Thingi10K pairs, depending on the runner CPU (less above 100k triangles); see [the algorithm document](docs/design/BOOLEAN_ALGORITHM.md#12-theoretical-floor-and-current-gap).
+Exact boolean speed: about 2.6 to 4.1 times the time of Manifold on Thingi10K pairs, depending on the runner CPU (less above 100k triangles); see [the algorithm document](docs/algorithms/BOOLEAN_ALGORITHM.md#12-theoretical-floor-and-current-gap).
 
 ### Usable with stated limits
 
@@ -188,14 +188,14 @@ dotnet test tests/geometry3Sharp.Clipper2.Tests             # Clipper2 add-on te
 dotnet pack geometry3Sharp_netstandard.csproj -c Release -o artifacts   # includes the API check against 1.0.324
 ```
 
-Local SDK setup and test tiers: [docs/QA.md](docs/QA.md#5-local-setup). .NET 11 applications use the `net10.0` build.
+Local SDK setup and test tiers: [docs/internal/QA.md](docs/internal/QA.md#5-local-setup). .NET 11 applications use the `net10.0` build.
 
 ---
 
 ## More documentation
 
 - [Documentation hub](docs/README.md), by reader: users, command line, contributors.
-- [Roadmap](docs/ROADMAP.md) and [open topics](docs/OPEN_TOPICS.md): where the project is going.
+- [Roadmap](docs/internal/ROADMAP.md) and [open topics](docs/internal/OPEN_TOPICS.md): where the project is going.
 - [CLAUDE.md](CLAUDE.md) and [AGENTS.md](AGENTS.md): rules for contributors and coding agents.
 
 ---

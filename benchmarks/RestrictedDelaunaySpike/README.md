@@ -1,6 +1,6 @@
 # RestrictedDelaunaySpike
 
-Stage 1a of [docs/design/CERTIFIED_REMESHING.md](../../docs/design/CERTIFIED_REMESHING.md) (section 11): a spike of
+Stage 1a of [docs/internal/design/CERTIFIED_REMESHING.md](../../docs/internal/design/CERTIFIED_REMESHING.md) (section 11): a spike of
 restricted Delaunay refinement (RDR) of a clean closed mesh S, with floating-point surface tests, to measure the stop
 rules of stage 1a before any library code: time per output vertex, the uncertified share at h_min = r_max / 16 on
 smooth inputs, and the crease angle below which the TBP fails without feature protection. Not library code;

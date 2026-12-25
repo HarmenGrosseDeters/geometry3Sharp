@@ -16,7 +16,7 @@ namespace gs
     /// Guarantees and reports (see the design note, section 6):
     ///   - closed and 2-manifold (manifold dual contouring with face vertices, DualContouring), checked: Status Failed otherwise;
     ///   - SelfIntersectionFree (reported, like BandCertified): true if the result has no self-intersections, decided exactly
-    ///     by DualContouring (options A and B of docs/design/DC_INTERSECTION_FREE.md and its exact check of the remaining
+    ///     by DualContouring (options A and B of docs/internal/design/DC_INTERSECTION_FREE.md and its exact check of the remaining
     ///     triangles); false if its repair could not remove every intersection (not seen in the tests and the benchmark), with
     ///     Status still Success. It is also false if a triangle that MeshRobustRepair.NotCleanReason calls degenerate is left (area below
     ///     1e-12 of the squared diagonal of the result's box; the quad splitting avoids them, another grid shift is tried first, #2211), so

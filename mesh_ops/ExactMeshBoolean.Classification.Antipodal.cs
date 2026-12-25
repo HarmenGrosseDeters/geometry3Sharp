@@ -48,7 +48,7 @@ namespace g3
         long hierUsed, hierFallbacks;
 
         /// <summary>
-        /// Lever 1 (docs/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md): the boundary chains of an Antipodal mesh and a
+        /// Lever 1 (docs/internal/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md): the boundary chains of an Antipodal mesh and a
         /// binary tree over each chain. A chain runs head to tail; every segment keeps its a -> b direction, and a vertex
         /// with several outgoing segments starts another chain. A node is a run of consecutive segments of a chain. It
         /// stores, in the units of the segments it was built from (FarPoints.Segments, the mesh's scale):
