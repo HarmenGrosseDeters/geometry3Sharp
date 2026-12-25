@@ -8,6 +8,8 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
+| `Frame3f.RayPlaneIntersection`, `PlaneIntersectionTarget.RayIntersect` | Returned the point where the line meets the plane, also behind the ray | No hit (`Vector3f.Invalid`, `false`) if the plane is behind the ray; an origin exactly on the plane is a hit, one that rounding puts behind it is not |
+| `Frame3f.RayPlaneIntersection`, directions shorter than 1 | A direction of length `1e-7` counted as parallel to every plane | The limit is relative to the length of the direction |
 | `DCurve3BoxTree` queries (`FindClosestRayIntersction`, `SquaredDistance`, `Distance`, `NearestPoint`) | A segment the query only touched or nearly tied (eg radius or `max_dist` 0 at a vertex) was lost by the rounding of the box pruning | The boxes get the rounding error of their terms: every segment within the limit is found, and the nearest is the segments' minimum |
 | `MeshOffset.Compute` (#3113) | The retry at the suggested cell ran on the dense grid where it fits `MaxGridNodes` | It runs on the sparse grid there too: same mesh and status, less time and memory; `UsedSparseGrid` is `true` |
 | `MeshOffset.Compute` (#3201) | A grid within `MaxGridNodes` always ran dense | One of more than 4 million nodes runs on the sparse grid: same mesh, status and certificate, less time and memory; `UsedSparseGrid` is `true` |
@@ -354,6 +356,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 |---|---|---|
 | `Matrix3d.Inverse`, `Matrix3f.Inverse` of a singular matrix | A determinant that is only rounding error gave entries of about `1e17` | Throws where the determinant is only rounding error: of its terms, or of entries that are sums as in `I - n n^T`; a matrix with a large shift or a large column stays invertible |
 | `Matrix3d.Multiply(ref v, ref vOut)`, also `Matrix3f`, with one vector for both | Read values it had already overwritten: a quarter turn of (1, 2, 3) gave (-2, -2, 3) | The product, (-2, 1, 3) |
+| `Frame3f.EpsilonEqual` | Two frames with the same axes were different if one quaternion is the negative of the other, eg after a full turn | Equal |
 | `TriangulatedPolygonGenerator` (#3816, #3780) | Cut the polygon into a rectangle with rounded tests; could throw, or return a wrong area without an error | Triangulates with `ConstrainedDelaunayMesh2`: other triangles, same orientation and UVs; inside the outer ring and in no hole, each ring by itself read by even-odd |
 | `TriangulatedPolygonGenerator`, new refusals and results | A hole in a hole or equal to the outer ring gave a wrong area or threw | Empty mesh where nothing is inside; a ring point lost because its ring comes within 2^-41 of the extent of itself throws |
 | `TriangulatedPolygonGenerator.ComputeResult` | `insertion` held the state of the cut | `insertion` holds the ring loops on the result, their edges and all triangles; loop vertices are the ring vertices |
