@@ -450,7 +450,8 @@ namespace gs
                 fail(CutStatus.Failed, "the size of the mesh is zero or too large for the exact cut");
                 return null;
             }
-            var op = new SolidBooleanPipeline(Mesh, box, ExactMeshBoolean.Operations.Intersection);
+            // (the checks below compare with Mesh as given, so a solid stored with both sides is not read either: #3729)
+            var op = new SolidBooleanPipeline(Mesh, box, ExactMeshBoolean.Operations.Intersection) { DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.Report };
             if (CutGroupID >= 0) {
                 op.PreserveTriangleGroups = true;
                 op.GroupOffsets = new int[] { 0, CutGroupID };

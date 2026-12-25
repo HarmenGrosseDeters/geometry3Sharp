@@ -12,11 +12,14 @@ namespace gs
         public int Index;
         /// <summary> the parts (triangles connected over edges), and those of them that have a small opening (SolidBooleanPipeline.OpenShare up to 0.45) </summary>
         public int Parts, OpenParts;
-        /// <summary> parts inside another one, or shut in between others: the file does not say whether they are solids or the walls of hollow spaces. Read as solids </summary>
+        /// <summary>
+        /// parts inside another one, shut in between others, or in a hollow space of the file: the file does not say whether they are solids or the walls of hollow spaces (a room that is cut out as a block
+        /// and the rest around it has the same triangles as a solid with both sides in the room). Read as solids
+        /// </summary>
         public int NestedParts;
         /// <summary>
         /// a part with an opening consists of walls that meet in edges of more than two triangles, so it is a guess which side of a wall faces out; or a closed space between touching solids has walls
-        /// with both sides, but too few of them to take it for a solid, so it is left empty (also with Parts 0). A result with it is marked where one side is read
+        /// with both sides, but others that speak for a hollow space, so it stays empty as in the input as given (also with Parts 0): it can be a solid. A result with it is marked where one side is read
         /// (SolidBooleanReport.RepairVolumeNotConfirmed)
         /// </summary>
         public bool UnclearSides;
@@ -52,33 +55,28 @@ namespace gs
         /// <summary> what happens to an input with solid parts that are stored with both sides of every triangle </summary>
         public enum DoubledPartsModes
         {
-            /// <summary> the input is used as given. The two sides cancel, so the part is not there for the boolean; Report.DoubledInputs names the input (default) </summary>
+            /// <summary> the input is used as given. The two sides cancel, so the part is not there for the boolean; Report.DoubledInputs names the input. With RepairOnRefusal a repair can still read it as a solid; the result is then marked </summary>
             Report = 0,
             /// <summary> Compute() fails with Status DoubledInput </summary>
             Refuse = 1,
-            /// <summary> the run uses a copy with one side of every such part, the one that faces out of it </summary>
+            /// <summary> the run uses a copy with one side of every such part, the one that faces out of it (default) </summary>
             ReadOneSide = 2
         }
 
         /// <summary>
         /// Files made for renderers that draw front faces only store a surface with both sides: every triangle twice, with the same corners and opposite orientation. The winding
         /// numbers of the two sides add up to 0, so such a solid is empty for a boolean: missing from a Union, and nothing is left of it in an Intersection (#3729).
-        /// Report.DoubledInputs lists these inputs in every mode. With RepairOnRefusal the mode Report acts as ReadOneSide. An input with the role Sheet is not looked at
+        /// By default one side is read. Report.DoubledInputs lists these inputs in every mode. An input with the role Sheet is not looked at
         /// </summary>
-        public DoubledPartsModes DoubledPartsMode = DoubledPartsModes.Report;
+        public DoubledPartsModes DoubledPartsMode = DoubledPartsModes.ReadOneSide;
 
         // (above it a doubled part is a sheet seen from both sides, eg a leaf. The default of RepairOnRefusalMaxOpenShare: half a sphere has 0.5)
         internal const double DoubledMaxOpenShare = 0.45;
 
-        // The route with the doubled parts of the inputs read by one side, where the mode asks for it, and with RepairOnRefusal the inside-out parts turned (TurnedParts)
-        bool computeRoute(Stopwatch total)
+        // The inputs with a copy in place of each one that has doubled parts or, with turn, inside-out parts beside others (TurnedParts), or null if there is none; found and turned name them
+        List<DMesh3> readParts(bool oneSide, bool turn, List<SolidBooleanDoubledInput> found, List<SolidBooleanTurnedInput> turned)
         {
-            var found = new List<SolidBooleanDoubledInput>();
-            var turned = new List<SolidBooleanTurnedInput>();
             List<DMesh3> given = Inputs, read = null;
-            bool oneSide = DoubledPartsMode == DoubledPartsModes.ReadOneSide || (DoubledPartsMode == DoubledPartsModes.Report && RepairOnRefusal);
-            // (not where the caller wants inside-out parts as they are, or oriented by nesting)
-            bool turn = RepairOnRefusal && !AllowInsideOutInputs && Orientation != ExactMeshBoolean.OrientationModes.ByNesting;
             for (int i = 0; given != null && i < given.Count && !Cancellation.IsCancellationRequested; ++i) {
                 if (given[i] == null || statedSheet(i))
                     continue;
@@ -119,6 +117,44 @@ namespace gs
                     read[i] = copy;
                 }
             }
+            return read;
+        }
+
+        // (the triangle counts of the report are those of the inputs as given)
+        void countAsGiven(List<SolidBooleanDoubledInput> found)
+        {
+            foreach (SolidBooleanDoubledInput d in found)
+                if (d.ReadOneSide && Report.InputTriangles != null && d.Index < Report.InputTriangles.Length)
+                    Report.InputTriangles[d.Index] = Inputs[d.Index].TriangleCount;
+        }
+
+        // Diagnose() on the inputs as Compute() reads them: a doubled part with an opening is an open input there
+        bool diagnoseRoute()
+        {
+            var found = new List<SolidBooleanDoubledInput>();
+            List<DMesh3> given = Inputs, read = readParts(DoubledPartsMode == DoubledPartsModes.ReadOneSide, false, found, new List<SolidBooleanTurnedInput>());
+            bool ok;
+            try {
+                if (read != null)
+                    Inputs = read;
+                ok = diagnoseAsRead(found);
+            } finally {
+                Inputs = given;
+            }
+            Report.DoubledInputs = found;
+            countAsGiven(found);
+            return ok;
+        }
+
+        // The route with the doubled parts of the inputs read by one side, where the mode asks for it, and with RepairOnRefusal the inside-out parts turned
+        bool computeRoute(Stopwatch total)
+        {
+            var found = new List<SolidBooleanDoubledInput>();
+            var turned = new List<SolidBooleanTurnedInput>();
+            bool oneSide = DoubledPartsMode == DoubledPartsModes.ReadOneSide;
+            // (not where the caller wants inside-out parts as they are, or oriented by nesting)
+            bool turn = RepairOnRefusal && !AllowInsideOutInputs && Orientation != ExactMeshBoolean.OrientationModes.ByNesting;
+            List<DMesh3> given = Inputs, read = readParts(oneSide, turn, found, turned);
             bool refuse = found.Exists(d => d.Parts > 0) && DoubledPartsMode == DoubledPartsModes.Refuse;
             bool done;
             try {
@@ -135,15 +171,13 @@ namespace gs
             Report.RepairVolumeNotConfirmed |= done && turned.Exists(u => u.PartsBetween > 0 || (u.UnclearParts > 0 && !Report.RepairedInputs.Exists(r => r.Index == u.Index)));
             if (read != null) {
                 var steps = new List<SolidBooleanRouteStep>();
-                foreach (SolidBooleanDoubledInput d in found.FindAll(x => x.ReadOneSide)) {
+                foreach (SolidBooleanDoubledInput d in found.FindAll(x => x.ReadOneSide))
                     steps.Add(new SolidBooleanRouteStep { Name = "ReadOneSide", Input = d.Index, Reason = "input " + d.Index + " has " + doubledText(d),
                         Change = "the run uses a copy with the side that faces out of the part" });
-                    if (Report.InputTriangles != null && d.Index < Report.InputTriangles.Length)
-                        Report.InputTriangles[d.Index] = given[d.Index].TriangleCount;
-                }
                 foreach (SolidBooleanTurnedInput u in turned.FindAll(x => x.Parts > 0))
                     steps.Add(new SolidBooleanRouteStep { Name = "TurnParts", Input = u.Index, Reason = "input " + u.Index + " has " + u.Parts + " closed part(s) that are inside out beside others that are not (" + u.Triangles + " triangles)",
                         Change = "the run uses a copy with these parts turned" });
+                countAsGiven(found);
                 route.InsertRange(0, steps);
             }
             return done;
@@ -159,18 +193,6 @@ namespace gs
             Report = new SolidBooleanReport { Route = route };
             resetRemediationContext();
             return fail(PipelineStatus.DoubledInput, doubledError(found), total);
-        }
-
-        // (Diagnose: which inputs, nothing is read)
-        List<SolidBooleanDoubledInput> findDoubled()
-        {
-            var found = new List<SolidBooleanDoubledInput>();
-            for (int i = 0; i < Inputs.Count && !Cancellation.IsCancellationRequested; ++i) {
-                DoubledParts parts = statedSheet(i) ? null : DoubledParts.Find(Inputs[i], DoubledMaxOpenShare);
-                if (parts != null)
-                    found.Add(entryOf(i, parts, false));
-            }
-            return found;
         }
 
         static SolidBooleanDoubledInput entryOf(int i, DoubledParts parts, bool oneSide)

@@ -88,7 +88,7 @@ namespace geometry3Sharp.Tests
                     DMesh3 plain = inputs[which];
                     inputs[which] = BothSides(plain);
                     var before = new DMesh3(inputs[which]);
-                    SolidBooleanPipeline p = Run(inputs[0], inputs[1], op, byRepair ? Modes.Report : Modes.ReadOneSide, byRepair);
+                    SolidBooleanPipeline p = Run(inputs[0], inputs[1], op, Modes.ReadOneSide, byRepair);
                     AssertSolid(p, Expected(op), 0);
                     // the exact boolean of the solid that the file shows: no repair, and the caller's meshes stay
                     Assert.Empty(p.Report.RepairedInputs);
@@ -105,7 +105,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TheDefault_NamesTheInput_AndChangesNothingElse()
+        public void Report_NamesTheInput_AndChangesNothingElse()
         {
             DMesh3 a = BothSides(Workpiece()), b = Tool();
             foreach (Ops op in AllOps) {
@@ -144,6 +144,53 @@ namespace geometry3Sharp.Tests
             SolidBooleanPipeline q = Run(Join(Join(parts.ToArray()), BothSides(Box(8, 0, 0, 9, 1, 1))), Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
             AssertSolid(q, 343 - nx * ny * nz + 2, 1e-9);
             Assert.Equal(1, Assert.Single(q.Report.DoubledInputs).Parts);
+        }
+
+        [Fact]
+        public void TheDefault_ReadsOneSide_WithTheSameResultInEveryFrame()
+        {
+            foreach (Ops op in AllOps)
+                foreach (Similarity f in Similarity.All()) {
+                    DMesh3 a = Invariance.Transformed(Workpiece(), f), b = Invariance.Transformed(Tool(), f);
+                    SolidBooleanPipeline plain = new SolidBooleanPipeline(a, b, op), p = new SolidBooleanPipeline(a, BothSides(b), op);
+                    Assert.True(plain.Compute(), plain.Status + ": " + plain.Error);
+                    // twice on one instance
+                    for (int run = 0; run < 2; ++run) {
+                        Assert.True(p.Compute(), p.Status + ": " + p.Error);
+                        AssertSameMesh(plain.Result, p.Result);
+                        Assert.True(Assert.Single(p.Report.DoubledInputs).ReadOneSide);
+                        Assert.False(p.Report.RepairVolumeNotConfirmed);
+                    }
+                }
+        }
+
+        [Fact]
+        public void AnOpenDoubledSolid_IsRefusedAsOpen_AndDiagnoseSaysSo()
+        {
+            DMesh3 open = BothSides(Without(Tool(), 0));
+            var p = new SolidBooleanPipeline(Workpiece(), open, Ops.Union);
+            Assert.False(p.Compute());
+            Assert.Equal(PS.OpenInput, p.Status);
+            Assert.False(p.Diagnose());
+            Assert.Equal(PS.OpenInput, p.Status);
+            Assert.Null(p.Result);
+            Assert.Equal((1, true), (Assert.Single(p.Report.DoubledInputs).OpenParts, p.Report.DoubledInputs[0].ReadOneSide));
+            Assert.Equal(open.TriangleCount, p.Report.InputTriangles[1]);
+            Assert.Same(open, p.Inputs[1]);
+            // as given the two sides cancel, also with a hole
+            p.DoubledPartsMode = Modes.Report;
+            Assert.True(p.Diagnose());
+            Assert.False(Assert.Single(p.Report.DoubledInputs).ReadOneSide);
+        }
+
+        [Fact]
+        public void SolidPlaneCut_UsesTheMeshAsGiven()
+        {
+            // its checks compare with the mesh as given, where the doubled box is nothing
+            var cut = new SolidPlaneCut(Join(Workpiece(), BothSides(Box(10, 0, 0, 12, 1, 4))), new Vector3d(0, 0, 2), Vector3d.AxisZ) { SkipFastPath = true };
+            Assert.True(cut.Compute(), cut.Status + ": " + cut.Error);
+            Assert.Equal(32, Invariance.Volume(cut.Kept), 9);
+            Assert.Equal(32, Invariance.Volume(cut.Removed), 9);
         }
 
         [Fact]
@@ -245,7 +292,7 @@ namespace geometry3Sharp.Tests
             Assert.True(SolidBooleanPipeline.OpenShare(open) < 0.45);
             SolidBooleanPipeline off = Run(Workpiece(), BothSides(open), Ops.Union, Modes.ReadOneSide);
             Assert.Equal(PS.OpenInput, off.Status);
-            SolidBooleanPipeline on = Run(Workpiece(), BothSides(open), Ops.Union, Modes.Report, true);
+            SolidBooleanPipeline on = Run(Workpiece(), BothSides(open), Ops.Union, Modes.ReadOneSide, true);
             AssertSolid(on, 72, 1e-9);
             Assert.Equal((1, 1), (on.Report.DoubledInputs[0].Parts, on.Report.DoubledInputs[0].OpenParts));
             Assert.Equal(new[] { "ReadOneSide", "Refused", "RepairOnRefusal" }, on.Report.Route.Select(s => s.Name));
@@ -340,7 +387,7 @@ namespace geometry3Sharp.Tests
         {
             // a doubled part inside a solid that is given inside out: read against it, it would be a hollow space after the repair turned the file
             DMesh3 a = Join(Reversed(Workpiece()), BothSides(Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5)));
-            AssertSolid(Run(a, Tool(), Ops.Union, Modes.Report, true), 72, 1e-9);
+            AssertSolid(Run(a, Tool(), Ops.Union, Modes.ReadOneSide, true), 72, 1e-9);
         }
 
         [Fact]
@@ -352,7 +399,7 @@ namespace geometry3Sharp.Tests
             foreach (Ops op in AllOps) {
                 var with = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = true, RepairOnRefusalCache = cache, RobustRepairSetupForTests = r => repairs++ };
                 Assert.True(with.Compute(), with.Status + ": " + with.Error);
-                SolidBooleanPipeline without = Run(a, b, op, Modes.Report, true);
+                SolidBooleanPipeline without = Run(a, b, op, Modes.ReadOneSide, true);
                 AssertSameMesh(without.Result, with.Result);
                 Assert.Equal(1, Assert.Single(with.Report.DoubledInputs).Parts);
             }
@@ -408,7 +455,7 @@ namespace geometry3Sharp.Tests
                     AssertSolid(p, 126, 0);
                     Assert.Empty(p.Report.DoubledInputs);
                 }
-                Assert.Empty(Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.Report, true).Report.RepairedInputs);
+                Assert.Empty(Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide, true).Report.RepairedInputs);
                 // the same file with everything stored with both sides is empty as given, and read
                 AssertSolid(Run(BothSides(file), Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide), 126, 0);
             }
@@ -425,7 +472,7 @@ namespace geometry3Sharp.Tests
             double x = 3 - 2 * inside;
             DMesh3 file = Join(Box(0, 0, 0, 3, 3, 3), BothSides(Box(x, 1, 1, x + 2, 2, 2)));
             foreach (bool repair in new[] { false, true }) {
-                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, repair ? Modes.Report : Modes.ReadOneSide, repair);
+                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide, repair);
                 AssertSolid(p, 27 + 2 * (1 - inside) + 1, 1e-9);
                 Assert.Equal(1, p.Report.DoubledInputs[0].Parts);
             }
@@ -460,7 +507,7 @@ namespace geometry3Sharp.Tests
             Assert.True(bar.IsClosed());
             Assert.Equal(2, Invariance.Volume(bar), 12);
             foreach (bool repair in new[] { false, true }) {
-                SolidBooleanPipeline p = Run(Join(Box(0, 0, 0, 3, 3, 3), BothSides(bar)), Box(10, 0, 0, 11, 1, 1), Ops.Union, repair ? Modes.Report : Modes.ReadOneSide, repair);
+                SolidBooleanPipeline p = Run(Join(Box(0, 0, 0, 3, 3, 3), BothSides(bar)), Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide, repair);
                 AssertSolid(p, 27 + 1 + 1, 1e-9);
             }
         }
@@ -495,7 +542,7 @@ namespace geometry3Sharp.Tests
             DMesh3 file = BothSides(Join(a, b));
             DoubledParts d = DoubledParts.Find(file, 0.45);
             Assert.True(d.Unclear && d.Open > 0);
-            SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.Report, true);
+            SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide, true);
             Assert.True(p.Report.DoubledInputs[0].UnclearSides);
             Assert.Equal((PS.Success, true), (p.Status, p.Report.RepairVolumeNotConfirmed));
             var cache = new SolidBooleanRepairCache();
@@ -524,7 +571,7 @@ namespace geometry3Sharp.Tests
                 var both = Enumerable.Range(0, parts).Select(_ => random.Next(2) == 0).ToArray();
                 var cells = Block(size, size, size).Select(c => (Cell: c, Owner: random.Next(parts + 1))).Where(c => c.Owner < parts).ToArray();
                 DMesh3 file = Join(cells.GroupBy(c => c.Owner).Select(g => Cells(g.Select(c => c.Cell))).Select((m, k) => both[k] ? BothSides(m) : m).ToArray());
-                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.Report, true);
+                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide, true);
                 Assert.Equal(PS.Success, p.Status);
                 if (Math.Abs(Invariance.Volume(p.Result) - cells.Length - 1) < 1e-9)
                     right++;
@@ -571,11 +618,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void RandomHollowCells_AreRight_OrMarked()
+        public void RandomHollowCells_StayHollow()
         {
-            // bodies with random hollow cells, each with its own walls. Behind the skin of the body (skin) the outer walls of a cell cancel with the skin, like those of a solid with both sides
+            // bodies with random hollow cells, each with its own walls. Behind the skin of the body (skin) the outer walls of a cell cancel with the skin, like those of a solid with both sides: such cells
+            // stay as the file has them, and are marked
             var random = new Random(3729);
-            int right = 0;
             for (int i = 0; i < 80; ++i) {
                 bool skin = i % 4 == 3;
                 int n = 2 + i % 3;
@@ -592,14 +639,219 @@ namespace geometry3Sharp.Tests
                     file = Reversed(file);
                 DoubledParts d = DoubledParts.Find(file, 0.45);
                 double volume = sign * Invariance.Volume(d == null ? file : d.OneSide(file)), want = body.Length - hollow.Length + (beside ? 2 : 0);
-                if (Math.Abs(volume - want) < 1e-9)
-                    right++;
-                else
-                    Assert.True(skin && d.Unclear, "case " + i + ": volume " + volume + ", right " + want);
+                Assert.True(Math.Abs(volume - want) < 1e-9, "case " + i + ": volume " + volume + ", right " + want);
                 if (skin == false)
                     Assert.False(d != null && d.Unclear, "case " + i + " is marked");
             }
-            Assert.InRange(right, 60, 80);
+        }
+
+        [Fact]
+        public void ARebateOfCubes_StaysOne_AndIsMarked()
+        {
+            // a box of 4 x 4 x 4 without the four cubes along one edge, each stored as a cube that is inside out: right as given, so a guess must not change it
+            DMesh3 file = Join(Cells(Block(4, 4, 4)), Reversed(Join(Enumerable.Range(0, 4).Select(x => Cells(new[] { new Vector3i(x, 3, 3) })).ToArray())));
+            foreach (bool repair in new[] { false, true }) {
+                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide, repair);
+                AssertSolid(p, 60 + 1, 1e-9);
+                SolidBooleanDoubledInput d = Assert.Single(p.Report.DoubledInputs);
+                Assert.Equal((0, true, false), (d.Parts, d.UnclearSides, d.ReadOneSide));
+                Assert.True(p.Report.RepairVolumeNotConfirmed);
+            }
+            // a clear part beside it is read
+            DMesh3 with = Join(file, BothSides(Box(6, 0, 0, 7, 1, 1)));
+            SolidBooleanPipeline q = Run(with, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
+            AssertSolid(q, 60 + 1 + 1, 1e-9);
+            Assert.Equal((1, true, true), (q.Report.DoubledInputs[0].Parts, q.Report.DoubledInputs[0].UnclearSides, q.Report.DoubledInputs[0].ReadOneSide));
+        }
+
+        // a room of 5 x 7 x 7 in a block of 7 x 9 x 9, cut out in pieces: a block in its middle and the rest around it, in one piece or in three slabs with walls between them. The same triangles are a room
+        // with a solid in it that is stored with both sides. It is read as that solid, and the report says that it can be either
+        [Theory]
+        [InlineData(1, false, false)] [InlineData(3, false, false)] [InlineData(1, true, false)] [InlineData(3, true, false)] [InlineData(1, false, true)] [InlineData(3, true, true)]
+        public void ARoomCutOutInPieces_IsNamedAsNested(int slabs, bool solid, bool notch)
+        {
+            Vector3i[] room = Block(5, 7, 7).ToArray(), all = Block(7, 9, 9).Select(c => new Vector3i(c.x - 1, c.y - 1, c.z - 1)).ToArray();
+            // (a notch along one edge of the block, whose inner edge is an edge of the room: skin and room touch there)
+            if (notch)
+                all = all.Where(c => c.x < 5 || c.y < 7).ToArray();
+            Func<Vector3i, bool> inBlock = c => Math.Max(Math.Abs(c.x - 2), Math.Max(Math.Abs(c.y - 3), Math.Abs(c.z - 3))) < (slabs == 1 ? 2 : 1);
+            DMesh3 block = Cells(room.Where(inBlock));
+            var parts = new List<DMesh3> { Cells(all), Reversed(block) };
+            if (solid)
+                parts.Add(block);
+            for (int k = 0; k < slabs; ++k)
+                parts.Add(Reversed(Cells(room.Where(c => (solid || inBlock(c) == false) && (slabs == 1 || (c.x + 2) / 3 == k)))));
+            DMesh3 file = Join(parts.ToArray());
+            foreach (bool inward in new[] { false, true })
+                Assert.Equal((1, 1), Counts(inward ? Reversed(file) : file));
+            var random = new Random(3729);
+            for (int i = 0; i < 10; ++i)
+                Assert.Equal((1, 1), Counts(Shuffled(file, random)));
+            SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
+            double volume = all.Length - room.Length + room.Count(inBlock) + 1;
+            // (NotCleanReason calls a surface that touches itself along an edge a crossing, so it is asked without the notch only)
+            if (notch == false)
+                AssertSolid(p, volume, 1e-9);
+            Assert.Equal(PS.Success, p.Status);
+            Assert.Equal(volume, Invariance.Volume(p.Result), 9);
+            Assert.Equal((1, 1, true), (p.Report.DoubledInputs[0].Parts, p.Report.DoubledInputs[0].NestedParts, p.Report.DoubledInputs[0].ReadOneSide));
+        }
+
+        // the same triangles in another order, and the corners too
+        static DMesh3 Shuffled(DMesh3 m, Random random)
+        {
+            int[] order = m.VertexIndices().OrderBy(_ => random.Next()).ToArray(), to = new int[m.MaxVertexID];
+            var s = new DMesh3();
+            foreach (int vid in order)
+                to[vid] = s.AppendVertex(m.GetVertex(vid));
+            foreach (Index3i t in m.Triangles().OrderBy(_ => random.Next()).ToArray())
+                s.AppendTriangle(to[t.a], to[t.b], to[t.c]);
+            return s;
+        }
+
+        // a room that touches the skin of the block with up to a tenth of its walls (more of them set UnclearSides): where the two touch, the skin and the wall of the room cancel, and what is left is a pocket
+        // with a lid that has both sides. The first case is a cube cut out by itself in a room of 6 x 3 x 3
+        [Fact]
+        public void ARoomAtTheSkinCutOutInPieces_IsNamed()
+        {
+            Vector3i[] all = Block(7, 7, 7).ToArray();
+            DMesh3 cut(Vector3i[] room, Vector3i[] block, bool twice = true)
+                => Join(Cells(all), Reversed(Cells(twice ? room.Except(block) : room)), twice ? Reversed(Cells(block)) : new DMesh3());
+            Vector3i[] at_skin = Block(6, 3, 3).Select(c => c + new Vector3i(0, 3, 2)).ToArray(), one = { new Vector3i(3, 4, 3) };
+            foreach (bool inward in new[] { false, true }) {
+                DMesh3 file = cut(at_skin, one);
+                DoubledParts d = DoubledParts.Find(inward ? Reversed(file) : file, 0.45);
+                Assert.Equal((1, 1, false), (d.Parts, d.Nested, d.Unclear));
+            }
+            SolidBooleanPipeline p = Run(cut(at_skin, one), Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
+            AssertSolid(p, 343 - 54 + 1 + 1, 1e-9);
+            Assert.Equal(1, p.Report.DoubledInputs[0].NestedParts);
+            // a part outside of the room is not in it, also where another part is
+            Assert.Equal((2, 1), Counts(Join(cut(at_skin, one), BothSides(Box(10, 0, 0, 11, 1, 1)))));
+            Assert.Equal((1, 0), Counts(Join(cut(at_skin, one, false), BothSides(Box(10, 0, 0, 11, 1, 1)))));
+
+            // the block close to a wall between two pieces of a room, of which only the other one is at the skin
+            var random = new Random(3786);
+            Vector3i[] wide = Block(4, 5, 5).Select(c => c + new Vector3i(2, 1, 1)).ToArray(), near = { new Vector3i(3, 3, 3) };
+            Vector3i[] narrow = Block(1, 5, 5).Select(c => c + new Vector3i(1, 1, 1)).Append(new Vector3i(0, 3, 3)).ToArray();
+            DMesh3 pieces = Join(cut(wide, near), Reversed(Cells(narrow)));
+            for (int i = 0; i < 30; ++i) {
+                DoubledParts d = DoubledParts.Find(Shuffled(pieces, random), 0.45);
+                Assert.Equal((1, 1, false), (d.Parts, d.Nested, d.Unclear));
+            }
+
+            // random rooms with a random block cut out by itself, the rest around it in one to four pieces. Half of the rooms have a cube beside them that reaches the skin: where the block comes back, the report says so
+            int filled = 0, at_the_skin = 0;
+            for (int i = 0; i < 400; ++i) {
+                Vector3i size = new Vector3i(3 + random.Next(4), 3 + random.Next(4), 3 + random.Next(4)), from = new Vector3i(random.Next(8 - size.x), random.Next(8 - size.y), random.Next(8 - size.z));
+                bool cube = i % 4 < 2;
+                if (cube) {
+                    size.x = Math.Min(size.x, 5);
+                    from.x = 1;
+                }
+                Vector3i inner = new Vector3i(1 + random.Next(size.x - 2), 1 + random.Next(size.y - 2), 1 + random.Next(size.z - 2));
+                Vector3i at = from + new Vector3i(1 + random.Next(size.x - inner.x - 1), 1 + random.Next(size.y - inner.y - 1), 1 + random.Next(size.z - inner.z - 1));
+                Vector3i[] room = Block(size.x, size.y, size.z).Select(c => c + from).Concat(cube ? new[] { new Vector3i(0, from.y + random.Next(size.y), from.z + random.Next(size.z)) } : new Vector3i[0]).ToArray();
+                Vector3i[] block = Block(inner.x, inner.y, inner.z).Select(c => c + at).ToArray();
+                int x = i % 2 == 0 ? 0 : from.x + 1 + random.Next(size.x - 1), y = i % 3 < 2 ? 0 : from.y + 1 + random.Next(size.y - 1);
+                DMesh3 file = Join(room.Except(block).GroupBy(c => (c.x < x, c.y < y)).Select(piece => Reversed(Cells(piece))).Prepend(Reversed(Cells(block))).Prepend(Cells(all)).ToArray());
+                file = Shuffled(file, random);
+                DoubledParts d = DoubledParts.Find(file, 0.45);
+                double volume = Invariance.Volume(d == null ? file : d.OneSide(file)), right = 343 - room.Length;
+                if (Math.Abs(volume - right) < 1e-6)
+                    continue;
+                filled++;
+                at_the_skin += room.Any(c => c.x == 0 || c.y == 0 || c.z == 0 || c.x == 6 || c.y == 6 || c.z == 6) && d.Unclear == false ? 1 : 0;
+                Assert.True(d.Nested > 0 || d.Unclear, "room " + i + ": volume " + volume + ", right " + right);
+            }
+            Assert.True(filled > 400 / 4 && at_the_skin > 400 / 100, "filled " + filled + ", at the skin " + at_the_skin);
+        }
+
+        // triangles whose three corners lie on a line, stored in both directions (a print model of Thingi10K has five of them beside its solid): they enclose nothing, turned in space neither, where the corners are
+        // on the line up to rounding only
+        [Fact]
+        public void TrianglesWithoutArea_AreNoOpenSolid()
+        {
+            var random = new Random(339);
+            for (int i = 0; i < 300; ++i) {
+                var line = new DMesh3();
+                for (int k = 0; k < 1 + i % 3; ++k) {
+                    Vector3d at = new Vector3d(5 + k, random.NextDouble(), random.NextDouble()), along = new Vector3d(0, 0.4 * (1 + i % 2), 0);
+                    line.AppendTriangle(line.AppendVertex(at), line.AppendVertex(at + along), line.AppendVertex(at + (i % 4 == 0 ? 1.5 : 2) * along));
+                }
+                DMesh3 file = Join(Box(0, 0, 0, 1, 1, 1), BothSides(line));
+                if (i > 3) {
+                    MeshTransforms.Rotate(file, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(random.NextDouble(), random.NextDouble(), 0.1).Normalized, 360 * random.NextDouble()));
+                    MeshTransforms.Scale(file, Math.Pow(10, random.Next(7) - 3));
+                }
+                DoubledParts d = DoubledParts.Find(file, 0.45);
+                Assert.True(d == null || d.Any == false, "case " + i);
+            }
+            // a thin rod is a solid
+            Assert.Equal((1, 0), Counts(BothSides(Box(0, 0, 0, 1e-5, 1e-5, 1))));
+        }
+
+        [Fact]
+        public void APartOutsideOfARoom_IsNotNested()
+        {
+            Vector3i[] all = Block(7, 7, 7).ToArray(), pocket = Block(3, 3, 5).Select(c => new Vector3i(c.x + 3, c.y + 3, c.z + 2)).ToArray();
+            DMesh3 part = BothSides(Cells(new[] { new Vector3i(4, 4, 4) }));
+            // in a pocket that is open to the outside, without a room and with one around two sides of it, whose box holds the part
+            Assert.Equal((1, 0), Counts(Join(Cells(all.Except(pocket)), part)));
+            DMesh3 angle = Cells(Block(6, 6, 6).Where(c => c.x > 0 && c.y > 0 && c.z > 0 && (c.x == 1 || c.y == 1)));
+            Assert.Equal((1, 0), Counts(Join(Cells(all.Except(pocket)), Reversed(angle), part)));
+        }
+
+        static (int, int) Counts(DMesh3 file) { DoubledParts d = DoubledParts.Find(file, 0.45); return (d.Parts, d.Nested); }
+
+        // a cube that was cut out of a box of 4 x 4 x 4 cubes, filled and cut out again: the same triangles as a hollow cell that a solid with both sides fills exactly. In the box, at its corner, and beside
+        // another cut cube
+        [Theory]
+        [InlineData(1, false)] [InlineData(3, false)] [InlineData(1, true)]
+        public void ACubeCutTwice_StaysEmpty_AndIsMarked(int at, bool beside)
+        {
+            DMesh3 cube = Cells(new[] { new Vector3i(at, at, at) }), file = Join(Cells(Block(4, 4, 4)), Reversed(cube), cube, Reversed(cube));
+            if (beside)
+                file = Join(file, Reversed(Cells(new[] { new Vector3i(at + 1, at, at) })));
+            SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
+            AssertSolid(p, (beside ? 62 : 63) + 1, 1e-9);
+            Assert.True(Assert.Single(p.Report.DoubledInputs).UnclearSides);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a cube with both sides on a slab that is stored three times: their common wall is there five times, two of the five are the cube's own
+        [Theory]
+        [InlineData(1)] [InlineData(3)]
+        public void ADoubledCubeOnASolidStoredThreeTimes_IsRead(int size)
+        {
+            DMesh3 slab = Cells(Block(size, size, 1)), file = Join(slab, BothSides(slab), BothSides(Cells(new[] { new Vector3i(0, 0, 1) })));
+            DoubledParts d = DoubledParts.Find(file, 0.45);
+            Assert.Equal(size * size + 1, Invariance.Volume(d.OneSide(file)), 9);
+            Assert.False(d.Unclear);
+        }
+
+        // a box of 4 x 4 x 4 cubes, some of them cut out as cubes inside out, and some of those filled again with a cube. A cut cube beside a filled one has walls that are there three times: two of the
+        // three are the two sides of the filled cube, not of a solid in the cut one
+        [Theory]
+        [InlineData(3, 63, 1)] [InlineData(1, 61, 1)] [InlineData(3, 63, -1)] [InlineData(1, 61, -1)]
+        public void ACutCubeBesideFilledOnes_StaysEmpty(int filled, double volume, int sign)
+        {
+            DMesh3 file = Cells(Block(4, 4, 4));
+            var cut = new[] { new Vector3i(3, 3, 2), new Vector3i(2, 3, 3), new Vector3i(3, 2, 3), new Vector3i(3, 3, 3) };
+            for (int i = 0; i < cut.Length; ++i) {
+                DMesh3 cube = Cells(new[] { cut[i] });
+                file = i < filled ? Join(file, cube, Reversed(cube)) : Join(file, Reversed(cube));
+            }
+            if (sign < 0)
+                file = Reversed(file);
+            DoubledParts d = DoubledParts.Find(file, 0.45);
+            Assert.Equal(sign * volume, Invariance.Volume(d.OneSide(file)), 9);
+            Assert.True(d.Unclear);
+            if (sign > 0) {
+                SolidBooleanPipeline p = Run(file, Box(10, 0, 0, 11, 1, 1), Ops.Union, Modes.ReadOneSide);
+                AssertSolid(p, volume + 1, 1e-9);
+                Assert.True(p.Report.RepairVolumeNotConfirmed);
+            }
         }
 
         [Theory]
