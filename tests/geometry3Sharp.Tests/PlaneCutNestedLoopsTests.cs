@@ -87,7 +87,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void LoopWithItsMeanNearlyInLineWithAnEdge_KeepsItsFan()
         {
-            foreach (var (below, fan) in new[] { (1e-9, true), (4.01e-10, true), (3.98e-10, false), (1e-10, false) }) {
+            foreach (var (below, fan) in new[] { (1e-9, true), (4.01e-10, true), (4.002e-10, false), (1e-10, false) }) {
                 DMesh3 mesh = BlockWithBoss(1 - below);
                 mesh.AppendVertex(new Vector3d(-5, 1e9, 3));      // (in no triangle: does not count for the size)
                 MeshPlaneCut cut = CutAt(mesh, new Vector3d(1.3, 0, 0), Vector3d.AxisX);
@@ -111,7 +111,7 @@ namespace geometry3Sharp.Tests
                     var fanned = new DMesh3(mesh);
                     var filler = new SimpleHoleFiller(fanned, cut.CutLoops[0]);
                     Assert.True(filler.Fill());
-                    double smallest = filler.NewTriangles.Min(fanned.GetTriArea) * 2 / 29;      // (the diagonal of the block is the root of 29)
+                    double smallest = filler.NewTriangles.Min(fanned.GetTriArea) * 2 / 21.69;      // (the squared diagonal of the kept part)
                     Assert.True(cut.FillHoles());
                     bool fan = cut.LoopFillTriangles[0].Length == cut.CutLoops[0].VertexCount;
                     // (a fan can touch a wall within the rounding: CutDefects says so)
