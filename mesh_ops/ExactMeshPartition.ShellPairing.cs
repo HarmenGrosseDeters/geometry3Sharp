@@ -380,7 +380,7 @@ namespace g3
 
         // Exact nesting test: tests whether closed shell inner lies strictly inside closed shell outer using
         // ExactRayTriangle.RayHitPerturbedDirection from a vertex of inner that is not one of outer, or the exact barycentre of a triangle of inner.
-        static bool shell_is_inside_other_exact(Vector3d[] pos, List<Index3i> inner, List<Index3i> outer, AxisAlignedBox3d outerBox)
+        internal static bool shell_is_inside_other_exact(Vector3d[] pos, List<Index3i> inner, List<Index3i> outer, AxisAlignedBox3d outerBox)
         {
             var outerVerts = new HashSet<int>();
             for (int i = 0; i < outer.Count; ++i) {
@@ -410,6 +410,7 @@ namespace g3
                 if (try_exact_barycentre_ray_parity(pos, inner[i], outer, out parity))
                     return (parity & 1) == 1;
             }
+            // no triangle of inner has its barycentre off outer's surface (inner lies on outer): not strictly inside
             return false;
         }
 

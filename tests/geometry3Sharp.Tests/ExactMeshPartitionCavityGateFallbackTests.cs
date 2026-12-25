@@ -72,5 +72,21 @@ namespace geometry3Sharp.Tests
             Assert.Empty(touching);
             Assert.Equal(open ? new[] { 1 } : new int[0], unclean);
         }
+
+        // #3982: a shell whose corners are all corners of the other one, too: the middles of its triangles decide, the first one that is not on the surface
+        [Fact]
+        public void ShellWithAllCornersOnTheOther_IsInsideByAMiddleOffTheSurface()
+        {
+            // the unit cube, corner i at (i & 1, i >> 1 & 1, i >> 2), and the tetrahedron of the corners 0, 1, 2, 4: its first three triangles lie on the cube
+            var pos = Enumerable.Range(0, 8).Select(i => new Vector3d(i & 1, i >> 1 & 1, i >> 2)).ToArray();
+            int[] q = { 0, 2, 3, 1, 4, 5, 7, 6, 0, 1, 5, 4, 2, 6, 7, 3, 0, 4, 6, 2, 1, 3, 7, 5 };
+            var cube = new List<Index3i>();
+            for (int i = 0; i < 24; i += 4) { cube.Add(new Index3i(q[i], q[i + 1], q[i + 2])); cube.Add(new Index3i(q[i], q[i + 2], q[i + 3])); }
+            var tetrahedron = new List<Index3i> { new Index3i(0, 2, 1), new Index3i(0, 1, 4), new Index3i(0, 4, 2), new Index3i(1, 2, 4) };
+            var box = new AxisAlignedBox3d(0, 0, 0, 1, 1, 1);
+            Assert.True(ExactMeshPartition.shell_is_inside_other_exact(pos, tetrahedron, cube, box));
+            Assert.False(ExactMeshPartition.shell_is_inside_other_exact(pos, cube, tetrahedron, box));
+            Assert.False(ExactMeshPartition.shell_is_inside_other_exact(pos, cube, cube, box));
+        }
     }
 }
