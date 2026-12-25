@@ -387,7 +387,11 @@ namespace gs
         /// </summary>
         public bool RepairVolumeNotConfirmed;
         /// <summary>
+<<<<<<< HEAD
         /// with SolidBooleanPipeline.RepairOnRefusalRefuseNotConfirmed: the run with repaired copies had a result, but it is not confirmed by the inputs as given, so the first refusal stands.
+=======
+        /// with SolidBooleanPipeline.RepairOnRefusalRefuseNotConfirmed: the run with repaired copies had a result that is not confirmed by the inputs as given, or was not made because none could be, so the first refusal stands.
+>>>>>>> 2a3f257a649e57f9918da47bd32ee07fcff34ce2
         /// The step RepairOnRefusal of Route says why; without that option the result is returned, marked with RepairVolumeNotConfirmed
         /// </summary>
         public bool RepairResultRefused;

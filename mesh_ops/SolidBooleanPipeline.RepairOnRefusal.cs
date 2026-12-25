@@ -70,7 +70,11 @@ namespace gs
 
         /// <summary>
         /// RepairOnRefusal: refuse a result of the repair that would be marked with Report.RepairVolumeNotConfirmed, so that every result with repaired copies is one that the check against the inputs as given
+<<<<<<< HEAD
         /// confirms. The first refusal is the result then, Report.RepairResultRefused is set, and the step RepairOnRefusal of the route says what was not confirmed. Default false: such a result is returned, marked.
+=======
+        /// confirms. An input that is open by more than RepairOnRefusalMarkOpenShare is not repaired at all. The first refusal is the result then, Report.RepairResultRefused is set, and the step RepairOnRefusal of the route says what was not confirmed. Default false: such a result is returned, marked.
+>>>>>>> 2a3f257a649e57f9918da47bd32ee07fcff34ce2
         /// A result without a repair is not refused, also where it has a mark of its own (DoubledPartsMode, turned parts)
         /// </summary>
         public bool RepairOnRefusalRefuseNotConfirmed = false;
@@ -87,6 +91,26 @@ namespace gs
                 || readTurned.Exists(u => u.PartsBetween > 0 || (u.UnclearParts > 0 && !repairs.Exists(r => r.Index == u.Index)));
         }
 
+<<<<<<< HEAD
+=======
+        // why a result with repaired copies of these inputs would be marked whatever the repair does (then it need not run), else null
+        string neverConfirmed(List<DMesh3> given)
+        {
+            const string end = ": a result with repaired copies cannot be confirmed (RepairOnRefusalRefuseNotConfirmed)";
+            if (DoubledPartsMode == DoubledPartsModes.ReadOneSide && readDoubled.Exists(d => d.UnclearSides) || readTurned.Exists(u => u.PartsBetween > 0))
+                return "a part of an input can be read in two ways" + end;
+            for (int i = 0; i < given.Count; ++i) {
+                // (an open tool of a Difference may stay as it is, a cutting surface: repairSolids)
+                if (statedSheet(i) || (Operation == ExactMeshBoolean.Operations.Difference && i > 0))
+                    continue;
+                double open = OpenShare(given[i]);
+                if (open > RepairOnRefusalMarkOpenShare)
+                    return "input " + i + " is wide open (OpenShare " + open.ToString("G3", CultureInfo.InvariantCulture) + ")" + end;
+            }
+            return null;
+        }
+
+>>>>>>> 2a3f257a649e57f9918da47bd32ee07fcff34ce2
         // why a result with repaired copies is marked
         string notConfirmedText(List<SolidBooleanInputRepair> repairs)
         {
@@ -95,12 +119,18 @@ namespace gs
                 why.Add("it lost " + Report.RepairLostParts + " part(s) of the inputs");
             if (Report.RepairResultError > 0)
                 why.Add("about " + (100 * Report.RepairResultError).ToString("G2", CultureInfo.InvariantCulture) + " % of the solid is on the wrong side");
+<<<<<<< HEAD
             foreach (SolidBooleanInputRepair r in repairs) {
                 if (r.OpenShare > RepairOnRefusalMarkOpenShare)
                     why.Add("input " + r.Index + " is wide open (OpenShare " + r.OpenShare.ToString("G3", CultureInfo.InvariantCulture) + ")");
                 if (r.OpenPartsLost > 0)
                     why.Add("the copy of input " + r.Index + " lacks loose sheets");
             }
+=======
+            foreach (SolidBooleanInputRepair r in repairs)
+                if (r.OpenPartsLost > 0)
+                    why.Add("the copy of input " + r.Index + " lacks loose sheets");
+>>>>>>> 2a3f257a649e57f9918da47bd32ee07fcff34ce2
             if (readingNotConfirmed(repairs))
                 why.Add("a part of an input can be read in two ways");
             return why.Count > 0 ? string.Join(", ", why) : "it cannot be compared with them well enough";
@@ -346,10 +376,13 @@ namespace gs
             List<DMesh3> given = Inputs;
             var repairs = new List<SolidBooleanInputRepair>();
             var surfaces = new List<int>();
-            string refused;
-            List<DMesh3> copies = repairSolids(given, repairs, surfaces, out refused);
-            if (copies != null && repairs.Count == 0)
+            string refused = RepairOnRefusalRefuseNotConfirmed ? neverConfirmed(given) : null;
+            bool hopeless = refused != null;
+            List<DMesh3> copies = hopeless ? null : repairSolids(given, repairs, surfaces, out refused);
+            if (copies != null && repairs.Count == 0) {
                 copies = closeSurfaces(given, copies, repairs, surfaces, out refused);
+                hopeless |= RepairOnRefusalRefuseNotConfirmed;
+            }
             long repairMs = clock.ElapsedMilliseconds;
             if (Cancellation.IsCancellationRequested) {
                 s.Change = "cancelled";
@@ -358,6 +391,7 @@ namespace gs
             }
             if (copies == null) {
                 s.Change = refused + ", so " + kept;
+                firstReport.RepairResultRefused = hopeless;
                 firstReport.RepairMilliseconds += repairMs;
                 firstReport.TotalMilliseconds = total.ElapsedMilliseconds;
                 return false;
@@ -378,6 +412,7 @@ namespace gs
                     fail(PipelineStatus.Cancelled, "cancelled", total);
                 else
                     before += refused + "; ";
+                hopeless |= RepairOnRefusalRefuseNotConfirmed;
             }
             string rejected = destroyed ? "its result is empty although the first input is not" : null;
             // (SheetRole of the run that gave the result: a first run that took an open tool for a cutting surface does not count)
@@ -418,7 +453,11 @@ namespace gs
             sheetExt = firstExt;
             sheetExtMs = firstExtMs;
             Report = firstReport;
+<<<<<<< HEAD
             Report.RepairResultRefused = notConfirmed;
+=======
+            Report.RepairResultRefused = notConfirmed || hopeless;
+>>>>>>> 2a3f257a649e57f9918da47bd32ee07fcff34ce2
             Status = firstStatus;
             Error = firstError;
             BooleanStatus = firstBoolean;
@@ -514,6 +553,11 @@ namespace gs
         List<DMesh3> closeSurfaces(List<DMesh3> given, List<DMesh3> copies, List<SolidBooleanInputRepair> repairs, List<int> surfaces, out string refused)
         {
             refused = null;
+            if (RepairOnRefusalRefuseNotConfirmed) {
+                // (each is open by more than RepairOnRefusalMarkOpenShare, so the result would be marked)
+                refused = "input " + surfaces[0] + " is a tool that may be a cutting surface, and a result with it closed cannot be confirmed (RepairOnRefusalRefuseNotConfirmed)";
+                return null;
+            }
             var closed = new List<DMesh3>(copies);
             int n = repairs.Count;
             foreach (int i in surfaces)
