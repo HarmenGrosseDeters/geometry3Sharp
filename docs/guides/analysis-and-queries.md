@@ -8,7 +8,7 @@ This guide covers mesh measurements, 3D spatial trees and batch queries (`DMeshA
 
 - **Namespace & classes:** `g3.MeshMeasurements`, `g3.MeshQueries`, `g3.DMeshAABBTree3`, `g3.PointHashGrid3d<T>`, `g3.PointAABBTree3`, `g3.MeshBatchQueries`
 - **Examples:** [MeasurementsExample.cs](../examples/MeasurementsExample.cs), [SpatialQueriesExample.cs](../examples/SpatialQueriesExample.cs), [PointQueriesExample.cs](../examples/PointQueriesExample.cs), [BatchQueriesAndCcdExample.cs](../examples/BatchQueriesAndCcdExample.cs)
-- **Further reading:** [BATCH_QUERIES.md](../design/BATCH_QUERIES.md)
+- **Further reading:** [BATCH_QUERIES.md](../internal/design/BATCH_QUERIES.md)
 - **Volume and area:** there is no one-argument `Volume(mesh)`; `MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex)` returns the signed volume in `.x` (positive for a closed mesh with outward normals, meaningless for an open or inconsistently oriented one) and the area in `.y`.
 
 ```csharp
@@ -38,7 +38,7 @@ double winding = tree.WindingNumber(point);    // ~1 inside, ~0 outside (works o
 - **Namespace & classes:** `g3.LooseQuadtree2d`, `g3.PointQuadtree2d`, `g3.SegmentQuadtree2d`, `g3.TriangleQuadtree2d`, `IQuadtreeVisitor2d`, `IQuadtreeDistance2d`
 - **Input / mutability:** Stores immutable geometry snapshots with stable integer IDs (does not track later edits to source meshes or lists). `TriangleQuadtree2d.Over(array)` reads a caller-owned array without copying (the array must remain immutable while the tree is used).
 - **Example:** [QuadtreeQueriesExample.cs](../examples/QuadtreeQueriesExample.cs)
-- **Further reading:** [QUADTREE2D_SPEC.md](../design/QUADTREE2D_SPEC.md), [QuadtreeBenchmark README](../../benchmarks/QuadtreeBenchmark/README.md)
+- **Further reading:** [QUADTREE2D_SPEC.md](../internal/design/QUADTREE2D_SPEC.md), [QuadtreeBenchmark README](../../benchmarks/QuadtreeBenchmark/README.md)
 
 ```csharp
 using g3;
@@ -92,7 +92,7 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 - **Overlapping start (`MeshSweepCollision`):** surfaces that cross at `t = 0` are a `Collision` at time 0, decided exactly. `Contacts` lists the crossing edges as `SweepContactKind.EdgeTriangle`, in a self sweep too. A part wholly inside the other mesh's solid touches no surface: set `SolidParts = true` (closed, oriented meshes) to report it as `VertexInSolid`.
 - **First contact or all pairs:** the default (`CollectAll = false`) stops at the first contact and stays fast for motions of many times the mesh size. `CollectAll = true` returns every candidate pair of the whole step, and their number can grow with the product of the triangle counts. `SubSteps` applies to `CollectAll = true` only.
 - **Benchmark note:** On synthetic and sphere-sweep benchmarks (`benchmarks/CcdBenchmark`), `ExactCertification` removed `0` false positives at roughly `4-9x` the cost of conservative `ContinuousCollision`. On the real-data ToI sample `n-body-simulation/18ee` (41,036 EE queries vs `mma_bool`, independent review, 2026-12-20), conservative CCD had `1` false positive (`q7669`) and exact CCD had `0` FP / `0` FN (`177 ms` max; cost ratio not measured on `18ee`) — worth it only where a single false positive matters.
-- **Further reading:** [CCD.md](../design/CCD.md), [EXACT_CCD.md](../design/EXACT_CCD.md)
+- **Further reading:** [CCD.md](../internal/design/CCD.md), [EXACT_CCD.md](../internal/design/EXACT_CCD.md)
 
 ---
 
@@ -101,7 +101,7 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 - **Namespace & class:** `g3.ConvexHull3` (`ConvexHull3.HullStatus`)
 - **Purpose:** Deterministic exact 3D Quickhull with optional coplanar facet merging (`MergeCoplanarFaces = true` by default), exact reduced rational volume (`ComputeExactVolume`), exact point-in-hull classification (`PointLocation`: `-1`/`0`/`+1`), directional support queries (`SupportIndex` / `Support`), and exact closed-mesh convexity testing (`IsClosedMeshConvex`).
 - **Example:** [ConvexHull3Example.cs](../examples/ConvexHull3Example.cs)
-- **Further reading:** [CONVEX_HULL_3D.md](../design/CONVEX_HULL_3D.md)
+- **Further reading:** [CONVEX_HULL_3D.md](../internal/design/CONVEX_HULL_3D.md)
 
 ```csharp
 using g3;

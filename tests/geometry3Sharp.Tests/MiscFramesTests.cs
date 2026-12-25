@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Frame invariance of the matrix rows that had no test (scale and position matrix, docs/qa/scale-position-matrix.md, area 6):
+    /// Frame invariance of the matrix rows that had no test (scale and position matrix, docs/internal/qa/scale-position-matrix.md, area 6):
     /// IntrTriangle2Triangle2, TriangulatedPolygonGenerator, RayIntersection, DSubmesh3, LaplacianMeshSmoother.
     /// ClothSimulationFilter is not here: its gravity step and convergence threshold are absolute lengths (#1854).
     /// MeshValidation is purely topological (indices only): no position enters, so there is no frame to test.
