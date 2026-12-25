@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 
 namespace gs
@@ -90,6 +91,13 @@ namespace gs
         /// in rare cases near the rounding of the coordinates also where it is false: then each half got its own cut face, and the faces can differ by a rounding
         /// </summary>
         public bool CutFacesMatch { get; private set; }
+        /// <summary>
+        /// the largest distance over which a corner of the halves was moved, beyond the rounding of its coordinates: 0 in nearly all cuts. Where a corner of Mesh lies within about 1e-6 of the
+        /// diagonal of the bounds beside the plane, a half can have triangles too narrow for a clean solid. The points of the cut that are that close to each other then become one, also a corner of an
+        /// earlier cut face, whose other side no longer fits exactly. A plane through the corner, or farther beside it, avoids that. NaN where it is not known: IsExact is true (its coordinates are rounded once more), or
+        /// Compute() returned false
+        /// </summary>
+        public double LargestMove { get; private set; } = double.NaN;
         /// <summary> the triangle group of the cut faces in both halves, if Mesh has triangle groups or TagCutFaces is set (else -1, and the cut faces are not marked): one that Mesh does not use. The other triangles keep theirs </summary>
         public int CutGroupID { get; private set; }
         /// <summary> the parts of Mesh that are stored with both sides, or null if there are none. With UnclearSides look at the halves: a solid may be missing in them; with NestedParts a hollow space may be filled </summary>
@@ -165,6 +173,7 @@ namespace gs
             KeptKind = RemovedKind = HalfKind.None;
             IsExact = false;
             CutFacesMatch = false;
+            LargestMove = double.NaN;
             CutGroupID = -1;
             Status = CutStatus.NotComputed;
             Error = "";
@@ -184,12 +193,25 @@ namespace gs
             DMesh3 given = Mesh;
             DoubledPartsReading read = reading != null ? reading.Value : new DoubledPartsReading(given, ReadOneSide);
             DoubledInput = read.Doubled;
-            Mesh = read.Mesh;
+            Mesh = without_loose_vertices(read.Mesh);
             try {
-                return compute();
+                bool done = compute();
+                if (!done || IsExact)
+                    LargestMove = double.NaN;
+                return done;
             } finally {
                 Mesh = given;
             }
+        }
+
+        // (vertices without triangles are no part of the solid, and may not be finite. The other ids stay)
+        static DMesh3 without_loose_vertices(DMesh3 mesh)
+        {
+            if (mesh == null || !mesh.VertexIndices().Any(vid => mesh.GetVtxEdgeCount(vid) == 0))
+                return mesh;
+            var used = new DMesh3(mesh);
+            MeshEditor.RemoveUnusedVertices(used);
+            return used;
         }
 
         bool compute()
@@ -237,6 +259,8 @@ namespace gs
                 HalfKind kind;
                 if (misoriented && exact_half(n, bounds, out kind) == null && Status == CutStatus.InconsistentOrientation)
                     return false;
+                if (-thickness >= MinThickness * bounds.DiagonalLength && rounding <= -1e-3 * thickness)
+                    return fail(CutStatus.InconsistentOrientation, "the signed volume of the mesh is negative: a component is inside-out");
                 return fail(CutStatus.Failed, "the solid is too thin for its size, or for its distance from the origin of the coordinates");
             }
 
@@ -244,20 +268,12 @@ namespace gs
             bool keptVanishes = false;
             // (MeshPlaneCut takes every vertex within 16 roundings as on the plane)
             if (!SkipFastPath && 16 * rounding <= MaxFastMove * bounds.DiagonalLength && !misoriented) {
-                bool moved = fast_halves(n, bounds, true, out kept, out removed);
-                // (a corner that is moved onto the plane can fold a triangle that is nearly in it: again with the corners where they are)
-                if (moved && (kept == null || (removed == null && ComputeRemoved))) {
-                    fast_halves(n, bounds, false, out DMesh3 keptAgain, out DMesh3 removedAgain);
-                    if (kept == null || removedAgain != null) {
-                        kept = keptAgain;
-                        removed = removedAgain;
-                    }
-                }
+                fast_halves(n, bounds, out kept, out removed);
                 if (kept != null && removed == null && ComputeRemoved) {
                     // (nothing is left of the other half, so the fast one is not combined with one of the exact way)
                     if (vanishes(-n, bounds) && !has_nested_shell())
                         removed = empty_half();
-                } else if (kept == null && (keptVanishes = vanishes(n, bounds)) && !has_nested_shell() && (removed = fast_half(-n, bounds, null, true, out _) ?? fast_half(-n, bounds, null, false, out _)) != null) {
+                } else if (kept == null && (keptVanishes = vanishes(n, bounds)) && !has_nested_shell() && (removed = fast_other_half(n, bounds)) != null) {
                     kept = empty_half();
                     if (!ComputeRemoved)
                         removed = null;
@@ -384,27 +400,65 @@ namespace gs
             area += (q - p).Cross(r - p).Length;
         }
 
+        // both halves from MeshPlaneCut (fast_try), or null where a half is not right or not asked for. First with every corner where it is. Where a half is then
+        // not clean, again without the short edges of the cut: MeshPlaneCut collapses them, which moves corners, also those of an earlier cut (#3922, LargestMove)
+        void fast_halves(Vector3d n, AxisAlignedBox3d bounds, out DMesh3 kept, out DMesh3 removed)
+        {
+            kept = removed = null;
+            foreach (bool collapse in new[] { false, true }) {
+                bool moved = fast_try(n, bounds, true, collapse, out DMesh3 a, out DMesh3 b, out bool shortEdges, out double move);
+                // (a corner that is moved onto the plane can fold a triangle that is nearly in it: again with the corners where they are)
+                if (moved && (a == null || (b == null && ComputeRemoved))) {
+                    fast_try(n, bounds, false, collapse, out DMesh3 aAgain, out DMesh3 bAgain, out _, out double moveAgain);
+                    if (a == null || bAgain != null) {
+                        a = aAgain;
+                        b = bAgain;
+                        move = moveAgain;
+                    }
+                }
+                if (kept == null || b != null) {
+                    kept = a;
+                    removed = b;
+                    LargestMove = move;
+                }
+                if (!shortEdges || (kept != null && (removed != null || !ComputeRemoved)))
+                    break;
+            }
+        }
+
+        // the half on the side n points to alone, beside a layer that vanishes: there the plane is so near a face that short edges are always joined
+        DMesh3 fast_other_half(Vector3d n, AxisAlignedBox3d bounds)
+        {
+            DMesh3 half = fast_half(-n, bounds, null, true, true, out MeshPlaneCut cut) ?? fast_half(-n, bounds, null, false, true, out cut);
+            LargestMove = cut.LargestCollapseMove;
+            return half;
+        }
+
         // both halves from MeshPlaneCut, with one cut face (CutFacesMatch), or with one each where that does not fit; null where a half is not right or not
-        // asked for. True if a corner of Mesh was moved onto the plane (snap)
-        bool fast_halves(Vector3d n, AxisAlignedBox3d bounds, bool snap, out DMesh3 kept, out DMesh3 removed)
+        // asked for. True if a corner of Mesh was moved onto the plane (snap). shortEdges: collapse makes a difference. move: the largest one it made
+        bool fast_try(Vector3d n, AxisAlignedBox3d bounds, bool snap, bool collapse, out DMesh3 kept, out DMesh3 removed, out bool shortEdges, out double move)
         {
             removed = null;
-            kept = fast_half(n, bounds, null, snap, out MeshPlaneCut cut);
+            kept = fast_half(n, bounds, null, snap, collapse, out MeshPlaneCut cut);
+            shortEdges = cut.HasShortCutEdges;
+            move = cut.LargestCollapseMove;
             if (kept != null && ComputeRemoved) {
-                removed = fast_half(-n, bounds, cut, snap, out _);
+                removed = fast_half(-n, bounds, cut, snap, collapse, out MeshPlaneCut other);
                 CutFacesMatch = removed != null;
                 if (removed == null)
-                    removed = fast_half(-n, bounds, null, snap, out _);
+                    removed = fast_half(-n, bounds, null, snap, collapse, out other);
+                shortEdges |= other.HasShortCutEdges;
+                move = Math.Max(move, other.LargestCollapseMove);
             }
             return cut.SnappedVertices;
         }
 
         // the checked result of MeshPlaneCut, or null
-        // (other: the cut of the other half, whose cut face this half gets too, or null. snap: MeshPlaneCut.SnapVerticesOnPlane)
-        DMesh3 fast_half(Vector3d n, AxisAlignedBox3d bounds, MeshPlaneCut other, bool snap, out MeshPlaneCut cut)
+        // (other: the cut of the other half, whose cut face this half gets too, or null. snap: MeshPlaneCut.SnapVerticesOnPlane, collapse: CollapseDegenerateEdgesOnCut)
+        DMesh3 fast_half(Vector3d n, AxisAlignedBox3d bounds, MeshPlaneCut other, bool snap, bool collapse, out MeshPlaneCut cut)
         {
             var mesh = new DMesh3(Mesh);
-            cut = new MeshPlaneCut(mesh, origin, n) { SnapVerticesOnPlane = snap };
+            cut = new MeshPlaneCut(mesh, origin, n) { SnapVerticesOnPlane = snap, CollapseDegenerateEdgesOnCut = collapse };
             try {
                 cut.Cut();
                 if (CutGroupID >= 0)
