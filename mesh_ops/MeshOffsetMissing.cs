@@ -374,7 +374,8 @@ namespace gs
             double used = 0, most = Math.Max(mostPatches, first);
             for (int turn = 0; turn < turns; ++turn) {
                 int inTurn = (blocks - turn + turns - 1) / turns, t = turn;
-                if (parallel) gParallel.ForEach(Interval1i.Range(inTurn), (i) => one(t + i * turns, t));
+                // (guided chunks: the doubling chunks of ForEach give one thread a whole run of costly blocks, issue 3919)
+                if (parallel) gParallel.ForIndex(inTurn, (i) => one(t + i * turns, t));
                 else for (int i = 0; i < inTurn; ++i) one(t + i * turns, t);
                 if (turn >= cappedFrom) capped += inTurn;
                 else {
