@@ -53,7 +53,7 @@ namespace g3
         /// <summary>
         /// One number per bone, or null for all 0. Group 0 (the trunk) can share a vertex with any bone; no vertex follows two other groups, however close
         /// they lie: what they would share goes to group 0 where that pulls too (the crotch), else to the stronger one (feet that touch). A
-        /// separate piece of the mesh follows, besides group 0, only the groups whose bones run through its inside (a hand resting on a robe does not pull it); where only group 0 does, also those that start in it (a jacket).
+        /// separate piece of the mesh follows, besides group 0, only the groups whose bones run through its inside (a hand resting on a robe does not pull it); where only group 0 does, also the bones that start in it (a jacket follows the thighs, a vest the upper arms).
         /// </summary>
         public IReadOnlyList<int> BoneGroups;
 
@@ -335,8 +335,8 @@ namespace g3
             }
         }
 
-        /// <summary>The groups whose bones run through the inside of the piece each vertex belongs to; null for a vertex whose piece has none.</summary>
-        bool[][] GroupsInside()
+        /// <summary>The bones that the piece each vertex belongs to may follow: those of the groups that run through its inside; null for a vertex whose piece has none.</summary>
+        bool[][] BonesInside()
         {
             var result = new bool[Mesh.MaxVertexID][];
             if (groupCount < 2) return result;
@@ -360,15 +360,12 @@ namespace g3
             var inside = new Dictionary<int, bool[]>();
             foreach (var piece in pieces) {
                 var tree = new DMeshAABBTree3(new DSubmesh3(Mesh, piece.Value).SubMesh, true);
-                bool[] found = new bool[groupCount], reached = new bool[groupCount];
-                for (int b = 0; b < Bones.Count; b++) {
-                    bool reaches = false;
-                    if (!found[group[b]] && RunsThrough(Bones[b], tree, out reaches)) found[group[b]] = true;
-                    else if (reaches) reached[group[b]] = true;
-                }
-                // a jacket or high trousers: only the trunk runs through them, but they also follow the limbs that start in them
-                if (!found.Skip(1).Any(x => x)) found = found.Zip(reached, (x, y) => x || y).ToArray();
-                if (found.Any(x => x)) { found[0] = true; inside[piece.Key] = found; }
+                var found = new bool[groupCount]; var reached = new bool[Bones.Count];
+                for (int b = 0; b < Bones.Count; b++) found[group[b]] = found[group[b]] || RunsThrough(Bones[b], tree, out reached[b]);
+                if (!found.Any(x => x)) continue;
+                // a jacket or high trousers: only the trunk runs through them, but they also follow the bones that start in them (the upper arm, not the hand)
+                bool trunkOnly = !found.Skip(1).Any(x => x);
+                inside[piece.Key] = group.Select((g, b) => g == 0 || found[g] || (trunkOnly && reached[b])).ToArray();
             }
             foreach (int v in Mesh.VertexIndices()) inside.TryGetValue(find(v), out result[v]);
             return result;
@@ -410,7 +407,7 @@ namespace g3
         Status Carry(DMesh3 body, DMeshAABBTree3 tree, double[][] weights)
         {
             int n = Mesh.MaxVertexID, m = Bones.Count;
-            var pieceGroups = GroupsInside();
+            var pieceBones = BonesInside();
             if (Cancelled) return Status.Cancelled;
             var index = new int[n * BonesPerVertex]; var weight = new double[n * BonesPerVertex];
             for (int i = 0; i < index.Length; i++) index[i] = -1;
@@ -429,9 +426,9 @@ namespace g3
                 bool any = false;
                 for (int b = 0; b < m; b++) any |= allowed[b] = AllowedBones == null || AllowedBones(v, b);
                 if (!any) { System.Threading.Interlocked.Exchange(ref bad, 1); return; }
-                if (pieceGroups[v] != null) {
+                if (pieceBones[v] != null) {
                     var both = new bool[m];
-                    for (int b = 0; b < m; b++) both[b] = allowed[b] && pieceGroups[v][group[b]];
+                    for (int b = 0; b < m; b++) both[b] = allowed[b] && pieceBones[v][b];
                     if (both.Any(x => x)) allowed = both;
                 }
                 // a bone that warms no point lies outside the body, or behind others everywhere: it takes over only where nothing else is allowed

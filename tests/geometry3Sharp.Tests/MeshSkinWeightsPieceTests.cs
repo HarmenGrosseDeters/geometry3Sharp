@@ -126,6 +126,20 @@ namespace geometry3Sharp.Tests
             Assert.All(Enumerable.Range(0, trunk.MaxVertexID).Where(v => trunk.GetVertex(v).x < 0.5 || trunk.GetVertex(v).z < 3.5), v => Assert.InRange(Share(skin, v, 1), 0, 0.5));
         }
 
+        [Theory]
+        [InlineData(1.04)]
+        [InlineData(1.06)]
+        public void VestAroundTheShoulder_FollowsTheUpperArmButNotTheHandInFrontOfIt(double shoulder)
+        {
+            var vest = Box(-1.1, -0.5, 2, 1.1, 0.5, 3.9, 10);
+            var mesh = Join(vest, Box(-1, -0.4, 1, 1, 0.4, 4, 10), Box(1.25, -0.25, 2.9, 1.9, 0.25, 3.8, 5), Box(1.1, -1.05, 2.4, 1.6, -0.6, 3.2, 5), Box(0.2, -1, 2.3, 0.9, -0.52, 2.9, 5));
+            var bones = new[] { Bone(0, 0, 1.1, 0, 0, 3.8), Bone(shoulder, 0, 3.6, 1.57, 0, 3.2), Bone(1.57, 0, 3.2, 1.3, -0.9, 2.6), Bone(1.3, -0.9, 2.6, 0.4, -0.75, 2.6) };
+            var skin = new MeshSkinWeights(mesh, bones) { BoneGroups = new[] { 0, 1, 1, 1 }, SolidResolution = 64 };
+            Assert.Equal(0, Most(skin, vest.MaxVertexID, 3));
+            Assert.Equal(0, Most(skin, vest.MaxVertexID, 2));
+            Assert.True(Most(skin, vest.MaxVertexID, 1) > 0.5);
+        }
+
         // high trousers, a swimsuit, a jacket: longer above the hips than below, so that the leg's bones fill less than a quarter of them
         [Theory]
         [InlineData(1.05, 0.8, 2.4, false)]

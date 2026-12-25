@@ -324,7 +324,7 @@ Three settings carry what the segments alone do not say:
 
 | Setting | Meaning | Without it |
 |---|---|---|
-| `BoneGroups` | One number per bone: 0 for the trunk, one number per limb. No vertex follows two limbs, and a separate piece of the mesh follows only the limbs that run through it, or, if only the trunk does (a jacket), those that start in it | Legs that touch pull each other, a hand pulls the robe it rests on |
+| `BoneGroups` | One number per bone: 0 for the trunk, one number per limb. No vertex follows two limbs, and a separate piece of the mesh follows only the limbs that run through it, or, if only the trunk does (a jacket, a vest), the bones that start in it | Legs that touch pull each other, a hand pulls the robe it rests on |
 | `BoneAreas` | Triangles that stand for a bone besides its segment, eg the flat area between shoulders and hips for the trunk | The sides of a wide trunk follow the arms and legs |
 | `AllowedBones` | Which vertex may follow which bone | Long hair that lies on the shoulders follows the arms |
 
