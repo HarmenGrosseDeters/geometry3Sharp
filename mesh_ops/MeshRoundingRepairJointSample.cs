@@ -122,7 +122,11 @@ namespace g3
             return p;
         }
 
-        bool sample_movable(int v) { return samplePoints ? hard_fixed(v) == false : conflict_movable(v); }
+        // (a vertex of no known exact point that shares its position stays: which of the others are its copies is not known)
+        bool sample_movable(int v)
+        {
+            return samplePoints ? hard_fixed(v) == false && (PointIdF == null || PointIdF(v) >= 0 || atPosition[key(Mesh.GetVertex(v))].Count == 1) : conflict_movable(v);
+        }
 
         Triangle3d sample_triangle(Index3i t) { return new Triangle3d(sample_pos(t.a), sample_pos(t.b), sample_pos(t.c)); }
 

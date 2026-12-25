@@ -262,6 +262,33 @@ namespace g3
             stepTo.Add(sample_pull(old + s * new Vector3d(x - (1 << 19), y - (1 << 19), z - (1 << 19)), b));
         }
 
+        // the corners of one triangle of the defect together (with their neighbours), along its normal: a piece of a sheet past the sheet it crosses
+        void walk_add_triangle(int i, bool neighbours, int size)
+        {
+            int a = walkCorners[3 * i], b = walkCorners[3 * i + 1], c = walkCorners[3 * i + 2];
+            Vector3d n = (sample_pos(b) - sample_pos(a)).Cross(sample_pos(c) - sample_pos(a));
+            double len = n.Length;
+            if (!(len > 0))
+                return;
+            var points = new List<int>() { a, b, c };
+            if (neighbours)
+                for (int k = 0; k < 3; ++k)
+                    foreach (int u in Mesh.VtxVerticesItr(points[k]))
+                        points.Add(u);
+            double s = maxLength_of(a) / (1 << (size / 4)) * (sample_next(1 << 20) - (1 << 19)) / (1 << 19) / len;
+            foreach (int u in points) {
+                sample_copies(u, sampleCopies);
+                int v = sampleCopies[0];
+                List<SampleBall> balls = walk_balls(v);
+                if (balls == null || stepPoints.Contains(v))
+                    continue;
+                Vector3d old = sample_pos(v);
+                stepPoints.Add(v);
+                stepFrom.Add(old);
+                stepTo.Add(sample_pull(old + s * n, balls));
+            }
+        }
+
         void walk_clear_step() { stepPoints.Clear(); stepFrom.Clear(); stepTo.Clear(); }
 
         bool walk(List<Index2i> pairs, List<int> bad, List<ContactEdge> edges, int seed)
@@ -272,7 +299,7 @@ namespace g3
             sampleState = (ulong)seed * 7919 + 1;
             for (int restart = 0; pairTests < samplePairTestsEnd; ++restart) {
                 walk_reset(pairs, bad, edges);
-                if (restart % 4 != 0 && bestAt.Count > 0) {
+                if (restart % 3 != 0 && bestAt.Count > 0) {
                     walk_clear_step();
                     foreach (KeyValuePair<int, Vector3d> a in bestAt) {
                         stepPoints.Add(a.Key); stepFrom.Add(Mesh.GetVertex(a.Key)); stepTo.Add(a.Value);
@@ -297,8 +324,11 @@ namespace g3
                     walk_pick_defect();
                     walk_clear_step();
                     int many = sample_next(10);
-                    for (int k = many < 7 ? 1 : many < 9 ? 2 : 3; k > 0; --k)
-                        walk_add(walkCorners[sample_next(walkCorners.Count)], size);
+                    if (many >= 8)
+                        walk_add_triangle(sample_next(walkCorners.Count / 3), many == 9, size);
+                    else
+                        for (int k = many < 6 ? 1 : many - 4; k > 0; --k)
+                            walk_add(walkCorners[sample_next(walkCorners.Count)], size);
                     if (stepPoints.Count == 0)
                         continue;
                     if (walk_step(sample_next(PointWalkUphill) == 0 ? 1 : 0) == false) {
