@@ -65,10 +65,17 @@ namespace g3
         {
             if (Result != IntersectionResult.NotComputed)
 				return (Result == IntersectionResult.Intersects);
+            // (no output of an earlier query of this instance stays, also where this one finds nothing or is invalid)
+            Quantity = 0;
+            Point = Vector2d.Zero;
+            Segment1Parameter = Segment2Parameter = 0;
+
+            Quantity = 0;      // (no exit below keeps the count of an earlier query)
 
 			// [RMS] if either line direction is not a normalized vector, 
 			//   results are garbage, so fail query
 			if ( line1.Direction.IsNormalized == false || line2.Direction.IsNormalized == false )  {
+				Quantity = 0;
 				Type = IntersectionType.Empty;
 				Result = IntersectionResult.InvalidQuery;
 				return false;
@@ -76,6 +83,7 @@ namespace g3
 
 			Vector2d o1 = line1.Origin, o2 = line2.Origin;
 			if (IntrExact2d.IsFinite(o1) == false || IntrExact2d.IsFinite(o2) == false) {
+				Quantity = 0;
 				Type = IntersectionType.Empty;
 				Result = IntersectionResult.InvalidQuery;
 				return false;
@@ -94,6 +102,7 @@ namespace g3
 				s.y = IntrExact2d.QuotientScaled(IntrExact2d.AccurateCross(diff, d1), den, sc);
 				Vector2d x = o1 + s.x * d1;
 				if (IntrExact2d.IsFinite(s) == false || IntrExact2d.IsFinite(x) == false) {
+					Quantity = 0;
 					Type = IntersectionType.Empty;
 					Result = IntersectionResult.InvalidQuery;
 					return false;
