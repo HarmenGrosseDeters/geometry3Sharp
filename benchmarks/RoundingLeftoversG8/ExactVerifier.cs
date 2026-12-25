@@ -318,8 +318,9 @@ namespace RoundingLeftoversG8
             bool patchDriftOk = true;
             if (edit.HasTopologyChange) {
                 double carryPatch = Math.Max(BRMax, BGLostMax);
-                var (hLB, hUB) = CertifiedHausdorff.ComputeTwoSided(ATris, RTris, maxPopsPerDir: 20000, relTol: 1e-3);
                 double patchMl = patchComp >= 0 ? snap.MaxLengthC[patchComp] : r.MaxLength;
+                double availMargin = Math.Max(0.0, patchMl - carryPatch);
+                var (hLB, hUB) = CertifiedHausdorff.ComputeTwoSided(ATris, RTris, maxPopsPerDir: 15000, relTol: 1e-2, earlyStopSlack: 1e-3 * availMargin, certMargin: 0.25 * availMargin);
                 double d1Patch = carryPatch + hUB;
                 res.PatchCarryMax = carryPatch;
                 res.PatchHausdorffLB = hLB;
@@ -823,7 +824,7 @@ namespace RoundingLeftoversG8
             DMesh3 orig, DMesh3 cured, RepairSnapshot snap,
             HashSet<int> movedVids, HashSet<int> addedVids, double diag)
         {
-            double tol = Math.Max(1e-12 * diag, 1e-12);
+            double tol = diag > 0 ? 1e-12 * diag : 1e-12;
             var origBndEdges = new List<(int A, int B, Vector3d PA, Vector3d PB)>();
             var origBndInc = new Dictionary<int, List<(int Other, Vector3d PA, Vector3d PB)>>();
             foreach (int eid in orig.BoundaryEdgeIndices()) {
@@ -1074,14 +1075,14 @@ namespace RoundingLeftoversG8
             return Math.Sqrt(dx * dx + dy * dy + dz * dz);
         }
 
-        public static (double LB, double UB) ComputeTwoSided(List<Triangle3d> setA, List<Triangle3d> setB, int maxPopsPerDir = 20000, double relTol = 1e-3)
+        public static (double LB, double UB) ComputeTwoSided(List<Triangle3d> setA, List<Triangle3d> setB, int maxPopsPerDir = 15000, double relTol = 1e-2, double earlyStopSlack = 0.0, double certMargin = 0.0)
         {
-            var (abLB, abUB) = Directed(setA, setB, maxPopsPerDir, relTol);
-            var (baLB, baUB) = Directed(setB, setA, maxPopsPerDir, relTol);
+            var (abLB, abUB) = Directed(setA, setB, maxPopsPerDir, relTol, earlyStopSlack, certMargin);
+            var (baLB, baUB) = Directed(setB, setA, maxPopsPerDir, relTol, earlyStopSlack, certMargin);
             return (Math.Max(abLB, baLB), Math.Max(abUB, baUB));
         }
 
-        public static (double LB, double UB) Directed(List<Triangle3d> src, List<Triangle3d> dst, int maxPops = 20000, double relTol = 1e-3)
+        public static (double LB, double UB) Directed(List<Triangle3d> src, List<Triangle3d> dst, int maxPops = 15000, double relTol = 1e-2, double earlyStopSlack = 0.0, double certMargin = 0.0)
         {
             if (src.Count == 0) return (0, 0);
             if (dst.Count == 0) return (double.PositiveInfinity, double.PositiveInfinity);
@@ -1161,10 +1162,13 @@ namespace RoundingLeftoversG8
 
             foreach (var t in src) EnqueueTri(t.V0, t.V1, t.V2);
 
+            double absStop = Math.Max(earlyStopSlack, 1e-14 * Math.Max(1.0, coordScale));
             int pops = 0;
             while (pq.Count > 0 && pops < maxPops) {
                 SubTri top = pq.Peek();
-                if (top.UB <= lb * (1.0 + relTol) + 1e-14 * Math.Max(1.0, coordScale))
+                if (top.UB <= lb * (1.0 + relTol) + absStop)
+                    break;
+                if (certMargin > 0 && pops >= 64 && top.UB <= certMargin)
                     break;
                 pq.Dequeue();
                 pops++;

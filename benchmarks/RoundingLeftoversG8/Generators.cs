@@ -33,6 +33,7 @@ namespace RoundingLeftoversG8
         public bool EvalLimitReached;
         public double MaxLength, MaxDrift, SmallestRejectedDrift;
         public int FullTriangles, FullVertices;
+        public double BooleanWithRepairMs, BooleanNoRepairMs, EstimatedRepairMs;
         public string Note;
     }
 
@@ -434,12 +435,21 @@ namespace RoundingLeftoversG8
                         throw new ArgumentException("Unknown family: " + spec.Family);
                 }
 
+                var swOp = System.Diagnostics.Stopwatch.StartNew();
                 op.Compute();
+                swOp.Stop();
                 cts?.Dispose();
-                if (raw != null) raw.Compute();
+                double rawMs = 0;
+                if (raw != null) {
+                    var swRaw = System.Diagnostics.Stopwatch.StartNew();
+                    raw.Compute();
+                    swRaw.Stop();
+                    rawMs = swRaw.Elapsed.TotalMilliseconds;
+                }
+                double opMs = swOp.Elapsed.TotalMilliseconds;
                 MeshRoundingRepair r = op.Rounding;
                 if (r == null)
-                    return new RunOutcome { Spec = spec, BoolOp = op, Note = "no rounding: " + op.Status + " " + op.Error };
+                    return new RunOutcome { Spec = spec, BoolOp = op, BooleanWithRepairMs = opMs, BooleanNoRepairMs = rawMs, Note = "no rounding: " + op.Status + " " + op.Error };
                 int crossed = r.RemainingCrossedContacts - (int)typeof(MeshRoundingRepair).GetField("CrossedAtOpenParts", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(r);
                 bool hasGeom = r.RemainingIntersections > 0 || r.RemainingDegenerate > 0 || r.RemainingFalseContacts > 0 || crossed > 0;
                 return new RunOutcome {
@@ -461,6 +471,9 @@ namespace RoundingLeftoversG8
                     SmallestRejectedDrift = r.SmallestRejectedDrift,
                     FullTriangles = r.Mesh.TriangleCount,
                     FullVertices = r.Mesh.VertexCount,
+                    BooleanWithRepairMs = opMs,
+                    BooleanNoRepairMs = rawMs,
+                    EstimatedRepairMs = raw != null ? Math.Max(0.0, opMs - rawMs) : -1.0,
                     Note = op.Status + (string.IsNullOrEmpty(op.Error) ? "" : " " + op.Error)
                 };
             } finally {

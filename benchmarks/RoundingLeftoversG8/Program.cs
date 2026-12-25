@@ -29,6 +29,10 @@ namespace RoundingLeftoversG8
                 case "extract": return ExtractCorpus(args.Skip(1).ToArray());
                 case "verify-moves": return VerifyMovesCli(args.Skip(1).ToArray());
                 case "audit-witnesses": return AuditWitnessesCli(args.Skip(1).ToArray());
+                case "cure": return PrototypeBenchmarks.RunCure(args.Skip(1).ToArray());
+                case "check-clean-noop": return PrototypeBenchmarks.RunCheckCleanNoop(args.Skip(1).ToArray());
+                case "check-invariance": return PrototypeBenchmarks.RunCheckInvariance(args.Skip(1).ToArray());
+                case "ordinary-rate": return PrototypeBenchmarks.RunOrdinaryRate(args.Skip(1).ToArray());
                 default:
                     Console.WriteLine("Unknown command: " + args[0]);
                     return 2;
@@ -230,7 +234,7 @@ namespace RoundingLeftoversG8
 
         static int ProbeReal(string[] args)
         {
-            string dir = args.Length > 0 ? args[0] : "/tmp/g8_real_models";
+            string dir = args.Length > 0 ? args[0] : "";
             var onlyIds = args.Length > 1 ? new HashSet<string>(args.Skip(1)) : null;
             if (!Directory.Exists(dir)) { Console.WriteLine("Missing dir: " + dir); return 1; }
             Console.WriteLine($"=== Probing real models in {dir} ===");
@@ -353,7 +357,7 @@ namespace RoundingLeftoversG8
 
         static int AuditWitnessesCli(string[] args)
         {
-            string specFile = null, scratchDir = null, thingiDir = "/tmp/g8_real_models";
+            string specFile = null, scratchDir = null, thingiDir = null;
             for (int i = 0; i < args.Length; ++i) {
                 if (args[i] == "--specs") specFile = args[++i];
                 else if (args[i] == "--scratch") scratchDir = args[++i];
