@@ -297,6 +297,34 @@ namespace geometry3Sharp.Tests
             // the fields of the writer still hold for every call
             writer.GroupNamePrefix = "own";
             Assert.Equal("g own7|f", Order(WriteObj(writer, Options(true, false), out _, mesh)));
+            writer.GroupNameF = g => "field" + g;
+            Assert.Equal("g field7|f", Order(WriteObj(writer, Options(true, false), out _, mesh)));
+            Assert.Equal("g named7|f", Order(WriteObj(writer, named, out _, mesh)));
+            Assert.Equal("g field7|f", Order(WriteObj(writer, Options(true, false), out _, mesh)));
+        }
+
+        [Fact]
+        public void Write_AMaterialFileThatCannotBeOpened_IsReported_AndTheMeshIsWritten()
+        {
+            var meshes = new List<WriteMesh> { With(Triangles(null, 0), new[] { 0 }, Material("red", Red)) };
+            var writer = new OBJWriter() { OpenStreamF = p => null };
+            var sw = new StringWriter(CultureInfo.InvariantCulture);
+            IOWriteResult r = writer.Write(sw, meshes, Options(false, true));
+            Assert.Equal(IOCode.FileAccessError, r.code);
+            Assert.Contains("m.mtl", r.message);
+            Assert.Equal(WriteObj(new OBJWriter(), Options(false, false), out _, meshes.ToArray()), sw.ToString());
+            Assert.DoesNotContain("mtl", sw.ToString());
+
+            // the same through StandardMeshWriter
+            var file = new MemoryStream();
+            var standard = new StandardMeshWriter() { OpenStreamF = p => p == "m.mtl" ? null : file, CloseStreamF = s => { } };
+            r = standard.Write("m.obj", meshes, Options(false, true));
+            Assert.Equal(IOCode.FileAccessError, r.code);
+            Assert.Equal(sw.ToString(), Encoding.UTF8.GetString(file.ToArray()));
+
+            // without materials to write the file is not needed, and the next call is Ok again
+            Assert.Equal(IOCode.Ok, standard.Write("m.obj", meshes, Options(false, false)).code);
+            Assert.Contains("usemtl red", WriteObj(writer, Options(false, true), out _, meshes.ToArray()));
         }
 
         [Theory]

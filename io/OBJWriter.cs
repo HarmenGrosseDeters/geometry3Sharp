@@ -51,7 +51,8 @@ namespace g3
         }
 
         /// <summary>
-        /// Write meshes as OBJ text. Returns Ok; if OpenStreamF returns null for the .mtl file, materials are omitted.
+        /// Write meshes as OBJ text. If OpenStreamF returns null for the .mtl file, the meshes are written without materials and the
+        /// result is FileAccessError.
         /// </summary>
         public IOWriteResult Write(TextWriter writer, List<WriteMesh> vMeshes, WriteOptions options)
         {
@@ -76,6 +77,7 @@ namespace g3
 			// collect materials
 			string sMaterialLib = "";
 			int nHaveMaterials = 0;
+			IOWriteResult result = new IOWriteResult(IOCode.Ok, "");
 			if ( options.bWriteMaterials && options.MaterialFilePath.Length > 0 ) {
 				List<GenericMaterial> vMaterials = MeshIOUtil.FindUniqueMaterialList(vMeshes);
 				if (needs_default_material(vMeshes))
@@ -84,6 +86,8 @@ namespace g3
 				if ( ok.code == IOCode.Ok ) {
 					sMaterialLib = Path.GetFileName(options.MaterialFilePath);
 					nHaveMaterials = vMeshes.Count;
+				} else {
+					result = new IOWriteResult(ok.code, "The meshes are written without their materials: " + ok.message);
 				}
 			}
 
@@ -168,7 +172,7 @@ namespace g3
             }
 
 
-            return new IOWriteResult(IOCode.Ok, "");
+            return result;
         }
 
 
