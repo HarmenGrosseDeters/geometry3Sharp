@@ -14,8 +14,10 @@ namespace gs
     /// or a DCurve3 space curve that will be projected. 
     /// 
     /// Currently you must also provide a seed triangle, that intersects the curve.
-    /// We flood-fill from the vertices of that triangle to find the interior vertices,
-    /// and hence the set of faces that are modified.
+    /// From it we collect the triangles that the polygon touches and that face the same way in the projection,
+    /// and hence the set of faces that are modified. They are retriangulated with <see cref="MeshInsertPolygon"/>.
+    /// Insert() returns false, and leaves the mesh as it is, where that fails: eg the polygon leaves the mesh, or the
+    /// surface under it folds over in the projection.
     /// 
     /// The insertion operation splits the existing mesh edges, so the inserted polygon
     /// will have more segments than the input polygon, in general. If you set
@@ -40,12 +42,6 @@ namespace gs
     /// If you would like to change the behavior after the insertion is computed, you can 
     /// subclass and override BackPropagate().
     /// 
-    /// 
-    /// [TODO] currently we construct a planar BVTree (but 3D) to map the new vertices to
-    /// 3D via barycentric interpolation. However we could do this inline. MeshInsertUVPolyCurve 
-    /// needs to fully support working on separate coordinate set (it tries via Get/Set PointF, but
-    /// it is not 100% working), and it needs to let client know about poke and split events, w/
-    /// bary-coords, so that we can compute the new 3D positions. 
     /// 
     /// </summary>
     public class MeshInsertProjectedPolygon
@@ -74,7 +70,7 @@ namespace gs
         // inserted edge loop
         public EdgeLoop InsertedLoop;
 
-        // set of triangles inside polygon. null if RemovePolgonInterior = true
+        // set of triangles inside polygon, ids in the output mesh. null if RemovePolgonInterior = true
         public int[] InteriorTriangles;
 
         // inserted polygon, in case you did not save a reference
@@ -123,111 +119,169 @@ namespace gs
 
         public bool Insert()
         {
-            Func<int, bool> is_contained_v = (vid) => {
-                Vector3d v = Mesh.GetVertex(vid);
-                return Polygon.Contains(to_plane_uv(ProjectFrame, v));
-            };
-
-            MeshVertexSelection vertexROI = new MeshVertexSelection(Mesh);
-            Index3i seedT = Mesh.GetTriangle(SeedTriangle);
-
-            // if a seed vert of seed triangle is containd in polygon, we will
-            // flood-fill out from there, this gives a better ROI. 
-            // If not, we will try flood-fill from the seed triangles.
-            List<int> seed_verts = new List<int>();
-            for ( int j = 0; j < 3; ++j ) {
-                if ( is_contained_v(seedT[j]) )
-                    seed_verts.Add(seedT[j]);
-            }
-            if (seed_verts.Count == 0) {
-                seed_verts.Add(seedT.a);
-                seed_verts.Add(seedT.b);
-                seed_verts.Add(seedT.c);
-            }
-
-            // flood-fill out from seed vertices until we have found all vertices
-            // contained in polygon
-            vertexROI.FloodFill(seed_verts.ToArray(), is_contained_v);
-
-            // convert vertex ROI to face ROI
-            MeshFaceSelection faceROI = new MeshFaceSelection(Mesh, vertexROI, 1);
-            faceROI.ExpandToOneRingNeighbours();
-            faceROI.FillEars(true);    // this might be a good idea...
+            // the triangles under the polygon, that face the same way as the seed triangle
+            MeshFaceSelection faceROI = find_region();
+            if (faceROI == null)
+                return false;
 
             // construct submesh
             RegionOperator regionOp = new RegionOperator(Mesh, faceROI);
-            DSubmesh3 roiSubmesh = regionOp.Region;
-            DMesh3 roiMesh = roiSubmesh.SubMesh;
+            DMesh3 roiMesh = regionOp.Region.SubMesh;
 
             // save 3D positions of unmodified mesh
             Vector3d[] initialPositions = new Vector3d[roiMesh.MaxVertexID];
+
+            var initialUV = new Vector2d[roiMesh.MaxVertexID];
 
             // map roi mesh to plane
             MeshTransforms.PerVertexTransform(roiMesh, roiMesh.VertexIndices(), (v, vid) => {
                 Vector2d uv = to_plane_uv(ProjectFrame, v);
                 initialPositions[vid] = v;
+                initialUV[vid] = uv;
                 return new Vector3d(uv.x, uv.y, 0);
             });
 
-            // save a copy of 2D mesh and construct bvtree. we will use
-            // this later to project back to 3d
-            // [TODO] can we use a better spatial DS here, that takes advantage of 2D?
-            DMesh3 projectMesh = new DMesh3(roiMesh);
-            DMeshAABBTree3 projecter = new DMeshAABBTree3(projectMesh, true);
-
-            MeshInsertUVPolyCurve insertUV = new MeshInsertUVPolyCurve(roiMesh, Polygon);
-            //insertUV.Validate()
-            bool bOK = insertUV.Apply();
-            if (!bOK)
-                throw new Exception("insertUV.Apply() failed");
-
-            if ( SimplifyInsertion )
-                insertUV.Simplify();
-
-            int[] insertedPolyVerts = insertUV.CurveVertices;
-
-            // grab inserted loop, assuming it worked
-            EdgeLoop insertedLoop = null;
-            if ( insertUV.Loops.Count == 1 ) {
-                insertedLoop = insertUV.Loops[0];
+            // the 2D triangles, to map the new vertices back to 3D
+            var triangles = new List<Index3i>(roiMesh.TriangleCount);
+            foreach (int tid in roiMesh.TriangleIndices())
+                triangles.Add(roiMesh.GetTriangle(tid));
+            var corners = new Vector2d[triangles.Count, 3];
+            AxisAlignedBox2d bounds = AxisAlignedBox2d.Empty;
+            for (int i = 0; i < triangles.Count; ++i) {
+                for (int k = 0; k < 3; ++k) {
+                    corners[i, k] = roiMesh.GetVertex(triangles[i][k]).xy;
+                    bounds.Contain(corners[i, k]);
+                }
             }
+
+            var insert = new MeshInsertPolygon { Mesh = roiMesh, Polygon = new GeneralPolygon2d(new Polygon2d(Polygon)),
+                SimplifyInsertion = SimplifyInsertion };
+            if (insert.Insert() == false)
+                return false;
+
+            int[] insertedPolyVerts = (int[])insert.OuterInsert.CurveVertices.Clone();
+            EdgeLoop insertedLoop = insert.OuterInsert.Loops.Count == 1 ? insert.OuterInsert.Loops[0] : null;
 
             // find interior triangles
-            List<int> interiorT = new List<int>();
-            foreach (int tid in roiMesh.TriangleIndices()) {
-                Vector3d centroid = roiMesh.GetTriCentroid(tid);
-                if (Polygon.Contains(centroid.xy))
-                    interiorT.Add(tid);
-            }
+            var interiorT = new List<int>(insert.InteriorTriangles);
+            interiorT.Sort();
             if (RemovePolygonInterior) {
                 MeshEditor editor = new MeshEditor(roiMesh);
                 editor.RemoveTriangles(interiorT, true);
-                InteriorTriangles = null;
-            } else {
-                InteriorTriangles = interiorT.ToArray();
             }
+            InteriorTriangles = null;
 
-
-            // map back to 3d
-            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
-            foreach ( int vid in roiMesh.VertexIndices() ) {
-                
-                // [TODO] somehow re-use exact positions from regionOp maps?
-
-                // construct new 3D pos w/ barycentric interpolation
-                Vector3d v = roiMesh.GetVertex(vid);
-                int tid = projecter.FindNearestTriangle(v);
-                Index3i tri = projectMesh.GetTriangle(tid);
-                projectMesh.GetTriVertices(tid, ref a, ref b, ref c);
-                Vector3d bary = MathUtil.BarycentricCoords(ref v, ref a, ref b, ref c);
-                Vector3d pos = bary.x * initialPositions[tri.a] + bary.y * initialPositions[tri.b] + bary.z * initialPositions[tri.c];
-
+            // map back to 3d: a vertex that has not moved to where it was, any other by the old triangle it lies in
+            var bins = new TriangleBinsGrid2d(bounds, Math.Max(8, Math.Min(256, (int)Math.Sqrt(triangles.Count))));
+            for (int i = 0; i < triangles.Count; ++i)
+                bins.InsertTriangleUnsafe(i, ref corners[i, 0], ref corners[i, 1], ref corners[i, 2]);
+            foreach (int vid in roiMesh.VertexIndices()) {
+                Vector2d p = roiMesh.GetVertex(vid).xy;
+                if (vid < initialPositions.Length && p == initialUV[vid]) {
+                    roiMesh.SetVertex(vid, initialPositions[vid]);
+                    continue;
+                }
+                int i = MeshInsertPolygon.containing(bins, corners, triangles.Count, p);
+                Vector3d bary = MathUtil.BarycentricCoords(p, corners[i, 0], corners[i, 1], corners[i, 2]);
+                Index3i tri = triangles[i];
+                // (from the first corner: a coordinate that the three share comes out unchanged)
+                Vector3d pos = initialPositions[tri.a] + bary.y * (initialPositions[tri.b] - initialPositions[tri.a])
+                    + bary.z * (initialPositions[tri.c] - initialPositions[tri.a]);
+                if (pos.IsFinite == false)
+                    return false;
                 roiMesh.SetVertex(vid, pos);
             }
 
-            bOK = BackPropagate(regionOp, insertedPolyVerts, insertedLoop);
+            if (BackPropagate(regionOp, insertedPolyVerts, insertedLoop) == false)
+                return false;
+            if (RemovePolygonInterior == false) {
+                // (an override of BackPropagate need not write the submesh back: then the ids stay those of the submesh)
+                InteriorTriangles = interiorT.ToArray();
+                if (regionOp.ReinsertSubToBaseMapT != null)
+                    IndexUtil.Apply(InteriorTriangles, regionOp.ReinsertSubToBaseMapT);
+            }
+            return true;
+        }
 
-            return bOK;
+
+        // The triangles that the polygon touches and that face as the seed triangle does, connected to it, with the ring
+        // of triangles around them. Null where the seed triangle is seen edge-on.
+        MeshFaceSelection find_region()
+        {
+            int turn = facing(SeedTriangle);
+            if (turn == 0)
+                return null;
+            Func<int, bool> faces = (tid) => {
+                int t = facing(tid);
+                if (t != 0)
+                    return t == turn;
+                // (a triangle without area is in no one's way: seen edge-on it is one with area in 3D)
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                Mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                double longest2 = Math.Max(a.DistanceSquared(b), Math.Max(b.DistanceSquared(c), c.DistanceSquared(a)));
+                return (b - a).Cross(c - a).LengthSquared <= 1e-20 * longest2 * longest2;
+            };
+
+            var segments = new MeshInsertPolygon.Segment2dEnds[Polygon.VertexCount];
+            for (int i = 0; i < segments.Length; ++i)
+                segments[i] = new MeshInsertPolygon.Segment2dEnds { A = Polygon[i], B = Polygon[(i + 1) % Polygon.VertexCount] };
+            AxisAlignedBox2d bounds = Polygon.Bounds;
+            Func<int, bool> touches = (tid) => {
+                Index3i t = Mesh.GetTriangle(tid);
+                Vector2d a = to_plane_uv(ProjectFrame, Mesh.GetVertex(t.a)), b = to_plane_uv(ProjectFrame, Mesh.GetVertex(t.b)),
+                    c = to_plane_uv(ProjectFrame, Mesh.GetVertex(t.c));
+                var box = new AxisAlignedBox2d(a);
+                box.Contain(b);
+                box.Contain(c);
+                if (box.Intersects(bounds) == false)
+                    return false;
+                if (Polygon.Contains(a) || Polygon.Contains(b) || Polygon.Contains(c) || Polygon.Contains((a + b + c) / 3))
+                    return true;
+                foreach (MeshInsertPolygon.Segment2dEnds segment in segments) {
+                    var near = new AxisAlignedBox2d(segment.A);
+                    near.Contain(segment.B);
+                    if (box.Intersects(near) && MeshInsertPolygon.reaches(a, b, c, segment))
+                        return true;
+                }
+                return false;
+            };
+
+            var region = new HashSet<int> { SeedTriangle };
+            var order = new List<int> { SeedTriangle };
+            for (int i = 0; i < order.Count; ++i) {
+                Index3i neighbors = Mesh.GetTriNeighbourTris(order[i]);
+                for (int k = 0; k < 3; ++k) {
+                    int n = neighbors[k];
+                    if (n != DMesh3.InvalidID && region.Contains(n) == false && faces(n) && touches(n)) {
+                        region.Add(n);
+                        order.Add(n);
+                    }
+                }
+            }
+
+            var faceROI = new MeshFaceSelection(Mesh);
+            faceROI.Select(order.ToArray());
+            faceROI.ExpandToOneRingNeighbours(faces);
+            faceROI.FillEars(true);
+            foreach (int tid in new List<int>(faceROI)) {
+                if (faces(tid) == false)
+                    faceROI.Deselect(tid);
+            }
+            return faceROI;
+        }
+
+
+        // which way the triangle turns seen in the frame's plane: 1, -1, or 0 edge-on
+        int facing(int tid)
+        {
+            Index3i t = Mesh.GetTriangle(tid);
+            Vector2d a = to_plane_uv(ProjectFrame, Mesh.GetVertex(t.a)), b = to_plane_uv(ProjectFrame, Mesh.GetVertex(t.b)),
+                c = to_plane_uv(ProjectFrame, Mesh.GetVertex(t.c));
+            double cross = (b - a).Cross(c - a);
+            double longest2 = Math.Max(a.DistanceSquared(b), Math.Max(b.DistanceSquared(c), c.DistanceSquared(a)));
+            if (Math.Abs(cross) <= 1e-10 * longest2)
+                return 0;
+            return cross > 0 ? 1 : -1;
         }
 
 

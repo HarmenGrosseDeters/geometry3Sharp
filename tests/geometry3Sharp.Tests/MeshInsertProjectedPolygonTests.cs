@@ -1,0 +1,171 @@
+using System;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+using geometry3Sharp.Tests.BugHunt3898;
+
+namespace geometry3Sharp.Tests
+{
+    public class MeshInsertProjectedPolygonTests
+    {
+        static Polygon2d rect(double x0, double y0, double x1, double y1)
+        {
+            return new Polygon2d(new[] { new Vector2d(x0, y0), new Vector2d(x1, y0), new Vector2d(x1, y1), new Vector2d(x0, y1) });
+        }
+
+        static int seed(DMesh3 m, double x, double y, double z = 0)
+        {
+            return new DMeshAABBTree3(m, true).FindNearestTriangle(new Vector3d(x, y, z));
+        }
+
+        static double plane_area(DMesh3 m)
+        {
+            return m.TriangleIndices().Sum(t => {
+                Index3i v = m.GetTriangle(t);
+                Vector3d a = m.GetVertex(v.a), b = m.GetVertex(v.b), c = m.GetVertex(v.c);
+                return 0.5 * (b.xy - a.xy).Cross(c.xy - a.xy);
+            });
+        }
+
+        [Fact]
+        public void Insert_OnACurvedSurface_VerticesStayOnItAndKeepTheirUVs()
+        {
+            DMesh3 m = BugHuntMeshes.Grid(12, 1, MeshComponents.VertexUVs, (x, y) => 2 * Math.Sin(x) * Math.Cos(y));
+            foreach (int v in m.VertexIndices())
+                m.SetVertexUV(v, new Vector2f((float)m.GetVertex(v).x, (float)m.GetVertex(v).y));
+            var before = new DMesh3(m);
+            var surface = new DMeshAABBTree3(before, true);
+            var polygon = rect(3.3, 4.2, 8.7, 7.9);
+            var insert = new MeshInsertProjectedPolygon(m, polygon, new Frame3f(Vector3d.Zero), seed(m, 3.3, 4.2, -0.3));
+
+            Assert.True(insert.Insert());
+
+            Assert.Equal(144 - polygon.Area, plane_area(m), 9);
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v);
+                Index3i t = before.GetTriangle(surface.FindNearestTriangle(p));
+                Vector3d a = before.GetVertex(t.a), b = before.GetVertex(t.b), c = before.GetVertex(t.c);
+                Vector3d w = MathUtil.BarycentricCoords(p.xy, a.xy, b.xy, c.xy);
+                Assert.Equal(w.x * a.z + w.y * b.z + w.z * c.z, p.z, 9);
+                Assert.True((m.GetVertexUV(v) - new Vector2f((float)p.x, (float)p.y)).Length < 1e-4f);
+            }
+            Assert.NotEmpty(insert.InsertedPolygonVerts);
+            Assert.All(insert.InsertedPolygonVerts, v => Assert.True(m.IsBoundaryVertex(v)));
+        }
+
+        // polygon edges along grid lines, so that Simplify() moves vertices of the old mesh
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Insert_AlongGridLines_NoTriangleFolds(bool simplify)
+        {
+            DMesh3 m = BugHuntMeshes.Grid(12);
+            var polygon = rect(1.5, 3, 10.5, 7);
+            var insert = new MeshInsertProjectedPolygon(m, polygon, new Frame3f(Vector3d.Zero), seed(m, 1.5, 3)) { SimplifyInsertion = simplify };
+
+            Assert.True(insert.Insert());
+
+            Assert.Equal(144 - polygon.Area, plane_area(m), 9);
+            Assert.All(m.TriangleIndices(), t => Assert.True(m.GetTriNormal(t).z > 0.99));
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+        }
+
+        [Fact]
+        public void Insert_SeenFromBelow()
+        {
+            DMesh3 m = BugHuntMeshes.Grid(12);
+            var frame = new Frame3f(Vector3d.Zero, new Vector3d(0, 0, -1));
+            // the polygon in the frame's own coordinates: a square around the middle of the grid
+            Vector2d c = (Vector2d)frame.ToPlaneUV(new Vector3f(6.2f, 5.9f, 0), 2);
+            var polygon = rect(c.x - 2.1, c.y - 1.7, c.x + 2.1, c.y + 1.7);
+            var insert = new MeshInsertProjectedPolygon(m, polygon, frame, seed(m, 6.2, 5.9));
+
+            Assert.True(insert.Insert());
+
+            Assert.Equal(144 - polygon.Area, plane_area(m), 4);
+        }
+
+        [Fact]
+        public void Insert_PolygonLeavesTheMesh_ReturnsFalseAndChangesNothing()
+        {
+            DMesh3 m = BugHuntMeshes.Grid(12);
+            var before = new DMesh3(m);
+            var insert = new MeshInsertProjectedPolygon(m, rect(9.5, 4.5, 14.5, 6.5), new Frame3f(Vector3d.Zero), seed(m, 9.5, 4.5));
+
+            Assert.False(insert.Insert());
+
+            Assert.True(m.IsSameMesh(before, true));
+        }
+
+        [Fact]
+        public void Insert_SeedSeenEdgeOn_ReturnsFalse()
+        {
+            DMesh3 m = BugHuntMeshes.Box(4);
+            var before = new DMesh3(m);
+            int side = m.TriangleIndices().First(t => m.GetTriNormal(t).x > 0.9);
+            var insert = new MeshInsertProjectedPolygon(m, rect(-0.2, -0.2, 0.2, 0.2), new Frame3f(new Vector3d(0, 0, 1)), side);
+
+            Assert.False(insert.Insert());
+
+            Assert.True(m.IsSameMesh(before, true));
+        }
+
+        [Fact]
+        public void Insert_OverATriangleWithoutArea()
+        {
+            DMesh3 m = BugHuntMeshes.Grid(12);
+            // a split at an end point of an inner edge leaves two triangles without area
+            int edge = m.FindEdge(6 * 13 + 5, 6 * 13 + 6);
+            DMesh3.EdgeSplitInfo split;
+            Assert.Equal(MeshResult.Ok, m.SplitEdge(edge, out split, 0.0));
+            var polygon = rect(3.3, 4.2, 8.7, 7.9);
+            var insert = new MeshInsertProjectedPolygon(m, polygon, new Frame3f(Vector3d.Zero), seed(m, 3.3, 4.2));
+
+            Assert.True(insert.Insert());
+
+            Assert.Equal(144 - polygon.Area, plane_area(m), 9);
+        }
+
+        // a tetrahedron standing on its base: the base lies under the polygon too, but faces away
+        [Fact]
+        public void Insert_LeavesTheSideThatFacesAwayAlone()
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(0, 0, 0)), b = m.AppendVertex(new Vector3d(10, 0, 0));
+            int c = m.AppendVertex(new Vector3d(5, 9, 0)), top = m.AppendVertex(new Vector3d(5, 3, 2));
+            int base_tri = m.AppendTriangle(a, c, b);
+            int side = m.AppendTriangle(a, b, top);
+            m.AppendTriangle(b, c, top);
+            m.AppendTriangle(c, a, top);
+            var polygon = rect(4.5, 0.8, 5.5, 1.8);
+            var insert = new MeshInsertProjectedPolygon(m, polygon, new Frame3f(Vector3d.Zero), side);
+
+            Assert.True(insert.Insert());
+
+            Assert.True(m.IsTriangle(base_tri));
+            Assert.Equal(45, m.GetTriArea(base_tri), 9);
+            Assert.All(insert.InsertedPolygonVerts, v => Assert.True(m.GetVertex(v).z > 0.1));
+        }
+
+        // a triangle without area whose long side the polygon crosses belongs to the region, or the cut leaves a gap there
+        [Fact]
+        public void Insert_AcrossATriangleWithoutArea_LeavesNoGap()
+        {
+            DMesh3 m = BugHuntMeshes.Grid(12);
+            int tid = seed(m, 3.6, 5.3);    // its diagonal runs across the polygon's edge x = 3.3
+            Index3i t = m.GetTriangle(tid);
+            DMesh3.PokeTriangleInfo poke;
+            Assert.Equal(MeshResult.Ok, m.PokeTriangle(tid, out poke));
+            m.SetVertex(poke.new_vid, 0.5 * (m.GetVertex(t.c) + m.GetVertex(t.a)));
+            int border = m.BoundaryEdgeIndices().Count();
+            var polygon = rect(3.3, 4.2, 8.7, 7.9);
+            var insert = new MeshInsertProjectedPolygon(m, polygon, new Frame3f(Vector3d.Zero), seed(m, 3.3, 4.2)) { RemovePolygonInterior = false };
+
+            Assert.True(insert.Insert());
+
+            Assert.Equal(border, m.BoundaryEdgeIndices().Count());
+            Assert.Equal(144, plane_area(m), 9);
+        }
+    }
+}
