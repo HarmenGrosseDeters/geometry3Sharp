@@ -258,6 +258,7 @@ namespace LigniteDesktop
                 _store = store;
                 _store.DigMode = _digMode;
                 _store.CaptureOriginal();   // the surface of the cut/fill difference view
+                _store.DeltaFromOriginal = Viewport.ViewMode == 3;
                 SurveyOnStoreInstalled();
                 _terrainEdits.Clear();
                 Viewport.SetTileStore(_store);
@@ -1812,7 +1813,23 @@ namespace LigniteDesktop
 
         void ViewMode_Changed(object sender, SelectionChangedEventArgs e)
         {
-            if (_init && ViewModeCombo != null) Viewport.ViewMode = Math.Clamp(ViewModeCombo.SelectedIndex, 0, 4);
+            if (_init && ViewModeCombo != null) SetViewMode(Math.Clamp(ViewModeCombo.SelectedIndex, 0, 4));
+        }
+
+        void SetViewMode(int mode)
+        {
+            Viewport.ViewMode = mode;
+            // the difference view (3) measures from the loaded terrain, the others from the ground as it was when operation began
+            bool fromOriginal = mode == 3;
+            if (_store == null || _store.DeltaFromOriginal == fromOriginal) return;
+            using (AcquireSimExclusive()) {
+                _simWorker?.DiscardPendingTileSlices();   // they were measured the other way; every tile is uploaded again below
+                _store.DeltaFromOriginal = fromOriginal;
+                var all = new List<int>();
+                for (int i = 0; i < _store.Tiles.Length; ++i)
+                    if (_store.Tiles[i] != null) all.Add(i);
+                Viewport.UpdateTileSlices(all);
+            }
         }
 
         // ------------------------------------------------------------------ MCP AI bridge
@@ -2047,7 +2064,7 @@ namespace LigniteDesktop
             if (name == "set_view_mode") {
                 if (args["mode"] != null) {
                     int mode = Math.Clamp(args["mode"].GetValue<int>(), 0, 4);
-                    Viewport.ViewMode = mode;
+                    SetViewMode(mode);
                     if (ViewModeCombo != null) ViewModeCombo.SelectedIndex = mode;
                 }
                 if (args["texturesEnabled"] != null) {
@@ -2219,7 +2236,7 @@ namespace LigniteDesktop
 
                 case "set_view_mode": {
                     int mode = Math.Clamp(args["mode"]?.GetValue<int>() ?? 0, 0, 4);
-                    Viewport.ViewMode = mode;
+                    SetViewMode(mode);
                     if (ViewModeCombo != null) ViewModeCombo.SelectedIndex = mode;
                     return new McpToolResult { Text = $"ViewMode set to {mode}" };
                 }

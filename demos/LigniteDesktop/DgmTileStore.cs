@@ -1701,8 +1701,11 @@ namespace LigniteDesktop
                 if (ReferenceEquals(now, then)) continue;
                 ShownBase ??= Original.Clone();
                 ushort[] shown = ShownBase.WritableTile(idx);
-                for (int i = 0; i < now.Length; ++i)
-                    if ((now[i] >> 1) != (then[i] >> 1)) shown[i] = now[i];
+                for (int i = 0; i < now.Length; ++i) {
+                    // shift by the start's own change only: what was dug before this start keeps showing as dug
+                    int d = (now[i] >> 1) - (then[i] >> 1);
+                    if (d != 0) shown[i] = (ushort)((Math.Clamp((shown[i] >> 1) + d, 0, 32767) << 1) | (shown[i] & 1));
+                }
             }
         }
 

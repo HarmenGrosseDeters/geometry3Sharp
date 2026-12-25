@@ -3479,11 +3479,6 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (_shadowSrv != null) _ctx.PSSetShaderResource(1, _shadowSrv);
 
             if (_store != null && _heightSRV != null) {
-                // the difference view measures from the loaded terrain, the others from the ground as it was when operation began
-                if (_store.DeltaFromOriginal != (ViewMode == 3) && _deltaArray != null) {
-                    _store.DeltaFromOriginal = ViewMode == 3;
-                    for (int i = 0; i < _store.Tiles.Length; ++i) UpdateDeltaSlice(i);
-                }
                 _ctx.RSSetState(_rsTerrain);
                 _ctx.IASetInputLayout(_terrainLayout);
                 _ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
