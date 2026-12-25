@@ -562,6 +562,18 @@ namespace gs
         internal bool KeepRawContour;
         internal DMesh3 RawContour;
 
+
+        static bool border_is_inside(DenseGrid3f grid, float iso)
+        {
+            for (int k = 0; k < grid.nk; ++k)
+                for (int j = 0; j < grid.nj; ++j)
+                    for (int i = 0; i < grid.ni; i += (j == 0 || k == 0 || j == grid.nj - 1 || k == grid.nk - 1) ? 1 : grid.ni - 1)
+                        if (grid[i, j, k] >= iso)
+                            return true;
+            return false;
+        }
+
+
         // winding number on a full grid (narrow band + propagation), then dual contouring or marching cubes
         DMesh3 compute_grid(double cellSize)
         {
@@ -574,21 +586,46 @@ namespace gs
             MeshEditor.RemoveUnusedVertices(shifted);       // (the grid spans all vertices)
             Vector3d center = shifted.CachedBounds.Center;
             MeshTransforms.Translate(shifted, -center);
-            shifted.AppendVertex(shifted.CachedBounds.Min - cellSize * new Vector3d(0.1371, 0.2713, 0.3891));
-            WindingContouring wc = new WindingContouring(new DMesh3[] { shifted }, null, FastWindingBeta, UseExactWinding) {
-                Iso = WindingIso, MaxEdgeHits = MaxEdgeHits, CancelF = Cancelled
-            };
+            Vector3d low = shifted.CachedBounds.Min - cellSize * new Vector3d(0.1371, 0.2713, 0.3891);
+            Vector3d high = shifted.CachedBounds.Max;
+            shifted.AppendVertex(low);
+            WindingContouring contouring_of(DMesh3 mesh) =>
+                new WindingContouring(new DMesh3[] { mesh }, null, FastWindingBeta, UseExactWinding) {
+                    Iso = WindingIso, MaxEdgeHits = MaxEdgeHits, CancelF = Cancelled
+                };
+            WindingContouring wc = contouring_of(shifted);
 
-            MeshWindingNumberGrid mwn = new MeshWindingNumberGrid(wc.Meshes[0], wc.Spatials[0], cellSize);
-            mwn.WindingIsoValue = (float)WindingIso;
-            mwn.UseFastWindingNumber = !UseExactWinding;
-            if (UseExactWinding && wc.Spatials[0].GetExactWindingCache().BoundaryCount == 0)
-                mwn.ComputeMode = MeshWindingNumberGrid.ComputeModes.FullGrid;
-            mwn.CancelF = Cancelled;
-            mwn.Compute();
-            WindingEvaluations = mwn.WindingEvaluations;
-            if (Cancelled())
-                return null;
+            // The grid ends two cells outside the mesh. In front of a large opening the iso surface of an open mesh
+            // bulges further out and was cut off there: where a node on the border of the grid is still inside, pad the
+            // grid (by unreferenced vertices, whole cells below the first one so the nodes stay where they are) and redo.
+            // A bulge reaches about the size of the opening: at most that of the mesh is added on each side. No
+            // padding for an iso value of 0 or less, where the outside is inside.
+            double cap = WindingIso > 0 ? Math.Max(8, Math.Ceiling(2 * (high - low).MaxAbs / cellSize)) : 0;
+            MeshWindingNumberGrid mwn;
+            int evaluations = 0;
+            for (int padding = 0; ; padding = (padding == 0) ? 8 : 2 * padding) {
+                mwn = new MeshWindingNumberGrid(wc.Meshes[0], wc.Spatials[0], cellSize);
+                mwn.WindingIsoValue = (float)WindingIso;
+                mwn.UseFastWindingNumber = !UseExactWinding;
+                if (UseExactWinding && wc.Spatials[0].GetExactWindingCache().BoundaryCount == 0)
+                    mwn.ComputeMode = MeshWindingNumberGrid.ComputeModes.FullGrid;
+                mwn.CancelF = Cancelled;
+                mwn.Compute();
+                evaluations += mwn.WindingEvaluations;
+                WindingEvaluations = evaluations;
+                if (Cancelled())
+                    return null;
+                if (!border_is_inside(mwn.Grid, (float)WindingIso))
+                    break;
+                int next = (padding == 0) ? 8 : 2 * padding;
+                Vector3d n = (high - low) / cellSize + (2 * next + 16) * Vector3d.One;
+                if (next > cap || !(n.x * n.y * n.z <= (GridNodeLimitForTests > 0 ? GridNodeLimitForTests : DualContouring.MaxGridNodes)))
+                    break;      // the contour is closed at the border, as before
+                var padded = new DMesh3(shifted);
+                padded.AppendVertex(low - next * cellSize * Vector3d.One);
+                padded.AppendVertex(high + next * cellSize * Vector3d.One);
+                wc = contouring_of(padded);
+            }
             end_phase("winding");
 
             DenseGridTrilinearImplicit iso = new DenseGridTrilinearImplicit(mwn.Grid, mwn.GridOriginD, mwn.CellSize);

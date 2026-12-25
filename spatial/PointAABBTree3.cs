@@ -74,6 +74,7 @@ namespace g3
                 build_top_down(false);
 
             points_timestamp = points.Timestamp;
+            FastWindingCache = null;        // (keyed by box, and the boxes are new)
         }
 
 
@@ -147,7 +148,7 @@ namespace g3
         /// <summary>
         /// Instances of this class can be passed in to the DoTraversal() function to implement your
         /// own tree-traversal queries.
-        /// NextBoxF() is called for each box node. Return false from this function to halt terminate 
+        /// NextBoxF() is called for each box node below the root (the root is not tested, as in DMeshAABBTree3). Return false from this function to halt terminate 
         /// that branch of the traversal, or true to descend into that box's children (boxes or points).
         /// NextPointF() is called for each point.
         /// </summary>
