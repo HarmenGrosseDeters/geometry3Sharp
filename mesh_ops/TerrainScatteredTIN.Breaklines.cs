@@ -610,6 +610,8 @@ namespace gs
                         return Fail(run.FailStatus, run.FailMessage);
                     fixedCount += run.TotalVertices - before;
                 }
+                if (!HasRings && !run.HitLimit
+                    && !FixHullSides(run, MaxError, BorderDepth * MeanSpacing(cloud, hull), outside, out _)) return Fail(run.FailStatus, run.FailMessage);
                 tooManyFixed = fixedCount > MaxVertices;
                 if (HasRings && !tooManyFixed && !run.Refine()) return Fail(run.FailStatus, run.FailMessage);
                 if (tooManyFixed) run.HitLimit = true;

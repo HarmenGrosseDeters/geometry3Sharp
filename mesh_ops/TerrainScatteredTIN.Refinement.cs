@@ -25,7 +25,7 @@ namespace gs
         /// The error-driven insertion on the exact kernel: seed, assign the points to the triangles, insert the worst point until all
         /// are within MaxError. With breaklines and rings <see cref="ComputeConstrained"/> fixes edges between these steps.
         /// </summary>
-        sealed class Refinement
+        sealed partial class Refinement
         {
             public readonly Cloud Cloud;
             double[] ux, uy, uz;

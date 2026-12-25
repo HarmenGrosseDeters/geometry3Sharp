@@ -152,8 +152,17 @@ namespace gs
             var run = new Refinement(cloud, cancel, MaxError, MaxVertices);
             if (!run.Seed(hull) || !run.AssignPoints(null, null) || !run.EvaluateAll() || !run.Refine())
                 return Fail(run.FailStatus, run.FailMessage);
+            bool[] used = null;
+            try {
+                if (!run.HitLimit) {
+                    if (!FixHullSides(run, MaxError, BorderDepth * MeanSpacing(cloud, hull), new List<int>(), out bool changed)) return Fail(run.FailStatus, run.FailMessage);
+                    if (changed) used = run.VerticesInDomain();
+                }
+            } catch (InvalidOperationException ex) {
+                return Fail(TerrainScatteredTINStatus.TriangulationFailed, ex.Message);
+            }
             var bound = new Bound();
-            if (!run.FinalBound(ref bound, null))
+            if (!run.FinalBound(ref bound, used))
                 return Fail(run.FailStatus, run.FailMessage);
             return Finish(run, bound, null);
         }
@@ -173,6 +182,19 @@ namespace gs
             public int GroupSize(int u) { int r = RankOf(u); return GroupStart[r + 1] - GroupStart[r]; }
             /// <summary> the lowest input index at this position </summary>
             public int FirstInput(int u) => Raw[GroupStart[RankOf(u)]].InputIndex;
+        }
+
+        // The mean distance of the points (the side of a square with the area that the hull has per point), or the width of the hull if that is less.
+        static double MeanSpacing(Cloud cloud, int[] hull)
+        {
+            double area = 0, around = 0, x0 = cloud.X[hull[0]], y0 = cloud.Y[hull[0]];
+            for (int i = 0; i < hull.Length; ++i) {
+                int p = hull[i], q = hull[i + 1 < hull.Length ? i + 1 : 0];
+                double dx = cloud.X[q] - cloud.X[p], dy = cloud.Y[q] - cloud.Y[p];
+                area += 0.5 * ((cloud.X[p] - x0) * (cloud.Y[q] - y0) - (cloud.Y[p] - y0) * (cloud.X[q] - x0));
+                around += Math.Sqrt(dx * dx + dy * dy);
+            }
+            return Math.Min(Math.Sqrt(Math.Max(0, area) / cloud.Count), 2 * area / around);
         }
 
         bool LoadPoints(Func<bool> cancel, bool keepGroups, out Cloud cloud)
@@ -345,9 +367,9 @@ namespace gs
             if (run.HitLimit) {
                 Status = TerrainScatteredTINStatus.VertexLimitReached;
                 string limMsg = run.TotalVertices > MaxVertices
-                    ? "MaxVertices (" + MaxVertices + ") is below " + (lines == null
+                    ? "MaxVertices (" + MaxVertices + ") is below " + (lines == null && HullVertexCount > MaxVertices
                         ? "HullVertexCount (" + HullVertexCount + "); hull corners are kept to preserve coverage; achieved error "
-                        : "the " + run.TotalVertices + " vertices of the hull, the breaklines, the rings and the points inserted before the rings; these are kept; achieved error ")
+                        : "the " + run.TotalVertices + " vertices of " + (lines == null ? "the points inserted before the border and the border" : "the hull, the breaklines, the rings and the points inserted before the rings") + "; these are kept; achieved error ")
                         + bound.MaxError + (bound.MaxError > MaxError ? " exceeds MaxError " : ", MaxError ") + MaxError
                     : "MaxVertices reached (" + run.TotalVertices + "); achieved error " + bound.MaxError + " exceeds MaxError " + MaxError;
                 Message = skipNote.Length > 0 ? limMsg + " " + skipNote : limMsg;
