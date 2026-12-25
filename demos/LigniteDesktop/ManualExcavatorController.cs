@@ -839,7 +839,7 @@ namespace LigniteDesktop
                 // nothing is dug for this batch; the caller shows the reason
                 totalAttempted++;
                 totalRefused++;
-                _cutterFailure = "cut failed: " + ex.Message;
+                _cutterFailure = EgoReasons.CutFailedPrefix + ": " + ex.Message;
                 _cutterFailureUnit = unit.Id;
                 _cutterFailureLeftS = CutterFailureShownS;
                 return;
