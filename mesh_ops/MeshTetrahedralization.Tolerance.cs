@@ -23,7 +23,7 @@ namespace gs
         /// with SurfaceTolerance, after its route has succeeded: the tets are improved once more, without stopping once at most 1 % are below 5 degrees. The new
         /// tets are used only if they pass every check of the route, their smallest dihedral angle is not smaller and no more of them are below 5 degrees, else the
         /// tets before stay: Counts["surface_tolerance_finish"] is 1 or 0, and absent if this step did not run. So it cannot turn a success into a failure.
-        /// The price is time and tets (on four real models about 10 % to 70 % more time and up to 30 % more tets). false (default): off
+        /// The price is time and tets (on four real models about 20 % more time and 10 % more tets on real models). false (default): off
         /// </summary>
         public bool FinishSurfaceTolerance = false;
         /// <summary> SurfaceTolerance goes to the wrap at once for an input with more triangles than this: simplifying within a tolerance takes about 0.3 ms per triangle, more on fine ones </summary>
