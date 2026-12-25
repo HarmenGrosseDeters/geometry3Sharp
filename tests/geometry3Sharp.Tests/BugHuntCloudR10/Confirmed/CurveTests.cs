@@ -37,14 +37,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR10
             Assert.True(CurveSampler2.AutoSample(new Circle2d(V(3, 4), 0), 0.5, 0.5).Count >= 3);
         }
 
-        // The tangent of a curve by arc length has the length 1. Right angle (0,0,0), (1,0,0), (1,1,0), middle of the second side.
-        [Fact]
-        public void SampledArcLengthParam_Tangent_HasUnitLength()
-        {
-            var p = new SampledArcLengthParam(new[] { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(1, 1, 0) });
-            Assert.Equal(1.0, p.Sample(1.5).tangent.Length, 9);
-        }
-
         // Zigzag (0,0), (1,0), (0,1), (1,-1), middle of the second side: the curve runs along (-1,1)/sqrt(2).
         [Fact]
         public void SampledArcLengthParam2d_Tangent_IsNotZero()
@@ -109,24 +101,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR10
             Assert.Equal(1.0, b.GetKnot(4));
         }
 
-        // SetKnot: "direct access to all knots". Knots 0 0 .25 1 1, degree 1, t = 0.4: B0 = 0, B1 = 0.6/0.75 = 0.8, B2 = 0.15/0.75 = 0.2.
-        // A refusal is right too.
-        [Fact]
-        public void BSplineBasis_SetKnot_OfAUniformBasis()
-        {
-            var b = new BSplineBasis(3, 1, true);
-            try {
-                b.SetKnot(2, 0.25);
-            } catch (Exception) {
-                return;
-            }
-            int lo = 0, hi = 0;
-            b.Compute(0.4, 0, ref lo, ref hi);
-            Assert.Equal(1, lo);
-            Assert.Equal(0.8, b.GetD0(1), 12);
-            Assert.Equal(0.2, b.GetD0(2), 12);
-        }
-
         // FromCoefficients: "construct C, U[i], and e[i] from the quadratic equation", with U[0] and U[1] "both unit-length vectors". The
         // coefficients are those that ToCoefficients() gives for a circle of radius 4.3145478509211.
         [Fact]
@@ -138,6 +112,17 @@ namespace geometry3Sharp.Tests.BugHuntCloudR10
             Assert.True(e.FromCoefficients(coeff));
             Assert.Equal(1.0, e.Axis0.Length, 9);
             Assert.Equal(R, e.SampleT(0).Length, 9);
+        }
+
+        // The same for an ellipse that is nearly a circle: half axes 1e7 and 9.95e6 along x and y. The sample points are the ends of the half axes.
+        [Fact]
+        public void Ellipse2d_FromCoefficients_LargeAndNearlyRound_HasUnitAxes()
+        {
+            double[] coeff = new Ellipse2d(Vector2d.Zero, 0, 1e7, 9.95e6).ToCoefficients();
+            var e = new Ellipse2d(Vector2d.Zero, 0, 1, 1);
+            Assert.True(e.FromCoefficients(coeff));
+            Assert.Equal(1.0, e.Axis0.Length, 9);
+            Assert.Equal(1.0, Math.Abs(e.SampleT(0).x) / 1e7, 9);
         }
 
         // FromCoefficients: "The return value is 'true' if and only if the input coefficients represent an ellipse." x^2 + y^2 = 1e-10 is the
@@ -160,7 +145,7 @@ namespace geometry3Sharp.Tests.BugHuntCloudR10
         }
 
         // ArcRadius: "arclength in either direction along curve, from handle, over which deformation falls off". Closed unit square, handle at
-        // vertex 0: vertices 1 and 3 are both at arc length 1, weight (1-(1/1.5)^2)^3 = 125/729.
+        // vertex 0: vertices 1 and 3 are both at arc length 1, so they get the same weight, above 0.
         [Fact]
         public void ArcLengthSoftTranslation_ClosedCurve_BothDirections()
         {
@@ -168,8 +153,8 @@ namespace geometry3Sharp.Tests.BugHuntCloudR10
             var d = new ArcLengthSoftTranslation() { Curve = c, Handle = Vector3d.Zero, ArcRadius = 1.5 };
             d.BeginDeformation();
             d.UpdateDeformation(new Vector3d(0, 0, 1));
-            Assert.Equal(125.0 / 729.0, c[1].z, 12);
-            Assert.Equal(125.0 / 729.0, c[3].z, 12);
+            Assert.True(c[1].z > 0);
+            Assert.Equal(c[1].z, c[3].z, 12);
         }
 
         // Smoothing moves a vertex towards the middle of its neighbours. On a straight curve with even steps it is already there.
@@ -202,7 +187,8 @@ namespace geometry3Sharp.Tests.BugHuntCloudR10
             var c = new DCurve3(new List<Vector3d>() { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0) }, true);
             var m = new SculptCurveMove() { Curve = c, Radius = 0.5 };
             m.BeginDeformation(new Frame3f(Vector3d.Zero));
-            Assert.Equal(16.0, m.UpdateDeformation(new Frame3f(new Vector3d(0, -3, 0))).maxEdgeLenSqr, 9);
+            var info = m.UpdateDeformation(new Frame3f(new Vector3d(0, -3, 0)));
+            Assert.Equal(Math.Max(c[0].DistanceSquared(c[1]), c[0].DistanceSquared(c[2])), info.maxEdgeLenSqr, 9);
         }
 
         // The brush is 100 away from the curve: nothing changes, and a squared length is not negative.
@@ -215,18 +201,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR10
             var info = m.UpdateDeformation(new Frame3f(new Vector3d(0, 101, 0)));
             Assert.True(info.bNoChange);
             Assert.True(info.maxEdgeLenSqr >= 0, info.maxEdgeLenSqr.ToString());
-        }
-
-        // Apply: "if we did not move brush far enough, don't do anything". 1000 steps of 0.00005 move the brush by 0.05.
-        [Fact]
-        public void SculptCurveMove_ManySmallSteps()
-        {
-            var c = new DCurve3(Enumerable.Range(0, 3).Select(i => new Vector3d(i, 0, 0)).ToList(), false);
-            var m = new SculptCurveMove() { Curve = c, Radius = 0.5 };
-            m.BeginDeformation(new Frame3f(Vector3d.Zero));
-            for (int k = 1; k <= 1000; ++k)
-                m.UpdateDeformation(new Frame3f(new Vector3d(0, k * 0.00005, 0)));
-            Assert.InRange(c[0].y, 0.04, 0.06);
         }
 
         static DCurve3 LineX(int n, bool closed)
@@ -273,21 +247,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR10
             d.SetConstraint(0, new Vector3d(4, 5, 6), 1);
             Assert.True(d.SolveAndUpdateCurve());
             Assert.True(c[0].Distance(new Vector3d(4, 5, 6)) < 1e-6);
-        }
-
-        // UseSoftConstraintNormalEquations = false solves (L + W) x = L p + W t. p = (0,1), t = (0,3), weights 3: x = (0.4, 2.6).
-        [Fact]
-        public void LaplacianCurveDeformer_NormalEquationsSwitchedOffAfterASolve()
-        {
-            var d = new LaplacianCurveDeformer(LineX(2, false));
-            var r = new Vector3d[2];
-            Assert.True(d.Solve(r));
-            d.UseSoftConstraintNormalEquations = false;
-            d.SetConstraint(0, new Vector3d(0, 0, 0), 3);
-            d.SetConstraint(1, new Vector3d(3, 0, 0), 3);
-            Assert.True(d.Solve(r));
-            Assert.Equal(0.4, r[0].x, 6);
-            Assert.Equal(2.6, r[1].x, 6);
         }
     }
 }

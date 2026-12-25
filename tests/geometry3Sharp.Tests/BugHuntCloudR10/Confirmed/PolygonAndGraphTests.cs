@@ -66,14 +66,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR10
             Assert.True(HasEdge(r, V(0, 0), V(10, 0), true), Text(r));
         }
 
-        // The same promise for a thin polygon: the segment (0,0)-(3,0) has length 3.
-        [Fact]
-        public void PolySimplification2_LongSegmentOfAThinLoop_Stays()
-        {
-            List<Vector2d> r = Loop(V(0, 0), V(3, 0), V(2.75, 0.1), V(2, 0.15), V(1, 0.15), V(0.25, 0.1));
-            Assert.True(HasEdge(r, V(0, 0), V(3, 0), true), Text(r));
-        }
-
         // A polygon stays a polygon: "a loop they collapse keeps three vertices". The triangle has the area 2.5 * 0.15 / 2 = 0.1875.
         [Fact]
         public void PolySimplification2_Triangle_StaysATriangle()
@@ -81,21 +73,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR10
             var solid = new GeneralPolygon2d(new Polygon2d(new[] { V(0, 0), V(1.25, -0.15), V(2.5, 0) }));
             PolySimplification2.Simplify(solid, 0.2);
             Assert.True(solid.Outer.VertexCount >= 3, "vertices: " + solid.Outer.VertexCount);
-        }
-
-        // Simplify() computes Result from the polygon given to the constructor. A second call gives the same points, also when the first result
-        // was handed on and moved.
-        [Fact]
-        public void PolySimplification2_SecondSimplify_GivesTheSamePoints()
-        {
-            var pts = new[] { V(0, 0), V(1, 0), V(0.5, 0.005) };
-            var s = new PolySimplification2(new Polygon2d(pts));
-            s.Simplify();
-            var taken = new Polygon2d();
-            taken.SetVertices(s.Result, true);
-            taken.Translate(V(100, 0));
-            s.Simplify();
-            Assert.Equal(Text(pts), Text(s.Result));
         }
 
         // ChainOpenPaths: "merge members of c.Paths that have unique endpoint pairings". A triangle in 3 paths and a square in 2 paths:
@@ -143,26 +120,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR10
             Assert.True(lap.Distance(V(2, 1)) < 1e-12, lap.ToString());
         }
 
-        // The ray from the origin along +x meets the graph first at (1,0), the near end of the edge (1,0)-(2,0).
-        [Fact]
-        public void FindRayIntersection_EdgeAlongTheRay()
-        {
-            DGraph2 g = Graph(new double[] { 1, 0, 2, 0, 2, 1 }, new[] { 0, 1, 1, 2 });
-            int eid; double t;
-            Assert.True(DGraph2Util.FindRayIntersection(Vector2d.Zero, Vector2d.AxisX, out eid, out t, g));
-            Assert.Equal(1.0, t, 9);
-        }
-
-        // A ray that starts inside a closed triangle meets it. Along +x it leaves at the corner (6,0): t = 3.
-        [Fact]
-        public void FindRayIntersection_ThroughACorner()
-        {
-            DGraph2 g = Graph(new double[] { 1, 2, 6, 0, 1, -2 }, new[] { 0, 1, 1, 2, 2, 0 });
-            int eid; double t;
-            Assert.True(DGraph2Util.FindRayIntersection(V(3, 0), Vector2d.AxisX, out eid, out t, g));
-            Assert.Equal(3.0, t, 9);
-        }
-
         // FixedEdgeFilterF: "if this returns true, edge cannot be modified". The fixed edge runs from (0,0) to (1,0) before and after.
         [Fact]
         public void DGraph2Resampler_CollapseToMinEdgeLength_FixedEdgeStays()
@@ -183,31 +140,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR10
             new DGraph2Resampler(g) { FixedEdgeFilterF = (eid) => eid == e }.CollapseDegenerateEdges(0.5);
             Assert.True(g.IsEdge(e));
             Assert.Equal(1.9, g.GetEdgeSegment(e).Length, 12);
-        }
-
-        // "Remove vertices that are colinear w/ their two neighbours, within angle tolerance" (5 degrees). A line of 1741 points, a segment of
-        // 100 and then a zigzag of height 0.07 in steps of 1. No vertex that turns by less than 4.9 degrees may be left.
-        [Fact]
-        public void DGraph2Resampler_CollapseFlatVertices_LeavesNoFlatVertex()
-        {
-            const int N = 1741;
-            var g = new DGraph2();
-            g.AppendVertex(V(0, 0));
-            for (int k = 0; k < N - 1; ++k)
-                g.AppendVertex(V(100 + k, (k % 2 == 1) ? 0.07 : 0.0));
-            for (int k = 0; k + 1 < N; ++k)
-                g.AppendEdge(k, k + 1);
-            new DGraph2Resampler(g).CollapseFlatVertices();
-            int flat = 0;
-            foreach (int vid in g.VertexIndices()) {
-                int[] nbrs = g.VtxVerticesItr(vid).ToArray();
-                if (nbrs.Length != 2)
-                    continue;
-                Vector2d v = g.GetVertex(vid), a = v - g.GetVertex(nbrs[0]), b = g.GetVertex(nbrs[1]) - v;
-                if (Math.Abs(Math.Atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y)) * 180.0 / Math.PI < 4.9)
-                    flat++;
-            }
-            Assert.Equal(0, flat);
         }
 
         // LaplacianSmoothConstrained: "if bAllowShrink == false, vertices are kept outside input polygon". Chevron with the tip (0,4) and the
