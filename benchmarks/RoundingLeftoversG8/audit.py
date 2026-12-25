@@ -48,14 +48,16 @@ def crossing(A, B):
     A, B = [F(p) for p in A], [F(p) for p in B]; sh = [a for a in A if a in B]
     if len(sh) == 3: return True
     return any(q not in sh and not (len(sh) == 2 and on_seg(q, *sh)) for q in meet_points(A, B))
-def pt_tri2(P, T):                                          # squared distance of the points P (n,3) to the triangles T (m,3,3): (n,m)
+def pt_tri2(P, T):
+    """squared distance of the points P (n,3) to the triangles T (m,3,3): (n,m). A needle (height below 1e-6 of its length) has no normal worth
+    using: there the distance to its edges counts, which is never too small and at most the height too large"""
     a, b, c = T[:, 0], T[:, 1], T[:, 2]; best = None
     for u, v in ((a, b), (b, c), (c, a)):
         d = v-u; L = (d*d).sum(1); w = P[:, None]-u; t = np.clip((w*d).sum(2)/np.where(L > 0, L, 1), 0, 1); r = w-t[..., None]*d; q = (r*r).sum(2)
         best = q if best is None else np.minimum(best, q)
-    n = np.cross(b-a, c-a); N = (n*n).sum(1); ok = N > 0; w = P[:, None]-a; h = (w*n).sum(2); ins = np.ones(h.shape, bool)
+    n = np.cross(b-a, c-a); N = (n*n).sum(1); E = np.maximum(((b-a)**2).sum(1), np.maximum(((c-b)**2).sum(1), ((a-c)**2).sum(1))); ok = N > 1e-12*E*E; w = P[:, None]-a; h = (w*n).sum(2); ins = np.ones(h.shape, bool)
     for u, v in ((a, b), (b, c), (c, a)): ins &= (np.cross(v-u, P[:, None]-u)*n).sum(2) >= 0
-    return np.where(ins & ok, h*h/np.where(ok, N, 1), best)
+    return np.where(ins & ok, np.minimum(best, h*h/np.where(ok, N, 1)), best)
 def clip(t, g, eps):
     """t cut by the three planes through the borders of g, upright on g; None if that leaves less than a tenth of t inside"""
     n = np.cross(g[1]-g[0], g[2]-g[0]); poly = [t[0], t[1], t[2]]; out = []
@@ -90,18 +92,22 @@ def surface_dist(tris, S, lim, cap=6000):
             st += parts
         left += len(st)
     return worst, left
-def rims(T, V):
-    """the edges that not exactly two triangles use, by position alone (no ids of the prototype)"""
-    c = defaultdict(int)
+def rims(T, V, I=None):
+    """the edges that not exactly two triangles use, by position alone (no ids of the prototype); with I (only for the library's result) also those that
+    the library's own point ids call so: two edges of a flat triangle can lie on each other and would look like an inner edge, and a loose one can be a point"""
+    c = defaultdict(int); d = defaultdict(int); at = {}
+    if I:
+        for t in T:
+            for k in range(3): e = tuple(sorted((I[t[k]], I[t[(k+1) % 3]]))); d[e] += 1; at[e] = tuple(sorted((V[t[k]], V[t[(k+1) % 3]])))
     for t in T:
         for k in range(3): c[tuple(sorted((V[t[k]], V[t[(k+1) % 3]])))] += 1
-    return np.array([e for e, n in c.items() if n != 2 and e[0] != e[1]]).reshape(-1, 2, 3)
+    return np.array(sorted({e for e, n in c.items() if n != 2 and e[0] != e[1]} | {at[e] for e, n in d.items() if n != 2})).reshape(-1, 2, 3)
 def rim_dist(E, B):
     """largest distance of a sampled point of the edges E to the edges B: a seam that opened shows as a rim where there was none"""
     old = {tuple(map(tuple, e)) for e in B}; E = [e for e in E if tuple(map(tuple, e)) not in old]; w = 0
     if len(E) == 0: return 0, 0
     if len(B) == 0: return float('inf'), len(E)
-    d = B[:, 1]-B[:, 0]; L = (d*d).sum(1)
+    d = B[:, 1]-B[:, 0]; L = (d*d).sum(1); L[L == 0] = 1
     for e in E:
         P = e[0]+np.linspace(0, 1, 17)[:, None]*(e[1]-e[0]); q = P[:, None]-B[:, 0]; t = np.clip((q*d).sum(2)/L, 0, 1); r = q-t[..., None]*d
         w = max(w, np.sqrt((r*r).sum(2).min(1)).max())
@@ -147,8 +153,12 @@ def main(p):
         aset = {tuple(sorted(V[x] for x in t)) for t in T}   # also where a triangle went away without a new one in its place
         gone = [np.array([bV[x] for x in t]) for t in bT if tuple(sorted(bV[x] for x in t)) not in aset]
         for t in list(C) + gone: near |= ((R.min(1) <= t.max(0)+2*lim) & (R.max(1) >= t.min(0)-2*lim)).all(1)
-        w1, l1 = surface_dist(C, R, lim); w2, l2 = surface_dist(R[near][:4000], A, lim)
-        far = w1 > lim*1.000001 or w2 > lim*1.000001; msg = f'distance to the unrepaired result {w1/lim:.3g} and back {w2/lim:.3g} limits (parts not settled {l1}+{l2})'
-    rw, rn = rim_dist(rims(T, V), rims(bT, bV)); opened = rw > 2*lim; msg += f' | {rn} new rim or branch edges, at most {rw/lim:.3g} limits from an old one'
+        w1, l1 = surface_dist(C, R, lim); B = np.array([[bV[x] for x in t] for t in bT]); back = list(R[near][:4000])
+        # what the library's own repair had taken away before the cure is counted, not blamed on the cure
+        lost = [t for t in back if surface_dist([t], A, lim, 400)[0] > lim*1.000001 and surface_dist([t], B, lim, 400)[0] > lim*1.000001]
+        keep = [t for t in back if not any(t is x for x in lost)]
+        w2, l2 = surface_dist(keep, A, lim); w3, l3 = surface_dist(gone, A, 2*lim)
+        far = w1 > lim*1.000001 or w2 > lim*1.000001 or w3 > 2*lim*1.000001; msg = f'distance to the unrepaired result {w1/lim:.3g} and back {w2/lim:.3g} limits (parts not settled {l1}+{l2}), {len(lost)} triangles lost by the library before the cure, library result to cure {w3/lim:.3g}'
+    rw, rn = rim_dist(rims(T, V), rims(bT, bV, bI)); opened = rw > 2*lim; msg += f' | {rn} new rim or branch edges, at most {rw/lim:.3g} limits from an old one'
     print(p.split('/')[-1][:-4], f'T {len(bT)}->{len(T)} changed {len(changed)} pairs {pairs} | crossing {bad} small {small} false contacts {false} torn seams {torn} | rim/branch edges, Euler of the glued surface {rim(bT, bI)} -> {rim(T, I)} | {msg}', 'PASS' if bad+small+false+torn == 0 and not far and not opened else 'FAIL', flush=True)
 for p in sys.argv[1:]: main(p)

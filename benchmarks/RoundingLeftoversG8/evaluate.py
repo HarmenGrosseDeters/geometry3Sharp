@@ -5,7 +5,7 @@
   evaluate.py sum rows.tsv...
 
 Models are fetched into a temporary folder and deleted after use. Rows hold counts and times, no geometry."""
-import argparse, collections, json, os, re, subprocess, sys, tempfile
+import argparse, collections, json, os, re, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 from draw import BASE, fetch  # noqa: E402
@@ -13,6 +13,14 @@ from draw import BASE, fetch  # noqa: E402
 CANARY = [{"id": "56483_rotU", "split": "canary", "source": "real", "family": "thingi_rot", "params": "56483:Union"},
           {"id": "56483_self", "split": "canary", "source": "real", "family": "thingi_self", "params": "56483:Union"}]
 CANARY_WANT = {"56483_rotU": "CURED", "56483_self": "not a leftover"}
+
+
+def span(lines, tri):
+    """the longest side of a triangle of the cure, squared"""
+    if not hasattr(span, "at") or span.of is not lines:
+        span.of = lines; span.at = {l.split()[1]: [struct.unpack("<d", struct.pack("<Q", int(h, 16) & (2 ** 64 - 1)))[0] for h in l.split()[3:]] for l in lines if l.startswith("av ")}
+    p = [span.at[v] for v in tri.split()[1:]]
+    return max(sum((x - y) ** 2 for x, y in zip(p[i], p[i - 1])) for i in range(3))
 
 
 def case(a, spec, tmp, arms=None):
@@ -30,6 +38,10 @@ def case(a, spec, tmp, arms=None):
         rows = [tuple(l.split("\t")[1:4]) for l in text.splitlines() if l.startswith("EVAL\t")]
         if end:
             rows.append((spec["id"], "end", end))
+        cured = os.path.join(s, spec["id"] + ".txt")
+        if "false" in (arms or a.arms) and os.path.exists(cured):                # a third false cure: one triangle of the cure is missing
+            L = open(cured).read().split("\n"); k = max((i for i, l in enumerate(L) if l.startswith("at ")), key=lambda i: span(L, L[i]))
+            open(os.path.join(s, spec["id"] + "_false3.txt"), "w").write("\n".join(L[:k] + L[k + 1:]))
         for f in sorted(os.listdir(s)):
             try:
                 r = subprocess.run([sys.executable, os.path.join(HERE, "audit.py"), os.path.join(s, f)], capture_output=True, text=True, timeout=a.timeout)
@@ -44,7 +56,7 @@ def case(a, spec, tmp, arms=None):
 
 
 def which(f):
-    return "audit" + next((x for x in ("_retry3", "_false1", "_false2") if x + "." in f), "")
+    return "audit" + next((x for x in ("_retry3", "_false1", "_false2", "_false3") if x + "." in f), "")
 
 
 def result(rows):
@@ -61,7 +73,7 @@ def run(a):
         for c in CANARY:
             rows = case(a, c, tmp, "cure,false"); got = result(rows); false = [t.endswith("FAIL") for _, arm, t in rows if "_false" in arm]
             print(*(" | ".join(r) for r in rows if r[1].startswith("audit")), sep="\n"); print("canary %s: %s; false cures refused by the audit: %d of %d" % (c["id"], got, sum(false), len(false)), flush=True)
-            if got != CANARY_WANT[c["id"]] or not all(false) or len(false) != (2 if got == "CURED" else 0):
+            if got != CANARY_WANT[c["id"]] or not all(false) or len(false) != (3 if got == "CURED" else 0):
                 sys.exit("canary WRONG")
         with open(a.out, "w") as out:
             for i, s in enumerate(specs):

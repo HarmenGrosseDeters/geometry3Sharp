@@ -26,7 +26,7 @@ on:
         default: '1'
 
       set:
-        description: 'Evaluate this set instead of a draw: study_default, study_tight, heldout_default or heldout_tight'
+        description: 'Evaluate this set instead of a draw: study_default, study_tight, heldout_default, heldout_tight, or confirm_default (count fresh ones by seed)'
         default: ''
       sets_run:
         description: 'Run id of the draw that made the sets'
@@ -96,6 +96,19 @@ jobs:
           path: sets
           run-id: ${{ inputs.sets_run }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.set == 'confirm_default' }}
+        with:
+          pattern: rows-*
+          path: rows
+          run-id: ${{ inputs.sets_run }}
+          github-token: ${{ github.token }}
+      - name: A fresh set for the second run
+        if: ${{ inputs.set == 'confirm_default' }}
+        env:
+          SEED: ${{ inputs.seed }}
+          COUNT: ${{ inputs.count }}
+        run: python3 benchmarks/RoundingLeftoversG8/draw.py confirm --seed "$SEED" --each "$COUNT" --out sets/confirm_default.json --exclude $(find sets -name '*.json') --rows $(find rows -name 'rows-*.tsv')
       - name: Build
         run: |
           dotnet build benchmarks/RoundingLeftoversG8 -c Release -o "$RUNNER_TEMP/tool"

@@ -5,7 +5,7 @@
   draw.py split --seed S --out DIR rows.tsv...     writes study.json and heldout.json; prints the totals and the study half only
 
 Models are fetched from huggingface into a temporary folder and deleted after use. Rows hold counts and times, no geometry."""
-import argparse, collections, csv, json, os, random, subprocess, sys, tempfile, time, urllib.request
+import argparse, collections, csv, hashlib, json, os, random, subprocess, sys, tempfile, time, urllib.request
 
 BASE = "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/"
 # models that this study or the prototype's author has already looked at: none of them may come back as a fresh one
@@ -116,13 +116,37 @@ def split(a):
             print("  STUDY " + " ".join("%s=%s" % (c, r[c]) for c in COLS if c != "family" and c != "state" and c != "note"))
 
 
+def confirm(a):
+    """A fresh set for a second run: one leftover each of models that are in none of the sets so far (nor their partners). Only counted, never printed."""
+    rows, unit = [], {}
+    for p in a.rows:
+        for l in open(p):
+            f = l.rstrip("\n").split("\t")
+            if f[0] == "#model":
+                unit[f[1]] = int(f[6])
+            else:
+                rows.append(dict(zip(COLS, f)))
+    used = {unit[x] for p in a.exclude for r in json.load(open(p)) for x in r["params"].split(":")[0].split(",") if x in unit}; by = collections.defaultdict(list)
+    for r in rows:
+        if r["state"] == "leftover" and "_tight" not in r["id"] and unit[r["id"].split("_")[0]] not in used:
+            by[r["id"].split("_")[0]].append(r)
+    rng = random.Random(a.seed); ms = sorted(by); rng.shuffle(ms); left = len(ms); P = []; seen = set()
+    for m in ms:
+        if len(P) < a.each and unit[m] not in seen:
+            seen.add(unit[m]); P.append(rng.choice(sorted(by[m], key=lambda r: r["id"])))
+    json.dump([{"id": r["id"], "split": "confirm", "source": "real", "family": r["family"], "params": r["params"]} for r in P], open(a.out, "w"), indent=0)
+    print("fresh models with a leftover %d, drawn %d; ids by hash only: %s" % (left, len(P), hashlib.sha256(" ".join(r["id"] for r in P).encode()).hexdigest()[:16]))
+
+
 def main():
     ap = argparse.ArgumentParser(); sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run"); r.add_argument("--dll", required=True); r.add_argument("--seed", type=int, required=True); r.add_argument("--count", type=int, required=True)
     r.add_argument("--shard", type=int, default=0); r.add_argument("--shards", type=int, default=1); r.add_argument("--tight-every", type=int, default=4)
     r.add_argument("--min-faces", type=int, default=100); r.add_argument("--max-faces", type=int, default=50000); r.add_argument("--timeout", type=float, default=400); r.add_argument("--out", required=True)
     s = sub.add_parser("split"); s.add_argument("--seed", type=int, required=True); s.add_argument("--each", type=int, default=15); s.add_argument("--out", required=True); s.add_argument("rows", nargs="+")
-    a = ap.parse_args(); (run if a.cmd == "run" else split)(a)
+    c = sub.add_parser("confirm"); c.add_argument("--seed", type=int, required=True); c.add_argument("--each", type=int, default=30); c.add_argument("--out", required=True)
+    c.add_argument("--exclude", nargs="+", required=True); c.add_argument("--rows", nargs="+", required=True)
+    a = ap.parse_args(); {"run": run, "split": split, "confirm": confirm}[a.cmd](a)
 
 
 if __name__ == "__main__":
