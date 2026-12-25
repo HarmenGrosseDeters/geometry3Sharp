@@ -16,6 +16,11 @@ namespace g3
         /// and edges of more than two triangles may move too, all copies of a point together. false by default: without it no vertex at an open edge moves
         /// </summary>
         public bool MovePointsAtOpenEdges = false;
+        /// <summary> the work limit of MovePointsAtOpenEdges: exact pair tests (with the box neighbours, as MaxPairTests) of that stage at most </summary>
+        public long OpenEdgeMaxPairTests = 12500000;
+        // more defects than this are not tried (a tangle: none of the known ones with more than 97 was ever cured), and the proposals per defect, in rounds over all of them
+        internal const int OpenEdgeMaxDefects = 1000;
+        static readonly int[] OpenEdgeRounds = { 512, 8192, 65536 };
         internal int JointSampleLastTry = -1;
         // whether the stage runs where degenerate triangles are left but no crossing and no contact. ExactMeshBoolean sets it to false with
         // RoundingRetryOrders: its other edit orders answer that case, and a call that they answer keeps its result
@@ -313,7 +318,7 @@ namespace g3
             }
             ring.Sort(conflict_order);
             int most = Math.Min(JointSampleVertices, ring.Count);
-            for (int i = from; i < to && JointSampleProposals < JointSampleBudget && pairTests < samplePairTestsEnd; ++i) {
+            for (int i = from; i < to && (samplePoints || JointSampleProposals < JointSampleBudget) && pairTests < samplePairTestsEnd; ++i) {
                 int k = most < 2 ? 1 : 2 + i % (most - 1);
                 sample_clear();
                 chosen.Clear();
@@ -404,7 +409,8 @@ namespace g3
         void joint_sample_stage(ref List<Index2i> pairs, ref List<int> bad)
         {
             // (a budget of its own, as the measured stage: the steps before may have used up the repair's)
-            samplePairTestsEnd = pairTests + part_pair_budget(pairs, bad) / JointSamplePairTestsDivisor;
+            samplePairTestsEnd = pairTests + (samplePoints ? OpenEdgeMaxPairTests : part_pair_budget(pairs, bad) / JointSamplePairTestsDivisor);
+            int[] rounds = samplePoints ? OpenEdgeRounds : new[] { Math.Min(JointSampleFirstTries, JointSampleTries), JointSampleTries };
             var insideOut = new Dictionary<int, bool>();
             bool any = true;
             while (any) {
@@ -422,8 +428,8 @@ namespace g3
                     }
                 var badSet = new HashSet<int>(bad);
                 // (first a few proposals at every defect: two defects at one place often go with a repair at one of them)
-                for (int pass = 0; pass < 2 && any == false; ++pass) {
-                    int from = pass == 0 ? 0 : JointSampleFirstTries, to = pass == 0 ? Math.Min(JointSampleFirstTries, JointSampleTries) : JointSampleTries;
+                for (int pass = 0; pass < rounds.Length && any == false; ++pass) {
+                    int from = pass == 0 ? 0 : samplePoints ? rounds[pass - 1] : JointSampleFirstTries, to = rounds[pass];
                     foreach (int t in bad)
                         if (any == false && in_inside_out_component(t, insideOut) == false)
                             any = sample_defect(sample_corners(t, t), crossed, badSet, from, to);
@@ -445,7 +451,8 @@ namespace g3
         // the stage once more with whole points, for what is left after every other stage
         void open_edge_stage(ref List<Index2i> pairs, ref List<int> bad)
         {
-            JointSampleProposals = 0;
+            if ((long)pairs.Count + bad.Count > OpenEdgeMaxDefects)
+                return;
             samplePoints = true;
             try {
                 joint_sample_stage(ref pairs, ref bad);
