@@ -76,7 +76,7 @@ namespace g3
         /// one) or ArgumentException (non-finite values), also from the parallel path (InvalidOperationException
         /// preferred if several cells fail), and the partial mesh must not be used. MarchingCubesPro additionally
         /// needs a finite positive CubeSize and at most 65535 cells per axis for Generate(), 65534 for
-        /// GenerateContinuation() (its 16-bit grid hash), whose seeds must lie in the grid (cell indices 0 to n), and
+        /// GenerateContinuation(), whose seeds must lie in the grid (cell indices 0 to n), and
         /// otherwise throws ArgumentException before any work. The mode alone certifies nothing about an arbitrary field: the conditional enclosure recipe and
         /// its further preconditions are in docs/design/CONSERVATIVE_MC_AUDIT.md.
         /// </summary>
@@ -385,9 +385,21 @@ namespace g3
 
 
         /// <summary>
-        /// root-find the intersection along edge from f(p1)=valp1 to f(p2)=valp2
+        /// root-find the intersection along edge from f(p1)=valp1 to f(p2)=valp2. Never an end of the edge, where the crossings of
+        /// several edges would be one vertex and leave holes: far from the origin the pull towards the other end (1e-6 of the edge) is
+        /// below the rounding of the coordinates, there the next number inside the edge is taken (if there is one)
         /// </summary>
         void find_iso(ref Vector3d p1, ref Vector3d p2, double valp1, double valp2, ref Vector3d pIso)
+        {
+            find_iso_on_edge(ref p1, ref p2, valp1, valp2, ref pIso);
+            if (RootMode == RootfindingModes.LinearEdges) return;      // (throws there)
+            int axis = p1.x != p2.x ? 0 : p1.y != p2.y ? 1 : 2;
+            if (pIso[axis] != p1[axis] && pIso[axis] != p2[axis]) return;
+            double other = pIso[axis] == p1[axis] ? p2[axis] : p1[axis];
+            pIso[axis] = other > pIso[axis] ? RingInterior2.NextUp(pIso[axis]) : RingInterior2.NextDown(pIso[axis]);
+        }
+
+        void find_iso_on_edge(ref Vector3d p1, ref Vector3d p2, double valp1, double valp2, ref Vector3d pIso)
         {
             // Ok, this is a bit hacky but seems to work? If both isovalues
             // are the same, we just return the midpoint. If one is nearly zero, we can

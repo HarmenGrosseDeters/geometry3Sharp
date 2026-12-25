@@ -694,6 +694,7 @@ namespace gs
             if (over_work_limit(whole)) { RefineRejectReason = "work limit"; return null; }
             missingRefineCells += whole;
             dc.SetRefinement(F, cells, fineCells, fine);
+            if (!dc.IndicesFit()) { RefineRejectReason = "node limit"; return null; }
             dc.Generate();
             DMesh3 second = dc.Mesh;
             if (CancelF()) return null;

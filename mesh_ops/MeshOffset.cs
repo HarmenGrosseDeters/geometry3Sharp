@@ -241,7 +241,7 @@ namespace gs
         public int RefineFlaggedCells;
         /// <summary> with RefineUncertified: the rounds kept in the result (0, 1: half the cell, 2: a quarter, 3: an eighth, around the cells still uncertified) </summary>
         public int RefineRounds;
-        /// <summary> with RefineUncertified: why the last round's result was not kept (empty if it was kept or no round ran): "not closed or non-manifold", "self-intersecting", "degenerate triangle", "bound not lower"; with RefineMissingSurface also "node limit", "work limit", "not less missing" </summary>
+        /// <summary> with RefineUncertified: why the last round's result was not kept (empty if it was kept or no round ran): "not closed or non-manifold", "self-intersecting", "degenerate triangle", "bound not lower", "node limit"; with RefineMissingSurface also "work limit", "not less missing" </summary>
         public string RefineRejectReason = "";
         /// <summary> the cell size used, in mesh units </summary>
         public double UsedCellSize;
@@ -821,6 +821,8 @@ namespace gs
                     return c;
                     };
                     DualContouring dc = contourOf(gridH, gridValue, 1, cells);
+                    if (!dc.IndicesFit())      // (a dense grid over 2^21 nodes along an axis, with a raised MaxGridNodes; SparseMaxAxis keeps the sparse grid below)
+                        { if (!laterGrid) return fail(Status.GridTooLarge); if (laterTooLarge()) { retry = true; continue; } return false; }
                     dc.Generate();
                     phase("contour");
                     if (CancelF()) return fail(Status.Cancelled);
@@ -1045,6 +1047,7 @@ namespace gs
                 if (RefineRejectReason != "") return null;      // (the contour of the whole grid has the same flat triangle)
             }
             dc.SetRefinement(F, region, fineCells, fine);
+            if (!dc.IndicesFit()) { RefineRejectReason = "node limit"; return null; }
             dc.Generate();
             DMesh3 second = dc.Mesh;
             if (CancelF()) { RefineRejectReason = "not closed or non-manifold"; return null; }

@@ -82,6 +82,7 @@ namespace gs
             dc.ReverseResult = b.Reversed;
             dc.SearchWithinF = contoured;
             dc.SetRefinement(F, allCells, fineCells, fine);
+            if (!dc.IndicesFit()) { RefineRejectReason = "node limit"; return null; }
             dc.Generate();
             if (CancelF() || dc.Mesh == null || dc.NonManifoldTriangles != 0 || !dc.SelfIntersectionFree) return null;
             DMesh3 fresh = dc.Mesh;

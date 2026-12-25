@@ -246,8 +246,10 @@ namespace g3
         // Node indices are in units of h = CellSize / F: a coarse candidate cell c has the nodes F c .. F (c + 1), a fine one c .. c + 1,
         // and the cells around a crossing add one cell (at most F nodes) on each side. The position is monotonic in the index, so the
         // extremes of each axis decide.
-        void check_sparse_nodes_finite()
+        void check_sparse_nodes()
         {
+            if (!IndicesFit())
+                throw new ArgumentException("DualContouring: the cells reach over more than 2^21 grid nodes along an axis (with a refinement, of the fine grid)");
             double[] lo = { double.MaxValue, double.MaxValue, double.MaxValue }, hi = { double.MinValue, double.MinValue, double.MinValue };
             void Extend(Vector3i c, double scale, double pad)
             {
@@ -266,6 +268,27 @@ namespace g3
                 if (double.IsNaN(first) || double.IsInfinity(first) || double.IsNaN(last) || double.IsInfinity(last))
                     throw new ArgumentException("DualContouring: the cells reach a node that is not a finite number (Bounds, CellSize and the cell indices near the largest double)");
             }
+        }
+
+        /// <summary> sparse mode: whether the nodes that the cells reach (as in check_sparse_nodes) have different keys: less than 2^21 indices along each axis, and each an int </summary>
+        internal bool IndicesFit()
+        {
+            long[] lo = { long.MaxValue, long.MaxValue, long.MaxValue }, hi = { long.MinValue, long.MinValue, long.MinValue };
+            void extend(Vector3i c, long scale)
+            {
+                for (int a = 0; a < 3; ++a) {
+                    lo[a] = Math.Min(lo[a], scale * c[a] - F);
+                    hi[a] = Math.Max(hi[a], scale * (c[a] + 1L) + F);
+                }
+            }
+            foreach (Vector3i c in CandidateCells) extend(c, F);
+            if (F > 1) {
+                foreach (Vector3i c in refinedList) extend(c, F);
+                foreach (Vector3i c in fineCandidates) extend(c, 1);
+            }
+            for (int a = 0; a < 3; ++a)
+                if (lo[a] <= hi[a] && (hi[a] - lo[a] >= KeyRange || lo[a] < int.MinValue || hi[a] > int.MaxValue)) return false;
+            return true;
         }
 
         static bool IsFiniteNode(double origin, double h, double n) { double last = origin + h * (n - 1); return !(double.IsNaN(last) || double.IsInfinity(last)); }
@@ -292,13 +315,15 @@ namespace g3
                 }
                 ImposedEdges = ImposedFaces = 0;
                 imposedCells = new ConcurrentDictionary<long, Vector3i>(EdgeKeyComparer.Instance);
-                check_sparse_nodes_finite();
+                check_sparse_nodes();
             } else {
                 incValid = false;
                 Vector3d size = Bounds.Diagonal;
                 double ni = Math.Ceiling(size.x / CellSize) + 1, nj = Math.Ceiling(size.y / CellSize) + 1, nk = Math.Ceiling(size.z / CellSize) + 1;
                 if (!(ni * nj * nk <= MaxGridNodes) || ni < 1 || nj < 1 || nk < 1)
                     throw new ArgumentException("DualContouring: grid of " + ni + " x " + nj + " x " + nk + " nodes is too large (or invalid)");
+                if (Math.Max(ni, Math.Max(nj, nk)) > KeyRange)
+                    throw new ArgumentException("DualContouring: grid of " + ni + " x " + nj + " x " + nk + " nodes has more than 2^21 along an axis");
                 // the last node of each axis (origin + h (N - 1), up to one cell beyond Bounds.Max) must be finite: a grid whose corner
                 // overflows has no exact predicates (ExactPredicates.Orient2d of the face vertices throws on a non-finite corner)
                 if (!IsFiniteNode(origin.x, h, ni) || !IsFiniteNode(origin.y, h, nj) || !IsFiniteNode(origin.z, h, nk))
@@ -908,10 +933,11 @@ namespace g3
         List<GridEdge> crossings;
         ConcurrentDictionary<EdgeKey, HiddenEdge?> hiddenResults = new ConcurrentDictionary<EdgeKey, HiddenEdge?>();
 
-        // node keys support coordinates in [-2^20, 2^20)
-        const int KeyBias = 1 << 20;
+        // node keys keep 21 bits of each coordinate: they are different within any 2^21 along each axis (IndicesFit), and node_of reads
+        // them back in [-2^20, 2^20)
+        const int KeyBias = 1 << 20, KeyRange = 1 << 21;
         static long node_key(Vector3i n) {
-            return (long)(n.x + KeyBias) | ((long)(n.y + KeyBias) << 21) | ((long)(n.z + KeyBias) << 42);
+            return ((n.x + (long)KeyBias) & 0x1FFFFF) | (((n.y + (long)KeyBias) & 0x1FFFFF) << 21) | (((n.z + (long)KeyBias) & 0x1FFFFF) << 42);
         }
 
         static Vector3i node_of(long key) {
