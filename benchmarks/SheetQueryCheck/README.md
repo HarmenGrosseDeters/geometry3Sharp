@@ -28,3 +28,13 @@ vertices, midpoints of edges and random points. No disagreement with the judge a
 | terrain | 178,802 | 1 | 35 | 2.0 (1.8) | 3.8 |
 
 Expected before the run: build `triangles * 1 µs`, query `1 µs + 0.2 µs * candidates`.
+
+Five more files drawn from all raw Thingi10K meshes (open and broken ones included, seed 3981): no disagreement either.
+
+| raw file | triangles | sheets (with 1e-6) | share of queries on a wall | build ms | query µs (expected) |
+|---|---|---|---|---|---|
+| 1312950 | 3,312 | 261 (260) | 0.23 | 1.2 | 4.0 (2.8) |
+| 416558 | 49,430 | 43 (43) | 0.00 | 17 | 3.6 (2.1) |
+| 42632 | 428 | 26 (26) | 0.34 | 0.2 | 4.6 (3.9) |
+| 48131 | 520 | 6 (6) | 0.07 | 0.2 | 1.5 (3.1) |
+| 83852 | 1,972 | 113 (55) | 0.36 | 0.9 | 7.5 (5.8) |
