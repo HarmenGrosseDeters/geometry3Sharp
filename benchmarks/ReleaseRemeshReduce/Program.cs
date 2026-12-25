@@ -163,14 +163,14 @@ static class Program
         MeshTopologySummary ti = MeshTopologySummary.Compute(input), tr = MeshTopologySummary.Compute(c);
         if (ti.Components != tr.Components) f.Add($"parts:{ti.Components}->{tr.Components}");
         if (ti.Genus != tr.Genus) f.Add($"genus:{ti.Genus}->{tr.Genus}");
-        List<(Vector3d center, double volume)> pi = Parts(input), pr = Parts(c);
+        List<(Vector3d center, double size, double volume)> pi = Parts(input), pr = Parts(c);
         if (pi.Count == pr.Count) {
-            var left = new List<(Vector3d center, double volume)>(pr);
+            var left = new List<(Vector3d center, double size, double volume)>(pr);
             double worst = 0;
             foreach (var p in pi.OrderByDescending(p => Math.Abs(p.volume))) {
                 int best = 0;
                 for (int k = 1; k < left.Count; ++k)
-                    if (p.center.DistanceSquared(left[k].center) < p.center.DistanceSquared(left[best].center)) best = k;
+                    if (Apart(p, left[k]) < Apart(p, left[best])) best = k;     // by centre AND size: nested parts share the centre
                 var q = left[best]; left.RemoveAt(best);
                 if (p.volume != 0 && Math.Sign(p.volume) != Math.Sign(q.volume)) { if (!f.Contains("inside_out")) f.Add("inside_out"); }
                 if (p.volume != 0) worst = Math.Max(worst, Math.Abs(q.volume / p.volume - 1));
@@ -191,18 +191,21 @@ static class Program
         return f;
     }
 
-    /// <summary> per connected part: bounding box centre and signed volume </summary>
-    static List<(Vector3d, double)> Parts(DMesh3 m)
+    static double Apart((Vector3d center, double size, double volume) a, (Vector3d center, double size, double volume) b) =>
+        a.center.Distance(b.center) + Math.Abs(a.size - b.size);
+
+    /// <summary> per connected part: bounding box centre, box diagonal and signed volume </summary>
+    static List<(Vector3d, double, double)> Parts(DMesh3 m)
     {
         var cc = new MeshConnectedComponents(m);
         cc.FindConnectedT();
-        var list = new List<(Vector3d, double)>();
+        var list = new List<(Vector3d, double, double)>();
         foreach (var comp in cc.Components) {
             AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
             foreach (int t in comp.Indices) { Index3i tv = m.GetTriangle(t); box.Contain(m.GetVertex(tv.a)); box.Contain(m.GetVertex(tv.b)); box.Contain(m.GetVertex(tv.c)); }
             Vector3d o = box.Center; double vol = 0;
             foreach (int t in comp.Indices) { Index3i tv = m.GetTriangle(t); vol += (m.GetVertex(tv.a) - o).Dot((m.GetVertex(tv.b) - o).Cross(m.GetVertex(tv.c) - o)) / 6; }
-            list.Add((o, vol));
+            list.Add((o, box.DiagonalLength, vol));
         }
         return list;
     }
@@ -241,6 +244,14 @@ static class Program
             var f = Judge(m, fault, limit, true, new Dictionary<string, object>());
             if (!f.Any(x => x.StartsWith(want))) bad.Add(name + " not rejected: " + string.Join(",", f));
         }
+        // parts with one centre (a ball inside a ball), listed the other way round in the copy
+        var sphere = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 9 }.Generate().MakeDMesh();
+        var small = new DMesh3(sphere);
+        foreach (int v in small.VertexIndices()) small.SetVertex(v, small.GetVertex(v) * 0.5);
+        DMesh3 nest = new DMesh3(sphere), swapped = new DMesh3(small);
+        MeshEditor.Append(nest, small); MeshEditor.Append(swapped, sphere);
+        var same = Judge(nest, swapped, 0, true, new Dictionary<string, object>());
+        if (same.Count > 0) bad.Add("nested parts in another order: " + string.Join(",", same));
         if (!SameBits(m, new DMesh3(m), 1)) bad.Add("SameBits false on a copy");
         if (SameBits(m, moved, 1)) bad.Add("SameBits true on a changed mesh");
         Console.WriteLine(bad.Count == 0 ? "canary ok" : "CANARY WRONG: " + string.Join(" | ", bad));
