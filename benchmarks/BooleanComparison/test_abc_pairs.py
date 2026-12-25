@@ -333,15 +333,18 @@ class MissingJobs(unittest.TestCase):
     def test_a_job_without_rows_is_named(self):
         matrix = ap.plan(100, shard=25)
         with tempfile.TemporaryDirectory() as art:
+            # (the layout download-artifact gives: the artifact of job pairs-0 is named pairs-pairs-0)
             for i in (0, 2):
-                os.mkdir(os.path.join(art, f"pairs-{i}"))
-                open(os.path.join(art, f"pairs-{i}", f"results-pairs-{i}.jsonl"), "w").close()
-            os.mkdir(os.path.join(art, "pairs-1"))      # (an artifact without rows: the download failed)
+                os.mkdir(os.path.join(art, f"pairs-pairs-{i}"))
+                open(os.path.join(art, f"pairs-pairs-{i}", f"results-pairs-{i}.jsonl"), "w").close()
+            os.mkdir(os.path.join(art, "pairs-pairs-1"))      # (an artifact without rows: the download failed)
             self.assertEqual(ap.missing_jobs(matrix, art), ["pairs-1", "pairs-3"])
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 ap.main(["missing", art, json.dumps(matrix)])
             self.assertEqual(out.getvalue().strip(), "pairs-1,pairs-3")
+            open(os.path.join(art, "results-pairs-3.jsonl"), "w").close()      # (a single artifact lands in art itself)
+            self.assertEqual(ap.missing_jobs(matrix, art), ["pairs-1"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,7 +18,7 @@
 #
 # Everything but `summary` and `rows` is a pure function of its input files and the seeds (SplitMix64 of thingi_pairs.py); the
 # list of one count is a prefix of the list of a larger count, per class.
-import csv, json, math, os, re, sys
+import csv, glob, json, math, os, re, sys
 import statistics as st
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -115,8 +115,9 @@ def plan(count, shard=75, only=""):
     return {"include": include}
 
 def missing_jobs(matrix, art):
-    """the ids of the planned jobs that left no result rows under art/<id>/ (a failed download, a lost artifact)"""
-    return [j["id"] for j in matrix["include"] if not os.path.isfile(os.path.join(art, j["id"], f"results-{j['id']}.jsonl"))]
+    """the ids of the planned jobs that left no result rows under art (a failed download, a lost artifact). Searched by file name:
+    the artifact folder is pairs-<id>, and a single artifact may land in art itself"""
+    return [j["id"] for j in matrix["include"] if not glob.glob(os.path.join(art, "**", f"results-{j['id']}.jsonl"), recursive=True)]
 
 def case(d, r):
     """the compare.py case of a row"""
