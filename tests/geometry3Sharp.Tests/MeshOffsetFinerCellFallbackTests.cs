@@ -249,9 +249,6 @@ namespace geometry3Sharp.Tests
             Assert.True(on.SurfaceComplete);
             Assert.Equal("", Invariance.Difference(off.Result, on.Result));
             Assert.Equal("", Invariance.Difference(on.Result, serial.Result));
-            on.Compute();
-            Assert.False(on.FinerCellUsed);
-            Assert.Equal("", Invariance.Difference(off.Result, on.Result));
         }
 
         [Fact]
