@@ -113,7 +113,7 @@ Supports `--query double` (default) and `int64` (2^20 rounded grid; no exact mod
 
 ## Height Grids (`dgm`, `dgm_tin`)
 
-Reads regular square-lattice XYZ ASCII (`.xyz`, `.txt`, `.csv`), ESRI ASCII Grid (`.asc`), or single-band float32/float64 GeoTIFF (`.tif`, `.tiff`) files (`--format auto|xyz|esri|geotiff`, `--no-data`). Output grids are written as XYZ ASCII or ESRI ASCII (`--output-format auto|xyz|esri`). Invalid grids fail with `read_error` and `grid_status` (`bad_line`, `not_on_grid`, `non_square_cells`, `unsupported_format`, …).
+Reads regular square-lattice XYZ ASCII (`.xyz`, `.txt`, `.csv`), ESRI ASCII Grid (`.asc`), or single-band float32/float64 GeoTIFF (`.tif`, `.tiff`) files (`--format auto|xyz|esri|geotiff`, `--no-data`, `--grid-tolerance`: how far a node may lie off the square lattice, 0.001 cells). Output grids are written as XYZ ASCII or ESRI ASCII (`--output-format auto|xyz|esri`). Invalid grids fail with `read_error` and `grid_status` (`bad_line`, `not_on_grid`, `non_square_cells`, `unsupported_format`, …).
 
 ```bash
 g3cli dgm dgm.tif dgm_copy.asc --mesh dgm_grid.ply
