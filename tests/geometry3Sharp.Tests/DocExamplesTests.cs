@@ -805,6 +805,104 @@ namespace geometry3Sharp.Tests
             Assert.Throws<InvalidOperationException>(() => SolidPlaneCutExample.Run(sphere, Vector3d.Zero, Vector3d.AxisZ));
         }
 
+        // #3922: the pieces of oblique planes fit bit for bit, and their exact union is the solid without a wall inside
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void CutSolidByPlanesExample_ThePiecesFitAndJoinAgain(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 solid = Invariance.Transformed(Torus(2, 0.7, 20, 10), s);
+            Vector3d[] origins = new[] { new Vector3d(0.1, 0.05, 0.02), new Vector3d(-0.2, 0.3, 0.1), new Vector3d(0.3, -0.4, 0.05) }.Select(s.Apply).ToArray();
+            Vector3d[] normals = new[] { new Vector3d(1, 0.3, 0.2), new Vector3d(-0.2, 1, 0.4), new Vector3d(0.3, 0.8, -0.3) }.Select(n => s.ApplyDirection(n.Normalized)).ToArray();
+
+            // the second plane cuts the part below the first one, the third plane the part above
+            List<DMesh3> tree = CutSolidByPlanesExample.Run(solid, origins, normals, above => above[0] ? (above[2] ? 1 : 2) : (above[1] ? 3 : 4));
+            Assert.Equal(4, tree.Count);
+            List<DMesh3> all = CutSolidByPlanesExample.Run(solid, origins, normals);
+            Assert.InRange(all.Count, 5, 8);
+            foreach (List<DMesh3> pieces in new[] { tree, all }) {
+                Assert.All(pieces, p => Assert.Equal("", MeshRobustRepair.NotCleanReason(p)));
+                Assert.Equal(1, pieces.Sum(Volume) / Volume(solid), 6);
+
+                // a triangle that no other piece has reversed, bit for bit, is on the surface of the solid
+                var reversed = new HashSet<(Vector3d, Vector3d, Vector3d)>();
+                foreach (DMesh3 p in pieces)
+                    foreach (int tid in p.TriangleIndices())
+                        for (int j = 0; j < 3; ++j)
+                            reversed.Add((p.GetTriVertex(tid, j), p.GetTriVertex(tid, (j + 2) % 3), p.GetTriVertex(tid, (j + 1) % 3)));
+                double outside = pieces.Sum(p => p.TriangleIndices().Where(t => !reversed.Contains((p.GetTriVertex(t, 0), p.GetTriVertex(t, 1), p.GetTriVertex(t, 2)))).Sum(p.GetTriArea));
+                Assert.Equal(1, outside / solid.TriangleIndices().Sum(solid.GetTriArea), 5);
+
+                var union = new ExactMeshBoolean(pieces.ToArray(), ExactMeshBoolean.Operations.Union);
+                Assert.True(union.Compute(), union.Error);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(union.Result));
+                Assert.Equal(1, union.Result.TriangleIndices().Sum(union.Result.GetTriArea) / solid.TriangleIndices().Sum(solid.GetTriArea), 5);
+            }
+        }
+
+        // each plane alone: piece 1 is below it, piece 2 above it, also for a plane that misses the solid
+        [Fact]
+        public void CutSolidByPlanesExample_ThePiecesAreOnTheirSidesOfThePlanes()
+        {
+            DMesh3 solid = Torus(2, 0.7, 20, 10);
+            Vector3d[] origins = { new Vector3d(0.1, 0.05, 0.02), new Vector3d(-0.2, 30, 0.1), new Vector3d(-1.7, 1.6, 0.3), new Vector3d(500, 0, 0), new Vector3d(-500, 0, 0) };
+            Vector3d[] normals = { new Vector3d(1, 0.3, 0.2).Normalized, Vector3d.AxisX, new Vector3d(-0.3, -0.8, 0.3).Normalized, Vector3d.AxisX, Vector3d.AxisX };
+            for (int i = 0; i < origins.Length; ++i) {
+                double[] volumes = new double[2];
+                foreach (int side in new[] { 0, 1 }) {
+                    List<DMesh3> only = CutSolidByPlanesExample.Run(solid, origins, normals, above => above[i] == (side == 1) ? 1 : 0);
+                    foreach (DMesh3 piece in only) {
+                        Assert.All(piece.Vertices(), v => Assert.True((side == 1 ? 1 : -1) * (v - origins[i]).Dot(normals[i]) > -1e-9));
+                        volumes[side] += Volume(piece);
+                    }
+                }
+                Assert.Equal(Volume(solid), volumes[0] + volumes[1], 6);
+                if (i < 3)
+                    Assert.True(Math.Min(volumes[0], volumes[1]) > 0.1);
+                else
+                    Assert.Equal(0, volumes[i == 3 ? 1 : 0]);
+            }
+        }
+
+        // normals of any length, and a plane across an axis given by its height alone, far from the origin of the coordinates
+        [Fact]
+        public void CutSolidByPlanesExample_TakesAnyNormalAndAHeightAlone()
+        {
+            var center = new Vector3d(632000.5, 5712000.5, 100.5);
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(center, new Vector3d(0.5, 0.5, 0.5)), NoSharedVertices = false }.Generate().MakeDMesh();
+            foreach (double length in new[] { 1, 1e-200, 1e200, 7.0 }) {
+                List<DMesh3> pieces = CutSolidByPlanesExample.Run(box, new[] { new Vector3d(center.x, 0, 0) }, new[] { new Vector3d(length, 0, 0) });
+                Assert.Equal(2, pieces.Count);
+                Assert.Equal(center.x, pieces[0].CachedBounds.Max.x, 8);
+                Assert.Equal(center.x, pieces[1].CachedBounds.Min.x, 8);
+            }
+        }
+
+        [Fact]
+        public void CutSolidByPlanesExample_RefusesWhatIsNoPlaneOrNoSolid()
+        {
+            DMesh3 solid = Torus(2, 0.7, 20, 10);
+            void Refused<T>(DMesh3 mesh, Vector3d origin, Vector3d normal) where T : Exception
+            {
+                Assert.Throws<T>(() => CutSolidByPlanesExample.Run(mesh, new[] { origin }, new[] { normal }));
+            }
+            foreach (Vector3d normal in new[] { Vector3d.Zero, new Vector3d(double.NaN, 0, 1), new Vector3d(0, 0, double.PositiveInfinity) })
+                Refused<ArgumentException>(solid, Vector3d.Zero, normal);
+            Refused<ArgumentException>(solid, new Vector3d(0, double.PositiveInfinity, 0), Vector3d.AxisZ);
+            Refused<ArgumentException>(solid, new Vector3d(1e15, 0, 0), Vector3d.AxisZ);
+            Refused<ArgumentException>(new DMesh3(), Vector3d.Zero, Vector3d.AxisZ);
+            // (three planes through one point inside, whose pieces are not clean after the rounding)
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)), NoSharedVertices = false }.Generate().MakeDMesh();
+            Vector3d inside = new Vector3d(0.5, 0.5, 0.5);
+            Assert.Throws<InvalidOperationException>(() => CutSolidByPlanesExample.Run(box, new[] { inside, inside, inside },
+                new[] { new Vector3d(1, 0.3, 0.2), new Vector3d(-0.2, 1, 0.4), new Vector3d(0.1, -0.3, 1) }, w => w[0] ^ w[1] ^ w[2] ? 1 : 2));
+            var inward = new DMesh3(solid);
+            inward.ReverseOrientation();
+            Refused<ArgumentException>(inward, Vector3d.Zero, Vector3d.AxisZ);
+            solid.RemoveTriangle(0);
+            Refused<InvalidOperationException>(solid, Vector3d.Zero, Vector3d.AxisZ);
+        }
+
         static DMesh3 Torus(double R, double r, int nu, int nv)
         {
             var mesh = new DMesh3();

@@ -375,6 +375,19 @@ Three settings carry what the segments alone do not say:
 - **Attributes:** With triangle groups the cut faces of both halves get `CutGroupID`; all other triangles keep their group. A mesh without groups gives halves without groups and `CutGroupID` = -1; set `TagCutFaces = true` to get group 1 on the cut faces and 0 elsewhere. `CutEach` has no such setting: call `EnableTriangleGroups()` on the mesh first. Vertex normals, colors and UVs are kept only while `IsExact` is `false`.
 - **Example:** [SolidPlaneCutExample.cs](../examples/SolidPlaneCutExample.cs)
 
+### Cutting a solid with several planes at once
+
+To cut a solid into pieces that fit together, or that are joined again later, cut with all planes in one `ExactMeshPartition` instead of cutting the pieces of one `SolidPlaneCut` again with the next plane.
+
+- **Why:** each cut rounds its new corners to `double`. On an oblique plane the next cut then divides the two sides of the first cut face at slightly different places, which leaves hair-thin gaps or overlaps. An exact union keeps them, and with them a part of the cut faces inside the solid. Only pieces of cuts across the coordinate axes can be cut one after the other without this.
+- **How:** the inputs are the solid and, for each plane, a box with one face in the plane that reaches over the solid. `Rule = PartitionMaterialRule.Custom` with a `MaterialOf` that returns 0 outside the solid (`w[0] <= 0`) and otherwise the number of the piece, chosen by the sides of the planes (`w[i + 1] > 0`). `ExtractMaterial` gives each piece as a closed mesh.
+- **Result:** two neighbouring pieces have the same triangles, reversed, on their common face, with the same corners bit for bit, for planes in any direction.
+- **A plane for some pieces only:** give the parts on both sides of the plane the same number where it does not count, eg a second cut at another height in each half of the first.
+- **Check:** set `StrictRounding = true`, or look at `RoundingClean`, as for every partition.
+- **Planes that meet or coincide:** two planes with the same place but rounded differently leave a third piece of almost no volume between them; give each plane once. Planes that meet in one line or point can leave pieces of almost no volume there, or be refused with `RoundingNotClean`. Parts with the same number that only touch along an edge give one piece that touches itself there.
+- **Cost:** about 1.5 to 3 times the time of single cuts one after the other for three planes (10 models of Thingi10K). It grows faster than the number of planes: for many parallel planes, cutting `SolidPlaneCut` halves again one after the other is faster (40 planes through a box: 2.4 s against 0.2 s).
+- **Example:** [CutSolidByPlanesExample.cs](../examples/CutSolidByPlanesExample.cs)
+
 ---
 
 ## Approximate Convex Decomposition (`MeshConvexDecomposition`)
