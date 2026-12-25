@@ -41,8 +41,8 @@ namespace g3 {
 			IsReversed = false;
 			AngleStartDeg = startDeg;
 			AngleEndDeg = endDeg;
-			if ( AngleEndDeg < AngleStartDeg )
-				AngleEndDeg += 360;
+			if ( AngleEndDeg < AngleStartDeg )		// more than one turn below for eg (400, 10)
+				AngleEndDeg += 360 * Math.Ceiling((AngleStartDeg - AngleEndDeg) / 360);
 		}
 
 		public EllipseArc2d(Vector2d center, Vector2d axis0, Vector2d axis1, Vector2d extent,
@@ -54,8 +54,8 @@ namespace g3 {
 			IsReversed = false;
 			AngleStartDeg = startDeg;
 			AngleEndDeg = endDeg;
-			if ( AngleEndDeg < AngleStartDeg )
-				AngleEndDeg += 360;
+			if ( AngleEndDeg < AngleStartDeg )		// more than one turn below for eg (400, 10)
+				AngleEndDeg += 360 * Math.Ceiling((AngleStartDeg - AngleEndDeg) / 360);
 		}
 
 
@@ -144,7 +144,7 @@ namespace g3 {
 
         public IParametricCurve2d Clone() {
             return new EllipseArc2d(this.Center, this.Axis0, this.Axis1, this.Extent, this.AngleStartDeg, this.AngleEndDeg)
-                { IsReversed = this.IsReversed };
+                { AngleEndDeg = this.AngleEndDeg, IsReversed = this.IsReversed };   // as set, the constructor would add turns to an end below the start
         }
 
 

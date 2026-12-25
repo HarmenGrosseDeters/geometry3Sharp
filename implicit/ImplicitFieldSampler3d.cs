@@ -63,7 +63,15 @@ namespace g3
         {
             AxisAlignedBox3d bounds = f.Bounds();
 
+            // an unbounded field (a half-space) is sampled over the whole grid; its corners do not fit in int
             Vector3d expand = expandRadius * Vector3d.One;
+            Vector3d margin = expand + CellSize * Vector3d.One;
+            Vector3d lo = GridOrigin - margin;
+            Vector3d hi = GridOrigin + CellSize * new Vector3d(Grid.ni, Grid.nj, Grid.nk) + margin;
+            for (int d = 0; d < 3; ++d) {
+                if (bounds.Min[d] < lo[d]) bounds.Min[d] = lo[d];
+                if (bounds.Max[d] > hi[d]) bounds.Max[d] = hi[d];
+            }
             Vector3i gridMin = Indexer.ToGrid(bounds.Min-expand), 
                      gridMax = Indexer.ToGrid(bounds.Max+expand) + Vector3i.One;
             gridMin = GridBounds.ClampExclusive(gridMin);
