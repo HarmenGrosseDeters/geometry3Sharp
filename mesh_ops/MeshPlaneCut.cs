@@ -253,6 +253,9 @@ namespace g3
 				// no crossing
 				if (f0 * f1 > 0)
 					continue;
+				// (no point on the plane: the plane or a corner is not finite)
+				if (!MathUtil.IsFinite(f0) || !MathUtil.IsFinite(f1))
+					continue;
 
 				DMesh3.EdgeSplitInfo splitInfo;
 				// split at the plane intersection, so that the attributes of the new vertex are those of that point
@@ -297,6 +300,7 @@ namespace g3
 
             // collapse degenerate edges if we got em
             HasShortCutEdges = OnCutEdges.Concat(ZeroEdges).Any(eid => Mesh.IsEdge(eid) && lies_on_plane(eid) && is_short(eid));
+            LargestCollapseMove = 0;
             if (CollapseDegenerateEdgesOnCut) {
                 collapse_degenerate_edges(OnCutEdges, ZeroEdges);
             }
@@ -544,7 +548,6 @@ namespace g3
             double tol2 = tol * tol;
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero;
             int collapsed = 0;
-            LargestCollapseMove = 0;
             var moved = new Dictionary<int, List<Vector3d>>();       // (where the points that a vertex stands for were)
             do {
                 collapsed = 0;
