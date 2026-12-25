@@ -28,6 +28,8 @@ check       lost parts, filled hollows, nesting
 
 **1. Reading.** A reference copy of the input is made with cracks welded and orientation made consistent; the later volume checks compare with it. Nested closed shells follow the nonzero rule: an outward shell inside an outward one merges with it, an inward one inside it is a hollow space. A file with duplicate triangles or edges with three triangles is read a second way if the first reading is refused or loses more than 1 % of it; the second is taken only if it is clearly better.
 
+An input whose triangles all have zero area up to rounding is refused (`NoArea`).
+
 **2. Pass-through.** A wholly clean input is returned as it is. In a scene of 2 to 64 parts, closed clean parts whose boxes meet no other are set aside and returned bit for bit; only the rest is repaired. If the repaired rest then meets one of them, everything is repaired together.
 
 **3. Topology-preserving repair** (`MeshAutoRepair`, `MeshPostRepairCleanup`). Keeps the input's triangles where it can: welds cracks, fixes orientation, fills holes, splits pinched vertices, and removes needles and folds. All lengths are shares of the model's size.

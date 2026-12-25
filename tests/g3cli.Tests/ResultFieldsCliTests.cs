@@ -418,6 +418,7 @@ namespace g3cli.Tests
             Assert.Equal("scale_not_finite", S(Commands.ReasonCode(MeshRobustRepair.ScaleNotFinite)));
             Assert.Equal("scale_disparity", S(Commands.ReasonCode(MeshRobustRepair.ScaleDisparity)));
             Assert.Equal("outside_range", S(Commands.ReasonCode(MeshRobustRepair.OutsideRange)));
+            Assert.Equal("no_area", S(Commands.ReasonCode(MeshRobustRepair.NoArea)));
             Assert.Equal("lost_far_part", S(Commands.ReasonCode(MeshRobustRepair.LostFarPart)));
             Assert.Equal("lost_far_open_part", S(Commands.ReasonCode(MeshRobustRepair.LostFarOpenPart)));
             Assert.Equal("lost_separate_part", S(Commands.ReasonCode(MeshRobustRepair.LostSeparatePart)));
@@ -561,6 +562,18 @@ namespace g3cli.Tests
             var (exit, r) = Run("repair", input, output, "--compact");
             Assert.Equal(ResultCodes.ExitCode("operation_failed"), exit);
             Assert.Equal("outside_range", S(r["result_code"]));
+            Assert.False(File.Exists(output));
+        }
+
+        [Fact]
+        public void Repair_WithoutArea_IsRefusedWithItsCode()
+        {
+            string input = m.Path_("line.obj"), output = m.Path_("line_out.obj");
+            File.WriteAllText(input, "v 0 0 0\nv 1 0 0\nv 2 0 0\nv 3 0 0\nf 1 2 3\nf 2 4 3\n");
+            var (exit, r) = Run("repair", input, output, "--compact");
+            Assert.Equal(ResultCodes.ExitCode("operation_failed"), exit);
+            Assert.Equal("no_area", S(r["result_code"]));
+            Assert.Contains("zero area", r.ToJsonString());
             Assert.False(File.Exists(output));
         }
 

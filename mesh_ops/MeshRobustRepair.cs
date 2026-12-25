@@ -614,7 +614,7 @@ namespace gs
         /// <summary> the stage that produced the result in Mesh (ResultPath) </summary>
         public enum ResultPaths
         {
-            /// <summary> no stage produced a result: Apply() was not run, or stopped before the stages (empty input, ScaleNotFinite, OutsideRange), or failed without a result. A false Apply() that leaves a result in Mesh (a lost part, ScaleDisparity) keeps the stage that made it </summary>
+            /// <summary> no stage produced a result: Apply() was not run, or stopped before the stages (empty input, ScaleNotFinite, OutsideRange, NoArea), or failed without a result. A false Apply() that leaves a result in Mesh (a lost part, ScaleDisparity) keeps the stage that made it </summary>
             None,
             /// <summary> every part of the input is clean and passed through untouched (PassThroughCleanParts), nothing was repaired </summary>
             PassThrough,
@@ -773,7 +773,7 @@ namespace gs
         /// </summary>
         /// <returns>
         /// true only when ResultReason is "" and NotCleanReason(Mesh, CheckSelfIntersections) is "" (a clean repaired mesh in Mesh).
-        /// false if cancelled, if the input is empty, if its diagonal is not finite (ResultReason ScaleNotFinite) or coordinates are out of range (OutsideRange), if
+        /// false if cancelled, if the input is empty, if its diagonal is not finite (ResultReason ScaleNotFinite) or coordinates are out of range (OutsideRange), if no triangle has an area (NoArea), if
         /// both the solidify fallback (eg the grid would be too large) and the alpha wrap failed (Mesh is then not replaced), or if the fallback result stays unclean
         /// (an unclean solidify result when the alpha wrap is off, failed, or rejected, or an unclean alpha wrap: ResultReason names the defect, mesh kept in Mesh). Also false with
         /// LostFarPart, LostSeparatePart (a closed part), LostFarOpenPart (an open part) or LostHollowSpace, the result in Mesh, if a separable part of an input
@@ -833,6 +833,10 @@ namespace gs
             }
             if (Mesh.TriangleCount > 0 && !CoordinatesInRange(Mesh)) {
                 ResultReason = OutsideRange;
+                return false;
+            }
+            if (Mesh.TriangleCount > 0 && HasNoArea(Mesh)) {
+                ResultReason = NoArea;
                 return false;
             }
             // One working frame for the whole Apply(): the mesh scaled by a power of two (exact) to an extent in [1, 2), the result scaled back. Every
@@ -3146,6 +3150,27 @@ namespace gs
         /// </summary>
         public const string OutsideRange = "outside the supported range: a nonzero coordinate has a magnitude outside [2^-200, 2^400], or the extent is below 2^-40 of the largest magnitude (or a coordinate is not finite); not repaired";
         const double RangeMin = 6.2230152778611417e-61, RangeMax = 2.5822498780869086e120;   // 2^-200, 2^400
+
+        /// <summary>
+        /// ResultReason when Apply() returns false because every triangle of the input has zero area: all its corners lie on one line, up to the rounding of the coordinates (#3838). There is no surface to
+        /// repair, so any body would be invented (before, the alpha wrap made a thin rod around the lines, a success). Mesh is not replaced. Triangles without area beside others do not matter here
+        /// </summary>
+        public const string NoArea = "no surface: every triangle of the input has zero area; not repaired";
+
+        // a triangle counts as without area where its height is within a few rounding steps of its coordinates, as a triangle on a slanted line that was turned or moved has it. The first real triangle ends the search
+        static bool HasNoArea(DMesh3 m)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            foreach (int t in m.TriangleIndices()) {
+                m.GetTriVertices(t, ref a, ref b, ref c);
+                double size = Math.Max(a.MaxAbs, Math.Max(b.MaxAbs, c.MaxAbs)), longest = Math.Max((b - a).Length, Math.Max((c - b).Length, (a - c).Length));
+                // (divided first: the square of the product overflows from about 2^280. Three equal corners give NaN: no area)
+                if (((b - a) / longest).Cross(c - a).Length > NoAreaUlps * MathUtil.Epsilon * size)
+                    return false;
+            }
+            return true;
+        }
+        const double NoAreaUlps = 8;
 
         /// <summary> the supported range of the class comment, for the used vertices </summary>
         static bool CoordinatesInRange(DMesh3 m)
