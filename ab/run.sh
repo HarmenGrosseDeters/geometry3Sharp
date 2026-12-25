@@ -30,6 +30,15 @@ for n in "${names[@]}"; do echo "$n rows $(grep -c ' copy ' "$T/copy_$n.txt") fa
 awk '/ copy /{w=($2~/^[0-9]+$/)?"thingi":"web"; n[w]++; if($6>1&&$8>0)a[w]++; if($6>1&&$10>0)b[w]++} END{for(w in n)print "set",w,n[w],"several parts with an open one",a[w]+0,"with an open one that looks inside out",b[w]+0}' "$T/copy_new.txt"
 join -j 1 <(awk '/ copy /{print $2,$12}' "$T/copy_old.txt" | sort) <(awk '/ copy /{print $2,$12}' "$T/copy_new.txt" | sort) | awk '$2!=$3{print $1}' > "$T/diff.txt"
 echo "copies that differ: $(wc -l < "$T/diff.txt")"
-{ cat "$T/diff.txt"; echo 1004827; } | sort -u | while read -r id; do
-  for n in "${names[@]}"; do timeout 900 dotnet "$T/out_$n/OpenParts.dll" "$T"/m/$id.* 2>&1 | sed "s/^/ROW $n /" || echo "ROW $n $id stopped"; done
-done
+# (the old version's repairs of the models in repaired_before.txt are known from run 51804965350, bit for bit the same each time: only the controls are repeated with it)
+{ cat "$T/diff.txt" "$ROOT/ab/repaired_before.txt"; echo 1004827; echo canary; } | sort -u > "$T/todo.txt"
+while read -r id; do
+  for n in "${names[@]}"; do
+    [ "$n" = old ] && grep -qx "$id" "$ROOT/ab/repaired_before.txt" && continue
+    timeout 900 dotnet "$T/out_$n/OpenParts.dll" "$T"/m/$id.* 2>&1 | sed "s/^/ROW $n /" || echo "ROW $n $id stopped"
+  done
+done < "$T/todo.txt"
+# the same reading, several parts, one of them open, at most 200,000 triangles: the hollow check can still differ. A random sample, both versions
+awk '/ copy /&&$6>1&&$8>0&&$4<=200000{print $2}' "$T/copy_new.txt" | sort -u | comm -23 - "$T/todo.txt" | shuf -n "$SAME" --random-source=<(yes 3930) > "$T/same.txt"
+echo "same reading, sampled: $(wc -l < "$T/same.txt")"
+while read -r id; do for n in "${names[@]}"; do timeout 600 dotnet "$T/out_$n/OpenParts.dll" "$T"/m/$id.* 2>&1 | sed "s/^/SAME $n /" || echo "SAME $n $id stopped"; done; done < "$T/same.txt"

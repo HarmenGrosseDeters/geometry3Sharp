@@ -76,8 +76,9 @@ jobs:
       - name: Open parts that are inside out, the oriented copy on many models, the repair where it differs (measurement only)
         shell: bash
         env:
-          ARMS: old:ebf26e001c08a7e9fecafaaf393a6e6593be97e9 new:22bc73456f5ddc0b20386709c936179a2e5891e7
+          ARMS: old:ebf26e001c08a7e9fecafaaf393a6e6593be97e9 new:5ee7ec1944968fca7ed33960a9a602957e01681b
           WEB: "600"
+          SAME: "80"
         run: |
           free -g; nproc; lscpu | grep "Model name"
           bash ab/run.sh | tee "$RUNNER_TEMP/rows.txt"
