@@ -52,10 +52,14 @@ namespace gs
             bool markLostSurface = MarkLostSurface;
             WrapInput = InputWraps.None;
             MarkLostSurface = true;
+            DMesh3 given = copy_to_read();
             try {
                 bool ok = apply_or_complete_unrefused();
                 if (ok == false)
                     return false;
+                // (measured after the grid step and the wrap only: the exact step can close a bent sheet into a thin fin, too)
+                if (double.IsNaN(ThickenedSurfaceShare) && ResultPath != ResultPaths.PassThrough)
+                    mark_thickened_surface(given);
                 // (a cancel leaves the marks unmeasured: no success without them)
                 if (CancelF())
                     return false;

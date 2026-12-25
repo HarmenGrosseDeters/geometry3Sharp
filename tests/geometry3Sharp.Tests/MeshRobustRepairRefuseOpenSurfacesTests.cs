@@ -179,5 +179,36 @@ namespace geometry3Sharp.Tests
             Assert.Throws<ArgumentOutOfRangeException>(() => new MeshRobustRepair(Cube()) { RefuseOpenSurfaces = true, MinSolidShare = share }.Apply());
             Assert.True(new MeshRobustRepair(Cube()) { MinSolidShare = share }.Apply());
         }
+
+        /// <summary> the exact step closes a sheet that is a little bent into a thin fin on the solid: 6 % of the area </summary>
+        [Theory]
+        [InlineData(0.05)]
+        [InlineData(0.001)]
+        public void ABentFinOnASolid_IsRefused(double bend)
+        {
+            DMesh3 m = MeshRobustRepairResolvesTests.Box(Vector3d.Zero, 5);
+            int a = m.AppendVertex(new Vector3d(0, -3, 4)), b = m.AppendVertex(new Vector3d(bend, 3, 4));
+            int c = m.AppendVertex(new Vector3d(0, 3, 10)), d = m.AppendVertex(new Vector3d(bend, -3, 10));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(a, c, d);
+            foreach (Similarity f in Similarity.All()) {
+                var repair = new MeshRobustRepair(Moved(m, f)) { RefuseOpenSurfaces = true };
+                Assert.False(repair.Apply(), f.Name);
+                Assert.Equal(MeshRobustRepair.OpenSurfaceLost, repair.ResultReason);
+            }
+        }
+
+        /// <summary> thin against the scene, but solid: the file has no open surface at all </summary>
+        [Fact]
+        public void AThinClosedPlateBesideALargeBox_IsKept()
+        {
+            DMesh3 m = MeshRobustRepairResolvesTests.Box(new Vector3d(-505, 0, 0), 500), part = MeshRobustRepairResolvesTests.Box(Vector3d.Zero, 1);
+            foreach (int v in part.VertexIndices().ToArray()) {
+                Vector3d p = part.GetVertex(v);
+                part.SetVertex(v, new Vector3d(20 + 5 * p.x, 5 * p.y, 0.0003 * p.z));
+            }
+            var repair = new MeshRobustRepair(Plus(m, part)) { RefuseOpenSurfaces = true };
+            Assert.True(repair.Apply(), repair.ResultReason);
+        }
     }
 }

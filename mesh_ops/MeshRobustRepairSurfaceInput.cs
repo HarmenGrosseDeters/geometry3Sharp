@@ -84,15 +84,18 @@ namespace gs
         }
 
         // a sheet that is not quite flat can be closed into a solid of no volume, which no mark sees: a part whose thickness (twice its
-        // volume by its area) is a millionth of the diagonal of the result or less
+        // volume by its area) is a millionth of its own diagonal or less
         internal static bool has_part_without_thickness(DMesh3 m)
         {
-            double limit = 1e-6 * MeshRepairMetrics.TriangleBounds(m).DiagonalLength;
             var parts = new MeshConnectedComponents(m);
             parts.FindConnectedT();
             foreach (MeshConnectedComponents.Component part in parts) {
                 // (about a vertex of the part: far from the origin the volume would be lost in the rounding)
                 Vector3d o = m.GetVertex(m.GetTriangle(part.Indices[0]).a);
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                foreach (int t in part.Indices)
+                    box.Contain(m.GetTriBounds(t));
+                double limit = 1e-6 * box.DiagonalLength;
                 Vector2d volumeArea = MeshMeasurements.VolumeArea(m, part.Indices, v => m.GetVertex(v) - o);
                 if (!(2 * Math.Abs(volumeArea.x) > limit * volumeArea.y))
                     return true;
