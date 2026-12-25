@@ -63,7 +63,7 @@ namespace gs
         public Vector3d PlaneOrigin;
         /// <summary> plane normal, of any length: Removed is on the side it points to </summary>
         public Vector3d PlaneNormal;
-        /// <summary> also compute Removed (default true). If one half fails, both are null. false: crossing shells on the removed side alone are not noticed </summary>
+        /// <summary> also compute Removed (default true). If one half fails, both are null. false: crossing shells on the removed side alone are not noticed, and corners of Kept at the plane can differ by a rounding </summary>
         public bool ComputeRemoved = true;
         /// <summary>
         /// solid parts that Mesh stores with both sides of every triangle (files made for renderers have them, #3729) cancel to nothing in the winding number. true (default): the cut uses a copy
@@ -82,6 +82,12 @@ namespace gs
         public HalfKind RemovedKind { get; private set; }
         /// <summary> the halves come from the exact boolean (both, so that they add up also where it merged shells; false where one is empty and the other did not need it, nor a shell inside another that faces the same way) </summary>
         public bool IsExact { get; private set; }
+        /// <summary>
+        /// the cut faces of Kept and Removed are the same triangles, reversed, with the same corners bit for bit (or there is no cut face), so that the halves
+        /// leave no gap and their exact union is the solid again. false with ComputeRemoved = false, where a thin layer counts as empty, where IsExact is true, and
+        /// in rare cases near the rounding of the coordinates also where it is false: then each half got its own cut face, and the faces can differ by a rounding
+        /// </summary>
+        public bool CutFacesMatch { get; private set; }
         /// <summary> the triangle group of the cut faces in both halves, if Mesh has triangle groups (else -1): one that Mesh does not use. The other triangles keep theirs </summary>
         public int CutGroupID { get; private set; }
         /// <summary> the parts of Mesh that are stored with both sides, or null if there are none. With UnclearSides look at the halves: a solid may be missing in them; with NestedParts a hollow space may be filled </summary>
@@ -156,6 +162,7 @@ namespace gs
             Kept = Removed = null;
             KeptKind = RemovedKind = HalfKind.None;
             IsExact = false;
+            CutFacesMatch = false;
             CutGroupID = -1;
             Status = CutStatus.NotComputed;
             Error = "";
@@ -233,13 +240,20 @@ namespace gs
             bool keptVanishes = false;
             // (MeshPlaneCut takes every vertex within 16 roundings as on the plane)
             if (!SkipFastPath && 16 * rounding <= MaxFastMove * bounds.DiagonalLength && !misoriented) {
-                kept = fast_half(n, bounds);
-                if (kept != null && ComputeRemoved) {
-                    removed = fast_half(-n, bounds);
+                bool moved = fast_halves(n, bounds, true, out kept, out removed);
+                // (a corner that is moved onto the plane can fold a triangle that is nearly in it: again with the corners where they are)
+                if (moved && (kept == null || (removed == null && ComputeRemoved))) {
+                    fast_halves(n, bounds, false, out DMesh3 keptAgain, out DMesh3 removedAgain);
+                    if (kept == null || removedAgain != null) {
+                        kept = keptAgain;
+                        removed = removedAgain;
+                    }
+                }
+                if (kept != null && removed == null && ComputeRemoved) {
                     // (nothing is left of the other half, so the fast one is not combined with one of the exact way)
-                    if (removed == null && vanishes(-n, bounds) && !has_nested_shell())
+                    if (vanishes(-n, bounds) && !has_nested_shell())
                         removed = empty_half();
-                } else if (kept == null && (keptVanishes = vanishes(n, bounds)) && !has_nested_shell() && (removed = fast_half(-n, bounds)) != null) {
+                } else if (kept == null && (keptVanishes = vanishes(n, bounds)) && !has_nested_shell() && (removed = fast_half(-n, bounds, null, true, out _) ?? fast_half(-n, bounds, null, false, out _)) != null) {
                     kept = empty_half();
                     if (!ComputeRemoved)
                         removed = null;
@@ -309,6 +323,7 @@ namespace gs
         {
             origin = PlaneOrigin;
             double d = bounds.DiagonalLength;
+            int axis = axis_of(n);
             Vector3d center = bounds.Center, delta = center - PlaneOrigin;
             if (delta.MaxAbs <= 4 * d)
                 return true;
@@ -318,7 +333,15 @@ namespace gs
                 return false;
             // (a plane that misses the bounds: any on its side does, and one near the mesh keeps its resolution)
             origin = center - Math.Max(-2 * d, Math.Min(2 * d, height)) * n;
+            if (axis >= 0 && Math.Abs(height) < 2 * d)
+                origin[axis] = PlaneOrigin[axis];
             return true;
+        }
+
+        // the axis that n is parallel to (0, 1, 2), or -1
+        static int axis_of(Vector3d n)
+        {
+            return n.y == 0 && n.z == 0 ? 0 : n.x == 0 && n.z == 0 ? 1 : n.x == 0 && n.y == 0 ? 2 : -1;
         }
 
         // the first triangle group above all of the mesh, or, if there is none, an unused one
@@ -357,17 +380,33 @@ namespace gs
             area += (q - p).Cross(r - p).Length;
         }
 
+        // both halves from MeshPlaneCut, with one cut face (CutFacesMatch), or with one each where that does not fit; null where a half is not right or not
+        // asked for. True if a corner of Mesh was moved onto the plane (snap)
+        bool fast_halves(Vector3d n, AxisAlignedBox3d bounds, bool snap, out DMesh3 kept, out DMesh3 removed)
+        {
+            removed = null;
+            kept = fast_half(n, bounds, null, snap, out MeshPlaneCut cut);
+            if (kept != null && ComputeRemoved) {
+                removed = fast_half(-n, bounds, cut, snap, out _);
+                CutFacesMatch = removed != null;
+                if (removed == null)
+                    removed = fast_half(-n, bounds, null, snap, out _);
+            }
+            return cut.SnappedVertices;
+        }
+
         // the checked result of MeshPlaneCut, or null
-        DMesh3 fast_half(Vector3d n, AxisAlignedBox3d bounds)
+        // (other: the cut of the other half, whose cut face this half gets too, or null. snap: MeshPlaneCut.SnapVerticesOnPlane)
+        DMesh3 fast_half(Vector3d n, AxisAlignedBox3d bounds, MeshPlaneCut other, bool snap, out MeshPlaneCut cut)
         {
             var mesh = new DMesh3(Mesh);
-            var cut = new MeshPlaneCut(mesh, origin, n);
+            cut = new MeshPlaneCut(mesh, origin, n) { SnapVerticesOnPlane = snap };
             try {
                 cut.Cut();
             } catch (Exception) {      // (an edge that cannot be split)
                 return null;
             }
-            if (cut.CutLoopsFailed || cut.FoundOpenSpans || !cut.FillHoles(Math.Max(CutGroupID, 0)))
+            if (cut.CutLoopsFailed || cut.FoundOpenSpans || !(other == null ? cut.FillHoles(Math.Max(CutGroupID, 0)) : cut.FillHolesLike(other, Math.Max(CutGroupID, 0))))
                 return null;
             if (mesh.TriangleCount > 0 && MeshRobustRepair.NotCleanReason(mesh) != "")
                 return null;
@@ -561,12 +600,16 @@ namespace gs
             Vector3d c = center - height * n, x = Vector3d.Zero, y = Vector3d.Zero;
             Vector3d.ComputeOrthogonalComplement(1, n, ref x, ref y);
             double half = 2 * d, depth = 4 * d;
+            int axis = axis_of(n);
             var box = new DMesh3();
             if (CutGroupID >= 0)
                 box.EnableTriangleGroups();
             for (int k = 0; k < 2; ++k) {
                 for (int i = 0; i < 4; ++i) {
                     Vector3d p = c + (i == 0 || i == 3 ? -half : half) * x + (i < 2 ? -half : half) * y - (k == 0 ? depth : 0) * n;
+                    // (the coordinate of a plane across an axis without a rounding, so that the cut face lies in the plane; origin is at most 4 d from the center)
+                    if (k == 1 && axis >= 0)
+                        p[axis] = origin[axis];
                     if (!p.IsFinite)
                         return null;
                     box.AppendVertex(p);
