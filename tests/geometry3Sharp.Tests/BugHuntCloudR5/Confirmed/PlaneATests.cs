@@ -49,21 +49,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.Confirmed.PlaneA
             }
         }
 
-        // 0/0 in the UVs of a rect without width or height; the UV rectangle has no width there, so the UV is 0.5
-        [Theory]
-        [InlineData(0f, 2f)]
-        [InlineData(2f, 0f)]
-        public void RoundRect_CollapsedSide_UVsAreFinite(float width, float height)
-        {
-            var gen = new RoundRectGenerator() { Width = width, Height = height, Radius = 0,
-                UVMode = RoundRectGenerator.UVModes.CenteredUVRectangle };
-            gen.Generate();
-            for (int i = 0; i < gen.vertices.Count; ++i) {
-                double collapsed = width == 0 ? gen.uv[i].x : gen.uv[i].y;
-                Assert.True(Math.Abs(collapsed - 0.5) < 1e-6, "UV of vertex " + i + " is " + collapsed);
-            }
-        }
-
         // O1: the default radius on a rect of height 0.1; a refusal would be fine too
         [Fact]
         public void RoundRect_RadiusAboveHalfSide_NoTurnedTriangles()

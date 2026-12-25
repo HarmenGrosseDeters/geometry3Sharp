@@ -59,6 +59,24 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.OpenContract.LoftA
 
         // ---- the tests ----
 
+        [Fact]
+        public void HoleWithIsland_ThatEndsUnderAContinuingContour_IsAClosedSolid()
+        {
+            // slab 0: the block [0,20]x[0,10] with a square moat (hole 6x6, island 2x2). Slab 1: only a boss [11,19]x[1,9], away from the
+            // moat, so hole and island both end at z = 1 below the solid slope. No branching group, and the ending hole's child ends too.
+            var s = Stack(
+                Slice(Rect(0, 20, 0, 10, 0), Rect(2, 8, 2, 8, 0), Rect(4, 6, 4, 6, 0)),
+                Slice(Rect(0, 20, 0, 10, 1), Rect(2, 8, 2, 8, 1), Rect(4, 6, 4, 6, 1)),
+                Slice(Rect(11, 19, 1, 9, 2)));
+            var r = new ContourLoftStack { CapEnds = true }.Compute(s);
+            Assert.True(r.Status == ContourLoftStackStatus.Success, r.Status + ": " + r.Reason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            // one ball: the moat is a blind groove
+            Assert.Equal(2, r.Mesh.VertexCount - r.Mesh.EdgeCount + r.Mesh.TriangleCount);
+            // slab 0: 200 - 36 + 4 = 168; slab 1, planar sides, prismatoid: (200 + 4 * 14 * 9 + 64) / 6 = 128
+            Assert.Equal(168.0 + 128.0, Volume(r.Mesh), 6);
+        }
+
         // ---- open contracts ----
 
         [Fact]

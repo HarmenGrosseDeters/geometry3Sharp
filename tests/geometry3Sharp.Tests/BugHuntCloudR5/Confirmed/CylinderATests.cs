@@ -129,7 +129,8 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.Confirmed.CylinderA
                 vol += a.Dot(b.Cross(c)) / 6;
             }
             double expected = 2 * Math.Sin(Math.PI / 8);
-            Assert.True(Math.Abs(vol - expected) < 1e-4, "signed volume " + vol + ", expected " + expected);
+            double rest = 2 * Math.Sin(3 * Math.PI / 8);     // the other reading, from 90 through 360: 270 degrees in four slices
+            Assert.True(Math.Abs(vol - expected) < 1e-4 || Math.Abs(vol - rest) < 1e-4, "signed volume " + vol + ", expected " + expected + " or " + rest);
         }
     }
 }

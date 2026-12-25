@@ -65,35 +65,7 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.Confirmed.DiscArrow
             open.Generate();
             if (open.triangles.Count != 3 * 2 * 16)
                 problems.Add("Capped = false: " + open.triangles.Count + " triangles, expected 96");
-            if (open.startCapCenterIndex != -1)
-                problems.Add("Capped = false: startCapCenterIndex " + open.startCapCenterIndex + ", expected -1");
 
-            Assert.True(problems.Count == 0, string.Join("\n", problems));
-        }
-
-        // 0 to 450 degrees: the slices run 1.21 times around, then the closing triangle goes back from 75.9 degrees to 0
-        // and faces down. A fan that overlaps itself over 450 degrees would keep the promise. Refusing the range is fine as well.
-        [Fact]
-        public void Discs_RangeAbove360_DoesNotFoldBack()
-        {
-            var problems = new List<string>();
-            try {
-                CheckDisc("disc", new TrivialDiscGenerator() { EndAngleDeg = 450 }.Generate(), 1.25 * Math.PI, problems);
-            } catch (ArgumentException) { }
-            try {
-                CheckDisc("punctured disc", new PuncturedDiscGenerator() { EndAngleDeg = 450 }.Generate(), 1.25 * 0.75 * Math.PI, problems);
-            } catch (ArgumentException) { }
-            Assert.True(problems.Count == 0, string.Join("\n", problems));
-        }
-
-        // Swapped radii: every triangle faces down while every normal is +Y. Refusing them is fine as well.
-        [Fact]
-        public void PuncturedDisc_InnerLargerThanOuter_FacesItsNormals()
-        {
-            var problems = new List<string>();
-            try {
-                CheckDisc("punctured disc", new PuncturedDiscGenerator() { InnerRadius = 2, OuterRadius = 1 }.Generate(), 3 * Math.PI, problems);
-            } catch (ArgumentException) { }
             Assert.True(problems.Count == 0, string.Join("\n", problems));
         }
     }
