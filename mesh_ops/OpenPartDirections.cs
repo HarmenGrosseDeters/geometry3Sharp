@@ -14,11 +14,13 @@ namespace gs
     ///  - at the same points the winding number of the other parts is within 0.25 of 0 (the part stands alone: an open one is turned if it is inside out) or of 1 (it lies in a solid and
     ///    stays: it can be the wall of a hollow).
     /// What lies inside such an open part is turned or kept with it, so its hollows stay hollows; an open part in such a hollow that is inside out then is turned once more.
+    /// A part without a clear direction follows the clear part it lies in or on, eg the torn wall of its hollow space.
     /// Everything else follows the whole: sheets, pieces of a cracked shell, soups, parts whose triangles disagree. So a mesh in which no clear part contradicts the whole is read exactly as by the whole alone.
     /// </summary>
     internal class OpenPartDirections
     {
         const double NearlyClosed = 0.75, Near = 0.25;
+        const int Points = 64;
 
         readonly DMesh3 mesh;
         readonly List<int[]> parts;
@@ -132,7 +134,7 @@ namespace gs
                 if (sign[i] == 0)
                     continue;
                 foreach (int j in around[i])
-                    if (open[j] && sign[j] != 0 && rank[j] < rank[outer[i]] && most(inside[i], p => Math.Abs(winding_of(j, p)) > NearlyClosed))
+                    if (open[j] && sign[j] != 0 && rank[j] < rank[outer[i]] && most(inside[i], p => Math.Abs(winding_of(j, p)) > 0.5))
                         outer[i] = j;
             }
 
@@ -147,11 +149,21 @@ namespace gs
                 if (sign[i] != 0) {
                     // (as given; parts that lie in this one are no surroundings of it)
                     int part = i;
+                    // (nor is a copy of it, the same body or wall stored twice: two torn walls in a body would cancel it, and each would look like a body in a hollow space)
+                    int[] copies = around[i].Where(j => j != part && sign[j] == sign[part] && outer[j] != part && boxes[j].DiagonalLength <= 1.001 * boxes[part].DiagonalLength
+                        && most(inside[part], p => Math.Abs(winding_of(j, p)) > 0.5)).ToArray();
+                    // (what encloses a part that lies in another one: only that, not the pieces of a second wall beside it)
+                    int[] enclosing = alone ? null : around[i].Where(j => sign[j] != 0 && Array.IndexOf(copies, j) < 0 && outer[j] != part
+                        && most(inside[part], p => Math.Abs(winding_of(j, p)) > 0.5)).ToArray();
                     Func<Vector3d, double> others = p => {
+                        if (enclosing != null)
+                            return enclosing.Sum(j => winding_of(j, p));
                         double w = all.FastWindingNumber(p) - winding_of(part, p);
                         if (within[part] != null)
                             foreach (int j in within[part])
                                 w -= winding_of(j, p);
+                        foreach (int j in copies)
+                            w -= winding_of(j, p);
                         return w;
                     };
                     double[] at = inside[i].Select(others).ToArray();
@@ -162,11 +174,40 @@ namespace gs
                         turn[i] = !turn[i];
                 }
             }
+            follow(boxes, sign, turn, whole);
             var result = new List<int[]>();
             for (int i = 0; i < n; ++i)
-                if (sign[i] != 0 && turn[i] != whole)
+                if (turn[i] != whole)
                     result.Add(parts[i]);
             return result;
+        }
+
+        // A part without a clear direction is turned with the clear one it lies in or on: the torn wall of a hollow space, a piece of the skin that is not joined. Turned apart from its body, the
+        // wall would add to it, and the hollow space would be read as solid twice. (Without such a part it goes with the whole, as set already)
+        void follow(AxisAlignedBox3d[] boxes, int[] sign, bool[] turn, bool whole)
+        {
+            int[] clear = Enumerable.Range(0, parts.Count).Where(j => sign[j] != 0).ToArray(), against = clear.Where(j => turn[j] != whole).ToArray();
+            if (against.Length == 0)
+                return;
+            for (int i = 0; i < parts.Count; ++i) {
+                if (sign[i] != 0 || Array.Exists(against, j => boxes[j].Intersects(boxes[i])) == false)
+                    continue;
+                int[] tris = parts[i];
+                int step = 1 + (tris.Length - 1) / Points, best = -1;
+                List<Vector3d> points = Enumerable.Range(0, (tris.Length + step - 1) / step).Select(k => mesh.GetTriCentroid(tris[k * step])).ToList();
+                double most = Near;
+                foreach (int j in clear) {
+                    if (boxes[j].Intersects(boxes[i]) == false)
+                        continue;
+                    double w = points.Average(p => Math.Min(1, Math.Abs(winding_of(j, p))));
+                    if (w > most) {
+                        most = w;
+                        best = j;
+                    }
+                }
+                if (best >= 0)
+                    turn[i] = turn[best];
+            }
         }
     }
 }
