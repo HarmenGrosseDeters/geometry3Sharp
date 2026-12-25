@@ -369,6 +369,7 @@ Three settings carry what the segments alone do not say:
 - **Refusals:** `Status` and `Error` say why: `InvalidInput`, `OpenInput`, `InconsistentOrientation` (also an inside-out component that is no hollow; a hollow that breaks through the surface may count as one), or `Failed`. Repair the mesh first with `MeshRobustRepair`.
 - **Many planes:** `SolidPlaneCut.CutEach(mesh, origins, normals)` cuts one mesh with each plane on its own (in parallel from as many planes as cores) and returns one object per plane with its `Status`. The results are those of single cuts, bit for bit. Single objects are also safe on several threads: one object per plane, the mesh shared and unchanged.
 - **Attributes:** With triangle groups the cut faces of both halves get `CutGroupID`; all other triangles keep their group. Vertex normals, colors and UVs are kept only while `IsExact` is `false`.
+- **2D cut-face polygons with holes (`g3.PlanarFacePolygons`):** **Experimental:** the class may change. Extracts 2D `GeneralPolygon2d` regions (CCW outer rings, CW holes, plus `PlaneFrame`) from planar triangle groups (`CutGroupID`) or explicit triangle lists (`PlanarFacePolygons.FindPlanarTriangles`).
 - **Example:** [SolidPlaneCutExample.cs](../examples/SolidPlaneCutExample.cs)
 
 ---
