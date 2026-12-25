@@ -84,8 +84,8 @@ namespace g3
                 Polygon = Polygon2d.MakeCircle(1.0f, 8);
 
             int NV = Vertices.Count;
-            if (NV < 2 && ClosedLoop == false)
-                throw new ArgumentOutOfRangeException(nameof(Vertices), "TubeGenerator: an open path needs at least two points");
+            if (NV < 2)
+                throw new ArgumentOutOfRangeException(nameof(Vertices), "TubeGenerator: a path needs at least two points");
             int Slices = Polygon.VertexCount;
             int nRings = (ClosedLoop && NoSharedVertices) ? NV + 1 : NV;
             int nRingSize = (NoSharedVertices) ? Slices + 1 : Slices;

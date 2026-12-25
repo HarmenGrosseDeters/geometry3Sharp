@@ -206,12 +206,31 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(0)]
-        [InlineData(1)]
-        public void OpenPathOfFewerThanTwoPoints_Throws(int count)
+        [InlineData(0, false)]
+        [InlineData(1, false)]
+        [InlineData(0, true)]
+        [InlineData(1, true)]
+        public void PathOfFewerThanTwoPoints_Throws(int count, bool closed)
         {
-            var gen = new TubeGenerator { Vertices = new List<Vector3d>(new Vector3d[count]), Polygon = Square(1) };
+            var gen = new TubeGenerator { Vertices = new List<Vector3d>(new Vector3d[count]), Polygon = Square(1), ClosedLoop = closed };
             Assert.Throws<ArgumentOutOfRangeException>(() => gen.Generate());
+        }
+
+        // the usual way to write a loop: the last point repeats the first. Every ring is the ring of the loop without the copy.
+        [Fact]
+        public void ClosedPathWhoseLastPointRepeatsTheFirst_GivesTheSameRings()
+        {
+            var points = new List<Vector3d> { Vector3d.Zero, new Vector3d(10, 0, 0), new Vector3d(10, 0, 3), new Vector3d(0, 0, 10) };
+            var withCopy = new List<Vector3d>(points) { points[0] };
+            Func<List<Vector3d>, TubeGenerator> make = path => {
+                var g = new TubeGenerator { Vertices = path, Polygon = Square(1), ClosedLoop = true, NoSharedVertices = false };
+                g.Generate();
+                return g;
+            };
+            TubeGenerator plain = make(points), copy = make(withCopy);
+            for (int ri = 0; ri < withCopy.Count; ++ri)
+                for (int j = 0; j < 4; ++j)
+                    Assert.InRange(copy.vertices[ri * 4 + j].Distance(plain.vertices[ri % points.Count * 4 + j]), 0, 1e-5);
         }
 
         // a point given twice changes nothing: the rings of both copies are the ring of the point
