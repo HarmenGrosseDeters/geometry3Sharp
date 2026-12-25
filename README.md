@@ -52,8 +52,8 @@ Use `geometry3Sharp_netstandard.csproj`; the older `geometry3Sharp.csproj` is ou
 
 ### A first program
 
-Put this into `MyApp/Program.cs` and run `dotnet run --project MyApp`. It builds two overlapping spheres, checks and
-repairs one, unites them, simplifies the result, asks two questions about it and writes `result.ply`:
+Put this into `MyApp/Program.cs` and run `dotnet run --project MyApp`. It builds two overlapping spheres, checks one,
+unites them into a mesh of about 2000 triangles, asks two questions about it and writes `result.ply`:
 
 ```csharp
 using System;
@@ -73,24 +73,15 @@ DMesh3 a = Sphere(0), b = Sphere(1);
 // 1. Check: an empty string means closed, manifold, no self-intersections, no degenerate triangles
 Console.WriteLine($"problem: '{MeshRobustRepair.NotCleanReason(a)}'");
 
-// 2. Repair (it changes the mesh you give it, so pass a copy). Models from files often need this, b as well as a
-var repair = new MeshRobustRepair(new DMesh3(a));
-if (repair.Apply())
-    a = repair.Mesh;
-
-// 3. Boolean: both inputs must be closed, with triangles facing outward
-var boolean = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
-if (!boolean.Compute() || !boolean.RoundingClean) {
-    Console.WriteLine("the boolean failed");
+// 2. Unite, and simplify the result to 2000 triangles. Defective input is refused, and Error says why
+var pipeline = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Union) { TargetTriangleCount = 2000 };
+if (!pipeline.Compute()) {
+    Console.WriteLine($"refused: {pipeline.Status}: {pipeline.Error}");
     return;
 }
-DMesh3 union = boolean.Result;
+DMesh3 union = pipeline.Result;
 
-// 4. Simplify to 2000 triangles, without creating self-intersections
-var reducer = new Reducer(union) { PreventSelfIntersections = true };
-reducer.ReduceToTriangleCount(2000);
-
-// 5. Queries: is a point inside, and how far is another one from the surface?
+// 3. Queries: is a point inside, and how far is another one from the surface?
 var tree = new DMeshAABBTree3(union, autoBuild: true);
 bool inside = tree.IsInside(Vector3d.Zero);
 var point = new Vector3d(3, 0, 0);
@@ -108,7 +99,10 @@ problem: ''
 2000 triangles, origin inside: True, distance: 0.999
 ```
 
-Operations report failure through their return value and status fields, so check them before you use a result. More on
+Operations report failure through their return value and status fields, so check them before you use a result.
+`SolidBooleanPipeline` refuses defective input, such as open, self-intersecting or inside-out meshes, instead of
+guessing. Models from files often are like that: the next step is to repair them with `MeshRobustRepair` and to check the
+repaired shape, because a repair can lose thin walls. More on
 the conventions: [getting started](docs/guides/getting-started.md). Longer walk-throughs: [tutorials](docs/guides/tutorials/README.md).
 
 ---
