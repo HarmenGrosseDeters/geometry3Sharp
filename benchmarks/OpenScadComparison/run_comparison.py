@@ -589,6 +589,30 @@ def mesh_stats(path):
             + " ".join(f"[v={c[0]:.4g} a={c[1]:.4g} t={c[2]}]" for c in parts))
 
 
+def face_stats(path):
+    """Diagnosis only: face sizes of a .off mesh and how far its polygons are from flat."""
+    rows = [ln.split() for ln in path.read_text().split("\n") if ln.strip() and not ln.startswith("#")]
+    head = rows.pop(0)
+    head[0] = head[0].replace("OFF", "")
+    head = [w for w in head if w] or rows.pop(0)
+    nv, nf = int(head[0]), int(head[1])
+    v = [tuple(float(x) for x in row[:3]) for row in rows[:nv]]
+    sizes, worst, bent = {}, 0.0, 0
+    for row in rows[nv:nv + nf]:
+        f = [int(x) for x in row[1:1 + int(row[0])]]
+        sizes[len(f)] = sizes.get(len(f), 0) + 1
+        if len(f) > 3:
+            a, b, c = (v[i] for i in f[:3])
+            u = [b[i] - a[i] for i in range(3)]
+            w = [c[i] - a[i] for i in range(3)]
+            n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+            ln = sum(x * x for x in n) ** 0.5 or 1.0
+            dev = max(abs(sum((v[i][k] - a[k]) * n[k] for k in range(3))) / ln for i in f)
+            worst = max(worst, dev)
+            bent += dev > 1e-6
+    return f"face_sizes={sizes} non_flat_faces={bent} worst_off_plane={worst:.4g}"
+
+
 def bisect_diagnosis(mid, csg_text, work, args, scad_cwd, scad_env, sanitize_roots):
     """Diagnosis only: find the lowest .csg nodes where g3 and OpenSCAD disagree. Prints node names and numbers."""
     tree = []
@@ -606,6 +630,9 @@ def bisect_diagnosis(mid, csg_text, work, args, scad_cwd, scad_env, sanitize_roo
                           args.timeout, cwd=scad_cwd, env=scad_env, sanitize_roots=sanitize_roots)[0]
         leaves, _ = extract_leaf_calls_from_csg(sub)
         export_leaves_with_budget(args.openscad, leaves, d / "leaves", args.fn, args.timeout, scad_cwd, scad_env, sanitize_roots)
+        for leaf in sorted((d / "leaves").glob("*.off")):
+            if len(leaves) <= 3:
+                print(f"BISECT LEAF {mid} {node[1]}#{budget[0]} {leaf.stem} {face_stats(leaf)}", flush=True)
         stdout = run_dotnet(["dotnet", args.dll, "--eval", str(csg), "--leaves", str(d / "leaves"), "--base", scad_cwd,
                              "--fn", str(args.fn), "--timeout-ms", str(args.timeout * 1000), "--output", str(out)]
                             + (["--compare", str(ref)] if ok and has_nonempty_file(ref) else []),
@@ -634,6 +661,8 @@ def bisect_diagnosis(mid, csg_text, work, args, scad_cwd, scad_env, sanitize_roo
     if len(tree) > 1:
         source = tree[0][1]
         visit(("", "union", "()", True, [r for r, _ in tree]), source, "all")
+        judge(("", "intersection", "()", True, [r for r, _ in tree]), source)
+        print(f"BISECT {mid} intersection-of-roots done", flush=True)
     for k, (root, to_source) in enumerate(tree):
         visit(root, to_source, str(k))
 
