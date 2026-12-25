@@ -319,51 +319,59 @@ namespace geometry3Sharp.Tests
 
         static readonly double[] A4 = { 4, 1, 2, 3, 1, 3, 1, 2, 2, 1, 5, 1, 3, 2, 1, 2 };
 
-        static double[] Eigenvectors(SymmetricEigenSolver solver)
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection)
+        public class WallClock
         {
-            double[] result = null;
-            var thread = new Thread(() => result = solver.GetEigenvectors()) { IsBackground = true };
-            thread.Start();
-            Assert.True(thread.Join(5000), "GetEigenvectors does not end");
-            return result;
-        }
-
-        [Theory]
-        [InlineData(SymmetricEigenSolver.SortType.Decreasing)]
-        [InlineData(SymmetricEigenSolver.SortType.NoSorting)]
-        [InlineData(SymmetricEigenSolver.SortType.Increasing)]
-        public void EigenSolver_WithoutConvergence_GivesTheValuesReachedSoFar(SymmetricEigenSolver.SortType sort)
-        {
-            foreach (int iterations in new[] { 1, 2, 3 }) {
-                var solver = new SymmetricEigenSolver(4, iterations);
-                Assert.Equal(SymmetricEigenSolver.NO_CONVERGENCE, solver.Solve(A4, sort));
-                double[] values = solver.GetEigenvalues(), vectors = Eigenvectors(solver);
-                Assert.Equal(14.0, values.Sum(), 12);           // (every step keeps the trace)
-                for (int c = 0; c < 4; ++c) {
-                    Assert.Equal(values[c], solver.GetEigenvalue(c));
-                    double[] v = solver.GetEigenvector(c);
-                    for (int r = 0; r < 4; ++r)
-                        Assert.Equal(v[r], vectors[4 * r + c], 12);
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class MatrixSolverStateTests
+            {
+                static double[] Eigenvectors(SymmetricEigenSolver solver)
+                {
+                    double[] result = null;
+                    var thread = new Thread(() => result = solver.GetEigenvectors()) { IsBackground = true };
+                    thread.Start();
+                    Assert.True(thread.Join(5000), "GetEigenvectors does not end");
+                    return result;
                 }
-                // the matrix of the vectors is a rotation or a reflection, as IsRotation says
-                var fresh = new SymmetricEigenSolver(4, iterations);
-                fresh.Solve(A4, sort);
-                Assert.Equal(fresh.IsRotation(), solver.IsRotation());
-                // the solver can be used again
-                var reused = new SymmetricEigenSolver(4, 1);
-                reused.Solve(A4, sort);
-                Assert.NotEqual(SymmetricEigenSolver.NO_CONVERGENCE, reused.Solve(new double[] { 3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 4, 0, 0, 0, 0, 2 }, sort));
-                var expected = sort == SymmetricEigenSolver.SortType.Increasing ? new double[] { 1, 2, 3, 4 } : sort == SymmetricEigenSolver.SortType.Decreasing ? new double[] { 4, 3, 2, 1 } : new double[] { 3, 1, 4, 2 };
-                Assert.Equal(expected, reused.GetEigenvalues());
-            }
-        }
 
-        [Fact]
-        public void EigenSolver_OfANaNMatrix_Ends()
-        {
-            var solver = new SymmetricEigenSolver(3, 64);
-            Assert.Equal(SymmetricEigenSolver.NO_CONVERGENCE, solver.Solve(new double[] { double.NaN, 0, 0, 0, 1, 0, 0, 0, 1 }, SymmetricEigenSolver.SortType.Decreasing));
-            Assert.Equal(9, Eigenvectors(solver).Length);
+                [Theory]
+                [InlineData(SymmetricEigenSolver.SortType.Decreasing)]
+                [InlineData(SymmetricEigenSolver.SortType.NoSorting)]
+                [InlineData(SymmetricEigenSolver.SortType.Increasing)]
+                public void EigenSolver_WithoutConvergence_GivesTheValuesReachedSoFar(SymmetricEigenSolver.SortType sort)
+                {
+                    foreach (int iterations in new[] { 1, 2, 3 }) {
+                        var solver = new SymmetricEigenSolver(4, iterations);
+                        Assert.Equal(SymmetricEigenSolver.NO_CONVERGENCE, solver.Solve(A4, sort));
+                        double[] values = solver.GetEigenvalues(), vectors = Eigenvectors(solver);
+                        Assert.Equal(14.0, values.Sum(), 12);           // (every step keeps the trace)
+                        for (int c = 0; c < 4; ++c) {
+                            Assert.Equal(values[c], solver.GetEigenvalue(c));
+                            double[] v = solver.GetEigenvector(c);
+                            for (int r = 0; r < 4; ++r)
+                                Assert.Equal(v[r], vectors[4 * r + c], 12);
+                        }
+                        // the matrix of the vectors is a rotation or a reflection, as IsRotation says
+                        var fresh = new SymmetricEigenSolver(4, iterations);
+                        fresh.Solve(A4, sort);
+                        Assert.Equal(fresh.IsRotation(), solver.IsRotation());
+                        // the solver can be used again
+                        var reused = new SymmetricEigenSolver(4, 1);
+                        reused.Solve(A4, sort);
+                        Assert.NotEqual(SymmetricEigenSolver.NO_CONVERGENCE, reused.Solve(new double[] { 3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 4, 0, 0, 0, 0, 2 }, sort));
+                        var expected = sort == SymmetricEigenSolver.SortType.Increasing ? new double[] { 1, 2, 3, 4 } : sort == SymmetricEigenSolver.SortType.Decreasing ? new double[] { 4, 3, 2, 1 } : new double[] { 3, 1, 4, 2 };
+                        Assert.Equal(expected, reused.GetEigenvalues());
+                    }
+                }
+
+                [Fact]
+                public void EigenSolver_OfANaNMatrix_Ends()
+                {
+                    var solver = new SymmetricEigenSolver(3, 64);
+                    Assert.Equal(SymmetricEigenSolver.NO_CONVERGENCE, solver.Solve(new double[] { double.NaN, 0, 0, 0, 1, 0, 0, 0, 1 }, SymmetricEigenSolver.SortType.Decreasing));
+                    Assert.Equal(9, Eigenvectors(solver).Length);
+                }
+            }
         }
 
         [Theory]
