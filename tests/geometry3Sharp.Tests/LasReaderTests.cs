@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using g3;
@@ -45,6 +46,7 @@ namespace geometry3Sharp.Tests
             public AxisAlignedBox3d? HeaderBoundsOverride;
             public List<TestVlr> Vlrs = new List<TestVlr>();
             public List<TestVlr> Evlrs = new List<TestVlr>();
+            public ulong? StartOfWaveformDataOverride;
             public ulong? StartOfFirstEvlrOverride;
             public uint? NumEvlrsOverride;
             public byte[] TrailingBytes = null;
@@ -131,6 +133,9 @@ namespace geometry3Sharp.Tests
                 WriteDoubleLE(hdr, 203, hdrBounds.Min.y);
                 WriteDoubleLE(hdr, 211, hdrBounds.Max.z);
                 WriteDoubleLE(hdr, 219, hdrBounds.Min.z);
+                if (spec.VersionMinor >= 3 && writeHeaderLen >= 235 && spec.StartOfWaveformDataOverride.HasValue) {
+                    WriteUInt64LE(hdr, 227, spec.StartOfWaveformDataOverride.Value);
+                }
                 if (spec.VersionMinor >= 4 && writeHeaderLen >= 375) {
                     WriteUInt64LE(hdr, 235, evlrStart);
                     WriteUInt32LE(hdr, 243, numEvlrs);
@@ -1127,6 +1132,272 @@ namespace geometry3Sharp.Tests
             Assert.False(a.Equals("not a color"));
             Assert.Equal(a.GetHashCode(), b.GetHashCode());
             Assert.Equal("(100, 200, 300)", a.ToString());
+        }
+
+        [Fact]
+        public void DefaultLasReadResult_IsNotOk()
+        {
+            LasReadResult d = default(LasReadResult);
+            Assert.False(d.Ok);
+            Assert.Null(d.Cloud);
+            Assert.Equal(0L, d.UnexplainedBytes);
+        }
+
+        [Fact]
+        public void CorruptGZipStream_ReturnsIoError_WithoutThrowing()
+        {
+            // Completely corrupt gzip header bytes throw InvalidDataException inside GZipStream.Read.
+            byte[] badGzip = new byte[] { 0x1F, 0x8B, 0x08, 0xFF, 0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01, 0x02, 0x03 };
+            using (var ms = new MemoryStream(badGzip, writable: false))
+            using (var gz = new GZipStream(ms, CompressionMode.Decompress)) {
+                LasReadResult r = LasReader.Read(gz);
+                Assert.False(r.Ok);
+                Assert.Equal(LasStatus.IoError, r.Status);
+                Assert.Null(r.Cloud);
+                Assert.False(string.IsNullOrEmpty(r.Message));
+            }
+
+            // Valid LAS compressed to gzip, then corrupted in its compressed payload / CRC trailer.
+            byte[] validLas = BuildLas(new TestLasSpec {
+                VersionMinor = 4,
+                PointFormat = 6,
+                Points = MakeSamplePoints(true, 100)
+            });
+            byte[] compressed;
+            using (var outMs = new MemoryStream()) {
+                using (var gzOut = new GZipStream(outMs, CompressionMode.Compress, leaveOpen: true))
+                    gzOut.Write(validLas, 0, validLas.Length);
+                compressed = outMs.ToArray();
+            }
+            // Flip bits near the middle of the deflate payload to trigger InvalidDataException mid-stream.
+            compressed[compressed.Length / 2] ^= 0xFF;
+            compressed[compressed.Length / 2 + 1] ^= 0x55;
+            using (var inMs = new MemoryStream(compressed, writable: false))
+            using (var gzIn = new GZipStream(inMs, CompressionMode.Decompress)) {
+                LasReadResult r = LasReader.Read(gzIn);
+                Assert.False(r.Ok);
+                Assert.Null(r.Cloud);
+                Assert.True(r.Status == LasStatus.IoError || r.Status == LasStatus.Truncated || r.Status == LasStatus.BadHeader,
+                    "Unexpected status on corrupt gzip stream: " + r.Status);
+            }
+        }
+
+        [Fact]
+        public void UnexplainedBytes_DeclaredCountZero_FailsWithBadHeader()
+        {
+            // Review table row 1: 1,000 point records written, then header point count set to 0
+            // (LAS 1.2 format 1, LAS 1.4 format 6 without EVLR, and LAS 1.4 format 6 with EVLR).
+            var cases = new[] {
+                (minor: (byte)2, fmt: (byte)1, recLen: 28, withEvlr: false),
+                (minor: (byte)4, fmt: (byte)6, recLen: 30, withEvlr: false),
+                (minor: (byte)4, fmt: (byte)6, recLen: 30, withEvlr: true)
+            };
+
+            foreach (var cfg in cases) {
+                var spec = new TestLasSpec {
+                    VersionMinor = cfg.minor,
+                    PointFormat = cfg.fmt,
+                    Points = MakeSamplePoints(cfg.fmt >= 6, 1000)
+                };
+                if (cfg.withEvlr) {
+                    spec.Evlrs.Add(new TestVlr {
+                        UserId = "LASF_Projection",
+                        RecordId = 2112,
+                        Payload = Encoding.UTF8.GetBytes("PROJCS[\"TEST\"]\0")
+                    });
+                }
+                byte[] data = BuildLas(spec);
+                // Overwrite header declared point count to 0 (legacy offset 107; LAS 1.4 extended offset 247).
+                WriteUInt32LE(data, 107, 0u);
+                if (cfg.minor >= 4)
+                    WriteUInt64LE(data, 247, 0UL);
+
+                long expectedTotal = 1000L * cfg.recLen;
+                LasReadResult rSeek = LasReader.Read(data);
+                LasReadResult rStream = LasReader.Read(new ChunkedNonSeekableStream(data, 127));
+
+                Assert.False(rSeek.Ok);
+                Assert.Equal(LasStatus.BadHeader, rSeek.Status);
+                Assert.Null(rSeek.Cloud);
+                Assert.Equal(expectedTotal, rSeek.UnexplainedBytes);
+                Assert.Contains(expectedTotal.ToString(), rSeek.Message);
+
+                Assert.False(rStream.Ok);
+                Assert.Equal(LasStatus.BadHeader, rStream.Status);
+                Assert.Null(rStream.Cloud);
+                if (cfg.withEvlr)
+                    Assert.Equal(expectedTotal, rStream.UnexplainedBytes);
+                else
+                    Assert.True(rStream.UnexplainedBytes >= cfg.recLen, $"expected >= {cfg.recLen}, got {rStream.UnexplainedBytes}");
+                Assert.False(string.IsNullOrEmpty(rStream.Message));
+            }
+        }
+
+        [Fact]
+        public void UnexplainedBytes_LowCountAndWrongRecordLength_ReportedOnOk()
+        {
+            // Review table row 2: 1,000 records written, declared count lowered to 500 (LAS 1.2 fmt 1 and LAS 1.4 fmt 6, with & without EVLR).
+            var lowCountCases = new[] {
+                (minor: (byte)2, fmt: (byte)1, recLen: 28, withEvlr: false),
+                (minor: (byte)4, fmt: (byte)6, recLen: 30, withEvlr: false),
+                (minor: (byte)4, fmt: (byte)6, recLen: 30, withEvlr: true)
+            };
+
+            foreach (var cfg in lowCountCases) {
+                var spec = new TestLasSpec {
+                    VersionMinor = cfg.minor,
+                    PointFormat = cfg.fmt,
+                    Points = MakeSamplePoints(cfg.fmt >= 6, 1000)
+                };
+                if (cfg.withEvlr) {
+                    spec.Evlrs.Add(new TestVlr {
+                        UserId = "LASF_Projection",
+                        RecordId = 2112,
+                        Payload = Encoding.UTF8.GetBytes("PROJCS[\"TEST\"]\0")
+                    });
+                }
+                byte[] data = BuildLas(spec);
+                if (cfg.minor < 4) {
+                    WriteUInt32LE(data, 107, 500u);
+                } else {
+                    WriteUInt32LE(data, 107, 0u);
+                    WriteUInt64LE(data, 247, 500UL);
+                }
+
+                long expectedLeft = 500L * cfg.recLen;
+                LasReadResult rSeek = LasReader.Read(data);
+                LasReadResult rStream = LasReader.Read(new ChunkedNonSeekableStream(data, 131));
+
+                Assert.True(rSeek.Ok, rSeek.Message);
+                Assert.Equal(LasStatus.Ok, rSeek.Status);
+                Assert.Equal(500, rSeek.Cloud.Count);
+                Assert.Equal(expectedLeft, rSeek.UnexplainedBytes);
+                Assert.Contains(expectedLeft.ToString(), rSeek.Message);
+
+                Assert.True(rStream.Ok, rStream.Message);
+                Assert.Equal(LasStatus.Ok, rStream.Status);
+                Assert.Equal(500, rStream.Cloud.Count);
+                if (cfg.withEvlr)
+                    Assert.Equal(expectedLeft, rStream.UnexplainedBytes);
+                else
+                    Assert.True(rStream.UnexplainedBytes >= cfg.recLen);
+                Assert.False(string.IsNullOrEmpty(rStream.Message));
+            }
+
+            // Review table row 3: 1,000 format-1 records (28 bytes each = 28,000 bytes),
+            // header point format byte changed to 0 and record length changed to 20 -> 8,000 bytes left over.
+            byte[] wrongStride = BuildLas(new TestLasSpec {
+                VersionMinor = 2,
+                PointFormat = 1,
+                Points = MakeSamplePoints(false, 1000)
+            });
+            wrongStride[104] = 0; // format byte 0
+            WriteUInt16LE(wrongStride, 105, 20); // record length 20 instead of 28
+
+            LasReadResult rStrideSeek = LasReader.Read(wrongStride);
+            LasReadResult rStrideStream = LasReader.Read(new ChunkedNonSeekableStream(wrongStride, 97));
+
+            Assert.True(rStrideSeek.Ok, rStrideSeek.Message);
+            Assert.Equal(1000, rStrideSeek.Cloud.Count);
+            Assert.Equal(8000L, rStrideSeek.UnexplainedBytes);
+            Assert.Contains("8000", rStrideSeek.Message);
+
+            Assert.True(rStrideStream.Ok, rStrideStream.Message);
+            Assert.Equal(1000, rStrideStream.Cloud.Count);
+            Assert.Equal(20L, rStrideStream.UnexplainedBytes);
+            Assert.False(string.IsNullOrEmpty(rStrideStream.Message));
+        }
+
+        [Fact]
+        public void UnexplainedBytes_SubRecordPaddingAndWaveformAndEvlr_HandledCorrectly()
+        {
+            // 1. Sub-record trailing bytes (recordLen - 1 = 29 bytes for fmt 6) stay silent (UnexplainedBytes == 0, Message == "").
+            foreach (int ptCount in new[] { 0, 5 }) {
+                byte[] padded = BuildLas(new TestLasSpec {
+                    VersionMinor = 4,
+                    PointFormat = 6,
+                    Points = MakeSamplePoints(true, ptCount),
+                    TrailingBytes = new byte[29]
+                });
+                foreach (var r in new[] { LasReader.Read(padded), LasReader.Read(new ChunkedNonSeekableStream(padded, 17)) }) {
+                    Assert.True(r.Ok, r.Message);
+                    Assert.Equal(0L, r.UnexplainedBytes);
+                    Assert.Equal("", r.Message);
+                }
+            }
+
+            // 2. LAS 1.3 format 4 with internal waveform packet data starting right at pointDataEnd -> 0 unexplained bytes.
+            const int nPts = 50;
+            ulong wfOffset13 = 235UL + (ulong)nPts * 57UL;
+            byte[] validWf13 = BuildLas(new TestLasSpec {
+                VersionMinor = 3,
+                PointFormat = 4,
+                Points = MakeSamplePoints(false, nPts),
+                StartOfWaveformDataOverride = wfOffset13,
+                TrailingBytes = new byte[2000]
+            });
+            foreach (var r in new[] { LasReader.Read(validWf13), LasReader.Read(new ChunkedNonSeekableStream(validWf13, 41)) }) {
+                Assert.True(r.Ok, r.Message);
+                Assert.Equal(0L, r.UnexplainedBytes);
+                Assert.Equal("", r.Message);
+            }
+
+            // Lower declared count in LAS 1.3 waveform file from 50 to 20 -> 30 * 57 = 1,710 unexplained bytes before waveform!
+            byte[] lowWf13 = (byte[])validWf13.Clone();
+            WriteUInt32LE(lowWf13, 107, 20u);
+            LasReadResult rLowWfSeek = LasReader.Read(lowWf13);
+            LasReadResult rLowWfStream = LasReader.Read(new ChunkedNonSeekableStream(lowWf13, 41));
+            Assert.True(rLowWfSeek.Ok);
+            Assert.Equal(30L * 57L, rLowWfSeek.UnexplainedBytes);
+            Assert.False(string.IsNullOrEmpty(rLowWfSeek.Message));
+            Assert.True(rLowWfStream.Ok);
+            Assert.Equal(57L, rLowWfStream.UnexplainedBytes);
+            Assert.False(string.IsNullOrEmpty(rLowWfStream.Message));
+
+            // Set declared count to 0 in LAS 1.3 waveform file -> BadHeader!
+            byte[] zeroWf13 = (byte[])validWf13.Clone();
+            WriteUInt32LE(zeroWf13, 107, 0u);
+            Assert.Equal(LasStatus.BadHeader, LasReader.Read(zeroWf13).Status);
+            Assert.Equal(LasStatus.BadHeader, LasReader.Read(new ChunkedNonSeekableStream(zeroWf13, 41)).Status);
+
+            // 3. LAS 1.4 format 9 with EVLR followed by waveform data at evlrEnd -> 0 unexplained bytes.
+            byte[] wktPayload = Encoding.UTF8.GetBytes("PROJCS[\"WF\"]\0");
+            ulong evlrStart = 375UL + (ulong)nPts * 59UL;
+            ulong evlrEnd = evlrStart + 60UL + (ulong)wktPayload.Length;
+            byte[] validWfAfterEvlr = BuildLas(new TestLasSpec {
+                VersionMinor = 4,
+                PointFormat = 9,
+                Points = MakeSamplePoints(true, nPts),
+                Evlrs = new List<TestVlr> {
+                    new TestVlr { UserId = "LASF_Projection", RecordId = 2112, Payload = wktPayload }
+                },
+                StartOfWaveformDataOverride = evlrEnd,
+                TrailingBytes = new byte[1500]
+            });
+            foreach (var r in new[] { LasReader.Read(validWfAfterEvlr), LasReader.Read(new ChunkedNonSeekableStream(validWfAfterEvlr, 53)) }) {
+                Assert.True(r.Ok, r.Message);
+                Assert.Equal(0L, r.UnexplainedBytes);
+                Assert.Equal("", r.Message);
+            }
+
+            // 4. LAS 1.4 with EVLR and unexplained trailing bytes after the EVLR -> detected on both seekable & non-seekable.
+            byte[] trailingAfterEvlr = BuildLas(new TestLasSpec {
+                VersionMinor = 4,
+                PointFormat = 6,
+                Points = MakeSamplePoints(true, 10),
+                Evlrs = new List<TestVlr> {
+                    new TestVlr { UserId = "LASF_Projection", RecordId = 2112, Payload = wktPayload }
+                },
+                TrailingBytes = new byte[90] // 3 records after EVLR
+            });
+            LasReadResult rAfterSeek = LasReader.Read(trailingAfterEvlr);
+            LasReadResult rAfterStream = LasReader.Read(new ChunkedNonSeekableStream(trailingAfterEvlr, 29));
+            Assert.True(rAfterSeek.Ok);
+            Assert.Equal(90L, rAfterSeek.UnexplainedBytes);
+            Assert.False(string.IsNullOrEmpty(rAfterSeek.Message));
+            Assert.True(rAfterStream.Ok);
+            Assert.Equal(30L, rAfterStream.UnexplainedBytes);
+            Assert.False(string.IsNullOrEmpty(rAfterStream.Message));
         }
     }
 }

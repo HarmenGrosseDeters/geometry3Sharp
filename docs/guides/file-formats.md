@@ -72,6 +72,11 @@ EVLR cap 1 MiB) to bound memory before allocation. LAZ files (high bit set on th
 VLR) return `LasStatus.Compressed`. Writing LAS, waveform payloads, GeoTIFF CRS key parsing, and reprojection are out of
 scope.
 
+When bytes remain after the declared point data that neither EVLRs (1.4+) nor internal waveform packet data (1.3+)
+explain, and they hold at least one point record, `LasReadResult.UnexplainedBytes` and `LasReadResult.Message` report
+them (`Ok` stays true for non-zero point counts; a declared count of `0` with one or more unexplained records fails with
+`LasStatus.BadHeader`).
+
 ### Further Reading
 
 - [Getting Started](getting-started.md) — `DMesh3` basics and project setup.

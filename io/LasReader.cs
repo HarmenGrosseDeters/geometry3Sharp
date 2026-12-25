@@ -265,24 +265,40 @@ namespace g3
         /// <summary>Status of the read operation.</summary>
         public LasStatus Status;
 
-        /// <summary>Diagnostic message explaining a failure, or empty string when <see cref="Ok"/> is true.</summary>
+        /// <summary>
+        /// Diagnostic message explaining a failure, or a warning note when <see cref="Ok"/> is true
+        /// (for example, unexplained bytes remaining after the declared points); empty string otherwise.
+        /// </summary>
         public string Message;
 
         /// <summary>The loaded point cloud when <see cref="Ok"/> is true; otherwise <c>null</c>.</summary>
         public LasPointCloud Cloud;
 
-        /// <summary>True when <see cref="Status"/> is <see cref="LasStatus.Ok"/>.</summary>
-        public bool Ok => Status == LasStatus.Ok;
+        /// <summary>
+        /// Number of unexplained bytes remaining after the declared point data (excluding EVLRs and
+        /// waveform packet data) when at least one full point record's worth of unexplained bytes is
+        /// present; otherwise 0. On non-seekable streams this is a lower bound (at least one point
+        /// record length when trailing bytes are detected).
+        /// </summary>
+        public long UnexplainedBytes { get; set; }
+
+        /// <summary>True when <see cref="Status"/> is <see cref="LasStatus.Ok"/> and <see cref="Cloud"/> is non-null.</summary>
+        public bool Ok => Status == LasStatus.Ok && Cloud != null;
 
         /// <summary>Creates a failed read result with <see cref="Cloud"/> set to <c>null</c>.</summary>
         public static LasReadResult Fail(LasStatus status, string message)
         {
-            return new LasReadResult { Status = status, Message = message ?? "", Cloud = null };
+            return new LasReadResult { Status = status, Message = message ?? "", Cloud = null, UnexplainedBytes = 0L };
         }
 
-        internal static LasReadResult Success(LasPointCloud cloud, string message = "")
+        internal static LasReadResult Fail(LasStatus status, string message, long unexplainedBytes)
         {
-            return new LasReadResult { Status = LasStatus.Ok, Message = message ?? "", Cloud = cloud };
+            return new LasReadResult { Status = status, Message = message ?? "", Cloud = null, UnexplainedBytes = unexplainedBytes };
+        }
+
+        internal static LasReadResult Success(LasPointCloud cloud, string message = "", long unexplainedBytes = 0L)
+        {
+            return new LasReadResult { Status = LasStatus.Ok, Message = message ?? "", Cloud = cloud, UnexplainedBytes = unexplainedBytes };
         }
     }
 
@@ -368,7 +384,7 @@ namespace g3
 
             try {
                 return ReadCore(stream, options);
-            } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is NotSupportedException || e is ObjectDisposedException) {
+            } catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException || e is NotSupportedException || e is ObjectDisposedException) {
                 return LasReadResult.Fail(LasStatus.IoError, e.Message);
             }
         }
@@ -463,6 +479,7 @@ namespace g3
             }
 
             ulong totalPointCount;
+            ulong startOfWaveformData = versionMinor >= 3 ? ReadUInt64LE(header, 227) : 0UL;
             ulong startOfFirstEvlr = 0;
             uint numEvlrs = 0;
             if (versionMinor < 4) {
@@ -622,12 +639,67 @@ namespace g3
             }
 
             // 7. Scan Extended Variable Length Records (LAS 1.4+) after point data for WKT CRS or LAZ markers.
-            if (versionMinor >= 4 && numEvlrs > 0) {
+            bool hasEvlrs = versionMinor >= 4 && numEvlrs > 0;
+            ulong evlrEnd = pointDataEnd;
+            if (hasEvlrs) {
                 LasReadResult? evlrError = ReadEvlrs(
                     stream, canSeek, initialPos, availableBytes, pointDataEnd, startOfFirstEvlr, numEvlrs,
-                    ref crsWkt, ref skipBuf);
+                    ref crsWkt, ref skipBuf, out evlrEnd);
                 if (evlrError.HasValue)
                     return evlrError.Value;
+            }
+
+            // 8. Account for unexplained bytes after point data (EVLRs and LAS 1.3+ waveform packet data explain theirs).
+            bool hasWaveform = versionMinor >= 3 && startOfWaveformData >= pointDataEnd;
+            ulong afterPos = hasEvlrs ? evlrEnd : pointDataEnd;
+
+            ulong gapBefore = 0UL;
+            if (hasEvlrs) {
+                if (hasWaveform && startOfWaveformData < startOfFirstEvlr)
+                    gapBefore = startOfWaveformData - pointDataEnd;
+                else
+                    gapBefore = startOfFirstEvlr - pointDataEnd;
+            }
+
+            bool trailingWaveform = hasWaveform && startOfWaveformData >= afterPos;
+            ulong maxUnexplainedAfter = trailingWaveform ? (startOfWaveformData - afterPos) : ulong.MaxValue;
+            ulong recLen = (ulong)pointRecordLength;
+
+            ulong gapAfter;
+            bool isLowerBound = false;
+            if (canSeek) {
+                ulong availU = (ulong)availableBytes;
+                ulong actualAfter = availU > afterPos ? availU - afterPos : 0UL;
+                gapAfter = actualAfter < maxUnexplainedAfter ? actualAfter : maxUnexplainedAfter;
+            } else {
+                int toProbe = maxUnexplainedAfter < recLen ? (int)maxUnexplainedAfter : (int)recLen;
+                if (toProbe > 0) {
+                    byte[] probeBuf = (skipBuf != null && skipBuf.Length >= toProbe) ? skipBuf : new byte[toProbe];
+                    gapAfter = (ulong)ReadAtMost(stream, probeBuf, 0, toProbe);
+                    if (gapAfter == recLen && maxUnexplainedAfter > recLen)
+                        isLowerBound = true;
+                } else {
+                    gapAfter = 0UL;
+                }
+            }
+
+            ulong unexplainedBytes = gapBefore > ulong.MaxValue - gapAfter ? ulong.MaxValue : gapBefore + gapAfter;
+            long reportedUnexplained = 0L;
+            string warningMessage = "";
+            if (unexplainedBytes >= recLen) {
+                reportedUnexplained = unexplainedBytes > (ulong)long.MaxValue ? long.MaxValue : (long)unexplainedBytes;
+                ulong approxRecords = unexplainedBytes / recLen;
+                string recWord = isLowerBound
+                    ? approxRecords + " or more point record" + (approxRecords == 1UL ? "" : "s")
+                    : approxRecords + " point record" + (approxRecords == 1UL ? "" : "s");
+                string bytePrefix = isLowerBound ? "at least " : "";
+                if (totalPointCount == 0) {
+                    string msg = "header declares 0 points, but " + bytePrefix + reportedUnexplained
+                        + " unexplained bytes (" + recWord + ") remain after the point data offset";
+                    return LasReadResult.Fail(LasStatus.BadHeader, msg, reportedUnexplained);
+                }
+                warningMessage = bytePrefix + reportedUnexplained + " unexplained bytes (" + recWord
+                    + ") remain after the declared " + totalPointCount + " points";
             }
 
             AxisAlignedBox3d bounds = keptCount > 0
@@ -654,7 +726,7 @@ namespace g3
                 headerBounds,
                 crsWkt);
 
-            return LasReadResult.Success(cloud);
+            return LasReadResult.Success(cloud, warningMessage, reportedUnexplained);
         }
 
         static LasReadResult? ReadEvlrs(
@@ -666,8 +738,10 @@ namespace g3
             ulong startOfFirstEvlr,
             uint numEvlrs,
             ref string crsWkt,
-            ref byte[] skipBuf)
+            ref byte[] skipBuf,
+            out ulong endPos)
         {
+            endPos = currentPos;
             if (canSeek) {
                 if (startOfFirstEvlr > (ulong)availableBytes)
                     return LasReadResult.Fail(LasStatus.Truncated, "Start of First EVLR (" + startOfFirstEvlr + ") exceeds input length");
@@ -731,6 +805,7 @@ namespace g3
                     }
                 }
             }
+            endPos = currentPos;
             return null;
         }
 

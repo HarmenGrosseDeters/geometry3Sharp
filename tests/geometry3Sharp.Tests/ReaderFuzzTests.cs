@@ -925,7 +925,13 @@ namespace geometry3Sharp.Tests
         {
             if (r.Status != rStream.Status)
                 return $"{label}: seekable status {r.Status} differs from non-seekable status {rStream.Status}";
+            if ((r.UnexplainedBytes > 0) != (rStream.UnexplainedBytes > 0))
+                return $"{label}: seekable UnexplainedBytes ({r.UnexplainedBytes}) disagrees with non-seekable ({rStream.UnexplainedBytes})";
+            if (r.UnexplainedBytes > 0 && (string.IsNullOrEmpty(r.Message) || string.IsNullOrEmpty(rStream.Message)))
+                return $"{label}: UnexplainedBytes > 0 without Message";
             if (r.Status == LasStatus.Ok) {
+                if (!r.Ok || !rStream.Ok)
+                    return label + ": Status is Ok but Ok property is false";
                 LasPointCloud c = r.Cloud;
                 LasPointCloud cs = rStream.Cloud;
                 if (c == null || cs == null || c.Points == null || c.Classification == null || c.Intensity == null
@@ -952,8 +958,8 @@ namespace geometry3Sharp.Tests
                         || (c.Rgb != null && c.Rgb[i] != cs.Rgb[i]))
                         return label + ": seekable and non-seekable point " + i + " differ";
                 }
-            } else if (r.Cloud != null || r.Message == null || rStream.Cloud != null || rStream.Message == null) {
-                return label + ": failure " + r.Status + " with a cloud or without a message";
+            } else if (r.Ok || rStream.Ok || r.Cloud != null || r.Message == null || rStream.Cloud != null || rStream.Message == null) {
+                return label + ": failure " + r.Status + " with Ok=true, a cloud, or without a message";
             }
             return "";
         }
