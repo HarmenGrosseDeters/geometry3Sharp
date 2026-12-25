@@ -13,7 +13,7 @@ namespace g3.Examples
     {
         /// <summary>
         /// pieceOf gets, for a part of the solid, on which side of each plane it is (true: the side the normal points to) and returns the number of its piece,
-        /// from 1. Parts with the same number are one piece. null: every plane cuts the whole solid
+        /// from 1 (0: leave it out). The normals may have any length; an origin more than about 1e9 sizes of the solid away is refused. Parts with the same number are one piece. null: every plane cuts the whole solid
         /// </summary>
         public static List<DMesh3> Run(DMesh3 solid, IReadOnlyList<Vector3d> origins, IReadOnlyList<Vector3d> normals, Func<bool[], int> pieceOf = null)
         {
@@ -54,11 +54,12 @@ namespace g3.Examples
         {
             double size = 2 * bounds.DiagonalLength;
             // (the rounding of the distance to a far origin would move the plane)
-            if (!origin.IsFinite || !((origin - bounds.Center).MaxAbs <= 1e6 * size))
+            if (!origin.IsFinite || !((origin - bounds.Center).MaxAbs <= 1e9 * size))
                 throw new ArgumentException("give a point of the plane near the solid");
-            if (!normal.IsFinite || !(Math.Abs(normal.LengthSquared - 1) < 1e-6))
-                throw new ArgumentException("the normals must have length 1");
-            normal = normal.Normalized;
+            if (!normal.IsFinite || normal.MaxAbs == 0)
+                throw new ArgumentException("a normal has no direction");
+            double largest = normal.MaxAbs;      // (first, so that a very short or long normal has a length)
+            normal = new Vector3d(normal.x / largest, normal.y / largest, normal.z / largest).Normalized;
             double height = MathUtil.Clamp((bounds.Center - origin).Dot(normal), -size, size);      // (of the center of the solid over the plane)
             Vector3d inPlane = bounds.Center - height * normal, x = Vector3d.Zero, y = Vector3d.Zero;
             Vector3d.ComputeOrthogonalComplement(1, normal, ref x, ref y);

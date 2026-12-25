@@ -849,6 +849,20 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // normals of any length, and a plane across an axis given by its height alone, far from the origin of the coordinates
+        [Fact]
+        public void CutSolidByPlanesExample_TakesAnyNormalAndAHeightAlone()
+        {
+            var center = new Vector3d(632000.5, 5712000.5, 100.5);
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(center, new Vector3d(0.5, 0.5, 0.5)), NoSharedVertices = false }.Generate().MakeDMesh();
+            foreach (double length in new[] { 1, 1e-200, 1e200, 7.0 }) {
+                List<DMesh3> pieces = CutSolidByPlanesExample.Run(box, new[] { new Vector3d(center.x, 0, 0) }, new[] { new Vector3d(length, 0, 0) });
+                Assert.Equal(2, pieces.Count);
+                Assert.Equal(center.x, pieces[0].CachedBounds.Max.x, 8);
+                Assert.Equal(center.x, pieces[1].CachedBounds.Min.x, 8);
+            }
+        }
+
         [Fact]
         public void CutSolidByPlanesExample_RefusesWhatIsNoPlaneOrNoSolid()
         {
@@ -857,11 +871,16 @@ namespace geometry3Sharp.Tests
             {
                 Assert.Throws<T>(() => CutSolidByPlanesExample.Run(mesh, new[] { origin }, new[] { normal }));
             }
-            foreach (Vector3d normal in new[] { Vector3d.Zero, new Vector3d(double.NaN, 0, 1), new Vector3d(0, 0, 1e-20), new Vector3d(0, 0, 1e160), new Vector3d(0, 0, 2) })
+            foreach (Vector3d normal in new[] { Vector3d.Zero, new Vector3d(double.NaN, 0, 1), new Vector3d(0, 0, double.PositiveInfinity) })
                 Refused<ArgumentException>(solid, Vector3d.Zero, normal);
             Refused<ArgumentException>(solid, new Vector3d(0, double.PositiveInfinity, 0), Vector3d.AxisZ);
             Refused<ArgumentException>(solid, new Vector3d(1e15, 0, 0), Vector3d.AxisZ);
             Refused<ArgumentException>(new DMesh3(), Vector3d.Zero, Vector3d.AxisZ);
+            // (three planes through one point inside, whose pieces are not clean after the rounding)
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)), NoSharedVertices = false }.Generate().MakeDMesh();
+            Vector3d inside = new Vector3d(0.5, 0.5, 0.5);
+            Assert.Throws<InvalidOperationException>(() => CutSolidByPlanesExample.Run(box, new[] { inside, inside, inside },
+                new[] { new Vector3d(1, 0.3, 0.2), new Vector3d(-0.2, 1, 0.4), new Vector3d(0.1, -0.3, 1) }, w => w[0] ^ w[1] ^ w[2] ? 1 : 2));
             var inward = new DMesh3(solid);
             inward.ReverseOrientation();
             Refused<ArgumentException>(inward, Vector3d.Zero, Vector3d.AxisZ);
