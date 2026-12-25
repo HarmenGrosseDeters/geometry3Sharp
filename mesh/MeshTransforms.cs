@@ -125,7 +125,7 @@ namespace g3
                 for (int vid = 0; vid < NV; ++vid) {
                     if (mesh.IsVertex(vid)) {
                         Vector3f n = mesh.GetVertexNormal(vid);
-                        if (scaled_normal(n, scale, mirrored, out Vector3f normal))
+                        if (scaled_normal(n, scale, out Vector3f normal))
                             mesh.SetVertexNormal(vid, normal);
                     }
                 }
@@ -137,7 +137,7 @@ namespace g3
             }
         }
         // the inverse transpose of the scale applied to n, unit length; false where there is no direction (n is kept)
-        static bool scaled_normal(Vector3f n, Vector3d scale, bool mirrored, out Vector3f normal)
+        static bool scaled_normal(Vector3f n, Vector3d scale, out Vector3f normal)
         {
             // n / scale, where that can be computed (a zero factor makes the length infinite or NaN)
             Vector3d quotient = new Vector3d(n.x / scale.x, n.y / scale.y, n.z / scale.z);
@@ -146,16 +146,23 @@ namespace g3
                 normal = (Vector3f)quotient.Normalized;
                 return true;
             }
-            // else the cofactors (the product of the other two factors), with the factors brought to at most 1
+            // else only the direction is built, so that no product or quotient leaves the range
             normal = Vector3f.Zero;
-            double largest = Math.Max(Math.Abs(scale.x), Math.Max(Math.Abs(scale.y), Math.Abs(scale.z)));
-            double a = scale.x / largest, b = scale.y / largest, c = scale.z / largest;
-            Vector3d v = new Vector3d(n.x * b * c, n.y * a * c, n.z * a * b);
+            Vector3d v = Vector3d.Zero;
+            int zeros = (scale.x == 0 ? 1 : 0) + (scale.y == 0 ? 1 : 0) + (scale.z == 0 ? 1 : 0);
+            if (zeros == 0) {
+                // n / scale times the smallest factor that n uses: every quotient is at most 1, one is 1
+                double m = Math.Min(n.x == 0 ? double.MaxValue : Math.Abs(scale.x),
+                    Math.Min(n.y == 0 ? double.MaxValue : Math.Abs(scale.y), n.z == 0 ? double.MaxValue : Math.Abs(scale.z)));
+                v = new Vector3d(n.x == 0 ? 0 : n.x * (m / scale.x), n.y == 0 ? 0 : n.y * (m / scale.y), n.z == 0 ? 0 : n.z * (m / scale.z));
+            } else if (zeros == 1) {
+                // flattened: the axis of that factor, on the side that n was
+                v = new Vector3d(scale.x == 0 ? n.x : 0, scale.y == 0 ? n.y : 0, scale.z == 0 ? n.z : 0);
+            }
             double size = v.MaxAbs;
             if (!(size > 0))
-                return false;                       // nothing left (or factors that are not finite)
-            Vector3d unit = new Vector3d(v.x / size, v.y / size, v.z / size).Normalized;
-            normal = (Vector3f)(mirrored ? -unit : unit);
+                return false;                       // no direction (or factors that are not finite)
+            normal = (Vector3f)new Vector3d(v.x / size, v.y / size, v.z / size).Normalized;
             return true;
         }
 

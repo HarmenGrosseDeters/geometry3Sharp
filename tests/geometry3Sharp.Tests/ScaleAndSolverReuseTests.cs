@@ -7,7 +7,7 @@ namespace geometry3Sharp.Tests
     /// <summary> MeshTransforms.Scale with zero, tiny and huge factors, CG solvers used again with another size, Colorf comparisons (#3930 R4 package 5) </summary>
     public class ScaleAndSolverReuseTests
     {
-        // (with vertices of its own per face: their normals are set, those of the shared corners are zero)
+        // (with vertices of its own per face, so that each has the normal of its face)
         static DMesh3 Box(double half) =>
             new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, half * Vector3d.One), NoSharedVertices = true }.Generate().MakeDMesh();
 
@@ -63,12 +63,32 @@ namespace geometry3Sharp.Tests
             AssertNormals(m, Vector3f.AxisZ, "flattened");
         }
 
-        [Fact]
-        public void Scale_ToAPoint_KeepsTheNormals()
+        [Theory]
+        // the products of two factors, or the squares of the quotients, leave the range of double
+        [InlineData(1e200, -1e-200, 1e-200)]
+        [InlineData(1e200, 1e-200, 1e-200)]
+        [InlineData(-1e-200, 1e200, 2e200)]
+        public void Scale_WithFactorsFarApart_GivesTheNormalOfTheSurface(double x, double y, double z)
         {
-            DMesh3 m = Box(1), before = new DMesh3(m);
+            DMesh3 m = Triangle(new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 1));
+            MeshTransforms.Scale(m, new Vector3d(x, y, z), Vector3d.Zero, true);
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            m.GetTriVertices(0, ref a, ref b, ref c);
+            Vector3d u = b - a, v = c - a;
+            AssertNormals(m, (Vector3f)u.Cross(v).Normalized, "far apart");
+        }
+
+        [Theory]
+        // two or three zero factors leave no direction
+        [InlineData(0, 0, 0)]
+        [InlineData(0, 1, 0)]
+        [InlineData(0, 0, -2)]
+        public void Scale_ToALineOrAPoint_KeepsTheNormals(double x, double y, double z)
+        {
+            // a slanted normal: an axis-aligned one looks the same whichever components are dropped
+            DMesh3 m = Triangle(new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 1)), before = new DMesh3(m);
             Assert.True(before.GetVertexNormal(0).LengthSquared > 0.9f);
-            MeshTransforms.Scale(m, Vector3d.Zero, Vector3d.Zero, true);
+            MeshTransforms.Scale(m, new Vector3d(x, y, z), Vector3d.Zero, true);
             foreach (int vid in m.VertexIndices())
                 Assert.Equal(before.GetVertexNormal(vid), m.GetVertexNormal(vid));
         }
@@ -160,7 +180,7 @@ namespace geometry3Sharp.Tests
             // too few rows, too many, a short row, a long row
             var shapes = new[] {
                 new[] { new double[3] }, new[] { new double[3], new double[3], new double[3] },
-                new[] { new double[3], new double[2] }, new[] { new double[4], new double[3] } };
+                new[] { new double[3], new double[2] }, new[] { new double[4], new double[3] }, new[] { new double[3], null } };
             foreach (double[][] shape in shapes) {
                 var guess = new SparseSymmetricCGMultipleRHS { MultiplyF = twice, PreconditionMultiplyF = half, B = b, X = shape };
                 Assert.Throws<ArgumentException>(() => preconditioned ? guess.SolvePreconditioned() : guess.Solve());
@@ -191,6 +211,33 @@ namespace geometry3Sharp.Tests
             }
             Assert.Equal(-1, zero.CompareTo(new Colorf(0f, 0f, 1f, 0f)));
             Assert.Equal(1, new Colorf(2f, 0f, 0f, 0f).CompareTo(new Colorf(1f, 9f, 9f, 9f)));
+        }
+
+        // value in component i, zero in the others; with NaN each component must still be in one order
+        static void AssertOrder<T>(int size, Func<int, float, T> at) where T : IComparable<T>
+        {
+            T zero = at(0, 0);
+            for (int i = 0; i < size; ++i) {
+                T nan = at(i, float.NaN), one = at(i, 1);
+                Assert.Equal(0, nan.CompareTo(nan));
+                Assert.Equal(-1, nan.CompareTo(zero));
+                Assert.Equal(1, zero.CompareTo(nan));
+                Assert.Equal(1, one.CompareTo(zero));
+                Assert.Equal(-1, zero.CompareTo(one));
+                if (i + 1 < size)
+                    Assert.Equal(1, one.CompareTo(at(i + 1, 9)));     // the first component decides
+            }
+        }
+
+        [Fact]
+        public void VectorCompareTo_WithNaN_IsAnOrder()
+        {
+            AssertOrder(2, (i, f) => { var v = Vector2d.Zero; v[i] = f; return v; });
+            AssertOrder(2, (i, f) => { var v = Vector2f.Zero; v[i] = f; return v; });
+            AssertOrder(3, (i, f) => { var v = Vector3d.Zero; v[i] = f; return v; });
+            AssertOrder(3, (i, f) => { var v = Vector3f.Zero; v[i] = f; return v; });
+            AssertOrder(4, (i, f) => { var v = Vector4d.Zero; v[i] = f; return v; });
+            AssertOrder(4, (i, f) => { var v = Vector4f.Zero; v[i] = f; return v; });
         }
     }
 }
