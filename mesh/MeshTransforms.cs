@@ -108,7 +108,9 @@ namespace g3
         /// Scale mesh vertices per axis relative to origin, in place. With bFixOrientation, vertex normals are
         /// transformed too (inverse-transpose, renormalized), and a mirroring scale (negative product of the
         /// factors) reverses the triangle orientation so that the mesh is not turned inside out; that case
-        /// throws if mesh is not a DMesh3. Without it this is the same as Scale(mesh, scale, origin).
+        /// throws if mesh is not a DMesh3. A factor of zero flattens: the normals then point across the flattened
+        /// direction (the sign of a zero factor counts as positive), and a normal without a direction is kept as it was.
+        /// Without bFixOrientation this is the same as Scale(mesh, scale, origin).
         /// </summary>
         public static void Scale(IDeformableMesh mesh, Vector3d scale, Vector3d origin, bool bFixOrientation)
         {
@@ -116,22 +118,47 @@ namespace g3
             if (bFixOrientation == false)
                 return;
 
+            // from the signs of the factors: their product underflows for small ones
+            bool mirrored = (scale.x < 0) ^ (scale.y < 0) ^ (scale.z < 0);
             if (mesh.HasVertexNormals) {
                 int NV = mesh.MaxVertexID;
                 for (int vid = 0; vid < NV; ++vid) {
                     if (mesh.IsVertex(vid)) {
                         Vector3f n = mesh.GetVertexNormal(vid);
-                        Vector3d nd = new Vector3d(n.x / scale.x, n.y / scale.y, n.z / scale.z);
-                        mesh.SetVertexNormal(vid, (Vector3f)nd.Normalized);
+                        if (scaled_normal(n, scale, mirrored, out Vector3f normal))
+                            mesh.SetVertexNormal(vid, normal);
                     }
                 }
             }
-            if (scale.x * scale.y * scale.z < 0) {
+            if (mirrored) {
                 if (mesh is DMesh3 == false)
                     throw new ArgumentException("MeshTransforms.Scale: can only reverse the orientation of a DMesh3");
                 (mesh as DMesh3).ReverseOrientation(false);     // keep the normals set above
             }
         }
+        // the inverse transpose of the scale applied to n, unit length; false where there is no direction (n is kept)
+        static bool scaled_normal(Vector3f n, Vector3d scale, bool mirrored, out Vector3f normal)
+        {
+            // n / scale, where that can be computed (a zero factor makes the length infinite or NaN)
+            Vector3d quotient = new Vector3d(n.x / scale.x, n.y / scale.y, n.z / scale.z);
+            double length = quotient.Length;
+            if (length > MathUtil.Epsilon && length < double.PositiveInfinity) {
+                normal = (Vector3f)quotient.Normalized;
+                return true;
+            }
+            // else the cofactors (the product of the other two factors), with the factors brought to at most 1
+            normal = Vector3f.Zero;
+            double largest = Math.Max(Math.Abs(scale.x), Math.Max(Math.Abs(scale.y), Math.Abs(scale.z)));
+            double a = scale.x / largest, b = scale.y / largest, c = scale.z / largest;
+            Vector3d v = new Vector3d(n.x * b * c, n.y * a * c, n.z * a * b);
+            double size = v.MaxAbs;
+            if (!(size > 0))
+                return false;                       // nothing left (or factors that are not finite)
+            Vector3d unit = new Vector3d(v.x / size, v.y / size, v.z / size).Normalized;
+            normal = (Vector3f)(mirrored ? -unit : unit);
+            return true;
+        }
+
         /// <summary> Scale mesh vertices per axis relative to the world origin, in place (normals not updated) </summary>
         public static void Scale(IDeformableMesh mesh, double sx, double sy, double sz)
         {
