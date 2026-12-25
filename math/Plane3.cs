@@ -34,10 +34,15 @@ namespace g3
         {
             Vector3d edge1 = p1 - p0;
             Vector3d edge2 = p2 - p0;
-            // zero if the points are on one line up to the rounding of their coordinates, which the edges and so the cross product contain
-            double rounding = 2 * MathUtil.Epsilon * Math.Max(p0.MaxAbs, Math.Max(p1.MaxAbs, p2.MaxAbs));
             Normal = edge1.Cross(edge2);
-            Normal.Normalize(rounding * (edge1.Length + edge2.Length));
+            // Zero if the points are on one line. There each component is at most what the rounding of the coordinates (at most |p0| + |edges|)
+            // and of the differences and products makes of 0; the sum of these terms needs a factor of 2.25.
+            Vector3d edges = edge1.Abs + edge2.Abs, rounding = 3 * MathUtil.Epsilon * (p0.Abs + edges);
+            if (Math.Abs(Normal.x) <= edges.y * rounding.z + edges.z * rounding.y && Math.Abs(Normal.y) <= edges.z * rounding.x + edges.x * rounding.z
+                && Math.Abs(Normal.z) <= edges.x * rounding.y + edges.y * rounding.x)
+                Normal = Vector3d.Zero;
+            else
+                Normal.Normalize(0);
             Constant = Normal.Dot(p0);
         }
 

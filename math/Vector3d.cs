@@ -158,8 +158,8 @@ namespace g3
         }
 
         /// <summary>
-        /// Unit vector in the direction of the cross product. Zero if its length is at most 2.2e-16, for vectors shorter than 1 at most
-        /// 4.4e-16 times the product of their lengths. (Longer parallel vectors can give the direction of the rounding.)
+        /// Unit vector in the direction of the cross product. Zero if its length is at most 2.2e-16 or at most
+        /// 4.4e-16 times the product of the two lengths, whichever is smaller. (Longer parallel vectors can give the direction of the rounding.)
         /// </summary>
         public Vector3d UnitCross(ref Vector3d v2) {
             Vector3d n = new Vector3d(

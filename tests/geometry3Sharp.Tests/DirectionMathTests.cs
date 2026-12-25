@@ -142,6 +142,30 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void PlaneLimit_FitsTheCoordinates()
+        {
+            // points on a line through the origin, each rounded: the cross product is 1.04 times the largest coordinate times the edges
+            Assert.Equal(Vector3d.Zero, new Plane3d(new Vector3d(1.1355387546998674, -1.240991906717974, 1.1385332642350345),
+                new Vector3d(-1.1285289933935048, 1.2331183383679414, -1.1313957590013466), new Vector3d(-1.0882962524306936, 1.1891531183837758, -1.0910588625137108)).Normal);
+            // a low triangle on a wall far out: y and z are near 0 and exact enough
+            Vector3d p = new Vector3d(1e7, 0, 0), q = new Vector3d(1e7, 1, 0), r = new Vector3d(1e7, 0.5, 1e-9);
+            Vector3d turned(Vector3d v, int k) => k == 0 ? v : (k == 1 ? new Vector3d(v.z, v.x, v.y) : new Vector3d(v.y, v.z, v.x));
+            for (int k = 0; k < 3; ++k) {
+                Assert.True(turned(new Vector3d(1, 0, 0), k).Distance(new Plane3d(turned(p, k), turned(q, k), turned(r, k)).Normal) < 1e-15);
+                Assert.True(turned(new Vector3d(-1, 0, 0), k).Distance(new Plane3d(turned(q, k), turned(p, k), turned(r, k)).Normal) < 1e-15);
+            }
+            // points on a line through the origin, the one near it in each of the three places
+            var random = new Random(8);
+            for (int i = 0; i < 5000; ++i) {
+                Vector3d far = 1e6 * RandomDirection(random);
+                double t = 0.1 + 2 * random.NextDouble();
+                Assert.Equal(Vector3d.Zero, new Plane3d(1e-6 * far, far, t * far).Normal);
+                Assert.Equal(Vector3d.Zero, new Plane3d(far, 1e-6 * far, t * far).Normal);
+                Assert.Equal(Vector3d.Zero, new Plane3d(far, t * far, 1e-6 * far).Normal);
+            }
+        }
+
+        [Fact]
         public void UnitCross_ParallelIsZero()
         {
             var random = new Random(3);
