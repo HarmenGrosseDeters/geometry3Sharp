@@ -38,6 +38,7 @@ Need to preserve original triangles?
 - **Volume guard:** Interior needle collapses and degenerate-triangle flips share a per-component volume budget of `0.5 * area * sqrt(DegenerateAreaFactor) * diagonal` across an `Apply()` (Lindstrom–Turk tetrahedral fan / flip tetrahedron sum), protecting thin plates from flattening and curved needle strips from chaining far chords. Refused needle collapses stay in the output (`RefusedVolumeCollapses`).
 - **Limits:** Degenerate components thinner than the degenerate length can still lose their volume; a thin fin or small curved feature welded into a larger component is budgeted against the whole component's area. Non-finite reference diagonals disable the volume guard.
 - **Hollow spaces:** `Apply()` orients every component outward, so the inner wall of a hollow body becomes a second solid and the space counts as filled in a boolean. `SolidBooleanPipeline.InputRepair` turns such walls back; a direct caller has to.
+- **Failed steps:** `Errors` holds the exceptions of single steps that the repair went on from. `UnsmoothedFillCount` counts the fills of `HoleFillModes.Smoothed` whose smoothing failed. Both are empty or 0 as a rule.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs)
 
 ```csharp
@@ -274,6 +275,15 @@ About a quarter of web models are no solids but surfaces without thickness: stag
 - **What stays as it is:** a repair that ends clean and unmarked stays bit for bit, unless it filled a large space. So does the outcome where the wrap is not clean, or where the parts lie far apart (the largest part is under about 7 % of the scene's diagonal). A cancelled repair is not wrapped. After a wrap, `ResultVolumeIoU` is NaN.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairSurfaces`).
 
+### Refusing surfaces without thickness (`RefuseOpenSurfaces`)
+
+For callers that need the solid of a real body, `RefuseOpenSurfaces = true` (off by default) refuses a file of surfaces instead of making a solid of it. Cracks and missing patches are repaired as without it.
+
+- **Before the repair:** a file that is not closed, and of whose visible surface less than `MinSolidShare` (0.5) bounds a solid, is refused with `OpenSurfaceInput`; the mesh is not repaired. A box without its lid passes at 0.5, and a higher share refuses it.
+- **After the repair:** a result that lacks open surfaces of the file or holds them as plates (`OpenSurface` or `ThickenedSurface` in `ResultLosses`, more than 1 % of the area), or has a part without thickness, is refused with `OpenSurfaceLost`; the result stays in `Mesh`. One small sheet beside a solid is enough.
+- **No wraps of the file:** `WrapInput` is taken as `None`, and `MarkLostSurface` as on.
+- **Not seen:** open surfaces below 1 % of the area that the repair drops, and a closed file (it is not asked for its share): a box of height 0 beside solids can come back as a flat fin on one and is accepted.
+
 ---
 
 ## Hole Filling
@@ -313,6 +323,7 @@ Bulk use: the check of `MinimalHoleFill` scans the mesh once per hole, `O(M)` pe
 - `KeepSurroundings = false` always remeshes the surroundings, limited by `VolumeGuard`. On 17 holes of 10 real models this moved the old surface by up to 13 % of the hole's diameter, and the fill was farther from the removed surface on all 17. Neither way was smoother in general (the old one on 8 of 17).
 - With `OffsetDistance` the surroundings are always remeshed.
 - A hole of three vertices gets its one triangle, also with `OffsetDistance`. In every mode, `Apply()` returns false and leaves the hole open where that triangle cuts the mesh or has no area.
+- `SmoothingFailed` is true if the fill was made without its smoothing, because the solve failed (a vertex near the hole that is not finite, for example). `AutoHoleFill` passes it on.
 
 `SmoothedHoleFill.RefineAndFair` (opt-in, for a fill inside the hole) replaces a remeshed inner fill by the `LiepaHoleFill` triangulation, refined to the edge length of the loop and faired to continue the mesh tangentially. If that is not possible, or the inner fill has no new vertices, the fill is the same as without it, bit for bit (the next hole filled in the same mesh can then differ, because free ids are reused in another order); `RefinedAndFaired` tells which one was made. `TargetEdgeLength` does not act on it.
 

@@ -49,7 +49,7 @@ namespace geometry3Sharp.Tests
                 // (CG stops at 1e-8 of the right-hand side of each axis; with the condition number of the smoothing system
                 // that leaves about 5e-5 of the size, which a rotation redistributes between the axes: an upstream
                 // limit of the solver, not of the placement. Translations and scales give 1e-8 plus the rounding.)
-                double tol = (s.IsRotated ? 2e-4 : 1e-6) + 100 * s.Resolution(1);
+                double tol = 1e-6 + 100 * s.Resolution(1);
                 Assert.True(max < tol, $"{name}, multipleRHS={rhs}: vertices move by {max:E2} (tolerance {tol:E2})");
             }
         }
@@ -66,8 +66,8 @@ namespace geometry3Sharp.Tests
                 max = Math.Max(max, distance);
             }
 
-            // R21 measured 4.76e-5 on this unit-radius mesh with the default axis-wise CG solve.
-            Assert.InRange(max, 0, 5e-5);
+            // (7.2e-8 on this unit-radius mesh; R21 was 4.76e-5, before the solver tested the preconditioned residual)
+            Assert.InRange(max, 0, 1e-6);
         }
 
         [Fact]

@@ -122,10 +122,10 @@ namespace g3
             int iLayer = layers - 1;
 
             // max_dist is a distance, we compare squared distances
-            double min_dist = (max_dist < double.MaxValue) ? max_dist * max_dist : double.MaxValue;
+            double min_dist = DMeshAABBTree3.squared_limit(max_dist);
             iNearSeg = -1;
             fNearSegT = 0;
-            if (boxes.Length == 0)
+            if (boxes.Length == 0 || max_dist < 0)      // (a segment at exactly max_dist counts, so a negative limit is not the same as 0)
                 return double.MaxValue;
 
             find_min_distance(ref pt, ref min_dist, ref iNearSeg, ref fNearSegT, 0, iRoot, iLayer);
