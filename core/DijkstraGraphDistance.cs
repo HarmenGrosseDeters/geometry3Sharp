@@ -73,7 +73,13 @@ namespace g3
 
         // maybe should be sparse array?
         List<int> Seeds;
+        List<float> SeedDistances;     // the distance of each entry of Seeds, to start over
         float max_value;
+
+        int max_id;
+        float max_frozen = float.MinValue;     // largest distance of a computed (frozen) node
+        // a seed added after a run is nearer than a computed node: the next run starts over
+        bool restart_pending;
 
         List<int> order;
 
@@ -87,7 +93,7 @@ namespace g3
         /// Constructor configures the graph as well. Graph is not specified
         /// explicitly, is provided via functions, for maximum flexibility.
         /// 
-        /// nMaxID: maximum ID that will be added. 
+        /// nMaxID: one more than the largest ID that will be added (IDs are 0 to nMaxID-1), eg mesh.MaxVertexID
         /// bSparse: is ID space large but sparse? this will save memory
         /// nodeFilterF: restrict to a subset of nodes (eg if you want to filter neighbours but not change neighboursF
         /// nodeDistanceF: must return (symmetric) distance between two nodes a and b
@@ -104,7 +110,7 @@ namespace g3
             NodeFilterF = nodeFilterF;
             NodeDistanceF = nodeDistanceF;
             NeighboursF = neighboursF;
-
+            max_id = nMaxID;
 
             if (bSparse) {
                 SparseQueue = new DynamicPriorityQueue<GraphNode>();
@@ -116,6 +122,7 @@ namespace g3
             }
 
             Seeds = new List<int>();
+            SeedDistances = new List<float>();
             max_value = float.MinValue;
             if (seeds != null) {
                 foreach (var v in seeds)
@@ -167,6 +174,15 @@ namespace g3
         /// </summary>
         public void Reset()
         {
+            clear_search();
+            Seeds = new List<int>();
+            SeedDistances = new List<float>();
+        }
+
+
+        // remove all nodes and results; the seeds are kept
+        void clear_search()
+        {
             if ( SparseNodes != null ) {
                 SparseQueue.Clear();
                 SparseNodes.Clear();
@@ -177,8 +193,10 @@ namespace g3
                 Array.Clear(DenseNodes, 0, DenseNodes.Length);
             }
 
-            Seeds = new List<int>();
+            order = null;
             max_value = float.MinValue;
+            max_frozen = float.MinValue;
+            restart_pending = false;
             pending_relax_sparse = null;
             pending_relax_dense = -1;
         }
@@ -191,9 +209,17 @@ namespace g3
         /// distance is a no-op; a smaller distance throws <see cref="ArgumentException"/>. In dense mode, any frozen
         /// node throws <see cref="ArgumentException"/>. In both modes, a node already queued as a neighbour throws
         /// <see cref="ArgumentException"/>.
+        ///
+        /// A seed can be added after a run that stopped early. If it is nearer than a node that was already computed,
+        /// the next Compute call computes all distances again from all seeds (until then the results of the run
+        /// before can still be read).
         /// </summary>
         public void AddSeed(int id, float seed_dist)
         {
+            // after a run to the end, a new seed that the filter accepts is not joined to any computed node (the
+            // neighbours of a computed node are computed or queued), so it cannot change a computed distance
+            bool stopped_early = pending_relax_sparse != null || pending_relax_dense != -1
+                || (SparseNodes != null ? SparseQueue.Count : DenseQueue.Count) > 0;
             if (SparseNodes != null) {
                 GraphNode g = SparseNodes[id];
                 if (g != null) {
@@ -205,13 +231,13 @@ namespace g3
                     if (SparseQueue.Count > 0 && SparseQueue.Contains(g)) {
                         if (g.parent != null)
                             throw new ArgumentException("DijkstraGraphDistance.AddSeed: node is already queued as a neighbour", nameof(id));
-                        if (seed_dist < g.priority)
+                        if (seed_dist < g.priority) {
                             SparseQueue.Update(g, seed_dist);
+                            lower_seed(id, seed_dist);
+                        }
                         return;
                     }
                 }
-                g = get_node(id);
-                SparseQueue.Enqueue(g, seed_dist);
             } else {
                 GraphNodeStruct g = DenseNodes[id];
                 if (g.frozen)
@@ -223,16 +249,46 @@ namespace g3
                         g.distance = seed_dist;
                         DenseNodes[id] = g;
                         DenseQueue.Update(id, seed_dist);
+                        lower_seed(id, seed_dist);
                     }
                     return;
                 }
-                enqueue_node_dense(id, seed_dist, -1);
             }
+            enqueue_seed(id, seed_dist);
             Seeds.Add(id);
+            SeedDistances.Add(seed_dist);
+            if (seed_dist < max_frozen && (stopped_early || NodeFilterF(id) == false))
+                restart_pending = true;
+        }
+        void lower_seed(int id, float seed_dist)
+        {
+            SeedDistances[Seeds.IndexOf(id)] = seed_dist;
+            if (seed_dist < max_frozen)
+                restart_pending = true;
+        }
+        void enqueue_seed(int id, float seed_dist)
+        {
+            if (SparseNodes != null)
+                SparseQueue.Enqueue(get_node(id), seed_dist);
+            else
+                enqueue_node_dense(id, seed_dist, -1);
         }
         public bool IsSeed(int id)
         {
             return Seeds.Contains(id);
+        }
+
+
+        // start of every Compute call
+        void begin_run()
+        {
+            if (restart_pending) {
+                clear_search();
+                for (int i = 0; i < Seeds.Count; ++i)
+                    enqueue_seed(Seeds[i], SeedDistances[i]);
+            }
+            if (TrackOrder == true)
+                order = new List<int>();
         }
 
 
@@ -255,9 +311,7 @@ namespace g3
         /// </summary>
         public void Compute()
         {
-            if (TrackOrder == true)
-                order = new List<int>();
-
+            begin_run();
             flush_pending_relax();
 
             if (SparseNodes != null)
@@ -270,9 +324,7 @@ namespace g3
             while (SparseQueue.Count > 0) {
                 GraphNode g = SparseQueue.Dequeue();
                 max_value = Math.Max(g.priority, max_value);
-                g.frozen = true;
-                if (TrackOrder)
-                    order.Add(g.id);
+                freeze_sparse(g);
                 update_neighbours_sparse(g);
             }
         }
@@ -282,13 +334,8 @@ namespace g3
                 float idx_priority = DenseQueue.FirstPriority;
                 max_value = Math.Max(idx_priority, max_value);
                 int idx = DenseQueue.Dequeue();
-                GraphNodeStruct g = DenseNodes[idx];
-                g.frozen = true;
-                if (TrackOrder)
-                    order.Add(g.id);
-                g.distance = idx_priority;
-                DenseNodes[idx] = g;
-                update_neighbours_dense(g.id);
+                freeze_dense(idx, idx_priority);
+                update_neighbours_dense(idx);
             }
         }
 
@@ -299,9 +346,7 @@ namespace g3
         /// </summary>
         public void ComputeToMaxDistance(float fMaxDistance)
         {
-            if (TrackOrder == true)
-                order = new List<int>();
-
+            begin_run();
             flush_pending_relax();
 
             if (SparseNodes != null)
@@ -319,9 +364,7 @@ namespace g3
                 if (first_priority > fMaxDistance)
                     return;
                 GraphNode g = SparseQueue.Dequeue();
-                g.frozen = true;
-                if (TrackOrder)
-                    order.Add(g.id);
+                freeze_sparse(g);
                 update_neighbours_sparse(g);
             }
         }
@@ -333,13 +376,8 @@ namespace g3
                 if (idx_priority > fMaxDistance)
                     return;
                 int idx = DenseQueue.Dequeue();
-                GraphNodeStruct g = DenseNodes[idx];
-                g.frozen = true;
-                if (TrackOrder)
-                    order.Add(g.id);
-                g.distance = idx_priority;
-                DenseNodes[idx] = g;
-                update_neighbours_dense(g.id);
+                freeze_dense(idx, idx_priority);
+                update_neighbours_dense(idx);
             }
         }
 
@@ -353,9 +391,9 @@ namespace g3
         /// </summary>
         public void ComputeToNode(int node_id, float fMaxDistance = InvalidValue)
         {
-            if (TrackOrder == true)
-                order = new List<int>();
-
+            begin_run();
+            if (is_frozen(node_id))
+                return;
             flush_pending_relax();
 
             if (SparseNodes != null)
@@ -373,9 +411,7 @@ namespace g3
                 if (first_priority > fMaxDistance)
                     return;
                 GraphNode g = SparseQueue.Dequeue();
-                g.frozen = true;
-                if (TrackOrder)
-                    order.Add(g.id);
+                freeze_sparse(g);
                 if (g.id == node_id) {
                     pending_relax_sparse = g;
                     return;
@@ -391,17 +427,12 @@ namespace g3
                 if (idx_priority > fMaxDistance)
                     return;
                 int idx = DenseQueue.Dequeue();
-                GraphNodeStruct g = DenseNodes[idx];
-                g.frozen = true;
-                if (TrackOrder)
-                    order.Add(g.id);
-                g.distance = idx_priority;
-                DenseNodes[idx] = g;
-                if (g.id == node_id) {
-                    pending_relax_dense = g.id;
+                freeze_dense(idx, idx_priority);
+                if (idx == node_id) {
+                    pending_relax_dense = idx;
                     return;
                 }
-                update_neighbours_dense(g.id);
+                update_neighbours_dense(idx);
             }
         }
 
@@ -417,9 +448,7 @@ namespace g3
         /// </summary>
         public int ComputeToNode(Func<int, bool> terminatingNodeF, float fMaxDistance = InvalidValue)
         {
-            if (TrackOrder == true)
-                order = new List<int>();
-
+            begin_run();
             flush_pending_relax();
 
             if (SparseNodes != null)
@@ -435,9 +464,7 @@ namespace g3
                 if (first_priority > fMaxDistance)
                     return -1;
                 GraphNode g = SparseQueue.Dequeue();
-                g.frozen = true;
-                if (TrackOrder)
-                    order.Add(g.id);
+                freeze_sparse(g);
                 if (terminatingNodeF(g.id)) {
                     pending_relax_sparse = g;
                     return g.id;
@@ -454,17 +481,12 @@ namespace g3
                 if (idx_priority > fMaxDistance)
                     return -1;
                 int idx = DenseQueue.Dequeue();
-                GraphNodeStruct g = DenseNodes[idx];
-                g.frozen = true;
-                if (TrackOrder)
-                    order.Add(g.id);
-                g.distance = idx_priority;
-                DenseNodes[idx] = g;
-                if (terminatingNodeF(g.id)) {
-                    pending_relax_dense = g.id;
-                    return g.id;
+                freeze_dense(idx, idx_priority);
+                if (terminatingNodeF(idx)) {
+                    pending_relax_dense = idx;
+                    return idx;
                 }
-                update_neighbours_dense(g.id);
+                update_neighbours_dense(idx);
             }
             return -1;
         }
@@ -476,7 +498,9 @@ namespace g3
 
 
         /// <summary>
-        /// Get the maximum distance encountered during the Compute()
+        /// The largest distance the search has looked at: after a run to the end the largest computed distance,
+        /// after a run stopped by fMaxDistance the distance of the first node beyond the limit.
+        /// float.MinValue before the first run and after Reset().
         /// </summary>
         public float MaxDistance {
             get { return max_value; }
@@ -549,6 +573,38 @@ namespace g3
          * Internals below here
          */
 
+
+
+        bool is_frozen(int id)
+        {
+            if (id < 0 || id >= max_id)
+                return false;
+            if (SparseNodes == null)
+                return DenseNodes[id].frozen;
+            GraphNode g = SparseNodes[id];
+            return g != null && g.frozen;
+        }
+
+
+        void freeze_sparse(GraphNode g)
+        {
+            g.frozen = true;
+            max_frozen = Math.Max(max_frozen, g.priority);
+            if (TrackOrder)
+                order.Add(g.id);
+        }
+
+
+        void freeze_dense(int id, float distance)
+        {
+            GraphNodeStruct g = DenseNodes[id];
+            g.frozen = true;
+            g.distance = distance;
+            DenseNodes[id] = g;
+            max_frozen = Math.Max(max_frozen, distance);
+            if (TrackOrder)
+                order.Add(id);
+        }
 
 
         GraphNode get_node(int id)
