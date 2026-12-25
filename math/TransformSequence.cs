@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 
@@ -353,7 +353,7 @@ namespace g3
             if (version != 1)
                 throw new Exception("TransformSequence.Restore: unknown version number!");
 
-            int N = reader.ReadInt32();
+            int N = gSerialization.read_count(reader, sizeof(int) + 9 * sizeof(double));
             Operations = new List<XForm>();
             for ( int i = 0; i < N; ++i ) {
                 int type = reader.ReadInt32();

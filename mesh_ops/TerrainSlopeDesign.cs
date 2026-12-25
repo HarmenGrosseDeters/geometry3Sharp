@@ -194,7 +194,9 @@ namespace gs
             NotHeightField,
             /// <summary>
             /// the composite could not be built (Message): SlopeSurface and CatchLines are kept and complete, Composite and
-            /// SlopeRegion are null
+            /// SlopeRegion are null. Also a result whose composite (for Replacement: the terrain with it in place) has a bowtie
+            /// vertex farther than Tolerance from the toes and not in the terrain (in the surface: Failed). SlopeRegion and
+            /// Replacement by themselves may touch themselves in a point
             /// </summary>
             CompositeFailed,
             Cancelled,
@@ -546,6 +548,7 @@ namespace gs
             } finally {
                 Tolerance = givenTolerance;
             }
+            check_outputs();
             if (Status == Statuses.CatchLineAccuracyNotReached) {
                 // (the catch lines are kept, with their uncertainties: they show where the accuracy is not reached)
                 SlopeSurface = null; SlopeRegion = null; Composite = null; Pieces = new List<SlopePiece>();
@@ -574,13 +577,113 @@ namespace gs
             if (Toes != null) {
                 CoordinateRatio = ComputeCoordinateRatio();
                 bool failed = Status == Statuses.SlopeViolation || Status == Statuses.CompositeFailed || Status == Statuses.Failed;
-                if (LocalFrame == false && CoordinateRatio < CoordinateRatioNote && ((Status == Statuses.Success && Attempts > 1) || failed))
+                if (LocalFrame == false && Message.Contains("LocalFrame") == false && CoordinateRatio < CoordinateRatioNote && ((Status == Statuses.Success && Attempts > 1) || failed))
                     Message = (Message.Length > 0 ? Message + "; " : "") + FormattableString.Invariant(
                         $"the coordinates are large against the design (extent / ulp {CoordinateRatio:G3}, below 1e10): {(failed ? "the result could not be certified at this resolution" : Attempts + " attempts were needed")}; LocalFrame = true computes in a local frame near the toes (TERRAIN.md 5.8.1)");
             }
             IsComplete = Status == Statuses.Success;
             StatusKind = kind_of(Status, undercutThroughDesign);
             return Status == Statuses.Success;
+        }
+
+        // (#3896: a mesh with a bowtie vertex away from the toes is never returned as a result: in the surface it is Failed,
+        // in the terrain with the slope in it CompositeFailed with the surface kept)
+        void check_outputs()
+        {
+            // (a run of Direction Auto: the mixed result is checked, and a NoDaylight of the run must reach it)
+            if (runOfAuto || (Status != Statuses.Success && Status != Statuses.NoDaylight && Status != Statuses.CompositeFailed))
+                return;
+            string problem = invalid_output(SlopeSurface, "SlopeSurface");
+            if (problem != null) {
+                Status = Statuses.Failed;
+                Message = problem;
+                return;
+            }
+            // (SlopeRegion and Replacement are parts of the terrain that may touch themselves in a point, eg where the ground only touches the
+            // slope or two replaced triangles share a corner; what counts is the terrain with the part in it)
+            problem = invalid_output(Composite, "Composite") ?? invalid_output(Replacement, "Replacement", bowtie_in_terrain());
+            if (problem == null)
+                return;
+            Status = Statuses.CompositeFailed;
+            Message = "composite: " + problem + (Message.Length > 0 ? "; " + Message : "");
+            SlopeRegion = null; Composite = null; Replacement = null; ReplacedTerrainTriangles = new List<int>(); CompositeTerrainVertices = null; TerrainCompositeVertices = null;
+        }
+
+        // null if m has no bowtie vertex away from the toes (DMesh3 refuses the other non-manifold cases itself; linear,
+        // about 3 % of Compute). Bowtie vertices that the given terrain already has are not the design's
+        internal string invalid_output(DMesh3 m, string name, Func<int, bool> stays = null)
+        {
+            if (m == null)
+                return null;
+            HashSet<Vector2d> given = null;     // (XY: the design may move such a vertex in height)
+            string at = null;
+            int count = 0;
+            foreach (int v in m.VertexIndices()) {
+                if (m.IsBowtieVertex(v) == false)
+                    continue;
+                Vector3d p = m.GetVertex(v);
+                if (on_toe(p.xy))
+                    continue;
+                if (given == null) {
+                    given = new HashSet<Vector2d>();
+                    if (Terrain != null)
+                        foreach (int tv in Terrain.VertexIndices())
+                            if (Terrain.IsBowtieVertex(tv)) given.Add(Terrain.GetVertex(tv).xy);
+                }
+                if (given.Contains(p.xy))
+                    continue;
+                if (stays != null && stays(v) == false)
+                    continue;
+                if (count++ == 0)
+                    at = FormattableString.Invariant($"({p.x + UsedOrigin.x:R}, {p.y + UsedOrigin.y:R}, {p.z:R})");
+            }
+            if (count == 0)
+                return null;
+            return FormattableString.Invariant($"{name} is not a valid mesh: {count} bowtie vertex(es), the first at {at}") +
+                (LocalFrame ? "" : "; LocalFrame = true computes in a local frame near the toes and can avoid this (TERRAIN.md 5.8.1)");
+        }
+
+        // whether a bowtie vertex of Replacement is still one when the terrain triangles that are not replaced are joined to it
+        Func<int, bool> bowtie_in_terrain()
+        {
+            HashSet<int> replaced = null;
+            ILookup<int, int> terrainOf = null;     // vertex of Replacement: the terrain vertices at its position
+            return v => {
+                if (replaced == null) {
+                    replaced = new HashSet<int>(ReplacedTerrainTriangles);
+                    terrainOf = Terrain.VertexIndices().Where(tv => TerrainCompositeVertices[tv] >= 0).ToLookup(tv => TerrainCompositeVertices[tv]);
+                }
+                // the triangles at v, each as its two other vertices (terrain vertices that are not in Replacement as -2 - id)
+                var fan = new List<Index2i>();
+                void add(Index3i t) { int k = t.a == v ? 0 : (t.b == v ? 1 : 2); fan.Add(new Index2i(t[(k + 1) % 3], t[(k + 2) % 3])); }
+                foreach (int t in Replacement.VtxTrianglesItr(v)) add(Replacement.GetTriangle(t));
+                foreach (int tv in terrainOf[v])
+                    foreach (int t in Terrain.VtxTrianglesItr(tv)) {
+                        if (replaced.Contains(t)) continue;
+                        Index3i q = Terrain.GetTriangle(t);
+                        for (int k = 0; k < 3; ++k) q[k] = TerrainCompositeVertices[q[k]] >= 0 ? TerrainCompositeVertices[q[k]] : -2 - q[k];
+                        add(q);
+                    }
+                // (one fan: every triangle is reached from the first over shared edges at v)
+                var reached = new HashSet<int> { fan[0].a, fan[0].b };
+                for (int left = fan.Count; ; left = fan.Count) {
+                    fan.RemoveAll(e => { if (reached.Contains(e.a) == false && reached.Contains(e.b) == false) return false; reached.Add(e.a); reached.Add(e.b); return true; });
+                    if (fan.Count == 0) return false;
+                    if (fan.Count == left) return true;
+                }
+            };
+        }
+
+        // where a toe meets the terrain, parts of a mesh may touch in a point; a bowtie within Tolerance of a toe (XY) is that
+        bool on_toe(Vector2d p)
+        {
+            foreach (SlopeToe t in Toes) {
+                int n = t.Points.Count;
+                for (int i = 0; i < (t.Closed ? n : n - 1); ++i)
+                    if (new Segment2d(t.Points[i].xy, t.Points[(i + 1) % n].xy).DistanceSquared(p) <= UsedTolerance * UsedTolerance)
+                        return true;
+            }
+            return false;
         }
 
         Statuses fail(Statuses s, string message)
@@ -695,10 +798,13 @@ namespace gs
             return fail(Statuses.InvalidInput, head + (fits ? FacetsFitFrom + t.ToString("R", System.Globalization.CultureInfo.InvariantCulture) : NoFit));
         }
 
+        bool runOfAuto;
+
         // a run of one direction with this one's inputs (Direction Auto)
         TerrainSlopeDesign run_of(Directions dir)
         {
             return new TerrainSlopeDesign() {
+                runOfAuto = true,
                 Toes = Toes, Terrain = Terrain, Direction = dir, HeightLimit = HeightLimit, Tolerance = Tolerance,
                 SlopeMargin = SlopeMargin, MaxFanDirections = MaxFanDirections, TerrainVerticalUncertainty = TerrainVerticalUncertainty,
                 CatchLineWarningThreshold = CatchLineWarningThreshold, CancelF = CancelF,
@@ -1816,7 +1922,7 @@ namespace gs
                 var map = new SlopeMap(kernel);
                 string why;
                 Index2i where;
-                if (map.BuildDomain(toePts, Toes.Select(t => t.Closed).ToList(), Toes.Select(t => t.Side).ToList(), box2, out why, out where) == false) {
+                if (map.BuildDomain(toePts, Toes.Select(t => t.Closed).ToList(), Toes.Select(t => t.Side).ToList(), box2, out why, out where, Tolerance) == false) {
                     ToeProblems.Add(where);
                     return fail(Statuses.InvalidInput, why);
                 }

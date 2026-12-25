@@ -128,7 +128,7 @@
   <ItemGroup Condition="'$(UseNuGetG3)' == 'true'">
     <Compile Remove="BaselineHarnessTests.cs" />
   </ItemGroup>
-  <!-- the analyzers of the exact code (ExactCodeAnalyzerTests, LongKeyHashAnalyzerTests, DeterminismScopeAnalyzerTests, DeterminismStage1ObligationTests; Roslyn, net10.0 only) -->
+  <!-- the analyzers of the exact code (ExactCodeAnalyzerTests, LongKeyHashAnalyzerTests, DeterminismScopeAnalyzerTests, DeterminismStage1ObligationTests, LoopOrderRestoredTests; Roslyn, net10.0 only) -->
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0' And '$(UseNuGetG3)' != 'true'">
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" />
     <ProjectReference Include="..\..\tools\analyzers\G3ExactCodeAnalyzers\G3ExactCodeAnalyzers.csproj" />
@@ -138,6 +138,7 @@
     <Compile Remove="LongKeyHashAnalyzerTests.cs" />
     <Compile Remove="DeterminismScopeAnalyzerTests.cs" />
     <Compile Remove="DeterminismStage1ObligationTests.cs" />
+    <Compile Remove="LoopOrderRestoredTests.cs" />
   </ItemGroup>
   <!-- the predicate compiler (tools/PredicateCompiler): GeneratedPredicatesTests checks its bounds, the kernels against
        them and the design doc's table (.NET only: the compiler uses BigInteger.GetBitLength) -->

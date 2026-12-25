@@ -165,6 +165,39 @@ namespace geometry3Sharp.Tests
             AssertSameField(dense, sparse);
         }
 
+        // a level is tested in segments, and a level with more kept cells than the node limit is refused at the segment that passes
+        // the limit: the same result for any segment size, and a band far too large is not tested to the end
+        [Fact]
+        public void SparseGrid_TestedInSegments_SameResult_AndRefusedBeforeTheLevelEnds()
+        {
+            DMesh3 m = Sphere();
+            MeshOffset whole = Run(new DMesh3(m), 0.2, 0.25, true);
+            Assert.Equal(MeshOffset.Status.Success, whole.ResultStatus);
+            // (a quarter of the stored nodes: below the kept cells of the finest level, above those of the level before)
+            long limit = whole.SparseStoredNodes / 4;
+            try {
+                MeshOffset.SparseTestSegmentForTests = 7;
+                MeshOffset parts = Run(new DMesh3(m), 0.2, 0.25, true);
+                AssertSame(whole, parts);
+                Assert.Equal(whole.SparseStoredNodes, parts.SparseStoredNodes);
+                Assert.Equal(whole.SparseCellsTested, parts.SparseCellsTested);
+                MeshOffset refused = Run(new DMesh3(m), 0.2, 0.25, true, configure: o => o.MaxStoredNodes = limit);
+                Assert.Equal(MeshOffset.Status.GridTooLarge, refused.ResultStatus);
+                Assert.True(refused.SparseCellsTested < 3 * whole.SparseCellsTested / 4, refused.SparseCellsTested + " of " + whole.SparseCellsTested);
+            } finally { MeshOffset.SparseTestSegmentForTests = 0; }
+        }
+
+        // a limit of no nodes, or a negative one, refuses the grid; it does not throw
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-1)]
+        [InlineData(-2)]
+        [InlineData(-1000)]
+        public void SparseGrid_LimitOfNoNodes_IsGridTooLarge(long limit)
+        {
+            Assert.Equal(MeshOffset.Status.GridTooLarge, Run(Sphere(), 0.2, 0.25, true, configure: o => o.MaxStoredNodes = limit).ResultStatus);
+        }
+
         // cells kept at the edge of the grid must not store nodes beyond it: the inset of 0.3 of a box of 0.5 leaves nothing, but the pruning keeps cells around the middle plane
         [Fact]
         public void SparseGrid_StoresOnlyNodesOfTheGrid()
