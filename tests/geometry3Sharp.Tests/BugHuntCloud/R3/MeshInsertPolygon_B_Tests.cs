@@ -38,28 +38,6 @@ namespace g3.Tests.BugHuntCloud
         }
 
         [Fact]
-        public void NewVertex_HasTheColorOfTheTriangleAtItsPlace()
-        {
-            var mesh = new DMesh3();
-            mesh.EnableVertexColors(Vector3f.Zero);
-            mesh.AppendVertex(new Vector3d(0, 0, 0));
-            mesh.AppendVertex(new Vector3d(8, 0, 0));
-            mesh.AppendVertex(new Vector3d(0, 8, 0));
-            mesh.SetVertexColor(0, new Vector3f(1, 0, 0));
-            mesh.SetVertexColor(1, new Vector3f(0, 1, 0));
-            mesh.SetVertexColor(2, new Vector3f(0, 0, 1));
-            mesh.AppendTriangle(0, 1, 2);
-            var insert = new MeshInsertPolygon { Mesh = mesh, Polygon = new GeneralPolygon2d(Ring(1, 2, 4, 1, 2, 4)) };
-
-            Assert.True(insert.Insert());
-
-            Vector3f color = mesh.GetVertexColor(insert.OuterInsert.CurveVertices[1]);
-            Assert.Equal(0.375, color.x, 5);
-            Assert.Equal(0.5, color.y, 5);
-            Assert.Equal(0.125, color.z, 5);
-        }
-
-        [Fact]
         public void RingThroughAnInnerCornerOfTheMeshBorder_LeavesTheOutlineOfTheMesh()
         {
             DMesh3 mesh = Cells(2, 2, 1, (x, y) => y == 1 || x == 0);

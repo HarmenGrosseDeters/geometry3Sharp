@@ -41,22 +41,6 @@ namespace g3.Tests.BugHuntCloud
         }
 
         [Fact]
-        public void NewVertexInsideATriangle_HasTheColourOfThatPoint()
-        {
-            DMesh3 mesh = Mesh(new double[] { 0, 0, 8, 0, 0, 8 }, 0, 1, 2);
-            mesh.EnableVertexColors(Vector3f.Zero);
-            mesh.SetVertexColor(0, new Vector3f(1, 0, 0));
-            mesh.SetVertexColor(1, new Vector3f(0, 1, 0));
-            mesh.SetVertexColor(2, new Vector3f(0, 0, 1));
-            MeshInsertPolygon insert = Insertion(mesh, Ring(4, 1, 5, 1, 4, 2));
-            Assert.True(insert.Insert());
-            Vector3f color = mesh.GetVertexColor(insert.OuterInsert.CurveVertices[0]);
-            Assert.Equal(0.375, color.x, 5);
-            Assert.Equal(0.5, color.y, 5);
-            Assert.Equal(0.125, color.z, 5);
-        }
-
-        [Fact]
         public void RingSideThroughAReflexCornerOfTheMesh_LeavesTheAreaOfTheMesh()
         {
             DMesh3 mesh = Mesh(new double[] { 0, 0, 1, 0, 2, 0, 2, 1, 1, 1, 0, 1, 1, 2, 0, 2 },

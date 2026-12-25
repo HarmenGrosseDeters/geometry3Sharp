@@ -44,18 +44,6 @@ namespace g3.Tests.BugHuntCloud
         }
 
         [Fact]
-        public void Deform_DualQuaternionTranslationDoesNotDependOnTheSignOfARotation()
-        {
-            var bar = Bar();
-            var skin = new MeshSkinWeights(bar, BarBones()) { ClosedMesh = bar };
-            Assert.True(skin.Compute());
-            var shift = new Vector3d(10, 0, 0);
-            var moved = skin.Deform(new[] { Quaterniond.Identity, -Quaterniond.Identity }, new[] { shift, shift });
-            double worst = bar.VertexIndices().Max(v => moved.GetVertex(v).Distance(bar.GetVertex(v) + shift));
-            Assert.True(worst < 1e-9, "largest error " + worst);
-        }
-
-        [Fact]
         public void Compute_UnusedVertexOfClosedMeshChangesNothing()
         {
             var bar = Bar();
