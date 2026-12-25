@@ -20,6 +20,7 @@ static class PartitionRealData
         if (args.Length > 0 && args[0] == "canary") return Canary();
         if (args.Length < 5 || args[0] != "scene") { Console.Error.WriteLine("usage: PartitionRealData scene <kind> <seed> <budget_s> [plant] <mesh>... | canary"); return 1; }
         bool plant = args[4] == "plant";
+        stages = true;
         Console.WriteLine(JsonSerializer.Serialize(Scene(args[1], int.Parse(args[2]), double.Parse(args[3]), plant, args.Skip(plant ? 5 : 4).ToArray())));
         return 0;
     }
@@ -33,30 +34,39 @@ static class PartitionRealData
         int need = kind == "overlap" ? 3 : kind == "touch" ? 2 : 1;
         var solids = new List<DMesh3>();
         var used = new List<int>();
-        int noSolid = 0, noSolidAccepted = 0;
+        int noSolid = 0, noSolidAccepted = 0, noSolidFailed = 0;
         List<DMesh3> inputs = null;
         for (int i = 0; i < files.Length && inputs == null; ++i) {
+            Stage("judge of a file");
             DMesh3 m = Load(files[i]);
             if (m == null) continue;
             var alone = new Judge(new[] { Copy(m) }, 100);
             if (!alone.Usable) {      // the right answer is to refuse it
                 ++noSolid;
                 using var cancel = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(30));
-                try { if (new ExactMeshPartition(new[] { m }) { Cancellation = cancel.Token }.Compute()) ++noSolidAccepted; } catch (Exception) { ++noSolidAccepted; }
+                try {
+                    var p = new ExactMeshPartition(new[] { m }) { Cancellation = cancel.Token };
+                    if (p.Compute()) ++noSolidAccepted; else if (p.Status == PartitionStatus.Cancelled) ++noSolidFailed;
+                } catch (Exception) { ++noSolidFailed; }
                 continue;
             }
             solids.Add(m); used.Add(i);
             if (solids.Count < need) continue;
+            Stage("scene");
             inputs = Build(kind, solids, random);
             if (inputs == null) { solids.RemoveAt(solids.Count - 1); used.RemoveAt(used.Count - 1); }
         }
-        row["files_used"] = used; row["no_solid"] = noSolid; row["no_solid_accepted"] = noSolidAccepted;
+        row["files_used"] = used; row["no_solid"] = noSolid; row["no_solid_accepted"] = noSolidAccepted; row["no_solid_failed"] = noSolidFailed;
         if (inputs == null) { row["verdict"] = "no scene"; return row; }
         // (the first partition of a process also compiles the code)
         for (int i = 0; i < 2; ++i) Partition(new List<DMesh3> { Box(Vector3d.Zero, Vector3d.One), Box(0.5 * Vector3d.One, 1.7 * Vector3d.One) }, PartitionMaterialRule.LowestIndexWins).Compute();
         Measure(row, inputs, OtherRules[(seed / 5) % 3], budget, plant);
         return row;
     }
+
+    // the last one says where a scene stopped that gives no answer
+    static void Stage(string name) { if (stages) Console.WriteLine("stage " + name); }
+    static bool stages;
 
     static DMesh3 Load(string path)
     {
@@ -253,16 +263,18 @@ static class PartitionRealData
 
     static void Measure(Dictionary<string, object> row, List<DMesh3> inputs, PartitionMaterialRule other, double budget, bool plant)
     {
+        Stage("judge of the inputs");
         var judge = new Judge(inputs.Select(Copy));
         int tris = inputs.Sum(m => m.TriangleCount);
         row["inputs"] = inputs.Count; row["tris"] = tris; row["usable"] = judge.Usable; row["crossings"] = judge.InputCrossings; row["winding"] = new[] { judge.MinWinding, judge.MaxWinding };
-        row["pairs_between"] = judge.PairsBetween; row["lines"] = judge.Lines; row["lines_lost"] = judge.LinesLost;
+        row["pairs_between"] = judge.PairsBetween; row["pairs_first_two"] = judge.PairsFirstTwo; row["lines"] = judge.Lines; row["lines_lost"] = judge.LinesLost;
         var runs = new List<Dictionary<string, object>>();
         row["runs"] = runs;
         Result regions = null; Dictionary<int, bool[]> masks = null;
         foreach (PartitionMaterialRule rule in new[] { PartitionMaterialRule.ExactOccupancyMask, other }) {
             var run = new Dictionary<string, object> { ["rule"] = rule.ToString() };
             runs.Add(run);
+            Stage("partition " + rule);
             var clock = Stopwatch.StartNew();
             ExactMeshPartition p = Partition(inputs, rule);
             bool ok;
@@ -273,14 +285,15 @@ static class PartitionRealData
             run["s"] = Math.Round(clock.Elapsed.TotalSeconds, 3);
             run["phases"] = p.PhaseMilliseconds.Where(x => x.Value >= 200 && !x.Key.EndsWith("_us")).ToDictionary(x => x.Key, x => x.Value);
             if (!ok) { run["verdict"] = p.Status == PartitionStatus.Cancelled ? "timeout" : "refused"; run["why"] = p.Status.ToString(); continue; }
+            Stage("judge of " + rule);
             Result r;
             try { r = Copy(p); } catch (Exception e) { run["verdict"] = "exception"; run["why"] = "reading the result: " + e.GetType().Name; continue; }
             run["materials"] = r.Materials.Count; run["walls"] = r.Walls.Count; run["absorbed"] = p.AbsorbedCells.Count;
             string bad = judge.Check(r);
             if (rule == PartitionMaterialRule.ExactOccupancyMask) {
                 regions = r; masks = p.OccupancyMaskOfMaterial;
-                bad = Join(bad, judge.CheckSums(r.Volumes, (m, i) => masks[m][i], Tolerance(p.AbsorbedCells.Count)));
-            } else if (regions != null) bad = Join(bad, judge.CheckRules(regions, m => masks[m], r, Tolerance(p.AbsorbedCells.Count + (int)runs[0]["absorbed"])));
+                bad = Join(bad, judge.CheckSums(r.Volumes, (m, i) => masks[m][i], judge.Tolerance(p.AbsorbedCells.Count > 0)));
+            } else if (regions != null) bad = Join(bad, judge.CheckRules(regions, m => masks[m], r, judge.Tolerance(p.AbsorbedCells.Count + (int)runs[0]["absorbed"] > 0)));
             run["drift"] = judge.WorstDrift; run["place"] = judge.WorstPlace; run["volume_off"] = judge.WorstVolume; run["sum_off"] = judge.WorstSum;
             run["verdict"] = !judge.Usable ? "accepted" : !p.RoundingClean ? "marked" : bad == "" ? "right" : "wrong";
             if (!p.RoundingClean) { run["why"] = p.Error ?? ""; run["counts"] = p.Counts.Where(x => x.Key.StartsWith("partition_") && x.Value != 0).ToDictionary(x => x.Key, x => x.Value); }
@@ -289,18 +302,20 @@ static class PartitionRealData
         }
         // the same materials one by one, by the exact boolean: a yardstick for the time
         {
+            Stage("booleans");
             var clock = Stopwatch.StartNew();
+            using var cancel = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(budget / 2));
             int refused = 0;
             int i = 0;
             for (; i < inputs.Count && clock.Elapsed.TotalSeconds < budget / 2; ++i) {
                 var list = new List<DMesh3> { inputs[i] };
                 list.AddRange(inputs.Take(i));
-                try { if (!new ExactMeshBoolean(list, i == 0 ? ExactMeshBoolean.Operations.Union : ExactMeshBoolean.Operations.Difference).Compute()) ++refused; } catch (Exception) { ++refused; }
+                var b = new ExactMeshBoolean(list, i == 0 ? ExactMeshBoolean.Operations.Union : ExactMeshBoolean.Operations.Difference) { Cancellation = cancel.Token };
+                try { if (!b.Compute()) { if (cancel.IsCancellationRequested) break; ++refused; } } catch (Exception) { ++refused; }
             }
             if (i == inputs.Count) row["booleans_s"] = Math.Round(clock.Elapsed.TotalSeconds, 3);
             if (refused > 0) row["booleans_refused"] = refused;
         }
-        static double Tolerance(int absorbed) => absorbed == 0 ? 1e-12 : 1e-9;      // (an absorbed cell is at most 4 ulp thick)
         static string Join(string a, string b) => a == "" ? b : b == "" ? a : a + "; " + b;
     }
 
@@ -355,6 +370,7 @@ static class PartitionRealData
         });
         Try("an extracted mesh misses a triangle", r => { Surface s = r.Materials[order[0]]; s.T = s.T.Skip(3).ToArray(); return true; });
         Try("an extracted mesh lies elsewhere", r => { Surface s = r.Materials[order[0]]; s.V = s.V.Select(p => p + new P3(judge.Diagonal, 0, 0)).ToArray(); return true; });
+        Try("an extracted mesh has another diagonal", r => Flip(r.Materials[order[^1]]));
         Try("the smallest material is lost", r => { int m = order[0]; Rename(r, m, 0); Rebuild(r); r.Volumes.Remove(m); return true; });
         if (order.Length > 1) {
             Try("two materials are swapped", r => { Swap(r, order[^1], order[^2]); Rebuild(r); return true; });
@@ -379,6 +395,44 @@ static class PartitionRealData
             (r.Volumes[a], r.Volumes[b]) = (r.Volumes[b], r.Volumes[a]);
         }
         return list;
+    }
+
+    // the other diagonal of two triangles in one plane
+    static bool Flip(Surface s)
+    {
+        var next = new Dictionary<(int, int), int>();
+        for (int i = 0; i < s.T.Length; ++i) next[(s.T[i], s.T[i / 3 * 3 + (i + 1) % 3])] = i;
+        for (int i = 0; i < s.T.Length; ++i) {
+            int a = s.T[i], b = s.T[i / 3 * 3 + (i + 1) % 3], c = s.T[i / 3 * 3 + (i + 2) % 3];
+            if (!next.TryGetValue((b, a), out int o)) continue;
+            int d = s.T[o / 3 * 3 + (o + 2) % 3];
+            P3 n = (s.V[b] - s.V[a]).Cross(s.V[c] - s.V[a]), m = (s.V[a] - s.V[b]).Cross(s.V[d] - s.V[b]);
+            P3 x = (s.V[d] - s.V[c]).Cross(s.V[b] - s.V[c]), y = (s.V[a] - s.V[c]).Cross(s.V[d] - s.V[c]);      // (c, d, b) and (c, a, d)
+            if (n.Dot(m) < (1 - 1e-12) * n.Length * m.Length || x.Dot(n) <= 0 || y.Dot(n) <= 0) continue;
+            (s.T[i / 3 * 3], s.T[i / 3 * 3 + 1], s.T[i / 3 * 3 + 2]) = (c, d, b);
+            (s.T[o / 3 * 3], s.T[o / 3 * 3 + 1], s.T[o / 3 * 3 + 2]) = (c, a, d);
+            return true;
+        }
+        return false;
+    }
+
+    // the outside of some cells of a grid
+    static DMesh3 Cells(Vector3d at, double h, params (int x, int y, int z)[] cells)
+    {
+        var m = new DMesh3();
+        var id = new Dictionary<Vector3i, int>();
+        int Corner(int x, int y, int z) { var k = new Vector3i(x, y, z); return id.TryGetValue(k, out int v) ? v : id[k] = m.AppendVertex(at + h * new Vector3d(x, y, z)); }
+        foreach (var (x, y, z) in cells)
+            for (int axis = 0; axis < 3; ++axis)
+                for (int side = 0; side < 2; ++side) {
+                    var n = new int[3]; n[axis] = 2 * side - 1;
+                    if (cells.Contains((x + n[0], y + n[1], z + n[2]))) continue;
+                    int[] V(int u, int v) { var c = new[] { x, y, z }; c[axis] += side; c[(axis + 1) % 3] += u; c[(axis + 2) % 3] += v; return c; }
+                    int[] q = new[] { V(0, 0), V(1, 0), V(1, 1), V(0, 1) }.Select(c => Corner(c[0], c[1], c[2])).ToArray();
+                    if (side == 0) Array.Reverse(q);
+                    m.AppendTriangle(q[0], q[1], q[2]); m.AppendTriangle(q[0], q[2], q[3]);
+                }
+        return m;
     }
 
     // ---- canary ----
@@ -414,6 +468,31 @@ static class PartitionRealData
                 Check(name + ", " + run["rule"] + ": every planted fault is found " + string.Join(", ", missed), missed.Length == 0);
             }
         }
+        // a material that touches itself along an edge and is split there by the extraction, down to a size where rounding shows
+        foreach (double h in new[] { 1, 1e-2, 1e-4 })
+            for (int k = 0; k < 4; ++k) {
+                var at = new Vector3d(0.1 + 0.0137 * k, 0.2 + 0.0071 * k, 0.3 + 0.0113 * k);
+                var solids = new List<DMesh3> { Cells(at, h, (0, 0, 0), (0, 0, -1), (1, 0, -1), (1, 1, -1), (0, 0, 1), (1, 0, 1), (1, 1, 1)), Cells(at, h, (1, 1, 0)), Box(new Vector3d(3, 3, 3), new Vector3d(4.3, 4.7, 5.1)) };
+                var p = Partition(solids, PartitionMaterialRule.Custom);
+                bool ok = p.Compute() && p.RoundingClean;
+                var pinch = new Judge(solids.Select(Copy));
+                Result r = Copy(p);
+                int more = r.Materials[1].Count - r.Walls.Count;
+                Check("a contact along an edge, size " + h + ", " + k + ": right, and split " + pinch.Check(r), ok && more > 0 && pinch.Check(r) == "");
+                if (k > 0) continue;
+                Result turnedBack = r.Copy();
+                Check("another diagonal beside it is found", Flip(turnedBack.Materials[1]) && pinch.Check(turnedBack) != "");
+            }
+        // one part twice, the other not at all
+        var two = new List<DMesh3> { Box(Vector3d.Zero, Vector3d.One), Box(new Vector3d(6, 6, 6), new Vector3d(7, 7, 7)) };
+        MeshEditor.Append(two[0], Box(new Vector3d(3, 0, 0), new Vector3d(4, 1, 1)));
+        var pair = Partition(two, PartitionMaterialRule.LowestIndexWins);
+        pair.Compute();
+        Result twice = Copy(pair);
+        Surface part = Copy(Box(Vector3d.Zero, Vector3d.One)), same = new Surface { V = part.V, T = (int[])part.T.Clone() };
+        Flip(same);
+        twice.Materials[1] = Surface.Join(new[] { part, same });
+        Check("one part twice for two parts is found", new Judge(two.Select(Copy)).Check(twice) != "");
         // a wrong volume in the inputs' sums, an open input, an inside-out one
         var judge = new Judge(known.Select(Copy));
         var regions = Partition(known, PartitionMaterialRule.ExactOccupancyMask);

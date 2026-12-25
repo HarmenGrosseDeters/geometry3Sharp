@@ -30,7 +30,7 @@ class Summary(unittest.TestCase):
             return dict({"case": case, "kind": kind, "verdict": "ok", "ids": ["1", "2"], "tris": 40000, "usable": usable, "crossings": crossings, "no_solid": 1, "no_solid_accepted": 0, "booleans_s": 0.5,
                          "runs": [{"rule": "ExactOccupancyMask", "verdict": a, "s": 1.0, "drift": 1e-9, "place": 2e-9, "sum_off": 0}, {"rule": "Custom", "verdict": b, "s": 6.0, "drift": 0, "place": 0, "sum_off": 0}]}, **more)
         rows = [row("0", "overlap", "right", "right"), row("1", "touch", "right", "wrong"), row("2", "nested", "marked", "right", crossings=3), row("3", "parts", "accepted", "accepted", usable=False),
-                {"case": "4", "kind": "pieces", "ids": ["7"], "verdict": "timeout"}, {"case": "5", "kind": "pieces", "ids": ["8"], "verdict": "no scene", "no_solid": 3, "no_solid_accepted": 1}]
+                {"case": "4", "kind": "pieces", "ids": ["7"], "verdict": "timeout", "error": pt.last_stage(b"stage scene\nstage booleans\n")}, {"case": "5", "kind": "pieces", "ids": ["8"], "verdict": "no scene", "no_solid": 3, "no_solid_accepted": 1}]
         rows[1]["runs"][1]["bad"] = "walls that cross: 2"
         rows[0]["runs"][0]["planted_missed"] = []
         with tempfile.TemporaryDirectory() as d:
@@ -42,7 +42,7 @@ class Summary(unittest.TestCase):
                 pt.summary([p])
         text = out.getvalue()
         self.assertIn("of 6 scenes", text)
-        self.assertIn("Without a scene (no usable files): 1. No answer at all: 1. Files that are no solid: 7, accepted all the same: 1.", text)
+        self.assertIn("Without a scene (no usable files): 1. No answer at all: 1. Files that are no solid: 7, accepted all the same: 1, exception or no answer in 30 s: 0.", text)
         self.assertIn("| clean inputs | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |", text)
         self.assertIn("| inputs that cross themselves | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |", text)
         self.assertIn("| not usable after all | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |", text)
@@ -50,7 +50,7 @@ class Summary(unittest.TestCase):
         self.assertIn("median 7.00 times", text)
         self.assertIn("- 1 (1+2, 40000 triangles, Custom): wrong  walls that cross: 2", text)
         self.assertIn("missed in 0", text)
-        self.assertIn("- 4 (7): timeout", text)
+        self.assertIn("- 4 (7): timeout during: booleans", text)
 
 if __name__ == "__main__":
     unittest.main()

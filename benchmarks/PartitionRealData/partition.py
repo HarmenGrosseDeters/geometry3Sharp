@@ -58,15 +58,20 @@ def what_failed(p):
     m = re.search(r"\b[A-Za-z.]*(?:Exception|Error)\b|[Ss]tack overflow|[Oo]ut of memory", p.stderr or "")
     return f"{m.group(0) if m else 'no exception text'}, exit code {p.returncode}"
 
+def last_stage(out):
+    """where a scene stopped; the judge itself can be what is slow"""
+    s = [l[6:].strip() for l in (out or b"").decode(errors="replace").splitlines() if l.startswith("stage ")]
+    return "during: " + (s[-1] if s else "start")
+
 def measure(c, d, timeout, tool, plant):
     t = time.time()
     try:
         p = subprocess.run(["dotnet", tool, "scene", c["kind"], str(c["seed"]), str(timeout // 2)] + (["plant"] if plant else []) + [tw.mesh_path(d, k) for k in c["ids"]],
                            capture_output=True, text=True, errors="replace", timeout=timeout)
         got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
-        r = got[0] if p.returncode == 0 and got else {"verdict": "process failed", "error": what_failed(p)}
-    except subprocess.TimeoutExpired:
-        r = {"verdict": "timeout"}
+        r = got[0] if p.returncode == 0 and got else {"verdict": "process failed", "error": what_failed(p) + ", " + last_stage(p.stdout.encode())}
+    except subprocess.TimeoutExpired as e:
+        r = {"verdict": "timeout", "error": last_stage(e.stdout)}
     r["ids"] = [c["ids"][i] for i in r.pop("files_used", [])] or c["ids"]
     r.update({"case": c["case"], "kind": c["kind"], "wall_s": round(time.time() - t, 1)})
     return r
@@ -96,7 +101,7 @@ def summary(paths):
     usable, words = [r for r in ok if r["usable"]], ("right", "wrong", "marked", "refused", "timeout", "exception", "accepted")
     print(f"## Partitions of {len(rows)} scenes from random Thingi10K files\n")
     print(f"Without a scene (no usable files): {sum(r['verdict'] == 'no scene' for r in rows)}. No answer at all: {sum(r['verdict'] in ('timeout', 'process failed') for r in rows)}. "
-          f"Files that are no solid: {sum(r.get('no_solid', 0) for r in rows)}, accepted all the same: {sum(r.get('no_solid_accepted', 0) for r in rows)}.\n")
+          f"Files that are no solid: {sum(r.get('no_solid', 0) for r in rows)}, accepted all the same: {sum(r.get('no_solid_accepted', 0) for r in rows)}, exception or no answer in 30 s: {sum(r.get('no_solid_failed', 0) for r in rows)}.\n")
     print("A scene counts as the worse of its two rules. Accepted: a result for inputs that are no solids.\n\n| scenes | number | " + " | ".join(words) + " |\n|---|---|" + "---|" * len(words))
     def line(name, part):
         v = [scene_verdict(r) for r in part]
@@ -123,7 +128,7 @@ def summary(paths):
         print(f"Largest distance of a differing material from an input surface: {drift:.1e} diagonals, of a wall from one: {place:.1e}; largest gap of the volume sums: {max((x.get('sum_off', 0) for _, x in runs), default=0):.1e} cubed diagonals.")
         look = [(r, x) for r, x in runs if x["verdict"] == "right" and x.get("volume_off", 0) > 1e-9]
         print(f"Right, but a mesh volume is more than 1e-9 diagonals times its area off the exact one (to be looked at): " + (", ".join(f"{r['case']} {x['rule']} {x['volume_off']:.0e}" for r, x in look) or "none"))
-        print(f"Lines without a usable direction: {sum(r.get('lines_lost', 0) for r in usable)} of {sum(r.get('lines', 0) + r.get('lines_lost', 0) for r in usable)}. Scenes where no two inputs meet: {sum(r.get('pairs_between') == 0 for r in usable)}.")
+        print(f"Lines without a usable direction: {sum(r.get('lines_lost', 0) for r in usable)} of {sum(r.get('lines', 0) + r.get('lines_lost', 0) for r in usable)}. Scenes where no two inputs meet: {sum(r.get('pairs_first_two' if r['kind'] == 'touch' else 'pairs_between') == 0 for r in usable)}.")
     missed = [(r["case"], x["planted_missed"]) for r in ok for x in r["runs"] if x.get("planted_missed")]
     planted = sum("planted_missed" in x for r in ok for x in r["runs"])
     if planted:
