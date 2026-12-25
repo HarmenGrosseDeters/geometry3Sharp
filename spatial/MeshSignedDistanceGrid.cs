@@ -561,7 +561,9 @@ namespace g3
 
             if (DebugPrint) System.Console.WriteLine("done narrow-band tagging");
 
-            double max_dist = exact_band * (dx * MathUtil.SqrtTwo);
+            // (with ExactBandWidth 0 this radius was 0: no sample was found, and FullGrid had nothing to sweep from. The
+            //  sample nearest to a point of the surface is within 0.87 cells of it)
+            double max_dist = Math.Max(exact_band, 1) * (dx * MathUtil.SqrtTwo);
             gParallel.ForEach(grid.Indices(), (idx) => {
                 if ( distances[idx] == 1 ) {
                     int i = idx.x, j = idx.y, k = idx.z;
