@@ -37,11 +37,21 @@ namespace g3
             // order:  1, x, y, z, x^2, y^2, z^2, xy, yz, zx
             double[] integral = new double[10] { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
 
+            // The integrals are taken relative to the first vertex: about the world origin they grow with the powers of the distance, and in map
+            // coordinates the center and the tensor of a small mesh were all rounding.
+            Vector3d origin = Vector3d.Zero;
+            bool has_origin = false;
+
             foreach ( Index3i tri in triangle_indices ) {
                 // Get vertices of triangle i.
                 Vector3d v0 = getVertexF(tri.a);
                 Vector3d v1 = getVertexF(tri.b);
                 Vector3d v2 = getVertexF(tri.c);
+                if (has_origin == false) {
+                    origin = v0;
+                    has_origin = true;
+                }
+                v0 -= origin; v1 -= origin; v2 -= origin;
 
                 // Get cross product of edges and normal vector.
                 Vector3d V1mV0 = v1 - v0;
@@ -110,10 +120,11 @@ namespace g3
             // mass
             mass = integral[0];
 
-            // center of mass
-            center = new Vector3d(integral[1], integral[2], integral[3]) / mass;
+            // center of mass, relative to the first vertex
+            Vector3d c = new Vector3d(integral[1], integral[2], integral[3]) / mass;
+            center = origin + c;
 
-            // inertia3x3 relative to world origin
+            // inertia3x3 relative to the first vertex
             inertia3x3 = new double[3, 3];
             inertia3x3[0,0] = integral[5] + integral[6];
             inertia3x3[0,1] = -integral[7];
@@ -125,22 +136,28 @@ namespace g3
             inertia3x3[2,1] = inertia3x3[1,2];
             inertia3x3[2,2] = integral[4] + integral[5];
 
-            // inertia3x3 relative to center of mass
-            if (bodyCoords) {
-                inertia3x3[0,0] -= mass * (center.y * center.y +
-                    center.z * center.z);
-                inertia3x3[0,1] += mass * center.x * center.y;
-                inertia3x3[0,2] += mass * center.z * center.x;
-                inertia3x3[1,0] = inertia3x3[0,1];
-                inertia3x3[1,1] -= mass * (center.z * center.z +
-                    center.x * center.x);
-                inertia3x3[1,2] += mass * center.y * center.z;
-                inertia3x3[2,0] = inertia3x3[0,2];
-                inertia3x3[2,1] = inertia3x3[1,2];
-                inertia3x3[2,2] -= mass * (center.x * center.x +
-                    center.y * center.y);
-            }
+            // inertia3x3 relative to the center of mass, or to the world origin (without a division by the mass, which can be 0)
+            if (bodyCoords)
+                shift_inertia(inertia3x3, -mass, Vector3d.Zero, c);
+            else
+                shift_inertia(inertia3x3, mass, new Vector3d(integral[1], integral[2], integral[3]), origin);
         }
+
+        // parallel axis theorem: the tensor of a body with this mass and these first moments, after a move by d
+        static void shift_inertia(double[,] inertia, double mass, Vector3d moments, Vector3d d)
+        {
+            double xx = d.x * (mass * d.x + 2 * moments.x), yy = d.y * (mass * d.y + 2 * moments.y), zz = d.z * (mass * d.z + 2 * moments.z);
+            inertia[0,0] += yy + zz;
+            inertia[0,1] -= mass * d.x * d.y + (d.x * moments.y + d.y * moments.x);
+            inertia[0,2] -= mass * d.z * d.x + (d.z * moments.x + d.x * moments.z);
+            inertia[1,0] = inertia[0,1];
+            inertia[1,1] += zz + xx;
+            inertia[1,2] -= mass * d.y * d.z + (d.y * moments.z + d.z * moments.y);
+            inertia[2,0] = inertia[0,2];
+            inertia[2,1] = inertia[1,2];
+            inertia[2,2] += xx + yy;
+        }
+
         /// <summary>
         /// Computes mass (= volume), center of mass and 3x3 row-major inertia tensor of a closed mesh.
         /// See the overload taking a triangle enumerator for details.
@@ -471,12 +488,15 @@ namespace g3
             public bool HasBoundary;
             public bool MultipleConnectedComponents;
             public bool HasBowtieVertices;
+            /// <summary> the surface has only one side (eg a Klein bottle): its triangles cannot all be turned the same way </summary>
+            public bool IsNotOrientable;
         }
         /// <summary>
         /// Compute the topological genus (number of handles) of the mesh via the Euler characteristic,
-        /// eg 0 for a sphere, 1 for a torus. Only valid for a closed, single-component mesh without
-        /// bowtie vertices; otherwise Valid is false and HasBoundary, MultipleConnectedComponents or
-        /// HasBowtieVertices is set. Isolated vertices are ignored.
+        /// eg 0 for a sphere, 1 for a torus. Only valid for a closed, orientable, single-component mesh without
+        /// bowtie vertices; otherwise Valid is false and HasBoundary, MultipleConnectedComponents,
+        /// HasBowtieVertices or IsNotOrientable is set. Isolated vertices are ignored, and so is the orientation of
+        /// the triangles (some of them may be turned the wrong way).
         /// </summary>
         public static GenusResult Genus(DMesh3 mesh)
         {
@@ -503,6 +523,11 @@ namespace g3
                     isolated_verts++;
             }
 
+            if (is_orientable(mesh) == false) {
+                result.IsNotOrientable = true;
+                return result;
+            }
+
             int V = mesh.VertexCount - isolated_verts;
             int F = mesh.TriangleCount;
             int E = mesh.EdgeCount;
@@ -510,6 +535,39 @@ namespace g3
             result.Genus = (2 - (V + F - E)) / 2;
             result.Valid = true;
             return result;
+        }
+
+        // can the triangles be turned so that every edge runs in opposite directions in its two triangles?
+        static bool is_orientable(DMesh3 mesh)
+        {
+            sbyte[] turned = new sbyte[mesh.MaxTriangleID];         // 0: not reached yet, 1: as it is, -1: turned
+            Stack<int> stack = new Stack<int>();
+            foreach (int start in mesh.TriangleIndices()) {
+                if (turned[start] != 0)
+                    continue;
+                turned[start] = 1;
+                stack.Push(start);
+                while (stack.Count > 0) {
+                    int tid = stack.Pop();
+                    Index3i tv = mesh.GetTriangle(tid), te = mesh.GetTriEdges(tid);
+                    for (int j = 0; j < 3; ++j) {
+                        Index2i et = mesh.GetEdgeT(te[j]);
+                        int nbr = (et.a == tid) ? et.b : et.a;
+                        if (nbr == DMesh3.InvalidID)
+                            continue;
+                        Index3i nv = mesh.GetTriangle(nbr);
+                        bool same_direction = IndexUtil.find_tri_ordered_edge(tv[j], tv[(j + 1) % 3], ref nv) != DMesh3.InvalidID;
+                        sbyte want = (sbyte)(same_direction ? -turned[tid] : turned[tid]);
+                        if (turned[nbr] == 0) {
+                            turned[nbr] = want;
+                            stack.Push(nbr);
+                        } else if (turned[nbr] != want) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
         }
 
 

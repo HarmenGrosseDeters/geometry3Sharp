@@ -66,7 +66,8 @@ namespace g3
 
 
         /// <summary>
-        /// find base-mesh interior vertices of region (ie does not include region boundary vertices)
+        /// find base-mesh interior vertices of region (ie does not include the vertices on the border between the region and the rest of the
+        /// mesh, Region.BaseBorderV; vertices at an open rim of the mesh itself are included)
         /// </summary>
         public HashSet<int> CurrentBaseInteriorVertices()
         {
@@ -215,12 +216,22 @@ namespace g3
 
 
 
-        // transfer vertex positions in submesh back to base mesh
+        /// <summary>
+        /// Transfer the vertex positions (and normals) of the submesh back to the base mesh: to the vertices the region was made of, or, after
+        /// <see cref="BackPropropagate"/>, to those it inserted. Returns false if the submesh has vertices without a counterpart in the base
+        /// mesh, eg from an edge split since then (they are left out).
+        /// </summary>
         public bool BackPropropagateVertices(bool bRecomputeBoundaryNormals = false)
         {
             bool bNormals = (Region.SubMesh.HasVertexNormals && Region.BaseMesh.HasVertexNormals);
+            bool all_mapped = true;
             foreach ( int subvid in Region.SubMesh.VertexIndices() ) {
-                int basevid = Region.SubToBaseV[subvid];
+                int basevid = (ReinsertSubToBaseMapV != null) ? (ReinsertSubToBaseMapV.Contains(subvid) ? ReinsertSubToBaseMapV[subvid] : DMesh3.InvalidID)
+                    : Region.MapVertexToBaseMesh(subvid);
+                if (Region.BaseMesh.IsVertex(basevid) == false) {
+                    all_mapped = false;
+                    continue;
+                }
                 Vector3d v = Region.SubMesh.GetVertex(subvid);
                 Region.BaseMesh.SetVertex(basevid, v);
                 if (bNormals)
@@ -234,7 +245,7 @@ namespace g3
                 }
             }
 
-            return true;
+            return all_mapped;
         }
 
 

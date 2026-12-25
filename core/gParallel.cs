@@ -794,6 +794,7 @@ namespace g3
             source = sourceIn;
             producer_done = false;
             thread_exception = null;
+            store0 = new LockingQueue<T>();     // (a run that failed can leave items)
             consumer_done_event = new AutoResetEvent(false);
 
             Thread producer = new Thread(ProducerThreadFunc);

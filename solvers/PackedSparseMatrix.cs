@@ -349,6 +349,49 @@ namespace g3
         }
 
 
+        // DotRowColumn, with a bound of its rounding error: 2 n u times the sum of the sizes of its n terms (the bound of a sum of products is
+        // n u / (1 - n u) times that, u = 2^-53). 0 for a single term, whose product is never taken for 0.
+        internal double DotRowColumn(int r, int c, PackedSparseMatrix MTranspose, out double error)
+        {
+            double sum = DotRowColumn(r, c, MTranspose);
+            nonzero[] Row = Rows[r], Col = MTranspose.Rows[c];
+            double abs = 0;
+            int n = 0;
+            for (int ri = 0, ci = 0; ri < Row.Length && ci < Col.Length; ) {
+                if (Row[ri].j == Col[ci].j) {
+                    abs += Math.Abs(Row[ri++].d * Col[ci++].d);
+                    n++;
+                } else if (Row[ri].j < Col[ci].j) {
+                    ri++;
+                } else {
+                    ci++;
+                }
+            }
+            error = (n > 1) ? n * MathUtil.Epsilon * abs : 0;
+            return sum;
+        }
+
+
+        // sum of the sizes of the entries, per row
+        internal double[] AbsRowSums()
+        {
+            double[] sums = new double[Rows.Length];
+            for (int r = 0; r < Rows.Length; ++r) {
+                foreach (nonzero nz in Rows[r])
+                    sums[r] += Math.Abs(nz.d);
+            }
+            return sums;
+        }
+
+        // Entries of Square() up to this size are not stored: 1e-8, or less where the rows that the entry comes from are small, so
+        // that a matrix with small entries is not lost
+        static double drop_size(double rowSum, double columnSum)
+        {
+            double scale = rowSum * columnSum;
+            return (scale < 1) ? MathUtil.ZeroTolerance * scale : MathUtil.ZeroTolerance;
+        }
+
+
         /// <summary>
         /// Dot product of this.row[r] with itself
         /// </summary>
@@ -521,6 +564,10 @@ namespace g3
 
 
 
+        /// <summary>
+        /// Returns this*this. Entries that are (nearly) 0 are not stored: up to 1e-8, times the product of the absolute sums of the row and
+        /// the column that the entry comes from if that product is below 1.
+        /// </summary>
         public PackedSparseMatrix Square()
         {
             if (Rows.Length != Columns)
@@ -537,6 +584,7 @@ namespace g3
             // enumeration order of a hash set. (They were appended to one list under a lock, in the order the blocks
             // finished: issue 1314.)
             matrix_entry[][] row_entries = new matrix_entry[N][];
+            double[] sums = AbsRowSums();
 
             gParallel.BlockStartEnd(0, N - 1, (r_start, r_end) => {
                 HashSet<int> nbrs = new HashSet<int>();
@@ -565,7 +613,7 @@ namespace g3
                     found.Clear();
                     foreach (int c2i in columns) {
                         double v = DotRowColumn(r1i, c2i, this);
-                        if (Math.Abs(v) > MathUtil.ZeroTolerance)
+                        if ((Math.Abs(v) <= drop_size(sums[r1i], sums[c2i])) == false)      // (NaN is kept)
                             found.Add(new matrix_entry() { r = r1i, c = c2i, value = v });
                     }
                     row_entries[r1i] = found.ToArray();
@@ -595,6 +643,7 @@ namespace g3
             }
             PackedSparseMatrix MT = new PackedSparseMatrix(transpose_entries, N, N, false);
             MT.Sort();
+            double[] rowSums = AbsRowSums(), columnSums = MT.AbsRowSums();
 
             DVector<matrix_entry> entries = new DVector<matrix_entry>();
             HashSet<int> nbrs = new HashSet<int>();
@@ -607,7 +656,7 @@ namespace g3
                 }
                 foreach (int c2i in nbrs) {
                     double v = DotRowColumn(r1i, c2i, MT);
-                    if (Math.Abs(v) > MathUtil.ZeroTolerance)
+                    if ((Math.Abs(v) <= drop_size(rowSums[r1i], columnSums[c2i])) == false)
                         entries.Add(new matrix_entry() { r = r1i, c = c2i, value = v });
                 }
             }
