@@ -187,5 +187,15 @@ namespace geometry3Sharp.Tests
                 reader.Read(new StringReader(Quad + "f 1//1 2//1 3//1\n"), ReadOptions.Defaults, new DMesh3Builder());
             Assert.Equal(12, warnings);
         }
+
+        [Fact]
+        public void NormalIndexOnePastTheLast_GetsTheDefaultNormal()
+        {
+            // a bad normal index must not read past the list of normals
+            string obj = Quad + "vn 0 0 1\nf 1//1 2//1 3//2\nf 1//1 3//1 4//1\n";
+            DMesh3 mesh = Read(obj).Meshes.Single();
+            Assert.Equal(2, mesh.TriangleCount);
+            Assert.All(mesh.VertexIndices(), v => Assert.Equal(1.0, mesh.GetVertexNormal(v).Length, 5));
+        }
     }
 }

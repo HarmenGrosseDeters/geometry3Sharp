@@ -281,5 +281,18 @@ namespace geometry3Sharp.Tests
             ReadBytes(bytes.Take(bytes.Length - 10).ToArray(), out r);
             Assert.Equal(IOCode.FileParsingError, r.code);
         }
+
+        [Fact]
+        public void Read_FaceWithAnEmptyExtraList_IsRead()
+        {
+            // a list of length 0 is valid; only a negative length is not
+            string ply = "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\n" +
+                "element face 1\nproperty list uchar int vertex_indices\nproperty list uchar float texcoord\nend_header\n" +
+                "0 0 0\n1 0 0\n0 1 0\n3 0 1 2 0\n";
+            DMesh3Builder builder = new DMesh3Builder();
+            IOReadResult r = new PLYReader().Read(new BinaryReader(new MemoryStream(Encoding.ASCII.GetBytes(ply))), ReadOptions.Defaults, builder);
+            Assert.Equal(IOCode.Ok, r.code);
+            Assert.Equal(1, Assert.Single(builder.Meshes).TriangleCount);
+        }
     }
 }
