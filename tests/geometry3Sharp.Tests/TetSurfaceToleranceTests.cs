@@ -539,5 +539,65 @@ namespace geometry3Sharp.Tests
                 free.Improve = false; Assert.False(free.Compute()); Assert.Contains("flat or inverted after rounding", free.Error);
             }
         }
+        // ---- FinishSurfaceTolerance ----
+
+        static DMesh3 Cylinder() { return new CappedCylinderGenerator { Slices = 64 }.Generate().MakeDMesh(); }
+        static MeshTetrahedralization Finish(DMesh3 m, bool on = true, Action<MeshTetrahedralization> set = null) =>
+            Run(m, t => { t.SurfaceTolerance = 0.002; t.FinishSurfaceTolerance = on; set?.Invoke(t); });
+
+        [Theory, InlineData("cylinder"), InlineData("ball")]
+        public void FinishingLeavesNoFlatterTets(string name)
+        {
+            DMesh3 m = name == "ball" ? Ball(1, 24) : Cylinder();
+            MeshTetrahedralization first = Finish(m, false), done = Finish(m);
+            AssertWithin(first); AssertWithin(done);
+            Assert.DoesNotContain("surface_tolerance_finish", first.Counts.Keys); Assert.Equal(1, done.Counts["surface_tolerance_finish"]);
+            TetQualityStatistics a = TetMeshQuality.Measure(first.Result), b = TetMeshQuality.Measure(done.Result);
+            Assert.True(b.MinDihedral.Worst > a.MinDihedral.Worst, a.MinDihedral.Worst + " " + b.MinDihedral.Worst);
+            Assert.True(b.MinDihedralBelow5 <= a.MinDihedralBelow5);
+            if (name == "cylinder") { Assert.True(a.MinDihedralBelow5 > 0); Assert.Equal(0, b.MinDihedralBelow5); }
+            Assert.Equal(done.Targets.WorstMinDihedral, b.MinDihedral.Worst);
+        }
+
+        [Fact]
+        public void FinishingIsOffByDefault_AndDoesNothingOnTheWrap()
+        {
+            Assert.False(new MeshTetrahedralization(Shape("box")).FinishSurfaceTolerance);
+            MeshTetrahedralization wrap = Run(BentWall(0.08), t => t.FinishSurfaceTolerance = true);
+            AssertFellBack(wrap, "the volume is off by", t => t.FinishSurfaceTolerance = true);
+            Assert.DoesNotContain("surface_tolerance_finish", wrap.Counts.Keys);
+        }
+
+        [Fact]
+        public void TetsThatAreNoBetterAreNotUsed()
+        {
+            DMesh3 m = Cylinder(); MeshTetrahedralization first = Finish(m, false);
+            // the finishing run's mesh replaced by one with a tet turned over
+            MeshTetrahedralization done = Finish(m, set: t => t.FinishTamperForTest = r => { var x = r.Tets[0]; r.Tets[0] = new Index4i(x.b, x.a, x.c, x.d); return r; });
+            Assert.Equal(0, done.Counts["surface_tolerance_finish"]); AssertWithin(done); AssertSame(first.Result, done.Result, 1);
+            Assert.Equal(first.Fidelity.VolumeError, done.Fidelity.VolumeError); Assert.Equal(first.Targets.WorstMinDihedral, done.Targets.WorstMinDihedral);
+        }
+
+        [Fact]
+        public void FinishingIsTheSameEveryTime_AndAtEveryScale()
+        {
+            DMesh3 m = Cylinder(); MeshTetrahedralization tm = Finish(m); TetMesh3 first = tm.Result;
+            Assert.True(tm.Compute()); AssertSame(first, tm.Result, 1);
+            AssertSame(first, Finish(m).Result, 1);
+            foreach (Similarity s in Similarity.All()) {
+                if (!s.IsExact) continue;
+                var moved = new DMesh3(m); foreach (int v in moved.VertexIndices()) moved.SetVertex(v, s.Apply(m.GetVertex(v)));
+                AssertSame(first, Finish(moved).Result, s.Scale);
+            }
+        }
+
+        [Fact]
+        public void CancelWhileFinishing()
+        {
+            DMesh3 m = Cylinder(); long before = 0, calls = 0;
+            Finish(m, false, t => t.CancelF = () => { before++; return false; });
+            MeshTetrahedralization tm = Finish(m, set: t => t.CancelF = () => ++calls > before);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); Assert.Null(tm.Result);
+        }
     }
 }
