@@ -43,7 +43,7 @@ namespace g3
         /// </summary>
         internal static bool OnAxis(ref double gridCoord, double p, double origin, double cellSize, int n)
         {
-            if (gridCoord < 0)
+            if (gridCoord < 0 || n <= 0)
                 return false;
             if (gridCoord > n - 1) {
                 if (p > origin + cellSize * (n - 1))

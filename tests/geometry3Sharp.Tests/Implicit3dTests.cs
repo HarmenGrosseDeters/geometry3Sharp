@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using g3;
 using Xunit;
@@ -181,6 +181,17 @@ namespace geometry3Sharp.Tests
                         Assert.True(bounds.Contains(p), p + " is inside but not in " + bounds);
                 }
             }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void MarchingCubesPro_UnboundedBounds_AreRefusedByName(bool parallel)
+        {
+            var half = new ImplicitHalfSpace3d { Origin = Vector3d.Zero, Normal = Vector3d.AxisX };
+            var mc = new gs.MarchingCubesPro { Implicit = half, Bounds = half.Bounds(), CubeSize = 0.1, ParallelCompute = parallel };
+            Assert.Throws<ArgumentException>(() => mc.Generate());
+            Assert.Throws<ArgumentException>(() => mc.GenerateContinuation(new[] { Vector3d.Zero }));
         }
 
         [Fact]

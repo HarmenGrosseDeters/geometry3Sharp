@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using g3;
 using Xunit;
 
@@ -96,6 +96,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(sphere.Bounds(), new ImplicitUnion3d { A = empty, B = sphere }.Bounds());
             Vector3d p = Vector3d.Zero;
             Assert.Equal(Math.Sqrt(Math.Sqrt(double.MaxValue)), empty.Value(ref p));
+            var nan = new Vector3d(double.NaN, 0, 0);
+            Assert.Equal(Math.Sqrt(Math.Sqrt(double.MaxValue)), empty.Value(ref nan));
         }
 
         [Fact]
