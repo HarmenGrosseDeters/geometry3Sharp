@@ -1,0 +1,175 @@
+name: Height queries per sheet on Thingi10K
+
+# Issue #3981: MeshSheetQuery2d on the clean closed Thingi10K models (benchmarks/BooleanComparison/thingi-pairs/clean_models.csv). Module sheets of
+# benchmarks/RealDataModulesThingi: each result is judged in exact fractions by benchmarks/SheetQueryCheck/check.py (no library code), 2^k scaling must give the
+# same bits, and build and query time are printed against the expected time. Manual only (workflow_dispatch, no other trigger): the models are fetched from
+# huggingface at run time, no model is committed and no row holds a mesh or a coordinate. GitHub-hosted runners only, read-only token, no secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      full_reason:
+        description: 'Required above 8 models or for the whole list: why a pilot of 5 models cannot settle the question. docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
+      ref:
+        description: 'Ref of the library, the benchmark and the scripts'
+        default: 'master'
+      count:
+        description: 'Models of the clean list in the seeded order (0: all up to max_tris)'
+        default: '5'
+      shards:
+        description: 'Number of shards (1 to 64); the cases go round robin over them'
+        default: '2'
+      max_tris:
+        description: 'Only models with at most this many triangles (12 to 1000000; every module also has its own cap)'
+        default: '60000'
+      ids:
+        description: 'Only these models (comma list of ids of clean_models.csv, in this order; empty: the sample of count and max_tris)'
+        default: ''
+      timeout_s:
+        description: 'Timeout per case in seconds (30 to 900)'
+        default: '300'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+concurrency:
+  group: sheet-query-thingi-${{ inputs.ids == '' && 'all' || 'ids' }}-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch; owner 2026-12-13)
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.m.outputs.shards }}
+    permissions:
+      contents: read
+      actions: read          # the queue check of the dispatch guard
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: sheet-query-thingi
+          G_MODELS: ${{ inputs.count }}
+          G_SHARDS: ${{ inputs.shards }}
+          G_QUESTION: ${{ inputs.question }}
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+          G_IDS: ${{ inputs.ids }}
+        run: python3 -I guard/tools/dispatch_guard.py
+      - id: m
+        env:
+          COUNT: ${{ inputs.count }}
+          SHARDS: ${{ inputs.shards }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+          IDS: ${{ inputs.ids }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          e = os.environ
+          def num(name, lo, hi):
+              if not re.fullmatch(r"[0-9]{1,7}", e[name]) or not lo <= int(e[name]) <= hi:
+                  sys.exit(f"{name.lower()} must be {lo} to {hi}")
+          num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_TRIS", 12, 1000000); num("TIMEOUT_S", 30, 900)
+          if not re.fullmatch(r"([0-9]{1,8}(,[0-9]{1,8}){0,199})?", e["IDS"]):
+              sys.exit("ids must be a comma list of model ids (at most 200)")
+          with open(e["GITHUB_OUTPUT"], "a") as f:
+              f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
+          PY
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 8   # (owner 2026-12-16: one run must not take the whole runner pool; was 20)
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the benchmark
+        run: |
+          dotnet build benchmarks/RealDataModulesThingi/RealDataModulesThingi.csproj -c Release
+          { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
+      - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          COUNT: ${{ inputs.ids != '' && '0' || inputs.count }}   # ids: exactly these models, the count does not cap them
+          MAX_TRIS: ${{ inputs.max_tris }}
+          IDS: ${{ inputs.ids }}
+        run: |
+          S=benchmarks/RealDataModulesThingi/thingi_modules.py
+          python3 -I $S plan cases.jsonl --modules sheets --count "$COUNT" --max-tris "$MAX_TRIS" --shard "$SHARD" --shards "$SHARDS" --ids "$IDS"
+          python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
+      - name: Canary (a strip with an overhang has three sheets and the heights 0.75, 1.5 and 2.25)
+        run: |
+          git rev-parse HEAD
+          dotnet benchmarks/RealDataModulesThingi/bin/Release/net10.0/RealDataModulesThingi.dll canary-sheets sheets | tee canary.json
+          grep -q '"sheets":3,' canary.json && grep -q '"verdict":"ok"' canary.json
+          python3 -I benchmarks/SheetQueryCheck/check.py --selftest
+
+      - name: Run the cases (every row is printed to the log)
+        env:
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          python3 -I benchmarks/RealDataModulesThingi/thingi_modules.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --deadline 18000   # (300 min of the 345 of the job: the cases left are reported as "not run")
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.shard }}
+          path: |
+            rows-${{ matrix.shard }}.jsonl
+            lib_sha.txt
+
+  report:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: rows-*
+          merge-multiple: true
+      - name: Summary (also in this log)
+        run: |
+          set -o pipefail
+          python3 -I benchmarks/RealDataModulesThingi/thingi_modules.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report
+          path: |
+            report.md
+            art/rows-*.jsonl

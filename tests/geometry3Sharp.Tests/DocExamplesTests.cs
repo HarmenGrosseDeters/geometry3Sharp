@@ -59,6 +59,12 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SheetQueryExample_FindsThreeLevelsUnderAnOverhang()
+        {
+            Assert.Equal(new[] { 0.75, 1.5, 2.25 }, SheetQueryExample.Run());
+        }
+
+        [Fact]
         public void QuadtreeQueriesExample_ReturnsInterpolatedHeight()
         {
             Assert.Equal(3.0, QuadtreeQueriesExample.Run(), 12);
