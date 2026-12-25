@@ -152,7 +152,7 @@ namespace g3
         }
 
         // a * b - c * d to about one rounding of the result (Dekker's product, no FMA: netstandard2.0)
-        static double DiffProd(double a, double b, double c, double d)
+        internal static double DiffProd(double a, double b, double c, double d)
         {
             double p = a * b, pe = ProdError(a, b, p);
             double q = c * d, qe = ProdError(c, d, q);
