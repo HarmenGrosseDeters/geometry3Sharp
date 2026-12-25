@@ -139,6 +139,8 @@ namespace g3
         }
 
         public static Interval1d operator *(Interval1d a, double f) {
+            if (f == 0 && a.a > a.b)
+                return Empty;       // not [0,0]: no value stays no value
             return (f >= 0) ? new Interval1d(a.a * f, a.b * f) : new Interval1d(a.b * f, a.a * f);
         }
 
