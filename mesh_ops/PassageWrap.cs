@@ -47,7 +47,7 @@ namespace gs
     /// Alpha wrap driven by a functional requirement, "this passage must stay open", instead of a raw alpha (opt-in). The caller gives test pins (polyline axis and radius) and optionally a triangle budget; Compute() chooses the
     /// coarsest alpha for which the wrap provably keeps the pins clear, wraps once, optionally simplifies, and measures the result.
     ///
-    /// The a priori bound (own derivation, docs/design/PASSAGE_WRAP.md has the proof and its preconditions). Let r be the distance
+    /// The a priori bound (own derivation, docs/internal/design/PASSAGE_WRAP.md has the proof and its preconditions). Let r be the distance
     /// from a pin's axis to the input, d the offset and a the alpha of the wrap, and suppose every vertex of the wrap is within d of
     /// the input and every facet between an inside and an outside cell, at the end of the carving, has a smallest empty ball
     /// of radius Phi(f) at most a (that is what the carving's termination says). For a point q of the axis and a facet f with
@@ -176,7 +176,7 @@ namespace gs
         /// The largest alpha for which a pin of radius pinRadius is kept clear at an input clearance r with offset alpha / offsetRatio
         /// (or 2 alpha / offsetRatio with pulled points): the root of (r - k a)^2 - a^2 = p^2 with k = 1 / offsetRatio (2 / offsetRatio),
         /// 0 if r &lt;= p (also for a negative pin radius, and for an infinite clearance, where the result used to be NaN).
-        /// Closed form on clearances in [2^-100, 2^100] with (r - p) / r at least 2^-20 and 1 - k^2 at least 2^-10 (the bits of the original code); outside it, nearer to the blocked limit or with k near 1 (#1777),
+        /// Closed form on clearances in [2^-100, 2^100] with (r - p) / r at least 2^-20 and 1 - k^2 at least 2^-10 (the bits of the original code); outside it, nearer to the blocked limit or with k near 1,
         /// computed in scaled rationalized form a = r (1 - u^2) / (k + sqrt(k^2 + (1 - k^2)(1 - u^2))) with u = p / r
         /// and 1 - u = (r - p) / r to avoid overflow/underflow of r^2, p^2 and cancellation near p = r.
         /// </summary>

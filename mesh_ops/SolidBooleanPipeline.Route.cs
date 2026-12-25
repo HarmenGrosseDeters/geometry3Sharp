@@ -28,7 +28,7 @@ namespace gs
         }
 
         // the run with its steps (sheet route, Grid step, fallback); the result is checked by Compute (Verification)
-        bool computeRoute(Stopwatch total)
+        bool computeRouteAsRead(Stopwatch total)
         {
             conflictRun = false;
             conflictLeft = false;
@@ -575,7 +575,7 @@ namespace gs
 
         /// <summary>
         /// the number of binades of the Grid step's cell above the rounding unit of the largest absolute input coordinate
-        /// (docs/design/PIPELINE_GRID_STEP.md derives it)
+        /// (docs/internal/design/PIPELINE_GRID_STEP.md derives it)
         /// </summary>
         internal const int GridBinades = 12;
 

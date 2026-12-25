@@ -10,7 +10,7 @@ using g3.CoreMathPort;
 namespace gs
 {
     /// <summary>
-    /// Tetrahedral mesh of any input (docs/design/TET_MESHING.md, stage 1): the alpha wrap (MeshAlphaWrap), whose inside
+    /// Tetrahedral mesh of any input (docs/algorithms/TET_MESHING.md, stage 1): the alpha wrap (MeshAlphaWrap), whose inside
     /// cells are already a valid tet mesh of the wrap surface, refined inside by Delaunay refinement (Shewchuk, "Tetrahedral mesh
     /// generation by Delaunay refinement", SoCG 1998; Cheng, Dey, Shewchuk, "Delaunay Mesh Generation", 2012): a bad inside tet
     /// (radius-edge ratio above MaxRadiusEdgeRatio, or circumradius above MaxCircumradius) gets its circumcentre.
@@ -34,12 +34,12 @@ namespace gs
     /// The refinement has a work bound (MaxTrialInsertionsPerWrapVertex): below a radius-edge bound of 2 termination is not proven, and near 1 it does
     /// not end in practice; the run then stops with status PointLimitReached and Targets says what was reached (TET_MESHING.md).
     ///
-    /// Enclosed cavities (#2081): the wrap sees the outer surface only, so a hollow solid (a closed inward shell inside an outward one) would be
+    /// Enclosed cavities: the wrap sees the outer surface only, so a hollow solid (a closed inward shell inside an outward one) would be
     /// filled; such an input is refused with TetStatus.CavityInput (Error names the components) unless FillEnclosedCavities is true. Meshing the
-    /// cavity as a hole is a roadmap item (docs/roadmap/alpha-wrap-and-repair.md).
+    /// cavity as a hole is a roadmap item (docs/internal/roadmap/alpha-wrap-and-repair.md).
     ///
     /// Success says that the tets are valid and, by default, that their volume is within 5 % of the input's and its through holes and parts are there: Fidelity gives the volume drift and the distances of a result, and
-    /// MaxVolumeError, MaxRelativeDistance and RequireSameTopology set limits (#2964).
+    /// MaxVolumeError, MaxRelativeDistance and RequireSameTopology set limits.
     ///
     /// Deterministic (bit-identical across MaxThreads); relative parameters only, so scaling the input by 2^k gives the scaled result bit for bit.
     /// </summary>
@@ -47,14 +47,14 @@ namespace gs
     {
         public DMesh3 Mesh;
         /// <summary> the wrap's parameters (MeshAlphaWrap.RelativeAlpha / RelativeOffset: the bounding box diagonal over alpha / offset).
-        /// The default alpha is diagonal / 40, finer than the wrap's own default of / 20 (docs/design/TET_MESHING.md; 500-mesh
+        /// The default alpha is diagonal / 40, finer than the wrap's own default of / 20 (docs/algorithms/TET_MESHING.md; 500-mesh
         /// Thingi10K sample: every tet >= 10 degrees on 494 instead of 461 meshes, the input-to-boundary distance 0.77x, 1.3x the time, 1.7x the
         /// tets). Larger values follow the input more closely at more tets. </summary>
         public double RelativeAlpha = 40, RelativeOffset = 600;
         /// <summary> the wrap does not enter a space through a gap of the input narrower than its ball (MeshAlphaWrap.GuardNarrowPassages; default true, false: the wraps of before) </summary>
         public bool WrapGuardNarrowPassages = true;
         /// <summary>
-        /// Surface fidelity target, absolute, in the input's units (docs/design/TET_MESHING.md); 0, a negative value, NaN or infinity = off
+        /// Surface fidelity target, absolute, in the input's units (docs/algorithms/TET_MESHING.md); 0, a negative value, NaN or infinity = off
         /// (the default: the uniform alpha, the output as before bit for bit). With a value above 0 the wrap is refined only where the input is farther
         /// than this from the wrap's boundary: the wrap at RelativeAlpha measures the distance of area-weighted input samples to its boundary
         /// (concave detail and thin gaps are bridged there, and that is where the distance is), and the next wrap uses a local alpha
@@ -73,7 +73,7 @@ namespace gs
         /// </summary>
         public int LocalAlphaPasses = 1;
         /// <summary>
-        /// Sharp creases in the boundary (docs/design/TET_MESHING.md, P4(b), S1-F); 0, a negative value, NaN or infinity = off (the default: the
+        /// Sharp creases in the boundary (docs/algorithms/TET_MESHING.md, P4(b), S1-F); 0, a negative value, NaN or infinity = off (the default: the
         /// boundary is the alpha wrap's rounded surface, S1-R, the output as before bit for bit). With a value above 0 (30 is suggested) the wrap's
         /// surface gets the sharp-feature pass (vertices onto the offset surface's planes and creases, edges split and flipped along input edges whose
         /// faces turn by more than this many degrees), is made Delaunay conforming (surface edge flips, then Steiner points on missing edges and
@@ -83,20 +83,20 @@ namespace gs
         /// _edges (before the recovery). An input without creases above the angle gives the S1-R output. Targets says whether a crease below about 20 degrees
         /// kept every tet above the minimum dihedral angle (it cannot: tets at a crease are bounded by its angle).
         /// With the option the run uses a copy of Mesh in a canonical numbering (vertices by coordinates, triangles by ids), so the result depends only on the
-        /// geometry of Mesh, not on its vertex and triangle ids (the wrap and the recovery are chaotic in that order, #2442); Mesh itself is not changed.
+        /// geometry of Mesh, not on its vertex and triangle ids (the wrap and the recovery are chaotic in that order); Mesh itself is not changed.
         /// </summary>
         public double CreaseAngleDegrees = 0;
         /// <summary> (tests) the Steiner points the crease recovery may insert; negative = the default budget </summary>
         internal int CreaseSteinerLimit = -1;
         /// <summary>
-        /// radius-edge bound rho (> 2 for the termination argument without the floor). Not checked (#1786): NaN, 0 or a negative value
+        /// radius-edge bound rho (> 2 for the termination argument without the floor). Not checked: NaN, 0 or a negative value
         /// marks every tet bad, so the refinement runs until the work bound (PointLimitReached; with a size bound until MaxSteinerPoints)
         /// </summary>
         public double MaxRadiusEdgeRatio = 2;
         /// <summary> size bound: tets whose circumradius is larger than this are refined; 0, a negative value, NaN or +infinity = none (the mesh is graded by the surface) </summary>
         public double MaxCircumradius = 0;
         /// <summary>
-        /// size control, interior only (docs/design/TET_MESHING.md): a uniform target edge length h (absolute, in the input's units);
+        /// size control, interior only (docs/algorithms/TET_MESHING.md): a uniform target edge length h (absolute, in the input's units);
         /// 0, a negative value, NaN or infinity = off. A tet is refined while its circumradius exceeds 0.75 h (h at the
         /// tet's centroid), so the mean edge is about h and the mesh has about volume / (0.12 h^3) tets. Combines with SizeFunction and GradingFactor (the smallest size at a point wins).
         /// The boundary keeps the wrap's spacing (RelativeAlpha): tets at the fixed surface are not refined below its triangles
@@ -116,7 +116,7 @@ namespace gs
         /// </summary>
         public double GradingFactor = 0;
         /// <summary>
-        /// size control, automatic (docs/design/TET_MESHING.md, Persson 2006): targets edge length CurvatureSizingFactor / k_max(v)
+        /// size control, automatic (docs/algorithms/TET_MESHING.md, Persson 2006): targets edge length CurvatureSizingFactor / k_max(v)
         /// at each valid vertex v of the wrap's surface (k_max = max(|K1|, |K2|) from MeshPrincipalCurvature with 1 smoothing round),
         /// graded into the interior by a 3D Lipschitz field with slope GradingFactor (or 0.5 when GradingFactor &lt;= 0, NaN or infinite),
         /// and clamped below by MinSizeFactor * UsedAlpha. Note that setting GradingFactor also enables surface-distance grading
@@ -127,7 +127,7 @@ namespace gs
         internal const int CurvatureSmoothingRounds = 1;
         internal const double DefaultCurvatureGrading = 0.5;
         /// <summary>
-        /// size control, opt-in (docs/design/TET_MESHING.md): target tetrahedral element count (0 or negative = off, default 0).
+        /// size control, opt-in (docs/algorithms/TET_MESHING.md): target tetrahedral element count (0 or negative = off, default 0).
         /// Estimates the uniform target edge length h from the empirical volume relation N = 1.43 * V / (0.12 * h^3) (17.12, fitted on
         /// box, sphere, cylinder and standard torus) and adjusts the wrap's effective RelativeAlpha into [min(2, maxRA), maxRA] where
         /// maxRA = min(200, RelativeOffset / 4) so h sits near 0.5 * alpha without mutating caller options. Acts as a global scale s of
@@ -274,20 +274,20 @@ namespace gs
         /// where the improvement does not converge and leaves more tets below SliverDihedralDegrees there; the measured effect of 5 and the other levels is in benchmarks/TetMeshBenchmark/README.md, "Work cap".
         /// </summary>
         public double MaxImproveVisitsPerVertex = 0;
-        /// <summary> (diagnosis, docs/design/TET_MESHING.md) after stage 2, classify the tets left below the target: "diag_*" counts and DiagnosticLines </summary>
+        /// <summary> (diagnosis, docs/algorithms/TET_MESHING.md) after stage 2, classify the tets left below the target: "diag_*" counts and DiagnosticLines </summary>
         internal bool DiagnoseImprovement = false;
         internal List<string> DiagnosticLines;
         /// <summary>
         /// stage 2: boundary vertices may move by at most this many offsets from their place on the wrap (each move checked exactly:
         /// no input triangle in the swept region, no boundary self-intersection, all tets positive); 0 = the boundary is fixed.
         /// The result's boundary then lies within this band around the wrap surface, and strictly around the input. A band around the surface after peeling:
-        /// where PeelBoundarySlivers moved it inwards, single points can be further from the wrap by the height of the peeled slivers (measured: 29 mm for a band of 19 mm, #3204).
+        /// where PeelBoundarySlivers moved it inwards, single points can be further from the wrap by the height of the peeled slivers (measured: 29 mm for a band of 19 mm).
         /// </summary>
         public double BoundarySlideFactor = 0.5;
         /// <summary> stage 2: boundary moves only in the tangent plane of the vertex's boundary fan (measured: 39 of 40 instead of 40 of 40 on the subset) </summary>
         public bool BoundaryMovesTangentOnly = false;
         /// <summary>
-        /// the floor in units of the wrap's vertex separation min(Offset, Alpha - Offset). Not checked (#1786): NaN, 0 or a negative value
+        /// the floor in units of the wrap's vertex separation min(Offset, Alpha - Offset). Not checked: NaN, 0 or a negative value
         /// turns the floor off (the termination argument below a radius-edge bound of 2 needs it; the work bound still holds), +infinity
         /// refuses every insertion (Success without refinement)
         /// </summary>
@@ -295,7 +295,7 @@ namespace gs
         /// <summary> stop (status PointLimitReached, result still valid) after this many inserted points </summary>
         public int MaxSteinerPoints = 2000000;
         /// <summary>
-        /// work bound of the refinement (docs/design/TET_MESHING.md): stop (status PointLimitReached, result still valid, the
+        /// work bound of the refinement (docs/algorithms/TET_MESHING.md): stop (status PointLimitReached, result still valid, the
         /// count "work_limit_reached" = 1) after this many trial insertions (the count "trial_insertions", the refinement's unit of work,
         /// kept points and undone ones) per vertex of the wrap, plus 2000. Delaunay refinement is proven to end only for a radius-edge
         /// bound above 2; below about 1.3 it can cascade without end (measured: 370 to 1400 trial insertions per wrap vertex within 25 s and rising,
@@ -319,7 +319,7 @@ namespace gs
             PointLimitReached = 2,
             Cancelled = 3,
             /// <summary>
-            /// the input has an enclosed cavity (#2081): a closed shell nested inside another with the opposite orientation (a hollow solid). The
+            /// the input has an enclosed cavity: a closed shell nested inside another with the opposite orientation (a hollow solid). The
             /// wrap would fill it (one boundary shell around the outer one), so it is refused unless FillEnclosedCavities is true; Error names the
             /// components, Result is null (the wrap does not run: Wrap is null, WrapStatus says nothing). Checked before the wrap on a finite
             /// input (non-finite coordinates stay the wrap's InvalidInput), so it takes precedence over the wrap's other refusals (eg an input
@@ -337,7 +337,7 @@ namespace gs
         }
 
         /// <summary>
-        /// the largest volume error of a Success as a fraction of the input's volume (default 0.05 = 5 %, owner 2026-12-22, #2964); 0, a negative value, NaN or infinity = no limit
+        /// the largest volume error of a Success as a fraction of the input's volume (default 0.05 = 5 %, owner 2026-12-22); 0, a negative value, NaN or infinity = no limit
         /// (with RequireSameTopology = false too: the first try as it is, and Success then says nothing about the input). The tets fill the alpha wrap, which fills everything narrower than alpha and adds an offset on
         /// every side: at the default alpha most CAD parts are above 5 %. Above the limit Compute() tries again with a finer wrap (FidelityRetries) and, if no
         /// try is below it, returns false with InputNotFollowed and the try with the smallest error in Result. The error is TetMeshFidelity.VolumeError.
@@ -366,7 +366,7 @@ namespace gs
         public string Error;
         /// <summary>
         /// an input with an enclosed cavity (a closed inward shell inside an outward one, MeshPostRepairCleanup's nesting test) is refused with
-        /// CavityInput by default (#2081): the alpha wrap sees only the outer surface, so the tets would fill the cavity. true: it is meshed as
+        /// CavityInput by default: the alpha wrap sees only the outer surface, so the tets would fill the cavity. true: it is meshed as
         /// before, the cavity filled (the result is the solid of the outer shell)
         /// </summary>
         public bool FillEnclosedCavities = false;
@@ -385,7 +385,7 @@ namespace gs
         /// </summary>
         public TetTargetReport Targets;
         /// <summary>
-        /// how far Result is from the input (#2964): volume drift and vertex distances, see TetMeshFidelity. Success does not bound it.
+        /// how far Result is from the input: volume drift and vertex distances, see TetMeshFidelity. Success does not bound it.
         /// null if Compute() gave no Result.
         /// </summary>
         public TetMeshFidelity Fidelity { get; private set; }

@@ -64,6 +64,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3.0, QuadtreeQueriesExample.Run(), 12);
         }
 
+        [Fact]
+        public void TerrainContoursAndProfileExample_ExtractsContoursAndProfile()
+        {
+            TerrainContours contours;
+            TerrainProfile profile;
+            TerrainContoursAndProfileExample.Run(out contours, out profile);
+            Assert.Equal(TerrainContoursStatus.Ok, contours.Status);
+            Assert.True(contours.Lines.Count >= 4);
+            Assert.All(contours.Lines, l => Assert.All(l.Points, p => Assert.Equal(l.Level, p.z)));
+            Assert.Equal(TerrainProfileStatus.Ok, profile.Status);
+            Assert.Equal(16.0, profile.TotalLength, 12);
+            Assert.NotEmpty(profile.Samples);
+            Assert.Single(profile.Gaps); // single interior hole along y = 8
+        }
+
         static string FindDocsDir()
         {
             for (DirectoryInfo dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent) {
@@ -1555,6 +1570,26 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void LasReaderExample_ReadsCloudAndFeedsClothSimulationFilter()
+        {
+            LasPointCloud fullCloud, groundOnlyCloud;
+            ClothSimulationFilter csf = LasReaderExample.ReadAndFilterGround(out fullCloud, out groundOnlyCloud);
+            Assert.NotNull(fullCloud);
+            Assert.NotNull(groundOnlyCloud);
+            Assert.Equal(130, fullCloud.Count);
+            Assert.Equal(121, groundOnlyCloud.Count);
+            Assert.Equal(130UL, groundOnlyCloud.TotalPointCount);
+            Assert.Equal(new Version(1, 4), fullCloud.Version);
+            Assert.Equal(6, fullCloud.PointFormat);
+            Assert.Contains("UTM zone 32N", fullCloud.CrsWkt);
+            Assert.NotNull(csf.IsGround);
+            for (int i = 0; i < 121; ++i)
+                Assert.True(csf.IsGround[i]);
+            for (int i = 121; i < csf.IsGround.Length; ++i)
+                Assert.False(csf.IsGround[i]);
+        }
+
+        [Fact]
         public void RemeshedUVTransferExample_UVsSurviveRemeshAndDecimation()
         {
             DMesh3 src = ScenarioInputs.HeightGridMesh(40, 2.0, (x, y) => 0.15 * Math.Sin(3 * x) * Math.Cos(2 * y));
@@ -2145,6 +2180,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Bevel.Mesh, true));
             Assert.Equal(0.75, r.Bevel.MaxHeight, 12);
             Assert.True(Volume(r.Bevel.Mesh) > 0 && Volume(r.Bevel.Mesh) < Volume(r.FullRoof.Mesh));
+        }
+
+        [Fact]
+        public void TerrainScatteredTINExample_BuildsGuaranteedErrorTin()
+        {
+            var tin = TerrainScatteredTINExample.Run();
+            Assert.Equal(TerrainScatteredTINStatus.Ok, tin.Status);
+            Assert.True(tin.MaxErrorMet);
+            Assert.True(tin.RawMaxErrorMet);
+            Assert.True(tin.AchievedError <= 0.2 + 1e-12);
+            Assert.NotNull(tin.Result);
+            Assert.True(tin.Result.TriangleCount > 0);
+            Assert.True(tin.Result.CheckValidity(false, FailMode.ReturnOnly));
         }
     }
 }

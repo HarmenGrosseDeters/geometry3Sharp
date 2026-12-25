@@ -209,7 +209,7 @@ namespace gs
         /// their ends); false with a reason if the sides of the toes do not agree
         /// </summary>
         public bool BuildDomain(List<List<Vector3d>> toes, List<bool> closed, List<SlopeToe.Sides> sides, AxisAlignedBox2d box,
-                                out string why, out Index2i where)
+                                out string why, out Index2i where, double tolerance = 0)
         {
             why = ""; where = new Index2i(-1, -1);
             var pts = new List<Vector2d>();
@@ -248,7 +248,7 @@ namespace gs
             // the limit is the segment between the ends
             var mouth = new bool[toes.Count];
             for (int t = 0; t < toes.Count; ++t) {
-                if (closed[t] || ends_face_each_other(toes, closed, t, domainSign[t], S) == false) continue;
+                if (closed[t] || ends_face_each_other(toes, closed, t, domainSign[t], S, tolerance) == false) continue;
                 int a = toeIndex[t] + toes[t].Count - 1, b = toeIndex[t];
                 cdt.InsertConstraint(a, b);
                 segOf[key(a, b)] = barToe.Count;
@@ -429,7 +429,7 @@ namespace gs
 
         // the normals at both ends of open toe t point along the segment between the ends, towards the other end (to within
         // 1e-9 of the size, so that a turned or shifted U counts as the U it is), and no toe crosses that segment
-        bool ends_face_each_other(List<List<Vector3d>> toes, List<bool> closed, int t, int sign, double S)
+        bool ends_face_each_other(List<List<Vector3d>> toes, List<bool> closed, int t, int sign, double S, double tolerance)
         {
             var p = toes[t];
             int n = p.Count;
@@ -442,7 +442,11 @@ namespace gs
             Vector2d u0 = (p[1].xy - a).Normalized, u1 = (b - p[n - 2].xy).Normalized;
             // (the normals are perpendicular to the end segments, so they run along d where the segments are perpendicular to it; with each normal towards the other end, both end segments then lie on the
             // slope side of the segment between the ends)
-            if (Math.Abs(d.Dot(u0)) > eps || Math.Abs(d.Dot(u1)) > eps) return false;
+            double past0 = d.Dot(u0), past1 = d.Dot(u1);      // how far each limit passes outside the other end (negative: it meets the toe)
+            // (coordinates rounded to millimetres miss by more than eps. Limits that both pass, or both meet the toe, bound the slope by
+            // themselves. Any other pair, also one with a limit exactly through the other end, does not, so a miss up to the tolerance is taken as level)
+            if (Math.Min(past0, past1) <= eps && Math.Max(past0, past1) >= -eps) eps = Math.Max(eps, tolerance);
+            if (Math.Abs(past0) > eps || Math.Abs(past1) > eps) return false;
             Vector2d n0 = sign > 0 ? new Vector2d(-u0.y, u0.x) : new Vector2d(u0.y, -u0.x);
             Vector2d n1 = sign > 0 ? new Vector2d(-u1.y, u1.x) : new Vector2d(u1.y, -u1.x);
             if (!(d.Dot(n0) > 0 && d.Dot(n1) < 0)) return false;
@@ -641,7 +645,7 @@ namespace gs
         }
 
         /// <summary>
-        /// A convex polygon piece (a ramp's road part, docs/design/TERRAIN_RAMPS.md): F = max(the road plane, the walls'
+        /// A convex polygon piece (a ramp's road part, docs/internal/design/TERRAIN_RAMPS.md): F = max(the road plane, the walls'
         /// strip planes, the corner fans), which is the road plane on the polygon and its slope cone outside. The faces
         /// where F is lower than their label get its planes, as InsertPiece does; the road plane is owned by roadOwner,
         /// the wall planes by wallOwner. zmin, slb: F &gt;= zmin + slb * distance to the polygon (its box bounds the
@@ -1899,7 +1903,7 @@ namespace gs
 
         /// <summary>
         /// FlipNeedles; refusedForBound counts the flips refused because their deviation bound exceeds maxDeviation, and
-        /// largestRefusedBound is the largest of those bounds (0 if none; #1539)
+        /// largestRefusedBound is the largest of those bounds (0 if none)
         /// </summary>
         internal static int FlipNeedles(DMesh3 mesh, double minAltitude, double maxDeviation, out int refusedForBound, out double largestRefusedBound)
         {

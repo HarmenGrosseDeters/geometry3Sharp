@@ -1,11 +1,11 @@
 # GeodesicOracleBenchmark
 
 Width, time and window count of `ExactMeshGeodesicDistance` (modes `reach` and `sweep`; the mode `poly` is at the end), the certified enclosure [Lower, Upper] of the polyhedral
-geodesic distance (internal; design: [GEODESICS.md](../../docs/design/GEODESICS.md) sections 6b and 6c, issue #1058).
+geodesic distance (internal; design: [GEODESICS_PROOFS.md](../../docs/internal/design/GEODESICS_PROOFS.md) A.5 and A.6, issue #1058).
 No mesh files: procedural grids with the alternating diagonals of the tests.
 
 ```
-dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- reach    # the reach meshes of GEODESICS.md 6b
+dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- reach    # the reach meshes
 dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- sweep    # domes and saddles over a curvature sweep
 dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- poly 101,201,317   # the public PolyhedralGeodesicDistance, no oracle
 dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- agree 81,101     # the saddle against the oracle (the Nightly test's check)
@@ -31,7 +31,7 @@ windows only when at most one has a nonempty inner interval):
 | aligned ridge 41 x 41 | 1681 | 13.89, 286137, 3.8e-2 | 5.65, 97650, 1.9e-8 |
 
 The sweep (domes -k (x^2 + y^2) and saddles k (x^2 - y^2) over [-1, 1]^2, 11, 21 and 41 vertices a side, centre, edge
-and corner sources) is summarised per surface class in GEODESICS.md 6c: before, 0.5-8.2% on flat and nearly flat input
+and corner sources) is summarised per surface class here: before, 0.5-8.2% on flat and nearly flat input
 (k <= 1e-5) and 1.9e-8 on curved input; after, at most 1.9e-8 on all of them, with 2-7 times fewer windows on the flat
 and nearly flat ones and the same windows on the curved ones. Before, the dome with k = 1e-5 (41 x 41, centre and edge
 sources) ran 23-35 s into the window limit; after, 0.2-0.4 s.
@@ -58,7 +58,7 @@ and saddle meshes (unchanged on flat meshes):
 
 ## PolyhedralGeodesicDistance (mode `poly`)
 
-The public plain-double class of GEODESICS.md 6e (A.7): one `Compute` from the centre vertex (the ridges: the vertex 3 columns
+The public plain-double class of [GEODESICS.md](../../docs/algorithms/GEODESICS.md) (GEODESICS_PROOFS.md A.7): one `Compute` from the centre vertex (the ridges: the vertex 3 columns
 from the left edge of the middle row), time, windows, bytes allocated and the peak working set of the process, no oracle. Families:
 `terrain` (the test terrain), `plane`, `ridge4` (the exactly flat slope-4 ridge), `ridge75`, `saddle` (0.3 (x^2 - y^2)). Grids of
 101, 201 and 317 vertices a side; the rows are single runs of 2026-11-19 (.NET 10, a 4-core cloud container, one process alone on
@@ -88,7 +88,7 @@ dominance test that recursed to depth 6 into every piece). After: the log is gon
 | ridge75 317 x 317 | 100489 | Ok | 592678 (5.9) | 24.10, 5515, 963 | 5.73, 228, 568 | yes |
 | saddle 317 x 317 | 100489 | WindowLimit | 6431297 (64.0) | 37.55, 579, 963 | 41.56, 579, 656 | yes |
 
-**Exact trim (issue #1186).** The dominance test of the pruning now finds the dominated part of an overlap exactly (GEODESICS.md A.7 note 11) instead of
+**Exact trim (issue #1186).** The dominance test of the pruning now finds the dominated part of an overlap exactly (GEODESICS_PROOFS.md A.7 note 11) instead of
 bisecting to depth 6. Same machine, one process alone, default budget except the 141 row (`G3_MAXW=60000000`, so that it finishes). Before: master at
 `1c52b293`; after: this change. Distances differ by at most 8.9e-16 absolute (4.3e-16 relative) over 39 runs, and the plane rows are digest-equal.
 
@@ -118,7 +118,7 @@ The saddle ends in `WindowLimit` at the default of 64 windows per vertex at all 
 (A.7, no ICH or VTP pruning). The `WindowLimit` run at 317 x 317 takes 41 s before it gives up; the check of the prune costs it about
 10 % (37.6 s to 41.6 s).
 
-**Exact paths (`TracePath`, GEODESICS.md A.8).** `dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- path 101,201,317` (`G3_MAXW` for the budget): one Compute from the centre, then
+**Exact paths (`TracePath`, GEODESICS_PROOFS.md A.8).** `dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- path 101,201,317` (`G3_MAXW` for the budget): one Compute from the centre, then
 `TracePath` to about 2000 vertices spread over the mesh. The record that makes it possible costs 32 bytes per vertex during Compute and two stores per improvement of a vertex:
 Compute at 317 x 317, three runs each, before / after: plane 6.37, 6.48, 6.51 s / 6.42, 6.61, 6.44 s (digest equal), terrain 2.82, 2.84, 2.95 s / 2.79, 3.04, 2.99 s (digest equal),
 saddle (default budget, WindowLimit) 14.2 s / 13.8 s; peak working set plane 261 to 262 MB / 264 to 265 MB, terrain 289 MB / 292 MB, saddle 631 MB / 634 MB (32 bytes x 100489 vertices = 3 MB).
@@ -136,7 +136,7 @@ saddle (default budget, WindowLimit) 14.2 s / 13.8 s; peak working set plane 261
 
 A trace costs 10 to 60 microseconds, a thousandth of the Compute. The deviation grows with the number of triangles crossed (plane: about 1e-17 per crossing).
 
-**Fast angle-sum vertex classification (`PGD-1`) and precomputed side frames (2026-11-26, GEODESICS.md A.9).** Command:
+**Fast angle-sum vertex classification (`PGD-1`) and precomputed side frames (2026-11-26, GEODESICS_PROOFS.md A.9).** Command:
 
 ```
 DOTNET_TieredPGO=0 dotnet run -c Release --no-build --project benchmarks/GeodesicOracleBenchmark -- poly 101,201,317

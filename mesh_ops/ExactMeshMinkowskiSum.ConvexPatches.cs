@@ -11,7 +11,7 @@ namespace g3
     {
         /// <summary>
         /// Join neighbouring coplanar patches of the general operand to larger convex pieces before their hulls are built
-        /// (docs/design/EXACT_MINKOWSKI_SUM.md, "Joined convex patches"). Fewer and larger hulls, the same solid. For tests and
+        /// (docs/internal/design/EXACT_MINKOWSKI_SUM.md, "Joined convex patches"). Fewer and larger hulls, the same solid. For tests and
         /// measurements.
         /// </summary>
         internal bool JoinConvexPatches = true;
@@ -27,6 +27,7 @@ namespace g3
             if (JoinConvexPatches == false || SafeRounding == false) return ok;
             var sw = Stopwatch.StartNew();
             var other = new ExactMeshMinkowskiSum(MeshA, MeshB) {
+                ReadOneSide = false,       // (they are read already)
                 JoinConvexPatches = false, TreeGroupSize = Math.Max(TreeGroupSize, SinglePatchGroupSize), SafeRounding = SafeRounding, StrictRounding = StrictRounding,
                 RoundingMaxDisplacement = RoundingMaxDisplacement, UnionMode = UnionMode, SingleArrangementPatchLimit = SingleArrangementPatchLimit,
                 MaxConvexPointPairs = MaxConvexPointPairs, MaxPatchHulls = MaxPatchHulls, MaxArrangementPieces = MaxArrangementPieces, Cancellation = Cancellation

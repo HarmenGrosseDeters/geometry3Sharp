@@ -22,7 +22,7 @@ namespace g3 {
 	/// <see cref="MeshConstraintUtil"/> (FixAllBoundaryEdges, PreserveBoundaryLoops, PreserveBoundaryAndFeatures)
 	/// or SetExternalConstraints(). **Without kept features and boundaries thin parts are eaten away from their edges**: ten Thingi10K models with
 	/// walls thinner than the target edge length lost 28 to 98 % of their volume in 7 passes, also with a projection target, three of them without
-	/// any defect in the result (#3454). Use PreserveBoundaryAndFeatures(remesher, 30), which kept 93 % or more, and check with
+	/// any defect in the result. Use PreserveBoundaryAndFeatures(remesher, 30), which kept 93 % or more, and check with
 	/// <see cref="gs.RemeshLoss"/>. PreventNormalFlips is off by default. The default (buffered) parallel smoothing
 	/// gives the same result as the serial one; only EnableSmoothInPlace with parallel smoothing depends on the
 	/// thread timing.
@@ -31,7 +31,7 @@ namespace g3 {
 	/// driver), <see cref="RegionRemesher"/> to remesh only part of a mesh, and <see cref="Reducer"/> for
 	/// simplification to a triangle count or error (Remesher only targets edge lengths).
 	///
-	/// Supported input range (docs/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^200]. Measured (sphere):
+	/// Supported input range (docs/internal/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^200]. Measured (sphere):
 	/// works from 2^-250 to 2^500, the mesh turns invalid at 2^700.
 	/// </summary>
 	public partial class Remesher : MeshRefinerBase
@@ -46,7 +46,7 @@ namespace g3 {
 		public bool EnableSplits = true;
 		/// <summary>
 		/// Each pass does all splits, then all collapses, then all flips, each over all edges, as Botsch and Kobbelt's remeshing does, and a
-		/// collapse that would leave an edge longer than MaxEdgeLength is refused. The default since #2229 (before: false). False: one walk over the
+		/// collapse that would leave an edge longer than MaxEdgeLength is refused. True by default. False: one walk over the
 		/// edges that does the first of collapse, flip and split that applies to each, without that limit. A collapse to a long edge cuts across
 		/// thin walls and bends, and is split again later: with separate sweeps the result has fewer self-intersections, lies closer to the input
 		/// and has fewer edges that are too short after the same number of passes, and needs fewer passes.
@@ -56,7 +56,7 @@ namespace g3 {
 		/// </summary>
 		public bool SeparateSweeps = true;
 		/// <summary>
-		/// Stay closer to the surface, so that narrow gaps stay open and thin walls keep their thickness (#2229). The default since 2026-12-23 (before: false; owner decision). Smoothing (with
+		/// Stay closer to the surface, so that narrow gaps stay open and thin walls keep their thickness. On by default. Smoothing (with
 		/// SmoothType, not with a CustomSmoothF) moves a vertex only within its tangent plane; a collapse goes to one of the two vertices instead of
 		/// the middle of the edge, and is refused if it would turn a triangle by more than 20 degrees; a flip is refused if a new triangle turns by more than 30 degrees from both old ones. A vertex
 		/// on a knife edge, where two sides meet at less than about 26 degrees (the rim of a flat lens), is not smoothed and does not collapse onto a vertex beside it; one on a crease (two of its edges bend by more than 45 degrees the same way) moves only along it. Needs about an eighth more triangles, as
@@ -70,7 +70,7 @@ namespace g3 {
         /// Reject collapses and flips that would flip a triangle normal (see EdgeFlipTolerance), and collapses and
         /// valence flips that turn a triangle more than 70 degrees away from the triangles around the edge (see
         /// MinTriangleQuality, which includes both). Also refuses a collapse that leaves a flat triangle, and a smoothing or
-        /// projection move that turns a triangle inside out (issue #1578). Default false
+        /// projection move that turns a triangle inside out. Default false
         /// </summary>
         /// <remarks>
         /// A flat triangle (quality below 1e-6) has a normal that is rounding noise: it passes a test of a triangle against itself. A
@@ -90,7 +90,7 @@ namespace g3 {
         /// triangles" threshold of MeshRobustRepair.NotCleanReason). An edge flip that would make a triangle below the floor
         /// and smaller than the smaller triangle of the pair it replaces is refused, and so is a collapse (with PreventNormalFlips or
         /// MinTriangleQuality) by the same rule as Reducer.MinCollapseTriangleAreaRelative. A quality ratio is scale free and does not see a
-        /// small well-shaped triangle in a cluster of nearly coincident vertices; the area does (#2229).
+        /// small well-shaped triangle in a cluster of nearly coincident vertices; the area does.
         /// </summary>
         public double MinTriangleAreaRelative = 0;
 
@@ -100,7 +100,7 @@ namespace g3 {
 		public double MaxEdgeLength = 0.1f;
 
         /// <summary>
-        /// Quality safeguards, default 0.2 (DefaultMinTriangleQuality, since #2664; 0 = off, the 1.0.324 behaviour, which left
+        /// Quality safeguards, default 0.2 (DefaultMinTriangleQuality; 0 = off, the 1.0.324 behaviour, which left
         /// degenerate triangles in 75 % of 200 Thingi10K results; `g3cli remesh` always used 0.2, chosen with the
         /// fidelity measures of benchmarks/RemeshQualityBenchmark). If &gt; 0 (eg 0.2), with quality
         /// 4*sqrt(3)*area / sum of squared edge lengths (1 equilateral, 0 degenerate):
@@ -126,7 +126,7 @@ namespace g3 {
         ///    (each weighted with the cosine to its old normal, 0 if it faces against it), and farther from them than
         ///    before. The flip test compares a triangle with
         ///    its own old normal only, and thin triangles stand tilted to a curved surface, so their turns added up
-        ///    until triangles faced into a smooth sphere (issue #1441). A triangle that does not turn (a collapse
+        ///    until triangles faced into a smooth sphere. A triangle that does not turn (a collapse
         ///    along a crease) is not rejected;
         ///  - a collapse that would create a flat triangle (eg two vertices of a straight feature curve joined over
         ///    a third one on it) is rejected. Other collapses are not restricted: blocking poor but not flat results
@@ -135,10 +135,10 @@ namespace g3 {
         /// collapse or flip bound the turn of each changed triangle against the triangles around the edge (70 degrees
         /// from their summed normals, 90 from its own old normal), not the angle between two neighbours, so a collapse
         /// can still fold two adjacent triangles (normals more than 90 degrees apart), and a later projection can push
-        /// the fold through: self-intersections can occur even on smooth, well-resolved inputs (a clean torus,
-        /// issue #790). The smoothing and projection moves compare a triangle with its own normal before the move
+        /// the fold through: self-intersections can occur even on smooth, well-resolved inputs (a clean torus).
+        /// The smoothing and projection moves compare a triangle with its own normal before the move
         /// (a turn of up to 90 degrees passes). On jittered spheres no triangle was left facing inward after a pass in
-        /// 501 of 503 inputs (issue #1441; before: 51), which is a measurement, not a guarantee. This option makes no
+        /// 501 of 503 inputs, which is a measurement, not a guarantee. This option makes no
         /// promise of an intersection-free result; PreventSelfIntersections does. Together, on 20 Thingi10K meshes remeshed with
         /// creases kept, 28% of the poor (q &lt; 0.1) and 13% of the flat (q &lt; 1e-3) triangles and 16% of the
         /// self-intersecting pairs remain (benchmarks/RemeshQualityBenchmark). RemesherPro queues the edges of a
@@ -148,7 +148,7 @@ namespace g3 {
         /// </summary>
         public double MinTriangleQuality = DefaultMinTriangleQuality;
 
-        /// <summary> The default of MinTriangleQuality (owner 2026-12-12, issue #2664: with 0, 75 % of 200 Thingi10K results had degenerate triangles, with 0.2 none; about 1.6x the time). Upstream 1.0.324 had 0. </summary>
+        /// <summary> The default of MinTriangleQuality (with 0, 75 % of 200 Thingi10K results had degenerate triangles, with 0.2 none; about 1.6x the time). Upstream 1.0.324 had 0. </summary>
         public const double DefaultMinTriangleQuality = 0.2;
 
         /// <summary>
@@ -166,7 +166,7 @@ namespace g3 {
         /// RemesherPro.FastestRemesh a rolled-back last iteration leaves the state after an iteration without
         /// projection. Not guarded: the other passes (FullSmoothPass, FullProjectionPass,
         /// RemesherPro.FastSplitIteration, TrackedFaceProjectionPass) and a cancelled pass. The ids of the vertices that a
-        /// collapse of the pass removed do not vote, since the mesh can reuse them for new vertices of another component (#1801);
+        /// collapse of the pass removed do not vote, since the mesh can reuse them for new vertices of another component;
         /// a subclass that collapses edges itself (an override of ProcessEdge calling DMesh3.CollapseEdge) is not tracked, so
         /// its reused ids still vote with their old sign. Default true (false in EdgeLoopRemesher).
         /// </summary>
@@ -194,7 +194,7 @@ namespace g3 {
         /// before the smoothing, so thin double sheets do not drift inwards. A mesh without self-intersections stays without them;
         /// intersections the mesh already has are not removed, and the operations and moves near them are blocked.
         /// Collapses and flips that would leave a separate part of the mesh (a small hollow space, a loose shell) on the other side of the surface are refused
-        /// too, and moves of smoothing and projection that would are taken back (#3708, #3730). Parts that cross the surface already are not judged.
+        /// too, and moves of smoothing and projection that would are taken back. Parts that cross the surface already are not judged.
         /// Not guarded: EnableSmoothInPlace, and in RegionRemesher the rest of the base mesh (only the region is
         /// checked). The first round of the move check finds candidates with DMeshAABBTree3, whose boxes are padded
         /// by an absolute 6e-6: for coordinates beyond about 1e10 a touching pair can be missed there (the later
@@ -262,7 +262,7 @@ namespace g3 {
         public long GuardWork { get; private set; }
 
         /// <summary>
-        /// Opt-in band (default 0 = off, docs/design/CERTIFIED_REMESHING.md section 10): if positive, every triangle a
+        /// Opt-in band (default 0 = off, docs/internal/design/CERTIFIED_REMESHING.md section 10): if positive, every triangle a
         /// collapse, flip or split creates, and every triangle a smoothing or projection move changes, must lie within
         /// MaxDeviation of the deviation reference (TriangleDeviationBounds.IsWithin, as Reducer.MaxDeviation; floating
         /// point, no explicit rounding term), else the operation is refused (a split's new vertex stays at the edge

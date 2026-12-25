@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Regression tests for the core/, io/, color/ and approximation/ findings of the
-    /// class-by-class review (docs/Analyse-2026-10.md, section 2.5).
+    /// class-by-class review (docs/internal/Analyse-2026-10.md, section 2.5).
     /// </summary>
     public class CoreIOFixesTests
     {
@@ -530,6 +530,26 @@ namespace geometry3Sharp.Tests
             Assert.Empty(v.GetBytes());
             v.Add(5);
             Assert.Equal(new[] { 5 }, v.ToArray());
+        }
+
+        // (#3201: insertAt past the end, as DMesh3 adds triangles, copied the list of blocks at every new block: 61 MB on top of 32 MB here)
+        [Fact]
+        public void DVector_FillingByInsertAtPastTheEnd_DoesNotCopyTheBlockListEachTime()
+        {
+            const int N = 8000001;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            var v = new DVector<int>();
+            for (int i = 0; i < N; i += 3) {
+                v.insertAt(i + 2, i + 2);
+                v.insertAt(i + 1, i + 1);
+                v.insertAt(i, i);
+            }
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Equal(N, v.Length);
+            bool same = true;
+            for (int i = 0; i < N; ++i) same &= v[i] == i;
+            Assert.True(same);
+            Assert.True(allocated < 1.2 * 4 * N, $"{allocated} bytes for {4L * N} bytes of data");
         }
 
         [Fact]

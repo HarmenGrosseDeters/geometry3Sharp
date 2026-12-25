@@ -8,7 +8,7 @@ using g3.CoreMathPort;
 namespace gs
 {
     /// <summary>
-    /// One toe line with its slopes (docs/design/TERRAIN.md 6). Values per segment end, so that a jump at a vertex is
+    /// One toe line with its slopes (docs/internal/design/TERRAIN.md 6). Values per segment end, so that a jump at a vertex is
     /// possible; in phase 1a the start and end value of a segment must be equal (one slope per segment).
     /// </summary>
     public class SlopeToe
@@ -151,7 +151,7 @@ namespace gs
 
     /// <summary>
     /// Slope surface (Böschung) from toe lines, as the lower envelope of the slope cones with apexes on the toe (cut;
-    /// the upper envelope of the falling cones for fill): docs/design/TERRAIN.md, phase 1a
+    /// the upper envelope of the falling cones for fill): docs/internal/design/TERRAIN.md, phase 1a
     /// (docs/design/TERRAIN_1A_PLAN.md). Mode: cone envelope (R1). Without a terrain the surface is built up to
     /// HeightLimit (cut) or down to it (fill); it ends at HeightLimit - UsedToeLowering (+ for fill), never beyond
     /// HeightLimit (the whole map is lowered by the toe lowering, the cap with it, so its lines stay). With a terrain (phase 1b) the catch lines
@@ -194,7 +194,9 @@ namespace gs
             NotHeightField,
             /// <summary>
             /// the composite could not be built (Message): SlopeSurface and CatchLines are kept and complete, Composite and
-            /// SlopeRegion are null
+            /// SlopeRegion are null. Also a result whose composite (for Replacement: the terrain with it in place) has a bowtie
+            /// vertex farther than Tolerance from the toes and not in the terrain (in the surface: Failed). SlopeRegion and
+            /// Replacement by themselves may touch themselves in a point
             /// </summary>
             CompositeFailed,
             Cancelled,
@@ -257,7 +259,7 @@ namespace gs
         /// position shifts by m: m is the largest move of a catch point, below 2 UsedMinFeatureSize in a single run (a snap,
         /// then a merge; with
         /// Direction Auto, the snap at a toe crossing adds up to max(UsedMinFeatureSize, 1e-4 x the toes' size)); a
-        /// composite that cannot be certified so fails with SlopeViolation (docs/design/TERRAIN.md 5.5)
+        /// composite that cannot be certified so fails with SlopeViolation (docs/internal/design/TERRAIN.md 5.5)
         /// </summary>
         public double Tolerance = double.NaN;
         /// <summary> the relative slope margin δ: the planes are built with slope s (1 - δ); raised if the check needs it </summary>
@@ -267,7 +269,7 @@ namespace gs
         /// needs more is refused with InvalidInput, and the message names a Tolerance from which the facets fit. The planar map's
         /// insertion grows faster than linearly in the number of facets (#808: a 48-gon toe of 150 m, 130 m high, takes 8 s at
         /// 256 facets and 27 s at 512; a 7-gon of 11 m takes 39 s at 1089), so the default bounds the run time; a larger
-        /// value allows a smaller Tolerance at that cost (docs/design/TERRAIN.md 5.1)
+        /// value allows a smaller Tolerance at that cost (docs/internal/design/TERRAIN.md 5.1)
         /// </summary>
         public int MaxFanDirections = 512;
         /// <summary> with a terrain: its vertical uncertainty (data units, default 0), part of the catch line's uncertainty </summary>
@@ -546,6 +548,7 @@ namespace gs
             } finally {
                 Tolerance = givenTolerance;
             }
+            check_outputs();
             if (Status == Statuses.CatchLineAccuracyNotReached) {
                 // (the catch lines are kept, with their uncertainties: they show where the accuracy is not reached)
                 SlopeSurface = null; SlopeRegion = null; Composite = null; Pieces = new List<SlopePiece>();
@@ -574,13 +577,113 @@ namespace gs
             if (Toes != null) {
                 CoordinateRatio = ComputeCoordinateRatio();
                 bool failed = Status == Statuses.SlopeViolation || Status == Statuses.CompositeFailed || Status == Statuses.Failed;
-                if (LocalFrame == false && CoordinateRatio < CoordinateRatioNote && ((Status == Statuses.Success && Attempts > 1) || failed))
+                if (LocalFrame == false && Message.Contains("LocalFrame") == false && CoordinateRatio < CoordinateRatioNote && ((Status == Statuses.Success && Attempts > 1) || failed))
                     Message = (Message.Length > 0 ? Message + "; " : "") + FormattableString.Invariant(
                         $"the coordinates are large against the design (extent / ulp {CoordinateRatio:G3}, below 1e10): {(failed ? "the result could not be certified at this resolution" : Attempts + " attempts were needed")}; LocalFrame = true computes in a local frame near the toes (TERRAIN.md 5.8.1)");
             }
             IsComplete = Status == Statuses.Success;
             StatusKind = kind_of(Status, undercutThroughDesign);
             return Status == Statuses.Success;
+        }
+
+        // (#3896: a mesh with a bowtie vertex away from the toes is never returned as a result: in the surface it is Failed,
+        // in the terrain with the slope in it CompositeFailed with the surface kept)
+        void check_outputs()
+        {
+            // (a run of Direction Auto: the mixed result is checked, and a NoDaylight of the run must reach it)
+            if (runOfAuto || (Status != Statuses.Success && Status != Statuses.NoDaylight && Status != Statuses.CompositeFailed))
+                return;
+            string problem = invalid_output(SlopeSurface, "SlopeSurface");
+            if (problem != null) {
+                Status = Statuses.Failed;
+                Message = problem;
+                return;
+            }
+            // (SlopeRegion and Replacement are parts of the terrain that may touch themselves in a point, eg where the ground only touches the
+            // slope or two replaced triangles share a corner; what counts is the terrain with the part in it)
+            problem = invalid_output(Composite, "Composite") ?? invalid_output(Replacement, "Replacement", bowtie_in_terrain());
+            if (problem == null)
+                return;
+            Status = Statuses.CompositeFailed;
+            Message = "composite: " + problem + (Message.Length > 0 ? "; " + Message : "");
+            SlopeRegion = null; Composite = null; Replacement = null; ReplacedTerrainTriangles = new List<int>(); CompositeTerrainVertices = null; TerrainCompositeVertices = null;
+        }
+
+        // null if m has no bowtie vertex away from the toes (DMesh3 refuses the other non-manifold cases itself; linear,
+        // about 3 % of Compute). Bowtie vertices that the given terrain already has are not the design's
+        internal string invalid_output(DMesh3 m, string name, Func<int, bool> stays = null)
+        {
+            if (m == null)
+                return null;
+            HashSet<Vector2d> given = null;     // (XY: the design may move such a vertex in height)
+            string at = null;
+            int count = 0;
+            foreach (int v in m.VertexIndices()) {
+                if (m.IsBowtieVertex(v) == false)
+                    continue;
+                Vector3d p = m.GetVertex(v);
+                if (on_toe(p.xy))
+                    continue;
+                if (given == null) {
+                    given = new HashSet<Vector2d>();
+                    if (Terrain != null)
+                        foreach (int tv in Terrain.VertexIndices())
+                            if (Terrain.IsBowtieVertex(tv)) given.Add(Terrain.GetVertex(tv).xy);
+                }
+                if (given.Contains(p.xy))
+                    continue;
+                if (stays != null && stays(v) == false)
+                    continue;
+                if (count++ == 0)
+                    at = FormattableString.Invariant($"({p.x + UsedOrigin.x:R}, {p.y + UsedOrigin.y:R}, {p.z:R})");
+            }
+            if (count == 0)
+                return null;
+            return FormattableString.Invariant($"{name} is not a valid mesh: {count} bowtie vertex(es), the first at {at}") +
+                (LocalFrame ? "" : "; LocalFrame = true computes in a local frame near the toes and can avoid this (TERRAIN.md 5.8.1)");
+        }
+
+        // whether a bowtie vertex of Replacement is still one when the terrain triangles that are not replaced are joined to it
+        Func<int, bool> bowtie_in_terrain()
+        {
+            HashSet<int> replaced = null;
+            ILookup<int, int> terrainOf = null;     // vertex of Replacement: the terrain vertices at its position
+            return v => {
+                if (replaced == null) {
+                    replaced = new HashSet<int>(ReplacedTerrainTriangles);
+                    terrainOf = Terrain.VertexIndices().Where(tv => TerrainCompositeVertices[tv] >= 0).ToLookup(tv => TerrainCompositeVertices[tv]);
+                }
+                // the triangles at v, each as its two other vertices (terrain vertices that are not in Replacement as -2 - id)
+                var fan = new List<Index2i>();
+                void add(Index3i t) { int k = t.a == v ? 0 : (t.b == v ? 1 : 2); fan.Add(new Index2i(t[(k + 1) % 3], t[(k + 2) % 3])); }
+                foreach (int t in Replacement.VtxTrianglesItr(v)) add(Replacement.GetTriangle(t));
+                foreach (int tv in terrainOf[v])
+                    foreach (int t in Terrain.VtxTrianglesItr(tv)) {
+                        if (replaced.Contains(t)) continue;
+                        Index3i q = Terrain.GetTriangle(t);
+                        for (int k = 0; k < 3; ++k) q[k] = TerrainCompositeVertices[q[k]] >= 0 ? TerrainCompositeVertices[q[k]] : -2 - q[k];
+                        add(q);
+                    }
+                // (one fan: every triangle is reached from the first over shared edges at v)
+                var reached = new HashSet<int> { fan[0].a, fan[0].b };
+                for (int left = fan.Count; ; left = fan.Count) {
+                    fan.RemoveAll(e => { if (reached.Contains(e.a) == false && reached.Contains(e.b) == false) return false; reached.Add(e.a); reached.Add(e.b); return true; });
+                    if (fan.Count == 0) return false;
+                    if (fan.Count == left) return true;
+                }
+            };
+        }
+
+        // where a toe meets the terrain, parts of a mesh may touch in a point; a bowtie within Tolerance of a toe (XY) is that
+        bool on_toe(Vector2d p)
+        {
+            foreach (SlopeToe t in Toes) {
+                int n = t.Points.Count;
+                for (int i = 0; i < (t.Closed ? n : n - 1); ++i)
+                    if (new Segment2d(t.Points[i].xy, t.Points[(i + 1) % n].xy).DistanceSquared(p) <= UsedTolerance * UsedTolerance)
+                        return true;
+            }
+            return false;
         }
 
         Statuses fail(Statuses s, string message)
@@ -653,7 +756,7 @@ namespace gs
         List<InPiece> lastPieces;
 
         /// <summary>
-        /// compute, and for a refusal of the facets (#808) the named Tolerance as a fixed point of the whole run up to the facet
+        /// compute, and for a refusal of the facets the named Tolerance as a fixed point of the whole run up to the facet
         /// check: with a cap from the terrain the cap's estimate (CapEstimateRounds) grows with the Tolerance by more than the
         /// shift that build's search counts, so the run is repeated at the named Tolerance, only up to the check, until its
         /// facets fit (Direction Auto: in compute_auto, over both runs)
@@ -695,10 +798,13 @@ namespace gs
             return fail(Statuses.InvalidInput, head + (fits ? FacetsFitFrom + t.ToString("R", System.Globalization.CultureInfo.InvariantCulture) : NoFit));
         }
 
+        bool runOfAuto;
+
         // a run of one direction with this one's inputs (Direction Auto)
         TerrainSlopeDesign run_of(Directions dir)
         {
             return new TerrainSlopeDesign() {
+                runOfAuto = true,
                 Toes = Toes, Terrain = Terrain, Direction = dir, HeightLimit = HeightLimit, Tolerance = Tolerance,
                 SlopeMargin = SlopeMargin, MaxFanDirections = MaxFanDirections, TerrainVerticalUncertainty = TerrainVerticalUncertainty,
                 CatchLineWarningThreshold = CatchLineWarningThreshold, CancelF = CancelF,
@@ -1053,7 +1159,7 @@ namespace gs
             return (r) => r >= maxReach ? top[bins] : top[BinOf(r, w, bins)];
         }
 
-        /// <summary> the bin of a distance d >= 0 in bins of width w, 0..bins: 0 for d &lt;= 0 and for NaN, on every runtime (#804) </summary>
+        /// <summary> the bin of a distance d >= 0 in bins of width w, 0..bins: 0 for d &lt;= 0 and for NaN, on every runtime </summary>
         internal static int BinOf(double d, double w, int bins)
         {
             return !(d > 0) ? 0 : (int)Math.Min(bins, Math.Ceiling(d / w));
@@ -1816,7 +1922,7 @@ namespace gs
                 var map = new SlopeMap(kernel);
                 string why;
                 Index2i where;
-                if (map.BuildDomain(toePts, Toes.Select(t => t.Closed).ToList(), Toes.Select(t => t.Side).ToList(), box2, out why, out where) == false) {
+                if (map.BuildDomain(toePts, Toes.Select(t => t.Closed).ToList(), Toes.Select(t => t.Side).ToList(), box2, out why, out where, Tolerance) == false) {
                     ToeProblems.Add(where);
                     return fail(Statuses.InvalidInput, why);
                 }
@@ -1948,16 +2054,16 @@ namespace gs
 
         /// <summary> tests: build the map again for every new toe lowering instead of realizing it again </summary>
         internal bool RebuildForEachLowering;
-        /// <summary> tests: reuse the simplified SlopeMap across realizationMode reruns inside one attempts_modes call (default true; #2344) </summary>
+        /// <summary> tests: reuse the simplified SlopeMap across realizationMode reruns inside one attempts_modes call (default true) </summary>
         internal bool EnableModeMapCache = true;
         /// <summary> tests: number of simplified SlopeMap cache hits across realizationMode reruns in the last Compute </summary>
         internal int ModeMapCacheHits;
-        /// <summary> tests: internal exact XY origin shift in ExactSlopeKernel (docs/design/TERRAIN.md 5.8; default true) </summary>
+        /// <summary> tests: internal exact XY origin shift in ExactSlopeKernel (docs/internal/design/TERRAIN.md 5.8; default true) </summary>
         internal bool EnableKernelOriginShift = true;
         /// <summary> tests: the internal exact XY origin used by ExactSlopeKernel on the last build ((0, 0) when unshifted) </summary>
         internal Vector2d UsedKernelOrigin;
 
-        // Internal exact XY origin for ExactSlopeKernel (docs/design/TERRAIN.md 5.8): per axis, shifts by toeBox.Center
+        // Internal exact XY origin for ExactSlopeKernel (docs/internal/design/TERRAIN.md 5.8): per axis, shifts by toeBox.Center
         // only when the entire domain box (and ramp corner reach, toe points, and ramp path points) lies in the Sterbenz
         // band [0.5 o, 2 o] (or [2 o, 0.5 o] for o < 0) and passes ExactDifference; otherwise uses 0. Never shifts when
         // LocalFrame is active so coordinates are never shifted twice.
@@ -2010,7 +2116,7 @@ namespace gs
         /// <summary>
         /// tests: merge the faces of one label during insertion (SlopeMap.Compact after each piece; default), and filter the planes of
         /// each part of a face by its sector (SlopeMap.PartSectors; default). False: the earlier construction, which gives the same
-        /// output (docs/design/SLOPE_ENVELOPE_CANONICAL.md)
+        /// output (docs/internal/design/SLOPE_ENVELOPE_CANONICAL.md)
         /// </summary>
         internal bool CompactDuringInsert = true;
         internal bool PartSectors = true;
@@ -2578,7 +2684,7 @@ namespace gs
 
         /// <summary>
         /// the angle of a strip's slope to the plan direction, acos of the clamped ratio: the correctly rounded CoreMath.Acos
-        /// (the same bits everywhere, monotone over neighbouring doubles; the composed AcosByAtan2 was neither exact nor monotone, #1060)
+        /// (the same bits everywhere, monotone over neighbouring doubles; the composed AcosByAtan2 was neither exact nor monotone)
         /// </summary>
         internal static double FanAngle(double c) => CoreMath.Acos(c) / 0.75;
 

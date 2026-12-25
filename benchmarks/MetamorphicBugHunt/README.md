@@ -1,6 +1,6 @@
 # MetamorphicBugHunt
 
-Harness of [docs/research/METAMORPHIC_BUG_HUNT_2026-11.md](../../docs/research/METAMORPHIC_BUG_HUNT_2026-11.md): metamorphic
+Harness of [docs/research/METAMORPHIC_BUG_HUNT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/METAMORPHIC_BUG_HUNT_2026-11.md): metamorphic
 relations and chains of operations on procedural inputs (no mesh files, no network), with every Success checked by code that
 shares nothing with the operation under test (`Checks.cs`). It looks for wrong results that are reported as success and for
 geometry that is lost without a report.
@@ -28,7 +28,7 @@ exit code is always 0: the output is the result.
 | `mesh2d` | `Mesh2Stage.cs` | `QualityMesh2` on eight domains at two angle bounds: area, orientation, edge manifold, input points kept, the angle and area bounds outside `BadTriangles`, 2^k (same triangles), rotation, far translation, mirror, start vertex, ring direction, an added segment |
 | `findings` | `FindingsStage.cs` | the reduced cases of the findings: `F1` is issue #1337 and fails until it is fixed, `O1` is an observation |
 
-The stages of the second hunt ([docs/research/METAMORPHIC_BUG_HUNT_2_2026-11.md](../../docs/research/METAMORPHIC_BUG_HUNT_2_2026-11.md);
+The stages of the second hunt ([docs/research/METAMORPHIC_BUG_HUNT_2_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/METAMORPHIC_BUG_HUNT_2_2026-11.md);
 all of them together take about 75 s):
 
 | Stage | File | What it runs |

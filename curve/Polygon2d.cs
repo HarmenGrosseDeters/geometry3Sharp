@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -118,6 +118,12 @@ namespace g3
                 for (int i = 0; i < N; ++i)
                     vertices.Add(newVertices[i]);
             }
+            Timestamp++;
+        }
+
+        internal void ClearVertices()
+        {
+            vertices.Clear();
             Timestamp++;
         }
 

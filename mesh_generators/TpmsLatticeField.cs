@@ -56,7 +56,7 @@ namespace g3
     }
 
     // The field part of TpmsLattice: the nodal approximations, the node tables, the level tables, the field, the grade and the blend.
-    // In the determinism proof scope (DeterministicApis.txt, docs/design/DETERMINISM_PROOF.md); the contouring and the certificate are in TpmsLattice.cs.
+    // In the determinism proof scope (DeterministicApis.txt, docs/internal/design/DETERMINISM_PROOF.md); the contouring and the certificate are in TpmsLattice.cs.
     public partial class TpmsLattice
     {
         const int TableSamples = 64;
@@ -66,8 +66,8 @@ namespace g3
         // ================= the nodal approximations =================
 
         /// <summary>
-        /// f(p) for the phase p = 2 pi x / L (radians). The same bits on every runtime (#1577): the sines and cosines are the correctly rounded
-        /// CoreMath ones, not the platform libm (Math.Sin / Math.Cos give other last bits in WebAssembly and on Windows, #1590), and the rest is
+        /// f(p) for the phase p = 2 pi x / L (radians). The same bits on every runtime: the sines and cosines are the correctly rounded
+        /// CoreMath ones, not the platform libm (Math.Sin / Math.Cos give other last bits in WebAssembly and on Windows), and the rest is
         /// + - * of doubles in a fixed order.
         /// </summary>
         public static double Evaluate(TpmsType type, double px, double py, double pz)

@@ -1,6 +1,6 @@
 # TetMeshBenchmark
 
-Stage 0 of [docs/design/TET_MESHING.md](../../docs/design/TET_MESHING.md): the insertion rate of `Delaunay3` and the tetrahedral
+Stage 0 of [docs/algorithms/TET_MESHING.md](../../docs/algorithms/TET_MESHING.md): the insertion rate of `Delaunay3` and the tetrahedral
 mesh that the inside cells of `MeshAlphaWrap` give (`MeshAlphaWrap.ExtractTetMesh`), with validity and quality.
 Measured 2026-11-09 in the cloud container (single thread, Release, net10.0; the machine is shared, so read timings as
 orders of magnitude).
@@ -93,7 +93,7 @@ vertex-sampled surface deviation both ways relative to the input's diagonal. `co
 `refine [proc|<mesh>] [relativeAlpha] [relativeOffset] [maxSteiner] [surfaceMinAngle]` runs `MeshTetrahedralization` (stage 1
 refinement, peeling, and stage 2 improvement with its defaults) and prints the `eval` row plus status, times and counts.
 Subset numbers (one thread, 4-core cloud container): `results/thingi10k-subset-stage1*.csv` and `results/thingi10k-subset-stage2-*.csv`;
-summary in `docs/design/TET_MESHING.md` sections 14.8, 14.9 and 15 (stage 2: p01 >= 10 and min >= 1 degree on 40 of 40).
+summary in `docs/algorithms/TET_MESHING.md` sections 14.8, 14.9 and 15 (stage 2: p01 >= 10 and min >= 1 degree on 40 of 40).
 
 ### Edge splits and contractions (TET_MESHING.md section 16, 2026-11-17)
 
@@ -297,7 +297,7 @@ Round 2 (a cap on the split attempts only, `MaxSplitAttemptsPerVertex`, not kept
 (baseline 4) and 73 / 84 / 106 at the floor 30 (baseline 107), saving 13 / 11 / 4 % and 31 / 23 / 14 % of the time: the slow meshes spend 50 to 60 % of their time in the
 operations a split cap does not bound.
 
-## Tie order of the improver (`tieorder`, docs/research/TET_TIE_ORDER_2026-11.md; 2026-11-22)
+## Tie order of the improver (`tieorder`, [docs/research/TET_TIE_ORDER_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/TET_TIE_ORDER_2026-11.md); 2026-11-22)
 
 `tieorder <mesh|proc> <alpha> <offset> <floor> [orders] [trace.csv]` runs stage 1 once and then the improver for order 0 (the stage-1 mesh as it is, bit for bit the
 library's result) and for `orders` deterministic relabelings of it (vertex ids, tet order, corner order within a tet, boundary triangles; `G3_TIE_PARTS` = a subset
@@ -315,7 +315,7 @@ runs reach 10 degrees (today 40 of 40); on five harder meshes 74 of 80. Conclusi
 
 ## Dihedral-floor spike: a lattice mesher next to `MeshTetrahedralization` (`floor`, `floornoise`; 2026-11-22)
 
-Research spike for HP 5 / P5(b) ([docs/research/TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md](../../docs/research/TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md), which has
+Research spike for HP 5 / P5(b) ([docs/research/TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md), which has
 the tables and the reading). `Stuffing.cs` is a prototype of uniform isosurface stuffing (Labelle and Shewchuk 2007, from the paper's text), not
 library code. `floor [relativeCell ...]` runs `MeshTetrahedralization` (default, and with `CreaseAngleDegrees` 30) and the lattice (cell = diagonal /
 relativeCell) on the 8 procedural inputs and 13 inputs with acute creases, thin parts and near contacts; the columns are `TetFiles.Header` plus the
@@ -357,7 +357,7 @@ alpha_long,alpha_short,seeds,tets,min_dihedral,max_dihedral,degenerate_tets,inve
 they occur mostly on planar faces, with the safe ones never), `inverted_background_with_output` those that produce output tets. `wrap 40 600 hard` prints the
 wrap's own surface angles on the 13 hard inputs (smallest interior dihedral at a surface edge 29.5 to 90 degrees).
 
-## Radius-edge at the fixed boundary and `BoundaryFollowsSize` (`surfprobe`, docs/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md; 2026-11-24)
+## Radius-edge at the fixed boundary and `BoundaryFollowsSize` (`surfprobe`, [docs/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md); 2026-11-24)
 
 `surfprobe <relAlpha> <surfAngle> <improve> <slide> all <relH> <follow>`: four procedural shapes (sphere, torus, box 2x2x1 with a cylindrical
 hole, twisted bar), `TargetEdgeLength` = diagonal / relH, one thread, defaults otherwise (alpha = diagonal / 40, Improve on); "bad" = tets
@@ -399,7 +399,7 @@ net10.0, Release, one run at a time (timings vary by about 5 %; the digests of "
 | | `StallStopPasses` 10 | 30.1 | 63 (29) | 684 | 22.046 |
 | | `StallStopPasses` 5 | 21.5 | 41 (19) | 591 | 22.046 |
 
-The default stays above 20 s on all three (diagnosis in docs/design/TET_MESHING.md 17.17: no stall, real work with diminishing returns). With N = 10 the runs take 44 to 64 % of the time and
+The default stays above 20 s on all three (diagnosis in docs/algorithms/TET_MESHING.md 17.17: no stall, real work with diminishing returns). With N = 10 the runs take 44 to 64 % of the time and
 leave 1 to 36 % more tets below the floor at the same worst angle (N = 5: 37 to 55 % of the time, 3 to 18 % more). The procedural box (floor 30, alpha / 40): 4.6 s to 3.9 s from the scan cache alone.
 Open lever (not built): the 82k real split attempts at 0.24 ms each are 47 % of the 40011 run; a cheaper rejection before the exact checks of a split would lower the cost per attempt.
 

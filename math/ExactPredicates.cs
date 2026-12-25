@@ -217,7 +217,7 @@ namespace g3
 
 
         // exact versions: when no product can overflow or underflow, Shewchuk's adaptive stages B to D;
-        // otherwise integer arithmetic on the mantissas and exponents (DoublePredicates; docs/design/
+        // otherwise integer arithmetic on the mantissas and exponents (DoublePredicates; docs/internal/design/
         // EXACT_FALLBACK_MONOMIALS.md). The *_bigint functions below evaluate the same determinants with all coordinates
         // as BigInteger on a common power-of-two scale: InSphere's exact stage, and the reference of the tests
 
@@ -540,7 +540,7 @@ namespace g3
         /// sign of its enclosed volume. 0 also where a coordinate is not finite (no sign: as the floating-point
         /// comparison V &lt; 0 of NaN, nothing is inside out).
         ///
-        /// Filter (docs/design/EXACT_VOLUME_SIGN.md): each term is evaluated as Orient3dFilter evaluates its
+        /// Filter (docs/internal/design/EXACT_VOLUME_SIGN.md): each term is evaluated as Orient3dFilter evaluates its
         /// determinant, from differences rounded once, so its error is at most Orient3dBound * permanent_t (Shewchuk's
         /// errboundA, which covers the rounded differences but not the term's last rounding) plus u * |d_t| (that last
         /// rounding) plus UnderflowUnit * (|w_t|_1 + 1) (subnormal products). The recursive sum of the n terms adds at most
@@ -664,11 +664,11 @@ namespace g3
         }
 
         /// <summary>
-        /// Compares |S| = 6 |V| of the triangles with 3 t, exactly (#1191): sign = -1, 0 or +1 for |S| &lt;, =, &gt; 3 t, where
+        /// Compares |S| = 6 |V| of the triangles with 3 t, exactly: sign = -1, 0 or +1 for |S| &lt;, =, &gt; 3 t, where
         /// S is the sum of VolumeSign and t is a double (the rule 2 |V| &lt; t of the numerically zero volume: t = ulp(largest
         /// coordinate) * area). False, and nothing decided, where a coordinate is not finite, t is not a positive normal
         /// number, or S_fp overflows (the callers keep). 3 t is formed as the integer 3 * mantissa(t) at the exponent of t, never
-        /// as the double 3 * t, which may round. The filter is the proven bound of VolumeSign (docs/design/EXACT_VOLUME_SIGN.md):
+        /// as the double 3 * t, which may round. The filter is the proven bound of VolumeSign (docs/internal/design/EXACT_VOLUME_SIGN.md):
         /// |S_fp| - E and |S_fp| + E against 3 t, each side with a relative slack of 4 u that covers the roundings of the
         /// subtraction or addition (u each, E and |S_fp| are non-negative so the addition has one rounding, the subtraction
         /// one), of the product 3 t (u), and of the bound's own evaluation; the bound is E (1 + 3g) already inflated, so the slack
@@ -709,7 +709,7 @@ namespace g3
 
         /// <summary>
         /// The sum S of VolumeSign (six times the signed volume of the triangles, relative to their first corner), exactly:
-        /// S = total 2^exponent, in integers, without a filter (the comparison of two such sums, #1216: whether a repair changed
+        /// S = total 2^exponent, in integers, without a filter (the comparison of two such sums: whether a repair changed
         /// the volume of a closed component by more than a factor). False, and nothing computed, without a triangle or where a
         /// coordinate is not finite. For a closed, consistently oriented surface S does not depend on the corner.
         /// </summary>

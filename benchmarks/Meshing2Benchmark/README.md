@@ -1,7 +1,7 @@
 # Meshing2Benchmark: the acceptance gates of the 2D mesher
 
-This is the working form of [docs/design/ACCEPTANCE_STRATEGY.md](../../docs/design/ACCEPTANCE_STRATEGY.md) for the 2D mesher: an oracle by definition, a differential against
-NetTopologySuite, and a golden master. Where to start: [docs/design/MESHING2D_PLAN.md](../../docs/design/MESHING2D_PLAN.md). It holds no mesher: what it judges is registered in
+This is the working form of [docs/internal/design/ACCEPTANCE_STRATEGY.md](../../docs/internal/design/ACCEPTANCE_STRATEGY.md) for the 2D mesher: an oracle by definition, a differential against
+NetTopologySuite, and a golden master. Where to start: [docs/design/MESHING2D_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_PLAN.md). It holds no mesher: what it judges is registered in
 `Candidates/CandidateRegistry.cs`: for M1 the production `g3.DelaunayMesh2`.
 
 ```
@@ -20,7 +20,7 @@ Run it without a command for the list. Every command first runs the oracle's sel
 | `Oracle/Oracle.cs` | The verdict: validity, identity, coverage, chains of segments, constrained or plain Delaunay, bounds |
 | `Oracle/SelfCheck.cs` | Hand values, correct results accepted, every kind of broken result rejected as that kind, and regressions of what the oracle's independent review found |
 | `Oracle/Cases.cs` | The M1 cases: procedural, integer or dyadic, without trigonometry |
-| `Oracle/Catalogue.cs` | The F cases of the specification as procedural fixtures, one state per row ([table](../../docs/design/MESHING2D_CATALOGUE.md)) |
+| `Oracle/Catalogue.cs` | The F cases of the specification as procedural fixtures, one state per row ([table](../../docs/internal/design/MESHING2D_CATALOGUE.md)) |
 | `Oracle/Golden.cs`, `golden/` | Stored rows, recomputed and compared; recording and its rules |
 | `Candidates/` | What is judged. Also compiled into the test project |
 | `MeshCommand.cs` | The `mesh` command: our mesher on one case, written in the plain text output format. Also compiled into the test project (`Meshing2MeshCommandTests`) |
@@ -301,13 +301,13 @@ results); the test suite checks the slow rows only for their status unless `G3_M
 the candidate does not pass `SnapTolerance` on (the library has only the automatic one). F-16 (100 009 vertices, at most 2 000), F-17 (8, at most
 5) and F-22/b (20 007, at most 1 000) fail; the other snap rows pass, F-15 and F-18/a only because the oracle allows a merge within the tolerance
 without demanding it; both lie in the gap band of D14 (pixel width tol), where merged and unmerged pass (`Meshing2SnapGateTests`,
-`docs/design/MESHING2D_SNAP.md` section 3c). F-17/b (a hole marker inside a collapsing hole) fails as well.
+`docs/internal/design/MESHING2D_SNAP.md` section 3c). F-17/b (a hole marker inside a collapsing hole) fails as well.
 Update 2026-11-12: since #277 the candidates pass `SnapTolerance` on and the `m2.snap` rows are covered.
 
 ## Corpus: public test fixtures (2026-11-01)
 
 The fixtures of earcut (61 polygons), delaunator (7 point sets) and poly2tri (16 polygons) are fetched at run time and never committed (sources and
-licenses in `docs/design/MESHING2D_PROVENANCE.md`); polygons run through M2 and M3, point sets through M1 and M3, M3 at 0, 20, 25 and 30 degrees (25 since the O11-unsplittable finding below):
+licenses in `docs/internal/design/MESHING2D_PROVENANCE.md`); polygons run through M2 and M3, point sets through M1 and M3, M3 at 0, 20, 25 and 30 degrees (25 since the O11-unsplittable finding below):
 
 ```
 python3 benchmarks/Meshing2Benchmark/corpus/fetch.py
@@ -574,7 +574,7 @@ own, not a mesher defect: it takes up to 55 s here and up to 127 s on the first 
 Reproduce: write the tile with `alkis_tiles.py --district <key> --tile <tile>` (or take the minimal inputs from the issues) and run
 `dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- mesh --input <file> --output <out> --milestone M3`.
 
-**Scheduled job.** `.github/workflows/nightly.yml`, job `alkis`: the first tile of each stratum (10 tiles, 50 runs, about 11 minutes). `alkis_run.py --known
+**Job started by hand.** `.github/workflows/nightly.yml`, job `alkis`, only with the input `alkis_only` (before a release or after a change to the 2D meshers; the daily run dropped it on 2026-12-25, the generated `QualityMesh2ParcelTests` stand for it in the normal tests): the first tile of each stratum (10 tiles, 50 runs, about 11 minutes). `alkis_run.py --known
 alkis_known.json` exits 1 on a failing run that is not listed and on a listed run that now passes (a ratchet like `herne_ratchet.py`). The rest of the sample runs by hand. The cache is saved right after the preparation, so a night with a finding still fills it. If the host is down the job fails at "Cache key", before any run (expected for a nightly). `alkis_known.json` is empty since #724 (the one finding of the subset, #723, is fixed).
 Cost on GitHub (ubuntu-latest, `workflow_dispatch` with `alkis_only`, 2026-11-12): cold (cache miss) 10.6 min of job time: fetch and prepare 60 s (about 1 GB of district archives), build 19 s, mesher and oracle 9.0 min; warm (cache hit, the prepared inputs of about 2 MB) 6.2 min: build 13 s, mesher and oracle 5.7 min. The runs differ by the runner, not only by the cache; the cache saves the download and the preparation (about 1 min and 1 GB).
 
@@ -582,7 +582,7 @@ Cost on GitHub (ubuntu-latest, `workflow_dispatch` with `alkis_only`, 2026-11-12
 
 `herne_ratchet.py` meshes the 12 Herne runs (prepared ALKIS tiles, snap 0.01 m, not in the repository; `--inputs <dir>`), judges them
 at M3, and exits non-zero unless every run is VALID and its RefinementPinch count (a known violation of the strict decision on Q17,
-listed by the oracle without failing; `docs/design/MESHING2D_HULL_GRID.md` section 8) equals its limit exactly. A run with fewer
+listed by the oracle without failing; `docs/internal/design/MESHING2D_HULL_GRID.md` section 8) equals its limit exactly. A run with fewer
 lowers its limit in the script with the change that removed them. `--snapped-area` adds the mesh area minus the snapped domain's
 (exact, px²); CI does not run it, and `oracle`, `rows` and `corpus` take the same switch.
 
@@ -602,12 +602,12 @@ report 2.3 to 3.6 times on the large runs.
 ## The golden master
 
 `golden/m1.json` holds one row per case of the CI subset: fingerprints, counts, status, exact quality values; no times and no mesh data. The format is defined in
-[docs/design/MESHING2D_GOLDEN_FORMAT.md](../../docs/design/MESHING2D_GOLDEN_FORMAT.md), so that other producers can make comparable rows without our code.
+[docs/internal/design/MESHING2D_GOLDEN_FORMAT.md](../../docs/internal/design/MESHING2D_GOLDEN_FORMAT.md), so that other producers can make comparable rows without our code.
 
 - **Checked** by `Meshing2GoldenTests` in the normal test suite, on net10 (Linux in CI, Windows locally) and net48 (Windows), and by `golden check`. A different value fails.
 - **Updating:** `golden update --milestone M1 --reasons <file>`, with one line `<case><TAB><reason>` per new, changed or removed row. It refuses all of it if a case fails the oracle or the differential, or has no reason. In a pull request CI compares
   with the base branch: a changed row without a new reason fails (`golden verify-changes`). The reviewer sees the reasons in the diff; an update without a reason counts as a regression.
-- **M2 and M3 have no rows yet**, because nothing has passed their gates: [plan, section 4](../../docs/design/MESHING2D_PLAN.md).
+- **M2 and M3 have no rows yet**, because nothing has passed their gates: [plan, section 4](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_PLAN.md).
 - **Rows of another producer** stay out of the repository until the owner decides: `compare --rows <file>` or `G3_MESH2_REFERENCE_ROWS`, skipped with a message if absent, not in CI.
 - **Our output as a file**, to set beside a reference output: `mesh --case <id> --output <file>` runs the candidate of the golden rows (the same one and
   the same options) on a case and writes the result in the plain text output format (format, section 4), or as Triangle's `.node` / `.ele` / `.poly`
@@ -691,22 +691,22 @@ is not the hash (snap rounding itself, 1.5 s at 56 000 triangles in the profile)
 `dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- lfs [--cases f-11/a,f-11/b,f-40/angle-33.75] [--levels 6]`
 meshes the cases with `QualityMesh2` (default and constrained quality) and integrates I = ∫ 1/lfs² (Ruppert's local feature
 size) over the output; it prints the triangles per unit of I for ours and for the reference counts of MESHING2D_GRADING.md.
-Results and reading: [GEOGRAM_MEASUREMENTS_2026-11.md](../../docs/research/GEOGRAM_MEASUREMENTS_2026-11.md), item 2.
+Results and reading: [GEOGRAM_MEASUREMENTS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/GEOGRAM_MEASUREMENTS_2026-11.md), item 2.
 
 ## Quality statistics per angle bound (2026-11-30, grading step 0)
 
 `dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- angles [--cases f-11/a,...|all] [--angles case,20,30,33] [--repeats 3] [--no-oracle] [--mode constrained] [--reduce] [--smooth n]`
 meshes each case with `QualityMesh2` at its own minimum angle and at 20, 30 and 33 degrees (`AngleStats.cs`) and prints per run:
 triangles and vertices, the reference row where one is recorded (only the rows of
-[MESHING2D_REFERENCE_COMPARISON.md](../../docs/design/MESHING2D_REFERENCE_COMPARISON.md) section 3 and
-[MESHING2D_GRADING.md](../../docs/design/MESHING2D_GRADING.md) section 1) and the ratio to it, the smallest, median smallest and
+[MESHING2D_REFERENCE_COMPARISON.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_REFERENCE_COMPARISON.md) section 3 and
+[MESHING2D_GRADING.md](../../docs/internal/design/MESHING2D_GRADING.md) section 1) and the ratio to it, the smallest, median smallest and
 largest angle, the share of triangles with a smallest angle below 20 / 30 degrees and a largest angle above 90 / 120 / 150 degrees,
 for the cluster cases the vertices per octave of distance from the cluster (octaves from 4 eps to 1/4), the mesher time (median of
 `--repeats`) and the oracle's verdict. Cases: the catalogue rows named, and procedural inputs `p/cluster-k` (f-11's three points at
 2^-k), `p/pair-k` (two points 2^-k apart), `p/slit-k` (a hole 2^-k wide), `p/random-n` (n random integer points), `p/comb-n` (n
 teeth). `--coarsen-local` sets `CoarseningLocalSmoothing` with `--coarsen` (raw: `perf/angles-coarsen-local-2026-12-01-net10.txt`); `--max-angle d` sets a maximum angle on every case (raw before/after of the MaxAngle split point: `perf/angles-maxangle-*-2026-12-01-net10.txt`, of the two phases with relocation: `perf/angles-maxangle-relocate-2026-12-01-net10.txt`); `--reduce` and `--smooth` switch on the existing post-passes O14 and O15. Raw output:
 [perf/angles-2026-11-30-net10.txt](perf/angles-2026-11-30-net10.txt) (master cfdc5540; default mode, constrained mode, then
-`--reduce`). Every run is judged ok. The reading is in [MESHING2D_GRADING.md](../../docs/design/MESHING2D_GRADING.md) section 5.
+`--reduce`). Every run is judged ok. The reading is in [MESHING2D_GRADING.md](../../docs/internal/design/MESHING2D_GRADING.md) section 5.
 
 ## The planar-map stress measurement (2026-11-22)
 
@@ -720,7 +720,7 @@ with its rounds and points, and with `--judge` the oracle's verdict (every kind 
 exit code 1 if a result is `Failed` or judged invalid. The vertex counts are the used vertices (the mesh keeps merged input points). Raw output: `perf/planarmap-*-net10.txt`. Results, reading and the four findings (a
 `NodingLimit` on heavy collinear overlap, superlinear edge recovery on near-parallel bundles, the cost of snap rounding on long
 segments with many hot pixels, a marker disagreement of mesher and oracle under snap rounding):
-[ROBUST_PLANAR_MAPS_2026-11.md](../../docs/research/ROBUST_PLANAR_MAPS_2026-11.md).
+[ROBUST_PLANAR_MAPS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROBUST_PLANAR_MAPS_2026-11.md).
 
 ### SnapRounding2 certified filters, 64-bit span sort, query-point restore, and O(1) Origin dedup (2026-11-28)
 
@@ -789,7 +789,7 @@ Not reached, and why. The step-0 estimate for `CoverSubsegment` was -2.2 s on `p
 
 ## M2 cover certificate: per-vertex near lists (2026-12-07, #2220 PR 3)
 
-Paired before (master with #2301, `a997abbc`) vs after, after the review fixes of #2306 (a per-source stamp for the duplicate check of the near lists, which was quadratic in a list; the machine was noisier than for the first measurement: `crossings` 1,000 / 2,000 / 4,000 were 1.12x / 1.16x / 1.28x then, `parcels` 400k 1.10x), same container and protocol as the filters above (warm-up, samples of at least 40 ms, 5 rounds alternating master/branch and branch/master, median of the five round medians with their range). The output is bit-identical (pinned hashes of `ConstrainedDelaunayMesh2FilterTests`, and `FiltersOff_And_HashGrid_GiveTheSameResult` against the scans). Design and proof: [CDT_M2_COVER_CERTIFICATE.md](../../docs/design/CDT_M2_COVER_CERTIFICATE.md).
+Paired before (master with #2301, `a997abbc`) vs after, after the review fixes of #2306 (a per-source stamp for the duplicate check of the near lists, which was quadratic in a list; the machine was noisier than for the first measurement: `crossings` 1,000 / 2,000 / 4,000 were 1.12x / 1.16x / 1.28x then, `parcels` 400k 1.10x), same container and protocol as the filters above (warm-up, samples of at least 40 ms, 5 rounds alternating master/branch and branch/master, median of the five round medians with their range). The output is bit-identical (pinned hashes of `ConstrainedDelaunayMesh2FilterTests`, and `FiltersOff_And_HashGrid_GiveTheSameResult` against the scans). Design and proof: [CDT_M2_COVER_CERTIFICATE.md](../../docs/internal/design/CDT_M2_COVER_CERTIFICATE.md).
 
 | Case | before ms (range) | after ms (range) | speedup | before MiB | after MiB |
 |---|---:|---:|---:|---:|---:|
@@ -809,7 +809,7 @@ dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf 
 dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --kinds parcels,coastline --sizes 10000,400000 --repeats 5
 ```
 
-Paired before (`origin/master` `b468f5d3`, after #2280, #2301 and #2306) vs after, same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz, x64, `Release`, workstation non-concurrent GC) on the exact `Perf.cs` inputs above, using the same paired driver protocol as PRs 2 and 3 (warm-up at least 3 runs and 400 ms, 9 samples — 5 for `crossings` and from 100k points — of at least 40 ms, 5 alternating rounds `master/branch` and `branch/master`, 7 rounds for `crossings` 4,000; median of round medians with range, deterministic single-run current-thread allocations, full output SHA-256 hash). Design, error-bound chain and rounding proof: [CDT_M2_INTERSECTION_FILTER.md](../../docs/design/CDT_M2_INTERSECTION_FILTER.md).
+Paired before (`origin/master` `b468f5d3`, after #2280, #2301 and #2306) vs after, same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz, x64, `Release`, workstation non-concurrent GC) on the exact `Perf.cs` inputs above, using the same paired driver protocol as PRs 2 and 3 (warm-up at least 3 runs and 400 ms, 9 samples — 5 for `crossings` and from 100k points — of at least 40 ms, 5 alternating rounds `master/branch` and `branch/master`, 7 rounds for `crossings` 4,000; median of round medians with range, deterministic single-run current-thread allocations, full output SHA-256 hash). Design, error-bound chain and rounding proof: [CDT_M2_INTERSECTION_FILTER.md](../../docs/internal/design/CDT_M2_INTERSECTION_FILTER.md).
 
 | Case | before ms (range) | after ms (range) | speedup | before MiB (B/tri) | after MiB (B/tri) | fallbacks / calls | output |
 |---|---:|---:|---:|---:|---:|---:|---|

@@ -44,7 +44,7 @@ namespace g3
 
         /// <summary>
         /// (internal; set by Reducer from MinCollapseTriangleAreaRelative) If > 0, reject edge collapses that would create a
-        /// triangle with an area below this (absolute) value unless it is not smaller than the triangle it replaces (#3108).
+        /// triangle with an area below this (absolute) value unless it is not smaller than the triangle it replaces.
         /// </summary>
         internal double MinCollapseTriangleArea = 0;
 

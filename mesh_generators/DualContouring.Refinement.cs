@@ -70,6 +70,12 @@ namespace g3
             }
             return real_fine_value(n);
         }
+        // the value as the caller's function gives it, not rounded (sparse mode)
+        double given_node_value(Vector3i n)
+        {
+            if (F == 1) return NodeValueF(n);
+            return (fmod(n.x, F) == 0 && fmod(n.y, F) == 0 && fmod(n.z, F) == 0) ? NodeValueF(n / F) : FineNodeValueF(n);
+        }
         double real_fine_value(Vector3i n) { return store_value(FineNodeValueF(n)); }
         double unpropagated_fine_value(Vector3i n) { return (UnpropagatedFineNodeValueF != null) ? store_value(UnpropagatedFineNodeValueF(n)) : real_fine_value(n); }
 

@@ -7,7 +7,7 @@ using Xunit.Sdk;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Couples MeshMinimizer to the defect and fuzz tests (docs/QA.md 2.9): with G3_MINIMIZE=1, a failing check is
+    /// Couples MeshMinimizer to the defect and fuzz tests (docs/internal/QA.md 2.9): with G3_MINIMIZE=1, a failing check is
     /// minimized and the failure message gets the minimal case as C# code (also written to MeshMinimizer.ReproDirectory()).
     /// </summary>
     public static class FailureMinimizer

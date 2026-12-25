@@ -334,7 +334,7 @@ each triangle's normal once and deciding the plane-side signs of `ExactTriangleI
 products: an ideal filter (no bound, no fallback) saves at most 0.02 % of the reducer and remesher cases and 1.1-8.0 %
 of the three boolean cases; the exact tri-tri test is at most 5.3 % (reducer box grid), while
 `TriangleTriangleFilter` itself is 13-40 %. Stop; details, the table and the method in
-[docs/research/TRI_TRI_FILTER_UPPER_BOUND_2026-11.md](../../docs/research/TRI_TRI_FILTER_UPPER_BOUND_2026-11.md). To
+[docs/research/TRI_TRI_FILTER_UPPER_BOUND_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/TRI_TRI_FILTER_UPPER_BOUND_2026-11.md). To
 re-run (master ecd6f8e; the probe is a patch, never merged):
 
 ```
@@ -361,7 +361,7 @@ Thingi10K runs not started, the procedural bound is already below the threshold.
 
 **(g) The candidate pairs: where `TriangleTriangleFilter`'s time goes (24 November 2026).** Probe and in-place upper
 bounds of fewer candidate pairs, a plane pretest of neighbours and a cheaper filter call, in
-[docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md](../../docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md):
+[docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md):
 - Built: the pretest (`TriangleTriangleFilter.BeyondSharedNeighbours`). Reducer box grid 1793 -> 1491 ms (-17 %), bumpy
   sphere 247 -> 240 ms (-3 %), the rest within the ±10 % noise of the machine, fingerprints the same. Before/after
   table in the note.
@@ -418,7 +418,7 @@ of the tree join, the hits of the cross queries and the candidates of the stars.
 - What is left in the cylinder rows is the pairs of the cap triangles with the wall (20 % of the pairs of the plain join): long thin
   triangles, the held second step of #2230. The zigzag control has no hub and takes the plain path in both columns, so its 1.2 is the noise
   of the machine (about 15 %); the sphere with two hubs of 256 is within it as well.
-- Step 2 of #2230 (boxes aligned to the mesh, [SELF_JOIN_STARS.md](../../docs/design/SELF_JOIN_STARS.md) section 9), one run on the same rows, "with hubs": `cylinder_fan_caps_32k` 780 to 109 ms, `_64k` 2291 to 57 ms, `_128k` 9230 to 84 ms (work 260477353 to 602772); the zigzag row, the spheres and the grid are unchanged.
+- Step 2 of #2230 (boxes aligned to the mesh, [SELF_JOIN_STARS.md](../../docs/internal/design/SELF_JOIN_STARS.md) section 9), one run on the same rows, "with hubs": `cylinder_fan_caps_32k` 780 to 109 ms, `_64k` 2291 to 57 ms, `_128k` 9230 to 84 ms (work 260477353 to 602772); the zigzag row, the spheres and the grid are unchanged.
 - `HubDegree` 16, 64 and 256 gave the same time and result on all of these (the default is 64).
 
 ## ScenarioS2 chain with certificates (`s2chain`, #2273)

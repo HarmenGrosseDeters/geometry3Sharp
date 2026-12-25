@@ -9,7 +9,7 @@ namespace g3
     /// This is an unbounded displacement solve, not bounded biharmonic skinning weights.
     /// The input mesh is not modified; output vertex normals are recomputed when present.
     /// Do not call Compute concurrently on one instance or mutate its input during Compute.
-    /// See docs/design/BIHARMONIC_DEFORMATION.md.
+    /// See docs/internal/design/BIHARMONIC_DEFORMATION.md.
     /// </summary>
     public class BiharmonicMeshDeformer
     {
@@ -325,12 +325,6 @@ namespace g3
             if (!(v > 0) || !MathUtil.IsFinite(v)) return 0;
             int exp = MathUtil.FloorLog2(v);
             return -(exp >> 1);
-        }
-
-        // Exact power-of-two diagonal equilibration factor ~ v^(-1/2), preserving 2^k scaling bit identity.
-        static double Pow2Scale(double v)
-        {
-            return ExactPoint3.ScaleB(1.0, Pow2SqrtInvExp(v));
         }
 
         static int Pow2ScaleExp(int maxAbsExp)

@@ -12,7 +12,7 @@ using static geometry3Sharp.Tests.MeshFormatTestUtil;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Robustness of the glTF / GLB reader (docs/qa/io-robustness-matrix.md): the GLB container (lengths, chunks) and the JSON
+    /// Robustness of the glTF / GLB reader (docs/internal/qa/io-robustness-matrix.md): the GLB container (lengths, chunks) and the JSON
     /// inside it. The replay fuzzer does not number-mutate the JSON of a GLB (a binary container is not text to it), so
     /// here every number of the JSON chunk of a generated GLB is replaced by extreme tokens, the chunk is packed again and read.
     /// Everything is built in the test (no files); the reader must return a result or a documented parse error, within a
@@ -394,6 +394,22 @@ namespace geometry3Sharp.Tests
                 System.Threading.Thread.CurrentThread.CurrentCulture = saved;
                 Directory.Delete(dir, true);
             }
+        }
+
+        [Theory]
+        [InlineData(257, IOCode.Ok)]                    // the deepest node has depth 256
+        [InlineData(258, IOCode.FileParsingError)]      // one level deeper: refused, so that the recursion stays bounded
+        public void NodeChain_IsReadUpToTheDepthLimit(int count, IOCode expected)
+        {
+            var nodes = new System.Text.StringBuilder();
+            for (int i = 0; i < count; ++i)
+                nodes.Append(i == 0 ? "" : ",").Append(i + 1 < count ? "{\"children\":[" + (i + 1) + "]}" : "{\"mesh\":0}");
+            // CountGlb's triangle, its one node replaced by the chain
+            Split(CountGlb("\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\""), out string json, out byte[] bin);
+            Assert.Contains("\"nodes\":[{\"mesh\":0}]", json);
+            string chain = json.Replace("\"nodes\":[{\"mesh\":0}]", "\"nodes\":[" + nodes + "]");
+            IOReadResult r = new GLTFReader().Read(new MemoryStream(Pack(chain, bin)), ReadOptions.Defaults, new DMesh3Builder());
+            Assert.Equal(expected, r.code);
         }
     }
 }

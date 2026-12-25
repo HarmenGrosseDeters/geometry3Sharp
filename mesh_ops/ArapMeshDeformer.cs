@@ -5,7 +5,7 @@ using System.Collections.Generic;
 namespace g3
 {
     /// <summary>
-    /// As-rigid-as-possible surface deformation with fixed vertex positions (#886).
+    /// As-rigid-as-possible surface deformation with fixed vertex positions.
     /// Negative cotangent sums are clamped to zero for a nonnegative spokes energy.
     /// The input is not modified. If it has vertex normals, output normals are recomputed
     /// from the deformed faces; caller-authored normals are not preserved.
@@ -19,7 +19,7 @@ namespace g3
             public int MaxIterations = 200;
             public double RelativeTolerance = 1e-8;
             /// <summary>
-            /// Energy-based stop (#2655; default 1e-6 since #2655, 0 = off and then the iteration is bit for bit the one without this option): the iteration also ends with
+            /// Energy-based stop (default 1e-6 since #2655, 0 = off and then the iteration is bit for bit the one without this option): the iteration also ends with
             /// <c>Success</c> when the energy fell by at most this fraction of the current energy over the last <see cref="EnergyWindow"/> iterations. The motion
             /// test <see cref="RelativeTolerance"/> is strict (1e-8 of the extent), so on hard motions a solve runs to <c>MaxIterations</c> long after the energy
             /// has stopped changing visibly; this stop ends such solves early so that a larger <see cref="MaxIterations"/> can be afforded.
@@ -31,12 +31,12 @@ namespace g3
             /// <summary>History length of the Anderson acceleration of the local/global iteration; 0 selects the plain iteration of Sorkine and Alexa. At most 32.</summary>
             public int AccelerationDepth = 5;
             /// <summary>
-            /// Opt-in (#2655; 0 = off, the default, and then the iteration is bit for bit the one without this option): history length of a preconditioned L-BFGS step on the ARAP
+            /// Opt-in (0 = off, the default, and then the iteration is bit for bit the one without this option): history length of a preconditioned L-BFGS step on the ARAP
             /// energy E(p) = min over the rotations of E(p, R), whose gradient is -4 L f with f = G(p) - p the fixed-point residual and L the (factored) Laplacian of the global step;
             /// the initial inverse Hessian is L^-1, so a step without history is the plain local/global step. When above 0 it replaces the Anderson acceleration (<see cref="AccelerationDepth"/>
             /// is ignored). A candidate that does not lower the energy is retried with halved steps (<see cref="QuasiNewtonHalvings"/>), then the history is cleared and the plain step is
             /// taken, so the energy never increases. 1 to 32; 5 is the measured value. On a frozen set of 56 slow-tail motions (32 Thingi10K models, selected because the default iteration was still more than 1 % above the best energy after 200 iterations) it reached 1e-4 of the best energy in a median 2.2x less time (95 % CI by model 1.9 to 2.6; the default did not reach it within 2000 iterations on 27 of 56, so the ratio is a lower bound); the cost per iteration is about equal (1.04x). On easy motions the result is equal and the time was up to 1.22x at the 90th percentile in an earlier test. Thingi10K only; nothing measured for drag or warm start.
-            /// It judges the energy; the converged pose of soft motions can still differ (docs/design/ARAP_DEFORMATION.md).
+            /// It judges the energy; the converged pose of soft motions can still differ (docs/internal/design/ARAP_DEFORMATION.md).
             /// </summary>
             public int QuasiNewtonHistory = 0;
             /// <summary>Number of times the step of <see cref="QuasiNewtonHistory"/> is halved when its candidate does not lower the energy, 0 to 16. Default 4; checked only when <see cref="QuasiNewtonHistory"/> is above 0. One iteration costs up to <c>QuasiNewtonHalvings + 2</c> local steps (the candidates, then the plain fallback); <see cref="ResultInfo.QuasiNewtonLocalSteps"/> counts them, <see cref="Settings.MaxIterations"/> does not.</summary>
@@ -64,7 +64,7 @@ namespace g3
             /// Iteration limit of each trial solve of <see cref="BacktrackToClean"/> (checked only when <see cref="BacktrackToClean"/> is set): 0 uses
             /// <see cref="MaxIterations"/> (default, the behaviour before this option), a positive value sets the iteration limit of each trial to that many, replacing <see cref="MaxIterations"/> for the trials in either direction (a value above <see cref="MaxIterations"/> gives the trials a larger budget than the first solve). A trial only has
             /// to give a mesh the exact check accepts, so a lower limit keeps the guarantee (every returned mesh is checked) and cuts the cost: on real data
-            /// (Thingi10K, #2708) 20 iterations cost a median 3.5x a plain 50-iteration solve instead of 7.0x, with 97.8 % of the intersecting motions still
+            /// (Thingi10K) 20 iterations cost a median 3.5x a plain 50-iteration solve instead of 7.0x, with 97.8 % of the intersecting motions still
             /// clean at a fraction above 0. The accepted trial is then less converged than a full solve at the same fraction, and its <see cref="ResultInfo.Status"/>
             /// is <c>MaxIterations</c> unless it converged earlier. On the same data the converged pose at the returned fraction is itself clean in 63.7 % of the cases with 20
             /// iterations and 79.5 % with 50 (the former default of <see cref="MaxIterations"/>, measured before the default became 200 with the energy stop), so the returned pose is certified clean but is not always the ARAP result at that fraction; the lower the limit the more so. The first solve (the requested motion) always uses <see cref="MaxIterations"/>.
@@ -99,7 +99,7 @@ namespace g3
         /// Success means that a stopping rule was met, not that a (local) minimum of the energy was reached: either the motion
         /// tolerance (<see cref="Settings.RelativeTolerance"/>) or, when <see cref="StoppedOnEnergy"/> is true, the weaker energy rule
         /// (<see cref="Settings.EnergyTolerance"/>). A large twist can stop on a plateau where the iteration would still lower the
-        /// energy and move the surface by several edge lengths (docs/design/ARAP_DEFORMATION.md).
+        /// energy and move the surface by several edge lengths (docs/internal/design/ARAP_DEFORMATION.md).
         /// All other failure statuses carry no output mesh. <see cref="Status.StoppedAtContact"/> carries the last verified clean mesh (or null when the input already self-intersects).
         /// </summary>
         public class ResultInfo

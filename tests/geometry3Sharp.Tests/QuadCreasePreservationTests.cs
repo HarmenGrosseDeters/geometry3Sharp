@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 4 sharp feature / crease preservation (docs/design/QUAD_REMESHING.md §4):
+    /// Stage 4 sharp feature / crease preservation (docs/internal/design/QUAD_REMESHING.md §4):
     /// PositionField.PreserveCreases and QuadRemesher.PreserveCreases (opt-in, default false).
     /// Verifies sharp CAD gates (> 95 % feature length coverage, angle deviation p95 <= 10 deg,
     /// feature Hausdorff <= 0.1 s, manifoldness), boundary-crease junctions, threshold/validation,
@@ -126,9 +126,7 @@ namespace geometry3Sharp.Tests
 
         static DMesh3 ExtrudePolygon(Polygon2d poly, double height)
         {
-            var gen = new TriangulatedPolygonGenerator { Polygon = new GeneralPolygon2d(poly), Subdivisions = 2 };
-            gen.Generate();
-            DMesh3 m = gen.MakeDMesh();
+            DMesh3 m = CutPolygonFixture.Mesh(poly, 2);
             var ext = new MeshExtrudeMesh(m) {
                 ExtrudedPositionF = (v, n, id) => v + new Vector3d(0, 0, height),
                 IsPositiveOffset = true

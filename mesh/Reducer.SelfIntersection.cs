@@ -98,7 +98,7 @@ namespace g3
         /// edge had (default 64). The check of a collapse tests every triangle around the kept vertex against the candidates of the grid, so
         /// its cost grows with that valence; on a flat regular lattice (every collapse has zero error) the collapses pile up on the same
         /// vertices and build stars of 150 and more triangles, which made one reduction of 71,708 triangles take 726 s (2 s without the
-        /// check; #1975). With the limit the same reduction takes 8 s and the stars stop at 64. Meshes whose collapses stay below the limit
+        /// check). With the limit the same reduction takes 8 s and the stars stop at 64. Meshes whose collapses stay below the limit
         /// are reduced as before, bit for bit; an input that already has a vertex above the limit (the cap centres of a cylinder of 128 slices) can reduce differently, and a target that only stars above the limit can reach (a disc with 160 fixed boundary vertices reduced to 160 triangles) ends a few triangles above it; int.MaxValue switches it off.
         /// </summary>
         internal int SelfIntersectionValenceLimit = 64;
@@ -185,7 +185,7 @@ namespace g3
                 if (triangleGrid.QueryMatches(tc, ref gridNewBoxes[i]) == false)
                     continue;
                 // candidates without a shared vertex: first the edge lines of the new triangle, kept for this collapse
-                // (most such candidates are separated by them: long slivers of reduced plates, docs/research/
+                // (most such candidates are separated by them: long slivers of reduced plates, docs/internal/research/
                 // TRI_TRI_CANDIDATE_PAIRS_2026-11.md); then the filter and the exact test
                 Index3i ia = siNewIds[i];
                 if (ia.a != ic.a && ia.a != ic.b && ia.a != ic.c && ia.b != ic.a && ia.b != ic.b && ia.b != ic.c

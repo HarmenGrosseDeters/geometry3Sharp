@@ -1,4 +1,4 @@
-// Browser check of the lignite mine tab (docs/design/TUNNEL_DIGGER_GAME.md, mining follow-up) on a published build:
+// Browser check of the lignite mine tab (docs/internal/design/TUNNEL_DIGGER_GAME.md, mining follow-up) on a published build:
 //  1. the scripted mining sequence (Probe case "mine") equals the native host bit for bit (pinned chain and out below, from
 //     `dotnet run --project demos/DigSpikeNative -c Release -- mine '{"Cuts":8}'`),
 //  2. real pointer clicks on the canvas cut and dump: no failure, the touched chunks stay closed and manifold, the exact volume check of every cut

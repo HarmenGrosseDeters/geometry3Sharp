@@ -6,7 +6,7 @@ Back to [Sources Index](../SOURCES.md) · [sources/README.md](README.md)
 
 ## Solid topology study
 
-[Solid Betti numbers as Boolean and repair test oracles](../research/EXACT_TOPOLOGY_CERTIFICATES.md) uses these published texts. Its test helper (`tests/geometry3Sharp.Tests/Harness/SolidBetti.cs`) uses existing library operations.
+[Solid Betti numbers as Boolean and repair test oracles](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/EXACT_TOPOLOGY_CERTIFICATES.md) uses these published texts. Its test helper (`tests/geometry3Sharp.Tests/Harness/SolidBetti.cs`) uses existing library operations.
 
 | Source | Use |
 |---|---|
@@ -23,12 +23,12 @@ Implemented from the paper, no code taken over.
 | Test-case minimization (`DeltaDebug.Minimize`, `MeshMinimizer`): ddmin over components, triangles, unused vertices and the bytes or lines of reader inputs | A. Zeller, R. Hildebrandt, *Simplifying and Isolating Failure-Inducing Input*, IEEE Transactions on Software Engineering 28(2), 2002 |
 | Boolean oracles (`BooleanOracle`): solid angle of a triangle for the winding number probes | A. Van Oosterom, J. Strackee, *The Solid Angle of a Plane Triangle*, IEEE Transactions on Biomedical Engineering 30(2), 1983 |
 | Winding number samples of the metamorphic bug hunt (`benchmarks/MetamorphicBugHunt/Checks.cs`): the same solid angle formula, written from the paper | A. Van Oosterom, J. Strackee, *The Solid Angle of a Plane Triangle*, IEEE Transactions on Biomedical Engineering 30(2), 1983 |
-| Metamorphic relations as the test oracle of the bug hunt (docs/research/METAMORPHIC_BUG_HUNT_2026-11.md, `benchmarks/MetamorphicBugHunt`) | the metamorphic testing rows of this file (Chen, Cheung, Yiu 1998 and the surveys), as in docs/research/METAMORPHIC_TESTING.md; no further source |
+| Metamorphic relations as the test oracle of the bug hunt ([METAMORPHIC_BUG_HUNT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/METAMORPHIC_BUG_HUNT_2026-11.md), `benchmarks/MetamorphicBugHunt`) | the metamorphic testing rows of this file (Chen, Cheung, Yiu 1998 and the surveys), as in [METAMORPHIC_TESTING.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/METAMORPHIC_TESTING.md); no further source |
 | Exact surface fingerprint of the Boolean fuzzer (`Harness/BooleanFuzzExact.cs`: per plane, signed area and first moment in rationals) and its relations (`Harness/BooleanFuzzCheck.cs`, docs/research/EXACT_BOOLEAN_FUZZ_2026-11.md) | own construction: linearity of the boundary operator on 2-chains (inclusion-exclusion of indicator functions), the divergence theorem for the volume; the relations are the metamorphic testing rows of this file; winding samples by `BooleanOracle` (Van Oosterom, Strackee 1983). No code taken over |
-| Second metamorphic bug hunt (docs/research/METAMORPHIC_BUG_HUNT_2_2026-11.md; `tests/geometry3Sharp.Tests/Harness/IndependentChecks.cs`, the stages `io` to `findings2` of `benchmarks/MetamorphicBugHunt`): the winding number by solid angles and the in-circle determinant of the Delaunay check, written from the paper and the textbook formula | A. Van Oosterom, J. Strackee, *The Solid Angle of a Plane Triangle*, IEEE Transactions on Biomedical Engineering 30(2), 1983; the metamorphic testing rows of this file; no further source, no code of another library |
-| Analytic box reference, exact dyadic volumes and areas, representation changes (`BooleanOracle`) | own construction (docs/design/BOOLEAN_PROPERTY_TESTS.md) |
-| Certifying checker of the exact boolean (`BooleanCertificate`): output plus witness checked by a simpler program; local consistency plus one anchor per connected set; winding-number jumps across patches and the radial order around an edge; partition check by matching facets | R. M. McConnell, K. Mehlhorn, S. Näher, P. Schweitzer, *Certifying algorithms*, Computer Science Review 5(2), 2011; K. Mehlhorn et al., *Checking geometric programs or verification of geometric structures*, CGTA 12, 1999; Q. Zhou, E. Grinspun, D. Zorin, A. Jacobson, *Mesh arrangements for solid geometry*, ACM TOG 35(4), 2016; L. Palios, *Verification of partitions of 2d and 3d objects*; the design in docs/research/BOOLEAN_RESEARCH_PRIOR_ART_2026-11.md section 3 (from the papers, no code read) |
-| Embedding check of the arrangement (`BooleanCertificate.CheckEmbedding`, C2: no two pieces meet beyond what they share; box tree of its own, pair test by orientation signs of exact points only, no filter) | O. Devillers, P. Guigue, *Faster Triangle-Triangle Intersection Tests*, INRIA RR-4488, 2002 (the principle: orientation signs only; the case analysis for "meets only where they share" is derived here and checked against `ExactTriangleIntersection.IntersectsBeyondShared`); the design in docs/research/BOOLEAN_CERTIFIED_MODE_2026-11.md section 3 (papers only, no code read) |
+| Second metamorphic bug hunt ([METAMORPHIC_BUG_HUNT_2_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/METAMORPHIC_BUG_HUNT_2_2026-11.md); `tests/geometry3Sharp.Tests/Harness/IndependentChecks.cs`, the stages `io` to `findings2` of `benchmarks/MetamorphicBugHunt`): the winding number by solid angles and the in-circle determinant of the Delaunay check, written from the paper and the textbook formula | A. Van Oosterom, J. Strackee, *The Solid Angle of a Plane Triangle*, IEEE Transactions on Biomedical Engineering 30(2), 1983; the metamorphic testing rows of this file; no further source, no code of another library |
+| Analytic box reference, exact dyadic volumes and areas, representation changes (`BooleanOracle`) | own construction (docs/internal/design/BOOLEAN_PROPERTY_TESTS.md) |
+| Certifying checker of the exact boolean (`BooleanCertificate`): output plus witness checked by a simpler program; local consistency plus one anchor per connected set; winding-number jumps across patches and the radial order around an edge; partition check by matching facets | R. M. McConnell, K. Mehlhorn, S. Näher, P. Schweitzer, *Certifying algorithms*, Computer Science Review 5(2), 2011; K. Mehlhorn et al., *Checking geometric programs or verification of geometric structures*, CGTA 12, 1999; Q. Zhou, E. Grinspun, D. Zorin, A. Jacobson, *Mesh arrangements for solid geometry*, ACM TOG 35(4), 2016; L. Palios, *Verification of partitions of 2d and 3d objects*; the design in [BOOLEAN_RESEARCH_PRIOR_ART_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/BOOLEAN_RESEARCH_PRIOR_ART_2026-11.md) section 3 (from the papers, no code read) |
+| Embedding check of the arrangement (`BooleanCertificate.CheckEmbedding`, C2: no two pieces meet beyond what they share; box tree of its own, pair test by orientation signs of exact points only, no filter) | O. Devillers, P. Guigue, *Faster Triangle-Triangle Intersection Tests*, INRIA RR-4488, 2002 (the principle: orientation signs only; the case analysis for "meets only where they share" is derived here and checked against `ExactTriangleIntersection.IntersectsBeyondShared`); the design in [BOOLEAN_CERTIFIED_MODE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/BOOLEAN_CERTIFIED_MODE_2026-11.md) section 3 (papers only, no code read) |
 | Exact squared distance of a point to a triangle (`BooleanCertificate`, in rationals) | C. Ericson, *Real-Time Collision Detection*, 2005, section 5.1.5 (the Voronoi regions of the triangle) |
 
 Test-only package: **CsCheck 4.9.1** (Apache-2.0, https://github.com/AnthonyLloyd/CsCheck, NuGet metadata checked),
@@ -76,14 +76,14 @@ at fixed commits; no mesh files are in the repository):
 | `cgal` | CGAL test and example meshes, `Data/data/meshes` of https://github.com/CGAL/cgal, tag v6.0.1 (commit 50cfbde) | the data has no license of its own; CGAL's code is GPL/LGPL. Used only by the external comparison, nothing of it is part of the repository or the library |
 | `cherchi` | test meshes of https://github.com/gcherchi/InteractiveAndRobustMeshBooleans, commit 7bd6c26 | MIT (repository); the models themselves (Stanford bunny and armadillo, fertility, cow, cactus) originate from public model collections with their own terms, which the repository does not restate |
 | `synthetic`, `sequence` | generated by `BooleanComparison synth` (boxes, spheres, cube grids) | part of this repository (Boost) |
-| `thingi10k` | Thingi10K selection of `benchmarks/MeshRepairBenchmark` | individual licenses per model |
+| `thingi10k` | Thingi10K selection of `benchmarks/MeshRepairBenchmark` (and disjoint unseen broken selection of `benchmarks/MeshAutoRepairThingi`, whose independent C++17 Boost-1.0 judge implements exact dyadic `orient2d`/`orient3d` from J. R. Shewchuk 1997, Voronoi point–triangle distance from C. Ericson *Real-Time Collision Detection* 2005 §5.1.5, exact solid-angle generalized winding number from A. van Oosterom & J. Strackee, *IEEE Trans. Biomed. Eng.* 1983 and A. Jacobson et al., *SIGGRAPH* 2013, and SplitMix64 from G. L. Steele et al. 2014) | individual licenses per model |
 | `thingi-pairs`, `thingi-pairs-size` | pairs of Thingi10K models (https://huggingface.co/datasets/Thingi10K/Thingi10K, metadata and raw meshes), fetched at run time by `data/thingi_pairs.py`; only the lists of ids, seeds and transforms are committed. Protocol after Trettner, Nehring-Wirxel, Kobbelt, *EMBER*, SIGGRAPH 2022 (from the paper only; no EMBER code) | individual licenses per model (mostly Creative Commons); the lists are part of this repository (Boost) |
 | `objaverse`, `gso` | Objaverse (Deitke et al., CVPR 2023, huggingface allenai/objaverse; dataset ODC-By 1.0, per object CC-BY 4.0 or CC0 only, read from the object metadata) and Google Scanned Objects (Downs et al., ICRA 2022; Gazebo Fuel, CC-BY 4.0), fetched at run time on GitHub-hosted runners by `benchmarks/RealDataModulesThingi/scanned_sets.py` (issue #2729); no model is committed or uploaded, a row has no geometry. `objaverse_all_shards.csv` beside the script is committed: IDs, shard, licence and face count of 6,000 objects at revision `55663709` (no names, no geometry). Fusion 360 Gallery is not used (non-commercial research licence) | per object: CC-BY 4.0 and CC0 (Objaverse), CC-BY 4.0 (GSO); the attribution is the dataset citation above |
 | `thingi-contact` | pairs of Thingi10K models (as `thingi-pairs`) or one model against a copy of itself, placed by exact translations and reflections (`ContactTransforms.cs`), fetched at run time by `data/thingi_contact.py`; only the pair list `thingi-pairs/contact_pairs.csv` is committed | individual licenses per model; the list is part of this repository (Boost) |
 | `abc-chained` | models of the ABC dataset (M. Koch et al., *ABC: A Big CAD Model Dataset For Geometric Deep Learning*, CVPR 2019, https://deep-geometry.github.io/abc-dataset, [doi:10.1109/CVPR.2019.00983](https://doi.org/10.1109/CVPR.2019.00983)), obj chunk downloaded on a GitHub-hosted runner by `.github/workflows/abc-chained.yml` at run time (owner decision 2026-11-16: run-time fetching only; no model or derived mesh is committed, redistributed or uploaded as an artifact; Fusion 360 Gallery excluded, GrabCAD not pursued) | the dataset is released under the MIT licence; the copyright of the models is owned by their creators (Onshape Terms of Use 1.g.ii), no warranties |
 | `abc-pairs` | the ABC models of `abc-chained` (same chunk, sample, snap, weld and filter), fetched at run time by `.github/workflows/abc-pairs.yml` on GitHub-hosted runners; pairs in a generic, an exact contact and a small-rotation self placement (owner decision 2026-12-08; the dataset terms of 2026-11-16 apply: no model or derived mesh committed, redistributed or uploaded) | as `abc-chained`: MIT licence of the dataset, models copyright of their creators |
 
-Measurements of the geogram survey ([GEOGRAM_MEASUREMENTS_2026-11.md](../research/GEOGRAM_MEASUREMENTS_2026-11.md); benchmark
+Measurements of the geogram survey ([GEOGRAM_MEASUREMENTS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/GEOGRAM_MEASUREMENTS_2026-11.md); benchmark
 code only, written from the papers, no geogram code): the spectral conformal spike (`ParameterizationBenchmark spectral`)
 from P. Mullen, Y. Tong, P. Alliez, M. Desbrun, *Spectral Conformal Parameterization*, SGP 2008; the lfs yardstick
 (`Meshing2Benchmark lfs`) from J. Ruppert, *A Delaunay Refinement Algorithm for Quality 2-Dimensional Mesh Generation*,
@@ -106,6 +106,14 @@ description of the iterated cube grid.
 
 Used by the benchmark only, never read for the library or shipped with it: libigl 2.6.3 from the package index as the judge (fast winding number, core module, MPL-2.0 by its package data; the wheel also carries GPL parts, which are not loaded), manifold3d 4.0.0
 (Apache-2.0 by its package data) and MeshFix (GPL, pinned commit, built and run as a black box).
+
+## Hole filling real-data benchmark (`benchmarks/HoleFillThingi`, `#3423`)
+
+Pure Python 3 standard library harness (`run_holefill.py`) plus own C++17 exact geometry/shape judge (`judge_holefill.cpp`, Boost-1.0, implementing textbook Voronoi point-to-triangle distance after C. Ericson, *Real-Time Collision Detection*, §5.1.5, and exact dyadic `BigInt` `orient2d`/`orient3d` predicates). Thingi10K meshes are fetched at run time outside the repository (individual per-model licenses; no geometry committed). No external Python packages and no GPL code are read, linked, or invoked.
+
+## Group B collision real-data benchmark (`benchmarks/CollisionThingi`, `#3423`)
+
+Used by the local real-data benchmark judge only, never read for or shipped with the library: NumPy (BSD-3-Clause), SciPy (BSD-3-Clause), and SymPy (BSD-3-Clause) installed into a local Python virtual environment for exact rational/algebraic root isolation and linear-programming separation checks. The candidate broad-phase (`judge_ccd.cpp`) is own C++17 code (Boost-1.0); Thingi10K meshes are fetched at run time outside the repository (individual per-model licenses; no geometry committed). No GPL code is read, linked, or invoked.
 
 ## Print preparation against other tools (`demos/PrintPrep/tools/compare_tools.py`, `.github/workflows/printprep-thingi.yml` mode `compare`, `#3248`)
 
@@ -170,7 +178,7 @@ Floating-Point Arithmetic and Fast Robust Geometric Predicates*, DCG 18(3), 1997
 ## Symbolic Taylor round-off bounds study (`benchmarks/SymbolicTaylorBoundsProbe`, research probe only)
 
 Implemented from the papers only in pure C# (no FPTaylor, Gappa, or external code read or ported). The study:
-[docs/research/SYMBOLIC_TAYLOR_ERROR_BOUNDS_2026-11.md](../research/SYMBOLIC_TAYLOR_ERROR_BOUNDS_2026-11.md).
+[SYMBOLIC_TAYLOR_ERROR_BOUNDS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SYMBOLIC_TAYLOR_ERROR_BOUNDS_2026-11.md).
 
 | Part | Source |
 |---|---|
@@ -182,7 +190,7 @@ Implemented from the papers only in pure C# (no FPTaylor, Gappa, or external cod
 
 Implemented from the papers only: no reference code read. The `average-minimum-distance` package shows a CC BY-NC-SA 4.0
 badge (LICENSE file not read), so it is not a source under the license policy. The study:
-[docs/research/PDD_PROBE_2026-11.md](../research/PDD_PROBE_2026-11.md).
+[PDD_PROBE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/PDD_PROBE_2026-11.md).
 
 | Part | Source |
 |---|---|
@@ -197,7 +205,7 @@ badge (LICENSE file not read), so it is not a source under the license policy. T
 ## Error bound audit (`tools/ErrorBoundAudit`, test/tool only)
 
 Implemented from the papers and the book, no code taken over; Python standard library only. The audit:
-[docs/research/ERROR_BOUND_AUDIT_2026-11.md](../research/ERROR_BOUND_AUDIT_2026-11.md).
+[ERROR_BOUND_AUDIT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ERROR_BOUND_AUDIT_2026-11.md).
 
 | Part | Source |
 |---|---|
@@ -205,7 +213,7 @@ Implemented from the papers and the book, no code taken over; Python standard li
 | The sharp relative error u / (1 + u) of one rounding | C.-P. Jeannerod, S. M. Rump, *On relative errors of floating-point operations: optimal bounds and applications*, Mathematics of Computation 87, 2018 |
 | The error stated in the computed permanent, the last rounding of a sign filter, the constants of stages A to C | J. R. Shewchuk, *Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates*, Discrete & Computational Geometry 18, 1997 |
 | Rewriting an error into terms that a rule bounds (the approach only; no code of Gappa read or run) | F. de Dinechin, C. Lauter, G. Melquiond, *Certifying the floating-point implementation of an elementary function using Gappa*, IEEE Transactions on Computers 60(2), 2011; M. Daumas, G. Melquiond, *Certification of bounds on expressions involving rounded operators*, ACM TOMS 37(1), 2010 |
-| The rescaled-path angle bound A1 of `ExactWindingCache` and the audit models BT-8 and BT-9 (`bounds.py`, #2387): the same model and sources as above; the proof is the PR's own, in [EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md](../design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md) | Higham (above) for gamma_n and the standard model; no external code |
+| The rescaled-path angle bound A1 of `ExactWindingCache` and the audit models BT-8 and BT-9 (`bounds.py`, #2387): the same model and sources as above; the proof is the PR's own, in [EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md](../internal/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md) | Higham (above) for gamma_n and the standard model; no external code |
 
 ## Coverage-guided fuzzing of the readers and the mesh operations (test/tool only)
 
@@ -215,7 +223,7 @@ mesh operations) use [SharpFuzz 2.2.0](https://github.com/Metalnem/sharpfuzz)
 LLVM exceptions) as optional test tools. Integration follows their public documentation; no external code is
 ported into geometry3Sharp and no dependency is added to the library package.
 
-## Metamorphic testing and fuzzing research note (`docs/research/METAMORPHIC_TESTING.md`, `benchmarks/MetamorphicFalsification`)
+## Metamorphic testing and fuzzing research note ([METAMORPHIC_TESTING.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/METAMORPHIC_TESTING.md), `benchmarks/MetamorphicFalsification`)
 
 Method and prior-art references only; no code is taken from any of them (the harness is written from the relations of the note).
 Titles, authors, venues and DOIs verified by a search on 2026-11-16.
@@ -230,13 +238,13 @@ Titles, authors, venues and DOIs verified by a search on 2026-11-16.
 
 ## Cross-field research
 
-The [research report](../research/CROSS_FIELD_GEOMETRY.md) records opened sources, reading depth and license checks
+The [research report](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CROSS_FIELD_GEOMETRY.md) records opened sources, reading depth and license checks
 (papers and documentation only; no external implementation code was read). New sources it adds to the open items:
 
 | Topic | Source | Status |
 |---|---|---|
 | Separation and rounding with a displacement budget | V. Milenkovic, E. Sacks, *Geometric Rounding and Feature Separation in Meshes*, Computer-Aided Design 108, 2019, [preprint](https://arxiv.org/abs/1805.03252); LAMMPS developers, [Neighbor lists](https://docs.lammps.org/Developer_par_neigh.html) (Verlet skins) | paper / documentation only |
-| Rounding cost, parts b to d (docs/research/ROUNDING_COST_2026-11.md, a research note; prototypes in `benchmarks/SnapRoundingExperiment`: `SplitBoxes.cs`, `CandidateCulling.cs`, `trace/instrument_phases.py`; no library code) | M. Ernst, G. Greiner, *Early split clipping for bounding volume hierarchies*, IEEE Symposium on Interactive Ray Tracing 2007; M. Stich, H. Friedrich, A. Dietrich, *Spatial splits in bounding volume hierarchies*, HPG 2009; H. Dammertz, A. Keller, *The edge volume heuristic*, IEEE Symposium on Interactive Ray Tracing 2008; J. Klosowski, M. Held, J. Mitchell, H. Sowizral, K. Zikan, *Efficient collision detection using bounding volume hierarchies of k-DOPs*, IEEE TVCG 4(1), 1998; C. Lauterbach, M. Garland, S. Sengupta, D. Luebke, D. Manocha, *Fast BVH construction on GPUs*, CGF 28(2), 2009; S. Gottschalk, M. Lin, D. Manocha, *OBBTree*, SIGGRAPH 1996; S. Woop et al., *Exploiting local orientation similarity for efficient ray traversal of hair and fur*, HPG 2014; J. Bentley, J. Saxe, *Decomposable searching problems I: static-to-dynamic transformation*, J. Algorithms 1, 1980 | papers only (abstract or from memory as marked in the note); no code read; the prototypes are own |
+| Rounding cost, parts b to d ([ROUNDING_COST_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_COST_2026-11.md), a research note; prototypes in `benchmarks/SnapRoundingExperiment`: `SplitBoxes.cs`, `CandidateCulling.cs`, `trace/instrument_phases.py`; no library code) | M. Ernst, G. Greiner, *Early split clipping for bounding volume hierarchies*, IEEE Symposium on Interactive Ray Tracing 2007; M. Stich, H. Friedrich, A. Dietrich, *Spatial splits in bounding volume hierarchies*, HPG 2009; H. Dammertz, A. Keller, *The edge volume heuristic*, IEEE Symposium on Interactive Ray Tracing 2008; J. Klosowski, M. Held, J. Mitchell, H. Sowizral, K. Zikan, *Efficient collision detection using bounding volume hierarchies of k-DOPs*, IEEE TVCG 4(1), 1998; C. Lauterbach, M. Garland, S. Sengupta, D. Luebke, D. Manocha, *Fast BVH construction on GPUs*, CGF 28(2), 2009; S. Gottschalk, M. Lin, D. Manocha, *OBBTree*, SIGGRAPH 1996; S. Woop et al., *Exploiting local orientation similarity for efficient ray traversal of hair and fur*, HPG 2014; J. Bentley, J. Saxe, *Decomposable searching problems I: static-to-dynamic transformation*, J. Algorithms 1, 1980 | papers only (abstract or from memory as marked in the note); no code read; the prototypes are own |
 | Rounding cost and the leads of 3D snap rounding (docs/design/SNAP_ROUNDING_3D.md, a research note; prototypes in `benchmarks/SnapRoundingExperiment`, the lemma in `tools/Z3Pilot/separating_axis.py`; no library code) | S. Fortune, *Vertex-rounding a three-dimensional polyhedral subdivision*, DCG 22, 1999; L. Diazzi, D. Panozzo, A. Vaxman, M. Attene, *Constrained Delaunay Tetrahedrization: A Robust and Practical Approach*, TOG 2023, [arXiv 2309.09805](https://arxiv.org/abs/2309.09805); Y. Hu et al., *Fast Tetrahedral Meshing in the Wild*, TOG 2020, [arXiv 1908.03581](https://arxiv.org/abs/1908.03581); L. Diazzi, M. Attene, *Convex polyhedral meshing for robust solid modeling*, TOG 2021; Liu, Ye, Meng, Liu, Chen, *Robust and fast local repair for intersecting triangle meshes*, CAD 2025; X. Zhang, M. Lee, Y. J. Kim, *Interactive continuous collision detection for non-convex polyhedra*, The Visual Computer 22, 2006; S. Oh et al., *PaMO*, CGF 2025, [arXiv 2509.05595](https://arxiv.org/abs/2509.05595); V. Milenkovic, L. Nackman, *Finding compact coordinate representations for polygons and polyhedra*, SoCG 1990; the separating-axis theorem as in S. Gottschalk, M. Lin, D. Manocha, *OBBTree*, SIGGRAPH 1996, and T. Akenine-Möller, *Fast 3D triangle-box overlap testing*, JGT 2001 | papers only (full text or abstract as marked in the note); no code read; the prototypes are own |
 | The plateau variant of the position search (docs/design/SNAP_ROUNDING_3D.md section 10, a design that is not built; the lemma in `tools/Z3Pilot/plateau_search.py`, the acceptance rule prototyped in `benchmarks/SnapRoundingExperiment/LatticeProbe.cs`; no library code) | Own design. Background, the scheme only (steps that keep the count, ended by a cap): B. Selman, H. Levesque, D. Mitchell, *A New Method for Solving Hard Satisfiability Problems*, AAAI 1992; J. Frank, P. Cheeseman, J. Stutz, *When Gravity Fails: Local Search Topology*, JAIR 7, 1997, [arXiv cs/9712101](https://arxiv.org/abs/cs/9712101). Read and not used: L. Freitag, P. Plassmann, *Local optimization-based simplicial mesh untangling and improvement*, IJNME 49, 2000; D. Halperin, C. Shelton, *A perturbation scheme for spherical arrangements with application to molecular modeling*, CGTA 10, 1998; S. Funke, C. Klein, K. Mehlhorn, S. Schmitt, *Controlled Perturbation for Delaunay Triangulations*, SODA 2005. The integer sequence a build would use is SplitMix64, as `TerrainSlopeDesign` already has it | abstracts and snippets only; no code read; the prototype is own |
 | Incidences and pinches missed by snap rounding in practice | J. Hershberger, *Snap Rounding: A Cautionary Tale*, SoCG 2025, [paper](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.SoCG.2025.57) | paper only; background for the Q17 pinch fix |
@@ -244,7 +252,7 @@ The [research report](../research/CROSS_FIELD_GEOMETRY.md) records opened source
 
 ## Magnitude robustness study
 
-The [study](../research/MAGNITUDE_ROBUSTNESS_2026-11.md) (probes in `benchmarks/MagnitudeRobustness`; no library code) read
+The [study](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/MAGNITUDE_ROBUSTNESS_2026-11.md) (probes in `benchmarks/MagnitudeRobustness`; no library code) read
 papers and documentation only; no external implementation code was read or run.
 
 | Topic | Source | Status |
@@ -263,7 +271,7 @@ papers and documentation only; no external implementation code was read or run.
 
 | Fork | Taken over |
 |---|---|
-| [Digital-Production-Aachen/DAPComputationalGeometry](https://github.com/Digital-Production-Aachen/DAPComputationalGeometry) (Boost-1.0), delta `8f185f1`..`158507b` | Nothing: audited 2026-11-01, no bug fix applies to this code ([audit result](../design/DAP_BUGFIX_AUDIT.md#audit-result-2026-11-01)). A later port of one of its features is listed here with the DAP commit and file |
+| [Digital-Production-Aachen/DAPComputationalGeometry](https://github.com/Digital-Production-Aachen/DAPComputationalGeometry) (Boost-1.0), delta `8f185f1`..`158507b` | Nothing: audited 2026-11-01, no bug fix applies to this code ([audit result](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/DAP_BUGFIX_AUDIT.md#audit-result-2026-11-01)). A later port of one of its features is listed here with the DAP commit and file |
 
 ## Targeted Mesh Regression Benchmark
 
@@ -288,4 +296,4 @@ Independent local verification tools and runtime-fetched datasets only; no libra
 
 ## .NET 11 compatibility
 
-- Microsoft, [.NET 11 Decimal and BigInteger floating-point conversion changes](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/11/decimal-biginteger-floating-point-conversions) and [.NET 11 Math.Round with digits changes](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/11/math-round-digits): runtime behavior investigated in `docs/research/DOTNET11_COMPATIBILITY_2026-12.md`.
+- Microsoft, [.NET 11 Decimal and BigInteger floating-point conversion changes](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/11/decimal-biginteger-floating-point-conversions) and [.NET 11 Math.Round with digits changes](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/11/math-round-digits): runtime behavior investigated in [DOTNET11_COMPATIBILITY_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/DOTNET11_COMPATIBILITY_2026-12.md).

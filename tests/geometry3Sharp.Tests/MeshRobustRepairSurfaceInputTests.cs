@@ -130,7 +130,8 @@ namespace geometry3Sharp.Tests
             // without the option the grid keeps places where the sheet happens to be read as a solid
             var off = Run(sheet, false);
             Assert.True(off.LostSurfaceShare > 0.2);
-            Assert.False(Thickened(off));
+            Assert.True(Thickened(off) && off.ThickenedSurfaceShare > 0.01);       // (what it keeps are plates)
+            Assert.Equal("", off.InputWrapReason);
             Assert.True(double.IsNaN(off.SurfaceInputSolidShare));
             Assert.Equal(0, off.UsedSurfaceThickness);
         }
@@ -177,12 +178,13 @@ namespace geometry3Sharp.Tests
         public void Solids_AreRepairedAsWithoutTheOption(string name, DMesh3 m)
         {
             var on = Coarse(new MeshRobustRepair(new DMesh3(m)) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles });
-            var off = new MeshRobustRepair(new DMesh3(m));
+            var off = Coarse(new MeshRobustRepair(new DMesh3(m)));      // (the default: the grid thickens the loose sheet to a blob, so both take the wrap there)
             Assert.Equal(off.Apply(), on.Apply());
             Assert.True(name != "" && Bits(off.Mesh) == Bits(on.Mesh));
             Assert.Equal(off.ResultLosses, on.ResultLosses);
             Assert.Equal(off.ResultPath, on.ResultPath);
-            Assert.Equal(0, on.UsedSurfaceThickness);
+            Assert.Equal(name == "with a loose sheet" ? MeshRobustRepair.InputWrapFilledSpace : "", on.InputWrapReason);
+            Assert.Equal(off.UsedSurfaceThickness, on.UsedSurfaceThickness);
             if (m.IsClosed())
                 Assert.True(double.IsNaN(on.SurfaceInputSolidShare));
             else
@@ -215,7 +217,7 @@ namespace geometry3Sharp.Tests
             var off = new MeshRobustRepair(new DMesh3(m));
             Assert.Equal(off.Apply(), on.Apply());
             Assert.InRange(on.SurfaceInputSolidShare, 0, 0.05);
-            Assert.False(Thickened(on));
+            Assert.Equal("", on.InputWrapReason);
             Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
         }
 
@@ -411,7 +413,7 @@ namespace geometry3Sharp.Tests
             DMesh3 house = House();
             MeshRobustRepair off = Failures(house, MeshRobustRepair.InputWraps.None), files = Failures(house, MeshRobustRepair.InputWraps.SurfaceFiles);
             Assert.True(off.Apply() && files.Apply());
-            Assert.Equal(MeshRobustRepair.Losses.OpenSurface, off.ResultLosses);
+            Assert.Equal(MeshRobustRepair.Losses.OpenSurface | MeshRobustRepair.Losses.ThickenedSurface, off.ResultLosses);
             Assert.InRange(off.LostSurfaceShare, 0.01, 0.1);
             Assert.Equal("", off.InputWrapReason);
             // (the walls are solid)
@@ -745,7 +747,7 @@ namespace geometry3Sharp.Tests
             off.MarkLostSurface = on.MarkLostSurface = mark;
             Assert.True(off.Apply() && on.Apply());
             Assert.True(off.UsedFullReading);
-            Assert.Equal(mark ? MeshRobustRepair.Losses.OpenSurface : MeshRobustRepair.Losses.None, off.ResultLosses);
+            Assert.Equal(mark ? MeshRobustRepair.Losses.OpenSurface | MeshRobustRepair.Losses.ThickenedSurface : MeshRobustRepair.Losses.None, off.ResultLosses);
             Assert.Equal(MeshRobustRepair.InputWrapLostSurface, on.InputWrapReason);
             Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));

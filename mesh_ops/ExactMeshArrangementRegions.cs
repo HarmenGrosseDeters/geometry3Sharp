@@ -5,14 +5,14 @@ using System.Runtime.CompilerServices;
 
 namespace g3
 {
-    // Stage 1 of docs/design/COPLANAR_REGION_CLIPPING.md (#1630): the regions of the input triangles. Nothing in the arrangement uses them yet.
+    // Stage 1 of docs/internal/design/COPLANAR_REGION_CLIPPING.md (#1630): the regions of the input triangles. Nothing in the arrangement uses them yet.
     internal partial class ExactMeshArrangement
     {
         /// <summary> compute RegionOf in find_intersections (off by default; no effect on any result) </summary>
         internal bool BuildRegions;
 
         /// <summary>
-        /// #1630 (stage 2 of docs/design/COPLANAR_REGION_CLIPPING.md, off by default): the edges of a triangle that are flat edges of its region are not
+        /// #1630 (stage 2 of docs/internal/design/COPLANAR_REGION_CLIPPING.md, off by default): the edges of a triangle that are flat edges of its region are not
         /// clipped into the coplanar triangles of the other meshes as constraints (the pair is still clipped, so the coplanar relation is recorded).
         /// The pieces then follow the boundaries of the regions, not every input edge; the output triangulation of coplanar clusters changes (same
         /// surface). Implies the regions. ExactMeshBoolean pairs it with the region rank of its stacks; alone it leaves the stacks to the caller.
@@ -106,7 +106,7 @@ namespace g3
 
         /// <summary>
         /// per input triangle, its region: the lowest triangle index of the set of triangles of one mesh that lie in one exact plane and are joined
-        /// through flat edges. A flat edge is an edge of exactly two triangles of the mesh by point id (DMesh3 holds no third triangle on an edge, but unwelded vertices at one position share a point id: an edge that a third triangle reaches is no flat edge, #3166) that traverse it in opposite directions (consistent
+        /// through flat edges. A flat edge is an edge of exactly two triangles of the mesh by point id (DMesh3 holds no third triangle on an edge, but unwelded vertices at one position share a point id: an edge that a third triangle reaches is no flat edge) that traverse it in opposite directions (consistent
         /// orientation; not "opposite normals"), lie in the same exact plane, and have their third corners strictly on opposite sides of it
         /// (exact in-plane Orient of input points, as meets_only_at_shared). A triangle with no flat edge is a region of its own. Null unless
         /// BuildRegions is set, and before the pair stage. Serial, a function of the triangles alone.
@@ -222,14 +222,14 @@ namespace g3
         }
 
         // ---- Stage 5 (4B-1) Commit 2b: Region-Proxy 3D BVH & deduplicated non-coplanar walks ----
-        // Spec: docs/design/COPLANAR_REGION_CLIPPING.md section 10 (10.2, 10.4, Commit 2 scope clarification).
+        // Spec: docs/internal/design/COPLANAR_REGION_CLIPPING.md section 10 (10.2, 10.4, Commit 2 scope clarification).
         // In Commit 2b, all cross-mesh coplanar pairs stay legacy; proxies and walks replace only non-coplanar
         // proxy pair discovery and same-mesh certified-plane skipping, preserving bit-identical Result,
         // SelfIntersectingPairs, and IntersectingPairs.
 
         const int LinearProxyMinSize = 4;
 
-        // ---- The choice of the pair path per coplanar plane (B2 lever 1, #2293; docs/design/COPLANAR_REGION_CLIPPING.md
+        // ---- The choice of the pair path per coplanar plane (B2 lever 1, #2293; docs/internal/design/COPLANAR_REGION_CLIPPING.md
         // "Choosing the pair path") ----
         // A plane of N triangles (of all meshes on it) costs the legacy join about alpha S, S = sum of the degrees of its triangles'
         // corners = sum over its vertices of deg^2, plus gamma kmin for the coplanar pairs of two meshes' overlap (kmin triangles on the
@@ -251,7 +251,7 @@ namespace g3
         /// <summary> the last Compute(): candidate planes, the planes selected, their triangles; fell back to every plane </summary>
         internal int PathChoiceCandidatePlanes, PathChoiceSelectedPlanes, PathChoiceSelectedTriangles;
         internal bool PathChoiceFallback;
-        /// <summary> the last Compute(): the fallback came from the hub triangles (more candidate planes than LinearProxyMaxCandidatePlanes among the planes of hub triangles), not from planes two meshes share (#2230) </summary>
+        /// <summary> the last Compute(): the fallback came from the hub triangles (more candidate planes than LinearProxyMaxCandidatePlanes among the planes of hub triangles), not from planes two meshes share </summary>
         internal bool PathChoiceFallbackHub;
         /// <summary> for tests: a fallback caused by hub triangles puts up every plane (the behaviour before #2230) instead of taking the legacy pair path </summary>
         [ThreadStatic] internal static bool NoHubFallbackToLegacyOnThisThread;

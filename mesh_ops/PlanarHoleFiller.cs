@@ -12,15 +12,11 @@ namespace g3
     /// 
     /// PlanarComplex is used to sort the input 2D polyons. 
     /// 
-    /// MeshInsertUVPolyCurve is used to insert each 2D polygon into a generated planar mesh.
-    /// The resolution of the generated mesh is controlled by .FillTargetEdgeLen
+    /// Each planar solid is filled with the ConstrainedDelaunayMesh2 triangulation of its loops, whose points are kept.
+    /// The resolution of the fill is controlled by .FillTargetEdgeLen: it adds points of a grid with about that spacing.
     /// 
-    /// In theory this approach can handle more geometric degeneracies than Delaunay triangluation.
-    /// However, the current code requires that MeshInsertUVPolyCurve produce output boundary loops that
-    /// have a 1-1 correspondence with the input polygons. This is not always possible.
-    /// 
-    /// Currently these failure cases are not handled properly. In that case the loops will
-    /// not be stitched.
+    /// A loop that does not bound the fill edge for edge, eg because it crosses or touches itself, is counted in
+    /// .FailedInsertions and Fill() returns false.
     ///
     /// Usage: construct, AddFillLoop(s), SetPlane, Fill() (or construct from a MeshPlaneCut, which sets loops
     /// and plane). The loop vertices must lie in the plane (within about 1e-6 times the larger side of the loops' bounds in the plane, the merge tolerance), otherwise
@@ -54,10 +50,17 @@ namespace g3
          */
         /// <summary> true if some fill boundary vertices could not be merged with the hole loops </summary>
         public bool OutputHasCracks = false;
-        /// <summary> number of polygons that could not be inserted into the fill mesh </summary>
+        /// <summary> number of polygons that do not bound the fill edge for edge, eg because they cross themselves </summary>
         public int FailedInsertions = 0;
         /// <summary> number of polygons whose fill boundary could not be fully merged with the hole loop </summary>
         public int FailedMerges = 0;
+        /// <summary>
+        /// number of hole loops that are not cut out of the fill, so that the fill covers area it should not: they cross or
+        /// touch another hole of their outer loop (SolidRegionInfo.DroppedHoles), or they were filled as pieces of their own
+        /// over area of another piece (HolesAsSolids, without the loops that only touch a piece from outside). Fill() returns
+        /// false then. Not counted: hole loops that cross each other outside every outer loop
+        /// </summary>
+        public int DroppedHoleLoops = 0;
 
         // these will be computed if you don't set them
         Vector3d PlaneX, PlaneY;
@@ -117,7 +120,7 @@ namespace g3
 
         /// <summary>
         /// Compute the fill mesh and append it.
-        /// This returns false if anything went wrong. 
+        /// This returns false if anything went wrong, eg a hole loop that is not cut out (DroppedHoleLoops). 
         /// The Error Feedback properties (.OutputHasCracks, etc) will provide more info.
         /// </summary>
         public bool Fill()
@@ -157,6 +160,16 @@ namespace g3
             // sort into separate 2d solids
             PlanarComplex.SolidRegionInfo solids =
                 complex.FindSolidRegions(PlanarComplex.FindSolidsOptions.SortPolygons);
+            DroppedHoleLoops = solids.DroppedHoles.Count;
+            foreach (PlanarComplex.Element hole in solids.HolesAsSolids) {
+                Polygon2d p = Loops[ElemToLoopMap[hole]].poly;
+                for (int i = 0; i < solids.Polygons.Count; ++i) {
+                    if (solids.PolygonsSources[i].Outer != hole && share_area(p, solids.Polygons[i])) {
+                        DroppedHoleLoops++;
+                        break;
+                    }
+                }
+            }
 
             // fill each 2d solid
             List<Index2i> failed_inserts = new List<Index2i>();
@@ -167,8 +180,6 @@ namespace g3
 
                 // [TODO] could do scale/translate here, per-polygon would be more precise
 
-                // generate planar mesh that we will insert polygons into
-                MeshGenerator meshgen;
                 float planeW = 1.5f;
                 int nDivisions = 0;
                 if ( FillTargetEdgeLen < double.MaxValue && FillTargetEdgeLen > 0) {
@@ -176,53 +187,19 @@ namespace g3
                     nDivisions = (n <= 1) ? 0 : n;
                 }
 
-                if (nDivisions == 0) {
-                    meshgen = new TrivialRectGenerator() {
-                        IndicesMap = new Index2i(1, 2), Width = planeW, Height = planeW,
-                    };
-                } else {
-                    meshgen = new GriddedRectGenerator() {
-                        IndicesMap = new Index2i(1, 2), Width = planeW, Height = planeW,
-                        EdgeVertices = nDivisions
-                    };
-                }
-                DMesh3 FillMesh = meshgen.Generate().MakeDMesh();
-                FillMesh.ReverseOrientation();   // why?!?
-
                 // convenient list
                 List<Polygon2d> polys = new List<Polygon2d>() { gpoly.Outer };
                 polys.AddRange(gpoly.Holes);
 
-                // for each poly, we track the set of vertices inserted into mesh
-                int[][] polyVertices = new int[polys.Count][];
-
-                // insert each poly
-                for ( int pi = 0; pi < polys.Count; ++pi ) { 
-                    MeshInsertUVPolyCurve insert = new MeshInsertUVPolyCurve(FillMesh, polys[pi]);
-                    ValidationStatus status = insert.Validate(MathUtil.ZeroTolerancef);
-                    bool failed = true;
-                    if (status == ValidationStatus.Ok) {
-                        if (insert.Apply()) {
-                            insert.Simplify();
-                            polyVertices[pi] = insert.CurveVertices;
-                            failed = (insert.Loops.Count != 1) ||
-                                     (insert.Loops[0].VertexCount != polys[pi].VertexCount);
-                        }
-                    }
-                    if (failed)
+                // triangulate the region; for each poly we track its vertices in the fill mesh
+                int[][] polyVertices;
+                bool[] cut;
+                DMesh3 FillMesh = PlanarFillMesher.Mesh(polys, gpoly.Contains, planeW, nDivisions,
+                    out polyVertices, out cut);
+                for ( int pi = 0; pi < polys.Count; ++pi ) {
+                    if (cut[pi] == false)
                         failed_inserts.Add(new Index2i(fi, pi));
                 }
-
-                // remove any triangles not contained in gpoly
-                // [TODO] degenerate triangle handling? may be 'on' edge of gpoly...
-                List<int> removeT = new List<int>();
-                foreach (int tid in FillMesh.TriangleIndices()) {
-                    Vector3d v = FillMesh.GetTriCentroid(tid);
-                    if ( gpoly.Contains(v.xy) == false)
-                        removeT.Add(tid);
-                }
-                foreach (int tid in removeT)
-                    FillMesh.RemoveTriangle(tid, true, false);
 
                 //Util.WriteDebugMesh(FillMesh, "c:\\scratch\\CLIPPED_MESH.obj");
 
@@ -276,13 +253,88 @@ namespace g3
 
             FailedInsertions = failed_inserts.Count;
             FailedMerges = failed_merges.Count;
-            if (failed_inserts.Count > 0 || failed_merges.Count > 0)
+            if (failed_inserts.Count > 0 || failed_merges.Count > 0 || DroppedHoleLoops > 0)
                 return false;
 
             return true;
         }
 
 
+
+
+        // (in the unit box of Fill())
+        const double OnRing = 1e-9;
+
+        // is there area inside both? true if part of one boundary runs inside the other region, or p is the outer ring of other
+        static bool share_area(Polygon2d p, GeneralPolygon2d other)
+        {
+            var own = new GeneralPolygon2d(p);
+            bool allOnOuter = true;
+            foreach (Vector2d m in boundary_midpoints(p, other)) {
+                if (on_ring(m, other.Outer) == false)
+                    allOnOuter = false;
+                if (inside_region(m, other))
+                    return true;
+            }
+            foreach (Vector2d m in boundary_midpoints(other.Outer, own)) {
+                if (inside_region(m, own))
+                    return true;
+            }
+            return allOnOuter;
+        }
+
+        // the midpoints of the pieces into which the rings of 'by' cut the edges of p
+        static IEnumerable<Vector2d> boundary_midpoints(Polygon2d p, GeneralPolygon2d by)
+        {
+            var rings = new List<Polygon2d>(by.Holes) { by.Outer };
+            var cuts = new List<double>();
+            for (int i = 0; i < p.VertexCount; ++i) {
+                Segment2d edge = p.Segment(i);
+                Vector2d d = edge.P1 - edge.P0;
+                double lengthSqr = d.LengthSquared;
+                if (lengthSqr <= OnRing * OnRing)
+                    continue;
+                cuts.Clear();
+                cuts.Add(0);
+                cuts.Add(1);
+                foreach (Polygon2d ring in rings) {
+                    for (int j = 0; j < ring.VertexCount; ++j) {
+                        Segment2d cut = ring.Segment(j);
+                        Vector2d e = cut.P1 - cut.P0, w = cut.P0 - edge.P0;
+                        if (edge.DistanceSquared(cut.P0) <= OnRing * OnRing)
+                            cuts.Add(w.Dot(d) / lengthSqr);
+                        double cross = d.x * e.y - d.y * e.x;
+                        if (cross == 0)
+                            continue;
+                        double t = (w.x * e.y - w.y * e.x) / cross, u = (w.x * d.y - w.y * d.x) / cross;
+                        if (t > 0 && t < 1 && u >= 0 && u <= 1)
+                            cuts.Add(t);
+                    }
+                }
+                cuts.Sort();
+                for (int k = 1; k < cuts.Count; ++k) {
+                    double a = MathUtil.Clamp(cuts[k - 1], 0, 1), b = MathUtil.Clamp(cuts[k], 0, 1);
+                    if ((b - a) * (b - a) * lengthSqr > 4 * OnRing * OnRing)
+                        yield return edge.P0 + 0.5 * (a + b) * d;
+                }
+            }
+        }
+
+        static bool on_ring(Vector2d v, Polygon2d ring)
+        {
+            return ring.DistanceSquared(v) <= OnRing * OnRing;
+        }
+
+        static bool inside_region(Vector2d v, GeneralPolygon2d region)
+        {
+            if (on_ring(v, region.Outer) || region.Outer.Contains(v) == false)
+                return false;
+            foreach (Polygon2d hole in region.Holes) {
+                if (on_ring(v, hole) || hole.Contains(v))
+                    return false;
+            }
+            return true;
+        }
 
 
         /// <summary>
@@ -397,22 +449,6 @@ namespace g3
         }
 
 
-
-        bool inPolygon(Vector2d v2, List<GeneralPolygon2d> polys, bool all = false)
-        {
-            int inside = 0;
-            foreach (var poly in polys) {
-                if (poly.Contains(v2)) {
-                    if (all)
-                        inside++;
-                    else
-                        return true;
-                }
-            }
-            if (all && inside == polys.Count)
-                return true;
-            return false;
-        }
 
         Vector2d to2D(Vector3d v)
         {

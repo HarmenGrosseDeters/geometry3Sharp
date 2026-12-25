@@ -754,7 +754,7 @@ namespace gs
                     NonPositivePolyhedronFallback = true;
                     OutwardPreCheckFellBack = true;
                     if (trackProv) { provMesh0Kinds = workMeshKinds; provMesh1Kinds = combinedKindsArr; }
-                    booleanOp = track_boolean(new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
+                    booleanOp = track_boolean(new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                         SafeRounding = SafeRounding,
                         StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
@@ -809,7 +809,7 @@ namespace gs
                             : CancelExactOppositeTriangles(workMesh, combined, out cancelledPairs);
                         if (trackProv) provMesh0Kinds = outKinds.ToArray();
                         usedSingleMeshOutward = true;
-                        booleanOp = track_boolean(new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                        booleanOp = track_boolean(new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
@@ -825,7 +825,7 @@ namespace gs
                     } else {
                         OutwardPreCheckFellBack = true;
                         if (trackProv) { provMesh0Kinds = workMeshKinds; provMesh1Kinds = combinedKindsArr; }
-                        booleanOp = track_boolean(new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
+                        booleanOp = track_boolean(new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
@@ -846,7 +846,7 @@ namespace gs
                     ? CancelExactOppositeTriangles(null, combined, out cancelledPairs, null, combinedKindsArr, outKinds)
                     : CancelExactOppositeTriangles(null, combined, out cancelledPairs);
                 if (trackProv) { provMesh0Kinds = workMeshKinds; provMesh1Kinds = outKinds.ToArray(); }
-                booleanOp = track_boolean(new ExactMeshBoolean(workMesh, cancelled, ExactMeshBoolean.Operations.Difference) {
+                booleanOp = track_boolean(new ExactMeshBoolean(workMesh, cancelled, ExactMeshBoolean.Operations.Difference) { ReadOneSide = false,
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
@@ -865,7 +865,7 @@ namespace gs
                 // The polyhedra S of open parts are in both: X = M + C_out + S, Y = M - C_in - S. Outside M, Y <= 0 and X - Y is C_out or S; inside, Y >= 1 exactly where neither C_in nor S is
                 List<byte> xKinds = trackProv ? new List<byte>() : null, yKinds = trackProv ? new List<byte>() : null;
                 byte[] solidsKinds = trackProv ? new byte[solids.MaxTriangleID] : null;   // (as workMeshKinds)
-                ExactMeshBoolean shell_boolean(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations operation) => track_boolean(new ExactMeshBoolean(a, b, operation) {
+                ExactMeshBoolean shell_boolean(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations operation) => track_boolean(new ExactMeshBoolean(a, b, operation) { ReadOneSide = false,
                     CullOutsideA = false,   // (a culled triangle switches the cell graph off, which costs far more here: 101954 took 1.5 times as long)
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
@@ -886,7 +886,7 @@ namespace gs
                 if (trackProv) { provMesh0Kinds = xKinds.ToArray(); provMesh1Kinds = yKinds.ToArray(); }
                 booleanOp = shell_boolean(outer, inner, ExactMeshBoolean.Operations.Difference);
                 if (UsedCoveredLines) {
-                    // Where covered cut lines are left out (docs/design/MITERED_COVERED_CUT_LINES.md) the two surfaces of the shell come from two booleans: X >= 1 is Outward, and M without
+                    // Where covered cut lines are left out (docs/internal/design/MITERED_COVERED_CUT_LINES.md) the two surfaces of the shell come from two booleans: X >= 1 is Outward, and M without
                     // the polyhedra inside and S is Inward. The covers are sound for each of them, but not for X - Y: a corner of C_out that runs through M covers a part of the inner surface,
                     // so that boolean is only asked whether they pay. The outer surface lies outside M and the inner one inside, both about d away from it, so they do not meet
                     booleanOp.OnlyAskCovers = true;
@@ -907,7 +907,7 @@ namespace gs
                     ? CancelExactOppositeTriangles(null, combined, out cancelledPairs, null, combinedKindsArr, outKinds)
                     : CancelExactOppositeTriangles(null, combined, out cancelledPairs);
                 if (trackProv) provMesh0Kinds = outKinds.ToArray();
-                booleanOp = track_boolean(new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                booleanOp = track_boolean(new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
@@ -948,10 +948,10 @@ namespace gs
                     leave_out_covered(booleanOp, combined, Mode);
             }
             PiecesStageHook?.Invoke(workMesh, combined);
-            bool booleanOk = booleanOp.Compute();
+            bool booleanOk = run_boolean(booleanOp, workMesh, dWork);
             if (!booleanOk && surfaces_apart != null && booleanOp.UsedCovers) {
                 surfaces_apart();
-                booleanOk = booleanOp.Compute();
+                booleanOk = run_boolean(booleanOp, workMesh, dWork);
             }
             CoreCulled = booleanOp.CoreCulled;
             CoreFellBack = booleanOp.CoreFellBack;
@@ -980,7 +980,7 @@ namespace gs
             ExactMeshBoolean outerOp = booleanOp;
             if (booleanOk && innerOp != null) {
                 booleanOp = innerOp;    // (its refusal is the one reported below)
-                booleanOk = innerOp.Compute();
+                booleanOk = run_boolean(innerOp, workMesh, dWork);
                 Crossings = Math.Max(Crossings, innerOp.CoverCrossings);
                 DeepCrossings = Math.Max(DeepCrossings, innerOp.CoverDeepCrossings);
                 UsedCoveredLines |= innerOp.UsedCovers;
@@ -1075,7 +1075,7 @@ namespace gs
         // the classification of the closed input alone: inside-out cells and winding numbers outside 0 and 1, no output
         ExactMeshBoolean new_input_check(DMesh3 workMesh)
         {
-            return new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+            return new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 SafeRounding = false,
                 AllowOpenMeshes = false,
                 CountInsideOutCells = true,
@@ -1099,7 +1099,7 @@ namespace gs
                 fail(OffsetStatus.InvalidInput, "closed input mesh still contains cells with winding number above 1 after self-union");
                 return false;
             }
-            var negCheck = new ExactMeshBoolean(new[] { workMesh, new DMesh3() }, w => w[0] < 0) {
+            var negCheck = new ExactMeshBoolean(new[] { workMesh, new DMesh3() }, w => w[0] < 0) { ReadOneSide = false,
                 SafeRounding = false,
                 AllowOpenMeshes = false,
                 Cancellation = Cancellation
@@ -1117,7 +1117,7 @@ namespace gs
                 return false;
             }
 
-            var selfUnion = track_boolean(new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+            var selfUnion = track_boolean(new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 SafeRounding = SafeRounding,
                 StrictRounding = SafeRounding,
                 AcceptThinRemovedThickness = 0,     // (the self-union rewrites the input: nothing may be dropped from it, #2642)

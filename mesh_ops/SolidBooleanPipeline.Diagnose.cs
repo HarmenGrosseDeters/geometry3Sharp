@@ -723,6 +723,15 @@ namespace gs
                         break;
                     }
 
+                    case PipelineStatus.DoubledInput: {
+                        SolidBooleanDoubledInput d = Report.DoubledInputs[0];
+                        list.Add(makeRemediation("read_one_side", RemediationRiskClass.IntentDependent, true, d.Index,
+                            "Assume the surface stored with both sides encloses a solid and use the side that faces out of it via DoubledPartsMode = ReadOneSide.",
+                            delta: new Dictionary<string, string> { { "DoubledPartsMode", "ReadOneSide" } },
+                            metrics: new Dictionary<string, double> { { "parts", d.Parts }, { "triangles", d.Triangles }, { "volume", d.Volume } }));
+                        break;
+                    }
+
                     case PipelineStatus.ThinInput: {
                         SolidBooleanThinInput first = Report.ThinInputs.Count > 0 ? Report.ThinInputs[0] : null;
                         int targetIdx = first != null ? first.Index : -1;

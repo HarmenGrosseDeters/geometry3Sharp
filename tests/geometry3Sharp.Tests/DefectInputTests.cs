@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Every operation over the defect cases of Harness/Defects.cs (docs/QA.md 2.1, 2.3, 2.5): it must not throw (other
+    /// Every operation over the defect cases of Harness/Defects.cs (docs/internal/QA.md 2.1, 2.3, 2.5): it must not throw (other
     /// than its documented exceptions), must leave a valid DMesh3 with finite coordinates, and must not report success
     /// for a result that misses its documented guarantees.
     /// </summary>
@@ -99,7 +99,10 @@ namespace geometry3Sharp.Tests
         [MemberData(nameof(Cases))]
         public void MeshAutoRepair_DefectInput(string name) => Check(name, input => {
             var r = new MeshAutoRepair(input);
-            Assert.True(r.Apply(), name + ": Apply returned false without a cancel");
+            int given = input.TriangleCount;
+            bool ok = r.Apply();
+            // (false without a cancel only where every triangle was removed)
+            Assert.True(ok == (given == 0 || r.Mesh.TriangleCount > 0), name + ": Apply returned " + ok + " with " + r.Mesh.TriangleCount + " triangles left");
             // (consistent orientation is not promised, the repair only tries; it gets there on all these cases, so this
             // guards against a regression)
             AssertValid(r.Mesh, name);
@@ -206,7 +209,7 @@ namespace geometry3Sharp.Tests
         public void ExactMeshBoolean_OpenInputWithInteriorSheet_ConsistentResult()
             => Check("random edits 6", a => { UnionWithBox(new DMesh3(a), "random edits 6"); Resolve(a, "random edits 6"); });
 
-        // "random edits 6" minimized by MeshMinimizer (G3_MINIMIZE=1, docs/QA.md 2.9; 301 -> 5 triangles, 1158
+        // "random edits 6" minimized by MeshMinimizer (G3_MINIMIZE=1, docs/internal/QA.md 2.9; 301 -> 5 triangles, 1158
         // evaluations, 10 s), with the coordinates rounded. Five open triangles: three are coplanar (two of them
         // coincide with opposite orientations, so they cancel), and the open edge of a fourth lies inside the coplanar
         // ones, which is the same kind of edge as above. Vertices that coincide differ in the sign of zero.

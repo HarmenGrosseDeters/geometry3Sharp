@@ -39,9 +39,7 @@ namespace geometry3Sharp.Tests
             } else if (name == "sharp-cylinder") {
                 m = PortableMath.CappedCylinder(0.6f, 0.6f, 1.6f, 40);     // (the generator's rings with correctly rounded sin / cos)
             } else if (name == "l-profile") {
-                var gen = new TriangulatedPolygonGenerator { Polygon = new GeneralPolygon2d(new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(1.2, 0), new Vector2d(1.2, 0.4), new Vector2d(0.4, 0.4), new Vector2d(0.4, 1.2), new Vector2d(0, 1.2) })), Subdivisions = 2 };
-                gen.Generate();
-                m = gen.MakeDMesh();
+                m = CutPolygonFixture.Mesh(new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(1.2, 0), new Vector2d(1.2, 0.4), new Vector2d(0.4, 0.4), new Vector2d(0.4, 1.2), new Vector2d(0, 1.2) }), 2);
                 var ext = new MeshExtrudeMesh(m) { ExtrudedPositionF = (v, n, id) => v + new Vector3d(0, 0, 0.6), IsPositiveOffset = true };
                 ext.Extrude();
                 m = new DMesh3(m, true);
@@ -56,9 +54,7 @@ namespace geometry3Sharp.Tests
                     pts.Add(new Vector2d(r1 * PortableMath.Cos(a0 + 1.4 * step), r1 * PortableMath.Sin(a0 + 1.4 * step)));
                     pts.Add(new Vector2d(r1 * PortableMath.Cos(a0 + 2.6 * step), r1 * PortableMath.Sin(a0 + 2.6 * step)));
                 }
-                var gen = new TriangulatedPolygonGenerator { Polygon = new GeneralPolygon2d(new Polygon2d(pts.ToArray())), Subdivisions = 2 };
-                gen.Generate();
-                m = gen.MakeDMesh();
+                m = CutPolygonFixture.Mesh(new Polygon2d(pts.ToArray()), 2);
                 var ext = new MeshExtrudeMesh(m) { ExtrudedPositionF = (v, n, id) => v + new Vector3d(0, 0, 0.4), IsPositiveOffset = true };
                 ext.Extrude();
                 m = new DMesh3(m, true);

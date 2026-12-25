@@ -8,7 +8,7 @@ namespace gs
 {
     /// <summary>
     /// The candidate pairs of the triangles of a vertex star (the triangles that share a hub vertex v) that can meet beyond v,
-    /// for MeshRepairMetrics's self-intersection join (#2230). A star of degree d has d (d - 1) / 2 pairs, and all of them have
+    /// for MeshRepairMetrics's self-intersection join. A star of degree d has d (d - 1) / 2 pairs, and all of them have
     /// overlapping bounding boxes (every box contains v), so a box join enumerates them all; this finds the O(d) pairs that can
     /// matter, in O(d log d) plus their number, and the caller decides each of them with the exact pair test it uses everywhere
     /// else. The answer is therefore the join's answer, provided that this has **no false negatives**: that is the contract,

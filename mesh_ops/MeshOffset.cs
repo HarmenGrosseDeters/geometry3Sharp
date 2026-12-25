@@ -16,7 +16,7 @@ namespace gs
     /// Guarantees and reports (see the design note, section 6):
     ///   - closed and 2-manifold (manifold dual contouring with face vertices, DualContouring), checked: Status Failed otherwise;
     ///   - SelfIntersectionFree (reported, like BandCertified): true if the result has no self-intersections, decided exactly
-    ///     by DualContouring (options A and B of docs/design/DC_INTERSECTION_FREE.md and its exact check of the remaining
+    ///     by DualContouring (options A and B of docs/internal/design/DC_INTERSECTION_FREE.md and its exact check of the remaining
     ///     triangles); false if its repair could not remove every intersection (not seen in the tests and the benchmark), with
     ///     Status still Success. It is also false if a triangle that MeshRobustRepair.NotCleanReason calls degenerate is left (area below
     ///     1e-12 of the squared diagonal of the result's box; the quad splitting avoids them, another grid shift is tried first, #2211), so
@@ -252,6 +252,14 @@ namespace gs
         /// <summary> ms per phase of the last Compute() </summary>
         public Dictionary<string, long> PhaseMilliseconds = new Dictionary<string, long>();
 
+        /// <summary>
+        /// solid parts that Mesh stores with both sides of every triangle (files made for renderers have them, #3729) cancel to nothing in the winding number. true (default): the operation uses a copy
+        /// with the side that faces out of each such part, as SolidBooleanPipeline.DoubledPartsMode does. false: the mesh as given
+        /// </summary>
+        public bool ReadOneSide = true;
+        /// <summary> the parts of Mesh that are stored with both sides, or null if there are none. With UnclearSides look at the result: a solid may be missing in it; with NestedParts a hollow space may be filled </summary>
+        public SolidBooleanDoubledInput DoubledInput { get; private set; }
+
         public MeshOffset(DMesh3 mesh, double distance)
         {
             Mesh = mesh; Distance = distance;
@@ -288,8 +296,15 @@ namespace gs
             bool yes = false;
             Func<bool> kept = () => { if (!yes && asked()) yes = true; return yes; };
             CancelF = kept;
+            DMesh3 given = Mesh;
+            var read = new DoubledPartsReading(given, ReadOneSide);
+            DoubledInput = read.Doubled;
+            Mesh = read.Mesh;
             try { return compute_all(); }
-            finally { if (CancelF == kept) CancelF = asked; }
+            finally {
+                Mesh = given;
+                if (CancelF == kept) CancelF = asked;
+            }
         }
 
         bool compute_all()
@@ -311,7 +326,8 @@ namespace gs
             double ad = Math.Abs(Distance);
             bool finer = CellSize > 0 ? CellSize < 0.5 * ad : RelativeCellSize < 0.5;
             if (!finer || !(RelativeCellSize > 0 || CellSize > 0)) return false;
-            var o = new MeshOffset(new DMesh3(Mesh), Distance) {
+            var o = new MeshOffset(new DMesh3(Mesh), Distance) {      // (Mesh is read already)
+                ReadOneSide = false,
                 CellSize = 0, RelativeCellSize = 0.5, BandTolerance = BandTolerance, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
                 MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF,
@@ -335,7 +351,8 @@ namespace gs
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             double tol = (BandTolerance > 0) ? BandTolerance : 0.5 * UsedCellSize;
-            var o = new MeshOffset(new DMesh3(Mesh), Distance) {
+            var o = new MeshOffset(new DMesh3(Mesh), Distance) {      // (Mesh is read already)
+                ReadOneSide = false,
                 CellSize = CellSize > 0 ? 0.5 * CellSize : 0, RelativeCellSize = 0.5 * RelativeCellSize, BandTolerance = tol, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
                 MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface, MaxMissingRefineCells = MaxMissingRefineCells };
@@ -798,7 +815,9 @@ namespace gs
                         NodeValuesAreStored = true
                     };
                     c.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d point, out Vector3d normal) =>
-                        hermite(tree, d, edgeSide, a, b, out point, out normal);
+                        hermite(tree, d, edgeSide, cap, a, b, double.NaN, double.NaN, out point, out normal);
+                    c.HermiteValuesF = (Vector3d a, Vector3d b, double fa, double fb, out Vector3d point, out Vector3d normal) =>
+                        hermite(tree, d, edgeSide, cap, a, b, fa, fb, out point, out normal);
                     return c;
                     };
                     DualContouring dc = contourOf(gridH, gridValue, 1, cells);
@@ -1101,35 +1120,38 @@ namespace gs
             }
         }
 
+        /// <summary> (tests) the number of ends of grid edges whose distance was asked again on this thread since it was last reset </summary>
+        [ThreadStatic] internal static long HermiteEndsAskedForTests;
+
         // the point of the offset surface on the grid edge from a (F > 0) to b (F < 0), by bracketed regula falsi with the
         // Illinois rule on F = d - side * u (u the unsigned distance; side is constant along the edge, see Compute), and the
         // outward normal of the offset solid there: side times the unit vector from the nearest input point
-        static bool hermite(DMeshAABBTree3 tree, double d, double side, Vector3d a, Vector3d b, out Vector3d point, out Vector3d normal)
+        // fa, fb: the values of the grid at a and b (NaN: not known); used where they are the field here, bit for bit (else asked again)
+        internal static bool hermite(DMeshAABBTree3 tree, double d, double side, double cap, Vector3d a, Vector3d b, double fa, double fb, out Vector3d point, out Vector3d normal)
         {
             DMesh3 mesh = tree.Mesh;
-            Func<Vector3d, double> field = (x) => {
-                double dsq;
-                tree.FindNearestTriangle(x, out dsq);
-                return d - side * Math.Sqrt(dsq);
-            };
-            double t0 = 0, t1 = 1, f0 = field(a), f1 = field(b);
+            double dsq;
+            int tid = DMesh3.InvalidID;
+            if (!is_field_value(fa, d, side, cap)) { HermiteEndsAskedForTests++; tree.FindNearestTriangle(a, out dsq); fa = d - side * Math.Sqrt(dsq); }
+            if (!is_field_value(fb, d, side, cap)) { HermiteEndsAskedForTests++; tree.FindNearestTriangle(b, out dsq); fb = d - side * Math.Sqrt(dsq); }
+            double t0 = 0, t1 = 1, f0 = fa, f1 = fb;
             double len = (b - a).Length;
             double t = 0.5;
+            point = Vector3d.Lerp(a, b, t);
             if (f0 > 0 && f1 < 0) {
                 int keep = 0;
                 for (int it = 0; it < 40; ++it) {
                     t = (f0 - f1 != 0) ? t0 + (t1 - t0) * f0 / (f0 - f1) : 0.5 * (t0 + t1);
                     if (!(t > t0 && t < t1)) t = 0.5 * (t0 + t1);
-                    double ft = field(Vector3d.Lerp(a, b, t));
+                    point = Vector3d.Lerp(a, b, t);
+                    tid = tree.FindNearestTriangle(point, out dsq);
+                    double ft = d - side * Math.Sqrt(dsq);
                     if (ft == 0 || (t1 - t0) * len <= 1e-9 * len) break;
                     if (ft > 0) { t0 = t; f0 = ft; if (keep == 1) f1 *= 0.5; keep = 1; }
                     else { t1 = t; f1 = ft; if (keep == -1) f0 *= 0.5; keep = -1; }
                     if (Math.Abs(ft) <= 1e-12 * Math.Abs(d)) break;
                 }
-            }
-            point = Vector3d.Lerp(a, b, t);
-            double dsq2;
-            int tid = tree.FindNearestTriangle(point, out dsq2);
+            } else tid = tree.FindNearestTriangle(point, out dsq);
             normal = Vector3d.Zero;
             if (tid == DMesh3.InvalidID) return false;
             DistPoint3Triangle3 dist = MeshQueries.TriangleDistance(mesh, tid, point);
@@ -1140,12 +1162,20 @@ namespace gs
             return true;
         }
 
+        // is the node value f = d - (+-u) (u: the distance to the input, at most cap) the field d - side u: the same side, and not cut off at cap
+        static bool is_field_value(double f, double d, double side, double cap)
+        {
+            double u = side * (d - f);
+            return u > 0 && u < 0.999 * cap;
+        }
+
         /// <summary>
         /// The band certificate of docs/design/MESH_OFFSET.md (section 4, option A item 3) for any surface: an upper bound B,
         /// proven, of |sd(x) - distance| over every point x of the triangles of surface, sd the signed distance to input
-        /// (positive outside; input closed, outward, without self-intersections, as for MeshOffset). Triangles whose bound
+        /// (positive outside, by the parity of a ray: where input crosses itself or faces inward the bound holds too, but the side may not be the one meant). Triangles whose bound
         /// exceeds tolerance are split into 4 for the check, up to maxDepth times (extraCertDepth = 0; MeshOffset.Compute adds ExtraCertifyDepth when opted in &gt; 0). Returns false for invalid arguments
-        /// (deviation infinite); otherwise deviation is B and the result says whether B &lt;= tolerance. Not scale-normalized:
+        /// (deviation infinite), also if input is not closed or a triangle of it has a vertex that is not finite: its signed distance jumps in free space, so no
+        /// bound can be proven (#3873; all triangles count as uncertified); otherwise deviation is B and the result says whether B &lt;= tolerance. Not scale-normalized:
         /// the bound uses range-guarded hardware-double certified bounds (MO-1..MO-4, CTB-1/CTB-2) falling back to outward-rounded
         /// intervals outside the normal double range, so it is valid at any scale, while its value depends on the rounding there.
         /// </summary>
@@ -1156,6 +1186,7 @@ namespace gs
             if (input == null || surface == null || input.TriangleCount == 0 || double.IsNaN(distance) || double.IsInfinity(distance)
                 || !(tolerance >= 0) || maxDepth < 0)
                 return false;
+            if (!closed_and_finite(input)) { uncertifiedTriangles = surface.TriangleCount; return false; }
             var tree = new DMeshAABBTree3(input, true);
             deviation = band_deviation(input, tree, surface, distance, tolerance, maxDepth, parallel, out uncertifiedTriangles);
             return deviation <= tolerance;
@@ -1203,13 +1234,15 @@ namespace gs
             // (the first pass) the largest bound of a part of the triangle in work that stopped as failing: no other part with a bound up to it has to be split, since neither the
             // triangle's bound (the largest of its parts) nor its failing can change. Negative infinity: not used
             public double FailedDev = double.NegativeInfinity;
+            /// <summary> (the tightening) a sub-triangle whose bound is at most this cannot change the largest one: it is not split </summary>
+            public double Floor = double.NegativeInfinity;
             public ExtraCertCollector Collector;
             public bool HasEvalBudget;
             public long EvalsRemaining;
             public bool BudgetExhausted;
             // the last sign this thread proved, with its ball. The side of a point is a fact of a CLOSED input, so which centres
             // a thread saw before cannot change a result (closed and finite input); it only saves the ray cast (neighbouring triangles are far closer
-            // to each other than to the input, #3201). On an open input (CertifyBand does not refuse one) the parity is not
+            // to each other than to the input, #3201). On an open input (refused before, only tests get here with one) the parity is not
             // constant on a ball off the mesh, so Last is not used there: the result would depend on the thread schedule
             public SignWitness Last;
             public readonly bool ShareSigns;
@@ -1252,10 +1285,21 @@ namespace gs
 
         static bool finite_vertex(Vector3d p) { return MathUtil.IsFinite(p.x) && MathUtil.IsFinite(p.y) && MathUtil.IsFinite(p.z); }
 
+        // the inputs with a signed distance that the certificate can bound: a triangle with a NaN or infinite vertex is crossed by no ray, so such a mesh behaves as open
+        static bool closed_and_finite(DMesh3 mesh)
+        {
+            return mesh.IsClosed() && mesh.TriangleIndices().All(t => {
+                Index3i v = mesh.GetTriangle(t);
+                return finite_vertex(mesh.GetVertex(v.a)) && finite_vertex(mesh.GetVertex(v.b)) && finite_vertex(mesh.GetVertex(v.c));
+            });
+        }
+
         // the edge of a block of NearbyTriangles, in mean edges of the surface (its size changes the time only, not the result). (tests) 0: the tree alone
         internal static double NearbyBlockEdges = 4;
         // (tests) false: a failing triangle is split to the end all the same (the time only, not the result)
         internal static bool StopFailed = true;
+        // (tests) true: the tightening of BandDeviation leaves nothing out
+        internal static bool TightenAll = false;
         // (tests) false: never the bounds of DMeshAABBTree3.UseDirectionBoundsIfTheyPay (they change the time only; the certificate's bounds can differ slightly on
         // extremely thin needles, and stay valid)
         internal bool ThinTriangleBounds = true;
@@ -1278,11 +1322,7 @@ namespace gs
             bool[] bad = new bool[tris.Length];
             // Overflow-proof: never compute maxDepth + extraCertDepth when maxDepth >= 12 (also prevents shallower re-run).
             int extra = (maxDepth >= 12 || extraCertDepth <= 0) ? 0 : Math.Min(extraCertDepth, 12 - maxDepth);
-            // (closed and finite: a triangle with a NaN or infinite vertex is crossed by no ray, so the mesh then behaves as open)
-            bool closed = input.IsClosed() && input.TriangleIndices().All(t => {
-                Index3i v = input.GetTriangle(t);
-                return finite_vertex(input.GetVertex(v.a)) && finite_vertex(input.GetVertex(v.b)) && finite_vertex(input.GetVertex(v.c));
-            });
+            bool closed = closed_and_finite(input);      // (always true in the library: Compute and CertifyBand refuse other inputs)
             bool cancelled = false;
             double block = closed ? NearbyBlockEdges * mean_edge(surface, tris) : 0;
             var visitOrder = (block > 0) ? new DMeshAABBTree3.NearestOrder(tree) : null;
@@ -1422,6 +1462,10 @@ namespace gs
             if (order.Count > cap && dev[order[cap]] >= dev[order[0]]) cap = 0;
             int batch = parallel ? Math.Max(8, 4 * Environment.ProcessorCount) : 1;
             double tight = 0, unprocessed = 0;
+            // the bound of the first triangle beyond the cap enters the maximum anyway: a sub-triangle with a bound up to it is not split, its own bound is proven too. (Over needles, or
+            // far from the origin, the computed bound of a part can be above that of the part it lies in: there the number is the lower one. On an open input the sign can jump inside a
+            // part, so nothing is left out. The bounds tightened so far are not used: how many there are depends on the size of the batches, so on the number of cores)
+            double floor = (!TightenAll && closed && cap < order.Count) ? dev[order[cap]] : double.NegativeInfinity;
             int pos = 0;
             while (pos < order.Count) {
                 if (dev[order[pos]] <= tight) break;
@@ -1430,6 +1474,7 @@ namespace gs
                 double[] t = new double[n];
                 int start = pos;
                 Action<int, BandQueryState> tightenOne = (k, st) => {
+                    st.Floor = floor;
                     int ti = order[start + k];
                     Index3i tr = surface.GetTriangle(tris[ti]);
                     bool ignored;
@@ -1543,6 +1588,7 @@ namespace gs
             // own and the largest of its children's (both are proven upper bounds, so is the minimum). tighten >= 0: the levels left in that mode.
             double centre = Math.Max((ExactInterval.Of(sHi) - D).Hi, (D - ExactInterval.Of(sLo)).Hi);
             if (dev <= st.FailedDev && dev > tol) { ok = false; return dev; }
+            if (dev <= st.Floor) { ok = dev <= tol; return dev; }
             if (dev <= tol || depth == 0 || tighten == 0 || (tighten == -2 && !(centre <= tol))) {
                 ok = dev <= tol;
                 if (!ok && st.FailedDev >= 0) st.FailedDev = Math.Max(st.FailedDev, dev);
@@ -1807,7 +1853,7 @@ namespace gs
                     return false;
             }
             try {
-                var arrangement = new ExactMeshBoolean(new[] { mesh }, ExactMeshBoolean.Operations.Union) {
+                var arrangement = new ExactMeshBoolean(new[] { mesh }, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                     Orientation = ExactMeshBoolean.OrientationModes.AreaMajority,
                     SafeRounding = false
                 };

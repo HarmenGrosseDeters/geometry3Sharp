@@ -86,6 +86,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, op.SheetTipRuns + op.PlainUnionRuns);
         }
 
+        // (#1806) the runs with the tip cuts farther out and the plain union have other operands: they compute them, and hold nothing that no later run can use
+        [Fact]
+        public void SmallDistance_TheRunsWithOtherOperands_ReuseAndHoldNothing()
+        {
+            DMesh3 m = WithFarSheet(Triangles(new[] { 0, 0, 0, 18.0543, 0, 0, -3.0293, 0, -0.0001, 16.2422, 0.3668, -0.8575, -3.1443, 0.3668, -0.8575, 19.0272, -0.3668, -0.8575, -2.2724, -0.3668, -0.8575 },
+                new[] { 0, 1, 3, 0, 3, 4, 0, 4, 2, 0, 5, 1, 0, 6, 5, 0, 2, 6 }));
+            var held = new Dictionary<(int, int), int>();
+            var op = new MeshMiteredOffset { Mesh = m, Mode = DoubleSided, Distance = 1, MiterLimit = 10 };
+            op.BooleanCreatedHook = b => { if (op.ConflictRuns == 0 && !held.ContainsKey((op.SheetTipRuns, op.PlainUnionRuns))) held.Add((op.SheetTipRuns, op.PlainUnionRuns), op.keptBooleans.Count); };
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(1, op.PlainUnionRuns);
+            Assert.Equal(1, held[(1, 0)]);
+            Assert.Equal(1, held[(2, 0)]);
+            Assert.Equal(0, held.Where(h => h.Key.Item2 == 1).Min(h => h.Value));
+        }
+
         // a sheet that every run refuses reports the first refusal
         [Fact]
         public void SmallDistance_AllRunsRefuse_TheFirstRefusalStands()
@@ -189,7 +205,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
             Assert.Equal(1, op.PlainUnionRuns);
         }
-        // Where many polyhedra overlap the parts of the cut lines inside them are left out (docs/design/MITERED_COVERED_CUT_LINES.md). That holds for one union of all polyhedra. Here the tip of an outer
+        // Where many polyhedra overlap the parts of the cut lines inside them are left out (docs/internal/design/MITERED_COVERED_CUT_LINES.md). That holds for one union of all polyhedra. Here the tip of an outer
         // corner that runs through the surface covers a part of the inner surface, so the two surfaces are computed apart: the same shell as with every line
         [Theory]
         [InlineData("tipA")]

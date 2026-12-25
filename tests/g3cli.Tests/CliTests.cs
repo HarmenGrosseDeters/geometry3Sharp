@@ -264,6 +264,18 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Repair_AutoSaysThatNothingIsLeft()
+        {
+            var mesh = new DMesh3();
+            mesh.AppendTriangle(mesh.AppendVertex(Vector3d.Zero), mesh.AppendVertex(Vector3d.AxisX), mesh.AppendVertex(Vector3d.AxisY));
+            string input = m.Path_("one_triangle.obj");
+            StandardMeshWriter.WriteMesh(input, mesh, WriteOptions.Defaults);
+            var (exit, r) = Run("repair", input, m.Path_("one_triangle_repaired.obj"), "--method", "auto");
+            Assert.NotEqual(0, exit);
+            Assert.Contains("repair removed all triangles", r.ToJsonString());
+        }
+
+        [Fact]
         public void Repair_RobustReportsFallback()
         {
             // overlapping shells: MeshAutoRepair keeps the self-intersections, so they are resolved exactly
@@ -908,7 +920,7 @@ namespace g3cli.Tests
             var (exit, r) = Run();
             AssertOk(exit, r);
             var names = r["commands"].AsArray().Select(c => S(c["name"])).ToArray();
-            Assert.Equal(new[] { "measure", "repair", "boolean", "resolve", "remesh", "simplify", "uv", "convert", "mesh2d", "query2d", "slope", "dgm", "dgm_tin", "cell_volumes", "fidelity", "quality", "deviation", "thickness", "fit", "wrap", "geodesic", "query3d", "polygon2d", "polygon_solids", "curvature", "offset", "hull2d", "tpms", "tetmesh", "quad", "solid_boolean", "solid_boolean_diagnose", "sheet_extend", "sheet_extend_diagnose", "passage_wrap", "sweep", "mitered_offset", "terrain_basins", "hull3d", "plane_cut", "partition", "tolerance_boolean", "icp", "point_cloud", "remesh_quality", "deform", "smooth", "svg_export", "qa", "convex_decomp", "mcp" }, names);
+            Assert.Equal(new[] { "measure", "repair", "boolean", "resolve", "remesh", "simplify", "uv", "convert", "mesh2d", "query2d", "slope", "dgm", "dgm_tin", "cell_volumes", "fidelity", "quality", "deviation", "thickness", "fit", "wrap", "geodesic", "query3d", "polygon2d", "polygon_solids", "curvature", "offset", "hull2d", "tpms", "tetmesh", "quad", "solid_boolean", "solid_boolean_diagnose", "sheet_extend", "sheet_extend_diagnose", "passage_wrap", "sweep", "mitered_offset", "terrain_basins", "contours", "profile", "hull3d", "plane_cut", "partition", "tolerance_boolean", "icp", "point_cloud", "remesh_quality", "deform", "smooth", "svg_export", "qa", "convex_decomp", "mcp" }, names);
             Assert.Equal(3, I(r["result_codes"]["read_error"]));
 
             (exit, r) = Run("help", "boolean");

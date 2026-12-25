@@ -490,5 +490,34 @@ namespace geometry3Sharp.Tests
             Assert.Equal(IOCode.Ok, new ThreeMFWriter().Write(again, new List<WriteMesh> { new WriteMesh(back[0], "part"), new WriteMesh(back[1], "copy") }, WriteOptions.Defaults).code);
             Assert.True(first.SequenceEqual(again.ToArray()), "the package of the read meshes differs from the first");
         }
+
+        [Fact]
+        public void Read_ComponentInAnotherPart_TakesTheObjectOfThatPart()
+        {
+            // production extension: object 1 exists in both parts, the path says which one is meant
+            string other = Model("<object id=\"1\" type=\"model\">" + TetMesh.Replace("x=\"1\"", "x=\"5\"") + "</object>", "");
+            string root = Model("<object id=\"1\" type=\"model\">" + TetMesh + "</object>" +
+                "<object id=\"2\" type=\"model\"><components xmlns:p=\"http://schemas.microsoft.com/3dmanufacturing/production/2015/06\">" +
+                "<component objectid=\"1\" p:path=\"/3D/other.model\"/></components></object>", "<item objectid=\"2\"/>");
+            MemoryStream ms = new MemoryStream();
+            using (ZipArchive zip = new ZipArchive(ms, ZipArchiveMode.Create, true)) {
+                write_entry(zip, "_rels/.rels", Rels);
+                write_entry(zip, "3D/model.model", root);
+                write_entry(zip, "3D/other.model", other);
+            }
+            List<DMesh3> meshes = Read(ms.ToArray(), out IOReadResult result);
+            Assert.Equal(IOCode.Ok, result.code);
+            Assert.Equal(5.0, Assert.Single(meshes).GetBounds().Max.x);
+        }
+
+        [Fact]
+        public void Read_StartPartMissing_IsAnErrorNamingThePart()
+        {
+            byte[] package = MakePackage(Model("", ""), Rels, "3D/elsewhere.model");
+            List<DMesh3> meshes = Read(package, out IOReadResult result);
+            Assert.Equal(IOCode.FileParsingError, result.code);
+            Assert.Contains("3D/model.model", result.message);
+            Assert.Empty(meshes);
+        }
     }
 }

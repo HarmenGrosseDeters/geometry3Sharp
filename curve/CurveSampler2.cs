@@ -5,19 +5,35 @@ namespace g3 {
 	
 	public static class CurveSampler2 
 	{
+		/// <summary>
+		/// Samples of the curve: about fSpacingLength apart along a curve with arc length, else fSpacingT in its parameter. An open curve
+		/// gets its two ends. A closed curve does not repeat its first point, and gets at least three points at any spacing. The spacing
+		/// has to be finer than the details of the curve: the polygon of a coarse sampling can cut off or even turn over a concave part.
+		/// </summary>
 		public static VectorArray2d AutoSample(IParametricCurve2d curve, double fSpacingLength, double fSpacingT)
 		{
+			return AutoSample(curve, fSpacingLength, fSpacingT, MinSamples(curve));
+		}
+
+		static VectorArray2d AutoSample(IParametricCurve2d curve, double fSpacingLength, double fSpacingT, int nMin)
+		{
 			if ( curve is ParametricCurveSequence2 )
-				return AutoSample(curve as ParametricCurveSequence2, fSpacingLength, fSpacingT);
+				return AutoSample(curve as ParametricCurveSequence2, fSpacingLength, fSpacingT, nMin);
 
 			if ( curve.HasArcLength ) {
 				if ( curve is NURBSCurve2 )
-					return SampleNURBSHybrid(curve as NURBSCurve2, fSpacingLength);
+					return SampleNURBSHybrid(curve as NURBSCurve2, fSpacingLength, nMin);
 				else
-					return SampleArcLen(curve, fSpacingLength);
+					return SampleArcLen(curve, fSpacingLength, nMin);
 			} else {
-				return SampleT(curve, fSpacingT);
+				return SampleT(curve, fSpacingT, nMin);
 			}
+		}
+
+		// two points are the ends of an open curve, but a closed one has no area below three
+		static int MinSamples(IParametricCurve2d curve)
+		{
+			return curve.IsClosed ? 3 : 2;
 		}
 
 
@@ -49,9 +65,14 @@ namespace g3 {
 
 		public static VectorArray2d SampleT(IParametricCurve2d curve, double fSpacing)
 		{
+			return SampleT(curve, fSpacing, MinSamples(curve));
+		}
+
+		static VectorArray2d SampleT(IParametricCurve2d curve, double fSpacing, int nMin)
+		{
             double fLenT = curve.ParamLength;
 
-			int nSteps = Math.Max( MathUtil.ToIntSaturating(fLenT / fSpacing)+1, 2 );
+			int nSteps = Math.Max( MathUtil.ToIntSaturating(fLenT / fSpacing)+1, nMin );
 
 			VectorArray2d vec = new VectorArray2d(nSteps);
 
@@ -68,17 +89,22 @@ namespace g3 {
 
 		public static VectorArray2d SampleArcLen(IParametricCurve2d curve, double fSpacing) 
 		{
+			return SampleArcLen(curve, fSpacing, MinSamples(curve));
+		}
+
+		static VectorArray2d SampleArcLen(IParametricCurve2d curve, double fSpacing, int nMin)
+		{
 			if ( curve.HasArcLength == false )
 				throw new InvalidOperationException("CurveSampler2.SampleArcLen: curve does not support arc length sampling!");
 
 			double fLen = curve.ArcLength;
-            if ( fLen < MathUtil.ZeroTolerance ) {
+            if ( ! (fLen > 0) ) {       // a point: arc length does not say where on the curve a sample is
                 VectorArray2d degen = new VectorArray2d(2);
-                degen[0] = curve.SampleArcLength(0);
-                degen[1] = curve.SampleArcLength(1);
+                degen[0] = curve.SampleT(0);
+                degen[1] = curve.SampleT(curve.ParamLength);
                 return degen;
             }
-			int nSteps = Math.Max( MathUtil.ToIntSaturating(fLen / fSpacing)+1, 2 );
+			int nSteps = Math.Max( MathUtil.ToIntSaturating(fLen / fSpacing)+1, nMin );
 
 			VectorArray2d vec = new VectorArray2d(nSteps);
 
@@ -106,8 +132,14 @@ namespace g3 {
 		//      do an arc-length evaluation for each point, which is very expensive!!
 		public static VectorArray2d SampleNURBSHybrid(NURBSCurve2 curve, double fSpacing)
 		{
+			return SampleNURBSHybrid(curve, fSpacing, MinSamples(curve));
+		}
+
+		static VectorArray2d SampleNURBSHybrid(NURBSCurve2 curve, double fSpacing, int nMin)
+		{
 			List<double> intervals = curve.GetParamIntervals();
 			int N = intervals.Count-1;
+			int nMinSpan = (N == 1) ? nMin : 2;		// two spans have four samples
 
 			VectorArray2d[] spans = new VectorArray2d[N];
 			int nTotal = 0;
@@ -117,7 +149,7 @@ namespace g3 {
 				double t1 = intervals[i+1];
 				double fLen = curve.GetLength(t0,t1);
 
-				int nSteps = Math.Max( MathUtil.ToIntSaturating(fLen / fSpacing)+1, 2 );
+				int nSteps = Math.Max( MathUtil.ToIntSaturating(fLen / fSpacing)+1, nMinSpan );
 				double div = 1.0 / nSteps;
 				if ( curve.IsClosed == false && i == N-1 ) {
 					nSteps++;
@@ -148,32 +180,96 @@ namespace g3 {
 
 		public static VectorArray2d AutoSample(ParametricCurveSequence2 curves, double fSpacingLength, double fSpacingT)
 		{
-			int N = curves.Count;
-			bool bClosed = curves.IsClosed;
+			return AutoSample(curves, fSpacingLength, fSpacingT, MinSamples(curves));
+		}
 
-			VectorArray2d[] vecs = new VectorArray2d[N];
-			int i = 0;
-			int nTotal = 0;
+		static VectorArray2d AutoSample(ParametricCurveSequence2 curves, double fSpacingLength, double fSpacingT, int nMin)
+		{
+			// If that gives too few points, or points of a closed curve that lie on a line (eg the ends of a half circle and of its
+			// diameter), the parts get one or two samples between their ends. A curve that is flat itself keeps the first samples.
+			VectorArray2d first = null;
+			for ( int nMinPart = 2; nMinPart <= 4; ++nMinPart ) {
+				VectorArray2d vec = SampleParts(curves, fSpacingLength, fSpacingT, nMinPart);
+				if ( vec.Count >= nMin && (curves.IsClosed == false || IsFlat(vec) == false) )
+					return vec;
+				first = first ?? vec;
+			}
+			return first;
+		}
+
+		// true if the polygon has no area, up to the rounding of its coordinates
+		static bool IsFlat(VectorArray2d polygon)
+		{
+			double fArea2 = 0, fSizeSqr = 0, fMaxAbs = 0;
+			int N = polygon.Count;
+			for ( int i = 0; i < N; ++i ) {
+				Vector2d a = polygon[i] - polygon[0], b = polygon[(i+1) % N] - polygon[0];
+				fArea2 += a.x * b.y - a.y * b.x;
+				fSizeSqr = Math.Max(fSizeSqr, a.LengthSquared);
+				fMaxAbs = Math.Max(fMaxAbs, Math.Max(Math.Abs(polygon[i].x), Math.Abs(polygon[i].y)));
+			}
+			return ! (Math.Abs(fArea2) > 64 * MathUtil.Epsilon * fMaxAbs * Math.Sqrt(fSizeSqr));
+		}
+
+		// true if the samples of the curve go back to their first point without repeating it: a closed curve, or an open sequence of only one
+		static bool LacksEnd(IParametricCurve2d curve)
+		{
+			if ( curve.IsClosed || ! (curve is ParametricCurveSequence2) )
+				return curve.IsClosed;
+			List<IParametricCurve2d> parts = new List<IParametricCurve2d>();
+			foreach ( IParametricCurve2d c in ((ParametricCurveSequence2)curve).Curves ) {
+				if ( IsEmpty(c) == false )
+					parts.Add(c);
+			}
+			return parts.Count == 1 && LacksEnd(parts[0]);
+		}
+
+		static bool IsEmpty(IParametricCurve2d curve)
+		{
+			ParametricCurveSequence2 seq = curve as ParametricCurveSequence2;
+			if ( seq == null )
+				return false;
+			foreach ( IParametricCurve2d c in seq.Curves ) {
+				if ( IsEmpty(c) == false )
+					return false;
+			}
+			return true;
+		}
+
+		// samples of all parts without the points where they join; every part has at least nMinPart (three if it is closed)
+		static VectorArray2d SampleParts(ParametricCurveSequence2 curves, double fSpacingLength, double fSpacingT, int nMinPart)
+		{
+			List<VectorArray2d> vecs = new List<VectorArray2d>();
+			List<bool> closedParts = new List<bool>();
 			foreach ( IParametricCurve2d c in curves.Curves ) {
-				vecs[i] = AutoSample(c, fSpacingLength, fSpacingT);
-				nTotal += vecs[i].Count;
-				i++;
+				VectorArray2d vec = AutoSample(c, fSpacingLength, fSpacingT, Math.Max(nMinPart, MinSamples(c)));
+				if ( vec.Count == 0 )
+					continue;		// an empty sequence
+				vecs.Add(vec);
+				closedParts.Add(LacksEnd(c));
 			}
 
-			int nDuplicates = (bClosed) ? N : N-1;		// handle closed here...
-			nTotal -= nDuplicates;
+			// The end of a part is the first point of the next one, so it is left out, except for the end of an open sequence.
+			// The samples of a closed part do not hold its end, which is its first point again.
+			int N = vecs.Count;
+			int nTotal = 0;
+			int[] counts = new int[N];
+			bool bAddEnd = false;
+			for ( int i = 0; i < N; ++i ) {
+				bool bKeepEnd = (curves.IsClosed == false && i == N-1);
+				counts[i] = (closedParts[i] || bKeepEnd) ? vecs[i].Count : vecs[i].Count - 1;
+				bAddEnd = closedParts[i] && bKeepEnd && N > 1;		// a circle alone does not repeat its start
+				nTotal += counts[i];
+			}
 
-			VectorArray2d final = new VectorArray2d(nTotal);
-
+			VectorArray2d final = new VectorArray2d(bAddEnd ? nTotal+1 : nTotal);
 			int k = 0;
-			for ( int vi = 0; vi < N; ++vi ) {
-				VectorArray2d vv = vecs[vi];
-				// skip final vertex unless we are on last curve (because it is
-				// the same as first vertex of next curve)
-				int nStop = (bClosed || vi < N-1) ? vv.Count-1 : vv.Count;
-				final.Set(k, nStop, vv);
-				k += nStop;
+			for ( int i = 0; i < N; ++i ) {
+				final.Set(k, counts[i], vecs[i]);
+				k += counts[i];
 			}
+			if ( bAddEnd )
+				final[k] = vecs[N-1][0];
 
 			return final;
 		}

@@ -47,7 +47,7 @@ namespace gs
         /// <summary>
         /// candidate operations refused because a new triangle would be below the degenerate area of
         /// MeshRobustRepair.NotCleanReason, or (only when the mesh has a triangle near that area) because a new vertex would
-        /// leave the mesh's bounds, which would raise the area for the old triangles (#2210)
+        /// leave the mesh's bounds, which would raise the area for the old triangles
         /// </summary>
         public int RejectedByDegenerateArea;
         /// <summary>
@@ -131,7 +131,7 @@ namespace gs
         /// crease spans) at their position (default true). False: they move too, along the reference's creases, each of their
         /// crease edges kept within MaxDeviation of the reference's creases (the crease band). The crease band is one-sided: a
         /// chord that cuts an L-shaped corner can leave the corner up to sqrt(2) times farther from the new crease than the
-        /// crease is from the reference's (docs/design/REMESH_QUALITY_PASS.md 3.2), which is why the default keeps them.
+        /// crease is from the reference's (docs/internal/design/REMESH_QUALITY_PASS.md 3.2), which is why the default keeps them.
         /// On 20 Thingi10K meshes the 1 % worst angle rose from 11.72 to 13.18 degrees (the default: 9.67 before the pass).
         /// </summary>
         public bool PinCreaseCorners = true;
@@ -834,7 +834,7 @@ namespace gs
         /// <summary> split a crease edge only, or every edge, for a needle that the collapses left (false: caps only) </summary>
         internal bool SplitNeedles = true;
 
-        /// <summary> (tests) false: no degenerate-area guard (#2210), the pass as it was before it </summary>
+        /// <summary> (tests) false: no degenerate-area guard, the pass as it was before it </summary>
         internal bool DegenerateGuard = true;
 
         // the triangles below the target, by increasing smallest angle (ties by id)

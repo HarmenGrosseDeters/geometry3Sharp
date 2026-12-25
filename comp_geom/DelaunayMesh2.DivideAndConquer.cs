@@ -12,7 +12,7 @@ namespace g3
         bool? divideAndConquerOverride;
 
         /// <summary>
-        /// Switch for the Option C divide-and-conquer pipeline (#2220):
+        /// Switch for the Option C divide-and-conquer pipeline:
         /// default <c>true</c> from <see cref="DefaultParallelMinPoints"/> (16,384) points up;
         /// deterministic alternating x/y median cuts into <see cref="LeafCountFor"/> leaves, parallel leaf builds,
         /// flat half-edge array assembly, and a bottom-up parallel Dwyer (1987) / Guibas &amp; Stolfi (1985) seam merge tree.

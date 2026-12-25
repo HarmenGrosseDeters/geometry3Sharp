@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
     /// OBJReader with normal/UV indices that differ from the vertex indices (Triangle.is_complex compared
     /// each index with itself), and the BuildMeshes_ByMaterial path such files now take: it dropped UVs of
     /// meshes without material and all groups, and threw for faces without a normal index.
-    /// See docs/Analyse-2026-10.md.
+    /// See docs/internal/Analyse-2026-10.md.
     /// </summary>
     public class OBJReaderFixesTests
     {
@@ -136,6 +136,66 @@ namespace geometry3Sharp.Tests
             Assert.Equal(4, mesh.VertexCount);
             foreach (int vid in mesh.VertexIndices())
                 Assert.Equal(ExpectedUV(mesh.GetVertex(vid)), mesh.GetVertexUV(vid));
+        }
+
+        static string[] IndexWarnings(string obj)
+        {
+            var warnings = new System.Collections.Generic.List<string>();
+            var reader = new OBJReader();
+            reader.warningEvent += (message, extra) => warnings.Add(message);
+            Assert.Equal(IOCode.Ok, reader.Read(new StringReader(obj), ReadOptions.Defaults, new DMesh3Builder()).code);
+            return warnings.Where(w => w.Contains("index")).ToArray();
+        }
+
+        [Theory]
+        [InlineData("vn 0 0 1\nf 1//1 2//1 3//2\n", "invalid normal index in 1 triangles (first: line 6; the file has 1 normals)")]
+        [InlineData("vn 0 0 1\nf 1//0 2//1 3//1\n", "invalid normal index")]
+        [InlineData("vn 0 0 1\nf 1//-3 2//1 3//1\n", "invalid normal index")]       // relative, before the first
+        [InlineData("f 1//1 2//1 3//1\n", "the file has 0 normals")]
+        [InlineData("vt 0 0\nf 1/2 2/1 3/1\n", "invalid UV index in 1 triangles (first: line 6; the file has 1 UVs)")]
+        [InlineData("vt 0 0\nvn 0 0 1\nf 1/1/1 2/1/1 3/2/1\n", "invalid UV index")]
+        [InlineData("vt 0 0\nf 1/-3 2/1 3/1\n", "invalid UV index")]                  // relative, before the first
+        [InlineData("vn 0 0 1\nf 1//-2 2//1 3//1\n", "invalid normal index")]           // one before the first: stored as "no index"
+        [InlineData("vt 0 0\nf 1/-2 2/1 3/1\n", "invalid UV index")]
+        public void NormalOrUVIndexOutsideItsList_IsWarned(string faces, string expected)
+        {
+            Assert.Contains(expected, Assert.Single(IndexWarnings(Quad + faces)));
+        }
+
+        [Fact]
+        public void ValidIndices_AreNotWarned()
+        {
+            // by number, relative, a normal that comes after its face, and a quad without any
+            Assert.Empty(IndexWarnings(Quad + "vt 0 0\nvn 0 0 1\nf 1/1/1 2/-1/-1 3/1/2\nf 1//2 2//1 3//1\nf 1 2 3 4\nvn 0 0 1\n"));
+        }
+
+        [Theory]
+        [InlineData("v 5 5 0\nf 1//-2 2//1 3//1\nf 1 3 4\n")]
+        [InlineData("v 5 5 0\nf 1/-2 2/1 3/1\nf 1 3 4\n")]
+        public void RelativeIndexOneBeforeTheFirst_KeepsTheSharedCorners(string faces)
+        {
+            Assert.Equal(5, Read(Quad + faces).Meshes.Single().VertexCount);
+        }
+
+        [Fact]
+        public void ReusedReader_WarnsOnEveryRead()
+        {
+            var reader = new OBJReader();
+            int warnings = 0;
+            reader.warningEvent += (message, extra) => warnings += message.Contains("index") ? 1 : 0;
+            for (int i = 0; i < 12; ++i)
+                reader.Read(new StringReader(Quad + "f 1//1 2//1 3//1\n"), ReadOptions.Defaults, new DMesh3Builder());
+            Assert.Equal(12, warnings);
+        }
+
+        [Fact]
+        public void NormalIndexOnePastTheLast_GetsTheDefaultNormal()
+        {
+            // a bad normal index must not read past the list of normals
+            string obj = Quad + "vn 0 0 1\nf 1//1 2//1 3//2\nf 1//1 3//1 4//1\n";
+            DMesh3 mesh = Read(obj).Meshes.Single();
+            Assert.Equal(2, mesh.TriangleCount);
+            Assert.All(mesh.VertexIndices(), v => Assert.Equal(1.0, mesh.GetVertexNormal(v).Length, 5));
         }
     }
 }

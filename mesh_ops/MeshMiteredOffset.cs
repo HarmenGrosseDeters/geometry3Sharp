@@ -23,14 +23,14 @@ namespace gs
     ///     (exact difference of the input minus inward face prisms, reflex edge miter wedges, and reflex corner polyhedra).
     ///   - <see cref="OffsetModes.DoubleSided"/>: symmetric thickening of an open CAD sheet, shell, or arbitrary triangle
     ///     soup by +/-Distance (total wall thickness 2 * Distance) into a closed, 2-manifold solid with crisp planar faces
-    ///     and sharp mitered convex and concave creases. For closed solids that neither overlap nor touch along an edge it is the outward offset minus the inward one (#3278).
+    ///     and sharp mitered convex and concave creases. For closed solids that neither overlap nor touch along an edge it is the outward offset minus the inward one.
     ///
     /// Input vertices are welded by exact position so unwelded soups (e.g. STL) are handled identically to welded meshes.
     /// Closed inputs with overlapping or nested same-orientation shells (winding &gt;= 2) are resolved once via exact
     /// self-union before offsetting; negative-winding (inside-out) regions are refused with <see cref="OffsetStatus.InsideOut"/>.
     /// Uncancelled degenerate/sliver triangles are refused with <see cref="OffsetStatus.InvalidInput"/> across all modes.
     /// Scale invariance: the input is processed in a power-of-two normalized frame centered per-axis on the triangle
-    /// bounding box midpoint only where subtracting it is IEEE-exact for every used vertex (unshifted on other axes, #2214),
+    /// bounding box midpoint only where subtracting it is IEEE-exact for every used vertex (unshifted on other axes),
     /// so 2^k scalings of the mesh and Distance produce 2^k times the result bit for bit (exact down to the IEEE-754
     /// normal range; coordinates with |v - origin| &lt; 2^(scaleExp - 1022) underflow in ScaleB).
     /// Output verification: when <see cref="SafeRounding"/> is true, the boolean runs with strict rounding tied to Distance
@@ -41,19 +41,19 @@ namespace gs
     /// are split into manifold pairs and counted in <see cref="Contacts"/>).
     /// Cost: all offset polyhedra enter one exact arrangement. Where Distance exceeds the local thickness of a finely
     /// tessellated sharp feature (eg Inward on a needle-like cone tip), all n polyhedra around it overlap. The cut lines inside them are left out
-    /// there (#2363, #1806), so the pieces grow about with the result, the pairs of triangles still as n^2; <see cref="MaxPieces"/> refuses
+    /// there, so the pieces grow about with the result, the pairs of triangles still as n^2; <see cref="MaxPieces"/> refuses
     /// inputs with more pieces early with <see cref="OffsetStatus.BudgetExceeded"/>.
     /// Exception: an Inward inset of a convex solid is computed directly, in linear time, as the intersection of its face
     /// planes moved inward by Distance (see "The convex Inward inset" in the source for the proof and the tolerance): a needle cone of 32 slices
     /// takes milliseconds instead of 50 s. The result is the same solid with another triangulation (one face per plane, a fan of triangles); a
     /// non-convex needle takes the arrangement.
-    /// Coplanar cleanup (#2080): when <see cref="SimplifyFlatRegions"/> is true (default), redundant vertices inside flat offset faces and along
+    /// Coplanar cleanup: when <see cref="SimplifyFlatRegions"/> is true (default), redundant vertices inside flat offset faces and along
     /// straight creases between two flat faces are removed after the exact boolean under a deterministic linear work budget, keeping boundary edges,
     /// non-manifold edges, and exact touching-contact vertices/edges locked and rolling back to the unsimplified mesh if any post-check fails.
     /// Usage: set the fields, call <see cref="Compute"/>, and read <see cref="Result"/> and <see cref="Status"/>.
     /// <see cref="Compute"/> can be called repeatedly on the same instance after changing parameters.
     /// In <see cref="OffsetModes.DoubleSided"/> mode on closed meshes where smooth interior regions qualify,
-    /// shared-wall bisector-cap cells (#2299, #2464) with bit-exact wall cancellation replace overlapping prisms,
+    /// shared-wall bisector-cap cells with bit-exact wall cancellation replace overlapping prisms,
     /// wedges, and corners before the boolean; open sheets and low-yield meshes stay on the standard path.
     /// </summary>
     public partial class MeshMiteredOffset
@@ -105,7 +105,7 @@ namespace gs
         /// <summary> Positive offset distance (half-thickness in <see cref="OffsetModes.DoubleSided"/> mode). </summary>
         /// <remarks>
         /// The supported range is [1e-12, 1e6 / MiterLimit] of the mesh extent, and at least 1024 ulp of the world coordinates.
-        /// With <see cref="SafeRounding"/>, small distances also have a lower limit that depends on the part (#2145).
+        /// With <see cref="SafeRounding"/>, small distances also have a lower limit that depends on the part.
         /// - An axis-aligned box, or one rotated about a coordinate axis, is offset cleanly down to 1e-9 of its diagonal.
         /// - An acute part, or a box in a general rotation, down to about 3e-6 to 2e-5 of its diagonal. Below that, its offset keeps slivers under the degenerate area
         ///   of <see cref="MeshRobustRepair.NotCleanReason"/> (1e-12 diagonal^2), and the result is refused with <see cref="OffsetStatus.Failed"/>;
@@ -122,7 +122,7 @@ namespace gs
         /// <summary> Strict safe rounding and world-coordinate cleanliness verification (default true). </summary>
         public bool SafeRounding = true;
         /// <summary>
-        /// Opt-in (default false, #2363): lets an <see cref="OffsetModes.Outward"/> offset use the certified octree drop of buried
+        /// Opt-in (default false): lets an <see cref="OffsetModes.Outward"/> offset use the certified octree drop of buried
         /// prisms, wedges and corners (replaced by cuboid fillers). The result is the same solid, the triangulation may differ, and
         /// the octree costs about 0.1 s per call, so it is off until a sweep shows that it pays off. The default Outward output
         /// is the output without the drop. <see cref="OffsetModes.Inward"/> always uses it (see the contouring guide).
@@ -137,13 +137,13 @@ namespace gs
         /// where <see cref="Distance"/> exceeds the local thickness of a finely tessellated sharp feature (an <see cref="OffsetModes.Inward"/>
         /// inset of a needle-like cone tip), every face polyhedron around it overlaps every other and the pieces grow as n^3:
         /// for a cone of radius 1 and tip radius 0.01, inset by 0.05, 8 / 16 / 24 / 32 slices give about 25 thousand / 190
-        /// thousand / 640 thousand / 1.5 million pieces and 0.75 / 6 / 21 / 50 s (#1806). A budget of a few hundred thousand
+        /// thousand / 640 thousand / 1.5 million pieces and 0.75 / 6 / 21 / 50 s. A budget of a few hundred thousand
         /// pieces refuses such inputs within about a second.
         /// </summary>
         public long MaxPieces = 0;
         /// <summary>
         /// When true (default), removes redundant vertices inside flat offset faces and along straight creases
-        /// between flat faces after the exact boolean (#2080), preserving seams, non-manifold/contact edges,
+        /// between flat faces after the exact boolean, preserving seams, non-manifold/contact edges,
         /// cleanliness, and distance bounds.
         /// </summary>
         public bool SimplifyFlatRegions = true;
@@ -181,7 +181,7 @@ namespace gs
         // as exact as the input's planes are concurrent); between empty and not, the general path decides
         internal const double ConvexInsetEmptyMarginFactor = 1e-3;
         // (#2040) The patch-level cell-graph classification of the exact boolean (ExactMeshBoolean: one exact anchor ray per connected component of the cell graph instead of one
-        // winding ray per patch) is on from 2 meshes here (its own default is 3, chosen only so that binary booleans stay untouched at no cost, docs/design/EXACT_MESH_PARTITION.md 2.2:
+        // winding ray per patch) is on from 2 meshes here (its own default is 3, chosen only so that binary booleans stay untouched at no cost, docs/internal/design/EXACT_MESH_PARTITION.md 2.2:
         // its results are the per-patch classification's bit for bit, 2.2 "bit-identity contract", and its tests run it on two meshes). The offset's boolean always has two meshes (the
         // input and the union of the polyhedra) and tens of thousands of patches on a smooth non-convex solid, where the per-patch rays are half of the time. The patch gate stays at the
         // boolean's own 64: below it the per-patch path is cheaper.
@@ -197,7 +197,7 @@ namespace gs
         internal bool OutwardPreCheckFellBack;
         internal bool OutwardDirectPreCheckExit;
         internal bool NonPositivePolyhedronFallback;
-        /// <summary> (tests) leave out the parts of the cut lines strictly inside an offset polyhedron, where many of them overlap (#2363, docs/design/MITERED_COVERED_CUT_LINES.md). The
+        /// <summary> (tests) leave out the parts of the cut lines strictly inside an offset polyhedron, where many of them overlap (#2363, docs/internal/design/MITERED_COVERED_CUT_LINES.md). The
         /// result is the same without it; the pieces and the memory then grow with the third power of the number of polyhedra that overlap. The cell graph runs only without it. </summary>
         internal bool LeaveOutCoveredLines = true;
         /// <summary> (tests) close the hole over a vertex with one convex edge among nearly coplanar faces (append_flat_vertex_cells) </summary>
@@ -215,7 +215,7 @@ namespace gs
         internal int MinBoxOverlaps = 25;
         /// <summary>
         /// and only where the cut lines cross often enough (ExactMeshArrangement.CoverMinCrossings), as counted before the arrangement is built. Of the real cases that finish with every cut
-        /// line, those with 29 to 48 crossings per pair are up to 2 times as fast with the covers or equal, one of two with 22 is 2 times as slow (#2363). Below the limit all lines are cut; 0:
+        /// line, those with 29 to 48 crossings per pair are up to 2 times as fast with the covers or equal, one of two with 22 is 2 times as slow. Below the limit all lines are cut; 0:
         /// always leave out
         /// </summary>
         internal double MinCrossings = 25;
@@ -340,7 +340,7 @@ namespace gs
 
         /// <summary> (tests/tools) optional read-only provenance observer invoked after the main exact boolean Compute(); null by default (zero overhead / no behaviour change). </summary>
         internal Action<ArrangementProvenanceSnapshot> ArrangementProvenanceHook;
-        /// <summary> (tests) false: the convex fast path of <see cref="OffsetModes.Inward"/> (#1806) is not taken, the general path computes every input. </summary>
+        /// <summary> (tests) false: the convex fast path of <see cref="OffsetModes.Inward"/> is not taken, the general path computes every input. </summary>
         internal bool ConvexInsetEnabled = true;
         /// <summary> (tests) the most face-by-vertex tests (faces times vertices) the convexity test of the fast path makes; a larger input takes the general path. </summary>
         internal long ConvexInsetCheckBudget = 1L << 22;
@@ -367,7 +367,7 @@ namespace gs
         internal int SimplifyVerticesRemoved;
         /// <summary> (tests) true if the coplanar simplification candidate failed post-verification and was rolled back. </summary>
         internal bool SimplifyReverted;
-        /// <summary> (tests) number of targeted lock-and-retry passes performed after a coplanar simplification candidate self-intersected (#2345). </summary>
+        /// <summary> (tests) number of targeted lock-and-retry passes performed after a coplanar simplification candidate self-intersected. </summary>
         internal int SimplifySelfIntersectionRetries;
         /// <summary> (tests) called with the simplified candidate before verification; may return a corrupted mesh to exercise rollback. </summary>
         internal Func<DMesh3, DMesh3> SimplifyResultHook;
@@ -395,7 +395,7 @@ namespace gs
         public int PolyhedraCount { get; private set; }
         /// <summary> Number of world-coordinate positions with duplicated vertices in <see cref="Result"/> (exact touching contacts). </summary>
         public int Contacts { get; private set; }
-        /// <summary> (#2363) Number of clipped corners in the last Compute() that had grown to the clipping box and were cut back by tighter edge planes. </summary>
+        /// <summary> Number of clipped corners in the last Compute() that had grown to the clipping box and were cut back by tighter edge planes. </summary>
         internal int CutBackCornerCount { get; private set; }
         /// <summary> True when <see cref="SafeRounding"/> verified the result free of rounding defects. </summary>
         public bool RoundingClean { get; private set; }
@@ -433,8 +433,8 @@ namespace gs
         /// &gt; 0: reflex on +n / convex on -n; 0: coplanar side walls).
         /// For same-hemisphere faces (n0 . n1 &gt; 0), evaluates exact -Orient3d(0, pb - pa, n0, n1) so edge
         /// classification agrees with the canonical normals that Stage 1 actually extrudes in append_prism even
-        /// when canonicalize_coplanar_normals flips a near-0° dihedral across a split-patch seam (#2363).
-        /// Leaves &gt;= 90° creases, exact 180° razor folds (n0 . n1 &lt; -0.5), and thin blades (#2062) on exact raw
+        /// when canonicalize_coplanar_normals flips a near-0° dihedral across a split-patch seam.
+        /// Leaves &gt;= 90° creases, exact 180° razor folds (n0 . n1 &lt; -0.5), and thin blades on exact raw
         /// Orient3d(pa, pb, pc0, pc1). Intra-patch flatOrient checks (where is_same_offset_plane is true) stay on
         /// raw Orient3d to keep the #2510 DentBox guard active.
         /// </summary>
@@ -474,9 +474,15 @@ namespace gs
             PlainUnionRuns = 0;
             SheetTipRuns = 0;
             plainUnionCanHelp = false;
-            bool ok = compute_blade_runs();
-            if (!ok && Status == OffsetStatus.Failed && plainUnionCanHelp && !SkipExtraRunsForTests)
-                ok = plain_union_run();
+            ReusedExactSolids = 0;
+            bool ok;
+            try {
+                ok = compute_blade_runs();
+                if (!ok && Status == OffsetStatus.Failed && plainUnionCanHelp && !SkipExtraRunsForTests)
+                    ok = plain_union_run();
+            } finally {
+                keptBooleans.Clear();
+            }
             // (the accepted-removal report belongs to a Success only: a refusal, an Empty result or a failure after an acceptance leaves none, #2642)
             if (!ok || Status != OffsetStatus.Success) {
                 AcceptedRemovedVolume = 0;
@@ -524,9 +530,9 @@ namespace gs
         bool bladeJoinsOff;
         // a run of this Compute built such a join
         bool bladeJoinsUsed;
-        /// <summary> (#2062) 1 when Compute ran again without the joins at blades, after a refusal with them, else 0 </summary>
+        /// <summary> 1 when Compute ran again without the joins at blades, after a refusal with them, else 0 </summary>
         internal int RunsWithoutBladeJoins;
-        /// <summary> (#2062) whether a run of the last Compute built a join at a blade that differs from the one before #2062 </summary>
+        /// <summary> whether a run of the last Compute built a join at a blade that differs from the one before #2062 </summary>
         internal bool BladeJoinsUsed => bladeJoinsUsed;
         /// <summary> (tests) no joins at blades: the construction before #2062 </summary>
         internal bool NoBladeJoinsForTests;
@@ -572,7 +578,7 @@ namespace gs
         bool touchingSolids;
         /// <summary> (tests) neither plain_union_run nor sheet_tip_runs </summary>
         internal bool SkipExtraRunsForTests;
-        /// <summary> (tests) 1 when Compute ran plain_union_run (#3278), else 0 </summary>
+        /// <summary> (tests) 1 when Compute ran plain_union_run, else 0 </summary>
         internal int PlainUnionRuns;
 
         bool compute_runs()
@@ -581,6 +587,7 @@ namespace gs
             // contact made by the rounding (#3194) or a degenerate triangle (#2641: the joint sample of that stage repairs it) was left, once more with it. So every result they give is unchanged
             conflictRun = false;
             ConflictRuns = 0;
+            keptBooleans.Clear();
             if (compute_runs0())
                 return true;
             if (!conflictRunCanHelp || Status == OffsetStatus.Cancelled || !SafeRounding || SkipConflictRun)
@@ -621,7 +628,7 @@ namespace gs
         // the retry orders of the offset's booleans. The runs before the last one have tried them; ExactMeshBoolean makes no joint sample for degenerate triangles
         // alone where orders are asked for, so the last run leaves them out there
         int repair_orders() { return conflictRun && !conflictLeft ? 0 : RepairRetryOrders; }
-        /// <summary> 1 when Compute ran its last run with the conflict search (#2978), else 0 </summary>
+        /// <summary> 1 when Compute ran its last run with the conflict search, else 0 </summary>
         internal int ConflictRuns;
         /// <summary> no such run: a caller that answers a refusal with another method keeps its results as they were </summary>
         internal bool SkipConflictRun;
@@ -668,6 +675,7 @@ namespace gs
             NeedleRuns = 1;
             bool collapsedOk = compute_with_fallbacks(compute_once);
             needleRun = false;
+            keptBooleans.RemoveAll(k => k.NeedleRun);
             if (collapsedOk && Status == OffsetStatus.Success)
                 return true;
             if (Status != OffsetStatus.Cancelled) {
@@ -766,14 +774,14 @@ namespace gs
         double sheetTipFactor = 1;
         // set by compute_once: the number of corners of an open sheet with a tip cut inside the clipping box
         int sheetTipCuts;
-        /// <summary> (tests) the number of runs with the tip cuts of an open sheet farther out (#3278), 0 if there was none </summary>
+        /// <summary> (tests) the number of runs with the tip cuts of an open sheet farther out, 0 if there was none </summary>
         internal int SheetTipRuns;
 
         // true in the run of Compute on the input with its sub-resolution edges collapsed (#2363)
         bool needleRun;
         // set by compute_once: the input has edges that the needle run can collapse without losing surface
         bool hasShortEdges;
-        /// <summary> (tests) 1 when Compute ran again with sub-resolution edges collapsed (#2363), else 0 </summary>
+        /// <summary> (tests) 1 when Compute ran again with sub-resolution edges collapsed, else 0 </summary>
         internal int NeedleRuns;
         /// <summary> the longest edge that the needle run collapses, as a fraction of the input's diagonal and of d </summary>
         internal const double NeedleEdgeDiagFraction = 1e-7;
@@ -834,16 +842,16 @@ namespace gs
         // true in the last run of Compute (#2642): the offset's booleans accept removed slivers up to AcceptThinFraction of d
         bool acceptThinRun;
         /// <summary>
-        /// the summed volume of the slivers that the rounding removed and the last run of Compute accepted (#2642), 0 when it accepted none; a
+        /// the summed volume of the slivers that the rounding removed and the last run of Compute accepted, 0 when it accepted none; a
         /// result with a value here is a Success whose rounding is clean but whose solid lost these thin components (each at most
         /// 1e-5 of the offset distance thick). In the units of the input; 0 unless Status is Success and the last run accepted something
         /// </summary>
         public double AcceptedRemovedVolume;
-        /// <summary> the number of components behind AcceptedRemovedVolume (#2642) </summary>
+        /// <summary> the number of components behind AcceptedRemovedVolume </summary>
         public int AcceptedRemovedComponents;
-        /// <summary> the thickness of the slivers that the rounding may remove, as a fraction of d, in the last run of Compute (#2642) </summary>
+        /// <summary> the thickness of the slivers that the rounding may remove, as a fraction of d, in the last run of Compute </summary>
         internal const double AcceptThinFraction = 1e-5;
-        /// <summary> 1 when Compute ran its last run with the sliver acceptance (#2642), else 0 </summary>
+        /// <summary> 1 when Compute ran its last run with the sliver acceptance, else 0 </summary>
         internal int AcceptThinRuns;
         /// <summary> (tests) the first this many successful runs of Compute count as refused for RoundingNotClean, so that the later runs are reached </summary>
         internal int ForceRefusedRunsForTests;
@@ -851,14 +859,14 @@ namespace gs
         internal int ForceNonRoundingRefusalFromRunForTests = int.MaxValue;
         /// <summary> (tests) the forced refusals are not ones by removed solids alone, so that no last run follows </summary>
         internal bool ForceNotSliversForTests;
-        /// <summary> (tests) a mesh in the work frame that Compute adds to the polyhedra of the booleans, eg a thin solid that the rounding removes (#2642) </summary>
+        /// <summary> (tests) a mesh in the work frame that Compute adds to the polyhedra of the booleans, eg a thin solid that the rounding removes </summary>
         internal DMesh3 ExtraComponentForTests;
         /// <summary> (tests) called with the mesh of all offset polyhedra before they are joined and 0, or, where the two surfaces of a shell are computed apart, with those outside and 1 and those inside and -1; may change it </summary>
         internal Action<DMesh3, int> PolyhedraHook;
         /// <summary> (tests) the thickness bounds that the booleans of Compute were given, in order, or null </summary>
         internal List<double> AcceptThinSeenForTests;
         /// <summary>
-        /// whether a refused boolean was refused by removed solids alone that the last run's bound would accept (#2642): a RoundingNotClean
+        /// whether a refused boolean was refused by removed solids alone that the last run's bound would accept: a RoundingNotClean
         /// refusal whose rounding has nothing else left (MeshRoundingRepair.OnlyThinRemovedBlocks); the last run follows only then
         /// </summary>
         internal static bool RefusedBySlivers(ExactMeshBoolean op, double bound)
@@ -876,13 +884,14 @@ namespace gs
         bool refusedForDegenerate;
         // set with it when the rounding of that boolean was blocked by removed solids alone (ExactMeshBoolean.AcceptThinRemovedThickness could take them at some thickness)
         bool refusedBySlivers;
-        /// <summary> 1 when Compute ran the small-offset fallback (#2145), else 0. </summary>
+        /// <summary> 1 when Compute ran the small-offset fallback, else 0. </summary>
         internal int SmallOffsetFallbackRuns;
-        /// <summary> The fallback applies below this d / diagonal (#2145): from it on, rounding_degenerate_area is the default 1e-12 anyway. </summary>
+        /// <summary> The fallback applies below this d / diagonal: from it on, rounding_degenerate_area is the default 1e-12 anyway. </summary>
         internal const double SmallOffsetLimit = 1e-4;
 
         bool compute_once()
         {
+            release_kept_arrangements();
             refusedForDegenerate = false;
             refusedBySlivers = false;
             sheetTipCuts = 0;
@@ -1173,7 +1182,7 @@ namespace gs
             return true;
         }
 
-        /// <summary> Default on (#2764): the work mesh is renumbered by coordinates (vertices by their coordinates, each triangle rotated to start at its lowest vertex, triangles sorted) before anything is built, so that the result does not depend on the order of the input vertices and triangles or on the rotation of a triangle's vertex list. <c>false</c> keeps the caller's order (the results of earlier versions, which can succeed or refuse with the order). Not combined with face provenance. </summary>
+        /// <summary> Default on: the work mesh is renumbered by coordinates (vertices by their coordinates, each triangle rotated to start at its lowest vertex, triangles sorted) before anything is built, so that the result does not depend on the order of the input vertices and triangles or on the rotation of a triangle's vertex list. <c>false</c> keeps the caller's order (the results of earlier versions, which can succeed or refuse with the order). Not combined with face provenance. </summary>
         public bool CanonicalInputOrderEnabled = true;
     }
 }

@@ -14,18 +14,18 @@ namespace g3
     /// The geodesic distance along the surface of a triangle mesh (the shortest path on the piecewise flat surface, the
     /// "polyhedral" distance) from one or more source vertices to every vertex, by window propagation (Mitchell, Mount and
     /// Papadimitriou 1987; Surazhsky et al. 2005) in plain double arithmetic. Meant for meshes of 10^4 to 10^5 vertices.
-    /// <para>Accuracy: <b>measured on the tested families, not a certified bound</b> (docs/design/GEODESICS.md 6e, A.7). The
+    /// <para>Accuracy: <b>measured on the tested families, not a certified bound</b> (docs/internal/design/GEODESICS_PROOFS.md A.7). The
     /// tests enforce |Distance - d| &lt;= 5e-15 d + 5e-16 extent against the closed forms and the certified enclosure of the internal
     /// oracle <c>ExactMeshGeodesicDistance</c> (a distance outside [Lower, Upper] by more than that fails), and Distance never below the
     /// straight 3D distance by more than that. Measured: on 24 runs (12 families of 31 x 31 and 41 x 41 vertices, planes, a terrain, a saddle,
     /// domes, ridges, a valley, an L-shape, two sources) the result lies inside the enclosure, which is up to 2e-8 relative wide on
     /// the terrain, saddle and plane families, so the agreement claimed there is that of the enclosure; the largest deviation from a
     /// closed form or from the straight line was 2.4e-15 relative. The sliver test (a height of 1e-7 to 1e-12 against a length of 1) enforces 1e-8 against the
-    /// straight distance. Merged windows (within 1e-12 of the extent, GEODESICS.md A.7) can move a distance by up to twice that: measured 1.8e-13
+    /// straight distance. Merged windows (within 1e-12 of the extent, GEODESICS_PROOFS.md A.7) can move a distance by up to twice that: measured 1.8e-13
     /// of the extent below the straight distance on planes translated to 1.5e4 times their size (#1792). For a certified enclosure use the oracle (up to about 10^4 vertices, serial), for a smooth
     /// approximation on any mesh <see cref="gs.MeshGeodesicDistance"/> (the heat method).</para>
     /// <para><b>Limits.</b> (1) Windows per vertex grow with the grid width on meshes with many saddle vertices: on the saddle 0.3 (x^2 - y^2) the final windows are
-        /// essentially all needed (each is the minimum of its edge somewhere; GEODESICS.md A.7 note 11), about 0.8 to 0.9 per vertex and grid width (64 at about 78 x 78 vertices, about 120 at 141 x 141,
+        /// essentially all needed (each is the minimum of its edge somewhere; GEODESICS_PROOFS.md A.7 note 11), about 0.8 to 0.9 per vertex and grid width (64 at about 78 x 78 vertices, about 120 at 141 x 141,
         /// about 270 at 317 x 317). Such a mesh needs an explicit <see cref="MaxWindows"/> beyond about 290 x 290 vertices (about 78 x 78 at the former default of 64 per vertex); at the former default budget of 64 per vertex (256 now) the run ended with
         /// <see cref="PolyhedralGeodesicStatus.WindowLimit"/> (after about 13 s at 317 x 317). Fine convex meshes grow too: a MarchingCubes sphere of 17 000
         /// vertices (CubeSize 1/30 of the radius) needs about 69 per vertex (71 before #1792). (2) On meshes whose triangles have an aspect ratio beyond about 10^5 (a strip of
@@ -33,8 +33,8 @@ namespace g3
         /// unreached, <see cref="PolyhedralGeodesicStatus.PartiallyReached"/> (owner decision 2026-11-19; since #1792 mostly WindowLimit: the windows nearly
         /// parallel to the strip neither merge nor prune); with PartiallyReached the reached values are kept and <see cref="UnreachedVertices"/> counts the
         /// others. (3) Next to slivers (vertices closer than about 1e-5 of the extent, eg the grid-corner slivers of MarchingCubes, #1599) the windows can
-        /// still grow quickly (copies of one window are joined since #3346, GEODESICS.md A.16) where the pinned vertices are flat (a flat source ring of 1e-7: over 20 s at 32 x 32, #1825), and the run ends with WindowLimit at
-        /// the default budget. At WindowLimit, Distance keeps a reached value where the keep test of GEODESICS.md A.11 holds (measured: 75 to 96 % of
+        /// still grow quickly (copies of one window are joined since #3346, GEODESICS_PROOFS.md A.16) where the pinned vertices are flat (a flat source ring of 1e-7: over 20 s at 32 x 32, #1825), and the run ends with WindowLimit at
+        /// the default budget. At WindowLimit, Distance keeps a reached value where the keep test of GEODESICS_PROOFS.md A.11 holds (measured: 75 to 96 % of
         /// the reached vertices at 10 to 90 % of the budget a grid needs, each the complete run's value bit for bit), NaN elsewhere; its upper bound holds
         /// as far as coverage holds, as for an Ok run (known gap: a covering candidate rejected after a lower value, #2244). It also keeps a reached value at most 16 Eps of the extent above the straight distance to the nearest
         /// source (the chord rule of A.11, #2208, for up to 64 sources): the straight distance is a lower bound of the geodesic, so that value has its
@@ -42,7 +42,7 @@ namespace g3
         /// the strip's length), this keeps every reached vertex; on curved ones only those the straight distance reaches. Next to slivers a window's value can lie below the straight distance, within its error
         /// bound xi (measured: 0.4 % on a MarchingCubes torus, #1850); with up to 64 sources such a value is raised to the straight distance to the nearest one (#3320). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
     /// <para><b>Paths.</b> <see cref="TracePath(int)"/> returns the shortest path from the nearest source to a vertex (or, with a barycentric point, to a point in a triangle) as a polyline on the
-    /// surface, by backtracing through the unfolded origin images (GEODESICS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).</para>
+    /// surface, by backtracing through the unfolded origin images (GEODESICS_PROOFS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).</para>
     /// <para>Memory: a window is an 80-byte struct; a run holds at most about 136 bytes x (MaxWindows + 2 x the largest vertex
     /// valence) plus about 105 bytes per vertex (see the design note; 16 of them the overshoot bound of #2228 and the fans of #3492; 32 of them are the record of how a vertex's distance arose, for <see cref="TracePath(int)"/>)
     /// plus transient storage for precomputed side frames (80 bytes per edge) and the edge-side window index
@@ -59,18 +59,18 @@ namespace g3
         public DMesh3 Mesh { get; private set; }
         /// <summary> no window is created beyond this distance; vertices farther away stay NaN. NaN or negative throws in Compute; 0 computes the sources only </summary>
         public double MaxDistance = double.PositiveInfinity;
-        /// <summary> the limit on the windows created; 0 means 256 x the vertex count (64 before #2208's census). Checked between steps, so Windows can end up above it by the windows of one step. Passing it ends Compute with WindowLimit; Distance then keeps a reached value where the keep test of GEODESICS.md A.11 holds (its upper bound with the known gap of #2244), NaN elsewhere </summary>
+        /// <summary> the limit on the windows created; 0 means 256 x the vertex count (64 before #2208's census). Checked between steps, so Windows can end up above it by the windows of one step. Passing it ends Compute with WindowLimit; Distance then keeps a reached value where the keep test of GEODESICS_PROOFS.md A.11 holds (its upper bound with the known gap of #2244), NaN elsewhere </summary>
         public long MaxWindows = 0;
         /// <summary> the default budget when MaxWindows is 0: windows per vertex (256 since #2208's census: 94 % of the real-data runs that ended in WindowLimit at 64 per vertex end Ok at 256) </summary>
         public const long DefaultWindowsPerVertex = 256;
         /// <summary> optional, polled between steps; returning true ends Compute with Cancelled and NaN arrays </summary>
         public Func<bool> CancelRequested;
         public PolyhedralGeodesicStatus Status { get; private set; }
-        /// <summary> after Ok or PartiallyReached: every reported distance is within this of the true one (GEODESICS.md A.7, A.15 and A.18), NaN otherwise.
+        /// <summary> after Ok or PartiallyReached: every reported distance is within this of the true one (GEODESICS_PROOFS.md A.7, A.15 and A.18), NaN otherwise.
         /// About 1e-8 of the extent or less on ordinary meshes. Never above 1e-4 of the extent: a run that cannot state less, next to needle triangles, gets the
         /// distances of <see cref="SecondAttempt"/> or ends with DegenerateTriangles (#3492). A value of exactly 1e-4 of the extent is not proven: neither the run nor the second attempt showed a smaller one </summary>
         public double MaxErrorBound { get; private set; } = double.NaN;
-        /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, every vertex unless Status is Ok, PartiallyReached or WindowLimit, and at WindowLimit every vertex where the keep test of GEODESICS.md A.11 fails </summary>
+        /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, every vertex unless Status is Ok, PartiallyReached or WindowLimit, and at WindowLimit every vertex where the keep test of GEODESICS_PROOFS.md A.11 fails </summary>
         public double[] Distance { get; private set; }
         /// <summary> per vertex id: the source that realises Distance (the lowest id at an exact tie), -1 where Distance is NaN </summary>
         public int[] NearestSource { get; private set; }
@@ -89,7 +89,7 @@ namespace g3
         /// bound its edge steps and its windows carry less their own slack (DropSlack cEps each), scaled back like Distance </summary>
         internal List<(int Vertex, double Sigma, double Xi, double XiV, double EdgeXi, double WindowXi)> EmissionLog { get; set; }
 
-        // the slack (in cEps) of an emission's edge steps, part of q's cover of a dropped fan (GEODESICS.md A.7 rule 4''). The tests of the
+        // the slack (in cEps) of an emission's edge steps, part of q's cover of a dropped fan (GEODESICS_PROOFS.md A.7 rule 4''). The tests of the
         // overshoot bound (#2228) set 1: with equal slack on edges and windows their candidates no longer differ
         internal double EdgeSlack { get; set; } = DropSlack;
         /// <summary> vertices classified on the fast double angle-sum path in the last Compute (diagnostics/tests) </summary>
@@ -419,7 +419,7 @@ namespace g3
         // the largest xi any vertex was given in this run (A.11: a vertex's covering xi stays a bound of its distance after a lower value with a smaller xi replaces it)
         double xiSeen;
 
-        // At WindowLimit: keep the distances that pass the keep test (GEODESICS.md A.11). K is the smallest key in the heap (a stale key of a cut or dead
+        // At WindowLimit: keep the distances that pass the keep test (GEODESICS_PROOFS.md A.11). K is the smallest key in the heap (a stale key of a cut or dead
         // window is lower than its window's, which only keeps fewer), X the largest Cover of a window or ever given to a vertex. A vertex whose
         // dist + xiV + X lies below K, by the rounding factor of the keys, has the bounds of an Ok run: R bounds it from below, and coverage C
         // has reached it, since the pending item where C would stop has a key of at most d(v) + X (+ its rounding) < K (C has a known gap, #2244).
@@ -504,7 +504,7 @@ namespace g3
         static double Hyp(double x, double y) => Math.Sqrt(x * x + y * y);
 
         // the position of c in the frame of the edge (a at the origin, b on +x), on the side y >= 0
-        // (within 16 Eps (|x| + |y|) of the true position, and L within 3.5 Eps L: GEODESICS.md A.10 (1))
+        // (within 16 Eps (|x| + |y|) of the true position, and L within 3.5 Eps L: GEODESICS_PROOFS.md A.10 (1))
         void Place(int a, int b, int c, double L, out double x, out double y) =>
             PlaceCoords(vx[a], vy[a], vz[a], vx[b], vy[b], vz[b], vx[c], vy[c], vz[c], L, out x, out y);
 
@@ -624,7 +624,7 @@ namespace g3
                 if (f2 < 0) continue;
                 int sIn = SideOf(e, t);
                 double L = elen[e];
-                // (the origin is the placed third vertex: its position error, GEODESICS.md A.10 (5), is also the error of f = sigma + |x - S|)
+                // (the origin is the placed third vertex: its position error, GEODESICS_PROOFS.md A.10 (5), is also the error of f = sigma + |x - S|)
                 double pe = EmissionError(sideCx[sIn], sideCy[sIn], cEps);
                 var w = new Window { Side = sIn ^ 1, Origin = v, B0 = 0, B1 = L, Sx = sideCx[sIn], Sy = -sideCy[sIn], Sigma = sl, Xi = xiV[v] + pe + DropSlack * cEps, Cover = xe + pe + DropSlack * cEps, E = 8 * Eps, P = pe };
                 if (EmissionLog != null) winCarried = Math.Min(winCarried, w.Cover - pe - DropSlack * cEps);
@@ -795,7 +795,7 @@ namespace g3
         internal List<(int A, double AtA, int B, double AtB, double Cover)> JoinLog { get; set; }      // (for the tests: the joined windows that wait, with the ends of the edge they reach (or -1) and their values there)
         internal const double CopyDistance = 0.5, CopyErrorFactor = 4;
 
-        // Copies that the merge above leaves apart (GEODESICS.md A.16, #3346): one origin, and either an Xi above xiCap, or positions farther apart than delta but not farther than
+        // Copies that the merge above leaves apart (GEODESICS_PROOFS.md A.16, #3346): one origin, and either an Xi above xiCap, or positions farther apart than delta but not farther than
         // half their own error P, so that nothing tells them apart. Every column of needles splits a window into two of them, so left alone they double from column to column. b takes the piece of
         // win in and carries win's Cover, E and P; its Xi only if its interval grows, since realisability speaks of b alone where it does not. Only windows known about equally
         // well join: the joined Xi and P are at most CopyErrorFactor times the smaller one (or delta). Else a good window arrives as one that is a little too
@@ -876,7 +876,7 @@ namespace g3
         // Whether v's last emission carried less than v's cov is with a candidate of value d and bound cover
         bool EmittedWithLess(int v, double d, double cover) => kind[v] == 1 && emitted[v] < double.PositiveInfinity && RaisedCover(cov[v], dist[v], d, cover) > sent[v];
 
-        // The angular error of the rays of the window b after a merge with w (GEODESICS.md A.7 "Merging"): b keeps its origin and takes the
+        // The angular error of the rays of the window b after a merge with w (GEODESICS_PROOFS.md A.7 "Merging"): b keeps its origin and takes the
         // union of the intervals, w's ends come from an origin dp away. Seen from b's origin, the ray to a point at distance R turns by at most
         // dp / (R - dp); R is the distance to the nearest point of the whole edge [0, len], since EP is also evaluated outside the interval
         // (at the edge's ends, at xc). The end error is E R^2 / h, h the origin's distance from the edge's line: w's part is carried from w's h
@@ -1235,15 +1235,15 @@ namespace g3
             double ux = (Bx - Ax) / len, uy = (By - Ay) / len;
             double rx = sx - Ax, ry = sy - Ay;
             double csx = ux * rx + uy * ry, csy = -Math.Abs(ux * ry - uy * rx);
-            // the position error of the origin in the child's frame: the parent's (with the clamp of Sy to 0) and the hop's (GEODESICS.md A.10 (4)).
-            // Rule 4 (GEODESICS.md A.7) asks whether the origin can be on the line of the child's edge: that is a question of position, so it is
+            // the position error of the origin in the child's frame: the parent's (with the clamp of Sy to 0) and the hop's (GEODESICS_PROOFS.md A.10 (4)).
+            // Rule 4 (GEODESICS_PROOFS.md A.7) asks whether the origin can be on the line of the child's edge: that is a question of position, so it is
             // P, not Xi (Xi also holds the openings 2 errU of every hop and grew to the size of the mesh next to slivers, #1792)
             double Pin = w.P + Math.Max(w.Sy, 0);
             double dHop = HopError(Ax, Ay, Bx, By, rx, ry, sx, sy, len, cEps);
             double Pc = Pin + dHop;
             double tolS = Pc + 4 * cEps, h = Math.Abs(csy);
             // rule 4': within the distance error Xi (but beyond the position error) the window may still be collapsed to the ray along
-            // the edge when the fan it drops is covered by another window within the slack (GEODESICS.md A.7 rule 4'): the origin
+            // the edge when the fan it drops is covered by another window within the slack (GEODESICS_PROOFS.md A.7 rule 4'): the origin
             // projects outside the edge, onto the side of its end vertex q, and q is a pseudo-source (saddle, boundary or source).
             // Every dropped ray crosses the edge at some X_u; the path q -> X_u (along the edge) -> on along the ray is at most
             // g(u) = |Sq| + u - |S X_u| <= h longer (g grows with u towards |Sq| - d <= h, d = the projection's distance from q), so q's
@@ -1283,10 +1283,10 @@ namespace g3
                 double qex = CollapseExcess(sx, w.Sy, sy, xq, t0, t1, w.B0, w.B1, qxp, qyp);
                 double sq = Hyp(sx - qxp, sy - qyp), sigq = w.Sigma + sq;
                 // (its position and its value against the true ones: the placement of q and of the edge's far end, the rounding of |S q| and of the
-                // sum, GEODESICS.md A.10 (6))
+                // sum, GEODESICS_PROOFS.md A.10 (6))
                 CollapseErrors(Ax, Ay, Bx, By, sq, sigq, cEps, out double qPos, out double qXi);
                 // where q's own windows cover the dropped fan, the collapsed window only repeats their rays: add nothing
-                // (GEODESICS.md A.7 "Rule 4''"; q's distance is already recorded from w, as rule 4' requires; descendants of such windows were 94 % of the narrow windows of #3249)
+                // (GEODESICS_PROOFS.md A.7 "Rule 4''"; q's distance is already recorded from w, as rule 4' requires; descendants of such windows were 94 % of the narrow windows of #3249)
                 if (double.IsPositiveInfinity(maxDistU) && (shortEdge ? kind[q0] == 1 : CoveredByEnd(qIsA, csx, len, h, Pc, kind[q0], cEps))) return;
                 var cw = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, Sx = qIsA ? 0 : len, Sy = 0, Sigma = sigq, Xi = w.Xi + qXi + qex, Cover = w.Cover + qXi, E = w.E + 16 * Eps, P = qPos };
                 double ww = Math.Min(len, Math.Max(8 * cEps, Math.Min(Math.Max(tolS, h), 1e-9 * extent)));
@@ -1308,7 +1308,7 @@ namespace g3
             // the position error Pc of the origin turns an end ray pinned at a point R from it by up to Pc / R: the angle term below, at the
             // nearer end. At an end pinned at a vertex p (snapped to the split vertex, or an emission window's edge vertex), the wedge between
             // the stored and the true end ray behind p (angle <= 2 Pc / (R - Pc), the siblings' origins rounded apart) is covered without it
-            // (#1792, derivation in GEODESICS.md A.7 rule 2 (d)): by p's pseudo-source if p is a saddle, a boundary vertex or a source
+            // (#1792, derivation in GEODESICS_PROOFS.md A.7 rule 2 (d)): by p's pseudo-source if p is a saddle, a boundary vertex or a source
             // (kind 1; its windows' Xi carry DropSlack cEps, at least the distance excess 4 Pc of a path through p inside the wedge). Then that
             // end adds no angle term, and the child's Xi carries the excess 4 Pc of a path through p. Every other vertex (convex, flat, nearly
             // flat) keeps the term: a convex vertex's wedge would need the other side's rays to reach across it, which nothing guarantees.
@@ -1319,7 +1319,7 @@ namespace g3
             // the excess 4 Pc goes to every child with a pin at a vertex that may cover a wedge (also where this child kept its term: it may be
             // the side that covers its sibling's or its neighbour's wedge)
             double pinXi = (PinMayCover(p0) || PinMayCover(p1)) ? 4 * Pc : 0;
-            // the angle the hop adds (GEODESICS.md A.7 rule 2 (c), #2902): per end that keeps its term, the origin's error delta seen from the end's
+            // the angle the hop adds (GEODESICS_PROOFS.md A.7 rule 2 (c), #2902): per end that keeps its term, the origin's error delta seen from the end's
             // pivot at distance R turns the ray by asin(delta / R) <= delta / (R - delta); no bound once R <= 2 delta (E = 1: TurnShift caps).
             // An end snapped to the split vertex c is the ray S -> c, its own pivot is c itself: R = |S c|, delta = Pc (+ dHop where c is the child edge's B) (the position error of S
             // and of c, A.10 (6); w.E does not hold the error of this new ray). Before, the term was dHop / Max(Rp, 8 cEps) at the clip end's pivot
@@ -1337,7 +1337,7 @@ namespace g3
             if (!(u1 > u0)) return;
             open = 2 * errU + BeyondLastRay(left, snap0 || snap1, sx, w.Sy, sy, xc, w.B0, w.B1, cx: left ? Qx : Px, cy: left ? Qy : Py);
             if (open > 1e-10 * extent) {     // (below, rule 2's 2 errU is already far under delta's and xiCap's scale: the charge would only cost time)
-                // what the opening costs in Xi (realisability, GEODESICS.md A.7 rule 2 (e), #1792). A point x of the child's interval beyond
+                // what the opening costs in Xi (realisability, GEODESICS_PROOFS.md A.7 rule 2 (e), #1792). A point x of the child's interval beyond
                 // the crossing X of an end ray, the ray through the parent's clip end Xp, has the real path origin -> Xp -> x (Xp is in the
                 // parent's interval, so d(Xp) <= f(Xp) + Xi by realisability, and Xp and x lie on one face). So d(x) - f(x) <= Xi +
                 // E(x) with E(x) = |S Xp| + |Xp x| - |S x|. Along the edge E is 0 at X and monotone on either side (the difference of the
@@ -1359,7 +1359,7 @@ namespace g3
         }
 
         // rule 2's Lipschitz bound 2 errU needs a ray of the window within errU of every point of the child. This is what it misses where the child is closed
-        // onto the flat vertex c, though the ray to c crosses the parent's edge at xc outside the parent's interval [B0, B1] (#3424, GEODESICS.md A.14):
+        // onto the flat vertex c, though the ray to c crosses the parent's edge at xc outside the parent's interval [B0, B1] (#3424, GEODESICS_PROOFS.md A.14):
         // - the last ray meets the child's edge before c (left child, xc > B1; right child, xc < B0): the points between it and c. Their real path turns at
         //   the interval's end, and its excess grows towards c: the excess at c
         // - the interval lies wholly beyond xc (left child, xc < B0; right child, xc > B1): no ray may reach the child, however small errU is: no bound
@@ -1369,7 +1369,7 @@ namespace g3
             return left == (xc > B1) ? PivotExcess(sx, syP, syV, left ? B1 : B0, cx, cy) : double.PositiveInfinity;
         }
 
-        // the charge of an opening (GEODESICS.md A.7 rule 2 (e)): the smaller of rule 2's Lipschitz bound open = 2 errU and the larger of the low
+        // the charge of an opening (GEODESICS_PROOFS.md A.7 rule 2 (e)): the smaller of rule 2's Lipschitz bound open = 2 errU and the larger of the low
         // and the high range's bound, each the smaller over the two pivots Xp_k = (t_k, 0) of the parent's frame (the clip ends, in the child's
         // frame through the direction (ux, uy) from A, sgn the orientation that puts S at y = csy <= 0); u0, u1 the child's interval from P
         internal static double OpeningCharge(double open, double u0, double u1, double t0, double t1, double Ax, double Ay, double ux, double uy, double sgn,
@@ -1404,7 +1404,7 @@ namespace g3
         // roundings); 1 (no bound: TurnShift returns its cap) where R <= 2 delta
         internal static double AngleTerm(double delta, double R) => R > 2 * delta ? delta / (R - delta) * (1 + 16 * Eps) : 1.0;
 
-        // the position error one hop adds to the parent's (GEODESICS.md A.10 (4)): r = S - A turned by the error Du of the child's unit direction,
+        // the position error one hop adds to the parent's (GEODESICS_PROOFS.md A.10 (4)): r = S - A turned by the error Du of the child's unit direction,
         // the placement of A (16 Eps |A|_1, A.10 (1)) and the rounding of the frame change (the parent's error and A's placement enter through the
         // true frame, unturned); L1 norms (they bound the Euclidean ones from above and cost no root); at least rule 2 (c)'s 4 cEps. The nB term
         // is for the rounding margin of the opening charge (A.10, (e) revisited)
@@ -1414,12 +1414,12 @@ namespace g3
             return Math.Max(4 * cEps, DirectionError(nA, nB, len) * (Math.Abs(rx) + Math.Abs(ry)) + 24 * Eps * (Math.Abs(sx) + Math.Abs(sy) + nA + nB));
         }
 
-        // the parameter on the parent edge (0 .. L) of an end q of the child's edge, for rule 4' (GEODESICS.md A.7): the proof needs q's recorded
+        // the parameter on the parent edge (0 .. L) of an end q of the child's edge, for rule 4' (GEODESICS_PROOFS.md A.7): the proof needs q's recorded
         // distance, so the window must reach q, and its clip is tested at q's parameter. The left child runs from va (the parent's 0, pv) to c (xc),
         // the right child from c (xc, pv) to vb (L). Mapping va to xc would let a window that reaches c but not va collapse at va (#2093 review)
         internal static double CollapseEndParameter(int q, int pv, bool left, double xc, double L) => (q == pv) ? (left ? 0 : xc) : (left ? xc : L);
 
-        // the error of the child's unit direction (B - A) / len against the true one (GEODESICS.md A.10 (2)): its own rounding 3 Eps, and the
+        // the error of the child's unit direction (B - A) / len against the true one (GEODESICS_PROOFS.md A.10 (2)): its own rounding 3 Eps, and the
         // turn of the placed ends, Delta' = 18 Eps (|A|_1 + |B|_1), by Dunkl-Williams (exact, so also for an edge as short as its placement
         // error: the direction is then unknown, an error of 2)
         internal static double DirectionError(double nA, double nB, double len)
@@ -1428,10 +1428,10 @@ namespace g3
             return 3 * Eps + (dl < len ? 2 * dl / (2 * len - dl) : 2);
         }
 
-        // the position error of an emission window's origin, the placed third vertex (GEODESICS.md A.10 (5)), at least cEps
+        // the position error of an emission window's origin, the placed third vertex (GEODESICS_PROOFS.md A.10 (5)), at least cEps
         internal static double EmissionError(double cx, double cy, double cEps) => Math.Max(cEps, 16 * Eps * (Math.Abs(cx) + Math.Abs(cy)));
 
-        // the collapsed window at the end vertex q (GEODESICS.md A.10 (6)): its position error (q = A is exact, q = B errs by the length of the
+        // the collapsed window at the end vertex q (GEODESICS_PROOFS.md A.10 (6)): its position error (q = A is exact, q = B errs by the length of the
         // edge, at most 20 Eps (|A|_1 + |B|_1)) and the growth of its Xi: the placement of q, the rounding of |S q| (sq) and of the sum
         // sigma + sq (sigq), the position error; at least the 8 cEps of before
         internal static void CollapseErrors(double Ax, double Ay, double Bx, double By, double sq, double sigq, double cEps, out double pos, out double xi)
@@ -1456,7 +1456,7 @@ namespace g3
             return true;
         }
 
-        // the openings of the two ends of a child (GEODESICS.md A.7 rule 2; each end its own, #1850): the angular error Ec of the child times
+        // the openings of the two ends of a child (GEODESICS_PROOFS.md A.7 rule 2; each end its own, #1850): the angular error Ec of the child times
         // R_k^2 / h at the end k, R_k the origin's distance from the crossing u_k, h its distance from the edge's line, plus the frame's 4 cEps.
         // us0, us1 are measured from the child's P end; the origin (csx, csy) is in the child's canonical frame (A at 0), so the crossing is
         // mirrored first when P is B (aIsP false; before the review of 2026-11-29 it was not: an end then got the other end's R)
@@ -1545,7 +1545,7 @@ namespace g3
         }
 
         // E = a + b - c (see MakeChild) with the rounding of the three lengths (each a Hyp of rounded differences: 4 Eps relative, doubled) and
-        // of the frame: one common motion of S and Xp (the same direction from A) plus the product roundings, at most 2.5 dHop (GEODESICS.md A.7 (e))
+        // of the frame: one common motion of S and Xp (the same direction from A) plus the product roundings, at most 2.5 dHop (GEODESICS_PROOFS.md A.7 (e))
         static double EndE(double a, double b, double c, double dHop) => Math.Max(a + b - c, 0) + 8 * Eps * (a + b + c) + 8 * dHop;
 
         // the largest position error (in cEps) at which a pin may drop its angle term: the slack every pseudo-source window carries
@@ -1554,13 +1554,13 @@ namespace g3
         // the slack (in cEps) in every emission's window Xi and edge steps: it covers the pins (PinSlack) and the fans dropped onto a pseudo-source
         // (CoveredByEnd). 1024 cEps is about 2e-12 of the extent; with 64 the position error of long unfoldings rarely allowed the drop (#3249)
         internal const double DropSlack = 1024;
-        // (the farthest origin whose view past the end of an edge rounding can hide: 1 / 64 of the extent, GEODESICS.md A.17)
+        // (the farthest origin whose view past the end of an edge rounding can hide: 1 / 64 of the extent, GEODESICS_PROOFS.md A.17)
         internal const double HiddenViewReach = 64;
 
         // a triangle whose smallest height is at most this many cEps is below the propagation's resolution (#3306)
         internal const double DropHeight = 1024;
         // with a triangle whose smallest height is at most this fraction of the extent, every vertex that a collapse (rule 4) passes emits (#3357):
-        // measured, not derived (GEODESICS.md); above it FanHoldsVertex decides. A mesh with no such triangle keeps its windows
+        // measured, not derived (GEODESICS_PROOFS.md A.14); above it FanHoldsVertex decides. A mesh with no such triangle keeps its windows
         internal const double NarrowHeight = 1e-9;
 
         // whether the fan that a collapse (rule 4) drops can hold the vertex c at (cx, cy) from the passed vertex q0 (the edge along x), #3357: the

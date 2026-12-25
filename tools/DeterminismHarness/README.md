@@ -1,6 +1,6 @@
 # DeterminismHarness
 
-Bit-for-bit determinism across runtimes ([DETERMINISM.md](../../docs/design/DETERMINISM.md)): fixed procedural inputs
+Bit-for-bit determinism across runtimes ([DETERMINISM.md](../../docs/internal/design/DETERMINISM.md)): fixed procedural inputs
 (`Inputs.cs`) run through the main operations (`Cases.cs`), and the values of each result (integers, doubles as raw bits) go to a
 trace. Two trace directories are then compared value by value.
 
@@ -26,7 +26,7 @@ the harness, `benchmarks/CoreMathBenchmark` or the workflow, and on demand.
 
 ## Documented operations, generators and the cross-runtime probes
 
-Added for the cross-runtime study ([DETERMINISM_CROSS_RUNTIME_2026-11.md](../../docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md)):
+Added for the cross-runtime study ([DETERMINISM_CROSS_RUNTIME_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md)):
 
 - **`examples.*`** (`Examples.cs`): every public static method of the compiled examples of `docs/OPERATIONS.md` (`docs/examples/*.cs`,
   compiled into the harness) on fixed arguments; a method with an enum parameter is one case per value. Arguments are chosen by type
@@ -69,14 +69,14 @@ stage of the determinism proof would have to register). The static counterpart o
 ## Stage 1 cases
 
 `Stage1.cs` adds the cases `stage1.*` for the exact building blocks of the determinism proof stage 1
-([DETERMINISM_PROOF.md](../../docs/design/DETERMINISM_PROOF.md) 5.4): `SnapRounding2` (value-tuple keys, whose hashes are seeded per
+([DETERMINISM_PROOF.md](../../docs/internal/design/DETERMINISM_PROOF.md) 5.4): `SnapRounding2` (value-tuple keys, whose hashes are seeded per
 process on .NET; each case also runs the input with its segments reversed), `ExactTriangulation2` and `TriangleBoxTree` (the parallel
 build, above `ParallelBuildFrom`, on random and tied boxes). `ExactPlanarSimplify` runs inside the `boolean.*` cases.
 
 ## Schedule adversary
 
 `adversary` is the first piece of the environment adversary of
-[DETERMINISM_PROOF.md](../../docs/design/DETERMINISM_PROOF.md) (option B). The library's parallel loops (`gParallel.ForRange`,
+[DETERMINISM_PROOF.md](../../docs/internal/design/DETERMINISM_PROOF.md) (option B). The library's parallel loops (`gParallel.ForRange`,
 `ForEach`, `BlockStartEnd`) run serially under `gParallel.SerialOnThisThread`; `gParallel.SerialOrderOnThisThread` then
 chooses the order of each loop's items: as given, backwards, or a seeded permutation, a new one for every loop. A result
 that depends on the schedule (the order of appends to a shared list, ids handed out by a counter, a reduction) changes
@@ -112,7 +112,7 @@ without counting or gating them (#2261). The library does not use either: `ledge
 ## Kernel and allow list (net48 / net10.0 measurement)
 
 `kernel.*`, `ledger.*` and `boolean.rounding.*` (`Kernel.cs`) are the measurement of
-[DETERMINISM_PROOF.md](../../docs/design/DETERMINISM_PROOF.md) 5.3: the exact kernel's operations and the members of its allow
+[DETERMINISM_PROOF.md](../../docs/internal/design/DETERMINISM_PROOF.md) 5.3: the exact kernel's operations and the members of its allow
 list (`DeterministicApis.txt`, the G3D0009 ledger) on procedural inputs from a splitmix64 stream, and Booleans whose rounding meets
 exactly coplanar or near contacts.
 - **`kernel.*`:** the predicates (double, adaptive, the exact stages), `ExactPoint3`, `FixedPoint3` / `FixedArith`, `ExactLimbSigns`,

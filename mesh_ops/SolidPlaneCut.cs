@@ -65,6 +65,11 @@ namespace gs
         public Vector3d PlaneNormal;
         /// <summary> also compute Removed (default true). If one half fails, both are null. false: crossing shells on the removed side alone are not noticed </summary>
         public bool ComputeRemoved = true;
+        /// <summary>
+        /// solid parts that Mesh stores with both sides of every triangle (files made for renderers have them, #3729) cancel to nothing in the winding number. true (default): the cut uses a copy
+        /// with the side that faces out of each such part, as SolidBooleanPipeline.DoubledPartsMode does. false: Mesh as given
+        /// </summary>
+        public bool ReadOneSide = true;
 
         // Outputs
         /// <summary> the half on the side the normal points away from (compact, may be empty), or null </summary>
@@ -79,6 +84,8 @@ namespace gs
         public bool IsExact { get; private set; }
         /// <summary> the triangle group of the cut faces in both halves, if Mesh has triangle groups (else -1): one that Mesh does not use. The other triangles keep theirs </summary>
         public int CutGroupID { get; private set; }
+        /// <summary> the parts of Mesh that are stored with both sides, or null if there are none. With UnclearSides look at the halves: a solid may be missing in them; with NestedParts a hollow space may be filled </summary>
+        public SolidBooleanDoubledInput DoubledInput { get; private set; }
         /// <summary> the outcome </summary>
         public CutStatus Status { get; private set; }
         /// <summary> why it failed, or "" </summary>
@@ -112,10 +119,13 @@ namespace gs
                 throw new ArgumentException("origins and normals must have the same length", nameof(normals));
             var cuts = new SolidPlaneCut[origins.Count];
             var errors = new Exception[cuts.Length];
+            // (what the mesh stores with both sides is the same for every plane)
+            var read = new Lazy<DoubledPartsReading>(() => new DoubledPartsReading(mesh, true));
             Action<int> one = (i) => {
                 try {
-                    cuts[i] = new SolidPlaneCut(mesh, origins[i], normals[i]) { ComputeRemoved = computeRemoved };
+                    cuts[i] = new SolidPlaneCut(mesh, origins[i], normals[i]) { ComputeRemoved = computeRemoved, reading = read };
                     cuts[i].Compute();
+                    cuts[i].reading = null;
                     cuts[i].merged = null;      // (kept by a failed cut: not once per plane)
                 } catch (Exception e) {
                     errors[i] = e;
@@ -149,15 +159,32 @@ namespace gs
             CutGroupID = -1;
             Status = CutStatus.NotComputed;
             Error = "";
+            DoubledInput = null;
+            MergedProblem = "";
             origin = PlaneOrigin;
             merged = null;
             UsedVanishing = false;
         }
 
+        Lazy<DoubledPartsReading> reading;      // (CutEach: one for all planes)
+
         /// <summary> compute the halves; true for Status Success </summary>
         public bool Compute()
         {
             reset();
+            DMesh3 given = Mesh;
+            DoubledPartsReading read = reading != null ? reading.Value : new DoubledPartsReading(given, ReadOneSide);
+            DoubledInput = read.Doubled;
+            Mesh = read.Mesh;
+            try {
+                return compute();
+            } finally {
+                Mesh = given;
+            }
+        }
+
+        bool compute()
+        {
             if (Mesh == null)
                 return fail(CutStatus.InvalidInput, "no mesh");
             if (!PlaneOrigin.IsFinite || !PlaneNormal.IsFinite)
@@ -449,7 +476,8 @@ namespace gs
                 fail(CutStatus.Failed, "the size of the mesh is zero or too large for the exact cut");
                 return null;
             }
-            var op = new SolidBooleanPipeline(Mesh, box, ExactMeshBoolean.Operations.Intersection);
+            // (compute() has read Mesh already, and the checks below compare with it)
+            var op = new SolidBooleanPipeline(Mesh, box, ExactMeshBoolean.Operations.Intersection) { DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.Report };
             if (CutGroupID >= 0) {
                 op.PreserveTriangleGroups = true;
                 op.GroupOffsets = new int[] { 0, CutGroupID };
@@ -476,7 +504,7 @@ namespace gs
             if (!is_in_bounds(op.Result, n, bounds)
                     || !(has_volume_of_side(op.Result, n, bounds, MaxExactMove, 1e-2) || has_volume_of_merged(op.Result, n, bounds))) {
                 kind = HalfKind.None;
-                fail(CutStatus.Failed, "the rounding of the result changed its shape");
+                fail(CutStatus.Failed, "the rounding of the result changed its shape" + MergedProblem);
                 return null;
             }
             return op.Result;
@@ -485,16 +513,26 @@ namespace gs
         // the mesh with crossing shells and shells inside others merged, computed where the signed volume of Mesh is not the volume of the solid
         DMesh3 merged;
 
-        bool has_volume_of_merged(DMesh3 half, Vector3d n, AxisAlignedBox3d bounds)
+        // why the last has_volume_of_merged had no mesh to compare with, else ""
+        internal string MergedProblem = "";
+
+        internal bool has_volume_of_merged(DMesh3 half, Vector3d n, AxisAlignedBox3d bounds)
         {
+            MergedProblem = "";
             if (merged == null) {
+                string why;
                 try {
-                    merged = ExactMeshBoolean.Resolve(Mesh);
-                } catch (Exception) {
+                    merged = ExactMeshBoolean.Resolve(Mesh, out ExactMeshBoolean run);
+                    why = run.Error;
+                } catch (Exception e) {
+                    why = e.Message;
+                }
+                if (merged == null) {
+                    MergedProblem = "; the merged solid to compare the volume with could not be computed: " + why;
                     return false;
                 }
             }
-            return merged != null && volumes_agree(merged, half, n, bounds, MaxExactMove, 1e-2);
+            return volumes_agree(merged, half, n, bounds, MaxExactMove, 1e-2);
         }
 
         // no vertex of an exact half lies out of the bounds or over the plane by more than the rounding may move it, or by much of the thickness
