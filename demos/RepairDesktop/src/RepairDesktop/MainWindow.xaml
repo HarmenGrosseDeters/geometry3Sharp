@@ -126,7 +126,8 @@
                         <CheckBox x:Name="ToggleOpen" Content="Open" IsChecked="True" Click="OnOverlayToggle" Foreground="#F06060" FontSize="11" Margin="0,0,6,0" />
                         <CheckBox x:Name="ToggleCrossings" Content="Crossings" IsChecked="True" Click="OnOverlayToggle" Foreground="#E060E0" FontSize="11" Margin="0,0,6,0" />
                         <CheckBox x:Name="ToggleInsideOut" Content="Inside-out" IsChecked="True" Click="OnOverlayToggle" Foreground="#F09840" FontSize="11" Margin="0,0,6,0" />
-                        <CheckBox x:Name="ToggleLost" Content="Lost" IsChecked="True" Click="OnOverlayToggle" Foreground="#F5C830" FontSize="11" />
+                        <CheckBox x:Name="ToggleLost" Content="Lost" IsChecked="True" Click="OnOverlayToggle" Foreground="#F5C830" FontSize="11" Margin="0,0,10,0" />
+                        <TextBlock Text="Dark grey: back side (no defect)" Foreground="#98A4B3" FontSize="11" VerticalAlignment="Center" />
                     </StackPanel>
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <TextBox x:Name="MetricsBox" IsReadOnly="True" BorderThickness="0"

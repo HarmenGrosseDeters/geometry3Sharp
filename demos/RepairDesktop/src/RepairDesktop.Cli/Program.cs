@@ -181,6 +181,7 @@ if (asJson)
         componentsFlippedByNesting = outcome.ComponentsFlippedByNesting,
         unclearShellsFilled = outcome.UnclearShellsFilled,
         looseTrianglesLeftOut = outcome.LooseTrianglesLeftOut,
+        thinPiecesLeftOut = outcome.ThinPiecesLeftOut,
         hollowSpacesFilled = outcome.HollowSpacesFilled,
         thinHollowSpacesFilled = outcome.ThinHollowSpacesFilled,
         before = outcome.Before == null ? null : new

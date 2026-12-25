@@ -476,11 +476,12 @@ public partial class MainWindow : Window
         m.AppendLine($"Lost surface share:   {FmtPct(o.Volume.LostSurfaceShare)} (open: {FmtPct(o.Volume.LostOpenSurfaceShare)})");
         m.AppendLine($"Added surface share:  {FmtPct(o.Volume.AddedSurfaceShare)}");
         m.AppendLine($"Filled space share:   {FmtPct(o.Volume.FilledSpaceShare)}");
-        m.AppendLine($"Lost area share:      {FmtPct(o.Volume.LostAreaShare)} (max d: {Fmt(o.Volume.LostAreaMaxDistance, "G4")})");
         m.AppendLine($"Flipped by nesting:   {o.ComponentsFlippedByNesting}");
         m.AppendLine($"Unclear shells fill:  {o.UnclearShellsFilled}");
         m.AppendLine($"Loose tris left out:  {o.LooseTrianglesLeftOut}");
+        m.AppendLine($"Thin pieces left out: {o.ThinPiecesLeftOut}");
         m.AppendLine($"Hollows filled:       {o.HollowSpacesFilled} (thin: {o.ThinHollowSpacesFilled})");
+        m.AppendLine(o.Volume.AreaNotInResultLine());
         MetricsBox.Text = m.ToString();
 
         var r = new StringBuilder();

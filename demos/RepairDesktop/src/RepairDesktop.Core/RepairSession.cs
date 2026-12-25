@@ -255,7 +255,7 @@ public static class RepairSession
                 options, applied, hasResult, oracleClean, oracleReason,
                 after, repair.ResultLosses, repair.HollowSpacesFilled, repair.ThinHollowSpacesFilled,
                 filledSpaces, volume, refusal, printable,
-                repair.UnclearShellsFilled, repair.ComponentsFlippedByNesting, repair.ResultPath, repair.LooseTrianglesLeftOut);
+                repair.UnclearShellsFilled, repair.ComponentsFlippedByNesting, repair.ResultPath, repair.LooseTrianglesLeftOut, repair.ThinComponentsRemoved);
 
             sw.Stop();
             progress?.Report(new ProgressUpdate($"Done: {verdict}", sw.Elapsed.TotalSeconds, headline));
@@ -288,6 +288,7 @@ public static class RepairSession
             {
                 UnclearShellsFilled = repair.UnclearShellsFilled,
                 LooseTrianglesLeftOut = repair.LooseTrianglesLeftOut,
+                ThinPiecesLeftOut = repair.ThinComponentsRemoved,
                 SourcePath = sourcePath
             };
         }
@@ -333,7 +334,8 @@ public static class RepairSession
         int unclearShellsFilled = 0,
         int componentsFlippedByNesting = 0,
         MeshRobustRepair.ResultPaths resultPath = MeshRobustRepair.ResultPaths.None,
-        int looseTrianglesLeftOut = 0)
+        int looseTrianglesLeftOut = 0,
+        int thinPiecesLeftOut = 0)
     {
         var marks = new List<string>();
 
@@ -400,6 +402,9 @@ public static class RepairSession
 
         if (looseTrianglesLeftOut > 0)
             marks.Add($"Loose triangles of the file left out of the result: {looseTrianglesLeftOut}");
+
+        if (thinPiecesLeftOut > 0)
+            marks.Add($"Pieces without thickness (loose sheets) left out of the result: {thinPiecesLeftOut}");
 
         if (unclearShellsFilled > 0)
             marks.Add($"Unclear inner shells filled as solid: {unclearShellsFilled}");

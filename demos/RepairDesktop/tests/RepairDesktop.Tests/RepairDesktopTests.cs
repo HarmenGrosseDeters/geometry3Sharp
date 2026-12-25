@@ -331,6 +331,40 @@ public class RepairDesktopTests
     }
 
     [Fact]
+    public void LooseSheetBesideCrossingBoxes_IsNamed_NotClean()
+    {
+        // The exact step unites the boxes and leaves the sheet out without a loss flag.
+        DMesh3 mesh = MakeCube(5.0, Vector3d.Zero);
+        MeshEditor.Append(mesh, MakeCube(5.0, new Vector3d(4.0, 3.0, 2.0)));
+        int a = mesh.AppendVertex(new Vector3d(20.0, -5.0, -5.0));
+        int b = mesh.AppendVertex(new Vector3d(20.0, 5.0, -5.0));
+        int c = mesh.AppendVertex(new Vector3d(20.0, 5.0, 5.0));
+        int d = mesh.AppendVertex(new Vector3d(20.0, -5.0, 5.0));
+        mesh.AppendTriangle(a, b, c);
+        mesh.AppendTriangle(a, c, d);
+
+        RepairOutcome outcome = RepairSession.Run(mesh, new RepairOptions(), sourceName: "boxes_sheet.stl");
+        Assert.Equal(VerdictKind.Marked, outcome.Verdict);
+        Assert.Equal(1, outcome.ThinPiecesLeftOut);
+        Assert.Contains(outcome.VerdictMarks, m => m == "Pieces without thickness (loose sheets) left out of the result: 1");
+    }
+
+    [Fact]
+    public void AreaNotInResult_IsNotCalledALoss()
+    {
+        DMesh3 mesh = MakeCube(5.0, Vector3d.Zero);
+        MeshEditor.Append(mesh, MakeCube(5.0, new Vector3d(4.0, 3.0, 2.0)));
+        RepairOutcome outcome = RepairSession.Run(mesh, new RepairOptions(), sourceName: "boxes.stl");
+        Assert.Equal(VerdictKind.Clean, outcome.Verdict);
+        Assert.True(outcome.Volume.LostAreaShare > 0);
+        string line = outcome.Volume.AreaNotInResultLine();
+        Assert.StartsWith("File area not in result: ", line);
+        Assert.Contains("inner walls included, no loss by itself", line);
+        Assert.Equal("File area not in result: 0.00 %", (outcome.Volume with { LostAreaShare = 0 }).AreaNotInResultLine());
+        Assert.Equal("File area not in result: not measured", (outcome.Volume with { LostAreaShare = double.NaN }).AreaNotInResultLine());
+    }
+
+    [Fact]
     public void OpenFlatSheetAlone_LeadsWithPlainNoSolidWarning()
     {
         var sheet = new DMesh3();
