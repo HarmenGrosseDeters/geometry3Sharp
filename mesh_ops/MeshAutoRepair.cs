@@ -167,7 +167,7 @@ namespace gs
         /// triangle is removed if any of its vertices is classified as inside).
         /// None: keep all. Interior: fast winding number &gt; 0.5. Occluded: rays along all six axis
         /// directions hit the mesh. Both ask this of a copy with equal corners joined and every part facing the right
-        /// way (WindingContouring.OrientedCopy), so that a part that is inside out keeps its outer faces.
+        /// way (OpenPartDirections.OrientedCopy), so that a part that is inside out keeps its outer faces.
         /// </summary>
         public enum RemoveModes {
 			None = 0, Interior = 1, Occluded = 2
@@ -293,6 +293,15 @@ namespace gs
              * Remove parts of the mesh we don't want before we bother with anything else
              */
 			do_remove_inside();
+                if (Cancelled()) return false;
+
+            /*
+             * triangles that are not joined yet have no neighbours to agree with: the cracks would be closed
+             * between triangles that face different ways
+             */
+            if (RemoveMode != RemoveModes.None) {
+                orient_loose(); stage("orient_loose");
+            }
                 if (Cancelled()) return false;
 
             int repeat_count = 0;
@@ -965,17 +974,12 @@ namespace gs
 
 
 
-        // What is inside is asked at points in front of the corners, so the triangles have to be joined and face the right way: a part that is inside out would lose its outer faces, and
-        // in front of the corner of a loose triangle lies its neighbour. So it is asked of a copy: corners at the same position joined, the triangles of each part made consistent, the
-        // parts turned as WindingContouring.OrientedCopy reads the mesh (outward, the wall of a hollow space inward, a body in another one outward too: it is inside, and to be
-        // removed). Mesh itself only loses the triangles that are inside
-        void do_remove_inside()
+        // Mesh with corners at the same position joined, every triangle kept in its order: its triangle i is given[i] of Mesh
+        DMesh3 joined_copy(out List<int> given)
         {
-            if (RemoveMode == RemoveModes.None)
-                return;
             var joined = new DMesh3(false, false, false, false);
             var at = new Dictionary<Vector3d, int>();
-            var given = new List<int>(Mesh.TriangleIndices());
+            given = new List<int>(Mesh.TriangleIndices());
             foreach (int tid in given) {
                 Index3i t = Mesh.GetTriangle(tid), j = Index3i.Zero;
                 for (int k = 0; k < 3; ++k) {
@@ -988,10 +992,39 @@ namespace gs
                 if (j.a == j.b || j.b == j.c || j.c == j.a || joined.AppendTriangle(j) < 0)
                     joined.AppendTriangle(joined.AppendVertex(Mesh.GetVertex(t.a)), joined.AppendVertex(Mesh.GetVertex(t.b)), joined.AppendVertex(Mesh.GetVertex(t.c)));
             }
+            return joined;
+        }
+
+        // turns the triangles of Mesh as they agree with each other once corners at the same position are joined
+        void orient_loose()
+        {
+            if (Mesh.IsClosed())
+                return;
+            DMesh3 joined = joined_copy(out List<int> given);
+            var before = new Index3i[joined.MaxTriangleID];
+            foreach (int t in joined.TriangleIndices())
+                before[t] = joined.GetTriangle(t);
+            new MeshRepairOrientation(joined).OrientComponents();
+            if (Cancelled()) return;
+            foreach (int t in joined.TriangleIndices())
+                if (joined.GetTriangle(t).a != before[t].a || joined.GetTriangle(t).b != before[t].b)
+                    Mesh.ReverseTriOrientation(given[t]);
+        }
+
+
+        // What is inside is asked at points in front of the corners, so the triangles have to be joined and face the right way: a part that is inside out would lose its outer faces, and
+        // in front of the corner of a loose triangle lies its neighbour. So it is asked of a copy: corners at the same position joined, the triangles of each part made consistent, the
+        // parts turned as OpenPartDirections.OrientedCopy reads the mesh (outward, the wall of a hollow space inward, a body in another one outward too: it is inside, and to be
+        // removed). Mesh itself only loses the triangles that are inside
+        void do_remove_inside()
+        {
+            if (RemoveMode == RemoveModes.None)
+                return;
+            DMesh3 joined = joined_copy(out List<int> given);
             new MeshRepairOrientation(joined).OrientComponents();
             if (Cancelled()) return;
             // (no triangle was left out, and the copy is compact and keeps their order: its triangle i is given[i])
-            var remove = new RemoveOccludedTriangles(WindingContouring.OrientedCopy(joined)) {
+            var remove = new RemoveOccludedTriangles(OpenPartDirections.OrientedCopy(joined)) {
                 PerVertex = true,
                 NormalOffset = normalOffset,
                 InsideMode = RemoveMode == RemoveModes.Interior ? RemoveOccludedTriangles.CalculationMode.FastWindingNumber : RemoveOccludedTriangles.CalculationMode.SimpleOcclusionTest

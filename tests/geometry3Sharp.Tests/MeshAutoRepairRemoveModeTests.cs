@@ -74,18 +74,23 @@ namespace geometry3Sharp.Tests
             case "ball inside out": return (Rev(ball), ball.TriangleCount, v);
             case "two boxes, one inside out": return (All(a, Rev(b)), 2 * a.TriangleCount, 16);
             case "two boxes, both inside out": return (Rev(All(a, b)), 2 * a.TriangleCount, 16);
+            // (turned as a whole by the sign of its volume, the small box would be inside out and go)
+            case "small box beside a large one with a hole, inside out": { DMesh3 l = Box(new Vector3d(6, 0, 0), 3); return (All(a, Rev(WithHole(l))), a.TriangleCount + l.TriangleCount, 8 + 216); }
             case "ball in a ball": return (All(ball, inner), ball.TriangleCount, v);
             case "ball in a ball, inside out": return (Rev(All(ball, inner)), ball.TriangleCount, v);
             case "ball with a hole": return (WithHole(ball), ball.TriangleCount, v);
             case "ball with a hole, inside out": return (Rev(WithHole(ball)), ball.TriangleCount, v);
             case "loose triangles, inside out": return (Loose(Rev(ball)), ball.TriangleCount, v);
+            // (the cracks must not be closed between triangles that face different ways)
+            case "loose triangles, mixed directions": return (Loose(Mixed(ball)), ball.TriangleCount, v);
+            case "ball in a ball, loose triangles, mixed directions": return (Loose(Mixed(All(ball, inner))), ball.TriangleCount, v);
             case "ball in a ball, loose triangles, inside out": return (Loose(Rev(All(ball, inner))), ball.TriangleCount, v);
             case "ball in a ball with a hole, inside out": return (Rev(All(WithHole(ball), inner)), ball.TriangleCount, v);
             default: throw new ArgumentException(name);
             }
         }
-        static readonly string[] Names = { "box", "box inside out", "box, mixed directions", "ball, upper half turned", "ball inside out", "two boxes, one inside out", "two boxes, both inside out", "ball in a ball",
-            "ball in a ball, inside out", "ball with a hole", "ball with a hole, inside out", "loose triangles, inside out", "ball in a ball, loose triangles, inside out", "ball in a ball with a hole, inside out" };
+        static readonly string[] Names = { "box", "box inside out", "box, mixed directions", "ball, upper half turned", "ball inside out", "two boxes, one inside out", "two boxes, both inside out", "small box beside a large one with a hole, inside out", "ball in a ball",
+            "ball in a ball, inside out", "ball with a hole", "ball with a hole, inside out", "loose triangles, inside out", "loose triangles, mixed directions", "ball in a ball, loose triangles, mixed directions", "ball in a ball, loose triangles, inside out", "ball in a ball with a hole, inside out" };
         // (not the last one with Occluded: through the hole a ray along an axis leaves the inner ball, so some of it is not occluded)
         public static IEnumerable<object[]> Cases() => from n in Names from m in new[] { MeshAutoRepair.RemoveModes.Interior, MeshAutoRepair.RemoveModes.Occluded }
             where (n == Names[Names.Length - 1] && m == MeshAutoRepair.RemoveModes.Occluded) == false select new object[] { n, m };
