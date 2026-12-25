@@ -94,6 +94,34 @@ namespace g3.Tests
             Assert.Equal(3, small.VertexCount);
         }
 
+        [Fact]
+        public void Simplify_RepeatedFirstPointRule_NeverGoesBelowThree()
+        {
+            var needle = new Polygon2d(new[] { V(0, 0), V(10, 0), V(0, 0.001) });
+            needle.Simplify(0.01, 0.0);
+            Assert.Equal(new[] { V(0, 0), V(10, 0), V(0, 0.001) }, needle.Vertices.ToArray());
+
+            var triangle = new Polygon2d(new[] { V(0, 0), V(10, 0), V(5, 8), V(0, 0) });
+            triangle.Simplify(0.01, 0.0);
+            Assert.Equal(new[] { V(0, 0), V(10, 0), V(5, 8) }, triangle.Vertices.ToArray());
+        }
+
+        [Fact]
+        public void Simplify_TwoLastPointsNearTheFirst_BothRemoved()
+        {
+            var poly = new Polygon2d(new[] { V(0, 0), V(10, 0), V(5, 8), V(2, 2), V(0, 0.008), V(0, -0.008) });
+            poly.Simplify(0.01, 0.0);
+            Assert.Equal(new[] { V(0, 0), V(10, 0), V(5, 8), V(2, 2) }, poly.Vertices.ToArray());
+        }
+
+        [Fact]
+        public void AppendVertices_LazySequenceOverItself_AppendsOnce()
+        {
+            var poly = new Polygon2d(new[] { V(0, 0), V(1, 0), V(1, 1) });
+            poly.AppendVertices(poly.Vertices.Select(v => v + V(2, 0)));
+            Assert.Equal(new[] { V(0, 0), V(1, 0), V(1, 1), V(2, 0), V(3, 0), V(3, 1) }, poly.Vertices.ToArray());
+        }
+
         public static IEnumerable<object[]> Frames() => Similarity.All2D().Select(s => new object[] { s.Name });
 
         [Theory]

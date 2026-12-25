@@ -97,7 +97,8 @@ namespace g3
         }
         public void AppendVertices(IEnumerable<Vector2d> v)
         {
-            vertices.AddRange(v);
+            // (read first: v may run over this polygon itself, which cannot grow while it is read)
+            vertices.AddRange(v as ICollection<Vector2d> ?? new List<Vector2d>(v));
             Timestamp++;
         }
 
@@ -688,7 +689,7 @@ namespace g3
 		/// Removes vertices closer than clusterTol to the one kept before, then those that Douglas-Peucker finds within
 		/// lineDeviationTol of the line. With bSimplifyStraightLines = false the points of a straight stretch (on the
 		/// segment between the points before and after) are kept, the second step removes only the others.
-		/// The polygon is closed, so last points closer than clusterTol to the first are removed too
+		/// The polygon is closed, so last points closer than clusterTol to the first are removed too, as long as three stay
 		/// </summary>
 		public void Simplify( double clusterTol = 0.0001,
 		                      double lineDeviationTol = 0.01,
