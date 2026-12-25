@@ -43,34 +43,51 @@ namespace g3
             var cover = new SourceCover { Pieces = pieces, Source = source, Flipped = flipped };
             if (simplify == null)
                 return cover;
-            // (of coincident pieces the classification keeps one, so three points in this turn name one piece)
-            var named = new Dictionary<Index3i, int>(pieces.Count);
-            for (int i = 0; i < pieces.Count; ++i)
-                named[from_smallest(pieces[i])] = i;
+            // the simplification starts with the pieces as its triangles. One that it still holds covers its piece and no
+            // other, and no other triangle covers that piece: only the rest needs a search
+            List<int> slots = simplify.ResultSlots();
+            var own = new int[triangles.Count];
+            var kept = new bool[pieces.Count];
+            for (int t = 0; t < triangles.Count; ++t) {
+                int i = slots[t];
+                own[t] = -1;
+                if (i < pieces.Count) {
+                    Index3i a = from_smallest(triangles[t]), b = from_smallest(pieces[i]);
+                    if (a.a == b.a && a.b == b.b && a.c == b.c)
+                        own[t] = i;
+                }
+                if (own[t] >= 0)
+                    kept[i] = true;
+            }
             cover.Start = new int[triangles.Count + 1];
             cover.Covered = new List<int>(triangles.Count);
             TriangleBoxTree tree = null;
-            List<int> groups = null;
+            var rest = new List<int>();
             var near = new List<int>();
             for (int t = 0; t < triangles.Count; ++t) {
                 cover.Start[t] = cover.Covered.Count;
-                Index3i f = triangles[t];
-                int p;
-                if (named.TryGetValue(from_smallest(f), out p)) {
-                    cover.Covered.Add(p);
+                if (own[t] >= 0) {
+                    cover.Covered.Add(own[t]);
                     continue;
                 }
+                Index3i f = triangles[t];
                 if (tree == null) {
-                    var boxes = new List<AxisAlignedBox3d>(pieces.Count);
-                    for (int i = 0; i < pieces.Count; ++i)
+                    var boxes = new List<AxisAlignedBox3d>();
+                    for (int i = 0; i < pieces.Count; ++i) {
+                        if (kept[i])
+                            continue;
+                        rest.Add(i);
                         boxes.Add(point_box(pieces[i]));
+                    }
                     tree = new TriangleBoxTree(boxes);
-                    groups = simplify.ResultGroups();
                 }
+                // (only here: a plane is normalized for each triangle whose group is asked for)
+                int group = simplify.group_of(slots[t]);
                 near.Clear();
                 tree.Query(point_box(f), near);
-                foreach (int i in near) {
-                    if (simplify.GroupOfSource(source[i], flipped[i]) != groups[t])
+                foreach (int h in near) {
+                    int i = rest[h];
+                    if (simplify.GroupOfSource(source[i], flipped[i]) != group)
                         continue;
                     if (pieces_overlap(arr.Triangles[source[i]], f, pieces[i]))
                         cover.Covered.Add(i);
@@ -201,7 +218,8 @@ namespace g3
                     found.Add(provenance_of(prepared, cover.Source[piece], cover.Flipped[piece]));
                 }
                 // (sorted by input and triangle, each once: many pieces of a merged triangle have the same input triangle)
-                found.Sort(compare_prov);
+                if (found.Count > 1)
+                    found.Sort(compare_prov);
                 list.Clear();
                 foreach (TriangleProvenance p in found)
                     if (list.Count == 0 || list[list.Count - 1] != p)
@@ -225,22 +243,19 @@ namespace g3
         sealed class SourceSnapshot
         {
             public SourceMap Map;
-            public Index3i[] Triangles;
-            public Vector3d[] Corners;       // 3 per triangle id
+            public Index3i[] Triangles;      // per triangle id (-1: unused)
+            public Vector3d[] Vertices;      // per vertex id
         }
 
         SourceSnapshot snapshot_sources()
         {
             int maxT = Result.MaxTriangleID;
-            var s = new SourceSnapshot { Map = Sources, Triangles = new Index3i[maxT], Corners = new Vector3d[3 * maxT] };
-            for (int tid = 0; tid < maxT; ++tid) {
-                if (Result.IsTriangle(tid) == false) {
-                    s.Triangles[tid] = new Index3i(-1, -1, -1);
-                    continue;
-                }
-                s.Triangles[tid] = Result.GetTriangle(tid);
-                Result.GetTriVertices(tid, ref s.Corners[3 * tid], ref s.Corners[3 * tid + 1], ref s.Corners[3 * tid + 2]);
-            }
+            var s = new SourceSnapshot { Map = Sources, Triangles = new Index3i[maxT], Vertices = new Vector3d[Result.MaxVertexID] };
+            for (int tid = 0; tid < maxT; ++tid)
+                s.Triangles[tid] = Result.IsTriangle(tid) ? Result.GetTriangle(tid) : new Index3i(-1, -1, -1);
+            for (int vid = 0; vid < s.Vertices.Length; ++vid)
+                if (Result.IsVertex(vid))
+                    s.Vertices[vid] = Result.GetVertex(vid);
             return s;
         }
 
@@ -262,33 +277,46 @@ namespace g3
             var list = new List<TriangleProvenance>();
             var cands = new List<TriangleProvenance>();
             var corners = new Vector3d[3];
-            Dictionary<int, List<TriangleProvenance>> atVertex = null;
+            // the triangles that keep their sources, and the vertices of the others
+            var keeps = new bool[Result.MaxTriangleID];
+            var searched = new HashSet<int>();
+            for (int tid = 0; tid < Result.MaxTriangleID; ++tid) {
+                if (Result.IsTriangle(tid) == false)
+                    continue;
+                Index3i tv = Result.GetTriangle(tid);
+                if (tid < before.Triangles.Length && before.Triangles[tid].a >= 0 && old.Kind(tid) == SourceKind.On) {
+                    Index3i was = before.Triangles[tid];
+                    double moved = 0;
+                    for (int k = 0; k < 3; ++k) {
+                        double d = Result.GetVertex(tv[k]).Distance(before.Vertices[was[k]]);
+                        if (!(d <= moved))
+                            moved = d;
+                    }
+                    if (moved + slack <= bound) {
+                        keeps[tid] = true;
+                        if (moved + slack > tolerance)
+                            tolerance = moved + slack;
+                        continue;
+                    }
+                }
+                for (int k = 0; k < 3; ++k)
+                    searched.Add(tv[k]);
+            }
+            Dictionary<int, List<TriangleProvenance>> atVertex = sources_at_vertices(before, searched);
             List<TriangleProvenance> all = null;
             TriangleBoxTree tree = null;
             var hits = new List<int>();
             for (int tid = 0; tid < Result.MaxTriangleID; ++tid) {
                 if (Result.IsTriangle(tid) == false)
                     continue;
-                Result.GetTriVertices(tid, ref corners[0], ref corners[1], ref corners[2]);
                 list.Clear();
-                if (tid < before.Triangles.Length && before.Triangles[tid].a >= 0 && old.Kind(tid) == SourceKind.On) {
-                    double moved = 0;
-                    for (int k = 0; k < 3; ++k) {
-                        double d = corners[k].Distance(before.Corners[3 * tid + k]);
-                        if (!(d <= moved))
-                            moved = d;
-                    }
-                    if (moved + slack <= bound) {
-                        for (int i = 0; i < old.SourceCount(tid); ++i)
-                            list.Add(old.Source(tid, i));
-                        if (moved + slack > tolerance)
-                            tolerance = moved + slack;
-                        builder.Add(tid, SourceKind.On, list);
-                        continue;
-                    }
+                if (keeps[tid]) {
+                    for (int i = 0; i < old.SourceCount(tid); ++i)
+                        list.Add(old.Source(tid, i));
+                    builder.Add(tid, SourceKind.On, list);
+                    continue;
                 }
-                if (atVertex == null)
-                    atVertex = sources_at_vertices(before);
+                Result.GetTriVertices(tid, ref corners[0], ref corners[1], ref corners[2]);
                 cands.Clear();
                 Index3i tv = Result.GetTriangle(tid);
                 for (int k = 0; k < 3; ++k) {
@@ -336,7 +364,8 @@ namespace g3
             return builder.Build(tolerance < bound ? tolerance : bound);
         }
 
-        static Dictionary<int, List<TriangleProvenance>> sources_at_vertices(SourceSnapshot before)
+        // for each of the vertices, the sources of the triangles that had it before the repair
+        static Dictionary<int, List<TriangleProvenance>> sources_at_vertices(SourceSnapshot before, HashSet<int> vertices)
         {
             var atVertex = new Dictionary<int, List<TriangleProvenance>>();
             for (int b = 0; b < before.Triangles.Length; ++b) {
@@ -344,6 +373,8 @@ namespace g3
                     continue;
                 for (int k = 0; k < 3; ++k) {
                     int v = before.Triangles[b][k];
+                    if (vertices.Contains(v) == false)
+                        continue;
                     List<TriangleProvenance> list;
                     if (atVertex.TryGetValue(v, out list) == false)
                         atVertex[v] = list = new List<TriangleProvenance>();

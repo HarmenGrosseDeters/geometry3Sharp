@@ -1620,13 +1620,23 @@ namespace g3
             return r;
         }
 
-        /// <summary> the groups (group_of) of the remaining triangles, in the order of Result() </summary>
+        /// <summary> tests: the groups (group_of) of the remaining triangles, in the order of Result() </summary>
         internal List<int> ResultGroups()
         {
             var r = new List<int>();
             for (int i = 0; i < Tris.Count; ++i)
                 if (alive[i])
                     r.Add(group_of(i));
+            return r;
+        }
+
+        // for each triangle of Result(), in its order, its index i here (for group_of)
+        internal List<int> ResultSlots()
+        {
+            var r = new List<int>();
+            for (int i = 0; i < Tris.Count; ++i)
+                if (alive[i])
+                    r.Add(i);
             return r;
         }
 
