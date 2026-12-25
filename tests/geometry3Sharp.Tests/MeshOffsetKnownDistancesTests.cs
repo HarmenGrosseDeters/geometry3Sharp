@@ -79,6 +79,18 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a node exactly on the offset surface: no sign change to search for, the middle of the edge with its normal
+        [Fact]
+        public void NodeOnTheOffsetSurface_StillGivesPointAndNormal()
+        {
+            DMesh3 box = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh();
+            var tree = new DMeshAABBTree3(box, true);
+            Vector3d a = new Vector3d(1.125, 0.25, 0.125), b = new Vector3d(1.25, 0.25, 0.125);
+            Assert.True(MeshOffset.hermite(tree, 0.25, 1, 0.5, a, b, 0.125, 0, out Vector3d point, out Vector3d normal));
+            Assert.Equal(new Vector3d(1.1875, 0.25, 0.125), point);
+            Assert.Equal(Vector3d.AxisX, normal);
+        }
+
         [Theory]
         [InlineData(0.2, false)]
         [InlineData(0.2, true)]
