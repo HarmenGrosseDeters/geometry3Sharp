@@ -62,7 +62,27 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Report.RepairVolumeNotConfirmed);
         }
 
-        // a shell filled in an input that was refused for another reason, here a hole, is only reported, as before
+        // the run stops at the first input that it refuses, so the inside-out one may not be the reason of the refusal: another input has
+        // a hole (behind or before it in the list) or a flipped triangle, or the hole is in the same mesh
+        [Theory]
+        [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)]
+        public void AFilledHollow_IsMarked_AlsoWhereAnotherDefectIsRefusedFirst(int scene)
+        {
+            DMesh3 open = Cube(8, 9), flipped = Cube(8, 9), far = Cube(12, 13);
+            open.RemoveTriangle(open.TriangleIndices().First());
+            flipped.ReverseTriOrientation(0);
+            DMesh3 hollow = Stored(2, 3);
+            var inputs = scene == 0 ? new List<DMesh3> { hollow, open } : scene == 1 ? new List<DMesh3> { open, hollow }
+                : scene == 2 ? new List<DMesh3> { hollow, flipped } : new List<DMesh3> { Together(new[] { hollow, new DMesh3(open, true) }), far };
+            var first = new SolidBooleanPipeline(inputs, Ops.Union);
+            Assert.False(first.Compute());
+            Assert.NotEqual(SolidBooleanPipeline.PipelineStatus.InsideOutInput, first.Status);
+            var p = new SolidBooleanPipeline(inputs, Ops.Union) { RepairOnRefusal = true };
+            Assert.True(p.Compute(), p.Status + ": " + p.Error);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a shell filled in an input without a negative winding number, here one with a hole, is only reported, as before
         [Fact]
         public void AShellFilledInAnOpenInput_IsNotMarkedForIt()
         {

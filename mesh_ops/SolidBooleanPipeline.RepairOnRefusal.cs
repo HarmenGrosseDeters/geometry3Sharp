@@ -336,7 +336,7 @@ namespace gs
             }
             string rejected = destroyed ? "its result is empty although the first input is not" : null;
             // (SheetRole of the run that gave the result: a first run that took an open tool for a cutting surface does not count)
-            bool marked = done && !destroyed && markRepaired(given, repairs, route.Exists(r => r.Name == "SheetRole"), firstStatus);
+            bool marked = done && !destroyed && markRepaired(given, repairs, route.Exists(r => r.Name == "SheetRole"));
             if (notClean && done && !destroyed) {
                 SolidBooleanResultKind kind = KindOf(Status, Result, Report, ThinInputs, Operation);
                 if (kind != SolidBooleanResultKind.Solid && kind != SolidBooleanResultKind.SolidWithContacts)
@@ -380,13 +380,28 @@ namespace gs
 
         internal Action BeforeResultCheckForTests;
 
-        // sets Report.RepairVolumeNotConfirmed (returned) and RepairResultError of a result with repaired copies
-        bool markRepaired(List<DMesh3> given, List<SolidBooleanInputRepair> repairs, bool sheets, PipelineStatus firstStatus)
+        // whether the winding number of the mesh as given is negative in front of one of its triangles: what the boolean refuses as
+        // InsideOutInput, asked also of an open mesh and where another defect was refused first. (The winding number falls along a
+        // normal, so the side behind a triangle needs no look: where it is negative, the front is, or an opposite triangle's front.)
+        static bool hasNegativeSide(DMesh3 mesh)
         {
-            // (an input refused as inside out has a negative winding number somewhere; a shell that the repair then takes for solid may
-            // be a hollow that was meant, eg one stored more often than the solid around it, and the check below reads the inputs as
-            // the repair does, so it cannot see that)
-            bool filled = firstStatus == PipelineStatus.InsideOutInput && repairs.Exists(r => r.UnclearShellsFilled > 0);
+            var winding = new ResultCheck.WindingNumber(mesh);
+            double step = 1e-5 * MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
+            int found = 0;
+            gParallel.ForEach(mesh.TriangleIndices(), t => {
+                if (System.Threading.Volatile.Read(ref found) == 0
+                    && winding.At(mesh.GetTriCentroid(t) + step * mesh.GetTriNormal(t)) < -0.75)
+                    System.Threading.Interlocked.Exchange(ref found, 1);
+            });
+            return found != 0;
+        }
+
+        // sets Report.RepairVolumeNotConfirmed (returned) and RepairResultError of a result with repaired copies
+        bool markRepaired(List<DMesh3> given, List<SolidBooleanInputRepair> repairs, bool sheets)
+        {
+            // (where an input has a negative winding number, a shell that the repair takes for solid may be a hollow that was meant, eg
+            // one stored more often than the solid around it, and the check below reads the inputs as the repair does, so it cannot see that)
+            bool filled = repairs.Exists(r => r.UnclearShellsFilled > 0 && hasNegativeSide(given[r.Index]));
             // (a cutting surface has no solid that a point can be in: there the volumes of the repaired copies decide, also where one is NaN)
             for (int i = 0; i < given.Count; ++i)
                 sheets |= statedSheet(i);
