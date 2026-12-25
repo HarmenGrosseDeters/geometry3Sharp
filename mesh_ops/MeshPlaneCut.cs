@@ -489,9 +489,9 @@ namespace g3
 
 
 		/// <summary>
-		/// Fill the closed loops in CutLoops. A loop gets a fan to its centroid where the fan cannot cross itself. The others are
+		/// Fill the closed loops in CutLoops. A loop gets a fan to its centroid where the fan cannot cross itself and has no triangle without area. The others are
 		/// triangulated in the plane (ConstrainedDelaunayMesh2, no new vertices): a loop that is not star-shaped seen from its
-		/// centroid, and nested loops of alternating orientation (a cut through a torus or a tube), where the outer loop and its
+		/// centroid or has an edge in line with it, and nested loops of alternating orientation (a cut through a torus or a tube), where the outer loop and its
 		/// holes are filled together. The triangles of such a fill are in the LoopFillTriangles entry of the outer loop (the
 		/// holes' entries are empty). Where it fails (eg a section that crosses itself), and for nested loops of equal
 		/// orientation, the loops get fans. CutSpans are not filled. Returns false if any loop could not be filled (see
@@ -502,8 +502,8 @@ namespace g3
 			bool bAllOk = true;
 
 			int n = CutLoops.Count;
-			Polygon2d[] polys = project_loops();
-			List<int>[] groups = find_planar_groups(polys);
+			Polygon2d[] polys = project_loops(out int exponent);
+			List<int>[] groups = find_planar_groups(polys, exponent);
 			var planar = new int[n][];
 			var tried = new bool[n];
 
@@ -793,7 +793,7 @@ namespace g3
 
 
 		// the loops in plane coordinates, scaled by one power of two to about 1, so that 2^k sizes are treated alike
-		Polygon2d[] project_loops()
+		Polygon2d[] project_loops(out int exponent)
 		{
 			int n = CutLoops.Count;
 			Vector3d normal = PlaneNormal.Normalized, axisX = Vector3d.Zero, axisY = Vector3d.Zero;
@@ -810,7 +810,7 @@ namespace g3
 					max = Math.Max(max, Math.Max(Math.Abs(p.x), Math.Abs(p.y)));
 				}
 			}
-			int exponent = 0;
+			exponent = 0;
 			if (max > 0 && !double.IsInfinity(max)) {
 				int biased = (int)((BitConverter.DoubleToInt64Bits(max) >> 52) & 0x7FF);
 				exponent = biased - 1023;
@@ -826,7 +826,7 @@ namespace g3
 
 
 		// by loop, the group a planar fill takes it in (the outer loop first, then its holes), or null for a fan
-		List<int>[] find_planar_groups(Polygon2d[] polys)
+		List<int>[] find_planar_groups(Polygon2d[] polys, int exponent)
 		{
 			int n = polys.Length;
 			var area = new double[n];
@@ -873,9 +873,10 @@ namespace g3
 				if (parent[i] >= 0 && depth[i] % 2 != 0)
 					(holes[parent[i]] = holes[parent[i]] ?? new List<int>()).Add(i);
 			}
+			double diag = ExactPoint3.ScaleB(relative_to_diagonal(gs.MeshRepairMetrics.TriangleBounds(Mesh), 1), -exponent);
 			var groups = new List<int>[n];
 			for (int outer = 0; outer < n; ++outer) {
-				if (depth[outer] % 2 != 0 || (holes[outer] == null && is_fan_safe(polys[outer], area[outer])))
+				if (depth[outer] % 2 != 0 || (holes[outer] == null && is_fan_safe(polys[outer], area[outer], diag)))
 					continue;
 				var group = new List<int>() { outer };
 				if (holes[outer] != null)
@@ -887,8 +888,9 @@ namespace g3
 		}
 
 
-		// no triangle of the fan to the centroid turns against the loop (a triangle without area does not)
-		static bool is_fan_safe(Polygon2d poly, double area)
+		// no triangle of the fan to the centroid turns against the loop, and none is below the degenerate area, as where the centroid lies in line with an
+		// edge of the loop (diag: that of the mesh in units of poly. A little under the limit of has_bad_cap, which refuses such a fan, so that a fan it accepts stays one)
+		static bool is_fan_safe(Polygon2d poly, double area, double diag)
 		{
 			int n = poly.VertexCount;
 			Vector2d center = Vector2d.Zero;
@@ -900,6 +902,8 @@ namespace g3
 				Vector2d a = poly[i] - center, b = poly[(i + 1) % n] - center;
 				double turn = a.x * b.y - a.y * b.x;
 				if (area > 0 ? turn < -tolerance : turn > tolerance)
+					return false;
+				if (Math.Abs((a.x / diag) * (b.y / diag) - (a.y / diag) * (b.x / diag)) < 0.99 * SliverArea)
 					return false;
 			}
 			return true;

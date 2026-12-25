@@ -38,6 +38,64 @@ namespace geometry3Sharp.Tests
             return cut;
         }
 
+        // a block 4 wide and 1 high with a boss 2 wide and 1 high in its middle, 3 long: the mean of the corners of a section lies in line with the top of the block
+        static DMesh3 BlockWithBoss(double height = 1)
+        {
+            var mesh = new DMesh3();
+            var profile = new[] { (-2.0, -1.0), (2, -1), (2, 0), (1, 0), (1, height), (-1, height), (-1, 0), (-2, 0) };
+            foreach (double x in new[] { 0.0, 3.0 })
+                foreach (var (y, z) in profile)
+                    mesh.AppendVertex(new Vector3d(x, y, z));
+            foreach (var (a, b, c) in new[] { (0, 1, 2), (0, 2, 3), (0, 3, 6), (0, 6, 7), (3, 4, 5), (3, 5, 6) }) {
+                mesh.AppendTriangle(a, c, b);
+                mesh.AppendTriangle(a + 8, b + 8, c + 8);
+            }
+            for (int i = 0; i < 8; ++i) {
+                int j = (i + 1) % 8;
+                mesh.AppendTriangle(i, j, j + 8);
+                mesh.AppendTriangle(i, j + 8, i + 8);
+            }
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh));
+            return mesh;
+        }
+
+        // the fan to that mean has two triangles without area, so FillHoles refused the cap and SolidPlaneCut took the exact way
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void LoopWithItsMeanInLineWithAnEdge_GetsACleanCap(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            foreach (double side in new[] { 1.0, -1.0 }) {
+                DMesh3 mesh = Invariance.Transformed(BlockWithBoss(), s);
+                Vector3d origin = s.Apply(new Vector3d(1.3, 0.1, 0.2)), normal = s.ApplyDirection(new Vector3d(side, 0, 0));
+                MeshPlaneCut cut = CutAt(mesh, origin, normal);
+                Assert.Single(cut.CutLoops);
+                Assert.True(cut.FillHoles(7));
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true));
+                int[] cap = cut.LoopFillTriangles.Single();
+                Assert.Equal(cut.CutLoops[0].VertexCount - 2, cap.Length);      // (no vertex in the middle)
+                Assert.Equal(6 * s.Scale * s.Scale, cap.Sum(mesh.GetTriArea), 6e-5 * s.Scale * s.Scale);
+                if (frame == Similarity.RotatedUtmMillimetre.Name)      // (its coordinates are too coarse for the plain cut)
+                    continue;
+                var solid = new SolidPlaneCut(Invariance.Transformed(BlockWithBoss(), s), origin, normal);
+                Assert.True(solid.Compute(), solid.Error);
+                Assert.False(solid.IsExact);
+            }
+        }
+
+        // a boss a little lower, so that the flat triangles of the fan are just large enough for the check of the cap: still a fan
+        [Fact]
+        public void LoopWithItsMeanNearlyInLineWithAnEdge_KeepsItsFan()
+        {
+            foreach (var (below, fan) in new[] { (1e-9, true), (4.2e-10, true), (3.8e-10, false), (1e-10, false) }) {
+                DMesh3 mesh = BlockWithBoss(1 - below);
+                MeshPlaneCut cut = CutAt(mesh, new Vector3d(1.3, 0, 0), Vector3d.AxisX);
+                Assert.True(cut.FillHoles());
+                int n = cut.CutLoops[0].VertexCount;
+                Assert.Equal(fan ? n : n - 2, cut.LoopFillTriangles[0].Length);
+            }
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void RingSection_GetsACleanCap(string frame)
