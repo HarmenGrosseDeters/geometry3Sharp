@@ -71,6 +71,8 @@ namespace g3
 			if (Result != IntersectionResult.NotComputed)
 				return (Result == IntersectionResult.Intersects);
 
+			Quantity = 0;      // (no exit below keeps the count of an earlier query)
+
 			// [RMS] if either line direction is not a normalized vector, 
 			//   results are garbage, so fail query
 			if ( segment.Direction.IsNormalized == false )  {
