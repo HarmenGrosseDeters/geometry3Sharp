@@ -213,6 +213,25 @@ public class FilledHollowsTests
         Assert.True(seconds < 10, $"{seconds:F1} s");
     }
 
+    // Two hollow spaces that touch in a part of a face. In the first block the boxes of the triangles that cross share only a face, in the second points of one wall lie on
+    // the other. Each space is asked alone, so one of two can read as closed; one that is open keeps the repair from being accepted.
+    [Theory]
+    [InlineData(0, 4, -2, 4, 8, 0, -6, 4, -2, 0, 5, 4, false)]
+    [InlineData(0, -1, 6, 4, 4, 9, 0, 4, 0, 3, 8, 6, true)]
+    public void ASpaceThatTouchesAnotherMayBeOpen(double a, double b, double c, double d, double e, double f, double g, double h, double i, double j, double k, double l, bool both)
+    {
+        DMesh3 block = Block(-8, 8), file = new(block);
+        foreach (DMesh3 space in new[] { CanaryGenerators.CreateBox(a, b, c, d, e, f), CanaryGenerators.CreateBox(g, h, i, j, k, l) })
+        {
+            Outward(space).ReverseOrientation();
+            MeshEditor.Append(file, space);
+        }
+        List<FilledHollows.Space> found = FilledHollows.Find(file, block);
+        Assert.Equal(2, found.Count);
+        Assert.True(found[0].MayBeOpen);
+        if (both) Assert.True(found[1].MayBeOpen);
+    }
+
     // a thin plate with a flat hollow space: the walls grow through it, and the union of them closes it
     [Fact]
     public void AHollowThatTheThickeningClosesIsNamed()

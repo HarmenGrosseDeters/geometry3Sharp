@@ -43,14 +43,21 @@ public static class FilledHollows
                 thickness = Math.Max(thickness, width);
             }
             if (points == 0 || 2 * filled < points) continue;
-            // (winding numbers add up, so the other surfaces need no mesh of their own: a file can have thousands of pieces)
-            bool InOthers(Vector3d p) => Math.Abs(before.FastWindingNumber(p) - own.FastWindingNumber(p)) >= 0.5;
+            // Winding numbers add up, so the other surfaces need no mesh of their own: a file can have thousands of pieces. Only where a point lies on one of them
+            // the sum is too near one half, and they are asked alone.
+            int[] piece = pieces.Components[i].Indices;
+            DMeshAABBTree3? others = null;
+            bool InOthers(Vector3d p)
+            {
+                double sum = Math.Abs(before.FastWindingNumber(p) - own.FastWindingNumber(p));
+                return Math.Abs(sum - 0.5) > 0.01 ? sum > 0.5 : Math.Abs((others ??= Without(surface, piece)).FastWindingNumber(p)) >= 0.5;
+            }
             double outside = Outside(wall, InOthers);
             if (outside > 0.5) continue;                              // it is around the space, not the space
             // (from its own middle, so that a wall with holes has about the right volume too)
             AxisAlignedBox3d box = boxes[i];
             double volume = Math.Abs(MeshMeasurements.VolumeArea(wall, wall.TriangleIndices(), v => wall.GetVertex(v) - box.Center).x);
-            found.Add(new Space(volume, box.Center, outside > 0 || OpensWhereItCrosses(wall, own, Beside(surface, before, boxes[i], pieces.Components[i].Indices), 1e-6 * all.DiagonalLength, InOthers), thickness));
+            found.Add(new Space(volume, box.Center, outside > 0 || OpensWhereItCrosses(wall, own, Beside(surface, before, boxes[i], piece), 1e-6 * Around(boxes, i).DiagonalLength, InOthers), thickness));
         }
         return found;
     }
@@ -105,14 +112,32 @@ public static class FilledHollows
             .Average(p => inOthers(p) ? 0.0 : 1.0);
     }
 
+    private static DMeshAABBTree3 Without(DMesh3 surface, int[] piece)
+    {
+        var others = new DMesh3(surface);
+        foreach (int t in piece) others.RemoveTriangle(t);
+        return Tree(new DMesh3(others, true));
+    }
+
+    private static AxisAlignedBox3d Around(AxisAlignedBox3d[] boxes, int without)
+    {
+        AxisAlignedBox3d all = AxisAlignedBox3d.Empty;
+        for (int i = 0; i < boxes.Length; i++) if (i != without) all.Contain(boxes[i]);
+        return all;
+    }
+
+    // (AxisAlignedBox3d.Intersects says no for boxes that share only a face)
+    private static bool Touches(AxisAlignedBox3d a, AxisAlignedBox3d b) =>
+        a.Min.x <= b.Max.x && b.Min.x <= a.Max.x && a.Min.y <= b.Max.y && b.Min.y <= a.Max.y && a.Min.z <= b.Max.z && b.Min.z <= a.Max.z;
+
     // the triangles of the other pieces that may touch this one
     private static DMesh3 Beside(DMesh3 surface, DMeshAABBTree3 all, AxisAlignedBox3d box, int[] piece)
     {
         var near = new List<int>();
         all.DoTraversal(new DMeshAABBTree3.TreeTraversal
         {
-            NextBoxDF = (b, _) => b.Intersects(box),
-            NextTriangleF = t => { if (surface.GetTriBounds(t).Intersects(box)) near.Add(t); }
+            NextBoxDF = (b, _) => Touches(b, box),
+            NextTriangleF = t => { if (Touches(surface.GetTriBounds(t), box)) near.Add(t); }
         });
         return new DSubmesh3(surface, near.Except(piece).Order().ToArray()).SubMesh;
     }
