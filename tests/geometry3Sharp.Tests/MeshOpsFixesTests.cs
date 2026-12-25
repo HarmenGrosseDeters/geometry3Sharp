@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Bugs in mesh_ops/, mesh_generators/ and mesh_selection/ from the class-by-class review
-    /// (docs/Analyse-2026-10.md, section 2.7).
+    /// (docs/internal/Analyse-2026-10.md, section 2.7).
     /// </summary>
     public class MeshOpsFixesTests
     {

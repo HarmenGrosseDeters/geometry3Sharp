@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The environment adversary for the schedule (docs/design/DETERMINISM_PROOF.md, option B). Under
+    /// The environment adversary for the schedule (docs/internal/design/DETERMINISM_PROOF.md, option B). Under
     /// gParallel.SerialOnThisThread the library's parallel loops run their items one after the other, and
     /// gParallel.SerialOrderOnThisThread chooses the order: as given, backwards, or a seeded permutation of every loop.
     /// A result that depends on the schedule (the order of appends to a shared list, ids handed out by a counter, a

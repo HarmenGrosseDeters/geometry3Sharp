@@ -1,5 +1,5 @@
 # Black-box comparison of the lignite demo's 3D Darcy solver with MODFLOW 6 (USGS, public domain). Manual only, GitHub runners only, NON-CERTIFIED.
-# Approved by the owner 2026-12-15. See docs/design/GEOTECH_ORACLES.md section 3. MODFLOW is run as a binary; no MODFLOW source is read or ported.
+# Approved by the owner 2026-12-15. See docs/internal/design/GEOTECH_ORACLES.md section 3. MODFLOW is run as a binary; no MODFLOW source is read or ported.
 name: groundwater-oracle-modflow
 on:
   workflow_dispatch:

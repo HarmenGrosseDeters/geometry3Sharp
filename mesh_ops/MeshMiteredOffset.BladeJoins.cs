@@ -24,7 +24,7 @@ namespace gs
 
         /// <summary>
         /// The joins at the blades of the mesh: edges whose miter is longer than MiterLimit, so that their wedge ends in a bevel. <see cref="Used"/> is set where such a join
-        /// differs from the one without this object (null: none does). The derivation is in docs/design/MITERED_BLADE_JOINS.md
+        /// differs from the one without this object (null: none does). The derivation is in docs/internal/design/MITERED_BLADE_JOINS.md
         /// </summary>
         internal sealed class BladeJoins
         {

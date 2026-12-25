@@ -3,16 +3,16 @@
 Derives the bit bounds of the exact predicates of `ExactMeshArrangement` on fixed-width points (`FixedPoint3`,
 `FixedArith`) from their formulas in `predicates.spec`: for every intermediate value a proven magnitude bound (a
 polynomial in `m = 2^255 - 1`, the bound of every component), its limbs, and the limbs `FixedArith` takes for it.
-The rules are in the header of `Compiler.cs`; the design is in `docs/design/FIXED_WIDTH_EXACT_POINTS.md`, sections 5
+The rules are in the header of `Compiler.cs`; the design is in `docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md`, sections 5
 and 13.
 
     dotnet run --project tools/PredicateCompiler -- --table tools/PredicateCompiler/predicates.spec
-    dotnet run --project tools/PredicateCompiler -- --doc tools/PredicateCompiler/predicates.spec docs/design/FIXED_WIDTH_EXACT_POINTS.md
+    dotnet run --project tools/PredicateCompiler -- --doc tools/PredicateCompiler/predicates.spec docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md
     dotnet run --project tools/PredicateCompiler -- --code tools/PredicateCompiler/indirect.spec math/Generated/IndirectPredicates.cs
-    dotnet run --project tools/PredicateCompiler -- --doc tools/PredicateCompiler/indirect.spec docs/design/INDIRECT_PREDICATES.md
+    dotnet run --project tools/PredicateCompiler -- --doc tools/PredicateCompiler/indirect.spec docs/internal/design/INDIRECT_PREDICATES.md
     dotnet run --project tools/PredicateCompiler -- --verify-filters tools/PredicateCompiler/indirect.spec
     dotnet run --project tools/PredicateCompiler -- --code tools/PredicateCompiler/bisector.spec math/Generated/BisectorPredicates.cs BisectorPredicates
-    dotnet run --project tools/PredicateCompiler -- --doc tools/PredicateCompiler/bisector.spec docs/design/BISECTOR_PREDICATES.md
+    dotnet run --project tools/PredicateCompiler -- --doc tools/PredicateCompiler/bisector.spec docs/internal/design/BISECTOR_PREDICATES.md
     dotnet run --project tools/PredicateCompiler -- --verify-filters tools/PredicateCompiler/bisector.spec
 
 The second command rewrites the generated table block of the design doc. `--verify-filters` runs an offline
@@ -29,11 +29,11 @@ The value bounds know nothing of a runtime; the limbs taken are a model of `Fixe
 passes over the same expression graph (a floating-point filter and expansion stages as in #221, predicates on
 implicit points whose inputs are expressions of a construction's inputs) can be added beside them.
 
-`bisector.spec` holds the bisector predicates of the restricted Voronoi diagram (docs/design/BISECTOR_PREDICATES.md),
+`bisector.spec` holds the bisector predicates of the restricted Voronoi diagram (docs/internal/design/BISECTOR_PREDICATES.md),
 generated into the class `BisectorPredicates`: the optional last argument of `--code` names the class (default
 `IndirectPredicates`); `GeneratedPredicatesBisectorTests` checks the file, the table and the argument.
 
-`indirect.spec` holds the indirect predicates (docs/design/INDIRECT_PREDICATES.md): `--code` generates their exact
+`indirect.spec` holds the indirect predicates (docs/internal/design/INDIRECT_PREDICATES.md): `--code` generates their exact
 stage (`FixedArith` within the bound, `BigInteger` beyond); `GeneratedPredicatesIndirectTests` fails when the
 checked-in file or the doc's table differs from the output. For `predicates.spec` the tool stays a review tool: generating the kernels as well (`math/Generated/FixedPredicates.cs`,
 branch `claude/predicate-compiler-fixed-spike`) was measured without a gain (section 13 of the design doc).
@@ -49,12 +49,12 @@ is computed once, as in the kernel.
 
 ## The monomial pass (`Monomials.cs`, `doubles.spec`)
 
-Exact sign predicates on double coordinates of any exponent (docs/design/EXACT_FALLBACK_MONOMIALS.md): the stage of
+Exact sign predicates on double coordinates of any exponent (docs/internal/design/EXACT_FALLBACK_MONOMIALS.md): the stage of
 `ExactPredicates.Orient2d`, `Orient3d` and `InCircle` beyond the range of the expansions.
 
     dotnet run --project tools/PredicateCompiler -- --dtable tools/PredicateCompiler/doubles.spec
     dotnet run --project tools/PredicateCompiler -- --dcode tools/PredicateCompiler/doubles.spec math/Generated/DoublePredicates.cs
-    dotnet run --project tools/PredicateCompiler -- --ddoc tools/PredicateCompiler/doubles.spec docs/design/EXACT_FALLBACK_MONOMIALS.md
+    dotnet run --project tools/PredicateCompiler -- --ddoc tools/PredicateCompiler/doubles.spec docs/internal/design/EXACT_FALLBACK_MONOMIALS.md
 
 Spec format: `dpredicate Name(a, b, ...) inputs xy|xyz`, definitions and one `sign` line as for `ipredicate`; the inputs
 are the double coordinates `p.x`, `p.y` (, `p.z`). The formula must be a homogeneous polynomial whose monomials have the

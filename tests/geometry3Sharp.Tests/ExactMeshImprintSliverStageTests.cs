@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The final stage of the imprint's repair (#1034, docs/design/IMPRINT_SLIVER_CLEANUP.md): the parts of split target edges
+    /// The final stage of the imprint's repair (#1034, docs/internal/design/IMPRINT_SLIVER_CLEANUP.md): the parts of split target edges
     /// follow a contraction (MeshRoundingRepair.RuleLockedEdges, RuleLocksFollow) only where the repair leaves a defect without it.
     /// Uses the internal switch ExactMeshImprint.SliverCleanup.
     /// </summary>
