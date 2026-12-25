@@ -1382,7 +1382,7 @@ namespace gs
                         roles.Add(O.OtherRoles != null && i < O.OtherRoles.Count ? O.OtherRoles[i] : ExactMeshBoolean.InputRole.Solid);
                     }
                 Lap();
-                var op = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Difference) {
+                var op = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Difference) { ReadOneSide = false,
                     AllowOpenMeshes = true, Roles = roles, SheetUncutSide = O.UncutSide, RoundingConflictSearch = false     // (a check of the strip: decided as before)
                 };
                 op.Compute();
