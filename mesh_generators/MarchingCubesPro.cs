@@ -100,15 +100,14 @@ namespace gs
             Mesh = new DMesh3();
 
             check_linear_edges_grid(65535);
-            check_grid_size();
+            check_bounded_grid();
             int nx = MathUtil.ToIntSaturating(Bounds.Width / CubeSize) + 1;
             int ny = MathUtil.ToIntSaturating(Bounds.Height / CubeSize) + 1;
             int nz = MathUtil.ToIntSaturating(Bounds.Depth / CubeSize) + 1;
+            check_grid_size(1);
             CellDimensions = new Vector3i(nx, ny, nz);
             GridBounds = new AxisAlignedBox3i(Vector3i.Zero, CellDimensions);
 
-            if (RootMode != RootfindingModes.LinearEdges)       // (it samples each cell again and never reads the grid)
-                check_node_count(nx + 1L, ny + 1L, nz + 1L);
             corner_values_grid = new DenseGrid3f(nx+1, ny+1, nz+1, float.MaxValue);
             edge_vertices = new Dictionary<long, int>(EdgeKeyComparer.Instance);
             corner_values = new Dictionary<long, double>(EdgeKeyComparer.Instance);
@@ -131,10 +130,11 @@ namespace gs
 
             // (the continuation also visits the cells of index nx, ny, nz: GridBounds.Contains is inclusive)
             check_linear_edges_grid(65534);
-            check_grid_size();
+            check_bounded_grid();
             int nx = MathUtil.ToIntSaturating(Bounds.Width / CubeSize) + 1;
             int ny = MathUtil.ToIntSaturating(Bounds.Height / CubeSize) + 1;
             int nz = MathUtil.ToIntSaturating(Bounds.Depth / CubeSize) + 1;
+            check_grid_size(2);
             CellDimensions = new Vector3i(nx, ny, nz);
             GridBounds = new AxisAlignedBox3i(Vector3i.Zero, CellDimensions);
             if (RootMode == RootfindingModes.LinearEdges)
@@ -142,7 +142,6 @@ namespace gs
 
             // GridBounds includes cell (nx, ny, nz), whose far corner is (nx+1, ny+1, nz+1).
             // Generate() may have replaced this cache with its smaller, exclusive-cell grid.
-            check_node_count(nx + 2L, ny + 2L, nz + 2L);
             if (LastGridBounds != GridBounds || corner_values_grid == null ||
                 corner_values_grid.ni != nx + 2 || corner_values_grid.nj != ny + 2 || corner_values_grid.nk != nz + 2) {
                 corner_values_grid = new DenseGrid3f(nx + 2, ny + 2, nz + 2, float.MaxValue);
@@ -168,20 +167,22 @@ namespace gs
 
 
         // unbounded bounds (a half-space) have no cell count in int; name the cause, not an overflow further on
-        // (NaN passes, as before)
-        void check_grid_size()
+        void check_bounded_grid()
         {
             if (Bounds.Width / CubeSize >= int.MaxValue || Bounds.Height / CubeSize >= int.MaxValue || Bounds.Depth / CubeSize >= int.MaxValue)
                 throw new ArgumentException("MarchingCubesPro: the bounds must be finite and each cell axis must fit in int");
         }
 
-        // the grids index their nodes with an int: beyond it, two nodes far apart would share a place
-        void check_node_count(long ni, long nj, long nk)
+        // the grid of corner values holds n + extra values per axis in one array, n = (int)(w / h) + 1 cells (in long:
+        // n + 1 of a saturated n wraps)
+        void check_grid_size(int extra)
         {
-            if ((double)ni * nj * nk > int.MaxValue)
-                throw new ArgumentException($"MarchingCubesPro: a grid of {ni} x {nj} x {nk} nodes is too large, at most 2^31 - 1 nodes");
+            long ni = (long)MathUtil.ToIntSaturating(Bounds.Width / CubeSize) + 1 + extra;
+            long nj = (long)MathUtil.ToIntSaturating(Bounds.Height / CubeSize) + 1 + extra;
+            long nk = (long)MathUtil.ToIntSaturating(Bounds.Depth / CubeSize) + 1 + extra;
+            if (ni > 0 && nj > 0 && nk > 0 && (double)ni * nj * nk > SamplingGridSize.MaxArrayLength)
+                throw new ArgumentOutOfRangeException(nameof(CubeSize), $"MarchingCubesPro: the cell size is too small for the bounds ({ni} x {nj} x {nk} grid values)");
         }
-
 
         /// <summary>
         /// Generate() visits the cells 0 to n - 1 of an axis with n = (int)(w / h) + 1 cells, so corner indices up to n;

@@ -211,7 +211,7 @@ namespace geometry3Sharp.Tests
         public void FlatTrianglesAtAFixedBorder_DoNotTurnOver()
         {
             int flat = 0, crossedBefore = 0;
-            for (int seed = 0; seed < 24; ++seed) {
+            for (int seed = 76; seed < 100; ++seed) {       // (93 crosses with the old order)
                 DMesh3 input = new DMesh3(RemeshFixedBorder(CoarseSquare(seed), 0.035, false, 20), true);
                 if (TurnedDown(input) > 0) continue;
                 if (input.TriangleIndices().Min(t => Quality(input, t)) < 1e-6) flat++;

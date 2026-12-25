@@ -104,7 +104,7 @@ namespace g3
         double decided_winding(ref Vector3d p, out double error)
         {
             error = double.PositiveInfinity;
-            if (WindingDecisionsOff || FastWindingForceScalar || FastWindingLeafKernel.Available == false || FWNApproxOrder != 2 || !(FWNBeta >= 0))
+            if (WindingDecisionsOff || TriangleFilterF != null || FastWindingForceScalar || FastWindingLeafKernel.Available == false || FWNApproxOrder != 2 || !(FWNBeta >= 0))
                 return 0;
             // (first: this timestamp is written last when another thread computes the expansions again, and the arrays below may be built only from finished ones)
             if (fast_winding_cache_timestamp != mesh.ShapeTimestamp || mesh_timestamp != mesh.ShapeTimestamp)

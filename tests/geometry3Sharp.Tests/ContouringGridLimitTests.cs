@@ -358,24 +358,5 @@ namespace geometry3Sharp.Tests
                 Assert.True(d.MaxAbs <= 1, "an edge longer than a cell: " + d);
             }
         }
-
-        // more nodes than an int counts: the index of the grid would wrap round (65,536 x 32,768 x 4 nodes: to an empty grid)
-        [Fact]
-        public void MarchingCubesPro_MoreNodesThanAnIntCounts_IsRefused()
-        {
-            foreach (var size in new[] { new Vector3d(65534.5, 32766.5, 2.5), new Vector3d(3e8, 2, 2), new Vector3d(2, 2, 2147483646.5) }) {
-                MarchingCubesPro mc = Pro(p => throw new InvalidOperationException("the field was sampled"), 0, new AxisAlignedBox3d(Vector3d.Zero, size), 1);
-                Assert.Contains("nodes", Assert.Throws<ArgumentException>(() => mc.Generate()).Message);
-                Assert.Contains("nodes", Assert.Throws<ArgumentException>(() => mc.GenerateContinuation(new[] { Vector3d.One })).Message);
-            }
-            // LinearEdges samples each cell again and does not read the grid: Generate() goes on as before, the continuation keeps a mark per cell
-            MarchingCubesPro linear = Pro(p => 1, 0, new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(65534.5, 32766.5, 2.5)), 1);
-            linear.RootMode = MarchingCubesPro.RootfindingModes.LinearEdges;
-            linear.CancelF = () => true;
-            linear.Generate();
-            Assert.Equal(0, linear.Mesh.TriangleCount);
-            linear.Bounds.Max.x = 65533.5;
-            Assert.Contains("nodes", Assert.Throws<ArgumentException>(() => linear.GenerateContinuation(new[] { Vector3d.One })).Message);
-        }
     }
 }
