@@ -86,7 +86,9 @@ namespace g3
 
     /// <summary>
     /// Extension of MeshProjectionTarget that allows the target to have a transformation
-    /// relative to it's internal space. Call SetTransform(), or initialize the transforms yourself
+    /// relative to it's internal space. Call SetTransform(), or initialize the transforms yourself.
+    /// The result is the nearest point in the source space, also under a scale that differs by axis. Under such a scale, a
+    /// Spatial that is not a DMeshAABBTree3 is only asked whether there is a triangle, and every triangle of Mesh is looked at.
     /// </summary>
     public class TransformedMeshProjectionTarget : MeshProjectionTarget
     {
@@ -109,6 +111,8 @@ namespace g3
 
         public override Vector3d Project(Vector3d vPoint, int identifier = -1)
         {
+            if (IsStretched())
+                return ProjectStretched(vPoint, out _);
             Vector3d vTargetPt = SourceToTargetXForm.TransformP(vPoint);
             Vector3d vTargetProj = base.Project(vTargetPt, identifier);
             return TargetToSourceXForm.TransformP(vTargetProj);
@@ -119,9 +123,79 @@ namespace g3
         {
             Vector3d vTargetPt = SourceToTargetXForm.TransformP(vPoint);
             Vector3d vTargetProjNormal;
+            if (IsStretched()) {
+                Vector3d nearest = ProjectStretched(vPoint, out int tid);
+                vTargetProjNormal = (tid == DMesh3.InvalidID) ? Vector3d.Zero : Mesh.GetTriNormal(tid);
+                vProjectNormal = TargetToSourceXForm.TransformNormal(vTargetProjNormal).Normalized;
+                return nearest;
+            }
             Vector3d vTargetProj = base.Project(vTargetPt, out vTargetProjNormal, identifier);
-            vProjectNormal = TargetToSourceXForm.TransformV(vTargetProjNormal).Normalized;
+            vProjectNormal = TargetToSourceXForm.TransformNormal(vTargetProjNormal).Normalized;
             return TargetToSourceXForm.TransformP(vTargetProj);
+        }
+
+        // True if the transforms change the shape, so that the nearest point of the target space is not the nearest one of the
+        // source space: the images of the axes differ in length or are not perpendicular (by more than the rounding of the float
+        // rotations). False for a flat or non-finite transform too, which keeps the search in the target space.
+        bool IsStretched()
+        {
+            if (TargetToSourceXForm.HasScale == false)
+                return false;
+            Vector3d x = TargetToSourceXForm.TransformV(Vector3d.AxisX);
+            Vector3d y = TargetToSourceXForm.TransformV(Vector3d.AxisY);
+            Vector3d z = TargetToSourceXForm.TransformV(Vector3d.AxisZ);
+            double mean = (x.LengthSquared + y.LengthSquared + z.LengthSquared) / 3;
+            if (!(mean > 0 && mean <= double.MaxValue))
+                return false;
+            double tolerance = 1e-6 * mean;
+            return Math.Abs(x.LengthSquared - mean) > tolerance || Math.Abs(y.LengthSquared - mean) > tolerance ||
+                Math.Abs(z.LengthSquared - mean) > tolerance || Math.Abs(x.Dot(y)) > tolerance ||
+                Math.Abs(x.Dot(z)) > tolerance || Math.Abs(y.Dot(z)) > tolerance;
+        }
+
+        // the nearest point of the mesh as it lies in the source space; vPoint itself and InvalidID if there is none
+        Vector3d ProjectStretched(Vector3d vPoint, out int tNearestID)
+        {
+            // the nearest triangle of the target space: a first bound
+            int nearest = Spatial.FindNearestTriangle(SourceToTargetXForm.TransformP(vPoint));
+            tNearestID = nearest;
+            if (nearest == DMesh3.InvalidID)
+                return vPoint;
+            Vector3d result = vPoint;
+            double best = double.MaxValue;
+            void look_at(int tid)
+            {
+                Triangle3d triangle = new Triangle3d();
+                Mesh.GetTriVertices(tid, ref triangle.V0, ref triangle.V1, ref triangle.V2);
+                triangle.V0 = TargetToSourceXForm.TransformP(triangle.V0);
+                triangle.V1 = TargetToSourceXForm.TransformP(triangle.V1);
+                triangle.V2 = TargetToSourceXForm.TransformP(triangle.V2);
+                double d = DistPoint3Triangle3.DistanceSqr(ref vPoint, ref triangle, out Vector3d nearPt, out _);
+                if (d < best) {
+                    best = d;
+                    result = nearPt;
+                    nearest = tid;
+                }
+            }
+            look_at(nearest);
+
+            if (Spatial is DMeshAABBTree3 tree) {
+                tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
+                    // the transforms are affine, so the box around the eight transformed corners holds the transformed triangles
+                    NextBoxDF = (box, depth) => {
+                        AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+                        for (int i = 0; i < 8; ++i)
+                            bounds.Contain(TargetToSourceXForm.TransformP(box.Corner(i)));
+                        return bounds.DistanceSquared(vPoint) < best;
+                    },
+                    NextTriangleF = look_at
+                });
+            } else {
+                foreach (int tid in Mesh.TriangleIndices())
+                    look_at(tid);
+            }
+            tNearestID = nearest;
+            return result;
         }
     }
 

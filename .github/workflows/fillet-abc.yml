@@ -73,7 +73,8 @@ jobs:
           curl -sSfL -o "$work/obj_list.txt" https://deep-geometry.github.io/abc-dataset/data/obj_v00.txt
           url=$({ grep "abc_${CHUNK}_feat_v00.7z" "$work/feat_list.txt" || true; } | awk '{print $1}')
           [ -n "$url" ] || { echo "chunk not in the list"; exit 1; }
-          curl -sSfL --retry 3 -o "$work/feat.7z" "$url"
+          # a time limit on the whole download: the server can answer 503 with Retry-After of 6 h, and curl --retry then waits that long
+          timeout 900 curl -sSfL --retry 3 -o "$work/feat.7z" "$url" || { echo "download failed or took more than 15 min"; exit 1; }
           ls -l "$work/feat.7z" | awk '{print "feature archive bytes:", $5}'
           7z l -ba -slt "$work/feat.7z" | sed -n 's/^Path = //p' > "$work/feat_names.txt"
           echo "entries in the archive: $(wc -l < "$work/feat_names.txt"); the first three:"; head -n 3 "$work/feat_names.txt"
@@ -104,7 +105,8 @@ jobs:
           cp "$work/data/ids.txt" "$work/ids.txt"
           url=$({ grep "abc_${CHUNK}_obj_v00.7z" "$work/obj_list.txt" || true; } | awk '{print $1}')
           [ -n "$url" ] || { echo "chunk not in the list"; exit 1; }
-          curl -sSfL --retry 3 -o "$work/obj.7z" "$url"
+          # a time limit on the whole download: the server can answer 503 with Retry-After of 6 h, and curl --retry then waits that long
+          timeout 900 curl -sSfL --retry 3 -o "$work/obj.7z" "$url" || { echo "download failed or took more than 15 min"; exit 1; }
           ls -l "$work/obj.7z" | awk '{print "mesh archive bytes:", $5}'
           7z l -ba -slt "$work/obj.7z" | sed -n 's/^Path = //p' > "$work/obj_names.txt"
           python3 "$ABC/sample.py" match "$work/ids.txt" < "$work/obj_names.txt" > "$work/obj_sample.txt"

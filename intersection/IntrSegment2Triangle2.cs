@@ -70,10 +70,17 @@ namespace g3
 		{
 			if (Result != IntersectionResult.NotComputed)
 				return (Result == IntersectionResult.Intersects);
+			// (no output of an earlier query of this instance stays, also where this one finds nothing or is invalid)
+			Quantity = 0;
+			Point0 = Point1 = Vector2d.Zero;
+			Param0 = Param1 = 0;
+
+			Quantity = 0;      // (no exit below keeps the count of an earlier query)
 
 			// [RMS] if either line direction is not a normalized vector, 
 			//   results are garbage, so fail query
 			if ( segment.Direction.IsNormalized == false )  {
+				Quantity = 0;
 				Type = IntersectionType.Empty;
 				Result = IntersectionResult.InvalidQuery;
 				return false;
@@ -82,6 +89,7 @@ namespace g3
 			if (UseToleranceRoute) {
 				find_tolerant();
 			} else if (find_exact() == false) {
+				Quantity = 0;
 				Type = IntersectionType.Empty;
 				Result = IntersectionResult.InvalidQuery;
 				return false;
