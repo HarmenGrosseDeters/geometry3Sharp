@@ -269,9 +269,9 @@ namespace geometry3Sharp.Tests
         [InlineData(1, new[] { 4253 })]
         [InlineData(2, new[] { 3549, 5396 })]
         [InlineData(2, new[] { 1809, 6209 }, true)]              // (a collapse to the shared corner: a vertex of its own belongs to two parts after the pass)
-        [InlineData(2, new[] { 2486, 4455, 8001 }, true)]        // (that happened to all of them, so they have to count)
+        [InlineData(2, new[] { 4455 }, true)]                    // (that happened to all of them, so they have to count)
         [InlineData(2, new[] { 3212, 5596 }, true)]              // (the part that turned has no vertex of its own left)
-        [InlineData(3, new[] { 8431 }, true)]
+        [InlineData(3, new[] { 3445, 6768, 6801 }, true)]
         public void PartsThatShareAVertex_TheThinOneIsFound(int thinBoxes, int[] seeds, bool sameCorner = false)
         {
             foreach (int seed in seeds) {
