@@ -4,8 +4,8 @@
 A merge to master no longer starts its own CI run. ci.yml runs on master every 2 hours (schedule) and on workflow_dispatch; the
 scheduled run first asks this script whether there is anything to test:
 
-- the last master run of ci.yml that tested its head (every full-stage job ran to success or failure: linux, linux-b, linux-c, netstandard,
-  netstandard-b, netstandard-c; since 2026-12-08 the tier rule is a step of `linux` (CI audit item 4), so a run's `linux` result covers it; isolated and
+- the last master run of ci.yml that tested its head (every full-stage job ran to success or failure: linux, linux-b, linux-c and every
+  netstandard job (one in a batch, several on a manual run); since 2026-12-08 the tier rule is a step of `linux` (CI audit item 4), so a run's `linux` result covers it; isolated and
   time-rule run on master batches only and may be skipped, as in a tools-only batch; none cancelled or timed out) is found among the
   recent completed runs;
 - its head is master's head: nothing new, skip, but only if that run was green (below);
@@ -43,7 +43,7 @@ TESTED = ("success", "failure")
 # the full-stage jobs whose result a tested run must have (not cancelled, not skipped); OPTIONAL may also be skipped (a run with
 # library=false); NEWER is required only in runs that have it (runs from before it was added; `tier-rule` is a job of the runs before
 # 2026-12-08 and a step of `linux` since, so a newer run has no such job and the entry only keeps the older runs judged as before)
-REQUIRED = ("linux", "linux-b", "linux-c", "netstandard", "netstandard-b", "netstandard-c")
+REQUIRED = ("linux", "linux-b", "linux-c", "netstandard")
 OPTIONAL = ("isolated", "time-rule")
 NEWER = ("tier-rule", "net11", "linux-tools")
 # the events of master runs (a fork PR from a branch named master has head_branch master too)
@@ -60,6 +60,10 @@ def tested(jobs):
         by_name.setdefault(j.get("name"), []).append(j.get("conclusion"))
     for name in REQUIRED:
         if not by_name.get(name) or any(c not in TESTED for c in by_name[name]):
+            return False
+    # (the further legs of the net48 job: netstandard-b and -c before 2026-12-25, netstandard-2, ... of a manual run)
+    for name, conclusions in by_name.items():
+        if str(name).startswith("netstandard-") and any(c not in TESTED for c in conclusions):
             return False
     for name in NEWER:
         if any(c not in TESTED for c in by_name.get(name, [])):
