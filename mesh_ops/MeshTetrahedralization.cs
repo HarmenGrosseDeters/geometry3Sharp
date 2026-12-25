@@ -354,6 +354,16 @@ namespace gs
         /// </summary>
         public bool RequireSameTopology = true;
         /// <summary>
+        /// where faces of the input cross, RequireSameTopology compares nothing. true (default): Fidelity.SolidTopology says for the result whether its parts, through holes and hollow spaces are those of the
+        /// input's solid, and ShapeNote what differs or why it could not be checked. It costs an exact boolean of such an input. The tets and the status are the same with and without it. Not used if no limit is set
+        /// </summary>
+        public bool CheckCrossingInput = true;
+        /// <summary>
+        /// true: a Success also has the parts, through holes and hollow spaces of the input's solid where faces of the input cross (TetMeshFidelity.SolidTopology is not Different). An input where that cannot be checked
+        /// passes. Finer tries and status as for MaxVolumeError. Default false: only reported (CheckCrossingInput)
+        /// </summary>
+        public bool RequireSameSolid = false;
+        /// <summary>
         /// the finer tries if the result misses MaxVolumeError, MaxRelativeDistance or RequireSameTopology, 0 to 3 (default 3): RelativeAlpha times 2.5 and RelativeOffset times 4, then times 5 and 25/3 (from the
         /// defaults 100 / 2400 and 200 / 5000), about 6 and 23 times the tets. The third is for thin
         /// walls: the size of the second with a finer offset, and it runs only if the volume alone is missed and most of the error comes from the offset. Counts["fidelity_retries"] says how many ran; the options themselves are not changed.
@@ -570,12 +580,25 @@ namespace gs
         public bool Compute()
         {
             shared = new TetInputStructures { Keep = KeepInputStructures };
-            try { return ComputeWithFallback(); }
+            try { return ComputeWithFallback() && CompareCrossing(); }
             finally { InputStructuresBuilt = shared.Built; shared = null; }
         }
         // (of the input, for one Compute(): the finer tries and the checks ask for the same ones)
         TetInputStructures shared;
         internal bool KeepInputStructures = true; internal int InputStructuresBuilt;       // (tests)
+
+        // the parts and holes of an input whose faces cross, once for the result (RequireSameSolid has compared every try). false: cancelled (Result stays)
+        bool CompareCrossing()
+        {
+            if (!CheckCrossingInput || RequireSameSolid || !LimitsOnTheInput || Fidelity == null || Result == null) return true;
+            if (CompareSolid()) return true;
+            Status = TetStatus.Cancelled; return false;
+        }
+        bool CompareSolid()
+        {
+            DMesh3 solid = SolidToFollow(); if (!ReferenceEquals(solid, Mesh)) Fidelity.InputCrosses = null;
+            return Fidelity.CompareSolid(Result, solid, FillEnclosedCavities && !KeepInputSurface, ReferenceEquals(solid, Mesh) ? shared : new TetInputStructures(), cancel_or_null());
+        }
 
         bool ComputeWithFallback()
         {
@@ -686,6 +709,7 @@ namespace gs
         {
             DMesh3 solid = SolidToFollow();
             if (ReferenceEquals(solid, Mesh)) Fidelity.Judge(Result, Mesh, shared); else Fidelity.JudgeAgainst(Result, solid);
+            if (RequireSameSolid && !CompareSolid()) return false;
             // samples scatter (0.4 % at 5 %) and are wrong near triangles that are turned over, so they alone do not refuse a result: a closed input is measured exactly first.
             // Near the limit more samples come first, as an exact boolean can take longer than the tets; it decides on a closed input that is still in doubt
             bool over() { return !(Fidelity.VolumeError <= MaxVolumeError); }
@@ -705,7 +729,7 @@ namespace gs
             }
             return true;
         }
-        bool LimitsOnTheInput { get { return LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || RequireSameTopology; } }
+        bool LimitsOnTheInput { get { return LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || RequireSameTopology || RequireSameSolid; } }
         static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
 
         // what the result misses of the limits, in words
@@ -717,6 +741,7 @@ namespace gs
             if (LimitOn(MaxRelativeDistance) && !(f.SurfaceDistance <= MaxRelativeDistance * diagonal))
                 misses.Add("the surfaces are up to " + percent(f.SurfaceDistance / diagonal) + " of the diagonal apart (MaxRelativeDistance = " + percent(MaxRelativeDistance) + ")");
             if (RequireSameTopology && f.Topology == TetMeshFidelity.TopologyResult.Different) misses.Add("a hole of the input is filled, parts are joined or a narrow gap is bridged in places (RequireSameTopology)");
+            else if (RequireSameSolid && f.SolidTopology == TetMeshFidelity.TopologyResult.Different) misses.Add("the tets have " + f.ShapeNote + " (RequireSameSolid)");
             return misses;
         }
 

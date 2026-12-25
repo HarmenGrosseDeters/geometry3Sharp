@@ -14,7 +14,7 @@ namespace gs
     /// Measure says how much it is for one result. Where the drift is the offset shell, as on that slab, a larger RelativeOffset makes it
     /// smaller (2400 instead of 600: about 10 %); RelativeAlpha and MaxSurfaceDeviation act on bridged concavities, not on the offset.
     /// </summary>
-    public sealed class TetMeshFidelity
+    public sealed partial class TetMeshFidelity
     {
         /// <summary>
         /// (volume of the tets - volume enclosed by the input) / volume enclosed by the input. The latter is the signed volume (the sum

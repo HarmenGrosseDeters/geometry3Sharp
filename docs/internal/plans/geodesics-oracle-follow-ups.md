@@ -1,6 +1,6 @@
 # Plan: geodesic oracle follow-ups (heat-method tests against the oracle, fragmentation lever)
 
-- **Board row:** OPEN_TOPICS.md §3 "Ready to start", row "Geodesics/param: oracle follow-ups (check)"
+- **Board row:** [old board](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/4d423f74f/docs/internal/OPEN_TOPICS.md) §3 "Ready to start", row "Geodesics/param: oracle follow-ups (check)"
 - **Kind:** ready to start (part 1); part 2 is conditional
 - **Tier:** M (tests); the fragmentation lever is L (interval error accounting in `PolyhedralGeodesicDistance`)
 - **Plan status:** draft, 2026-11-20 (Berlin). Plan only.
