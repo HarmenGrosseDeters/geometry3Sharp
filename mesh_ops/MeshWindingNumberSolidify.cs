@@ -384,7 +384,7 @@ namespace gs
             TopologyCertified = ContourTopologyCertified = false;
             CertificateBlocksTried = CertificateBlocksCertified = CertificateBlockCells = 0;
             CertificateBlocksGrown = CertificateGrownCells = CertificateClustersTakenIn = CertificateBlocksTakenIn = 0; CertificateBlockLeft = new int[5];
-            TopologyCertificateStatus = ComputeTopologyCertificate ? ContouringCertificateStatus.NotSupported : ContouringCertificateStatus.NotComputed;
+            TopologyCertificateStatus = ComputeTopologyCertificate && !(Adaptive && Method == Methods.DualContouring) ? ContouringCertificateStatus.NotSupported : ContouringCertificateStatus.NotComputed;
             UncertifiedCells = new List<ContouringUncertifiedCell>();
             ComponentsFlippedByNesting = 0;
             ResultReason = "";
