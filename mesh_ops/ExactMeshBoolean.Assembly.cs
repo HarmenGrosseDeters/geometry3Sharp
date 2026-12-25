@@ -35,6 +35,11 @@ namespace g3
             order_pieces(tris, source, flipped);
             steps.LapMicroseconds("assembly.order");
             List<int> triGroups = null;
+            // (TrackSources: the pieces as they are before the simplification, which copies its list and leaves these)
+            List<Index3i> pieces = tris;
+            List<int> pieceSource = source;
+            List<bool> pieceFlipped = flipped;
+            ExactPlanarSimplify merged = null;
             SimplifyParallelComponents = 0;
             SimplifyKernelFallbacks = 0;
             SimplifyRemoveDegreeSum = 0;
@@ -61,6 +66,7 @@ namespace g3
                         triGroupKeys[ti] = output_group_of(prepared, it.Mesh, it.Tid);
                     }
                     var simplify = new ExactPlanarSimplify(arr, tris, source, flipped);
+                    merged = simplify;
                     simplify.SetGroupKeys(triGroupKeys);
                     simplify.KernelEars = SimplifyKernelEars;
                     simplify.MinDegreeOrder = SimplifyMinDegreeOrder;
@@ -73,6 +79,7 @@ namespace g3
                     SimplifyDelaunayScans = simplify.DelaunayScans;
                 } else {
                     var simplify = new ExactPlanarSimplify(arr, tris, source, flipped);
+                    merged = simplify;
                     simplify.KernelEars = SimplifyKernelEars;
                     simplify.MinDegreeOrder = SimplifyMinDegreeOrder;
                     simplify.Run(inputPoints);
@@ -91,6 +98,13 @@ namespace g3
                     var it = arr.Triangles[source[t]];
                     triGroups.Add(output_group_of(prepared, it.Mesh, it.Tid));
                 }
+            }
+
+            SourceCover cover = null;
+            if (TrackSources) {
+                // (without merging: each triangle is its piece, with the source and flipped of the list it is in)
+                cover = merged != null ? source_cover(merged, pieces, pieceSource, pieceFlipped, tris) : source_cover(null, tris, source, flipped, tris);
+                steps.LapMicroseconds("assembly.sources");
             }
 
             // corner slots (3 per triangle) joined across the edges where the triangles are neighbours (a forest whose roots
@@ -192,6 +206,9 @@ namespace g3
             }
 
             steps.LapMicroseconds("assembly.split");
+            // (TrackSources, where the triangles are appended one by one: per triangle id its triangle of tris, and the parts of a split one)
+            List<int> pieceOfTid = null;
+            HashSet<int> splitTids = null;
             if (built) {
                 if (TrackFaceProvenance) {
                     var prov = new TriangleProvenance[result.MaxTriangleID];
@@ -209,6 +226,10 @@ namespace g3
                         result.SetTriangleGroup(t, triGroups[t]);
                 }
             } else {
+                if (TrackSources) {
+                    pieceOfTid = new List<int>(tris.Count);
+                    splitTids = new HashSet<int>();
+                }
                 List<TriangleProvenance> provList = TrackFaceProvenance ? new List<TriangleProvenance>(tris.Count) : null;
                 var poly = new List<int>();
                 for (int t = 0; t < tris.Count; ++t) {
@@ -236,6 +257,10 @@ namespace g3
                                 while (provList.Count <= tid) provList.Add(TriangleProvenance.None);
                                 provList[tid] = tp;
                             }
+                            if (pieceOfTid != null) {
+                                while (pieceOfTid.Count <= tid) pieceOfTid.Add(-1);
+                                pieceOfTid[tid] = t;
+                            }
                         }
                         continue;
                     }
@@ -249,6 +274,11 @@ namespace g3
                                 while (provList.Count <= tid) provList.Add(TriangleProvenance.None);
                                 provList[tid] = tp;
                             }
+                            if (pieceOfTid != null) {
+                                while (pieceOfTid.Count <= tid) pieceOfTid.Add(-1);
+                                pieceOfTid[tid] = t;
+                                splitTids.Add(tid);
+                            }
                         }
                     }
                 }
@@ -261,6 +291,8 @@ namespace g3
             }
 
             steps.LapMicroseconds("assembly.triangles");
+            if (cover != null)
+                Sources = build_sources(prepared, result, cover, pieceOfTid, splitTids, vertexPoint, splitPoints);
             // with an open input, the per-piece classification (front_generalized_winding) can keep pieces whose fans
             // around a vertex meet only at the vertex (the kept region's boundary, {w = 1/2}, does not run along mesh
             // edges): each such vertex gets one copy per fan, so that the result is a valid mesh without bowties

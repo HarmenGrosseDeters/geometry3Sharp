@@ -227,6 +227,17 @@ namespace g3
             return g;
         }
 
+        // the group of the pieces of input triangle srcIdx in this orientation (ExactMeshBoolean.TrackSources, after Run)
+        internal int GroupOfSource(int srcIdx, bool flp)
+        {
+            int g;
+            if (srcGroup.TryGetValue(2 * srcIdx + (flp ? 1 : 0), out g))
+                return g;
+            var t = arr.Triangles[srcIdx];
+            NormalizedPlane np = normalize_plane(t.P);
+            return register_source_group(srcIdx, flp, t, ref np);
+        }
+
         // pre-normalize the distinct source triangles touched by closed-fan candidate discovery in parallel
         [MethodImpl(JitHints.Optimize)]
         void pre_normalize_sources(List<int> uniqueSources, List<int> uniqueKeys)
@@ -1609,7 +1620,7 @@ namespace g3
             return r;
         }
 
-        /// <summary> tests: the groups (group_of) of the remaining triangles, in the order of Result() </summary>
+        /// <summary> the groups (group_of) of the remaining triangles, in the order of Result() </summary>
         internal List<int> ResultGroups()
         {
             var r = new List<int>();

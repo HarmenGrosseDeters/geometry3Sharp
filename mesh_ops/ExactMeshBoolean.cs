@@ -698,7 +698,8 @@ namespace g3
         public int[] GroupOffsets;
         /// <summary>
         /// When true (default false), Compute() populates <see cref="ResultProvenance"/> with per-triangle
-        /// (MeshIndex, SourceTriangle, Reversed) provenance. ExactPlanarSimplify keeps each input triangle in its own
+        /// (MeshIndex, SourceTriangle, Reversed) provenance. This can change the triangles of Result (more of them where
+        /// inputs have flat regions; <see cref="TrackSources"/> does not): ExactPlanarSimplify keeps each input triangle in its own
         /// simplification group so every output triangle's vertices lie on its cited source triangle (up to rounding
         /// drift); triangles locally edited by SafeRounding are re-derived to their nearest pre-rounding source triangle.
         /// </summary>
@@ -1280,6 +1281,7 @@ namespace g3
             AcceptedRemovedVolume = 0;
             ResultExactVertices = null;
             ResultProvenance = null;
+            Sources = null;
             RoundingProvenance = null;
             currentPrepared = null;
             exactResult = null;
@@ -1695,6 +1697,7 @@ namespace g3
                                 beforeVerts[vid] = Result.GetVertex(vid);
                     }
                 }
+                SourceSnapshot beforeSources = Sources != null ? snapshot_sources() : null;
                 bool[] fixedV = resultFixed;
                 int[] pointId = resultPointId;
                 // (the exact result before the repair, for the retry: only kept with the option on)
@@ -1776,6 +1779,8 @@ namespace g3
                 } else if (PreserveTriangleGroups) {
                     rederive_groups(beforeTris, beforeVerts, beforeGroup);
                 }
+                if (beforeSources != null)
+                    Sources = sources_after_rounding(prepared, beforeSources);
                 if (StrictRounding && Rounding.IsClean == false && AcceptThinRemovedThickness > 0 && Rounding.OnlyThinRemovedBlocks(AcceptThinRemovedThickness, out double acceptedVolume)) {
                     roundingAcceptedThin = true;
                     AcceptedRemovedVolume = acceptedVolume;
@@ -1800,6 +1805,7 @@ namespace g3
                         Error = Rounding.WithRemovedResolvable(Error);
                     Result = null;
                     ResultProvenance = null;
+                    Sources = null;
                     Status = BooleanStatus.RoundingNotClean;
                     return false;
                 }
@@ -1815,7 +1821,7 @@ namespace g3
 
         /// <summary>
         /// Compute keeps a copy of the exact result from before the rounding, so that ComputeFrom of another boolean can round it with other settings. Not kept (ComputeFrom is not possible) without
-        /// SafeRounding, and with TrackFaceProvenance, PreserveTriangleGroups, ComputeExactVertices or RecordCertificate, whose outputs the rounding rewrites
+        /// SafeRounding, and with TrackFaceProvenance, TrackSources, PreserveTriangleGroups, ComputeExactVertices or RecordCertificate, whose outputs the rounding rewrites
         /// </summary>
         internal bool KeepExactResult;
 
@@ -1833,7 +1839,7 @@ namespace g3
 
         void keep_exact_result(List<DMesh3> inputs, PreparedInput[] prepared)
         {
-            if (KeepExactResult && SafeRounding && TrackFaceProvenance == false && PreserveTriangleGroups == false && ComputeExactVertices == false && RecordCertificate == false)
+            if (KeepExactResult && SafeRounding && TrackFaceProvenance == false && TrackSources == false && PreserveTriangleGroups == false && ComputeExactVertices == false && RecordCertificate == false)
                 exactResult = new ExactState { Mesh = new DMesh3(Result, false, MeshComponents.VertexNormals), Inputs = inputs, Prepared = prepared, Counts = new Dictionary<string, long>(Counts) };
         }
 
@@ -1849,7 +1855,7 @@ namespace g3
         /// </summary>
         internal bool SameBeforeRounding(ExactMeshBoolean asked)
         {
-            return Operation == asked.Operation && SafeRounding == asked.SafeRounding && AllowOpenMeshes == asked.AllowOpenMeshes && CountInsideOutCells == asked.CountInsideOutCells
+            return asked.TrackSources == false && Operation == asked.Operation && SafeRounding == asked.SafeRounding && AllowOpenMeshes == asked.AllowOpenMeshes && CountInsideOutCells == asked.CountInsideOutCells
                 && MaxPieces == asked.MaxPieces && CellGraphMinMeshes == asked.CellGraphMinMeshes && CellGraphMinPatches == asked.CellGraphMinPatches && CullOutsideA == asked.CullOutsideA
                 && OnlyAskCovers == asked.OnlyAskCovers && CoverMinCrossings == asked.CoverMinCrossings && CoverMaxCrossings == asked.CoverMaxCrossings && CoversMayBeNegative == asked.CoversMayBeNegative
                 && (CoverCore is null) == (asked.CoverCore is null) && (CoreAgrees is null) == (asked.CoreAgrees is null)
