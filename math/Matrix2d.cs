@@ -131,7 +131,7 @@ namespace g3
             // where |V| indicates length of vector V and A*B indicates dot
             // product of vectors A and B.
 
-            // The side of m0 on which m1 lies.
+            // The side of m0 on which m1 lies (up to rounding).
             double side = (m00 * m11 - m10 * m01 < 0) ? -1 : 1;
 
             // Compute q0.

@@ -117,10 +117,14 @@ namespace g3
         // about 2e-8 to the rounding next to 1. A zero vector gives a right angle, as acos(0) did
         double angle_radians(Vector4d v2)
         {
-            double l1 = Length, l2 = v2.Length;
-            if (l1 == 0 || l2 == 0)
+            // (first to a largest component of 1: the squares of very long and very short vectors overflow and underflow)
+            double m1 = Math.Max(Math.Max(Math.Abs(x), Math.Abs(y)), Math.Max(Math.Abs(z), Math.Abs(w)));
+            double m2 = Math.Max(Math.Max(Math.Abs(v2.x), Math.Abs(v2.y)), Math.Max(Math.Abs(v2.z), Math.Abs(v2.w)));
+            if (m1 == 0 || m2 == 0)
                 return MathUtil.HalfPI;
-            Vector4d u1 = this / l1, u2 = v2 / l2;
+            Vector4d u1 = new Vector4d(x / m1, y / m1, z / m1, w / m1), u2 = new Vector4d(v2.x / m2, v2.y / m2, v2.z / m2, v2.w / m2);
+            u1 /= u1.Length;
+            u2 /= u2.Length;
             return 2 * Math.Atan2((u1 - u2).Length, (u1 + u2).Length);
         }
 

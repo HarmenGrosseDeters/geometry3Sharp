@@ -29,12 +29,15 @@ namespace g3
         }
 
         // N = Cross(P1-P0,P2-P0)/Length(Cross(P1-P0,P2-P0)), c = Dot(N,P0) where
-        // P0, P1, P2 are points on the plane.
+        // P0, P1, P2 are points on the plane. N is zero if they are on one line (up to the rounding of their coordinates).
         public Plane3d(Vector3d p0, Vector3d p1, Vector3d p2)
         {
             Vector3d edge1 = p1 - p0;
             Vector3d edge2 = p2 - p0;
-            Normal = edge1.UnitCross(edge2);
+            // zero if the points are on one line up to the rounding of their coordinates, which the edges and so the cross product contain
+            double rounding = 2 * MathUtil.Epsilon * Math.Max(p0.MaxAbs, Math.Max(p1.MaxAbs, p2.MaxAbs));
+            Normal = edge1.Cross(edge2);
+            Normal.Normalize(rounding * (edge1.Length + edge2.Length));
             Constant = Normal.Dot(p0);
         }
 

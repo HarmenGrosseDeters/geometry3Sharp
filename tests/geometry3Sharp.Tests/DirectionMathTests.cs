@@ -21,20 +21,28 @@ namespace geometry3Sharp.Tests
         public void SetFromTo_AnyAngleIsAccurate()
         {
             var random = new Random(1);
-            double worst = 0, worstFloat = 0;
+            double worst = 0, worstFloat = 0, worstNear = 0, worstNearFloat = 0;
             for (int i = 0; i < 40000; ++i) {
                 Vector3d from = RandomDirection(random), side = RandomDirection(random);
                 double tilt = 3 * Math.Pow(10, -14 * random.NextDouble());
                 Vector3d to = (Math.Sin(tilt) * from.Cross(side).Normalized - Math.Cos(tilt) * from).Normalized;
                 var q = new Quaterniond(from * 3, to * 0.2);
-                worst = Math.Max(worst, (q * from).Distance(to));
+                double error = (q * from).Distance(to);
+                worst = Math.Max(worst, error);
                 Assert.True(Math.Abs(q.Length - 1) < 1e-15);
                 Vector3f from3 = ((Vector3f)from).Normalized, to3 = ((Vector3f)to).Normalized;
                 var qf = new Quaternionf(from3, to3);
-                worstFloat = Math.Max(worstFloat, (new Quaterniond(qf.x, qf.y, qf.z, qf.w).Normalized * (Vector3d)from3).Distance(to3));
+                double errorFloat = (new Quaterniond(qf.x, qf.y, qf.z, qf.w).Normalized * (Vector3d)from3).Distance(to3);
+                worstFloat = Math.Max(worstFloat, errorFloat);
+                if (tilt < 0.099) {
+                    worstNear = Math.Max(worstNear, error);
+                    worstNearFloat = Math.Max(worstNearFloat, errorFloat);
+                }
             }
             Assert.True(worst < 1e-14, "double: " + worst);
             Assert.True(worstFloat < 5e-6, "float: " + worstFloat);
+            Assert.True(worstNear < 3e-15, "double, up to 0.099 from opposite: " + worstNear);
+            Assert.True(worstNearFloat < 6e-7, "float, up to 0.099 from opposite: " + worstNearFloat);
         }
 
         [Fact]
@@ -104,6 +112,34 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a needle of 1e-6 with a tip angle of 1e-12, and vectors so long that the limit stays absolute
+        [Fact]
+        public void UnitCross_TinyAngles()
+        {
+            Assert.True(new Vector3d(1e-6, 0, 0).UnitCross(new Vector3d(1e-6, 1e-18, 0)).Distance(new Vector3d(0, 0, 1)) < 1e-15);
+            Assert.True(new Vector3d(1e10, 0, 0).UnitCross(new Vector3d(1e10, 1e-7, 0)).Distance(new Vector3d(0, 0, 1)) < 1e-15);
+            Assert.Equal(Vector3d.Zero, new Vector3d(1, 0, 0).UnitCross(new Vector3d(1, 1e-16, 0)));
+        }
+
+        // points on one line have no plane: what is left of the cross product is the rounding of the coordinates
+        [Fact]
+        public void PlaneOfPointsOnOneLineHasNoNormal()
+        {
+            Vector3d p = new Vector3d(1.1, 2.2, 3.3), d = new Vector3d(0.001, 0.002, 0.003);
+            Assert.Equal(Vector3d.Zero, new Plane3d(p, p + d, p + 2 * d).Normal);
+            var random = new Random(7);
+            for (int i = 0; i < 50000; ++i) {
+                double size = Math.Pow(10, 7 * random.NextDouble()), step = Math.Pow(10, -6 * random.NextDouble());
+                p = size * RandomDirection(random);
+                d = step * RandomDirection(random);
+                double t = 4 * random.NextDouble() - 2;
+                Assert.Equal(Vector3d.Zero, new Plane3d(p, p + d, p + t * d).Normal);
+                // (the same points with the third one well beside the line)
+                Vector3d side = d.UnitCross(RandomDirection(random)) * (1e-14 * size + 1e-10 * step);
+                Assert.True(Math.Abs(new Plane3d(p, p + d, p + 0.5 * d + side).Normal.Length - 1) < 1e-15);
+            }
+        }
+
         [Fact]
         public void UnitCross_ParallelIsZero()
         {
@@ -133,6 +169,14 @@ namespace geometry3Sharp.Tests
                 Assert.True(Math.Abs(Vector4d.AngleD(u, v) - angle * MathUtil.Rad2Deg) < 1e-13);
             }
             Assert.Equal(Math.PI / 2, new Vector4d(1, 0, 0, 0).AngleR(Vector4d.Zero));
+            Assert.Equal(Math.PI / 2, Vector4d.Zero.AngleR(new Vector4d(1, 0, 0, 0)));
+            foreach (double size in new[] { 1e-300, 1e-161, 1e154, 1e200, 1e300 }) {
+                Vector4d a = new Vector4d(size, size, 0, 0), x = new Vector4d(1, 0, 0, 0);
+                Assert.Equal(Math.PI, a.AngleR(-a));
+                Assert.Equal(0, new Vector4d(0, 0, -size, 0).AngleR(new Vector4d(0, 0, -3, 0)));
+                Assert.Equal(Math.PI / 4, a.AngleR(x), 14);
+                Assert.Equal(Math.PI / 4, x.AngleR(a), 14);
+            }
         }
 
         // columns that differ by one bit: still on the right side of each other
