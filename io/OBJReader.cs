@@ -810,15 +810,15 @@ namespace g3
                             if (curMaterial != null) curMaterial.illum = int.Parse(tokens[1], CultureInfo.InvariantCulture);
 
                         } else if (tokens[0] == "d") {
-                            if (curMaterial != null) curMaterial.d = Single.Parse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture);
+                            if (curMaterial != null) curMaterial.d = MeshIOUtil.ParseFloat(tokens[1]);
                         } else if (tokens[0] == "Tr") {     // alternate to d/alpha, [Tr]ansparency is 1-d
-                            if (curMaterial != null) curMaterial.d = 1.0f - Single.Parse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture);
+                            if (curMaterial != null) curMaterial.d = 1.0f - MeshIOUtil.ParseFloat(tokens[1]);
                         } else if (tokens[0] == "Ns") {
-                            if (curMaterial != null) curMaterial.Ns = Single.Parse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture);
+                            if (curMaterial != null) curMaterial.Ns = MeshIOUtil.ParseFloat(tokens[1]);
                         } else if (tokens[0] == "sharpness") {
-                            if (curMaterial != null) curMaterial.sharpness = Single.Parse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture);
+                            if (curMaterial != null) curMaterial.sharpness = MeshIOUtil.ParseFloat(tokens[1]);
                         } else if (tokens[0] == "Ni") {
-                            if (curMaterial != null) curMaterial.Ni = Single.Parse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture);
+                            if (curMaterial != null) curMaterial.Ni = MeshIOUtil.ParseFloat(tokens[1]);
 
                         } else if (tokens[0] == "map_Ka") {
     						if (curMaterial != null) curMaterial.map_Ka = parse_mtl_path(line,tokens);
