@@ -497,6 +497,16 @@ namespace geometry3Sharp.Tests
             d = Step(s, false); d.Direction = TerrainSlopeDesign.Directions.Auto;
             Assert.True(d.Compute(), d.Message);
             Assert.Equal(pair, d.SlopesAcrossToes);
+            // (without daylight, on a wall higher than the terrain is wide: after that message, and once)
+            foreach (var direction in new[] { TerrainSlopeDesign.Directions.Cut, TerrainSlopeDesign.Directions.Auto }) {
+                d = Step(s, true); d.Direction = direction;
+                foreach (int v in d.Terrain.VertexIndices()) { Vector3d p = d.Terrain.GetVertex(v); if (p.x > 28) d.Terrain.SetVertex(v, new Vector3d(p.x, p.y, 160)); }
+                d.Compute();
+                Assert.Equal(TerrainSlopeDesign.Statuses.NoDaylight, d.Status);
+                Assert.Equal(pair, d.SlopesAcrossToes);
+                Assert.True(d.Message.IndexOf("; the slope of toe 0 runs", StringComparison.Ordinal) > 0, d.Message);
+                Assert.Equal(d.Message.IndexOf("runs across", StringComparison.Ordinal), d.Message.LastIndexOf("runs across", StringComparison.Ordinal));
+            }
             // (without a terrain: wherever the slope lies)
             d = Step(s, true); d.Terrain = null; d.BuildComposite = false; d.HeightLimit = 92;
             Assert.True(d.Compute(), d.Message);

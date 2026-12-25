@@ -586,10 +586,11 @@ namespace gs
             // (the attempts that ended in an exception of the composite's build, on every path that ends without a result)
             if (AttemptFailures.Count > 0 && Status != Statuses.Success && Status != Statuses.NoDaylight)
                 Message = (Message.Length > 0 ? Message + "; " : "") + "failed attempts: " + string.Join(" | ", AttemptFailures);
-            if (SlopesAcrossToes.Count > 0 && (Status == Statuses.Success || Status == Statuses.NoDaylight || Status == Statuses.CompositeFailed))
-                Message = (Message.Length > 0 ? Message + "; " : "") + string.Join("; ", SlopesAcrossToes.Select(p => $"the slope of toe {p.a} runs across toe {p.b} onto its design side"));
-            else
+            if (Status != Statuses.Success && Status != Statuses.NoDaylight && Status != Statuses.CompositeFailed)
                 SlopesAcrossToes = new List<Index2i>();
+            else if (SlopesAcrossToes.Count > 0 && runOfAuto == false)
+                // (a run of Direction Auto: said once, for the mixed result)
+                Message = (Message.Length > 0 ? Message + "; " : "") + string.Join("; ", SlopesAcrossToes.Select(p => $"the slope of toe {p.a} runs across toe {p.b} onto its design side"));
             // (the resolution of the coordinates against the design: said where it cost attempts or the result; an explicit LocalFrame has priority)
             if (Toes != null) {
                 CoordinateRatio = ComputeCoordinateRatio();
