@@ -34,37 +34,35 @@ namespace g3
             return fValue;
         }
 
-        // low: largest increment <= fValue, high: smallest increment >= fValue
-        private static double SnapToIncrementSigned(double fValue, double fIncrement, bool low)
+        // low: largest increment <= fValue, high: smallest increment >= fValue. A value that is a multiple up to rounding (0.3, 0.7 or 0.9
+        // by 0.1) is that multiple for both; the product n * fIncrement can lie an ulp above or below the typed value.
+        private static double SnapToIncrementSigned(double fValue, double fIncrement, double offset, bool low)
         {
+            double tolerance = 4 * MathUtil.Epsilon * (Math.Abs(fValue) + Math.Abs(offset));
+            fValue -= offset;
             if (!MathUtil.IsFinite(fValue))
-                return 0;
-            double nInc = (low) ? Math.Floor(fValue / fIncrement) : Math.Ceiling(fValue / fIncrement);
-            // the rounded quotient can lie on the other side of a whole number: compare the multiples themselves
-            if (fIncrement > 0) {
-                if (low) {
-                    if (nInc * fIncrement > fValue)
-                        nInc -= 1;
-                    else if ((nInc + 1) * fIncrement <= fValue)
-                        nInc += 1;
-                } else {
-                    if (nInc * fIncrement < fValue)
-                        nInc += 1;
-                    else if ((nInc - 1) * fIncrement >= fValue)
-                        nInc -= 1;
-                }
-            }
-            return nInc * fIncrement;
+                return offset;
+            double quotient = fValue / fIncrement;
+            double nInc = Math.Round(quotient);
+            if (Math.Abs(nInc * fIncrement - fValue) > tolerance)
+                nInc = (low) ? Math.Floor(quotient) : Math.Ceiling(quotient);
+            return nInc * fIncrement + offset;
         }
 
+        /// <summary>
+        /// The largest multiple of fIncrement (counted from offset) that is not above fValue. A fValue that is a multiple up to rounding stays there.
+        /// </summary>
         public static double SnapToIncrementLow(double fValue, double fIncrement, double offset=0)
         {
-            return SnapToIncrementSigned(fValue - offset, fIncrement, true) + offset;
+            return SnapToIncrementSigned(fValue, fIncrement, offset, true);
         }
 
+        /// <summary>
+        /// The smallest multiple of fIncrement (counted from offset) that is not below fValue. A fValue that is a multiple up to rounding stays there.
+        /// </summary>
         public static double SnapToIncrementHigh(double fValue, double fIncrement, double offset = 0)
         {
-            return SnapToIncrementSigned(fValue - offset, fIncrement, false) + offset;
+            return SnapToIncrementSigned(fValue, fIncrement, offset, false);
         }
     }
 }

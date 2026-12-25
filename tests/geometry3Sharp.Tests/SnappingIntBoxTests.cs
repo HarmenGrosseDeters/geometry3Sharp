@@ -66,21 +66,36 @@ namespace geometry3Sharp.Tests
                 Assert.True(Snapping.SnapToIncrement(value, 0.3) > 0);
         }
 
+        // a multiple up to rounding stays, as computed (3 * 0.1) and as typed (0.3, 0.7, 0.35), with and without offset
+        [Theory]
+        [InlineData(0.0)]
+        [InlineData(0.25)]
+        [InlineData(100.3)]
+        [InlineData(-7.1)]
+        public void SnapToIncrementLowHigh_KeepEveryMultiple(double offset)
+        {
+            foreach (double increment in new[] { 0.1, 0.01, 0.001, 0.05, 0.2, 0.3, 0.7, 0.0254, 2.54, 0.25 }) {
+                for (int i = -5000; i <= 5000; ++i) {
+                    double multiple = i * increment + offset;
+                    foreach (double value in new[] { multiple, (double)Math.Round((decimal)i * (decimal)increment + (decimal)offset, 6) }) {
+                        Assert.Equal(multiple, Snapping.SnapToIncrementLow(value, increment, offset));
+                        Assert.Equal(multiple, Snapping.SnapToIncrementHigh(value, increment, offset));
+                    }
+                }
+            }
+        }
+
         [Fact]
-        public void SnapToIncrementLowHigh_BracketTheValue()
+        public void SnapToIncrementLowHigh_BracketOtherValues()
         {
             var random = new Random(11);
             foreach (double increment in new[] { 0.1, 0.05, 0.2, 0.3, 0.01, 0.7, 2.54 }) {
                 for (int i = -2000; i <= 2000; ++i) {
-                    double multiple = i * increment;
-                    Assert.Equal(multiple, Snapping.SnapToIncrementLow(multiple, increment));
-                    Assert.Equal(multiple, Snapping.SnapToIncrementHigh(multiple, increment));      // (3 * 0.1 gave 0.4)
-
-                    foreach (double value in new[] { Math.Round(multiple, 6), (i + random.NextDouble()) * increment }) {
-                        double low = Snapping.SnapToIncrementLow(value, increment), high = Snapping.SnapToIncrementHigh(value, increment);
-                        Assert.True(low <= value && value <= high, low.ToString("R") + " <= " + value.ToString("R") + " <= " + high.ToString("R"));
-                        double steps = (high - low) / increment;
-                        Assert.Equal((low == value) ? 0.0 : 1.0, steps, 6);
+                    // (also close to a multiple: 1e-9 of a step is far above the rounding)
+                    foreach (double part in new[] { random.NextDouble(), 1e-9, 1 - 1e-9 }) {
+                        double value = (i + part) * increment;
+                        Assert.Equal(i * increment, Snapping.SnapToIncrementLow(value, increment));
+                        Assert.Equal((i + 1) * increment, Snapping.SnapToIncrementHigh(value, increment));
                     }
                 }
             }
@@ -113,6 +128,9 @@ namespace geometry3Sharp.Tests
             // sides above int.MaxValue
             Assert.Equal(int.MaxValue, AxisAlignedBox2i.Infinite.DiagonalLength);
             Assert.Equal(int.MaxValue, AxisAlignedBox3i.Infinite.DiagonalLength);
+            // (an inverted box that is not Empty keeps the length of its Diagonal)
+            Assert.Equal(5, new AxisAlignedBox2i(3, 4, 0, 0).DiagonalLength);
+            Assert.Equal(5, new AxisAlignedBox3i(3, 4, 0, 0, 0, 0).DiagonalLength);
             Assert.Equal(0, AxisAlignedBox2i.Empty.DiagonalLength);
             Assert.Equal(0, AxisAlignedBox3i.Empty.DiagonalLength);
         }

@@ -77,7 +77,8 @@ namespace g3
         public int DiagonalLength
         {
             get {
-                double dx = side(Min.x, Max.x), dy = side(Min.y, Max.y), dz = side(Min.z, Max.z);
+                if (this == Empty) return 0;
+                double dx = (double)Max.x - Min.x, dy = (double)Max.y - Min.y, dz = (double)Max.z - Min.z;
                 return MathUtil.ToIntSaturating(Math.Sqrt(dx*dx + dy*dy + dz*dz));
             }
         }
@@ -97,11 +98,6 @@ namespace g3
         public Vector3i Center
         {
             get { return new Vector3i((Min.x + Max.x)/2, (Min.y + Max.y)/2, (Min.z + Max.z)/2); }
-        }
-
-        // side length without the wrap of int (a box can be up to 2^32 - 1 wide); 0 for an inverted side, as in Width
-        static double side(int min, int max) {
-            return (max > min) ? (double)max - min : 0;
         }
 
         // [min,max] scaled about its middle. The width is exact; if the middle lets the ends fall between two integers, both move down by a half.
