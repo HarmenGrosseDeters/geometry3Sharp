@@ -13,6 +13,9 @@ static class HoleFeatures {
  // as its sharpest corners, or everything else around it is an upright wall
  public static bool FlatFace(Result f) => f.Share[0] >= 0.05 || Math.Abs(f.MaxTurn - 90) <= 2 || f.Share[0] + f.Share[3] + f.Share[4] > 0.9999;
 
+ // rule E, the first condition of D alone: a piece of the flat face is still beside the rim (5 % of its length or more)
+ public static bool PieceOfFace(Result f) => f.Share[0] >= 0.05;
+
  public static Vector3d FillNormal(DMesh3 m, int[] lv, out Vector3d c) {
   c = lv.Aggregate(Vector3d.Zero, (s, v) => s + m.GetVertex(v)) / lv.Length; Vector3d n = Vector3d.Zero;
   foreach (int e in EdgeLoop.FromVertices(m, lv).Edges) { Directed(m, e, out int a, out int b); n += (m.GetVertex(b) - c).Cross(m.GetVertex(a) - c); }
