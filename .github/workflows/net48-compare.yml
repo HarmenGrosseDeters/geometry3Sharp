@@ -76,8 +76,8 @@ jobs:
       - name: Whole repairs of large models, the arms in turn (measurement only)
         shell: bash
         env:
-          ARMS: both:e977a1fbda6883e6b93e879cb3951b04dbcd2d1c step3:4dd2a9170669d554d197a05df25106a95a319d3d step4:fd9d50cdf739eea169c49a75fb4466425e6ebc94 sorted:fd9d50cdf739eea169c49a75fb4466425e6ebc94
-          IDS: "93842 794006 103354 372090 376253"
+          ARMS: before3795:9ca7df4d07cb023f1b029580d0f7783fe79456bc final:7e2d5fba18268ede9014f43731f97a8c6a66a628
+          IDS: "93842 372090 376253"
           ROUNDS: "2"
         run: |
           free -g; nproc; lscpu | grep "Model name"
