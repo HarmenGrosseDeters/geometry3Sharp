@@ -321,6 +321,7 @@ namespace gs
         /// inside/outside sentinels while uncertified nodes return raw FastWindingNumber floats, so magnitudes over
         /// surface-cell corners can differ between thread schedules while signs agree. Callers needing raw
         /// magnitudes use PropagateValues = false (or internal UnpropagatedNodeValue near crossings).
+        /// Set a TriangleFilterF of the trees before the build: values read or copied after a later change can mix both filters.
         /// </summary>
         public double NodeValue(Vector3i node)
         {
