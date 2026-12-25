@@ -159,6 +159,41 @@ namespace geometry3Sharp.Tests
             Assert.InRange(refused, 1000, 15000);
         }
 
+        // each case is made for one part of the gate: without it a point that is wrong by more than 2^-30 is taken
+        [Theory]
+        [InlineData("large face")]       // sites 2^-10 to 2^-39 apart on a large face: the term |t0 - pa|
+        [InlineData("needle face")]      // two sides of the face almost parallel: |t1 - t0| |t2 - t0|, not |n|
+        [InlineData("no determinant")]   // the rounded determinant is 0, the exact one is not: infinite or NaN
+        public void FloatPoint_EveryPartOfTheGateIsNeeded(string kind)
+        {
+            var rnd = new Random(7);
+            Vector3d Next() => new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5);
+            int trusted = 0, refused = 0, infinite = 0;
+            for (int i = 0; i < 20000; ++i) {
+                double small = Math.Pow(2, -10 - i % 30);
+                Vector3d a, b, c, t0, t1, t2;
+                if (kind == "large face") {
+                    t0 = Next(); t1 = Next(); t2 = Next();
+                    a = t0 + rnd.NextDouble() * (t1 - t0) + 0.3 * (t2 - t0); b = a + small * Next(); c = a + small * Next();
+                } else if (kind == "needle face") {
+                    a = Next(); b = Next(); c = Next(); t0 = Next(); t1 = t0 + Next(); t2 = t0 + 0.7 * (t1 - t0) + small * Next();
+                } else {
+                    // a right triangle of sites, turned, and a plane through the direction of the line of equal distances up to rounding
+                    Vector3d u = Next().Normalized, v = u.Cross(Next()).Normalized, w = u.Cross(v);
+                    a = Vector3d.Zero; b = u; c = v; t0 = 0.3 * u; t1 = t0 + v; t2 = t0 + w;
+                }
+                bool ok = ExactRestrictedVoronoi.float_btpi(a, b, c, t0, t1, t2, out Vector3d x);
+                if (!(x.LengthSquared <= double.MaxValue)) infinite++;
+                if (!ok) { refused++; continue; }
+                trusted++;
+                Assert.True(x.LengthSquared <= double.MaxValue, "case " + i + ": an infinite point is taken");
+                double error = x.Distance(ExactRestrictedVoronoi.exact_btpi(a, b, c, t0, t1, t2));
+                Assert.True(error <= Math.Pow(2, -30) * x.Distance(a) + 4e-16, "case " + i + ": off by " + error / x.Distance(a) + " of the distance");
+            }
+            Assert.True(refused > 100, "refused " + refused);
+            Assert.True(kind == "no determinant" ? infinite > 100 : trusted > 1000, "trusted " + trusted + ", infinite " + infinite);
+        }
+
         static DMesh3 Build(double[][] v, int[][] t)
         {
             var m = new DMesh3();
