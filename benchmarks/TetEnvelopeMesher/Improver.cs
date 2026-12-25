@@ -364,14 +364,16 @@ namespace TetEnvelopeMesher
 
         void split_pass()
         {
-            var l = edges((p, q, len) => len > 4.0 / 3 * length_of(p, q), true);
+            // the outside only has to exist (it keeps the border from crossing itself): its own edges are not split and may be longer
+            var l = edges((p, q, len) => len > 4.0 / 3 * length_of(p, q) && has_inside(p, q), true);
             foreach (var (_, p, q) in l.OrderByDescending(e => e.len).ThenBy(e => e.p).ThenBy(e => e.q)) if (is_edge(p, q)) split(p, q);
         }
+        bool has_inside(int p, int q) { foreach (int t in M.VT[p].Span) if (M.Label[t] == 1 && M.Has(t, q)) return true; return false; }
         void collapse_pass()
         {
             for (int again = 0; again < 10; ++again) {
                 long n = Collapses;
-                foreach (var (_, p, q) in edges((p, q, len) => len < 0.8 * length_of(p, q), again == 0 && round < 3).OrderBy(e => e.len).ThenBy(e => e.p).ThenBy(e => e.q).ToList()) {
+                foreach (var (_, p, q) in edges((p, q, len) => len < 0.8 * length_of(p, q) || len < 0.8 * Length && !has_inside(p, q), again == 0 && round < 3).OrderBy(e => e.len).ThenBy(e => e.p).ThenBy(e => e.q).ToList()) {
                     if (M.VT[p].N == 0 || M.VT[q].N == 0 || !is_edge(p, q)) continue;
                     if (!collapse(p, q)) collapse(q, p);
                 }
@@ -432,7 +434,7 @@ namespace TetEnvelopeMesher
                     var cut = at_bad((v, x) => !bad.Contains(x) && out_of(v, x) > 1.01 * r); if (cut.Count == 0) break;
                     foreach (var (v, x) in cut) if (is_edge(v, x)) split_at(v, x, M.P[v] + (r / M.P[v].Distance(M.P[x])) * (M.P[x] - M.P[v]));
                 }
-                foreach (int v in bad) foreach (int t in M.VT[v].Span) if (M.Label[t] != 1) { M.Label[t] = 1; set_energy(t); touch(M.V[4 * t]); }
+                foreach (int v in bad) foreach (int t in M.VT[v].Span) if (M.Label[t] != 1) { M.Label[t] = 1; set_energy(t); for (int i = 0; i < 4; ++i) changed[M.V[4 * t + i]] = round; }
             }
             return total;
         }
@@ -449,8 +451,58 @@ namespace TetEnvelopeMesher
                 if (w < TargetEnergy) break;
                 if (w > 0.9 * last && bad > 0.9 * lastBad) refine();
                 last = w; lastBad = bad;
+                if (Rounds >= 20 && Rounds % 10 == 0) { int n = close_gaps(); if (n > 0) { Filled += n; int r = Repair(0.2 * Eps); Log($"    gaps narrower than the envelope closed: {n} tets, {r} places repaired"); } }
+            }
+            coarsen(); diagnose();
+        }
+        void diagnose()
+        {
+            int n = 0;
+            for (int t = 0; t < M.NT && n < 12; ++t) if (M.Alive(t) && M.Label[t] == 1 && energy[t] > 1.5 * TargetEnergy) {
+                n++; string l = $"      tet {t} E {energy[t]:G3} (";
+                for (int i = 0; i < 4; ++i) {
+                    int v = M.V[4 * t + i]; bool b = on_border(v); border_star(v, starU); int free = b ? free_directions(v, starU, out _, out _) : 3;
+                    double wi = 0, wo = 0; foreach (int s in M.VT[v].Span) if (M.Label[s] == 1) wi = Math.Max(wi, energy[s]); else wo = Math.Max(wo, energy[s]);
+                    l += $"{v} {(b ? "border" : "in")}{(b && !is_disc(starU) ? "!" : "")} free {free} size {size[v]:G2} in {wi:G3} out {wo:G3}; ";
+                }
+                l += ") edges/eps"; for (int i = 0; i < 4; ++i) for (int j = 0; j < i; ++j) l += $" {M.P[M.V[4 * t + i]].Distance(M.P[M.V[4 * t + j]]) / Eps:G3}";
+                Log(l);
             }
         }
+        // where the edges had to be small on the way, they may be long again as long as the energy stays below KeepBelow
+        void coarsen()
+        {
+            for (int v = 0; v < M.NV; ++v) size[v] = 1;
+            for (int k = 0; k < 3; ++k) { long n = Collapses; round += 2; for (int v = 0; v < M.NV; ++v) changed[v] = round; collapse_pass(); swap_pass(); round++; smooth_pass(); round++; if (Collapses - n < 0.02 * M.NV) break; }
+            Log($"    coarsened: {M.Count} tets, worst energy {worst(out int bad, out int inside):G4}, {inside} inside, {bad} above {TargetEnergy}");
+        }
+        /// <summary>
+        /// Bad tets that stay bad have all corners on the border: gaps and tunnels narrower than the envelope, mostly from parts that cross. The border cannot change its topology by
+        /// the other steps, so the outside tets close to them (all faces within Eps of the input, all corners within Eps of the bad tet) become inside. Counted in Filled.
+        /// </summary>
+        int close_gaps()
+        {
+            var flip = new SortedSet<int>(); var bad = new List<int>();
+            for (int t = 0; t < M.NT; ++t) if (M.Alive(t) && M.Label[t] == 1 && energy[t] >= TargetEnergy) { bool all = true; for (int i = 0; i < 4; ++i) all &= on_border(M.V[4 * t + i]); if (all) bad.Add(t); }
+            foreach (int t in bad) {
+                var seen = new HashSet<int>(); var todo = new Stack<int>(); Vector3d c = M.Centroid(t);
+                double reach = Eps; for (int i = 0; i < 4; ++i) { reach = Math.Max(reach, Eps + c.Distance(M.P[M.V[4 * t + i]])); todo.Push(M.V[4 * t + i]); seen.Add(M.V[4 * t + i]); }
+                if (reach > 3 * Eps) continue;
+                while (todo.Count > 0) {
+                    int v = todo.Pop();
+                    foreach (int s in M.VT[v].Span) {
+                        if (M.Label[s] == 1 || flip.Contains(s)) continue;
+                        int o = 4 * s; bool near = true; for (int i = 0; i < 4; ++i) near &= M.P[M.V[o + i]].Distance(c) <= reach;
+                        for (int f = 0; f < 4 && near; ++f) near = within(M.V[o + TetComplex.F[3 * f]], M.V[o + TetComplex.F[3 * f + 1]], M.V[o + TetComplex.F[3 * f + 2]]);
+                        if (!near) continue;
+                        flip.Add(s); for (int i = 0; i < 4; ++i) if (seen.Add(M.V[o + i])) todo.Push(M.V[o + i]);
+                    }
+                }
+            }
+            foreach (int s in flip) { M.Label[s] = 1; set_energy(s); for (int i = 0; i < 4; ++i) changed[M.V[4 * s + i]] = round; }
+            return flip.Count;
+        }
+        public int Filled { get; private set; }
         // smaller edges around the bad tets, larger ones again elsewhere
         void refine()
         {
