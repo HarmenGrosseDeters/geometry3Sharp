@@ -51,6 +51,9 @@ namespace g3
             if (DistanceSquared >= 0)
                 return DistanceSquared;
 
+            // (input that is not finite sets none of them: not those of an earlier query)
+            Triangle0Closest = Triangle1Closest = Triangle0BaryCoords = Triangle1BaryCoords = Vector3d.Zero;
+
             // Compare edges of triangle0 to the interior of triangle1.
             double sqrDist = Double.MaxValue, sqrDistTmp;
             // touching / intersecting triangles: a distance at the rounding of the coordinates, 16 eps (L + M) for edges L at
