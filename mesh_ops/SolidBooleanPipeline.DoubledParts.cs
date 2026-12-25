@@ -87,7 +87,7 @@ namespace gs
                 if (!cached) {
                     DoubledParts parts = DoubledParts.Find(given[i], DoubledMaxOpenShare);
                     if (parts != null)
-                        d = entryOf(i, parts, oneSide && parts.Any);
+                        d = DoubledEntry(i, parts, oneSide && parts.Any);
                     if (d != null && d.ReadOneSide)
                         copy = parts.OneSide(given[i]);
                     if (turn) {
@@ -195,7 +195,7 @@ namespace gs
             return fail(PipelineStatus.DoubledInput, doubledError(found), total);
         }
 
-        static SolidBooleanDoubledInput entryOf(int i, DoubledParts parts, bool oneSide)
+        internal static SolidBooleanDoubledInput DoubledEntry(int i, DoubledParts parts, bool oneSide)
         {
             return new SolidBooleanDoubledInput { Index = i, Parts = parts.Parts, OpenParts = parts.Open, NestedParts = parts.Nested, UnclearSides = parts.Unclear, Triangles = parts.Drop.Count, Volume = parts.Volume, ReadOneSide = oneSide };
         }
