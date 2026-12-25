@@ -660,7 +660,7 @@ namespace g3
             bool certifiedLeft,
             bool certifiedRight)
         {
-            var op = new ExactMeshBoolean(left, right, ExactMeshBoolean.Operations.Union) {
+            var op = new ExactMeshBoolean(left, right, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 AllowOpenMeshes = false,
                 Orientation = ExactMeshBoolean.OrientationModes.Refuse,
                 SafeRounding = forceSafeRounding || SafeRounding,

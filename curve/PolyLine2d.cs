@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -84,6 +84,12 @@ namespace g3
 		public virtual void AppendVertices(IEnumerable<Vector2d> v) 
 		{
 			vertices.AddRange(v);
+			Timestamp++;
+		}
+
+		internal void ClearVertices()
+		{
+			vertices.Clear();
 			Timestamp++;
 		}
 

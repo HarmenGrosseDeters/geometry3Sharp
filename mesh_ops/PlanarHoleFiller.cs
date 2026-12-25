@@ -12,15 +12,11 @@ namespace g3
     /// 
     /// PlanarComplex is used to sort the input 2D polyons. 
     /// 
-    /// MeshInsertUVPolyCurve is used to insert each 2D polygon into a generated planar mesh.
-    /// The resolution of the generated mesh is controlled by .FillTargetEdgeLen
+    /// Each planar solid is filled with the ConstrainedDelaunayMesh2 triangulation of its loops, whose points are kept.
+    /// The resolution of the fill is controlled by .FillTargetEdgeLen: it adds points of a grid with about that spacing.
     /// 
-    /// In theory this approach can handle more geometric degeneracies than Delaunay triangluation.
-    /// However, the current code requires that MeshInsertUVPolyCurve produce output boundary loops that
-    /// have a 1-1 correspondence with the input polygons. This is not always possible.
-    /// 
-    /// Currently these failure cases are not handled properly. In that case the loops will
-    /// not be stitched.
+    /// A loop that does not bound the fill edge for edge, eg because it crosses or touches itself, is counted in
+    /// .FailedInsertions and Fill() returns false.
     ///
     /// Usage: construct, AddFillLoop(s), SetPlane, Fill() (or construct from a MeshPlaneCut, which sets loops
     /// and plane). The loop vertices must lie in the plane (within about 1e-6 times the larger side of the loops' bounds in the plane, the merge tolerance), otherwise
@@ -58,7 +54,7 @@ namespace g3
          */
         /// <summary> true if some fill boundary vertices could not be merged with the hole loops </summary>
         public bool OutputHasCracks = false;
-        /// <summary> number of polygons that could not be inserted into the fill mesh </summary>
+        /// <summary> number of polygons that do not bound the fill edge for edge, eg because they cross themselves </summary>
         public int FailedInsertions = 0;
         /// <summary> number of polygons whose fill boundary could not be fully merged with the hole loop </summary>
         public int FailedMerges = 0;
@@ -192,8 +188,6 @@ namespace g3
 
                 // [TODO] could do scale/translate here, per-polygon would be more precise
 
-                // generate planar mesh that we will insert polygons into
-                MeshGenerator meshgen;
                 float planeW = 1.5f;
                 int nDivisions = 0;
                 if ( FillTargetEdgeLen < double.MaxValue && FillTargetEdgeLen > 0) {
@@ -201,53 +195,19 @@ namespace g3
                     nDivisions = (n <= 1) ? 0 : n;
                 }
 
-                if (nDivisions == 0) {
-                    meshgen = new TrivialRectGenerator() {
-                        IndicesMap = new Index2i(1, 2), Width = planeW, Height = planeW,
-                    };
-                } else {
-                    meshgen = new GriddedRectGenerator() {
-                        IndicesMap = new Index2i(1, 2), Width = planeW, Height = planeW,
-                        EdgeVertices = nDivisions
-                    };
-                }
-                DMesh3 FillMesh = meshgen.Generate().MakeDMesh();
-                FillMesh.ReverseOrientation();   // why?!?
-
                 // convenient list
                 List<Polygon2d> polys = new List<Polygon2d>() { gpoly.Outer };
                 polys.AddRange(gpoly.Holes);
 
-                // for each poly, we track the set of vertices inserted into mesh
-                int[][] polyVertices = new int[polys.Count][];
-
-                // insert each poly
-                for ( int pi = 0; pi < polys.Count; ++pi ) { 
-                    MeshInsertUVPolyCurve insert = new MeshInsertUVPolyCurve(FillMesh, polys[pi]);
-                    ValidationStatus status = insert.Validate(MathUtil.ZeroTolerancef);
-                    bool failed = true;
-                    if (status == ValidationStatus.Ok) {
-                        if (insert.Apply()) {
-                            insert.Simplify();
-                            polyVertices[pi] = insert.CurveVertices;
-                            failed = (insert.Loops.Count != 1) ||
-                                     (insert.Loops[0].VertexCount != polys[pi].VertexCount);
-                        }
-                    }
-                    if (failed)
+                // triangulate the region; for each poly we track its vertices in the fill mesh
+                int[][] polyVertices;
+                bool[] cut;
+                DMesh3 FillMesh = PlanarFillMesher.Mesh(polys, gpoly.Contains, planeW, nDivisions,
+                    out polyVertices, out cut);
+                for ( int pi = 0; pi < polys.Count; ++pi ) {
+                    if (cut[pi] == false)
                         failed_inserts.Add(new Index2i(fi, pi));
                 }
-
-                // remove any triangles not contained in gpoly
-                // [TODO] degenerate triangle handling? may be 'on' edge of gpoly...
-                List<int> removeT = new List<int>();
-                foreach (int tid in FillMesh.TriangleIndices()) {
-                    Vector3d v = FillMesh.GetTriCentroid(tid);
-                    if ( gpoly.Contains(v.xy) == false)
-                        removeT.Add(tid);
-                }
-                foreach (int tid in removeT)
-                    FillMesh.RemoveTriangle(tid, true, false);
 
                 //Util.WriteDebugMesh(FillMesh, "c:\\scratch\\CLIPPED_MESH.obj");
 
