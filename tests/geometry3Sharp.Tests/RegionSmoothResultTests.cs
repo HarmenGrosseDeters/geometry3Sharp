@@ -150,6 +150,58 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AutoHoleFill_PassesItOn()
+        {
+            DMesh3 m = Plate(16);
+            foreach (int t in Middle(m, 6, 10)) m.RemoveTriangle(t, true, false);
+            Vector3d good = m.GetVertex(8 * 17 + 4);
+            m.SetVertex(8 * 17 + 4, new Vector3d(4, 8, double.NaN));       // two rings outside of the hole
+            EdgeLoop hole(DMesh3 mesh) { return new MeshBoundaryLoops(mesh).Loops.OrderBy(l => l.VertexCount).First(); }
+            DMesh3 bad = new DMesh3(m), sound = new DMesh3(m), minimal = new DMesh3(m);
+            var fill = new AutoHoleFill(bad, hole(bad)) { TargetEdgeLength = 1, SkipMinimal = true, LiepaMaxLoopVertices = 3 };
+            Assert.True(fill.Apply() && fill.UsedFill == "smoothed" && fill.SmoothingFailed, $"{fill.UsedFill} {fill.SmoothingFailed}");
+            // the same object: another filler, and a smoothed fill that works
+            fill.Mesh = minimal; fill.FillLoop = hole(minimal); fill.SkipMinimal = false;
+            Assert.True(fill.Apply() && fill.UsedFill == "minimal" && fill.SmoothingFailed == false, $"{fill.UsedFill} {fill.SmoothingFailed}");
+            sound.SetVertex(8 * 17 + 4, good);
+            fill.Mesh = sound; fill.FillLoop = hole(sound); fill.SkipMinimal = true;
+            Assert.True(fill.Apply() && fill.UsedFill == "smoothed" && fill.SmoothingFailed == false, $"{fill.UsedFill} {fill.SmoothingFailed}");
+        }
+
+        [Fact]
+        public void AutoRepair_CountsTheFillsWithoutSmoothing()
+        {
+            // a sphere with two holes
+            DMesh3 punched()
+            {
+                DMesh3 s = new Sphere3Generator_NormalizedCube() { EdgeVertices = 12, Radius = 10 }.Generate().MakeDMesh();
+                foreach (int t in s.TriangleIndices().Where(t => Math.Abs(s.GetTriCentroid(t).z) > 9.2).ToArray()) s.RemoveTriangle(t, true, false);
+                return s;
+            }
+            var repair = new MeshAutoRepair(punched()) { HoleFillMode = MeshAutoRepair.HoleFillModes.Smoothed };
+            // spoil one vertex near the hole while it is filled; put back after the step
+            Vector3d good = Vector3d.Zero; int near = -1, times = 0; bool filling = false;
+            repair.StageHook = () => {
+                EdgeLoop loop = new MeshBoundaryLoops(repair.Mesh).Loops.FirstOrDefault(l => l.VertexCount > 4);
+                if (loop == null || near >= 0 || filling == false) return;
+                near = repair.Mesh.VtxVerticesItr(loop.Vertices[0]).First(v => repair.Mesh.IsBoundaryVertex(v) == false);
+                good = repair.Mesh.GetVertex(near); ++times;
+                repair.Mesh.SetVertex(near, new Vector3d(good.x, good.y, double.NaN));
+            };
+            repair.OnStage = (name, mesh) => {
+                filling = name == "fill_trivial_holes";       // (the smoothed fills come next)
+                if (near >= 0 && times == 1 && mesh.IsVertex(near)) { mesh.SetVertex(near, good); ++times; }
+            };
+            Assert.True(repair.Apply() && times == 2 && repair.Errors.Count == 0);
+            Assert.True(repair.Mesh.IsClosed() && repair.Mesh.Vertices().All(p => p.IsFinite));
+            Assert.Equal(1, repair.UnsmoothedFillCount);
+            // the same object again
+            repair.StageHook = null; repair.OnStage = null; repair.Mesh = punched();
+            Assert.True(repair.Apply() && repair.Mesh.IsClosed());
+            Assert.Equal(0, repair.UnsmoothedFillCount);
+        }
+
+        [Fact]
         public void PowerOfTwoScales_GiveTheSameResultBitForBit_AllSimilaritiesTheSameShape()
         {
             DMesh3 plain = Plate(12);

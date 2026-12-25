@@ -260,6 +260,12 @@ namespace gs
         /// </summary>
         public IReadOnlyList<Exception> Errors { get { return errors; } }
 
+        /// <summary>
+        /// number of hole fills of the last Apply() that went without their smoothing (<see cref="HoleFillModes.Smoothed"/>), because the solve failed
+        /// (see <see cref="SmoothedHoleFill.SmoothingFailed"/>), also those that a later step changed or removed. 0 as a rule. Apply() does not fail for them
+        /// </summary>
+        public int UnsmoothedFillCount { get; private set; }
+
         /// <summary> (tests) runs inside each step whose exception is collected </summary>
         internal Action StageHook;
 
@@ -278,6 +284,7 @@ namespace gs
             int givenTriangles = Mesh.TriangleCount;
 			bool do_checks = false;
 			errors.Clear();
+            UnsmoothedFillCount = 0;
 
 			if ( do_checks ) Mesh.CheckValidity();
 
@@ -763,7 +770,9 @@ namespace gs
                 fill.TargetEdgeLength = len / NV;
                 fill.ConstrainToHoleInterior = true;
                 StageHook?.Invoke();
-                return fill.Apply();
+                bool ok = fill.Apply();
+                if (fill.SmoothingFailed) ++UnsmoothedFillCount;
+                return ok;
             } catch (Exception e) {
                 errors.Add(e);
                 return false;
