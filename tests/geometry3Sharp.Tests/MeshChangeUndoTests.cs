@@ -169,6 +169,48 @@ namespace geometry3Sharp.Tests
             Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AddTriangles_Revert_AnAddedVertexThatIsAlreadyGone(bool withALaterTriangle)
+        {
+            DMesh3 m = Triangle();
+            int d = m.AppendVertex(new Vector3d(1, 1, 0)), e = m.AppendVertex(new Vector3d(2, 1, 0));
+            var change = new AddTrianglesMeshChange();
+            change.InitializeFromExisting(m, new[] { 0, 1, 2, d, e }, new[] { 0 });
+            if (withALaterTriangle)
+                m.RemoveTriangle(m.AppendTriangle(1, 0, d));        // (removes d, too)
+            else
+                m.RemoveVertex(d);
+            Assert.False(m.IsVertex(d));
+            bool reported = false;
+            change.OnRevertF = (v, t) => reported = true;
+            change.Revert(m);
+            Assert.True(reported);
+            Assert.Equal((0, 0), (m.VertexCount, m.TriangleCount));
+        }
+
+        // new vertices get the ids they got when the triangles were removed one by one with their vertices
+        [Fact]
+        public void AddTriangles_Revert_FreesTheIdsInTheOrderOfTheTriangles()
+        {
+            var rand = new Random(3898);
+            for (int k = 0; k < 60; ++k) {
+                DMesh3 a = Grid(4);
+                int[] added = Enumerable.Range(0, a.MaxTriangleID).Where(_ => rand.Next(3) > 0).OrderBy(_ => rand.Next()).ToArray();
+                int[] vertices = a.VertexIndices().Where(v => a.VtxTrianglesItr(v).All(t => added.Contains(t))).OrderBy(_ => rand.Next()).ToArray();
+                var b = new DMesh3(a);
+                var change = new AddTrianglesMeshChange();
+                change.InitializeFromExisting(a, vertices, added);
+                change.Revert(a);
+                foreach (int t in added)
+                    Assert.Equal(MeshResult.Ok, b.RemoveTriangle(t, true));
+                Assert.Equal(Contents(b), Contents(a));
+                for (int i = 0; i <= vertices.Length; ++i)
+                    Assert.Equal(b.AppendVertex(Vector3d.Zero), a.AppendVertex(Vector3d.Zero));
+            }
+        }
+
         [Fact]
         public void RemoveTriangles_RandomSets_WithRepeatedIds_RestoreBothStates()
         {

@@ -477,29 +477,37 @@ namespace g3
         /// </summary>
         public void Revert(DMesh3 mesh)
         {
+            HashSet<int> added = new HashSet<int>(AddedV);
             int N = AddedT.size;
             for (int i = 0; i < N; ++i) {
                 int tid = AddedT[i];
+                Index3i tv = mesh.IsTriangle(tid) ? mesh.GetTriangle(tid) : Index3i.Max;
                 MeshResult result = mesh.RemoveTriangle(tid, false, false);
                 if (result != MeshResult.Ok)
                     throw new Exception("AddTrianglesMeshChange.Revert: error in RemoveTriangle(" + tid.ToString() + "): " + result.ToString());
+                // (each vertex right after its last triangle: the order in which the ids are freed is the order in which the mesh uses them again)
+                for (int j = 0; j < 3; ++j) {
+                    if (added.Contains(tv[j]))
+                        remove_unused_vertex(mesh, tv[j]);
+                }
             }
-
-            int NV = AddedV.size;
-            for (int i = 0; i < NV; ++i) {
-                int vid = AddedV[i];
-                if (mesh.IsVertex(vid) && mesh.VerticesRefCounts.refCount(vid) > 1)
-                    continue;
-                MeshResult result = mesh.RemoveVertex(vid, false, false);
-                if (result != MeshResult.Ok)
-                    throw new Exception("AddTrianglesMeshChange.Revert: error in RemoveVertex(" + vid.ToString() + "): " + result.ToString());
-            }
+            foreach (int vid in AddedV)
+                remove_unused_vertex(mesh, vid);
 
             if ( OnRevertF != null )
                 OnRevertF(AddedV, AddedT);
         }
 
 
+        // (a vertex that is already gone, eg with a later triangle that was removed again, stays gone)
+        static void remove_unused_vertex(DMesh3 mesh, int vid)
+        {
+            if (mesh.IsVertex(vid) == false || mesh.VerticesRefCounts.refCount(vid) > 1)
+                return;
+            MeshResult result = mesh.RemoveVertex(vid, false, false);
+            if (result != MeshResult.Ok)
+                throw new Exception("AddTrianglesMeshChange.Revert: error in RemoveVertex(" + vid.ToString() + "): " + result.ToString());
+        }
 
 
         void append_vertex(DMesh3 mesh, int vid)

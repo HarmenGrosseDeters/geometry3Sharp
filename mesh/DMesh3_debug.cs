@@ -178,6 +178,12 @@ namespace g3
 			if ( triangle_groups != null )
 				CheckOrFailF(triangle_groups.size == triangles.size/3);
 
+            // the buffers must hold every id
+            CheckOrFailF(vertices.size >= 3 * MaxVertexID);
+            CheckOrFailF(triangles.size >= 3 * MaxTriangleID && triangle_edges.size >= 3 * MaxTriangleID && edges.size >= 4 * MaxEdgeID);
+            if (is_ok == false)
+                return false;
+
             // every id in the buffers must exist (first: the checks below index the buffers with these ids)
             foreach (int tID in TriangleIndices()) {
                 Index3i tv = GetTriangle(tID), te = GetTriEdges(tID);

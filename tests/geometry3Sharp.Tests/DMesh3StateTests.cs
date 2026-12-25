@@ -435,6 +435,32 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Fact]
+        public void CheckValidity_ReturnOnly_ReportsBuffersThatAreTooShort()
+        {
+            var shorten = new Action<DMesh3, int>[] {
+                (m, n) => m.VerticesBuffer.resize(m.VerticesBuffer.Length - 3 * n), (m, n) => m.TrianglesBuffer.resize(m.TrianglesBuffer.Length - 3 * n),
+                (m, n) => m.EdgesBuffer.resize(m.EdgesBuffer.Length - 4 * n), (m, n) => TriangleEdges(m).resize(TriangleEdges(m).Length - 3 * n) };
+            var counts = new Func<DMesh3, int>[] { m => m.MaxVertexID, m => m.MaxTriangleID, m => m.MaxEdgeID, m => m.MaxTriangleID };
+            for (int i = 0; i < shorten.Length; ++i) {
+                foreach (int size in new[] { 3, 60 }) {     // (60: more than one block)
+                    foreach (bool all in new[] { false, true }) {
+                        var m = new DMesh3(false);
+                        for (int k = 0; k < size * size; ++k)
+                            m.AppendVertex(new Vector3d(k % size, k / size, 0));
+                        for (int k = 0; k < size * (size - 1); ++k) {
+                            if (k % size == size - 1) continue;
+                            m.AppendTriangle(k, k + 1, k + size);
+                            m.AppendTriangle(k + 1, k + size + 1, k + size);
+                        }
+                        Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+                        shorten[i](m, all ? counts[i](m) : 1);
+                        Assert.False(m.CheckValidity(true, FailMode.ReturnOnly), i + " " + size + " " + all);
+                    }
+                }
+            }
+        }
+
         static DVector<int> TriangleEdges(DMesh3 m)
         {
             return (DVector<int>)typeof(DMesh3).GetField("triangle_edges", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(m);
