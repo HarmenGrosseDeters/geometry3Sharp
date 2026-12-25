@@ -9,7 +9,7 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     // (#2040) the exact boolean of the mitered offset classifies with the patch-level cell graph from 2 meshes and 64 patches (ExactMeshBoolean.CellGraphMinMeshes, which is 3 by
-    // default only so that binary booleans stay untouched, docs/design/EXACT_MESH_PARTITION.md 2.2). The cell graph's patch winding numbers are the per-patch rays' bit for bit,
+    // default only so that binary booleans stay untouched, docs/internal/design/EXACT_MESH_PARTITION.md 2.2). The cell graph's patch winding numbers are the per-patch rays' bit for bit,
     // so the result must be the same either way: the switches below force it off (CellGraphMinMeshes = int.MaxValue) or on (MinPatches = 1)
     public class MeshMiteredOffsetCellGraphTests
     {

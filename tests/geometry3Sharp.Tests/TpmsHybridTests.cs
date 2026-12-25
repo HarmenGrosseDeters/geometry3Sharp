@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The two-type hybrid of TpmsLattice (docs/design/TPMS_LATTICE.md section 9): h = w (g_A - c_A) + (1 - w) (g_B - c_B) with the sigmoid
+    /// The two-type hybrid of TpmsLattice (docs/internal/design/TPMS_LATTICE.md section 9): h = w (g_A - c_A) + (1 - w) (g_B - c_B) with the sigmoid
     /// weight of a single plane. The field here is an independent copy; the library is only asked for its levels (tables) and reports.
     /// </summary>
     public class TpmsHybridTests
