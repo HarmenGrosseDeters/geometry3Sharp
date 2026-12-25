@@ -264,6 +264,14 @@ public sealed class Stage1Tests
 
             int rcFail = PrintSplit.Cli.Program.Main(["split", flatPath, "--out", flatOut]);
             Assert.Equal(1, rcFail);
+
+            // Also verify the README Example 1 offline sample + split workflow.
+            string samplePath = Path.Combine(tmpDir, "l-bracket.stl");
+            string sampleOut = Path.Combine(tmpDir, "out_lbracket");
+            Assert.Equal(0, PrintSplit.Cli.Program.Main(["sample", "l-bracket", samplePath]));
+            Assert.Equal(0, PrintSplit.Cli.Program.Main(["split", samplePath, "--out", sampleOut, "--format", "3mf"]));
+            Assert.True(File.Exists(Path.Combine(sampleOut, "plate_01.3mf")));
+            Assert.True(File.Exists(Path.Combine(sampleOut, "plate_02.3mf")));
         }
         finally
         {

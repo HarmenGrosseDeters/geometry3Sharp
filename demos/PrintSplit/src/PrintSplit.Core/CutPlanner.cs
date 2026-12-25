@@ -122,7 +122,7 @@ public static class CutPlanner
             int cutId = nextCutId++;
             if (cutAttempt.ConformedCutVertices > 0)
             {
-                warnings.Add($"Cut {cutId}: SolidPlaneCut produced {cutAttempt.ConformedCutVertices} non-identical cut-face vertex/vertices between Kept and Removed (oblique rounding drift); snapped Removed cut vertices onto Kept so ExactMeshBoolean.Union rejoins cleanly.");
+                warnings.Add($"Cut {cutId}: SolidPlaneCut produced {cutAttempt.ConformedCutVertices} off-plane or non-identical cut-face vertex/vertices between Kept and Removed; clamped/snapped cut vertices so ExactMeshBoolean.Union rejoins cleanly.");
             }
             Vector3d origin = cutAttempt.Origin;
             Vector3d normal = cutAttempt.Normal;
@@ -327,23 +327,24 @@ public static class CutPlanner
                 continue;
             }
 
-            // Explicit workaround for SolidPlaneCut non-conformal oblique cuts:
-            // SolidPlaneCut computes Kept (+n) and Removed (-n) separately, which can leave cut-face vertices
-            // ~1-2 ULP apart on oblique planes so ExactMeshBoolean.Union(Kept, Removed) fails to cancel the internal seam.
-            DMesh3 conformedRemoved = TryConformCutFaceVertices(cut.Kept, cut.Removed, cand.Origin, cand.Normal, out int snappedVerts);
+            // Explicit workaround for SolidPlaneCut non-conformal / non-planar cuts:
+            // SolidPlaneCut computes Kept (+n) and Removed (-n) separately via MeshPlaneCut, which can leave cut-face vertices
+            // ~1-2 ULP apart between halves or ~1 ULP off even an axis-aligned cut plane, breaking ExactMeshBoolean.Union.
+            (DMesh3 conformedKept, DMesh3 conformedRemoved, int snappedVerts) =
+                TryConformCutFaceVertices(cut.Kept, cut.Removed, cand.Origin, cand.Normal);
 
             // Check that no disconnected physical solid in either half is a thin sliver.
             double minExtent = Math.Min(
-                MinPhysicalExtentAlong(cut.Kept, cand.Normal),
+                MinPhysicalExtentAlong(conformedKept, cand.Normal),
                 MinPhysicalExtentAlong(conformedRemoved, cand.Normal));
             double minVolShare = Math.Min(
-                MinPhysicalVolumeShare(cut.Kept, parentVolume),
+                MinPhysicalVolumeShare(conformedKept, parentVolume),
                 MinPhysicalVolumeShare(conformedRemoved, parentVolume));
 
             double sliverFloor = Math.Min(Math.Max(2.0 * options.MinWall, options.AddPins ? options.PinLength + options.Clearance : 2.0 * options.MinWall), 0.15 * cand.MinHalfExtent);
             var exec = new CutExecution(
                 true, "", null, cand.Origin, cand.Normal,
-                cut.Kept, conformedRemoved, cut.IsExact, cand.CrossSectionArea, swCut.Elapsed.TotalMilliseconds, snappedVerts);
+                conformedKept, conformedRemoved, cut.IsExact, cand.CrossSectionArea, swCut.Elapsed.TotalMilliseconds, snappedVerts);
 
             if (minExtent >= sliverFloor && minVolShare >= 1e-4)
                 return exec;
@@ -524,15 +525,31 @@ public static class CutPlanner
 
     /// <summary>
     /// Splits a closed solid mesh into physically separate solids, keeping any negative-volume enclosed cavity shells
-    /// attached to their enclosing positive-volume shell.
+    /// attached to their enclosing positive-volume shell without dropping small valid components.
     /// </summary>
     public static List<DMesh3> SplitPhysicalSolids(DMesh3 mesh)
     {
-        double diag = mesh.GetBounds().DiagonalLength;
-        List<(double volume, int[] tris)> signed = FixturePlacement.SignedComponents(mesh, diag);
-        var positives = signed.Where(c => c.volume > 0).OrderByDescending(c => c.volume).ToList();
-        var negatives = signed.Where(c => c.volume < 0).ToList();
+        var cc = new MeshConnectedComponents(mesh);
+        cc.FindConnectedT();
+        if (cc.Count <= 1)
+            return [new DMesh3(mesh, bCompact: true)];
 
+        var positives = new List<(double volume, int[] tris)>();
+        var negatives = new List<(double volume, int[] tris)>();
+        foreach (MeshConnectedComponents.Component comp in cc)
+        {
+            Vector3d o = mesh.GetTriVertex(comp.Indices[0], 0);
+            double v6 = 0;
+            foreach (int tid in comp.Indices)
+                v6 += (mesh.GetTriVertex(tid, 0) - o).Dot(Vector3d.Cross(mesh.GetTriVertex(tid, 1) - o, mesh.GetTriVertex(tid, 2) - o));
+            double vol = v6 / 6.0;
+            if (vol >= 0)
+                positives.Add((vol, comp.Indices));
+            else
+                negatives.Add((vol, comp.Indices));
+        }
+
+        positives.Sort((a, b) => b.volume.CompareTo(a.volume));
         if (positives.Count <= 1)
             return [new DMesh3(mesh, bCompact: true)];
 
@@ -619,59 +636,107 @@ public static class CutPlanner
         return double.IsFinite(minShare) ? minShare : 0;
     }
 
-    private static DMesh3 TryConformCutFaceVertices(
-        DMesh3 kept, DMesh3 removed, Vector3d planeOrigin, Vector3d planeNormal, out int snappedCount)
+    private static (DMesh3 Kept, DMesh3 Removed, int SnappedCount) TryConformCutFaceVertices(
+        DMesh3 kept, DMesh3 removed, Vector3d planeOrigin, Vector3d planeNormal)
     {
-        snappedCount = 0;
         double diag = Math.Max(1e-6, Math.Max(kept.GetBounds().DiagonalLength, removed.GetBounds().DiagonalLength));
         double planeTol = 1e-6 * diag;
         double snapTol = 1e-10 * diag;
         double snapTolSq = snapTol * snapTol;
 
-        var keptCutVerts = new List<Vector3d>();
-        foreach (int vid in kept.VertexIndices())
+        // 1. For axis-aligned cut planes, clamp 1-ULP off-plane jitter on BOTH Kept and Removed to exact planeCoord,
+        //    so recursive child cuts on Kept and Removed stay strictly coplanar and cancel cleanly in ExactMeshBoolean.Union.
+        int axisIdx = -1;
+        double planeCoord = 0;
+        if (Math.Abs(Math.Abs(planeNormal.x) - 1.0) <= 1e-12 && Math.Abs(planeNormal.y) <= 1e-12 && Math.Abs(planeNormal.z) <= 1e-12)
+        { axisIdx = 0; planeCoord = planeOrigin.x; }
+        else if (Math.Abs(Math.Abs(planeNormal.y) - 1.0) <= 1e-12 && Math.Abs(planeNormal.x) <= 1e-12 && Math.Abs(planeNormal.z) <= 1e-12)
+        { axisIdx = 1; planeCoord = planeOrigin.y; }
+        else if (Math.Abs(Math.Abs(planeNormal.z) - 1.0) <= 1e-12 && Math.Abs(planeNormal.x) <= 1e-12 && Math.Abs(planeNormal.y) <= 1e-12)
+        { axisIdx = 2; planeCoord = planeOrigin.z; }
+
+        DMesh3 outKept = kept;
+        DMesh3 outRemoved = removed;
+        int totalSnapped = 0;
+
+        if (axisIdx >= 0)
         {
-            Vector3d v = kept.GetVertex(vid);
+            var clampedK = ClampAxisCutPlane(kept, axisIdx, planeCoord, snapTol, out int ck);
+            var clampedR = ClampAxisCutPlane(removed, axisIdx, planeCoord, snapTol, out int cr);
+            if (ck > 0 && MeshCleanlinessOracle.Check(clampedK, checkSelfIntersections: true).Clean)
+            {
+                outKept = clampedK;
+                totalSnapped += ck;
+            }
+            if (cr > 0 && MeshCleanlinessOracle.Check(clampedR, checkSelfIntersections: true).Clean)
+            {
+                outRemoved = clampedR;
+                totalSnapped += cr;
+            }
+        }
+
+        // 2. Snap any cut-face vertices on Removed that still differ by (0, snapTol] from Kept's cut-face vertices.
+        var keptCutVerts = new List<Vector3d>();
+        foreach (int vid in outKept.VertexIndices())
+        {
+            Vector3d v = outKept.GetVertex(vid);
             if (Math.Abs((v - planeOrigin).Dot(planeNormal)) <= planeTol)
                 keptCutVerts.Add(v);
         }
-        if (keptCutVerts.Count == 0)
-            return removed;
+        if (keptCutVerts.Count > 0)
+        {
+            var copy = new DMesh3(outRemoved, bCompact: true);
+            int snapped = 0;
+            foreach (int vid in copy.VertexIndices())
+            {
+                Vector3d v = copy.GetVertex(vid);
+                if (Math.Abs((v - planeOrigin).Dot(planeNormal)) > planeTol)
+                    continue;
+                double bestD2 = double.PositiveInfinity;
+                Vector3d bestV = v;
+                for (int i = 0; i < keptCutVerts.Count; i++)
+                {
+                    double d2 = v.DistanceSquared(keptCutVerts[i]);
+                    if (d2 < bestD2)
+                    {
+                        bestD2 = d2;
+                        bestV = keptCutVerts[i];
+                    }
+                }
+                if (bestD2 > 0 && bestD2 <= snapTolSq)
+                {
+                    copy.SetVertex(vid, bestV);
+                    snapped++;
+                }
+            }
+            if (snapped > 0 && MeshCleanlinessOracle.Check(copy, checkSelfIntersections: true).Clean)
+            {
+                outRemoved = copy;
+                totalSnapped += snapped;
+            }
+        }
 
-        var copy = new DMesh3(removed, bCompact: true);
-        int snapped = 0;
+        return (outKept, outRemoved, totalSnapped);
+    }
+
+    private static DMesh3 ClampAxisCutPlane(DMesh3 mesh, int axisIdx, double planeCoord, double snapTol, out int clampedCount)
+    {
+        clampedCount = 0;
+        var copy = new DMesh3(mesh, bCompact: true);
         foreach (int vid in copy.VertexIndices())
         {
             Vector3d v = copy.GetVertex(vid);
-            if (Math.Abs((v - planeOrigin).Dot(planeNormal)) > planeTol)
-                continue;
-            double bestD2 = double.PositiveInfinity;
-            Vector3d bestV = v;
-            for (int i = 0; i < keptCutVerts.Count; i++)
+            double c = axisIdx == 0 ? v.x : (axisIdx == 1 ? v.y : v.z);
+            double diff = Math.Abs(c - planeCoord);
+            if (diff > 0 && diff <= snapTol)
             {
-                double d2 = v.DistanceSquared(keptCutVerts[i]);
-                if (d2 < bestD2)
-                {
-                    bestD2 = d2;
-                    bestV = keptCutVerts[i];
-                }
-            }
-            if (bestD2 > 0 && bestD2 <= snapTolSq)
-            {
-                copy.SetVertex(vid, bestV);
-                snapped++;
+                if (axisIdx == 0) v.x = planeCoord;
+                else if (axisIdx == 1) v.y = planeCoord;
+                else v.z = planeCoord;
+                copy.SetVertex(vid, v);
+                clampedCount++;
             }
         }
-
-        if (snapped == 0)
-            return removed;
-
-        // Only keep the conformed copy if it remains strictly clean.
-        if (MeshCleanlinessOracle.Check(copy, checkSelfIntersections: true).Clean)
-        {
-            snappedCount = snapped;
-            return copy;
-        }
-        return removed;
+        return copy;
     }
 }

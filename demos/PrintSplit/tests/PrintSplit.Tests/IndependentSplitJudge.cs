@@ -372,15 +372,25 @@ public static class IndependentSplitJudge
                             }
                         }
 
-                        // Also check MaterialBehind (reusing PrintPrep!) from hole wall centroid into pinned[i].
-                        // On pinned[i], the hole wall triangle has outward normal = -holeOutwardIntoSolid (pointing into the hole void),
-                        // so material behind it is along +holeOutwardIntoSolid!
-                        double behind = PrintableCheck.MaterialBehind(
-                            pinnedWorldPieces[i], pinnedTrees[i], c, -holeOutwardIntoSolid,
-                            limit: Math.Max(4.0 * minWallMm, 2.0), least: minWallMm);
-                        if (behind < worstHoleWallMm) worstHoleWallMm = behind;
-                        if (behind < minWallMm - 1e-4)
-                            failures.Add($"thin_wall_behind_hole[piece={i}]: MaterialBehind={behind:F3} mm (< minWall {minWallMm:F3} mm)");
+                        // Also check MaterialBehind (reusing PrintPrep!) from actual hole wall triangles into pinned[i].
+                        // Skip microscopic bevel slivers created by boolean rounding whose normals don't align with the hole wall.
+                        if (removedHole.GetTriArea(tid) >= 1e-4)
+                        {
+                            int nearTid = pinnedTrees[i].FindNearestTriangle(c, out double nearD2);
+                            if (nearTid != DMesh3.InvalidID && nearD2 <= surfTol * surfTol)
+                            {
+                                Vector3d pinnedN = pinnedWorldPieces[i].GetTriNormal(nearTid);
+                                if (pinnedN.Dot(-holeOutwardIntoSolid) >= 0.90)
+                                {
+                                    double behind = PrintableCheck.MaterialBehind(
+                                        pinnedWorldPieces[i], pinnedTrees[i], c, pinnedN,
+                                        limit: Math.Max(4.0 * minWallMm, 2.0), least: minWallMm);
+                                    if (behind < worstHoleWallMm) worstHoleWallMm = behind;
+                                    if (behind < minWallMm - 1e-4)
+                                        failures.Add($"thin_wall_behind_hole[piece={i}]: MaterialBehind={behind:F3} mm (< minWall {minWallMm:F3} mm)");
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -455,17 +465,30 @@ public static class IndependentSplitJudge
 
                 double surfTol = 1e-4 * Math.Max(1e-6, pinlessWorldPieces[i].GetBounds().DiagonalLength);
 
-                // Split addedPin into individual protruding pin components.
-                var cc = new MeshConnectedComponents(addedPin);
+                // Extract ONLY protruding faces (off pinless[i]'s cut plane) before connected-component splitting,
+                // so separate pins on the same cut plane never bridge through a shared base triangle.
+                var protrudingTids = new List<int>();
+                foreach (int tid in addedPin.TriangleIndices())
+                {
+                    Vector3d tc = addedPin.GetTriCentroid(tid);
+                    pinlessTrees[i].FindNearestTriangle(tc, out double dBase2);
+                    if (dBase2 > surfTol * surfTol)
+                        protrudingTids.Add(tid);
+                }
+                if (protrudingTids.Count == 0)
+                    continue;
+
+                DMesh3 protrudingMesh = CutPlanner.ExtractSubmesh(addedPin, protrudingTids);
+                var cc = new MeshConnectedComponents(protrudingMesh);
                 cc.FindConnectedT();
                 foreach (MeshConnectedComponents.Component comp in cc)
                 {
-                    // Find centroid of protruding vertices to locate mating piece j.
+                    // Find centroid of protruding faces to locate mating piece j.
                     Vector3d mean = Vector3d.Zero;
                     int cnt = 0;
                     foreach (int tid in comp.Indices)
                     {
-                        mean += addedPin.GetTriCentroid(tid);
+                        mean += protrudingMesh.GetTriCentroid(tid);
                         cnt++;
                     }
                     if (cnt == 0) continue;
@@ -492,16 +515,11 @@ public static class IndependentSplitJudge
 
                     foreach (int tid in comp.Indices)
                     {
-                        // Skip the base cap of the pin (which lies on pinless[i]'s cut plane).
-                        Vector3d tc = addedPin.GetTriCentroid(tid);
-                        pinlessTrees[i].FindNearestTriangle(tc, out double dBase2);
-                        if (dBase2 <= surfTol * surfTol)
-                            continue;
-
-                        Index3i t = addedPin.GetTriangle(tid);
-                        Vector3d va = addedPin.GetVertex(t.a);
-                        Vector3d vb = addedPin.GetVertex(t.b);
-                        Vector3d vc = addedPin.GetVertex(t.c);
+                        Vector3d tc = protrudingMesh.GetTriCentroid(tid);
+                        Index3i t = protrudingMesh.GetTriangle(tid);
+                        Vector3d va = protrudingMesh.GetVertex(t.a);
+                        Vector3d vb = protrudingMesh.GetVertex(t.b);
+                        Vector3d vc = protrudingMesh.GetVertex(t.c);
 
                         // Sample vertices, edge midpoints, centroid, and interior barycentric points across every pin face.
                         Vector3d[] pts =

@@ -17,6 +17,8 @@ public static class Program
         string cmd = args[0];
         if (cmd.Equals("split", StringComparison.OrdinalIgnoreCase))
             return RunSplitCommand(args[1..]);
+        if (cmd.Equals("sample", StringComparison.OrdinalIgnoreCase))
+            return RunSampleCommand(args[1..]);
 
         // Allow passing the input file directly without the "split" subcommand.
         if (!cmd.StartsWith('-'))
@@ -173,12 +175,78 @@ public static class Program
         return v;
     }
 
+    private static int RunSampleCommand(string[] args)
+    {
+        if (args.Length < 2)
+        {
+            Console.Error.WriteLine("Usage: PrintSplit.Cli sample <l-bracket|hollow-box|slab> <output.stl>");
+            return 2;
+        }
+
+        string kind = args[0].ToLowerInvariant();
+        string outPath = args[1];
+        DMesh3? mesh = kind switch
+        {
+            "l-bracket" => BuildLBracket(260, 220, thicknessZ: 70, legWidth: 60),
+            "hollow-box" => BuildHollowBox(280, 120, 90, 14),
+            "slab" => BuildBox(320, 260, 60),
+            _ => null
+        };
+
+        if (mesh == null)
+        {
+            Console.Error.WriteLine($"Unknown sample '{args[0]}'. Use: l-bracket, hollow-box, or slab.");
+            return 2;
+        }
+
+        string? dir = Path.GetDirectoryName(Path.GetFullPath(outPath));
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        IOWriteResult res = StandardMeshWriter.WriteMesh(outPath, mesh, WriteOptions.Defaults);
+        if (res.code != IOCode.Ok)
+        {
+            Console.Error.WriteLine($"Failed to write sample mesh: {res.message}");
+            return 1;
+        }
+        AxisAlignedBox3d bb = mesh.GetBounds();
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"Wrote procedural sample '{kind}' ({mesh.TriangleCount} tris, {bb.Width:F1} x {bb.Height:F1} x {bb.Depth:F1} mm) to {outPath}"));
+        return 0;
+    }
+
+    private static DMesh3 BuildBox(double sx, double sy, double sz)
+    {
+        var gen = new TrivialBox3Generator { Box = new Box3d(new Vector3d(sx * 0.5, sy * 0.5, sz * 0.5), new Vector3d(sx * 0.5, sy * 0.5, sz * 0.5)) };
+        return gen.Generate().MakeDMesh();
+    }
+
+    private static DMesh3 BuildLBracket(double totalX, double totalY, double thicknessZ, double legWidth)
+    {
+        DMesh3 a = BuildBox(totalX, legWidth, thicknessZ);
+        DMesh3 b = BuildBox(legWidth, totalY, thicknessZ);
+        var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { SafeRounding = true };
+        if (!op.Compute() || op.Result == null)
+            throw new InvalidOperationException($"Failed to build procedural L-bracket: {op.Status} {op.Error}");
+        return op.Result;
+    }
+
+    private static DMesh3 BuildHollowBox(double sx, double sy, double sz, double wall)
+    {
+        DMesh3 outer = BuildBox(sx, sy, sz);
+        DMesh3 inner = BuildBox(sx - 2 * wall, sy - 2 * wall, sz - 2 * wall);
+        MeshTransforms.Translate(inner, new Vector3d(wall, wall, wall));
+        var op = new ExactMeshBoolean(outer, inner, ExactMeshBoolean.Operations.Difference) { SafeRounding = true };
+        if (!op.Compute() || op.Result == null)
+            throw new InvalidOperationException($"Failed to build procedural hollow box: {op.Status} {op.Error}");
+        return op.Result;
+    }
+
     private static void PrintUsage()
     {
         Console.WriteLine("PrintSplit — split oversized 3D models into pinned pieces packed on print plates.");
         Console.WriteLine();
         Console.WriteLine("Usage:");
         Console.WriteLine("  PrintSplit.Cli split <input.stl|obj|3mf|ply|off|glb> [options]");
+        Console.WriteLine("  PrintSplit.Cli sample <l-bracket|hollow-box|slab> <output.stl>");
         Console.WriteLine();
         Console.WriteLine("Options:");
         Console.WriteLine("  -o, --out <dir>                Output directory for plates and reports");
