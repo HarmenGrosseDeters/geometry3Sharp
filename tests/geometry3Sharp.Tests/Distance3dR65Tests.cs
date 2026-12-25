@@ -290,11 +290,11 @@ namespace geometry3Sharp.Tests
                     }
                 }
             } else {
-                if (a01 > 0) s1 = -segment.Extent;
-                else s1 = segment.Extent;
+                // (not as on master: the first point along the ray, RayAlongSegmentTests)
+                s1 = (a01 > 0) ? segment.Extent : -segment.Extent;
                 s0 = -(a01 * s1 + b0);
                 if (s0 > 0) sqrDist = -s0 * s0 + s1 * (s1 + (2) * b1) + c;
-                else { s0 = 0; sqrDist = s1 * (s1 + (2) * b1) + c; }
+                else { s0 = 0; s1 = Math.Max(-segment.Extent, Math.Min(segment.Extent, -b1)); sqrDist = s1 * (s1 + (2) * b1) + c; }
             }
             Vector3d p0 = ray.Origin + s0 * ray.Direction;
             Vector3d p1 = segment.Center + s1 * segment.Direction;
