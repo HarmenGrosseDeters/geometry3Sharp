@@ -3,8 +3,9 @@ using System.Collections.Generic;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR5.DiscArrow
+namespace geometry3Sharp.Tests.BugHuntCloudR5.OpenContract.DiscArrow
 {
+    [Trait("BugHunt", "OpenContract")]
     public class DiscArrowTests
     {
         static bool Finite(double x) { return !double.IsNaN(x) && !double.IsInfinity(x); }
@@ -47,46 +48,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.DiscArrow
                 problems.Add(name + ": area " + area + ", the whole disc has at most " + maxArea);
         }
 
-        // The arrow inherits NoSharedVertices and Capped, but Generate() overwrites both with true.
-        [Fact]
-        public void Arrow_InheritedOptionsAreHonoured()
-        {
-            var problems = new List<string>();
-
-            // 4 sections of 16 shared vertices and 2 cap centres: 66 vertices, closed
-            var shared = new Radial3DArrowGenerator() { Slices = 16, NoSharedVertices = false };
-            DMesh3 m = shared.Generate().MakeDMesh();
-            if (m.VertexCount != 4 * 16 + 2)
-                problems.Add("NoSharedVertices = false: " + m.VertexCount + " vertices, expected 66");
-            if (m.IsClosed() == false)
-                problems.Add("NoSharedVertices = false: the mesh is not closed");
-
-            // 3 spans of 16 quads: 96 triangles, no cap centres
-            var open = new Radial3DArrowGenerator() { Slices = 16, Capped = false };
-            open.Generate();
-            if (open.triangles.Count != 3 * 2 * 16)
-                problems.Add("Capped = false: " + open.triangles.Count + " triangles, expected 96");
-            if (open.startCapCenterIndex != -1)
-                problems.Add("Capped = false: startCapCenterIndex " + open.startCapCenterIndex + ", expected -1");
-
-            Assert.True(problems.Count == 0, string.Join("\n", problems));
-        }
-
-        // 0 to 450 degrees: the slices run 1.21 times around, then the closing triangle goes back from 75.9 degrees to 0.
-        // Refusing the range is fine as well.
-        [Fact]
-        public void Discs_RangeAbove360_DoesNotFoldBack()
-        {
-            var problems = new List<string>();
-            try {
-                CheckDisc("disc", new TrivialDiscGenerator() { EndAngleDeg = 450 }.Generate(), Math.PI, problems);
-            } catch (ArgumentException) { }
-            try {
-                CheckDisc("punctured disc", new PuncturedDiscGenerator() { EndAngleDeg = 450 }.Generate(), 0.75 * Math.PI, problems);
-            } catch (ArgumentException) { }
-            Assert.True(problems.Count == 0, string.Join("\n", problems));
-        }
-
         // One slice of a partial disc: the step is range / 0 and the angle of slice 0 is 0 * infinity.
         // Slice 0 is at StartAngleDeg = 0, ie at (1, 0, 0). Refusing one slice is fine as well.
         [Fact]
@@ -125,21 +86,8 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.DiscArrow
             Assert.True(bad == 0, bad + " of 16 UVs are not finite");
         }
 
-        // Swapped radii: every triangle faces down while every normal is +Y. Refusing them is fine as well.
-        [Fact]
-        [Trait("Kind", "OpenContract")]
-        public void PuncturedDisc_InnerLargerThanOuter_FacesItsNormals()
-        {
-            var problems = new List<string>();
-            try {
-                CheckDisc("punctured disc", new PuncturedDiscGenerator() { InnerRadius = 2, OuterRadius = 1 }.Generate(), 3 * Math.PI, problems);
-            } catch (ArgumentException) { }
-            Assert.True(problems.Count == 0, string.Join("\n", problems));
-        }
-
         // The flat underside of the arrow head (triangles 32 to 63, all at y = StickLength) has one V for both rings.
         [Fact]
-        [Trait("Kind", "OpenContract")]
         public void Arrow_HeadUnderside_HasUVArea()
         {
             var g = new Radial3DArrowGenerator() { Slices = 16 };

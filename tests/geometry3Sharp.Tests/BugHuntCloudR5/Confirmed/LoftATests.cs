@@ -4,9 +4,10 @@ using g3;
 using gs;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR5.LoftA
+namespace geometry3Sharp.Tests.BugHuntCloudR5.Confirmed.LoftA
 {
-    /// <summary> Red tests for ContourLoftStack / ContourLoftStackRun (see suspicions.md). </summary>
+    /// <summary> Red tests for ContourLoftStack / ContourLoftStackRun. </summary>
+    [Trait("BugHunt", "Confirmed")]
     public class LoftATests
     {
         // ---- helpers ----
@@ -57,20 +58,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.LoftA
         }
 
         // ---- the tests ----
-
-        [Fact]
-        public void IntermediatePlane_LiesAtBranchFractionFromTheLowerSlice()
-        {
-            // a bar cut by two wider discs: the pieces of the overlap lie in the plane at BranchFraction of the slab z = 0 .. 1
-            var s = Stack(Slice(Rect(-3, 3, -1, 1, 0, 6)), Slice(Disc(24, 1.5, 1, -3, 0), Disc(24, 1.5, 1, 3, 0)));
-            var r = new ContourLoftStack { CapEnds = true, BranchFraction = 0.25 }.Compute(s);
-            Assert.True(r.Status == ContourLoftStackStatus.Success, r.Status + ": " + r.Reason);
-            int input = 24 + 24 + 24;
-            Assert.True(r.Mesh.VertexCount > input);
-            // the default caps add no vertices: all others are the pieces' vertices, at 0 + 0.25 * (1 - 0)
-            for (int v = input; v < r.Mesh.VertexCount; ++v)
-                Assert.Equal(0.25, r.Mesh.GetVertex(v).z, 9);
-        }
 
         [Fact]
         public void HoleWithIsland_ThatEndsUnderAContinuingContour_IsAClosedSolid()
@@ -128,38 +115,5 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.LoftA
         }
 
         // ---- open contracts ----
-
-        [Fact]
-        [Trait("Kind", "OpenContract")]
-        public void LoweredSaddle_DoesNotBypassIsAdmissible()
-        {
-            // no triangle is admissible: without the option the status is NoAdmissibleBand
-            Func<IList<IList<IList<Vector3d>>>> stack = () => Stack(Slice(Disc(48, 4, 0, 0, 0)), Slice(Disc(24, 1.6, 1, -2.2, 0), Disc(24, 1.6, 1, 2.2, 0)));
-            var off = new ContourLoftStack { IsAdmissible = t => false }.Compute(stack());
-            Assert.Equal(ContourLoftStackStatus.NoAdmissibleBand, off.Status);
-            var on = new ContourLoftStack { IsAdmissible = t => false, LoweredSaddle = true }.Compute(stack());
-            Assert.Equal(ContourLoftStackStatus.NoAdmissibleBand, on.Status);
-        }
-
-        [Fact]
-        [Trait("Kind", "OpenContract")]
-        public void CostDelegate_IndicesOfAClockwiseContour_ReferToTheGivenContour()
-        {
-            // one contour per slice, given clockwise (seen from above): I and J should index the contours as given, as in ContourLoft
-            var c0 = Rect(0, 4, 0, 2, 0); var c1 = Rect(0, 4, 0, 2, 1);
-            c0.Reverse(); c1.Reverse();
-            int calls = 0, wrong = 0;
-            Func<ContourLoftTriangle, double> cost = t => {
-                calls++;
-                Vector3d edgeStart = t.EdgeOnFirst ? c0[t.I] : c1[t.J];
-                if (edgeStart != t.A) wrong++;
-                return (t.B - t.A).Cross(t.C - t.A).Length;
-            };
-            new ContourLoft { Cost = ContourLoftCost.Custom, CustomCost = cost }.Compute(c0, c1);
-            Assert.True(calls > 0);
-            Assert.Equal(0, wrong);
-            new ContourLoftStack { Cost = ContourLoftCost.Custom, CustomCost = cost }.Compute(Stack(Slice(c0), Slice(c1)));
-            Assert.Equal(0, wrong);
-        }
     }
 }

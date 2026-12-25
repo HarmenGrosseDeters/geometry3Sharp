@@ -3,9 +3,10 @@ using System.Collections.Generic;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR5.AdaptiveB
+namespace geometry3Sharp.Tests.BugHuntCloudR5.Confirmed.AdaptiveB
 {
     /// <summary> AdaptiveDualContouring: pieces of the surface that the merge loses without a report, and the flag of an empty result </summary>
+    [Trait("BugHunt", "Confirmed")]
     public class AdaptiveBTests
     {
         class Fn : ImplicitFunction3d

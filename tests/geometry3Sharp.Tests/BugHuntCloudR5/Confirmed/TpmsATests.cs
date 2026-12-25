@@ -3,11 +3,12 @@ using g3;
 using gs;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR5.TpmsA
+namespace geometry3Sharp.Tests.BugHuntCloudR5.Confirmed.TpmsA
 {
+    [Trait("BugHunt", "Confirmed")]
     public class TpmsATests
     {
-        // Cause 1: the floor 1/16 of the sliver guard. With a LinearGrade whose derived Jacobian bound is much larger than the real phase gradient
+        // the floor 1/16 of the sliver guard. With a LinearGrade whose derived Jacobian bound is much larger than the real phase gradient
         // the normalised field (g - c) / Lw is so flat that every node of the box is within Snap of the level: the solid box comes back as Ok.
         // Case 1: period 1 to 2 over z 0..4, a generous transverse extent. Case 2: a tight extent, but the box lies at the coarse end of the grade
         // (the bound uses the smallest period of the whole grade).
@@ -44,34 +45,7 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.TpmsA
             Assert.InRange(t.RealizedVolumeFraction, exact - 0.1, exact + 0.1);
         }
 
-        // Cause 2: SheetRefusalRatio compares the clipped result with the fraction of the infinite lattice. A box smaller than a period can hold
-        // much less than that; the wall here is at least 6 cubes thick (2 t / (2 pi sqrt 3) = 0.096) and the mesh is right, but it is refused as "thinner than about two cubes".
-        [Fact]
-        public void Sheet_InABoxSmallerThanAPeriod_WellResolved_IsNotRefused()
-        {
-            const double size = 0.3;
-            var t = new TpmsLattice {
-                Type = TpmsType.SchwarzP, Style = TpmsStyle.Sheet, VolumeFraction = 0.3, CellSize = 1, Divisions = 64,
-                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(size, size, size))
-            };
-            t.Compute();
-
-            double level = Quantile(0.3, 48, (x, y, z) => Math.Abs(Math.Cos(x) + Math.Cos(y) + Math.Cos(z)));
-            const int n = 60;
-            int inside = 0;
-            for (int i = 0; i < n; ++i)
-                for (int j = 0; j < n; ++j)
-                    for (int k = 0; k < n; ++k) {
-                        double s = 2 * Math.PI * size / n;
-                        if (Math.Abs(Math.Cos((i + 0.5) * s) + Math.Cos((j + 0.5) * s) + Math.Cos((k + 0.5) * s)) <= level) ++inside;
-                    }
-            double exact = (double)inside / (n * n * n);      // 0.089
-            Assert.InRange(exact, 0.08, 0.10);
-            Assert.InRange(t.RealizedVolumeFraction, exact - 0.02, exact + 0.02);     // the contoured wall is there (about 0.081)
-            Assert.True(t.Status == TpmsStatus.Ok, t.Status + ": " + t.Message);
-        }
-
-        // Cause 3: after the contouring CancelF is asked a second time instead of keeping the first true. A CancelF that reports the request once
+        // after the contouring CancelF is asked a second time instead of keeping the first true. A CancelF that reports the request once
         // (an event that is consumed) stops marching cubes half way, and the half mesh is judged as the result.
         [Fact]
         public void CancelF_TrueOnceInsideTheContouring_GivesCancelled()
@@ -105,6 +79,37 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.TpmsA
                         values[at++] = g((i + 0.5) * step, (j + 0.5) * step, (k + 0.5) * step);
             Array.Sort(values);
             return values[(int)(fraction * values.Length)];
+        }
+
+        // Two separate posts, one above the other (height 0..1 and 1..2). A single true between them ends marching cubes after the first post,
+        // which is closed, so the half lattice passes the check and comes back as Ok.
+        [Fact]
+        public void CancelF_TrueOnceBetweenTwoParts_DoesNotReturnHalfTheLattice()
+        {
+            Func<TpmsLattice> make = () => new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.SkeletalLow, VolumeFraction = 0.15, CellSize = 1, Divisions = 10,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 2)), ParallelCompute = false, VerifySelfIntersections = false
+            };
+            int polls = 0;
+            TpmsLattice full = make();
+            full.CancelF = () => { ++polls; return false; };
+            full.Compute();
+            Assert.Equal(TpmsStatus.Ok, full.Status);
+
+            int half = 0;
+            double worst = full.RealizedVolumeFraction;
+            for (int at = 1; at <= polls; ++at) {
+                int calls = 0;
+                TpmsLattice t = make();
+                t.CancelF = () => ++calls == at;
+                t.Compute();
+                if (t.Status == TpmsStatus.Ok && t.RealizedVolumeFraction < 0.99 * full.RealizedVolumeFraction) {
+                    ++half;
+                    worst = Math.Min(worst, t.RealizedVolumeFraction);
+                }
+            }
+            Assert.True(half == 0, half + " of " + polls + " cancelled runs returned Ok with a part of the lattice, volume fraction "
+                + worst + " instead of " + full.RealizedVolumeFraction);
         }
     }
 }

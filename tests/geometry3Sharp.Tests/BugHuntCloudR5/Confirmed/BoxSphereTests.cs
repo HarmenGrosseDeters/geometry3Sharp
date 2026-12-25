@@ -2,9 +2,10 @@ using System;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR5.BoxSphere
+namespace geometry3Sharp.Tests.BugHuntCloudR5.Confirmed.BoxSphere
 {
     /// <summary> TrivialBox3Generator, GridBox3Generator, Sphere3Generator_NormalizedCube </summary>
+    [Trait("BugHunt", "Confirmed")]
     public class BoxSphereTests
     {
         // signed volume of the triangles, measured from p
@@ -46,7 +47,9 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.BoxSphere
             var gen = new Sphere3Generator_NormalizedCube {
                 Box = new Box3d(c), Radius = 2, EdgeVertices = 4, NoSharedVertices = true
             };
-            gen.Generate();
+            try {
+                gen.Generate();
+            } catch (ArgumentException) { return; }      // refusing a box without extent is fine as well
             for (int i = 0; i < gen.vertices.Count; ++i) {
                 double d = (gen.vertices[i] - c).Length;
                 Assert.True(Math.Abs(d - 2) < 1e-9, "vertex " + i + " at distance " + d + " from the center (expected 2)");

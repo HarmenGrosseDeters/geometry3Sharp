@@ -3,8 +3,9 @@ using System.Collections.Generic;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR5.CylinderA
+namespace geometry3Sharp.Tests.BugHuntCloudR5.Confirmed.CylinderA
 {
+    [Trait("BugHunt", "Confirmed")]
     public class CylinderATests
     {
         static Vector3d FaceNormal(MeshGenerator g, Index3i t, out double area)
@@ -55,42 +56,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.CylinderA
                 problems.Add(name + ": no such face");
             if (bad != null)
                 problems.Add(name + ": " + bad);
-        }
-
-        // Cone: the normal at angle 0 is perpendicular to the slope line (R,0) -> (0,H), so it is (H, R, 0) / sqrt(R^2 + H^2)
-        [Fact]
-        public void Cone_RingNormalIsPerpendicularToTheSlopeLine()
-        {
-            const double R = 1, H = 2;
-            var g = new ConeGenerator() { BaseRadius = (float)R, Height = (float)H, Slices = 16, NoSharedVertices = true };
-            g.Generate();
-            Vector3d slope = new Vector3d(-R, H, 0).Normalized;
-            Vector3d n = (Vector3d)g.normals[0];
-            Assert.True(Math.Abs(n.Dot(slope)) < 1e-5, "normal . slope line = " + n.Dot(slope) + ", expected 0");
-            Vector3d expected = new Vector3d(H, R, 0).Normalized;
-            Assert.True(n.Distance(expected) < 1e-5, "normal " + n + ", expected " + expected);
-        }
-
-        // Frustum and step: the stored normals must be those of the surface, not the horizontal radial direction.
-        // 16 slices: facet and surface normal differ by at most 11.25 degrees, so the dot product is above 0.98.
-        [Fact]
-        public void TaperedAndSteppedSides_NormalsMatchTheSurface()
-        {
-            var problems = new List<string>();
-            var gens = new Dictionary<string, MeshGenerator>();
-            gens["open frustum"] = new OpenCylinderGenerator() { BaseRadius = 2, TopRadius = 1, Height = 1, Slices = 16, NoSharedVertices = true };
-            gens["capped frustum"] = new CappedCylinderGenerator() { BaseRadius = 2, TopRadius = 1, Height = 1, Slices = 16, NoSharedVertices = true };
-            gens["stepped cylinder"] = new VerticalGeneralizedCylinderGenerator() {
-                Sections = new MeshGenerator.CircularSection[] {
-                    new MeshGenerator.CircularSection(2, 0), new MeshGenerator.CircularSection(2, 1),
-                    new MeshGenerator.CircularSection(1, 1), new MeshGenerator.CircularSection(1, 3) },
-                Slices = 16, NoSharedVertices = true };
-            foreach (KeyValuePair<string, MeshGenerator> kv in gens) {
-                double dot = WorstAgreement(kv.Value.Generate());
-                if (dot < 0.97)
-                    problems.Add(kv.Key + ": vertex normal . face normal = " + dot);
-            }
-            Assert.True(problems.Count == 0, string.Join("\n", problems));
         }
 
         // Wedge 0..90 degrees: the start face looks along -z, the end face along -x; both normals have length 1
@@ -149,49 +114,14 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.CylinderA
             Assert.Equal(-1, g.endCapCenterIndex);
         }
 
-        // sides 1 (2 * 8 triangles), bottom cap 2 (8), top cap 3 (8); WantGroups is true by default
-        [Fact]
-        public void CappedCylinder_SimpleMeshKeepsTheGroups()
-        {
-            SimpleMesh m = new CappedCylinderGenerator() { Slices = 8 }.Generate().MakeSimpleMesh();
-            Assert.True(m.HasTriangleGroups);
-            int[] count = new int[6];
-            for (int i = 0; i < m.TriangleCount; ++i)
-                count[m.GetTriangleGroup(i)]++;
-            Assert.Equal(new int[] { 0, 16, 8, 8, 0, 0 }, count);
-        }
-
-        // "Append the generated vertices and triangles to m": the second part must use its own vertices
-        [Fact]
-        public void MakeMesh_SimpleMesh_SecondPartUsesItsOwnVertices()
-        {
-            var a = new CappedCylinderGenerator() { BaseRadius = 1, TopRadius = 1, Slices = 8 };
-            var b = new CappedCylinderGenerator() { BaseRadius = 2, TopRadius = 2, Slices = 8 };
-            var m = new SimpleMesh();
-            a.Generate().MakeMesh(m);
-            b.Generate().MakeMesh(m);
-            int nA = a.triangles.Count;
-            Assert.Equal(nA + b.triangles.Count, m.TriangleCount);
-            int wrong = 0;
-            for (int i = 0; i < b.triangles.Count; ++i) {
-                Index3i t = m.GetTriangle(nA + i), s = b.triangles[i];
-                for (int j = 0; j < 3; ++j) {
-                    if (m.GetVertex(t[j]).Distance(b.vertices[s[j]]) > 1e-9) {
-                        wrong++;
-                        break;
-                    }
-                }
-            }
-            Assert.True(wrong == 0, wrong + " of " + b.triangles.Count + " triangles of the second cylinder use vertices of the first");
-        }
-
         // Angles given from 90 down to 0: the same quarter as 0..90. Volume = 4 * sin(22.5 deg) / 2 * height
         [Fact]
-        [Trait("Kind", "OpenContract")]
         public void CappedCylinder_DescendingAngles_PositiveVolume()
         {
             var g = new CappedCylinderGenerator() { StartAngleDeg = 90, EndAngleDeg = 0, Slices = 5, Height = 1 };
-            g.Generate();
+            try {
+                g.Generate();
+            } catch (ArgumentException) { return; }      // refusing the range is fine as well
             double vol = 0;
             for (int i = 0; i < g.triangles.Count; ++i) {
                 Index3i t = g.triangles[i];

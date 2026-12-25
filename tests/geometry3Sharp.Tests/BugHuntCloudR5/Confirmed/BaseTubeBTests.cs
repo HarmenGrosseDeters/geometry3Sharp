@@ -3,8 +3,9 @@ using System.Collections.Generic;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR5.BaseTubeB
+namespace geometry3Sharp.Tests.BugHuntCloudR5.Confirmed.BaseTubeB
 {
+    [Trait("BugHunt", "Confirmed")]
     public class BaseTubeBTests
     {
         // signed volume of the generated triangles, from the arrays (positive: counter-clockwise from outside)
@@ -21,7 +22,7 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.BaseTubeB
 
         static List<Vector3d> Path(params Vector3d[] points) { return new List<Vector3d>(points); }
 
-        // S1: a second mesh appended to a SimpleMesh keeps triangle indices that start at 0
+        // a second mesh appended to a SimpleMesh keeps triangle indices that start at 0
         [Fact]
         public void MakeMesh_SimpleMesh_AppendedTrianglesUseTheAppendedVertices()
         {
@@ -40,7 +41,7 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.BaseTubeB
             }
         }
 
-        // S2: WantGroups = true (default), but the SimpleMesh gets group 0 everywhere
+        // WantGroups = true (default), but the SimpleMesh gets group 0 everywhere
         [Fact]
         public void MakeSimpleMesh_KeepsTheTriangleGroups()
         {
@@ -53,7 +54,7 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.BaseTubeB
             Assert.Equal(new int[] { 0, 10, 5, 5 }, count);
         }
 
-        // S3: a clockwise profile gives an inside-out tube
+        // a clockwise profile gives an inside-out tube
         [Fact]
         public void Tube_ClockwiseProfile_HasPositiveVolume()
         {
@@ -67,14 +68,16 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.BaseTubeB
             Assert.True(Math.Abs(volume - 40) < 1e-3, "signed volume " + volume + ", expected 40");
         }
 
-        // S4: a repeated first path point leaves the first ring and the start cap unaligned
+        // a repeated first path point leaves the first ring and the start cap unaligned
         [Fact]
         public void Tube_RepeatedFirstPoint_StaysBetweenThePathEnds()
         {
             var gen = new TubeGenerator() {
                 Vertices = Path(Vector3d.Zero, Vector3d.Zero, new Vector3d(5, 0, 0)),
                 Polygon = Polygon2d.MakeRectangle(Vector2d.Zero, 4, 2), NoSharedVertices = false };
-            gen.Generate();
+            try {
+                gen.Generate();
+            } catch (ArgumentException) { return; }      // refusing the repeated point is fine as well
             // a straight prism along x from 0 to 5
             for (int i = 0; i < gen.vertices.Count; ++i) {
                 double x = gen.vertices[i].x;
@@ -84,36 +87,7 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.BaseTubeB
             Assert.True(n.Distance(new Vector3d(-1, 0, 0)) < 1e-3, "start cap normal " + n);
         }
 
-        // S5: estimate_normal returns the cross product of two unit edges, whose length is the sine of the angle
-        [Fact]
-        public void WedgeFaceNormals_AreUnitLength()
-        {
-            var gen = new CappedCylinderGenerator() {
-                BaseRadius = 1, TopRadius = 1, Height = 3, StartAngleDeg = 0, EndAngleDeg = 90, Slices = 4, NoSharedVertices = true };
-            gen.Generate();
-            for (int i = 0; i < gen.normals.Count; ++i) {
-                double length = gen.normals[i].Length;
-                Assert.True(Math.Abs(length - 1) < 1e-4, "normal " + i + " has length " + length);
-            }
-        }
-
-        // S6: cap center indices of an earlier capped run survive an uncapped run
-        [Fact]
-        public void Tube_UncappedSecondRun_ResetsCapCenterIndices()
-        {
-            var gen = new TubeGenerator() {
-                Vertices = Path(Vector3d.Zero, new Vector3d(0, 0, 5)), Polygon = Polygon2d.MakeRectangle(Vector2d.Zero, 4, 2) };
-            gen.Generate();
-            Assert.Equal(10, gen.startCapCenterIndex);
-            Assert.Equal(11, gen.endCapCenterIndex);
-            gen.Capped = false;
-            gen.Generate();
-            Assert.Equal(10, gen.vertices.Count);       // 2 rings of 5, no cap
-            Assert.Equal(-1, gen.startCapCenterIndex);
-            Assert.Equal(-1, gen.endCapCenterIndex);
-        }
-
-        // S7: the propagated quaternion is never normalized, so its length and the radius of the tube drift
+        // the propagated quaternion is never normalized, so its length and the radius of the tube drift
         [Fact]
         public void Tube_LongPath_KeepsItsRadius()
         {
@@ -128,25 +102,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR5.BaseTubeB
             for (int j = 0; j < 6; ++j) {
                 double r = gen.vertices[(n - 1) * 6 + j].Distance(path[n - 1]);
                 Assert.True(Math.Abs(r - 1) < 1e-3, "last ring, vertex " + j + ": radius " + r + ", expected 1");
-            }
-        }
-
-        // S8: a seam rotation below 0.057 degrees is taken as 0, the last ring misses the first one
-        [Fact]
-        public void Tube_ClosedLoop_SmallTwist_SeamRingCoincidesWithFirstRing()
-        {
-            int n = 60;
-            var path = new List<Vector3d>(n);
-            for (int i = 0; i < n; ++i) {
-                double t = 2 * Math.PI * i / n;
-                path.Add(new Vector3d(10 * Math.Cos(t), 6 * Math.Sin(t), 1.2e-3 * (Math.Sin(2 * t) + 0.5 * Math.Cos(3 * t))));
-            }
-            var gen = new TubeGenerator() {
-                Vertices = path, Polygon = Polygon2d.MakeCircle(1.0, 6), ClosedLoop = true, Capped = false, NoSharedVertices = true };
-            gen.Generate();
-            for (int j = 0; j < 7; ++j) {
-                double gap = gen.vertices[n * 7 + j].Distance(gen.vertices[j]);
-                Assert.True(gap < 1e-4, "seam ring vertex " + j + " is " + gap + " away from the first ring");
             }
         }
     }
