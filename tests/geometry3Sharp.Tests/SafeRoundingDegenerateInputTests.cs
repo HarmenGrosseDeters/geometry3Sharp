@@ -15,7 +15,7 @@ namespace geometry3Sharp.Tests
     /// MaxDisplacement times the diagonal), and the same solid as the input up to MaxDrift: the poked and split
     /// spheres have the surface of the sphere they come from (their new vertices lie in its faces), the others are
     /// compared with the exact resolve without SafeRounding. Dense clusters of slivers along lines need the strip zip;
-    /// what it leaves (folded clusters) is counted, see docs/design/SAFE_ROUNDING.md section 2.
+    /// what it leaves (folded clusters) is counted, see docs/internal/design/SAFE_ROUNDING.md section 2.
     /// </summary>
     public class SafeRoundingDegenerateInputTests
     {
@@ -118,7 +118,7 @@ namespace geometry3Sharp.Tests
         // all dense clusters, unfolded and folded (the pokes 2^-k outside slivers thinner than that: the surface folds
         // over itself, in layers on one line): always within the bound and the same solid; clean in most cases (88 of
         // 108 and 80 of 90, 89 before #1410; before the strip zip 51 and 41, before the moves stopped depending on the scale 85 and 80),
-        // the others are counted (docs/design/SAFE_ROUNDING.md
+        // the others are counted (docs/internal/design/SAFE_ROUNDING.md
         // section 2: strips that branch or fold, no disk with a monotone boundary)
         // (#698: the rows of a family split its ks; one row per family took up to 9.8 s alone and 21.6 s in the full run. Cluster is three
         // rows of two k, 36 Booleans each, about 3 s; the rows' minima 33 + 28 + 28 were the old 89. FoldedCluster (no k = 0) is two rows,

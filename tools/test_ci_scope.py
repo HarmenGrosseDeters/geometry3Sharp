@@ -115,62 +115,8 @@ class CiWorkflow(unittest.TestCase):
         header = self.job("netstandard").split("steps:")[0]
         self.assertIn("runs-on: windows-latest", header)
         self.assertRegex(header, r"\n    if: needs\.scope\.outputs\.full == 'true' && \(" + re.escape(condition) + r"\)\n")
-        # its legs (netstandard, and on master netstandard-b and netstandard-c) are the matrix of that one job
-        self.assertIn('"name":"netstandard-b"', header)
-        self.assertIn('"name":"netstandard-c"', header)
-
-
-class NetstandardShards(unittest.TestCase):
-    """The three net48 shards of the full suite (master, schedule, dispatch, tags): every test runs in exactly one. The filters are
-    tools/ci_scope.py NET48_SHARD_A / NET48_SHARD_B (ci.yml takes them from ci_scope.py --net48)."""
-
-    @classmethod
-    def setUpClass(cls):
-        tail = "&" + c.NET48_FILTER_TAIL
-        filters = [c.net48_filter(x) for x in "abc"]
-        assert all(f.endswith(tail) for f in filters)
-        cls.a, cls.b, cls.c = (f[:-len(tail)] for f in filters)
-
-    def test_the_filters_are_built_from_the_two_lists(self):
-        both = c.NET48_SHARD_A + c.NET48_SHARD_B
-        self.assertEqual("(" + "|".join("FullyQualifiedName~" + x for x in c.NET48_SHARD_A) + ")", self.a)
-        self.assertEqual("(" + "|".join("FullyQualifiedName~" + x for x in c.NET48_SHARD_B) + ")&("
-                         + "&".join("FullyQualifiedName!~" + x for x in c.NET48_SHARD_A) + ")", self.b)
-        self.assertEqual("(" + "&".join("FullyQualifiedName!~" + x for x in both) + ")", self.c)
-        self.assertEqual(len(both), len(set(both)), "a substring is listed twice")
-        self.assertGreaterEqual(len(c.NET48_SHARD_A), 20)   # (the 2026-11-29 balance: 29 entries; not emptied by accident)
-        self.assertGreaterEqual(len(c.NET48_SHARD_B), 5)
-
-    def test_every_test_name_is_in_exactly_one_shard(self):
-        # the names of the test classes of the project, evaluated as dotnet test evaluates the three filters
-        def evaluate(expr, name):
-            groups = re.findall(r"\(([^()]*)\)", expr)
-            low = name.lower()   # (dotnet test compares ignoring case)
-            return all(any(t.split("~")[1].lower() in low for t in g.split("|")) if "!~" not in g
-                       else all(t.split("~")[1].lower() not in low for t in g.split("&")) for g in groups)
-
-        root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "geometry3Sharp.Tests")
-        names = []
-        for folder, _, files in os.walk(root):
-            for f in files:
-                if f.endswith(".cs"):
-                    with open(os.path.join(folder, f), encoding="utf-8-sig") as h:
-                        names += ["g3.Tests.%s.A" % n for n in re.findall(r"\bclass (\w+Tests\w*)", h.read())]
-        self.assertGreater(len(names), 500)
-        counts = [0, 0, 0]
-        for name in names + ["g3.Tests.OtherTests.A", "g3.Tests.ScenarioS2BooleanChainTests.Quad_B"]:
-            hits = [evaluate(x, name) for x in (self.a, self.b, self.c)]
-            self.assertEqual(1, hits.count(True), name)
-            counts[hits.index(True)] += 1
-        self.assertTrue(all(counts), counts)
-
-    def test_the_shards_exclude_only_nightly(self):
-        # (the full suite on master: Slow included; ci.yml adds Category!=Slow outside the full tier only)
-        for shard in "abc":
-            self.assertTrue(c.net48_filter(shard).endswith(")&Category!=Nightly"), shard)
-            self.assertNotIn("Slow", c.net48_filter(shard))
-        with self.assertRaises(ValueError):
-            c.net48_filter("d")
+        # its legs come from the job scope (NetstandardLegs below)
+        self.assertIn("include: ${{ fromJSON(needs.scope.outputs.net48_legs) }}", header)
 
 
 class LinuxShards(unittest.TestCase):
@@ -266,7 +212,7 @@ class LinuxShards(unittest.TestCase):
 
 
 class Net48Legs(unittest.TestCase):
-    """Owner 2026-12-03 (30-day cost audit, docs/qa/ci-and-gates.md 2.16): on a pull request the job netstandard is one leg that
+    """Owner 2026-12-03 (30-day cost audit, docs/internal/qa/ci-and-gates.md 2.16): on a pull request the job netstandard is one leg that
     builds the net48 test project and runs the platform set plus the --quick selection; master, schedule, dispatch and tags keep
     the full net48 suite in the shards a and b."""
 
@@ -277,13 +223,9 @@ class Net48Legs(unittest.TestCase):
         cls.body = re.search(r"\n  netstandard:\n(.*?)(?=\n  [a-z0-9-]+:\n|\Z)", cls.text, re.S).group(1)
         cls.header = cls.body.split("    steps:\n")[0]
 
-    def legs(self, event_name):
-        """the matrix of the job for an event, by evaluating its fromJSON expression"""
-        import json
-        expr = re.search(r"\n        include: \$\{\{ fromJSON\((.*)\) \}\}\n", self.header).group(1)
-        m = re.fullmatch(r"github\.event_name == 'pull_request' && '(.*?)' \|\| '(.*?)'", expr)
-        self.assertIsNotNone(m, expr)
-        return json.loads(m.group(1) if event_name == "pull_request" else m.group(2))
+    def legs_step(self):
+        """the part of the scope job that chooses the legs of netstandard"""
+        return self.text.split("if [ \"$EVENT\" = pull_request ] || [ \"$EVENT\" = schedule ]; then")[1].split("\n          fi\n")[0]
 
     def test_the_benchmark_steps_are_a_job_of_their_own_that_the_gate_needs(self):
         # (owner 2026-12-14: leg b was the critical path with 5.7 min of non-test steps)
@@ -303,29 +245,32 @@ class Net48Legs(unittest.TestCase):
         self.assertIn("linux-tools", master_batch.NEWER)
         self.assertIn("Quad", c.LINUX_SHARD_B)   # (the families that moved from leg c to the leg that lost the benchmark steps)
 
-    def test_a_pull_request_runs_one_leg_named_netstandard(self):
-        self.assertEqual([{"name": "netstandard", "shard": "pr"}], self.legs("pull_request"))
-
-    def test_master_and_the_other_events_run_the_full_suite_in_three_shards(self):
-        # (the check names that tools/master_batch.py requires of a tested master run)
-        import master_batch
-        for ev in ("schedule", "workflow_dispatch", "push"):
-            legs = self.legs(ev)
-            self.assertEqual([("netstandard", "a"), ("netstandard-b", "b"), ("netstandard-c", "c")], [(x["name"], x["shard"]) for x in legs], ev)
-            self.assertTrue(set(master_batch.REQUIRED) - {"linux", "linux-b", "linux-c"} <= {x["name"] for x in legs})
+    def test_a_pull_request_and_a_batch_run_one_leg_named_netstandard(self):
+        import json
+        one, full = self.legs_step().split("\n          else\n")
+        legs = json.loads(re.search(r"net48_legs=(\[.*?\])'", one).group(1))
+        self.assertEqual([{"name": "netstandard", "shard": "pr", "first": True}], legs)
+        self.assertIn("tools/net48_split.py legs", full)
+        # a batch dispatch is turned into `schedule` before the legs are chosen
+        self.assertLess(self.text.index("then EVENT=schedule; fi"), self.text.index('if [ "$EVENT" = pull_request ] || [ "$EVENT" = schedule ]'))
         self.assertIn("name: ${{ matrix.name }}", self.header)
+
+    def test_the_batch_needs_no_more_than_the_one_net48_leg(self):
+        import master_batch
+        self.assertEqual({"netstandard"}, {n for n in master_batch.REQUIRED if n.startswith("netstandard")})
 
     def test_the_filter_of_every_leg_comes_from_ci_scope(self):
         # (fails on the ci.yml before 2026-12-03: the matrix carried static filters and every PR ran the whole suite)
         self.assertNotIn("filter:", self.header)
         steps = self.body.split("    steps:\n")[1]
         which = steps.split("- name: Which tests")[1].split("\n      - ")[0]
-        self.assertIn('if [ "${{ matrix.shard }}" = pr ]; then git diff --name-only --no-renames HEAD^1 HEAD > changed.txt; else : > changed.txt; fi', which)
-        self.assertIn('python tools/ci_scope.py --net48 "${{ matrix.shard }}"', which)
-        self.assertIn("< changed.txt", which)
+        self.assertIn('if [ "${{ github.event_name }}" = pull_request ]; then git diff --name-only --no-renames HEAD^1 HEAD > changed.txt; else : > changed.txt; fi', which)
+        self.assertIn('python tools/ci_scope.py --net48 pr --summary "$GITHUB_STEP_SUMMARY" < changed.txt', which)
+        self.assertIn('python tools/net48_split.py settings --leg "${{ matrix.shard }}" > shard.runsettings', which)
         test = steps.split("- name: Test (net48 / netstandard2.0)")[1].split("\n      - ")[0]
         self.assertIn("dotnet test tests/geometry3Sharp.Tests -c Release -f net48", test)    # builds the net48 test project
         self.assertIn('--filter "$(cat filter.txt)', test)
+        self.assertIn("--settings shard.runsettings", test)
         self.assertIn("shell: bash", test)
         self.assertLess(steps.index("- name: Which tests"), steps.index("- name: Test (net48 / netstandard2.0)"))
         # the merge commit's first parent is the base: the checkout needs two commits
@@ -336,7 +281,7 @@ class Net48Legs(unittest.TestCase):
         for name in ("Test the Clipper2 package (net48 / netstandard2.0)", "Benchmark reporting regression (MeshRepairBenchmark)",
                      "net48 benchmark build and smoke run (Windows PowerShell)", "net48 benchmark smoke run (PowerShell 7)"):
             step = self.body.split("- name: " + name)[1].split("\n      - ")[0]
-            self.assertIn("matrix.shard != 'b' && matrix.shard != 'c'", step, name)
+            self.assertIn("matrix.first", step, name)
 
     def test_the_pr_filter_is_the_platform_set_and_the_quick_selection(self):
         fixed = "|".join("FullyQualifiedName~." + p for p in c.NET48_PLATFORM_PREFIXES)
@@ -383,8 +328,6 @@ class Net48Legs(unittest.TestCase):
         import subprocess
         tool = os.path.join(ROOT, "tools", "ci_scope.py")
         run = lambda *a, inp="": subprocess.run([sys.executable, tool, *a], input=inp, capture_output=True, text=True, check=True).stdout.splitlines()
-        self.assertEqual(["filter=" + c.net48_filter("a")], run("--net48", "a", inp="mesh_ops/MeshRoundingRepair.cs\n"))
-        self.assertEqual(["filter=" + c.net48_filter("b")], run("--net48", "b"))
         # a tools-only PR: the platform set alone (the job skips its test steps then anyway: library=false)
         self.assertEqual(["filter=" + c.net48_filter("pr")], run("--net48", "pr", inp="tools/a.py\n"))
         out = run("--net48", "pr", inp=c.TEST_DIR + "LocaleIndependenceTests.cs\n")[0]
@@ -444,13 +387,13 @@ class TwoStageWorkflow(unittest.TestCase):
                 f.write('#!/bin/sh\necho "$@" >> "%s"\nexit %d\n' % (calls, gh_exit))
             os.chmod(os.path.join(d, "gh"), 0o755)
             with open(os.path.join(d, "python3"), "w", encoding="utf-8") as f:     # the batch decision: "nothing new"
-                f.write('#!/bin/sh\necho "full=false"\n')
+                f.write('#!/bin/sh\ncase "$1" in *master_batch*) echo "full=false";; *) echo "legs=[]";; esac\n')
             os.chmod(os.path.join(d, "python3"), 0o755)
             env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], EVENT=event, BATCH=batch, ACTION=action, FULL_LABEL=label,
                        PR="7", REPO="o/r", GITHUB_OUTPUT=out, GITHUB_STEP_SUMMARY=os.path.join(d, "summary"))
             subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], env=env, check=True, capture_output=True)
             with open(out, encoding="utf-8") as f:
-                full = f.read().strip()
+                full = "\n".join(x for x in f.read().splitlines() if x.startswith("full="))
             made = ""
             if os.path.exists(calls):
                 with open(calls, encoding="utf-8") as f:
@@ -568,7 +511,7 @@ class TwoStageWorkflow(unittest.TestCase):
 
 
 class AuditCuts(unittest.TestCase):
-    """CI audit of 2026-12-08 (owner approval, docs/qa/ci-and-gates.md 2.19): path gates for the steps without a failure in 30 days, the
+    """CI audit of 2026-12-08 (owner approval, docs/internal/qa/ci-and-gates.md 2.19): path gates for the steps without a failure in 30 days, the
     status of a manual run, the quick stage's convention tests, and the schedules."""
 
     @classmethod
@@ -726,7 +669,7 @@ class DocsOnly(unittest.TestCase):
     def test_docs_only(self):
         self.assertTrue(c.docs_only(["docs/a.md", "README.md"]))
         self.assertFalse(c.docs_only(["docs/a.md", "tools/check_docs.py"]))
-        self.assertFalse(c.docs_only(["docs/design/FIXED_WIDTH_EXACT_POINTS.md"]))
+        self.assertFalse(c.docs_only(["docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md"]))
         self.assertFalse(c.docs_only([]))
 
     def test_the_exceptions_are_those_of_ci_yml(self):
@@ -739,8 +682,8 @@ class DocsOnly(unittest.TestCase):
 
     def test_markdown_that_tests_or_the_tier_rule_read_is_not_docs_only(self):
         # (review of #1469: these got a docs-only green full-ci although a test or the tier rule reads them)
-        for p in ("docs/OPERATIONS.md", "docs/ROBUSTNESS_SWEEP.md", "docs/design/EXACT_FALLBACK_MONOMIALS.md",
-                  "docs/design/INDIRECT_PREDICATES.md", "docs/design/MESHING2D_GOLDEN_FORMAT.md", "docs/design/MESHING2D_CATALOGUE.md",
+        for p in ("docs/OPERATIONS.md", "docs/ROBUSTNESS_SWEEP.md", "docs/internal/design/EXACT_FALLBACK_MONOMIALS.md",
+                  "docs/internal/design/INDIRECT_PREDICATES.md", "docs/internal/design/MESHING2D_GOLDEN_FORMAT.md", "docs/internal/design/MESHING2D_CATALOGUE.md",
                   "docs/guides/boolean.md", "docs/guides/sub/x.md"):
             self.assertFalse(c.docs_only([p]), p)
             self.assertFalse(c.docs_only(["docs/x.md", p]), p)
@@ -956,6 +899,19 @@ class Quick(unittest.TestCase):
         self.assertEqual(sorted(set(c.SMOKE) | {"VectorTests"}), r["classes"])
         self.assertIn("Broad change: smoke set only", c.quick_summary(r))
 
+    def test_a_widely_used_mesh_type_also_takes_the_classes_named_without_mesh(self):
+        # (#3968: RobustRepair...Tests are tests of MeshRobustRepair; Editor is too short, it would match other types' tests)
+        self.write("mesh_ops/MeshWidgetFix.cs", "namespace gs { public class MeshWidgetFix { } }\n")
+        self.write("mesh_ops/MeshEditor.cs", "namespace gs { public class MeshEditor { } }\n")
+        for i in range(c.MAX_CLASSES + 1):
+            self.write(c.TEST_DIR + "Use%dTests.cs" % i, self.case("Use%dTests" % i, "MeshWidgetFix w; MeshEditor e;"))
+        for name in ("WidgetFixHoleTests", "MeshWidgetFixTests", "OtherWidgetFixTests", "EditorTests"):
+            self.write(c.TEST_DIR + name + ".cs", self.case(name, "MeshWidgetFix w; MeshEditor e;"))
+        r = self.quick("mesh_ops/MeshWidgetFix.cs")
+        self.assertTrue(r["broad"])
+        self.assertEqual(sorted(set(c.SMOKE) | {"MeshWidgetFixTests", "WidgetFixHoleTests"}), r["classes"])
+        self.assertEqual(sorted(c.SMOKE), self.quick("mesh_ops/MeshEditor.cs")["classes"])
+
     def test_harness_build_settings_and_data_are_broad(self):
         for p in (c.TEST_DIR + "Harness/Oracle.cs", "geometry3Sharp_netstandard.csproj", "BannedSymbols.txt",
                   c.TEST_DIR + "geometry3Sharp.Tests.csproj"):
@@ -1047,18 +1003,27 @@ class Quick(unittest.TestCase):
                              capture_output=True, text=True, check=True).stdout.splitlines()
         self.assertEqual(["filter=", "broad=false"], out)
 
+    def test_the_repair_tests_and_the_note_on_the_real_tree(self):
+        # (#3968: the selection left these out, and a script that read only `filter=` did not see that it was not complete)
+        import subprocess
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "ci_scope.py"), "--quick"], input="mesh_ops/MeshRobustRepair.cs\n",
+                           capture_output=True, text=True, check=True)
+        self.assertIn("RobustRepairWrapLostPartRetryTests", r.stdout)
+        self.assertIn("note: `mesh_ops/MeshRobustRepair.cs`: ", r.stderr)
+        self.assertEqual(["filter", "broad"], [line.split("=")[0] for line in r.stdout.splitlines()])
+
 
 class Scope(unittest.TestCase):
     def test_library_and_tests_run_everything(self):
         for p in ("math/Vector2d.cs", "tests/geometry3Sharp.Tests/FooTests.cs", ".github/workflows/ci.yml",
                   "geometry3Sharp_netstandard.csproj", "BannedSymbols.txt", "addons/geometry3Sharp.Clipper2/X.cs",
-                  "tests/g3cli.Tests/A.cs", "docs/design/FIXED_WIDTH_EXACT_POINTS.md", "docs/examples/Ex.cs",
-                  "docs/OPERATIONS.md", "docs/ROBUSTNESS_SWEEP.md", "docs/design/DETERMINISM_PROOF.md"):
+                  "tests/g3cli.Tests/A.cs", "docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md", "docs/examples/Ex.cs",
+                  "docs/OPERATIONS.md", "docs/ROBUSTNESS_SWEEP.md", "docs/internal/design/DETERMINISM_PROOF.md"):
             self.assertTrue(c.scope([p])["library"], p)
 
     def test_tools_benchmarks_docs_only(self):
         for p in ("tools/new_tests_on_base.py", "tools/ReaderFuzzPilot/a.py", "benchmarks/MeshRepairBenchmark/x.py",
-                  "benchmarks/TerrainBenchmark/Program.cs", "docs/design/OTHER.md", "tools/g3cli/Program.cs",
+                  "benchmarks/TerrainBenchmark/Program.cs", "docs/internal/design/OTHER.md", "tools/g3cli/Program.cs",
                   "tools/PredicateCompiler/Program.cs", "benchmarks/Meshing2Benchmark/Program.cs"):
             self.assertFalse(c.scope([p])["library"], p)
 
@@ -1169,7 +1134,7 @@ class Net48Builds(unittest.TestCase):
             text = f.read()
         job = re.search(r"\n  netstandard:\n(.*?)(?=\n  [a-z0-9-]+:\n)", text, re.S).group(1)
         step = re.search(r"- name: Which net48-capable projects changed\n(.*?)(?=\n      - name:)", job, re.S).group(1)
-        self.assertIn("if: matrix.shard == 'pr'\n", step)
+        self.assertIn("if: matrix.shard == 'pr' && github.event_name == 'pull_request'\n", step)
         self.assertNotIn("library", step)
         self.assertIn("git diff --name-only", step)
         for use in ("actions/checkout@v4", "actions/setup-dotnet@v4"):
@@ -1195,7 +1160,7 @@ class Net48Builds(unittest.TestCase):
                          {"benchmarks/BooleanComparison/BooleanComparison.csproj": ["-p:BenchNet48=true"]})
 
     def test_docs_scripts_data_net10_only_projects_the_library_and_the_test_projects_select_nothing(self):
-        for path in ("benchmarks/BooleanComparison/README.md", "benchmarks/BooleanComparison/data/certify_thingi.py", "docs/qa/ci-and-gates.md",
+        for path in ("benchmarks/BooleanComparison/README.md", "benchmarks/BooleanComparison/data/certify_thingi.py", "docs/internal/qa/ci-and-gates.md",
                      "benchmarks/TerrainBenchmark/Program.cs", "mesh_ops/MeshOffset.cs", "tests/geometry3Sharp.Tests/MeshOffsetTests.cs",
                      "tests/geometry3Sharp.Tests/Harness/Allocations.cs", ".github/workflows/ci.yml", "benchmarks/BooleanComparison/results/run.jsonl"):
             self.assertEqual(self.builds(path), {}, path)

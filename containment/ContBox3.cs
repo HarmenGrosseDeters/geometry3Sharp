@@ -9,6 +9,7 @@ namespace g3
 
     // ported from GTEngine GteContOrientedBox3.h
     // (2017) url: https://www.geometrictools.com/GTEngine/Include/Mathematics/GteContOrientedBox3.h
+    // If ResultValid, the box holds the points (up to rounding) and its axes are right-handed.
     public class ContOrientedBox3
     {
         public Box3d Box;

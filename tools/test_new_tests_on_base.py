@@ -14,7 +14,7 @@ class LibraryPaths(unittest.TestCase):
         for p in ("math/ExactPredicates.cs", "mesh_ops/ExactMeshBoolean.cs", "geometry3Sharp_netstandard.csproj",
                   "CompatibilitySuppressions.xml", "BannedSymbols.txt", ".editorconfig"):
             self.assertTrue(n.is_library_path(p), p)
-        for p in ("tests/geometry3Sharp.Tests/FooTests.cs", "docs/QA.md", "docs/examples/Ex.cs",
+        for p in ("tests/geometry3Sharp.Tests/FooTests.cs", "docs/internal/QA.md", "docs/examples/Ex.cs",
                   "benchmarks/X/Program.cs", "tools/g3cli/Program.cs", ".github/workflows/ci.yml", "README.md",
                   "CLAUDE.md"):
             self.assertFalse(n.is_library_path(p), p)
@@ -27,7 +27,7 @@ class LibraryPaths(unittest.TestCase):
 
     def test_library_changes(self):
         changes = {"math/Vector2d.cs": "M", "mesh/NewThing.cs": "A", "mesh/Old.cs": "D",
-                   "tests/geometry3Sharp.Tests/NewTests.cs": "A", "docs/QA.md": "M", "CLAUDE.md": "M"}
+                   "tests/geometry3Sharp.Tests/NewTests.cs": "A", "docs/internal/QA.md": "M", "CLAUDE.md": "M"}
         reset, delete = n.library_changes(changes)
         self.assertEqual(reset, ["math/Vector2d.cs", "mesh/Old.cs"])
         self.assertEqual(delete, ["mesh/NewThing.cs"])
@@ -35,7 +35,7 @@ class LibraryPaths(unittest.TestCase):
     def test_test_side_changes_include_deleted_files(self):
         # the fallback when an unchanged test file breaks (a helper moved from the tests into the library)
         changes = {"tests/geometry3Sharp.Tests/Helper.cs": "D", "math/Helper.cs": "A",
-                   "tests/geometry3Sharp.Tests/NewTests.cs": "A", "docs/examples/Ex.cs": "M", "docs/QA.md": "M"}
+                   "tests/geometry3Sharp.Tests/NewTests.cs": "A", "docs/examples/Ex.cs": "M", "docs/internal/QA.md": "M"}
         self.assertEqual(n.test_side_changes(changes), ["docs/examples/Ex.cs", "tests/geometry3Sharp.Tests/Helper.cs",
                                                         "tests/geometry3Sharp.Tests/NewTests.cs"])
 

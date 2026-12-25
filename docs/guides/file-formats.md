@@ -48,6 +48,7 @@ if (mesh != null) {
 - **PLY (`PLYReader` / `PLYWriter`):** positions are written as `double` unless `WriteOptions.RealPrecisionDigits <= 7`. Face-less `.ply` files load as vertex-only `DMesh3` point sets, which `MeshAlphaWrap(mesh)` accepts directly.
 - **glTF / GLB (`GLTFReader` / `GLTFWriter`):** glTF stores `float32` vertex positions. To preserve precision at large coordinates (such as UTM), `GLTFWriter` writes vertices relative to each mesh's bounding-box center and stores the center in the node translation. `GLTFReader` applies the node transform in `double`. Coordinates are not axis-converted (glTF is Y-up in meters). Materials, Draco, and meshopt are not supported.
 - **3MF (`ThreeMFReader` / `ThreeMFWriter`):** `ThreeMFReader.ConvertToMillimeters` is `true` by default. A mirroring item or component transform turns the triangles, so the volume keeps its sign. `ThreeMFWriter` writes coordinates unscaled in its configured `Unit` (millimeter by default). The package is byte-reproducible (output change, owner 2026-11-22): every zip entry carries the fixed time 1980-01-01 00:00:00 instead of the time of the write, so two writes of the same meshes with the same options give the same bytes on one runtime and operating system.
+- **3MF per-part transforms (`ThreeMFTransform`):** **Experimental:** the struct and overload may change. Pass per-mesh build-item transforms (`ThreeMFTransform.FromTranslation`, `FromFrame`, `FromRotationTranslation`, or general 3x3 + translation) via `ThreeMFWriter.ItemTransforms` or `ThreeMFWriter.Write(stream, meshes, itemTransforms, options)`. Identity transforms omit the XML attribute, keeping untransformed output byte-identical.
 - **XYZ (`XYZReader` / `XYZWriter`):** reads `x y z` or `x y z nx ny nz` per line into a vertex-only `DMesh3`; `XYZWriter` writes round-trip exact decimal values.
 
 ---
@@ -57,13 +58,32 @@ if (mesh != null) {
 | Domain | Classes | Formats | Notes |
 |---|---|---|---|
 | Quad / polygon meshes | `g3.PolyMeshIO` | `.obj`, `.ply` (ASCII & binary) | Preserves whole quads and n-gons (`DPolyMesh`); used by `QuadRemesher` |
-| Tetrahedral meshes | `gs.TetMeshWriter`, `gs.TetMeshReader` | `.mesh` (Medit), `.msh` (Gmsh 4.1 / 2.2), `.vtk` (legacy ASCII) | Read & write ASCII with boundary patch markers & region refs; reader uses status results and bounded allocations |
+| Tetrahedral meshes | `gs.TetMeshWriter`, `gs.TetMeshReader` | `.mesh` (Medit), `.msh` (Gmsh 4.1 / 2.2; the reader also takes 4.2), `.vtk` (legacy ASCII) | Read & write ASCII with boundary patch markers & region refs; reader uses status results and bounded allocations |
 | Height grids (DGM / DTM) | `g3.HeightGridReader`, `g3.GeoTiffReader`, `g3.HeightGridWriter`, `g3.GeoTiffWriter` | `.xyz` (regular lattice), `.asc` (ESRI ASCII Grid), `.tif` / `.tiff` (single-band float32/float64 GeoTIFF: read uncompressed/LZW/Deflate, write uncompressed/Deflate; stripped or tiled) | Status-based error reporting, no-data gaps; feeds `TerrainGridTin`; reader bounds compressed chunks (`MaxNodes`, expansion ratio, 64 MiB/chunk) |
+| Laser scans (experimental) | `g3.LasReader`, `g3.LasPointCloud`, `g3.LasReadOptions` | `.las` (uncompressed ASPRS LAS 1.0–1.5, formats 0–10; 1.5 formats 6–10) | Status-based (`LasStatus`, LAZ returns `Compressed`), double coordinates, classification/flags/RGB, raw WKT CRS, class filter, non-seekable streams; [LasReaderExample.cs](../examples/LasReaderExample.cs) |
 | 2D vector export | `g3.SVGWriter` | `.svg` | Exports 2D curves, polygons, and polylines |
 | Triangle 2D meshes (CLI) | `g3cli mesh2d` | `.poly`, `.node`, `.ele` | Exchange format for 2D constrained/quality meshing ([g3cli README](../../tools/g3cli/README.md)) |
 
+`TetMeshReader` reads 4-node tetrahedra and 3-node triangles and leaves out points and lines. A file with another surface or
+volume element (quadrilateral, prism, pyramid, hexahedron, second-order element) fails with `UnsupportedFormat`, because the mesh
+would have a hole without it. A section that it does not know in a Medit or VTK file fails with `BadHeader`; unknown Gmsh sections
+are skipped, as the Gmsh manual describes. An element in several Gmsh physical groups gets the first of their tags.
+VTK region tags are read from an integer array named `ref`, `CellEntityIds`, `gmsh:physical` or `medit:ref`; without one they are 0.
+
 A height grid that reads `Ok` can still carry a note in `HeightGridReadResult.Message`: no node has a height, or a GeoTIFF
 holds a GDAL scale / offset or further pages that are not used.
+
+`LasReader` is not registered in `StandardMeshReader` because a mesh drops per-point classification and return metadata.
+`LasPointCloud.Points` (`Vector3d[]`) passes directly to `ClothSimulationFilter`; pass `LasReadOptions.Classes` to keep
+only selected ASPRS classes (such as `{ 2 }` for ground) and `MaxPoints` (default 50,000,000; hard cap 80,000,000; WKT
+EVLR cap 1 MiB) to bound memory before allocation. LAZ files (high bit set on the point format byte or a `laszip encoded`
+VLR) return `LasStatus.Compressed`. Writing LAS, waveform payloads, GeoTIFF CRS key parsing, and reprojection are out of
+scope.
+
+When bytes remain after the declared point data that neither EVLRs (1.4+) nor internal waveform packet data (1.3+)
+explain, and they hold at least one point record, `LasReadResult.UnexplainedBytes` and `LasReadResult.Message` report
+them (`Ok` stays true for non-zero point counts; a declared count of `0` with one or more unexplained records fails with
+`LasStatus.BadHeader`).
 
 ### Further Reading
 

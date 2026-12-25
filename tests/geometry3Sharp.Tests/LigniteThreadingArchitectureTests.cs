@@ -73,14 +73,14 @@ namespace g3.Tests
 
             var failed = ctrl.ProcessEgoEngineStep(unit, engine, 0.5f, 0.05f, store, null, new HashSet<int>());
             Assert.Equal(0.0, failed.RemovedBankM3);
-            Assert.StartsWith("cut failed", unit.LastManualRefusalReason);
+            Assert.StartsWith(EgoReasons.CutFailedPrefix, unit.LastManualRefusalReason);
 
             // the next steps must not take the message down, only time does
             ctrl.ProcessEgoEngineStep(unit, engine, 0.5f, 0.05f, store, null, new HashSet<int>());
-            Assert.StartsWith("cut failed", unit.LastManualRefusalReason);
-            Assert.StartsWith("cut failed", engine.LatestFeedback.SimRefusalReason);
+            Assert.StartsWith(EgoReasons.CutFailedPrefix, unit.LastManualRefusalReason);
+            Assert.StartsWith(EgoReasons.CutFailedPrefix, engine.LatestFeedback.SimRefusalReason);
             ctrl.ProcessEgoEngineStep(unit, engine, 0.5f, ManualExcavatorController.CutterFailureShownS, store, null, new HashSet<int>());
-            Assert.DoesNotContain("cut failed", unit.LastManualRefusalReason);
+            Assert.DoesNotContain(EgoReasons.CutFailedPrefix, unit.LastManualRefusalReason);
         }
 
         [Fact]

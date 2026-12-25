@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Claims of docs/guides/contouring-and-offsets.md that no test pinned (the contract audit of #1786, docs/qa/guide-claims.md):
+    /// Claims of docs/guides/contouring-and-offsets.md that no test pinned (the contract audit of #1786, docs/internal/qa/guide-claims.md):
     /// defaults, thresholds at their edges and the constants the guide names. Each test fails for the mutation named in its comment.
     /// </summary>
     public class GuideContouringClaimsTests
@@ -155,8 +155,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void MeshOffset_AttemptsAreAtMostFour()
         {
-            DMesh3 input = MeshOffsetFrameVerdictTests.FuzzerInput(300245, out double d);
-            var o = new MeshOffset(Invariance.Transformed(input, Similarity.Utm), d) { RetryAtSuggestedCell = false, RelativeCellSize = 0.5, UseParallel = false };
+            var o = new MeshOffset(MeshOffsetMissingSurfaceTests.FarBlockWithPlate(1509), -0.25) { CellSize = 0.125, RefineMissingSurface = false, UseParallel = false };
             Assert.Equal(4, o.MaxAttempts);
             o.Compute();
             Assert.Equal(3, o.Attempts);

@@ -7,7 +7,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Issue 804, the casts of a double to an integer type outside the exact scope that the audit
-    /// (docs/design/DETERMINISM_PROOF.md section 5.3) moved to MathUtil.ToIntSaturating / FloorToIntSaturating /
+    /// (docs/internal/design/DETERMINISM_PROOF.md section 5.3) moved to MathUtil.ToIntSaturating / FloorToIntSaturating /
     /// FloorToLongSaturating: NaN gives 0 and an out-of-range value saturates, the result of .NET 9 and later, on every
     /// runtime. Each test feeds NaN, an infinity or 1e300 to a site and checks the stated result. On .NET 9 and later the
     /// plain casts give these results already, so the tests decide on .NET Framework (the net48 test job), where the old
@@ -40,13 +40,15 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void IntegerVectors_LengthOfAnOverflowedSquare_IsTheSameOnEveryRuntime()
         {
-            // (LengthSquared wraps to a negative int, its square root is NaN: the length is 0, not int.MinValue)
+            // (LengthSquared wraps to a negative int; Length is summed in double and is right, #3947)
             var v3 = new Index3i(46341, 0, 0);
             Assert.True(v3.LengthSquared < 0);
-            Assert.Equal(0, v3.Length);
+            Assert.Equal(46341, v3.Length);
             var v2 = new Index2i(46341, 0);
             Assert.True(v2.LengthSquared < 0);
-            Assert.Equal(0, v2.Length);
+            Assert.Equal(46341, v2.Length);
+            // (beyond the int range it saturates)
+            Assert.Equal(int.MaxValue, new Index2i(int.MaxValue, int.MaxValue).Length);
         }
 
         [Fact]

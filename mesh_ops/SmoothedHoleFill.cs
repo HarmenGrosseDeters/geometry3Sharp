@@ -109,6 +109,12 @@ namespace gs
         /// <summary> output: the fill of the last Apply() is the refined and faired one (see <see cref="RefineAndFair"/>) </summary>
         public bool RefinedAndFaired { get; private set; }
 
+        /// <summary>
+        /// output: the fill of the last successful Apply() went without its Laplacian smoothing (<see cref="EnableLaplacianSmooth"/>), at least once, because the solve
+        /// failed (see <see cref="LaplacianMeshSmoother.TryRegionSmooth"/>). The fill passed the same checks as any other, but it can be less smooth. false after a failed Apply()
+        /// </summary>
+        public bool SmoothingFailed { get; private set; }
+
         /// <summary> output: the volume guard replaced the unconstrained fill by the constrained one </summary>
         public bool VolumeGuardRetried { get; private set; }
 
@@ -163,6 +169,7 @@ namespace gs
             SurroundingsRemeshed = false;
             FlatTriangleCount = 0;
             RefinedAndFaired = false;
+            SmoothingFailed = false;
             EdgeLoop useLoop = null;
 
             if (FillLoop == null) {
@@ -198,6 +205,10 @@ namespace gs
                 }
                 AttemptCount = inside.AttemptCount;
                 insideDeclined = true;
+                // no triangulation of the loop without a degenerate triangle (#3789): remeshing the surroundings is no way to fill
+                // such a hole, and with an edge length far below the triangles around it can take millions of triangles
+                if (inside.noCleanTriangulation)
+                    return false;
             }
             Dictionary<int, Vector3f> savedNormals = (guarded && Mesh.HasVertexNormals) ? save_normals_near(useLoop) : null;
             // the unconstrained fill remeshes triangles of the input around the hole, which undo_fill cannot bring back (#1830):
@@ -216,18 +227,30 @@ namespace gs
             // the same lengths again from the triangulation of LiepaHoleFill, then that triangulation as it is (#2749)
             int attempts = !guarded ? 1 : startFromLiepa ? 2 * lengths.Count + 1 : lengths.Count;
             liepaTriangles = null;
-            for (int attempt = 0; attempt < attempts; ++attempt) {
+            noCleanTriangulation = false;
+            // the bare triangulation, and the one without degenerate triangles that follows it only where it has one (#3789)
+            int bareAttempt = 2 * lengths.Count, cleanAttempt = bareAttempt + 1;
+            var order = new List<int>(attempts);
+            for (int k = 0; k < attempts; ++k) order.Add(k);
+            for (int next = 0; next < order.Count; ++next) {
+                int attempt = order[next];
                 ++AttemptCount;
+                SmoothingFailed = false;
                 FillTriangles = new int[0];
                 FillVertices = new int[0];
                 bool fromLiepa = attempt >= lengths.Count;
                 int fill_result;
-                if (attempt == 2 * lengths.Count)
-                    fill_result = fill_liepa(useLoop) ? 1 : 0;
+                if (attempt >= bareAttempt)
+                    fill_result = fill_liepa(useLoop, attempt == cleanAttempt) ? 1 : 0;
                 else
                     fill_result = fill_once(useLoop, lengths[attempt % lengths.Count], fromLiepa);
-                if (fill_result == 0 && fromLiepa)
-                    break;      // (no such triangulation, for no length: the hole is open again)
+                if (fill_result == 0 && fromLiepa) {
+                    // (no such triangulation, for no length: the hole is open again; the bare one taken early may only have
+                    // found none without a degenerate triangle, so the other lengths still run)
+                    if (attempt >= bareAttempt && next + 1 < order.Count)
+                        continue;
+                    break;
+                }
                 if (fill_result == 0) {
                     if (snapshot != null)
                         RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
@@ -237,7 +260,7 @@ namespace gs
                 }
                 if (fill_result < 0) {
                     // a 3-vertex loop: the one triangle, which no attempt can change; judged as the others are (constrained mode only: #2657)
-                    if (ConstrainToHoleInterior && OffsetDistance <= 0 && fill_cuts_mesh(FillTriangles)) {
+                    if (ConstrainToHoleInterior && OffsetDistance <= 0 && (fill_cuts_mesh(FillTriangles) || (judge_degenerate && HoleFillDegenerate.Spoils(Mesh, FillTriangles)))) {
                         foreach (int tid in FillTriangles)
                             if (Mesh.IsTriangle(tid))
                                 Mesh.RemoveTriangle(tid, true, false);
@@ -249,7 +272,19 @@ namespace gs
                     return true;
                 }
                 bool sound = (guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles);
-                if (sound && (declineSlivers == false || HasSliver(Mesh, FillTriangles) == false)) {
+                // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
+                bool degenerate = guarded && judge_degenerate && sound && HoleFillDegenerate.Spoils(Mesh, FillTriangles);
+                bool slivers = sound && declineSlivers && HasSliver(Mesh, FillTriangles);
+                if (attempt == bareAttempt && judge_degenerate && ConstrainToHoleInterior && HoleFillDegenerate.Spoils(Mesh, FillTriangles))
+                    order.Insert(next + 1, cleanAttempt);       // (also where it is declined: the clean one may pass)
+                else if (degenerate && !slivers) {
+                    // this fill would be taken but for the degenerate triangle: the bare triangulation without one next. The other
+                    // lengths change little about it, and on a narrow hole their remeshing can make hundreds of thousands of
+                    // triangles. (Where an attempt is declined anyway, the order stays, so other fills are what they were)
+                    int bare = order.IndexOf(bareAttempt, next + 1);
+                    if (bare > next + 1) { order.RemoveAt(bare); order.Insert(next + 1, bareAttempt); }
+                }
+                if (sound && !degenerate && !slivers) {
                     if (snapshot != null) {
                         double change = guard_change();
                         if (!double.IsNaN(change)) VolumeChange = change;
@@ -262,6 +297,7 @@ namespace gs
                     }
                     if (guarded && RefineAndFair && FillVertices.Length > 0)
                         RefinedAndFaired = refine_and_fair(useLoop, savedNormals);
+                    if (RefinedAndFaired) SmoothingFailed = false;     // (another surface)
                     FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
                     return true;
                 }
@@ -286,9 +322,13 @@ namespace gs
                         Mesh.SetVertexNormal(kv.Key, kv.Value);
             }
             FillTriangles = new int[0];
+            SmoothingFailed = false;
             FillVertices = new int[0];
             return false;
         }
+
+        // Apply() with ConstrainToHoleInterior: every triangulation of the loop has a triangle below the degenerate area
+        bool noCleanTriangulation;
 
         // the fill inside the hole was tried first and is not possible: no second try from the guard or the fallback
         bool insideDeclined;
@@ -298,6 +338,7 @@ namespace gs
             AttemptCount += c.AttemptCount;
             FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
             FlatTriangleCount = c.FlatTriangleCount;
+            SmoothingFailed = c.SmoothingFailed;
             RefinedAndFaired = c.RefinedAndFaired;
         }
 
@@ -328,6 +369,7 @@ namespace gs
             if (ok) {
                 FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
                 RefinedAndFaired = c.RefinedAndFaired;
+                SmoothingFailed = c.SmoothingFailed;
                 return true;
             }
             // (a declined constrained fill leaves the mesh and its normals as it found them)
@@ -508,6 +550,9 @@ namespace gs
 
         // off only in tests, which need the slivers
         internal bool mendSlivers = true;
+        // MeshAutoRepair: fill regardless of degenerate triangles, it cleans up later
+        internal bool AllowDegenerate;
+        bool judge_degenerate { get { return mendSlivers && !AllowDegenerate; } }
 
         // remove the slivers of the fill where that is possible, and judge the fill. A vertex is not moved if the fill is sound only without that
         internal bool mend_and_check(int[] tris)
@@ -753,8 +798,18 @@ namespace gs
         List<Index3i> liepaTriangles;       // (of the hole of this Apply(): made once, it is the same for every attempt)
 
         // fill the hole with the triangulation of LiepaHoleFill; it is not checked here but after the attempt, like every other fill
-        bool fill_liepa(EdgeLoop useLoop)
+        bool fill_liepa(EdgeLoop useLoop, bool avoidDegenerate = false)
         {
+            if (avoidDegenerate) {      // the best triangulation without a degenerate triangle (#3789): its own, not the cached one
+                LiepaHoleFill clean = new LiepaHoleFill(Mesh, useLoop) { CheckFill = false, AvoidDegenerate = true };
+                if (clean.Apply() == false) {
+                    noCleanTriangulation |= clean.FailureReason == LiepaHoleFill.NoCleanTriangulation;
+                    FillTriangles = new int[0];
+                    return false;
+                }
+                FillTriangles = clean.FillTriangles;
+                return true;
+            }
             if (liepaTriangles == null) {
                 LiepaHoleFill liepa = new LiepaHoleFill(Mesh, useLoop) { CheckFill = false };
                 if (liepa.Apply() == false)
@@ -927,7 +982,7 @@ namespace gs
                 OffsetDirection = OffsetDirection, OffsetDistance = OffsetDistance, TargetEdgeLength = TargetEdgeLength, SmoothAlpha = SmoothAlpha,
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
-                ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers,
+                ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
                 startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair
             };
         }
@@ -1099,7 +1154,7 @@ namespace gs
         void smooth_and_remesh_preserve(MeshFaceSelection tris, bool bFinal, double targetEdgeLength)
         {
             if (EnableLaplacianSmooth) {
-                LaplacianMeshSmoother.RegionSmooth(Mesh, tris, 2, 2, true);
+                if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, true) == false) SmoothingFailed = true;
             }
 
             if (RemeshAfterSmooth) {
@@ -1126,7 +1181,7 @@ namespace gs
         void smooth_and_remesh(MeshFaceSelection tris, double targetEdgeLength)
         {
             if (EnableLaplacianSmooth) {
-                LaplacianMeshSmoother.RegionSmooth(Mesh, tris, 2, 2, false);
+                if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, false) == false) SmoothingFailed = true;
             }
 
             if (RemeshAfterSmooth) {
