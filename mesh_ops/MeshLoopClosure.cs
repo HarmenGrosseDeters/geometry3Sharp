@@ -20,7 +20,7 @@ namespace g3
             LoopNotKept,
             /// <summary>
             /// The remeshed wall did not pass the check, or was not tried: the wall would have more than about 500000
-            /// triangles, or the cap more than 100000
+            /// triangles, or the cap more than about 100000 inner points (fewer with a fine outline)
             /// </summary>
             RemeshRejected
         }
@@ -90,7 +90,8 @@ namespace g3
         const double LongWall = 512;
         const int LargeWallRows = 32, LargeWallTriangles = 20000, MaxWallTriangles = 500000;
         const double NarrowOpening = 0.1;   // mean width in edge lengths
-        const int MaxRemeshTriangles = 50000, FineOutline = 1000;
+        const int FineOutline = 1000;
+        internal int MaxRemeshTriangles = 50000;   // about 10 s; a test sets less
         const double MinCapShare = 0.999;   // of the area of the opening, seen along the normal of the plane
         const double MaxCapPoints = 100000, MaxCapTests = 1e8;     // inner cap points; and times outline points
 
@@ -122,6 +123,7 @@ namespace g3
             if (TargetEdgeLen <= 0 && (large || length > LongWall * target_edge_len)
                 && CloseStraight(graded ? (int)rows : 1, graded ? 2 * target_edge_len : 0))
                 return;
+
             DMesh3 before = new DMesh3(Mesh);
 
             split_long_edges(2 * target_edge_len);
@@ -134,18 +136,19 @@ namespace g3
             EdgeLoop fill_loop = loops.Loops[iloop];
 
             // rows and inner cap points at the wanted distance, without the remesh
-            if (remesh_is_slow(target_edge_len)) {
-                bool fits = 2 * rows * fill_loop.Vertices.Length <= MaxWallTriangles;
-                if (fits && CloseStraight((int)rows, 2 * target_edge_len, fill_loop) && built_as_asked)
+            if (remesh_is_slow(target_edge_len, out double opening_area)) {
+                DMesh3 split = new DMesh3(Mesh);
+                int count = fill_loop.Vertices.Length;
+                double spacing = 2 * target_edge_len;
+                if (2 * rows * count <= MaxWallTriangles && cap_spacing(opening_area, count, spacing) == spacing
+                    && CloseStraight((int)rows, spacing, fill_loop) && built_as_asked)
                     return;
                 Mesh.Copy(before);
                 if (CloseStraight()) {
                     note_unused(UnusedLength.RemeshRejected);
                     return;
                 }
-                split_long_edges(2 * target_edge_len);
-                loops = new MeshBoundaryLoops(Mesh);
-                fill_loop = loops.Loops[loops.FindLoopContainingEdge(InitialBorderLoop.Edges[0])];
+                Mesh.Copy(split);
             }
 
             int extrude_group = allocate_wall_group();
@@ -270,23 +273,27 @@ namespace g3
 
         // the remesh would take more than some seconds, for the number of triangles, or as the vertices of the wall get
         // hundreds of edges to a fine outline; or in vain: the two sides of a narrow opening cross where edges are moved
-        bool remesh_is_slow(double edge_length)
+        bool remesh_is_slow(double edge_length, out double area)
         {
             Vector3d normal = FlatClosePlane.GetAxis(1), opening = Vector3d.Zero;
             normal.Normalize();
-            double around = 0, wall = 0;
+            double around = 0, wall = 0, lowest = double.MaxValue, highest = 0;
             int[] v = InitialBorderLoop.Vertices;
             Vector3d first = project_to_plane(Mesh.GetVertex(v[0]));
             for (int i = 0; i < v.Length; ++i) {
                 Vector3d p = Mesh.GetVertex(v[i]), a = project_to_plane(p), b = project_to_plane(Mesh.GetVertex(v[(i + 1) % v.Length]));
                 around += a.Distance(b);
                 wall += a.Distance(b) * p.Distance(a);
+                lowest = Math.Min(lowest, p.Distance(a));
+                highest = Math.Max(highest, p.Distance(a));
                 opening += (a - first).Cross(b - first) / 2;
             }
-            double area = Math.Abs(opening.Dot(normal));
+            area = Math.Abs(opening.Dot(normal));
             // equilateral triangles with edges in the middle of the range the remesh leaves
             double triangle = Math.Sqrt(3) / 4 * 2.25 * edge_length * edge_length;
-            return (wall + area) / triangle > MaxRemeshTriangles || 2 * area < NarrowOpening * edge_length * around
+            // rows are flat where the wall is low, so the remesh may take longer for a wall of uneven height
+            double most = (lowest < highest / 2) ? 2 * MaxRemeshTriangles : MaxRemeshTriangles;
+            return (wall + area) / triangle > most || 2 * area < NarrowOpening * edge_length * around
                 || (v.Length > FineOutline && around < edge_length * v.Length / 16);
         }
 
@@ -617,24 +624,37 @@ namespace g3
 
 
 
-        // a triangular grid inside the outline (the points given so far), away from it by half the spacing. The spacing
-        // grows where the grid over the outline's box would get too large
-        void add_inner_points(IList<Vector2d> points, double spacing)
+        // the spacing, or a larger one where the cap would get too many inner points
+        static double cap_spacing(double area, int outline_count, double spacing)
+        {
+            double points = area / (spacing * spacing * Math.Sqrt(3) / 2);
+            double most = Math.Min(MaxCapPoints, MaxCapTests / outline_count);
+            return (points > most) ? spacing * Math.Sqrt(points / most) : spacing;
+        }
+
+        // a triangular grid inside the outline (the points given so far), away from it by half the spacing
+        static void add_inner_points(IList<Vector2d> points, double spacing)
         {
             var outline = new Polygon2d(points);
             AxisAlignedBox2d box = outline.Bounds;
-            double cells = box.Width * box.Height / (spacing * spacing);
-            double limit_cells = Math.Min(MaxCapPoints, MaxCapTests / points.Count);
-            if (cells > limit_cells) {
-                spacing *= Math.Sqrt(cells / limit_cells);
-                built_as_asked = false;
-            }
+            spacing = cap_spacing(Math.Abs(outline.SignedArea), points.Count, spacing);
             double step = spacing * Math.Sqrt(3) / 2, limit = spacing * spacing / 4;
+            var crossings = new List<double>();
             for (int row = 1; box.Min.y + row * step < box.Max.y; ++row) {
-                for (double x = box.Min.x + (row % 2 == 0 ? spacing : spacing / 2); x < box.Max.x; x += spacing) {
-                    Vector2d p = new Vector2d(x, box.Min.y + row * step);
-                    if (outline.Contains(p) && outline.DistanceSquared(p) > limit)
-                        points.Add(p);
+                double y = box.Min.y + row * step, x0 = box.Min.x + (row % 2 == 0 ? 0 : spacing / 2);
+                crossings.Clear();
+                for (int i = 0; i < outline.VertexCount; ++i) {
+                    Vector2d a = outline[i], b = outline[(i + 1) % outline.VertexCount];
+                    if ((a.y <= y) != (b.y <= y))
+                        crossings.Add(a.x + (b.x - a.x) * ((y - a.y) / (b.y - a.y)));
+                }
+                crossings.Sort();
+                for (int k = 0; k + 1 < crossings.Count; k += 2) {
+                    for (double i = Math.Ceiling((crossings[k] - x0) / spacing); x0 + i * spacing < crossings[k + 1]; ++i) {
+                        Vector2d p = new Vector2d(x0 + i * spacing, y);
+                        if (outline.DistanceSquared(p) > limit)
+                            points.Add(p);
+                    }
                 }
             }
         }

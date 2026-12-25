@@ -248,6 +248,79 @@ namespace geometry3Sharp.Tests
             Assert.All(m.Vertices().Where(p => p.y < -1e-9), p => Assert.Equal(Math.Round(p.y / 0.5 * count), p.y / 0.5 * count, 4));
         }
 
+        // rows that follow a slanted plane are flat where the wall is low: such a wall is remeshed
+        [Fact]
+        public void SlantedPlaneAndManyTriangles_NoThinWall()
+        {
+            DMesh3 m = Tube(Circle(64), i => 0, 2, 3);
+            double slope = 1.2;
+            var close = new MeshLoopClosure(m, new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.Contains(0))) {
+                FlatClosePlane = new Frame3f(new Vector3f(0, -(float)Math.Tan(slope) * 0.25f - 0.02f, 0), new Vector3f((float)Math.Sin(slope) * 0.25f, (float)Math.Cos(slope), 0).Normalized, 1),
+                TargetEdgeLen = 0.03, FillGroup = Cap, ExtrudeGroup = 9, MaxRemeshTriangles = 5000 };
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+            List<double> quality = InGroup(m, 9).Select(t => Quality(m, t)).OrderBy(x => x).ToList();
+            Assert.True(quality[quality.Count / 20] > 0.3, $"{quality[quality.Count / 20]}");
+        }
+
+        // 1: equilateral
+        static double Quality(DMesh3 m, int t)
+        {
+            Index3i v = m.GetTriangle(t);
+            Vector3d a = m.GetVertex(v.a), b = m.GetVertex(v.b), c = m.GetVertex(v.c);
+            return 4 * Math.Sqrt(3) * m.GetTriArea(t) / (a.DistanceSquared(b) + b.DistanceSquared(c) + c.DistanceSquared(a));
+        }
+
+        // the number of inner points depends on the area of the cap, not on that of its box
+        [Theory]
+        [InlineData(0)]
+        [InlineData(45)]
+        public void LongOpening_AnyDirection_SameCap(double degrees)
+        {
+            Vector2d[] corners = { new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(10, 0.5), new Vector2d(0, 0.5) };
+            var turn = new Matrix2d(degrees, true);
+            DMesh3 m = Tube(Enumerable.Range(0, 80).Select(i => turn * Vector2d.Lerp(corners[i / 20], corners[(i / 20 + 1) % 4], i % 20 / 20.0)).ToArray(), i => 0, 2, 3);
+            MeshLoopClosure close = Closure(m, -0.1, 0.012);
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+            AssertCap(m, -0.1, 5, 1);
+            Assert.InRange(InGroup(m, Cap).Count, 15000, 30000);
+        }
+
+        // a part beyond the plane rules out the straight closure and with it the rows: the remesh, slower, with the split outline
+        [Fact]
+        public void FineOutlineWithAGapAndAPartBeyondThePlane_IsRemeshed()
+        {
+            Vector2d[] outline = Enumerable.Range(0, 1010).Select(i => i / 1009.0 * 320 * MathUtil.Deg2Rad).Select(a => new Vector2d(Math.Cos(a), Math.Sin(a))).ToArray();
+            DMesh3 m = Tube(outline, i => 0, 2, 3);
+            m.AppendTriangle(m.AppendVertex(new Vector3d(5, -3, 0)), m.AppendVertex(new Vector3d(6, -3, 0)), m.AppendVertex(new Vector3d(5, -3, 1)));
+            double area = OpeningArea(m);
+            MeshLoopClosure close = Closure(m, -0.5, 0.11);
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+            AssertCap(m, -0.5, area, 2);
+            Assert.InRange(m.EdgeIndices().Where(e => m.GetEdgePoint(e, 0).y < -1e-6 && m.GetEdgePoint(e, 0).y > -1)
+                .Max(e => m.GetEdgePoint(e, 0).Distance(m.GetEdgePoint(e, 1))), 0.11, 0.44);
+        }
+
+        // 250 edges per side of a U, about 17,000 inner points: a triangular grid, none between the arms
+        [Fact]
+        public void FineOutlineOfAU_CapOfEvenTriangles()
+        {
+            Vector2d[] corners = { new Vector2d(0, 0), new Vector2d(3, 0), new Vector2d(3, 3), new Vector2d(2, 3), new Vector2d(2, 1), new Vector2d(1, 1), new Vector2d(1, 3), new Vector2d(0, 3) };
+            var turn = new Matrix2d(30, true);
+            DMesh3 m = Tube(Enumerable.Range(0, 2000).Select(i => turn * Vector2d.Lerp(corners[i / 250], corners[(i / 250 + 1) % 8], i % 250 / 250.0)).ToArray(), i => 0, 2, 3);
+            double area = OpeningArea(m), length = Math.Sqrt(area / 60000);
+            MeshLoopClosure close = Closure(m, -0.02, length);
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+            AssertCap(m, -0.02, area, 1);
+            Assert.DoesNotContain(m.VertexIndices(), v => m.GetVtxEdgeCount(v) == 0);
+            List<int> cap = InGroup(m, Cap);
+            Assert.InRange(cap.Count, 30000, 42000);
+            Assert.True(cap.Select(t => Quality(m, t)).OrderBy(x => x).ElementAt(cap.Count / 3) > 0.99);
+        }
+
         // more inner points than the cap can get: the straight closure, and Close says so
         [Fact]
         public void CapWithTooManyTriangles_IsReported()
