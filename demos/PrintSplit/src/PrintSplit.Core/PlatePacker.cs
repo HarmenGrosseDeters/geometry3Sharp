@@ -434,11 +434,14 @@ public static class PlatePacker
         if (!File.Exists(inputPath))
             return false;
         string target = File.ResolveLinkTarget(inputPath, returnFinalTarget: true)?.FullName ?? inputPath;
-        string name = Path.GetFileName(target);
-        string other = Path.Combine(outputDirectory, name);
-        return IsPlateFileName(name) && File.Exists(other)
-            && new FileInfo(other).Length == new FileInfo(target).Length
-            && File.ReadAllBytes(other).AsSpan().SequenceEqual(File.ReadAllBytes(target));
+        // Under the name given or the name a link leads to.
+        return new[] { Path.GetFileName(inputPath), Path.GetFileName(target) }.Any(name =>
+        {
+            string other = Path.Combine(outputDirectory, name);
+            return IsPlateFileName(name) && File.Exists(other)
+                && new FileInfo(File.ResolveLinkTarget(other, returnFinalTarget: true)?.FullName ?? other).Length == new FileInfo(target).Length
+                && File.ReadAllBytes(other).AsSpan().SequenceEqual(File.ReadAllBytes(target));
+        });
     }
 
     public static void RemoveEarlierPlates(string outputDirectory)

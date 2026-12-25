@@ -24,7 +24,7 @@ public sealed class PrintSplitPipeline
             return new SplitResult
             {
                 Status = SplitStatus.InvalidOptions,
-                Message = "The input is a plate file in the output folder and would be overwritten. Choose another --out.",
+                Message = "The input is a plate file of the output folder, or a copy of one, and could be overwritten. Choose another --out.",
                 TotalMs = swTotal.Elapsed.TotalMilliseconds
             };
         }
@@ -191,6 +191,9 @@ public sealed class PrintSplitPipeline
             outputDirectory);
         stageMs["pack_export"] = packed.ElapsedMs;
         allWarnings.AddRange(packed.Warnings);
+        // An export failure comes after the earlier plates are gone; a packing failure before.
+        if (!packed.Ok && packed.FailingLibraryCall?.StartsWith("StandardMeshWriter") != true)
+            SayEarlierPlates();
 
         swTotal.Stop();
         var result = new SplitResult

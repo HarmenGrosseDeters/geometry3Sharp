@@ -463,6 +463,53 @@ public sealed class Stage1Tests
         Assert.Contains(new[] { res.Frame.X, res.Frame.Y, res.Frame.Z }, a => Math.Abs(a.Dot(x)) > 1 - 1e-9);
     }
 
+    // Turned parts with much curved surface: the flat faces still say how the part lies.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TurnedPlateWithCurvedParts_IsCutAlongItsOwnFaces(bool studs)
+    {
+        DMesh3 part = ProceduralParts.Box(320, 200, studs ? 8 : 20);
+        if (studs)
+        {
+            for (int i = 0; i < 7; i++)
+                part = Union(part, Prism(10, 80, new Vector3d(30 + 42 * i, 100, 4)));
+        }
+        else
+        {
+            part = Union(part, Prism(80, 150, new Vector3d(160, 100, 10)));
+        }
+        var turn = new Quaterniond(Vector3d.AxisZ, 30);
+        SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(ProceduralParts.TransformCopy(part, 1, turn, Vector3d.Zero), null, "Curved");
+        Assert.Equal(SplitStatus.Success, res.Status);
+        Vector3d x = turn * Vector3d.AxisX;
+        Assert.Contains(new[] { res.Frame.X, res.Frame.Y, res.Frame.Z }, a => Math.Abs(a.Dot(x)) > 1 - 1e-9);
+    }
+
+    static DMesh3 Prism(double radius, double height, Vector3d bottom)
+    {
+        const int n = 48;
+        var prism = new DMesh3(false, false, false, false);
+        for (int k = 0; k < 2; k++)
+            for (int i = 0; i < n; i++)
+            {
+                double phi = 2 * Math.PI * (i + 0.5) / n;
+                prism.AppendVertex(bottom + new Vector3d(radius * Math.Cos(phi), radius * Math.Sin(phi), k * height));
+            }
+        for (int i = 1; i + 1 < n; i++)
+        {
+            prism.AppendTriangle(0, i + 1, i);
+            prism.AppendTriangle(n, n + i, n + i + 1);
+        }
+        for (int i = 0; i < n; i++)
+        {
+            int j = (i + 1) % n;
+            prism.AppendTriangle(i, j, n + j);
+            prism.AppendTriangle(i, n + j, n + i);
+        }
+        return prism;
+    }
+
     // Right triangular prisms: the slope is the largest face, yet the two legs lie along the file's axes.
     [Theory]
     [InlineData(380, 110, 180)]
@@ -586,6 +633,14 @@ public sealed class Stage1Tests
             string link = dir + "_link";
             if (!OperatingSystem.IsWindows())
             {
+                // a plate that is a link to a file elsewhere, given as input
+                string model = dir + "_model.stl", plate = Path.Combine(dir, "plate_77_piece_00.stl");
+                File.Copy(piece, model, overwrite: true);
+                File.CreateSymbolicLink(plate, model);
+                Assert.Equal(SplitStatus.InvalidOptions, stl.RunFile(plate, dir).Status);
+                File.Delete(plate);
+                File.Delete(model);
+
                 Directory.CreateSymbolicLink(link, dir);
                 try
                 {

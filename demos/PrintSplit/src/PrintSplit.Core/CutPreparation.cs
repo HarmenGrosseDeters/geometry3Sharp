@@ -106,8 +106,9 @@ public static class CutPreparation
     /// <summary>
     /// The frame that follows the model's flat faces, instead of the fitted one: that of the faces themselves (the normal
     /// with the most area and the largest one square to it) or the file's axes. Either needs a fifth of the surface along
-    /// its axes and a box at most 5 % larger than the fitted one. The faces' frame also has to catch a quarter of the
-    /// surface that the file's axes miss: a ramp's slope is its largest face, but the ramp sits well as it is.
+    /// its axes and a box at most 5 % larger than the fitted one. The faces' frame also has to win faces: more than 2 %
+    /// of the surface that the file's axes do not have, and twice what it gives up of theirs. A turned part gives up
+    /// next to nothing; a ramp on its legs would give up more than its slope wins.
     /// </summary>
     static bool TryFaceFrame(DMesh3 mesh, double fittedVolume, out Vector3d u0, out Vector3d u1, out Vector3d u2)
     {
@@ -139,7 +140,9 @@ public static class CutPreparation
             return false;
 
         var largest = directions.OrderByDescending(p => p.Value.LengthSquared).ThenBy(p => p.Key).Select(p => p.Value).ToList();
-        double fileAligned = largest.Where(v => v.Normalized.MaxAbs > 0.99996).Sum(v => v.Length);
+        // Faces along the file's axes, up to the rounding of a float file.
+        static bool AlongFile(Vector3d v) => v.Normalized.MaxAbs > 1 - 1e-8;
+        double fileAligned = largest.Where(AlongFile).Sum(v => v.Length);
 
         Vector3d first = largest[0].Normalized;
         Vector3d second = largest.Select(v => v.Normalized).FirstOrDefault(v => Math.Abs(v.Dot(first)) < 0.02);
@@ -147,9 +150,13 @@ public static class CutPreparation
         {
             second = (second - second.Dot(first) * first).Normalized;
             Vector3d[] axes = [first, second, first.Cross(second).Normalized];
-            double aligned = largest.Where(v => axes.Any(x => Math.Abs(v.Normalized.Dot(x)) > 0.99996)).Sum(v => v.Length);
+            bool AlongFaces(Vector3d v) => axes.Any(x => Math.Abs(v.Normalized.Dot(x)) > 0.99996);
+            double aligned = largest.Where(AlongFaces).Sum(v => v.Length);
+            double kept = largest.Where(v => AlongFile(v) && AlongFaces(v)).Sum(v => v.Length);
+            double won = aligned - kept, givenUp = fileAligned - kept;
+            bool gains = won > 0.02 * total && won > 2 * givenUp;
             double[] extent = axes.Select(x => mesh.VertexIndices().Max(v => mesh.GetVertex(v).Dot(x)) - mesh.VertexIndices().Min(v => mesh.GetVertex(v).Dot(x))).ToArray();
-            if (aligned >= 0.2 * total && aligned - fileAligned > 0.25 * (total - fileAligned)
+            if (aligned >= 0.2 * total && gains
                 && extent[0] * extent[1] * extent[2] <= 1.05 * fittedVolume)
             {
                 // Longest first, each axis pointing to its positive side, right-handed.
