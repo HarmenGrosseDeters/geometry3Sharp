@@ -1,0 +1,286 @@
+using System;
+using System.Collections.Generic;
+
+namespace g3
+{
+    /// <summary>
+    /// The system behind <see cref="LaplacianMeshSmoother"/>, <see cref="LaplacianMeshDeformer"/> and <see cref="LaplacianCurveDeformer"/>:
+    /// positions x that minimize |L (x - p)|^2 (deformers) or |L x|^2 (smoother) plus the sum of (w_i |x_i - c_i|)^2 over the constrained
+    /// vertices. L is a symmetric graph Laplacian, p are the positions at Initialize(). The three classes only build L and choose the vertices.
+    /// </summary>
+    internal class LaplacianConstraintSystem
+    {
+        struct Constraint
+        {
+            public Vector3d Position;
+            public double Weight;
+            public bool PostFix;
+        }
+        readonly Dictionary<int, Constraint> constraints = new Dictionary<int, Constraint>();
+        bool have_post_fixed = false;
+        bool need_solve_update;
+
+        // fixed by Initialize(). Row i belongs to vertex vertex_of_row[i]; row_of_vertex is -1 where there is no vertex.
+        int N;
+        int[] vertex_of_row, row_of_vertex;
+        PackedSparseMatrix PackedM;
+        bool normal_equations;
+
+        // Positions are solved relative to these points (the center of the shape): the tolerance of CG is relative to the right-hand side,
+        // which grows with the distance from the coordinate origin (upstream lost centimetres at UTM coordinates, docs/ROBUSTNESS_SWEEP.md R2).
+        // Per row: a vertex without edges has its own position here, so that a far one does not coarsen the tolerance of the others.
+        Vector3d[] origin;
+        double[][] P;           // start positions (x, y, z)
+        double[][] ML;          // Laplacian vectors that the result should have
+
+        // follow the constraints
+        DiagonalMatrix WeightsM, Preconditioner;
+        double[][] B;
+
+
+        public bool IsInitialized { get { return PackedM != null; } }
+
+
+        /// <summary> pull vertex vid towards position; replaces an existing constraint of the vertex </summary>
+        public void SetConstraint(int vid, Vector3d position, double weight, bool postFix)
+        {
+            constraints[vid] = new Constraint() { Position = position, Weight = weight, PostFix = postFix };
+            have_post_fixed = have_post_fixed || postFix;
+            need_solve_update = true;
+        }
+
+        public bool IsConstrained(int vid)
+        {
+            return constraints.ContainsKey(vid);
+        }
+
+        public void ClearConstraints()
+        {
+            constraints.Clear();
+            have_post_fixed = false;
+            need_solve_update = true;
+        }
+
+
+        /// <summary> System of the vertices of a mesh; the weight of an edge is 1 / sqrt(n0 + n1) with the numbers of edges at its ends </summary>
+        public void Initialize(DMesh3 mesh, bool normalEquations, bool keepShape)
+        {
+            int[] rowOfVertex = new int[mesh.MaxVertexID];
+            for (int k = 0; k < rowOfVertex.Length; ++k)
+                rowOfVertex[k] = -1;
+            int[] vertexOfRow = new int[mesh.VertexCount];
+            int n = 0;
+            foreach (int vid in mesh.VertexIndices()) {
+                vertexOfRow[n] = vid;
+                rowOfVertex[vid] = n++;
+            }
+
+            // (without unused vertices: a far one must not move the center away from the surface)
+            AxisAlignedBox3d used = AxisAlignedBox3d.Empty;
+            for (int i = 0; i < n; ++i)
+                if (mesh.GetVtxEdgeCount(vertexOfRow[i]) > 0)
+                    used.Contain(mesh.GetVertex(vertexOfRow[i]));
+            Vector3d center = finite_or_zero((used.Max.x >= used.Min.x) ? used.Center : Vector3d.Zero);
+
+            Vector3d[] positions = new Vector3d[n], origins = new Vector3d[n];
+            for (int i = 0; i < n; ++i) {
+                positions[i] = mesh.GetVertex(vertexOfRow[i]);
+                origins[i] = (mesh.GetVtxEdgeCount(vertexOfRow[i]) > 0 || positions[i].IsFinite == false) ? center : positions[i];
+            }
+
+            SymmetricSparseMatrix L = new SymmetricSparseMatrix();
+            for (int i = 0; i < n; ++i) {
+                int count = mesh.GetVtxEdgeCount(vertexOfRow[i]);
+                double sum = 0;
+                foreach (int nbr in mesh.VtxVerticesItr(vertexOfRow[i])) {
+                    double w = -1.0 / Math.Sqrt(count + mesh.GetVtxEdgeCount(nbr));
+                    L.Set(i, rowOfVertex[nbr], w);
+                    sum += w;
+                }
+                L.Set(i, i, -sum);
+            }
+
+            initialize(L, positions, origins, vertexOfRow, rowOfVertex, normalEquations, keepShape);
+        }
+
+
+        /// <summary> System of the vertices of a curve, all edges with the weight 1 </summary>
+        public void Initialize(DCurve3 curve, bool normalEquations)
+        {
+            int n = curve.VertexCount;
+            Vector3d center = finite_or_zero((n > 0) ? curve.GetBoundingBox().Center : Vector3d.Zero);
+
+            int[] rows = new int[n];
+            Vector3d[] positions = new Vector3d[n], origins = new Vector3d[n];
+            SymmetricSparseMatrix L = new SymmetricSparseMatrix();
+            for (int i = 0; i < n; ++i) {
+                rows[i] = i;
+                positions[i] = curve.GetVertex(i);
+                origins[i] = center;
+
+                Index2i nbrs = curve.Neighbours(i);
+                double sum = 0;
+                for (int k = 0; k < 2; ++k) {
+                    if (nbrs[k] == -1 || (k == 1 && nbrs[1] == nbrs[0]))        // (closed curve of two vertices: one neighbour)
+                        continue;
+                    L.Set(i, nbrs[k], -1);
+                    sum += -1;
+                }
+                L.Set(i, i, -sum);
+            }
+
+            initialize(L, positions, origins, rows, rows, normalEquations, true);
+        }
+
+
+        static Vector3d finite_or_zero(Vector3d v)
+        {
+            return v.IsFinite ? v : Vector3d.Zero;
+        }
+
+
+        void initialize(SymmetricSparseMatrix L, Vector3d[] positions, Vector3d[] origins, int[] vertexOfRow, int[] rowOfVertex,
+                        bool normalEquations, bool keepShape)
+        {
+            N = positions.Length;
+            vertex_of_row = vertexOfRow;
+            row_of_vertex = rowOfVertex;
+            origin = origins;
+            normal_equations = normalEquations;
+
+            P = BufferUtil.AllocNxM(3, N);
+            for (int i = 0; i < N; ++i) {
+                Vector3d v = positions[i] - origin[i];
+                for (int k = 0; k < 3; ++k)
+                    P[k][i] = v[k];
+            }
+
+            // (transpose(L) * L is the square of L, as L is symmetric)
+            PackedM = normal_equations ? L.SquarePackedParallel() : new PackedSparseMatrix(L);
+
+            ML = BufferUtil.AllocNxM(3, N);
+            if (keepShape) {
+                for (int k = 0; k < 3; ++k)
+                    PackedM.Multiply(P[k], ML[k]);
+            }
+
+            WeightsM = new DiagonalMatrix(N);
+            Preconditioner = new DiagonalMatrix(N);
+            B = BufferUtil.AllocNxM(3, N);
+
+            need_solve_update = true;
+            update_for_solve();
+        }
+
+
+        void update_for_solve()
+        {
+            if (need_solve_update == false)
+                return;
+
+            WeightsM.Clear();
+            for (int k = 0; k < 3; ++k)
+                Array.Copy(ML[k], B[k], N);
+            foreach (var constraint in constraints) {
+                int i = row_of_vertex[constraint.Key];
+                if (i < 0)
+                    continue;           // (deleted vertex)
+                double w = constraint.Value.Weight;
+                if (normal_equations)
+                    w = w * w;
+                WeightsM.Set(i, i, w);
+                Vector3d pos = constraint.Value.Position - origin[i];
+                for (int k = 0; k < 3; ++k)
+                    B[k][i] += w * pos[k];
+            }
+
+            // Jacobi preconditioner
+            for (int i = 0; i < N; i++) {
+                double diag_value = PackedM[i, i] + WeightsM[i, i];
+                Preconditioner.Set(i, i, (diag_value == 0) ? 1 : 1.0 / diag_value);    // (0: a vertex without edges and constraint)
+            }
+
+            need_solve_update = false;
+        }
+
+
+        /// <summary>
+        /// One CG solve per coordinate, in parallel; a coordinate that is off in solveAxis keeps its start values. false: not converged,
+        /// result (by vertex id) is not written.
+        /// </summary>
+        public bool SolveMultipleCG(Vector3d[] result, bool[] solveAxis)
+        {
+            update_for_solve();
+            double[][] X = BufferUtil.InitNxM(3, N, P);
+
+            Action<double[], double[]> multiply = (x, b) => {
+                PackedM.Multiply_Parallel(x, b);
+                BufferUtil.MultiplyAdd(b, WeightsM.D, x);
+            };
+            var solvers = new List<SparseSymmetricCG>();
+            for (int k = 0; k < 3; ++k)
+                if (solveAxis[k])
+                    solvers.Add(new SparseSymmetricCG() { B = B[k], X = X[k], MultiplyF = multiply,
+                                                          PreconditionMultiplyF = Preconditioner.Multiply, UseXAsInitialGuess = true });
+
+            // (not Solve(): with large constraint weights its test accepts wrong positions of the free vertices)
+            bool[] ok = new bool[solvers.Count];
+            gParallel.ForEach(Interval1i.Range(solvers.Count), (j) => { ok[j] = solvers[j].SolvePreconditioned(); });
+
+            // (a direct solve where the steps were not enough)
+            var left = new List<SparseSymmetricCG>();
+            for (int j = 0; j < ok.Length; ++j) {
+                if (ok[j])
+                    continue;
+                if (solvers[j].Iterations < solvers[j].MaxIterations)
+                    return false;
+                left.Add(solvers[j]);
+            }
+            if (left.Count > 0 && LaplacianDirectSolve.Solve(PackedM, WeightsM.D, left.ConvertAll((s) => { return s.B; }).ToArray(),
+                                                             left.ConvertAll((s) => { return s.X; }).ToArray()) == false)
+                return false;
+
+            write_result(X, result);
+            return true;
+        }
+
+
+        /// <summary> as <see cref="SolveMultipleCG"/> for all three coordinates, with one CG solver for them (faster for many vertices) </summary>
+        public bool SolveMultipleRHS(Vector3d[] result)
+        {
+            update_for_solve();
+            double[][] X = BufferUtil.InitNxM(3, N, P);
+
+            var solver = new SparseSymmetricCGMultipleRHS() {
+                B = B, X = X, UseXAsInitialGuess = true,
+                MultiplyF = (xt, bt) => {
+                    PackedM.Multiply_Parallel_3(xt, bt);
+                    gParallel.ForEach(Interval1i.Range(3), (k) => { BufferUtil.MultiplyAdd(bt[k], WeightsM.D, xt[k]); });
+                },
+                PreconditionMultiplyF = (xt, bt) => {
+                    gParallel.ForEach(Interval1i.Range(3), (k) => { Preconditioner.Multiply(xt[k], bt[k]); });
+                }
+            };
+            bool ok = solver.SolvePreconditioned();
+            // (a direct solve where the steps were not enough)
+            if (ok == false && solver.Iterations >= solver.MaxIterations)
+                ok = LaplacianDirectSolve.Solve(PackedM, WeightsM.D, B, X);
+            if (ok)
+                write_result(X, result);
+            return ok;
+        }
+
+
+        void write_result(double[][] X, Vector3d[] result)
+        {
+            for (int i = 0; i < N; ++i)
+                result[vertex_of_row[i]] = new Vector3d(X[0][i], X[1][i], X[2][i]) + origin[i];
+
+            if (have_post_fixed) {
+                foreach (var constraint in constraints)
+                    if (constraint.Value.PostFix && row_of_vertex[constraint.Key] >= 0)
+                        result[constraint.Key] = constraint.Value.Position;
+            }
+        }
+    }
+}

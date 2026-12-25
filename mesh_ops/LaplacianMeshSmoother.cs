@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 
 namespace g3
 {
@@ -24,14 +23,6 @@ namespace g3
         /// <summary> the mesh (SolveAndUpdateMesh() modifies it in place) </summary>
         public DMesh3 Mesh;
 
-        // info that is fixed based on mesh
-        PackedSparseMatrix PackedM;
-        int N;
-        int[] ToMeshV, ToIndex;
-        double[] Px, Py, Pz;
-        int[] nbr_counts;
-        double[] MLx, MLy, MLz;
-
         /// <summary> a soft position constraint (see SetConstraint) </summary>
         public struct SoftConstraintV
         {
@@ -39,23 +30,8 @@ namespace g3
             public double Weight;
             public bool PostFix;
         }
-        Dictionary<int, SoftConstraintV> SoftConstraints = new Dictionary<int, SoftConstraintV>();
-        bool HavePostFixedConstraints = false;
 
-
-        // positions are solved relative to this point (the bounds center at Initialize(); a mesh moved far away afterwards
-        // needs Initialize() again for this accuracy): the CG tolerance is relative to
-        // the right-hand side, which grew with the distance from the coordinate origin (upstream lost about 1e-8 of the
-        // UTM coordinates, ie centimetres, docs/ROBUSTNESS_SWEEP.md R2)
-        // (per row: a vertex that no triangle uses has its own position, so that a far one does not coarsen the tolerance of the others)
-        Vector3d[] origin;
-
-        // needs to be updated after constraints
-        bool need_solve_update;
-        DiagonalMatrix WeightsM;
-        double[] Cx, Cy, Cz;
-        double[] Bx, By, Bz;
-        DiagonalMatrix Preconditioner;
+        readonly LaplacianConstraintSystem system = new LaplacianConstraintSystem();
 
 
         /// <summary>
@@ -63,10 +39,6 @@ namespace g3
         /// http://sites.fas.harvard.edu/~cs277/papers/deformation_survey.pdf . Must be set before Initialize().
         /// </summary>
         public bool UseSoftConstraintNormalEquations = true;
-
-
-        // result
-        double[] Sx, Sy, Sz;
 
 
         /// <summary> smoother for mesh; set constraints, then call Solve() or SolveAndUpdateMesh() </summary>
@@ -83,22 +55,18 @@ namespace g3
         /// </summary>
         public void SetConstraint(int vID, Vector3d targetPos, double weight, bool bForceToFixedPos = false)
         {
-            SoftConstraints[vID] = new SoftConstraintV() { Position = targetPos, Weight = weight, PostFix = bForceToFixedPos };
-            HavePostFixedConstraints = HavePostFixedConstraints || bForceToFixedPos;
-            need_solve_update = true;
+            system.SetConstraint(vID, targetPos, weight, bForceToFixedPos);
         }
 
         /// <summary> true if SetConstraint() was called for vertex vID </summary>
         public bool IsConstrained(int vID) {
-            return SoftConstraints.ContainsKey(vID);
+            return system.IsConstrained(vID);
         }
 
         /// <summary> remove all soft constraints </summary>
         public void ClearConstraints()
         {
-            SoftConstraints.Clear();
-            HavePostFixedConstraints = false;
-            need_solve_update = true;
+            system.ClearConstraints();
         }
 
 
@@ -108,142 +76,9 @@ namespace g3
         /// </summary>
         public void Initialize()
         {
-            ToMeshV = new int[Mesh.MaxVertexID];
-            ToIndex = new int[Mesh.MaxVertexID];
-            N = 0;
-            foreach (int vid in Mesh.VertexIndices()) {
-                ToMeshV[N] = vid;
-                ToIndex[vid] = N;
-                N++;
-            }
-
-            Px = new double[N];
-            Py = new double[N];
-            Pz = new double[N];
-            nbr_counts = new int[N];
-            SymmetricSparseMatrix M = new SymmetricSparseMatrix();
-
-            // (the bounds of the vertices with edges: an unused far vertex must not move the origin away from the
-            // geometry; a non-finite center falls back to the upstream absolute coordinates)
-            AxisAlignedBox3d used = AxisAlignedBox3d.Empty;
-            foreach (int vid in Mesh.VertexIndices())
-                if (Mesh.GetVtxEdgeCount(vid) > 0)
-                    used.Contain(Mesh.GetVertex(vid));
-            Vector3d center = (used.Max.x >= used.Min.x) ? used.Center : Vector3d.Zero;
-            if (center.IsFinite == false)
-                center = Vector3d.Zero;
-            origin = new Vector3d[N];
-            for (int i = 0; i < N; ++i) {
-                int vid = ToMeshV[i];
-                Vector3d v = Mesh.GetVertex(vid);
-                origin[i] = (Mesh.GetVtxEdgeCount(vid) > 0 || v.IsFinite == false) ? center : v;
-                v -= origin[i];
-                Px[i] = v.x; Py[i] = v.y; Pz[i] = v.z;
-                nbr_counts[i] = Mesh.GetVtxEdgeCount(vid);
-            }
-
-            // construct laplacian matrix
-            for (int i = 0; i < N; ++i) {
-                int vid = ToMeshV[i];
-                int n = nbr_counts[i];
-
-                double sum_w = 0;
-                foreach (int nbrvid in Mesh.VtxVerticesItr(vid)) {
-                    int j = ToIndex[nbrvid];
-                    int n2 = nbr_counts[j];
-
-                    // weight options
-                    //double w = -1;
-                    double w = -1.0 / Math.Sqrt(n + n2);
-                    //double w = -1.0 / n;
-
-                    M.Set(i, j, w);
-                    sum_w += w;
-                }
-                sum_w = -sum_w;
-                M.Set(i, i, sum_w);
-            }
-
-            // transpose(L) * L, but matrix is symmetric...
-            if (UseSoftConstraintNormalEquations) {
-                //M = M.Multiply(M);
-                // only works if M is symmetric!!
-                PackedM = M.SquarePackedParallel();
-            } else {
-                PackedM = new PackedSparseMatrix(M);
-            }
-
-            // compute laplacian vectors of initial mesh positions
-            MLx = new double[N];
-            MLy = new double[N];
-            MLz = new double[N];
-            PackedM.Multiply(Px, MLx);
-            PackedM.Multiply(Py, MLy);
-            PackedM.Multiply(Pz, MLz);
-
-            // zero out...this is the smoothing bit!
-            for (int i = 0; i < Px.Length; ++i) {
-                MLx[i] = 0;
-                MLy[i] = 0;
-                MLz[i] = 0;
-            }
-
-            // allocate memory for internal buffers
-            Preconditioner = new DiagonalMatrix(N);
-            WeightsM = new DiagonalMatrix(N);
-            Cx = new double[N]; Cy = new double[N]; Cz = new double[N];
-            Bx = new double[N]; By = new double[N]; Bz = new double[N];
-            Sx = new double[N]; Sy = new double[N]; Sz = new double[N];
-
-            need_solve_update = true;
-            UpdateForSolve();
+            // (keepShape false: the target Laplacian is zero. This is the smoothing)
+            system.Initialize(Mesh, UseSoftConstraintNormalEquations, false);
         }
-
-
-
-
-        void UpdateForSolve()
-        {
-            if (need_solve_update == false)
-                return;
-
-            // construct constraints matrix and RHS
-            WeightsM.Clear();
-            Array.Clear(Cx, 0, N);
-            Array.Clear(Cy, 0, N);
-            Array.Clear(Cz, 0, N);
-            foreach ( var constraint in SoftConstraints ) {
-                int vid = constraint.Key;
-                int i = ToIndex[vid];
-                double w = constraint.Value.Weight;
-
-                if ( UseSoftConstraintNormalEquations )
-                    w = w * w;
-
-                WeightsM.Set(i, i, w);
-                Vector3d pos = constraint.Value.Position - origin[i];
-                Cx[i] = w * pos.x;
-                Cy[i] = w * pos.y;
-                Cz[i] = w * pos.z;
-            }
-
-            // add RHS vectors
-            for (int i = 0; i < N; ++i) {
-                Bx[i] = MLx[i] + Cx[i];
-                By[i] = MLy[i] + Cy[i];
-                Bz[i] = MLz[i] + Cz[i];
-            }
-
-            // update basic Jacobi preconditioner
-            for ( int i = 0; i < N; i++ ) {
-                double diag_value = PackedM[i, i] + WeightsM[i, i];
-                Preconditioner.Set(i, i, (diag_value == 0) ? 1 : 1.0 / diag_value);    // (0: an unused vertex without a constraint)
-            }
-
-            need_solve_update = false;
-        }
-
-
 
 
         /// <summary>
@@ -253,72 +88,10 @@ namespace g3
         /// </summary>
         public bool SolveMultipleCG(Vector3d[] Result)
         {
-            if (WeightsM == null)
-                Initialize();       // force initialize...
-
-            UpdateForSolve();
-
-            // use initial positions as initial solution. 
-            Array.Copy(Px, Sx, N);
-            Array.Copy(Py, Sy, N);
-            Array.Copy(Pz, Sz, N);
-
-            Action<double[], double[]> CombinedMultiply = (X, B) => {
-                //PackedM.Multiply(X, B);
-                PackedM.Multiply_Parallel(X, B);
-
-                for (int i = 0; i < N; ++i)
-                    B[i] += WeightsM.D[i] * X[i];
-            };
-
-            SparseSymmetricCG SolverX = new SparseSymmetricCG() { B = Bx, X = Sx,
-                MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                UseXAsInitialGuess = true };
-            SparseSymmetricCG SolverY = new SparseSymmetricCG() { B = By, X = Sy,
-                MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                UseXAsInitialGuess = true };
-            SparseSymmetricCG SolverZ = new SparseSymmetricCG() { B = Bz, X = Sz,
-                MultiplyF = CombinedMultiply, PreconditionMultiplyF = Preconditioner.Multiply,
-                UseXAsInitialGuess = true };
-
-            SparseSymmetricCG[] solvers = new SparseSymmetricCG[3] { SolverX, SolverY, SolverZ };
-            bool[] ok = new bool[3];
-            int[] indices = new int[3] { 0, 1, 2 };
-
-            // preconditioned solve is marginally faster
-            Action<int> SolveF = (i) => {  ok[i] = solvers[i].SolvePreconditioned(); };
-            //Action<int> SolveF = (i) => {  ok[i] = solvers[i].Solve(); };
-            gParallel.ForEach(indices, SolveF);
-
-            // (a direct solve where the steps were not enough)
-            for (int k = 0; k < 3; ++k)
-                if (ok[k] == false && solvers[k].Iterations < solvers[k].MaxIterations)
-                    return false;
-            if (Array.IndexOf(ok, false) >= 0) {
-                int[] left = Array.FindAll(indices, (k) => { return ok[k] == false; });
-                if (LaplacianDirectSolve.Solve(PackedM, WeightsM.D, Array.ConvertAll(left, (k) => { return solvers[k].B; }),
-                                               Array.ConvertAll(left, (k) => { return solvers[k].X; })) == false)
-                    return false;
-            }
-
-            for ( int i = 0; i < N; ++i ) {
-                int vid = ToMeshV[i];
-                Result[vid] = new Vector3d(Sx[i], Sy[i], Sz[i]) + origin[i];
-            }
-
-            // apply post-fixed constraints
-            if (HavePostFixedConstraints) {
-                foreach (var constraint in SoftConstraints) {
-                    if (constraint.Value.PostFix) {
-                        int vid = constraint.Key;
-                        Result[vid] = constraint.Value.Position;
-                    }
-                }
-            }
-
-            return true;
+            if (system.IsInitialized == false)
+                Initialize();
+            return system.SolveMultipleCG(Result, new bool[] { true, true, true });
         }
-
 
 
         /// <summary>
@@ -327,60 +100,9 @@ namespace g3
         /// </summary>
         public bool SolveMultipleRHS(Vector3d[] Result)
         {
-            if (WeightsM == null)
-                Initialize();       // force initialize...
-
-            UpdateForSolve();
-
-            // use initial positions as initial solution. 
-            double[][] B = BufferUtil.InitNxM(3, N, new double[][] { Bx, By, Bz } );
-            double[][] X = BufferUtil.InitNxM(3, N, new double[][] { Px, Py, Pz } );
-
-            Action<double[][], double[][]> CombinedMultiply = (Xt, Bt) => {
-                PackedM.Multiply_Parallel_3(Xt, Bt);
-                gParallel.ForEach(Interval1i.Range(3), (j) => {
-                    BufferUtil.MultiplyAdd(Bt[j], WeightsM.D, Xt[j]);
-                });
-            };
-
-            Action<double[][], double[][]> CombinedPreconditionerMultiply = (Xt, Bt) => {
-                gParallel.ForEach(Interval1i.Range(3), (j) => {
-                    Preconditioner.Multiply(Xt[j], Bt[j]);
-                });
-            };
-
-            SparseSymmetricCGMultipleRHS Solver = new SparseSymmetricCGMultipleRHS() { 
-                B = B, X = X,
-                MultiplyF = CombinedMultiply, PreconditionMultiplyF = CombinedPreconditionerMultiply,
-                UseXAsInitialGuess = true
-            };
-
-            // preconditioned solve is marginally faster
-            //bool ok = Solver.Solve();
-            bool ok = Solver.SolvePreconditioned();
-            // (a direct solve where the steps were not enough)
-            if (ok == false && Solver.Iterations >= Solver.MaxIterations)
-                ok = LaplacianDirectSolve.Solve(PackedM, WeightsM.D, B, X);
-
-            if (ok == false)
-                return false;
-
-            for (int i = 0; i < N; ++i) {
-                int vid = ToMeshV[i];
-                Result[vid] = new Vector3d(X[0][i], X[1][i], X[2][i]) + origin[i];
-            }
-
-            // apply post-fixed constraints
-            if (HavePostFixedConstraints) {
-                foreach (var constraint in SoftConstraints) {
-                    if (constraint.Value.PostFix) {
-                        int vid = constraint.Key;
-                        Result[vid] = constraint.Value.Position;
-                    }
-                }
-            }
-
-            return true;
+            if (system.IsInitialized == false)
+                Initialize();
+            return system.SolveMultipleRHS(Result);
         }
 
 
@@ -427,7 +149,7 @@ namespace g3
         /// border of subset always has soft constraint with borderWeight, 
         /// but is then snapped back to original vtx pos after solve.
         /// nConstrainLoops inner loops are also soft-constrained, with weight falloff via square roots (defines continuity)
-        /// interiorWeight is soft constraint added to all vertices.
+        /// interiorWeight is soft constraint added to all vertices, also to those of the border and the loops.
         /// nIncludeExteriorRings expands the region by that many one-rings first; if bPreserveExteriorRings, the
         /// added vertices are snapped back to their original positions after the solve.
         /// The mesh is modified in place (only the region's vertex positions). If the solve fails the mesh stays as it was, without
@@ -485,13 +207,18 @@ namespace g3
             foreach (int base_vid in fixedVerts)
                 subFixedVerts.Add(submesh.MapVertexToSubmesh(base_vid));
 
+            // (two soft constraints of a vertex to the same position are one with the weight sqrt(w1^2 + w2^2))
+            Func<double, double> with_interior = (weight) => {
+                return (interiorWeight > 0) ? Math.Sqrt(weight * weight + interiorWeight * interiorWeight) : weight;
+            };
+
             // constrain borders
             double w = borderWeight;
 
             HashSet<int> constrained = (submesh.BaseBorderV.Count > 0) ? new HashSet<int>() : null;
             foreach (int base_vid in submesh.BaseBorderV) {
                 int sub_vid = submesh.BaseToSubV[base_vid];
-                smoother.SetConstraint(sub_vid, smoothMesh.GetVertex(sub_vid), w, true);
+                smoother.SetConstraint(sub_vid, smoothMesh.GetVertex(sub_vid), with_interior(w), true);
                 if (constrained != null)
                     constrained.Add(sub_vid);
             }
@@ -505,7 +232,7 @@ namespace g3
                         foreach (int nbr_vid in smoothMesh.VtxVerticesItr(sub_vid)) {
                             if (constrained.Contains(nbr_vid) == false) {
                                 if ( smoother.IsConstrained(nbr_vid) == false )
-                                    smoother.SetConstraint(nbr_vid, smoothMesh.GetVertex(nbr_vid), w, subFixedVerts.Contains(nbr_vid));
+                                    smoother.SetConstraint(nbr_vid, smoothMesh.GetVertex(nbr_vid), with_interior(w), subFixedVerts.Contains(nbr_vid));
                                 next_layer.Add(nbr_vid);
                             }
                         }
@@ -516,7 +243,7 @@ namespace g3
                 }
             }
 
-            // soft constraint on all interior vertices, if requested
+            // soft constraint on all other vertices, if requested
             if (interiorWeight > 0) {
                 foreach (int vid in smoothMesh.VertexIndices()) {
                     if ( smoother.IsConstrained(vid) == false )
