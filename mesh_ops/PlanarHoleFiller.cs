@@ -52,7 +52,7 @@ namespace g3
         /*
          * Error feedback
          */
-        /// <summary> true if some fill boundary vertices could not be merged with the hole loops </summary>
+        /// <summary> true if some fill boundary vertices could not be merged with the hole loops, or a hole loop was dropped </summary>
         public bool OutputHasCracks = false;
         /// <summary> number of polygons that do not bound the fill edge for edge, eg because they cross themselves </summary>
         public int FailedInsertions = 0;
@@ -166,6 +166,8 @@ namespace g3
             PlanarComplex.SolidRegionInfo solids =
                 complex.FindSolidRegions(PlanarComplex.FindSolidsOptions.SortPolygons);
             DroppedHoleLoops = solids.DroppedHoles.Count;
+            if (DroppedHoleLoops > 0)
+                OutputHasCracks = true;      // a dropped loop belongs to no fill and stays open
             foreach (PlanarComplex.Element hole in solids.HolesAsSolids) {
                 Polygon2d p = Loops[ElemToLoopMap[hole]].poly;
                 for (int i = 0; i < solids.Polygons.Count; ++i) {

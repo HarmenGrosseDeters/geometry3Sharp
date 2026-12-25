@@ -102,6 +102,33 @@ namespace g3.Tests
         }
 
         [Fact]
+        public void PlanarHoleFiller_CavityWallStoredTwice_ReportsTheOpenLoop()
+        {
+            static DMesh3 Cube(double half, bool inward)
+            {
+                var g = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(half, half, half)), NoSharedVertices = false };
+                g.Generate();
+                DMesh3 m = g.MakeDMesh();
+                if (inward)
+                    m.ReverseOrientation();
+                return m;
+            }
+            var mesh = new DMesh3();
+            var editor = new MeshEditor(mesh);
+            foreach (DMesh3 part in new[] { Cube(5, false), Cube(3.5, true), Cube(3.4, true) })
+                editor.AppendMesh(part, out _, -1);
+            var cut = new MeshPlaneCut(mesh, new Vector3d(0, 0, 0.3), Vector3d.AxisZ);
+            Assert.True(cut.Cut());
+
+            var filler = new PlanarHoleFiller(cut);
+
+            Assert.False(filler.Fill());
+            Assert.Equal(1, filler.DroppedHoleLoops);
+            Assert.True(filler.OutputHasCracks);
+            Assert.Single(new MeshBoundaryLoops(mesh));
+        }
+
+        [Fact]
         public void AddHole_WithoutContainmentCheck_AcceptsANestedHole()
         {
             Similarity s = Similarity.All2D().First();
