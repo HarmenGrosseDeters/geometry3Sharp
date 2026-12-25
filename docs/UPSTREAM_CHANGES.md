@@ -397,6 +397,8 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `TransformedMeshProjectionTarget.Project` under a scale that differs by axis (#3916) | The nearest point of the target space, mapped back: not the nearest one (22.2 away instead of 19.6) | The nearest point of the source space; slower than before. Rigid transforms and uniform scales are unchanged |
 | `PackedSparseMatrix.DotRowAllColumns`, `DotRowColumn` (#3916, #3930) | Columns left out or an exception where the matrix is not square; wrong sums for rows out of order | Any sizes that fit; throws if the inner sizes differ or, in `DotRowAllColumns`, a row is out of order |
 | `GraphSplitter2d.InsertLine` with an edge almost along the line (#3916) | Threw "got parallel edge case!" or "signs are different but ray did not it?" | Splits the edge where it crosses. Graphs that did not throw are unchanged |
+| `GraphSplitter2d.InsertLine` with a single crossing (#3930) | An edge without a second crossing on the line was not split, eg an open path that the line crosses once | Every edge that the line crosses is split. A closed outline without crossings at the same place is unchanged |
+| `FaceGroupOptimizer.FillEars`, `LocalOptimize` (#3930) | A triangle with two boundary edges never got the group of its only neighbour, and a neighbour in group -1 (no group given) counted as a boundary edge | Both work as the code comments say. A closed mesh with groups from 0 on is unchanged |
 
 ---
 

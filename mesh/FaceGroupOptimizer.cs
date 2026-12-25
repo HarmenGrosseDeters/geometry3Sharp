@@ -66,8 +66,7 @@ namespace g3
             int filled = 0;
             var triangles = GetEnumeratorF();
             foreach (int tid in triangles ) {
-                int swap_to_g = is_ear(tid, bFillTinyHoles, NoEarGroupSwaps);
-                if (swap_to_g >= 0) {
+                if (is_ear(tid, bFillTinyHoles, NoEarGroupSwaps, out int swap_to_g)) {
                     // should we push on list and defer to end??
                     mesh.SetTriangleGroup(tid, swap_to_g);
                     filled++;
@@ -196,55 +195,37 @@ namespace g3
 
 
 
-        private int find_max_nbr(int tid, out int nbr_same, out int nbr_diff, out int bdry_e)
+        // the group that most neighbours of tid have (any id, also a negative one), how many have it, and the number of boundary edges
+        private void find_max_nbr(int tid, out int max_g, out int nbr_same, out int bdry_e)
         {
             Index3i nbr_tris = mesh.GetTriNeighbourTris(tid);
-
-            Index3i nbr_g = Index3i.Max;
+            max_g = BackgroundGroupID; nbr_same = 0; bdry_e = 0;
             for (int j = 0; j < 3; ++j) {
-                int nbr_t = nbr_tris[j];
-                nbr_g[j] = (nbr_t == DMesh3.InvalidID) ? -1 : mesh.GetTriangleGroup(nbr_tris[j]);
-            }
-            int max_idx = -1;
-            for ( int j = 0; j < 3; ++j ) {
-                if (nbr_g[j] != -1 && (nbr_g[j] == nbr_g[(j + 1) % 3] || nbr_g[j] == nbr_g[(j + 2) % 3]))
-                    max_idx = j;
-            }
-            nbr_same = 1; nbr_diff = 0; bdry_e = 0;
-            if (max_idx == -1)
-                return -1;
-            int max_g = nbr_g[max_idx];
-            for ( int k = 1; k < 3; ++k ) {
-                int j = (max_idx + k) % 3;
-                if (nbr_g[j] == -1)
+                if (nbr_tris[j] == DMesh3.InvalidID) {
                     bdry_e++;
-                else if (nbr_g[j] == max_g)
-                    nbr_same++;
-                else
-                    nbr_diff++;
+                    continue;
+                }
+                int g = mesh.GetTriangleGroup(nbr_tris[j]), same = 0;
+                for (int k = 0; k < 3; ++k)
+                    if (nbr_tris[k] != DMesh3.InvalidID && mesh.GetTriangleGroup(nbr_tris[k]) == g)
+                        same++;
+                if (same > nbr_same) {
+                    nbr_same = same;
+                    max_g = g;
+                }
             }
-            return max_g;
         }
-        private int is_ear(int tid, bool include_tiny_holes, bool bBackgroundOnly)
+        private bool is_ear(int tid, bool include_tiny_holes, bool bBackgroundOnly, out int best_g)
         {
             int gid = mesh.GetTriangleGroup(tid);
-            if (bBackgroundOnly && gid != BackgroundGroupID)
-                return -1;
-
-            int nbr_same, nbr_diff, bdry_e;
-            int best_g = find_max_nbr(tid, out nbr_same, out nbr_diff, out bdry_e);
-            if (best_g == -1 || best_g == gid)
-                return -1;
-            if (bdry_e == 2 && nbr_same == 1) {
-                return best_g;        // 2 boundary edges, swap to only group nbr
-            } else if (nbr_same == 2) {
-                if (bdry_e == 1 || nbr_diff == 1)
-                    return best_g;        // 2 nbrs w/ same group, swap to that group
-
-            } else if (include_tiny_holes && nbr_same == 3) {
-                return best_g;            // swap to surrounding group
-            }
-            return -1;
+            find_max_nbr(tid, out best_g, out int nbr_same, out int bdry_e);
+            if (best_g == gid || (bBackgroundOnly && gid != BackgroundGroupID))
+                return false;
+            if (nbr_same == 1)
+                return bdry_e == 2;           // 2 boundary edges, swap to only group nbr
+            if (nbr_same == 2)
+                return true;                  // 2 nbrs w/ same group, swap to that group
+            return include_tiny_holes && nbr_same == 3;     // swap to surrounding group
         }
 
 
