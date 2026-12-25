@@ -633,4 +633,4 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `OBJWriter` and `StandardMeshWriter` via `MeshIOUtil.CheckFinite` (#3926): check separate `WriteMesh.UVs` layers for non-finite coordinates when writing OBJ, refusing with `IOCode.WriterError` before writing.
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
-
+- `ExactMeshImprint` (#3930): a degenerate triangle the target already had no longer makes `RoundingClean` false (`StrictRounding` no longer refuses such a target); the run without a cutter now fills `ResultExactVertices` and `Counts["target_self_intersections"]` when asked.

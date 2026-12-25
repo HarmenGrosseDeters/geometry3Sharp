@@ -968,6 +968,8 @@ Both `ExactMeshBoolean` and `SolidBooleanPipeline` keep triangle groups and face
 
 Key outputs: `Result`, `SourceTriangle` (maps output triangles back to input target triangles), and `CurveEdges` (with optional `LabelCurves` numbering each curve).
 
+A degenerate triangle of the target that is in `Result` as it was is not counted against the rounding: `RoundingClean` stays true and `StrictRounding` accepts the result, with `Counts["rounding_given_degenerate"]` such triangles (`Rounding.IsClean` still counts them). Without a cutter, or with a target that has no triangles, nothing is rounded: `RoundingClean` is false, and `ResultExactVertices` and `Counts["target_self_intersections"]` are filled as asked.
+
 ---
 
 ## First Call in a Process (Warm-Up)
