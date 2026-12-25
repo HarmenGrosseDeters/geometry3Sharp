@@ -1039,6 +1039,32 @@ documentation says so.
   others the sign at their vertices (point location in S̃ plus one `Orient3d`) and at the S̃ vertices inside them
   decides whether they are in or out.
 
+**Ground at the toe height (the toe band, #3818).** The slope is realized λ below the toe (fill: above). Where the
+terrain is within λ of the toe's height, that leaves a region about λ·(horizontal per vertical) wide, narrower than
+the rounding, so its clipped triangles fail the exact check. With Direction Auto the cut and the fill region also
+overlap there (S_fill > S_cut by 2λ along the toe, against the disjointness above), so the composite's outline
+crosses itself or is non-manifold, also where rough terrain only crosses the toe height. Only after such a refusal
+the run is repeated with the overlay's signs taken for the terrain lowered (fill: raised) by ToeBand = sMax ·
+MinFeatureSize at the largest margin: the region is where the terrain is more than ToeBand above the slope. The
+geometry stays on the terrain as given and on S̃; a catch point is where T − S = ToeBand, so the composite's terrain
+part can end up to ToeBand off the terrain there, which the snap certificate's budget and the catch-line bound's
+height slack count. The band scales with 2^k (ulps only). Designs that passed before are unchanged bit for bit, except with
+RequiredCatchLineAccuracy, where a first round that succeeds now changes the rounds after it (the result meets the
+accuracy as before).
+A region that only the hair-thin strip joined to the toe is then not seeded ("Region"), as for terrain a little
+below the toe.
+
+**Terrain left at the toe.** By the region rule a wall next to the toe can stay: the toe reaches it only at a point, or
+terrain at or below the toe's height lies between (a toe starting at a wall's foot). The design is then steeper than
+specified there, so `TerrainLeftAtToe` names every connected part with D < 0 outside the region that comes within
+Tolerance of a toe edge in XY and is more than Tolerance beyond the slope. Status and geometry are unchanged; cutting
+such a wall would change the region rule (#3870).
+
+**The nudge along the terrain edge (#3817).** A terrain node on a boundary edge of the slope is moved off the slope
+side by ulps in both coordinates. On a terrain edge along y = 0 the first step of y is the ulp of the coordinates'
+scale, and it can pass the next crossing at that vertex, so the region's outline crosses itself. A composite that
+cannot be built is tried once more with such a node kept on a terrain edge that is parallel to an axis.
+
 ### 5.6 Special cases and input validation
 
 | case | handling |

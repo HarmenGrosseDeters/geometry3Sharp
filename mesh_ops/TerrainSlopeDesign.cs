@@ -379,6 +379,15 @@ namespace gs
         /// <summary> the catch-line segments (line, segment) where the slope and the terrain coincide (tangential or planar contact) </summary>
         public List<Index2i> TangentialContact = new List<Index2i>();
         /// <summary>
+        /// with Terrain: terrain next to the toe that the design leaves as it is although it is beyond the slope surface.
+        /// The cut (fill) is what an edge of the terrain above (below) the slope joins to the toe; a wall that the toe
+        /// only reaches at a point, or behind a strip at the toe's height, is not part of it (TERRAIN.md 5.5). One point
+        /// per connected part that comes within Tolerance of the toe in XY and is more than Tolerance beyond the slope:
+        /// on the terrain, where it is furthest beyond. Empty for most designs; not empty means the result has a step
+        /// steeper than specified there, although Status is Success
+        /// </summary>
+        public List<Vector3d> TerrainLeftAtToe = new List<Vector3d>();
+        /// <summary>
         /// the places (boxes in XY) where the slope surface and the terrain come within the band of the proven catch-line
         /// bound (TERRAIN.md 5.5) without a computed catch-line segment nearby: a possible contact away from the computed
         /// line, eg a grazing contact. Not part of any segment's ProvenUncertainty; with a RequiredCatchLineAccuracy they
@@ -479,7 +488,7 @@ namespace gs
             MaxSlopeRatio = 0; UsedSlopeMargin = UsedToeLowering = UsedMinFeatureSize = FacetAngle = 0; FanTolerance = 0;
             CatchMove = 0; CatchLineBandSlack = 0;
             Volume = PlanArea = SlopeArea = 0; CutVolume = FillVolume = CutArea = FillArea = 0;
-            lastOverlay = null; lastPieces = null; TargetHeightLines = new List<TargetHeightLine>(); AutoCut = AutoFill = null;
+            lastOverlay = null; lastPieces = null; TerrainLeftAtToe = new List<Vector3d>(); TargetHeightLines = new List<TargetHeightLine>(); AutoCut = AutoFill = null;
             PhaseSeconds = new Dictionary<string, double>(); Attempts = 0; Realizations = 0; PredicateCalls = ExactFallbacks = ExactConstructions = 0;
             MergedPositions = 0; MergeLambdaRequired = 0; NeedleFlips = 0; LastRealized = null; realizationMode = 0; crackAfterStrict = false;
             MaxMergeDistance = 0; BandMerges = 0; RegionNeedles = RegionNeedleHits = 0; SkippedTerrainCopies = 0; CompositeBuilds = 0; UsedMergeRadius = UsedBandMergeRadius = 0; AttemptProblemAltitudes = new List<List<double>>();
@@ -698,8 +707,30 @@ namespace gs
                 InsertionOrder = InsertionOrder, InsertionSeed = InsertionSeed, CheckCanonical = CheckCanonical,
                 CompactDuringInsert = CompactDuringInsert, PartSectors = PartSectors, NoPrefilters = NoPrefilters, AfterSimplify = AfterSimplify,
                 CapEstimateRounds = CapEstimateRounds, RebuildForEachLowering = RebuildForEachLowering, EnableModeMapCache = EnableModeMapCache,
-                EnableKernelOriginShift = EnableKernelOriginShift && LocalFrame == false && UsedOrigin == Vector2d.Zero
+                EnableKernelOriginShift = EnableKernelOriginShift && LocalFrame == false && UsedOrigin == Vector2d.Zero,
+                ForceToeBand = ForceToeBand, DisableToeBand = DisableToeBand
             };
+        }
+
+        // (#3818: the mixed composite failed: both runs again with the toe band; if that fails too, the first failure and
+        // its results stay)
+        Statuses mixed_failed(Statuses st, string message)
+        {
+            if (ForceToeBand || DisableToeBand) return fail(st, message);
+            var problems = ProblemTriangles;
+            var results = keep_results();
+            var kept = new Diagnostics(this);
+            var runs = new[] { AutoCut, AutoFill };
+            ForceToeBand = true;
+            ProblemTriangles = new List<int>(); Message = "";
+            Statuses again;
+            try { again = compute_auto(); }
+            finally { ForceToeBand = false; }
+            if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
+            results();
+            kept.Restore(this);
+            ProblemTriangles = problems; AutoCut = runs[0]; AutoFill = runs[1];
+            return fail(st, message);
         }
 
         /// <summary> tests: the two runs of the last Direction Auto (cut, fill) </summary>
@@ -781,6 +812,7 @@ namespace gs
             IllConditionedCatchLine = c.IllConditionedCatchLine.Concat(f.IllConditionedCatchLine.Select(x => new Index2i(x.a + lc, x.b))).ToList();
             TangentialContact = c.TangentialContact.Concat(f.TangentialContact.Select(x => new Index2i(x.a + lc, x.b))).ToList();
             CatchLineBandWithoutLine = c.CatchLineBandWithoutLine.Concat(f.CatchLineBandWithoutLine).ToList();
+            TerrainLeftAtToe = c.TerrainLeftAtToe.Concat(f.TerrainLeftAtToe).ToList();
             CutVolume = c.Volume; CutArea = c.PlanArea; FillVolume = f.Volume; FillArea = f.PlanArea;
             Volume = c.Volume + f.Volume; PlanArea = c.PlanArea + f.PlanArea; SlopeArea = c.SlopeArea + f.SlopeArea;
             MaxSlopeRatio = MathUtil.MaxExact(c.MaxSlopeRatio, f.MaxSlopeRatio);
@@ -810,7 +842,7 @@ namespace gs
                 PartnerSnapRadius = 1e-4 * toeBox.DiagonalLength
             };
             if (comp.Build() == false)
-                return fail(Statuses.CompositeFailed, "composite: " + comp.Problem);
+                return mixed_failed(Statuses.CompositeFailed, "composite: " + comp.Problem);
             // the clipped slope triangles of both get the exact check (O1), each with its run's piece (fill mirrored)
             var bad = new List<int>();
             foreach (int tid in comp.Region.TriangleIndices()) {
@@ -827,7 +859,7 @@ namespace gs
             // (final: each run raised its margin and lowering for its own region; the mixed one does not build again)
             if (bad.Count > 0) {
                 ProblemTriangles = bad;
-                return fail(Statuses.SlopeViolation, FormattableString.Invariant($"{bad.Count} triangles of the mixed composite's slope region failed the exact check"));
+                return mixed_failed(Statuses.SlopeViolation, FormattableString.Invariant($"{bad.Count} triangles of the mixed composite's slope region failed the exact check"));
             }
             // the snap certificate of the mixed composite (TERRAIN.md 5.5): the larger of the two runs' budgets, which each
             // reserved Tolerance / 4 for it
@@ -837,7 +869,7 @@ namespace gs
                 CatchMove = CatchLineMove(comp);
                 SnapBudget = budget; SnapCertificate = dev; SnapTriangles = comp.SnapTriangles; SnapTriangleBounds = comp.SnapTriangleBounds; SnapStep = comp.SnapStep; SnapMoves = comp.SnapMoves;
                 if (!(ExactInterval.Up(budget + dev) <= Tolerance))
-                    return fail(Statuses.SlopeViolation, cert_message(comp, dev, budget));
+                    return mixed_failed(Statuses.SlopeViolation, cert_message(comp, dev, budget));
             }
             SlopeRegion = comp.Region;
             Composite = CompositeKind == CompositeKinds.Full ? comp.Composite : null;
@@ -1189,8 +1221,10 @@ namespace gs
         Statuses attempts(List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
         {
             flipScale = 1; UsedFlipScale = 1; lastRefusedBound = 0;
+            useToeBand = ForceToeBand; regionViolation = false; UsedToeBand = 0;
             try {
                 Statuses st = attempts_modes(pieces, toePts, H, fill);
+                st = rerun_with_toe_band(st, pieces, toePts, H, fill);
                 // (#1539, angle 301: a needle whose flip changes the surface by more than the reserved flip share, 2 sMax (r + e_xy),
                 // cannot be removed, and its plane fails every margin. Only after a final SlopeViolation whose last build refused such
                 // a flip, the attempts run again with the flip share scaled by F (FlipScaleFor: the power of two above 2 times the
@@ -1217,6 +1251,55 @@ namespace gs
                 kept.Restore(this);
                 return fail(Statuses.SlopeViolation, kept.Message);
             } finally { flipScale = 1; }
+        }
+
+        // (#3818: where the terrain is within the lowering λ of the cut or the fill surface, the cut and the fill region
+        // are narrower than the rounding, and with Direction Auto they overlap (S_fill > S_cut by 2λ along the toe): the exact
+        // check refuses the slivers, or the composite cannot be built (Direction Auto: mixed_failed). Only after a refusal the attempts run again with
+        // the terrain within ToeBand of the slope counted as no work. Every design that passed before: unchanged)
+        Statuses rerun_with_toe_band(Statuses st, List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
+        {
+            if (useToeBand || toe_band_may_help(st) == false) return st;
+            var kept = new Diagnostics(this);
+            var results = keep_results();
+            double refused = lastRefusedBound;
+            useToeBand = true;
+            FanTolerance = 0;
+            Message = ""; ProblemTriangles = new List<int>(); AttemptProblemAltitudes = new List<List<double>>();
+            Statuses again = attempts_modes(pieces, toePts, H, fill);
+            if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
+            // (the failure, its results and its diagnostics are those of the run without the band)
+            useToeBand = false;
+            UsedToeBand = 0;
+            lastRefusedBound = refused;
+            results();
+            kept.Restore(this);
+            return fail(st, kept.Message);
+        }
+
+        bool toe_band_may_help(Statuses st)
+        {
+            if (Terrain == null || BuildComposite == false || DisableToeBand) return false;
+            return st == Statuses.SlopeViolation && regionViolation;
+        }
+
+        // the results a failed run leaves (CompositeFailed keeps the slope surface and the catch lines); call to put them back
+        Action keep_results()
+        {
+            var surface = SlopeSurface; var lines = CatchLines; var band = CatchLineBandWithoutLine; var overlay = lastOverlay;
+            var inPieces = lastPieces; var pcs = Pieces; double v = Volume, pa = PlanArea, sa = SlopeArea;
+            var region = SlopeRegion; var composite = Composite; var replacement = Replacement; var replaced = ReplacedTerrainTriangles;
+            var tv = CompositeTerrainVertices; var cv = TerrainCompositeVertices;
+            double vc = CutVolume, vf = FillVolume, ac = CutArea, af = FillArea, slack = CatchLineBandSlack;
+            var ill = IllConditionedCatchLine; var tangential = TangentialContact; var toeProblems = ToeProblems; var left = TerrainLeftAtToe;
+            return () => {
+                CutVolume = vc; FillVolume = vf; CutArea = ac; FillArea = af; CatchLineBandSlack = slack;
+                IllConditionedCatchLine = ill; TangentialContact = tangential; ToeProblems = toeProblems; TerrainLeftAtToe = left;
+                SlopeSurface = surface; CatchLines = lines; CatchLineBandWithoutLine = band; lastOverlay = overlay;
+                lastPieces = inPieces; Pieces = pcs; Volume = v; PlanArea = pa; SlopeArea = sa;
+                SlopeRegion = region; Composite = composite; Replacement = replacement; ReplacedTerrainTriangles = replaced;
+                CompositeTerrainVertices = tv; TerrainCompositeVertices = cv;
+            };
         }
 
         // the diagnostics of a run that a rerun of attempts() overwrites, copied (the lists are rebuilt per run, never shared)
@@ -1269,6 +1352,15 @@ namespace gs
         // the scale F of the flip share in a rerun of attempts() (1: the share of the realization), the largest bound of a flip that
         // the last build refused for exceeding the share (0: none), and the base share FlipShare of that build
         double flipScale = 1, lastRefusedBound, lastBaseFlipShare = 1;
+        // (rerun_with_toe_band: whether this run counts terrain within ToeBand of the slope as no work, and whether a
+        // triangle of the composite's region failed the exact check)
+        bool useToeBand, regionViolation;
+        // (the runs of Direction Auto, again with the band after the mixed composite failed)
+        internal bool ForceToeBand;
+        /// <summary> tests: the toe band of the last build (0: none) </summary>
+        internal double UsedToeBand;
+        /// <summary> tests: no rerun with the toe band (the behaviour before #3818) </summary>
+        internal bool DisableToeBand;
         /// <summary> tests: the flip share FlipShare of the last build (the unit of the scale) </summary>
         internal double BaseFlipShare { get { return lastBaseFlipShare; } }
         /// <summary> tests: the last flip share scale a rerun of attempts() tried (1: no rerun) </summary>
@@ -1385,6 +1477,7 @@ namespace gs
                         SlopeSurface = br.Mesh;
                         CatchLines = br.CatchLines;
                         CatchLineBandWithoutLine = br.BandWithoutLine;
+                        TerrainLeftAtToe = br.LeftAtToe;
                         lastOverlay = br.Overlay; lastPieces = pieces;
                         SlopeRegion = br.Region;
                         Composite = CompositeKind == CompositeKinds.Full ? br.Composite : null;
@@ -1467,6 +1560,7 @@ namespace gs
             public double RebuildLambda;       // RebuildForEachLowering: build again with this lowering         // > 0: build again with at least this lowering (the realization merged)
             public List<CatchLine> CatchLines = new List<CatchLine>();
             public List<AxisAlignedBox2d> BandWithoutLine = new List<AxisAlignedBox2d>();
+            public List<Vector3d> LeftAtToe = new List<Vector3d>();
             public DMesh3 Region, Composite;
             public SlopeTerrainOverlay Overlay;
             public List<int> Replaced;
@@ -1635,6 +1729,9 @@ namespace gs
                 snapBase = ExactInterval.Up(snapBaseWithoutRamps + rampShare);
                 snapSMax = sMax; snapExy = exy; snapMergeRadius = mergeRadius;
             }
+            // (#3818: the depth of a region as wide as the smallest feature that can be realized, so what is deeper than the
+            // band is wide enough for the check; ulps and powers of two only, so it scales with 2^k)
+            UsedToeBand = useToeBand ? ToeBand(sMax, minFeatureMax) : 0;
             double bandRadius = BandMergeRadius(exy, ez, sMax, minFeature, facetSlack, BandRoom(lambdaBound, flipExtra));
             UsedMergeRadius = mergeRadius; UsedBandMergeRadius = bandRadius;
             // (the reach does not depend on λ: the map is built once per margin δ)
@@ -2117,7 +2214,7 @@ namespace gs
                         if (b1.Contains(bar)) { kind = bar < map.ToeBarrierCount ? SlopeTerrainOverlay.KindToe : SlopeTerrainOverlay.KindLateral; break; }
                 kinds[e] = kind;
             }
-            var overlay = new SlopeTerrainOverlay(mesh, Terrain, fill, kinds, CancelF);
+            var overlay = new SlopeTerrainOverlay(mesh, Terrain, fill, kinds, CancelF, UsedToeBand);
             reachedCap = false;
             bool overlayOk = overlay.Compute();
             reachedCap = overlay.ReachedHeightLimit;
@@ -2125,6 +2222,7 @@ namespace gs
                 return overlay.NotHeightField ? fail(Statuses.NotHeightField, overlay.Problem) : fail(Statuses.Failed, "overlay: " + overlay.Problem);
             br.CatchLines = overlay.CatchLines;
             br.Overlay = overlay;
+            br.LeftAtToe = overlay.LeftNearToe(Tolerance);
             // the gradient and the contact of each catch-line segment (its uncertainty when Compute ends)
             for (int li = 0; li < overlay.CatchLines.Count; ++li) {
                 CatchLine l = overlay.CatchLines[li];
@@ -2137,7 +2235,7 @@ namespace gs
             }
             // the proven bound of each segment (without the snap's move, added with the estimate's), TERRAIN.md 5.5
             {
-                var proven = SlopeCatchLineBound.Compute(overlay, Tolerance, Math.Max(0, TerrainVerticalUncertainty), lastEz, br.BandWithoutLine, out CatchLineBandSlack);
+                var proven = SlopeCatchLineBound.Compute(overlay, Tolerance, Math.Max(0, TerrainVerticalUncertainty), UsedToeBand > 0 ? ExactInterval.Up(lastEz + UsedToeBand) : lastEz, br.BandWithoutLine, out CatchLineBandSlack);
                 for (int li = 0; li < overlay.CatchLines.Count; ++li) overlay.CatchLines[li].ProvenBand.AddRange(proven[li]);
             }
             overlay.Integrate(pieces.Count, out br.Volumes, out br.PlanAreas, out br.SlopeAreas);
@@ -2186,7 +2284,8 @@ namespace gs
                     }
                 };
                 // (the realized surface's budget without the snap: the mixed composite of Direction Auto takes both runs')
-                SnapBudget = budget_without_snap();
+                // (and the toe band: the terrain's part ends that much off the terrain at the catch line)
+                SnapBudget = UsedToeBand > 0 ? ExactInterval.Up(budget_without_snap() + UsedToeBand) : budget_without_snap();
                 var comp = new SlopeComposite(overlay, pieces.Count, minFeature, CancelF) {
                     CopyTerrain = CompositeKind == CompositeKinds.Full, RegionCheck = EarlyRegionCheck ? regionCheck : null
                 };
@@ -2200,6 +2299,7 @@ namespace gs
                 if (comp.RegionFailed && comp.CopyTerrain) SkippedTerrainCopies++;
                 CompositeBuilds += comp.Builds;
                 if (regionFailed) {
+                    regionViolation = true;
                     // (the realized triangles the failing ones were cut from, with an edge the band merge may take: on the
                     // next realization of this build it takes them as failing, TERRAIN.md 5.5. A realized needle passes
                     // the check with its own corners, but its clipped part has new corners on its long edges, whose z are
@@ -2256,7 +2356,7 @@ namespace gs
         /// <summary> tests: the snap budget's base without the ramps' share, and the share of the last build </summary>
         internal double snapBaseWithoutRamps, UsedRampShare;
         internal double SnapRampPart { get { return snapBase - snapBaseWithoutRamps; } }
-        double budget_without_snap()
+        internal double budget_without_snap()
         {
             double band = BandMerges > 0 ? ExactInterval.Up(4 * snapSMax * ExactInterval.Up(ExactInterval.Up(snapMergeRadius + MaxMergeDistance) + snapExy)) : 0;
             return ExactInterval.Up(snapBase + band);
@@ -2331,6 +2431,7 @@ namespace gs
         // the merge of the realization (TERRAIN_1B_PLAN.md, reviews): positions nearer than 64 e_xy are one vertex; the
         // triangles of a moved vertex leave their cells, below S̃ by at most 4 sMax (r + e_xy), which the budget
         // reserves, and above it by at most 2 sMax (r + e_xy), which the toe lowering of a merging build covers
+        internal static double ToeBand(double sMax, double minFeature) { return ExactInterval.Up(sMax * minFeature); }
         internal static double MergeRadius(double exy) { return 64 * exy; }
         // the below share: a merge 4 sMax (r + e_xy), the needle flips at most FlipShare (each flip changes the surface
         // most at the crossing of the quad's diagonals; FlipNeedles adds these changes per triangle and refuses a flip
