@@ -41,6 +41,8 @@ public sealed class PrintSplitPipeline
             ["repair"] = loaded.RepairMs
         };
         var allWarnings = new List<string>(loaded.Warnings);
+        if (!string.IsNullOrWhiteSpace(outputDirectory))
+            PlatePacker.RemoveEarlierPlates(outputDirectory);
 
         if (!loaded.Ok || loaded.RepairedMesh == null)
         {

@@ -232,6 +232,11 @@ public static class PlatePacker
             MeshTransforms.Rotate(rotMesh, Vector3d.Zero, flat.Rotation);
             AxisAlignedBox3d rb = rotMesh.GetBounds();
 
+            double surface = MeshMeasurements.VolumeArea(rotMesh, rotMesh.TriangleIndices(), rotMesh.GetVertex).y;
+            if (flat.BedContactArea < 0.01 * surface)
+                warnings.Add(string.Create(CultureInfo.InvariantCulture,
+                    $"Piece {i} rests on only {flat.BedContactArea:F0} mm^2; print it with supports or turn it by hand."));
+
             oriented.Add(new OrientedPieceTemp
             {
                 PieceId = i,
@@ -403,6 +408,22 @@ public static class PlatePacker
         return new PackAndExportResult(true,
             $"Packed {finalPieces.Count} piece(s) onto {plateSummaries.Count} plate(s).",
             null, splitPiecesById, plateSummaries, warnings, sw.Elapsed.TotalMilliseconds);
+    }
+
+    /// <summary>
+    /// Removes the plate files of an earlier run from a folder that holds a PrintSplit report, so that the folder never
+    /// holds parts of two runs. Other files stay.
+    /// </summary>
+    public static void RemoveEarlierPlates(string outputDirectory)
+    {
+        string report = Path.Combine(outputDirectory, "report.json");
+        if (!File.Exists(report) || !File.ReadAllText(report).Contains("\"PlateCount\""))
+            return;
+        foreach (string path in Directory.GetFiles(outputDirectory, "plate_*"))
+        {
+            if (System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path), @"^plate_\d{2,}(\.3mf|_piece_\d{2,}\.stl)$"))
+                File.Delete(path);
+        }
     }
 
     public static void WriteReports(SplitResult result, SplitOptions options, string outputDirectory, string? inputLabel = null)

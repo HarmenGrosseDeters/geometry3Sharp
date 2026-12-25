@@ -35,6 +35,12 @@ public sealed class Stage1Tests
         Assert.Equal(SplitStatus.Success, res.Status);
         Assert.NotNull(res.RepairedMesh);
 
+        if (options.AddPins)
+        {
+            Assert.True(res.Pins.Count >= res.Cuts.Count, $"{res.Pins.Count} pins for {res.Cuts.Count} cuts");
+            Assert.True(res.Sweeps.Count >= res.Cuts.Count, $"{res.Sweeps.Count} sweeps for {res.Cuts.Count} cuts");
+        }
+
         var pinless = res.Pieces.Select(p => p.PinlessWorldMesh).ToList();
         var pinned = res.Pieces.Select(p => p.FinalWorldMesh).ToList();
         var platePieces = res.Pieces.Select(p => (p.Placement.PlateIndex, p.PlateMesh)).ToList();
@@ -84,6 +90,13 @@ public sealed class Stage1Tests
             Assert.Equal(2, reloaded.Count);
             foreach (DMesh3 m in reloaded)
                 Assert.True(MeshCleanlinessOracle.Check(m, checkSelfIntersections: true).Clean);
+            // what is written is what lies on the plate (on the bed, inside the printer)
+            foreach (DMesh3 m in reloaded)
+            {
+                AxisAlignedBox3d b = m.GetBounds();
+                Assert.InRange(b.Min.z, -1e-6, 1e-6);
+                Assert.True(b.Min.x >= 0 && b.Min.y >= 0 && b.Max.x <= opts.BuildVolume.x && b.Max.y <= opts.BuildVolume.y, b.ToString());
+            }
         }
         finally
         {
@@ -344,6 +357,86 @@ public sealed class Stage1Tests
         int corner = moved.VertexIndices().First(v => moved.GetVertex(v).z == 100);
         moved.SetVertex(corner, moved.GetVertex(corner) - new Vector3d(0, 0, 1e-4));
         Assert.False(CutPlanner.KeepsEarlierFaces(piece, moved, cut.Removed, earlier));
+    }
+
+    // A face 0.1 mm beside the middle: a cut there would leave a flange of that thickness.
+    [Theory]
+    [InlineData(20, 20)]
+    [InlineData(80, 40)]
+    public void CutBesideAFace_LeavesNoThinFlange(double depth, double height)
+    {
+        var join = new ExactMeshBoolean(ProceduralParts.Box(149.9, depth, height == 40 ? 50 : 100),
+            ProceduralParts.Box(150.1, depth == 20 ? 100 : depth, height, new Vector3d(149.9, 0, 0)), ExactMeshBoolean.Operations.Union);
+        Assert.True(join.Compute());
+        SplitOptions opts = DefaultOptions();
+
+        SplitResult res = new PrintSplitPipeline { Options = opts }.RunMesh(join.Result, null, "Flange");
+        Assert.Equal(SplitStatus.Success, res.Status);
+        foreach (SplitPiece piece in res.Pieces)
+        {
+            AxisAlignedBox3d b = piece.PinlessWorldMesh.GetBounds();
+            // no vertex of a piece within 2 walls of a cut face of it, unless on the face
+            foreach (CutRecord cut in res.Cuts)
+                foreach (int vid in piece.PinlessWorldMesh.VertexIndices())
+                {
+                    double d = Math.Abs((piece.PinlessWorldMesh.GetVertex(vid) - cut.PlaneOrigin).Dot(cut.PlaneNormal));
+                    Assert.False(d > 1e-6 && d < 2 * opts.MinWall, $"piece {piece.PieceId}: a wall of {d} mm beside cut {cut.CutId}");
+                }
+        }
+    }
+
+    [Fact]
+    public void GltfInMetres_IsReadInMillimetres()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "printsplit_glb_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string path = Path.Combine(dir, "box.glb");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(path, ProceduralParts.Box(0.28, 0.07, 0.09), WriteOptions.Defaults).code);
+            SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunFile(path, null);
+            Assert.Equal(SplitStatus.Success, res.Status);
+            Assert.Equal(280, res.InputSizeMm, 3);
+            Assert.Equal(2, res.Pieces.Count);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RepairOfAnOpenModel_IsSaid()
+    {
+        DMesh3 cube = ProceduralParts.Box(100, 100, 100);
+        foreach (int tid in cube.TriangleIndices().Where(t => cube.GetTriNormal(t).z > 0.9).ToList())
+            cube.RemoveTriangle(tid);
+        SplitResult res = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(cube, null, "NoLid");
+        Assert.Equal(SplitStatus.Success, res.Status);
+        Assert.Contains(res.Warnings, w => w.Contains("was open and was repaired"));
+    }
+
+    [Fact]
+    public void SecondRunIntoTheSameFolder_LeavesNoOldPlates()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "printsplit_rerun_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            SplitOptions small = DefaultOptions() with { BuildVolume = new Vector3d(120, 120, 120) };
+            DMesh3 box = ProceduralParts.Box(280, 90, 70);
+            SplitResult first = new PrintSplitPipeline { Options = small }.RunMesh(box, dir, "first");
+            Assert.True(first.Plates.Count > 2);
+            File.WriteAllText(Path.Combine(dir, "plate_notes.txt"), "mine");
+
+            SplitResult second = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(box, dir, "second");
+            Assert.Equal(SplitStatus.Success, second.Status);
+            Assert.Equal(second.Plates.Count, Directory.GetFiles(dir, "*.3mf").Length);
+            Assert.True(File.Exists(Path.Combine(dir, "plate_notes.txt")));
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
     }
 
     [Fact]

@@ -86,7 +86,7 @@ public static class CutPlanner
             if (options.TimeoutSeconds > 0 && sw.Elapsed.TotalSeconds > options.TimeoutSeconds)
             {
                 failMsg = "Cut planning timed out.";
-                failCall = "SolidPlaneCut.Compute";
+                failCall = "CutPlanner";
                 return null;
             }
 
@@ -120,6 +120,14 @@ public static class CutPlanner
             }
 
             int cutId = nextCutId++;
+            if (cutAttempt.Refused > 0)
+            {
+                warnings.Add($"Cut {cutId}: SolidPlaneCut gave no clean halves for {cutAttempt.Refused} other plane(s) tried before (last: {cutAttempt.LastRefusal}).");
+            }
+            if (cutAttempt.Sliver)
+            {
+                warnings.Add($"Cut {cutId}: no plane nearby avoids a thin sliver; check the pieces at this cut before printing.");
+            }
             if (!cutAttempt.FitsExactly)
             {
                 warnings.Add($"Cut {cutId}: no plane nearby gave halves that fit exactly (same cut face, earlier cut faces unchanged); joined, they may leave a hair-thin gap.");
@@ -232,7 +240,10 @@ public static class CutPlanner
         double CrossSectionArea,
         double ElapsedMs,
         bool CutFacesMatch = false,
-        bool FitsExactly = false);
+        bool FitsExactly = false,
+        bool Sliver = false,
+        int Refused = 0,
+        string LastRefusal = "");
 
     private sealed record CutCandidate(
         Vector3d Origin,
@@ -240,7 +251,8 @@ public static class CutPlanner
         double Offset,
         double Score,
         double CrossSectionArea,
-        double MinHalfExtent);
+        double MinHalfExtent,
+        bool LeavesThinWall = false);
 
     private static CutExecution ChooseAndExecuteCut(DMesh3 piece, Vector3d targetBuild,
         IReadOnlyList<(Vector3d origin, Vector3d normal)> earlierPlanes, SplitOptions options)
@@ -291,6 +303,8 @@ public static class CutPlanner
         CutExecution? fallback = null;
         double fallbackRank = double.NegativeInfinity;
         int misfits = 0;
+        int refused = 0;
+        string lastRefusal = "";
         string lastError = "SolidPlaneCut failed on all candidates.";
 
         foreach (CutCandidate cand in allCandidates)
@@ -306,6 +320,8 @@ public static class CutPlanner
             catch (Exception ex)
             {
                 lastError = $"SolidPlaneCut threw {ex.GetType().Name}: {ex.Message}";
+                refused++;
+                lastRefusal = lastError;
                 continue;
             }
             swCut.Stop();
@@ -316,6 +332,12 @@ public static class CutPlanner
                 cut.RemovedKind == SolidPlaneCut.HalfKind.Empty)
             {
                 lastError = $"SolidPlaneCut returned {cut.Status} (Kept={cut.KeptKind}, Removed={cut.RemovedKind}): {cut.Error}";
+                // (a plane that misses the piece is no fault of the library)
+                if (cut.Status != SolidPlaneCut.CutStatus.Success)
+                {
+                    refused++;
+                    lastRefusal = lastError;
+                }
                 continue;
             }
 
@@ -325,6 +347,8 @@ public static class CutPlanner
             if (!cleanK.Clean || !cleanR.Clean)
             {
                 lastError = $"SolidPlaneCut returned Success but a half failed cleanliness check (Kept='{cleanK.Reason}', Removed='{cleanR.Reason}').";
+                refused++;
+                lastRefusal = lastError;
                 continue;
             }
 
@@ -342,10 +366,10 @@ public static class CutPlanner
                 cut.Kept, cut.Removed, cut.IsExact, cand.CrossSectionArea, swCut.Elapsed.TotalMilliseconds, cut.CutFacesMatch);
 
             bool fits = cut.CutFacesMatch && KeepsEarlierFaces(piece, cut.Kept, cut.Removed, earlierPlanes);
-            exec = exec with { FitsExactly = fits };
-            bool sound = minExtent >= sliverFloor && minVolShare >= 1e-4;
+            bool sound = !cand.LeavesThinWall && minExtent >= sliverFloor && minVolShare >= 1e-4;
+            exec = exec with { FitsExactly = fits, Sliver = !sound };
             if (sound && fits)
-                return exec;
+                return exec with { Refused = refused, LastRefusal = lastRefusal };
 
             // (rank: sound that does not fit 3, fitting sliver 1 to 2, other sliver 0 to 1)
             double metric = minExtent * Math.Sqrt(Math.Max(0, minVolShare));
@@ -360,7 +384,7 @@ public static class CutPlanner
         }
 
         if (fallback != null)
-            return fallback;
+            return fallback with { Refused = refused, LastRefusal = lastRefusal };
 
         return new CutExecution(false, lastError, "SolidPlaneCut.Compute", Vector3d.Zero, Vector3d.AxisX, null, null, false, 0, 0);
     }
@@ -442,6 +466,7 @@ public static class CutPlanner
 
         var results = new List<CutCandidate>(offsets.Count);
         double grazeTol = 1e-4 * len;
+        double thinWall = 2.0 * options.MinWall, onPlane = 1e-9 * len;
         foreach (double t in offsets)
         {
             Vector3d origin = center + (t - center.Dot(u)) * u;
@@ -516,10 +541,24 @@ public static class CutPlanner
             double narrowPenalty = csMinSpan < minCrossWidth ? 5.0 * (1.0 - csMinSpan / Math.Max(1e-9, minCrossWidth)) : 0.0;
             double areaTerm = csAreaEst / Math.Max(1e-9, len * len);
 
-            // Lower score is better: balanced cuts, no grazing faces, wide enough for pins, modest seam area.
-            double score = 1.5 * balancePenalty + 4.0 * grazePenalty + narrowPenalty + 0.5 * areaTerm;
+            // A face of the model along the cut, just beside it: the piece would keep a sheet or flange of that thickness.
+            double thinFaceArea = 0;
+            foreach (var tri in triSpans)
+            {
+                double near = Math.Min(Math.Abs(tri.a - t), Math.Min(Math.Abs(tri.b - t), Math.Abs(tri.c - t)));
+                double far = Math.Max(Math.Abs(tri.a - t), Math.Max(Math.Abs(tri.b - t), Math.Abs(tri.c - t)));
+                if (!(far < thinWall) || !(near > onPlane))
+                    continue;
+                Vector3d cross = (tri.vb - tri.va).Cross(tri.vc - tri.va);
+                if (Math.Abs(cross.Dot(u)) > 0.99 * cross.Length)
+                    thinFaceArea += 0.5 * cross.Length;
+            }
+            bool leavesThinWall = thinFaceArea > thinWall * thinWall;
+
+            // Lower score is better: no thin wall, balanced cuts, no grazing faces, wide enough for pins, modest seam area.
+            double score = 1.5 * balancePenalty + 4.0 * grazePenalty + narrowPenalty + 0.5 * areaTerm + (leavesThinWall ? 100.0 : 0.0);
             double minHalf = Math.Min(t - tMin, tMax - t);
-            results.Add(new CutCandidate(origin, u, t, score, csAreaEst, minHalf));
+            results.Add(new CutCandidate(origin, u, t, score, csAreaEst, minHalf, leavesThinWall));
         }
 
         return results;

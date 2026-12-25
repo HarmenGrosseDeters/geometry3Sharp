@@ -124,7 +124,7 @@ public static class Program
                 }
             }
         }
-        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException)
         {
             Console.Error.WriteLine($"Invalid argument: {ex.Message}");
             return 2;
@@ -140,6 +140,12 @@ public static class Program
         outDir ??= Path.Combine(
             Path.GetDirectoryName(Path.GetFullPath(inputPath)) ?? ".",
             Path.GetFileNameWithoutExtension(inputPath) + "_split");
+
+        if (File.Exists(outDir))
+        {
+            Console.Error.WriteLine($"--out is a file, not a folder: {Path.GetFileName(outDir)}");
+            return 2;
+        }
 
         var pipeline = new PrintSplitPipeline { Options = opts };
         SplitResult result = pipeline.RunFile(inputPath, outDir);

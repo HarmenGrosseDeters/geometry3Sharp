@@ -82,12 +82,14 @@ public static class PinPlacer
                     // Choose a deterministic 2D frame on the cut plane aligned with the shared triangles' principal axis.
                     (Vector3d u, Vector3d v) = BuildCutPlaneBasis(keptMesh, origin, normal, pieceDiags[keptId]);
 
-                    List<GeneralPolygon2d> polyA = ExtractCutFacePolygons2D(keptMesh, origin, normal, u, v, pieceDiags[keptId]);
-                    List<GeneralPolygon2d> polyB = ExtractCutFacePolygons2D(remMesh, origin, -normal, u, v, pieceDiags[remId]);
+                    List<GeneralPolygon2d> polyA = ExtractCutFacePolygons2D(keptMesh, origin, normal, u, v, pieceDiags[keptId], warnings);
+                    List<GeneralPolygon2d> polyB = ExtractCutFacePolygons2D(remMesh, origin, -normal, u, v, pieceDiags[remId], warnings);
                     if (polyA.Count == 0 || polyB.Count == 0)
                         continue;
 
                     Clipper2Result shared = Clipper2Polygons.Intersection(polyA, polyB);
+                    if (!shared.Ok)
+                        warnings.Add($"Cut {cut.CutId} interface ({keptId}, {remId}): Clipper2Polygons.Intersection failed; no pins there.");
                     if (!shared.Ok || shared.Polygons == null || shared.Polygons.Count == 0)
                         continue;
 
@@ -121,6 +123,7 @@ public static class PinPlacer
                             localIsland,
                             usedCylinders[keptId], usedCylinders[remId],
                             options, wallMargin,
+                            warnings,
                             ref nextPinId);
 
                         if (placedOnIsland.Count == 0)
@@ -320,6 +323,7 @@ public static class PinPlacer
         List<PlacedCylinder> usedB,
         SplitOptions options,
         double wallMargin,
+        List<string> warnings,
         ref int nextPinId)
     {
         double cosHalf = Math.Cos(Math.PI / options.PinSides);
@@ -350,6 +354,8 @@ public static class PinPlacer
                 [island], -offset2D,
                 new Clipper2Options { JoinType = JoinType.Miter, MiterLimit = 2.0 });
 
+            if (!shrunk.Ok)
+                warnings.Add($"Cut {cutId}: Clipper2Polygons.Offset failed for a pin of radius {pinApothem.ToString("G3", System.Globalization.CultureInfo.InvariantCulture)}.");
             if (!shrunk.Ok || shrunk.Polygons == null || shrunk.Polygons.Count == 0)
                 continue;
 
@@ -891,7 +897,7 @@ public static class PinPlacer
     }
 
     private static List<GeneralPolygon2d> ExtractCutFacePolygons2D(
-        DMesh3 mesh, Vector3d origin, Vector3d outwardNormal, Vector3d u, Vector3d v, double diag)
+        DMesh3 mesh, Vector3d origin, Vector3d outwardNormal, Vector3d u, Vector3d v, double diag, List<string> warnings)
     {
         double tol = 1e-4 * diag;
         // Collect directed half-edges of coplanar cut-face triangles in (u, v) plane where u x v = +planeNormal.
@@ -985,6 +991,8 @@ public static class PinPlacer
                     Clipper2Result res = Clipper2Polygons.Union(all);
                     if (res.Ok && res.Polygons != null)
                         current = new List<GeneralPolygon2d>(res.Polygons);
+                    else
+                        warnings.Add("Clipper2Polygons.Union of cut face outlines failed; pins may be missing there.");
                 }
             }
             else if (current.Count > 0)
@@ -995,6 +1003,8 @@ public static class PinPlacer
                 Clipper2Result res = Clipper2Polygons.Difference(current, [holeGp]);
                 if (res.Ok && res.Polygons != null)
                     current = new List<GeneralPolygon2d>(res.Polygons);
+                else
+                    warnings.Add("Clipper2Polygons.Difference of cut face outlines failed; a pin may sit over a hole.");
             }
         }
 

@@ -8,9 +8,9 @@ It is built strictly on the public API of `geometry3Sharp` and reuses wall-thick
 
 ## Pipeline
 
-1. **Load & repair** (`StandardMeshReader`, `MeshRobustRepair`, `PrintPrep.Core` `PrintableCheck` & `VisibleSurface`): reads STL, OBJ, 3MF, PLY, OFF, or glTF/GLB, repairs damaged solids, and refuses open surfaces or non-solids clearly.
+1. **Load & repair** (`StandardMeshReader`, `MeshRobustRepair`, `PrintPrep.Core` `PrintableCheck` & `VisibleSurface`): reads STL, OBJ, 3MF, PLY, OFF (all as mm) or glTF/GLB (metres, converted). Damaged and open models are repaired, which can change their shape or close them, and the run says so; a model that repair cannot make a solid is refused.
 2. **Turn and tidy** (`ContOrientedBox3`, `CutPreparation`): leaves out separate specks that are too small to print (and says so), then turns the model once if its own box is tighter than the file's, so that every cut is across one of three axes.
-3. **Cut solids** (`CutPlanner`, `gs.SolidPlaneCut`): plans flat cuts so every piece fits the build volume with few cuts and no thin slivers. Both halves of a cut get the same cut face; a cut that would move a corner of an earlier cut face is not taken.
+3. **Cut solids** (`CutPlanner`, `gs.SolidPlaneCut`): plans flat cuts so every piece fits the build volume with few cuts and no thin slivers. Both halves of a cut get the same cut face. Planes that would leave a thin flange beside a face, or move a corner of an earlier cut face, are taken only when no plane nearby avoids it, with a warning.
 4. **Add pins & mating holes** (`Clipper2Polygons`, `ExactMeshBoolean`): places cylindrical alignment pins on one side of each cut interface and matching holes widened by `--clearance` on the other, away from thin walls.
 5. **Check assembly** (`g3.MeshSweepCollision`): sweeps each cut subassembly in along its pin insertion axis with `ExactCertification = true` and `SolidParts = true`.
 6. **Lay flat, pack & export** (`ConvexHull3`, `ConvexHull2`, `StandardMeshWriter`): orients each piece flat (avoiding pin-down faces), packs pieces onto `WxD` build plates with margin, writes `.3mf` or `.stl` plate files, and emits `report.md` and `report.json`.
@@ -81,7 +81,7 @@ PrintSplit.Cli sample <l-bracket|hollow-box|slab> <output.stl>
 | `--target-size <mm>` | off | Uniformly scale largest extent to this size in mm |
 | `--format <3mf\|stl>` | `3mf` | Output file format (`3mf` per plate or `stl` per piece) |
 | `--binary-stl` | off | Write binary STL when `--format stl` |
-| `--timeout <sec>` | `120` | Repair and split time limit in seconds |
+| `--timeout <sec>` | `120` | Time limit in seconds for repair and for planning the cuts, each |
 
 ---
 
@@ -90,6 +90,9 @@ PrintSplit.Cli sample <l-bracket|hollow-box|slab> <output.stl>
 - One frame for all cuts: a part whose arms point in different directions can need one to three more pieces than with a frame per piece. Oblique cuts made one after the other do not fit exactly (see [the plane cut guide](../../docs/guides/remeshing-and-deformation.md)).
 - The pieces come out in the cut frame and laid flat, not in the file's position. `report.json` records the frame.
 - Separate solids with a mean thickness below `--min-wall` and smaller than ten times it are left out.
+- Only thin walls along a cut plane are looked for. A slanted face close to a cut can still leave a thin edge.
+- Pins sit on one side of a cut, so a piece can rest on a small area when laid flat. The run warns about it; print such a piece with supports.
+- A run removes the `plate_*` files of an earlier run from an output folder that holds its report.
 
 ## Verification
 

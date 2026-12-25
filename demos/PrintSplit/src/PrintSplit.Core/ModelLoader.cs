@@ -66,15 +66,16 @@ public static class ModelLoader
                     MeshEditor.Append(loaded, builder.Meshes[i]);
             }
 
-            // glTF/GLB uses Y-up while 3D printers use Z-up (matching PrintPrep.Core.Pipeline.RepairPipeline.LoadMesh).
+            // glTF/GLB is Y-up and in metres, 3D printers use Z-up and mm.
             string ext = Path.GetExtension(path).ToLowerInvariant();
             if (ext is ".glb" or ".gltf")
             {
                 foreach (int vid in loaded.VertexIndices())
                 {
                     Vector3d p = loaded.GetVertex(vid);
-                    loaded.SetVertex(vid, new Vector3d(p.x, -p.z, p.y));
+                    loaded.SetVertex(vid, new Vector3d(1000 * p.x, -1000 * p.z, 1000 * p.y));
                 }
+                warnings.Add("glTF is in metres: converted to mm.");
             }
         }
         catch (Exception ex)
@@ -114,9 +115,8 @@ public static class ModelLoader
         AxisAlignedBox3d rawBounds = working.GetBounds();
         double rawExtent = rawBounds.MaxDim;
 
-        // Reuse PrintPrep's size heuristic to detect likely units when no explicit scale/size is requested.
-        double assumedSizeMm = PrintableCheck.ReadSizeMm(rawExtent);
-        bool sizeAssumed = !(rawExtent >= PrintableCheck.MinSizeMm && rawExtent <= PrintableCheck.MaxSizeMm);
+        // A file has no unit. It is read as mm; a model below PrintPrep's smallest size is likely in another unit.
+        bool sizeAssumed = rawExtent < PrintableCheck.MinSizeMm;
 
         double scale = 1.0;
         if (options.TargetMaxExtentMm > 0)
@@ -134,6 +134,9 @@ public static class ModelLoader
             MeshTransforms.Scale(working, scale);
 
         double currentExtent = working.GetBounds().MaxDim;
+        if (sizeAssumed)
+            warnings.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"The model is only {rawExtent:G3} units across and was read as mm. If the file is in another unit, use --scale or --target-size."));
 
         // Repair the mesh (or accept as-is if already closed, clean, and positive volume).
         DMesh3? repaired = null;
@@ -226,6 +229,12 @@ public static class ModelLoader
                     $"MeshRobustRepair returned Apply()==true but MeshCleanlinessOracle failed: {postClean.Reason}.",
                     "MeshRobustRepair.Apply", warnings, loadMs, swRepair.Elapsed.TotalMilliseconds, working);
             }
+
+            // Say what repair did: the pieces have the repaired shape, not the file's.
+            double added = double.IsFinite(repair.AddedSurfaceShare) ? repair.AddedSurfaceShare : 0;
+            string losses = repair.ResultLosses == MeshRobustRepair.Losses.None ? "" : $", lost: {repair.ResultLosses}";
+            warnings.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"The model was {(wasClosed ? "defective" : "open")} and was repaired (added surface {added:P1}{losses}). Check that the result is the shape you mean."));
 
             repaired = new DMesh3(repair.Mesh, bCompact: true);
         }
