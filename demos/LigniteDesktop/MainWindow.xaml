@@ -63,15 +63,21 @@
                     <Style TargetType="Slider">
                         <Setter Property="Margin" Value="0,0,0,6" />
                     </Style>
+                    <!-- long option texts wrap in the side panel instead of being cut off -->
+                    <DataTemplate x:Key="WrappingContent">
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                    </DataTemplate>
                     <Style TargetType="CheckBox">
                         <Setter Property="Margin" Value="0,3,0,3" />
                         <Setter Property="Foreground" Value="#E2E8F0" />
                         <Setter Property="FontSize" Value="13" />
+                        <Setter Property="ContentTemplate" Value="{StaticResource WrappingContent}" />
                     </Style>
                     <Style TargetType="RadioButton">
                         <Setter Property="Margin" Value="0,3,0,3" />
                         <Setter Property="Foreground" Value="#E2E8F0" />
                         <Setter Property="FontSize" Value="13" />
+                        <Setter Property="ContentTemplate" Value="{StaticResource WrappingContent}" />
                     </Style>
                     <Style TargetType="Expander">
                         <Setter Property="Margin" Value="0,0,0,8" />
@@ -309,8 +315,8 @@
                             <Button x:Name="EgoCameraBtn" Content="Camera: Orbit (C)" Click="EgoCamera_Click" />
                             <Button x:Name="EgoWheelBtn" Content="Wheel: OFF (Space)" Click="EgoWheel_Click" IsEnabled="False" />
                         </WrapPanel>
-                        <TextBlock x:Name="EgoFunSpeedLabel" Text="Fun-speed time scale (time only): 60x" FontSize="12" />
-                        <Slider x:Name="EgoFunSpeedSlider" Minimum="1" Maximum="360" Value="60" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="EgoFunSpeed_Changed" PreviewMouseUp="EgoFunSpeedSlider_PreviewMouseUp" />
+                        <TextBlock x:Name="EgoFunSpeedLabel" Text="Fun-speed time scale (time only): 10x" FontSize="12" />
+                        <Slider x:Name="EgoFunSpeedSlider" Minimum="1" Maximum="360" Value="10" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="EgoFunSpeed_Changed" PreviewMouseUp="EgoFunSpeedSlider_PreviewMouseUp" />
                         <CheckBox x:Name="EgoIgnoreBreakdownsCheck" Content="Ignore breakdowns while driving" IsChecked="False" Click="EgoOptions_Changed" />
                         <CheckBox x:Name="EgoReallyFunCheck" Content="REALLY Fun Mode (no limits: drive &amp; dig anywhere, no belt)" IsChecked="False" Click="EgoOptions_Changed" Foreground="#FBBF24" FontWeight="SemiBold" />
                         <TextBlock x:Name="EgoKeyHintText" Text="W/S: drive · A/D: steer · ←/→: slew · ↑/↓: boom · Space: wheel · Shift: half rate · Mouse drag/wheel: look &amp; zoom · C: camera · Esc: release" FontSize="11.5" Foreground="#94A3B8" />
@@ -748,11 +754,15 @@
             </Border>
 
             <!-- Ego Mode Operator HUD Bar (sits above HwndHost viewport to avoid Win32 airspace clipping; fixed height prevents 4K layout passes) -->
-            <Border x:Name="EgoHudPanel" Grid.Row="2" Height="34" Visibility="Collapsed" Background="#14233A" BorderBrush="#F59E0B" BorderThickness="0,1,0,1" Padding="10,4">
+            <Border x:Name="EgoHudPanel" Grid.Row="2" Height="56" Visibility="Collapsed" Background="#14233A" BorderBrush="#F59E0B" BorderThickness="0,1,0,1" Padding="10,4">
                 <Border.LayoutTransform>
                     <ScaleTransform ScaleX="{Binding ScaleX, ElementName=HudScaleTransform}" ScaleY="{Binding ScaleY, ElementName=HudScaleTransform}" />
                 </Border.LayoutTransform>
                 <Grid VerticalAlignment="Center">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="22" />
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
@@ -762,7 +772,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="EgoHudTitleText" Grid.Column="0" Text="EGO: Bagger 288" FontWeight="Bold" FontSize="12" Foreground="#FBBF24" Margin="0,0,12,0" VerticalAlignment="Center" />
                     <TextBlock x:Name="EgoHudMetricsText" Grid.Column="1" Text="Speed: 0.00 m/s · Slope: 0.0° / 3.2° · Pitch: 0.0° · Wheel: OFF · Belt: 0% · Dug: 0 m³" FontFamily="Consolas" FontSize="11.5" Foreground="#E2E8F0" Margin="0,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="EgoHudRefusalText" Grid.Column="2" Text="" FontWeight="Bold" FontSize="12" Foreground="#F87171" Margin="0,0,12,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="EgoHudRefusalText" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="5" TextTrimming="CharacterEllipsis" Text="" FontWeight="Bold" FontSize="14" Foreground="#F87171" Margin="0,0,12,0" VerticalAlignment="Center" />
                     <Button x:Name="EgoHudCamBtn" Grid.Column="3" Content="Camera (C)" Padding="7,2" Margin="0,0,6,0" FontSize="11" Background="#1E293B" Foreground="#F1F5F9" BorderBrush="#38BDF8" BorderThickness="1" Click="EgoCamera_Click" />
                     <Button x:Name="EgoHudReleaseBtn" Grid.Column="4" Content="Release (Esc)" Padding="7,2" Margin="0" FontSize="11" Background="#7F1D1D" Foreground="#FEE2E2" BorderBrush="#DC2626" BorderThickness="1" Click="EgoRelease_Click" />
                 </Grid>

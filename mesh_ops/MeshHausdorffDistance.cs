@@ -211,7 +211,10 @@ namespace gs
             Vector3d worst = ab.CertifiedWorst, worstClosest = ab.CertifiedWorstClosest; WorstPointOnB = false;
             if (Symmetric && ab.StoppedAboveLowerBound) {
                 upper = double.MaxValue;
-            } else if (Symmetric && CancelF() == false) {
+            } else if (Symmetric && CancelF()) {
+                // (only the first direction was measured: it says nothing about the points of B)
+                upper = double.MaxValue;
+            } else if (Symmetric) {
                 var ba = new OneSided(meshB, spatialA, tol, ab.Lower, ab.CertifiedLower, this, MaxSubdivisions, stopRaw, e);
                 ba.Run();
                 Converged = Converged && ba.Converged;
