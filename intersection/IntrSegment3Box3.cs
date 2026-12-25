@@ -65,6 +65,8 @@ namespace g3
 			SegmentParam0 = SegmentParam1 = 0;
 			Point0 = Point1 = Vector3d.Zero;
 
+			Quantity = 0;      // (no exit below keeps the count of an earlier query)
+
 			// [RMS] if either line direction is not a normalized vector, 
 			//   results are garbage, so fail query
 			if ( segment.Direction.IsNormalized == false )  {

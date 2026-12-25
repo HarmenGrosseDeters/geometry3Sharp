@@ -40,6 +40,12 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `PointHashGrid2d/3d`, `SegmentHashGrid2d` (`FindNearestInRadius`) | Cell range cast to `int` looped forever or missed points beyond `2^31` cells; empty ranges scanned slowly | Range computed in `double`; large/out-of-range queries scan occupied cells in deterministic order |
 | `PlaneIntersectionTarget.RayIntersect` | Computed in `float` (up to `0.5` error at UTM); non-finite rays returned `true` | Computed in `double` (`PlaneFrame` remains `Frame3f`); non-finite hits return `false` |
 | `GaussPointsFit3`, `ContOrientedBox3` | Axes could be left-handed, so the box mesh (`TrivialBox3Generator`) was inside out, for about 300 of 1000 random point clouds | Right-handed: `AxisZ` is negated where needed; the box holds the same points, all else is the same bit for bit |
+| `IntersectionUtil` line/ray against sphere, `RayIntersection` sphere | Wrong hits and misses far from the sphere (float: from 10,000 radii; double: from about 1e7) | Beyond 8 radii the hit is decided from the distance of the center to the line; results change there by rounding, and where they were wrong. Within 8 radii the same bits as before |
+| `RayIntersection.InfiniteCylinder` | A ray starting outside the cylinder never hit | It hits; only an outside ray that points away is rejected early. Origins more than 8 radii from the axis (or 64 from its origin) are computed in double |
+| `IntrLine2Segment2` with `IntervalThreshold` above 0 | A parallel segment counted as on the line with a gap that grew with the distance from the line origin | The gap must also be within the larger of `IntervalThreshold` and `DotThreshold`, plus coordinate rounding |
+| `IntrLine2Triangle2`, collinear corners | A line across it could give a segment of rounding length | A point |
+| `IntrRay3AxisAlignedBox3`, `IntrLine3AxisAlignedBox3` `Test` and ray entry | An empty box (bounds of an empty mesh) was hit by oblique rays and lines | Never hit, as `Find` already said |
+| `Intr*` classes with `Quantity`, invalid query | `Quantity` of the query before was kept | 0 |
 
 ### Notes on Spatial & Intersection Changes
 

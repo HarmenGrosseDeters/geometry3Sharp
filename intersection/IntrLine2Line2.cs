@@ -70,6 +70,8 @@ namespace g3
             Point = Vector2d.Zero;
             Segment1Parameter = Segment2Parameter = 0;
 
+            Quantity = 0;      // (no exit below keeps the count of an earlier query)
+
 			// [RMS] if either line direction is not a normalized vector, 
 			//   results are garbage, so fail query
 			if ( line1.Direction.IsNormalized == false || line2.Direction.IsNormalized == false )  {

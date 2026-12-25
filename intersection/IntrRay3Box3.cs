@@ -58,6 +58,8 @@ namespace g3
 			RayParam0 = RayParam1 = 0;
 			Point0 = Point1 = Vector3d.Zero;
 
+			Quantity = 0;      // (no exit below keeps the count of an earlier query)
+
 			// [RMS] if either line direction is not a normalized vector, 
 			//   results are garbage, so fail query
 			if ( ray.Direction.IsNormalized == false )  {
