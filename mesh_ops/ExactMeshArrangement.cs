@@ -3396,7 +3396,7 @@ namespace g3
                 int k = rand.Next(i + 1);
                 int t = order[i]; order[i] = order[k]; order[k] = t;
             }
-            PermutedTrees++;
+            System.Threading.Interlocked.Increment(ref PermutedTrees);      // (trees of several meshes are built in parallel)
         }
 
         // per box, the rank of its centre's coordinate on the axis among all centres, scaled to 0 .. 2^21 - 1
