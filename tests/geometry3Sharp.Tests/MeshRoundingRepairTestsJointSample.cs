@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The joint sample stage of MeshRoundingRepair (#2978, docs/design/SAFE_ROUNDING.md section 9.5): several vertices around a defect moved at once,
+    /// The joint sample stage of MeshRoundingRepair (#2978, docs/internal/design/SAFE_ROUNDING.md section 9.5): several vertices around a defect moved at once,
     /// where no single move and no pair of the conflict stage repairs it. The states are differences of a terrain block and the same block after a few
     /// cuts (nearly coplanar everywhere), generated here and found by a search over seeds; the survey's bound of 1e-6
     /// </summary>
@@ -135,7 +135,7 @@ namespace geometry3Sharp.Tests
             int n = 0;
             for (int i = 0; i < ids.Length; ++i)
                 for (int j = i + 1; j < ids.Length; ++j)
-                    if (box[i].Intersects(box[j]) && ExactTriangleIntersection.IntersectsBeyondShared(at[i], ref tri[i], at[j], ref tri[j]))
+                    if (box[i].IntersectsOrTouches(box[j]) && ExactTriangleIntersection.IntersectsBeyondShared(at[i], ref tri[i], at[j], ref tri[j]))
                         ++n;
             return n;
         }

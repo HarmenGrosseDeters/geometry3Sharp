@@ -73,10 +73,10 @@ namespace g3
         public double Area
         {
             get {
-                double sign = (bOuterIsCW) ? -1.0 : 1.0;
-                double dArea = sign * Outer.SignedArea;
+                // (by absolute areas: Outer.Reverse() is allowed, and then the signs no longer say what is a hole)
+                double dArea = Outer.Area;
                 foreach (var h in holes)
-                    dArea += sign * h.SignedArea;
+                    dArea -= h.Area;
                 return dArea;
             }
         }

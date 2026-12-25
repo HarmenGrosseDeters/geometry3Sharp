@@ -9,7 +9,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Hard cases for mesh booleans from the issue trackers of other libraries (docs/QA.md 2.11): only the failure
+    /// Hard cases for mesh booleans from the issue trackers of other libraries (docs/internal/QA.md 2.11): only the failure
     /// mode, rebuilt here from simple primitives. No code, test code or meshes of these projects are used (CGAL and the
     /// copyleft parts of libigl are GPL: only the prose of their issues was read). The issue URL is in the comment of
     /// each test.

@@ -612,7 +612,7 @@ namespace gs
         }
 
         // Exact power-of-two rescaling of a double without rounding (netstandard2.0 / net48 compatible).
-        static double ScalePow2(double value, int expDelta)
+        internal static double ScalePow2(double value, int expDelta)
         {
             if (value == 0.0 || expDelta == 0) return value;
             if (expDelta > 1022) {
@@ -626,7 +626,7 @@ namespace gs
             return value * Math.Pow(2.0, expDelta);
         }
 
-        static int BinaryExponent(double absVal)
+        internal static int BinaryExponent(double absVal)
         {
             long bits = BitConverter.DoubleToInt64Bits(absVal);
             int biased = (int)((bits >> 52) & 0x7FF);
@@ -639,7 +639,7 @@ namespace gs
         // Computes |Orient2d(e0, e1, p0)| / (|Orient2d(e0, e1, p0)| + |Orient2d(e0, e1, p1)|)
         // with a rigorous upper bound on |approx - exact|. Pre-normalizes inputs by a single power of two so
         // normal and extreme 2^k exponents (±500) execute identical mantissa operations with zero overflow/underflow.
-        static void ComputeOrientRatio(
+        internal static void ComputeOrientRatio(
             Vector2d e0, Vector2d e1, Vector2d p0, Vector2d p1,
             out double approx, out double err, out bool needsExact)
         {
@@ -793,7 +793,7 @@ namespace gs
 
         // Exact rational |Orient2d(e0, e1, p0)| / (|Orient2d(e0, e1, p0)| + |Orient2d(e0, e1, p1)|)
         // using minimal power-of-two integer scaling (exact across the full IEEE-754 double range and 2^k invariant).
-        static void ExactOrientRatio(Vector2d e0, Vector2d e1, Vector2d p0, Vector2d p1, out BigInteger num, out BigInteger den)
+        internal static void ExactOrientRatio(Vector2d e0, Vector2d e1, Vector2d p0, Vector2d p1, out BigInteger num, out BigInteger den)
         {
             int minExp = int.MaxValue;
             AccumMinExp(e0.x, ref minExp); AccumMinExp(e0.y, ref minExp);
@@ -930,7 +930,7 @@ namespace gs
         }
 
         // Selects the dominant axis consistently even when one component difference overflows double.
-        static bool UseXAxis(Vector2d a, Vector2d b)
+        internal static bool UseXAxis(Vector2d a, Vector2d b)
         {
             double dx = b.x - a.x;
             double dy = b.y - a.y;
@@ -966,14 +966,14 @@ namespace gs
             gaps.Add(new TerrainProfileGap(start, end));
         }
 
-        static int CompareUV(Vector2d a, Vector2d b)
+        internal static int CompareUV(Vector2d a, Vector2d b)
         {
             int c = a.x.CompareTo(b.x);
             return c != 0 ? c : a.y.CompareTo(b.y);
         }
 
         // Overflow-, underflow-, and 2^k-scaling-invariant Euclidean segment length.
-        static double SegmentLength(Vector2d a, Vector2d b)
+        internal static double SegmentLength(Vector2d a, Vector2d b)
         {
             double dx = b.x - a.x;
             double dy = b.y - a.y;
@@ -995,7 +995,7 @@ namespace gs
             return m * Math.Sqrt(1.0 + r * r);
         }
 
-        static double LerpSafe(double a, double b, double t)
+        internal static double LerpSafe(double a, double b, double t)
         {
             if (a == b || t <= 0.0) return a;
             if (t >= 1.0) return b;

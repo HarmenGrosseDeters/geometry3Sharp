@@ -51,6 +51,11 @@ namespace g3
             if (DistanceSquared >= 0)
                 return DistanceSquared;
 
+            if (box.HasUnitAxes == false) {
+                DistanceSquared = box.DistanceSquaredAnyAxes(point, out BoxClosest);
+                return DistanceSquared;
+            }
+
             // Work in the box's coordinate system.
             Vector2d diff = point - box.Center;
 

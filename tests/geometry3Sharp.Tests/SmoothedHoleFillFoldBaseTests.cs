@@ -192,7 +192,7 @@ namespace geometry3Sharp.Tests
             }
             foreach (int t in m.TriangleIndices()) { Index3i tr = m.GetTriangle(t); add(t); add(tr.a); add(tr.b); add(tr.c); }
             Assert.Equal((970, 1936), (m.VertexCount, m.TriangleCount));
-            Assert.Equal(0x7FA726017604CB53UL, h);
+            Assert.Equal(0x0E2980080EAD321FUL, h);
         }
     }
 }

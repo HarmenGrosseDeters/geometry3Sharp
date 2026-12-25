@@ -54,7 +54,7 @@ namespace g3
     /// level set {f = iso} is a closed surface inside the grid and the mesh is isotopic to it. Internal, report only: it
     /// changes nothing in the contour.
     ///
-    /// The proof is a composition (docs/design/CONTOURING_TOPOLOGY.md, section 7.13): Plantinga and Vegter's statement for
+    /// The proof is a composition (docs/internal/design/CONTOURING_TOPOLOGY.md, section 7.13): Plantinga and Vegter's statement for
     /// a regular grid of cubes (every cell is zero-free, or an axis-aligned box that encloses the gradients over the cell has
     /// a positive interval inner product with itself) gives level set ~ a marching-cubes-type mesh on the grid, with either
     /// pairing on a face with alternating corner signs; Theorems 1 and 2 of the design note give that mesh ~ this contour.
@@ -75,7 +75,7 @@ namespace g3
     ///       positive and finite; no possible zero in the outermost layer; the mesh side of Theorem 2 as recorded by
     ///       DualContouring.
     /// The published argument is for cubes. The cells of a grid of doubles are cubes only up to rounding; the factor rho^2
-    /// in the gradient test is the proved margin for that (Lemma 7.1, docs/design/CONTOURING_BLOCK_CERTIFICATE.md): with
+    /// in the gradient test is the proved margin for that (Lemma 7.1, docs/internal/design/CONTOURING_BLOCK_CERTIFICATE.md): with
     /// it the published statement is applied to exact cubes, after a change of coordinates. There is no tolerance.
     /// Never certified: a cell on a crease of a min / max, a cell with two sheets, a node on the level set, a singular
     /// point of f, a surface that leaves the grid.

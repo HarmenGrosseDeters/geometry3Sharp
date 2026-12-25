@@ -8,7 +8,7 @@ using System.Text;
 
 namespace Meshing2Acceptance
 {
-    /// <summary>The plain text input and output formats of docs/design/MESHING2D_GOLDEN_FORMAT.md, sections 2 and 4.</summary>
+    /// <summary>The plain text input and output formats of docs/internal/design/MESHING2D_GOLDEN_FORMAT.md, sections 2 and 4.</summary>
     public static class TextFormat
     {
         static string Token(double v) => "0x" + BitConverter.DoubleToInt64Bits(v).ToString("x16", CultureInfo.InvariantCulture);

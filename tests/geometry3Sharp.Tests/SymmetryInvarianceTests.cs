@@ -13,7 +13,7 @@ using Sig = geometry3Sharp.Tests.RobustnessSweepTests.Sig;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Relation S1 of docs/design/METAMORPHIC_RELATIONS.md: the 48 symmetries of the cube (axis permutations with signs; 24 of
+    /// Relation S1 of docs/internal/design/METAMORPHIC_RELATIONS.md: the 48 symmetries of the cube (axis permutations with signs; 24 of
     /// them reflections) map doubles to doubles exactly, so an operation without an axis-dependent choice must give the mapped
     /// result bit for bit, and one with such a choice (ties, the split axis of a tree) the same result within its tolerance.
     /// Three groups: the operations of the robustness sweep (<see cref="RobustnessSweepTests.Ops"/>, their signature values mapped back
@@ -48,7 +48,6 @@ namespace geometry3Sharp.Tests
             ["BoundaryFirstFlattening"] = ("last bits (1e-15): summation order", LastBits, -1),
             ["DMeshAABBTree3"] = ("last bits: summation order (a winding number near 0 differs by 1e-17)", LastBits, -1),
             ["LSCMParameterization"] = ("last bits (1e-15): summation order", LastBits, -1),
-            ["LaplacianMeshSmoother"] = ("last bits (1.6e-16): summation order of the CG solve", LastBits, -1),
             ["MeshBatchQueries"] = ("last bits (2e-16): summation order", LastBits, -1),
             ["MeshDeviation"] = ("last bits (2e-15): summation order", LastBits, -1),
             ["MeshExtrudeMesh"] = ("last bits (6e-16): summation order", LastBits, -1),

@@ -1311,6 +1311,20 @@ namespace geometry3Sharp.Tests
                 if (t1[i] > maxR) maxR = t1[i];
             }
             Assert.True(minR >= 100 && maxR <= 255 && maxR - minR >= 20, $"Unexpected texture range [{minR}, {maxR}]");
+
+            // grain only: a line pattern shows as rows or columns whose mean brightness differs (the former grooves gave a row spread of about 9 levels)
+            const int n = 256;
+            byte[] big = ExactCutAtlasBuilder.GenerateCutFaceTextureRgba(n);
+            foreach (bool rows in new[] { true, false }) {
+                var means = new double[n];
+                for (int y = 0; y < n; ++y)
+                    for (int x = 0; x < n; ++x)
+                        means[rows ? y : x] += big[(y * n + x) * 4] / (double)n;
+                double mean = 0, var = 0;
+                foreach (double m in means) mean += m / n;
+                foreach (double m in means) var += (m - mean) * (m - mean) / n;
+                Assert.InRange(Math.Sqrt(var), 0.0, 3.0);
+            }
             Assert.Throws<ArgumentOutOfRangeException>(() => ExactCutAtlasBuilder.GenerateCutFaceTextureRgba(8));
             Assert.Throws<ArgumentOutOfRangeException>(() => ExactCutAtlasBuilder.GenerateCutFaceTextureRgba(4096));
 

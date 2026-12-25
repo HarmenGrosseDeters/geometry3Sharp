@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The "never steeper" oracle (docs/design/TERRAIN.md 5.4, 7 "oracle tests"): Slope.IsNotSteeper and
+    /// The "never steeper" oracle (docs/internal/design/TERRAIN.md 5.4, 7 "oracle tests"): Slope.IsNotSteeper and
     /// Slope.IsSupportedBy against hand-computed cases and against an independent rational reference.
     /// </summary>
     public class TerrainSlopeOracleTests
