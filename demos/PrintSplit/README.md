@@ -9,8 +9,8 @@ It is built strictly on the public API of `geometry3Sharp` and reuses wall-thick
 ## Pipeline
 
 1. **Load & repair** (`StandardMeshReader`, `MeshRobustRepair`, `PrintPrep.Core` `PrintableCheck` & `VisibleSurface`): reads STL, OBJ, 3MF, PLY, OFF, or glTF/GLB, repairs damaged solids, and refuses open surfaces or non-solids clearly.
-2. **Choose flat cuts** (`ContOrientedBox3`, `PieceOrientation`, `CutPlanner`): recursively plans flat cuts so every piece fits the build volume with few cuts and no thin slivers.
-3. **Cut solids** (`gs.SolidPlaneCut`): splits each oversized piece into closed, manifold solids while keeping enclosed cavities attached to their outer shells.
+2. **Turn and tidy** (`ContOrientedBox3`, `CutPreparation`): leaves out separate specks that are too small to print (and says so), then turns the model once if its own box is tighter than the file's, so that every cut is across one of three axes.
+3. **Cut solids** (`CutPlanner`, `gs.SolidPlaneCut`): plans flat cuts so every piece fits the build volume with few cuts and no thin slivers. Both halves of a cut get the same cut face; a cut that would move a corner of an earlier cut face is not taken.
 4. **Add pins & mating holes** (`Clipper2Polygons`, `ExactMeshBoolean`): places cylindrical alignment pins on one side of each cut interface and matching holes widened by `--clearance` on the other, away from thin walls.
 5. **Check assembly** (`g3.MeshSweepCollision`): sweeps each cut subassembly in along its pin insertion axis with `ExactCertification = true` and `SolidParts = true`.
 6. **Lay flat, pack & export** (`ConvexHull3`, `ConvexHull2`, `StandardMeshWriter`): orients each piece flat (avoiding pin-down faces), packs pieces onto `WxD` build plates with margin, writes `.3mf` or `.stl` plate files, and emits `report.md` and `report.json`.
@@ -41,25 +41,19 @@ Expected output: `3` pieces, `2` cuts, `4` pins, `2` build plates (`out_lbracket
 
 ---
 
-### Example 2: Thingi10K `58394` (Real Open/Non-Manifold Mechanical Housing)
+### Example 2: Hollow box on a small printer (procedural)
 
-Thingi10K model `58394` (`open_or_nonmanifold` stratum, `888` raw triangles, `34 x 34 x 12 mm`) starts as a broken open mesh. Scaled `7.5x` to `255 x 255 x 90 mm`, `PrintSplit` repairs it into a clean `960`-triangle solid, splits it with `3` cuts into `4` quadrants, adds `10` pins and mating holes (`0.20000 mm` measured clearance everywhere, `1.20 mm` minimum wall around every hole), passes all `6` `MeshSweepCollision` insertion sweeps, and packs the 4 pieces flat onto `2` build plates (`6.4 s` total).
+A `280 x 120 x 90 mm` box with a `14 mm` wall, printed on a `120 x 120 x 120 mm` printer: `5` cuts, `6` pieces, `18` pins in the walls, `6` plates. The cavity stays a cavity and every cut face is a ring.
 
-![Example 2: Thingi10K 58394 repaired and split into 4 pinned pieces on 2 plates](assets/example2-thingi-58394.png)
-
-#### How to run Example 2
-
-Fetch Thingi10K model `58394` into a temporary folder using `PrintPrep`'s fetcher, then run `PrintSplit`:
+![Example 2: hollow box split into 6 pinned pieces on 6 plates](assets/example2-hollow-box.png)
 
 ```bash
-python3 demos/PrintPrep/tools/fetch_thingi10k.py \
-  --sample-csv demos/PrintPrep/data/sample_50.csv --ids 58394 --out-dir tmp_meshes
+dotnet run --project demos/PrintSplit/src/PrintSplit.Cli -c Release -- \
+  sample hollow-box hollow-box.stl
 
 dotnet run --project demos/PrintSplit/src/PrintSplit.Cli -c Release -- \
-  split tmp_meshes/58394.stl --out out_58394 --scale 7.5 --build-volume 200x200x200 --clearance 0.2 --format 3mf
+  split hollow-box.stl --out out_hollow --build-volume 120x120x120
 ```
-
-Expected output: `4` pieces, `3` cuts, `10` pins, `2` build plates (`out_58394/plate_01.3mf`, `out_58394/plate_02.3mf`), and `out_58394/report.md`. Delete `tmp_meshes` when done.
 
 ---
 
@@ -91,6 +85,12 @@ PrintSplit.Cli sample <l-bracket|hollow-box|slab> <output.stl>
 
 ---
 
+## Known limits
+
+- One frame for all cuts: a part whose arms point in different directions can need one to three more pieces than with a frame per piece. Oblique cuts made one after the other do not fit exactly (see [the plane cut guide](../../docs/guides/remeshing-and-deformation.md)).
+- The pieces come out in the cut frame and laid flat, not in the file's position. `report.json` records the frame.
+- Separate solids with a mean thickness below `--min-wall` and smaller than ten times it are left out.
+
 ## Verification
 
 Run the independent verification suite:
@@ -101,19 +101,21 @@ dotnet test demos/PrintSplit/tests/PrintSplit.Tests/PrintSplit.Tests.csproj -c R
 
 The independent judge (`IndependentSplitJudge`) checks exact `BigRational` volume conservation, pairwise interior disjointness, re-union equality (`ExactMeshBoolean.Union` + `MeshHausdorffDistance`), exact added/removed pin and hole volumes, `PrintPrep` wall thickness (`PrintableCheck.Thickness` and `MaterialBehind`), dense Euclidean pin-to-hole clearance measurement, rotation and 2x scale invariance, determinism, and three planted faults (undersized/interfering hole, lost piece, and pin/hole leaving a thin wall).
 
-### Stage 2 Summary (10 Stratified Thingi10K Models, Scaled to >= 4 Pieces)
+### Ten real models
 
-Models are the first 10 entries of [`demos/PrintPrep/data/sample_50.csv`](../PrintPrep/data/sample_50.csv), fetched into a temporary directory outside git and deleted after the run.
+The first 10 entries of [`demos/PrintPrep/data/sample_50.csv`](../PrintPrep/data/sample_50.csv), scaled until they need at least 4 pieces, on a `200 x 200 x 200 mm` printer. The models are downloaded to a temporary folder and never committed. All 10 pass the judge; the pin gap is `0.20000 mm` on every one.
 
-| Model ID | Stratum | Raw Tris | Scale | Pieces / Cuts / Pins / Plates | Total (s) | Pin Gap (mm) | Independent Judge |
-|---|---|---|---|---|---|---|---|
-| `47687` | `clean` | 484 | 63.45x | 8 / 7 / 29 / 8 | 6.4 | `0.20000` | FAIL (`SolidPlaneCut` oblique multi-cut rejoin, `hd=42.39 mm`) |
-| `100036` | `open_or_nonmanifold` | 245 | 12.26x | 7 / 6 / 16 / 6 | 5.5 | `0.20000` | PASS (with logged axis-cut clamp workaround) |
-| `44917` | `degenerate_or_dup` | 896 | 10.04x | 8 / 4 / 8 / 5 | 3.9 | `0.20000` | PASS (with logged cut-vertex conformance workaround) |
-| `51330` | `self_intersecting` | 3,600 | 4.71x | 8 / 5 / 17 / 2 | 6.9 | `0.20000` | PASS (with logged cut-vertex conformance workaround) |
-| `112852` | `not_pwn` | 444 | 3.63x | 4 / 3 / 8 / 4 | 4.6 | `0.20000` | PASS (with logged cut-vertex conformance workaround) |
-| `74152` | `clean` | 448 | 4.88x | 8 / 7 / 24 / 8 | 5.7 | `0.20000` | PASS (with logged axis-cut clamp workaround) |
-| `58394` | `open_or_nonmanifold` | 888 | 7.50x | 4 / 3 / 10 / 2 | 6.4 | `0.20000` | PASS (with logged cut-vertex conformance workaround) |
-| `268657` | `multi_component` | 41,972 | 8.19x | 29 / 14 / 40 / 24 | 13.6 | `0.20000` | FAIL (`SolidPlaneCut` oblique rejoin `hd=28.81 mm`; input 4-tri splinter `<0.4 mm`) |
-| `51353` | `high_aspect_tri` | 5,470 | 2.29x | 4 / 3 / 6 / 2 | 8.0 | `0.20000` | PASS (with logged cut-vertex conformance workaround) |
-| `244777` | `high_tris` | 124,876 | 1.70x | 6 / 3 / 14 / 4 | 28.5 | `0.20000` | FAIL (`SolidPlaneCut` oblique multi-cut rejoin, `hd=0.886 mm`) |
+| Model ID | Stratum | Scale | Pieces / Cuts / Pins / Plates | Time (s) |
+|---|---|---|---|---|
+| `47687` | `clean` | 63.45x | 11 / 10 / 53 / 11 | 3.9 |
+| `100036` | `open_or_nonmanifold` | 12.26x | 7 / 6 / 16 / 6 | 2.0 |
+| `44917` | `degenerate_or_dup` | 10.04x | 10 / 6 / 12 / 4 | 1.5 |
+| `51330` | `self_intersecting` | 4.71x | 8 / 5 / 17 / 2 | 1.6 |
+| `112852` | `not_pwn` | 3.63x | 4 / 3 / 8 / 4 | 0.8 |
+| `74152` | `clean` | 4.88x | 8 / 7 / 24 / 8 | 1.5 |
+| `58394` | `open_or_nonmanifold` | 7.50x | 4 / 3 / 10 / 2 | 1.2 |
+| `268657` | `multi_component` | 8.19x | 28 / 14 / 40 / 24 (one speck left out) | 6.5 |
+| `51353` | `high_aspect_tri` | 2.29x | 4 / 3 / 6 / 2 | 1.4 |
+| `244777` | `high_tris` | 1.70x | 6 / 3 / 16 / 4 | 10.9 |
+
+Times are of the tool alone on a 4-core cloud machine, one run.
