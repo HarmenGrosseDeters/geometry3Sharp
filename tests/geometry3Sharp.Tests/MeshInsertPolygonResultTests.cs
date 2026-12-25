@@ -53,7 +53,6 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(outer.Edges[i], result.insert.Mesh.FindEdge(outer.Vertices[i], outer.Vertices[(i + 1) % outer.VertexCount]));
         }
 
-        // a hole in the middle of a turned square: rounded segment ends must not turn the inside-outside test around
         // A hole with a corner on a corner of the outline: simplifying the hole's loop took away, or moved, vertices
         // of the outline. On this coarse grid the flood then leaked out.
         [Theory]
@@ -94,6 +93,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, wrong);
         }
 
+        // The hole shares a side of the outline: the fill must not start in the hole, whichever corner the outline
+        // starts at.
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void HoleAlongASideOfTheOutline_IsCutOut_FromEveryStartingCorner(int start)
+        {
+            Vector2d[] corners = { new Vector2d(-3, -3), new Vector2d(3, -3), new Vector2d(3, 3), new Vector2d(-3, 3) };
+            Vector2d[] outer = Enumerable.Range(0, 4).Select(i => corners[(start + i) % 4]).ToArray();
+            var generator = new GriddedRectGenerator { Width = 10, Height = 10, EdgeVertices = 5, IndicesMap = new Index2i(1, 2) };
+
+            var result = Insert(generator.Generate().MakeDMesh(), outer, Ring(0, 0, 3, -3, -3, -3));
+
+            Assert.True(result.ok);
+            Assert.Equal(27, result.area, 9);
+        }
+
+        // a hole in the middle of a turned square: rounded segment ends must not turn the inside-outside test around
         [Fact]
         public void TurnedSquareHoleOnTheCentre_IsRight()
         {

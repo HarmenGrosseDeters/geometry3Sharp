@@ -567,14 +567,14 @@ namespace g3
 
 
 
+        // vertices of other inserted curves, which Simplify() leaves where they are
+        internal HashSet<int> KeepVertices;
+
         /// <summary>
         /// Generally after calling Apply(), we have over-triangulated the mesh, because we have split
         /// the original edges multiple times, etc. This function will walk the edges and collapse 
         /// the unnecessary edges/vertices along the inserted loops. 
         /// </summary>
-        // vertices of other inserted curves, which Simplify() leaves where they are
-        internal HashSet<int> KeepVertices;
-
         public void Simplify()
         {
             for ( int k = 0; k < Loops.Count; ++k) {

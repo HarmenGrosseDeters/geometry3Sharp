@@ -12,7 +12,8 @@ namespace g3
     /// <remarks>
     /// Insert() returns false where the result would be wrong: a triangle that a ring still crosses, or a triangle on the
     /// wrong side (inside means inside the outer ring and in no hole). Both are judged within 1e-5 of the polygon's size.
-    /// The mesh is changed then too. Parts of the polygon where the mesh has no triangles are not judged.
+    /// The mesh is changed then too. Parts of the polygon where the mesh has no triangles are not judged. The selection
+    /// is filled from one triangle, so a polygon that its holes cut into separate pieces returns false.
     /// </remarks>
     public class MeshInsertPolygon
     {
@@ -61,7 +62,9 @@ namespace g3
             // find a triangle connected to loop that is inside the polygon
             //   [TODO] maybe we could be a bit more robust about this? at least
             //   check if triangle is too degenerate...
-            int seed_tri = -1;
+            // Where a hole shares a piece of the outline, the triangle inside that piece is in the hole. One in the
+            // polygon is taken first; without any, one in the outline, and the check below then returns false.
+            int seed_tri = -1, hole_tri = -1;
             EdgeLoop outer_loop = OuterInsert.Loops[0];
             for (int i = 0; i < outer_loop.EdgeCount; ++i) {
                 if ( ! Mesh.IsEdge(outer_loop.Edges[i]) )
@@ -72,14 +75,17 @@ namespace g3
                 bool in_a = Polygon.Outer.Contains(ca.xy);
                 Vector3d cb = Mesh.GetTriCentroid(et.b);
                 bool in_b = Polygon.Outer.Contains(cb.xy);
-                if (in_a && in_b == false) {
-                    seed_tri = et.a;
-                    break;
-                } else if (in_b && in_a == false) {
-                    seed_tri = et.b;
+                if (in_a == in_b)
+                    continue;
+                int tid = in_a ? et.a : et.b;
+                if (Polygon.Contains((in_a ? ca : cb).xy)) {
+                    seed_tri = tid;
                     break;
                 }
+                hole_tri = tid;
             }
+            if (seed_tri == -1)
+                seed_tri = hole_tri;
             if (seed_tri == -1)
                 throw new Exception("MeshPolygonsInserter: could not find seed triangle!");
 
