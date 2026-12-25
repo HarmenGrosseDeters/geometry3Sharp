@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 
 namespace gs
@@ -82,8 +83,20 @@ namespace gs
         /// <summary> the kind of a boundary edge of A (KindToe, KindLateral, KindOther), 0 for an interior edge </summary>
         public int BoundaryKind(int ea) { int k; return aBoundaryKind.TryGetValue(ea, out k) ? k : 0; }
 
-        public SlopeTerrainOverlay(DMesh3 slope, DMesh3 terrain, bool fill, Dictionary<int, int> slopeBoundaryKind, Func<bool> cancel)
+        /// <summary> the terrain counts this much lower (fill: higher) than it is for what is cut (filled): see TerrainSlopeDesign, the toe band </summary>
+        public readonly double Band;
+
+        // a terrain vertex as the signs see it (XY as it is; the geometry takes the terrain as it is)
+        Vector3d terrain_vertex(int v)
         {
+            Vector3d p = B.GetVertex(v);
+            if (Band != 0) p.z -= dir * Band;
+            return p;
+        }
+
+        public SlopeTerrainOverlay(DMesh3 slope, DMesh3 terrain, bool fill, Dictionary<int, int> slopeBoundaryKind, Func<bool> cancel, double band = 0)
+        {
+            Band = band;
             A = slope; B = terrain; dir = fill ? -1 : 1;
             aBoundaryKind = slopeBoundaryKind;
             this.cancel = cancel;
@@ -98,6 +111,7 @@ namespace gs
             public bool Negative;                // a vertex with D < 0
             public bool Seed;                    // on a toe edge, with a negative end
             public bool Region;
+            public int Component;                // faces joined through edges with a negative end have the same
             public List<OEdge> Edges = new List<OEdge>();
         }
 
@@ -267,7 +281,7 @@ namespace gs
                 foreach (int hi in hits) {
                     int tb = bTris[hi];
                     int[] bv = bTriV[tb], be = bTriE[tb];
-                    for (int j = 0; j < 3; ++j) bp[j] = B.GetVertex(bv[j]);
+                    for (int j = 0; j < 3; ++j) bp[j] = terrain_vertex(bv[j]);
                     bool any = false;
                     for (int i = 0; i < 3; ++i) {
                         vInB[i] = OrientBBA(bp[0].xy, bp[1].xy, ap[i].xy) > 0 && OrientBBA(bp[1].xy, bp[2].xy, ap[i].xy) > 0
@@ -368,7 +382,7 @@ namespace gs
             for (int i = 0; i < Faces.Count; ++i)
                 if (Faces[i].Seed) seeded.Add(find(i));
             for (int i = 0; i < Faces.Count; ++i)
-                Faces[i].Region = Faces[i].Negative && seeded.Contains(find(i));
+                Faces[i].Region = Faces[i].Negative && seeded.Contains(Faces[i].Component = find(i));
 
             // does the region reach the terrain's boundary or the height limit?
             foreach (var kv in EdgeFaces) {
@@ -388,6 +402,71 @@ namespace gs
             bool ok = chain();
             PhaseSeconds["lines"] = sw.Elapsed.TotalSeconds;
             return ok;
+        }
+
+        /// <summary>
+        /// the terrain with D &lt; 0 that is not part of the region (no edge with a negative end joins it to the toe)
+        /// although it comes within distance of a toe edge in XY and is more than distance above the slope (fill: below):
+        /// one point per such connected part, the terrain where it is furthest from the slope. Empty for most designs
+        /// </summary>
+        public List<Vector3d> LeftNearToe(double distance)
+        {
+            var found = new List<Vector3d>();
+            // per part outside the region: its faces, and its vertex furthest beyond the slope
+            var parts = new Dictionary<int, List<Face>>();
+            var order = new List<int>();
+            var worst = new Dictionary<int, (double excess, Vector3d at)>();
+            foreach (Face f in Faces) {
+                if (f.Negative == false || f.Region) continue;
+                List<Face> l;
+                if (parts.TryGetValue(f.Component, out l) == false) { l = new List<Face>(); parts[f.Component] = l; order.Add(f.Component); worst[f.Component] = (0, Vector3d.Zero); }
+                l.Add(f);
+                foreach (OEdge oe in f.Edges) {
+                    if (Sign[oe.P] > 0) continue;
+                    double zs, zt;
+                    Heights(oe.P, out zs, out zt);
+                    double excess = dir * (zt - zs);
+                    if (excess > worst[f.Component].excess) { Vector2d p = VertexXY(oe.P); worst[f.Component] = (excess, new Vector3d(p.x, p.y, zt)); }
+                }
+            }
+            if (order.Count == 0) return found;
+            var toe = new List<Segment2d>();
+            foreach (int e in A.EdgeIndices()) {
+                if (BoundaryKind(e) != KindToe) continue;
+                Index2i ev = A.GetEdgeV(e);
+                toe.Add(new Segment2d(A.GetVertex(ev.a).xy, A.GetVertex(ev.b).xy));
+            }
+            foreach (int c in order) {
+                if (!(worst[c].excess > distance)) continue;
+                if (parts[c].Any(f => near(f, toe, distance))) found.Add(worst[c].at);
+            }
+            return found;
+        }
+
+        // does the part of a face with D < 0 come within distance of a toe segment in XY? (its negative vertices, and its
+        // catch segment, which bounds it towards the other vertices)
+        bool near(Face f, List<Segment2d> toe, double distance)
+        {
+            var points = new List<Vector2d>();
+            foreach (OEdge oe in f.Edges)
+                if (Sign[oe.P] < 0) points.Add(VertexXY(oe.P));
+            Segment2d? contour = null;
+            if (f.C0 != -1) {
+                Vector2d p = CatchPoint(f.C0).xy, q = CatchPoint(f.C1).xy;
+                points.Add(p); points.Add(q);
+                contour = new Segment2d(p, q);
+            }
+            double d2 = distance * distance;
+            foreach (Segment2d s in toe) {
+                Segment2d segment = s;
+                foreach (Vector2d p in points)
+                    if (segment.DistanceSquared(p) <= d2) return true;
+                if (contour != null) {
+                    Segment2d line = contour.Value;
+                    if (line.DistanceSquared(segment.P0) <= d2 || line.DistanceSquared(segment.P1) <= d2) return true;
+                }
+            }
+            return false;
         }
 
         // does an edge line of the counter-clockwise triangle T (vertices of B) have all of U on its closed outer side?
@@ -421,7 +500,7 @@ namespace gs
         sbyte sign_x(int ea, int eb)
         {
             Index2i va = A.GetEdgeV(ea), vb = B.GetEdgeV(eb);
-            return SignX(A.GetVertex(va.a), A.GetVertex(va.b), B.GetVertex(vb.a), B.GetVertex(vb.b), dir);
+            return SignX(A.GetVertex(va.a), A.GetVertex(va.b), terrain_vertex(vb.a), terrain_vertex(vb.b), dir);
         }
 
         // ---------------------------------------------------------------- catch lines
@@ -752,7 +831,8 @@ namespace gs
             double zsP, ztP, zsQ, ztQ;
             Heights(oe.P, out zsP, out ztP);
             Heights(oe.Q, out zsQ, out ztQ);
-            double dP = forced(dir * (zsP - ztP), Sign[oe.P]), dQ = forced(dir * (zsQ - ztQ), Sign[oe.Q]);
+            // (the signs are those of the terrain lowered by Band, so is the difference that is 0 at the catch point)
+            double dP = forced(dir * (zsP - ztP) + Band, Sign[oe.P]), dQ = forced(dir * (zsQ - ztQ) + Band, Sign[oe.Q]);
             double t = clamp01(dP / (dP - dQ));
             Vector2d p = VertexXY(oe.P), q = VertexXY(oe.Q);
             r = new Vector3d(p.x + t * (q.x - p.x), p.y + t * (q.y - p.y), zsP + t * (zsQ - zsP));

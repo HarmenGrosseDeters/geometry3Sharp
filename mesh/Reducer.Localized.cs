@@ -16,6 +16,7 @@ namespace g3
             public int FinalSelfIntersections;
             public int MarkedVertices;
             public bool UsedFullFallback;
+            public int ReplayedCollapses;       // of the last round, with replayLog
             public long Pass1Ms;
             public long DetectMs;
             public long ReplayMs;
@@ -107,7 +108,7 @@ namespace g3
         }
 
         /// <summary>
-        /// Opt-in localized self-intersection replay in Reducer (#2429, #2226):
+        /// Opt-in localized self-intersection replay in Reducer:
         /// 1. Pass 1 runs without the self-intersection triangle grid (recording the collapse log; KeepClearOf stays active).
         /// 2. If exact self-intersection detection finds more pairs than the original mesh, marks ancestor vertices plus
         ///    marginRings on the original mesh and replays from it with PreventSelfIntersections active only on collapses
@@ -116,6 +117,8 @@ namespace g3
         ///    jumped over, or crossed and left again) has no triangle to mark: it goes to the full pass.
         /// 3. Repeats up to maxReplayRounds (widening the marked region on any residual SI pair), falling back to a full
         ///    PreventSelfIntersections pass if needed.
+        /// With <paramref name="replayLog"/> the replay applies the collapses of the pass before that do not touch the marked region, and only reduces what they leave
+        /// (<see cref="ReplayLog"/>), in place of a reduction of the whole mesh.
         /// When <paramref name="cancelF"/> is non-null, it is also wired into each pass's <see cref="MeshRefinerBase.Progress"/>
         /// (if not already set by <paramref name="configure"/>) so cancellation halts inside the reduction loop and
         /// sets <see cref="LocalizedReplayStats.FinalSelfIntersections"/> to -1.
@@ -129,7 +132,8 @@ namespace g3
             int marginRings = 3,
             int maxReplayRounds = 2,
             Func<bool> cancelF = null,
-            Func<DMesh3, Reducer> createReducer = null)
+            Func<DMesh3, Reducer> createReducer = null,
+            bool replayLog = false)
         {
             var stats = new LocalizedReplayStats();
             if (mesh.TriangleCount == 0 || (cancelF != null && cancelF()))
@@ -185,6 +189,7 @@ namespace g3
             var swReplay = Stopwatch.StartNew();
             bool[] marked = null;
             List<Index2i> lastLog = pass1.CollapseLog;
+            List<Vector3d> lastPositions = pass1.CollapsePositions;
             for (int round = 1; round <= maxReplayRounds && moved == false; ++round) {
                 if (cancelF != null && cancelF()) {
                     stats.FinalSelfIntersections = -1;
@@ -205,8 +210,15 @@ namespace g3
                 rep.PreventPartJumps = false;
                 rep.LocalizedSelfIntersectionVertices = marked;
                 rep.RecordCollapseLog = true;
+                if (replayLog) {
+                    rep.ReplayLog = lastLog;
+                    rep.ReplayPositions = lastPositions;
+                    rep.ReplayWithout = marked;
+                }
                 rep.ReduceToMaxQuadricError(maxQuadricError);
+                stats.ReplayedCollapses = rep.ReplayedCollapses;
                 lastLog = rep.CollapseLog;
+                lastPositions = rep.CollapsePositions;
                 stats.FinalCollapseLog = lastLog;
                 stats.FinalReducer = rep;
                 if (cancelF != null && cancelF()) {

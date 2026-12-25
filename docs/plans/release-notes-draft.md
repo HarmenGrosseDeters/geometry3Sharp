@@ -66,11 +66,9 @@ Cases where the library reports success and the result can be wrong:
   bodies are put back where possible; `BodiesLost` counts only those that are more than half missing ([#3513](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3513)).
 - `MeshAutoRepair` on its own can drop almost the whole surface of a cracked file and return `true`, when the cracks are just
   wider than the welding distance. `SolidBooleanPipeline` with `InputRepair` checks for this ([#3414](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3414)).
-- Found on 2026-12-24, fixes in review: `MeshAutoRepair` can return `true` for an empty mesh ([#3832](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3832)), with zero-area
-  triangles ([#3809](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3809)) or with new self-intersections ([#3810](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3810)); hole fillers can succeed with degenerate triangles
-  ([#3789](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3789)); a loose triangle can stay as an extra body ([#3824](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3824)), flat sheets can become thin plates unsaid ([#3838](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3838)).
-- Also in review: `TriangulatedPolygonGenerator` can return a wrong area ([#3816](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3816)), and `OBJReader` reads some faces or
-  indices wrongly without a warning ([#3858](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3858), [#3864](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3864)).
+- Found on 2026-12-24 and still open: `MeshAutoRepair` can return `true` with zero-area triangles ([#3809](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3809)), hole fillers
+  can succeed with degenerate triangles ([#3789](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3789)), and `OBJReader` reads a normal as a texture index in faces that mix
+  corner forms ([#3864](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3864)).
 - `MeshOffset` can leave out surface or gaps thinner than about a grid cell with status `Success`. `SurfaceComplete` and
   `BandCertified` are then false, except for parts thinner than about 0.02 cells and at most a cell away
   ([#2623](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2623)).

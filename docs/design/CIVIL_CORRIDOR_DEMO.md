@@ -1,6 +1,6 @@
 # Civil engineering demo: road corridor and tunnel
 
-Status: step 1 (earthworks corridor) and step 2 (interactive tunnel) built 2026-12-11 and removed 2026-12-12; step 3 planned. Idea: [ROADMAP.md](../ROADMAP.md) (showcase examples, owner 2026-12-09) and the parked terrain showcase in [terrain-slope-blocks-berms-geotiff-showcase.md](../plans/terrain-slope-blocks-berms-geotiff-showcase.md). Sibling demos: [TUNNEL_DIGGER_GAME.md](TUNNEL_DIGGER_GAME.md).
+Status: step 1 (earthworks corridor) and step 2 (interactive tunnel) built 2026-12-11 and removed 2026-12-12; step 3 planned. Idea: [ROADMAP.md](../ROADMAP.md) (showcase examples, owner 2026-12-09) and the parked terrain showcase in [terrain-slope-blocks-berms-geotiff-showcase.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/terrain-slope-blocks-berms-geotiff-showcase.md). Sibling demos: [TUNNEL_DIGGER_GAME.md](TUNNEL_DIGGER_GAME.md).
 
 ## 1. Idea and purpose
 

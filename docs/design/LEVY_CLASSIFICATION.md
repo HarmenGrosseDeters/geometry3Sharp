@@ -3,9 +3,9 @@
 Status 2026-11-09: phase 2 done (section 4.1 item 2, ways 1 and 2: the fast-winding trees built concurrently,
 bit-identical; section 4.3). Phase 1 (2026-11-08): data, profile, upper bound, literature; no library code. Coordinator
 assessment 2026-11-08: recommendation agreed; phase 2 after the merge queue (#397 ... #426). Supersedes the hand-over note
-[LEVY_CLASSIFICATION_HANDOVER.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/design/LEVY_CLASSIFICATION_HANDOVER.md). Literature: [LEVY_CLASSIFICATION_LITERATURE.md](LEVY_CLASSIFICATION_LITERATURE.md)
+[LEVY_CLASSIFICATION_HANDOVER.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/design/LEVY_CLASSIFICATION_HANDOVER.md). Literature: [LEVY_CLASSIFICATION_LITERATURE.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/LEVY_CLASSIFICATION_LITERATURE.md)
 (Lévy 2025 / Geogram, Zhou 2016, Cherchi 2022, EMBER, Manifold, GWN) and
-[LEVY_CLASSIFICATION_WINDING2026.md](LEVY_CLASSIFICATION_WINDING2026.md) (Antipodal Method, Xie et al. 2026).
+[LEVY_CLASSIFICATION_WINDING2026.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/LEVY_CLASSIFICATION_WINDING2026.md) (Antipodal Method, Xie et al. 2026).
 Data and tools: [benchmarks/LevyClassification](../../benchmarks/LevyClassification/).
 
 ## 1. Question

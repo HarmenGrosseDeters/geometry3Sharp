@@ -238,7 +238,7 @@ lowering in the same loop (a build each). Avoiding repeated builds stays a 1c it
 
 ### Terrain 1c, idea A: one build per margin, the toe lowering by re-realization
 
-`TERRAIN_1C_PLAN.md`, idea A: the map is built once per margin δ from the specified toe, and a larger toe lowering λ
+[TERRAIN_1C_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_1C_PLAN.md), idea A: the map is built once per margin δ from the specified toe, and a larger toe lowering λ
 only realizes it again (z lowered by λ, exactly rounded), since lowering every plane by λ does not change any line of
 two planes. Same machine, 2026-11-02, before = #285 (1b) head d38b030e, after = idea A; same commands as above
 (`Tolerance` 0.01, 1:1):
@@ -369,7 +369,7 @@ The other cases (one process each, first call; before: the table above):
 | the same | 2 m | replacement | 49.4 s | 1 | 4009 | 49946 (52185) | 746831 | 0 | 43055 / 43055 | 1.41 GB |
 
 (The catch lines differ from the table above within Tolerance: the cap is another one, and with it the facets; see the
-local height limit in TERRAIN_1C_PLAN.md.) On the larger toes the slope surface (wavy: insert and simplify 40 s) and the
+local height limit in [TERRAIN_1C_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_1C_PLAN.md).) On the larger toes the slope surface (wavy: insert and simplify 40 s) and the
 overlay (octagon: 2.8 s) remain, the band-only overlay and ideas B to D.
 
 ### The slope surface: insert and simplify without wasted work (#307)
@@ -405,7 +405,7 @@ experiment with a shuffled piece order (not committed) made 151k faces and 18M p
 17.7 → 5.8 s), but with another triangulation of the same surface (16007 instead of 46805 triangles): a randomized
 order needs a canonical result first (idea D of the 1c plan).
 
-### Randomized insertion with a canonical result (idea D, `TERRAIN_1C_PLAN.md` section 9)
+### Randomized insertion with a canonical result (idea D, [TERRAIN_1C_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_1C_PLAN.md) section 9)
 
 The pieces in a seeded random order, the labels by (height, plane id), and `Simplify` as the canonical partition (one
 convex face per part of a label component between the rays from its reflex corners). The output is the same for every
@@ -504,7 +504,7 @@ What the numbers show:
   - So the share stays.
 
 
-### RoundToGrid's upper bound (`slope ... round=w1,w2 zround=nearest|down margin=δ`, `TERRAIN_ROUND_TO_GRID.md`)
+### RoundToGrid's upper bound (`slope ... round=w1,w2 zround=nearest|down margin=δ`, [`TERRAIN_ROUND_TO_GRID.md`](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_ROUND_TO_GRID.md))
 
 - `round=`: after the run, the slope region's and the slope surface's coordinates are rounded to each grid width (at the
   origin 0), and the exact checks run again. Each width gives a line: the triangles that flip or degenerate, get

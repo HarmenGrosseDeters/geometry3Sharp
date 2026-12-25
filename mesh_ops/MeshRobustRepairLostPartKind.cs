@@ -5,7 +5,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// What a part of the input is that a refused repair lost (MeshRobustRepair.LostParts, #3499): open surface, a closed solid or a hollow space. Corners at equal
+    /// What a part of the input is that a refused repair lost (MeshRobustRepair.LostParts): open surface, a closed solid or a hollow space. Corners at equal
     /// positions are joined first (files that store every face with corners of its own have boundary edges everywhere). Runs only after a refusal, on the input as given.
     /// </summary>
     internal sealed class MeshRobustRepairLostPartKind

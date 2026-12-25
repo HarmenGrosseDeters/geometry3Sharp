@@ -53,7 +53,7 @@ namespace geometry3Sharp.Tests
             bool before = MeshRobustRepair.DisableApplyCacheOnThisThread;
             MeshRobustRepair.DisableApplyCacheOnThisThread = shortcuts == false;
             try {
-                var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, RejectTopologyChange = rejectTopologyChange };
+                var r = new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None, SolidifyResolution = 32, RejectTopologyChange = rejectTopologyChange };
                 bool applied = r.Apply();
                 if (ok != null) ok[0] = applied;
                 return r;

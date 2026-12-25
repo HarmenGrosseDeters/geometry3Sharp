@@ -7,7 +7,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Stratified samples for the volume IoU of meshes with more than MeshRepairMetrics.MaxSampledComponents connected components (#1985).
+    /// Stratified samples for the volume IoU of meshes with more than MeshRepairMetrics.MaxSampledComponents connected components.
     /// There sample_region gives up the boxes around the components and samples the whole box of both meshes; for parts far apart that box
     /// is mostly empty space (the #1930 plate scene with 32 parts: a box of volume 961k around solids of about 8), no sample hits the input,
     /// the IoU is NaN and the closed-parts fallback, which does not judge extra volume, accepted a blob of 10 times the volume with 1.

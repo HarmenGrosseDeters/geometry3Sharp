@@ -1,7 +1,7 @@
 # ContouringSubgridProbe
 
 Upper-bound measurements for the contouring spike of 2026-11-22
-([docs/research/CONTOURING_SDF_SUBGRID_2026-11.md](../../docs/research/CONTOURING_SDF_SUBGRID_2026-11.md): the numbers,
+([docs/research/CONTOURING_SDF_SUBGRID_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CONTOURING_SDF_SUBGRID_2026-11.md): the numbers,
 their reading, the options). Measurement only, public API only, no library change. Inputs are procedural, rotated and
 shifted against the grid per seed.
 

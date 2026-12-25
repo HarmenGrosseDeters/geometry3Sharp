@@ -9,7 +9,7 @@ using g3.CoreMathPort;
 namespace g3
 {
     /// <summary>
-    /// Outcome of <see cref="TpmsLattice.Compute"/>. Mesh is set only for Ok. NotResolved (appended last; #1596): the grid is too coarse for the lattice
+    /// Outcome of <see cref="TpmsLattice.Compute"/>. Mesh is set only for Ok. NotResolved (appended last): the grid is too coarse for the lattice
     /// asked for and the mesh was dropped: an Enclosure that is the solid box (its volume at least <see cref="TpmsLattice.EnclosureRefusalFraction"/> of the box grown by the margin),
     /// or a plain Sheet that realized less than <see cref="TpmsLattice.SheetRefusalRatio"/> of the requested volume fraction. RealizedVolumeFraction and
     /// MeanWallThickness of the dropped result stay set, and Message says what to change.
@@ -31,7 +31,7 @@ namespace g3
     ///
     /// The lattice lives in a local frame (Origin, Rotation): phase zero at the origin, the Box in local coordinates,
     /// the grid anchored at multiples of the cube size. The result is mapped to world coordinates before the certificate (which so
-    /// checks the returned coordinates; far from the origin the rounding of the transform can make it fail, #1569), so the
+    /// checks the returned coordinates; far from the origin the rounding of the transform can make it fail), so the
     /// operation is equivariant under similarities (bit for bit under power-of-two scales): a generator, not a field that is
     /// invariant under rotating its input.
     /// </summary>
@@ -82,15 +82,15 @@ namespace g3
         public Matrix3d Rotation = Matrix3d.Identity;
         /// <summary> Domain in local coordinates (used if DomainMesh is null). </summary>
         public AxisAlignedBox3d Box = new AxisAlignedBox3d(Vector3d.Zero, 1);
-        /// <summary> Domain as the inside of a closed manifold mesh in world coordinates (wins over Box). Not with Enclosure. The cut lies at the mesh up to the rounding of the contour (a fraction of a cube; #1372: it used to lie up to a cube outside it near the mesh's bounds). </summary>
+        /// <summary> Domain as the inside of a closed manifold mesh in world coordinates (wins over Box). Not with Enclosure. The cut lies at the mesh up to the rounding of the contour (a fraction of a cube). </summary>
         public DMesh3 DomainMesh;
         /// <summary> Run the exact self-intersection check on the result (cost O(T log T), see the benchmark). </summary>
         public bool VerifySelfIntersections = true;
         /// <summary> The solid contains {F &lt;= 0} of the exact lattice (box domain, constant fraction, dyadic grid only). </summary>
         public bool Enclosure = false;
-        /// <summary> Enclosure: a result whose volume is at least this part of the volume of the box grown by IsoValueUsed on every side (the extent the enclosure fills when it has no voids) is the solid box, not a lattice: Status NotResolved (#1596). Independent of the box size, unlike RealizedVolumeFraction. </summary>
+        /// <summary> Enclosure: a result whose volume is at least this part of the volume of the box grown by IsoValueUsed on every side (the extent the enclosure fills when it has no voids) is the solid box, not a lattice: Status NotResolved. Independent of the box size, unlike RealizedVolumeFraction. </summary>
         public const double EnclosureRefusalFraction = 0.99;
-        /// <summary> A plain Sheet (marching cubes, constant fraction, no hybrid) that realizes less than this part of the requested volume fraction lost its wall: Status NotResolved (#1596). </summary>
+        /// <summary> A plain Sheet (marching cubes, constant fraction, no hybrid) that realizes less than this part of the requested volume fraction lost its wall: Status NotResolved. </summary>
         public const double SheetRefusalRatio = 0.5;
         /// <summary> <see cref="MinDivisionsForEnclosure"/> asks for an estimated enclosure fraction of at most this. </summary>
         public const double EnclosureEstimateTarget = 0.9;

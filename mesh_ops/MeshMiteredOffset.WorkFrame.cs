@@ -948,10 +948,10 @@ namespace gs
                     leave_out_covered(booleanOp, combined, Mode);
             }
             PiecesStageHook?.Invoke(workMesh, combined);
-            bool booleanOk = booleanOp.Compute();
+            bool booleanOk = run_boolean(booleanOp, workMesh, dWork);
             if (!booleanOk && surfaces_apart != null && booleanOp.UsedCovers) {
                 surfaces_apart();
-                booleanOk = booleanOp.Compute();
+                booleanOk = run_boolean(booleanOp, workMesh, dWork);
             }
             CoreCulled = booleanOp.CoreCulled;
             CoreFellBack = booleanOp.CoreFellBack;
@@ -980,7 +980,7 @@ namespace gs
             ExactMeshBoolean outerOp = booleanOp;
             if (booleanOk && innerOp != null) {
                 booleanOp = innerOp;    // (its refusal is the one reported below)
-                booleanOk = innerOp.Compute();
+                booleanOk = run_boolean(innerOp, workMesh, dWork);
                 Crossings = Math.Max(Crossings, innerOp.CoverCrossings);
                 DeepCrossings = Math.Max(DeepCrossings, innerOp.CoverDeepCrossings);
                 UsedCoveredLines |= innerOp.UsedCovers;

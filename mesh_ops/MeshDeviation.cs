@@ -21,7 +21,7 @@ namespace gs
     ///     another, eg an insert in a housing, is taken as a cavity too and its normals are reversed (a point
     ///     between the insert and the housing is "inside" the insert's surface, one inside the insert is
     ///     "outside" it). Both readings are legitimate; with OrientInvertedParts false every shell keeps its
-    ///     stored orientation (#1661).
+    ///     stored orientation.
     ///   - WindingNumber: inside where the absolute generalized winding number of the reference is > 0.5
     ///     (Jacobson et al. 2013, via FastWindingNumber; absolute, so that inside-out parts count as solid).
     ///     Robust to holes, self-intersections and inconsistent orientation of a (nearly) closed reference,
@@ -62,7 +62,7 @@ namespace gs
         /// <summary>
         /// also compute, per triangle of Mesh, an interval of the largest (unsigned) distance of its points to the
         /// reference, to CertifiedTolerance: the upper end is certified (never below the exact distance, rounding
-        /// included, #1814), the lower end is the computed distance of a corner or subdivision point
+        /// included), the lower end is the computed distance of a corner or subdivision point
         /// (TriangleDeviationBounds.MaxDistanceCertified)
         /// </summary>
         public bool ComputeTriangleBounds = false;

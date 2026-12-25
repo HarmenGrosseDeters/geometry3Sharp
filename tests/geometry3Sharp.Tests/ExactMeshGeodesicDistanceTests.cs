@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// ExactMeshGeodesicDistance, the certified test oracle of the polyhedral geodesic distance
-    /// (docs/design/GEODESICS.md, option A): [Lower, Upper] must contain the exact polyhedral distance. Checked against
+    /// (docs/design/GEODESICS.md): [Lower, Upper] must contain the exact polyhedral distance. Checked against
     /// closed forms (planes, developable surfaces, a convex sphere bracket), against properties every distance has,
     /// under similarities, and for reuse and determinism.
     /// </summary>
@@ -229,7 +229,7 @@ namespace geometry3Sharp.Tests
         public void ConvexSphere_LiesBetweenChordAndArc()
         {
             // a latitude-longitude sphere: its quads are planar, so it is a convex polyhedron with vertices on the sphere;
-            // the nearest-point projection argument of GEODESICS.md 7.1 gives chord <= d <= great-circle arc
+            // the nearest-point projection argument (1-Lipschitz projection onto a convex polyhedron) gives chord <= d <= great-circle arc
             int rings = 9, seg = 14; var m = new DMesh3();
             int north = m.AppendVertex(new Vector3d(0, 0, 1));
             for (int r = 1; r < rings; ++r) for (int k = 0; k < seg; ++k) {
@@ -424,7 +424,7 @@ namespace geometry3Sharp.Tests
                 new Vector3d(0.5, -1, 0), new Vector3d(1, -1, 1), new Vector3d(1, 0, 1), new Vector3d(1, 1, 1) }), 0));
         }
 
-        // ------------------------------------------------------------------ A7': exactly flat vertices emit nothing (GEODESICS.md 6d, A.6)
+        // ------------------------------------------------------------------ A7': exactly flat vertices emit nothing (GEODESICS_PROOFS.md A.6)
 
         // an integer or dyadic lattice grid whose interior vertices are shifted in the plane by dyadic jitter (the boundary stays
         // straight, so the domain is a convex square and the geodesic distance is the straight one); z = h(x, y) exactly
@@ -720,7 +720,7 @@ namespace geometry3Sharp.Tests
         public void AlignedRidge41_ReachesTheWindowLimit_WithNaNArrays()
         {
             // a limit must end with WindowLimit and NaN arrays, never with values that look valid. The exactly aligned 41 x 41
-            // ridge needs about 98000 windows with the flat vertices emitting (S1; GEODESICS.md 6b; 286000 before #1058; A7' needs
+            // ridge needs about 98000 windows with the flat vertices emitting (S1; 286000 before #1058; A7' needs
             // about 32000 here, every vertex of this cylinder being an exactly flat straight fold), so the S1 path with a limit of 20000 ends it
             int n = 41; double h = 0.25, half = (n - 1) * h / 2;
             DMesh3 m = Grid(half, n, (x, y) => Ridge(x));

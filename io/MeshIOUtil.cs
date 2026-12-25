@@ -70,8 +70,8 @@ namespace g3
 
         /// <summary>
         /// A vertex coordinate of ascii STL and OFF: from 15 digits on (the default of WriteOptions) the shortest text that reads
-        /// back as v (FormatDouble, with an exponent where that is shorter), as 15 fixed decimals cut digits off small values
-        /// (#3429); fewer digits are a request to round, and give that many fixed decimals.
+        /// back as v (FormatDouble, with an exponent where that is shorter), as 15 fixed decimals cut digits off small values;
+        /// fewer digits are a request to round, and give that many fixed decimals.
         /// </summary>
         internal static string FormatCoordinate(double v, int digits) => digits >= 15 ? FormatDouble(v) : FormatFixed(v, digits);
 
@@ -147,7 +147,7 @@ namespace g3
         }
 
         /// <summary>
-        /// Writer check (#1873): true if every coordinate a writer would write is finite, else false with a WriterError naming the first
+        /// Writer check: true if every coordinate a writer would write is finite, else false with a WriterError naming the first
         /// one. Positions of all vertices (of the vertices of the triangles if trianglesOnly), and the per-vertex normals,
         /// colours and UVs that the options ask for and the mesh has (if attributes). If asFloat, a position that is
         /// finite as a double but not as a float (beyond float.MaxValue) counts too: the writer would store an infinity.

@@ -158,7 +158,9 @@ namespace gs
                 double deep = ad + 0.5 * step, r2 = r * (1 + step / ad);
                 Vector3d y2 = p + (ad + step) * n;
                 // (no part of that depth. A thinner one can be there only for r < 1.5 step: a large face shows it to all_near below on a much larger patch, a small one starts here)
-                if (deep > r2 && input.FindNearestTriangle(y2, deep - r2) != DMesh3.InvalidID)
+                double sq;
+                int at2 = input.FindNearestTriangle(y2, out sq, deep);      // (asked once, up to the larger distance: all_near below needs it too)
+                if (deep > r2 && at2 != DMesh3.InvalidID && sq < (deep - r2) * (deep - r2))
                     return r < 1.5 * step && thin_open(p, n, size, error, onPatch, ref known);
                 // (also over a face the point can be on the other side: where a part touches or comes very near this one, inside that part)
                 // (that the input is not nearer to y2 than deep - r2 leaves the ball of a patch below a quarter of |d| free of it: its parts are on the side of its centre)
@@ -168,7 +170,6 @@ namespace gs
                 }
                 bool last = size <= (capped ? CappedMinRadius * h : Math.Min(MissingMinRadius * h, tol / 16));
                 // the whole patch is too near to one triangle: y2 (no depth behind the offset surface), or y (nothing of it is on that surface)
-                int at2 = input.FindNearestTriangle(y2, deep);
                 if (at2 != DMesh3.InvalidID && all_near(at2, step, deep, error)) return thin_open(p, n, size, error, onPatch, ref known);
                 int at = input.FindNearestTriangle(y, ad * (1 - 1e-9));
                 if (at != DMesh3.InvalidID && all_near(at, 0, ad, error)) return false;
@@ -176,7 +177,6 @@ namespace gs
                 // (small and beside a larger gap: what it is changes neither the bound nor the answer)
                 bool settled = !real && !last && size <= h / 16 && Largest > 0;
                 if (!real && !last && !settled) return true;
-                double sq;
                 result.FindNearestTriangle(y, out sq);
                 double away = Math.Sqrt(sq);
                 if (settled && away + r > Largest) return true;
@@ -202,10 +202,12 @@ namespace gs
                 Vector3d y = p + ad * n;
                 double r = size + error + slack, tiny = ThinMinDepth * h;
                 double sq;
-                if (input.FindNearestTriangle(y, out sq, ad) != DMesh3.InvalidID && Math.Sqrt(sq) < ad - r) return false;
+                int at = input.FindNearestTriangle(y, out sq, ad);
+                if (at != DMesh3.InvalidID && Math.Sqrt(sq) < ad - r) return false;
+                double below = ad * (1 - 1e-9);
+                if (!(sq < below * below)) at = DMesh3.InvalidID;      // (at |d| up to rounding: the point is on the offset surface)
                 if (r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID) return false;
                 if ((++thinPatches & 1023) == 0 && cancelF()) { Cancelled = true; return false; }
-                int at = input.FindNearestTriangle(y, ad * (1 - 1e-9));
                 if (at != DMesh3.InvalidID && all_near(at, 0, ad, error)) return false;
                 int behind = input.FindNearestTriangle(p + (ad + tiny) * n, ad + 0.5 * tiny);
                 if (behind != DMesh3.InvalidID && all_near(behind, tiny, ad + 0.5 * tiny, error)) return false;

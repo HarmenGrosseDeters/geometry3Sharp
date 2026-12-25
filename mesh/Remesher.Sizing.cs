@@ -18,7 +18,7 @@ namespace g3
         // no value of sizingField is below this in the sweeps (0: not known)
         double shortestSizing;
 
-        /// <summary> (tests) the field is asked for every edge in every sweep, as before #3470: the same result, slower </summary>
+        /// <summary> (tests) the field is asked for every edge in every sweep: the same result, slower </summary>
         internal bool AskSizingForEveryEdge = false;
 
         void begin_sizing() { inSizingSweeps = true; start_sizing(); }

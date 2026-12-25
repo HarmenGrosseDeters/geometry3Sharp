@@ -96,6 +96,12 @@ namespace g3
         /// </summary>
         internal delegate bool HermiteLazyFunc(Vector3d edgeA, Vector3d edgeB, Func<Vector3d> crossingF, out Vector3d point, out Vector3d normal);
         internal HermiteLazyFunc HermiteLazyF = null;
+        /// <summary>
+        /// Variant of HermiteF that also gets the values of NodeValueF at the two ends (of the finer cells, that of SetRefinement), not rounded as the stored ones are:
+        /// asked in place of HermiteF where both are set (sparse mode only)
+        /// </summary>
+        internal delegate bool HermiteValuesFunc(Vector3d edgeA, Vector3d edgeB, double valueA, double valueB, out Vector3d point, out Vector3d normal);
+        internal HermiteValuesFunc HermiteValuesF = null;
 
         /// <summary>
         /// With HermiteF null and Implicit set: take the edge crossing by bisection of Implicit (a fixed number of
@@ -452,7 +458,15 @@ namespace g3
                     double fa = unpropagated_node_value(e.Start), fb = unpropagated_node_value(nb);
                     double t = values_differ(fa, fb) ? MathUtil.Clamp((IsoValue - fa) / (fb - fa), 0, 1) : 0.5;
                     Vector3d p = Vector3d.Lerp(pa, pb, t);
-                    if (HermiteF != null && HermiteF(aInside ? pa : pb, aInside ? pb : pa, p, out hp, out hn)) {
+                    bool found;
+                    if (HermiteValuesF != null && sparse) {
+                        double va = given_node_value(e.Start), vb = given_node_value(nb);
+                        found = HermiteValuesF(aInside ? pa : pb, aInside ? pb : pa, aInside ? va : vb, aInside ? vb : va, out hp, out hn);
+                    } else {
+                        hp = hn = Vector3d.Zero;
+                        found = HermiteF != null && HermiteF(aInside ? pa : pb, aInside ? pb : pa, p, out hp, out hn);
+                    }
+                    if (found) {
                         hpoints[ci] = hp; hnormals[ci] = hn.Normalized; edgePoints[ci] = p;
                     } else if (ExactHermite && HermiteF == null && Implicit != null && bracketed(pa, pb, aInside)) {
                         // bisection in the parameter t of the edge (scale free: only powers of two and sign tests)
@@ -514,25 +528,22 @@ namespace g3
             // ones marching cubes would create in the cell; each gets its own QEF vertex, so thin walls
             // and gaps inside a cell do not collapse into one vertex and create non-manifold edges.
             long[] cellList = new long[cellCrossings.Count];
+            CellCrossings[] cellsInOrder = new CellCrossings[cellList.Length];
             cellCrossings.Keys.CopyTo(cellList, 0);
-            Array.Sort(cellList);       // deterministic vertex order
+            cellCrossings.Values.CopyTo(cellsInOrder, 0);
+            Array.Sort(cellList, cellsInOrder);       // deterministic vertex order
             // (the cells only: the crossings per cell are not kept alive after Generate)
             Cell[] keptCells = new Cell[cellList.Length];
-            for (int idx = 0; idx < cellList.Length; ++idx) keptCells[idx] = cellCrossings[cellList[idx]].Cell;
+            for (int idx = 0; idx < cellList.Length; ++idx) keptCells[idx] = cellsInOrder[idx].Cell;
             lastCellList = keptCells;
             int[][] cellEdgeGroup = new int[cellList.Length][];
             int[][] cellFaceGroup = new int[cellList.Length][];
-            Vector3d[][] cellGroupPos = new Vector3d[cellList.Length][];
-            Vector3d[][] cellGroupMass = new Vector3d[cellList.Length][];
-            Vector3d[][] cellGroupPlane = new Vector3d[cellList.Length][];
-            Vector3d[][] cellGroupCentroid = new Vector3d[cellList.Length][];
-            Vector3d[][] cellGroupEdgeCentroid = new Vector3d[cellList.Length][];
+            PatchVertex[][] cellPatches = new PatchVertex[cellList.Length][];
             int[][][] cellGroupCrossings = RecordVertexCrossings ? new int[cellList.Length][][] : null;
-            bool[][] cellGroupFeature = new bool[cellList.Length][];
             int transitionErrors = 0;
             Action<int, CellScratch> place_vertices = (idx, scratch) => {
                 SymmetricEigenSolver qefSolver = scratch.Solver;
-                CellCrossings cc = cellCrossings[cellList[idx]];
+                CellCrossings cc = cellsInOrder[idx];
                 int[] groups;
                 int[] parent = scratch.Parent;
                 List<int> keys = scratch.Keys, edges = scratch.Edges;
@@ -555,8 +566,7 @@ namespace g3
                 }
                 Vector3d cmin = node_pos(cc.Cell.Min);
                 double csize = h * cell_size(cc.Cell);
-                Vector3d[] pos = new Vector3d[nGroups], mass = new Vector3d[nGroups], plane = new Vector3d[nGroups], centroid = new Vector3d[nGroups], edgeCentroid = new Vector3d[nGroups];
-                bool[] feature = new bool[nGroups];
+                PatchVertex[] patches = new PatchVertex[nGroups];
                 for (int g = 0; g < nGroups; ++g) {
                     edges.Clear();
                     for (int le = 0; le < 12; ++le)
@@ -567,12 +577,13 @@ namespace g3
                             if (faceGroups[i] == g)
                                 edges.Add(cc.FaceCrossings[i]);
                     if (SearchWithinF != null && edges.Count == 0) {      // (a patch of a cell at the rim without a crossing of this part: no triangle uses it)
-                        pos[g] = mass[g] = centroid[g] = edgeCentroid[g] = cmin + 0.5 * csize * Vector3d.One;
+                        patches[g].Pos = patches[g].Mass = patches[g].Centroid = patches[g].EdgeCentroid = cmin + 0.5 * csize * Vector3d.One;
                         continue;
                     }
-                    pos[g] = solve_qef(qefSolver, cmin, csize, edges, hpoints, hnormals, out mass[g], out plane[g], out feature[g]);
+                    bool feature;
+                    patches[g].Pos = solve_qef(qefSolver, cmin, csize, edges, hpoints, hnormals, out patches[g].Mass, out patches[g].Plane, out feature);
                     foreach (int ci in edges) {
-                        centroid[g] += hpoints[ci];
+                        patches[g].Centroid += hpoints[ci];
                         if (nGroups > 1) {
                             Vector3d ep;
                             if (hasEdgePoint == null || hasEdgePoint[ci]) {
@@ -584,13 +595,13 @@ namespace g3
                                 double t = values_differ(fa, fb) ? MathUtil.Clamp((IsoValue - fa) / (fb - fa), 0, 1) : 0.5;
                                 ep = Vector3d.Lerp(node_pos(ge.Start), node_pos(nb), t);
                             }
-                            edgeCentroid[g] += ep;
+                            patches[g].EdgeCentroid += ep;
                         }
                     }
                     int edgeCount = Math.Max(edges.Count, 1);
-                    centroid[g] /= edgeCount;
+                    patches[g].Centroid /= edgeCount;
                     if (nGroups > 1)
-                        edgeCentroid[g] /= edgeCount;
+                        patches[g].EdgeCentroid /= edgeCount;
                 }
                 if (cellGroupCrossings != null) {
                     var lists = new int[nGroups][];
@@ -607,12 +618,7 @@ namespace g3
                 }
                 cellEdgeGroup[idx] = groups;
                 cellFaceGroup[idx] = faceGroups;
-                cellGroupPos[idx] = pos;
-                cellGroupMass[idx] = mass;
-                cellGroupPlane[idx] = plane;
-                cellGroupCentroid[idx] = centroid;
-                cellGroupEdgeCentroid[idx] = edgeCentroid;
-                cellGroupFeature[idx] = feature;
+                cellPatches[idx] = patches;
             };
             if (ParallelCompute)
                 gParallel.ForRange(cellList.Length, () => new CellScratch(), place_vertices);
@@ -625,20 +631,22 @@ namespace g3
             if (CancelF()) return;
 
             Mesh = new DMesh3();
-            var vertexMass = new List<Vector3d>();
-            var vertexPlane = new List<Vector3d>();
-            var vertexCell = new List<Cell>();
-            var vertexLast = new List<Vector3d>();
-            var vertexPatches = new List<int>();
+            int expected = cellList.Length + cellList.Length / 8;      // (most cells have one patch)
+            var vertexMass = new List<Vector3d>(expected);
+            var vertexPlane = new List<Vector3d>(expected);
+            var vertexCell = new List<Cell>(expected);
+            var vertexLast = new List<Vector3d>(expected);
+            var vertexPatches = new List<int>(expected);
             VertexCrossings = RecordVertexCrossings ? new List<int[]>() : null;
             for (int idx = 0; idx < cellList.Length; ++idx) {
-                CellCrossings here = cellCrossings[cellList[idx]];
-                int[] groupVertex = new int[cellGroupPos[idx].Length];
+                CellCrossings here = cellsInOrder[idx];
+                PatchVertex[] patches = cellPatches[idx];
+                int[] groupVertex = new int[patches.Length];
                 for (int g = 0; g < groupVertex.Length; ++g) {
-                    groupVertex[g] = Mesh.AppendVertex(cellGroupPos[idx][g]);
-                    vertexMass.Add(cellGroupMass[idx][g]);
+                    groupVertex[g] = Mesh.AppendVertex(patches[g].Pos);
+                    vertexMass.Add(patches[g].Mass);
                     if (VertexCrossings != null) VertexCrossings.Add(cellGroupCrossings[idx][g]);
-                    vertexPlane.Add(cellGroupPlane[idx][g]);
+                    vertexPlane.Add(patches[g].Plane);
                     vertexCell.Add(here.Cell);
                     vertexPatches.Add(groupVertex.Length);
                     // last resort for resolving self-intersections:
@@ -656,17 +664,17 @@ namespace g3
                     double vcsize = h * cell_size(vc);
                     Vector3d vcenter = vcmin + 0.5 * vcsize * Vector3d.One;
                     Vector3d last = (groupVertex.Length == 1)
-                        ? ((vc.Coarse && F > 1) ? cellGroupCentroid[idx][g] : vcenter)
-                        : Vector3d.Lerp(cellGroupEdgeCentroid[idx][g], vcenter, 0.5);
+                        ? ((vc.Coarse && F > 1) ? patches[g].Centroid : vcenter)
+                        : Vector3d.Lerp(patches[g].EdgeCentroid, vcenter, 0.5);
                     Vector3d vlo = vcmin + QEFCellMargin * vcsize * Vector3d.One;
                     Vector3d vhi = vcmin + (1 - QEFCellMargin) * vcsize * Vector3d.One;
                     for (int c = 0; c < 3; ++c)
                         last[c] = (vlo[c] <= vhi[c] && !double.IsNaN(last[c])) ? MathUtil.Clamp(last[c], vlo[c], vhi[c]) : vcenter[c];
                     vertexLast.Add(last);
                 }
-                int[] edgeVertex = new int[12];
+                int[] edgeVertex = cellEdgeGroup[idx];      // (the patch of each edge becomes its vertex)
                 for (int le = 0; le < 12; ++le)
-                    edgeVertex[le] = (cellEdgeGroup[idx][le] >= 0) ? groupVertex[cellEdgeGroup[idx][le]] : -1;
+                    if (edgeVertex[le] >= 0) edgeVertex[le] = groupVertex[edgeVertex[le]];
                 here.EdgeVertex = edgeVertex;
                 if (cellFaceGroup[idx] != null) {
                     List<int> fc = here.FaceCrossings;
@@ -798,7 +806,7 @@ namespace g3
                 Func<int, Vector3d> ring_target = (v) => {
                     Vector3d c = Vector3d.Zero;
                     int n = 0;
-                    foreach (int nb in Mesh.VtxVerticesItr(v)) { c += Mesh.GetVertex(nb); n++; }
+                    foreach (int nb in Mesh.VtxVerticesItr(v)) { c += resolve_position(nb); n++; }
                     if (n == 0)
                         return vertexMass[v];
                     c /= n;
@@ -837,6 +845,9 @@ namespace g3
             if (GenerateFinished != null)
                 GenerateFinished(this);
         }
+
+        // the vertex of one patch of a cell, with what the repair of self-intersections needs of it
+        struct PatchVertex { public Vector3d Pos, Mass, Plane, Centroid, EdgeCentroid; }
 
         class CellCrossings
         {
