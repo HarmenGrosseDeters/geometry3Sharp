@@ -320,9 +320,11 @@ Bulk use: the check of `MinimalHoleFill` scans the mesh once per hole, `O(M)` pe
 
 - Where no sound fill inside the hole is possible (without folds, intersections and triangles of area 0), two rings of triangles around the hole are remeshed. `SurroundingsRemeshed` is then true, and corners and edges next to the hole can be cut off.
 - With `ConstrainToHoleInterior` such a hole is refused.
+- Where no fill inside the hole is possible (eg the hole touches another body) and the one that remeshes the surroundings loses more volume than `VolumeGuard`, `Apply()` is false and the mesh is as before; `VolumeChange` tells the loss.
 - `KeepSurroundings = false` always remeshes the surroundings, limited by `VolumeGuard`. On 17 holes of 10 real models this moved the old surface by up to 13 % of the hole's diameter, and the fill was farther from the removed surface on all 17. Neither way was smoother in general (the old one on 8 of 17).
 - With `OffsetDistance` the surroundings are always remeshed.
 - A hole of three vertices gets its one triangle, also with `OffsetDistance`. In every mode, `Apply()` returns false and leaves the hole open where that triangle cuts the mesh or has no area.
+- Where the slopes around the hole would make the smooth surface swell far beyond the hole (more than 10 times its area and into the mesh, or more than 50 times, and more than 10,000 triangles), the fill is the bare `LiepaHoleFill` triangulation where that one is sound.
 - `SmoothingFailed` is true if the fill was made without its smoothing, because the solve failed (a vertex near the hole that is not finite, for example). `AutoHoleFill` passes it on.
 
 `SmoothedHoleFill.RefineAndFair` (opt-in, for a fill inside the hole) replaces a remeshed inner fill by the `LiepaHoleFill` triangulation, refined to the edge length of the loop and faired to continue the mesh tangentially. If that is not possible, or the inner fill has no new vertices, the fill is the same as without it, bit for bit (the next hole filled in the same mesh can then differ, because free ids are reused in another order); `RefinedAndFaired` tells which one was made. `TargetEdgeLength` does not act on it.
