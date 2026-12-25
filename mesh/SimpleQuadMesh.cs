@@ -454,8 +454,10 @@ namespace g3
     /// the remaining ring (on the boundary counts as inside; vertices at the same position as a corner of the ear
     /// are ignored). Triangles keep the orientation of the face ring. A convex planar face therefore becomes a fan
     /// from its vertex 0. If no ear exists (self-intersecting or fully degenerate ring), corner 1 is cut anyway,
-    /// and a face with a zero Newell normal, or with more than <see cref="MaxEarClipVertices"/> (256) vertices, is a fan from vertex 0. The rule uses only comparisons of sums of
-    /// products of coordinate differences, so a power-of-two scale of the vertices gives the same triangles.
+    /// and a face with a zero Newell normal is a fan from vertex 0. A face with more than <see cref="MaxEarClipVertices"/> (256) vertices
+    /// is a fan from vertex 0 too, unless a triangle of that fan points against the normal: then it gets its constrained Delaunay
+    /// triangulation (<see cref="ConstrainedDelaunayMesh2"/>), or stays the fan if its ring crosses itself, or touches itself other
+    /// than along the edge to a hole or an inward slit. A power-of-two scale of the vertices gives the same triangles (as long as nothing over- or underflows).
     /// <see cref="ToDMesh3"/> adds a rule for the whole mesh: a cut whose new edge is already an edge of a face of the mesh, or the new
     /// edge of a face triangulated before, would give that edge three or four triangles, which DMesh3 refuses (a face would be missing,
     /// the result open): such an ear is passed over for the next one in the scan (if there is no other ear, the first is cut as before).
@@ -694,9 +696,15 @@ namespace g3
                 return 1;
             }
             if (n > MaxEarClipVertices) {
-                // (ear clipping is quadratic or worse in the face size; a face this large is a fan)
-                for (int k = 1; k + 1 < n; ++k)
-                    triangles.Add(new Index3i(indices[start], indices[start + k], indices[start + k + 1]));
+                // (ear clipping is quadratic or worse in the face size)
+                var corners = new Vector3d[n];
+                for (int k = 0; k < n; ++k)
+                    corners[k] = GetVertex(indices[start + k]);
+                List<Index3i> split = PolygonTriangles.Ears(corners, out _);
+                for (int k = 1; k + 1 < n; ++k) {
+                    Index3i t = split != null ? split[k - 1] : new Index3i(0, k, k + 1);
+                    triangles.Add(new Index3i(indices[start + t.a], indices[start + t.b], indices[start + t.c]));
+                }
                 return n - 2;
             }
             List<int> ring = new List<int>(n);
@@ -713,7 +721,7 @@ namespace g3
             public int GetHashCode(long k) { ulong h = (ulong)k * 0x9E3779B97F4A7C15UL; return (int)(h >> 32); }
         }
 
-        /// <summary> faces with more vertices than this are a fan from their vertex 0, not ear-clipped (bounds the work of a hostile face) </summary>
+        /// <summary> faces with more vertices than this are not ear-clipped (which is too slow for them) but triangulated as a fan or by <see cref="ConstrainedDelaunayMesh2"/> </summary>
         public const int MaxEarClipVertices = 256;
 
         int EarClip(List<int> ring, List<Index3i> triangles, HashSet<long> avoid)
@@ -780,8 +788,8 @@ namespace g3
         /// the other triangles of such a face stay in the mesh. Never throws for invalid input.
         /// A cut of the ear clipping that is already an edge of the mesh, or the cut of a face before, is passed over for another ear
         /// (see the class remarks), so a closed manifold polygon mesh is converted to a closed mesh in all but three cases: every ear
-        /// of a face is blocked (the first ear is cut, as without the rule), a face is a fan (more than <see cref="MaxEarClipVertices"/>
-        /// vertices or a zero normal; its cuts are not looked at), and the choice is greedy in face order (a free cut may be taken
+        /// of a face is blocked (the first ear is cut, as without the rule), a face has more than <see cref="MaxEarClipVertices"/>
+        /// vertices or a zero normal (its cuts are not looked at), and the choice is greedy in face order (a free cut may be taken
         /// that a later face needed as its only one).
         /// </summary>
         public DMesh3 ToDMesh3(out int[] triangleToFace, List<int> skippedFaces = null)
