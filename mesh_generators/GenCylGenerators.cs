@@ -8,9 +8,10 @@ namespace g3
     /// <summary>
     /// Sweep a 2D Profile Polygon along a 3D Path.
     /// Supports closed and open paths, and capping open paths.
-    /// The ring at a path point is halfway between the two segments that meet there (without widening at corners),
-    /// and repeated points are passed over. Triangles face outward for either direction of the profile
-    /// (Clockwise = true turns them inward).
+    /// The ring at a path point is halfway between the two segments that meet there (without widening at corners);
+    /// a segment shorter than the profile counts in proportion to its length, and repeated points are passed over.
+    /// Triangles face outward for either direction of the profile. Clockwise = true turns those of a
+    /// counter-clockwise profile inward (reverse a clockwise profile for that).
     /// However caps are triangulated using a fan around a center vertex (which you
     /// can set using CapCenter). If Polygon is non-convex, this will have foldovers.
     /// In that case, you have to triangulate and append it yourself.
@@ -83,6 +84,8 @@ namespace g3
                 Polygon = Polygon2d.MakeCircle(1.0f, 8);
 
             int NV = Vertices.Count;
+            if (NV < 2 && ClosedLoop == false)
+                throw new ArgumentOutOfRangeException(nameof(Vertices), "TubeGenerator: an open path needs at least two points");
             int Slices = Polygon.VertexCount;
             int nRings = (ClosedLoop && NoSharedVertices) ? NV + 1 : NV;
             int nRingSize = (NoSharedVertices) ? Slices + 1 : Slices;
@@ -100,10 +103,16 @@ namespace g3
             triangles = new IndexArray3i(nSpanTris + nCapTris);
 
             // a clockwise profile would give a tube that is inside out
-            bool flip = Clockwise ^ Polygon.IsClockwise;
+            bool flip = Clockwise || Polygon.IsClockwise;
+
+            // the radius of the profile around the path: segments shorter than that barely say where the tube goes
+            double size = 0;
+            foreach (Vector2d pv in Polygon.Vertices)
+                size = Math.Max(size, pv.Length);
+            int[] before = distinct_neighbours(-1), after = distinct_neighbours(1);
 
             Frame3f fCur = new Frame3f(Frame);
-            Vector3d dv = path_direction(0);
+            Vector3d dv = path_direction(0, before, after, size);
             fCur.Origin = (Vector3f)Vertices[0];
             align_to(ref fCur, dv);
             Frame3f fStart = new Frame3f(fCur);
@@ -115,7 +124,7 @@ namespace g3
             if (ClosedLoop) {
                 Frame3f fLoop = new Frame3f(fStart);
                 for (int ri = 1; ri <= NV; ++ri)
-                    align_to(ref fLoop, path_direction(ri % NV));
+                    align_to(ref fLoop, path_direction(ri % NV, before, after, size));
                 seam_twist = MathUtil.PlaneAngleSignedD(fLoop.X, fStart.X, fStart.Z);
             }
 
@@ -128,7 +137,7 @@ namespace g3
                 int vi = ri % NV;
 
                 // propagate frame
-                Vector3d tangent = path_direction(vi);
+                Vector3d tangent = path_direction(vi, before, after, size);
                 fCur.Origin = (Vector3f)Vertices[vi];
                 align_to(ref fCur, tangent);
                 Frame3f fRing = (seam_twist != 0) ? fCur.Rotated(seam_twist * (float)ri / (float)NV, 2) : fCur;
@@ -224,24 +233,60 @@ namespace g3
         }
 
 
-        // The direction of the path at vertex i: halfway between the segments that meet there, whatever their
-        // lengths (a difference of the neighbors leans towards the longer segment and flattens the tube at corners).
-        Vector3d path_direction(int i)
+        // The direction of the path at vertex i: halfway between the segments that meet there. A segment longer than
+        // the profile counts the same however long it is (a difference of the neighbors leans towards the longer
+        // segment and flattens the tube at corners), a shorter one in proportion to its length.
+        Vector3d path_direction(int i, int[] before, int[] after, double size)
         {
-            Vector3d incoming = direction_to_distinct(i, -1), outgoing = direction_to_distinct(i, 1);
-            incoming = -incoming;
-            Vector3d sum = incoming + outgoing;
+            Vector3d incoming = (before[i] < 0) ? Vector3d.Zero : Vertices[i] - Vertices[before[i]];
+            Vector3d outgoing = (after[i] < 0) ? Vector3d.Zero : Vertices[after[i]] - Vertices[i];
+            double inLength = incoming.Normalize(), outLength = outgoing.Normalize();
+            Vector3d sum = Math.Min(inLength, size) * incoming + Math.Min(outLength, size) * outgoing;
+            double weight = Math.Min(size, Math.Max(inLength, outLength));
+            if (weight > 0)
+                sum /= weight;      // the longer segment counts as 1
             if (sum.Length < 1e-6)      // the path turns back on itself (or all points are equal)
                 return outgoing;
             Vector3d halfway = sum.Normalized;
-            // equal segments and straight paths: the difference of the neighbors is the same direction
+            // equal or short segments and straight paths: the difference of the neighbors is the same direction
             Vector3d chord = CurveUtils.GetTangent(Vertices, i, ClosedLoop);
             return (halfway.Dot(chord) > 1 - 1e-12) ? chord : halfway;
         }
 
-        // unit direction from vertex i to the next point before (step -1) or after (step 1) it that differs from
-        // it, or zero if there is none
-        Vector3d direction_to_distinct(int i, int step)
+        // for every vertex i the index of the first point before (step -1) or after (step 1) it that differs from it,
+        // or -1. Copies of one point share the answer, so that a long run of them takes linear time.
+        int[] distinct_neighbours(int step)
+        {
+            int NV = Vertices.Count;
+            int[] found = new int[NV];
+            // visit against the step: from the end of an open path, on a closed loop from the last copy of a run
+            int first = (step > 0) ? NV - 1 : 0;
+            if (ClosedLoop) {
+                first = -1;
+                for (int i = 0; i < NV && first < 0; ++i) {
+                    if (Vertices[i] != Vertices[(i + step + NV) % NV])
+                        first = i;
+                }
+                if (first < 0) {
+                    for (int i = 0; i < NV; ++i)
+                        found[i] = -1;
+                    return found;
+                }
+            }
+            for (int n = 0; n < NV; ++n) {
+                int i = (first - n * step + NV) % NV;
+                int next = i + step;
+                if (ClosedLoop)
+                    next = (next + NV) % NV;
+                if (next >= 0 && next < NV && Vertices[i] == Vertices[next])
+                    found[i] = found[next];
+                else
+                    found[i] = first_distinct(i, step);
+            }
+            return found;
+        }
+
+        int first_distinct(int i, int step)
         {
             int NV = Vertices.Count;
             for (int k = 1; k < NV; ++k) {
@@ -250,11 +295,10 @@ namespace g3
                     j = (j % NV + NV) % NV;
                 else if (j < 0 || j >= NV)
                     break;
-                Vector3d d = (Vertices[j] - Vertices[i]).Normalized;
-                if (d != Vector3d.Zero)
-                    return d;
+                if ((Vertices[j] - Vertices[i]).Normalized != Vector3d.Zero)
+                    return j;
             }
-            return Vector3d.Zero;
+            return -1;
         }
 
         // the frame is carried along the path in float: without normalizing, the profile grows on long curved paths
