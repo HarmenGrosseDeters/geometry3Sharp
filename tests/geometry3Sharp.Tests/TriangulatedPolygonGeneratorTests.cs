@@ -247,7 +247,6 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // the outer ring's box reaches beyond the hole that surrounds all of its area
         // the second turn moved by more than rounding: what the even-odd rule leaves between the turns is no shape
         [Theory]
         [InlineData(1e-9)]
@@ -290,6 +289,7 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Area(Mesh(Square, hole)), 1e-6, 2e-6);
         }
 
+        // the outer ring's box reaches beyond the hole that surrounds all of its area
         [Fact]
         public void HoleAroundTheOuterRingWithASpike_LeavesNothing()
         {
