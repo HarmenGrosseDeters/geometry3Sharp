@@ -128,6 +128,7 @@ namespace gs
             if (Mesh.VertexCount == 0)      // the grid is sized from the bounds, which are Empty
                 throw new ArgumentException("MeshWindingNumberGrid.Compute: mesh is empty");
             winding_evaluations = 0;
+            mesh_sdf = null;        // (set again by the narrow band if WantMeshSDFGrid)
             // figure out origin & dimensions
             AxisAlignedBox3d bounds = Mesh.CachedBounds;
 
@@ -507,7 +508,7 @@ namespace gs
                 return;
 
             // fill in the rest of the grid by propagating know MWN values
-            fill_spans(ni, nj, nk, winding);
+            fill_spans(origin, dx, ni, nj, nk, winding);
 
             if (DebugPrint) System.Console.WriteLine("done sweep");
 
@@ -578,10 +579,20 @@ namespace gs
 
 
 
-        void fill_spans(int ni, int nj, int nk, DenseGrid3f winding)
+        // A row starts outside the bounds of the mesh. There the winding number of a closed mesh is 0, but that of an
+        // open mesh need not be below the iso value (in front of a large opening), so it is evaluated.
+        void fill_spans(Vector3d origin, float dx, int ni, int nj, int nk, DenseGrid3f winding)
         {
+            bool closed = Mesh.IsClosed();
             gParallel.ForEach(gIndices.Grid3IndicesYZ(nj, nk), (idx) => {
+                if (CancelF())
+                    return;
                 int j = idx.y, k = idx.z;
+                if (!closed && winding[0, j, k] == float.MaxValue) {
+                    Vector3d gx = new Vector3d(origin[0], (double)j * dx + origin[1], (double)k * dx + origin[2]);
+                    float start = (float)winding_number(gx);
+                    winding[0, j, k] = (start < WindingIsoValue) ? 0 : start;
+                }
                 float last = winding[0, j, k];
                 if (last == float.MaxValue)
                     last = 0;
