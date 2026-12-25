@@ -1109,6 +1109,94 @@ namespace gs
                     if (alive[id] && tets[id] == t && boundaryVertex[t[i]] && try_smooth_boundary(t[i])) return;
         }
 
+        // RUN BRANCH ONLY (#2964): dry count of surface edge swaps. For every tet below 5 degrees: is there a surface edge of it whose swap
+        // (ab with surface triangles abc, abd replaced by acd, bcd) is acceptable? Changes nothing
+        internal string SwapDryCount()
+        {
+            if (slides && cell == 0) build_grid();
+            var memo = new Dictionary<(int, int), double>();           // edge -> new smallest angle, or negative: refused (-1 cd exists, -2 ring, -3 quality, -4 envelope, -5 crossing)
+            var reasons = new long[6];
+            int flat = 0, fix = 0, fix5 = 0;
+            for (int id = 0; id < tets.Count; ++id) {
+                if (!alive[id]) continue;
+                Index4i t = tets[id];
+                if (!(Quality(pos[t.a], pos[t.b], pos[t.c], pos[t.d]) < 5)) continue;
+                flat++;
+                bool any = false, any5 = false;
+                for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j) {
+                    int a = Math.Min(t[i], t[j]), b = Math.Max(t[i], t[j]);
+                    if (!is_bedge(a, b)) continue;
+                    if (!memo.TryGetValue((a, b), out double q)) { q = swap_value(a, b); memo[(a, b)] = q; if (q < 0) reasons[(int)-q]++; else reasons[0]++; }
+                    if (q > 0) { any = true; if (q >= 5) any5 = true; }
+                }
+                if (any) fix++;
+                if (any5) fix5++;
+            }
+            return $"SWAP;{flat};{fix};{fix5};{reasons[0]};{reasons[1]};{reasons[2]};{reasons[3]};{reasons[4]};{reasons[5]}";
+        }
+
+        double swap_value(int a, int b)
+        {
+            var two = new List<int>();
+            foreach (int f in vfaces[a]) { Index3i t = bfaces[f]; if ((t.a == b || t.b == b || t.c == b) && boundaryFaces.Contains(key(t.a, t.b, t.c))) two.Add(f); }
+            if (two.Count != 2) return -2;
+            int third(Index3i t) { for (int i = 0; i < 3; ++i) if (t[i] != a && t[i] != b) return t[i]; return -1; }
+            int c = third(bfaces[two[0]]), d = third(bfaces[two[1]]);
+            if (c == d) return -2;
+            var next = new Dictionary<int, List<int>>(); var ring = new List<int>();
+            foreach (int id in vtets[a]) {
+                Index4i t = tets[id];
+                if (!idx2(t, b)) continue;
+                ring.Add(id);
+                var o = new List<int>(); for (int i = 0; i < 4; ++i) if (t[i] != a && t[i] != b) o.Add(t[i]);
+                for (int k = 0; k < 2; ++k) { if (!next.TryGetValue(o[k], out var l)) next[o[k]] = l = new List<int>(); l.Add(o[1 - k]); }
+            }
+            if (ring.Count < 1 || ring.Count > 12) return -2;
+            // one tet: the swap removes it, cd is its opposite edge and may not be on the surface yet. More: cd is new
+            if (ring.Count == 1) { if (is_bedge(c, d)) return -1; }
+            else foreach (int id in vtets[c]) if (idx2(tets[id], d)) return -1;
+            var path = new List<int> { c }; int prev = -1;
+            while (path[path.Count - 1] != d && path.Count <= ring.Count) {
+                int at = path[path.Count - 1];
+                if (!next.TryGetValue(at, out var l)) return -2;
+                int to = -1; foreach (int x in l) if (x != prev) { to = x; break; }
+                if (to < 0) return -2;
+                prev = at; path.Add(to);
+            }
+            if (path.Count != ring.Count + 1 || path[path.Count - 1] != d) return -2;
+            if (!(Quality(pos[a], pos[b], pos[path[0]], pos[path[1]]) > 0)) path.Reverse();
+            double old = 180; foreach (int id in ring) { Index4i t = tets[id]; old = Math.Min(old, Quality(pos[t.a], pos[t.b], pos[t.c], pos[t.d])); }
+            int n = path.Count;
+            var best = new double[n, n];
+            for (int len = 1; len < n; ++len)
+                for (int i = 0; i + len < n; ++i) {
+                    int l = i + len;
+                    if (len == 1) { best[i, l] = 180; continue; }
+                    best[i, l] = -1;
+                    for (int j = i + 1; j < l; ++j) {
+                        double q = Math.Min(best[i, j], best[j, l]);
+                        if (!(q > best[i, l])) continue;
+                        q = Math.Min(q, Quality(pos[a], pos[path[i]], pos[path[j]], pos[path[l]]));
+                        q = Math.Min(q, Quality(pos[b], pos[path[i]], pos[path[l]], pos[path[j]]));
+                        best[i, l] = Math.Max(best[i, l], q);
+                    }
+                }
+            double v = best[0, n - 1];
+            if (!(v > 0 && v > old)) return -3;
+            foreach (int x in new[] { a, b }) {
+                if (EnvelopeTree != null && !EnvelopeBounds.IsWithin(EnvelopeTree, pos[x], pos[c], pos[d], EnvelopeDistance, 10)) return -4;
+                var ia = new Index3i(x, c, d); var A = new Triangle3d(pos[x], pos[c], pos[d]);
+                for (int f = 0; f < bfaces.Count; ++f) {
+                    if (f == two[0] || f == two[1]) continue;
+                    Index3i ib = bfaces[f];
+                    if (!boundaryFaces.Contains(key(ib.a, ib.b, ib.c))) continue;
+                    var B = new Triangle3d(pos[ib.a], pos[ib.b], pos[ib.c]);
+                    if (boxes_meet(ref A, ref B) && TriangleTriangleFilter.IntersectsBeyondShared(ia, ref A, ib, ref B)) return -5;
+                }
+            }
+            return v;
+        }
+
         // ---- boundary smoothing ----
 
         // with an envelope: the vertices whose last move failed, with the state of their star. The same star fails again (its quality, the tried places and the

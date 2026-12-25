@@ -2,6 +2,7 @@ using System;using System.Collections.Generic;using System.Linq;using System.IO;
 // RUN BRANCH ONLY (#2964): census of the tets below 5 degrees that FinishSurfaceTolerance leaves; args: file|wedge|plate|cyl id [ftetwild .tet]
 static class P{ static void Main(string[] a){ var inv=CultureInfo.InvariantCulture; CultureInfo.CurrentCulture=inv; string id=a[1];
  DMesh3 m;
+ if(a[0]=="swapcanary"){ Console.WriteLine(MeshTetrahedralization.SwapCanary()); return; }
  if(a[0]=="cyl"||a[0]=="cyl0") m=new CappedCylinderGenerator{Slices=64}.Generate().MakeDMesh();
  else if(a[0]=="plate") m=new GridBox3Generator{Box=new Box3d(Vector3d.Zero,new Vector3d(1,1,0.004)),EdgeVertices=12,NoSharedVertices=false}.Generate().MakeDMesh();
  else if(a[0]=="wedge"){ m=new DMesh3(); double h=Math.Tan(2*Math.PI/180); var p=new[]{new Vector3d(0,0,0),new Vector3d(1,0,0),new Vector3d(1,h,0),new Vector3d(0,0,1),new Vector3d(1,0,1),new Vector3d(1,h,1)}; foreach(var v in p) m.AppendVertex(v);
@@ -15,11 +16,6 @@ static class P{ static void Main(string[] a){ var inv=CultureInfo.InvariantCultu
  var tm=new MeshTetrahedralization(m){SurfaceTolerance=a[0].StartsWith("cyl")?0.002:0.001,FinishSurfaceTolerance=a[0]!="cyl0"}; tm.Compute();
  bool route=tm.Counts!=null&&tm.Counts.ContainsKey("surface_tolerance");
  Console.WriteLine($"HEAD;{id};{tm.Status};{(route?"ROUTE":"WRAP")};{tm.SurfaceToleranceRefusal?.Replace(';',':')};tets {tm.Result?.Tets.Count};below5 {(tm.Result==null?-1:TetMeshQuality.Measure(tm.Result).MinDihedralBelow5)}");
- MeshTetrahedralization.FlatSink=null;
- foreach(var (red,rem) in new[]{(0.8,1.0),(0.65,0.85),(0.5,0.7),(0.25,0.4)}){ MeshTetrahedralization.ReducerShare=red; MeshTetrahedralization.RemeshShare=rem; var w=System.Diagnostics.Stopwatch.StartNew();
-  var u=new MeshTetrahedralization(new DMesh3(m,true)){SurfaceTolerance=a[0].StartsWith("cyl")?0.002:0.001,FinishSurfaceTolerance=true}; u.Compute(); bool ro=u.Counts!=null&&u.Counts.ContainsKey("surface_tolerance");
-  var q=u.Result==null?null:TetMeshQuality.Measure(u.Result);
-  Console.WriteLine($"ROOM;{red};{rem};{u.Status};{(ro?"ROUTE":"WRAP")};below5 {(q==null?-1:q.MinDihedralBelow5)};min {(q==null?0:q.MinDihedral.Worst):F2};tets {u.Result?.Tets.Count};verts {(ro?u.Counts["surface_tolerance_vertices"]:0)};{w.Elapsed.TotalSeconds:F1}s;{u.SurfaceToleranceRefusal?.Replace(';',':')}"); }
  var ours=Boundary(tm.Result?.Vertices, tm.Result?.Tets);
  List<Vector3d> fv=null; List<Index4i> ft=null; List<Vector3d> fb=null; double[] fq=null;
  if(a.Length>2&&File.Exists(a[2])){ using var r=new StreamReader(a[2]); var h=r.ReadLine().Split(' '); int nv=int.Parse(h[0]),nt=int.Parse(h[1]); fv=new List<Vector3d>(); ft=new List<Index4i>();

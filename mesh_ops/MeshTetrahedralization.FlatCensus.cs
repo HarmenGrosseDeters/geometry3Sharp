@@ -30,6 +30,27 @@ namespace gs
             return c.Distance(a + t * u);
         }
 
+        // run branch only: the known gain of a swap. Surface edge ab is long and nearly on cd; swapping to cd leaves better tets
+        public static string SwapCanary()
+        {
+            var m = new TetMesh3();
+            // a flat tet with two faces on the surface, on two tets below: swapping ab to cd peels it off
+            m.Vertices.AddRange(new[] { new Vector3d(-1, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0.0005), new Vector3d(0, -1, 0.0005), new Vector3d(0, 0, -1) });
+            double o(Index4i t) { Vector3d a = m.Vertices[t.a]; return (m.Vertices[t.b] - a).Dot((m.Vertices[t.c] - a).Cross(m.Vertices[t.d] - a)); }
+            foreach (Index4i t0 in new[] { new Index4i(0, 1, 2, 3), new Index4i(0, 2, 3, 4), new Index4i(1, 3, 2, 4) }) m.Tets.Add(o(t0) > 0 ? t0 : new Index4i(t0.a, t0.b, t0.d, t0.c));
+            var faces = new Dictionary<(int, int, int), (int n, Index3i f)>();
+            foreach (Index4i t in m.Tets) for (int i = 0; i < 4; ++i) {
+                var f = new Index3i(t[Delaunay3.FacetIndices[i, 0]], t[Delaunay3.FacetIndices[i, 1]], t[Delaunay3.FacetIndices[i, 2]]);
+                var x = new[] { f.a, f.b, f.c }; Array.Sort(x); var k = (x[0], x[1], x[2]);
+                faces[k] = (faces.TryGetValue(k, out var old) ? old.n + 1 : 1, f);
+            }
+            foreach (var v in faces.Values) if (v.n == 1) m.BoundaryTriangles.Add(v.f);
+            var surface = new DMesh3(); foreach (var p in m.Vertices) surface.AppendVertex(p);
+            foreach (var f in m.BoundaryTriangles) surface.AppendTriangle(f.a, f.b, f.c);
+            var imp = new TetMeshImprover(m) { EnvelopeTree = new DMeshAABBTree3(surface, true), EnvelopeBounds = new TriangleDeviationBounds(surface) { PatchBound = true }, EnvelopeDistance = 0.001 };
+            return imp.SwapDryCount();
+        }
+
         static void FlatCensus(MeshTetrahedralization inner, TetMesh3 tets, DMesh3 input, double d, int exponent)
         {
             string F(double x) { return x.ToString("R", System.Globalization.CultureInfo.InvariantCulture); }
@@ -87,6 +108,8 @@ namespace gs
                 Vector3d oc = O(c); double R0 = ExactPoint3.ScaleB(R, exponent);
                 FlatSink($"FLAT;{cls};{F(q)};{nv};{nf};{sheets};{F(outWedge)};{F(inWedge)};{F(R / d)};{count("Eb")};{count("B:budget")};{count("B:refused_input")};{count("B:refused_self")};{count("B:not_better") + count("B:no_gradient")};{count("B+") + count("E+") + count("F+") + count("S+")};{F(oc.x)};{F(oc.y)};{F(oc.z)};{F(R0)};{why.Split(' ')[1]}");
             }
+            var dry = inner.KeepSurfaceImprover(tets);
+            FlatSink(dry.SwapDryCount());
             FlatSink($"FLATCHECK;{line};{imp.DiagnosticLines.Count}");
             // what more of the same, or more room, would leave. The envelope check bounds the surface in every case but "tolerance x4"
             TetMeshImprover run(TetMesh3 from, double slide, double envelope)
