@@ -132,7 +132,7 @@ namespace g3
                     TriangleClosest = queryLS.SegmentClosest;
                     sqrDist = sqrDistTmp;
                     LineParam = queryLS.LineParameter;
-                    double ratio = queryLS.SegmentParameter / segment.Extent;
+                    double ratio = (segment.Extent > 0) ? queryLS.SegmentParameter / segment.Extent : 0;    // (0: two corners at the same place)
                     TriangleBaryCoords = Vector3d.Zero;
                     TriangleBaryCoords[i0] = (0.5) * (1 - ratio);
                     TriangleBaryCoords[i1] = 1 - TriangleBaryCoords[i0];

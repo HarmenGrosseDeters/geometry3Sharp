@@ -88,6 +88,7 @@ namespace g3
             double c = diff.LengthSquared;
             double det = Math.Abs((double)1 - a01 * a01);
             double s0, s1, sqrDist, extDet0, extDet1, tmpS0, tmpS1;
+            bool crossing = false;     // sqrDist is right as it is (0)
 
             if (det >= MathUtil.ZeroTolerance) {
                 // Segments are not parallel.
@@ -106,6 +107,7 @@ namespace g3
                                 s0 *= invDet;
                                 s1 *= invDet;
                                 sqrDist = (double)0;
+                                crossing = true;
                             } else  // region 3 (side)
                               {
                                 s1 = segment1.Extent;
@@ -295,6 +297,7 @@ namespace g3
                            new Vector3d(segment1.Center.x, segment1.Center.y, 0), new Vector3d(segment1.Direction.x, segment1.Direction.y, 0), -segment1.Extent, segment1.Extent,
                            true, out s0, out s1, out sqrDist)) {
                 // Nearly parallel (an angle below about 1e-4) but not parallel: s0, s1 and sqrDist are set.
+                crossing = true;    // (or a distance that did not cancel)
             } else {
                 // The segments are parallel.  The average b0 term is designed to
                 // ensure symmetry of the function.  That is, dist(seg0,seg1) and
@@ -320,9 +323,9 @@ namespace g3
                 }
             }
 
-            // Account for numerical round-off errors.
-            if (sqrDist < (double)0) 
-                sqrDist = (double)0;
+            // The terms of the quadratic forms above cancel if the distance is small against c (also below 0)
+            if (crossing == false && c > NearParallelDistance.CancelFactor * sqrDist)
+                sqrDist = (diff + s0 * segment0.Direction - s1 * segment1.Direction).LengthSquared;
 
             Segment1Parameter = s0;
             Segment1Closest = segment0.Center + s0 * segment0.Direction;

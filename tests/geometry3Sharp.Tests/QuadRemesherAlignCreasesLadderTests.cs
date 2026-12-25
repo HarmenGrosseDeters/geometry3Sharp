@@ -123,7 +123,7 @@ namespace geometry3Sharp.Tests
         // ---- the ladder path itself (slab: refused by the default, 2 x 100 x 100; the probe stands in for a rung that closes or does not) ----
 
         static DMesh3 SlabIn() => QuadRemesherAdaptedEdgeTests.Slab(2.0, 32);
-        static double SlabEdge(DMesh3 m) => 0.06 * m.GetBounds().DiagonalLength;
+        static double SlabEdge(DMesh3 m) => 0.07 * m.GetBounds().DiagonalLength;
 
         // a closed polygon mesh of Euler characteristic 2 that covers a sliver of the slab (it passes the topology check, not the coverage check)
         static DPolyMesh Cube()
