@@ -24,7 +24,7 @@ This guide covers implicit iso-surface extraction (`MarchingCubes`, `DualContour
 
 - **Namespace & classes:** `g3.MarchingCubes`, `gs.MarchingCubesPro`, `g3.MeshSignedDistanceGrid`, `g3.DenseGridTrilinearImplicit`
 - **Input / mutability:** Evaluates a `BoundedImplicitFunction3d`; outputs a new `DMesh3` in `Mesh`.
-- **Cost:** `MarchingCubes` evaluates the field once per grid point and keeps the values of a few layers of the grid (at most 256 MB; a grid with larger layers is evaluated cell by cell, up to four times per point). `LerpSteps` and `Bisection` add `RootModeSteps` evaluations per vertex, at most twice that.
+- **Cost:** `MarchingCubes` evaluates the field once per grid point and keeps the values of a few layers of the grid (at most 256 MB). `LerpSteps` and `Bisection` add `RootModeSteps` evaluations per vertex, at most twice that. Layers above about 4,000 x 4,000 cells are not kept: there both counts are up to four times.
 - **Guarantees & limits:** `MarchingCubes.Generate` evaluates slabs in parallel and publishes vertices/triangles in deterministic serial `z/y/x` order, matching serial output bit-for-bit for deterministic thread-safe fields. Validates finite positive `CubeSize` and `int`-representable axis counts (`ArgumentException` before evaluation).
 - **Example:** [OffsetSurfaceExample.cs](../examples/OffsetSurfaceExample.cs)
 - **Further reading:** [CONSERVATIVE_MC_AUDIT.md][o1]

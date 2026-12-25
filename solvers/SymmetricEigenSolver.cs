@@ -56,7 +56,7 @@ namespace g3
                 mDiagonal = new double[size];
                 mSuperdiagonal = new double[size - 1];
                 // (grows on demand: a solve needs a handful of rotations, not maxIterations*(size-1); Solve clears it, so a solver can be reused)
-                mGivens = new List<GivensRotation>(Math.Min(maxIterations * (size - 1), 32));
+                mGivens = new List<GivensRotation>((int)Math.Min((long)maxIterations * (size - 1), 32));
                 mPermutation = new int[size];
                 mVisited = new int[size];
                 mPVector = new double[size];
@@ -71,7 +71,9 @@ namespace g3
         // sorting), or +1 (increasing).  When sorted, the eigenvectors are
         // ordered accordingly.  The return value is the number of iterations
         // consumed when convergence occurred, 0xFFFFFFFF when convergence did
-        // not occur, or 0 when N <= 1 was passed to the constructor.
+        // not occur, or 0 when N <= 1 was passed to the constructor.  Without
+        // convergence the eigenvalues and eigenvectors are those reached so far,
+        // not sorted.
         public enum SortType
         {
             Decreasing = -1,
@@ -87,7 +89,6 @@ namespace g3
                 Tridiagonalize();
 
                 mGivens.Clear();
-                // (as a fresh solver: a solve that does not converge leaves the permutation and the rotation flag untouched)
                 Array.Clear(mPermutation, 0, mSize);
                 mIsRotation = -1;
                 for (int j = 0; j < mMaxIterations; ++j) {
@@ -122,6 +123,8 @@ namespace g3
                     // Process the lower-right-most unreduced tridiagonal block.
                     DoQRImplicitShift(imin, imax);
                 }
+                // (the values reached so far, unsorted: they may be NaN, which has no order)
+                mPermutation[0] = -1;
                 return NO_CONVERGENCE;
             } else {
                 return 0;

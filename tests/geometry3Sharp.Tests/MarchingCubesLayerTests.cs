@@ -127,14 +127,16 @@ namespace geometry3Sharp.Tests
 
         // cancelled at any call of CancelF: only triangles of the full mesh, in its order
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Cancelled_LeavesTheBeginningOfTheMesh(bool parallel)
+        [InlineData(false, 0)]
+        [InlineData(true, 0)]
+        [InlineData(false, 1)]
+        [InlineData(true, 1)]
+        public void Cancelled_LeavesTheBeginningOfTheMesh(bool parallel, long keptValues)
         {
             MarchingCubes mc = Mesher(Similarity.Identity, Modes.SingleLerp, parallel);
             var calls = new int[1];
             mc.CancelF = () => { Interlocked.Increment(ref calls[0]); return false; };
-            mc.Generate();
+            Generate(mc, keptValues);
             int all = calls[0];
             List<Vector3d> full = Corners(mc.Mesh);
             int partial = 0;
@@ -142,7 +144,7 @@ namespace geometry3Sharp.Tests
                 calls[0] = 0;
                 // (once only: a run that goes on after it works with values that were never evaluated)
                 mc.CancelF = () => Interlocked.Increment(ref calls[0]) == stop;
-                mc.Generate();
+                Generate(mc, keptValues);
                 List<Vector3d> part = Corners(mc.Mesh);
                 Assert.True(part.Count < full.Count || stop > all / 2);
                 Assert.Equal(full.Take(part.Count), part);
@@ -150,6 +152,23 @@ namespace geometry3Sharp.Tests
                     ++partial;
             }
             Assert.True(partial > 3);
+        }
+
+        // several rows fail at once in the parallel evaluation: the exception of the field, not an AggregateException
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void LinearEdges_FieldThrows_ItsException(bool parallel)
+        {
+            MarchingCubes mc = Mesher(Similarity.Identity, Modes.LinearEdges, parallel);
+            mc.Implicit = new Throwing();
+            for (int run = 0; run < 20; ++run)
+                Assert.Throws<ArgumentException>(() => mc.Generate());
+        }
+
+        sealed class Throwing : ImplicitFunction3d
+        {
+            public double Value(ref Vector3d p) => throw new ArgumentException("outside the field");
         }
 
         static List<Vector3d> Corners(DMesh3 mesh) =>

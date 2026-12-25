@@ -1,0 +1,168 @@
+name: Multi-material partitions of Thingi10K solids
+
+# ExactMeshPartition on scenes of several real solids that share space: overlapping, touching, nested, the parts of one file, cut pieces
+# (benchmarks/PartitionRealData, #3982). Every result is judged by separate code: walls, materials along lines, volumes. The canary runs first: scenes with
+# known answers and planted faults. Every row is printed into the job log ("row| {json}") as well as uploaded, so a killed shard keeps its rows.
+# Manual only (workflow_dispatch, no other trigger): the models are fetched from huggingface at run time, which a PR-tier test never does; no model is
+# committed and no row holds a mesh. GitHub-hosted runners only, read-only token, no secrets. The library, the benchmark and the scripts all come from `ref`.
+on:
+  workflow_dispatch:
+    inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      full_reason:
+        description: 'Required above 8 models or for the whole list: why a pilot of 5 models cannot settle the question. docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
+      ref:
+        description: 'Ref of the library, the benchmark and the scripts'
+        default: 'master'
+      count:
+        description: 'Scenes (1 to 1200) in the seeded order, five kinds in turn'
+        default: '5'
+      first:
+        description: 'The first scene (0 to 1200): scenes used to find and fix causes are not used again for a rate'
+        default: '0'
+      shards:
+        description: 'Number of shards (1 to 32), many small ones'
+        default: '1'
+      max_tris:
+        description: 'Only models with at most this many triangles (12 to 1000000)'
+        default: '100000'
+      timeout_s:
+        description: 'Timeout per scene in seconds (60 to 1800); the partitions stop at half of it'
+        default: '600'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+concurrency:
+  group: partition-thingi-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch; owner 2026-12-13)
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.m.outputs.shards }}
+    permissions:
+      contents: read
+      actions: read          # the queue check of the dispatch guard
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: partition-thingi
+          G_MODELS: ${{ inputs.count }}
+          G_SHARDS: ${{ inputs.shards }}
+          G_QUESTION: ${{ inputs.question }}
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_SEC_PER_CASE: '20'
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I guard/tools/dispatch_guard.py
+      - id: m
+        env:
+          COUNT: ${{ inputs.count }}
+          SHARDS: ${{ inputs.shards }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+          FIRST: ${{ inputs.first }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          e = os.environ
+          def num(name, lo, hi):
+              if not re.fullmatch(r"[0-9]{1,6}", e[name]) or not lo <= int(e[name]) <= hi:
+                  sys.exit(f"{name.lower()} must be {lo} to {hi}")
+          num("COUNT", 1, 1200); num("FIRST", 0, 1200); num("SHARDS", 1, 32); num("MAX_TRIS", 12, 1000000); num("TIMEOUT_S", 60, 1800)
+          with open(e["GITHUB_OUTPUT"], "a") as f:
+              f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
+          PY
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the benchmark
+        run: |
+          dotnet build benchmarks/PartitionRealData/PartitionRealData.csproj -c Release
+          { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
+      - name: Canary (known answers and planted faults)
+        run: dotnet benchmarks/PartitionRealData/bin/Release/net10.0/PartitionRealData.dll canary
+      - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          COUNT: ${{ inputs.count }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+          FIRST: ${{ inputs.first }}
+        run: |
+          S=benchmarks/PartitionRealData/partition.py
+          python3 -I $S plan "$RUNNER_TEMP/data" cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --first "$FIRST" --shard "$SHARD" --shards "$SHARDS"
+          python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
+      - name: Run the cases
+        env:
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          python3 -I benchmarks/PartitionRealData/partition.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.shard }}
+          path: |
+            rows-${{ matrix.shard }}.jsonl
+            lib_sha.txt
+
+  report:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: rows-*
+          merge-multiple: true
+      - name: Summary
+        run: |
+          set -o pipefail
+          python3 -I benchmarks/PartitionRealData/partition.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: |
+            report.md
+            art/rows-*.jsonl

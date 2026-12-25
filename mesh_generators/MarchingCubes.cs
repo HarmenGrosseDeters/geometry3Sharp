@@ -16,8 +16,9 @@ namespace g3
     /// eg from MeshSignedDistanceGrid wrapped in DenseGridTrilinearImplicit, or ImplicitSphere3d) gives a surface
     /// with outward-facing triangles. Vertices are shared between cells, so the result is closed if the surface
     /// does not leave Bounds. Bounds should extend at least one CubeSize beyond the surface. Cost is proportional
-    /// to the number of cells, ie (size / CubeSize)^3. The field is evaluated once per grid point (up to four times if two layers of grid
-    /// points are more than MaxKeptValues), plus RootModeSteps times per vertex, at most twice that, for LerpSteps and Bisection.
+    /// to the number of cells, ie (size / CubeSize)^3. The field is evaluated once per grid point, and for LerpSteps
+    /// and Bisection RootModeSteps times per vertex, at most twice that. (Both up to four times where two layers of grid points are more than
+    /// 2^25 values, about 4,000 x 4,000 cells: these are not kept.)
     /// Slivers (SingleLerp, LerpSteps, Bisection): a crossing within 1e-5 of the field change along an edge of a grid corner is
     /// pulled to 1e-6 CubeSize from that corner (find_iso, so that the vertices around a corner stay distinct and the mesh manifold). Where the
     /// surface passes through or next to a grid corner (a sphere or box on the grid) the triangles around it have edges of about
@@ -62,7 +63,8 @@ namespace g3
         /// <summary>
         /// Evaluate slabs in parallel, then assemble in z/y/x order. For a deterministic, thread-safe field,
         /// completed runs have the same vertex and triangle ids as sequential computation.
-        /// Temporary storage is bounded to one batch of at most Environment.ProcessorCount slabs.
+        /// Temporary storage is bounded to one batch of at most Environment.ProcessorCount slabs and the field values on their
+        /// layers of grid points (at most 2^25).
         /// </summary>
         public bool ParallelCompute = true;
 
@@ -75,7 +77,7 @@ namespace g3
         /// still round a crossing onto a corner); it never repairs a violation: Generate() then throws
         /// InvalidOperationException (a crossing on a grid corner, a collapsed triangle, or as a guard a rejected
         /// one) or ArgumentException (non-finite values), also from the parallel path (InvalidOperationException
-        /// preferred if several cells fail), and the partial mesh must not be used. MarchingCubesPro additionally
+        /// preferred if several cells fail; an exception of the field itself comes first), and the partial mesh must not be used. MarchingCubesPro additionally
         /// needs a finite positive CubeSize and at most 65535 cells per axis for Generate(), 65534 for
         /// GenerateContinuation() (its 16-bit grid hash), whose seeds must lie in the grid (cell indices 0 to n), and
         /// otherwise throws ArgumentException before any work. The mode alone certifies nothing about an arbitrary field: the conditional enclosure recipe and
@@ -163,6 +165,7 @@ namespace g3
         class GridCell {
             public Vector3d[] p;    // corners of cell
             public double[] f;      // field values at corners
+            public Vector3d[] vertices;     // crossings on its edges
             public int x, y;        // index of the cell in its slab (set by initialize_cell)
             public double[] z0, z1; // field values on the two layers of grid points of the slab, or null: evaluate the field for each cell
             public Dictionary<long, Vector3d> crossings;    // edges of the slab whose crossing was searched, or null
@@ -170,6 +173,7 @@ namespace g3
             public GridCell() {
                 p = new Vector3d[8];
                 f = new double[8];
+                vertices = new Vector3d[12];
             }
         }
 
@@ -268,6 +272,7 @@ namespace g3
                     layers[i] = new double[layerSize];
             }
 
+            var worker = parallel ? null : new GridCell();
             Exception failure = null;
             for (int start = 0, count; start < nz; start += count) {
                 count = Math.Min(batchSize, nz - start);
@@ -277,7 +282,7 @@ namespace g3
                     if (layers != null && evaluate_layers(layers, start, count, parallel) == false)
                         return;
                     if (parallel == false) {
-                        if (polygonize_slab(start, layers, 0, null) == false)
+                        if (polygonize_slab(worker, start, layers, 0, null) == false)
                             return;
                         continue;
                     }
@@ -286,7 +291,7 @@ namespace g3
                     var complete = new bool[count];
                     gParallel.ForRange(count, i => {
                         slabs[i] = new List<Vector3d>();
-                        complete[i] = polygonize_slab(batchStart, layers, i, slabs[i]);
+                        complete[i] = polygonize_slab(new GridCell(), batchStart, layers, i, slabs[i]);
                     });
                     for (int i = 0; i < count; ++i) {
                         List<Vector3d> slab = slabs[i];
@@ -350,16 +355,18 @@ namespace g3
         /// <summary>
         /// Triangles of slab start + i, to output or, without one, to the mesh. Returns false if cancelled.
         /// </summary>
-        bool polygonize_slab(int start, double[][] layers, int i, List<Vector3d> output)
+        bool polygonize_slab(GridCell cell, int start, double[][] layers, int i, List<Vector3d> output)
         {
-            GridCell cell = new GridCell();
-            Vector3d[] vertlist = new Vector3d[12];
+            Vector3d[] vertlist = cell.vertices;
             if (layers != null) {
                 cell.z0 = layers[i];
                 cell.z1 = layers[i + 1];
                 // (the other modes find a crossing without evaluating the field)
-                if (RootMode == RootfindingModes.LerpSteps || RootMode == RootfindingModes.Bisection)
-                    cell.crossings = new Dictionary<long, Vector3d>(EdgeKeyComparer.Instance);
+                if (RootMode == RootfindingModes.LerpSteps || RootMode == RootfindingModes.Bisection) {
+                    if (cell.crossings == null)
+                        cell.crossings = new Dictionary<long, Vector3d>(EdgeKeyComparer.Instance);
+                    cell.crossings.Clear();
+                }
             }
             for (int yi = 0; yi < CellDimensions.y; ++yi) {
                 if (CancelF())

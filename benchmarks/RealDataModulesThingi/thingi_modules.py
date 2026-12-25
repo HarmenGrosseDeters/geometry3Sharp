@@ -19,8 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SEED = 20261212
 DEFAULT_MODULES = ("geodesic", "arap", "biharmonic", "holefill", "tpms")   # (the default of plan; the second set is asked for by name)
-MODULES = DEFAULT_MODULES + ("remesh", "remesh_ext", "reduce_ext", "contour", "slice2d", "repair", "alphawrap_frame", "sweep", "sweep_planes", "convex", "reduce_parts", "exact2d")   # (repair: the scanned-sets workflow, scanned_sets.py)
-MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000, "remesh": 150000, "remesh_ext": 150000, "reduce_ext": 150000, "contour": 60000, "slice2d": 200000, "repair": 200000, "alphawrap_frame": 20000, "sweep": 15000, "sweep_planes": 15000, "convex": 15000, "reduce_parts": 400000, "exact2d": 250000}
+MODULES = DEFAULT_MODULES + ("remesh", "remesh_ext", "reduce_ext", "contour", "slice2d", "repair", "alphawrap_frame", "sweep", "sweep_planes", "convex", "reduce_parts", "exact2d", "sheets")   # (repair: the scanned-sets workflow, scanned_sets.py)
+MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000, "remesh": 150000, "remesh_ext": 150000, "reduce_ext": 150000, "contour": 60000, "slice2d": 200000, "repair": 200000, "alphawrap_frame": 20000, "sweep": 15000, "sweep_planes": 15000, "convex": 15000, "reduce_parts": 400000, "exact2d": 250000, "sheets": 200000}
 DEFAULT_MAX_TRIS = 60000
 
 def seeded(ids, seed):
@@ -99,7 +99,7 @@ def load_rows(paths):
 def case_env(module):
     """the remesh module is a timing measurement: without tiered compilation the first run of a process is not slower than the later ones (it ran the first mode at tier 0, run 49140476691)"""
     env = dict(os.environ)
-    if module in ("remesh", "remesh_ext", "reduce_ext", "reduce_parts"):
+    if module in ("remesh", "remesh_ext", "reduce_ext", "reduce_parts", "sheets"):
         env["DOTNET_TieredCompilation"] = "0"
     return env
 
@@ -187,6 +187,7 @@ def pct(a, q):
 
 # per module: the metric keys (suffix match over the row's keys is not used: names are exact; hole fill and tpms have per-config prefixes, listed by regex)
 METRICS = {
+    "sheets": [r"sheets", r"multi_share", r"wall_share", r"max_hits", r"build_ms", r"build_factor", r"query_us", r"query_k", r"query_factor", r"sheets_walls1e6", r"judge_s"],
     "geodesic": [r"heat_vs_poly_rel_p50", r"heat_vs_poly_rel_p99", r"heat_vs_poly_rel_max", r"heat_vs_poly_outside_band", r"poly_symmetry_rel", r"poly_ms", r"heat_ms"],
     "arap": [r"arap_rigid_err_over_diag", r"arap_rigid_energy", r"translation_err_over_diag", r"bend_flipped_share", r"bend_energy", r"bend_iterations", r"ms_arap_full"],
     "biharmonic": [r"translation_err_over_diag", r"bend_flipped_share", r"bend_max_move_over_handle", r"ms_biharmonic"],
