@@ -326,6 +326,61 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, new MeshSheetQuery2d(mesh, wallNormalZ: 1e-8).SheetCount);
         }
 
+        // A wall turned about z, its foot and crest subdivided differently, coordinates rounded to millimetres. The documented threshold
+        // (twice the rounding step over the smallest altitude, here 0.1) keeps the ground and the plateau apart at every turn; 1e-6 does not.
+        [Theory]
+        [InlineData(0.1), InlineData(5.0)]
+        public void WallThreshold_ForRoundedCoordinates(double height)
+        {
+            int joined = 0;
+            for (int turn = 0; turn < 200; ++turn) {
+                DMesh3 mesh = RoundedWall(0.001 + turn * 0.00785, height);
+                Assert.Equal(2, new MeshSheetQuery2d(mesh, wallNormalZ: 2 * 0.001 / 0.1).SheetCount);
+                if (new MeshSheetQuery2d(mesh, wallNormalZ: 1e-6).SheetCount == 1) ++joined;
+            }
+            Assert.True(joined > 0);
+        }
+
+        // Ground at z = 0, a wall on x = 0 up to the height, a plateau; 1 along y; then turned about z and rounded to 0.001.
+        static DMesh3 RoundedWall(double angle, double height)
+        {
+            var mesh = new DMesh3();
+            double c = Math.Cos(angle), s = Math.Sin(angle);
+            int Add(double x, double y, double z) => mesh.AppendVertex(
+                new Vector3d(Math.Round(c * x - s * y, 3), Math.Round(s * x + c * y, 3), z));
+            var foot = new int[11];
+            var crest = new int[8];
+            for (int i = 0; i < foot.Length; ++i) foot[i] = Add(0, i * 0.1, 0);
+            for (int j = 0; j < crest.Length; ++j) crest[j] = Add(0, j / 7.0, height);
+            int g0 = Add(-2, 0, 0), g1 = Add(-2, 1, 0), p0 = Add(2, 0, height), p1 = Add(2, 1, height);
+            for (int i = 0; i + 1 < foot.Length; ++i) mesh.AppendTriangle(g0, foot[i], foot[i + 1]);
+            mesh.AppendTriangle(g0, foot[foot.Length - 1], g1);
+            for (int j = 0; j + 1 < crest.Length; ++j) mesh.AppendTriangle(p0, crest[j + 1], crest[j]);
+            mesh.AppendTriangle(p0, p1, crest[crest.Length - 1]);
+            for (int i = 0, j = 0; i + 1 < foot.Length || j + 1 < crest.Length;) {
+                if (j + 1 == crest.Length || (i + 1 < foot.Length && (i + 1) / 10.0 <= (j + 1) / 7.0)) {
+                    mesh.AppendTriangle(foot[i + 1], foot[i], crest[j]);
+                    ++i;
+                } else {
+                    mesh.AppendTriangle(foot[i], crest[j], crest[j + 1]);
+                    ++j;
+                }
+            }
+            Assert.Equal(10 + 1 + 7 + 1 + 17, mesh.TriangleCount);
+            return mesh;
+        }
+
+        // The documented requirement: one turned triangle splits a flat square; orienting the mesh first mends it.
+        [Fact]
+        public void TurnedTriangle_EndsTheSheetUntilTheMeshIsOriented()
+        {
+            DMesh3 mesh = Mesh(new[] { new[] { 0.0, 0, 0 }, new[] { 1.0, 0, 0 }, new[] { 1.0, 1, 0 }, new[] { 0.0, 1, 0 } },
+                new[] { 0, 1, 2 }, new[] { 0, 3, 2 });
+            Assert.Equal(2, new MeshSheetQuery2d(mesh).SheetCount);
+            new gs.MeshRepairOrientation(mesh).OrientComponents();
+            Assert.Equal(1, new MeshSheetQuery2d(mesh).SheetCount);
+        }
+
         // Heights and weights where plain double arithmetic loses them: a thin triangle far from the origin.
         [Fact]
         public void ThinTriangleFarAway_IsExact()

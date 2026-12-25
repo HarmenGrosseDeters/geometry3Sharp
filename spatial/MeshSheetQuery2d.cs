@@ -44,6 +44,9 @@ namespace g3
     /// sheet; optionally a change of triangle group ends it too. Walls that are vertical only up to rounding (a rotated model) are thin
     /// triangles of either orientation, which can join the sheets above and below them: give a wall threshold then. Sheets are numbered by their smallest triangle id. A sheet can have
     /// two heights over one point (a spiral ramp). Connection is by vertex id, not by position.</para>
+    /// <para>The mesh must be wound consistently (neighbours run along their shared edge in opposite directions), since sheets compare the
+    /// plan orientation of neighbours: one turned triangle of a flat surface becomes a sheet of its own, and a fold between two opposite
+    /// windings is not seen. Orient the mesh first (gs.MeshRepairOrientation.OrientComponents).</para>
     /// <para>A query returns one hit per point of the surface and sheet: a shared edge or vertex counts once per sheet, not once per
     /// triangle, and on a fold edge both sheets report it. Which triangles contain the point is decided exactly, without tolerance.
     /// Heights and weights are rounded; the height is within 2^-38 times the z range of the triangle plus 2^-51 times its largest
@@ -71,7 +74,9 @@ namespace g3
         /// <param name="mesh">the surface; its vertices must be finite</param>
         /// <param name="splitAtGroups">also end a sheet where the triangle group changes</param>
         /// <param name="wallNormalZ">a triangle whose unit normal has |z| up to this is a wall too; 0 (only exactly vertical ones),
-        /// at least 0 and below 1. 1e-6 covers rounding of double coordinates.</param>
+        /// at least 0 and below 1. For walls that are vertical only up to rounding, at least twice the rounding step of the coordinates
+        /// divided by the smallest altitude of a wall triangle: 2e-2 for millimetre coordinates and altitudes of 0.1 m, 1e-6 for
+        /// turned double coordinates that were never rounded. Slopes this close to vertical become walls too.</param>
         public MeshSheetQuery2d(DMesh3 mesh, bool splitAtGroups = false, double wallNormalZ = 0)
         {
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));
