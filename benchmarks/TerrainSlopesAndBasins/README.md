@@ -72,6 +72,8 @@ All `520` sanitized result rows (no geometry, no local paths) are published in:
 
 ## Results (`46f041ec` on `origin/master` `9ca7df4d`)
 
+**Not current.** Measured on 2026-12-25 before that day's changes to `TerrainSlopeDesign` (#3859, #3875, #3886, #3892) reached master. Do not quote the slope rates as today's; they are due to be measured again.
+
 Zero silent wrong answers across all `40` `pilot` runs, all `400` unseen `main` runs, and all `60` `LocalFrame = true` `stress` runs (`quantized_flat` + `synthetic`). On the `raw_utm` (`LocalFrame = false`) stress subset, the bidirectional catch-vs-region-border check (`1e-5 m`) catches `10/11` `Success` runs where `CatchLines` diverges from `SlopeRegion`'s border by `0.22 mm`–`5.06 mm` (filed as [#3908](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3908)); `0` timeouts, `0` crashes, `0` `not_judged`, `0` runs `> 20 s`.
 
 ### Pilot (`10` Tiles, `40` Runs — Excluded from Unseen Tables)
