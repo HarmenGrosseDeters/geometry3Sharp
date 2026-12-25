@@ -1243,7 +1243,7 @@ namespace g3
             JointSearchProposals = 0;
             ConflictMoves = 0;
             ConflictSearchProposals = 0;
-            JointSampleRepairs = JointSampleMoves = 0;
+            JointSampleRepairs = JointSampleMoves = PointWalkRepairs = PointTrianglesRemoved = 0;
             JointSampleProposals = 0;
             JointSampleLastTry = -1;
             InitialCrossedContacts = RemainingCrossedContacts = CrossedAtOpenParts = ContactOrderMoves = 0;
