@@ -161,6 +161,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshSweepStatus.NoCollision, Sweep(Box(-1, 0, 0, 0, 1, 1), new Vector3d(1.0 - Math.Pow(2, -53), 0, 0), b).Status);
         }
 
+        // a contact nearer to t = 1 than a double can say: the time is compared exactly, not by its rounded bounds
+        [Theory]
+        [InlineData(0, MeshSweepStatus.TerminalContactOnly)]
+        [InlineData(1, MeshSweepStatus.Collision)]
+        [InlineData(-1, MeshSweepStatus.NoCollision)]
+        public void ContactCloserToTheEndThanADoubleCanSay_IsNotTerminal(int side, MeshSweepStatus expected)
+        {
+            DMesh3 a = Box(-2, 0, 0, -1, 1, 1), b = Box(0, 0, 0, 1, 1, 1);
+            var end = new Vector3d[a.MaxVertexID];
+            foreach (int v in a.VertexIndices()) {
+                Vector3d p = a.GetVertex(v);
+                end[v] = new Vector3d(p.x == -1 ? side * Math.Pow(2, -60) : -1, p.y, p.z);
+            }
+            var still = b.VertexIndices().Select(v => b.GetVertex(v)).ToArray();
+            foreach (bool all in new[] { false, true }) {
+                var s = new MeshSweepCollision(a, end, b, still) { ExactCertification = true, AllowTerminalContact = true, SolidParts = true, CollectAll = all };
+                Assert.Equal(expected, s.Compute());
+            }
+        }
+
         [Fact]
         public void WithoutTheOption_TheSameSweepIsACollision_AndTheOptionNeedsTheExactWholeStep()
         {

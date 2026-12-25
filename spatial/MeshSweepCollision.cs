@@ -33,7 +33,7 @@ namespace g3
         /// <summary>
         /// Experimental, only with <see cref="MeshSweepCollision.AllowTerminalContact"/>: the first contact is exactly at
         /// t = 1. Nothing touches in [0, 1) and nothing overlaps at t = 0; <see cref="MeshSweepCollision.Contacts"/> holds
-        /// the pairs that touch at t = 1
+        /// the pairs that touch at t = 1 (with CollectAll all candidates; see the exact time of each)
         /// </summary>
         TerminalContactOnly
     }
