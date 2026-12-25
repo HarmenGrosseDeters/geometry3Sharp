@@ -82,7 +82,7 @@ namespace gs
             if (ExactKeptOnLoss && filledOpenSpace)
                 ResultLosses |= Losses.OpenSpaceFilled;
             // (a wrap of the file as given has the mark already)
-            if (ok && markLostSurface && (ResultLosses & Losses.ThickenedSurface) == 0 && (ResultPath == ResultPaths.Solidify || ResultPath == ResultPaths.AlphaWrap || ClusterCount > 0) && CancelF() == false)
+            if (ok && markLostSurface && (ResultLosses & Losses.ThickenedSurface) == 0 && (ResultPath == ResultPaths.Solidify || ResultPath == ResultPaths.AlphaWrap) && CancelF() == false)
                 mark_thickened_surface(given);
             if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
                 AddedSurfaceShare = added_surface_share(given, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength);
