@@ -577,26 +577,28 @@ namespace gs
             HashSet<int> meeting = intersecting_fill_triangles(fills);
             if (meeting.Count == 0)
                 return;
-            // (a fill must not come out with a first degenerate triangle instead: area relative to the squared diagonal, as NotCleanReason)
-            double diag = MeshRepairMetrics.TriangleBounds(Mesh).DiagonalLength;
-            foreach (var (loop, filler) in fills) {
+            List<int>[] near = triangles_at_loops(fills, meeting, out Action<int> add);
+            for (int k = 0; k < fills.Count; ++k) {
+                var (loop, filler) = fills[k];
                 if (Cancelled()) break;
                 int[] old = filler.FillTriangles;
-                // (a fill with a new vertex, or one that split an edge of the mesh, cannot be taken out again)
-                if (filler.FillVertices.Length != 0 || Array.Exists(old, meeting.Contains) == false || only_loop_vertices(old, loop) == false)
+                if (Array.Exists(old, meeting.Contains) == false)
                     continue;
                 var removed = new List<(int tid, Index3i tv, int gid)>();
                 foreach (int tid in old) {
                     removed.Add((tid, Mesh.GetTriangle(tid), Mesh.HasTriangleGroups ? Mesh.GetTriangleGroup(tid) : -1));
                     Mesh.RemoveTriangle(tid, false, false);
                 }
-                bool degenerate = removed.Exists(r => is_degenerate(r.tv, diag));
-                var liepa = new LiepaHoleFill(Mesh, loop);
-                bool ok = liepa.Apply();
-                if (ok && degenerate == false && Array.Exists(liepa.FillTriangles, tid => is_degenerate(Mesh.GetTriangle(tid), diag))) {
-                    foreach (int tid in liepa.FillTriangles)
-                        Mesh.RemoveTriangle(tid, false, false);
-                    ok = false;
+                Index3i[] fill = liepa_fill(loop, near[k]);
+                bool ok = fill != null;
+                if (ok) {
+                    int gid = Mesh.AllocateTriangleGroup();
+                    foreach (Index3i t in fill)
+                        add(Mesh.AppendTriangle(t, gid));
+                    // (a vertex that the old fill had added is not used any more)
+                    foreach (int v in filler.FillVertices)
+                        if (Mesh.IsVertex(v) && Mesh.GetVtxEdgeCount(v) == 0)
+                            Mesh.RemoveVertex(v);
                 }
                 if (ok == false) {
                     foreach (var r in removed)
@@ -605,24 +607,74 @@ namespace gs
             }
         }
 
-        bool is_degenerate(Index3i t, double diag)
+        // for each fill that meets the mesh, the triangles that touch the box of its loop (one pass over the mesh for all); add: puts a new triangle into these lists
+        List<int>[] triangles_at_loops(List<(EdgeLoop loop, MinimalHoleFill filler)> fills, HashSet<int> meeting, out Action<int> add)
         {
-            Vector3d a = Mesh.GetVertex(t.a), b = Mesh.GetVertex(t.b), c = Mesh.GetVertex(t.c);
-            return MathUtil.Area(ref a, ref b, ref c) / diag / diag < 1e-12;
+            var near = new List<int>[fills.Count];
+            var index = new List<int>();
+            var boxes = new List<AxisAlignedBox3d>();
+            for (int k = 0; k < fills.Count; ++k) {
+                if (Array.Exists(fills[k].filler.FillTriangles, meeting.Contains) == false)
+                    continue;
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                foreach (int v in fills[k].loop.Vertices)
+                    box.Contain(Mesh.GetVertex(v));
+                near[k] = new List<int>();
+                index.Add(k);
+                boxes.Add(box);
+            }
+            var tree = new TriangleBoxTree(boxes);
+            var hits = new List<int>();
+            // (a new fill is added to the lists, too)
+            add = tid => {
+                hits.Clear();
+                tree.Query(Mesh.GetTriBounds(tid), hits);
+                foreach (int i in hits)
+                    near[index[i]].Add(tid);
+            };
+            foreach (int tid in Mesh.TriangleIndices())
+                add(tid);
+            return near;
         }
 
-        bool only_loop_vertices(int[] tris, EdgeLoop loop)
+        // the LiepaHoleFill fill of the loop, made on the part of the mesh around it, so that the cost does not grow with the mesh; null if there is none
+        Index3i[] liepa_fill(EdgeLoop loop, List<int> near)
         {
-            var verts = new HashSet<int>(loop.Vertices);
-            foreach (int tid in tris) {
-                if (Mesh.IsTriangle(tid) == false)
-                    return false;
-                Index3i t = Mesh.GetTriangle(tid);
-                if (verts.Contains(t.a) == false || verts.Contains(t.b) == false || verts.Contains(t.c) == false)
-                    return false;
+            var part = new HashSet<int>(near);
+            // (and the neighbours of the triangles at the loop: their angles set the limit for a fold)
+            foreach (int eid in loop.Edges) {
+                int t = Mesh.GetEdgeT(eid).a;
+                part.Add(t);
+                foreach (int n in Mesh.GetTriNeighbourTris(t).array)
+                    if (n != DMesh3.InvalidID)
+                        part.Add(n);
             }
-            // (n - 2 triangles: none of the loop's surroundings was split)
-            return tris.Length == loop.Vertices.Length - 2;
+            var tris = new List<int>();
+            foreach (int t in part)
+                if (Mesh.IsTriangle(t))
+                    tris.Add(t);
+            tris.Sort();
+            var map = new Dictionary<int, int>();
+            var back = new List<int>();
+            var local = new DMesh3();
+            Func<int, int> v = (vid) => {
+                if (map.TryGetValue(vid, out int n) == false) {
+                    map[vid] = n = local.AppendVertex(Mesh.GetVertex(vid));
+                    back.Add(vid);
+                }
+                return n;
+            };
+            foreach (int t in tris) {
+                Index3i tv = Mesh.GetTriangle(t);
+                local.AppendTriangle(v(tv.a), v(tv.b), v(tv.c));
+            }
+            var liepa = new LiepaHoleFill(local, EdgeLoop.FromVertices(local, Array.ConvertAll(loop.Vertices, x => map[x])));
+            if (liepa.Apply() == false)
+                return null;
+            return Array.ConvertAll(liepa.FillTriangles, t => {
+                Index3i tv = local.GetTriangle(t);
+                return new Index3i(back[tv.a], back[tv.b], back[tv.c]);
+            });
         }
 
         // the triangles of these fills that meet another triangle of the mesh (exact test, as SelfIntersections; one pass over the
