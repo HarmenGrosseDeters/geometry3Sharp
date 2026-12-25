@@ -75,7 +75,7 @@ def run(a):
     specs = json.load(open(a.set))
     with tempfile.TemporaryDirectory() as tmp:
         for c in CANARY:
-            rows = case(a, c, tmp, "cure,false"); got = result(rows); false = [t.endswith("FAIL") for _, arm, t in rows if "_false" in arm]
+            rows = case(a, c, tmp, "cure,false"); got = result(rows); false = [t.endswith("FAIL") for _, arm, t in rows if "audit_false" in arm]
             print(*(" | ".join(r) for r in rows if r[1].startswith("audit")), sep="\n"); print("canary %s: %s; false cures refused by the audit: %d of %d" % (c["id"], got, sum(false), len(false)), flush=True)
             if got != CANARY_WANT[c["id"]] or not all(false) or len(false) != (3 if got == "CURED" else 0):
                 sys.exit("canary WRONG")
