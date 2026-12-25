@@ -31,6 +31,8 @@ namespace gs
             {
                 public AxisAlignedBox3d Box;
                 public double Volume;
+                /// <summary> the pieces it is made of, each worth at most its Volume (null: not known) </summary>
+                public List<Reach> Layers;
             }
 
             public readonly List<SolidBooleanLeftOutPart> Parts = new List<SolidBooleanLeftOutPart>();
@@ -46,8 +48,8 @@ namespace gs
             const double Together = 1e-3;
             const long MaxPairs = 1 << 24;
 
-            /// <summary> null if cancelled. newSurface: the copy comes from a grid or a wrap </summary>
-            public static CopyDifference Find(DMesh3 given, DMesh3 copy, bool newSurface, Func<bool> cancel)
+            /// <summary> null if cancel. newSurface: the copy comes from a grid or a wrap. cancelled: it is the input without the triangles that cancel </summary>
+            public static CopyDifference Find(DMesh3 given, DMesh3 copy, bool newSurface, Func<bool> cancel, bool cancelled = false)
             {
                 var d = new CopyDifference();
                 double size = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
@@ -67,7 +69,7 @@ namespace gs
                     for (int k = 0; k < lost.Count; ++k)
                         if (outside[k])
                             gone.Add(lost[k]);
-                    if (d.AddLeftOut(given, gone, copy, cancel) == false)
+                    if (d.AddLeftOut(given, gone, copy, cancelled, cancel) == false)
                         return null;
                 }
                 List<int> added = FarFrom(copy, given, AddedDistance * size, cancel, out d.AddedShare);
@@ -107,7 +109,7 @@ namespace gs
                         rest.RemoveTriangle(k.Key);
                 if (rest.TriangleCount == given.TriangleCount)
                     return d;
-                CopyDifference found = Find(given, rest, false, cancel);
+                CopyDifference found = Find(given, rest, false, cancel, true);
                 if (found == null)
                     return null;
                 d.Parts.AddRange(found.Parts);
@@ -115,7 +117,29 @@ namespace gs
                 return d;
             }
 
-            bool AddLeftOut(DMesh3 given, List<int> gone, DMesh3 copy, Func<bool> cancel)
+            // Pieces without a free rim: every edge that has only one triangle of the piece (its two sides are one) is an edge of the surface that stays, eg the wall between two hollow cells. What lies on
+            // either side of such a wall the other walls of the file say, and DoubledParts has read them
+            static bool HasFreeRim(DMesh3 mesh, List<int> patch, HashSet<(Vector3d, Vector3d)> kept)
+            {
+                var seen = new HashSet<(Vector3d, Vector3d, Vector3d)>();
+                var odd = new HashSet<(Vector3d, Vector3d)>();
+                foreach (int t in patch) {
+                    var c = CornersOf(mesh, t);
+                    if (seen.Add(c) == false)
+                        continue;
+                    foreach (var e in EdgesOf(c))
+                        if (odd.Remove(e) == false)
+                            odd.Add(e);
+                }
+                foreach (var e in odd)
+                    if (kept.Contains(e) == false)
+                        return true;
+                return false;
+            }
+
+            static (Vector3d, Vector3d)[] EdgesOf((Vector3d a, Vector3d b, Vector3d c) t) { return new[] { (t.a, t.b), (t.b, t.c), (t.a, t.c) }; }
+
+            bool AddLeftOut(DMesh3 given, List<int> gone, DMesh3 copy, bool cancelled, Func<bool> cancel)
             {
                 List<List<int>> patches = PatchesOf(given, gone, out DMesh3 mesh, out int[] toGiven);
                 if (patches.Count == 0)
@@ -139,31 +163,59 @@ namespace gs
                 }
                 // (a layer that lies on the surface of the copy can enclose with it no more than its area times its distance)
                 double[] away = DistancesOf(mesh, copy);
-                var layer = new double[count];
+                bool[] counts = EnclosesNothing(given, mesh);
+                HashSet<(Vector3d, Vector3d)> kept = null;
+                if (cancelled) {
+                    kept = new HashSet<(Vector3d, Vector3d)>();
+                    foreach (int t in copy.TriangleIndices())
+                        kept.UnionWith(EdgesOf(CornersOf(copy, t)));
+                }
+                var layers = new List<Reach>[count];
                 var points = new List<Vector3d>[count];
                 var around = new AxisAlignedBox3d[count];
                 for (int g = 0; g < count; ++g) {
                     points[g] = new List<Vector3d>();
+                    layers[g] = new List<Reach>();
                     around[g] = AxisAlignedBox3d.Empty;
                 }
                 for (int i = 0; i < patches.Count; ++i) {
                     around[group[i]].Contain(boxes[i]);
                     double farthest = 0;
+                    if (kept != null && HasFreeRim(mesh, patches[i], kept) == false)
+                        continue;
+                    double area = 0;
                     foreach (int t in patches[i]) {
+                        if (counts[t] == false)
+                            continue;
+                        area += mesh.GetTriArea(t);
                         Index3i v = mesh.GetTriangle(t);
                         for (int j = 0; j < 3; ++j) {
                             points[group[i]].Add(mesh.GetVertex(v[j]));
                             farthest = Math.Max(farthest, away[v[j]]);
                         }
                     }
-                    layer[group[i]] += Parts[i].Area * farthest;
+                    layers[group[i]].Add(new Reach { Box = boxes[i], Volume = area * farthest });
                 }
                 for (int g = 0; g < count; ++g) {
                     if (cancel())
                         return false;
-                    LeftOut.Add(new Reach { Box = around[g], Volume = Math.Min(layer[g], HullVolume(points[g], around[g])) });
+                    LeftOut.Add(new Reach { Box = around[g], Volume = points[g].Count == 0 ? 0 : HullVolume(points[g], around[g]), Layers = layers[g] });
                 }
                 return true;
+            }
+
+            // for each triangle of the pieces whether it bounds no solid of the input: the winding number of the input says solid on both sides or on none. What bounds a solid the check of the result
+            // by points has seen (ResultCheck)
+            static bool[] EnclosesNothing(DMesh3 given, DMesh3 pieces)
+            {
+                var file = new ResultCheck.WindingNumber(given);
+                double step = 1e-5 * MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
+                var nothing = new bool[pieces.MaxTriangleID];
+                gParallel.ForEach(pieces.TriangleIndices(), t => {
+                    Vector3d c = pieces.GetTriCentroid(t), n = step * pieces.GetTriNormal(t);
+                    nothing[t] = Math.Abs(file.At(c + n)) >= 0.5 == Math.Abs(file.At(c - n)) >= 0.5;
+                });
+                return nothing;
             }
 
             // the distance of every vertex to the other mesh
@@ -266,8 +318,19 @@ namespace gs
             public static double VolumeIn(List<Reach> reaches, AxisAlignedBox3d? region)
             {
                 double sum = 0;
-                foreach (Reach r in reaches)
-                    sum += region == null ? r.Volume : r.Box.Intersects(region.Value) ? Math.Min(r.Volume, Math.Max(0, r.Box.Intersect(region.Value).Volume)) : 0;
+                foreach (Reach r in reaches) {
+                    if (region != null && r.Box.Intersects(region.Value) == false)
+                        continue;
+                    double most = region == null ? r.Volume : Math.Min(r.Volume, Math.Max(0, r.Box.Intersect(region.Value).Volume));
+                    // (a flat piece has a box without volume, so each counts as a whole or not at all)
+                    if (r.Layers != null) {
+                        double layers = 0;
+                        foreach (Reach l in r.Layers)
+                            layers += region == null || l.Box.Intersects(region.Value) ? l.Volume : 0;
+                        most = Math.Min(most, layers);
+                    }
+                    sum += most;
+                }
                 return sum;
             }
         }

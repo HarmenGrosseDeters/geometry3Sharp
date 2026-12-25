@@ -413,12 +413,13 @@ namespace gs
         public int RepairLostParts;
         /// <summary>
         /// the pieces of the inputs that the result was made without: surface of an input that is neither at the surface nor in the solid of the mesh that the boolean used in its place, connected at its corners. A repair leaves out what
-        /// a closed mesh cannot hold (open sheets, loose triangles), and triangles that a file stores with both sides cancel in every boolean. The cut of the operation itself does not count, nor does a sheet by its role.
+        /// a closed mesh cannot hold (open sheets, loose triangles), and triangles that a file stores with both sides cancel in every boolean (without a repair only those with the same corners on both sides are seen). The cut of the operation itself does not count, nor does a sheet by its role.
         /// Pieces nearer than 2e-5 of the input's diagonal to the used mesh are not seen (0.02 after Solidify or AlphaWrap). Empty for most runs
         /// </summary>
         public List<SolidBooleanLeftOutPart> LeftOutParts = new List<SolidBooleanLeftOutPart>();
         /// <summary>
-        /// the most that LeftOutParts can be worth: the volume of their convex hulls (one for pieces that lie together), or their area times their distance from the used mesh if that is less (a layer on its surface), where the operation can show them, relative to the volume of the result. An upper bound, not
+        /// the most that LeftOutParts can be worth: the volume of their convex hulls (one for pieces that lie together), or their area times their distance from the used mesh if that is less (a layer on its surface), where the operation can show them, relative to the volume of the result. What bounds a solid of the file does not count here, because
+        /// RepairResultError has seen it, nor does a wall without a repair that ends at other walls all around, eg between two hollow cells. An upper bound, not
         /// an estimate; PositiveInfinity where the result is empty. Above SolidBooleanPipeline.RepairOnRefusalMaxResultError the result is marked (RepairVolumeNotConfirmed)
         /// </summary>
         public double LeftOutVolumeShare;
