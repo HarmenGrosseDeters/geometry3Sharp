@@ -156,7 +156,7 @@ Zero models dropped (`0` timeouts, `0` crashes, `0` `not_judged`, `0` `open_unre
 ```bash
 dotnet build benchmarks/MeshAutoRepairThingi/MeshAutoRepairThingi.csproj -c Release -v minimal
 mkdir -p benchmarks/MeshAutoRepairThingi/bin/Release
-g++ -O3 -std=c++17 -Wall -Wextra -Werror \
+g++ -O3 -std=c++17 -pthread -Wall -Wextra -Werror \
   -o benchmarks/MeshAutoRepairThingi/bin/Release/judge_autorepair \
   benchmarks/MeshAutoRepairThingi/judge_autorepair.cpp
 python3 -W default -m unittest benchmarks/MeshAutoRepairThingi/test_run_autorepair.py -v

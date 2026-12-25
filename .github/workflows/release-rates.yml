@@ -135,7 +135,7 @@ jobs:
           git rev-parse HEAD; nproc; dotnet --version
           if [ "$WHAT" = repair ]; then
             dotnet build benchmarks/MeshAutoRepairThingi -c Release
-            g++ -O3 -std=c++17 -Wall -Wextra -Werror -o benchmarks/MeshAutoRepairThingi/bin/Release/judge_autorepair benchmarks/MeshAutoRepairThingi/judge_autorepair.cpp
+            g++ -O3 -std=c++17 -pthread -Wall -Wextra -Werror -o benchmarks/MeshAutoRepairThingi/bin/Release/judge_autorepair benchmarks/MeshAutoRepairThingi/judge_autorepair.cpp
           else
             dotnet build benchmarks/FileWritersAnd3mfImport -c Release
             python3 -m venv "$RUNNER_TEMP/venv"

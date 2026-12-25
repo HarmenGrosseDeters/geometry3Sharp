@@ -8,6 +8,7 @@
 //     giving mathematically exact triangle-triangle intersection checks with zero false positives/negatives.
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
@@ -22,6 +23,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -29,6 +31,25 @@
 #include <vector>
 
 namespace {
+
+// f(i) for i = 0 .. n-1 on all cores; f may write only what belongs to i or to its thread w (0 .. workers-1), so the result does not depend on the threads
+static int worker_count() {
+    unsigned n = std::thread::hardware_concurrency();
+    return n == 0 ? 1 : static_cast<int>(n);
+}
+template <typename F>
+static void parallel_for(size_t n, size_t block, F&& f) {
+    std::atomic<size_t> next{0};
+    auto work = [&](int w) {
+        for (size_t a = next.fetch_add(block); a < n; a = next.fetch_add(block))
+            for (size_t i = a; i < std::min(n, a + block); ++i) f(i, w);
+    };
+    std::vector<std::thread> pool;
+    if (n > block)
+        for (int w = 1; w < worker_count(); ++w) pool.emplace_back(work, w);
+    work(0);
+    for (auto& t : pool) t.join();
+}
 
 struct Vec3 {
     double x, y, z;
@@ -1274,27 +1295,20 @@ static const double HAUSDORFF_BARY[10][3] = {
 
 static double directed_hausdorff_bvh(const Mesh& src, const TriBvh& dst_bvh) {
     // 10 deterministic symmetric barycentric points per triangle + all triangle vertices
-    double max_d2 = 0.0;
-    std::vector<char> v_seen(src.V.size(), 0);
-    for (const auto& t : src.F) {
-        int vs[3] = {t.a, t.b, t.c};
-        for (int k = 0; k < 3; ++k) {
-            int vid = vs[k];
-            if (!v_seen[vid]) {
-                v_seen[vid] = 1;
-                double d2 = dst_bvh.nearest_dist2(src.V[vid]);
-                if (d2 > max_d2) max_d2 = d2;
-            }
-        }
-        const Vec3& a = src.V[t.a];
-        const Vec3& b = src.V[t.b];
-        const Vec3& c = src.V[t.c];
+    std::vector<char> used(src.V.size(), 0);
+    for (const auto& t : src.F) used[t.a] = used[t.b] = used[t.c] = 1;
+    std::vector<double> best(worker_count(), 0.0);
+    parallel_for(src.V.size(), 256, [&](size_t i, int w) {
+        if (used[i]) best[w] = std::max(best[w], dst_bvh.nearest_dist2(src.V[i]));
+    });
+    parallel_for(src.F.size(), 64, [&](size_t i, int w) {
+        const Tri& t = src.F[i];
         for (int s = 0; s < 10; ++s) {
-            Vec3 p = a * HAUSDORFF_BARY[s][0] + b * HAUSDORFF_BARY[s][1] + c * HAUSDORFF_BARY[s][2];
-            double d2 = dst_bvh.nearest_dist2(p);
-            if (d2 > max_d2) max_d2 = d2;
+            Vec3 p = src.V[t.a] * HAUSDORFF_BARY[s][0] + src.V[t.b] * HAUSDORFF_BARY[s][1] + src.V[t.c] * HAUSDORFF_BARY[s][2];
+            best[w] = std::max(best[w], dst_bvh.nearest_dist2(p));
         }
-    }
+    });
+    double max_d2 = *std::max_element(best.begin(), best.end());
     return std::sqrt(std::max(0.0, max_d2));
 }
 
@@ -1310,7 +1324,7 @@ static HoleLocalHausdorff directed_hausdorff_out_to_in_hole_local(
     const std::vector<Box3>& bdr_comp_boxes,
     double in_diag
 ) {
-    HoleLocalHausdorff res;
+    std::vector<HoleLocalHausdorff> part(worker_count());
     const double base_tol = 0.02 * in_diag;
     struct HoleEnv {
         Box3 box;
@@ -1325,7 +1339,7 @@ static HoleLocalHausdorff directed_hausdorff_out_to_in_hole_local(
         envs.push_back({bc, pad * pad, std::max(base_tol, 0.55 * dc)});
     }
 
-    auto eval_pt = [&](const Vec3& p) {
+    auto eval_pt = [&](const Vec3& p, HoleLocalHausdorff& res) {
         double d2 = bvh_in.nearest_dist2(p);
         double d = std::sqrt(std::max(0.0, d2));
         if (d > res.hd_global) res.hd_global = d;
@@ -1347,23 +1361,21 @@ static HoleLocalHausdorff directed_hausdorff_out_to_in_hole_local(
         }
     };
 
-    std::vector<char> v_seen(Out.V.size(), 0);
-    for (const auto& t : Out.F) {
-        int vs[3] = {t.a, t.b, t.c};
-        for (int k = 0; k < 3; ++k) {
-            int vid = vs[k];
-            if (!v_seen[vid]) {
-                v_seen[vid] = 1;
-                eval_pt(Out.V[vid]);
-            }
-        }
-        const Vec3& a = Out.V[t.a];
-        const Vec3& b = Out.V[t.b];
-        const Vec3& c = Out.V[t.c];
-        for (int s = 0; s < 10; ++s) {
-            Vec3 p = a * HAUSDORFF_BARY[s][0] + b * HAUSDORFF_BARY[s][1] + c * HAUSDORFF_BARY[s][2];
-            eval_pt(p);
-        }
+    std::vector<char> used(Out.V.size(), 0);
+    for (const auto& t : Out.F) used[t.a] = used[t.b] = used[t.c] = 1;
+    parallel_for(Out.V.size(), 256, [&](size_t i, int w) {
+        if (used[i]) eval_pt(Out.V[i], part[w]);
+    });
+    parallel_for(Out.F.size(), 64, [&](size_t i, int w) {
+        const Tri& t = Out.F[i];
+        for (int s = 0; s < 10; ++s)
+            eval_pt(Out.V[t.a] * HAUSDORFF_BARY[s][0] + Out.V[t.b] * HAUSDORFF_BARY[s][1] + Out.V[t.c] * HAUSDORFF_BARY[s][2], part[w]);
+    });
+    HoleLocalHausdorff res;
+    for (const HoleLocalHausdorff& h : part) {
+        res.hd_global = std::max(res.hd_global, h.hd_global);
+        res.hd_outside_holes = std::max(res.hd_outside_holes, h.hd_outside_holes);
+        res.excess_rel = std::max(res.excess_rel, h.excess_rel);
     }
     return res;
 }
@@ -1559,9 +1571,13 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
     add_near_surface_area_weighted(In, ri, 256);
     add_near_surface_area_weighted(Out, ro, 256);
 
-    for (const Vec3& q : pts) {
-        double wi = mesh_winding_number(In, q);
-        double wo = mesh_winding_number(Out, q);
+    std::vector<double> w_in(pts.size()), w_out(pts.size());
+    parallel_for(pts.size(), 4, [&](size_t i, int) {
+        w_in[i] = mesh_winding_number(In, pts[i]);
+        w_out[i] = mesh_winding_number(Out, pts[i]);
+    });
+    for (size_t i = 0; i < pts.size(); ++i) {
+        double wi = w_in[i], wo = w_out[i];
         bool in_inside = (std::fabs(wi) > 0.5);
         bool out_inside = (wo > 0.5);
         if (in_inside) sr.wn_in_inside++;
@@ -1618,6 +1634,7 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
             double min_dim = min_positive_box_extent(rs.comp_box[c], cdiag);
             int src_inside = 0;
             int both_inside = 0;
+            std::vector<Vec3> qs;
             // 12 area-weighted samples per component: 6 along +n, 6 along -n
             // Half use ultra-near scale (handles tilted thin bars/plates), half use component min-extent scale.
             for (int i = 0; i < 12; ++i) {
@@ -1641,10 +1658,16 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
                     ? ((0.0005 + 0.0015 * rng.next_unit()) * cdiag)
                     : std::min(0.02 * cdiag, (0.05 + 0.20 * rng.next_unit()) * min_dim);
                 Vec3 q = p + n * (sign * step);
-                double wi = mesh_winding_number(In, q);
-                double wo = mesh_winding_number(Out, q);
-                bool in_in = (std::fabs(wi) > 0.5);
-                bool out_in = (wo > 0.5);
+                qs.push_back(q);
+            }
+            std::vector<double> qi(qs.size()), qo(qs.size());
+            parallel_for(qs.size(), 1, [&](size_t i, int) {
+                qi[i] = mesh_winding_number(In, qs[i]);
+                qo[i] = mesh_winding_number(Out, qs[i]);
+            });
+            for (size_t i = 0; i < qs.size(); ++i) {
+                bool in_in = (std::fabs(qi[i]) > 0.5);
+                bool out_in = (qo[i] > 0.5);
                 if (src_is_in) {
                     if (in_in) {
                         src_inside++;
