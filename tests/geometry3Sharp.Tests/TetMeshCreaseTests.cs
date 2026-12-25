@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Sharp creases in the tet boundary (docs/design/TET_MESHING.md section 17.14, P4(b), S1-F): MeshTetrahedralization.CreaseAngleDegrees and
+    /// Sharp creases in the tet boundary (docs/design/TET_MESHING.md, P4(b), S1-F): MeshTetrahedralization.CreaseAngleDegrees and
     /// TetFeatureSurface. Off by default (the output as before bit for bit); with it the wrap's surface gets the feature pass, is made Delaunay
     /// conforming and meshed; a recovery that does not finish falls back to the rounded wrap.
     /// </summary>

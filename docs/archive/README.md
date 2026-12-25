@@ -9,16 +9,30 @@
 | [UPSTREAM_AUDIT_2026_10.md](audits/UPSTREAM_AUDIT_2026_10.md) | 2026-10 | English translation of `docs/Analyse-2026-10.md` (upstream `ece3364` bug audit & fix rounds 1–15) | [docs/UPSTREAM_CHANGES.md](../UPSTREAM_CHANGES.md), [docs/ROBUSTNESS_SWEEP.md](../ROBUSTNESS_SWEEP.md) |
 | [EXACT_PREDICATES_INVENTORY_2026_10.md](audits/EXACT_PREDICATES_INVENTORY_2026_10.md) | 2026-10 | English translation of `docs/PREDICATES.md` (exact predicate comparison across g3, Triangle.NET fork, Old-Custom) | [docs/design/EXACT_FALLBACK_MONOMIALS.md](../design/EXACT_FALLBACK_MONOMIALS.md), [docs/design/INDIRECT_PREDICATES.md](../design/INDIRECT_PREDICATES.md) |
 
-## Completed Plans (`plans/`)
+## Removed documents
 
-| Plan | Completed | Merged PR(s) / resolution | Current successor |
-|---|---|---|---|
-| [alphawrap-feature-pass-k-follow-ups.md](plans/alphawrap-feature-pass-k-follow-ups.md) | 2026-12 | `#2105` (sharp-feature pass K corners) | [docs/guides/repair-and-wrapping.md](../guides/repair-and-wrapping.md), [docs/design/ALPHA_WRAP_FEATURE_VALIDITY.md](../design/ALPHA_WRAP_FEATURE_VALIDITY.md) |
-| [boolean-differentiable-volumetric-csg.md](plans/boolean-differentiable-volumetric-csg.md) | 2026-12 | `#1755`, `#1810`, `#1900`, `#1958` (`BooleanVolumeGradient` `M1`/`M2`/`SE(3)` + `SkipMeshOutput`) | [docs/guides/booleans-and-imprint.md](../guides/booleans-and-imprint.md), [benchmarks/BooleanVolumeGradient/README.md](../../benchmarks/BooleanVolumeGradient/README.md) |
-| [boolean-multimaterial-partition-spike-2b0.md](plans/boolean-multimaterial-partition-spike-2b0.md) | 2026-12 | `#1912`, `#1964` (`4A-1` cell-graph DFS), `#2017` (`2B` `ExactMeshPartition`) | [docs/design/EXACT_MESH_PARTITION.md](../design/EXACT_MESH_PARTITION.md), [docs/guides/booleans-and-imprint.md](../guides/booleans-and-imprint.md) |
-| [boolean-provenance-and-attributes.md](plans/boolean-provenance-and-attributes.md) | 2026-11 | `#1764` (opt-in provenance & attribute propagation) | [docs/guides/booleans-and-imprint.md](../guides/booleans-and-imprint.md) |
-| [boolean-scaling-hygiene-and-batch-union.md](plans/boolean-scaling-hygiene-and-batch-union.md) | 2026-12 | `#1758` (`4B-0`), `SolidBooleanPipeline.BatchUnion` (`4A-2`), `4C-1` dropped | [benchmarks/SolidBooleanBatchUnion/README.md](../../benchmarks/SolidBooleanBatchUnion/README.md), [docs/guides/booleans-and-imprint.md](../guides/booleans-and-imprint.md) |
-| [boolean-verification-v2.md](plans/boolean-verification-v2.md) | 2026-11 | `#1760` (`SolidBooleanPipeline.Verification` v2 & certificate hygiene) | [docs/guides/booleans-and-imprint.md](../guides/booleans-and-imprint.md) |
-| [platform-tests-above-20s.md](plans/platform-tests-above-20s.md) | 2026-11 | `#698` closed; active slow-test slices tracked under `#1928` | [docs/OPEN_TOPICS.md](../OPEN_TOPICS.md), [docs/research/SLOW_TESTS_2026-11.md](../research/SLOW_TESTS_2026-11.md) |
-| [solid-boolean-remediation-and-mcp.md](plans/solid-boolean-remediation-and-mcp.md) | 2026-12 | `#1923` (`Diagnose()` & typed remediation), `#1959` (`g3cli` / MCP tools) | [docs/guides/booleans-and-imprint.md](../guides/booleans-and-imprint.md), [tools/g3cli/README.md](../../tools/g3cli/README.md) |
-| [tet-p3-follow-ups.md](plans/tet-p3-follow-ups.md) | 2026-12 | `#2274` (`CurvatureSizingFactor`), `#2321` (`TargetTetCount`), `#2348` (`BoundaryFollowsSize` curvature & custom `MinSizeFactor`) | [docs/guides/meshing-2d-and-tet.md](../guides/meshing-2d-and-tet.md), [docs/design/TET_MESHING.md](../design/TET_MESHING.md) §17.18–17.20 |
+Completed plans, superseded week plans and finished study notes are not kept in the tree; git history has them.
+The state before the removal of 2026-12-24 is [`docs/` at `0771d22c`](https://github.com/HarmenGrosseDeters/geometry3Sharp/tree/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs).
+
+Removed documents that nothing else links:
+
+| Document | Topic |
+|---|---|
+| [BOOLEAN_UNTOUCHED_PASS_THROUGH.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOOLEAN_UNTOUCHED_PASS_THROUGH.md) | Pass-through of untouched triangles in the exact boolean: design note |
+| [GRADE_LIMITED_GEODESICS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/GRADE_LIMITED_GEODESICS.md) | Grade-Limited Geodesics on Terrain Meshes (Design Study, #2971) (issue #2971, open) |
+| [LIGNITE_EGO_AND_MODELS_NOTES.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/LIGNITE_EGO_AND_MODELS_NOTES.md) | LigniteDesktop — Ego Mode, GLB Machine Loader, and Procedural Spreader |
+| [MESH_OFFSET_ACUTE_EDGES.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET_ACUTE_EDGES.md) | MeshOffset at acute convex edges: design note (2026-12-12) |
+| [MESH_OFFSET_SERIAL_STAGES.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET_SERIAL_STAGES.md) | MeshOffset: serial stages of the contour phase (#2724 option B, #2623) |
+| [BOOLEAN_COPLANAR_PREDECISION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/BOOLEAN_COPLANAR_PREDECISION.md) | Coplanar pair pre-decision (`ExactMeshArrangement.intersect_coplanar`, 2026-11-19) |
+| [EXACT_BOOLEAN_NEXT_PHASE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/EXACT_BOOLEAN_NEXT_PHASE_2026-11.md) | Exact 3D Boolean Next-Phase Strategy & Conceptual Reality Check (2026-11-28) |
+| [EXACT_TET_QUALITY_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/EXACT_TET_QUALITY_2026-12.md) | Exact tet meshing with quality guarantees: a quality pass that leaves the surface exact (literature study, 2026-12-12) |
+| [INTERSECTION_FREE_DEFORMATION_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/INTERSECTION_FREE_DEFORMATION_2026-12.md) | Fast intersection-free deformation and remeshing: literature and cross-discipline ideas (research track 4, 2026-12-13) |
+| [MESH_TO_CAD_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/MESH_TO_CAD_2026-12.md) | Mesh to CAD (B-rep) reconstruction: design note |
+| [QUAD_CONE_RELAXATION_SOURCES_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/QUAD_CONE_RELAXATION_SOURCES_2026-12.md) | Cone relaxation: the sources, read (2026-12-15) |
+| [REMESH_RIM_SELF_INTERSECTIONS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/REMESH_RIM_SELF_INTERSECTIONS.md) | Literature: no new self-intersections at the rim of cones and tapers (issue #621) |
+| [ROBUST_MEDIAL_AXIS_PRUNING_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROBUST_MEDIAL_AXIS_PRUNING_2026-12.md) | Robust medial axis pruning on noisy meshes (literature study) |
+| [SIBLING_BUG_SEARCH_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SIBLING_BUG_SEARCH_2026-11.md) | Sibling bug search S1 (2026-11-25) |
+| [SIBLING_BUG_SEARCH_2026-11_ROUND2.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SIBLING_BUG_SEARCH_2026-11_ROUND2.md) | Sibling bug search S1, round 2 (2026-11-25) |
+| [SMALL_BUILDING_BLOCKS_AUDIT_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SMALL_BUILDING_BLOCKS_AUDIT_2026-12.md) | Small speed-up building blocks: audit of 2026-12-10 |
+| [UNTAPPED_SCIENCE_GEOMETRY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/UNTAPPED_SCIENCE_GEOMETRY_2026-11.md) | Untapped Research Across Mathematics, Physics, Biology, and Chemistry for Computational Geometry |
+| [WILLMORE_FLOW_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/WILLMORE_FLOW_STUDY.md) | Willmore energy and remeshing a moving ring torus |

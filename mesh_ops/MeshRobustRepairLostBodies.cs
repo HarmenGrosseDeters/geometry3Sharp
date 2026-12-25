@@ -6,7 +6,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Closed bodies of the input that the grid of <see cref="MeshRobustRepair"/> has lost or damaged (#3513): a wall thinner than a cell goes, so a small hollow body is left with holes in
+    /// Closed bodies of the input that the grid of <see cref="MeshRobustRepair"/> has lost or damaged: a wall thinner than a cell goes, so a small hollow body is left with holes in
     /// its walls or as single plates, or vanishes. The final lost-part check (<see cref="MeshRobustRepairLostParts"/>) judges only parts whose boxes lie apart and only asks whether anything
     /// is there, so for a body in the hollow space of another, or between other parts, nothing said so. A body is a closed outward component of the oriented input with the walls of the
     /// hollow spaces directly in it (a body stored more than once counts once). It is damaged if the result lacks more than MaxLost of the points sampled in its solid. PutBack puts the body

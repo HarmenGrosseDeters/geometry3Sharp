@@ -23,7 +23,7 @@ dotnet run -c Release --project benchmarks/RemeshQualityBenchmark -- runs=3 qual
 `Remesher.PreventSelfIntersections` in the on runs, `si_from=<k>` only from pass k on (0-based), `pin=<deg>`
 `MeshConstraintUtil.PinSharpVertices` with that angle deficit in the on runs, `sizing=<f>`
 `Remesher.TargetEdgeLengthF = RemeshSizing.FromWallThickness(input, f)` in the on runs. The JSON has the volume of the
-result over the input's (`VolumeRatio`). `sweep=1` checks the motion of every buffered smoothing / projection pass with `MeshSweepCollision` (outside the reported time; see [REMESHER_PHASE2_MEASURED](../../docs/perf/REMESHER_PHASE2_MEASURED.md)). One JSON line per case (off and on), then the summary
+result over the input's (`VolumeRatio`). `sweep=1` checks the motion of every buffered smoothing / projection pass with `MeshSweepCollision` (outside the reported time; see [REMESHER_PHASE2_MEASURED](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/REMESHER_PHASE2_MEASURED.md)). One JSON line per case (off and on), then the summary
 and the list of cases that get worse. No mesh files are committed.
 
 ## Inputs
@@ -571,7 +571,7 @@ dotnet run -c Release --project benchmarks/RemeshQualityBenchmark -- slivers=200
   pass 8 (0-based) for a result of 67170, about 5.2M triangle-passes in 54.3 s (10.4 us each). 104582 peaks at 427294 for 39062,
   in 23.5 s. Both inputs have a longest edge about 100x their median one. The field build takes 0.05-0.06 s, and the
   passes converge.
-- **Remedies** ([REMESH_SLIVER_OVERSHOOT.md](../../docs/design/REMESH_SLIVER_OVERSHOOT.md); `curv_pre=` and
+- **Remedies** ([REMESH_SLIVER_OVERSHOOT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESH_SLIVER_OVERSHOOT.md); `curv_pre=` and
   `curv_nosplit=` run them in the `curv=` mode):
   - 3 uniform passes before the field (R1) take the 8000-slice cylinder from 10.1 to 0.8 s (a scratch probe), but they
     lose thin features (the thin ellipsoid, the tubes);
@@ -592,7 +592,7 @@ Examples:
 - the band guard: `base=0.2 quality=0.2 band=0.005 runs=3`;
 - the quality post-pass: `post=0.005 runs=3 fidelity=0`;
 - the curvature sizing: `quality=0.2 curv=0.001 runs=1`;
-- the overshoot remedies of [REMESH_SLIVER_OVERSHOOT.md](../../docs/design/REMESH_SLIVER_OVERSHOOT.md):
+- the overshoot remedies of [REMESH_SLIVER_OVERSHOOT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESH_SLIVER_OVERSHOOT.md):
   `quality=0.2 curv=0.001 runs=1 curv_nosplit=3` (R2), `... curv_pre=3` (R1) or `... curv_order=longest` (S2, longest
   edges first). Each changes only the adaptive run.
 

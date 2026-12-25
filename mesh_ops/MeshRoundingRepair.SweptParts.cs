@@ -348,12 +348,16 @@ namespace g3
         // after the edit no corner of the part of v (of the component c) is on the right side of the rest
         bool no_corner_stays(int v, int c, bool solid)
         {
-            var part = new List<int> { v };
-            var mine = new HashSet<int> { v };
+            // (the size first: a part that is too large is not judged, and finding its corners is nothing beside their rays. With the rays first, edits
+            // beside a large part that lies on the wrong side took thousands of them each, which no limit counts, #2359)
+            List<int> part = part_of_at_most(v, CornersLookedAt);
+            if (part == null)
+                return false;
             bool known = false;
-            for (int i = 0; i < part.Count; ++i) {
-                int u = part[i], n;
+            foreach (int u in part) {
+                int n;
                 if (is_removed(u) == false) {
+                    ++CornersJudged;
                     if (winding_of_rest(pos_after(u), c, true, out n)) {
                         if (solid ? n <= 0 : n > 0)
                             return false;
@@ -361,13 +365,26 @@ namespace g3
                     } else if (a_triangle_stays(u, c, solid))
                         return false;
                 }
-                foreach (int w in Mesh.VtxVerticesItr(u))
-                    if (mine.Add(w))
-                        part.Add(w);
-                if (part.Count > CornersLookedAt)
-                    return false;
             }
             return known && goes_anyway(triangles_of(part)) == false;
+        }
+
+        // for tests: the corners that no_corner_stays has cast rays for
+        internal long CornersJudged;
+
+        // the vertices connected to v, or null if they are more than most
+        List<int> part_of_at_most(int v, int most)
+        {
+            var part = new List<int> { v };
+            var mine = new HashSet<int> { v };
+            for (int i = 0; i < part.Count; ++i)
+                foreach (int w in Mesh.VtxVerticesItr(part[i]))
+                    if (mine.Add(w)) {
+                        if (part.Count == most)
+                            return null;
+                        part.Add(w);
+                    }
+            return part;
         }
 
         // the corner u lies on the rest after the edit and tells nothing: is the middle of one of its triangles on the right side? (Parts that touch along

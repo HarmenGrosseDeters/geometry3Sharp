@@ -64,10 +64,6 @@ namespace g3
         }
 
 
-		bool HasHoles {
-			get { return holes.Count > 0; }
-		}
-
 		public ReadOnlyCollection<Polygon2d> Holes {
 			get { return holes.AsReadOnly(); }
 		}

@@ -953,3 +953,30 @@ hand: 30 killed (the review's 25 others are all killed; one, an overlapping star
 the two paddings of the search one at a time (either is enough; both together are killed), `!(t0 >= t1)`, the bound 0 of an
 overlapping start, the box time in `reduce` (implied by the cut in t), the `Min` in `solve_timed`, and four in `touches_at` that the
 cuts imply.
+
+### 10.17 Only what the other mesh can meet is prepared (#3756, 2026-12-24)
+
+A small sweeper against a large part (a blade against a body, one step per call) spent most of a call on the boxes, sorted orders and
+trees of the whole part. Now a vertex, edge or triangle gets no box if its closed box over the step misses the other mesh's step bounds.
+
+- **Nothing is lost.** `leaf_pairs` drops a pair whose step boxes, each widened by half the minimum separation with outward rounding,
+  are apart (`StepBoxesMeet`). `near_ids` makes the same test with the box of the whole other mesh. That box holds the other
+  primitive's, and min, max, `Down(x - half)` and `Up(x + half)` are monotone in doubles, so a primitive that fails it fails
+  `StepBoxesMeet` with every primitive of the other mesh. The boxes at t = 0 lie in the step boxes, so the start test loses nothing
+  either. There is no new error bound.
+- **How.** Per vertex the sides of the box on which both its positions lie (6 bits). A primitive is beyond a side exactly if all its
+  vertices are, so the bitwise and of their masks decides. An edge lies in its triangles, so the edges are taken from the triangles that are left.
+- **Order.** The mesh with fewer triangles first, against the other's bounds; then the larger one against the bounds of what is left.
+- **Unchanged:** the padding (10.15) still comes from the bounds of all points. Self sweeps prepare everything, and so does the search
+  over all pairs (`CollectAll = true`) after its start test. `CandidatePairs` can differ: the trees are others, and so is the order of the search.
+
+A finer choice, 16 boxes of the smaller mesh's tree instead of its bounds, left out another 20 % of the primitives near a blade and
+saved no time; it is not in the code. Data that a caller keeps between calls would save the rest of the preparation, 25 to 60 us for parts of 200 to
+600 triangles, where the pair queries take 150 to 500 us.
+
+Tests: `MeshSweepCollisionOrderTests.FarPartsLeftOut_*`, `SmallPartAgainstLarge_*`. 22 mutants by hand: 18 killed. The others: an edge
+taken at its first triangle instead of the one with the smaller id (the same set; now the code), the two parts of the padding one at a
+time (10.16), and the larger mesh against all of the smaller one's bounds (speed only). The exact review added 18 more; three that
+change results passed those tests and now have their own: boxes widened without outward rounding
+(`FarPartsLeftOut_GapOfTheSeparationUpToRounding`), the padding from one mesh's bounds only (`Padding_CoversTheLargerMesh`), and the
+range check of the second mesh (`BadPositionInEitherMesh_IsInvalidInput`). Measured: `benchmarks/CcdBenchmark/README.md`.

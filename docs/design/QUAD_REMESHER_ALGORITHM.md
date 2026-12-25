@@ -1,5 +1,7 @@
 # The quad remeshing pipeline of geometry3Sharp: algorithm
 
+**Note of 2026-12-24:** work on quad remeshing is paused. This text was checked against the code at commit `e39ae43e` (2026-12-18) and has not been checked again since.
+
 [code (read)] Audience: a geometry programmer who does not know the code. This text explains phases Q0 to Q6 of `QuadRemesher.Compute()` (`mesh_ops/QuadRemesher.cs`), including the cross field (`CrossField`, `mesh_ops/CrossField.cs`), optional integrable size/rotation field (`IntegrableFrames`, `mesh_ops/IntegrableFrames.cs`), multiresolution position field (`PositionField`, `mesh_ops/PositionField.cs`), polygon extraction and repairs (`mesh_ops/QuadRemesher.cs`), optional pure-quad repair (`QuadFlowRepair`, `mesh_ops/QuadFlowRepair.cs`), and the closed-output guard, hole-fill fallback (`QuadHoleFill`, `mesh_ops/QuadHoleFill.cs`), and retry ladder (`mesh_ops/QuadRemesher.cs`). Format and intent follow [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) and [REPAIR_ALGORITHM.md](REPAIR_ALGORITHM.md).
 
 [code (read)] **Master SHA and verification basis.** Every code citation (file and `Type.Member` names; line numbers are deliberately omitted as in [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md)) was verified by opening the source file at master commit `e39ae43eeffc69745e4b8731f5c0de8ed5f83101` (`2026-12-18`). No code claim is cited from memory.

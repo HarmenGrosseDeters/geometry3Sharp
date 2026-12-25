@@ -12,6 +12,24 @@ namespace g3 {
         double gridMeanEdge;
         // the last edge operation that was tested lies outside the guard region: nothing to test and no triangle of it in the grid
         bool operationOutsideRegion;
+        /// <summary> (internal) false: a collapse or flip can jump over a separate part of the mesh, as before issue 3708 (tests, benchmarks) </summary>
+        internal bool PreventPartJumps = true;
+
+        /// <summary> (tests, benchmarks) collapses and flips refused because they would have jumped over a separate part, summed over all passes </summary>
+        internal long PartJumpsRefused;
+
+        /// <summary> (tests, benchmarks) moves of smoothing and projection taken back because the surface moved past a separate part with them </summary>
+        internal long PartMovesReverted;
+
+        // the separate parts of the mesh, kept with the grid; null: at most one, or the check is off
+        PartSides parts;
+
+        /// <summary> (tests) "" if the parts and their probes follow the mesh, else the first difference </summary>
+        internal string PartProbeDifference()
+        {
+            return parts == null || gridTimestamp != mesh.Timestamp ? "no parts" : parts.Difference();
+        }
+
         readonly HashSet<int> gridChangedTris = new HashSet<int>();
         readonly List<Index3i> gridNewIds = new List<Index3i>();
         readonly List<Triangle3d> gridNewTris = new List<Triangle3d>();
@@ -42,6 +60,8 @@ namespace g3 {
             triangleGrid = new TriangleHashGrid(mesh.CachedBounds.Min, cell);
             foreach (int tid in mesh.TriangleIndices())
                 add_to_grid(tid);
+            // (a checked pass compares at its end which parts lie inside which)
+            parts = PreventPartJumps && inCheckedPass == false ? PartSides.Of(mesh) : null;
             gridTimestamp = mesh.Timestamp;
         }
 
@@ -71,8 +91,10 @@ namespace g3 {
             foreach (int tid in new[] { t0, t1 }) {
                 if (tid == DMesh3.InvalidID) continue;
                 triangleGrid.Remove(tid);
-                if (mesh.IsTriangle(tid))
+                if (mesh.IsTriangle(tid)) {
                     add_to_grid(tid);
+                    parts?.AfterChange(tid);
+                }
             }
             gridTimestamp = mesh.Timestamp;
         }
@@ -83,12 +105,14 @@ namespace g3 {
                 triangleGrid.Remove(tid);
                 add_to_grid(tid);
             }
+            parts?.AfterChangeAround(vID);
             gridTimestamp = mesh.Timestamp;
         }
 
         // after a collapse to vKeep: the triangles of the old one-rings (in gridChangedTris) are gone or changed
-        void update_triangle_grid_after_collapse(int vKeep)
+        void update_triangle_grid_after_collapse(int vKeep, int removed0, int removed1)
         {
+            parts?.AfterCollapse(vKeep, removed0, removed1);
             if (operationOutsideRegion) {
                 gridTimestamp = mesh.Timestamp;
                 return;
@@ -218,6 +242,7 @@ namespace g3 {
             newHit = false;
             if (newCandidate == null) newCandidate = new_candidate;
             triangleGrid.Query(union, newCandidate);
+            newRingBox = union;
             return newHit;
         }
 
@@ -225,6 +250,9 @@ namespace g3 {
         AxisAlignedBox3d[] newBoxes = new AxisAlignedBox3d[0];
         TriangleTriangleFilter.ProjectedEdges[] newEdges = new TriangleTriangleFilter.ProjectedEdges[0];
         int newCount;
+        // the box of all triangles around the kept vertex after the last collapse that was tested and not refused (PartSides), if none of them was skipped
+        AxisAlignedBox3d newRingBox;
+        bool newRingBoxValid;
         bool newHit;
         Action<int> newCandidate;
 
@@ -271,6 +299,7 @@ namespace g3 {
         /// </summary>
         protected bool collapse_creates_intersection(int a, int b, int vKeep, Vector3d newPos)
         {
+            newRingBoxValid = false;
             if (guardRegion != null) {
                 AxisAlignedBox3d rings = new AxisAlignedBox3d(newPos);
                 rings.Contain(mesh.GetVertex(a)); rings.Contain(mesh.GetVertex(b));
@@ -282,18 +311,23 @@ namespace g3 {
             gridChangedTris.Clear(); gridNewIds.Clear(); gridNewTris.Clear();
             foreach (int tid in mesh.VtxTrianglesFast(a)) gridChangedTris.Add(tid);
             foreach (int tid in mesh.VtxTrianglesFast(b)) gridChangedTris.Add(tid);
+            int kept = 0;
             foreach (int tid in gridChangedTris) {
                 Index3i t = mesh.GetTriangle(tid);
                 bool hasA = t.a == a || t.b == a || t.c == a, hasB = t.a == b || t.b == b || t.c == b;
                 if (hasA && hasB)
                     continue;       // removed by the collapse
+                kept++;
                 Index3i nt = t;
                 for (int k = 0; k < 3; ++k)
                     if (nt[k] == a || nt[k] == b) nt[k] = vKeep;
                 add_new_triangle(nt, nt.a == vKeep ? newPos : mesh.GetVertex(nt.a), nt.b == vKeep ? newPos : mesh.GetVertex(nt.b),
                     nt.c == vKeep ? newPos : mesh.GetVertex(nt.c));
             }
-            return new_triangles_intersect();
+            if (new_triangles_intersect())
+                return true;
+            newRingBoxValid = kept > 0 && newCount == kept;
+            return false;
         }
 
         /// <summary>
@@ -387,12 +421,15 @@ namespace g3 {
             // the positions before the moves (of every vertex), and the vertices that move
             var oldPos = new Vector3d[NV];
             var movedV = new List<int>();
+            Vector3d longest = Vector3d.Zero;
             for (int vid = 0; vid < NV; ++vid) {
                 if (mesh.IsVertex(vid) == false)
                     continue;
                 oldPos[vid] = mesh.GetVertex(vid);
                 if (vModifiedV[vid]) {
                     movedV.Add(vid);
+                    for (int k = 0; k < 3; ++k)
+                        longest[k] = Math.Max(longest[k], Math.Abs(vBufferV[vid][k] - oldPos[vid][k]));
                     mesh.SetVertex(vid, vBufferV[vid]);
                 }
             }
@@ -406,6 +443,27 @@ namespace g3 {
                         dirty.Add(tid);
             }
             var revert = new IdBitSet(mesh.MaxVertexID);
+            // no crossing is left: take back the moves that carried the surface past a separate part (issue #3730), and look for crossings again
+            bool parts_passed()
+            {
+                if (parts == null)
+                    return false;
+                revert.Clear();
+                if (parts.FindPassed(oldPos, is_moved, longest, triangleGrid, vid => revert.Add(vid)) == 0)
+                    return false;
+                foreach (int vid in revert) {
+                    vModifiedV[vid] = false;
+                    mesh.SetVertex(vid, oldPos[vid]);
+                    PartMovesReverted++;
+                    OnVertexMoveRejected(vid);
+                }
+                foreach (int vid in revert) {
+                    update_triangle_grid_around(vid);
+                    foreach (int tid in mesh.VtxTrianglesFast(vid))
+                        dirty.Add(tid);
+                }
+                return true;
+            }
             bool is_moved(int vid) { return vModifiedV[vid]; }
             void revert_moved_of(int tid) {
                 Index3i t = mesh.GetTriangle(tid);
@@ -434,7 +492,7 @@ namespace g3 {
             foreach (int vid in revert)
                 foreach (int tid in mesh.VtxTrianglesFast(vid))
                     dirty.Add(tid);
-            while (dirty.Count > 0) {
+            while (dirty.Count > 0 || parts_passed()) {
                 revert.Clear();
                 foreach (int tid in dirty) {
                     if (mesh.IsTriangle(tid) == false)

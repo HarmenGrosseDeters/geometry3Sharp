@@ -94,7 +94,7 @@ namespace gs
     }
 
     /// <summary>
-    /// Approximate convex decomposition (ACD) for physics and collision (issue #3084).
+    /// Approximate convex decomposition (ACD) for physics and collision.
     /// Decomposes a clean, closed, consistently oriented, self-intersection-free solid mesh into strictly convex
     /// bounding hulls and matching watertight, clean solid cut parts using:
     /// <list type="bullet">

@@ -297,7 +297,7 @@ namespace g3
         }
 
         /// <summary>
-        /// #3069: returns true if collapsing interior edge [a, b] (triangles t0, t1) turns a closed, consistently oriented
+        /// returns true if collapsing interior edge [a, b] (triangles t0, t1) turns a closed, consistently oriented
         /// 6-triangle edge-closed lobe (bipyramid) into a 4-triangle tetrahedron whose exact signed volume sign differs from
         /// before (inverted or flattened to zero volume). Every pair of triangles in a 4-triangle tetrahedron shares an edge, so
         /// pairwise self-intersection checks cannot detect this inversion, and normal-dot/fold checks can miss it once absorbed
@@ -463,6 +463,12 @@ namespace g3
                     tris.Add(new Triangle3d((t.a == v) ? newPos : mesh.GetVertex(t.a),
                         (t.b == v) ? newPos : mesh.GetVertex(t.b), (t.c == v) ? newPos : mesh.GetVertex(t.c)));
                 }
+            }
+            // triangles over a flat face of the reference: one query each, no samples needed
+            if (DeviationFlatRegions && deviationBounds.PrepareFlatRegions(MaxDeviation)) {
+                tris.RemoveAll((t) => deviationBounds.CoveredByFlatRegion(deviationTarget, t.V0, t.V1, t.V2, MaxDeviation, MaxDeviationDepth, cache));
+                if (tris.Count == 0)
+                    return true;
             }
             // cheap samples next: most collapses that exceed the tolerance are rejected here, before the
             // (much more expensive) certification of the whole triangles

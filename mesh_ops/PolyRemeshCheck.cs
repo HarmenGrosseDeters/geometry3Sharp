@@ -6,7 +6,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Checks the faces of a remeshing result against its input (#2535): folded faces, a body turned inside out, and the certified two-sided Hausdorff distance. It uses the two
+    /// Checks the faces of a remeshing result against its input: folded faces, a body turned inside out, and the certified two-sided Hausdorff distance. It uses the two
     /// meshes alone, so it judges the result of any tool. A closed manifold with the input's topology can still have pleats or lie far from the input; topology is not checked here.
     ///
     /// A face is folded if one of three tests says so:

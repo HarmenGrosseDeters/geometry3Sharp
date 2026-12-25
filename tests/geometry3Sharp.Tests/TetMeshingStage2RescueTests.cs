@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The rescue phase of stage 2 (docs/design/TET_MESHING.md section 17): if tets below the target are left after the main passes,
+    /// The rescue phase of stage 2 (docs/design/TET_MESHING.md): if tets below the target are left after the main passes,
     /// more passes with smoothing also along the active-set direction (Freitag, Jones, Plassmann 1995). A mesh that reached the
     /// target is not changed by it.
     /// </summary>

@@ -9,7 +9,7 @@ namespace gs
 	/// <summary>
 	/// Remove geometrically duplicate triangles, in place: triangles whose three vertex positions match
 	/// those of another triangle within VertexTolerance (the vertices may be different, unwelded ones). Any one-to-one
-	/// matching of the corners with every pair within VertexTolerance counts (#1816).
+	/// matching of the corners with every pair within VertexTolerance counts.
 	/// Of each duplicate set the first triangle (lowest id) is kept. With CheckOrientation (default) only
 	/// duplicates facing the same way are removed; oppositely oriented pairs are kept (see
 	/// MeshPostRepairCleanup, which removes two-sided pairs that share vertices).

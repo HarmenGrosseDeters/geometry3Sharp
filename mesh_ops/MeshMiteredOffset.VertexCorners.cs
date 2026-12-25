@@ -52,12 +52,12 @@ namespace gs
         }
 
         /// <summary>
-        /// (#2062) True where the corner polyhedron of a vertex could not be built (emit_vertex_corner_clipped returned false) and the vertex is a rim vertex of a thin blade:
+        /// True where the corner polyhedron of a vertex could not be built (emit_vertex_corner_clipped returned false) and the vertex is a rim vertex of a thin blade:
         /// among its convex edges at least two join faces whose normals are antiparallel within <see cref="NearRazorSumLength"/>, and one of the two faces belongs to a patch of
         /// several coplanar faces. Derivation: the normal of such a patch is the mean of its faces' normals, up to acos(CoplanarDotThreshold) = 1.4e-5 rad off the crease planes of the
         /// faces; for a pair of normals with |n1 + n2| of the same order, the bevel direction u = (n1 + n2) / |n1 + n2| of the wedge is set by that tilt, not by the rim, the corners of the
         /// rim vertices have fewer than three distinct normals (or no strict cone axis) and are dropped, and the offset has a notch at each of them, a result vertex on the input surface.
-        /// A vertex in the middle of a straight tip (the two near-antiparallel edges are collinear, a subdivided knife edge) is not a rim vertex: its missing corner is correct, the two collinear wedges share their cap (#2051).
+        /// A vertex in the middle of a straight tip (the two near-antiparallel edges are collinear, a subdivided knife edge) is not a rim vertex: its missing corner is correct, the two collinear wedges share their cap.
         /// </summary>
         internal static bool thin_rim_corner_lost(List<ConvexEdgeInfo> edgesAtV, int v, HashSet<int> umbSet, Vector3d[] workVerts, Vector3d[] faceNormal, int[] patchFaces)
         {
@@ -123,7 +123,7 @@ namespace gs
         /// <summary>
         /// Sorts an even-valence non-manifold edge cyclically using exact Orient3d radial order, arranges same-ray
         /// coplanar opposite-winding ties to alternate cleanly with their cyclic neighbors (handling both touching
-        /// exterior solids and cavity-touching-wall edges), links interior umbrella pairs, and collects the &gt; pi sectors and the material sectors &lt; pi (own convex edges, #1956).
+        /// exterior solids and cavity-touching-wall edges), links interior umbrella pairs, and collects the &gt; pi sectors and the material sectors &lt; pi (own convex edges).
         /// </summary>
         static void collect_nonmanifold_sectors(Vector3d[] workVerts, Vector3d[] faceNormals, int uRef, int vRef,
             List<HalfEdgeInc> inc, Dictionary<long, List<int>> vertTriAdj, List<NonManifoldSector> sectorsOut)
@@ -701,7 +701,7 @@ namespace gs
         }
 
         /// <summary>
-        /// (#2363) The offset plane (in units of d, relative to v) of the face across the edge opposite to v in the triangle f, if that edge is a manifold edge and v lies on the inner side of
+        /// The offset plane (in units of d, relative to v) of the face across the edge opposite to v in the triangle f, if that edge is a manifold edge and v lies on the inner side of
         /// the face (a ridge as seen from the offset side): the offset of the solid near v ends there. Cutting a corner with it cannot open a gap: v lies on or below the face, so every
         /// point within 1 of v satisfies the plane.
         /// </summary>
@@ -721,7 +721,7 @@ namespace gs
         }
 
         /// <summary>
-        /// (#2363) The flush rim plane (in units of d, relative to v) of the triangle f if its edge opposite to v is a boundary edge: normal to the edge in the plane of the face, away from v.
+        /// The flush rim plane (in units of d, relative to v) of the triangle f if its edge opposite to v is a boundary edge: normal to the edge in the plane of the face, away from v.
         /// None if a vertex of the umbrella lies beyond it (a reflex rim: the plane would cut into the sheet's own offset there).
         /// </summary>
         internal static bool rim_plane_across(int v, Index3i f, List<int> umbrella, List<Index3i> tris, Dictionary<long, List<HalfEdgeInc>> edgeInc, Vector3d[] workVerts, Vector3d faceNormal, double d,
@@ -776,7 +776,7 @@ namespace gs
         }
 
         /// <summary>
-        /// (#2363) DoubleSided: cuts the corner of v flush with every rim edge of its sheet that lies within its reach (in units of d), also beyond the triangles of its umbrella: past the rim it
+        /// DoubleSided: cuts the corner of v flush with every rim edge of its sheet that lies within its reach (in units of d), also beyond the triangles of its umbrella: past the rim it
         /// would stand out of the shell, and without the corner a slit stays open down to the sheet. The rim of another sheet is not the end of this one. An edge whose sheet does not lie on the
         /// side of v (a rim that turns back, or the far side of a hole) cuts nothing, its plane would leave a slit too.
         /// </summary>
@@ -800,7 +800,7 @@ namespace gs
         }
 
         /// <summary>
-        /// (#2363) The counterpart of <see cref="ridge_plane_across"/> for a valley (v lies above the face across, as seen from this side): the offset plane of that face on its other side, in
+        /// The counterpart of <see cref="ridge_plane_across"/> for a valley (v lies above the face across, as seen from this side): the offset plane of that face on its other side, in
         /// units of d, relative to v. Every point within 1 of v satisfies it.
         /// </summary>
         internal static bool wall_plane_across(int v, Index3i f, int tri, Dictionary<long, List<HalfEdgeInc>> edgeInc, Vector3d[] workVerts, Vector3d[] faceNormals, double side, double d,
@@ -819,7 +819,7 @@ namespace gs
         }
 
         /// <summary>
-        /// (#2363) The natural miter length of a corner in units of d: 1 / cos of the smallest cone around the (unit) face normals, eg sqrt(2) at a right-angled edge and sqrt(3) at a cube corner.
+        /// The natural miter length of a corner in units of d: 1 / cos of the smallest cone around the (unit) face normals, eg sqrt(2) at a right-angled edge and sqrt(3) at a cube corner.
         /// The common point of three planes with nearly coplanar normals lies much farther out, but no face needs it. 1 if no open half space holds all normals (a saddle has no miter).
         /// The smallest cone is found like a smallest enclosing circle: it is held by two or three of the normals.
         /// </summary>
@@ -855,7 +855,7 @@ namespace gs
         delegate bool ClipCorner(Vector3d n, double rhs, double eps, byte kind);
 
         /// <summary>
-        /// (#3278) The longest miter length (in units of d) of the edges of v that are ridges as seen from this side: sqrt(2 / (1 + n0 . n1)), 1 if there is none.
+        /// The longest miter length (in units of d) of the edges of v that are ridges as seen from this side: sqrt(2 / (1 + n0 . n1)), 1 if there is none.
         /// </summary>
         internal static double longest_ridge_miter(int v, List<int> umbrella, List<Index3i> tris, Dictionary<long, List<HalfEdgeInc>> edgeInc, Vector3d[] workVerts, Vector3d[] faceNormals, double side)
         {
@@ -893,7 +893,7 @@ namespace gs
         }
 
         /// <summary>
-        /// (#2363) cuts the corner's vertices that lie farther than sqrt(3) * <paramref name="limit"/> from the triangles of the umbrella (in units of d, relative to v), the farthest first, each with
+        /// cuts the corner's vertices that lie farther than sqrt(3) * <paramref name="limit"/> from the triangles of the umbrella (in units of d, relative to v), the farthest first, each with
         /// the plane at the distance limit (&gt;= 1) from its nearest point q, across the direction n from q. The nearest triangle is convex and v is one of its corners, so all of it lies
         /// on the inner side of the plane through q: whatever is within the limit of that triangle is kept, and so is the ball of radius 1 around v that the corner has to cover
         /// </summary>

@@ -86,7 +86,7 @@ namespace g3
         /// </summary>
         public double MaxDeviation = 0;
         /// <summary>
-        /// (internal, issue #747) with SampleReference: a collapse is skipped if a sample point of one of its new triangles (the
+        /// (internal) with SampleReference: a collapse is skipped if a sample point of one of its new triangles (the
         /// centroid and the edge midpoints) is farther than this from SampleReference (a built tree, only read, so slabs share
         /// it). Not a certificate (MaxDeviation is one): a cheap filter that keeps the collapses near the reference
         /// </summary>
@@ -151,9 +151,9 @@ namespace g3
         /// If set, a collapse is only done if its new triangles intersect no other triangle (exact test,
         /// ExactTriangleIntersection.IntersectsBeyondShared, against a grid of the current triangles), so
         /// the reduction cannot push the surface through nearby parts of itself (thin walls, narrow gaps).
-        /// Folds are prevented by the usual flip check. Also rejects a 6-to-4 closed-shell collapse that would invert or flatten the shell (#3069).
+        /// Folds are prevented by the usual flip check. Also rejects a 6-to-4 closed-shell collapse that would invert or flatten the shell.
         /// A collapse is also refused if a separate part of the mesh (a small hollow space, a loose shell) would lie on the other side of
-        /// the surface after it, which leaves no intersection (#3698; parts that already cross the surface are not judged). Costs about 2-3x the reduction time.
+        /// the surface after it, which leaves no intersection (parts that already cross the surface are not judged). Costs about 2-3x the reduction time.
         /// </summary>
         public bool PreventSelfIntersections = false;
 
@@ -206,17 +206,17 @@ namespace g3
         /// degrees, can fold the surface over (meshoptimizer issue 346). Where the absorbed normals nearly cancel (a
         /// sharp crease, the rim of a thin plate: the reference shorter than ReferenceNormalMinLength of their summed
         /// lengths) the reference says nothing, and only the usual flip check applies.
-        /// Also rejects a 6-to-4 closed-shell collapse that would invert or flatten the shell (#3069).
+        /// Also rejects a 6-to-4 closed-shell collapse that would invert or flatten the shell.
         /// The references are taken from the mesh at the start of each reduction, like the quadrics. False gives the
         /// reductions of upstream geometry3Sharp.
         /// </summary>
         public bool PreventFoldOver = true;
         /// <summary>
         /// A collapse is refused if it creates a triangle with an area below this fraction of the squared diagonal of the
-        /// bounds of the mesh (at the start of the reduction) that is smaller than the triangle it replaces (#3108). 1e-12 is the
+        /// bounds of the mesh (at the start of the reduction) that is smaller than the triangle it replaces. 1e-12 is the
         /// degenerate area of <c>MeshRobustRepair.NotCleanReason</c>: a clean input stays free of degenerate triangles (a small
         /// triangle in a large mesh can fall below it although its shape is good, so MinCollapseTriangleQuality does not catch it).
-        /// Default 1e-12 (owner decision 2026-12-20, on also without PreventSelfIntersections: the plain path has no self-intersection
+        /// Default 1e-12 (on also without PreventSelfIntersections: the plain path has no self-intersection
         /// guard, its clean results depend on the collapse order, and the floor lowers its not-clean share in every order tested).
         /// 0 turns it off (upstream 1.0.324 behaviour). The bound is taken from the
         /// bounds of the mesh the Reducer starts on, so PartitionedReducer applies it with the bounds of each slab (a slab's floor is
@@ -229,7 +229,7 @@ namespace g3
         /// A closed component whose volume is below this share of the cube of the diagonal of its own bounds (default 1e-9; 0 switches it off) is left
         /// untouched by the reduction: none of its triangles is collapsed, moved or projected (also in <see cref="PartitionedReducer"/>; the constraints are not changed). Such a
         /// component has no solid (a flat pillow of two coincident faces, a sliver closed by a repair); its orientation is the sign of a rounding-noise
-        /// volume, and a collapse can flip it, which the exact nonzero rule then reads as an inside-out component (#3108, PrintPrep model 78533). A thin
+        /// volume, and a collapse can flip it, which the exact nonzero rule then reads as an inside-out component (PrintPrep model 78533). A thin
         /// solid above the threshold is reduced as before. The threshold is relative to the diagonal, so a long thin rod is below it earlier than a flat
         /// plate (a box of 1 x 1.5e-5 x 1.5e-5 is left untouched). Open components are not affected.
         /// </summary>
@@ -260,6 +260,13 @@ namespace g3
         /// tolerance of 1e-4 of its size) was refused although it lies within the tolerance. False: the check as before
         /// </summary>
         internal bool DeviationPatchBound = true;
+        /// <summary>
+        /// (tests, benchmarks) the MaxDeviation check first asks the flat regions of the reference (TriangleDeviationBounds.PrepareFlatRegions):
+        /// a new triangle on a flat face costs a few border edges of the face instead of all reference triangles below it
+        /// </summary>
+        internal bool DeviationFlatRegions = true;
+        /// <summary> (tests) new triangles that a flat region certified </summary>
+        internal long DeviationFlatCertified => deviationBounds == null ? 0 : deviationBounds.FlatCertified;
         /// <summary> subdivision depth for the MaxDeviation check; deeper certifies more collapses </summary>
         public int MaxDeviationDepth = 10;
         /// <summary> (internal) the MaxDeviation check of a collapse splits the triangles it certifies across threads (the answer is the same) </summary>
@@ -332,7 +339,7 @@ namespace g3
 
 
         /// <summary>
-        /// (opt-in prototype, #2429 / #2226) When true, DoReduce() records every accepted collapse (iKeep, iCollapse)
+        /// (opt-in prototype) When true, DoReduce() records every accepted collapse (iKeep, iCollapse)
         /// in <see cref="CollapseLog"/> so a caller can trace bad output triangles back to their ancestor vertices.
         /// Default false (zero overhead).
         /// </summary>
@@ -344,9 +351,12 @@ namespace g3
         /// </summary>
         internal List<Index2i> CollapseLog { get { return collapseLog; } }
         List<Index2i> collapseLog;
+        /// <summary> where the kept vertex of each collapse in <see cref="CollapseLog"/> was put </summary>
+        internal List<Vector3d> CollapsePositions { get { return collapsePositions; } }
+        List<Vector3d> collapsePositions;
 
         /// <summary>
-        /// (opt-in prototype, #2429 / #2226) When non-null and <see cref="PreventSelfIntersections"/> is true,
+        /// (opt-in prototype) When non-null and <see cref="PreventSelfIntersections"/> is true,
         /// the self-intersection triangle grid and check run only for collapses touching a marked vertex (propagating
         /// marks to kept vertices on collapse). An empty or all-false array skips triangle-grid construction and
         /// self-intersection checks while still enforcing <see cref="KeepClearOf"/> if set. Default null (full check).
@@ -354,7 +364,7 @@ namespace g3
         internal bool[] LocalizedSelfIntersectionVertices = null;
 
         /// <summary>
-        /// (opt-in prototype, #2226 B2) When non-null, <see cref="SampleDeviation"/> and <see cref="MaxDeviation"/>
+        /// (opt-in prototype) When non-null, <see cref="SampleDeviation"/> and <see cref="MaxDeviation"/>
         /// checks run only for collapses touching a marked vertex (propagating marks on collapse). Default null (all collapses).
         /// </summary>
         internal bool[] LocalizedDeviationVertices = null;

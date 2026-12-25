@@ -27,7 +27,7 @@ namespace gs
     }
 
     /// <summary>
-    /// The quality targets of a run checked on its output, not assumed (TET_MESHING.md section 17.3, P5(a)): the counts of tets that miss
+    /// The quality targets of a run checked on its output, not assumed (TET_MESHING.md, P5(a)): the counts of tets that miss
     /// a minimum dihedral angle (degrees) or a maximum radius-edge ratio, the worst values and the flags. A target that is off
     /// (minimum dihedral angle &lt;= 0, maximum radius-edge ratio not positive) is met by definition. A tet whose orientation is not
     /// exactly positive counts as missing both targets. The check is a statement about this mesh, not a bound the method proves.
@@ -47,7 +47,7 @@ namespace gs
         public bool Met { get { return MinDihedralMet && RadiusEdgeMet; } }
     }
 
-    /// <summary> Validity check and quality measures for TetMesh3 (docs/design/TET_MESHING.md section 7). </summary>
+    /// <summary> Validity check and quality measures for TetMesh3 (docs/design/TET_MESHING.md). </summary>
     public static class TetMeshQuality
     {
         /// <summary>

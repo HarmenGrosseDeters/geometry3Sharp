@@ -65,6 +65,8 @@ namespace g3
 
         /// <summary>
         /// Vertices within this distance are considered "the same" by welding strategies.
+        /// Left at its default (1e-6), AutoBestResult does not let it collapse triangles of a small mesh: where the weld
+        /// would, it welds with 1e-6 of the largest box side instead (#3721).
         /// </summary>
         public double WeldTolerance = MathUtil.ZeroTolerancef;
 
@@ -381,16 +383,14 @@ namespace g3
 
         protected virtual void BuildMesh(STLSolid solid, IMeshBuilder builder)
         {
-            if (RebuildStrategy == Strategy.AutoBestResult) {
-                DMesh3 result = BuildMesh_Auto(solid);
+            if (RebuildStrategy != Strategy.NoProcessing) {
+                doubledOfWeld = 0;
+                DMesh3 result = RebuildStrategy == Strategy.AutoBestResult ? BuildMesh_Auto(solid)
+                    : RebuildStrategy == Strategy.IdenticalVertexWeld ? BuildMesh_IdenticalWeld(solid) : BuildMesh_TolerantWeld(solid, WeldTolerance);
                 builder.AppendNewMesh(result);
-
-            } else if (RebuildStrategy == Strategy.IdenticalVertexWeld) {
-                DMesh3 result = BuildMesh_IdenticalWeld(solid);
-                builder.AppendNewMesh(result);
-            } else if (RebuildStrategy == Strategy.TolerantVertexWeld) {
-                DMesh3 result = BuildMesh_TolerantWeld(solid, WeldTolerance);
-                builder.AppendNewMesh(result);
+                // (the weld has a builder of its own)
+                if (builder is DMesh3Builder meshes)
+                    meshes.DoubledVertices += doubledOfWeld;
             } else {
                 BuildMesh_NoMerge(solid, builder);
             }
@@ -436,15 +436,25 @@ namespace g3
         protected virtual DMesh3 BuildMesh_Auto(STLSolid solid)
         {
             DMesh3 fastWeldMesh = BuildMesh_IdenticalWeld(solid);
+            int doubledOfFastWeld = doubledOfWeld;
             int fastWeldMesh_bdryCount;
             if (check_for_cracks(fastWeldMesh, out fastWeldMesh_bdryCount, WeldTolerance)) {
                 DMesh3 tolWeldMesh = BuildMesh_TolerantWeld(solid, WeldTolerance);
+                // The default 1e-6 is a length. On a small mesh it can be longer than the edges: the weld then collapses
+                // triangles and would win by its smaller boundary count (#3721). Weld such a mesh relative to its size.
+                // A tolerance that the caller set is used as it is. A weld that collapsed only slivers (one edge below the
+                // tolerance, the others long) is right: it closes the cracks beside them too.
+                double relativeTol = 1e-6 * fastWeldMesh.CachedBounds.MaxDim;
+                if (WeldTolerance == MathUtil.ZeroTolerancef && relativeTol < WeldTolerance
+                    && tolWeldMesh.TriangleCount < fastWeldMesh.TriangleCount && collapsed_only_slivers(fastWeldMesh) == false)
+                    tolWeldMesh = BuildMesh_TolerantWeld(solid, relativeTol);
                 int tolWeldMesh_bdryCount = count_boundary_edges(tolWeldMesh);
 
-                if (tolWeldMesh_bdryCount < fastWeldMesh_bdryCount)
+                if (tolWeldMesh_bdryCount < fastWeldMesh_bdryCount) {
+                    restore_vanished_parts(solid, tolWeldMesh);
                     return tolWeldMesh;
-                else
-                    return fastWeldMesh;
+                }
+                doubledOfWeld = doubledOfFastWeld;
 
             }
 
@@ -630,17 +640,145 @@ namespace g3
             return num_bins;
         }
 
+        // the triangles with three different corners that the last weld collapsed (index in the solid), and its vertex map
+        List<int> collapsed = new List<int>();
+        int[] collapsedMap;
+
+        // A weld that closes cracks drops the slivers in them, which touch what stays. A closed part all of
+        // whose triangles it drops is not a crack: its triangles are put back, welded only where their corners are equal
+        // (#3737). An open part (a loose sliver) would open a model that the weld closed, and a tolerance that the caller
+        // set is used as it is: those and the other dropped triangles are counted in a warning.
+        void restore_vanished_parts(STLSolid solid, DMesh3 mesh)
+        {
+            if (collapsed.Count == 0)
+                return;
+            int[] mapV = collapsedMap;
+
+            // parts of the dropped triangles: connected through welded vertices
+            var parent = new Dictionary<int, int>();
+            Func<int, int> find = (v) => {
+                while (parent.TryGetValue(v, out int u) && u != v) {
+                    parent[v] = parent.TryGetValue(u, out int w) ? w : u;
+                    v = parent[v];
+                }
+                return v;
+            };
+            foreach (int ti in collapsed) {
+                int a = find(mapV[3 * ti]);
+                parent[a] = a;
+                for (int j = 1; j < 3; ++j) {
+                    int b = find(mapV[3 * ti + j]);
+                    parent[b] = a;
+                }
+            }
+            var touching = new HashSet<int>();      // parts that share a vertex with a triangle that stayed
+            foreach (int v in new List<int>(parent.Keys))
+                if (mesh.GetVtxEdgeCount(v) > 0)
+                    touching.Add(find(v));
+
+            DVectorArray3d dv = double_vertices(solid);
+            Func<int, Vector3d> corner = (i) => (dv != null ? dv[i] : (Vector3d)solid.Vertices[i]) + Vector3d.Zero;    // (-0 is 0)
+            var skip = new HashSet<int>();          // parts that touch what stays, or are not closed
+            var idAt = new Dictionary<Vector3d, int>();
+            var edgeUses = new Dictionary<Index2i, int>();
+            var edgePart = new Dictionary<Index2i, int>();
+            var cornersOf = new Dictionary<int, HashSet<int>>();
+            foreach (int ti in collapsed) {
+                int part = find(mapV[3 * ti]);
+                if (WeldTolerance != MathUtil.ZeroTolerancef || touching.Contains(part)) {
+                    skip.Add(part);
+                    continue;
+                }
+                Index3i t = Index3i.Zero;
+                for (int j = 0; j < 3; ++j) {
+                    Vector3d p = corner(3 * ti + j);
+                    if (idAt.TryGetValue(p, out int id) == false)
+                        idAt[p] = id = idAt.Count;
+                    t[j] = id;
+                }
+                if (cornersOf.TryGetValue(part, out HashSet<int> ids) == false)
+                    cornersOf[part] = ids = new HashSet<int>();
+                ids.Add(t.a); ids.Add(t.b); ids.Add(t.c);
+                for (int j = 0; j < 3; ++j) {
+                    var e = new Index2i(Math.Min(t[j], t[(j + 1) % 3]), Math.Max(t[j], t[(j + 1) % 3]));
+                    edgeUses[e] = edgeUses.TryGetValue(e, out int n) ? n + 1 : 1;
+                    edgePart[e] = part;
+                }
+            }
+            foreach (var e in edgeUses)
+                if (e.Value != 2)
+                    skip.Add(edgePart[e.Key]);
+            foreach (var c in cornersOf)
+                if (c.Value.Count < 4)      // a sliver and its back side: closed, but flat
+                    skip.Add(c.Key);
+
+            var vertexAt = new Dictionary<Vector3d, int>();
+            var lost = new List<int>();
+            foreach (int ti in collapsed) {
+                if (skip.Contains(find(mapV[3 * ti])))
+                    continue;
+                lost.Add(ti);
+                for (int j = 0; j < 3; ++j)
+                    vertexAt[mesh.GetVertex(mapV[3 * ti + j])] = mapV[3 * ti + j];
+            }
+            foreach (int ti in lost) {
+                Index3i t = Index3i.Zero;
+                for (int j = 0; j < 3; ++j) {
+                    Vector3d p = corner(3 * ti + j);
+                    if (vertexAt.TryGetValue(p, out int vid) == false)
+                        vertexAt[p] = vid = mesh.AppendVertex(p);
+                    t[j] = vid;
+                }
+                if (mesh.AppendTriangle(t) < 0)     // (a third triangle on an edge, or a repeat: on its own vertices)
+                    mesh.AppendTriangle(mesh.AppendVertex(corner(3 * ti)), mesh.AppendVertex(corner(3 * ti + 1)), mesh.AppendVertex(corner(3 * ti + 2)));
+            }
+            int nDropped = collapsed.Count - lost.Count;
+            if (nDropped > 0)
+                emit_warning("STL weld dropped " + nDropped + " triangles thinner than the weld tolerance");
+        }
+
+        // of the triangles that the last weld collapsed: the shortest longest edge, and the summed area
+        double collapsedMinLongestEdge = 0, collapsedArea = 0;
+
+        // whether the last weld collapsed no triangle that is small in every direction, and next to no area
+        bool collapsed_only_slivers(DMesh3 mesh)
+        {
+            double area = 0;
+            foreach (int tid in mesh.TriangleIndices())
+                area += mesh.GetTriArea(tid);
+            return collapsedMinLongestEdge > 10 * WeldTolerance && collapsedArea < 1e-3 * area;
+        }
+
+        // the vertices that the last weld doubled because they had too many triangles (DMesh3Builder.DoubledVertices)
+        int doubledOfWeld = 0;
+
         void append_mapped_triangles(STLSolid solid, DMesh3Builder builder, int[] mapV)
         {
+            collapsedMinLongestEdge = double.MaxValue;
+            collapsedArea = 0;
+            collapsed.Clear();
+            collapsedMap = mapV;
+            DVectorArray3d dv = double_vertices(solid);
             int nTris = solid.Vertices.Count / 3;
             for (int ti = 0; ti < nTris; ++ti) {
                 int a = mapV[3 * ti];
                 int b = mapV[3 * ti + 1];
                 int c = mapV[3 * ti + 2];
-                if (a == b || a == c || b == c)     // don't try to add degenerate triangles
+                if (a == b || a == c || b == c) {   // don't try to add degenerate triangles
+                    Vector3d va = dv != null ? dv[3 * ti] : (Vector3d)solid.Vertices[3 * ti];
+                    Vector3d vb = dv != null ? dv[3 * ti + 1] : (Vector3d)solid.Vertices[3 * ti + 1];
+                    Vector3d vc = dv != null ? dv[3 * ti + 2] : (Vector3d)solid.Vertices[3 * ti + 2];
+                    if (va != vb && va != vc && vb != vc) {
+                        double longest = Math.Max(va.Distance(vb), Math.Max(vb.Distance(vc), vc.Distance(va)));
+                        collapsed.Add(ti);
+                        collapsedMinLongestEdge = Math.Min(collapsedMinLongestEdge, longest);
+                        collapsedArea += MathUtil.Area(va, vb, vc);
+                    }
                     continue;
+                }
                 builder.AppendTriangle(a, b, c);
             }
+            doubledOfWeld = builder.DoubledVertices;
         }
 
 

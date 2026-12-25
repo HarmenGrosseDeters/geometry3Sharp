@@ -96,6 +96,7 @@ public static class RepairPipeline
             {
                 CheckSelfIntersections = true,
                 RefuseFilledHollows = !print,
+                WrapInput = MeshRobustRepair.InputWraps.None,   // its plates are 0.07 % of the diagonal, too thin to print
                 CancelF = () =>
                 {
                     if (cancelF != null && cancelF())

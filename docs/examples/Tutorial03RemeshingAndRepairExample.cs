@@ -478,7 +478,8 @@ namespace g3.Examples
 
             var soupSolidify = new MeshRobustRepair(new DMesh3(soupInput)) {
                 SolidifyResolution = 32,
-                MeasureLostArea = true
+                MeasureLostArea = true,
+                WrapInput = MeshRobustRepair.InputWraps.None    // (this stage alone: by default the wrap takes its place where it filled an open space)
             };
             if (!soupSolidify.Apply())
                 throw new InvalidOperationException("soupSolidify failed: " + soupSolidify.ResultReason);

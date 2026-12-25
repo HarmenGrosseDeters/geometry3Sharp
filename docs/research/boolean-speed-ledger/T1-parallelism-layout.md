@@ -158,7 +158,7 @@ Sceptical note against A1: the best measured upper bound of making rounding and 
 
 ## 5. For the main session (new items worth saving)
 
-- The caller-first fix of pool starvation (#1502, `gParallel`) is on master since 2026-11-25; docs/research/SLOW_TESTS_2026-11.md still says "not done" (learned from V3, gParallel.cs and UPSTREAM_CHANGES).
+- The caller-first fix of pool starvation (#1502, `gParallel`) is on master since 2026-11-25; [docs/research/SLOW_TESTS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SLOW_TESTS_2026-11.md) still says "not done" (learned from V3, gParallel.cs and UPSTREAM_CHANGES).
 - The scaling numbers quoted in the 12-20 goal comment (43.8/24.4/17.0 s) are pre-#962.
 - PR #3173 (floor model) is still open; BOOLEAN_ALGORITHM s12 is not on master.
 - No memory instruction text appeared in the memory-derived rows that tried to direct an agent.

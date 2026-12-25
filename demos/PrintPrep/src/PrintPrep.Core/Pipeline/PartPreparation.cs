@@ -21,7 +21,7 @@ public static class PartPreparation
 
     /// <summary>sizeMm: the largest extent of the written part, 5 to 300; 0 takes the size of the file (read as mm, or 100 mm if that is an unlikely size).
     /// openShells: a file whose surface is open, such as a scan without a bottom, may become a thin-walled shell; one that is closed but for a hole may not (<see cref="OpenShell"/>).</summary>
-    public static Result Prepare(DMesh3 input, double sizeMm = 0, bool openShells = false)
+    public static Result Prepare(DMesh3 input, double sizeMm = 0, bool openShells = true)
     {
         if (sizeMm != 0 && !(sizeMm >= PrintableCheck.MinSizeMm && sizeMm <= PrintableCheck.MaxSizeMm))
             throw new ArgumentOutOfRangeException(nameof(sizeMm), $"The size has to be {PrintableCheck.MinSizeMm} to {PrintableCheck.MaxSizeMm} mm.");
