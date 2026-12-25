@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 4 sharp feature / crease preservation (docs/design/QUAD_REMESHING.md §4):
+    /// Stage 4 sharp feature / crease preservation (docs/internal/design/QUAD_REMESHING.md §4):
     /// PositionField.PreserveCreases and QuadRemesher.PreserveCreases (opt-in, default false).
     /// Verifies sharp CAD gates (> 95 % feature length coverage, angle deviation p95 <= 10 deg,
     /// feature Hausdorff <= 0.1 s, manifoldness), boundary-crease junctions, threshold/validation,

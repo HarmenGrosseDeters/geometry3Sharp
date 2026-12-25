@@ -306,7 +306,7 @@ namespace g3.Tests
             }
         }
 
-        // ---------------------------------------------------------------- the bits the determinism harness traces (docs/design/DETERMINISM.md, C1)
+        // ---------------------------------------------------------------- the bits the determinism harness traces (docs/internal/design/DETERMINISM.md, C1)
 
         [Theory]
         [InlineData(0.5, "3ff0c152382d7366")]

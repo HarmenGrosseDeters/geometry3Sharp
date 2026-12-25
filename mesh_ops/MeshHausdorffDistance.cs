@@ -74,7 +74,7 @@ namespace gs
         /// and LowerBound were unchanged and UpperBound within a few ulps of the coordinates. The internal patch bound, if set, is the certified one (#848). Every
         /// certified distance is at least about 2^-537 (the outward rounding), so an absolute Tolerance below that cannot converge for
         /// meshes that touch.
-        /// Off by default (the results are then as before, bit for bit; with the internal PatchBound option too, the certified patch bound gives tighter values, #848). docs/design/HAUSDORFF_CERTIFIED_UPPER.md
+        /// Off by default (the results are then as before, bit for bit; with the internal PatchBound option too, the certified patch bound gives tighter values, #848). docs/internal/design/HAUSDORFF_CERTIFIED_UPPER.md
         /// </summary>
         public bool CertifiedUpper = false;
 
@@ -135,7 +135,7 @@ namespace gs
         /// 2^k times the result, bit for bit; meshes whose coordinates exceed 2^24 times their extent on copies moved near 0 by an
         /// exact shift (subdivision points would round off the triangles). SpatialA / SpatialB are then not used (nor set).
         /// LowerBound is certified, rounding included: never above the exact distance (the worst point's distance is re-evaluated
-        /// exactly, less the rounding of the point; docs/design/HAUSDORFF_CERTIFIED_BOUNDS.md). UpperBound is certified up to the
+        /// exactly, less the rounding of the point; docs/internal/design/HAUSDORFF_CERTIFIED_BOUNDS.md). UpperBound is certified up to the
         /// floating-point evaluation of the distance queries: a distance is the length |p - c| to a closest point c computed in doubles,
         /// within a few ulps of the coordinates of the exact one, more for slivers (the rounding of subdivision points is included), so UpperBound can be
         /// below the exact distance by that much. CertifiedUpper certifies it fully (#742). (Before #873 the distances were the square root
@@ -602,7 +602,7 @@ namespace gs
 
     /// <summary>
     /// The rounding allowance of MeshHausdorffDistance's subdivision points (#738; derivations in
-    /// docs/design/HAUSDORFF_CERTIFIED_BOUNDS.md, section c)
+    /// docs/internal/design/HAUSDORFF_CERTIFIED_BOUNDS.md, section c)
     /// </summary>
     internal static class HausdorffRounding
     {
@@ -614,7 +614,7 @@ namespace gs
         internal static double Up(double x) => (x > 0) ? Math.Max(x * (1 + 4.5e-16), ExactInterval.Up(x)) : x;
 
         // the midpoint of a and b in doubles, and an upper bound of its distance from the exact midpoint (TwoSum per component:
-        // a + b = s + r exactly; halving s is exact unless the result is subnormal; docs/design/HAUSDORFF_CERTIFIED_BOUNDS.md c1)
+        // a + b = s + r exactly; halving s is exact unless the result is subnormal; docs/internal/design/HAUSDORFF_CERTIFIED_BOUNDS.md c1)
         internal static Vector3d Midpoint(Vector3d a, Vector3d b, out double err)
         {
             Vector3d m = Vector3d.Zero;
@@ -640,7 +640,7 @@ namespace gs
         }
 
         /// <summary> an upper bound of the distance to the target over the exact triangle that the rounded triangle (p0, p1, p2) stands
-        /// for, its corners off by at most o0, o1, o2 (docs/design/HAUSDORFF_CERTIFIED_BOUNDS.md c3): the rounded triangle's bound plus
+        /// for, its corners off by at most o0, o1, o2 (docs/internal/design/HAUSDORFF_CERTIFIED_BOUNDS.md c3): the rounded triangle's bound plus
         /// the largest of them, rounded up </summary>
         internal static double TriangleUpper(TriangleDeviationBounds bounds, Vector3d p0, Vector3d p1, Vector3d p2, double d0, double d1, double d2,
             int n0, int n1, int n2, double o0, double o1, double o2, double threshold)

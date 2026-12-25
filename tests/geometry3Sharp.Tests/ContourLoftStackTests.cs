@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// ContourLoftStack (docs/design/CONTOUR_LOFT.md section 10): several contours per slice, branching, merging, caps, holes. Procedural
+    /// ContourLoftStack (docs/internal/design/CONTOUR_LOFT.md section 10): several contours per slice, branching, merging, caps, holes. Procedural
     /// inputs; every Success is checked for closed, manifold, no self-intersection, the Euler characteristic of the expected topology and
     /// the volume.
     /// </summary>

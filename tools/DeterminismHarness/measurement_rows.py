@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-"""The rows of the net48 / net10.0 measurement (docs/design/DETERMINISM_PROOF.md 5.3) from the traces of a
+"""The rows of the net48 / net10.0 measurement (docs/internal/design/DETERMINISM_PROOF.md 5.3) from the traces of a
 determinism workflow run: one row per case of the given prefixes, its hash and value count per trace directory, and
 whether all of them agree.
 

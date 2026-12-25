@@ -32,7 +32,7 @@ namespace gs
     /// with 3D-spanning confirmed input creases), flips, and one bounded retry round over refused operations; relative thresholds
     /// only: scaling by 2^k gives the scaled result bit for bit.
     /// The validity statement and its proof (which checks it uses, and what it assumes of the mesh handed in):
-    /// docs/design/ALPHA_WRAP_FEATURE_VALIDITY.md.
+    /// docs/internal/design/ALPHA_WRAP_FEATURE_VALIDITY.md.
     /// </summary>
     internal sealed class AlphaWrapFeaturePass
     {
@@ -69,14 +69,14 @@ namespace gs
         /// the input's creases from its unoriented varifold instead of its edges' dihedral angles (an unwelded, duplicated,
         /// flipped or T-junctioned soup has no two-triangle edges, so the dihedral finds none there): at every crease point the
         /// pass asks VarifoldCreaseQuery whether the input's two planes there really meet at a crease of at least
-        /// CreaseAngleDegrees (docs/design/VARIFOLD_CREASE_INPUT.md). Off by default; off, the pass is the one before, bit for bit.
+        /// CreaseAngleDegrees (docs/internal/design/VARIFOLD_CREASE_INPUT.md). Off by default; off, the pass is the one before, bit for bit.
         /// </summary>
         internal bool VarifoldCreases = false;
         /// <summary>
         /// with VarifoldCreases: a vertex's plane is the input's varifold plane at its nearest input point (the mass-weighted
         /// plane of the triangles there within 20 degrees of the nearest one's, ball VarifoldPlaneRadius alphas) instead of the
         /// nearest triangle's own plane, where that cluster is planar; 0 keeps the nearest triangle's plane. On a jittered or
-        /// noisy soup the nearest triangle's tilt is noise; the fitted plane averages it out (docs/design/VARIFOLD_CREASE_INPUT.md 10)
+        /// noisy soup the nearest triangle's tilt is noise; the fitted plane averages it out (docs/internal/design/VARIFOLD_CREASE_INPUT.md 10)
         /// </summary>
         internal double VarifoldPlaneRadius = 1.5;
         /// <summary>
