@@ -86,7 +86,9 @@ namespace g3
     {
         public bool Fixed;
         public int FixedSetID;      // in Remesher, we can allow two Fixed vertices with 
-                                    // same FixedSetID to be collapsed together
+                                    // same FixedSetID to be collapsed together. 0 is an id like any other (the
+                                    // first one given out), and new VertexConstraint { Fixed = true } has it too:
+                                    // use a constructor or Pinned for a vertex of no set
 
         public IProjectionTarget Target;    // vertex is constrained to lie on this projection Target.
                                             // Fixed and Target are mutually exclusive

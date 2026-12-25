@@ -59,7 +59,7 @@ namespace geometry3Sharp.Tests
         }
 
         // two triangles within 1 of the sheet whose collapse gives one that reaches 1.29
-        static (DMesh3 reference, DMesh3 mesh) Collapse(Similarity s)
+        static (DMesh3 reference, DMesh3 mesh) Collapse(Similarity s, bool reduce = false)
         {
             DMesh3 reference = SheetWithSliverFirst(notched: true);
             foreach (int v in reference.VertexIndices().ToList())
@@ -72,11 +72,18 @@ namespace geometry3Sharp.Tests
             var constraints = new MeshConstraints();
             foreach (int v in new[] { 0, 2, 3 })
                 constraints.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned);
-            var remesher = new Remesher(m) { MaxDeviation = s.Scale, EnableFlips = false, EnableSmoothing = false };
-            remesher.SetDeviationReference(reference);
-            remesher.SetExternalConstraints(constraints);
-            remesher.SetTargetEdgeLength(100 * s.Scale);
-            remesher.BasicRemeshPass();
+            if (reduce) {
+                var reducer = new Reducer(m) { MaxDeviation = s.Scale, PreserveBoundaryShape = false };
+                reducer.SetDeviationReference(reference);
+                reducer.SetExternalConstraints(constraints);
+                reducer.ReduceToTriangleCount(1);
+            } else {
+                var remesher = new Remesher(m) { MaxDeviation = s.Scale, EnableFlips = false, EnableSmoothing = false };
+                remesher.SetDeviationReference(reference);
+                remesher.SetExternalConstraints(constraints);
+                remesher.SetTargetEdgeLength(100 * s.Scale);
+                remesher.BasicRemeshPass();
+            }
             return (reference, m);
         }
 
@@ -96,6 +103,14 @@ namespace geometry3Sharp.Tests
                 foreach (int v in unit.VertexIndices())
                     Assert.Equal(s.Apply(unit.GetVertex(v)), mesh.GetVertex(v));
             }
+        }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void Reducer_SliverInTheReference_StaysWithinMaxDeviation(Similarity s)
+        {
+            var (reference, mesh) = Collapse(s, reduce: true);
+            Assert.True(Farthest(mesh, new DMeshAABBTree3(reference, true)) <= s.Scale * (1 + 1e-6));
         }
 
         [Fact]
@@ -189,6 +204,19 @@ namespace geometry3Sharp.Tests
             constraints.SetOrUpdateVertexConstraint(1, new VertexConstraint {
                 Target = new PlaneProjectionTarget { Origin = new Vector3d(1, 0, 0), Normal = Vector3d.AxisX } });
             return (m, constraints);
+        }
+
+        [Fact]
+        public void Collapse_FixedVerticesWithOneSetID_AreStillMerged()
+        {
+            var (mesh, constraints) = TwoTargets();
+            constraints.SetOrUpdateVertexConstraint(0, new VertexConstraint(true, 7));
+            constraints.SetOrUpdateVertexConstraint(1, new VertexConstraint(true, 7));
+            var remesher = new Remesher(mesh) { EnableSplits = false, EnableFlips = false, EnableSmoothing = false };
+            remesher.SetExternalConstraints(constraints);
+            remesher.SetTargetEdgeLength(10);
+            remesher.BasicRemeshPass();
+            Assert.Equal(4, mesh.TriangleCount);
         }
 
         [Theory]
