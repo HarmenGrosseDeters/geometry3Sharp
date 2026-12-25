@@ -183,6 +183,14 @@ namespace g3
                     if (walkInStar.Add(t))
                         walkStar.Add(t);
             bool known = sampleAt.ContainsKey(v);
+            walkCrossBefore.Clear(); walkBadBefore.Clear();
+            foreach (long k in walkCross)
+                if (walkInStar.Contains((int)(k >> 32)) || walkInStar.Contains((int)(k & 0xffffffff)))
+                    walkCrossBefore.Add(k);
+            foreach (int t in walkStar)
+                if (walkBad.Contains(t))
+                    walkBadBefore.Add(t);
+            double cost = walk_cost(walkCrossBefore, walkBadBefore);
             foreach (int u in sampleCopies) {
                 if (known == false) { sampleOrder.Add(u); sampleUnit[u] = v; }
                 sampleAt[u] = p;
@@ -192,13 +200,8 @@ namespace g3
                 if (sampleTris.Add(t))
                     added.Add(t);
             // the defects of the star before
-            walkCrossBefore.Clear(); walkBadBefore.Clear(); walkBadAfter.Clear(); walkEdgesBefore.Clear(); walkEdgesAfter.Clear();
-            foreach (long k in walkCross)
-                if (walkInStar.Contains((int)(k >> 32)) || walkInStar.Contains((int)(k & 0xffffffff)))
-                    walkCrossBefore.Add(k);
+            walkBadAfter.Clear(); walkEdgesBefore.Clear(); walkEdgesAfter.Clear();
             foreach (int t in walkStar) {
-                if (walkBad.Contains(t))
-                    walkBadBefore.Add(t);
                 Index3i tv = Mesh.GetTriangle(t);
                 Triangle3d T = sample_triangle(tv);
                 if (0.5 * (T.V1 - T.V0).Cross(T.V2 - T.V0).Length < areaEps_of(tv.a) || ExactTriangleIntersection.IsDegenerate(ref T))
@@ -223,7 +226,8 @@ namespace g3
                 }
             }
             int most = walkCrossBefore.Count + walkBadBefore.Count + walkEdgesBefore.Count + uphill - walkBadAfter.Count - walkEdgesAfter.Count;
-            if (most < 0 || walk_crossings(walkCrossAfter, most) == false) {
+            if (most < 0 || walk_crossings(walkCrossAfter, most) == false
+                || (uphill == 0 && walkCrossAfter.Count == most && walk_cost(walkCrossAfter, walkBadAfter) > cost)) {
                 if (known) {
                     foreach (int u in sampleCopies) sampleAt[u] = old;
                 } else {
@@ -240,6 +244,38 @@ namespace g3
             foreach (ContactEdge e in walkEdgesBefore) walkEdges.Remove(e);
             foreach (ContactEdge e in walkEdgesAfter) walkEdges.Add(e);
             return true;
+        }
+
+        // how far a crossing is from none: the smallest distance by which one triangle lies on the wrong side of the plane of the other, over the bound (at most 1).
+        // Only the order of the steps depends on it, never whether a result is clean
+        static double walk_depth(ref Triangle3d A, ref Triangle3d B, double bound)
+        {
+            return Math.Min(1, Math.Min(depth_in(ref A, ref B), depth_in(ref B, ref A)) / bound);
+        }
+
+        static double depth_in(ref Triangle3d A, ref Triangle3d B)
+        {
+            Vector3d n = (A.V1 - A.V0).Cross(A.V2 - A.V0);
+            double len = n.Length;
+            if (!(len > 0))
+                return double.MaxValue;
+            double d0 = n.Dot(B.V0 - A.V0) / len, d1 = n.Dot(B.V1 - A.V0) / len, d2 = n.Dot(B.V2 - A.V0) / len;
+            return Math.Min(Math.Max(0, Math.Max(d0, Math.Max(d1, d2))), Math.Max(0, -Math.Min(d0, Math.Min(d1, d2))));
+        }
+
+        double walk_cost(List<long> cross, List<int> bad)
+        {
+            double sum = 0;
+            foreach (long k in cross) {
+                int a = (int)(k >> 32);
+                Triangle3d A = sample_triangle(Mesh.GetTriangle(a)), B = sample_triangle(Mesh.GetTriangle((int)(k & 0xffffffff)));
+                sum += walk_depth(ref A, ref B, maxLength_of(Mesh.GetTriangle(a).a));
+            }
+            foreach (int t in bad) {
+                Triangle3d T = sample_triangle(Mesh.GetTriangle(t));
+                sum += 1 - Math.Min(1, 0.5 * (T.V1 - T.V0).Cross(T.V2 - T.V0).Length / areaEps_of(Mesh.GetTriangle(t).a));
+            }
+            return sum;
         }
 
         // the state into the mesh, if every check of the joint sample allows it
