@@ -79,6 +79,35 @@ namespace gs
 
         static bool most(List<Vector3d> points, Func<Vector3d, bool> f) { return 2 * points.Count(f) > points.Count; }
 
+        // for each part with a clear direction the others with one whose boxes meet its box (a little larger, the points looked at lie at its surface), in order: a sweep along x, so that
+        // many parts beside each other do not ask all others
+        List<int>[] meeting_boxes(int[] sign)
+        {
+            var result = new List<int>[parts.Count];
+            int[] order = Enumerable.Range(0, parts.Count).Where(i => sign[i] != 0).ToArray();
+            var wide = new AxisAlignedBox3d[parts.Count];
+            foreach (int i in order) {
+                result[i] = new List<int>();
+                wide[i] = boxes[i];
+                wide[i].Expand(1e-3 * boxes[i].DiagonalLength);
+            }
+            order = order.OrderBy(i => wide[i].Min.x).ToArray();
+            var active = new List<int>();
+            foreach (int i in order) {
+                active.RemoveAll(j => wide[j].Max.x < wide[i].Min.x);
+                foreach (int j in active) {
+                    if (wide[i].Intersects(wide[j])) {
+                        result[i].Add(j);
+                        result[j].Add(i);
+                    }
+                }
+                active.Add(i);
+            }
+            foreach (int i in order)
+                result[i].Sort();
+            return result;
+        }
+
         List<int[]> find(bool whole)
         {
             int n = parts.Count;
@@ -128,16 +157,18 @@ namespace gs
                         outer[i] = j;
             }
 
+            List<int>[] meeting = meeting_boxes(sign);
             var turn = new bool[n];
             foreach (int i in order) {          // (a part after the one it lies in)
                 bool alone = outer[i] == i;
                 turn[i] = alone ? whole : turn[outer[i]];
                 if (sign[i] != 0) {
                     // (as given; parts that lie in this one are no surroundings of it)
+                    List<int> near = meeting[i];
                     Func<Vector3d, double> others = p => {
                         double w = rest != null ? rest.FastWindingNumber(p) : 0;
-                        for (int j = 0; j < n; ++j)
-                            if (j != i && sign[j] != 0 && outer[j] != i && boxes[j].Contains(p))
+                        foreach (int j in near)
+                            if (outer[j] != i && boxes[j].Contains(p))
                                 w += trees[j].FastWindingNumber(p);
                         return w;
                     };

@@ -194,6 +194,21 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void EveryThirdOfManyPartsIsTurned()
+        {
+            DMesh3 given = new DMesh3(), meant = new DMesh3();
+            for (int i = 0; i < 512; ++i) {
+                // (each second one with a hollow space, so that parts have surroundings that count)
+                DMesh3 box = Open(Box(new Vector3d(2.1 * (i % 8), 2.1 * (i / 8 % 8), 2.1 * (i / 64)), 1, 2));
+                if (i % 2 == 0)
+                    box = All(box, Rev(Open(Box(new Vector3d(2.1 * (i % 8), 2.1 * (i / 8 % 8), 2.1 * (i / 64)), 0.5, 2))));
+                MeshEditor.Append(meant, box);
+                MeshEditor.Append(given, i % 3 == 0 ? Rev(box) : box);
+            }
+            SameTriangles(meant, WindingContouring.OrientedCopy(given), "many parts");
+        }
+
+        [Fact]
         public void APartStoredTwiceIsReadTheSameWayTwice()
         {
             // in two bodies at the same place (the winding number of the others is 2 there: not clear) both copies follow the whole, which the large part turns
