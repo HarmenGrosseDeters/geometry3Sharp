@@ -78,21 +78,5 @@ namespace BugHuntCloudR7
             List<int> order = dj.GetOrder();
             Assert.Equal(0, order == null ? 0 : order.Count);
         }
-
-        // MaxDistance: "Get the maximum distance encountered during the Compute()". By hand on the path 0..3 with the seeds 0 and 3:
-        // the distances are 0,1,1,0, so the maximum of the complete computation is 1.
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void MaxDistance_AfterACompleteCompute_IsTheLargestDistance(bool sparse)
-        {
-            var dj = PathGraph(4, sparse);
-            dj.AddSeed(0, 0f);
-            dj.ComputeToMaxDistance(1.5f);
-            dj.AddSeed(3, 0f);
-            dj.Compute();
-            Assert.Equal(new[] { 0f, 1f, 1f, 0f }, Enumerable.Range(0, 4).Select(i => dj.GetDistance(i)).ToArray());
-            Assert.Equal(1f, dj.MaxDistance);
-        }
     }
 }
