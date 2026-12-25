@@ -22,11 +22,16 @@ namespace gs
         public double RelativeCellSize = 0.25;
         public double BandTolerance = 0;
         public int MaxBandSplitDepth = 6;
+        /// <summary> how much deeper a triangle that fails at MaxBandSplitDepth is split again: the triangles of large cells are larger than those of MeshOffset, whose depth it is </summary>
+        public int MoreDepthForBigCells = 2;
         public int MaxCoarseLevel = 3;
         public long MaxStoredNodes = 10000000;
         public int MaxCellRefinements = 2;
         public bool RetryAtSuggestedCell = true;
         public bool CheckMissingSurface = true;
+        /// <summary> the check for missing surface proves large pieces at once from the band certificate (MeshOffset.CrossingProof) </summary>
+        public bool UseCrossingProof = true;
+        public bool UsedCrossingProof;
         public bool UseParallel = true;
         public Func<bool> CancelF = () => false;
 
@@ -949,11 +954,26 @@ namespace gs
 
             // Stage 3: Fast Certified Band Proof (O(1) Corollary 1A on slab triangles + band_deviation on remaining)
             int unc;
-            double dev = CertifyAdaptiveBand(mesh, tree, result, triMeta, d, tol, near, out unc);
+            // (a little below the tolerance, so that the crossing proof has room between the two)
+            double band = UseCrossingProof ? near * (1 - 1.0 / 1024) : tol;
+            DMesh3 bad;
+            double dev = CertifyAdaptiveBand(mesh, tree, result, triMeta, d, band, UseCrossingProof ? band : near, out unc, out bad);
             phase("band");
             if (CancelF()) return fail(MeshOffset.Status.Cancelled);
 
             // Stage 4: Mark Collars (including any SlabLeaf whose triangle failed Corollary 1A!) + cover_offset with SkipAABB
+            if (CheckMissingSurface && UseCrossingProof && !(dev >= 0 && !double.IsInfinity(dev) && (bad == null || bad.TriangleCount == unc))) UsedCrossingProof = false;
+            else UsedCrossingProof = CheckMissingSurface && UseCrossingProof;
+            if (UsedCrossingProof) {
+                var badTree = bad == null ? null : new DMeshAABBTree3(bad, true);
+                MeshOffset.Cover cover = MeshOffset.cover_offset(
+                    mesh, tree, result, d, h, near, UseParallel, CancelF,
+                    crossing: (resultTree) => { var c = new MeshOffset.CrossingProof(tree, resultTree, badTree, d, near, band); return c.Usable ? c : null; });
+                if (CancelF()) return fail(MeshOffset.Status.Cancelled);
+                phase("missing");
+                SetCover(cover, result, h, wayBack, tol, sInv);
+                return WayBack(result, dev, unc, wayBack, tol, refPt, sInv, recentred, phase);
+            }
             CollarLeaves = octree.MarkCollars();
             if (CheckMissingSurface) {
                 long certArea = 0, totalArea = octree.ByLevel[0].Count;
@@ -1991,8 +2011,9 @@ namespace gs
 
         double CertifyAdaptiveBand(
             DMesh3 mesh, SlabAABBTree tree, DMesh3 result, List<TriCertMeta> triMeta,
-            double d, double tol, double near, out int uncertified)
+            double d, double tol, double near, out int uncertified, out DMesh3 bad)
         {
+            bad = null;
             int nTris = result.MaxTriangleID;
             double[] slabDevs = new double[nTris];
             bool[] needsFineCert = new bool[nTris];
@@ -2056,9 +2077,19 @@ namespace gs
                 uncertified = 0;
                 return maxSlabDev;
             }
+            var badTids = new List<int>();
             double fineDev = MeshOffset.band_deviation(
                 mesh, tree, unexempt, d, tol, MaxBandSplitDepth, UseParallel,
-                out uncertified, cancelF: CancelF, limitFor: result.TriangleCount);
+                out uncertified, badTids, MoreDepthForBigCells, CancelF, limitFor: result.TriangleCount);
+            if (uncertified > 0) {
+                bad = new DMesh3(MeshComponents.None);
+                if (badTids.Count == uncertified)      // (else: not known which, and bad stays empty)
+                    foreach (int tid in badTids) {
+                        Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                        unexempt.GetTriVertices(tid, ref a, ref b, ref c);
+                        bad.AppendTriangle(bad.AppendVertex(a), bad.AppendVertex(b), bad.AppendVertex(c));
+                    }
+            }
             return Math.Max(maxSlabDev, fineDev);
         }
 
