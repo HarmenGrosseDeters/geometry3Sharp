@@ -421,7 +421,7 @@ float3 PitColor(float3 wp, float3 n, bool fresh, float dz)
     float microSlope = Fbm2(float2((wp.x + wp.y) * 0.065, wp.z * 0.28));
     float slopeWeight = saturate((0.96 - n.z) * 4.0);
     float spoilBlend = saturate((dz - 0.15) / 0.45);
-    bool isGrass = (depth < 25.0 && n.z >= 0.92 && spoilBlend < 0.01);
+    bool isGrass = (depth < 25.0 && n.z >= 0.92 && spoilBlend < 0.01 && !fresh);   // no meadow on dug ground
 
     float3 c;
     if (isGrass) {
@@ -493,9 +493,9 @@ float3 PitColor(float3 wp, float3 n, bool fresh, float dz)
         c = lerp(c * bedding, spoilCol, spoilBlend);
         bedding = 1.0;
     } else if (fresh) {
-        // Freshly excavated face: subtle bucket-wheel cutting grooves while preserving true strata colours
-        float wheelStriation = 0.95 + 0.05 * sin(wp.z * 3.6 + microFlat * 1.8);
-        c = saturate(lerp(c, float3(0.84, 0.70, 0.48), 0.18) * 1.04) * wheelStriation;
+        // Freshly excavated face: a little fresher, true strata colours. No groove lines: on the nearly level cut floor they ran as wavy ripples.
+        c = saturate(lerp(c, float3(0.84, 0.70, 0.48), 0.18) * 1.04) * 0.95;
+        bedding = 1.0;
     }
 
     if (ViewMeta.x >= 1.5 && ViewMeta.x < 2.5) {
@@ -589,7 +589,7 @@ float3 ApplyTerrainTextures(float3 albedo, float3 wp, float3 n, bool fresh, floa
     float depth = TileMeta.w + GeoDip.x * (wp.x - GeoDip.z) + GeoDip.y * (wp.y - GeoDip.w) - 25.0 * faultT - wp.z;
     float dist = length(wp - CamPos.xyz);
     bool spoil = dz > 0.15;
-    bool flatGrass = depth < 25.0 && n.z >= 0.92 && !spoil;
+    bool flatGrass = depth < 25.0 && n.z >= 0.92 && !spoil && !fresh;
     int layer = (spoil || flatGrass) ? 2 : MatLayerForDepth(depth);
 
     float4 photo = SampleOrtho(wp.xy, OrthoMeta, TileMeta.z);
