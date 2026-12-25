@@ -160,6 +160,7 @@ namespace g3cli.Tests
             // the first box keeps the overlap: its wall to the second is x = 2
             JsonArray walls = r["interfaces"].AsArray();
             Assert.Equal(new[] { (1, 0, 20.0), (2, 0, 12.0), (2, 1, 4.0) }, walls.Select(w => (I(w["material_id"]), I(w["other_id"]), Math.Round(D(w["area"]), 12))));
+            Assert.All(walls, w => Assert.True(I(w["triangles"]) >= 2));
         }
 
         [Fact]

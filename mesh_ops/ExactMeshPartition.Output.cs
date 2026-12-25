@@ -109,7 +109,8 @@ namespace g3
             return build_manifold(Complex, matTris);
         }
 
-        // triangles with corners in complex as a mesh of their own, separated where they touch themselves (also for ToleranceBandBoolean)
+        // triangles with corners in complex as a mesh of their own, separated where they touch themselves (also for ToleranceBandBoolean). A closed surface
+        // stays closed; an open one (a wall between two materials) can have a sheet that ends at an edge where others go on
         [MethodImpl(JitHints.Optimize)]
         internal static DMesh3 build_manifold(NTMesh3 complex, List<Index3i> matTris)
         {
@@ -148,6 +149,15 @@ namespace g3
                 } else if (groupList.Count > 2) {
                     var pairs = new List<Index2i>(groupList.Count / 2);
                     pair_nonmanifold_rounded_edge(complex, matTris, groupList, u, v, slotParent, pairs);
+                    // a sheet that ends here is separated like a pair (none in a closed surface)
+                    int pairCount = pairs.Count;
+                    for (int i = 0; 2 * pairCount < groupList.Count && i < groupList.Count; ++i) {
+                        bool paired = false;
+                        for (int pi = 0; pi < pairCount && !paired; ++pi)
+                            paired = pairs[pi].a == groupList[i] || pairs[pi].b == groupList[i];
+                        if (!paired)
+                            pairs.Add(new Index2i(groupList[i], -1));
+                    }
                     if (pairs.Count > 1) {
                         nmEdgeUV.Add(new Index2i(u, v));
                         nmEdgePairs.Add(pairs);
@@ -196,6 +206,7 @@ namespace g3
                         int mVid = result.AppendVertex(mid);
                         for (int side = 0; side < 2; ++side) {
                             int t = side == 0 ? pair.a : pair.b;
+                            if (t < 0) continue;
                             int ku = slot_of(matTris[t], t, nmU) - 3 * t;
                             int kv = slot_of(matTris[t], t, nmV) - 3 * t;
                             int k = ((ku + 1) % 3 == kv) ? ku : kv;

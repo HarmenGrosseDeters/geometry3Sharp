@@ -38,6 +38,15 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Rotate(mesh, Vector3d.Zero, q);
         }
 
+        // the triangle a, b, c (counterclockwise from above), one unit high
+        static DMesh3 Wedge(Vector3d a, Vector3d b, Vector3d c)
+        {
+            var m = new DMesh3();
+            foreach (Vector3d v in new[] { a, b, c, a + Vector3d.AxisZ, b + Vector3d.AxisZ, c + Vector3d.AxisZ }) m.AppendVertex(v);
+            foreach (var (i, j, k) in new[] { (0, 2, 1), (3, 4, 5), (0, 1, 4), (0, 4, 3), (1, 2, 5), (1, 5, 4), (2, 0, 3), (2, 3, 5) }) m.AppendTriangle(i, j, k);
+            return m;
+        }
+
         static ExactMeshPartition Run(DMesh3[] inputs, PartitionMaterialRule rule)
         {
             var p = new ExactMeshPartition(inputs) { Rule = rule };
@@ -160,11 +169,7 @@ namespace geometry3Sharp.Tests
             DMesh3 ones = Box(0, 0, 0, 1, 1, 1), twos = Box(-1, 0, 0, 0, 1, 1);
             MeshEditor.Append(ones, Box(-1, -1, 0, 0, 0, 1));
             MeshEditor.Append(twos, Box(0, -1, 0, 1, 0, 1));
-            var wedge = new DMesh3();
-            foreach (double z in new[] { 0.0, 1.0 }) {
-                wedge.AppendVertex(new Vector3d(0, 0, z)); wedge.AppendVertex(new Vector3d(1, -1, z)); wedge.AppendVertex(new Vector3d(1, 0, z));
-            }
-            foreach (var (a, b, c) in new[] { (0, 2, 1), (3, 4, 5), (0, 1, 4), (0, 4, 3), (1, 2, 5), (1, 5, 4), (2, 0, 3), (2, 3, 5) }) wedge.AppendTriangle(a, b, c);
+            DMesh3 wedge = Wedge(Vector3d.Zero, new Vector3d(1, -1, 0), new Vector3d(1, 0, 0));
             ExactMeshPartition p = Run(new[] { ones, twos, wedge }, PartitionMaterialRule.HighestIndexWins);
             DMesh3 wall = p.ExtractInterface(1, 2);
             Assert.True(wall.CheckValidity(eFailMode: FailMode.ReturnOnly));
@@ -173,6 +178,67 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, MeshConnectedComponents.Separate(wall).Count());
             Assert.Equal(new[] { (1, 0), (2, 0), (2, 1), (3, 0), (3, 1), (3, 2) }, p.Interfaces().Select(w => (w.Material, w.Other)));
             Assert.Equal(Math.Sqrt(2), p.Interfaces().Single(w => w.Material == 3 && w.Other == 2).Area, 12);
+        }
+
+        // every wall of every pair: a valid mesh without bowties that has the area of the wall
+        static void CheckWalls(ExactMeshPartition p)
+        {
+            foreach (MaterialInterface w in p.Interfaces())
+                foreach (var (from, to) in new[] { (w.Material, w.Other), (w.Other, w.Material) }) {
+                    DMesh3 wall = p.ExtractInterface(from, to);
+                    Assert.True(wall.CheckValidity(eFailMode: FailMode.ReturnOnly), $"{from} to {to}");
+                    Assert.All(wall.VertexIndices(), v => Assert.False(wall.IsBowtieVertex(v)));
+                    Assert.True(Math.Abs(Area(wall) - w.Area) <= 1e-12 * w.Area, $"{from} to {to}: {Area(wall)} for {w.Area}");
+                }
+        }
+
+        [Fact]
+        public void ASheetThatEndsWhereTwoOthersGoOn()
+        {
+            // two cubes of material 1 that meet at a corner and one of material 2 beside both, turned. At one edge three sheets of the wall 0|1 meet, two go
+            // on into each other, and the wall runs around both ends of the edge: the third had the same two corners there
+            DMesh3 ones = Box(0, 0, 1, 1, 1, 2), two = Box(0, 1, 1, 1, 2, 2);
+            MeshEditor.Append(ones, Box(1, 1, 1, 2, 2, 2));
+            Turn(ones, 1, 2, 3, 4);
+            Turn(two, 1, 2, 3, 4);
+            CheckWalls(Run(new[] { ones, two }, PartitionMaterialRule.LowestIndexWins));
+        }
+
+        [Fact]
+        public void WallsOfRandomCellsAreValid()
+        {
+            // cubes of a grid with random materials, on the grid and turned: many edges with three and four sheets
+            for (int seed = 0; seed < 20; ++seed) {
+                var random = new Random(seed);
+                var inputs = new[] { new DMesh3(), new DMesh3(), new DMesh3() };
+                for (int i = 0; i < 27; ++i)
+                    if (random.Next(4) > 0) {
+                        int x = i % 3, y = i / 3 % 3, z = i / 9;
+                        MeshEditor.Append(inputs[random.Next(3)], Box(x, y, z, x + 1, y + 1, z + 1));
+                    }
+                if (seed % 2 == 1)
+                    foreach (DMesh3 m in inputs) Turn(m, 1, 2, 3, 1 + seed);
+                CheckWalls(Run(inputs, PartitionMaterialRule.LowestIndexWins));
+            }
+        }
+
+        [Fact]
+        public void WallsOfRandomWedgesAreValid()
+        {
+            // six wedges around an axis in three layers, with random materials: also two sheets of one wall at an edge that run in the same direction
+            var ring = new[] { (2, 0), (1, 2), (-1, 2), (-2, 0), (-1, -2), (1, -2) };
+            for (int seed = 0; seed < 30; ++seed) {
+                var random = new Random(seed);
+                var inputs = new[] { new DMesh3(), new DMesh3(), new DMesh3() };
+                for (int i = 0; i < 18; ++i) {
+                    int material = random.Next(4), z = i / 6;
+                    if (material == 3) continue;
+                    var (x0, y0) = ring[i % 6]; var (x1, y1) = ring[(i + 1) % 6];
+                    MeshEditor.Append(inputs[material], Wedge(new Vector3d(0, 0, z), new Vector3d(x0, y0, z), new Vector3d(x1, y1, z)));
+                }
+                if (inputs.Any(m => m.TriangleCount == 0)) continue;
+                CheckWalls(Run(inputs, PartitionMaterialRule.LowestIndexWins));
+            }
         }
 
         public static IEnumerable<object[]> SimilarityNames() => Similarity.Names();

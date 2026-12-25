@@ -28,7 +28,8 @@ namespace g3
         /// <summary>
         /// The walls between the materials: one entry for each pair with at least one common triangle, sorted by <see cref="MaterialInterface.Material"/>
         /// and <see cref="MaterialInterface.Other"/>; pairs with 0 are the walls to the outside. Two materials that meet only along edges or at corners have
-        /// no common wall and no entry. The areas are those of the rounded <see cref="Complex"/>, summed in floating point. Computed at each call.
+        /// no common wall and no entry. The areas are those of the rounded <see cref="Complex"/>, summed in floating point
+        /// (right for coordinates in the range of <see cref="SafeRounding"/>, 2^-200 to 2^200). Computed at each call.
         /// </summary>
         /// <returns>The walls; empty without a successful <see cref="Compute"/>.</returns>
         public MaterialInterface[] Interfaces()
@@ -70,8 +71,9 @@ namespace g3
 
         /// <summary>
         /// The common wall of two materials as a mesh, with normals from <paramref name="materialId"/> to <paramref name="otherId"/> (either can be 0, the
-        /// outside). The mesh is open where the wall ends at a third material, and its coordinates are those of <see cref="Complex"/> and of
-        /// <see cref="ExtractMaterial"/>. Where the wall touches itself along an edge or at a corner it is separated there, as in <see cref="ExtractMaterial"/>.
+        /// outside). The mesh is open where the wall ends at a third material. Its triangles are those of <see cref="Complex"/>, bit for bit, except where the
+        /// wall touches itself: it is separated there as in <see cref="ExtractMaterial"/>, at an edge if necessary by splitting its triangles at the middle
+        /// of the edge. The mesh can then have more triangles than <see cref="MaterialInterface.TriangleCount"/>.
         /// </summary>
         /// <returns>The wall; empty when there is none or without a successful <see cref="Compute"/>.</returns>
         public DMesh3 ExtractInterface(int materialId, int otherId)
