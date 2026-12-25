@@ -1013,7 +1013,11 @@ namespace g3
         {
             if (mesher == null) return null;
             QualityMesh2 m = mesher.Copy();
-            if (m.MaxArea != null) m.MaxArea = ExactPoint3.ScaleB(m.MaxArea.Value, -2 * e);
+            if (m.MaxArea != null) {
+                // a bound near double.MaxValue ("no bound") overflows on an input smaller than 1; an infinite bound stays and is refused
+                double given = m.MaxArea.Value, scaled = ExactPoint3.ScaleB(given, -2 * e);
+                m.MaxArea = double.IsPositiveInfinity(scaled) && !double.IsPositiveInfinity(given) ? double.MaxValue : scaled;
+            }
             int? places = m.OutputDecimalPlaces;
             if (places >= 0 && places <= 15 && (m.SnapTolerance == 0 || m.SnapTolerance == Math.Pow(10, -places.Value))) {
                 m.SnapTolerance = Math.Pow(10, -places.Value);     // the same grid, as a tolerance that can be scaled

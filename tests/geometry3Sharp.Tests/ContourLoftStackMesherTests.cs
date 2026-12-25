@@ -68,6 +68,24 @@ namespace geometry3Sharp.Tests
             Assert.InRange(cap.Max(t => r.Mesh.GetTriArea(t)), 20, 100 * (1 + 1e-9));
         }
 
+        [Theory]
+        [InlineData(double.MaxValue)]
+        [InlineData(1e308)]
+        public void CapMesher_HugeMaxArea_OnASmallModel_IsNoBound(double bound)
+        {
+            var free = Loft(Block(0.3), new ContourLoftStack { CapEnds = true, CapMesher = new QualityMesh2 { MinAngle = 0 } });
+            var r = Loft(Block(0.3), new ContourLoftStack { CapEnds = true, CapMesher = new QualityMesh2 { MinAngle = 0, MaxArea = bound } });
+            Assert.Equal(free.Mesh.TriangleCount, r.Mesh.TriangleCount);
+        }
+
+        [Fact]
+        public void CapMesher_InfiniteMaxArea_IsStillRefused()
+        {
+            var loft = new ContourLoftStack { CapEnds = true, CapMesher = new QualityMesh2 { MinAngle = 0, MaxArea = double.PositiveInfinity } };
+            var r = loft.Compute(Block(0.3));
+            Assert.Equal(ContourLoftStackStatus.CapFailed, r.Status);
+        }
+
         [Fact]
         public void CapMesher_MaxArea_Invariance()
         {

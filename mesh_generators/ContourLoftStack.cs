@@ -128,7 +128,7 @@ namespace g3
         /// <summary>
         /// Options of the cap meshes (not changed by the loft); null: a constrained Delaunay triangulation without refinement. Lengths and areas
         /// (<see cref="QualityMesh2.MaxArea"/>, the tolerances) are in input units. <see cref="QualityMesh2.SizeFunction"/> gets the two input
-        /// coordinates besides the main axis of the stacking direction (x and y for slices along z) and returns an input length.
+        /// coordinates besides the main axis of the stacking direction (x and y for slices along z, z and x along y) and returns an input length.
         /// </summary>
         public QualityMesh2 CapMesher;
 
