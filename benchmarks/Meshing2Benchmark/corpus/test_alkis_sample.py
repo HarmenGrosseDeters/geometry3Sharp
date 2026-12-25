@@ -1,5 +1,6 @@
 """Offline tests of the ALKIS sample rule (no network, no data): python3 -m unittest discover -s benchmarks/Meshing2Benchmark/corpus -p 'test_*.py'"""
 import contextlib
+import datetime
 import errno
 import hashlib
 import io
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import types
 import unittest
+import urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import alkis_run as runner  # noqa: E402
@@ -267,6 +269,49 @@ class Download(unittest.TestCase):
             self.assertIsInstance(result, OSError)
             self.assertEqual(result.errno, errno.ENOSPC)
             self.assertEqual((calls, pauses, leftover), (1, [], False))
+
+
+class HostDown(unittest.TestCase):
+    def test_outage_or_fault(self):
+        err = lambda code: urllib.error.HTTPError("u", code, "m", None, None)
+        for e in (urllib.error.URLError("timed out"), TimeoutError(), ConnectionResetError(), err(503), err(429)):
+            self.assertTrue(sample.host_down(e), e)
+        for e in (err(404), err(403), PermissionError(), OSError(errno.ENOSPC, "full")):
+            self.assertFalse(sample.host_down(e), e)
+
+    def test_cache_key_returns_75_only_for_an_outage(self):
+        with tempfile.TemporaryDirectory() as d:
+            for error, code in ((urllib.error.URLError("timed out"), 75), (ValueError("bad"), None)):
+                def fail(cache, error=error):
+                    raise error
+                old, argv = sample.at.index, sys.argv
+                sample.at.index, sys.argv = fail, ["x", "--cache-key", "--cache", d]
+                try:
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        if code:
+                            self.assertEqual(code, sample.main())
+                        else:
+                            self.assertRaises(ValueError, sample.main)
+                finally:
+                    sample.at.index, sys.argv = old, argv
+
+    def test_age_of_cached_tiles(self):
+        today = datetime.date(2026, 12, 25)
+        with tempfile.TemporaryDirectory() as d:
+            stamp = os.path.join(d, "date")
+            self.assertRaisesRegex(ValueError, "no cached tiles", sample.offline_age, d, stamp, today)
+            manifest = os.path.join(d, "sample.json")
+            open(manifest, "w").close()
+            prepared = datetime.datetime(2026, 12, 10, 12, tzinfo=datetime.timezone.utc).timestamp()
+            os.utime(manifest, (prepared, prepared))
+            self.assertRaisesRegex(ValueError, "15 days old", sample.offline_age, d, stamp, today)
+            for date, days in (("2026-12-23", 2), ("2026-12-18", 7)):
+                with open(stamp, "w") as f:
+                    f.write(date + "\n")
+                self.assertEqual(days, sample.offline_age(d, stamp, today)[1])
+            with open(stamp, "w") as f:
+                f.write("2026-12-17\n")
+            self.assertRaisesRegex(ValueError, "8 days old", sample.offline_age, d, stamp, today)
 
 
 if __name__ == "__main__":

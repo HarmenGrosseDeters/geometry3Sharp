@@ -485,6 +485,8 @@ against the recorded constrained-mode counts (below).
 
 **Reproducibility.** The host's "akt" data change over time, so a sample or a Herne result is reproducible per archive SHA-256: `alkis_tiles.py` prints it, and `alkis_sample.py` writes the archives (file, size, SHA-256) and the tile list into `sample.json`. `--only` and `--first` select from the full draw and never change it (`test_alkis_sample.py`, offline, in CI).
 
+**The daily run without the host.** The job `alkis` of `nightly.yml` needs the host's listing for its cache key. When the host does not answer (timeout, 5xx, 429), it runs on the newest cached tiles with a warning that gives their date, and fails without a cache or when they are more than 7 days old (`alkis_sample.py`, `offline_age`). A 4xx answer or any other fault fails at once. The date is that of the last run that reached the host, else the day the tiles were prepared.
+
 **Herne, fetched and prepared by `alkis_tiles.py --herne` (archive sha256 `1d92eb85...39232`, 2026-11-12, master `2b26172`).** All 12 runs of
 `herne_ratchet.py` are VALID, RefinementPinch 0, exit 0. Input sizes: 371800 474 points / 513 segments, 373600 1 713 / 1 925, 381000 323 / 333.
 

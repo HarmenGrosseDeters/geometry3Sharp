@@ -214,25 +214,63 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Tests of the sample scripts (no network)
+        run: python3 -m unittest discover -s benchmarks/Meshing2Benchmark/corpus -p 'test_*.py'
+      # exit code 75: the data host does not answer. The run then goes on with the newest cached tiles, with a warning, and fails
+      # without a cache or after 7 days (alkis_sample.py, offline_age). Any other failure stops the job here.
       - name: Cache key (preparation version and the host's listing)
         id: key
         run: |
           mkdir -p "$ALKIS_DIR/zips"
-          echo "key=$(python3 benchmarks/Meshing2Benchmark/corpus/alkis_sample.py --cache-key --first 1 --cache "$ALKIS_DIR/zips")" >> "$GITHUB_OUTPUT"
+          rc=0
+          key=$(python3 benchmarks/Meshing2Benchmark/corpus/alkis_sample.py --cache-key --first 1 --cache "$ALKIS_DIR/zips") || rc=$?
+          if [ "$rc" = 75 ]; then
+            echo "offline=true" >> "$GITHUB_OUTPUT"
+            echo "key=alkis-sample-offline" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" = 0 ]; then
+            echo "key=$key" >> "$GITHUB_OUTPUT"
+          else
+            exit "$rc"
+          fi
+          echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         id: cache
         with:
           path: ${{ env.ALKIS_DIR }}/sample
           key: ${{ steps.key.outputs.key }}
+          restore-keys: ${{ steps.key.outputs.offline == 'true' && 'alkis-sample-' || '' }}
+      # the day the host last answered: how old the cached tiles are when it does not
+      - name: Restore the day the host last answered
+        if: steps.key.outputs.offline == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.ALKIS_DIR }}/seen
+          key: alkis-seen-${{ steps.key.outputs.today }}
+          restore-keys: alkis-seen-
+      - name: Cached tiles instead of the host (warning)
+        if: steps.key.outputs.offline == 'true'
+        run: |
+          set -o pipefail
+          python3 benchmarks/Meshing2Benchmark/corpus/alkis_sample.py --offline "$ALKIS_DIR/seen/date" --out "$ALKIS_DIR/sample" --cache "$ALKIS_DIR/zips" | tee offline.txt
+          sed 's/^::warning title=\([^:]*\)::/**\1:** /' offline.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Fetch and prepare the tiles (cache miss)
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.key.outputs.offline != 'true' && steps.cache.outputs.cache-hit != 'true'
         run: python3 benchmarks/Meshing2Benchmark/corpus/alkis_sample.py --draw --first 1 --cache "$ALKIS_DIR/zips" --out "$ALKIS_DIR/sample"
       # saved right after the preparation, not at the end of the job: a night with a finding (the job fails) still fills the cache
       - uses: actions/cache/save@v4
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.key.outputs.offline != 'true' && steps.cache.outputs.cache-hit != 'true'
         with:
           path: ${{ env.ALKIS_DIR }}/sample
           key: ${{ steps.key.outputs.key }}
+      - name: Note that the host answered today
+        if: steps.key.outputs.offline != 'true'
+        run: mkdir -p "$ALKIS_DIR/seen" && echo "${{ steps.key.outputs.today }}" > "$ALKIS_DIR/seen/date"
+      - uses: actions/cache/save@v4
+        if: steps.key.outputs.offline != 'true'
+        continue-on-error: true     # (a second run of one day: the key exists)
+        with:
+          path: ${{ env.ALKIS_DIR }}/seen
+          key: alkis-seen-${{ steps.key.outputs.today }}
       - name: Build the benchmark
         run: dotnet build benchmarks/Meshing2Benchmark -c Release -f net10.0
       - name: Mesh and judge

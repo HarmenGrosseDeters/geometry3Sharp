@@ -19,10 +19,12 @@ The rule (fixed here, before any mesher run; change it only with a new SEED or a
             district, tile, nb, np, use, big, counts, input checksums). Nothing of it is committed.
 """
 import argparse
+import datetime
 import hashlib
 import json
 import os
 import sys
+import urllib.error
 
 import alkis_tiles as at
 
@@ -225,6 +227,36 @@ def draw(args):
         print(f"  archive {d} {a['file']} {a['bytes']} bytes sha256 {a['sha256']}")
 
 
+HOST_DOWN = 75           # exit code of --cache-key: the host does not answer (EX_TEMPFAIL)
+MAX_OFFLINE_DAYS = 7     # how long a CI run may go on with cached tiles
+
+
+def host_down(error):
+    """True for an error that says nothing about our request: no answer, a timeout, a 5xx, 429. A 4xx (the address changed)
+    is a fault and not an outage."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500 or error.code == 429
+    return isinstance(error, (urllib.error.URLError, ConnectionError, TimeoutError))
+
+
+def offline_age(sample, stamp, today):
+    """(date, days) of the cached tiles of a run without the host: the day the host last answered (`stamp`, written by the
+    runs that reached it), else the day the tiles were prepared (the time of sample.json, which the cache keeps); that is never
+    later, so the age is never too small. ValueError without tiles or when they are older than MAX_OFFLINE_DAYS."""
+    manifest = os.path.join(sample, "sample.json")
+    if not os.path.isfile(manifest):
+        raise ValueError("the host does not answer and there are no cached tiles")
+    if os.path.isfile(stamp):
+        with open(stamp, encoding="utf-8") as f:
+            date = datetime.date.fromisoformat(f.read().strip())
+    else:
+        date = datetime.datetime.fromtimestamp(os.path.getmtime(manifest), datetime.timezone.utc).date()
+    days = (today - date).days
+    if days > MAX_OFFLINE_DAYS:
+        raise ValueError(f"the host does not answer and the cached tiles are from {date}, {days} days old (limit {MAX_OFFLINE_DAYS})")
+    return date, days
+
+
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -233,6 +265,7 @@ def main():
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--draw", action="store_true")
     ap.add_argument("--cache-key", action="store_true", help="print the key under which a CI cache of --out can be stored")
+    ap.add_argument("--offline", metavar="STAMP", help="without the host: check the cached tiles of --out and warn (GitHub annotation)")
     ap.add_argument("--only", nargs="*", help="strata to draw")
     ap.add_argument("--first", type=int, default=0, help="only the first N tiles of every stratum (a measurement subset of the same draw)")
     ap.add_argument("--steiner-limit", type=int, default=200000)
@@ -242,8 +275,22 @@ def main():
     if args.plan:
         plan(args)
     elif args.cache_key:
-        at.index(args.cache)
+        try:
+            at.index(args.cache)
+        except OSError as e:
+            if not host_down(e):
+                raise
+            print(f"the ALKIS host does not answer: {e}", file=sys.stderr)
+            return HOST_DOWN
         print(cache_key(args))
+    elif args.offline:
+        try:
+            date, days = offline_age(args.out, args.offline, datetime.datetime.now(datetime.timezone.utc).date())
+        except ValueError as e:
+            print(f"::error title=ALKIS host down::{e}")
+            return 1
+        print(f"::warning title=ALKIS host down::this run used cached tiles from {date} ({days} days old); "
+              "the download and the preparation were not run")
     elif args.draw:
         draw(args)
     else:
