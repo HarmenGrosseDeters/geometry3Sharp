@@ -231,9 +231,9 @@ fTetWild is run as a black box only (`.github/workflows/tet-compare.yml` and, as
 
 | Tet mesh files (`TetMeshWriter`, stage P2; `TetMeshReader` clean-room ASCII readers) | Source |
 |---|---|
-| Medit `.mesh` ASCII (version 2: Vertices, Triangles, Tetrahedra with references, 1-based, End) | the Medit / libMeshb file format documentation (format only; the libMeshb code was not read) |
-| Gmsh MSH 4.1 ASCII (Entities, Nodes and Elements blocks per entity, physical tags) and MSH 2.2 ASCII (Nodes, Elements with tags, element types 2 and 4) | the Gmsh reference manual, chapter "Gmsh file formats" (format only; Gmsh, meshio and TetGen code was not read) |
-| VTK legacy ASCII, `DATASET UNSTRUCTURED_GRID` (1.0–4.2 and 5.1 `OFFSETS`/`CONNECTIVITY`), cell types 10 (tetrahedron) and 5 (triangle), `CELL_DATA` `SCALARS` (`ref`, `CellEntityIds`, `gmsh:physical`) and `FIELD` arrays | Kitware, *VTK File Formats* (legacy format description only; VTK, ParaView and meshio code was not read) |
+| Medit `.mesh` ASCII (version 2: Vertices, Triangles, Tetrahedra with references, 1-based, End) | the Medit / libMeshb file format documentation (format only; the libMeshb code was not read); P. J. Frey, *MEDIT: an interactive mesh visualization software*, INRIA RT-0253, 2001, section 7.2.1 (separators, comments, keywords) |
+| Gmsh MSH 4.1 ASCII (Entities, PartitionedEntities, Nodes and Elements blocks per entity, physical tags) and MSH 2.2 ASCII (Nodes, Elements with tags, element types 2 and 4) | the Gmsh reference manual, chapter "Gmsh file formats" (format only; Gmsh and TetGen code was not read; the field order of PartitionedEntities checked against the public data structure documentation of LehrFEM++, MIT) |
+| VTK legacy ASCII, `DATASET UNSTRUCTURED_GRID` (1.0–4.2 and 5.1 `OFFSETS`/`CONNECTIVITY`), cell types 10 (tetrahedron) and 5 (triangle), `CELL_DATA` `SCALARS` (`ref`, `CellEntityIds`, `gmsh:physical`) and `FIELD` arrays | Kitware, *VTK File Formats* (legacy format description); to see which sections real files hold, the bug hunt of issue #3898 looked at the legacy writers of VTK (`vtkDataWriter`, BSD-3-Clause) and meshio (`_vtk_42.py`, MIT); no code was taken |
 | Marker and region semantics (the nearest input triangle by `MeshBatchQueries.NearestPointBatch`; regions as connected components by shared facets, union-find) | the library's own; union-find: R. E. Tarjan, *Efficiency of a good but not linear set union algorithm*, J. ACM 22(2), 1975 |
 
 
