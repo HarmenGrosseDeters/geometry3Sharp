@@ -54,6 +54,18 @@ namespace geometry3Sharp.Tests
             Assert.False(envelope.Contains(new Vector3d(0.5, 0.0101, 0.01)));
         }
 
+        // 0.9e-12 off the line, but most of the smallest epsilon that is accepted here: taken for a segment, the slab could not hold it
+        [Fact]
+        public void ATinyHeight_AtTheSmallestEpsilon_IsNotTakenForASegment()
+        {
+            var a = new Vector3d(0, 0, 0);
+            var b = new Vector3d(1, 0, 0);
+            var c = new Vector3d(0.9, 0, 0.9e-12);
+            MeshEnvelope envelope = Envelope(a, b, c, 1.4e-12);
+            Assert.Equal(EnvelopeStatus.Ready, envelope.Status);
+            Assert.True(envelope.ContainsTriangle(a, b, c));
+        }
+
         // the middle of an edge between points with one decimal; all were refused (a random search finds one in 15,000 to 35,000)
         [Theory]
         [InlineData(0, 1, 0.5, 0.3, 0.8, 0.1)]
