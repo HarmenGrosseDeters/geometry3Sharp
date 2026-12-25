@@ -1,4 +1,4 @@
-// The "verify" part of `search --verify` (note docs/internal/research/ROUNDING_DEGENERATE_LEFT_2026-11.md, section 9): is a result of the
+// The "verify" part of `search --verify` (note docs/research/ROUNDING_DEGENERATE_LEFT_2026-11.md, section 9): is a result of the
 // pipeline's default Grid retry the right solid? The volumes of the exact result, the non-strict result, the exact result of the snapped
 // inputs and the retry's result are compared with an estimate that does not use the boolean: the winding numbers of the INPUTS along
 // vertical lines (columns), integrated over jittered samples of the base square, the expectation of the operation checked per column.

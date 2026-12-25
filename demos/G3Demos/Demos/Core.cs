@@ -380,7 +380,7 @@ namespace G3Demos.Demos
         /// <summary>
         /// a point of the unit circle for u in [0, 1), from the rational parametrization ((1 - t^2), 2t) / (1 + t^2) per quarter
         /// (t in [0, 1)) and exact quarter turns: only + - * /, so the bits are the same on every platform. Math.Sin / Math.Cos
-        /// are not (they differ between native .NET and the browser, docs/internal/research/DOGFOODING_DEMOS_2026-11.md finding 16).
+        /// are not (they differ between native .NET and the browser, docs/research/DOGFOODING_DEMOS_2026-11.md finding 16).
         /// Not uniform in angle (d angle / dt = 2 / (1 + t^2): 2:1 between the start and the end of each quarter), which does not matter here
         /// </summary>
         public static Vector2d Circle(double u)

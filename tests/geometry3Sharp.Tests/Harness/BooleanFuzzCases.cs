@@ -144,7 +144,7 @@ namespace geometry3Sharp.Tests
     }
 
     /// <summary>
-    /// The generators of the Boolean fuzzer (docs/internal/research/EXACT_BOOLEAN_FUZZ_2026-11.md): small solids biased to the cases
+    /// The generators of the Boolean fuzzer (docs/research/EXACT_BOOLEAN_FUZZ_2026-11.md): small solids biased to the cases
     /// where the exact Boolean has to decide ties, each from a family name and a seed. The same seed gives the same case on
     /// every platform (System.Random with a seed, and arithmetic that is exact or correctly rounded; the rotations use
     /// Math.Sin / Math.Cos and the slabs Math.Pow(2, -k), whose last bit may differ between runtimes: the checks do not depend

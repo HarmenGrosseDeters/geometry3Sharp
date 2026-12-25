@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// SpectralConformalParameterization (Mullen et al. 2008): the pin-free opt-in next to LSCM for disc charts
-    /// (docs/internal/research/GEOGRAM_MEASUREMENTS_2026-11.md, item 1).
+    /// (docs/research/GEOGRAM_MEASUREMENTS_2026-11.md, item 1).
     /// </summary>
     public class SpectralConformalParameterizationTests
     {

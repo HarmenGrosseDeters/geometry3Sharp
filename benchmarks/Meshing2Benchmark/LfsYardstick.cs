@@ -6,7 +6,7 @@ using System.Linq;
 namespace Meshing2Acceptance
 {
     /// <summary>
-    /// The size-optimality yardstick of the 2D grading gap (docs/internal/research/GEOGRAM_MEASUREMENTS_2026-11.md, item 2): the integral
+    /// The size-optimality yardstick of the 2D grading gap (docs/research/GEOGRAM_MEASUREMENTS_2026-11.md, item 2): the integral
     /// I = ∫ 1/lfs(p)^2 dA over the domain, lfs the local feature size of the PSLG (Ruppert 1995: the radius of the smallest disc
     /// centred at p that meets two features, vertices or segments, that do not share a point). Ruppert's and Mitchell's results bound
     /// the triangle count of any mesh with a minimum angle alpha from below by c(alpha) * I and Ruppert's refinement from above by

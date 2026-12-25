@@ -1,6 +1,6 @@
 # SolidBooleanBatchUnion
 
-Committed benchmark for `SolidBooleanPipeline.BatchUnion` (`Off` vs. `Auto` vs. `ForceBatched`), replacing the scratch `Spike 4A-2-0` probe from [the scaling plan](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/internal/archive/plans/boolean-scaling-hygiene-and-batch-union.md).
+Committed benchmark for `SolidBooleanPipeline.BatchUnion` (`Off` vs. `Auto` vs. `ForceBatched`), replacing the scratch `Spike 4A-2-0` probe from [the scaling plan](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/archive/plans/boolean-scaling-hygiene-and-batch-union.md).
 
 All 24 cases across 8 families are generated procedurally (no committed mesh files):
 

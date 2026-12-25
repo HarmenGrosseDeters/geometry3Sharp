@@ -1,5 +1,5 @@
 // The certifying checker (tests/.../Harness/BooleanCertificate.cs) on real meshes: self-unions of closed Thingi10K models and
-// the pairs of the thingi-pairs and thingi-contact classes (docs/internal/research/CERTIFICATE_HARDENING_2026-11.md). One case per
+// the pairs of the thingi-pairs and thingi-contact classes (docs/research/CERTIFICATE_HARDENING_2026-11.md). One case per
 // process (the driver data/certify_thingi.py runs each with a timeout); for each operation ExactMeshBoolean with the
 // certificate recorded, then BooleanCertificate.Check (CertifyRow: the reusable entry point, two meshes and an operation in, one
 // verdict row out). The output is one JSON row per operation on stdout: ids, sizes, status, verdict, the failing clause and its

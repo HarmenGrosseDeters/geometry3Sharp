@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tables of the varifold study (docs/internal/research/VARIFOLD_WRAP_QUALITY_2026-11.md) from the rows of
+"""Tables of the varifold study (docs/research/VARIFOLD_WRAP_QUALITY_2026-11.md) from the rows of
 `SharpFeatureProbe varifold`.
 
     python3 benchmarks/SharpFeatureProbe/varifold_tables.py rows.jsonl [more.jsonl ...]

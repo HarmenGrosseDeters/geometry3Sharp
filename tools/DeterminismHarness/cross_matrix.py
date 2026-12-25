@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-"""The cross-runtime matrix of docs/internal/research/DETERMINISM_CROSS_RUNTIME_2026-11.md from the traces of a determinism
+"""The cross-runtime matrix of docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md from the traces of a determinism
 workflow run: for every group of cases and every pair of configurations, how many cases have the same hash, and the
 names of those that do not (`--skip-configs a,b` as the last argument pair leaves the gate pairs of configurations named a..., b...
 out: legs the workflow does not run by design). With --require, the exit status is 1 when a case of a named group differs, is missing or failed in any pair

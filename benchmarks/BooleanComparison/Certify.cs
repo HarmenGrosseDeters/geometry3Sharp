@@ -1,4 +1,4 @@
-// Research spike (docs/internal/research/BOOLEAN_CERTIFIED_MODE_2026-11.md): what a certifying checker of ExactMeshBoolean costs
+// Research spike (docs/research/BOOLEAN_CERTIFIED_MODE_2026-11.md): what a certifying checker of ExactMeshBoolean costs
 // per run. A prototype of stage 3 (C2a: an independent exact recheck that the arrangement's pieces are embedded), timed
 // against the boolean and against the stages 1-2 checker (tests/.../Harness/BooleanCertificate.cs, linked into this
 // project), on the procedural inputs of benchmarks/SolidBooleanBenchmark and a size series.
@@ -644,7 +644,7 @@ static class Certify
 
     // ------------------------------------------------------------------ components the rounding removes
 
-    // Two cases of the SolidBooleanPipeline audit (docs/internal/research/SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md, F1): the boolean
+    // Two cases of the SolidBooleanPipeline audit (docs/research/SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md, F1): the boolean
     // succeeds while SafeRounding's removal of tiny and thin components drops a solid of the exact result. What the
     // stages 1-2 checker says: as built (the removed components exempt from the coverage, counted in ExemptComponents),
     // and strict (no exemption: every component of the exact result must be covered by the result).
@@ -700,7 +700,7 @@ static class Certify
                 return CertifySize.RunFile(chosen, reps);
             }
             case "size": {
-                // (docs/internal/research/CERTIFYING_BOOLEANS_2026-11.md: certificate size and checker time; CertifySize.cs)
+                // (docs/research/CERTIFYING_BOOLEANS_2026-11.md: certificate size and checker time; CertifySize.cs)
                 int seeds = args.Length > 2 ? int.Parse(args[2], CultureInfo.InvariantCulture) : 4;
                 var all = Cases().Concat(ScaleCases().Where(c => c.Name.EndsWith("n=64") || c.Name.EndsWith("nu=128") || c.Name.EndsWith("n=16")))
                     .Select(c => (c.Name, c.Inputs, c.Op)).ToList();

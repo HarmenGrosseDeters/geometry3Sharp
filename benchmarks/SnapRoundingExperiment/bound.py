@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The upper-bound measurement of docs/internal/research/SNAP_ROUNDING_3D_GUARANTEE_2026-11.md (GuaranteeBound.cs).
+"""The upper-bound measurement of docs/research/SNAP_ROUNDING_3D_GUARANTEE_2026-11.md (GuaranteeBound.cs).
 
   python3 bound.py run <out.jsonl> <set>... [-j 4] [--timeout 600]   one `bound <case>` per process, resumable
   python3 bound.py tables <out.jsonl>...                             the tables of the note

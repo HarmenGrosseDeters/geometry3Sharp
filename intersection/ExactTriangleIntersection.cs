@@ -420,7 +420,7 @@ namespace g3
         /// IntersectsBeyondShared for two non-degenerate triangles whose corners are known to lie in one plane (the caller has the Orient3d of the far corners, all 0): the same result for such triangles (not for degenerate ones, which IntersectsBeyondShared decides by their segments), without
         /// the Orient3d calls that are then 0 (the coplanar branches of IntersectsBeyondShared and of
         /// SegmentIntersectsTriangle, in the same order, with the same projections). ExactMeshArrangement's pair
-        /// search calls it for coplanar neighbours (docs/internal/design/CHEAPER_CONSTRUCTIONS.md, section 4.1).
+        /// search calls it for coplanar neighbours (docs/design/CHEAPER_CONSTRUCTIONS.md, section 4.1).
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
         internal static bool IntersectsBeyondSharedCoplanar(Index3i ia, ref Triangle3d A, Index3i ib, ref Triangle3d B)

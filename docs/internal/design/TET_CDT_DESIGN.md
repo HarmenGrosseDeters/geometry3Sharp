@@ -1,7 +1,7 @@
 # Tet P4(c): an input-conforming constrained Delaunay tetrahedralization (design study, 2026-12-13)
 
 **Status:** design study for the owner and an independent cross-check; no library code, no runs. Research track 1, redirected by the owner on
-2026-12-13 ("the tet function is used, so continue"). It is the stage 0 study that [plans/tet-p4c-input-conforming-cdt.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/plans/tet-p4c-input-conforming-cdt.md)
+2026-12-13 ("the tet function is used, so continue"). It is the stage 0 study that [plans/tet-p4c-input-conforming-cdt.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/tet-p4c-input-conforming-cdt.md)
 option B asked for; P4(c) itself stays parked until the owner's go on the pre-registered spike (section 9). Pre-registration:
 issue [#2736](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2736) (supersedes the interior-probe pre-registration of #2734).
 
@@ -37,7 +37,7 @@ issue [#2736](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2736) 
   cross-check, section 7).
 - **Read earlier in this repo (not re-read in full):** the 2026-11 dihedral-floor spike and the 2026-12-12 exact-quality note under `docs/internal/research/`,
   [TET_MESHING.md](../../algorithms/TET_MESHING.md) sections 12, 16, 17.1, 17.21, [INDIRECT_PREDICATES.md](INDIRECT_PREDICATES.md) sections 1 to 4,
-  [SAFE_ROUNDING_THINGI10K.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/perf/SAFE_ROUNDING_THINGI10K.md).
+  [SAFE_ROUNDING_THINGI10K.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/SAFE_ROUNDING_THINGI10K.md).
 - **Never opened:** the reference code of the paper (licence not checked, listed GPL / LGPL in the plan), TetGen (AGPL), CGAL (GPL).
 - **Review:** a blind independent cross-check of the first version (#2736, comment of 2026-12-13) returned CHANGES; this version applies its findings.
 
@@ -101,7 +101,7 @@ Parallelism: the paper's pipeline is serial. Exact-code rules (CLAUDE.md): no FM
   keeps the result a rounded copy of the input's own arrangement. The solidify and alpha-wrap fallbacks produce the very surface P4(c) is meant to
   replace and are not accepted; a model that needs them is counted as "not repairable exactly". Per model the route and the distance from the
   repaired surface to the input are recorded. `SafeRounding` drifts by up to 1.0e-5 of the diagonal (its `RoundingMaxDisplacement`), and the
-  repaired solid is clean for 4439 of 4476 only counting every route; the exact-resolve route with SafeRounding is taken for 2520 models (205 go to solidify; `docs/internal/perf/SAFE_ROUNDING_THINGI10K.md`, self-intersecting models only), and 2520 is the figure that counts here. The census does not run this repair: it is a step 1 measurement. "Exact" then
+  repaired solid is clean for 4439 of 4476 only counting every route; the exact-resolve route with SafeRounding is taken for 2520 models (205 go to solidify; `docs/perf/SAFE_ROUNDING_THINGI10K.md`, self-intersecting models only), and 2520 is the figure that counts here. The census does not run this repair: it is a step 1 measurement. "Exact" then
   means exact with respect to the repaired input; the claim is stated that way everywhere, in the issue too.
 - **Open or non-closed input** has no inside; refuse with a status (`InputNotClean`), as `MeshTetrahedralization` already refuses cavities
   (`CavityInput`). An odd number of facets at a segment needs the winding rule and is refused in step 1.

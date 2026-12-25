@@ -1,5 +1,5 @@
 // Candidate code shared by the `cull` prototype and the A/B inside the rounding: the split-clipped sub-boxes of a
-// triangle and, at the end, the separating-axis prefilter with its axes kept flat. The sub-boxes are the candidate of docs/internal/research/ROUNDING_COST_2026-11.md, section 5, for the
+// triangle and, at the end, the separating-axis prefilter with its axes kept flat. The sub-boxes are the candidate of docs/research/ROUNDING_COST_2026-11.md, section 5, for the
 // box-neighbour enumeration of SafeRounding's first search. Not library code. The part between the BEGIN and END marks
 // is also pasted into the throw-away worktree by trace/instrument_phases.py (the A/B inside the rounding), so it uses
 // nothing outside the library.
@@ -134,7 +134,7 @@ static class RoundingSplit
             return count;
         }
 
-        // The separating-axis prefilter of docs/internal/design/SNAP_ROUNDING_3D.md section 5.3 (lemma: tools/Z3Pilot/separating_axis.py),
+        // The separating-axis prefilter of docs/design/SNAP_ROUNDING_3D.md section 5.3 (lemma: tools/Z3Pilot/separating_axis.py),
         // with the axes of a triangle computed once and kept flat: the triangle's normal and the three in-plane normals of
         // its edges into axis (12 doubles from oa), its interval on each, widened by the margin, into range (8 doubles from or)
         const double AxisGamma = 8 * 1.1102230246251565e-16;

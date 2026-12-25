@@ -172,7 +172,7 @@ by up to 1.6x between runs, the uniform times with them). The diagnosis is from 
 **The bound** (documented, not changed): the adaptive remesh costs about 10-18 us per triangle and pass (4 cores). On
 inputs whose longest edges are much longer than the field's lengths, the passes peak at many times the result's count:
 10-11x on the two Thingi10K cases, up to 290x on the procedural sliver cylinders. Remedies are compared in
-[REMESH_SLIVER_OVERSHOOT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/REMESH_SLIVER_OVERSHOOT.md):
+[REMESH_SLIVER_OVERSHOOT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESH_SLIVER_OVERSHOOT.md):
 - **3 uniform passes before the field (R1):** fast on the sliver cylinders (10.1 -> 0.8 s), but it loses thin features
   (the thin ellipsoid at 114 eps instead of 1.7, the tubes not clean), so it is not a recommendation.
 - **3 passes without splits first (R2):** as fast there, with the base fidelity on the thin shapes. It is the candidate,

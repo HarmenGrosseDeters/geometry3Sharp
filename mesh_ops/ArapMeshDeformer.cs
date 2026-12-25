@@ -46,7 +46,7 @@ namespace g3
             /// (<see cref="gs.MeshRepairMetrics.HasSelfIntersections(DMesh3)"/>, exact) and the verdict is reported in <see cref="ResultInfo.SelfIntersections"/>.
             /// Default false: nothing is checked and the result is bit for bit that without this option. ARAP minimizes a smooth energy and has
             /// no contact term, so on real meshes a deformation of a few edge lengths often crosses the surface through itself
-            /// (docs/internal/research/ARAP_CLEARANCE_GUARD_SPIKE_2026-12.md: 56 % of the motions of a Thingi10K sample, also when the solve converged).
+            /// (docs/research/ARAP_CLEARANCE_GUARD_SPIKE_2026-12.md: 56 % of the motions of a Thingi10K sample, also when the solve converged).
             /// The check costs a median 2 % of a solve.
             /// </summary>
             public bool CheckSelfIntersections = false;

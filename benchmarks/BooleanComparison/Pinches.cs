@@ -7,7 +7,7 @@ using gs;
 namespace BoolCmp
 {
     /// <summary>
-    /// The eval's mesh of a result where the solid touches itself (docs/internal/research/BOOLEAN_TRIAGE_2026-11.md, RC2): the result,
+    /// The eval's mesh of a result where the solid touches itself (docs/research/BOOLEAN_TRIAGE_2026-11.md, RC2): the result,
     /// welded by exact position (so that all methods are measured the same way), is split at its pinches the way a
     /// manifold-with-duplicated-vertices output represents them. At a welded edge with 2k > 2 triangles that run it k times
     /// in each direction, the triangles are paired by their angle around the edge: each triangle that runs the edge forward

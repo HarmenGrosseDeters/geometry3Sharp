@@ -13,7 +13,7 @@ The LP question of section 6.4 was answered by that experiment: a floating-point
 the exact check.
 
 Update 2026-11-12 (second): section 9, a position search after the passes for what they leave (idea 3 of
-docs/internal/design/SNAP_ROUNDING_3D.md, owner decisions of 2026-11-12), is built.
+docs/design/SNAP_ROUNDING_3D.md, owner decisions of 2026-11-12), is built.
 
 `ExactMeshBoolean` computes its result exactly and rounds the new vertices to double. `SafeRounding`
 (`MeshRoundingRepair`, on by default) then repairs what the rounding leaves: self-intersections and degenerate
@@ -32,7 +32,7 @@ The owner decided:
   well-shaped neighbours (flips, contractions, moves), stays within a **proven bound** of the rounded result.
   `MeshRobustRepair` can run a second repair with a fresh budget: there the total is at most 2 `maxLength`.
 
-**Which tiny or thin components go (#1216, owner 2026-11-22; [study](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ROUNDING_THIN_SOLIDS_2026-11.md)).**
+**Which tiny or thin components go (#1216, owner 2026-11-22; [study](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_THIN_SOLIDS_2026-11.md)).**
 Until then every closed component that was tiny or thinner than `maxLength` and had an edit anywhere was removed, so a
 real sheet went for two contractions of 7.6e-11 and the thinnest sheet kept moved by seven orders of magnitude with the
 frame. Now such a component goes only if
@@ -480,7 +480,7 @@ a vertex of valence 3 instead of the weld.
   Thingi10K self-unions 336 of 799, six rotated Thingi10K booleans 0 of 18 at 5M to 80M), and less time where the
   budget is reached (families 241 to 145 s, self-unions 1925 to 1774 s, rounding of the rotated cases 193 to 96 s). The
   hash gate (`profile --repeat 1 --safe-rounding`, 263 runs) reaches it nowhere and stays identical.
-- **The budget grows with the defects** (RC4a of [docs/internal/research/BOOLEAN_TRIAGE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/BOOLEAN_TRIAGE_2026-11.md), owner 2026-11-17;
+- **The budget grows with the defects** (RC4a of [docs/research/BOOLEAN_TRIAGE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/BOOLEAN_TRIAGE_2026-11.md), owner 2026-11-17;
   `PairTestsDefectScale`, `PairTestsMaxGrowth`; `RoundingPairTestsDefectScale`, `RoundingPairTestsMaxGrowth`): the
   effective budget is `MaxPairTests` times min(max(1, D / 20000), 4), D the initial defects (intersecting pairs,
   degenerate triangles, contacts the rounding made), so min(max(5M, 250 D), 20M) with the defaults (the scale was 50000 until #2763, owner 2026-12-16). Both are settable on every caller:
@@ -495,7 +495,7 @@ a vertex of valence 3 instead of the weld.
   tests and 60 s, the law gives them 11.1M to 17.1M (at most about 17 s, as at a fixed 20M). The ceiling of 20M binds
   only where 100 D is above it, of the measured cases only the union of 1368057 below (22.5M without it); it bounds the
   time of inputs with still more defects, where more pair tests buy little. On the 11 rotated Thingi10K cases of
-  [SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/SNAP_ROUNDING_3D.md) section 4 (33 operations, 12 of them at the limit), 31 results are bit-identical; the unions of
+  [SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/SNAP_ROUNDING_3D.md) section 4 (33 operations, 12 of them at the limit), 31 results are bit-identical; the unions of
   42327 and 1368057 get 13.3M and 20M, end with 4.4 and 1.5 % fewer defects (still not clean), and their rounding takes
   1.0 and 2.4 s more (1368057 without the ceiling: 22.5M, 1.9 % fewer, 2.6 s more).
 - **What the budget counts** (#2380 (b2), owner 2026-12-07): the exact triangle pair tests the evaluations make
@@ -547,7 +547,7 @@ a vertex of valence 3 instead of the weld.
     its own query, so the effort is unchanged. It lists the star triangles that the star filter may not take (wide
     ranges, a shared second corner, ranges in a window around the triangle's own). The same tests are made, in the same
     order: the run is identical, counts included, and 42 % faster at 7680 slices. A triangle at two hubs queries alone.
-  - *The tie exit with the old partners first* (H1 + 4a of [docs/internal/research/ROUNDING_BUDGET_LEVERS_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ROUNDING_BUDGET_LEVERS_2026-12.md), owner 2026-12-08,
+  - *The tie exit with the old partners first* (H1 + 4a of [docs/research/ROUNDING_BUDGET_LEVERS_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_BUDGET_LEVERS_2026-12.md), owner 2026-12-08,
     #1047). An edit with as many degenerate triangles as before, that removes no contact and is no neutral contraction, is
     accepted only with fewer intersections: a tie (newI == oldI) is rejected. The count of its added triangles therefore stops
     at oldI − 1 (the tie exit). Before the box neighbours, the added triangles are tested against the removed triangles' old
@@ -1321,7 +1321,7 @@ certificate and the harness, and the hang of the arrangement on snapped coincide
 What the passes leave is mostly a degenerate triangle or an intersecting pair that one vertex move would repair, in a
 direction or at a size the passes do not try: `fix_degenerate` moves the apex away from its base, `fix_intersection`
 along the other triangle's normal or towards the neighbours, each at a few sizes. The probe of
-docs/internal/design/SNAP_ROUNDING_3D.md section 6.3 (#721) showed that a clean configuration with the same triangles often
+docs/design/SNAP_ROUNDING_3D.md section 6.3 (#721) showed that a clean configuration with the same triangles often
 exists within the drift that is left. `MeshRoundingRepair` now searches for it (`position_search`).
 
 **The rule.**
@@ -1405,7 +1405,7 @@ same verdict: `summary_cut3000.md`).
 
 A triangle with an edge of 1e-10 and two of 1e-7 cannot be lifted above the degenerate area (1e-12 of the squared diagonal) by one corner within the bound: the area gained is the edge times the move,
 5e-16 at the bound 1.4e-5 against 2e-12 needed. Two corners moved together gain the product of their moves, 4e-12 at a quarter of the bound each
-([docs/internal/research/ROUNDING_DEGENERATE_LEFT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ROUNDING_DEGENERATE_LEFT_2026-11.md) sections 4 and 10). `MeshRoundingRepair` has this as its last edit (`search_pairs`, `try_move_pair`, `JointSearch`, `JointMoves`).
+([docs/research/ROUNDING_DEGENERATE_LEFT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_DEGENERATE_LEFT_2026-11.md) sections 4 and 10). `MeshRoundingRepair` has this as its last edit (`search_pairs`, `try_move_pair`, `JointSearch`, `JointMoves`).
 
 **The rule.**
 - *When:* in `Apply`, at the very end, after the position search, the passes and the removal of tiny components, for each degenerate triangle that is left; rounds until one makes no move. Not with
@@ -1437,9 +1437,9 @@ A triangle with an edge of 1e-10 and two of 1e-7 cannot be lifted above the dege
 - *Termination:* each accepted pair lowers the number of defects by at least one; no edit raises it; a round without a move ends the stage.
 - *Invariance:* the directions are constants, the sizes room times powers of two (2^k scales: the same result bit for bit; `MeshRoundingRepairTestsJointMove`); the order of the pair depends on coordinates, not ids.
 - *Determinism:* serial, no randomness.
-- *Not a plateau step* (docs/internal/design/SNAP_ROUNDING_3D.md section 10, no-go 2026-11-15): every accepted pair removes a defect, as every other edit; nothing is journalled or rolled back, and a proposal that is not accepted changes nothing.
+- *Not a plateau step* (docs/design/SNAP_ROUNDING_3D.md section 10, no-go 2026-11-15): every accepted pair removes a defect, as every other edit; nothing is journalled or rolled back, and a proposal that is not accepted changes nothing.
 
-**What it repairs, measured** (`BooleanInputOrder search`, the near-coincident plates; counts in [docs/internal/research/ROUNDING_DEGENERATE_LEFT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ROUNDING_DEGENERATE_LEFT_2026-11.md) section 10.3, which is the one place that states them): about half of the left-over degenerate triangles of the two searches, no new hit.
+**What it repairs, measured** (`BooleanInputOrder search`, the near-coincident plates; counts in [docs/research/ROUNDING_DEGENERATE_LEFT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_DEGENERATE_LEFT_2026-11.md) section 10.3, which is the one place that states them): about half of the left-over degenerate triangles of the two searches, no new hit.
 What it does not: a triangle with two fixed corners (the apex alone changes the area), and the states where every lifting position makes an intersection (a fan of 1e-7 edges between two layers 3e-10 apart).
 
 **The extension** (pairs with a fixed corner, free pairs with two levels; #1465, 2026-11-26): section 9.1.1.
@@ -1448,7 +1448,7 @@ What it does not: a triangle with two fixed corners (the apex alone changes the 
 
 ### 9.1.1 The extension: pairs with a fixed corner, free pairs with two levels (#1465, 2026-11-26)
 
-The joint stage of section 9.1 pairs free corners only. An exact oracle on the states it leaves ([docs/internal/research/ROUNDING_Z3_ORACLE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ROUNDING_Z3_ORACLE_2026-11.md): 44 degenerate triangles in 29 states) found for 41 of them a move of two
+The joint stage of section 9.1 pairs free corners only. An exact oracle on the states it leaves ([docs/research/ROUNDING_Z3_ORACLE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_Z3_ORACLE_2026-11.md): 44 degenerate triangles in 29 states) found for 41 of them a move of two
 corners that `try_move_pair` itself accepts, 40 with a corner that `FixedVertexF` marks. In `ExactMeshBoolean` that mark is a preference (`FixedHard` is false: the single-vertex search moves such corners in its second pass), so the stage now
 goes on where the free pairs found nothing.
 
@@ -1498,7 +1498,7 @@ displacement bound (`RoundingMaxDisplacement`) where no other edit repaired a de
 
 **What is left.** A degenerate triangle that lies in the neck of a handle narrower than the bound is left, and the result is not clean (`RoundingNotClean` with `StrictRounding`). The rounding does not close a handle: every contraction passes the link condition (`DMesh3.CollapseEdge`), and no edit that would close one is proposed. The topology changes only where a tiny or thin closed component is removed (`RemoveTinyComponents`, #1216).
 - **Where it was found.** In the three states the joint stage leaves (`wave,2,2,...,D`, `search --count 4000 --seed 3 --tiny` of `benchmarks/BooleanInputOrder`), the exact result has a component of genus 1. Its handle narrows to a cluster of five vertices within 2.3e-9 to 2.4e-9 (one case 2.3e-8) of each other, against a bound of 1.4e-5. The triangles at the cluster form a genus-1 surface with one border, so no contraction of an edge or of a part of the cluster keeps the topology. Lifting the triangle by moves needs its corners about 2e-6 apart, which crosses the walls of the neck.
-- **What was rejected.** The contraction of the whole cluster into its fixed vertex removes the triangle within the drift bound, but it closes the handle. The owner decided against a change of topology (option C of [ROUNDING_DEGENERATE_LEFT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ROUNDING_DEGENERATE_LEFT_2026-11.md) section 11.4).
+- **What was rejected.** The contraction of the whole cluster into its fixed vertex removes the triangle within the drift bound, but it closes the handle. The owner decided against a change of topology (option C of [ROUNDING_DEGENERATE_LEFT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_DEGENERATE_LEFT_2026-11.md) section 11.4).
 - **The fallback** is the `Grid` retry of `SolidBooleanPipeline` (`AutomaticSteps`, default). It snaps the inputs to a cell and runs again:
 
 | case | grid | outcome |

@@ -5,7 +5,7 @@
 #   ./run.ps1 -BData D:\bdata -WrapMeshes D:\wrap    the strata of strata.csv, 5 rounds
 #   ./run.ps1 -Stratum boolean-thingi-tail -Rounds 3 -Runtimes net10.0,net48,net10.0-pgo0
 #
-# Thread scaling (#858): -Scaling runs the strata named scaling-* (the 73 models of the pre-study, docs/internal/design/EXACT_BOOLEAN_30_PRESTUDY.md,
+# Thread scaling (#858): -Scaling runs the strata named scaling-* (the 73 models of the pre-study, docs/design/EXACT_BOOLEAN_30_PRESTUDY.md,
 # SafeRounding on) at -ThreadCounts (default 1,2,4,6,12) for -ScalingRounds (default 3) rounds per runtime and records the per-phase times;
 # a long, overnight run. -Quick: 1 and 12 threads, 1 round. Threads are limited by the process affinity mask (cores 0..n-1) on both runtimes.
 # Runtimes: net10.0, net48, net10.0-ns20 (the net10.0 host with the netstandard2.0 library, booleans only) and net10.0-pgo0 (net10.0 with DOTNET_TieredPGO=0; any other net10.0-<suffix> is net10.0 with the

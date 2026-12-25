@@ -9,7 +9,7 @@ name: ABC chained booleans
 # Methods: ours, manifold (the Python package manifold3d, Apache-2.0) and CGAL EPECK, each as a black box on the runner (cgal_bool.cpp,
 # the repo's own driver, is built against the runner's libcgal-dev; GPL, the binary is not distributed; no CGAL source is read or ported).
 # One job: the chunk (about 8 GB) is downloaded once, to /mnt (the runner's second disk).
-# Geogram (method geogram; docs/internal/research/GEOGRAM_BOOLEAN_COMPARISON_2026-11.md): geogram (BSD-3) is fetched at a pinned commit and
+# Geogram (method geogram; docs/research/GEOGRAM_BOOLEAN_COMPARISON_2026-11.md): geogram (BSD-3) is fetched at a pinned commit and
 # built on the runner by external/build_geogram.sh (from the ref the workflow runs on), without Triangle or any TetGen path (sparse
 # clone, both switches off, checked); the binary is not distributed. threads=1 pins the chains to core 0 (ours with
 # DOTNET_PROCESSOR_COUNT=1, geogram with GEOGRAM_THREADS=1); the default uses all cores.
@@ -44,7 +44,7 @@ on:
         description: 'Only these chains of the list, comma-separated (eg iud_p0005,iud_p0021; empty: all, up to chains_per_variant); chains_per_variant must cover them'
         default: ''
       methods:
-        description: 'Methods to run, comma-separated (ours, manifold, cgal_epeck, geogram; ours_exact: exact intermediates against round-each-step, ours_exact_time: its order-randomized timing, docs/internal/design/EXACT_BOOLEAN_40_DESIGN.md)'
+        description: 'Methods to run, comma-separated (ours, manifold, cgal_epeck, geogram; ours_exact: exact intermediates against round-each-step, ours_exact_time: its order-randomized timing, docs/design/EXACT_BOOLEAN_40_DESIGN.md)'
         default: 'ours,manifold,cgal_epeck'
       threads:
         description: 'Threads of the booleans: all (all cores) or 1 (pinned to core 0)'

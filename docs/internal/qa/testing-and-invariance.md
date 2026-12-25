@@ -122,7 +122,7 @@ whether a hard limit can end in a success status.
 
 `tests/geometry3Sharp.Tests/Harness/BooleanCertificate.cs` checks a result of `ExactMeshBoolean` against its inputs, as an
 oracle that is independent of the code it checks (stages 1-2 of direction 2 of
-[BOOLEAN_RESEARCH_PRIOR_ART_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/BOOLEAN_RESEARCH_PRIOR_ART_2026-11.md), sections 3.3-3.6). The boolean
+[BOOLEAN_RESEARCH_PRIOR_ART_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/BOOLEAN_RESEARCH_PRIOR_ART_2026-11.md), sections 3.3-3.6). The boolean
 records its decisions for it (`RecordCertificate`, internal: the winding numbers in front of each classified piece, keep,
 flip, and the result before the rounding; recording changes nothing). The checker has its own exact tests (BigInteger
 determinants on the exact points, no floating-point predicate decides anything) and reuses no classification code:
@@ -182,7 +182,7 @@ through the middle of a result, and a folded coplanar piece. No false alarm: eve
 Nightly corpus certify. The checker itself is a test file; `tools/certificate_hand_mutants.py` switches off or reverses each condition and sign of the checker and makes each
 floating-point filter decide wrongly or too early (72 mutants, 2026-11-25, about 75 minutes), and `BooleanCertificateTests` kills
 every one (the script holds 106 mutants since 2026-11-27: those for the cost work of C2, #1632, the edge forms, the groups of equal pieces, the order of the parallel loops, and 17 for the union cover of C5, #1631, the gap bounds, the clipping, the difference, the leftover polygons; a mutant that hangs or aborts the test host counts as killed); 21 equivalent mutants are listed with their reasons (`--equivalent` checks that they pass;
-[CERTIFICATE_HARDENING_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/CERTIFICATE_HARDENING_2026-11.md)). Cost (warm, two spheres, 696 pieces): the boolean 4 ms, C1 19 ms, C3 + C4 10 ms,
+[CERTIFICATE_HARDENING_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CERTIFICATE_HARDENING_2026-11.md)). Cost (warm, two spheres, 696 pieces): the boolean 4 ms, C1 19 ms, C3 + C4 10 ms,
 C5 65 ms, C2 about 40 ms (the prototype of the research note measured 9 us per pair with BigInteger): several times the
 boolean, as BigInteger decides every sign (an oracle for tests, not a mode for users).
 
@@ -323,7 +323,7 @@ not depend on the implementer's own tests. Order of priority:
     commutativity; subdividing input triangles or permuting triangle / vertex order leaves the result geometry
     unchanged. The [Boolean plan](../design/BOOLEAN_PROPERTY_TESTS.md) includes independent analytic box oracles,
     triangulation-independent comparisons and orientation-preserving transformations, without changes to
-    `ExactMesh*`. `ExactBooleanFuzzTests` (2026-11-22, [research note](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/EXACT_BOOLEAN_FUZZ_2026-11.md)) checks the
+    `ExactMesh*`. `ExactBooleanFuzzTests` (2026-11-22, [research note](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/EXACT_BOOLEAN_FUZZ_2026-11.md)) checks the
     set identities exactly on near-degenerate generated solids (an exact surface fingerprint, no tolerance): a seeded smoke
     per family in the PR tier, the campaign in the Nightly tier. `ExactBooleanManySolidsTests` (2026-12-22) has a known true
     boundary instead (`Harness/ConvexCellOracle.cs`, rational numbers): two to five solids in one Boolean, any rule, and chains

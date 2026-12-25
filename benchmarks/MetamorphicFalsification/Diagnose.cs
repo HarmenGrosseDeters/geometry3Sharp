@@ -1,5 +1,5 @@
 using System; using System.Collections.Generic; using System.Linq; using g3; using gs;
-// Diagnosis of the three relations that fire on master (docs/internal/research/METAMORPHIC_TESTING.md, section 3.1): #712 repair under
+// Diagnosis of the three relations that fire on master (docs/research/METAMORPHIC_TESTING.md, section 3.1): #712 repair under
 // symmetry / permutation, #710 Boolean under 2^k scale and symmetry, each on the input of the issue and on an in-range variant.
 static class Diagnose
 {

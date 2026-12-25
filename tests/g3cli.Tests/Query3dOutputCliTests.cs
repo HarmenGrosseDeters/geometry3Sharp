@@ -10,7 +10,7 @@ namespace g3cli.Tests
 {
     /// <summary>
     /// query3d: the full results as a CSV / JSON file (--output), --inside auto, JSON ray and point lists, --normalize
-    /// (docs/internal/design/CLI_MCP_UPDATE.md section 5, PR B).
+    /// (docs/design/CLI_MCP_UPDATE.md section 5, PR B).
     /// </summary>
     public class Query3dOutputCliTests : IClassFixture<TestMeshes>
     {

@@ -1,6 +1,6 @@
 name: Stratified benchmark procedural families
 
-# Phase 2 of the stratified boolean benchmark (docs/internal/design/BOOLEAN_BENCHMARK_STRATIFICATION.md, section 10): the procedural families for the
+# Phase 2 of the stratified boolean benchmark (docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md, section 10): the procedural families for the
 # strata the real pools lack (cluster: micro-cluster-prone geometry in the overlap; hub: high-valence hubs with size asymmetry; dirty:
 # open inputs, the boundary far from or crossing the overlap, and self-intersecting inputs in exact or near contact), over their whole
 # knob range. Manual only (workflow_dispatch). No data is fetched: BooleanComparison synth-strata writes every mesh. Every point must land

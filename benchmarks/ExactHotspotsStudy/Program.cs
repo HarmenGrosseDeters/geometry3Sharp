@@ -1,4 +1,4 @@
-// The probes of docs/internal/research/EXACT_HOTSPOTS_STUDY_2026-11.md: the two hot spots of ExactMeshBoolean on the slow tail
+// The probes of docs/research/EXACT_HOTSPOTS_STUDY_2026-11.md: the two hot spots of ExactMeshBoolean on the slow tail
 // (the sign-bearing exact stage of orient3d, the projected tri-tri filter), measured on procedural degenerate inputs.
 // Research only, nothing here is library code. The modes `filter` and `pairs` need the temporary counters of
 // results/probe_counters.patch in the library (never committed); `cases` and `micro` run on the plain library.

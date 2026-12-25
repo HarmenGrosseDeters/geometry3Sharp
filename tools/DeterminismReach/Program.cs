@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Static reachability of the sources of cross-runtime differences (docs/internal/research/DETERMINISM_CROSS_RUNTIME_2026-11.md).
+// Static reachability of the sources of cross-runtime differences (docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md).
 //   DeterminismReach report <library.dll> [--docs <dir or file> ...] [--harness <harness.dll>] [--tsv <file>] [--why <Type> <source>]
 //   DeterminismReach self-test
 // The call graph is read from the IL of the compiled library (Mono.Cecil). An edge is a call, a constructor call or a

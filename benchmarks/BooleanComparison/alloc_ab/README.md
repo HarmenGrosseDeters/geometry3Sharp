@@ -1,7 +1,7 @@
 # Arrangement allocations (boolean study lever 4, part one)
 
 A/B of `ExactMeshBoolean` unions for the allocation cuts in `ExactMeshArrangement` / `ExactTriangulation2`. The cases
-are those of docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md section 8: the 36 normal unions (Thingi10K models with their rotated,
+are those of docs/perf/EXTREME_RUNTIME_BOOLEANS.md section 8: the 36 normal unions (Thingi10K models with their rotated,
 shifted copy from `BooleanComparison export`, `cross150`, `sph300`) and its tail (1041432, 519507, 668056, 668057,
 1088051). Thingi10K meshes are fetched at run time, never committed.
 

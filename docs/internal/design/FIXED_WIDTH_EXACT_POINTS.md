@@ -10,7 +10,7 @@ GC pauses −48 %, allocations −66 %; real-world classes −8..−11 %; bit-id
 instead of `BigInteger`, with bit-identical results.
 
 **Evidence** (from [perf/EXACT_BOOLEAN_PERFORMANCE.md](../perf/EXACT_BOOLEAN_PERFORMANCE.md) and the step-2 chapter
-of `docs/internal/design/PREDICATE_COMPILER.md` in #221), `BooleanComparison nary grid 10 onepass`:
+of `docs/design/PREDICATE_COMPILER.md` in #221), `BooleanComparison nary grid 10 onepass`:
 - GC pauses are about 2.8 s of about 6.5 s. They stayed at 2.8 s when the fixed-width `InCircle` of #221 cut the
   allocations by 30 % (8.3 -> 5.8 GB). Short-lived garbage is cheap; the pauses come from **long-lived** objects.
 - The long-lived ones are the exact points: an `ExactBox` object per computed point, holding an `ExactPoint3` of four

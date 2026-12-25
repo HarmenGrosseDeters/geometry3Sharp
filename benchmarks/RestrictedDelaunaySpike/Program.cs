@@ -141,7 +141,7 @@ namespace RestrictedDelaunaySpike
                 $"\"region_violations\":{rdr.RegionViolations},\"rounds\":{rdr.Rounds},\"far_violations\":{rdr.FarViolations},\"min_angle\":{F(amin)},\"p01_angle\":{F(p01)},\"bad_ratio_share\":{F((double)rep.BadRatio / Math.Max(1, rep.Restricted))}}}");
         }
 
-        // item 3 of docs/internal/research/GEOGRAM_MEASUREMENTS_2026-11.md: the true restricted Voronoi cells against the region proxy, on the
+        // item 3 of docs/research/GEOGRAM_MEASUREMENTS_2026-11.md: the true restricted Voronoi cells against the region proxy, on the
         // state before the first region round and on the final state
         static string Compare(Rdr rdr, DMesh3 input, double rmax, string when)
         {

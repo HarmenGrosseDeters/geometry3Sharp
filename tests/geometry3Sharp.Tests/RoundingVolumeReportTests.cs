@@ -12,7 +12,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// MeshRoundingRepair.VolumeBefore / VolumeAfter and SolidBooleanReport.RoundingVolumeBefore / RoundingVolumeAfter: the volume of
     /// the mesh before and after the rounding repair, so that the volume the repair moves is a number in the report
-    /// (docs/internal/research/ROUNDING_THIN_VOLUME_2026-11.md, option a1). The output of the repair is unchanged.
+    /// (docs/research/ROUNDING_THIN_VOLUME_2026-11.md, option a1). The output of the repair is unchanged.
     /// </summary>
     public class RoundingVolumeReportTests
     {

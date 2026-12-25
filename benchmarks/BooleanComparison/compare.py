@@ -237,7 +237,7 @@ def evaluate(d, methods, case, info, runs, ops):
 
 def pair_features(d):
     """the cheap pre-run features of the placed pair A.off, B.off (BooleanComparison pair-features; the strata of
-    docs/internal/design/BOOLEAN_BENCHMARK_STRATIFICATION.md), stored in the row's input; BOOLCMP_FEATURES=0 turns them off"""
+    docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md), stored in the row's input; BOOLCMP_FEATURES=0 turns them off"""
     if os.environ.get("BOOLCMP_FEATURES", "1") == "0":
         return None
     try:

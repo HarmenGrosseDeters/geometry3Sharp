@@ -1,4 +1,4 @@
-// Kernel varifold / current inner products of triangle meshes (docs/internal/research/VARIFOLD_WRAP_QUALITY_2026-11.md).
+// Kernel varifold / current inner products of triangle meshes (docs/research/VARIFOLD_WRAP_QUALITY_2026-11.md).
 // Implemented from the papers: Vaillant, Glaunes, "Surface matching via currents", IPMI 2005; Charon, Trouve, "The varifold
 // representation of nonoriented shapes for diffeomorphic registration", SIAM J. Imaging Sci. 6(4), 2013; Kaltenmark, Charlier,
 // Charon, "A general framework for curve and surface comparison and registration with oriented varifolds", CVPR 2017.

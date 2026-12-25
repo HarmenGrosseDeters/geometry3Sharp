@@ -3,7 +3,7 @@
 Status: approved by the owner on 2026-11-27; stage 0 measured (a scratch spike, not merged) and stage 1 (region identification, `BuildRegions`, no behaviour change) built (section 8). Refs #1630. It changes the output
 triangulation of every boolean whose inputs have coplanar clusters (section 5). The stack walk of
 [COPLANAR_PROPAGATION.md](COPLANAR_PROPAGATION.md) (option A) is built and is the base of this design.
-[COPLANAR_FAN_DIAGNOSIS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/COPLANAR_FAN_DIAGNOSIS.md) has the earlier measurements.
+[COPLANAR_FAN_DIAGNOSIS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/COPLANAR_FAN_DIAGNOSIS.md) has the earlier measurements.
 
 ## 1. Where the time is after the walk
 

@@ -117,7 +117,7 @@ term is added only for sums of 2^256 and more, where it can change the bound (th
 
 **Effect on `ExactMeshBoolean`** (`underflow/ab.py`: per case base and candidate alternately, each one process
 `BooleanComparison profile --repeat 5 --median --safe-rounding --ops union`; `underflow/abrep.py` the table; raw rows in
-`underflow/results/`). The cases are those of docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md section 8 (36 normal unions:
+`underflow/results/`). The cases are those of docs/perf/EXTREME_RUNTIME_BOOLEANS.md section 8 (36 normal unions:
 Thingi10K models with their rotated, shifted copy, `cross150`, `sph300`) and its tail (the four 5.3-5.6 s models and
 1088051, about 90 s; 1088138 is of the same group and was not run). 4 cores; median of 5 per case; the sums are of
 the per-case medians.

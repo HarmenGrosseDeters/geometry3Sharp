@@ -69,7 +69,7 @@ Important: Z provenance alone is not enough for UV. A vertex that is an input ve
 
 ## 1. Root-cause class map across the 2D modules
 
-The faults seen so far in the existing 2D modules (`docs/internal/perf/REAL_DATA_2D_THINGI10K.md`: 106 invalid Clipper2 results on 10,440 real-data calls on master before `#2849`-era fixes; CDT and `SnapRounding2` clean) fall into classes. Every feature below is mapped to the classes it can hit.
+The faults seen so far in the existing 2D modules (`docs/perf/REAL_DATA_2D_THINGI10K.md`: 106 invalid Clipper2 results on 10,440 real-data calls on master before `#2849`-era fixes; CDT and `SnapRounding2` clean) fall into classes. Every feature below is mapped to the classes it can hit.
 
 | Class | Where it lives | Hits |
 |---|---|---|
@@ -142,7 +142,7 @@ All APIs are additive (no break of 1.0.324, no entry in `CompatibilitySuppressio
 
 ## 4. Real data
 
-- Dataset: the Thingi10K slice and silhouette polygons already produced by `benchmarks/RealData2DBenchmark` (350 stratified models; slices, silhouettes, offsets, with exact oracles; `docs/internal/perf/REAL_DATA_2D_THINGI10K.md`), run on GitHub runners only. A new manually dispatched workflow (standing OK 2026-12-21) extends that benchmark with one subcase per feature, using the same inputs and the usage parameters the module will see (slice outlines with holes at game-like vertex counts; cut tools as random convex quads and discs; site counts 8 to 256; nav start and end pairs; eyes at random interior points).
+- Dataset: the Thingi10K slice and silhouette polygons already produced by `benchmarks/RealData2DBenchmark` (350 stratified models; slices, silhouettes, offsets, with exact oracles; `docs/perf/REAL_DATA_2D_THINGI10K.md`), run on GitHub runners only. A new manually dispatched workflow (standing OK 2026-12-21) extends that benchmark with one subcase per feature, using the same inputs and the usage parameters the module will see (slice outlines with holes at game-like vertex counts; cut tools as random convex quads and discs; site counts 8 to 256; nav start and end pairs; eyes at random interior points).
 - Verdict rule: no feature is accepted on procedural cases alone. A feature is accepted when the oracle of its section 2 holds on the whole corpus run with zero defects, and every defect is explained.
 - Canary of each run: the procedural `SteppedHollowTower` of the benchmark with known areas, plus the feature canaries of section 2; the run logs the checked-out commit and is invalid if a canary fails. `ref` is set explicitly.
 

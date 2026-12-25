@@ -153,7 +153,7 @@ namespace gs
         public int MaxEstimatedTriangles = 0;
         /// <summary>
         /// Correct the raw-size budget with the real count (false = off, the default; needs MaxEstimatedTriangles; design note
-        /// docs/internal/design/ALPHA_WRAP_BUDGET_CORRECTION.md, option D2, issues #2430). The input-side estimate overshoots the real raw size by 1.35
+        /// docs/design/ALPHA_WRAP_BUDGET_CORRECTION.md, option D2, issues #2430). The input-side estimate overshoots the real raw size by 1.35
         /// to 6.85 times on the open inputs of the Thingi10K corpus, so a wrap that fits the budget is still coarsened. With this on, a wrap
         /// that MaxEstimatedTriangles coarsened is a pilot: from its real triangle count N1 and its coarsening k1 the factor of the budget is
         /// k2 = max(1, k1 * sqrt(N1 / MaxEstimatedTriangles)) (the count goes with 1 / alpha^2; 1 where the requested alpha is predicted within BudgetPassTolerance times the budget), and where k2 / k1 is below 0.9 the wrap runs

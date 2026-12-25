@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// The exact boolean with its default SafeRounding and SolidBooleanPipeline under a reordering of the input (the same
     /// triangles in another order, with their corners rotated, the same vertices with other ids): the result is the same
-    /// mesh bit for bit, ids included, and so is the status (#1464, docs/internal/research/BOOLEAN_INPUT_ORDER_2026-11.md). The
+    /// mesh bit for bit, ids included, and so is the status (#1464, docs/research/BOOLEAN_INPUT_ORDER_2026-11.md). The
     /// inputs are two nearly coincident curved plates, generated here. Before #1464 the kept pieces were the same but the
     /// rounding repair worked through them in the order of the input, and the flat regions were triangulated by a filter
     /// that depends on how a point was computed.

@@ -10,7 +10,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The eval's pinch split of benchmarks/BooleanComparison (Pinches.cs; docs/internal/research/BOOLEAN_TRIAGE_2026-11.md, RC2): a result
+    /// The eval's pinch split of benchmarks/BooleanComparison (Pinches.cs; docs/research/BOOLEAN_TRIAGE_2026-11.md, RC2): a result
     /// welded by exact position is split at the edges and vertices where the solid touches itself, so that it is a closed manifold
     /// mesh with duplicated vertices there; touching at those positions is not a self-intersection. Before, the eval appended the
     /// triangles that did not fit at a pinch edge on their own vertices and reported the result "not closed".

@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MeshTetrahedralization.BoundaryFollowsSize (docs/internal/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md, option B): with a size option the wrap's
+    /// MeshTetrahedralization.BoundaryFollowsSize (docs/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md, option B): with a size option the wrap's
     /// surface follows the wanted size, so the fixed boundary is not coarser than the interior next to it and the tets above the radius-edge bound
     /// there (which the refinement cannot split, the surface is fixed) mostly go. Off, or without a size option: the output as before, bit for bit.
     /// </summary>

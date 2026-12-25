@@ -88,7 +88,7 @@ Additional Stage 5 (`UsedLinearCoplanarPairs = true`, `RegionClipping = true`) p
 
 ## Documented tail cases
 
-The repository's [extreme runtime inventory](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md#31-measured-rows) supplies a separate stratum with classified bottlenecks. The early budget check can skip crossing preparation and the second point merge when it proves refusal. The existing exact budget already stops before triangulation, classification, and rounding. Historical uncapped timings therefore describe the workloads and their bottlenecks. The capped comparison isolates the additional savings of the new guard.
+The repository's [extreme runtime inventory](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/EXTREME_RUNTIME_BOOLEANS.md#31-measured-rows) supplies a separate stratum with classified bottlenecks. The early budget check can skip crossing preparation and the second point merge when it proves refusal. The existing exact budget already stops before triangulation, classification, and rounding. Historical uncapped timings therefore describe the workloads and their bottlenecks. The capped comparison isolates the additional savings of the new guard.
 
 Use the existing `BooleanComparison export` rotation and translation. Its `--operands-only` switch writes the same `A.off` and `B.off` pair while skipping the uncapped resolves used to compute reference volumes. Download the raw STL files at runtime. The two benchmark tools use the same Release library.
 
@@ -114,7 +114,7 @@ run_tail 117959 Union 1000000
 run_tail 55928 Difference 1000000
 ```
 
-The inventory's 55928 difference spent about 380 s, mostly in classification and triangulation. Its 15.1 million pieces arise largely from self-intersections. The 117959 union spent about 114 s, mostly in classification. The 1368057 and 519511 union cases cover rounding and intersection-heavy profiles. [55928 analysis](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md) · [Historical raw profiles](../ExtremeBooleans/results/inventory_2026-11-12.jsonl)
+The inventory's 55928 difference spent about 380 s, mostly in classification and triangulation. Its 15.1 million pieces arise largely from self-intersections. The 117959 union spent about 114 s, mostly in classification. The 1368057 and 519511 union cases cover rounding and intersection-heavy profiles. [55928 analysis](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/EXACT_BOOLEAN_TAIL_55928.md) · [Historical raw profiles](../ExtremeBooleans/results/inventory_2026-11-12.jsonl)
 
 The current capped replays below are one pair per model on two logical processors, with open operands allowed and a 120-second cancellation deadline per call. The skipped baseline time is the sum of crossing preparation, the second canonical merge and full prediction on an early-stop row.
 

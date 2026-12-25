@@ -1,7 +1,7 @@
 name: Boolean thread scaling (phase breakdown at 1 and N threads)
 
 # Per-phase wall time of ExactMeshBoolean on a stride sample of the thingi-pairs lists at 1 thread and at N threads of the same runner, for the
-# serial-to-parallel package of issue 2751 (which phases limit the scaling on current master; the earlier study, docs/internal/perf/BOOLEAN_THREAD_SCALING.md,
+# serial-to-parallel package of issue 2751 (which phases limit the scaling on current master; the earlier study, docs/perf/BOOLEAN_THREAD_SCALING.md,
 # is from 2026-11). Per pair and operation: the `profile` row (phase times, counts, hash) once per thread count, run as separate processes pinned
 # with taskset and DOTNET_PROCESSOR_COUNT, interleaved in the order 1, N, N, 1 so a noisy runner moves both alike. The summary is the per-phase
 # speedup N versus 1, the serial fraction s of each phase and the hash check (the result must not depend on the thread count). Manual only

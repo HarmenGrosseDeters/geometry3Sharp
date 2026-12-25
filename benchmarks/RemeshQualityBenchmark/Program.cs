@@ -13,7 +13,7 @@
 // sizing=<f>: Remesher.TargetEdgeLengthF = RemeshSizing.FromWallThickness(input, f) in the "on" runs
 // curv=<f>: RemeshSizing.FromCurvature(input, f x diagonal) against uniform remeshes (see Curv), with a "curved" group of
 //   rounded boxes, ellipsoids and a torus; curv_pre=<k>: k uniform passes before the field in the adaptive run (R1 of
-//   docs/internal/design/REMESH_SLIVER_OVERSHOOT.md); curv_nosplit=<k>: its first k passes without splits (R2);
+//   docs/design/REMESH_SLIVER_OVERSHOOT.md); curv_nosplit=<k>: its first k passes without splits (R2);
 //   curv_order=longest: its passes visit the edges longest first (S2)
 // slivers=<n1,n2,..>: instead of the cases, cylinders of n slices whose caps are zigzag strips (long thin triangles across
 //   the disks, as CAD STL exports; two crease loops of n segments), uniform at the input's mean edge and adaptive
@@ -439,9 +439,9 @@ static class Program
     // timed run, so the adaptive times since #1800 include a few percent of it; with runs > 1 the profile is the last run's
     static bool curvProfile;
     // curv_pre=<k>, curv_nosplit=<k> (0 - 20, default 0): the two overshoot remedies R1 and R2 of
-    // docs/internal/design/REMESH_SLIVER_OVERSHOOT.md, applied to the adaptive run only (the uniform baselines are unchanged)
+    // docs/design/REMESH_SLIVER_OVERSHOOT.md, applied to the adaptive run only (the uniform baselines are unchanged)
     static int curvPre, curvNoSplit;
-    // curv_order=longest (#1796, S2 of docs/internal/design/REMESH_SLIVER_OVERSHOOT.md): the adaptive run's passes visit their edges
+    // curv_order=longest (#1796, S2 of docs/design/REMESH_SLIVER_OVERSHOOT.md): the adaptive run's passes visit their edges
     // longest first (LongestFirstRemesher); default (id): the remesher's own order
     static bool curvLongestFirst;
 
@@ -637,7 +637,7 @@ static class Program
             r.MaxDeviation = remeshBand * input.CachedBounds.DiagonalLength;
         r.SetTargetEdgeLength(target);
         if (curvOn && curvPre > 0) {
-            // curv_pre=<k> (#1796, R1 of docs/internal/design/REMESH_SLIVER_OVERSHOOT.md): k uniform passes at the global target before
+            // curv_pre=<k> (#1796, R1 of docs/design/REMESH_SLIVER_OVERSHOOT.md): k uniform passes at the global target before
             // the field is set (in addition to the 20; in the time and the profile)
             r.TargetEdgeLengthF = null;
             for (int k = 0; k < curvPre; ++k) {

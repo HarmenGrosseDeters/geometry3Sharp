@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MeshAlphaWrap.TwoPassBudget (issues #2430, #2226, docs/internal/design/ALPHA_WRAP_BUDGET_CORRECTION.md, option D2): the coarsened first wrap is a pilot,
+    /// MeshAlphaWrap.TwoPassBudget (issues #2430, #2226, docs/design/ALPHA_WRAP_BUDGET_CORRECTION.md, option D2): the coarsened first wrap is a pilot,
     /// its real triangle count corrects the coarsening. Off by default.
     /// </summary>
     public class AlphaWrapTwoPassBudgetTests

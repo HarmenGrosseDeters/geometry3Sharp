@@ -9,7 +9,7 @@ using g3;
 namespace g3cli
 {
     /// <summary>
-    /// hull2d: the convex hull of 2D points (ConvexHull2; docs/internal/design/CLI_MCP_UPDATE.md section 8, owner decision Q3: the query types double and int64;
+    /// hull2d: the convex hull of 2D points (ConvexHull2; docs/design/CLI_MCP_UPDATE.md section 8, owner decision Q3: the query types double and int64;
     /// ConvexHull2 has no exact mode).
     /// </summary>
     public static partial class Commands

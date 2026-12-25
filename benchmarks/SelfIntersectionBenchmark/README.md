@@ -326,7 +326,7 @@ the move. Only pairs without a shared vertex qualify; their whole cost (their te
 (primitives), 12 % (gears), 13 % (Thingi10K 20), 14 % (135363) of the check time, and 40-99 % of them are clear. At most
 5-10 % before paying for a conservative distance bound per pair or a per-vertex clearance kept up to date; a skip of the
 whole grid query applies to 3 % of the operations on 135363. Not built. (The literature review,
-`docs/internal/design/RESEARCH_REDUCER_REMESHER.md`, has the per-vertex clearance lemma; the measurement above bounds what it can
+`docs/design/RESEARCH_REDUCER_REMESHER.md`, has the per-vertex clearance lemma; the measurement above bounds what it can
 give here.)
 
 **(f) A shared-plane filter in front of the exact triangle-triangle test (24 November 2026).** Upper bound of computing
@@ -334,7 +334,7 @@ each triangle's normal once and deciding the plane-side signs of `ExactTriangleI
 products: an ideal filter (no bound, no fallback) saves at most 0.02 % of the reducer and remesher cases and 1.1-8.0 %
 of the three boolean cases; the exact tri-tri test is at most 5.3 % (reducer box grid), while
 `TriangleTriangleFilter` itself is 13-40 %. Stop; details, the table and the method in
-[docs/internal/research/TRI_TRI_FILTER_UPPER_BOUND_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/TRI_TRI_FILTER_UPPER_BOUND_2026-11.md). To
+[docs/research/TRI_TRI_FILTER_UPPER_BOUND_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/TRI_TRI_FILTER_UPPER_BOUND_2026-11.md). To
 re-run (master ecd6f8e; the probe is a patch, never merged):
 
 ```
@@ -361,7 +361,7 @@ Thingi10K runs not started, the procedural bound is already below the threshold.
 
 **(g) The candidate pairs: where `TriangleTriangleFilter`'s time goes (24 November 2026).** Probe and in-place upper
 bounds of fewer candidate pairs, a plane pretest of neighbours and a cheaper filter call, in
-[docs/internal/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md):
+[docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md):
 - Built: the pretest (`TriangleTriangleFilter.BeyondSharedNeighbours`). Reducer box grid 1793 -> 1491 ms (-17 %), bumpy
   sphere 247 -> 240 ms (-3 %), the rest within the ±10 % noise of the machine, fingerprints the same. Before/after
   table in the note.

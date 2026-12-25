@@ -32,7 +32,7 @@
 //   profile [options] <case>...          phase times, allocations, GC, predicate filter failures and result hashes
 //                                        of ExactMeshBoolean (Profile.cs)
 //   seam-levers [options]                upper-bound probes on procedural operands with a small intersection seam
-//                                        (SeamLevers.cs; docs/internal/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md)
+//                                        (SeamLevers.cs; docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md)
 //   rounding-setup [options]             the rounding's setup scans, lazy against the reference path, on the seam inputs
 //                                        (RoundingSetup.cs; lever 1a step 2)
 using System;
@@ -308,7 +308,7 @@ static class Program
         if (!ok) r["error"] = boolean.Error;
         if (boolean.Rounding != null) {
             r["rounding_clean"] = boolean.RoundingClean;
-            // what the repair left and why it stopped (RC4 of docs/internal/research/BOOLEAN_TRIAGE_2026-11.md)
+            // what the repair left and why it stopped (RC4 of docs/research/BOOLEAN_TRIAGE_2026-11.md)
             MeshRoundingRepair rr = boolean.Rounding;
             r["rounding"] = new Dictionary<string, object> {
                 ["remaining_intersections"] = rr.RemainingIntersections, ["remaining_degenerate"] = rr.RemainingDegenerate,

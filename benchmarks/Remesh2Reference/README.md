@@ -62,7 +62,7 @@ combinations joined by `+`) over the meshes at 1 x and 2 x the mean edge and wri
 
 `attribute.py --inv` (the workflow passes it) also times the 20 passes with `RejectInvertingPasses` on and off (`timeit`, no counters, minimum of 3 runs for the
 default path, 1 for the safe path) and reports the share of the guard in the time: the study parked in
-[INVERSION_GUARD_SNAPSHOT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/INVERSION_GUARD_SNAPSHOT.md), measured on the safe preset.
+[INVERSION_GUARD_SNAPSHOT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/INVERSION_GUARD_SNAPSHOT.md), measured on the safe preset.
 
 ## Step 1b: the post-pass after the safe preset, and the split of the collapse refusal (`attribute`, `ours`, `compare.py`)
 

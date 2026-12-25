@@ -649,7 +649,7 @@ namespace g3
         /// when it ran its removal at all (it found or edited something); a thin one is kept, because it may be a real foil with
         /// the wrong orientation (MeshRoundingRepair.remove_tiny_components, #1067). Seen at coarse coordinates (eg millimetre
         /// parts at UTM coordinates) and with inputs a few units in the last place apart
-        /// (docs/internal/research/EXACT_BOOLEAN_FUZZ_2026-11.md, section 5.1). Where the orientation matters, check NotCleanReason too.
+        /// (docs/research/EXACT_BOOLEAN_FUZZ_2026-11.md, section 5.1). Where the orientation matters, check NotCleanReason too.
         /// </summary>
         public bool RoundingClean { get { return Rounding != null && (Rounding.IsClean || roundingAcceptedThin); } }
 
@@ -773,7 +773,7 @@ namespace g3
         internal bool RecordOpenWinding = false;
         internal int[][] OpenWindingPerPiece;
         /// <summary>
-        /// L1 of the tail case (docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md, section 2): the open meshes on the Antipodal path
+        /// L1 of the tail case (docs/design/EXACT_BOOLEAN_TAIL_55928.md, section 2): the open meshes on the Antipodal path
         /// decided per patch where a certified bound on the winding number's variation over the patch keeps every piece's
         /// threshold that of the patch's first piece (the same thresholds as per piece; off: per piece, for A/B tests). Used
         /// only without L2 (TracedOpenWinding false): the bit-identical mode
@@ -783,7 +783,7 @@ namespace g3
         internal bool VerifyPerPatchOpenWinding = false;
         internal long PerPatchMismatches;
         /// <summary>
-        /// L2 of the tail case (docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md, section 3): within each input triangle, the open
+        /// L2 of the tail case (docs/design/EXACT_BOOLEAN_TAIL_55928.md, section 3): within each input triangle, the open
         /// meshes on the Antipodal path are evaluated at one piece with its own ray and at the others with that ray's far
         /// point, their crossing counts carried from piece to piece by exact short-segment and boundary tests instead of a
         /// ray each (off: one ray per piece, for A/B tests)
@@ -846,7 +846,7 @@ namespace g3
         /// <summary>
         /// #1630: the coplanar stacks of the pieces of an input triangle with at least CoplanarWalkMinCoplanar coplanar triangles and CoplanarWalkMinPieces pieces
         /// are carried from piece to piece across the edges they share (one exact scan for the first piece, then only the coplanar triangles whose boundary the crossed
-        /// edge lies on are tested again) instead of a scan per piece; the same stacks in the same order (docs/internal/design/COPLANAR_FAN_DIAGNOSIS.md, COPLANAR_PROPAGATION.md).
+        /// edge lies on are tested again) instead of a scan per piece; the same stacks in the same order (docs/design/COPLANAR_FAN_DIAGNOSIS.md, COPLANAR_PROPAGATION.md).
         /// False: the scan of every piece, for A/B tests; 0 and 0 walk every source with coplanar triangles.
         /// Under RegionClipping the sources with ghost segments take the scan (#3085, ExactMeshArrangement.HasGhostClips)
         /// </summary>

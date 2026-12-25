@@ -6,7 +6,7 @@ using System.Linq;
 using g3;
 using gs;
 
-// Stage 0 census of the quad remesher (docs/internal/research/QUAD_CONES_INTEGER_SEAMS_2026-12.md, research track 5). A probe only: it reads the
+// Stage 0 census of the quad remesher (docs/research/QUAD_CONES_INTEGER_SEAMS_2026-12.md, research track 5). A probe only: it reads the
 // cross field and the position field that a QuadRemesher run has used (qr.Positions and its Field), so what it measures is the field
 // of the library as it is on this ref. No library code is changed.
 //

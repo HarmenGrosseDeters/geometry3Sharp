@@ -9,7 +9,7 @@ and which rest on tests or review alone (owner 2026-11-25, Refs #1572). Scope: t
 `.editorconfig`, plus the drift bound of `mesh_ops/MeshRoundingRepair.cs`. Base: master 0af792a0. No library code
 was changed.
 
-This page does not repeat [ERROR_BOUND_AUDIT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ERROR_BOUND_AUDIT_2026-11.md) (the audit,
+This page does not repeat [ERROR_BOUND_AUDIT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ERROR_BOUND_AUDIT_2026-11.md) (the audit,
 cited as EBA below, with its IDs EP-, AP-, EB-, AR-, RC-, CD-, SN-). It adds three things: the coverage of each
 bound by every tool, whether a mutant of the bound is killed and by what, and a risk ranking of the gaps.
 
@@ -129,7 +129,7 @@ rule; **S** speed or strategy only.
 | Approx acceptance `err <= 1e-12 (|x|+|y|)` and the corner error `e = 4e-12 (|x|+|y|) + eps` that consumes it, D (cull) | `ExactSlopeKernel.cs` (`approx_position`), `TerrainSlopeMap.cs:476-482` | the corners are within e of the exact ones | Code comment; tests `TerrainSlopeDesignTests` (prefilter_skips); Z3 `slope_approx.py`: **finding** #1586 at the subnormal edge (section 6), fixed by #1619 (`approx_position`) and proved (L1-L4) | tests (they found a scale-dependent skip once) |
 | Prefilter slacks `1e-9 (...)`, near `1e-11`, trim_ray eps, D (cull) | `TerrainSlopeMap.cs:450`, `:487`, `:538-553`, `:609`, `:355-359` | no face that the exact test keeps is skipped | Code comments; EBA section 7 names them the first next derivation; tests | not known |
 | Slb `cos(2 theta)(1 - 1e-6)`, reach `1.01`, box `1.05 dMax`, GradientBound `(1 + 1e-9)`, D (cull) | `TerrainSlopeDesign.cs:1389-1426`, `:2193`, `TerrainSlopeRamps.cs:381-385`, `ExactSlopeKernel.cs:111` | lower bounds of the slope, upper bounds of the reach | design docs TERRAIN.md, TERRAIN_RAMPS.md; tests | not known |
-| Tolerance budget (ez, lambdaBound, facet 2^-49, MergeShare, FlipShare), D | `TerrainSlopeDesign.cs:1286-1373`, `:1933-1951`, `TerrainSlopeCatchLineBound.cs:38`, `:112-113` | the realised surface stays within the tolerance | class comment of `TerrainSlopeDesign` (lowered toe); [1a plan, departures](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/TERRAIN_1A_PLAN.md); tests | not known |
+| Tolerance budget (ez, lambdaBound, facet 2^-49, MergeShare, FlipShare), D | `TerrainSlopeDesign.cs:1286-1373`, `:1933-1951`, `TerrainSlopeCatchLineBound.cs:38`, `:112-113` | the realised surface stays within the tolerance | class comment of `TerrainSlopeDesign` (lowered toe); [1a plan, departures](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_1A_PLAN.md); tests | not known |
 | TanLowerBound (48 Taylor terms, pi tail), D | `TerrainSlope.cs:121`, `:147-170` | a proven lower bound of tan | code comment (sign of the cut term) | tests `TerrainSlopeOracleTests` |
 | Loops: rounds 3, attempts 7, realization 7, k 8, tries 60, FanTolerance 400, FlipNeedles 64, flip-scale reruns 2 (F in 2^10..2^20), onto_slope_side 64, T | `TerrainSlopeDesign.cs:453-475`, `:1118-1166`, `:1346`, `:1497`, `:2055`, `:2167`; `TerrainSlopeMap.cs:1559`; `TerrainSlopeComposite.cs:1702` | statuses or throws; FlipNeedles and onto_slope_side stop silently (an exact check follows) | tests | status; the two silent caps are followed by exact checks |
 

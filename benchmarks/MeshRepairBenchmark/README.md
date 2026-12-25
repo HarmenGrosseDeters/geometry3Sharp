@@ -56,9 +56,9 @@ holes of an open result (loop lengths, capped Euler characteristic, components),
 target edge over the bounding box diagonal (default 0.04), `BENCH_QUAD_RETRY=0` switches the retry on a remeshed copy off, `BENCH_QUAD_PURE=1` is `PureQuads`, `BENCH_QUAD_CREASE=1`
 is `PreserveCreases`, `BENCH_QUAD_PREREMESH=1` remeshes the input first (forced, not only after a refusal). The sample is `cases/quad_thingi_list850.txt`: 850 closed, clean, single component
 models of `thingi-pairs/clean_models.csv`, stratified by size and seeded (ids only; the models are fetched at run time on GitHub-hosted runners, never committed). Results and the method:
-[docs/internal/perf/QUAD_REMESHER_THINGI10K.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/perf/QUAD_REMESHER_THINGI10K.md).
+[docs/perf/QUAD_REMESHER_THINGI10K.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/QUAD_REMESHER_THINGI10K.md).
 
-`BENCH_QUAD_CENSUS=1` adds the stage 0 census of the cross and position field of the run (`QuadCensus.cs`, keys `c_*`; `BENCH_QUAD_CENSUS_FLOW=1` adds the integer map of the pure quad repair; `--quad-census-selftest` checks the probe on procedural meshes), see [QUAD_CONES_INTEGER_SEAMS_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/QUAD_CONES_INTEGER_SEAMS_2026-12.md) section 8. `quad_reference.py` reads extra `BENCH_QUAD_*` settings for our remesher from `cases/quad_ours_env.txt` when that file exists (a workflow input would be an owner decision); it is absent on master, and `quad-reference.yml` refuses it (its judge runs the default options or all retries).
+`BENCH_QUAD_CENSUS=1` adds the stage 0 census of the cross and position field of the run (`QuadCensus.cs`, keys `c_*`; `BENCH_QUAD_CENSUS_FLOW=1` adds the integer map of the pure quad repair; `--quad-census-selftest` checks the probe on procedural meshes), see [QUAD_CONES_INTEGER_SEAMS_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/QUAD_CONES_INTEGER_SEAMS_2026-12.md) section 8. `quad_reference.py` reads extra `BENCH_QUAD_*` settings for our remesher from `cases/quad_ours_env.txt` when that file exists (a workflow input would be an owner decision); it is absent on master, and `quad-reference.yml` refuses it (its judge runs the default options or all retries).
 
 ### Reference comparison (`quad_reference.py`, `quad-reference.yml`)
 
@@ -796,7 +796,7 @@ Options and their upper bounds (`BENCH_REPAIR=robust`, the 17 meshes, `BENCH_P=2
   207 s → 13 s, the same accept decision on all 17;
 - **faster self-intersection check of the `Reducer`**: at most about 70 s (reduction with / without the check, eg
   96373 22.6 s / 3.8 s); 73 % of it is in `TriangleHashGrid.Query`. Not done here: it needs a cheaper certificate per
-  collapse (eg the patch certificate of `docs/internal/design/SELF_INTERSECTION_PATCH_CERTIFICATE.md`), not a tuning.
+  collapse (eg the patch certificate of `docs/design/SELF_INTERSECTION_PATCH_CERTIFICATE.md`), not a tuning.
 
 Result, master `7910e06` against the branch, `BENCH_REPAIR=robust BENCH_P=2 TIMEOUT=600`, the 17 meshes
 (`run.sh` per mesh as in `run_all.sh`; a second branch run after the review fixes: 137 s and 557 s, results again identical):
@@ -1215,7 +1215,7 @@ The simplified wrap keeps slivers: the `Reducer` stops at needles and caps of ab
 
 The result is used only if it is clean and certified within half the offset, like the simplification. The design,
 the gates, the variants tried (including the discarded ones) and the literature are in
-[docs/internal/design/ALPHA_WRAP_QUALITY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/ALPHA_WRAP_QUALITY.md).
+[docs/design/ALPHA_WRAP_QUALITY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ALPHA_WRAP_QUALITY.md).
 
 The angle diagnostics of the result are in `AlphaWrapMinAngleDegrees`, `AlphaWrapMaxAngleDegrees` and
 `AlphaWrapShareAbove170`. They are measured, not enforced: a mesh that ends with more than 0.1 % of its triangles

@@ -1,4 +1,4 @@
-// The upper-bound measurement of docs/internal/research/SNAP_ROUNDING_3D_GUARANTEE_2026-11.md: what a rounding with a proven
+// The upper-bound measurement of docs/research/SNAP_ROUNDING_3D_GUARANTEE_2026-11.md: what a rounding with a proven
 // guarantee (Devillers, Lazard, Lenhart, "3D snap rounding", SoCG 2018) could gain over SafeRounding, and what it costs,
 // before anything of it is built. One JSON line per case (`bound <case>`):
 //   - today: SafeRounding clean or not, removed components, time with and without the rounding;

@@ -34,6 +34,6 @@ Exact 64-bit FNV-1a output hash parity (verified against both `DisableRouteEndpo
 | `Proc_StackedRings_12k` | `12,000` | `C21D2C7EA86F6B74` (exact match) |
 | `Proc_CrossingGrid_4k` | `214` | `104E971F4E70BFAF` (exact match) |
 
-Wall-time and allocation timings are intentionally omitted until confirmed by a GitHub runner A/B workflow against `origin/master`. For the 350-model Thingi10K exactness and parity audit (`0` defects, `5,530 / 5,530` bit-identical `SnapRounding2` calls), see [docs/internal/perf/REAL_DATA_2D_THINGI10K.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/perf/REAL_DATA_2D_THINGI10K.md) and issue #2743.
+Wall-time and allocation timings are intentionally omitted until confirmed by a GitHub runner A/B workflow against `origin/master`. For the 350-model Thingi10K exactness and parity audit (`0` defects, `5,530 / 5,530` bit-identical `SnapRounding2` calls), see [docs/perf/REAL_DATA_2D_THINGI10K.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/REAL_DATA_2D_THINGI10K.md) and issue #2743.
 
 *Weak point:* No runner-confirmed timing numbers exist yet on this head; only deterministic fast-hit counts and output hash parity are reported here.

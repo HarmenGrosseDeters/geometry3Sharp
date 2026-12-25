@@ -8,7 +8,7 @@ using g3;
 using gs;
 
 // An end-to-end audit of SolidBooleanPipeline on a procedural adversarial corpus, judged by an oracle that shares no code with
-// the pipeline (Oracle.cs). See README.md for the modes and docs/internal/research/SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md for the findings.
+// the pipeline (Oracle.cs). See README.md for the modes and docs/research/SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md for the findings.
 static class Program
 {
     sealed class Config

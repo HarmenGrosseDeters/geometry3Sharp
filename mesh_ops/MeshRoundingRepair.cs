@@ -52,7 +52,7 @@ namespace g3
     /// units in the last place of its largest coordinate (exact, for the computed area), one that keeps a defect (a
     /// degenerate triangle, an intersecting pair, a contact the rounding made), one whose volume the edits changed by more
     /// than a factor 2 or turned over (exact), and one that was not measured before the edits (neither tiny nor thin then,
-    /// within a factor 2). A thin solid that the edits left as it was stays (docs/internal/research/ROUNDING_THIN_SOLIDS_2026-11.md:
+    /// within a factor 2). A thin solid that the edits left as it was stays (docs/research/ROUNDING_THIN_SOLIDS_2026-11.md:
     /// before, one contraction of 1e-10 anywhere in a sheet removed the sheet). Every removed component is listed
     /// (RemovedComponentInfos: triangles, area, volume, thickness, reason). A removed component that was at least 256 units
     /// in the last place and 1e-3 of the bound thick before the edits and went for one of the other reasons (or, edited, for a
@@ -86,7 +86,7 @@ namespace g3
     /// candidates are evaluated within the effort limits like the edits of the passes, so on a result with many defects
     /// that no position repairs the search can be what reaches the limit (EvaluationLimitReached).
     /// The last resort, after everything else (the removal of tiny components included) and only for a degenerate triangle that is
-    /// still left (JointSearch, JointMoves; docs/internal/research/ROUNDING_DEGENERATE_LEFT_2026-11.md): two of its free corners move together,
+    /// still left (JointSearch, JointMoves; docs/research/ROUNDING_DEGENERATE_LEFT_2026-11.md): two of its free corners move together,
     /// each by its room over 2^j (the same j, the smallest first) along one of the 26 directions, in the order of their positions. A
     /// triangle with an edge of 1e-10 cannot be lifted above the degenerate area by one corner within the bound, by two it can. The pair
     /// is one edit for improves (the triangles of both are removed and added again; no defect more, fewer in all, the orientation rule
@@ -347,7 +347,7 @@ namespace g3
         /// triangles, contacts the rounding made). With the defaults: min(max(5M, 250 D), 20M) (the scale was 50000, 100 D, until #2763: owner 2026-12-16, measured on real models that needed 1.03 to 1.6 times the budget they had). A repair that finished within
         /// MaxPairTests is unchanged, bit for bit (the budget is only compared with the count). Measured on the abc-chained
         /// cases that reached 5M: unions and intersections of a model with its 1-ulp copy needed 64 to 83 pair tests per
-        /// defect and at most 12.7M to finish clean (docs/internal/research/BOOLEAN_TRIAGE_2026-11.md, RC4a). The ceiling bounds the time
+        /// defect and at most 12.7M to finish clean (docs/research/BOOLEAN_TRIAGE_2026-11.md, RC4a). The ceiling bounds the time
         /// where more pair tests buy nothing: unlimited, a difference that ends empty and clean at any budget took 112M pair
         /// tests and 60 s. 0 or less: no growth
         /// </summary>
@@ -696,7 +696,7 @@ namespace g3
         /// also with finite coordinates outside the supported range (OutsideRange: Apply returns early, the volumes are computed all the
         /// same), where the products of the sum overflow (coordinates towards 1e308). The repair bounds the distance the surface moves (MaxDrift), not the volume: on a thin solid a
         /// small move of a vertex whose triangles cover a large face can change the volume by a share that matters
-        /// (docs/internal/research/ROUNDING_THIN_VOLUME_2026-11.md)
+        /// (docs/research/ROUNDING_THIN_VOLUME_2026-11.md)
         /// </summary>
         public double VolumeBefore, VolumeAfter;
         /// <summary>
@@ -901,7 +901,7 @@ namespace g3
         // the boxes of the pending triangles (6 doubles each, in the order of pending; nothing meaningful for an entry
         // that is no triangle), kept from query to query: near compared 100 and more of them per query, each computed
         // from the mesh again, although the mesh changes only once per accepted edit and a query is asked 8 to 36 times
-        // per edit (docs/internal/research/ROUNDING_COST_2026-11.md section 6). They are those of the mesh as long as version is
+        // per edit (docs/research/ROUNDING_COST_2026-11.md section 6). They are those of the mesh as long as version is
         // the one of their computation: every change of a triangle's corners or positions, and every entry added to
         // pending, comes with a mark_dirty before the next query (set_vertex's callers, the flip, every appended
         // triangle), which raises version. A triangle that is only removed raises nothing: the query asks IsTriangle
@@ -991,7 +991,7 @@ namespace g3
         internal long ProposalsPastTheLimit;
         // the effort limit is reached: improves rejects every edit from here on (evaluations and pairTests only grow), so
         // no edit is proposed any more (the proposals, 20 to 26 million moves on rotated Thingi10K results that reach the
-        // limit, were up to three quarters of the rounding time, docs/internal/design/SNAP_ROUNDING_3D.md section 5.5)
+        // limit, were up to three quarters of the rounding time, docs/design/SNAP_ROUNDING_3D.md section 5.5)
         bool stopped { get { return EvaluationLimitReached && ProposePastTheLimit == false; } }
         // for tests (with CheckOnThisThread): the pair tests of the last Apply, and those the projection filter decided
         // (each compared with the exact test), and the threads they ran on
@@ -2280,7 +2280,7 @@ namespace g3
             // The separating axes of every triangle of the tree, once (TriangleSeparatingAxes: a pair that is apart
             // along one of them has no common point, so its pair test would say "not intersecting"): on results with
             // long thin triangles on tilted faces a query has hundreds of box neighbours and none of them intersects
-            // (docs/internal/research/ROUNDING_COST_2026-11.md section 5). Not for the full search of the check, which tests
+            // (docs/research/ROUNDING_COST_2026-11.md section 5). Not for the full search of the check, which tests
             // every pair. The mesh does not change during the search (no edit is pending: the tree is the mesh)
             double[] axes = null;
             if (skipExact && useAxes && tris.Length <= MaxAxesTriangles) {
@@ -3518,7 +3518,7 @@ namespace g3
         static long scan_weight() { return ScanWeightOnThisThread > 0 ? ScanWeightOnThisThread : ScanWeight; }
         long scanUnits;
         internal long ScanUnits { get { return scanUnits; } }
-        // (diagnostics of the effort limit, RC4a of docs/internal/research/BOOLEAN_TRIAGE_2026-11.md: the evaluations and the effort of
+        // (diagnostics of the effort limit, RC4a of docs/research/BOOLEAN_TRIAGE_2026-11.md: the evaluations and the effort of
         // the last Apply, the evaluation cap, and which of the two limits stopped the repair)
         internal long Evaluations { get { return evaluations; } }
 
@@ -3958,7 +3958,7 @@ namespace g3
         // (they are counted against the budget, pairTests)
         internal long ExactPairTests, ExactPairTestsOld, ExactPairTestsAdded;
 
-        // (diagnostics, #1047 / the lever comparison of docs/internal/research/ROUNDING_BUDGET_LEVERS_2026-12.md, 4a; no behaviour change) the
+        // (diagnostics, #1047 / the lever comparison of docs/research/ROUNDING_BUDGET_LEVERS_2026-12.md, 4a; no behaviour change) the
         // evaluations that improves rejects on the count, when the added triangles' intersections pass the removed ones' (newI > oldI):
         // how many, the exact tests of their new side (the added triangles against their box neighbours and each other), and the fewest
         // tests that can reach that exit (oldI + 1, every test a hit). CountRejectionRatios counts them by tests made over that fewest:
@@ -3967,7 +3967,7 @@ namespace g3
         internal readonly long[] CountRejectionRatios = new long[6];
         long newSideStart;
 
-        // The tie exit with the old partners first (H1 + 4a of docs/internal/research/ROUNDING_BUDGET_LEVERS_2026-12.md; owner 2026-12-08; #1047,
+        // The tie exit with the old partners first (H1 + 4a of docs/research/ROUNDING_BUDGET_LEVERS_2026-12.md; owner 2026-12-08; #1047,
         // 42327). improves accepts an edit only if it removes a defect: where it removes no degenerate triangle (newB == oldB), removes no
         // contact and is not a neutral contraction, only newI < oldI is accepted, so a tie (newI == oldI) is rejected like newI > oldI and
         // the new side's count can stop at oldI - 1 instead of oldI (the tie exit). Before the added triangles are tested against their box
@@ -7133,7 +7133,7 @@ namespace g3
         // 1 the lens is flipped, not contracted) and by the measurement before #1464, where at 4 FoldedCluster 52 8 4 was not clean and
         // at 1 also ShortEdge and DensePatch (on top of #1464 those no longer fail). With 1024 a cap with a ratio of a few hundred was
         // still contracted (a step with a long edge of 4e-5 to 4e-4: 2 contractions, +0.21 % volume); at 32 it is flipped; a cap below
-        // 32 (a ratio of 19 in the same step) is still contracted. See docs/internal/research/ROUNDING_THIN_VOLUME_2026-11.md, "Caps first"
+        // 32 (a ratio of 19 in the same step) is still contracted. See docs/research/ROUNDING_THIN_VOLUME_2026-11.md, "Caps first"
         // A cap needs a nonzero shortest edge and a positive area threshold: with a threshold of 0 (DegenerateArea 0, or an underflow)
         // the test 0 >= 0 would make every bad triangle a cap, also one with a zero-length edge, which a contraction removes
         const double CapRatio = 32;
@@ -7151,7 +7151,7 @@ namespace g3
             // times the degenerate area at a right angle: the sine of the angle between them is below 1 / CapRatio). A flip of its longest edge
             // removes it and moves no vertex; a contraction of its short edge moves a vertex by the edge's length and with it every
             // triangle of that vertex, which on a short edge across a thin strip changes the volume
-            // (docs/internal/research/ROUNDING_THIN_VOLUME_2026-11.md, "Caps first")
+            // (docs/research/ROUNDING_THIN_VOLUME_2026-11.md, "Caps first")
             double capArea = areaEps_of(tv.a);
             bool cap = len[2] < 0 && capArea > 0 && 0.5 * len[2] * len[0] >= CapRatio * capArea;
             if (cap && try_flip(te[order[0]]))
@@ -7291,7 +7291,7 @@ namespace g3
 
         /// <summary>
         /// the evaluations the joint stage may use per degenerate triangle it starts with (the proposals that reach improves; the
-        /// evaluations that succeeded took at most 301 in the sample of docs/internal/research/ROUNDING_DEGENERATE_LEFT_2026-11.md section 10, a
+        /// evaluations that succeeded took at most 301 in the sample of docs/research/ROUNDING_DEGENERATE_LEFT_2026-11.md section 10, a
         /// pair that failed took 1 872 in the samples: a measurement, not a bound). The stage has its own budget so that it does not use up the one of the repair: it
         /// stops at it, or before the repair's effort limit, without setting EvaluationLimitReached
         /// </summary>
@@ -8240,7 +8240,7 @@ namespace g3
         // closed components touch)
         int[] beforeOfVertex;
         List<Before> befores;
-        // The measurement is lazy (lever 1a, step 2, docs/internal/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md): where it is due (an
+        // The measurement is lazy (lever 1a, step 2, docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md): where it is due (an
         // edit can follow), Apply does not measure at once but only marks it due; the first change of the mesh records the mesh
         // as it is then (snapshot_before_edit, from begin_edit, set_vertex and remove_triangle: every change of the mesh goes
         // through one of them before it is made), and the first before_of measures that mesh: the mesh itself if nothing changed

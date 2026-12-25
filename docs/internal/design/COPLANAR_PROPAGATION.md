@@ -1,6 +1,6 @@
 # Coplanar propagation: stacks and winding numbers in one pass over the coplanar cells
 
-Status: the stack walk (option A of COPLANAR_FAN_DIAGNOSIS.md) is built (2026-11-27, section 9); the winding regions (option B) are not. Design of 2026-11-25. Refs #1630. Measurements: the issue and its upper-bound comment; re-measurement, per-stage counts, upper bound and the choice of options: [COPLANAR_FAN_DIAGNOSIS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/COPLANAR_FAN_DIAGNOSIS.md) (2026-11-27).
+Status: the stack walk (option A of COPLANAR_FAN_DIAGNOSIS.md) is built (2026-11-27, section 9); the winding regions (option B) are not. Design of 2026-11-25. Refs #1630. Measurements: the issue and its upper-bound comment; re-measurement, per-stage counts, upper bound and the choice of options: [COPLANAR_FAN_DIAGNOSIS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/COPLANAR_FAN_DIAGNOSIS.md) (2026-11-27).
 
 ## 1. Problem
 
@@ -282,7 +282,7 @@ test `ExactMeshBooleanCoplanarWalkTests` compares pieces, stacks, decisions and 
 fans (a cylinder and its 2-ulp, 0.25 and 1e-9 shifts), on boxes with coplanar tops, under every similarity, for union, intersection and
 difference. The optional run-time check of section 3 is not built.
 
-**Measured** (the repro of [COPLANAR_FAN_DIAGNOSIS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/COPLANAR_FAN_DIAGNOSIS.md), Release, net10.0, 4 cores, one run each; the counts are exact, the times noisy by 10 to 20 %). Case S (the cylinder and its 2-ulp shift), scan -> walk:
+**Measured** (the repro of [COPLANAR_FAN_DIAGNOSIS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/COPLANAR_FAN_DIAGNOSIS.md), Release, net10.0, 4 cores, one run each; the counts are exact, the times noisy by 10 to 20 %). Case S (the cylinder and its 2-ulp shift), scan -> walk:
 
 | ring | pieces | union ms | stacks ms | exact tests (per piece) | winding ms |
 |---:|---:|---:|---:|---:|---:|

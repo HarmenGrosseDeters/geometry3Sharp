@@ -1,4 +1,4 @@
-// QuadFlow3BSat: a research spike, not a gate (docs/internal/research/QUAD_3B_CLAUSE_LEARNING_2026-11.md). It asks how many fallbacks of
+// QuadFlow3BSat: a research spike, not a gate (docs/research/QUAD_3B_CLAUSE_LEARNING_2026-11.md). It asks how many fallbacks of
 // QuadRemesher.PureQuads on the 54 runs of benchmarks/QuadFlow3BGate are caused by the search of the local repair (a DPLL without
 // learning under a decision budget) and how many by the problem (local instances with no solution).
 //

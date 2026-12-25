@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sampling profiles for the shared category table (docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md section 4.8): one
+# Sampling profiles for the shared category table (docs/perf/EXTREME_RUNTIME_BOOLEANS.md section 4.8): one
 # dotnet-trace Speedscope file per case into <work dir>/traces, skipped if present. Then the normal stratum's rows
 # (run.sh, union) into normal.jsonl. Copy this script and run.sh to the work directory first.
 #   traces_job.sh <BooleanComparison tool dir> <MeshFuzzPilot tool dir> <work dir> <normal id>...

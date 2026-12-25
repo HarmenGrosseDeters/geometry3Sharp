@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Upper bound of a plane filter in front of ExactTriangleIntersection (docs/internal/research/TRI_TRI_FILTER_UPPER_BOUND_2026-11.md).
+// Upper bound of a plane filter in front of ExactTriangleIntersection (docs/research/TRI_TRI_FILTER_UPPER_BOUND_2026-11.md).
 // Compiled only with -p:TriTriProbe=true, against a library with probe/tritri_probe.patch applied (see README.md).
 using System;
 using System.Collections.Generic;

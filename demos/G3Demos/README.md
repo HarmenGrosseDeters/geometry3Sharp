@@ -3,7 +3,7 @@
 Interactive demos that run the real library in the browser: a standalone Blazor WebAssembly app that references
 `geometry3Sharp_netstandard.csproj` (its `netstandard2.0` build) and `addons/geometry3Sharp.Clipper2` and draws with three.js.
 They are dogfooding: the library used the way a customer would use it, with the result checks a customer would run shown next to every result. The
-findings are in [docs/internal/research/DOGFOODING_DEMOS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/DOGFOODING_DEMOS_2026-11.md).
+findings are in [docs/research/DOGFOODING_DEMOS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/DOGFOODING_DEMOS_2026-11.md).
 
 | Demo | Library entry | Inputs & knobs | Checks shown |
 |---|---|---|---|

@@ -20,7 +20,7 @@ This directory contains the user-facing CLI/MCP server, build-time Roslyn analyz
 | [FPTaylorPilot/](FPTaylorPilot/README.md) | Floating-point error-bound verification pilot using FPTaylor | [FPTaylorPilot/README.md](FPTaylorPilot/README.md) |
 | [ErrorBoundAudit/](ErrorBoundAudit/README.md) | Checker of the hand-written error bounds of the exact code: forward error analysis in exact rationals, one model per bound with source anchors, and an adversarial run of the library's filters against `ExactDyadic` | [ErrorBoundAudit/README.md](ErrorBoundAudit/README.md) |
 | [coverage/](coverage/README.md) | Changed-line coverage gate configuration, validation data, and unmeasurable-line allowlist | [coverage/README.md](coverage/README.md) |
-| `NativeAotSpike/` | NativeAOT C-ABI interop feasibility prototype (`G3Native`, C driver, `run_spike.sh`) | [NATIVE_AOT_FEASIBILITY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/NATIVE_AOT_FEASIBILITY.md) |
+| `NativeAotSpike/` | NativeAOT C-ABI interop feasibility prototype (`G3Native`, C driver, `run_spike.sh`) | [NATIVE_AOT_FEASIBILITY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/NATIVE_AOT_FEASIBILITY.md) |
 | `runtime-watch/` | Input case definitions (`cases.json`) for the nightly extreme-runtime watch job | [QA.md](../docs/internal/QA.md#33-runtime-watch-extreme-cases-nightly) |
 | [DocRender/](DocRender/README.md) | Pure-C# deterministic mesh/tet/poly PNG renderer and code-snippet synchronizer for tutorials and showcases | [DocRender/README.md](DocRender/README.md) |
 

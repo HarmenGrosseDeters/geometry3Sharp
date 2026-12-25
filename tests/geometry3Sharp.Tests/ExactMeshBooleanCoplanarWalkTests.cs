@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// #1630: the walk of the coplanar stacks (ExactMeshBoolean.CoplanarWalk) against the scan of every piece: the same pieces, the same stacks in the same
     /// order, the same decisions and the same result, bit for bit, on overlays of coplanar fans (a capped cylinder and a shifted copy) and of coplanar boxes,
-    /// and the count of the exact tests per piece that it bounds (docs/internal/design/COPLANAR_FAN_DIAGNOSIS.md).
+    /// and the count of the exact tests per piece that it bounds (docs/design/COPLANAR_FAN_DIAGNOSIS.md).
     /// </summary>
     public class ExactMeshBooleanCoplanarWalkTests
     {

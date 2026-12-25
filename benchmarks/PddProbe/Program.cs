@@ -1,6 +1,6 @@
-// PDD research probe (candidate #11 of docs/internal/research/UNTAPPED_SCIENCE_GEOMETRY_2026-11.md). Research only: no library code.
+// PDD research probe (candidate #11 of docs/research/UNTAPPED_SCIENCE_GEOMETRY_2026-11.md). Research only: no library code.
 // Pointwise Distance Distributions after Widdowson & Kurlin (arXiv:2108.04798, NeurIPS 2022 / SIAM J. Appl. Math.),
-// implemented from the paper's definitions; no reference code read. See docs/internal/research/PDD_PROBE_2026-11.md.
+// implemented from the paper's definitions; no reference code read. See docs/research/PDD_PROBE_2026-11.md.
 //
 //   dotnet run --project benchmarks/PddProbe -c Release -- disc <N>        discrimination: rigid copies vs deformed copies
 //   dotnet run --project benchmarks/PddProbe -c Release -- retrieval      "same shape?" pre-check on a small corpus

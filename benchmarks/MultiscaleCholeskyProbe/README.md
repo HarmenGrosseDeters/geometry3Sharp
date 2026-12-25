@@ -1,6 +1,6 @@
 # MultiscaleCholeskyProbe
 
-Research probe of the spike [MULTISCALE_SPARSE_CHOLESKY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/MULTISCALE_SPARSE_CHOLESKY_2026-11.md):
+Research probe of the spike [MULTISCALE_SPARSE_CHOLESKY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/MULTISCALE_SPARSE_CHOLESKY_2026-11.md):
 can an approximate (inverse) Cholesky factor, used as the preconditioner of a fixed-order conjugate gradient iteration, beat
 the direct `SparseCholesky` on the systems of the library? It is a prototype for a first measurement, not a library candidate: the
 preconditioners are serial, scalar and untuned, and nothing here is used by the library.

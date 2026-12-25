@@ -1,5 +1,5 @@
 #!/bin/bash
-# The fuzz units of #624 (runs/mesh-fuzz, fetched at run time, never committed), docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md
+# The fuzz units of #624 (runs/mesh-fuzz, fetched at run time, never committed), docs/perf/EXTREME_RUNTIME_BOOLEANS.md
 # section 3.4. Copy this script and run.sh to the work directory first.
 #   units_job.sh <BooleanComparison tool dir> <MeshFuzzPilot tool dir> <work dir>
 # <work dir>/cases/fuzza/<sha1>: grp-a units as case directories (dump2off.py of `MeshFuzzPilot dump`), with their

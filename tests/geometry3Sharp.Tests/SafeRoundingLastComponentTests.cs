@@ -9,7 +9,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// #985 (docs/internal/research/BOOLEAN_TRIAGE_2026-11.md, RC1): SafeRounding's cleanup removed the only component of a non-empty
+    /// #985 (docs/research/BOOLEAN_TRIAGE_2026-11.md, RC1): SafeRounding's cleanup removed the only component of a non-empty
     /// exact result as tiny or thin, both relative to that component's own diagonal, and reported an empty result with
     /// Success and RoundingClean. Owner decision 2026-11-17 (option a): where an exact input is itself thin or tiny by the same
     /// tests and the cleanup would empty the result, nothing is removed; every component is kept and counted in

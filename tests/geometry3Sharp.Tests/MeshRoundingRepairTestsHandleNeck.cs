@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The degenerate triangle that MeshRoundingRepair leaves in the three open states of #1465 (docs/internal/research/ROUNDING_DEGENERATE_LEFT_2026-11.md
+    /// The degenerate triangle that MeshRoundingRepair leaves in the three open states of #1465 (docs/research/ROUNDING_DEGENERATE_LEFT_2026-11.md
     /// section 11): it lies in the neck of a handle of the exact result. The reduced reproducer is a wave plate on 2 by 2 cells minus the one on
     /// 4 by 4, turned by 1.87e-9 (32 + 96 triangles). Its result has a component of genus 1 whose handle narrows to a cluster of five vertices
     /// within 2.3e-9 of each other; the triangle has three of them as its corners. The triangles at the cluster form a surface of genus 1

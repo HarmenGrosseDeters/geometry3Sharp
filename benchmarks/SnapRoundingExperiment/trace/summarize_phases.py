@@ -1,4 +1,4 @@
-# Tables of docs/internal/research/ROUNDING_COST_2026-11.md from the output of a tool built with instrument_phases.py.
+# Tables of docs/research/ROUNDING_COST_2026-11.md from the output of a tool built with instrument_phases.py.
 #   summarize_phases.py phases <profile.jsonl> <profile.err>    per operation: the boolean, the rounding and its parts
 #   summarize_phases.py bound <profile.jsonl> <profile.err>     the upper bounds: the boolean without the first search,
 #                                                               without the tree and the setup, without `near`

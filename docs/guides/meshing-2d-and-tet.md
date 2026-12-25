@@ -245,4 +245,4 @@ In `g3cli tetmesh`, pass `--curvature-sizing-factor`, `--target-tet-count`, and 
 <!-- Removed documents, at an earlier commit -->
 [o1]: ../internal/design/MESHING2D_GRADED_SEEDING.md
 
-[o2]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md
+[o2]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md

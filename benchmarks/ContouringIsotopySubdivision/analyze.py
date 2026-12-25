@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tables of docs/internal/research/CONTOURING_ISOTOPY_SUBDIVISION_2026-11.md from results/all.csv.
+"""Tables of docs/research/CONTOURING_ISOTOPY_SUBDIVISION_2026-11.md from results/all.csv.
 
     python3 benchmarks/ContouringIsotopySubdivision/analyze.py benchmarks/ContouringIsotopySubdivision/results/all.csv
 """

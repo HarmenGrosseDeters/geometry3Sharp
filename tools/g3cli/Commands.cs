@@ -893,7 +893,7 @@ namespace g3cli
                 "mean fidelity on Thingi10K and CAD-like parts, about 1.5x the time, benchmarks/RemeshQualityBenchmark; 0 for thin walls far below the edge length)") { Default = 0.2 });
             c.Params.Add(new Param("safe", ParamType.Boolean, "opt-in safe preset (Remesher.ApplySafePreset): min_quality 0.2 and Remesher.PreventSelfIntersections; " +
                 "no self-intersecting pair that the input did not have (those of the input stay), about 19x the time of the default on Thingi10K " +
-                "(docs/internal/perf/REMESHER_PHASE2_MEASURED.md); needs min_quality 0.2") { Default = false });
+                "(docs/perf/REMESHER_PHASE2_MEASURED.md); needs min_quality 0.2") { Default = false });
             c.Params.Add(new Param("keep_gaps", ParamType.Boolean, "stay closer to the surface, so that narrow gaps stay open and thin walls keep their thickness " +
                 "(Remesher.KeepNarrowGaps, #2229): about 12% more triangles and time, slightly less regular triangles; false: off") { Default = true });
             c.Params.Add(new Param("guard_fallback", ParamType.Boolean, "without safe: if the result has a self-intersection that the input did not have, remesh the input again " +

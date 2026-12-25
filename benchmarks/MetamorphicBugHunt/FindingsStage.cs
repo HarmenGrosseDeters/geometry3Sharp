@@ -6,7 +6,7 @@ using gs;
 namespace MetamorphicBugHunt
 {
     /// <summary>
-    /// The reduced cases of the findings (docs/internal/research/METAMORPHIC_BUG_HUNT_2026-11.md, section 4): each FAIL line here is one
+    /// The reduced cases of the findings (docs/research/METAMORPHIC_BUG_HUNT_2026-11.md, section 4): each FAIL line here is one
     /// issue, each INFO line one observation that is not a defect. The stage is expected to fail until the issues are fixed.
     /// </summary>
     public static class FindingsStage

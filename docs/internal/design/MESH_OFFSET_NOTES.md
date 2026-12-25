@@ -32,7 +32,7 @@ Exact: the overlap test of the input, the side of a node, the crossing test and 
 | Tried | Result |
 |---|---|
 | A certificate that each cell holds one disc of the level set ([MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md)) | Stayed below its stop rule; shelved 2026-11-13. |
-| Moving result vertices onto the offset to certify more | Tested and parked ([MESH_OFFSET_CREASE_BAND.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/MESH_OFFSET_CREASE_BAND.md), #2623). |
+| Moving result vertices onto the offset to certify more | Tested and parked ([MESH_OFFSET_CREASE_BAND.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET_CREASE_BAND.md), #2623). |
 | Weights from the nearest triangle in the cube proof | Needed millions of cubes; the smallest norm of the gradient combination works. |
 | Triangle lists instead of the tree in the missing-surface check | Slower, about seven queries per list (#3201). |
 | Warm start of that check from the last answer | 5 % only (#3201). |

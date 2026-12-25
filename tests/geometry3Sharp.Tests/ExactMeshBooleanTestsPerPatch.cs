@@ -9,7 +9,7 @@ using Status = g3.ExactMeshBoolean.BooleanStatus;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// L1 of the tail case (docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md, section 2): the open meshes on the Antipodal path are
+    /// L1 of the tail case (docs/design/EXACT_BOOLEAN_TAIL_55928.md, section 2): the open meshes on the Antipodal path are
     /// decided per patch where the Biot-Savart bound proves that every piece of the patch has the threshold of its first
     /// piece. The results must be bit-identical to the per-piece classification, and every piece decided per patch must
     /// have the threshold its own evaluation gives (the verify mode counts the differences). (The class name keeps the

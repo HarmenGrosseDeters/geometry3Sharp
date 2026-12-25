@@ -232,10 +232,10 @@ A closing, `MeshOffset(MeshOffset(A, +d), -d)`, contains `A` in exact arithmetic
 - **Further reading:** [CONTOURING_SDF_SUBGRID_2026-11.md][o3] (measurements), [TPMS_LATTICE.md](../internal/design/TPMS_LATTICE.md) section 10, [benchmarks/TpmsLattice](../../benchmarks/TpmsLattice/README.md)
 
 <!-- Removed documents, at an earlier commit -->
-[o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/CONSERVATIVE_MC_AUDIT.md
+[o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/CONSERVATIVE_MC_AUDIT.md
 
-[o2]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/MESH_OFFSET.md
+[o2]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET.md
 
-[o3]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/CONTOURING_SDF_SUBGRID_2026-11.md
+[o3]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CONTOURING_SDF_SUBGRID_2026-11.md
 
-[o4]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/MITERED_OFFSET_STRATEGY.md
+[o4]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MITERED_OFFSET_STRATEGY.md

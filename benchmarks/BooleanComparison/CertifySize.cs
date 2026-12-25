@@ -1,4 +1,4 @@
-// Research prototype for docs/internal/research/CERTIFYING_BOOLEANS_2026-11.md (not library code): the size of a Boolean
+// Research prototype for docs/research/CERTIFYING_BOOLEANS_2026-11.md (not library code): the size of a Boolean
 // certificate in two formats, and the time of the existing test-only checker (C0-C5) against the boolean, on the
 // procedural cases of `certify cost` and on the closed families of the Boolean fuzzer.
 //

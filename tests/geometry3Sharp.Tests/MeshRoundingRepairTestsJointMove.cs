@@ -10,7 +10,7 @@ using Kind = g3.MeshRoundingRepair.ScriptKind;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The joint move of MeshRoundingRepair (#1465, docs/internal/research/ROUNDING_DEGENERATE_LEFT_2026-11.md): the last resort for a degenerate
+    /// The joint move of MeshRoundingRepair (#1465, docs/research/ROUNDING_DEGENERATE_LEFT_2026-11.md): the last resort for a degenerate
     /// triangle that no other edit removes. Two of its free corners move together (each by its room over 2^j along one of the 26
     /// directions), accepted by the same exact check as every edit. The reproducer is a plate minus a finer copy of it turned by 2e-9:
     /// the mouth of a thin double layer at the corner of the plate, a triangle with an edge of 3.6e-10 and two of 1e-7, one corner of it

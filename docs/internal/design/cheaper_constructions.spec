@@ -1,4 +1,4 @@
-# The exact constructions of ExactMeshArrangement (docs/internal/design/CHEAPER_CONSTRUCTIONS.md), for tools/PredicateCompiler
+# The exact constructions of ExactMeshArrangement (docs/design/CHEAPER_CONSTRUCTIONS.md), for tools/PredicateCompiler
 # --table. Bounds only: 'sign' lists the outputs of a construction (the generator needs one sign line; the product
 # of signs has no meaning here). Integer input points (inputs xyz, W = 1) have |v| <= m = 2^64 - 1: the grid
 # coordinates of the input vertices, admitted to the fast path when they fit one limb.

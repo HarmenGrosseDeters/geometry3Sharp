@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The certificate as bytes and the stand-alone checker (Harness/CertificateFile.cs, step B of
-    /// docs/internal/research/CERTIFYING_BOOLEANS_2026-11.md): writing is deterministic and reading it back gives the same bytes and
+    /// docs/research/CERTIFYING_BOOLEANS_2026-11.md): writing is deterministic and reading it back gives the same bytes and
     /// the same verdict as the in-process checker on the fuzzer's closed families; every tampering of the certificate, of the
     /// output and of the inputs that the checker can see is rejected; the exact frames (2^k scales) give the same certificate.
     /// </summary>

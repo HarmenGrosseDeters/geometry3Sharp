@@ -1,4 +1,4 @@
-"""The machine-derived part of the table of docs/internal/research/ERROR_BOUND_AUDIT_2026-11.md: one model per bound.
+"""The machine-derived part of the table of docs/research/ERROR_BOUND_AUDIT_2026-11.md: one model per bound.
 
 A model writes the guarded expression and the code's bound with the operators of fpbound.py, in the order of the
 source, and asks for the proof obligation (sign_dominates for a sign filter, dominates for an enclosure). Its `anchors`

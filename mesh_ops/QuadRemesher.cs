@@ -231,7 +231,7 @@ namespace gs
         /// closes (closed as polygons and triangles, the input's Euler characteristic, covering MinOpenCoverage of its area) is the result, so the
         /// result then has about 1.4 to 2.1 times as many faces as TargetEdgeLength asks for; <see cref="FinerScale"/> tells which. A result that closes
         /// without it is unchanged bit for bit. On 850 closed Thingi10K models at 0.04 of the diagonal 453 close without it and 567 with it
-        /// (docs/internal/perf/QUAD_REFERENCE_THINGI10K.md). Costs up to two more runs of a refused input. Not used with a supplied Field or Frames.
+        /// (docs/perf/QUAD_REFERENCE_THINGI10K.md). Costs up to two more runs of a refused input. Not used with a supplied Field or Frames.
         /// </summary>
         public bool RetryFinerScales = false;
         /// <summary> of the last Compute(): the factor of the target edge of the run that made the result (1: as asked; 0.85 or 0.7: a finer run of RetryFinerScales, 0.85 or 0.75: one of RetryNotClean); with <see cref="AdaptedEdgeLength"/> above 0 it is relative to that edge, not to TargetEdgeLength </summary>
@@ -246,7 +246,7 @@ namespace gs
         /// <see cref="AdaptedEdgeLength"/> is its edge. A result that closes without it is unchanged bit for bit; nothing is run if the adapted edge is within 3 % of TargetEdgeLength.
         /// The result has more faces than TargetEdgeLength asks for (median 1.4 times on the models that need it, 10 times and more for very thin walls). Costs the wall thickness
         /// of the input and one more run of a refused input. On 850 closed Thingi10K models at 0.04: 567 close with RetryFinerScales, 687 with this option as well
-        /// (docs/internal/perf/QUAD_REFERENCE_THINGI10K.md). Not used with a supplied Field or Frames.
+        /// (docs/perf/QUAD_REFERENCE_THINGI10K.md). Not used with a supplied Field or Frames.
         /// </summary>
         public bool RetryAdaptedEdge = false;
         /// <summary> the smallest edge of RetryAdaptedEdge, over the bounding box diagonal of the input (default 0.01: below it the face count explodes) </summary>

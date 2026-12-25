@@ -10,7 +10,7 @@ namespace gs
     /// quadric edge collapses, but the cost of an expensive guard such as <see cref="Reducer.PreventSelfIntersections"/>
     /// (4 to 5 times the plain reduction on smooth meshes) is shared by the cores. On smooth meshes of 60 to 100k triangles with
     /// that guard it takes 1.3 to 2.4 times the plain serial time instead of 4.0 to 5.1 times (4 cores, ReduceToMaxQuadricError at
-    /// 0.3 % of the box diagonal, docs/internal/design/REDUCER_REMESHER_20.md section 9; a closed box with large flat faces 9.7 instead
+    /// 0.3 % of the box diagonal, docs/design/REDUCER_REMESHER_20.md section 9; a closed box with large flat faces 9.7 instead
     /// of 55 times). Opt-in: the plain reduction without such a guard is cheap enough to stay serial.
     ///
     /// How it works (the argument, and the tests that pin each part, are in <c>PartitionedReduction</c>): the bounding box

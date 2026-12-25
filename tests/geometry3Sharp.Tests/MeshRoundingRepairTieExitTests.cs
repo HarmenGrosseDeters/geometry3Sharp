@@ -8,7 +8,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 
 namespace geometry3Sharp.Tests
 {
-    // The tie exit with the old partners first (MeshRoundingRepair.improves; H1 + 4a of docs/internal/research/ROUNDING_BUDGET_LEVERS_2026-12.md,
+    // The tie exit with the old partners first (MeshRoundingRepair.improves; H1 + 4a of docs/research/ROUNDING_BUDGET_LEVERS_2026-12.md,
     // owner 2026-12-08). Where a tie cannot be accepted, the new side's count stops at oldI - 1; before the box neighbours, the added
     // triangles are tested against the removed triangles' old partners. Every decision is the same: without a stop the result and the
     // evaluations are those without the lever, bit for bit, and only the exact tests drop. With a stop on the pair-test budget the run

@@ -1,4 +1,4 @@
-// The measurement of docs/internal/research/ROUNDING_THIN_SOLIDS_2026-11.md (#1216): which closed components SafeRounding removes
+// The measurement of docs/research/ROUNDING_THIN_SOLIDS_2026-11.md (#1216): which closed components SafeRounding removes
 // as tiny or thin, which of them are solids the inputs define, and what candidate rules would remove instead. Nothing
 // in the library is changed: the boolean runs once with the default (what happens today) and once without SafeRounding;
 // on that plainly rounded exact result the tool runs the same repair as the boolean does (the same options, the fixed

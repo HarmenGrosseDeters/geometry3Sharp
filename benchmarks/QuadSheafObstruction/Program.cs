@@ -1,4 +1,4 @@
-// QuadSheafObstruction: research spike (docs/internal/research/QUAD_SHEAF_OBSTRUCTION_2026-11.md). Does a cohomology computation on the lattice
+// QuadSheafObstruction: research spike (docs/research/QUAD_SHEAF_OBSTRUCTION_2026-11.md). Does a cohomology computation on the lattice
 // offsets of the position field (a 1-cochain of the Z^2 local system with quarter-turn transitions, the "cellular sheaf" of the quad
 // pipeline) predict, before the flow and the repair of stage 3B, whether and where QuadRemesher.PureQuads falls back?
 //   main pass    the 54 runs of benchmarks/QuadFlow3BGate; per run the sheaf quantities (curl mass, integer defect mass, the filling

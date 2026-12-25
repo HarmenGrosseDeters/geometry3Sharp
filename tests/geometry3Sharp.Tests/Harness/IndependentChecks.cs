@@ -7,7 +7,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Checks of a result that share no code with the operations under test: they read the vertices and triangles of the DMesh3
-    /// container and nothing else (docs/internal/research/METAMORPHIC_BUG_HUNT_2026-11.md, section 2; the same checks as
+    /// container and nothing else (docs/research/METAMORPHIC_BUG_HUNT_2026-11.md, section 2; the same checks as
     /// benchmarks/MetamorphicBugHunt/Checks.cs). Each returns "" when it holds, else the reason. Use them next to
     /// MeshRobustRepair.NotCleanReason (the library's own word on a mesh), not in its place.
     /// </summary>

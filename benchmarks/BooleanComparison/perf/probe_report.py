@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tables of the serial probe (docs/internal/perf/BOOLEAN_THREAD_SCALING.md): `BooleanComparison profile` rows with a "probe" field
+"""Tables of the serial probe (docs/perf/BOOLEAN_THREAD_SCALING.md): `BooleanComparison profile` rows with a "probe" field
 (a build with perf/serial_probe.patch, G3_SERIAL_PROBE=1). Sums over the cases and operations in common, per thread count.
 
   python3 perf/probe_report.py <threads>=<file.jsonl> ...  [--top N] [--prefix R.|A.|C.|par:]

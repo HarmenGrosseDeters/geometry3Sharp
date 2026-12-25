@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The C# snippets of docs/guides are not compiled. This checks the part that went wrong in the remeshing guide (found
-    /// by the browser demos, docs/internal/research/DOGFOODING_DEMOS_2026-11.md): a call `Type.Method(..., name: value)` on a type
+    /// by the browser demos, docs/research/DOGFOODING_DEMOS_2026-11.md): a call `Type.Method(..., name: value)` on a type
     /// of the library must name a parameter that some overload of that method has, with no more positional arguments
     /// before the named ones than that overload takes.
     /// </summary>

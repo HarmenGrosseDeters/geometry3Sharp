@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.Linq;
 using g3;
 
-// R5 (docs/internal/perf/BOOLEAN_PHASE_BOUNDS.md section 4): the volume sum of MeshRoundingRepair (VolumeBefore, VolumeAfter: one sum
+// R5 (docs/perf/BOOLEAN_PHASE_BOUNDS.md section 4): the volume sum of MeshRoundingRepair (VolumeBefore, VolumeAfter: one sum
 // each per Apply) as fixed blocks of VolumeBlock triangles summed in parallel and added in block order (signed_volume), against
 // the serial sum of MeshMeasurements.VolumeArea (the code before R5), in one process, alternating, on blobs of n triangles.
 //   dotnet run --project benchmarks/BooleanComparison -c Release -- volume-ab [edgeVertices,...] [reps]

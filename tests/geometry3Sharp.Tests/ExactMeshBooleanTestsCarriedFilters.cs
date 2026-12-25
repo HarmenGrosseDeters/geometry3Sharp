@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The filters of L2's carried tests on the centroids taken from their corners in the input triangle's frame
-    /// (docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md, section 3): orient3d_filtered_err_near, whose rows keep a short segment
+    /// (docs/design/EXACT_BOOLEAN_TAIL_55928.md, section 3): orient3d_filtered_err_near, whose rows keep a short segment
     /// far from the two near points well conditioned, checked against exact signs at all corners of the absolute error
     /// boxes; and the classification, which must compute the exact centroid only where a filter fails. (The class name
     /// keeps the mutation shards' test filter, FullyQualifiedName~ExactMeshBooleanTests.)

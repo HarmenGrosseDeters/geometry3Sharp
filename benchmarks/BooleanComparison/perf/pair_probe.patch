@@ -252,7 +252,7 @@ index 2cfe4b11..934a9dea 100644
              Index3i pa = new Index3i(T.Corners[0], T.Corners[1], T.Corners[2]), pb = new Index3i(U.Corners[0], U.Corners[1], U.Corners[2]);
 @@ -2284,11 +2334,18 @@ namespace g3
              // never changes a decision of IntersectsBeyondShared), and decides 96 % of the pairs that reach here
-             // (docs/internal/perf/BOOLEAN_THREAD_SCALING.md, section 7.1)
+             // (docs/perf/BOOLEAN_THREAD_SCALING.md, section 7.1)
              int decided = TriangleTriangleFilter.BeyondShared(pa, ref A, pb, ref B);
 -            if (decided != TriangleTriangleFilter.Undecided)
 +            if (decided != TriangleTriangleFilter.Undecided) {

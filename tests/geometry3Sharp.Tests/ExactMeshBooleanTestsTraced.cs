@@ -8,7 +8,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// L2 of the tail case (docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md, section 3): within each input triangle the open meshes
+    /// L2 of the tail case (docs/design/EXACT_BOOLEAN_TAIL_55928.md, section 3): within each input triangle the open meshes
     /// on the Antipodal path are evaluated with one ray at the first piece and with that ray's far point at the others,
     /// their crossing counts carried across the pieces by exact tests. Every traced value is an Antipodal evaluation with
     /// a different ray, so its threshold can differ from the piece's own evaluation only where the value lies within the

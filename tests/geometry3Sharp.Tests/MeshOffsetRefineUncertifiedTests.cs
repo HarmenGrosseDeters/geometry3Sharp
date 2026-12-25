@@ -6,7 +6,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MeshOffset.RefineUncertified (#2623, docs/internal/design/MESH_OFFSET_CREASE_BAND.md): the cells around the uncertified triangles are contoured again at half, a quarter
+    /// MeshOffset.RefineUncertified (#2623, docs/design/MESH_OFFSET_CREASE_BAND.md): the cells around the uncertified triangles are contoured again at half, a quarter
     /// and an eighth of the cell (up to three rounds), and a round is kept if its band bound is lower. The tolerance is set below the bound of the plain grid (BandTolerance) so that a rotated cube is
     /// band-uncertified on its creases; refining brings it down. Off by default, so nothing changes unless it is on.
     /// </summary>

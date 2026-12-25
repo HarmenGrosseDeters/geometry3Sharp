@@ -10,7 +10,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Research prototype checks for docs/internal/research/EXACT_BOOLEAN_GRADIENTS_2026-11.md: the exact volume gradient of a
+    /// Research prototype checks for docs/research/EXACT_BOOLEAN_GRADIENTS_2026-11.md: the exact volume gradient of a
     /// Boolean result (Harness/BooleanGradient.cs) against exact central differences at steps 2^-k, its invariance under
     /// Similarity.All(), the one-sided behaviour at contact positions, and the area gradient against differences in double.
     /// </summary>

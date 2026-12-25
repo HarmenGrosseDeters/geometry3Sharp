@@ -1,6 +1,6 @@
 # PddProbe
 
-This is the research probe of [PDD_PROBE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/PDD_PROBE_2026-11.md). It asks whether Pointwise
+This is the research probe of [PDD_PROBE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/PDD_PROBE_2026-11.md). It asks whether Pointwise
 Distance Distributions (Widdowson & Kurlin, arXiv:2108.04798) are a useful, deterministic shape invariant for three uses:
 
 - near-duplicates under rigid motion and scale;

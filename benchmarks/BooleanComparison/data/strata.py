@@ -1,4 +1,4 @@
-# The strata of the stratified boolean benchmark (docs/internal/design/BOOLEAN_BENCHMARK_STRATIFICATION.md) and its report.
+# The strata of the stratified boolean benchmark (docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md) and its report.
 #
 #   python3 data/strata.py tag <results.jsonl>... [--features <pair_features.jsonl>] > tagged.jsonl
 #       one line per (case, method) row: class, file, method and the stratum of each of the eight axes

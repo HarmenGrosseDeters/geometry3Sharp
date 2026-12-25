@@ -1,4 +1,4 @@
-// The "oracle" mode (research note docs/internal/research/ROUNDING_Z3_ORACLE_2026-11.md, #1465): the state the rounding repair leaves, written out
+// The "oracle" mode (research note docs/research/ROUNDING_Z3_ORACLE_2026-11.md, #1465): the state the rounding repair leaves, written out
 // exactly (every coordinate as the bits of its double) for the Z3 model of tools/Z3Pilot/rounding_oracle.py, and the check of a witness
 // that the model finds, with the repair's own tests (is_bad, intersects, the drift bound of triangle_bound / ghost_bound, try_move_pair).
 // A measurement harness: no library change; the repair's private members are read by reflection.

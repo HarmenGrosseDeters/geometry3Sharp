@@ -1,4 +1,4 @@
-"""Z3 check of the plateau variant of the position search (docs/internal/design/SNAP_ROUNDING_3D.md, section 10; a design that is
+"""Z3 check of the plateau variant of the position search (docs/design/SNAP_ROUNDING_3D.md, section 10; a design that is
 not built: there is no library code and no source contract. The acceptance rule is prototyped in
 benchmarks/SnapRoundingExperiment/LatticeProbe.cs, LATTICE_STRICT / LATTICE_STALL).
 

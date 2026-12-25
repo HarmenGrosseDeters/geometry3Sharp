@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Amdahl bounds of the levers in docs/internal/perf/BOOLEAN_THREAD_SCALING.md, from two probe runs (1 thread and n threads, same cases).
+"""Amdahl bounds of the levers in docs/perf/BOOLEAN_THREAD_SCALING.md, from two probe runs (1 thread and n threads, same cases).
 
   python3 perf/lever_bounds.py <probe 1 thread.jsonl> <probe n threads.jsonl> <n> [<target threads>=12]
 

@@ -1,4 +1,4 @@
-// Breakage of a clean soup and the weld baseline (docs/internal/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md).
+// Breakage of a clean soup and the weld baseline (docs/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md).
 using System;
 using System.Collections.Generic;
 using System.Globalization;

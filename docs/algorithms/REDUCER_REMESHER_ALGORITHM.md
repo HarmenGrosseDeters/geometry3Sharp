@@ -120,7 +120,7 @@ Three defaults keep the output usable:
 
 **Names**: `Reducer.CollapseEdge`, `can_collapse_constraints`, `collapse_creates_flip_invalid_or_fold`, `collapse_inverts_closed_shell_to_tet`, `collapse_within_deviation`, `collapse_blocked_by_valence`, `collapse_creates_intersection`, `MinCollapseTriangleAreaRelative`, `MinComponentVolumeRelative`, `MinCollapseTriangleQuality`, `PreventFoldOver`.
 
-**Deviation limit.** `MaxDeviation` guarantees that the result lies within this distance of the input; the reverse direction needs `MaxDeviationTwoSided`, else a thin spike can be cut off. Large flat faces of the input are recognised (`FlatRegions`), so a new triangle on one is decided by the face's border without visiting every input triangle below it. Details are in [BOUNDED_SIMPLIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/BOUNDED_SIMPLIFICATION.md).
+**Deviation limit.** `MaxDeviation` guarantees that the result lies within this distance of the input; the reverse direction needs `MaxDeviationTwoSided`, else a thin spike can be cut off. Large flat faces of the input are recognised (`FlatRegions`), so a new triangle on one is decided by the face's border without visiting every input triangle below it. Details are in [BOUNDED_SIMPLIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOUNDED_SIMPLIFICATION.md).
 
 ## 6. The SI guard of the Reducer
 
@@ -228,12 +228,12 @@ An overload of `GuardedRemesh.Run` with `redoCollapsedParts` remeshes again, wit
 
 **Names**: `GuardedRemesh`, `GuardedRemeshStatus`, `GuardWork`, `DefaultMaxRerunWork`, `RegionRerun`, `CheckedPasses`, `GuardRegion`, `ShellNesting`, `SelfIntersectionsRejected`.
 
-**Cost and reach.** With the guard everywhere, none of 86 clean real models ended with a crossing. A guarded run takes several times as long as an unguarded one. On a Thingi10K sample a bit over half of the unguarded results were already clean, so the rest paid the rerun (measured December 2026, [REMESHER_DEFAULT_QUALITY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/perf/REMESHER_DEFAULT_QUALITY.md)).
+**Cost and reach.** With the guard everywhere, none of 86 clean real models ended with a crossing. A guarded run takes several times as long as an unguarded one. On a Thingi10K sample a bit over half of the unguarded results were already clean, so the rest paid the rerun (measured December 2026, [REMESHER_DEFAULT_QUALITY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/REMESHER_DEFAULT_QUALITY.md)).
 
 ## 12. Open questions
 
 1. **Speed.** The reference tool meshoptimizer (MIT, used only as an outside program in a benchmark) reduces several times faster. Tuning the Reducer's loop can save perhaps a third; more needs another algorithm, which would change the output.
-2. **Remesher slivers** at crease junctions (section 9, [REMESHER_CREASE_SLIVERS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/REMESHER_CREASE_SLIVERS.md)).
+2. **Remesher slivers** at crease junctions (section 9, [REMESHER_CREASE_SLIVERS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESHER_CREASE_SLIVERS.md)).
 3. **Passages without a crossing** that the checks above do not see, including a closed part that ends on another side of another in an `Unguarded` or `GuardedRegionRerun` result (section 11).
 
 ## 13. Tests

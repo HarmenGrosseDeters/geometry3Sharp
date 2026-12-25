@@ -153,4 +153,4 @@ Measured on `CreateSphere(44)` (`22,188` tris) with `PreventSelfIntersections = 
 | `PartitionedReducer` (`MaxThreads = 0`) | `970` | `0` | `~312 ms` |
 
 <!-- Removed documents, at an earlier commit -->
-[o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/BOUNDED_SIMPLIFICATION.md
+[o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOUNDED_SIMPLIFICATION.md

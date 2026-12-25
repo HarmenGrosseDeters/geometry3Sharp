@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Feasibility spike of docs/internal/design/NATIVE_AOT_FEASIBILITY.md: a C ABI over ExactMeshBoolean / ExactMeshImprint,
+  <!-- Feasibility spike of docs/design/NATIVE_AOT_FEASIBILITY.md: a C ABI over ExactMeshBoolean / ExactMeshImprint,
        built as a NativeAOT shared library (dotnet publish -c Release -r linux-x64 -p:NativeLib=Shared).
        Not packed, not part of the NuGet package. A plain build (no PublishAot) only produces the managed class library
        that the driver and the tests use. -->

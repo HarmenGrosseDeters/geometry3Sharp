@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Remesher.ApplySafePreset (opt-in; defaults unchanged): MinTriangleQuality 0.2 and PreventSelfIntersections, the
-    /// combination of docs/internal/perf/REMESHER_PHASE2_MEASURED.md that made no new self-intersecting pair (about 19x the time
+    /// combination of docs/perf/REMESHER_PHASE2_MEASURED.md that made no new self-intersecting pair (about 19x the time
     /// of the default on Thingi10K).
     /// </summary>
     public class RemesherSafePresetTests

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tables of the speed study docs/internal/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md from the rows of
+"""Tables of the speed study docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md from the rows of
 `BooleanComparison seam-levers` and `BooleanComparison profile` (one JSON object per line, plain or .gz).
 
   seam_levers_report.py phases <profile rows, 1 thread> <profile rows, n threads>

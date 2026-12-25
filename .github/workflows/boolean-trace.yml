@@ -87,7 +87,7 @@ jobs:
       - name: Build the benchmark tool and install dotnet-trace
         run: |
           dotnet build lib/benchmarks/BooleanComparison/BooleanComparison.csproj -c Release -o tool
-          dotnet tool install -g dotnet-trace --version 10.0.750501   # pinned (the version of docs/internal/perf/BOOLEAN_THREAD_SCALING.md)
+          dotnet tool install -g dotnet-trace --version 10.0.750501   # pinned (the version of docs/perf/BOOLEAN_THREAD_SCALING.md)
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
           git -C lib rev-parse HEAD; nproc
       - name: Stride sample of the pair list, fetch its models, write the cases

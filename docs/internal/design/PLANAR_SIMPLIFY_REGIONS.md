@@ -1,7 +1,7 @@
 # Planar simplify per region instead of per point (lever S2, design note)
 
 Status: design note (owner 2026-12-07: "GO for a design note"); V2 implemented as described in section 9 (owner 2026-12-07: "ja versuchen wir es"). Lever S2 of
-[BOOLEAN_PHASE_BOUNDS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/perf/BOOLEAN_PHASE_BOUNDS.md) section 3. The owner asked that the note show S2 is no worse
+[BOOLEAN_PHASE_BOUNDS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/BOOLEAN_PHASE_BOUNDS.md) section 3. The owner asked that the note show S2 is no worse
 than master on:
 
 - the minimum angle and the triangle count per flat region;

@@ -1,4 +1,4 @@
-// Exact Boolean 3.0 pre-study, topic 5 (docs/internal/design/EXACT_BOOLEAN_30_PRESTUDY.md): an upper bound for a batched /
+// Exact Boolean 3.0 pre-study, topic 5 (docs/design/EXACT_BOOLEAN_30_PRESTUDY.md): an upper bound for a batched /
 // dual-tree fast winding number (variant B) against the per-piece path of open operands (one DMeshAABBTree3
 // FastWindingNumber query per representative piece and open mesh, branch claude/open-operand-per-piece).
 //   prestudy-fwn <case dir> [--leaf <points per target leaf, default 16>]

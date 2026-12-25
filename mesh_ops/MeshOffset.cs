@@ -9,7 +9,7 @@ namespace gs
     /// <summary>
     /// Offset (Distance &gt; 0) and inset (Distance &lt; 0) of a closed mesh by the Euclidean distance |Distance|: the boundary
     /// of the points whose signed distance sd to the input (positive outside) is at most Distance. Stage A1 of
-    /// docs/internal/design/MESH_OFFSET.md: dual contouring of the field F = Distance - sd on a regular grid, with Hermite data from the
+    /// docs/design/MESH_OFFSET.md: dual contouring of the field F = Distance - sd on a regular grid, with Hermite data from the
     /// exact geometry of the input (the point of the offset surface on the grid edge and the direction to the nearest input
     /// point), so that the creases where two offset sheets meet stay sharp; the convex parts are round, as the offset surface is.
     ///
@@ -1153,7 +1153,7 @@ namespace gs
         }
 
         /// <summary>
-        /// The band certificate of docs/internal/design/MESH_OFFSET.md (section 4, option A item 3) for any surface: an upper bound B,
+        /// The band certificate of docs/design/MESH_OFFSET.md (section 4, option A item 3) for any surface: an upper bound B,
         /// proven, of |sd(x) - distance| over every point x of the triangles of surface, sd the signed distance to input
         /// (positive outside; input closed, outward, without self-intersections, as for MeshOffset). Triangles whose bound
         /// exceeds tolerance are split into 4 for the check, up to maxDepth times (extraCertDepth = 0; MeshOffset.Compute adds ExtraCertifyDepth when opted in &gt; 0). Returns false for invalid arguments

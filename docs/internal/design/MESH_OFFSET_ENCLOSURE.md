@@ -3,8 +3,8 @@
 Status: **written proof, reviewed 2026-11-13** (fresh session, routed by the coordinator, on head d659949): Theorem E
 and the sign reduction sound, (S2') accepted, Theorem O holds with the hypotheses added below; no must-fix. The review
 findings are worked in (premises from A1 in section 1.1, the decidable form of Theorem O, the conditions of (S2'), the
-answers in section 9). Decision 2 of [MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/MESH_OFFSET.md), section 9: A2 may now be built. No code.
-**Later status (2026-11-13): A2 is shelved** after its probe; see [MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/MESH_OFFSET.md) section 11.
+answers in section 9). Decision 2 of [MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET.md), section 9: A2 may now be built. No code.
+**Later status (2026-11-13): A2 is shelved** after its probe; see [MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET.md) section 11.
 
 Context: stage A1 (`gs.MeshOffset`, #799) contours F = d - sd with dual contouring and proves one side of the band.
 A2 adds the topology certificate: class S of the contouring certificate, Theorem 5 of `docs/internal/design/CONTOURING_TOPOLOGY.md`
@@ -45,7 +45,7 @@ and r(X) an upper bound of the distance from c to every point of X (to its exact
 ### 1.1 Premises from A1 (proved there, used here)
 
 Every number of the certificate other than the exact signs of section 3 comes from the A1 bounds (`gs.MeshOffset`,
-#799; design note [MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/MESH_OFFSET.md) section 10, code `MeshOffset.signed_distance_bounds`):
+#799; design note [MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET.md) section 10, code `MeshOffset.signed_distance_bounds`):
 
 - (P1) **uLo(c) <= dist(c, M) <= uHi(c)** for a double point c: uHi is the distance to an explicit point of the nearest
   triangle (`triangle_upper`), uLo the minimum of the support bounds over a superset of the triangles that can be that
@@ -272,7 +272,7 @@ wording is in section 10, for the #749 note.
 
 ## 7. A2 test plan (repo style)
 
-- **Never certified when wrong.** Truth from the exact polytope sandwich (option C of [MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/MESH_OFFSET.md), Nightly tier,
+- **Never certified when wrong.** Truth from the exact polytope sandwich (option C of [MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET.md), Nightly tier,
   small inputs), and from analytic offsets (boxes, the L-shape, the hollow cube, two boxes at gaps below, at and above
   2|d|: the touching case must be reported, never certified).
 - **Mutants.**

@@ -1,7 +1,7 @@
 # ReducerRemesherBaseline
 
 Baseline of `Reducer` and `Remesher` for the "Reducer / Remesher 2.0" milestone (target proposal:
-[REDUCER_REMESHER_20.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/REDUCER_REMESHER_20.md)). No library change: the library defaults, measured as a
+[REDUCER_REMESHER_20.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_REMESHER_20.md)). No library change: the library defaults, measured as a
 caller would use them. Per case and variant:
 
 - **time** (median of `runs`, warm: a JIT warm-up run first; GC before each run) and µs per input triangle;

@@ -1,4 +1,4 @@
-// Study "a kernel varifold distance as a quality measure of the sharp alpha wrap" (docs/internal/research/VARIFOLD_WRAP_QUALITY_2026-11.md).
+// Study "a kernel varifold distance as a quality measure of the sharp alpha wrap" (docs/research/VARIFOLD_WRAP_QUALITY_2026-11.md).
 // No library change.
 //
 //   SharpFeatureProbe varifold <out.jsonl> <item>... [-- sigmas=5,10,20,40 q=1]

@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// The XML documentation file ships in the package (IDE tooltips). A summary with a bare '&lt;' (eg "a &lt;= b") is
     /// badly formed XML: the compiler warns CS1570 and drops the whole comment of that member from the file, with a
-    /// "Badly formed XML comment ignored" marker instead (found by the browser demos, docs/internal/research/DOGFOODING_DEMOS_2026-11.md).
+    /// "Badly formed XML comment ignored" marker instead (found by the browser demos, docs/research/DOGFOODING_DEMOS_2026-11.md).
     /// </summary>
     public class XmlDocumentationTests
     {

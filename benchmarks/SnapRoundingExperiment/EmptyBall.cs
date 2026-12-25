@@ -1,4 +1,4 @@
-// The probe of docs/internal/research/SNAP_ROUNDING_EMPTY_BALL_GUARANTEE_2026-11.md: the certified empty ball as a guarantee
+// The probe of docs/research/SNAP_ROUNDING_EMPTY_BALL_GUARANTEE_2026-11.md: the certified empty ball as a guarantee
 // (a clearance per triangle of the exact result against the displacement of its corners), not as a filter.
 // `ball <case>` prints one JSON line with what ball.py needs to decide, in exact rational arithmetic, which triangles a
 // clearance certificate covers under plain rounding and where the leftovers of SafeRounding sit:

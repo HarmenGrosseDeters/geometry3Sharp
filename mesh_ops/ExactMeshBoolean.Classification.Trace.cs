@@ -171,7 +171,7 @@ namespace g3
         }
 
         /// <summary>
-        /// L2 (docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md, section 3). For an open mesh M on the Antipodal path and a far
+        /// L2 (docs/design/EXACT_BOOLEAN_TAIL_55928.md, section 3). For an open mesh M on the Antipodal path and a far
         /// point R outside the box of all meshes, the generalized winding number just in front of a piece is
         /// w = chi_R + Omega_R / (4 pi): chi_R the signed crossings of the segment from the point (displaced to the
         /// piece's front side) to R, Omega_R the boundary sum with x1 the direction away from R (antipodal_value). For two

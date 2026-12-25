@@ -1,4 +1,4 @@
-// Driver of the varifold feature / curvature study (docs/internal/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md). No library change.
+// Driver of the varifold feature / curvature study (docs/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md). No library change.
 //
 //   SharpFeatureProbe soup crease <out.jsonl> [tris=50000] [shapes=box,slot,...] [breaks=clean,soup,...] [c=2]
 //   SharpFeatureProbe soup curv   <out.jsonl> [tris=50000] [shapes=fillet,rbox] [breaks=...] [eps=3,5]

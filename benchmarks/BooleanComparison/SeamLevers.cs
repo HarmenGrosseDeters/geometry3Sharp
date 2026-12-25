@@ -1,4 +1,4 @@
-// Upper-bound probes of the speed study docs/internal/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md: large operands with a small
+// Upper-bound probes of the speed study docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md: large operands with a small
 // intersection seam. Measurement only: nothing here changes a result of the library, and no library code is changed.
 //   seam-levers [options]
 //     --k <n>                 segments around a tube (default 96; the cell size along the tube is the same)

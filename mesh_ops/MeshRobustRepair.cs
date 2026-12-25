@@ -518,7 +518,7 @@ namespace gs
         /// of the result is at most 1/2. Lost surface inside the solid (an interior wall, the contact face of touching parts, a part inside a part) is
         /// dropped by the definition of the solid's boundary; lost surface outside it is gone (the part of an open sheet through a solid that sticks out,
         /// the skin of a part the stages mis-oriented). A report like LostArea, no judgment, and not zero on every correct result: on the inputs of
-        /// docs/internal/research/ROBUST_REPAIR_AREA_LOSS_2026-11.md up to about 1.3 % of the input's area for assemblies whose interior walls were dropped by
+        /// docs/research/ROBUST_REPAIR_AREA_LOSS_2026-11.md up to about 1.3 % of the input's area for assemblies whose interior walls were dropped by
         /// design (triangles that straddle the parts' intersection curves). For an empty result every lost sample is outside. In the caller's units
         /// squared; NaN if not measured. Costs one winding number query per lost sample on top of LostArea.
         /// </summary>
@@ -1179,7 +1179,7 @@ namespace gs
         /// guard is off there), "not reached" (no solidify ran)
         /// </summary>
         internal string PartGuardSkipped { get; private set; } = "not reached";
-        // apply_checked, then the final lost-part check (MeshRobustRepairLostParts, F1 of docs/internal/design/ROBUST_REPAIR_SCALE_FREE_STUDY.md): a
+        // apply_checked, then the final lost-part check (MeshRobustRepairLostParts, F1 of docs/design/ROBUST_REPAIR_SCALE_FREE_STUDY.md): a
         // separable part of the input that the result does not reach, judged against the part's own size, makes Apply() false. Reasons: an open
         // part LostFarOpenPart; a closed part LostFarPart where the input's components lie far apart compared to their size (the far-part
         // switch, global_scale_share > 0: the meaning of LostFarPart), else LostSeparatePart. The earlier cleanups and checks judge sizes against the scene or the largest component, so a small
@@ -4584,7 +4584,7 @@ namespace gs
 
         /// <summary>
         /// the settings of the quality pass in the alpha wrap fallback (variant G1 of the 7b benchmark,
-        /// docs/internal/design/ALPHA_WRAP_QUALITY.md): the normal-deviation guard with 0.1 degree slack per operation, cap
+        /// docs/design/ALPHA_WRAP_QUALITY.md): the normal-deviation guard with 0.1 degree slack per operation, cap
         /// flips above 150 degrees, cap splits above 160 degrees
         /// </summary>
         internal static void DefaultWrapQuality(AlphaWrapQualityPass p)

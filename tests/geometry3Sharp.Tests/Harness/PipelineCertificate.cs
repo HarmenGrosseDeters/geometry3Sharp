@@ -156,7 +156,7 @@ namespace geometry3Sharp.Tests
 
     /// <summary>
     /// The certificate of a run of the pipeline's exact stage against its inputs, without a reference result
-    /// (docs/internal/research/PIPELINE_CERTIFICATE_SPIKE_2026-11.md). It composes: the exact stage's BooleanCertificate (C0, C1, C2, C3,
+    /// (docs/research/PIPELINE_CERTIFICATE_SPIKE_2026-11.md). It composes: the exact stage's BooleanCertificate (C0, C1, C2, C3,
     /// C4, C5 with the rounding bound), MeshRobustRepair.NotCleanReason on the rounded output, the rounding checks of #1488 (reimplemented
     /// here, PROVISIONAL until #1488 is on master), and the check that the inputs the exact stage got are the inputs as passed.
     /// </summary>

@@ -1,4 +1,4 @@
-# The check of the procedural families of the stratified boolean benchmark (docs/internal/design/BOOLEAN_BENCHMARK_STRATIFICATION.md, section 10):
+# The check of the procedural families of the stratified boolean benchmark (docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md, section 10):
 # every point written by `BooleanComparison synth-strata` must land in its target strata by its own pair features, else the generator failed
 # (not the boolean).
 #

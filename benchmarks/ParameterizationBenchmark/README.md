@@ -103,4 +103,4 @@ Findings:
 `dotnet run --project benchmarks/ParameterizationBenchmark -c Release -- spectral [maxRings]` compares a pin-free spectral
 conformal map (Mullen et al. 2008, inverse power iteration on `SparseCholesky`; `SpectralConformal.cs`, not library code)
 with LSCM on the P1 cylinders, the P3 plate and the meshes above. Results and reading:
-[GEOGRAM_MEASUREMENTS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/GEOGRAM_MEASUREMENTS_2026-11.md), item 1.
+[GEOGRAM_MEASUREMENTS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/GEOGRAM_MEASUREMENTS_2026-11.md), item 1.

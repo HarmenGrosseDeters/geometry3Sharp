@@ -1,4 +1,4 @@
-/* C ABI of the NativeAOT spike (docs/internal/design/NATIVE_AOT_FEASIBILITY.md). Not a supported interface yet.
+/* C ABI of the NativeAOT spike (docs/design/NATIVE_AOT_FEASIBILITY.md). Not a supported interface yet.
  * Ownership: every handle is created by the library and freed by its g3_*_free; strings and arrays returned by
  * a getter belong to the handle and stay valid until it is freed (g3_last_error: to the thread, valid until its next call). Arrays the caller passes are copied. Managed exceptions
  * are caught and returned as G3_EXCEPTION; a freed, foreign or garbage handle is undefined behaviour (spike: not hardened); all return a g3 error code (0 = ok). Thread safety: distinct handles may be

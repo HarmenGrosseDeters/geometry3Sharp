@@ -49,7 +49,7 @@ for (int i = 0; i < 50; ++i) {
 }
 ```
 
-A fixed count of 7 passes is a good start for a target near the input's edge length (`g3cli remesh` default). On 200 Thingi10K models, 7 passes with `SeparateSweeps` gave cleaner results than 10 passes without it, closer to the input and in half the total time (#2229). With `SeparateSweeps = false` use 15 passes (`docs/internal/perf/REMESHER_DEFAULT_QUALITY.md`).
+A fixed count of 7 passes is a good start for a target near the input's edge length (`g3cli remesh` default). On 200 Thingi10K models, 7 passes with `SeparateSweeps` gave cleaner results than 10 passes without it, closer to the input and in half the total time (#2229). With `SeparateSweeps = false` use 15 passes (`docs/perf/REMESHER_DEFAULT_QUALITY.md`).
 
 If a pass turns one of several parts inside out, only that part stays as it is and the pass is repeated for the others (`InvertingPartsHeld`, also in the report of `GuardedRemesh`). It is tried again after a change of the mesh or of the edge lengths. `GuardedRemeshReport.Unchanged` says that the result is the input. A plain `Remesher` does not look for crossings, so a held part can cross the remeshed rest where the whole mesh stayed untouched before; `GuardedRemesh` does look for them.
 
@@ -99,7 +99,7 @@ if (report.Loss.SurfaceLost)
 - **`GuardedRemesh` and degenerate triangles:** if the final result has a triangle below the degenerate area that the input did not have, the whole procedure is done again with `Remesher.MinTriangleAreaRelative = 1e-12` (an area floor for flips and collapses, off by default). That result replaces the first only if it has no degenerate triangle, no further defect, no new self-intersection and is at most one `MaxEdgeLength` farther from the input.
 - **`GuardedRemesh` rerun:** each pass runs without the guard, then the whole mesh is tested exactly. A pass that made crossings is undone and repeated with the guard only near them, at last everywhere. A pass that turns a closed part inside out, or moves it into or out of another one, is repeated with the guard everywhere, and undone if that does not help.
 - **What `GuardedRemesh` does not detect (nor with the guard on everywhere):** two closed parts beside each other that swap places in one pass, open sheets that pass completely through something, and strands that pass each other in the middle, so linked parts can come apart. The result differs from a remesher with `PreventSelfIntersections` on. Subclasses of `Remesher` rerun with the guard everywhere.
-- **`GuardedRemesh` budget:** The rerun is stopped at a work budget of exact pair tests (`DefaultMaxRerunWork`, 19.4M, the same on every run). Then the guard runs only near the crossings; such a result is kept (`GuardedRegionRerun`) only if it is clean and at most one `MaxEdgeLength` farther from the input, else the unguarded one stays. `maxRerunTriangles` adds a size limit. `g3cli remesh` uses it unless `safe` is set. Measurements: docs/internal/perf/REMESHER_DEFAULT_QUALITY.md.
+- **`GuardedRemesh` budget:** The rerun is stopped at a work budget of exact pair tests (`DefaultMaxRerunWork`, 19.4M, the same on every run). Then the guard runs only near the crossings; such a result is kept (`GuardedRegionRerun`) only if it is clean and at most one `MaxEdgeLength` farther from the input, else the unguarded one stays. `maxRerunTriangles` adds a size limit. `g3cli remesh` uses it unless `safe` is set. Measurements: docs/perf/REMESHER_DEFAULT_QUALITY.md.
 - **`MaxDeviation` (opt-in band, default 0 = off):** Every triangle a collapse or flip creates, the triangles of a split's projected vertex, and every triangle a smoothing or projection move changes are checked to lie within `MaxDeviation` of the deviation reference. The check is `TriangleDeviationBounds.IsWithin`, as in `Reducer.MaxDeviation`: floating point, without a rounding term. A split's halves are not checked (they lie in the old triangles, up to the rounding of the midpoint). Otherwise the operation is refused or the move reverted, and `DeviationRejected` counts it. With the band set, smoothing and projection are buffered so every move is checked (`EnableSmoothInPlace` is ignored). The reference is the mesh before the first pass or edge operation, or the one given to `SetDeviationReference`. With the default reference the whole result is checked to lie within the band of the input; with a reference of your own, the input triangles the remesher never touches are not checked and can stay outside it. **The guard is one-sided** (result to input): every point of the result is within the band of the input, but not every point of the input is within the band of the result. A feature thinner than the band can still be cut off, so check the other direction with `RemeshCertificate`. On 20 Thingi10K meshes at 0.5 % of the diagonal (a run in a session container; a GitHub-hosted re-run is to come), with `MinTriangleQuality = 0.2`, the band cut the mean Hausdorff distance from 0.95 to 0.27 target edge lengths and the self-intersecting pairs from 1962 to 878, at 8.4 times the time of `MinTriangleQuality` alone. The numbers are in the benchmark README section "Remesher.MaxDeviation".
 - **`RemeshCertificate.Compute(input, result, maxDeviation)` (a check, changes nothing):** Reports:
   - closed and manifold;
@@ -393,16 +393,16 @@ Three settings carry what the segments alone do not say:
 - [Showcase B: Lightweight Bracket with Gyroid Infill & Certified LOD](showcases/lightweight-part.md) combines parametric `ExactMesh` CSG, inward `MeshMiteredOffset` shell construction, Gyroid `TpmsLattice` infill, `MeshTetrahedralization`, crease-preserving `QuadRemesher` (`PolyMeshIO` OBJ/PLY), and `Reducer` decimation certified with `MeshHausdorffDistance` and `MeshEnvelope`.
 
 <!-- Removed documents, at an earlier commit -->
-[o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/perf/REMESHER_DEFAULT_QUALITY.md
+[o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/REMESHER_DEFAULT_QUALITY.md
 
-[o2]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/REDUCER_REMESHER_20.md
+[o2]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REDUCER_REMESHER_20.md
 
-[o3]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/perf/REMESHER_PHASE2_MEASURED.md
+[o3]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/REMESHER_PHASE2_MEASURED.md
 
-[o4]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/BOUNDED_SIMPLIFICATION.md
+[o4]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOUNDED_SIMPLIFICATION.md
 
-[o5]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/perf/QUAD_REMESHER_THINGI10K.md
+[o5]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/QUAD_REMESHER_THINGI10K.md
 
-[o6]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/perf/QUAD_REFERENCE_THINGI10K.md
+[o6]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/QUAD_REFERENCE_THINGI10K.md
 
-[o7]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ARAP_CLEARANCE_GUARD_SPIKE_2026-12.md
+[o7]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ARAP_CLEARANCE_GUARD_SPIKE_2026-12.md

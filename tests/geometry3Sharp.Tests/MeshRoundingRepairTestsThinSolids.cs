@@ -12,7 +12,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// #1216: SafeRounding removed every closed component that was thinner than 1e-5 of the diagonal and had an edit anywhere, so a
     /// real sheet went for two contractions of 7.6e-11 and the boolean returned an empty result with Success. Owner decision
-    /// 2026-11-22 (docs/internal/research/ROUNDING_THIN_SOLIDS_2026-11.md, rule d1): an edited component that is tiny or thin by the bound
+    /// 2026-11-22 (docs/research/ROUNDING_THIN_SOLIDS_2026-11.md, rule d1): an edited component that is tiny or thin by the bound
     /// goes only if it was thinner than 4 ulps of its largest coordinate before the edits, if a defect is left in it, or if the
     /// edits changed its volume by more than a factor 2; every removed component is reported, and a removal of a component the
     /// coordinates resolve makes the result not clean. All inputs are built in code (the sheet of the issue and its frames).

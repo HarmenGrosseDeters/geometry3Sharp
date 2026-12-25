@@ -14,7 +14,7 @@ namespace geometry3Sharp.Tests
 
     /// <summary>
     /// The parallel steps of the boolean's classification and assembly (ExactMeshEdgeGroups, ExactMeshResultBuilder,
-    /// DMesh3.FromEdgeStructure; docs/internal/perf/BOOLEAN_THREAD_SCALING.md, levers 2 and 4): every result, vertex, triangle and edge ids
+    /// DMesh3.FromEdgeStructure; docs/perf/BOOLEAN_THREAD_SCALING.md, levers 2 and 4): every result, vertex, triangle and edge ids
     /// included, equals the serial one, for every block size and schedule. The hooks (ParallelFrom, BlockSize, Disabled) are
     /// static, so the tests of this class do not run beside other tests.
     /// </summary>

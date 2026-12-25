@@ -1,7 +1,7 @@
 # QuadSeamlessSeedSpike
 
 The upper-bound measurement of the research spike
-[docs/internal/research/QUAD_SEAMLESS_SEED_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/QUAD_SEAMLESS_SEED_2026-11.md): how far would the frames of a seamless
+[docs/research/QUAD_SEAMLESS_SEED_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/QUAD_SEAMLESS_SEED_2026-11.md): how far would the frames of a seamless
 parametrization (Corman, Crane, *Rectangular Surface Parameterization*, 2025; Capouellez et al., *Feature-Aligned Parametrization in Penner
 Coordinates*, 2025) cut the irregular vertices of `gs.QuadRemesher`, if they seeded `gs.PositionField`? A throwaway prototype in one file:
 nothing of it is library code, and no library file is changed. Sources: [docs/sources/meshing-and-repair.md](../../docs/sources/meshing-and-repair.md).

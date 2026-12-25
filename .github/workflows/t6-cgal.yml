@@ -6,7 +6,7 @@ name: T6 comparison (CGAL EPECK or Geogram)
 # driver) is built against the runner's libcgal-dev (GPL, the binary is not distributed); no CGAL source is read or ported.
 # Two jobs, one thread and all cores for ours (CGAL is single-threaded). Raw rows go to the data branch runs/t6-cgal.
 # Case set and report: benchmarks/BooleanComparison/perf/t6.py. No mesh is committed.
-# The same run against Geogram (methods ours,geogram; docs/internal/research/GEOGRAM_BOOLEAN_COMPARISON_2026-11.md): geogram (BSD-3) is
+# The same run against Geogram (methods ours,geogram; docs/research/GEOGRAM_BOOLEAN_COMPARISON_2026-11.md): geogram (BSD-3) is
 # fetched at a pinned commit and built on the runner by external/build_geogram.sh (from the ref the workflow runs on), without
 # Triangle or any TetGen path (sparse clone, both switches off, checked); the binary is not distributed. Geogram is multi-threaded:
 # in the one-thread job both tools are pinned to core 0 and geogram is capped at one thread (GEOGRAM_THREADS=1).

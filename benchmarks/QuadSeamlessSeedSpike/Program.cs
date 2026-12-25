@@ -1,4 +1,4 @@
-// QuadSeamlessSeedSpike: the upper-bound measurement of docs/internal/research/QUAD_SEAMLESS_SEED_2026-11.md. A throwaway prototype, not library code.
+// QuadSeamlessSeedSpike: the upper-bound measurement of docs/research/QUAD_SEAMLESS_SEED_2026-11.md. A throwaway prototype, not library code.
 //
 // Question: how far would a seamless parametrization (Corman, Crane, "Rectangular Surface Parameterization", 2025; Capouellez et al.,
 // "Feature-Aligned Parametrization in Penner Coordinates", 2025) cut the irregular vertices of gs.QuadRemesher if its frames seeded the

@@ -1,4 +1,4 @@
-// Exact Boolean 3.0 pre-study, topic 7 (docs/internal/design/EXACT_BOOLEAN_30_PRESTUDY.md section 9): one body against many.
+// Exact Boolean 3.0 pre-study, topic 7 (docs/design/EXACT_BOOLEAN_30_PRESTUDY.md section 9): one body against many.
 //   prestudy-many-a <terrain|cad> <n> <seed> [--size <k>]   T3a: A - (B1 u ... u Bn)
 //       variants: chained (n differences), onepass (one ExactMeshBoolean over all, predicate w_A > 0 and no w_i > 0),
 //       twostep (n-ary union of the Bi, then A - U), tree (balanced pairwise unions of the Bi, each level in parallel,

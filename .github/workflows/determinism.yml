@@ -48,7 +48,7 @@ jobs:
           for n in 1 2 3 8; do DOTNET_PROCESSOR_COUNT=$n $H run --out out/linux-net10-cpu$n; done
       # one machine as several: the JIT without vector instructions (no Vector256 winding kernel, no hardware FMA in
       # CoreMath), with 128-bit vectors only, without tiering (everything fully optimized at the first call), and
-      # unoptimized (docs/internal/research/DETERMINISM_CROSS_RUNTIME_2026-11.md section 3)
+      # unoptimized (docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md section 3)
       - name: Run under JIT and CPU-feature switches
         run: |
           H="dotnet tools/DeterminismHarness/bin/Release/net10.0/DeterminismHarness.dll"
@@ -264,7 +264,7 @@ jobs:
           if [ -d traces/macos-x64-net10-serial ] && [ -d traces/macos-arm64-net10-serial ]; then cmp macos-arm64-net10-serial macos-x64-net10-serial; fi
           if [ -d traces/macos-arm64-net10-serial ]; then cmp linux-arm64-net10-serial macos-arm64-net10-serial; fi
           for d in traces/*/; do echo "--- $d"; head -7 "$d/summary.txt"; done
-      # one row per group of cases and pair of configurations (the table of docs/internal/research/DETERMINISM_CROSS_RUNTIME_2026-11.md)
+      # one row per group of cases and pair of configurations (the table of docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md)
       - name: Cross-runtime matrix
         run: |
           python3 -m unittest discover -s tools/DeterminismHarness -p 'test_cross_matrix.py'
@@ -297,7 +297,7 @@ jobs:
 
   # Opt-in (workflow_dispatch input `suite`): the PR-tier tests on linux arm64. The suite runs on linux x64 (net10.0) and
   # Windows (net48) in ci.yml; this run shows which of its pinned values (hashes, fingerprints, golden rows) hold on a
-  # second architecture (docs/internal/research/DETERMINISM_CROSS_RUNTIME_2026-11.md section 6).
+  # second architecture (docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md section 6).
   suite-arm64:
     if: github.event_name == 'workflow_dispatch' && inputs.suite
     runs-on: ubuntu-24.04-arm

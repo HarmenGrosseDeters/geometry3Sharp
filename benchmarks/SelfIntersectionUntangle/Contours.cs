@@ -7,7 +7,7 @@ using System.Linq;
 using g3;
 using gs;
 
-// Option D of docs/internal/research/SELF_INTERSECTION_UNTANGLING_2026-11.md: MeshRobustRepair takes the alpha wrap where the
+// Option D of docs/research/SELF_INTERSECTION_UNTANGLING_2026-11.md: MeshRobustRepair takes the alpha wrap where the
 // solidify's contour intersects itself. For one input: run the repair as it is; if it stopped the solidify on
 // self-intersections (MeshRobustRepair.Solidify.StoppedOnSelfIntersections, the raw contour in Solidify.Result), take that
 // contour and try (a) the existing contact separation (MeshRobustRepair.SeparateTouchingVertices) and (b) the untangling

@@ -1,4 +1,4 @@
-// The relations A1 (anisotropic scale) and P1 (tiny perturbation) of docs/internal/research/METAMORPHIC_TESTING.md, run on the repros of
+// The relations A1 (anisotropic scale) and P1 (tiny perturbation) of docs/research/METAMORPHIC_TESTING.md, run on the repros of
 // #712 (A1) and #719 (P1): `dotnet run --project benchmarks/MetamorphicFalsification -c Release -- relations`. The helpers are the
 // test file tests/geometry3Sharp.Tests/Harness/MetamorphicRelations.cs (linked, base API only), so the same code runs on any
 // commit: the validation of the relations is that A1 fires on the parent of the #712 fix, P1 on the parent of #719, and neither on
@@ -34,7 +34,7 @@ static class Relations
 
     public static int Run()
     {
-        Console.WriteLine($"== relations on {Environment.Version} (A1 and P1 of docs/internal/research/METAMORPHIC_TESTING.md, section 5)");
+        Console.WriteLine($"== relations on {Environment.Version} (A1 and P1 of docs/research/METAMORPHIC_TESTING.md, section 5)");
 
         // ---- A1 on #712: the repro (the tetrahedron flattened to 2^-46 of its other extents) against the same tetrahedron unflattened
         // (its x extent equal to the other extents, the reference of falsification run section 3). Cost: the wrap triangles of the repair.

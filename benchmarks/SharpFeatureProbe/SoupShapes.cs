@@ -1,5 +1,5 @@
 // Procedural CAD-like shapes with exact creases and curvatures, for the varifold feature / curvature study
-// (docs/internal/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md). No mesh files: every shape is a set of parametric patches
+// (docs/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md). No mesh files: every shape is a set of parametric patches
 // (planar quads, quarter cylinders, disc sectors, sphere octants), each tessellated on its own grid. The ground truth is
 // analytic: each patch knows its outward normal at a point and its principal curvatures (K1 >= K2 >= 0 for these convex
 // patches), and the creases are the patch borders where the two analytic normals differ.

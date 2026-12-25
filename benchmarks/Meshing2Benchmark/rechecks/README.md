@@ -2,7 +2,7 @@
 
 Tier M, test/tool work only. The goal is dedicated constrained-quality golden
 coverage plus a reproducible recheck of the exceptions in
-`docs/internal/design/MESHING2D_REFERENCE_COMPARISON.md` section 6, after #394–#396 and the
+`docs/design/MESHING2D_REFERENCE_COMPARISON.md` section 6, after #394–#396 and the
 oracle acceleration #392. Production mesher, exact arithmetic, oracle predicates,
 quality rules and tolerances are unchanged.
 

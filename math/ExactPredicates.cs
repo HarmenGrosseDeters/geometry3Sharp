@@ -255,7 +255,7 @@ namespace g3
             return -AdaptivePredicates.Orient3d(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z);
         }
 
-        // ---- the exact stage of Orient3d in 64-bit integers (docs/internal/design/CHEAPER_CONSTRUCTIONS.md, section 4.2) ----
+        // ---- the exact stage of Orient3d in 64-bit integers (docs/design/CHEAPER_CONSTRUCTIONS.md, section 4.2) ----
         // Every finite double is an integer multiple of 2^e, e the exponent of its lowest set bit, so with e the
         // smallest of these over the twelve coordinates every coordinate difference is an integer multiple of 2^e.
         // TwoDiff gives each difference exactly as hi + lo (both multiples of 2^e), and if |hi 2^-e| < 2^62 (so at

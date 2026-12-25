@@ -6,7 +6,7 @@ using g3;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The metamorphic relations A1 (anisotropic scale) and P1 (tiny perturbation) of docs/internal/research/METAMORPHIC_TESTING.md,
+    /// The metamorphic relations A1 (anisotropic scale) and P1 (tiny perturbation) of docs/research/METAMORPHIC_TESTING.md,
     /// sections 5 to 7. Pure helpers over the base API (no xUnit): benchmarks/MetamorphicFalsification compiles this file
     /// against the parent commits of the fixes, which is the first validation of the relations (A1 fires on the parent of #712,
     /// P1 on the parent of #719, both quiet on master; see its README).

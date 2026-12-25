@@ -1,4 +1,4 @@
-// Falsification probe for idea 3 of docs/internal/research/CROSS_FIELD_GEOMETRY.md (docs/internal/design/SNAP_ROUNDING_3D.md, section 6):
+// Falsification probe for idea 3 of docs/research/CROSS_FIELD_GEOMETRY.md (docs/design/SNAP_ROUNDING_3D.md, section 6):
 // is there, for what SafeRounding leaves, a clean mesh with the same triangles (fixed combinatorics, the vertices away
 // from the defects fixed) at representable positions within the drift bound that is left?
 //

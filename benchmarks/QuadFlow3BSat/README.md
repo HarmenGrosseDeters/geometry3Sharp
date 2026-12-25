@@ -1,6 +1,6 @@
 # QuadFlow3BSat
 
-Research spike, a measurement and not a gate: [docs/internal/research/QUAD_3B_CLAUSE_LEARNING_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/QUAD_3B_CLAUSE_LEARNING_2026-11.md)
+Research spike, a measurement and not a gate: [docs/research/QUAD_3B_CLAUSE_LEARNING_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/QUAD_3B_CLAUSE_LEARNING_2026-11.md)
 (the question, the reading of the numbers, the recommendation). It asks how many fallbacks of `QuadRemesher.PureQuads` are caused by the
 search of the local repair (`GroupSatSolver`, a DPLL without learning under a budget of 300k decisions) and how many by the problem (local
 instances that have no solution). The inputs are the 54 runs of [QuadFlow3BGate](../QuadFlow3BGate/README.md) (9 procedural shapes x 6

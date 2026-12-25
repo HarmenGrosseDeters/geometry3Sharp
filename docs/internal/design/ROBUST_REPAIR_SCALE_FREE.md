@@ -27,7 +27,7 @@ What no formulation removes: disparity inside one part (a small feature inside t
 in stages behind a measured gate. D (a scale-free cleanliness criterion next
 to `NotCleanReason`) is an owner decision about the status of far parts. C (local tolerances inside every stage) not now. Details in
 section 6, owner questions in section 7. Nothing is implemented; no library code was changed for this note. Built since: A with G (#560) and B stage 0 (#578). Study of the
-larger effort (2026-11-17): [ROBUST_REPAIR_SCALE_FREE_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/ROBUST_REPAIR_SCALE_FREE_STUDY.md), no-go on the corpus, bugfix F1 (report the loss). Its
+larger effort (2026-11-17): [ROBUST_REPAIR_SCALE_FREE_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ROBUST_REPAIR_SCALE_FREE_STUDY.md), no-go on the corpus, bugfix F1 (report the loss). Its
 sweep shows that B stage 0 does not remove the deletion of clean far boxes expected in 5.2: the union check sends them back to the
 whole-scene repair, whose rounding removes them.
 

@@ -1,7 +1,7 @@
 // Spike: a subdivision isotopy certificate (Plantinga and Vegter 2004 / 2007; Burr and Byrd, arXiv 2302.04908) for the
 // DualContouring output of an implicit function, against the cell test of Theorem 5 (class S) and the built class P
 // certificate. Public API only; inputs are procedural. See README.md and
-// docs/internal/research/CONTOURING_ISOTOPY_SUBDIVISION_2026-11.md.
+// docs/research/CONTOURING_ISOTOPY_SUBDIVISION_2026-11.md.
 //
 //   dotnet run -c Release --project benchmarks/ContouringIsotopySubdivision -- all > results/all.csv
 //   dotnet run -c Release --project benchmarks/ContouringIsotopySubdivision -- run <case> <N> [seed] [classP]

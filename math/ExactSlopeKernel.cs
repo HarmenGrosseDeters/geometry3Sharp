@@ -6,7 +6,7 @@ using System.Runtime.CompilerServices;
 namespace g3
 {
     /// <summary>
-    /// Exact geometry of the slope envelope (docs/internal/design/TERRAIN_1A_PLAN.md): planes through three double points,
+    /// Exact geometry of the slope envelope (docs/design/TERRAIN_1A_PLAN.md): planes through three double points,
     /// lines in XY where two planes have the same height or through two double points, and vertices where two lines
     /// cross or at a double point. Every decision (side of a line at a vertex, orientation of three vertices, order
     /// along a line) is the sign of a polynomial in the input doubles: interval arithmetic first (ExactInterval), then

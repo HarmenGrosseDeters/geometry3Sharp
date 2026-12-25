@@ -1,5 +1,5 @@
 # Scratch instrumentation of mesh_ops/MeshRoundingRepair.cs for the upper bound of the rounding-search levers of
-# docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md section 8 (lever 1: the box-neighbour enumeration of the full pair searches;
+# docs/perf/EXTREME_RUNTIME_BOOLEANS.md section 8 (lever 1: the box-neighbour enumeration of the full pair searches;
 # lever 2: `near`, the box query of the evaluations). Per MeshRoundingRepair.Apply, timed on the calling thread with
 # Stopwatch: the whole Apply, every full search (intersecting_pairs_all; the first one separately), the incremental
 # searches, the tree rebuilds, and the time and calls of near(box) summed over the threads that call it (with the

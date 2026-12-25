@@ -73,7 +73,7 @@ Total 66 + 57 + 71 + 76 + 30 + 80 = 380 rows. Each file ends with its own "what 
 - The research note on slow tests says pool starvation is "not done"; it is fixed on master (caller-first loops, #1502). The scaling numbers 43.8 / 24.4 / 17.0 s are from before #962.
 - The research notes still call the certified self-join skip parked or open; `CertifiedInputs` is on master (fed by `SolidBooleanPipeline`, #2273). The dig path does not use it in production (dig chunks contain folds; `MeasureCertifiedChunks` is measurement only).
 - "A3 is already the architecture" is only half true: implicit points and one nearest rounding yes; indirect predicates in the arrangement no (`ExactMeshArrangement.Orient` constructs the exact points and then evaluates).
-- The "10 % bar dropped" decision has no primary owner message in the repo. `docs/internal/plans/open-work-plan-2026-12-12.md` line 65 and HANDOVER say it was dropped; `docs/internal/AGENT_WORKFLOW.md` line 293 and `docs/internal/plans/boolean-speed-program.md` still use the 10 % language.
+- The "10 % bar dropped" decision has no primary owner message in the repo. `docs/plans/open-work-plan-2026-12-12.md` line 65 and HANDOVER say it was dropped; `docs/internal/AGENT_WORKFLOW.md` line 293 and `docs/internal/plans/boolean-speed-program.md` still use the 10 % language.
 - B2 stopped at step 1 (PR #2611, 55928 +23 % peak against a 10 % cap); no step 2 branch, PR or result exists.
 - The GX broadphase probes 1-3 and the AlphaEvolve pilot (approved 2026-12-09) left no trace of having run. PR #2448 (outlier box partition, work cut 11-27 % but 8-43 % slower) was reverted by #2490; the GX brief cites it as its "constant-factor trap".
 

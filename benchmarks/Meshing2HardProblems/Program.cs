@@ -4,7 +4,7 @@ namespace Meshing2HardProblems
 {
     /// <summary>
     /// The prototypes and measurements of the research spike on two hard problems of the 2D mesher
-    /// (docs/internal/research/MESHING2D_HP6_HP7_SPIKE_2026-11.md). See README.md.
+    /// (docs/research/MESHING2D_HP6_HP7_SPIKE_2026-11.md). See README.md.
     /// </summary>
     internal static class Program
     {

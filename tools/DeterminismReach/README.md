@@ -1,7 +1,7 @@
 # DeterminismReach
 
 Static reachability of the sources of cross-runtime differences from the public operations
-([DETERMINISM_CROSS_RUNTIME_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/DETERMINISM_CROSS_RUNTIME_2026-11.md) section 4). The
+([DETERMINISM_CROSS_RUNTIME_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md) section 4). The
 [harness](../DeterminismHarness/README.md) measures the operations it has a case for; this tool reads the compiled library
 (Mono.Cecil, MIT) and says for every public type which sources its public methods can reach at all.
 

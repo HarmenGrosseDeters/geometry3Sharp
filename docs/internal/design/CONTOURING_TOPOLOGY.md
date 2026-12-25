@@ -1212,7 +1212,7 @@ the three runs):
 
 ### 7.13 Class S for smooth fields: Theorem 7 and the internal certificate (2026-11-22)
 
-Owner decision 2026-11-22 (after the research spike of PR #1356, note [docs/internal/research/CONTOURING_ISOTOPY_SUBDIVISION_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/CONTOURING_ISOTOPY_SUBDIVISION_2026-11.md)
+Owner decision 2026-11-22 (after the research spike of PR #1356, note [docs/research/CONTOURING_ISOTOPY_SUBDIVISION_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CONTOURING_ISOTOPY_SUBDIVISION_2026-11.md)
 there): build on the published statement of Plantinga and Vegter, after an independent review of the composition; the
 interval interface stays internal. This section is the statement the code implements; the spike's note has the
 measurements, the review and the reading of the two papers.

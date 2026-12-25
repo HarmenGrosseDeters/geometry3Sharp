@@ -1,5 +1,5 @@
 #!/bin/sh
-# All runs of the varifold feature / curvature study (docs/internal/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md), 4 cores.
+# All runs of the varifold feature / curvature study (docs/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md), 4 cores.
 set -e
 B=benchmarks/SharpFeatureProbe/bin/Release/net10.0/SharpFeatureProbe
 O=benchmarks/SharpFeatureProbe/results/soup

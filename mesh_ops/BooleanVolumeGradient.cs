@@ -9,7 +9,7 @@ namespace g3
     /// <summary>
     /// The gradient of the volume of an exact Boolean result with respect to the input vertex positions, each component a
     /// double with a proven absolute error bound (docs/guides/booleans-and-imprint.md, "Volume gradient";
-    /// docs/internal/research/EXACT_BOOLEAN_GRADIENTS_2026-11.md).
+    /// docs/research/EXACT_BOOLEAN_GRADIENTS_2026-11.md).
     ///
     /// The result before rounding (the exact result of <see cref="ExactMeshBoolean"/>) is made of pieces of the input
     /// triangles. A kept piece P of the input triangle T moves with T when T's vertices move, so by the Hadamard formula

@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// The documented operations as cases (docs/internal/research/DETERMINISM_CROSS_RUNTIME_2026-11.md): every public static method of
+// The documented operations as cases (docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md): every public static method of
 // the compiled examples of docs/OPERATIONS.md (docs/examples/*.cs, namespace g3.Examples) runs on fixed arguments, and
 // every public mesh generator with its defaults. The results are traced by reflection: what a method returns and its out
 // parameters, with the public members of result objects.

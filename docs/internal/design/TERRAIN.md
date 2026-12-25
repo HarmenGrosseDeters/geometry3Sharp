@@ -421,7 +421,7 @@ of the end cones, spaced by an angle θ within the cone-facet share of the toler
     of the design area, or crosses another part of the toe, the cell may be supported through the interior. The
     test uses exact orient2d on the cell's implicit vertices and the toe. It is conservative: it may reject a case
     that is in fact fine, and it never accepts one that is not.
-  - **Result (designed, not implemented; owner 2026-11-16).** `Statuses.CrossDesignInfluence` with the causing toe edges and the affected toe ranges. Today's behaviour: there is no such check or status. The only guard is `ToeUndercut`, which `through_design_area` classifies as `UnsupportedByMethod` when the causing cone reaches the toe through the design area. A Euclidean cone across the design area that undercuts no toe is accepted; that is valid for R1's Euclidean definition (the surface is the exact Euclidean envelope), not the exterior surface. See [TERRAIN_SECTORS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/TERRAIN_SECTORS.md#status-2026-11-16-parked-owner).
+  - **Result (designed, not implemented; owner 2026-11-16).** `Statuses.CrossDesignInfluence` with the causing toe edges and the affected toe ranges. Today's behaviour: there is no such check or status. The only guard is `ToeUndercut`, which `through_design_area` classifies as `UnsupportedByMethod` when the causing cone reaches the toe through the design area. A Euclidean cone across the design area that undercuts no toe is accepted; that is valid for R1's Euclidean definition (the surface is the exact Euclidean envelope), not the exterior surface. See [TERRAIN_SECTORS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_SECTORS.md#status-2026-11-16-parked-owner).
   - Several levels within one toe are allowed. Their consistency is checked by the toe checks above
     (`ToeUndercut`, `ToeSteeperThanSlope`) and by this test.
   - A real exterior distance (shortest paths around the design area, with its topology) is a development step of
@@ -1597,7 +1597,7 @@ Approved with this document. Phase 1 comes in three PRs, each usable and tested 
    interpolations; toe checks (`ToeSteeperThanSlope`, `ToeUndercut`, `ToeOvertopped`; `CrossDesignInfluence` was planned here and is not built).
 4. Topological overlay with exact signs, catch lines with end reasons and horizontal uncertainty, connected region;
    optional composite terrain and volumes; special cases.
-5. Mixed cut and fill (clamp). Done in #320 (`Direction.Auto`, [TERRAIN_1C_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/TERRAIN_1C_PLAN.md) section 10).
+5. Mixed cut and fill (clamp). Done in #320 (`Direction.Auto`, [TERRAIN_1C_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_1C_PLAN.md) section 10).
 6. Target heights and their lines (the hook for berms). Done in #320 (`TargetHeights`).
 7. Benchmark at km scale; docs (OPERATIONS.md, SOURCES.md).
 
@@ -1676,7 +1676,7 @@ Approved with this document. Phase 1 comes in three PRs, each usable and tested 
            (7.1e-7 → 1.0e-5 m, 7.3e-8 → 7.3e-7 m).
          - A step that covers that growth, or a bound from the clipped triangles' smallest altitude, would save the
            realization.
-   - **RoundToGrid, parked** (owner decision 2026-11-03, R1; the measurements are in [`TERRAIN_ROUND_TO_GRID.md`](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/TERRAIN_ROUND_TO_GRID.md)).
+   - **RoundToGrid, parked** (owner decision 2026-11-03, R1; the measurements are in [`TERRAIN_ROUND_TO_GRID.md`](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_ROUND_TO_GRID.md)).
      - **The upper bound.** Rounding the outputs of the Hambach cases after the fact breaks about half the slope
        region's triangles at 1 mm and at 0.1 mm (steeper or unsupported). The margins follow the doubles'
        resolution, not a grid.
@@ -1738,7 +1738,7 @@ Every known wrong Success is fixed. What is left fails honestly.
 **What is open:**
 - the list "Open findings at the pause" above;
 - the clipped-region item, face 1 (speed) and face 2 (pinned);
-- RoundToGrid, parked: [TERRAIN_ROUND_TO_GRID.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/TERRAIN_ROUND_TO_GRID.md) has the measurements, the corrected bound and the options;
+- RoundToGrid, parked: [TERRAIN_ROUND_TO_GRID.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/TERRAIN_ROUND_TO_GRID.md) has the measurements, the corrected bound and the options;
 - the later items 3–9 of this section.
 
 **The order after the restart:**

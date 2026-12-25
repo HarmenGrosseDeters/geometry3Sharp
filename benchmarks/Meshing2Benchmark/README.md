@@ -1,7 +1,7 @@
 # Meshing2Benchmark: the acceptance gates of the 2D mesher
 
 This is the working form of [docs/internal/design/ACCEPTANCE_STRATEGY.md](../../docs/internal/design/ACCEPTANCE_STRATEGY.md) for the 2D mesher: an oracle by definition, a differential against
-NetTopologySuite, and a golden master. Where to start: [docs/internal/design/MESHING2D_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/MESHING2D_PLAN.md). It holds no mesher: what it judges is registered in
+NetTopologySuite, and a golden master. Where to start: [docs/design/MESHING2D_PLAN.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_PLAN.md). It holds no mesher: what it judges is registered in
 `Candidates/CandidateRegistry.cs`: for M1 the production `g3.DelaunayMesh2`.
 
 ```
@@ -607,7 +607,7 @@ report 2.3 to 3.6 times on the large runs.
 - **Checked** by `Meshing2GoldenTests` in the normal test suite, on net10 (Linux in CI, Windows locally) and net48 (Windows), and by `golden check`. A different value fails.
 - **Updating:** `golden update --milestone M1 --reasons <file>`, with one line `<case><TAB><reason>` per new, changed or removed row. It refuses all of it if a case fails the oracle or the differential, or has no reason. In a pull request CI compares
   with the base branch: a changed row without a new reason fails (`golden verify-changes`). The reviewer sees the reasons in the diff; an update without a reason counts as a regression.
-- **M2 and M3 have no rows yet**, because nothing has passed their gates: [plan, section 4](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/MESHING2D_PLAN.md).
+- **M2 and M3 have no rows yet**, because nothing has passed their gates: [plan, section 4](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_PLAN.md).
 - **Rows of another producer** stay out of the repository until the owner decides: `compare --rows <file>` or `G3_MESH2_REFERENCE_ROWS`, skipped with a message if absent, not in CI.
 - **Our output as a file**, to set beside a reference output: `mesh --case <id> --output <file>` runs the candidate of the golden rows (the same one and
   the same options) on a case and writes the result in the plain text output format (format, section 4), or as Triangle's `.node` / `.ele` / `.poly`
@@ -691,14 +691,14 @@ is not the hash (snap rounding itself, 1.5 s at 56 000 triangles in the profile)
 `dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- lfs [--cases f-11/a,f-11/b,f-40/angle-33.75] [--levels 6]`
 meshes the cases with `QualityMesh2` (default and constrained quality) and integrates I = ∫ 1/lfs² (Ruppert's local feature
 size) over the output; it prints the triangles per unit of I for ours and for the reference counts of MESHING2D_GRADING.md.
-Results and reading: [GEOGRAM_MEASUREMENTS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/GEOGRAM_MEASUREMENTS_2026-11.md), item 2.
+Results and reading: [GEOGRAM_MEASUREMENTS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/GEOGRAM_MEASUREMENTS_2026-11.md), item 2.
 
 ## Quality statistics per angle bound (2026-11-30, grading step 0)
 
 `dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- angles [--cases f-11/a,...|all] [--angles case,20,30,33] [--repeats 3] [--no-oracle] [--mode constrained] [--reduce] [--smooth n]`
 meshes each case with `QualityMesh2` at its own minimum angle and at 20, 30 and 33 degrees (`AngleStats.cs`) and prints per run:
 triangles and vertices, the reference row where one is recorded (only the rows of
-[MESHING2D_REFERENCE_COMPARISON.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/MESHING2D_REFERENCE_COMPARISON.md) section 3 and
+[MESHING2D_REFERENCE_COMPARISON.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_REFERENCE_COMPARISON.md) section 3 and
 [MESHING2D_GRADING.md](../../docs/internal/design/MESHING2D_GRADING.md) section 1) and the ratio to it, the smallest, median smallest and
 largest angle, the share of triangles with a smallest angle below 20 / 30 degrees and a largest angle above 90 / 120 / 150 degrees,
 for the cluster cases the vertices per octave of distance from the cluster (octaves from 4 eps to 1/4), the mesher time (median of
@@ -720,7 +720,7 @@ with its rounds and points, and with `--judge` the oracle's verdict (every kind 
 exit code 1 if a result is `Failed` or judged invalid. The vertex counts are the used vertices (the mesh keeps merged input points). Raw output: `perf/planarmap-*-net10.txt`. Results, reading and the four findings (a
 `NodingLimit` on heavy collinear overlap, superlinear edge recovery on near-parallel bundles, the cost of snap rounding on long
 segments with many hot pixels, a marker disagreement of mesher and oracle under snap rounding):
-[ROBUST_PLANAR_MAPS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ROBUST_PLANAR_MAPS_2026-11.md).
+[ROBUST_PLANAR_MAPS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROBUST_PLANAR_MAPS_2026-11.md).
 
 ### SnapRounding2 certified filters, 64-bit span sort, query-point restore, and O(1) Origin dedup (2026-11-28)
 

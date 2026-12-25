@@ -1,4 +1,4 @@
-// The "joint" mode (research note docs/internal/research/ROUNDING_DEGENERATE_LEFT_2026-11.md, "Attempt at a joint move"): on the state the repair
+// The "joint" mode (research note docs/research/ROUNDING_DEGENERATE_LEFT_2026-11.md, "Attempt at a joint move"): on the state the repair
 // leaves, enumerate joint moves of two free vertices of a left-over degenerate triangle (each vertex by its room over 2^j along the 26
 // directions of the position search) and count the pairs the rule of the repair's `improves` would accept (no new degenerate triangle,
 // no new intersection, a net gain, no triangle that turns over). A measurement harness: no library change; the repair's private

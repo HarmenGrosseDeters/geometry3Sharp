@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly">
 
-  <!-- Browser demos of geometry3Sharp (dogfooding, docs/internal/research/DOGFOODING_DEMOS_2026-11.md).
+  <!-- Browser demos of geometry3Sharp (dogfooding, docs/research/DOGFOODING_DEMOS_2026-11.md).
        Standalone Blazor WebAssembly: the real library (its netstandard2.0 build) runs in the browser.
        three.js is loaded at runtime from a pinned CDN URL (wwwroot/index.html), it is not part of the repository. -->
   <PropertyGroup>

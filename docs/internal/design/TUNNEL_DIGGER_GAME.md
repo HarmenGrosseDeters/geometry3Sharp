@@ -1,7 +1,7 @@
 # Tunnel digger game: design note and dig-latency spike
 
 Status: spike and chunked dig prototype measured 2026-12-10 (section 4a); the gate passed; the game itself is not started. Idea: [ROADMAP.md](../ROADMAP.md) (game example, owner 2026-12-09). Findings it builds on:
-[DOGFOODING_DEMOS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/DOGFOODING_DEMOS_2026-11.md) (WebAssembly speed and bits).
+[DOGFOODING_DEMOS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/DOGFOODING_DEMOS_2026-11.md) (WebAssembly speed and bits).
 
 ## 1. Idea and purpose
 

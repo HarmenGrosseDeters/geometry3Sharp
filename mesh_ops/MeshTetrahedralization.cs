@@ -144,7 +144,7 @@ namespace gs
         internal const double MinTargetRelativeAlpha = 2.0;
         internal const double MaxTargetRelativeAlphaCap = 200.0;
         /// <summary>
-        /// size control, opt-in (docs/internal/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md, option B): the wrap's surface follows the size options
+        /// size control, opt-in (docs/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md, option B): the wrap's surface follows the size options
         /// TargetEdgeLength, SizeFunction, and CurvatureSizingFactor, so that the fixed boundary is not coarser than the wanted interior size next to it. The surface is
         /// never split by the refinement, so a boundary coarser than the size leaves tets above MaxRadiusEdgeRatio at it (unrefined_bad_tets;
         /// measured with benchmarks/TetMeshBenchmark surfprobe: 419 of 76k tets on a sphere at h = diagonal / 40 and the default alpha, 2 of 79k with this option). With the option the wrap is

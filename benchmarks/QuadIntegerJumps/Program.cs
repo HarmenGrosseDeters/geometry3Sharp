@@ -1,4 +1,4 @@
-// QuadIntegerJumps: prototype of option C of docs/internal/research/QUAD_SHEAF_OBSTRUCTION_2026-11.md ("integer jumps up front") for stage 3B
+// QuadIntegerJumps: prototype of option C of docs/research/QUAD_SHEAF_OBSTRUCTION_2026-11.md ("integer jumps up front") for stage 3B
 // (QuadRemesher.PureQuads, QuadFlowRepair). Research spike, no library change: the library is read and driven by reflection.
 //
 // The library fixes the offsets of the edges whose cycle has a holonomy (the "frozen" edges) before its min-cost flow. With the rows

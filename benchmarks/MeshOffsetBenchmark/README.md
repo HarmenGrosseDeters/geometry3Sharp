@@ -1,6 +1,6 @@
 # MeshOffsetBenchmark
 
-`MeshOffset` (stage A1 of [docs/internal/design/MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/MESH_OFFSET.md)) against the signed distance
+`MeshOffset` (stage A1 of [docs/design/MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET.md)) against the signed distance
 grid + marching cubes path of `g3cli offset` ([OffsetSurfaceExample](../../docs/examples/OffsetSurfaceExample.cs)), on
 procedural inputs only (a sphere, the six CAD solids of `benchmarks/SharpFeatureProbe/Procedural.cs`, a hollow cube).
 Both results get the same band certificate (`MeshOffset.CertifyBand`, tolerance half a cell, 6 splits), so the band

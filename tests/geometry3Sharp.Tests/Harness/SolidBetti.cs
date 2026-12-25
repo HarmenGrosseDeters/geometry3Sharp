@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The Betti numbers (parts b0, tunnels b1, cavities b2) of the solid bounded by a mesh, by shell nesting parity
-    /// (study docs/internal/research/EXACT_TOPOLOGY_CERTIFICATES.md). A surface check (components, genus) cannot tell a cavity
+    /// (study docs/research/EXACT_TOPOLOGY_CERTIFICATES.md). A surface check (components, genus) cannot tell a cavity
     /// from a separate part; this can.
     ///
     /// Precondition: the mesh is the boundary of a bounded solid and consists of pairwise disjoint, closed, embedded

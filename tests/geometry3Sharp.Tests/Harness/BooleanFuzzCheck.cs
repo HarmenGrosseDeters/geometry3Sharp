@@ -8,7 +8,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The relation checker of the Boolean fuzzer (docs/internal/research/EXACT_BOOLEAN_FUZZ_2026-11.md). One instance checks one
+    /// The relation checker of the Boolean fuzzer (docs/research/EXACT_BOOLEAN_FUZZ_2026-11.md). One instance checks one
     /// FuzzCase; Failures lists what does not hold ("relation: detail"), empty if all relations hold.
     ///
     /// The exact relations run ExactMeshBoolean with ComputeExactVertices and without SafeRounding and compare

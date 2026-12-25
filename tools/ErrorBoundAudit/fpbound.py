@@ -1,6 +1,6 @@
 """A small forward error analysis of binary64 expressions in exact rational arithmetic.
 
-The checker of docs/internal/research/ERROR_BOUND_AUDIT_2026-11.md. It re-derives the hand-written error bounds of the exact
+The checker of docs/research/ERROR_BOUND_AUDIT_2026-11.md. It re-derives the hand-written error bounds of the exact
 code from the expressions alone, with the standard model of round-to-nearest arithmetic (Higham, Accuracy and
 Stability of Numerical Algorithms, 2nd ed., sections 2.2 and 3.1; the underflow terms as in Demmel 1984 and Higham
 section 2.8; the bounds of whole predicates as Shewchuk 1997 derives them):

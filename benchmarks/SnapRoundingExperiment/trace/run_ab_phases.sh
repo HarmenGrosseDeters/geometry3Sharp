@@ -1,5 +1,5 @@
 #!/bin/sh
-# The A/B of docs/internal/research/ROUNDING_COST_2026-11.md inside the rounding: a tool built with instrument_phases.py, each
+# The A/B of docs/research/ROUNDING_COST_2026-11.md inside the rounding: a tool built with instrument_phases.py, each
 # case with every variant in turn (one process each, so a drift of the machine hits all variants alike).
 #   [VARIANTS="base axes split split+axes median pending"] [FIRST=1] run_ab_phases.sh <tool dir> <out dir> <rounds> <case dir>...
 # Output: <out dir>/<variant>_r<round>.jsonl (the lines of `BooleanComparison profile --repeat 1 --safe-rounding`),

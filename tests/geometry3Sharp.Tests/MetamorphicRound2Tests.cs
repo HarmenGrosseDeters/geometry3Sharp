@@ -190,7 +190,7 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// Reducer with MaxDeviation D and MaxDeviationTwoSided: every point of the result is within D of the input and every point of
-        /// the input within D of the result (a certificate, docs/internal/design/BOUNDED_SIMPLIFICATION.md). Checked on the vertices and the triangle centroids of
+        /// the input within D of the result (a certificate, docs/design/BOUNDED_SIMPLIFICATION.md). Checked on the vertices and the triangle centroids of
         /// both meshes (a sample of the certificate). The volume then differs by at most D times the larger area. Closed and clean with PreventSelfIntersections.
         /// reduced = false rows: the coarse input has no collapse that stays within D of its own surface (the certified bound refuses every one), so
         /// the mesh must stay as it is (and the bands hold trivially).

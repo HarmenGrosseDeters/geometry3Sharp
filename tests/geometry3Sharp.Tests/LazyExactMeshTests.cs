@@ -9,7 +9,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     // ExactMesh (mesh_ops/LazyExactMesh.cs): a lazy boolean expression over double meshes, computed as one n-ary
-    // ExactMeshBoolean (Exact Boolean 4.0 stage 1, docs/internal/design/EXACT_BOOLEAN_40_DESIGN.md)
+    // ExactMeshBoolean (Exact Boolean 4.0 stage 1, docs/design/EXACT_BOOLEAN_40_DESIGN.md)
     public class LazyExactMeshTests
     {
         static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)

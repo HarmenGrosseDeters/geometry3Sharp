@@ -3,7 +3,7 @@
 
   python3 perf/scaling_report.py <threads>=<file.jsonl>[,<file.jsonl>...] ...        (several files of one thread count: the best
                                                                                       time per case and operation is taken)
-  python3 perf/scaling_report.py --probe <threads>=<file.jsonl> ...                   the serial-probe rows (docs/internal/perf/BOOLEAN_THREAD_SCALING.md)
+  python3 perf/scaling_report.py --probe <threads>=<file.jsonl> ...                   the serial-probe rows (docs/perf/BOOLEAN_THREAD_SCALING.md)
   python3 perf/scaling_report.py --hashes ...                                         only the drift check: every hash equal across the files
 
 Per phase: the sum over the cases and operations at each thread count, the speedup against the first count, and the serial fraction s

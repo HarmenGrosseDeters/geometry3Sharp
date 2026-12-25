@@ -1,5 +1,5 @@
-// Tie-order distribution of the improver of stage 2 (docs/internal/research/TET_TIE_ORDER_2026-11.md; the spike of
-// docs/internal/research/CROSS_FIELD_TRANSFER_2026-11.md section 5.2). Per input, stage 1 once (Improve = false), then the improver from that
+// Tie-order distribution of the improver of stage 2 (docs/research/TET_TIE_ORDER_2026-11.md; the spike of
+// docs/research/CROSS_FIELD_TRANSFER_2026-11.md section 5.2). Per input, stage 1 once (Improve = false), then the improver from that
 // result for order 0 (the stage-1 mesh as it is: today's order) and for orders 1 .. K, each a deterministic relabeling of the
 // stage-1 mesh: the vertex ids permuted, the tets and the boundary triangles shuffled, the corners of every tet in a random even
 // permutation (the orientation stays) and of every boundary triangle rotated. The geometry is bit for bit the same; what changes is every

@@ -1,6 +1,6 @@
 # Exact Boolean 3.0 pre-study: jobs, analysis scripts and results
 
-Measurements of [docs/internal/design/EXACT_BOOLEAN_30_PRESTUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/EXACT_BOOLEAN_30_PRESTUDY.md). The probes
+Measurements of [docs/design/EXACT_BOOLEAN_30_PRESTUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/EXACT_BOOLEAN_30_PRESTUDY.md). The probes
 are modes of `BooleanComparison` (`Prestudy.cs`, `PrestudyFwn.cs`); this directory holds the job scripts, the
 analysis scripts and the rows. No library code; no meshes (Thingi10K models are fetched at run time with
 `../LevyClassification/fetch_thingi.py` and exported with `BooleanComparison export`, the #385 pairing).

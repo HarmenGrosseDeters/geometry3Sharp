@@ -15,10 +15,10 @@ Part of the [roadmap](../ROADMAP.md).
   P1 (#988, 2026-11-16), contouring certificate stage 3 (#944, closed 2026-11-17), `CoreMath.Acos` / `Tan` (#1060) and
   their use in `TerrainSlopeDesign` (#1066, 2026-11-17). Issue #887 (screened Poisson, item 6) is closed as not planned
   (owner 2026-11-15).
-- **Related:** [research/CROSS_FIELD_GEOMETRY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/CROSS_FIELD_GEOMETRY.md),
-  [design/RESEARCH_GATES_2026_11_03.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/internal/design/RESEARCH_GATES_2026_11_03.md),
-  [design/INSIDE_OUTSIDE_OPEN_INPUTS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/INSIDE_OUTSIDE_OPEN_INPUTS.md),
-  [design/AFFINE_LOGMAP_GATE.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/AFFINE_LOGMAP_GATE.md); sources in [sources-surveys.md](sources-surveys.md).
+- **Related:** [research/CROSS_FIELD_GEOMETRY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CROSS_FIELD_GEOMETRY.md),
+  [design/RESEARCH_GATES_2026_11_03.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/design/RESEARCH_GATES_2026_11_03.md),
+  [design/INSIDE_OUTSIDE_OPEN_INPUTS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/INSIDE_OUTSIDE_OPEN_INPUTS.md),
+  [design/AFFINE_LOGMAP_GATE.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/AFFINE_LOGMAP_GATE.md); sources in [sources-surveys.md](sources-surveys.md).
 
 ### Open
 
@@ -254,7 +254,7 @@ Part of the [roadmap](../ROADMAP.md).
 - **Later:** screened Poisson for point clouds (#887, closed as not planned, owner 2026-11-15), mitered feature-preserving
   offsets, quad remeshing, cage coordinates, sparse SDF grids, AI bridges. Not scheduled. (Tet meshing, TPMS, batch queries
   and ARAP / biharmonic deformation left this list: built, see items 1, 3, 5 and 7.)
-- **Open research questions:** practical 3D snap rounding (#721, [SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/SNAP_ROUNDING_3D.md):
+- **Open research questions:** practical 3D snap rounding (#721, [SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/SNAP_ROUNDING_3D.md):
   ideas 1 and 3 of #368 probed 2026-11-12, idea 1 closed, idea 3 built as the position search of #755; its plateau
   variant designed 2026-11-15; owner 2026-11-15: no-go, it stays a design), the
   envelope-guaranteed pipeline, metamorphic testing, bit-for-bit determinism, exact intrinsic triangulations, Monte
@@ -286,7 +286,7 @@ in the tool project.
 
 - Point clouds: normal orientation (Dipole 2021, iPSR 2022, GCNO 2023), screened Poisson reconstruction, fast winding numbers (Barill et al. 2018)
 - Conservative marching cubes (size S; noted 2026-11-05, paper only; done: opt-in `RootfindingModes.LinearEdges`,
-  see docs/internal/design/CONSERVATIVE_MC_AUDIT.md). Source: A. Jacobson, *A Sharp Conservative Offset
+  see docs/design/CONSERVATIVE_MC_AUDIT.md). Source: A. Jacobson, *A Sharp Conservative Offset
   for Marching Cubes*, arXiv 2609.13430, 2026.
   - The result: for a 1-Lipschitz function sampled on a grid of spacing h, the marching-cubes mesh of the level
     sigma > sqrt(3)/2 h contains the true zero-level set, and sqrt(3)/2 h is sharp. It is proven via a convex lift of
@@ -329,7 +329,7 @@ in the tool project.
   closed manifold for any input but rounds off features. Its bottleneck, the exact union of many convex bodies, is our
   exact Boolean kernel; the EMBER early-out ideas would apply. Before building: a patent check (authors partly at
   Tencent LightSpeed Studios) and a comparison with Zint 2023. Not scheduled (budget; owner 2026-11-05)
-  Study 2026-11-13 ([design/MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/MESH_OFFSET.md)): Euclidean offset / inset with guarantees;
+  Study 2026-11-13 ([design/MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET.md)): Euclidean offset / inset with guarantees;
   recommends certified contouring of the distance field (class S of the #749 certificate plus a Lipschitz band
   certificate), the alpha wrap as the fallback for broken inputs, the exact polytope Minkowski sum as a test oracle
   only (measured superlinear); mitered offsets stay this separate item. Decided 2026-11-13 (coordinator): option A,
@@ -344,7 +344,7 @@ in the tool project.
   paper only (the Instant Meshes Enhancements clause is not accepted); stage 5 is an additive polygon mesh type with
   OBJ / PLY writers and conversion to and from DMesh3. Stage 5 (#1097), stage 1 (#1098; Hermitian form #1099, vector kernels of `SparseCholesky` #1103) and stage 2 (#1100) are merged. Stage 2 (`PositionField`, `QuadRemesher`): manifold, quad share
   93-99 %, but irregular vertices 6 to 12 x the field singularities (the stated no-go; QUAD_REMESHING.md 4.2): owner 2026-11-17: merged with the gates open, next stage 3B (flow from the paper, measurement first)
-  Research spike 2026-11-22 (seamless parametrization as a seed or replacement for the position field, SIGGRAPH 2025 papers): [QUAD_SEAMLESS_SEED_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/QUAD_SEAMLESS_SEED_2026-11.md); upper bound measured (irregular vertices of 9 closed shapes 863 uniform / 493 size field / 407 with a clamped cone-metric seed / 88 cones; no gain in pure-quad success shown), options with the owner, nothing built.
+  Research spike 2026-11-22 (seamless parametrization as a seed or replacement for the position field, SIGGRAPH 2025 papers): [QUAD_SEAMLESS_SEED_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/QUAD_SEAMLESS_SEED_2026-11.md); upper bound measured (irregular vertices of 9 closed shapes 863 uniform / 493 size field / 407 with a clamped cone-metric seed / 88 cones; no gain in pure-quad success shown), options with the owner, nothing built.
 - Deformation: ARAP and biharmonic are built (item 7, #896 / #897, 2026-11-16); cage coordinates not scheduled
 - Tetrahedral meshing: see Phase 5 (constrained Delaunay tetrahedrization). fTetWild is MPL-2.0 (file-level
   copyleft), not MIT: implement from the paper (Hu et al. 2020) rather than port
@@ -374,7 +374,7 @@ source repositories (October 2026); "paper only" means the reference code may no
 (Soliman & Sharp 2025, port from geometry-central, MIT; an upgrade of the `VectorHeatMethod` log map), (3) generalized
 winding numbers for rational curves (Spainhour et al. 2024, Axom, BSD). Each starts with an effort estimate and a §2
 prior-art check; one that is not small (about one PR in one short session) goes back to the owner instead of being
-started. The owner runs them locally (2026-11-03); the coordinator reviews and merges the PRs. Status 2026-11-04: effort gates in #364 (item 1 stopped at the gate, item 3 only as the reduced method; its one internal caller would be the loop nesting of `PlanarComplex.FindSolidRegions`, which today decides it on sampled polygons with an absolute default tolerance of 0.1, so near-touching curve loops and scale may change the result; probe that first (two close concentric circles over `Similarity.All()`) when item 3 is picked up, later per owner 2026-11-04); item 2 built and stopped at its accuracy gate. Both affine variants are less accurate than the existing log map on the sphere and cylinder, geometry-central's own implementation (potpourri3d) included. The code is not merged; the findings are in [AFFINE_LOGMAP_GATE.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/AFFINE_LOGMAP_GATE.md) (#371, closed). #6 (walk on stars, Zombie) stays later:
+started. The owner runs them locally (2026-11-03); the coordinator reviews and merges the PRs. Status 2026-11-04: effort gates in #364 (item 1 stopped at the gate, item 3 only as the reduced method; its one internal caller would be the loop nesting of `PlanarComplex.FindSolidRegions`, which today decides it on sampled polygons with an absolute default tolerance of 0.1, so near-touching curve loops and scale may change the result; probe that first (two close concentric circles over `Similarity.All()`) when item 3 is picked up, later per owner 2026-11-04); item 2 built and stopped at its accuracy gate. Both affine variants are less accurate than the existing log map on the sphere and cylinder, geometry-central's own implementation (potpourri3d) included. The code is not merged; the findings are in [AFFINE_LOGMAP_GATE.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/AFFINE_LOGMAP_GATE.md) (#371, closed). #6 (walk on stars, Zombie) stays later:
 no caller yet, Neumann boundaries need a new closest-silhouette query, and Monte Carlo results conflict with the
 bit-for-bit determinism and invariance tests.
 
@@ -386,7 +386,7 @@ bit-for-bit determinism and invariance tests.
 | 2 | Polyhedral envelope containment. **Prototype:** `MeshEnvelope` (exact, tested), but not used by the `Reducer`: its exact path clips the query against every prism it spans, about 100 times slower than `TriangleDeviationBounds` once reduced triangles span many prisms (`benchmarks/ReducerBenchmark`). Open: the paper's algorithm (filtered indirect predicates on critical points, no clipping) | Wang, Schneider, Hu, Attene, Panozzo 2020 *Exact and Efficient Polyhedral Envelope Containment Check*; `fast-envelope` | MIT | The `MaxDeviation` check takes 92-97 % of the reduction time (`benchmarks/ReducerBenchmark`), so a fast exact check would pay off. Alternative: speed up `TriangleDeviationBounds` itself |
 | 3 | ~~Robust 2D polygon booleans and offsets: port Clipper2~~ Not planned: Clipper2 (Angus Johnson, Boost-1.0) has an official C# version on NuGet; use it directly (at most a thin adapter to `GeneralPolygon2d`). A port would only duplicate it. Straight skeleton / 2D medial axis from papers if needed (CGAL is GPL) | Clipper2 | Boost-1.0 | |
 | 4 | Constrained Delaunay tetrahedrization, then tetrahedral meshing | Diazzi, Panozzo, Vaxman, Attene 2023 *Constrained Delaunay Tetrahedrization: A Robust and Practical Approach*; Hu et al. 2020 *Fast Tetrahedral Meshing in the Wild* | CDT: GPL / LGPL, paper only; fTetWild: MPL-2.0, paper only | On `Delaunay3` and the implicit points of `ExactMeshArrangement` |
-| 5 | **Next large item (owner 2026-11-02).** Upper bound and literature in [design/INSIDE_OUTSIDE_OPEN_INPUTS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/INSIDE_OUTSIDE_OPEN_INPUTS.md) (#325): about 100 of 111 fallbacks on 798 meshes hinge on inside / outside, the fallbacks take 54 % of the repair time; **spike result (#331): stop.** Resolving open inputs by GWN labels makes 3 of 111 fallbacks exact (0 regressions); 62 stay open at the structural crack / `ConflictEdges` limit (no labelling closes them), 32 differ from the pointwise GWN reference of the volume check; 12.7 % of 112440 patches are within 0.05 of a half-integer. A certified boundary term would not change this. The wrap fallback stays the answer for these inputs; literature (FEWN, Antipodal, Feng & Crane 2024, Feng's thesis) recorded in the note. Generalized signed distance and winding numbers for open / broken inputs | Feng & Crane 2024 *A Heat Method for Generalized Signed Distance*; Feng, Gillespie, Crane 2023 *Winding Numbers on Discrete Surfaces* | paper | Complements `MeshGeodesicDistance`, `VectorHeatMethod` and the repair stages |
+| 5 | **Next large item (owner 2026-11-02).** Upper bound and literature in [design/INSIDE_OUTSIDE_OPEN_INPUTS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/INSIDE_OUTSIDE_OPEN_INPUTS.md) (#325): about 100 of 111 fallbacks on 798 meshes hinge on inside / outside, the fallbacks take 54 % of the repair time; **spike result (#331): stop.** Resolving open inputs by GWN labels makes 3 of 111 fallbacks exact (0 regressions); 62 stay open at the structural crack / `ConflictEdges` limit (no labelling closes them), 32 differ from the pointwise GWN reference of the volume check; 12.7 % of 112440 patches are within 0.05 of a half-integer. A certified boundary term would not change this. The wrap fallback stays the answer for these inputs; literature (FEWN, Antipodal, Feng & Crane 2024, Feng's thesis) recorded in the note. Generalized signed distance and winding numbers for open / broken inputs | Feng & Crane 2024 *A Heat Method for Generalized Signed Distance*; Feng, Gillespie, Crane 2023 *Winding Numbers on Discrete Surfaces* | paper | Complements `MeshGeodesicDistance`, `VectorHeatMethod` and the repair stages |
 | 6 | Grid-free PDE solving (Monte Carlo geometry processing) | Sawhney & Crane 2020 *Monte Carlo Geometry Processing* (walk on spheres); Sawhney et al. 2023 *Walk on Stars*; Zombie | MIT | Needs only closest-point and ray queries (`DMeshAABBTree`, winding numbers); works on dirty geometry |
 | 7 | Foldover-free maps: fixed-boundary local untangling | Garanzha et al. 2021 *Foldover-free maps in 50 lines of code* | paper | **Merged in #374 (2026-11-04):** `FoldoverFreeParameterization`, no default atlas hook; independent review fix: the final flip-free iterate is returned (Converged true on all fixtures, annulus symmetric Dirichlet 686.97 -> 7.46), the epsilon schedule checked against equation 6. Round-off 2026-11-12: the paper's energy-decrease stop replaces epsilon <= 1e-6 (115-169 -> 16-54 iterations, same quality); the SLIM gap is the fixed boundary, the torus overlap a self-crossing fixed boundary (both documented). [Measured acceptance](../../../benchmarks/ParameterizationBenchmark/FOLDOVER_FREE.md): folded-disc gate passed; SLIM quality target not universally met; torus global-overlap fallback remains. Local flip freedom does not close the global-injectivity gap in Phase 3 |
 | 8 | Continuous collision detection | Wang et al. 2021 *A Large Scale Benchmark and an Inclusion-Based Algorithm for Continuous Collision Detection* (Tight-Inclusion); Li et al. 2020 *IPC* | Tight-Inclusion: MIT | Conservative, provably correct CCD; Unity, robotics |
@@ -400,14 +400,14 @@ Problems where the library already has a head start and that could be researched
 - **Practical 3D snap rounding with guarantees.** `SafeRounding` (after Milenkovic & Sacks 2019) verifies and repairs;
   open is a rounding that *guarantees* no new self-intersections with bounded displacement and practical running time
   (Devillers et al. 2018 is impractical). Thingi10K as the benchmark.
-  Status: option B (Valque-Lazard) measured and closed in #313; compared again on all 4,476 self-intersecting Thingi10K models (#2414, owner 2026-12-08: with SafeRounding on 4,439 of 4,474 loaded models come out clean, none with defects, [perf/SAFE_ROUNDING_THINGI10K.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/perf/SAFE_ROUNDING_THINGI10K.md)); a patch-wise B is parked (first measure whether a
+  Status: option B (Valque-Lazard) measured and closed in #313; compared again on all 4,476 self-intersecting Thingi10K models (#2414, owner 2026-12-08: with SafeRounding on 4,439 of 4,474 loaded models come out clean, none with defects, [perf/SAFE_ROUNDING_THINGI10K.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/SAFE_ROUNDING_THINGI10K.md)); a patch-wise B is parked (first measure whether a
   re-resolved patch fits back). Lead (owner 2026-11-03, from the walk-on-stars discussion): the transferable part of
   walk on spheres / stars is not the Monte Carlo estimate (a noisy estimate cannot certify combinatorial decisions)
   but its certified empty ball from a closest-point query. Used as a filter it is the "fast and correct" pattern:
   a conservative distance bound shows that a rounding move hits nothing nearby, so the exact check only runs where
   the ball is too small (the same pattern culls hot-pixel tests in 2D snap rounding and candidate pairs in the
   booleans). Monte Carlo stays a verification tool (as in the volume check), not a construction.
-  Correction (cross-field report #368, [`docs/internal/research/CROSS_FIELD_GEOMETRY.md`](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/CROSS_FIELD_GEOMETRY.md)): a point returned by a closest-point
+  Correction (cross-field report #368, [`docs/research/CROSS_FIELD_GEOMETRY.md`](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/CROSS_FIELD_GEOMETRY.md)): a point returned by a closest-point
   query only gives an *upper* distance bound; an empty ball needs a *lower* one, from a completed certified BVH search
   (conservative bounds on every unvisited node), and it must contain the whole moved primitive plus the motion of both
   sides (L > r + Δa + Δb). The report's idea 1 (a clearance certificate reused until the movement budget is spent,
@@ -425,21 +425,21 @@ Problems where the library already has a head start and that could be researched
 - **Metamorphic testing and fuzzing of geometry kernels.** Systematize the invariance tests over `Similarity.All()`,
   the defect generators and the differential predicate tests into a method and benchmark, applicable to other
   kernels as black boxes (without porting their code).
-  **Study done 2026-11-16** ([research/METAMORPHIC_TESTING.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/METAMORPHIC_TESTING.md), catalogue
+  **Study done 2026-11-16** ([research/METAMORPHIC_TESTING.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/METAMORPHIC_TESTING.md), catalogue
   [design/METAMORPHIC_RELATIONS.md](../design/METAMORPHIC_RELATIONS.md), harness `benchmarks/MetamorphicFalsification`): a
   falsification run over the 83 issues and six executed repros on the fixing commits' parents. A relation was the finding
   mechanism for about 15 of 51 defects (scale and the similarities 8); symmetry and permutation caught no bug that the fixed code
   does not also show. Recommendation: build two relations (anisotropic cost, tiny perturbation), park the rest, drop the
   black-box part (needs a reference); stop rules in the note. Recommendation built as A1 and P1:
-  **Bug hunt over chains 2026-11-22** ([research/METAMORPHIC_BUG_HUNT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/METAMORPHIC_BUG_HUNT_2026-11.md), harness
+  **Bug hunt over chains 2026-11-22** ([research/METAMORPHIC_BUG_HUNT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/METAMORPHIC_BUG_HUNT_2026-11.md), harness
   `benchmarks/MetamorphicBugHunt`): relations and chains Boolean → repair → remesh / reduce / quad / tet, the wrap, contouring,
   the offset and the 2D mesher on procedural inputs, every Success checked independently. One defect (#1337: `MeshRobustRepair`
   changes the solid of a clean one-part mesh); the other stages hold. Totals and what is left in the note.
-  **Exact Boolean fuzz 2026-11-22** ([research/EXACT_BOOLEAN_FUZZ_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/EXACT_BOOLEAN_FUZZ_2026-11.md), `ExactBooleanFuzzTests`,
+  **Exact Boolean fuzz 2026-11-22** ([research/EXACT_BOOLEAN_FUZZ_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/EXACT_BOOLEAN_FUZZ_2026-11.md), `ExactBooleanFuzzTests`,
   harness `tests/geometry3Sharp.Tests/Harness/BooleanFuzz*.cs`): generated near-degenerate solids (coplanar, shared, offsets of a unit in the
   last place, thin slabs, nested shells, rotated, open) and the set identities as exact equalities of a surface fingerprint. No defect of
   `ExactMeshBoolean`; one of the test certificate (out of memory on a sliver result, fixed); a smoke per family in the PR tier, the campaign Nightly.
-  **Bug hunt 2, 2026-11-22** ([research/METAMORPHIC_BUG_HUNT_2_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/METAMORPHIC_BUG_HUNT_2_2026-11.md), the stages
+  **Bug hunt 2, 2026-11-22** ([research/METAMORPHIC_BUG_HUNT_2_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/METAMORPHIC_BUG_HUNT_2_2026-11.md), the stages
   `io` to `findings2` of the same harness, `tests/geometry3Sharp.Tests/MetamorphicBugHunt2Tests.cs`): the wrap and `PassageWrap`, the
   feature pass, the tet, quad and 2D meshers, contouring and `TpmsLattice`, `ContourLoft`, readers and writers, the geodesic family and the
   intrinsic triangulation. 9491 checks hold under the standing relations; three findings from new relations (#1375, #1376, #1377): `TpmsLattice.DomainMesh` with id gaps (a mesh with id gaps is the same solid), `DualContouring` on a field of small
@@ -503,14 +503,14 @@ Ordered by expected value for the library.
      - Z3 as the rule checker (see "Open research questions" above).
    - Why a stronger model: proof-level reasoning over cascades of moves and termination.
    - Payoff: exact booleans, repair and tet meshing at once.
-   - Spike 2026-11-22 (owner go; [SNAP_ROUNDING_3D_GUARANTEE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/SNAP_ROUNDING_3D_GUARANTEE_2026-11.md)):
+   - Spike 2026-11-22 (owner go; [SNAP_ROUNDING_3D_GUARANTEE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SNAP_ROUNDING_3D_GUARANTEE_2026-11.md)):
      Devillers et al. 2018 read in full and its upper bounds measured on generated inputs, nothing built. The scheme
      proves an intersection-free complex, not a clean closed surface (sheets closer than a cell are merged), keeps no
      solid that SafeRounding removes on the generated sets, and its global form needs at least 16 to 258 times the
      triangles on ordinary results (0.5 to 0.9 √n on a fine grid). The valid thin slabs SafeRounding drops when rotated (pipeline audit,
      #1304) stay clean and unchanged when its removal rule is switched off: a rule decision, not a rounding one (the
      small cube of that audit is lost to the degenerate-area test instead). Leaning: no build. Stopped (owner 2026-11-22): SafeRounding stays, the per-result certificate documented.
-   - Study 2026-11-22 of #1216 and plan #1259 ([ROUNDING_THIN_SOLIDS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ROUNDING_THIN_SOLIDS_2026-11.md),
+   - Study 2026-11-22 of #1216 and plan #1259 ([ROUNDING_THIN_SOLIDS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_THIN_SOLIDS_2026-11.md),
      no library code): SafeRounding removes a closed component that is thinner than 1e-5 of the diagonal and has an
      edit anywhere (2976 of 2976 such components on 3 529 procedural cases, 0 of 732 without an edit); the issue's
      sheet goes for two contractions of 7.6e-11, and the thinnest sheet kept moves by seven orders of magnitude with
@@ -523,8 +523,8 @@ Ordered by expected value for the library.
      integer helpers; every removed component listed); the opt-out follows as a separate PR.
    - Status (2026-11-12, owner; ended 2026-11-15, #721 closed, see the plateau variant below): taken up together with item 3 by a Fable research session
      (session_01AaGT59a53nRKYCZvxKB6Vt): falsification run on real rounding traces first, candidate rules as lemmas
-     checked with Z3, ends with docs/internal/design/SNAP_ROUNDING_3D.md and a recommendation; no library code.
-   - Result (2026-11-12, research note [SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/SNAP_ROUNDING_3D.md), #721, with item 3): no
+     checked with Z3, ends with docs/design/SNAP_ROUNDING_3D.md and a recommendation; no library code.
+   - Result (2026-11-12, research note [SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/SNAP_ROUNDING_3D.md), #721, with item 3): no
      guarantee found (literature: Diazzi et al. 2023 call it unsolved). The empty-ball filter is closed (the pair tests
      it could clear are 8 % of the rounding in the median); its directional form (a separating-axis prefilter, lemma
      checked with Z3) is correct and gains −1.6 % in a real A/B, not built. Idea 3 survives: after D1 a random search
@@ -567,7 +567,7 @@ Ordered by expected value for the library.
      - rounding a 520k-triangle result cost 3-5 s; 519511 / 1517923 are documented exceptions to the 5 s target.
    - The architecture survey (EMBER, BSPs, Cherchi 2022, Manifold, Lévy 2024) found no candidate that produces doubles
      with a no-intersection guarantee.
-   - Result (2026-11-12, [SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/SNAP_ROUNDING_3D.md)): the figures above are out of date.
+   - Result (2026-11-12, [SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/SNAP_ROUNDING_3D.md)): the figures above are out of date.
      On master 46529be the rounding is 1-69 % of a boolean on 33 rotated operations (median 23 %); 519511 union 4.7 of
      17.0 s. Clean large results: the first search is the largest part (59-98 % of it on 519511, 1517923 and 668056, 22-43 %
      on 1063860), and it is the enumeration of 20-355 box neighbours per query triangle (long thin triangles on tilted
@@ -583,7 +583,7 @@ Ordered by expected value for the library.
      variant was measured and dropped, the note, section 5.5); (b) the box-neighbour enumeration of the first search on results with long thin
      triangles (a join of the rounded triangles against all, tree quality); (c) the cost of `near` in the evaluations;
      (d) the tree and the setup over all triangles where few are rounded.
-   - Study 2026-11-22 (owner go; [ROUNDING_COST_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ROUNDING_COST_2026-11.md); options with the
+   - Study 2026-11-22 (owner go; [ROUNDING_COST_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_COST_2026-11.md); options with the
      owner, nothing built): re-measured on `57623890`, the rounding is 3-77 % of a boolean on the 33 operations (median
      22 %, 26 % of the sum). Upper bounds end to end: first search −5.5 % (−31 % on a procedural thin-triangle set),
      `near` −8.9 %, tree and setup −1.5 %. (b) is two thirds to four fifths pair tests on box hits, not their
@@ -600,7 +600,7 @@ Ordered by expected value for the library.
    - Only a locally smaller α (option 4) or a dual-contouring post-pass (lever 6, measured 2026-11-09, result below) can change it.
    - Open, if lever 6 does not reach it: a provably valid feature recovery (manifold, no self-intersection, angle
      bounds) on top of the wrap.
-   - Study 2026-11-22 ([PROVABLE_SHARP_WRAP_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/PROVABLE_SHARP_WRAP_STUDY.md), plan #1280; options with the
+   - Study 2026-11-22 ([PROVABLE_SHARP_WRAP_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/PROVABLE_SHARP_WRAP_STUDY.md), plan #1280; options with the
      owner): validity is an invariant of exactly checked moves, splits and flips (pass K has it up to four small gaps, without the band);
      recovery has no a-priori proof on a wrap. Upper bound on 65 procedural CAD-like cases: K covers 0.945 of the
      mitered-offset creases within 0.25 offsets (oracle 1.0), corners 0 -> 0.81-0.86 with one checked move; soups get no
@@ -658,7 +658,7 @@ Ordered by expected value for the library.
    - 2026-11-17 (TET_MESHING.md section 17.2): the floor is a resolution effect; at alpha = diagonal / 40 all 40 reach 10°
      (839690 included); a finer default alpha is stage P1 of the production plan (owner decision).
      At the new default (/ 40, section 17.8) 494 of 500 sample meshes have every tet >= 10° (worst 7.12°, 138102).
-   - 2026-11-22, spike on the proven floor (plan #1281, [research/TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md)):
+   - 2026-11-22, spike on the proven floor (plan #1281, [research/TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md)):
      the 21 procedural inputs all reach 10° (the wrap's boundary angles do not follow the input's creases); a lattice mesher
      (isosurface stuffing) proves 9.31° on every input (10.78° per tet, validity then checked per run) but rounds features and,
      uniform, is at 10 / 69 times the tets still 6.5 / 1.8 times farther from the input; surface chamfering (SIGGRAPH 2026)
@@ -670,7 +670,7 @@ Ordered by expected value for the library.
    - Open:
      - a region-based oracle excuse that is provably tight (the floor arcsin(sin(φ/2)/√2) near clusters);
      - or a refinement rule with a proof that keeps more of the bound ([meshing2d.md](meshing2d.md)).
-   - 2026-11-22, spike done ([note](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/MESHING2D_HP6_HP7_SPIKE_2026-11.md), section 1): the exemption of Miller, Pav and
+   - 2026-11-22, spike done ([note](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/MESHING2D_HP6_HP7_SPIKE_2026-11.md), section 1): the exemption of Miller, Pav and
      Walkington 2005 is proven up to 26.45° with a floor of about φ, for circumcentres only; on 96 procedural inputs the library's
      excused triangles are all at the apex or spanning, 3.5 to 4 % of them below that floor. Option 1 done: the oracle reports the
      excused triangles below that floor (`OracleReport.BelowMpwFloorExcused`, #1358; a report, no rule); the crossing case of the
@@ -679,7 +679,7 @@ Ordered by expected value for the library.
    - Status: the fast oracle stopped at its stop rule (Herne 3.6x the mesher, target <= 2x).
    - Open: a certifying-algorithm design (McConnell et al. 2011) for the remaining parts, coverage under the Q17
      chain rules and the conforming-mode completion witness, with an equivalence argument per replacement.
-   - 2026-11-22, spike done ([note](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/MESHING2D_HP6_HP7_SPIKE_2026-11.md), section 2): a prototype checker of the core
+   - 2026-11-22, spike done ([note](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/MESHING2D_HP6_HP7_SPIKE_2026-11.md), section 2): a prototype checker of the core
      (coverage, chains, constrained Delaunay) takes 1 to 13 % of the mesher's time where the oracle takes 15 to 477 times on procedural
      inputs; most of the oracle's time there is per-source scans and the exact area, fixable without a certificate. Options with
      the owner; nothing is built.
@@ -698,7 +698,7 @@ Ordered by expected value for the library.
    - Problem: cleanups relative to all triangles erode or drop far parts. Design note
      [ROBUST_REPAIR_SCALE_FREE.md](../design/ROBUST_REPAIR_SCALE_FREE.md) (#547); option A with guard G merged in #560,
      B stage 0 in #578.
-   - Study 2026-11-17 ([ROBUST_REPAIR_SCALE_FREE_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/ROBUST_REPAIR_SCALE_FREE_STUDY.md)): **no-go for a larger
+   - Study 2026-11-17 ([ROBUST_REPAIR_SCALE_FREE_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ROBUST_REPAIR_SCALE_FREE_STUDY.md)): **no-go for a larger
      effort**. On 800 Thingi10K meshes, the library's repair run per part gains 2 to 5 strict repairs (7 with degeneracy per own
      component), below the bar of 8 fixed in advance; a global factor on the repair tolerances and a translation to 5e6 gain none.
      No input has a small separable part (box rule: all at least 8.46 % of the scene). Bugfix F1 built 2026-11-17 (section 6.1 of the note; `LostFarPart`, new `LostFarOpenPart` and `LostSeparatePart`): it reports the loss of a separable part
@@ -712,7 +712,7 @@ Ordered by expected value for the library.
 10. **Envelope-guaranteed simplification at reasonable speed.**
     - `MaxDeviation` is 92-97 % of the Reducer's time; the polyhedral envelope is too slow for the remeshers.
     - The paper's envelope algorithm (Phase 5 #2) is still open.
-    - **Spike 2026-11-22** ([research/ENVELOPE_GUARANTEED_SIMPLIFICATION_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ENVELOPE_GUARANTEED_SIMPLIFICATION_2026-11.md),
+    - **Spike 2026-11-22** ([research/ENVELOPE_GUARANTEED_SIMPLIFICATION_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ENVELOPE_GUARANTEED_SIMPLIFICATION_2026-11.md),
       `ReducerBenchmark envelope`): a reduction driven by `PolyhedralEnvelope` is guaranteed inside the envelope, but ends at
       1.13-1.93x the triangles of `MaxDeviation` on curved inputs (the ε/√3 shape) and takes 5-98x the time in 5 of 6 runs (1.4x in one). Leaning: no-go
       for the paper's algorithm as the `Reducer`'s check; stopped (owner 2026-11-22). Side finding:
@@ -747,7 +747,7 @@ Ordered by expected value for the library.
     2007 (manifold DC), Nielson 2004 (dual marching cubes), and newer DC variants (papers only, licences as usual).
     Serves B above, `WindingContouring`'s repair use and later TPMS / implicit inputs.
 14. ~~**Remesher: a cheaper exact `RejectInvertingPasses`.**~~ Closed 2026-11-17
-    ([INVERSION_GUARD_SNAPSHOT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/INVERSION_GUARD_SNAPSHOT.md)): the copy is at most 8.6 % of the run (about 10 %
+    ([INVERSION_GUARD_SNAPSHOT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/INVERSION_GUARD_SNAPSHOT.md)): the copy is at most 8.6 % of the run (about 10 %
     with its garbage collection), so no realistic replacement of it reaches 10 %; the combinations with a higher
     ceiling (component labels kept through the edge operations, plus an undo log in `DMesh3` or reused snapshot
     buffers; above 10 % in only 4 of 9 configurations, 3 of them `RemesherPro` on two procedural inputs of up to about
@@ -771,14 +771,14 @@ owner 2026-11-15), CCD broad phase with sub-step boxes (#945).
 4. Contouring topology certificate: stage 3 built (#944, closed 2026-11-17); refinement for the thin features not built by the stop
    rule (upper bound one run). Options B and C only after a reviewed proof (plan #1289).
 5. #848: certified Hausdorff upper bound (patch bound); hard problem 10, the envelope algorithm (Phase 5 #2; plan #1288). Design note and upper-bound measurement 2026-11-16 ([CERTIFIED_PATCH_BOUND.md](../design/CERTIFIED_PATCH_BOUND.md)): 61-100 % fewer subdivisions on reduced meshes against their originals; recommendation go for a filtered-double design (spike first). Owner 2026-11-16: parked until a use case; **owner 2026-11-18: unparked, implemented** (merged, #848 closed 2026-11-19; `certified_patch_bound` and `CertifiedDet3`, design note section 10: subdivisions -61 to -100 %, time -28 to -95 % on the reduced rows).
-6. ~~#886~~: ARAP (#896) and biharmonic (#897) merged 2026-11-16, issue closed. Open: the certified biharmonic mode, parked (owner 2026-11-16), gates #980 and #976 ([plan #1265](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/plans/geodesics-certified-biharmonic-mode.md)).
-7. Hard problem 9 (scale-free repair): study done, no-go for a larger effort; bugfix F1 done (#1101, owner 2026-11-17; F2 not now, [plan #1257](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/plans/repair-mesh-robust-repair-f2.md))
-   ([ROBUST_REPAIR_SCALE_FREE_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/ROBUST_REPAIR_SCALE_FREE_STUDY.md), 2026-11-17, #1095). Hard problem 8 (open operands: correctness fixed in #528, only
-   speed and Lévy-style propagation left; [plan #1279](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/plans/research-hp8-open-operand-speed-levy.md)): not scheduled, Boolean speed work stopped (owner 2026-11-16); the rounding spike is a no-go (HP 1 plan #1278; HP 3 [plan #1258](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/plans/repair-rounding-cost-levers.md); HP 4 pass K follow-ups [plan #1237](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/internal/archive/plans/alphawrap-feature-pass-k-follow-ups.md), provable recovery plan #1280).
+6. ~~#886~~: ARAP (#896) and biharmonic (#897) merged 2026-11-16, issue closed. Open: the certified biharmonic mode, parked (owner 2026-11-16), gates #980 and #976 ([plan #1265](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/geodesics-certified-biharmonic-mode.md)).
+7. Hard problem 9 (scale-free repair): study done, no-go for a larger effort; bugfix F1 done (#1101, owner 2026-11-17; F2 not now, [plan #1257](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/repair-mesh-robust-repair-f2.md))
+   ([ROBUST_REPAIR_SCALE_FREE_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ROBUST_REPAIR_SCALE_FREE_STUDY.md), 2026-11-17, #1095). Hard problem 8 (open operands: correctness fixed in #528, only
+   speed and Lévy-style propagation left; [plan #1279](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/research-hp8-open-operand-speed-levy.md)): not scheduled, Boolean speed work stopped (owner 2026-11-16); the rounding spike is a no-go (HP 1 plan #1278; HP 3 [plan #1258](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/repair-rounding-cost-levers.md); HP 4 pass K follow-ups [plan #1237](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/archive/plans/alphawrap-feature-pass-k-follow-ups.md), provable recovery plan #1280).
 8. `ContourLoft` stage 2 (several contours per slice, branching, merging, caps, holes): `ContourLoftStack`, design approved 2026-11-19 ([CONTOUR_LOFT.md](../design/CONTOUR_LOFT.md) section 10), merged (#1159, 2026-11-19); holes inside branching groups built in #1197 (owner 2026-11-19, section 10.10); the opt-in `LoweredSaddle` for contained groups built (section 10.11, owner 2026-11-19); cut-group saddles at `BranchFraction` (1c probed, no gain), terminal-with-child, islands in branching holes and the straight skeleton (Barequet et al. 2004, not built: no building block, algebraic events) are documented limits (section 10.11). ContourLoft has no open items.
-9. Other draft plans for items in this subpage: TPMS Lidinoid primary-source check ([plan #1245](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/plans/tpms-lidinoid-primary-source.md)), TPMS wall-thickness transitions ([plan #1274](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/plans/tpms-transitions-wall-thickness.md)), open research questions ([plan #1290](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/plans/research-open-questions-metamorphic-agents-showcases.md)).
+9. Other draft plans for items in this subpage: TPMS Lidinoid primary-source check ([plan #1245](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/tpms-lidinoid-primary-source.md)), TPMS wall-thickness transitions ([plan #1274](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/tpms-transitions-wall-thickness.md)), open research questions ([plan #1290](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/research-open-questions-metamorphic-agents-showcases.md)).
 10. **Parked (2026-11-29, #1796): why longest-edges-first remeshing (S2) loses fidelity on Thingi10K 93370 and 78295.**
    - S2 cuts the adaptive remesh's time on sliver-heavy inputs 3-10x and stays within 15 % of the base's Hausdorff distance on 17 of 20 meshes (better on 11).
    - On 93370 and 78295 it gets 3.7-5.5x the base's Hausdorff distance.
-   - [REMESH_SLIVER_OVERSHOOT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/REMESH_SLIVER_OVERSHOOT.md) section 3c has the numbers.
+   - [REMESH_SLIVER_OVERSHOOT.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESH_SLIVER_OVERSHOOT.md) section 3c has the numbers.
    - Unpark only with a procedural reproducer of the loss. The benchmark key `curv_order=longest` remains for measuring.

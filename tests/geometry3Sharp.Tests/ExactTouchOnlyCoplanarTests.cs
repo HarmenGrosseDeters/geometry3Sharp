@@ -7,7 +7,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The coplanar shortcuts of ExactMeshArrangement.touch_only and ExactTriangleIntersection.IntersectsBeyondSharedCoplanar
-    /// (docs/internal/design/CHEAPER_CONSTRUCTIONS.md, 4.1) against IntersectsBeyondShared, the code they replace for coplanar
+    /// (docs/design/CHEAPER_CONSTRUCTIONS.md, 4.1) against IntersectsBeyondShared, the code they replace for coplanar
     /// neighbours (shared edge and shared vertex): on generated
     /// planar patches with folds lying flat, collinear corners, slivers and corners on the other triangle's edges,
     /// every pair of triangles sharing corners gives the same answer.

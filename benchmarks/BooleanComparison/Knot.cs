@@ -1,4 +1,4 @@
-// A procedural stand-in for the knot of Thingi10K 55928 (docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md): an open tube wound
+// A procedural stand-in for the knot of Thingi10K 55928 (docs/design/EXACT_BOOLEAN_TAIL_55928.md): an open tube wound
 // tightly inside a small ball like a ball of yarn, so that it cuts through itself everywhere. It is one component with
 // two boundary loops (the open ends of the tube), and its triangles are small and point in every direction, with many
 // self-intersecting pairs per triangle. B is the export's pairing: A rotated 20 degrees about (1, 1, 0) about its

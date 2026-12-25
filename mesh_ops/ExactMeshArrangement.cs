@@ -1087,7 +1087,7 @@ namespace g3
 
         /// <summary>
         /// The points of one input triangle in coordinates relative to its first corner, in the projection of the
-        /// triangle (L3, docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md, section 4): the second filter of Orient and InCircle in
+        /// triangle (L3, docs/design/EXACT_BOOLEAN_TAIL_55928.md, section 4): the second filter of Orient and InCircle in
         /// the triangulation, where the points are close together against their distance from the origin and the
         /// approximations' absolute errors exceed their distances. Each coordinate is the exact difference x - o,
         /// rounded once (ExactPoint3.ToDouble: to nearest since #1410, a 64-bit truncated quotient before), so its error
@@ -1824,12 +1824,12 @@ namespace g3
             Triangle3d A = new Triangle3d(T.V0, T.V1, T.V2), B = new Triangle3d(U.V0, U.V1, U.V2);
             // the projection filter first: it answers only where the exact test's answer is known (TriangleTriangleFilter, it
             // never changes a decision of IntersectsBeyondShared), and decides 96 % of the pairs that reach here
-            // (docs/internal/perf/BOOLEAN_THREAD_SCALING.md, section 7.1)
+            // (docs/perf/BOOLEAN_THREAD_SCALING.md, section 7.1)
             int decided = TriangleTriangleFilter.BeyondShared(pa, ref A, pb, ref B);
             if (decided != TriangleTriangleFilter.Undecided)
                 return decided != TriangleTriangleFilter.Intersecting;
             // (all non-shared corners of U in T's plane: the coplanar branches of IntersectsBeyondShared without their
-            // Orient3d, which are 0; docs/internal/design/CHEAPER_CONSTRUCTIONS.md, section 4.1)
+            // Orient3d, which are 0; docs/design/CHEAPER_CONSTRUCTIONS.md, section 4.1)
             if (st == 0 && shared > 0)
                 return ExactTriangleIntersection.IntersectsBeyondSharedCoplanar(pa, ref A, pb, ref B) == false;
             return ExactTriangleIntersection.IntersectsBeyondShared(pa, ref A, pb, ref B) == false;

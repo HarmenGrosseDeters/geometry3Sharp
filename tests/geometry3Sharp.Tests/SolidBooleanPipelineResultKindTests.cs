@@ -434,7 +434,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheKindsOfTheSilentlyWrongRuns_AreFlagged()
         {
-            // the classes of the spike (docs/internal/research/PIPELINE_CERTIFICATE_SPIKE_2026-11.md): a cavity wall given outward, an inside-out box, an inside-out
+            // the classes of the spike (docs/research/PIPELINE_CERTIFICATE_SPIKE_2026-11.md): a cavity wall given outward, an inside-out box, an inside-out
             // hollow, an inside-out tool, a self-overlapping operand with a cavity given outward, two components with one inside-out
             DMesh3 outwardCavity = Together(Box(3, 0, 0, 1), Box(3, 0, 0, 0.3));
             Assert.Equal(new[] { 1 }, Flags(Box(0, 0, 0, 1), outwardCavity));

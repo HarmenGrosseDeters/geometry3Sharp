@@ -4,7 +4,7 @@ using g3;
 using gs;
 
 // The probe's view of the library helper gs.MeshSheetExtension (mesh_ops/MeshSheetExtension.cs). The construction used to live in this file
-// (the spike, docs/internal/research/SHEET_EXTENSION_SPIKE_2026-11.md); it is now the library's, and this file keeps the probe's option, report and refusal
+// (the spike, docs/research/SHEET_EXTENSION_SPIKE_2026-11.md); it is now the library's, and this file keeps the probe's option, report and refusal
 // types so that the cases, the mutants and the reports of the spike run unchanged against it. The mutant switches are the library's internal test
 // switches (InternalsVisibleTo).
 namespace SheetExtensionProbe

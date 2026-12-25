@@ -15,7 +15,7 @@
 //                                            Rounding.EvaluationLimitReached)
 //     --rounding-max-pair-tests <n>          RoundingMaxPairTests (the rounding's pair-test budget; default 5M)
 //     --tree-parallel-from <n>               TriangleBoxTree.ParallelBuildFrom = n (default 8192: trees of fewer boxes are built
-//                                            serially; the tree, and so every result, is the same, see docs/internal/perf/BOOLEAN_THREAD_SCALING.md)
+//                                            serially; the tree, and so every result, is the same, see docs/perf/BOOLEAN_THREAD_SCALING.md)
 //     --footprint-counts                     count the candidates the footprint dropped and passed (a shared counter on each step, so
 //                                            timings with it are not those of the default)
 //     --antipodal-unlimited                  AntipodalMaxBoundarySegments and AntipodalMaxTriangles unlimited (the

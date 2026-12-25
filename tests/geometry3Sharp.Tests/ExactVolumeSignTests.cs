@@ -11,7 +11,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// RC3 of docs/internal/research/BOOLEAN_TRIAGE_2026-11.md: MeshPostRepairCleanup.FindInvertedComponents (and so
+    /// RC3 of docs/research/BOOLEAN_TRIAGE_2026-11.md: MeshPostRepairCleanup.FindInvertedComponents (and so
     /// MeshRobustRepair.NotCleanReason, "inside-out components") took the orientation of a closed component from the sign of
     /// its floating-point volume relative to the centre of the whole mesh; for a sliver far from that centre the rounding of
     /// the sum exceeds the volume and the sign is noise. ExactPredicates.VolumeSign is a filtered exact sign

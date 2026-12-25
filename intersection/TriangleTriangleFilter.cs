@@ -80,7 +80,7 @@ namespace g3
         /// the plane, and so the other triangle, only in the shared vertex or edge. It adds no error bound: a sign it
         /// uses is the sign ExactPredicates.Orient3d returns (Orient3dFilter is its filter stage, with the same
         /// differences). For curved surfaces this decides most neighbour pairs in a few Orient3d filters, before the
-        /// projection of BeyondShared; it never decides coplanar ones (docs/internal/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md).
+        /// projection of BeyondShared; it never decides coplanar ones (docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md).
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
         internal static int NeighbourPlaneSides(Index3i ia, ref Triangle3d A, Index3i ib, ref Triangle3d B)
@@ -145,7 +145,7 @@ namespace g3
         /// Orient2d(e0, e1, c) computes (e1 - e0 kept from Of, c - e0 per call; the projection only drops a coordinate),
         /// so a sign it returns is the sign of Orient2d. O is Orient2d of A's projected corners, exact; for O = 0 (A
         /// degenerate in the projection, eg a degenerate A) nothing is culled. Everything Separates does not prove is left
-        /// to BeyondShared and the exact test (docs/internal/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md, candidate (a)). The caller
+        /// to BeyondShared and the exact test (docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md, candidate (a)). The caller
         /// guarantees finite coordinates (the Reducer checks both triangles first).
         /// </summary>
         internal struct ProjectedEdges

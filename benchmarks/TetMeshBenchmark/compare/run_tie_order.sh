@@ -1,5 +1,5 @@
 #!/bin/bash
-# The tie-order measurement of docs/internal/research/TET_TIE_ORDER_2026-11.md (CROSS_FIELD_TRANSFER_2026-11.md section 5.2).
+# The tie-order measurement of docs/research/TET_TIE_ORDER_2026-11.md (CROSS_FIELD_TRANSFER_2026-11.md section 5.2).
 # Usage: run_tie_order.sh <TetMeshBenchmark dll> <mesh dir> <out dir> [orders = 8]
 # One process at a time: `TetMeshBenchmark tieorder <id>.stl 40 600 <floor> <orders> <trace>` for the inputs below (the meshes of
 # TET_MESHING.md above 20 s at the floor 20, and the two meshes left below 10 degrees at the default floor). Meshes are fetched at

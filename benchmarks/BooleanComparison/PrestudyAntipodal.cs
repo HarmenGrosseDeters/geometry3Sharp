@@ -1,4 +1,4 @@
-// Exact Boolean 3.0 pre-study, T5 counting step (docs/internal/design/EXACT_BOOLEAN_30_PRESTUDY.md section 5.1): the cost
+// Exact Boolean 3.0 pre-study, T5 counting step (docs/design/EXACT_BOOLEAN_30_PRESTUDY.md section 5.1): the cost
 // model of the Antipodal Method (Martens, Trettner, Bessmeltsev 2026, arXiv:2605.01536; paper only, nothing ported)
 // against today's per-piece fast winding numbers, on an open-cohort case.
 //   prestudy-antipodal <case dir>

@@ -247,7 +247,7 @@ namespace geometry3Sharp.Tests
             // the apex rule, 92 before the drift was charged to the apex of an edit, 102 with the reference rule of
             // docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md). Until #1464: 108 and 102; the repair now gets the result with ids
             // given by its geometry, takes its edits in another order, and on these inputs ends clean in two fewer
-            // cases by default and two more with the relative bound only (docs/internal/research/BOOLEAN_INPUT_ORDER_2026-11.md).
+            // cases by default and two more with the relative bound only (docs/research/BOOLEAN_INPUT_ORDER_2026-11.md).
             // Every result within its bound, MaxDrift <= MaxLength = 256 ulps (0.24 micrometres here)
             int clean = 0, cleanRelative = 0, removals = 0, n = 0;
             foreach (var (name, mesh) in UtmCases()) {

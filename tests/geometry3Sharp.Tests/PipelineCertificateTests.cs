@@ -9,7 +9,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The harness of the pipeline certificate spike (Harness/PipelineCertificate.cs, docs/internal/research/PIPELINE_CERTIFICATE_SPIKE_2026-11.md):
+    /// The harness of the pipeline certificate spike (Harness/PipelineCertificate.cs, docs/research/PIPELINE_CERTIFICATE_SPIKE_2026-11.md):
     /// verdicts on direct runs of the exact stage, and the seeded defects: each known defect injected into a certified run is
     /// rejected, by the clause the note's table names. This is also the mutation check of the checker as a whole.
     /// </summary>

@@ -118,7 +118,7 @@ namespace g3
         /// MaxDeviation of the reduced mesh, so together with MaxDeviation the two-sided (Hausdorff) distance between input
         /// and result is at most MaxDeviation; thin input features (eg a spike) are then kept. Every input triangle keeps
         /// the few output triangles it is certified against, and a collapse re-certifies only the input triangles that
-        /// depend on its one-ring (bounds of TriangleDeviationBounds' kind, floating point; docs/internal/design/BOUNDED_SIMPLIFICATION.md).
+        /// depend on its one-ring (bounds of TriangleDeviationBounds' kind, floating point; docs/design/BOUNDED_SIMPLIFICATION.md).
         /// Costs about 1.4x the time of a MaxDeviation reduction (median, benchmarks/ReducerBenchmark README, "twosided"; up to
         /// 1.7x there, up to 2.5x in FastCollapsePass). Off by default.
         /// Applies to FastCollapsePass as well. Throws InvalidOperationException where the bound cannot be kept: with a ProjectionTarget

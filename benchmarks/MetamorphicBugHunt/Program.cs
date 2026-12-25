@@ -8,11 +8,11 @@ using g3;
 namespace MetamorphicBugHunt
 {
     /// <summary>
-    /// Metamorphic bug hunt (docs/internal/research/METAMORPHIC_BUG_HUNT_2026-11.md): relations and operation chains on procedural inputs,
+    /// Metamorphic bug hunt (docs/research/METAMORPHIC_BUG_HUNT_2026-11.md): relations and operation chains on procedural inputs,
     /// every Success checked independently (Checks.cs). One line per check: PASS / FAIL / SLOW / INFO, the stage, the case, the detail.
     /// Usage: MetamorphicBugHunt [-v] [stage ...]   (no stage: all; -v also prints the PASS lines)
-    /// Stages: boolean chain deep repair wrap contour mesh2d findings (docs/internal/research/METAMORPHIC_BUG_HUNT_2026-11.md), and of the second
-    /// hunt (docs/internal/research/METAMORPHIC_BUG_HUNT_2_2026-11.md): io loft contour2 geodesic intrinsic quad wrap2 mesh2d2 tet robust findings2
+    /// Stages: boolean chain deep repair wrap contour mesh2d findings (docs/research/METAMORPHIC_BUG_HUNT_2026-11.md), and of the second
+    /// hunt (docs/research/METAMORPHIC_BUG_HUNT_2_2026-11.md): io loft contour2 geodesic intrinsic quad wrap2 mesh2d2 tet robust findings2
     /// </summary>
     public static class Program
     {

@@ -1,4 +1,4 @@
-# Scratch instrumentation of mesh_ops/MeshRoundingRepair.cs for the rounding trace of docs/internal/design/SNAP_ROUNDING_3D.md.
+# Scratch instrumentation of mesh_ops/MeshRoundingRepair.cs for the rounding trace of docs/design/SNAP_ROUNDING_3D.md.
 # It is applied to a throw-away worktree, never committed to the library:
 #     git worktree add --detach <wt> 46529bed          # the commit the anchors below match
 #     python3 instrument.py <wt>/mesh_ops/MeshRoundingRepair.cs

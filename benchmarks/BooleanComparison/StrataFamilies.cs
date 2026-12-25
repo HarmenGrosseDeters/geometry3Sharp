@@ -5,7 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using g3;
 
-// The procedural families of the stratified boolean benchmark, phase 2 (docs/internal/design/BOOLEAN_BENCHMARK_STRATIFICATION.md, section 10): the
+// The procedural families of the stratified boolean benchmark, phase 2 (docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md, section 10): the
 // strata the real pools lack, each with a scaling knob. Every point is deterministic (the knob alone fixes the mesh) and carries its target
 // strata; the pair features must put it there (test_strata_families.py), else the generator has failed.
 //

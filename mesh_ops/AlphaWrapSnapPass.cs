@@ -7,7 +7,7 @@ namespace gs
 {
     /// <summary>
     /// Snap back onto the input (MeshAlphaWrap.SnapToInput, issue #1478; the "safe snap" of the accuracy spikes,
-    /// docs/internal/research/ALPHA_WRAP_ACCURACY_2026-11.md, option A1): every vertex of a wrap moves to its nearest point on the
+    /// docs/research/ALPHA_WRAP_ACCURACY_2026-11.md, option A1): every vertex of a wrap moves to its nearest point on the
     /// input triangles. A move is kept only if the moved one ring
     ///   - has no degenerate triangle (area at least 1e-12 of the squared diagonal of the wrap's triangles, the threshold of
     ///     MeshRobustRepair.NotCleanReason, and not collinear by ExactTriangleIntersection.IsDegenerate),

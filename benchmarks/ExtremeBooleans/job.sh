@@ -1,5 +1,5 @@
 #!/bin/bash
-# The inventory measurement of docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md, in order of size. Resumable (run.sh skips done rows).
+# The inventory measurement of docs/perf/EXTREME_RUNTIME_BOOLEANS.md, in order of size. Resumable (run.sh skips done rows).
 #   job.sh <tool dir> <work dir>      <work dir>/cases: fuzz/<id> (dump2off.py), rot/<id> (BooleanComparison export)
 T=$1; W=$2; R=$(dirname "$0")/run.sh; O=$W/inventory.jsonl
 cd "$W"

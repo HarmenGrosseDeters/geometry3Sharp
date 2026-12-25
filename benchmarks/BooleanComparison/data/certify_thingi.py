@@ -1,4 +1,4 @@
-# The certifying checker on Thingi10K (docs/internal/research/CERTIFICATE_HARDENING_2026-11.md): the driver of
+# The certifying checker on Thingi10K (docs/research/CERTIFICATE_HARDENING_2026-11.md): the driver of
 # `BooleanComparison certify thingi` (CertifyThingi.cs). Nothing of the data is part of this repository; the models are
 # fetched at run time, and the output holds result rows only (ids, sizes, verdicts, clauses, times), never a mesh.
 #

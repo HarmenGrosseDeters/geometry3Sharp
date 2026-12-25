@@ -631,7 +631,7 @@ namespace g3
         // CHEAPER_CONSTRUCTIONS.md, section 4.5) ----
         // Scratch by the length rule for inputs of 4 limbs, in this order of operations (every edge with its own
         // difference q - p, edge 0 included): 1011 limbs (counted by the independent review; the generator's 996 of
-        // docs/internal/design/CHEAPER_CONSTRUCTIONS.md section 5 omit the difference of edge 0); 1-limb grid inputs take about
+        // docs/design/CHEAPER_CONSTRUCTIONS.md section 5 omit the difference of edge 0); 1-limb grid inputs take about
         // 120. A margin for added operations: exceeding the arena throws (FixedArena.Take).
         const int PlanesScratch = 1152;
 

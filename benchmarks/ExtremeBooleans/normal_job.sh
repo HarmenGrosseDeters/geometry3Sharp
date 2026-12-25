@@ -1,5 +1,5 @@
 #!/bin/bash
-# The normal-stratum phase breakdown of docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md section 8: per case one process with
+# The normal-stratum phase breakdown of docs/perf/EXTREME_RUNTIME_BOOLEANS.md section 8: per case one process with
 # `profile --repeat 5 --median --safe-rounding --ops union` (the phases, counts and GC of the median run of five) into
 # <work dir>/normal5.jsonl, then one dotnet-trace sampling profile per case into <work dir>/traces_n. Resumable.
 #   normal_job.sh <BooleanComparison tool dir> <work dir> <case dir>...

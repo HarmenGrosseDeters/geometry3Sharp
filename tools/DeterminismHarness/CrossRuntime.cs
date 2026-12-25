@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Cases of the cross-runtime study (docs/internal/research/DETERMINISM_CROSS_RUNTIME_2026-11.md): the paths the other cases do
+// Cases of the cross-runtime study (docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md): the paths the other cases do
 // not reach (the winding number of open inputs in the exact Boolean, whose bound calls the platform libm; the raw winding
 // numbers of DMeshAABBTree3, whose terms end in Math.Atan2 and whose leaves have a Vector256 path on .NET), and probes of
 // runtime behaviour that the JIT or the BCL may implement differently per machine.

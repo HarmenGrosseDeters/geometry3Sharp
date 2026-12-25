@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     // The diagnostic counters of the evaluations that MeshRoundingRepair.improves rejects on the count (newI > oldI: the added
     // triangles' intersections pass the removed ones'): CountRejections, the exact tests of their new side, the fewest tests that can
-    // reach that exit (oldI + 1) and the ratio histogram. They bound lever 4a of docs/internal/research/ROUNDING_BUDGET_LEVERS_2026-12.md
+    // reach that exit (oldI + 1) and the ratio histogram. They bound lever 4a of docs/research/ROUNDING_BUDGET_LEVERS_2026-12.md
     // (the old partners first) and change nothing: the result, the evaluations and the effort are the counters' own business only
     public class MeshRoundingRepairCountRejectionTests
     {

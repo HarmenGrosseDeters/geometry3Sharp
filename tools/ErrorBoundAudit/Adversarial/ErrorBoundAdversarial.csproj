@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- The adversarial run of docs/internal/research/ERROR_BOUND_AUDIT_2026-11.md: the library's own filters (called by
+  <!-- The adversarial run of docs/research/ERROR_BOUND_AUDIT_2026-11.md: the library's own filters (called by
        reflection, internal and private ones included) against exact dyadic arithmetic (the library's ExactDyadic).
        A tool, not part of the package. -->
   <PropertyGroup>

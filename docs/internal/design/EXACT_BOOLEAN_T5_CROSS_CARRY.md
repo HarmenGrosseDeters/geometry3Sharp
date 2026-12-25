@@ -1,7 +1,7 @@
 # Exact Boolean 3.0 T5 PR 2: carrying the open winding across input-triangle edges (design)
 
 Status: design, for an early review of the argument before the implementation (T5 PR 2, step 1). It extends L2 of
-[EXACT_BOOLEAN_TAIL_55928.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md) section 3; the notation is that section's (M an open mesh, R one of its far points,
+[EXACT_BOOLEAN_TAIL_55928.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/EXACT_BOOLEAN_TAIL_55928.md) section 3; the notation is that section's (M an open mesh, R one of its far points,
 chi_R, Omega_R, I, N, the local frame, `carry_bound`).
 
 ## 1. Why: the cost count

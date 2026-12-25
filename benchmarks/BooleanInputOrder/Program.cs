@@ -1,5 +1,5 @@
 // The exact boolean, its rounding repair and SolidBooleanPipeline under reorderings of the input (the same triangles in
-// another order, the same vertices with other ids), stage by stage: docs/internal/research/BOOLEAN_INPUT_ORDER_2026-11.md.
+// another order, the same vertices with other ids), stage by stage: docs/research/BOOLEAN_INPUT_ORDER_2026-11.md.
 // A measurement harness: no library change. The inputs are generated here (two nearly coincident curved plates).
 using System;
 using System.Collections.Generic;

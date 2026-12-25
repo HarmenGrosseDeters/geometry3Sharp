@@ -7,7 +7,7 @@ using System.Linq;
 using g3;
 using gs;
 
-// Prototype for the study docs/internal/research/OPEN_CUTTING_SURFACE_2026-11.md (#1211): what a Difference whose tool is an open
+// Prototype for the study docs/research/OPEN_CUTTING_SURFACE_2026-11.md (#1211): what a Difference whose tool is an open
 // cutting surface (a sheet) gives today, and what the candidate semantics would give, on procedural cases. Public API only;
 // nothing here is library code. See README.md.
 static class Program

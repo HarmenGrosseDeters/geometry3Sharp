@@ -1,6 +1,6 @@
 # QuadSheafObstruction
 
-Research spike, a prototype and not a gate: [docs/internal/research/QUAD_SHEAF_OBSTRUCTION_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/QUAD_SHEAF_OBSTRUCTION_2026-11.md)
+Research spike, a prototype and not a gate: [docs/research/QUAD_SHEAF_OBSTRUCTION_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/QUAD_SHEAF_OBSTRUCTION_2026-11.md)
 (the method, the reading of the numbers, the options). It asks whether a cohomology computation on the lattice offsets of the position
 field predicts, before the flow and the repair of stage 3B, whether and where `QuadRemesher.PureQuads` falls back. The inputs are the 54 runs
 of [QuadFlow3BGate](../QuadFlow3BGate/README.md) (9 procedural shapes x 6 variations).

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summary of `TetMeshBenchmark floor` rows (docs/internal/research/TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md).
+"""Summary of `TetMeshBenchmark floor` rows (docs/research/TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md).
 Usage: summarize_floor_spike.py <rows.csv> [more.csv ...]"""
 import csv, statistics, sys
 

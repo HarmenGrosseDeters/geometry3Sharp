@@ -1,7 +1,7 @@
 # WrapAccuracyProbe
 
 Measurement and prototype for two ideas on the accuracy of `MeshAlphaWrap` (research note
-[docs/internal/research/ALPHA_WRAP_ACCURACY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ALPHA_WRAP_ACCURACY_2026-11.md)). No library change, public API only
+[docs/research/ALPHA_WRAP_ACCURACY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ALPHA_WRAP_ACCURACY_2026-11.md)). No library change, public API only
 (the helpers `Procedural.cs` and `Snap.cs` of `benchmarks/SharpFeatureProbe` are linked in; the project needs no `InternalsVisibleTo`).
 Every benchmark project under `benchmarks/*/` is built by the CI step of `ci.yml`, so the probe needs no registration.
 
@@ -29,7 +29,7 @@ Timings are relative: other sessions ran on the machine, and up to three probe p
   the input and of the repair result, `MeshWindingNumberSolidify` of both, the wrap at the repair's defaults and at d/100, `MeshRobustRepair` with
   `MinVolumeIoU = 0` and with `ExactResolve = false`), and the lost input triangles clustered into regions (whole component or part, skin / interior /
   outside, inside the result's solid, visible: share of 64 rays from just off the triangle that leave the input). `repro` runs the same analysis on
-  procedural classes (`Reproducers.cs`). Findings: [docs/internal/research/ROBUST_REPAIR_AREA_LOSS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ROBUST_REPAIR_AREA_LOSS_2026-11.md).
+  procedural classes (`Reproducers.cs`). Findings: [docs/research/ROBUST_REPAIR_AREA_LOSS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROBUST_REPAIR_AREA_LOSS_2026-11.md).
 
 - **Library snap (issue #1478), mode `snaplib`.** The library's opt-in `MeshAlphaWrap.SnapToInput` against the wrap without it, on the procedural solids: moved
   fully, clean (`NotCleanReason` and an independent self-intersection count), the angle quality of the wrap and of the snapped result, the report's certified Hausdorff

@@ -95,7 +95,7 @@ than alpha, corners (three planes).
 
 ## Mode `bound`: upper bound for provable sharp-feature recovery (2026-11-22, HP 4)
 
-`Bound.cs`, for [PROVABLE_SHARP_WRAP_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/PROVABLE_SHARP_WRAP_STUDY.md) (plan #1280). No library change.
+`Bound.cs`, for [PROVABLE_SHARP_WRAP_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/PROVABLE_SHARP_WRAP_STUDY.md) (plan #1280). No library change.
 
 ```
 dotnet run -c Release --project benchmarks/SharpFeatureProbe -- bound out.jsonl <case>... [-- A,K,KC,KCK,KO,KOC,O]
@@ -113,7 +113,7 @@ soups K 0.00 (no shared edges; KO equals the clean K), two overlapping boxes K 0
 
 ## Mode `varifold`: a kernel varifold distance as a quality measure (2026-11-22)
 
-`Varifold.cs`, `VarifoldMeasure.cs`, for [VARIFOLD_WRAP_QUALITY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/VARIFOLD_WRAP_QUALITY_2026-11.md).
+`Varifold.cs`, `VarifoldMeasure.cs`, for [VARIFOLD_WRAP_QUALITY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/VARIFOLD_WRAP_QUALITY_2026-11.md).
 No library change.
 
 ```
@@ -148,7 +148,7 @@ rotation, a translation or a scale alone agree to 1e-8, all three together at co
 
 ## Mode `soup`: creases and curvature without connectivity (2026-11-24)
 
-Study [docs/internal/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md): the
+Study [docs/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md): the
 unoriented varifold of a broken soup (or a point cloud) for crease detection and curvature, against the welded dihedral,
 `MeshPrincipalCurvature` after a weld, a PCA surface variation and a 2-jet fit. Procedural shapes only (`SoupShapes.cs`: box,
 slot, vnotch, fillet, rbox), breakages in `SoupBreak.cs`, methods in `SoupFeatures.cs`, driver `SoupRun.cs`.

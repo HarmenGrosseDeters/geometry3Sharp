@@ -104,12 +104,12 @@ What is left on the rotated cases is mostly the evaluation budget (the last row 
 
 At the effort limit (`MaxEvaluationsPerDefect`, `MaxPairTests`) `improves()` rejects every edit, but the passes went on
 proposing edits: 20-26 million moves on 1368057 and 42327 union, about three quarters of their rounding, only to find
-`SmallestRejectedDrift` (docs/internal/design/SNAP_ROUNDING_3D.md section 5.5; the shortcut of #327, the last row of the first
+`SmallestRejectedDrift` (docs/design/SNAP_ROUNDING_3D.md section 5.5; the shortcut of #327, the last row of the first
 table above, made each such move cheap but still made it). Now no edit is proposed after the limit. The meshes are the
 same bit for bit; on results that report `EvaluationLimitReached`, `SmallestRejectedDrift` is the smallest over the
 edits proposed before the limit (owner 2026-11-12).
 
-`profile --repeat 1 --safe-rounding` on the 11 rotated Thingi10K cases of [SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/SNAP_ROUNDING_3D.md) (33 operations), 4 cores,
+`profile --repeat 1 --safe-rounding` on the 11 rotated Thingi10K cases of [SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/SNAP_ROUNDING_3D.md) (33 operations), 4 cores,
 master 0252998 against the branch, the two builds in turn per case, two rounds, the round with the faster rounding
 per operation; raw output [perf/rounding_stop_at_limit_2026-11-12.jsonl](../../../benchmarks/BooleanComparison/perf/rounding_stop_at_limit_2026-11-12.jsonl):
 
@@ -151,7 +151,7 @@ round with the faster rounding per operation; raw output
 
 ### SafeRounding's work outside the edits (November 2026, after T1b)
 
-The T1b profile ([EXACT_BOOLEAN_T1B_PROFILE.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/EXACT_BOOLEAN_T1B_PROFILE.md)) found the rounding's edit loop
+The T1b profile ([EXACT_BOOLEAN_T1B_PROFILE.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/EXACT_BOOLEAN_T1B_PROFILE.md)) found the rounding's edit loop
 at 0.5 % of the operation and its serial work outside the edits at 14 % (4 cores). Three bit-identical changes:
 `remove_tiny_components` walks the components with its own depth-first search (the order of
 `MeshConnectedComponents.FindConnectedT`, so its area and volume sums are the same) with marks instead of hash sets; the
@@ -181,7 +181,7 @@ What is left of the serial work: the tree builds (about 5 s of the 24 s rounding
 partly parallel already), `component_scales` (a union-find) and the `atPosition` dictionary itself.
 
 The thread scaling of the whole boolean on the T6 set (what stays serial, with the tree build as the largest lever and the bounds for 4 and 12 threads):
-[BOOLEAN_THREAD_SCALING.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/perf/BOOLEAN_THREAD_SCALING.md).
+[BOOLEAN_THREAD_SCALING.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/BOOLEAN_THREAD_SCALING.md).
 
 ### Projection filter in SafeRounding's pair test (November 2026, Exact Boolean 2.0 WP3)
 

@@ -1,7 +1,7 @@
 name: Certify Thingi10K operations
 
 # The certifying checker (tests/geometry3Sharp.Tests/Harness/BooleanCertificate.cs) on real Thingi10K models, `BooleanComparison certify thingi` through
-# the driver benchmarks/BooleanComparison/data/certify_thingi.py (docs/internal/research/CERTIFICATE_HARDENING_2026-11.md, section 2; #1712, the open item of #1631:
+# the driver benchmarks/BooleanComparison/data/certify_thingi.py (docs/research/CERTIFICATE_HARDENING_2026-11.md, section 2; #1712, the open item of #1631:
 # the four operations that ended `uncovered` before the union cover of C5). Per case, all three operations: ExactMeshBoolean with the certificate recorded,
 # then BooleanCertificate.Check; one JSON row per operation (ids, sizes, status, verdict, failing clause, times). Manual only (workflow_dispatch, no schedule):
 # the models are fetched from huggingface at run time, which a PR-tier test never does. No model is committed and no mesh is uploaded: the artifact holds the rows,

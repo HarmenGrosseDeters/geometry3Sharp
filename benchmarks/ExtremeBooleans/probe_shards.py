@@ -1,4 +1,4 @@
-# Scratch A/B of docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md (lever A2): the shard of the point indexes of
+# Scratch A/B of docs/perf/EXTREME_RUNTIME_BOOLEANS.md (lever A2): the shard of the point indexes of
 # mesh_ops/ExactMeshArrangement.cs chosen from a multiplicatively mixed hash (Fibonacci hashing, Knuth TAOCP 6.4)
 # instead of hash % 64. Only the lock and dictionary a point goes to change; the dictionaries' own lookups are as before.
 # With G3_SHARD_PROBE=1 the patched build also counts the points per shard of the unmixed choice and prints the largest

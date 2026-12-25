@@ -213,7 +213,7 @@ namespace g3 {
         /// Opt-in "safe" preset: sets MinTriangleQuality to
         /// SafePresetMinTriangleQuality (0.2) and PreventSelfIntersections to true, nothing else. Call it before the
         /// passes; a later assignment of either option overrides it. The measured combination of
-        /// docs/internal/perf/REMESHER_PHASE2_MEASURED.md (20 Thingi10K meshes, the g3cli remesh settings: 20 passes,
+        /// docs/perf/REMESHER_PHASE2_MEASURED.md (20 Thingi10K meshes, the g3cli remesh settings: 20 passes,
         /// smoothing 0.5, projection, 30 degree creases): the only combination of the two options with no new
         /// self-intersecting pair and few flat triangles (PreventSelfIntersections alone also adds no pair, but leaves 7 times as many
         /// flat triangles and costs 42 times the default; the default left 19768 pairs, the preset 1108, all of them

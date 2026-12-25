@@ -11,7 +11,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// A test-only certifying checker for ExactMeshBoolean (docs/internal/research/BOOLEAN_RESEARCH_PRIOR_ART_2026-11.md, direction
+    /// A test-only certifying checker for ExactMeshBoolean (docs/research/BOOLEAN_RESEARCH_PRIOR_ART_2026-11.md, direction
     /// 2, stages 1-2; docs/internal/QA.md "Certifying checker of the exact boolean"). It takes what the boolean recorded
     /// (ExactMeshBoolean.RecordCertificate: the winding numbers in front of each classified piece, keep and flip, the
     /// result before the rounding) as a witness and checks it against the input meshes with its own exact tests, without

@@ -1,5 +1,5 @@
 // Upper-bound probe of the study "provably valid sharp-feature recovery on the alpha wrap" (HP 4, plan #1280;
-// docs/internal/research/PROVABLE_SHARP_WRAP_STUDY.md). No library change; prototypes only.
+// docs/research/PROVABLE_SHARP_WRAP_STUDY.md). No library change; prototypes only.
 //
 //   SharpFeatureProbe bound <out.jsonl> <case>... [-- variants]
 //

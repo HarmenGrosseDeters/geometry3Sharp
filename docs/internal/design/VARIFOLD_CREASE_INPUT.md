@@ -1,7 +1,7 @@
 # Varifold creases as the input of the sharp-feature pass
 
 Status: **built, 2026-11-24** (owner go 2026-11-24, after the study
-[research/VARIFOLD_FEATURES_CURVATURE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md), #1537; note approved by the
+[research/VARIFOLD_FEATURES_CURVATURE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md), #1537; note approved by the
 coordinator, then built in the same PR #1541). Sections 1-8: the design as approved; section 9: what was built and measured.
 
 ## 1. Problem

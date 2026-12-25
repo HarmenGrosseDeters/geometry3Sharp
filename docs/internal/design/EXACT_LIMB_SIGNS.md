@@ -419,4 +419,4 @@ its own goal; the probe was not built and would need the restructuring of sectio
 ## 8. Sources
 
 Own work on the library's `FixedArith` (`math/FixedPoint3.cs`); the stages and their filters are those of
-`ExactMeshBoolean` (docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md).
+`ExactMeshBoolean` (docs/design/EXACT_BOOLEAN_TAIL_55928.md).

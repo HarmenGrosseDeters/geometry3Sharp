@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summary of the tie-order measurement (docs/internal/research/TET_TIE_ORDER_2026-11.md; run_tie_order.sh, TieOrder.cs).
+"""Summary of the tie-order measurement (docs/research/TET_TIE_ORDER_2026-11.md; run_tie_order.sh, TieOrder.cs).
 
 Usage: summarize_tie_order.py <tie-order.csv> <tie-order-trace.csv>
 

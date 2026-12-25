@@ -1,5 +1,5 @@
 """Sums of the classification / assembly sub-phases (microsecond entries `*_us` of phases_ms, in ms) and of the three phases per
-thread count: python3 subphases.py <label>=<file.jsonl[.gz]> ... (the faster run per boolean). Raw rows of docs/internal/perf/BOOLEAN_THREAD_SCALING.md, section 6."""
+thread count: python3 subphases.py <label>=<file.jsonl[.gz]> ... (the faster run per boolean). Raw rows of docs/perf/BOOLEAN_THREAD_SCALING.md, section 6."""
 import json,sys,collections,gzip
 def load(p):
     rows={}

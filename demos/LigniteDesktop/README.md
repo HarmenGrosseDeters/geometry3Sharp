@@ -62,4 +62,4 @@ Copernicus WorldDEM-30 ([licence](https://documentation.dataspace.copernicus.eu/
 
 ## Design notes
 
-[LIGNITE_EXACT_DIG.md](../../docs/internal/design/LIGNITE_EXACT_DIG.md) (the exact cuts, the part that tests the library), [MINE_DIGITAL_TWIN.md](../../docs/internal/design/MINE_DIGITAL_TWIN.md) (invariants), [LIGNITE_STRESS_TEST.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/LIGNITE_STRESS_TEST.md) and the other `LIGNITE_*` and `MINE_*` entries of the [design index](../../docs/internal/design/README.md).
+[LIGNITE_EXACT_DIG.md](../../docs/internal/design/LIGNITE_EXACT_DIG.md) (the exact cuts, the part that tests the library), [MINE_DIGITAL_TWIN.md](../../docs/internal/design/MINE_DIGITAL_TWIN.md) (invariants), [LIGNITE_STRESS_TEST.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/LIGNITE_STRESS_TEST.md) and the other `LIGNITE_*` and `MINE_*` entries of the [design index](../../docs/internal/design/README.md).

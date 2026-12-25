@@ -8,7 +8,7 @@ using static g3cli.Tests.TestMeshes;
 
 namespace g3cli.Tests
 {
-    /// <summary> hull2d (ConvexHull2; docs/internal/design/CLI_MCP_UPDATE.md section 8). </summary>
+    /// <summary> hull2d (ConvexHull2; docs/design/CLI_MCP_UPDATE.md section 8). </summary>
     public class Hull2dCliTests : IClassFixture<TestMeshes>
     {
         readonly TestMeshes m;

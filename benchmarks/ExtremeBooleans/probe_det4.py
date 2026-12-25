@@ -1,4 +1,4 @@
-# Scratch A/B of docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md (lever A1): ExactMeshBoolean.orient3d on four ExactPoint3
+# Scratch A/B of docs/perf/EXTREME_RUNTIME_BOOLEANS.md (lever A1): ExactMeshBoolean.orient3d on four ExactPoint3
 # without the BigInteger[4,4] matrix and the point array (the same cofactor expansion along the first row as
 # ExactMeshArrangement.Det4, on locals; bit-identical by construction). Throw-away worktree only, never committed.
 import sys

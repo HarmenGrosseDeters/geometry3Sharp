@@ -106,7 +106,7 @@ namespace gs
     /// <summary>
     /// Continues the free rim of a sheet that ends just short of a closed workpiece's surface up to that surface, so that the sheet role of
     /// <see cref="ExactMeshBoolean"/> (or <see cref="SolidBooleanPipeline"/>) can cut with it. Opt-in: nothing in the library calls it. Design and the spike
-    /// it follows: docs/internal/design/SHEET_EXTENSION.md, docs/internal/research/SHEET_EXTENSION_SPIKE_2026-11.md.
+    /// it follows: docs/internal/design/SHEET_EXTENSION.md, docs/research/SHEET_EXTENSION_SPIKE_2026-11.md.
     ///
     /// What it builds. For each free edge of the sheet that meets the interior of the workpiece (chosen per edge, not per end: a long rim edge can pass through
     /// the workpiece while both its ends are outside) the rim vertices are continued along a unit direction (the mean of the two outward normals in the planes of
