@@ -335,6 +335,11 @@ namespace gs
 		/// </summary>
 		public void ComputeStatistics()
 		{
+			compute_statistics(false);
+		}
+		// stopWhenCertain: a component's sums can end as soon as no triangle left could change which one is larger
+		void compute_statistics(bool stopWhenCertain)
+		{
 			if (Components.Count <= 1)
 				{ var s = this.Spatial; }  // make sure this exists (one component: its rays go through the tree of the mesh; else through a tree of the component, below)
             // (bounds of the finite triangles: one non-finite vertex made them infinite or NaN, so every triangle was
@@ -344,9 +349,113 @@ namespace gs
             // Cannot do in parallel because we set a filter on spatial DS. 
             // Also we are doing rays in parallel anyway...
             foreach ( var c in Components ) {
-                compute_statistics(c);
+                compute_statistics(c, stopWhenCertain);
             }
 		}
+		/// <summary> (tests, benchmarks) SolveGlobalOrientation asks every triangle, as ComputeStatistics </summary>
+		internal bool FullSumsForTests;
+		/// <summary> (tests) smaller components are asked whole </summary>
+		internal int MinTrianglesOfRounds = 4096;
+		/// <summary> (tests) triangles that the rays were shot for, or found without evidence before </summary>
+		internal long RaysAskedFor;
+
+		// the shares of the area after which the sums are looked at. (No answer can be certain before half of the area is asked)
+		static readonly double[] RoundShares = { 0.52, 0.56, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95 };
+		// Which sum is larger is certain if the lead is more than the area of the triangles not asked yet: each adds its area to one sum or to none. All sums here are of numbers of at least 0, and of fewer
+		// than 2^30 of them, so in any order each is within a share of 2^30 * 2^-53 = 1.2e-7 of the exact sum, those of the full comparison too: Margin covers them all
+		const double Margin = 1e-6;
+		internal static bool is_certain(double lead, double other, double rest) { return lead * (1 - Margin) > (other + rest) * (1 + Margin); }
+
+		// Asks the triangles in rounds, large ones first, inside a round in the order of the tree (rays that lie side by side read the same boxes). True with the sums so far in c as soon as it is certain
+		// which one is larger; false if that never was: then every triangle has been asked
+		bool sum_in_rounds(Component c, double[] areas, sbyte[] evidence, Action<int> look, DMeshAABBTree3 tree, bool own)
+		{
+			int n = areas.Length;
+			double total = 0;
+			foreach (double a in areas) total += a;
+			bool stops = n < (1 << 30) && total > 1e-290 && total < 1e300;		// (else the margin says nothing: numbers without all their digits, or overflow)
+
+			int[] inTree = new int[n];
+			int at = 0;
+			if (tree == null) {
+				for (int i = 0; i < n; ++i) inTree[i] = i;
+			} else {
+				int[] indexOf = null;
+				if (own == false) {
+					indexOf = new int[Mesh.MaxTriangleID];
+					for (int i = 0; i < n; ++i) indexOf[c.triangles[i]] = i;
+				}
+				// (a tree of this mesh or of the component alone has every triangle of it once)
+				tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() { NextTriangleF = (t) => { inTree[at++] = own ? t : indexOf[t]; } });
+				if (at != n)
+					throw new InvalidOperationException("MeshRepairOrientation: the tree does not hold the triangles of the component");
+			}
+
+			// by size, in steps of 1/8 of a power of two (the upper bits of the number), the largest first; then cut into the rounds
+			const int shift = 49, sizes = 1 << 14;
+			int[] start = new int[sizes + 1];
+			foreach (double a in areas) start[sizes - (int)(BitConverter.DoubleToInt64Bits(a) >> shift)]++;
+			for (int k = 1; k <= sizes; ++k) start[k] += start[k - 1];
+			int[] bySize = new int[n];
+			for (int k = n - 1; k >= 0; --k)
+				bySize[--start[sizes - (int)(BitConverter.DoubleToInt64Bits(areas[inTree[k]]) >> shift)]] = inTree[k];
+			int rounds = stops ? RoundShares.Length + 1 : 1;
+			byte[] roundOf = new byte[n];
+			double[] areaOf = new double[rounds];
+			int[] end = new int[rounds];
+			double sum = 0;
+			int round = 0;
+			foreach (int i in bySize) {
+				while (round < rounds - 1 && sum >= RoundShares[round] * total) round++;
+				roundOf[i] = (byte)round;
+				areaOf[round] += areas[i];
+				end[round]++;
+				sum += areas[i];
+			}
+			for (int k = 1; k < rounds; ++k) end[k] += end[k - 1];
+			int[] order = bySize;
+			int[] next = new int[rounds];
+			for (int k = 1; k < rounds; ++k) next[k] = end[k - 1];
+			foreach (int i in inTree) order[next[roundOf[i]]++] = i;
+
+			for (int k = 0, first = 0; k < rounds; first = end[k++]) {
+				if (end[k] > first)
+					gParallel.BlockStartEnd(first, end[k] - 1, (a, b) => {
+						for (int j = a; j <= b; ++j)
+							look(order[j]);
+					});
+				if (k == rounds - 1)
+					break;
+				for (int j = first; j < end[k]; ++j) {
+					int i = order[j];
+					if (evidence[i] < 0)
+						c.inFacing += areas[i];
+					else if (evidence[i] > 0)
+						c.outFacing += areas[i];
+				}
+				double rest = 0;
+				for (int l = k + 1; l < rounds; ++l) rest += areaOf[l];
+				if (is_certain(c.inFacing, c.outFacing, rest) || is_certain(c.outFacing, c.inFacing, rest)) {
+					RaysAskedFor += end[k];
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/// <summary> (tests) the sums of the rounds for triangles of these areas that give the evidence answers (1 front, -1 back, 0 none); false: never certain, so all were asked </summary>
+		internal bool SumsInRoundsForTests(double[] areas, sbyte[] answers, out double inFacing, out double outFacing)
+		{
+			var c = new Component();
+			var evidence = new sbyte[areas.Length];
+			bool certain = sum_in_rounds(c, areas, evidence, i => { evidence[i] = answers[i]; }, null, true);
+			if (certain == false && evidence.SequenceEqual(answers) == false)
+				throw new InvalidOperationException("not every triangle was asked");
+			inFacing = c.inFacing;
+			outFacing = c.outFacing;
+			return certain;
+		}
+
 		int[] subVertexMap;      // (compute_statistics: vertex id of the mesh to that of the component's own mesh, -1 outside it)
 		double areaDiag;
 		AxisAlignedBox3d finiteBounds;
@@ -364,7 +473,7 @@ namespace gs
 			return box;
 		}
 
-		void compute_statistics(Component c)
+		void compute_statistics(Component c, bool stopWhenCertain)
 		{
 			int NC = c.triangles.Count;
 			c.inFacing = c.outFacing = 0;
@@ -415,8 +524,11 @@ namespace gs
             }
             if (own == false && rayTree == null) {
                 tree = spatial ?? Spatial;
-                HashSet<int> tris = new HashSet<int>(c.triangles);
-                tree.TriangleFilterF = tris.Contains;
+                // (the only component has all triangles: nothing to leave out)
+                if (NC < Mesh.TriangleCount) {
+                    HashSet<int> tris = new HashSet<int>(c.triangles);
+                    tree.TriangleFilterF = tris.Contains;
+                }
             }
 
             // We want to try to figure out what is 'outside' relative to the world.
@@ -427,51 +539,69 @@ namespace gs
             // If it is not hit, or hit from both, that does not provide any evidence.
             // We collect up this keep/reverse evidence and use the larger to decide on the global orientation.
 
-            // per triangle (+area: hit from the front, -area: from the back), summed serially below in a fixed
-            // order, so that the result does not depend on the thread schedule
-            double[] evidence = new double[NC];
+            // per triangle its area, 0 if it can give no evidence, and what the rays say (1: hit from the front, -1: from the back)
+            double[] areas = new double[NC];
+            sbyte[] evidence = new sbyte[NC];
+            gParallel.BlockStartEnd(0, NC - 1, (a, b) => {
+                for (int i = a; i <= b; ++i) {
+                    Vector3d normal, centroid; double area;
+                    Mesh.GetTriInfo(c.triangles[i], out normal, out area, out centroid);
+                    // (area / diag against factor * diag: no overflow of diag^2 for huge coordinates)
+                    if (area == 0 || area / areaDiag < DegenerateAreaFactor * areaDiag)
+                        continue;
+                    // (a triangle with a non-finite vertex gives no evidence: its NaN normal made the ray query throw,
+                    // eg MeshAutoRepair with an infinite vertex, docs/ROBUSTNESS_SWEEP.md R11)
+                    if (normal.IsFinite == false || centroid.IsFinite == false || double.IsInfinity(area) || double.IsNaN(area))
+                        continue;
+                    areas[i] = area;
+                }
+            });
 
-			gParallel.BlockStartEnd(0, NC - 1, (a, b) => {
-				for (int i = a; i <= b; ++i) {
-					int ti = c.triangles[i];
-					Vector3d normal, centroid; double area;
-					Mesh.GetTriInfo(ti, out normal, out area, out centroid);
-					// (area / diag against factor * diag: no overflow of diag^2 for huge coordinates)
-					if (area == 0 || area / areaDiag < DegenerateAreaFactor * areaDiag)
-						continue;
-					// (a triangle with a non-finite vertex gives no evidence: its NaN normal made the ray query throw,
-					// eg MeshAutoRepair with an infinite vertex, docs/ROBUSTNESS_SWEEP.md R11)
-					if (normal.IsFinite == false || centroid.IsFinite == false || double.IsInfinity(area) || double.IsNaN(area))
-						continue;
+            Action<int> look = (i) => {
+                if (areas[i] == 0)
+                    return;
+                int ti = c.triangles[i];
+                Vector3d normal, centroid; double area;
+                Mesh.GetTriInfo(ti, out normal, out area, out centroid);
 
-                    // construct far away points
-                    Vector3d pos_pt = centroid + dist * normal;
-                    Vector3d neg_pt = centroid - dist * normal;
+                // construct far away points
+                Vector3d pos_pt = centroid + dist * normal;
+                Vector3d neg_pt = centroid - dist * normal;
 
-                    // raycast towards triangle from far-away point
-                    int self = own ? i : ti;
-                    int hit_pos, hit_neg;
-                    if (rayTree != null) {
-                        self = ti;
-                        int hp = rayTree.FindNearestHit(new Ray3d(pos_pt, -normal)), hn = rayTree.FindNearestHit(new Ray3d(neg_pt, normal));
-                        hit_pos = hp < 0 ? DMesh3.InvalidID : treeOrder[hp]; hit_neg = hn < 0 ? DMesh3.InvalidID : treeOrder[hn];
-                    } else {
-                        hit_pos = tree.FindNearestHitTriangle(new Ray3d(pos_pt, -normal));
-                        hit_neg = tree.FindNearestHitTriangle(new Ray3d(neg_pt, normal));
-                    }
-                    if (hit_pos != self && hit_neg != self)
-                        continue;       // no evidence
-                    if (hit_pos == self && hit_neg == self)
-                        continue;       // no evidence (?)
+                // raycast towards triangle from far-away point
+                int self = own ? i : ti;
+                int hit_pos, hit_neg;
+                if (rayTree != null) {
+                    self = ti;
+                    int hp = rayTree.FindNearestHit(new Ray3d(pos_pt, -normal)), hn = rayTree.FindNearestHit(new Ray3d(neg_pt, normal));
+                    hit_pos = hp < 0 ? DMesh3.InvalidID : treeOrder[hp]; hit_neg = hn < 0 ? DMesh3.InvalidID : treeOrder[hn];
+                } else {
+                    hit_pos = tree.FindNearestHitTriangle(new Ray3d(pos_pt, -normal));
+                    hit_neg = tree.FindNearestHitTriangle(new Ray3d(neg_pt, normal));
+                }
+                if (hit_pos != self && hit_neg != self)
+                    return;       // no evidence
+                if (hit_pos == self && hit_neg == self)
+                    return;       // no evidence (?)
 
-                    evidence[i] = (hit_neg == self) ? -area : area;
-				}
-			});
-            for (int i = 0; i < NC; ++i) {
-                if (evidence[i] < 0)
-                    c.inFacing -= evidence[i];
-                else
-                    c.outFacing += evidence[i];
+                evidence[i] = (hit_neg == self) ? (sbyte)-1 : (sbyte)1;
+            };
+
+            if (stopWhenCertain == false || NC < MinTrianglesOfRounds || sum_in_rounds(c, areas, evidence, look, rayTree == null ? tree : null, own) == false) {
+                if (stopWhenCertain == false || NC < MinTrianglesOfRounds)
+                    gParallel.BlockStartEnd(0, NC - 1, (a, b) => {
+                        for (int i = a; i <= b; ++i)
+                            look(i);
+                    });
+                // summed serially in a fixed order, so that the result does not depend on the thread schedule
+                c.inFacing = c.outFacing = 0;
+                for (int i = 0; i < NC; ++i) {
+                    if (evidence[i] < 0)
+                        c.inFacing += areas[i];
+                    else if (evidence[i] > 0)
+                        c.outFacing += areas[i];
+                }
+                RaysAskedFor += NC;
             }
 
             if (own == false && rayTree == null)
@@ -486,7 +616,7 @@ namespace gs
 		/// </summary>
 		public void SolveGlobalOrientation()
 		{
-			ComputeStatistics();
+			compute_statistics(FullSumsForTests == false);
 			MeshEditor editor = new MeshEditor(Mesh);
 			foreach (Component c in Components) {
 				if (c.inFacing > c.outFacing) {
