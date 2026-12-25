@@ -206,9 +206,8 @@ namespace g3
             }
 
             steps.LapMicroseconds("assembly.split");
-            // (TrackSources, where the triangles are appended one by one: per triangle id its triangle of tris, and the parts of a split one)
+            // (TrackSources, where the triangles are appended one by one: per triangle id its triangle of tris)
             List<int> pieceOfTid = null;
-            HashSet<int> splitTids = null;
             if (built) {
                 if (TrackFaceProvenance) {
                     var prov = new TriangleProvenance[result.MaxTriangleID];
@@ -226,10 +225,8 @@ namespace g3
                         result.SetTriangleGroup(t, triGroups[t]);
                 }
             } else {
-                if (TrackSources) {
+                if (TrackSources)
                     pieceOfTid = new List<int>(tris.Count);
-                    splitTids = new HashSet<int>();
-                }
                 List<TriangleProvenance> provList = TrackFaceProvenance ? new List<TriangleProvenance>(tris.Count) : null;
                 var poly = new List<int>();
                 for (int t = 0; t < tris.Count; ++t) {
@@ -277,7 +274,6 @@ namespace g3
                             if (pieceOfTid != null) {
                                 while (pieceOfTid.Count <= tid) pieceOfTid.Add(-1);
                                 pieceOfTid[tid] = t;
-                                splitTids.Add(tid);
                             }
                         }
                     }
@@ -292,7 +288,7 @@ namespace g3
 
             steps.LapMicroseconds("assembly.triangles");
             if (cover != null)
-                Sources = build_sources(prepared, result, cover, pieceOfTid, splitTids, vertexPoint, splitPoints);
+                Sources = build_sources(prepared, result, cover, pieceOfTid);
             // with an open input, the per-piece classification (front_generalized_winding) can keep pieces whose fans
             // around a vertex meet only at the vertex (the kept region's boundary, {w = 1/2}, does not run along mesh
             // edges): each such vertex gets one copy per fan, so that the result is a valid mesh without bowties

@@ -1,7 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
-using System.Numerics;
 
 namespace g3
 {
@@ -140,38 +139,6 @@ namespace g3
             return false;
         }
 
-        // the same for triangles with a corner that is no point of the arrangement (the midpoint of a split edge), in one plane
-        internal static bool exact_overlap(ExactPoint3[] a, ExactPoint3[] b)
-        {
-            for (int drop = 0; drop < 3; ++drop) {
-                int sa = exact_orient(drop, a[0], a[1], a[2]);
-                if (sa == 0)
-                    continue;       // (the projection along this axis is a line)
-                int sb = exact_orient(drop, b[0], b[1], b[2]);
-                return sb != 0 && exact_separated(drop, a, sa, b) == false && exact_separated(drop, b, sb, a) == false;
-            }
-            return false;
-        }
-
-        static bool exact_separated(int drop, ExactPoint3[] a, int sa, ExactPoint3[] b)
-        {
-            for (int e = 0; e < 3; ++e) {
-                ExactPoint3 u = a[e], v = a[(e + 1) % 3];
-                if (sa * exact_orient(drop, u, v, b[0]) <= 0 && sa * exact_orient(drop, u, v, b[1]) <= 0 && sa * exact_orient(drop, u, v, b[2]) <= 0)
-                    return true;
-            }
-            return false;
-        }
-
-        static int exact_orient(int drop, ExactPoint3 p, ExactPoint3 q, ExactPoint3 r)
-        {
-            BigInteger px = drop == 0 ? p.Y : p.X, py = drop == 2 ? p.Y : p.Z;
-            BigInteger qx = drop == 0 ? q.Y : q.X, qy = drop == 2 ? q.Y : q.Z;
-            BigInteger rx = drop == 0 ? r.Y : r.X, ry = drop == 2 ? r.Y : r.Z;
-            BigInteger det = px * (qy * r.W - ry * q.W) - py * (qx * r.W - rx * q.W) + p.W * (qx * ry - rx * qy);
-            return det.Sign * p.W.Sign * q.W.Sign * r.W.Sign;
-        }
-
         // the rounding of exact points to double: 16 units in the last place of the largest coordinate of the inputs
         double source_slack(PreparedInput[] prepared)
         {
@@ -189,10 +156,10 @@ namespace g3
             return ldexp_exact(m, -48);
         }
 
-        // Sources of the assembled result. pieceOfTid: per triangle id of result, its triangle of the simplified list (-1: none);
-        // splitTids: those that are a part of it (split at a new vertex on an edge)
-        SourceMap build_sources(PreparedInput[] prepared, DMesh3 result, SourceCover cover, List<int> pieceOfTid, HashSet<int> splitTids,
-            List<int> vertexPoint, List<Index2i> splitPoints)
+        // Sources of the assembled result. pieceOfTid: per triangle id of result, its triangle of the simplified list (-1: none).
+        // The parts of a triangle split at a new vertex on an edge list what it lists: the split edge was never merged over, so an
+        // input triangle that shares an area with it shares one with each part
+        SourceMap build_sources(PreparedInput[] prepared, DMesh3 result, SourceCover cover, List<int> pieceOfTid)
         {
             var builder = new SourceMap.Builder(result.MaxTriangleID);
             var list = new List<TriangleProvenance>();
@@ -202,19 +169,9 @@ namespace g3
                 if (result.IsTriangle(tid) == false || t < 0)
                     continue;
                 int from = cover.Start == null ? t : cover.Start[t], to = cover.Start == null ? t + 1 : cover.Start[t + 1];
-                ExactPoint3[] part = null;
-                if (splitTids != null && splitTids.Contains(tid) && to - from > 1) {
-                    Index3i tv = result.GetTriangle(tid);
-                    part = new[] { exact_of(vertexPoint[tv.a], splitPoints), exact_of(vertexPoint[tv.b], splitPoints), exact_of(vertexPoint[tv.c], splitPoints) };
-                }
                 found.Clear();
                 for (int k = from; k < to; ++k) {
                     int piece = cover.Covered == null ? k : cover.Covered[k];
-                    if (part != null) {
-                        Index3i f = cover.Pieces[piece];
-                        if (exact_overlap(part, new[] { arr.Exact(f.a), arr.Exact(f.b), arr.Exact(f.c) }) == false)
-                            continue;
-                    }
                     found.Add(provenance_of(prepared, cover.Source[piece], cover.Flipped[piece]));
                 }
                 // (sorted by input and triangle, each once: many pieces of a merged triangle have the same input triangle)
@@ -227,16 +184,6 @@ namespace g3
                 builder.Add(tid, list.Count > 0 ? SourceKind.On : SourceKind.Unknown, list);
             }
             return builder.Build(source_slack(prepared));
-        }
-
-        // the exact point of a result vertex: an arrangement point, or the midpoint of the edge it was split on
-        ExactPoint3 exact_of(int vertexPoint, List<Index2i> splitPoints)
-        {
-            if (vertexPoint >= 0)
-                return arr.Exact(vertexPoint);
-            Index2i uv = splitPoints[-2 - vertexPoint];
-            ExactPoint3 pu = arr.Exact(uv.a), pv = arr.Exact(uv.b);
-            return ExactPoint3.Create(pu.X * pv.W + pv.X * pu.W, pu.Y * pv.W + pv.Y * pu.W, pu.Z * pv.W + pv.Z * pu.W, 2 * pu.W * pv.W);
         }
 
         // the map and the geometry of the result before SafeRounding's repair

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using g3;
 using gs;
 using Xunit;
@@ -187,32 +188,62 @@ namespace geometry3Sharp.Tests
             Assert.True(Merged(x.Sources) > 0);
         }
 
-        // which pieces a part of a split triangle covers: an area in common, not only an edge or a corner
-        [Theory]
-        [InlineData(0, 0, 1)]       // the plane z = 0
-        [InlineData(1, 0, 0)]       // x = 0: the projection along z is a line
-        [InlineData(1, 1, 1)]       // a tilted plane
-        public void SplitPartOverlap_OnlyTrianglesWithAnAreaInCommon(int nx, int ny, int nz)
+        // one face of a tetrahedron lies in the side x = 0 of a box, and the triangle there is split at the shared edge: its
+        // two parts list the same input triangles, as the doc of SourceMap says of split triangles
+        [Fact]
+        public void SplitTriangle_ItsPartsListTheSameSources()
         {
-            // (u, v) on the plane: two directions across the normal
-            (int x, int y, int z) du = nz != 0 && nx == 0 ? (1, 0, 0) : (nx != 0 && nz != 0 ? (1, -1, 0) : (0, 1, 0));
-            (int x, int y, int z) dv = nz != 0 && nx == 0 ? (0, 1, 0) : (nx != 0 && nz != 0 ? (0, 1, -1) : (0, 0, 1));
-            ExactPoint3 P(int u, int v) => ExactPoint3.FromInteger(u * du.x + v * dv.x, u * du.y + v * dv.y, u * du.z + v * dv.z);
-            var part = new[] { P(0, 0), P(4, 0), P(0, 4) };
-            void Is(bool overlaps, params ExactPoint3[] piece)
-            {
-                Assert.Equal(overlaps, ExactMeshBoolean.exact_overlap(part, piece));
-                Assert.Equal(overlaps, ExactMeshBoolean.exact_overlap(new[] { part[0], part[2], part[1] }, piece));
-                Assert.Equal(overlaps, ExactMeshBoolean.exact_overlap(piece, part));
+            var tet = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(0, 0, 1), new Vector3d(0, -1.75, 0.5), new Vector3d(0, -1.75, -0.5), new Vector3d(-1, -1, 0) })
+                tet.AppendVertex(v);
+            foreach (Index3i f in new[] { new Index3i(0, 1, 2), new Index3i(0, 3, 1), new Index3i(1, 3, 2), new Index3i(2, 3, 0) })
+                tet.AppendTriangle(f);
+            if (Invariance.Volume(tet) < 0)
+                tet.ReverseOrientation();
+            DMesh3[] inputs = { tet, Box(new Vector3d(-2, -2, -1), new Vector3d(0, 0, 1)), Box(new Vector3d(0, 0, -1), new Vector3d(2, 2, 1)),
+                Box(new Vector3d(-2, -2, -1.5), new Vector3d(2, 2, -1)), Box(new Vector3d(-2, -2, 1), new Vector3d(2, 2, 1.5)) };
+            ExactMeshBoolean x = Check(inputs, Union);
+            Assert.True(x.SplitNonManifoldEdges > 0);
+            // the two parts are the only triangles that list the face of the tetrahedron and the whole side of the box
+            List<int> parts = x.Result.TriangleIndices().Where(t => string.Join(",", Enumerable.Range(0, x.Sources.SourceCount(t))
+                .Select(i => x.Sources.Source(t, i).MeshIndex + "/" + x.Sources.Source(t, i).SourceTriangle)) == "0/0,1/6,1/7").ToList();
+            Assert.Equal(2, parts.Count);
+            Index3i a = x.Result.GetTriangle(parts[0]), b = x.Result.GetTriangle(parts[1]);
+            Assert.Equal(2, new[] { a.a, a.b, a.c }.Intersect(new[] { b.a, b.b, b.c }).Count());
+        }
+
+        [Fact]
+        public void RoundingThatFails_LeavesNoMap()
+        {
+            ExactMeshBoolean x = Run(SpheresThatCarry(), Union, true, b => { b.StrictRounding = true; b.RoundingMaxDisplacement = 1e-300; });
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, x.Status);
+            Assert.Null(x.Sources);
+        }
+
+        // cancelled after the map was built (in the assembly), and after the rounding repair
+        [Theory]
+        [InlineData("assembly")]
+        [InlineData("rounding")]
+        public void CancelledRun_HasNoMap(string phase)
+        {
+            using (var cts = new CancellationTokenSource()) {
+                ExactMeshBoolean x = Run(SpheresThatCarry(), Union, true, b => {
+                    b.Cancellation = cts.Token;
+                    b.PhaseNamesForTests = new CancelAtLap(phase, cts);
+                });
+                Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, x.Status);
+                Assert.Null(x.Result);
+                Assert.Null(x.Sources);
             }
-            Is(true, P(0, 0), P(4, 0), P(0, 4));
-            Is(true, P(1, 1), P(2, 1), P(1, 2));
-            Is(true, P(3, 0), P(8, 0), P(3, 5));
-            Is(false, P(4, 0), P(4, 4), P(0, 4));      // shares the long edge
-            Is(false, P(0, 0), P(0, 4), P(-4, 0));     // shares a short edge
-            Is(false, P(0, 0), P(4, 0), P(0, -4));
-            Is(false, P(4, 0), P(8, 0), P(4, 4));      // shares a corner
-            Is(false, P(5, 5), P(9, 5), P(5, 9));
+        }
+
+        // a nearly coincident copy whose repair moves one corner of a triangle far from its source
+        [Fact]
+        public void RoundingEdits_AreJudgedByAllThreeCorners()
+        {
+            DMesh3[] inputs = SphereTwice(16, new Quaterniond(6.727334700969294E-14, -9.260804913619466E-14, -5.131876395399049E-13, 1), 1.2050401868853499E-12);
+            MeshTransforms.Translate(inputs[1], new Vector3d(0, 0.3 * 1.2050401868853499E-12, 0));
+            Check(inputs, Union);
         }
 
         [Theory]
