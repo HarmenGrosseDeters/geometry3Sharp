@@ -151,6 +151,27 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void LaterSolves_StartFromTheShapeAtInitialize()
+        {
+            foreach (bool rhs in new[] { false, true }) {
+                DMesh3 m = Sheet(6, Wavy);
+                Vector3d[] p = m.Vertices().ToArray(), result = new Vector3d[p.Length];
+                var mesh = new LaplacianMeshDeformer(m);
+                var line = new DCurve3(p.Take(7).ToList(), false);
+                var curve = new LaplacianCurveDeformer(line);
+                mesh.SetConstraint(0, new Vector3d(0, 0, 5), 10); mesh.SetConstraint(40, p[40], 10);
+                curve.SetConstraint(0, new Vector3d(0, 0, 5), 10); curve.SetConstraint(6, p[6], 10);
+                Assert.True(mesh.SolveAndUpdateMesh() && m.GetVertex(0).z > 4 && curve.SolveAndUpdateCurve() && line[0].z > 4);
+                // the handle back: the shape is back, although the mesh and the curve are bent now
+                mesh.SetConstraint(0, p[0], 10); curve.SetConstraint(0, p[0], 10);
+                Assert.True(rhs ? mesh.SolveMultipleRHS(result) : mesh.SolveMultipleCG(result));
+                AssertClose(p, result, "mesh");
+                Assert.True(rhs ? curve.SolveMultipleRHS(result) : curve.SolveMultipleCG(result));
+                AssertClose(p.Take(7).ToArray(), result, "curve");
+            }
+        }
+
+        [Fact]
         public void Curve_ResultIsTheMinimum()
         {
             foreach (bool closed in new[] { false, true })
