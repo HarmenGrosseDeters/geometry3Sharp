@@ -109,8 +109,21 @@ namespace g3
                 return;
             for (int j = 0; j < 3; ++j) {
                 if (m.IsVertex(t[j]) && m.vertex_refs_fit(t[j], 1) == false)
-                    throw new InvalidOperationException("MeshGenerator.MakeMesh: vertex " + t[j] + " needs more than 32,766 triangles, which a DMesh3 cannot hold; use fewer sides, or MakeSimpleMesh()");
+                    throw vertex_limit(t[j], "DMesh3");
             }
+        }
+        static void append_checked(NTMesh3 m, Index3i t, int gid)
+        {
+            if (m.AppendTriangle(t, gid) >= 0)
+                return;
+            for (int j = 0; j < 3; ++j) {
+                if (m.IsVertex(t[j]) && m.vertex_refs_fit(t[j], 1) == false)
+                    throw vertex_limit(t[j], "NTMesh3");
+            }
+        }
+        static InvalidOperationException vertex_limit(int vid, string mesh)
+        {
+            return new InvalidOperationException("MeshGenerator.MakeMesh: vertex " + vid + " needs more than 32,766 triangles, which a " + mesh + " cannot hold; use fewer sides, or MakeSimpleMesh()");
         }
         /// <summary> Create a new DMesh3 from the generated arrays. Generate() must have been called. </summary>
         public virtual DMesh3 MakeDMesh()
@@ -125,7 +138,7 @@ namespace g3
 
 
 
-        /// <summary> Append the generated vertices, triangles and groups to the (empty) NTMesh3 m </summary>
+        /// <summary> Append the generated vertices, triangles and groups to the (empty) NTMesh3 m. Throws InvalidOperationException at the limit of 32,766 triangles per vertex, as MakeMesh(DMesh3) (#3819) </summary>
         public virtual void MakeMesh(NTMesh3 m)
         {
             int nV = vertices.Count;
@@ -137,10 +150,10 @@ namespace g3
             if (WantGroups && groups != null && groups.Length == nT) {
                 m.EnableTriangleGroups();
                 for (int i = 0; i < nT; ++i)
-                    m.AppendTriangle(triangles[i], groups[i]);
+                    append_checked(m, triangles[i], groups[i]);
             } else {
                 for (int i = 0; i < nT; ++i)
-                    m.AppendTriangle(triangles[i]);
+                    append_checked(m, triangles[i], -1);
             }
         }
         /// <summary> Create a new NTMesh3 from the generated arrays. Generate() must have been called. </summary>
