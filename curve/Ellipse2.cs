@@ -114,11 +114,13 @@ namespace g3
             C = A.QForm(Center, Center) - (double)1;
         }
 
-        // construct C, U[i], and e[i] from the quadratic equation.  The return
-        // value is 'true' if and only if the input coefficients represent an
-        // ellipse.  If the function returns 'false', the ellipse data members
-        // are undefined.  'coeff' stores a0 through a5.  'A', 'B', and 'C' are as
-        // described in the comments before the constructors.
+        /// <summary>
+        /// Construct Center, Axis0/1 and Extent from the coefficients a0 through a5 of the quadratic equation (see the comments before the
+        /// constructors). The equation can be multiplied with any number except 0. Extent.x is the longer half axis; a circle (up to
+        /// rounding) gets Axis0 = (1,0). IsReversed is not changed. Returns false, and leaves the ellipse as it was, if the equation is not
+        /// an ellipse: a hyperbola, a parabola, no points, or a single point. That includes an ellipse the rounding of the coefficients
+        /// hides, eg one that is tiny against its distance from the origin (radius 0.1 at a distance of 1e8).
+        /// </summary>
         public bool FromCoefficients(double[] coeff)
         {
             Matrix2d A = new Matrix2d(false);       // not the shared Matrix2d.Zero, Convert() writes into it
@@ -128,43 +130,52 @@ namespace g3
             return FromCoefficients(A, B, C);
         }
 
+        /// <summary> The same for the equation X^T*A*X + B^T*X + C = 0. Of A only the symmetric part counts. </summary>
         public bool FromCoefficients(Matrix2d A, Vector2d B, double C)
         {
-            // Compute the center K = -A^{-1}*B/2.
-            double det = A.m00 * A.m11 - A.m01 * A.m10;
-            if (det == 0)
+            // the equation and its negative describe the same ellipse, take the one with positive eigenvalues
+            double sign = (A.m00 < 0) ? -1 : 1;
+            double a00 = sign * A.m00, a11 = sign * A.m11, a01 = sign * 0.5 * (A.m01 + A.m10);
+            B = sign * B;
+            C = sign * C;
+
+            // Both eigenvalues are positive if and only if a00 and the determinant are. A determinant of the size of its rounding error is
+            // that of a parabola as well as that of a very long ellipse. (The negated comparisons are also false for NaN.)
+            double det = a00 * a11 - a01 * a01;
+            if (!(det > MathUtil.Epsilon * (Math.Abs(a00 * a11) + a01 * a01)))
                 return false;
+
+            // Compute the center K = -A^{-1}*B/2.
             double invDet = 1.0 / det;
             Vector2d K = new Vector2d(
-                -0.5 * invDet * (A.m11 * B.x - A.m01 * B.y),
-                -0.5 * invDet * (A.m00 * B.y - A.m10 * B.x));
+                -0.5 * invDet * (a11 * B.x - a01 * B.y),
+                -0.5 * invDet * (a00 * B.y - a01 * B.x));
 
-            // Compute B^T*A^{-1}*B/4 - C = K^T*A*K - C = -K^T*B/2 - C.
-            double rightSide = -0.5 * K.Dot(B) - C;
-            if (Math.Abs(rightSide) < MathUtil.ZeroTolerance)
+            // The equation is (X-K)^T*A*(X-K) = rightSide, with rightSide = -(K^T*A*K + B^T*K + C). This form is stationary in K, so the
+            // rounding error of K does not reach it. If it is not above the rounding error of its own terms, the ellipse is empty or a point.
+            double xx = a00 * K.x * K.x, xy = 2 * a01 * K.x * K.y, yy = a11 * K.y * K.y, bx = B.x * K.x, by = B.y * K.y;
+            double rightSide = -(xx + xy + yy + bx + by + C);
+            double magnitude = Math.Abs(xx) + Math.Abs(xy) + Math.Abs(yy) + Math.Abs(bx) + Math.Abs(by) + Math.Abs(C);
+            if (!(rightSide > MathUtil.Epsilon * magnitude))
                 return false;
 
-            // Compute M = A/(K^T*A*K - C) and factor into M = R*D*R^T (closed form for symmetric 2x2)
-            double invRightSide = 1.0 / rightSide;
-            double m00 = A.m00 * invRightSide, m11 = A.m11 * invRightSide;
-            double m01 = 0.5 * (A.m01 + A.m10) * invRightSide;
-            double mean = 0.5 * (m00 + m11);
-            double r = Math.Sqrt(0.25 * (m00 - m11) * (m00 - m11) + m01 * m01);
-            double lambda0 = mean - r, lambda1 = mean + r;      // lambda0 <= lambda1, so Extent[0] >= Extent[1]
-            if (lambda0 <= 0)
-                return false;
+            // Factor A into R*D*R^T (closed form for symmetric 2x2). The smaller eigenvalue comes from the determinant: mean - r loses its
+            // digits for a long thin ellipse.
+            double h = 0.5 * (a00 - a11);
+            double r = Math.Sqrt(h * h + a01 * a01);
+            double lambda1 = 0.5 * (a00 + a11) + r;
+            double lambda0 = det / lambda1;                     // lambda0 <= lambda1, so Extent[0] >= Extent[1]
 
-            // eigenvector of lambda0 is perpendicular to both rows of M - lambda0*I, use the longer candidate
-            Vector2d u0 = new Vector2d(m01, lambda0 - m00);
-            Vector2d u1 = new Vector2d(lambda0 - m11, m01);
-            if (u1.LengthSquared > u0.LengthSquared)
-                u0 = u1;
-            u0 = (u0.LengthSquared > 0) ? u0.Normalized : Vector2d.AxisX;    // circle: any axis works
+            // The eigenvector of lambda0 is perpendicular to both rows of A - lambda0*I. Take the longer candidate, (a01, lambda0-a00) or
+            // (lambda0-a11, a01), and divide it by its larger entry: near a circle it is so short that Normalized gives (0,0).
+            Vector2d u0 = Vector2d.AxisX;                       // circle: any axis works
+            if (r > 4 * MathUtil.Epsilon * lambda1)
+                u0 = (h >= 0) ? new Vector2d(a01 / (h + r), -1).Normalized : new Vector2d(-1, a01 / (r - h)).Normalized;
 
             Center = K;
             Axis0 = u0;
             Axis1 = new Vector2d(-u0.y, u0.x);
-            Extent = new Vector2d(1.0 / Math.Sqrt(lambda0), 1.0 / Math.Sqrt(lambda1));
+            Extent = new Vector2d(Math.Sqrt(rightSide / lambda0), Math.Sqrt(rightSide / lambda1));
             return true;
         }
 
