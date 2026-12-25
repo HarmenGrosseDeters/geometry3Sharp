@@ -40,7 +40,7 @@ public sealed class Stage1Tests
         var platePieces = res.Pieces.Select(p => (p.Placement.PlateIndex, p.PlateMesh)).ToList();
 
         JudgeVerdict verdict = IndependentSplitJudge.Judge(
-            res.RepairedMesh!,
+            IndependentSplitJudge.Expected(res, options.MinWall),
             pinless,
             pinned,
             platePieces,
@@ -105,7 +105,7 @@ public sealed class Stage1Tests
         Assert.All(res.Sweeps, s => Assert.Equal(MeshSweepStatus.NoCollision, s.Status));
 
         JudgeVerdict v = IndependentSplitJudge.Judge(
-            res.RepairedMesh!,
+            IndependentSplitJudge.Expected(res, opts.MinWall),
             res.Pieces.Select(p => p.PinlessWorldMesh).ToList(),
             res.Pieces.Select(p => p.FinalWorldMesh).ToList(),
             res.Pieces.Select(p => (p.Placement.PlateIndex, p.PlateMesh)).ToList(),
@@ -147,11 +147,13 @@ public sealed class Stage1Tests
         Assert.True(v.Passed, string.Join("\n", v.Failures));
     }
 
-    [Fact]
-    public void StlExport_RoundTripsCleanly()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StlExport_RoundTripsCleanly(bool binary)
     {
         DMesh3 box = ProceduralParts.Box(280, 90, 70);
-        SplitOptions opts = DefaultOptions(format: OutputFormat.Stl);
+        SplitOptions opts = DefaultOptions(format: OutputFormat.Stl) with { BinaryStl = binary };
         string tmpDir = Path.Combine(Path.GetTempPath(), "printsplit_test_stl_" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -303,6 +305,82 @@ public sealed class Stage1Tests
         }
     }
 
+    // Several cuts one after the other on a turned part: oblique in the file's axes, so the cuts must be made in one frame.
+    [Fact]
+    public void TurnedSlab_SeveralCuts_AllCutFacesMatchAndRejoin()
+    {
+        Quaterniond rot = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 35.0);
+        DMesh3 slab = ProceduralParts.TransformCopy(ProceduralParts.Box(320, 260, 60), 1.0, rot, new Vector3d(25, -40, 15));
+        SplitOptions opts = DefaultOptions();
+
+        SplitResult res = new PrintSplitPipeline { Options = opts }.RunMesh(slab, null, "TurnedSlab");
+        Assert.Equal(SplitStatus.Success, res.Status);
+        // The frame turns with the part: as many pieces as for the slab that is not turned.
+        SplitResult straight = new PrintSplitPipeline { Options = opts }.RunMesh(ProceduralParts.Box(320, 260, 60), null, "Slab");
+        Assert.Equal(straight.Pieces.Count, res.Pieces.Count);
+        Assert.All(res.Cuts, c => Assert.True(c.CutFacesMatch));
+        Assert.All(res.Cuts, c => Assert.Equal(1.0, c.PlaneNormal.MaxAbs));
+
+        JudgeVerdict v = IndependentSplitJudge.Judge(
+            IndependentSplitJudge.Expected(res, opts.MinWall),
+            res.Pieces.Select(p => p.PinlessWorldMesh).ToList(),
+            res.Pieces.Select(p => p.FinalWorldMesh).ToList(),
+            res.Pieces.Select(p => (p.Placement.PlateIndex, p.PlateMesh)).ToList(),
+            res.Pins, opts.BuildVolume, opts.Clearance, opts.MinWall, expectPins: true);
+        Assert.True(v.Passed, string.Join("\n", v.Failures));
+    }
+
+    // A later cut that moves a corner of an earlier cut face (SolidPlaneCut can, within 1e-6 of the size) is not accepted.
+    [Fact]
+    public void KeepsEarlierFaces_SeesAMovedCorner()
+    {
+        DMesh3 piece = ProceduralParts.Box(100, 100, 100);
+        var earlier = new List<(Vector3d origin, Vector3d normal)> { (new Vector3d(0, 0, 100), Vector3d.AxisZ) };
+        var cut = new gs.SolidPlaneCut(piece, new Vector3d(50, 0, 0), Vector3d.AxisX);
+        Assert.True(cut.Compute());
+        Assert.True(CutPlanner.KeepsEarlierFaces(piece, cut.Kept, cut.Removed, earlier));
+
+        var moved = new DMesh3(cut.Kept, bCompact: true);
+        int corner = moved.VertexIndices().First(v => moved.GetVertex(v).z == 100);
+        moved.SetVertex(corner, moved.GetVertex(corner) - new Vector3d(0, 0, 1e-4));
+        Assert.False(CutPlanner.KeepsEarlierFaces(piece, moved, cut.Removed, earlier));
+    }
+
+    [Fact]
+    public void Speck_IsLeftOutAndReported()
+    {
+        DMesh3 box = ProceduralParts.Box(280, 90, 70);
+        DMesh3 speck = ProceduralParts.Box(1.0, 0.25, 0.3, new Vector3d(300, 10, 10));
+        var both = new DMesh3(box);
+        MeshEditor.Append(both, speck);
+        SplitOptions opts = DefaultOptions();
+
+        SplitResult res = new PrintSplitPipeline { Options = opts }.RunMesh(both, null, "Speck");
+        Assert.Equal(SplitStatus.Success, res.Status);
+        Assert.Single(res.LeftOutSpecks);
+        Assert.Equal(2, res.Pieces.Count);
+        Assert.Contains(res.Warnings, w => w.Contains("speck"));
+
+        JudgeVerdict v = IndependentSplitJudge.Judge(
+            IndependentSplitJudge.Expected(res, opts.MinWall),
+            res.Pieces.Select(p => p.PinlessWorldMesh).ToList(),
+            res.Pieces.Select(p => p.FinalWorldMesh).ToList(),
+            res.Pieces.Select(p => (p.Placement.PlateIndex, p.PlateMesh)).ToList(),
+            res.Pins, opts.BuildVolume, opts.Clearance, opts.MinWall, expectPins: true);
+        Assert.True(v.Passed, string.Join("\n", v.Failures));
+    }
+
+    // A thin part that is not tiny is visible: it is not left out.
+    [Fact]
+    public void LargeThinPart_IsNotTreatedAsSpeck()
+    {
+        DMesh3 both = ProceduralParts.Box(100, 90, 70);
+        MeshEditor.Append(both, ProceduralParts.Box(60, 60, 0.2, new Vector3d(120, 0, 0)));
+        PreparedSolid prepared = CutPreparation.Prepare(both, DefaultOptions());
+        Assert.Empty(prepared.LeftOutSpecks);
+        Assert.Equal(both.TriangleCount, prepared.Mesh.TriangleCount);
+    }
+
     // =========================================================================
     // THREE PLANTED FAULTS: prove the independent checks catch each one!
     // =========================================================================
@@ -336,7 +414,7 @@ public sealed class Stage1Tests
             var plates = clean.Pieces.Select(p => (p.Placement.PlateIndex, p.PlateMesh)).ToList();
 
             JudgeVerdict v = IndependentSplitJudge.Judge(
-                clean.RepairedMesh!,
+                IndependentSplitJudge.Expected(clean, opts.MinWall),
                 clean.Pieces.Select(p => p.PinlessWorldMesh).ToList(),
                 pinned, plates, clean.Pins,
                 opts.BuildVolume, opts.Clearance, opts.MinWall, expectPins: true);
@@ -365,7 +443,7 @@ public sealed class Stage1Tests
             var plates = clean.Pieces.Select(p => (p.Placement.PlateIndex, p.PlateMesh)).ToList();
 
             JudgeVerdict v = IndependentSplitJudge.Judge(
-                clean.RepairedMesh!,
+                IndependentSplitJudge.Expected(clean, opts.MinWall),
                 clean.Pieces.Select(p => p.PinlessWorldMesh).ToList(),
                 pinned, plates, clean.Pins,
                 opts.BuildVolume, opts.Clearance, opts.MinWall, expectPins: true);
@@ -401,7 +479,7 @@ public sealed class Stage1Tests
         var survivingPlates = clean.Pieces.Take(clean.Pieces.Count - 1).Select(p => (p.Placement.PlateIndex, p.PlateMesh)).ToList();
 
         JudgeVerdict v = IndependentSplitJudge.Judge(
-            clean.RepairedMesh!,
+            IndependentSplitJudge.Expected(clean, opts.MinWall),
             survivingPinless,
             survivingPinned,
             survivingPlates,
@@ -471,7 +549,7 @@ public sealed class Stage1Tests
             opts.Clearance, opts.PinSides, 0.15, 0.15);
 
         JudgeVerdict verdict = IndependentSplitJudge.Judge(
-            clean.RepairedMesh!,
+            IndependentSplitJudge.Expected(clean, opts.MinWall),
             clean.Pieces.Select(p => p.PinlessWorldMesh).ToList(),
             tamperedPinned,
             plates,

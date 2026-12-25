@@ -24,6 +24,44 @@ public sealed record JudgeVerdict(
 /// </summary>
 public static class IndependentSplitJudge
 {
+    /// <summary>
+    /// What the pieces must add up to: the repaired model without the specks the tool says it left out (each must be
+    /// tiny), turned into the frame it says it cut in (which must be a rotation, so no size or side can change).
+    /// </summary>
+    public static DMesh3 Expected(SplitResult result, double minWallMm)
+    {
+        CutFrame f = result.Frame;
+        foreach ((Vector3d a, Vector3d b, Vector3d c) in new[] { (f.X, f.Y, f.Z), (f.Y, f.Z, f.X), (f.Z, f.X, f.Y) })
+        {
+            if (Math.Abs(a.LengthSquared - 1) > 1e-9 || Math.Abs(a.Dot(b)) > 1e-9 || a.Cross(b).Distance(c) > 1e-9)
+                throw new InvalidOperationException("the cut frame is not a rotation");
+        }
+
+        var expected = new DMesh3(result.RepairedMesh!, bCompact: true);
+        foreach (DMesh3 speck in result.LeftOutSpecks)
+        {
+            AxisAlignedBox3d box = speck.GetBounds();
+            if (box.DiagonalLength >= 10 * minWallMm)
+                throw new InvalidOperationException($"a left out part is not tiny: {box.DiagonalLength} mm across");
+            var parts = new MeshConnectedComponents(expected);
+            parts.FindConnectedT();
+            MeshConnectedComponents.Component match = parts.Components.Single(p =>
+            {
+                AxisAlignedBox3d pb = AxisAlignedBox3d.Empty;
+                foreach (int tid in p.Indices)
+                    pb.Contain(expected.GetTriBounds(tid));
+                return p.Indices.Length == speck.TriangleCount && pb.Min.Distance(box.Min) == 0 && pb.Max.Distance(box.Max) == 0;
+            });
+            foreach (int tid in match.Indices)
+                expected.RemoveTriangle(tid);
+        }
+
+        var turned = new DMesh3(expected, bCompact: true);
+        foreach (int vid in turned.VertexIndices())
+            turned.SetVertex(vid, f.Apply(turned.GetVertex(vid)));
+        return turned;
+    }
+
     public static JudgeVerdict Judge(
         DMesh3 repairedModel,
         IReadOnlyList<DMesh3> pinlessWorldPieces,

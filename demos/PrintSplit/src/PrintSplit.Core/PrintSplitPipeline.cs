@@ -64,7 +64,11 @@ public sealed class PrintSplitPipeline
         }
 
         // Steps 2 & 3: Plan cuts and cut with SolidPlaneCut.
-        CutPlanResult cutPlan = CutPlanner.PlanAndCut(loaded.RepairedMesh, Options);
+        var swPrepare = Stopwatch.StartNew();
+        PreparedSolid prepared = CutPreparation.Prepare(loaded.RepairedMesh, Options);
+        stageMs["prepare"] = swPrepare.Elapsed.TotalMilliseconds;
+        allWarnings.AddRange(prepared.Warnings);
+        CutPlanResult cutPlan = CutPlanner.PlanAndCut(prepared.Mesh, Options);
         stageMs["cut"] = cutPlan.ElapsedMs;
         allWarnings.AddRange(cutPlan.Warnings);
         if (!cutPlan.Ok || cutPlan.Root == null)
@@ -77,6 +81,8 @@ public sealed class PrintSplitPipeline
                 FailingLibraryCall = cutPlan.FailingLibraryCall,
                 InputMesh = loaded.InputMesh,
                 RepairedMesh = loaded.RepairedMesh,
+                Frame = prepared.Frame,
+                LeftOutSpecks = prepared.LeftOutSpecks,
                 AppliedScale = loaded.AppliedScale,
                 InputSizeMm = loaded.InputSizeMm,
                 SizeWasAssumed = loaded.SizeWasAssumed,
@@ -105,6 +111,8 @@ public sealed class PrintSplitPipeline
                 FailingLibraryCall = pinned.FailingLibraryCall,
                 InputMesh = loaded.InputMesh,
                 RepairedMesh = loaded.RepairedMesh,
+                Frame = prepared.Frame,
+                LeftOutSpecks = prepared.LeftOutSpecks,
                 AppliedScale = loaded.AppliedScale,
                 InputSizeMm = loaded.InputSizeMm,
                 SizeWasAssumed = loaded.SizeWasAssumed,
@@ -133,6 +141,8 @@ public sealed class PrintSplitPipeline
                 FailingLibraryCall = assembly.FailingLibraryCall,
                 InputMesh = loaded.InputMesh,
                 RepairedMesh = loaded.RepairedMesh,
+                Frame = prepared.Frame,
+                LeftOutSpecks = prepared.LeftOutSpecks,
                 AppliedScale = loaded.AppliedScale,
                 InputSizeMm = loaded.InputSizeMm,
                 SizeWasAssumed = loaded.SizeWasAssumed,
@@ -168,6 +178,8 @@ public sealed class PrintSplitPipeline
             FailingLibraryCall = packed.FailingLibraryCall,
             InputMesh = loaded.InputMesh,
             RepairedMesh = loaded.RepairedMesh,
+                Frame = prepared.Frame,
+                LeftOutSpecks = prepared.LeftOutSpecks,
             AppliedScale = loaded.AppliedScale,
             InputSizeMm = loaded.InputSizeMm,
             SizeWasAssumed = loaded.SizeWasAssumed,

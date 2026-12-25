@@ -81,7 +81,7 @@ public static class CutPlanner
         string? failMsg = null;
         string? failCall = null;
 
-        CutTreeNode? Recurse(DMesh3 piece, List<Vector3d> existingCutNormals, int depth)
+        CutTreeNode? Recurse(DMesh3 piece, List<Vector3d> existingCutNormals, List<(Vector3d origin, Vector3d normal)> earlierPlanes, int depth)
         {
             if (options.TimeoutSeconds > 0 && sw.Elapsed.TotalSeconds > options.TimeoutSeconds)
             {
@@ -111,7 +111,7 @@ public static class CutPlanner
             }
 
             // Choose and execute the best flat cut using SolidPlaneCut.
-            var cutAttempt = ChooseAndExecuteCut(piece, cutTargetBuild, options);
+            var cutAttempt = ChooseAndExecuteCut(piece, cutTargetBuild, earlierPlanes, options);
             if (!cutAttempt.Ok)
             {
                 failMsg = cutAttempt.Error;
@@ -120,9 +120,9 @@ public static class CutPlanner
             }
 
             int cutId = nextCutId++;
-            if (cutAttempt.ConformedCutVertices > 0)
+            if (!cutAttempt.FitsExactly)
             {
-                warnings.Add($"Cut {cutId}: SolidPlaneCut produced {cutAttempt.ConformedCutVertices} off-plane or non-identical cut-face vertex/vertices between Kept and Removed; clamped/snapped cut vertices so ExactMeshBoolean.Union rejoins cleanly.");
+                warnings.Add($"Cut {cutId}: no plane nearby gave halves that fit exactly (same cut face, earlier cut faces unchanged); joined, they may leave a hair-thin gap.");
             }
             Vector3d origin = cutAttempt.Origin;
             Vector3d normal = cutAttempt.Normal;
@@ -144,16 +144,17 @@ public static class CutPlanner
             var keptNormals = new List<Vector3d>(existingCutNormals) { normal };      // outward normal of cut face on Kept is +normal
             var removedNormals = new List<Vector3d>(existingCutNormals) { -normal };  // outward normal of cut face on Removed is -normal
 
+            var planes = new List<(Vector3d origin, Vector3d normal)>(earlierPlanes) { (origin, normal) };
             foreach (DMesh3 kp in keptParts)
             {
-                CutTreeNode? child = Recurse(kp, keptNormals, depth + 1);
+                CutTreeNode? child = Recurse(kp, keptNormals, planes, depth + 1);
                 if (child == null) return null;
                 node.KeptChildren.Add(child);
             }
 
             foreach (DMesh3 rp in removedParts)
             {
-                CutTreeNode? child = Recurse(rp, removedNormals, depth + 1);
+                CutTreeNode? child = Recurse(rp, removedNormals, planes, depth + 1);
                 if (child == null) return null;
                 node.RemovedChildren.Add(child);
             }
@@ -164,7 +165,7 @@ public static class CutPlanner
             foreach (CutTreeNode c in node.RemovedChildren) c.CollectLeafIds(removedIds);
 
             cuts.Add(new CutRecord(
-                cutId, origin, normal, cutAttempt.UsedExact,
+                cutId, origin, normal, cutAttempt.UsedExact, cutAttempt.CutFacesMatch,
                 cutAttempt.CrossSectionArea, cutAttempt.ElapsedMs,
                 keptIds, removedIds));
 
@@ -176,14 +177,14 @@ public static class CutPlanner
         CutTreeNode? root;
         if (initialSolids.Count == 1)
         {
-            root = Recurse(initialSolids[0], new List<Vector3d>(), 0);
+            root = Recurse(initialSolids[0], new List<Vector3d>(), [], 0);
         }
         else
         {
             root = new CutTreeNode { CutId = -1, PlaneOrigin = Vector3d.Zero, PlaneNormal = Vector3d.AxisZ };
             foreach (DMesh3 s in initialSolids)
             {
-                CutTreeNode? child = Recurse(s, new List<Vector3d>(), 0);
+                CutTreeNode? child = Recurse(s, new List<Vector3d>(), [], 0);
                 if (child == null) { root = null; break; }
                 root.KeptChildren.Add(child);
             }
@@ -230,7 +231,8 @@ public static class CutPlanner
         bool UsedExact,
         double CrossSectionArea,
         double ElapsedMs,
-        int ConformedCutVertices = 0);
+        bool CutFacesMatch = false,
+        bool FitsExactly = false);
 
     private sealed record CutCandidate(
         Vector3d Origin,
@@ -240,19 +242,20 @@ public static class CutPlanner
         double CrossSectionArea,
         double MinHalfExtent);
 
-    private static CutExecution ChooseAndExecuteCut(DMesh3 piece, Vector3d targetBuild, SplitOptions options)
+    private static CutExecution ChooseAndExecuteCut(DMesh3 piece, Vector3d targetBuild,
+        IReadOnlyList<(Vector3d origin, Vector3d normal)> earlierPlanes, SplitOptions options)
     {
-        (Vector3d u0, Vector3d u1, Vector3d u2, Vector3d ext) = PieceOrientation.ComputeCutFrame(piece);
-
+        // Cuts are across the coordinate axes (CutPreparation turned the solid). Longest extent goes to the longest side of the printer.
+        AxisAlignedBox3d box = piece.GetBounds();
         double[] sortedBuild = [targetBuild.x, targetBuild.y, targetBuild.z];
         Array.Sort(sortedBuild);
-        // ext is sorted descending: ext.x >= ext.y >= ext.z; match against sortedBuild[2] >= [1] >= [0].
-        var axes = new (Vector3d normal, double len, double limit)[]
+        var byLength = new (Vector3d normal, double len)[]
         {
-            (u0, ext.x, sortedBuild[2]),
-            (u1, ext.y, sortedBuild[1]),
-            (u2, ext.z, sortedBuild[0])
-        };
+            (Vector3d.AxisX, box.Width),
+            (Vector3d.AxisY, box.Height),
+            (Vector3d.AxisZ, box.Depth)
+        }.OrderByDescending(a => a.len).ToArray();
+        var axes = byLength.Select((a, k) => (a.normal, a.len, limit: sortedBuild[2 - k])).ToArray();
 
         // Order axes by overflow ratio descending so we cut the most-oversized axis first (minimizing total cuts).
         var candidateAxes = axes
@@ -283,13 +286,11 @@ public static class CutPlanner
 
         allCandidates.Sort((a, b) => a.Score.CompareTo(b.Score));
 
-        // Ensure triangle groups are enabled on a copy so SolidPlaneCut tags cut faces with CutGroupID.
-        var cutInput = new DMesh3(piece, bCompact: true);
-        if (!cutInput.HasTriangleGroups)
-            cutInput.EnableTriangleGroups(0);
-
-        CutExecution? sliverFallback = null;
-        double bestFallbackSliverMetric = -1.0;
+        // A cut without a sliver whose halves fit is taken at once. Else the best of the rest: no sliver before a fit.
+        const int MaxMisfitTries = 4;
+        CutExecution? fallback = null;
+        double fallbackRank = double.NegativeInfinity;
+        int misfits = 0;
         string lastError = "SolidPlaneCut failed on all candidates.";
 
         foreach (CutCandidate cand in allCandidates)
@@ -299,7 +300,7 @@ public static class CutPlanner
             bool ok;
             try
             {
-                cut = new SolidPlaneCut(cutInput, cand.Origin, cand.Normal) { ComputeRemoved = true };
+                cut = new SolidPlaneCut(piece, cand.Origin, cand.Normal);
                 ok = cut.Compute();
             }
             catch (Exception ex)
@@ -327,38 +328,39 @@ public static class CutPlanner
                 continue;
             }
 
-            // Explicit workaround for SolidPlaneCut non-conformal / non-planar cuts:
-            // SolidPlaneCut computes Kept (+n) and Removed (-n) separately via MeshPlaneCut, which can leave cut-face vertices
-            // ~1-2 ULP apart between halves or ~1 ULP off even an axis-aligned cut plane, breaking ExactMeshBoolean.Union.
-            (DMesh3 conformedKept, DMesh3 conformedRemoved, int snappedVerts) =
-                TryConformCutFaceVertices(cut.Kept, cut.Removed, cand.Origin, cand.Normal);
-
             // Check that no disconnected physical solid in either half is a thin sliver.
             double minExtent = Math.Min(
-                MinPhysicalExtentAlong(conformedKept, cand.Normal),
-                MinPhysicalExtentAlong(conformedRemoved, cand.Normal));
+                MinPhysicalExtentAlong(cut.Kept, cand.Normal),
+                MinPhysicalExtentAlong(cut.Removed, cand.Normal));
             double minVolShare = Math.Min(
-                MinPhysicalVolumeShare(conformedKept, parentVolume),
-                MinPhysicalVolumeShare(conformedRemoved, parentVolume));
+                MinPhysicalVolumeShare(cut.Kept, parentVolume),
+                MinPhysicalVolumeShare(cut.Removed, parentVolume));
 
             double sliverFloor = Math.Min(Math.Max(2.0 * options.MinWall, options.AddPins ? options.PinLength + options.Clearance : 2.0 * options.MinWall), 0.15 * cand.MinHalfExtent);
             var exec = new CutExecution(
                 true, "", null, cand.Origin, cand.Normal,
-                conformedKept, conformedRemoved, cut.IsExact, cand.CrossSectionArea, swCut.Elapsed.TotalMilliseconds, snappedVerts);
+                cut.Kept, cut.Removed, cut.IsExact, cand.CrossSectionArea, swCut.Elapsed.TotalMilliseconds, cut.CutFacesMatch);
 
-            if (minExtent >= sliverFloor && minVolShare >= 1e-4)
+            bool fits = cut.CutFacesMatch && KeepsEarlierFaces(piece, cut.Kept, cut.Removed, earlierPlanes);
+            exec = exec with { FitsExactly = fits };
+            bool sound = minExtent >= sliverFloor && minVolShare >= 1e-4;
+            if (sound && fits)
                 return exec;
 
+            // (rank: sound that does not fit 3, fitting sliver 1 to 2, other sliver 0 to 1)
             double metric = minExtent * Math.Sqrt(Math.Max(0, minVolShare));
-            if (metric > bestFallbackSliverMetric)
+            double rank = sound ? 3 : (fits ? 1 : 0) + metric / (1 + metric);
+            if (rank > fallbackRank)
             {
-                bestFallbackSliverMetric = metric;
-                sliverFallback = exec;
+                fallbackRank = rank;
+                fallback = exec;
             }
+            if (sound && ++misfits >= MaxMisfitTries)
+                break;
         }
 
-        if (sliverFallback != null)
-            return sliverFallback;
+        if (fallback != null)
+            return fallback;
 
         return new CutExecution(false, lastError, "SolidPlaneCut.Compute", Vector3d.Zero, Vector3d.AxisX, null, null, false, 0, 0);
     }
@@ -524,6 +526,37 @@ public static class CutPlanner
     }
 
     /// <summary>
+    /// True if the cut left the faces of the cuts before it as they were. SolidPlaneCut merges points of the new cut that are
+    /// closer than about 1e-6 of the size of the piece; where a corner of an earlier cut face is that close to the new plane,
+    /// the corner can move off that face, and the piece no longer fits its neighbour from the earlier cut (#3922).
+    /// The earlier faces are across coordinate axes, so their corners have the plane's coordinate exactly.
+    /// </summary>
+    public static bool KeepsEarlierFaces(DMesh3 piece, DMesh3 kept, DMesh3 removed, IReadOnlyList<(Vector3d origin, Vector3d normal)> earlierPlanes)
+    {
+        foreach ((Vector3d origin, Vector3d normal) in earlierPlanes)
+        {
+            double before = AreaInPlane(piece, origin, normal);
+            double after = AreaInPlane(kept, origin, normal) + AreaInPlane(removed, origin, normal);
+            if (Math.Abs(before - after) > 1e-9 * before)
+                return false;
+        }
+        return true;
+    }
+
+    private static double AreaInPlane(DMesh3 mesh, Vector3d origin, Vector3d normal)
+    {
+        double area = 0;
+        foreach (int tid in mesh.TriangleIndices())
+        {
+            Index3i t = mesh.GetTriangle(tid);
+            if ((mesh.GetVertex(t.a) - origin).Dot(normal) == 0 && (mesh.GetVertex(t.b) - origin).Dot(normal) == 0 &&
+                (mesh.GetVertex(t.c) - origin).Dot(normal) == 0)
+                area += mesh.GetTriArea(tid);
+        }
+        return area;
+    }
+
+    /// <summary>
     /// Splits a closed solid mesh into physically separate solids, keeping any negative-volume enclosed cavity shells
     /// attached to their enclosing positive-volume shell without dropping small valid components.
     /// </summary>
@@ -634,109 +667,5 @@ public static class CutPlanner
             minShare = Math.Min(minShare, v / parentVolume);
         }
         return double.IsFinite(minShare) ? minShare : 0;
-    }
-
-    private static (DMesh3 Kept, DMesh3 Removed, int SnappedCount) TryConformCutFaceVertices(
-        DMesh3 kept, DMesh3 removed, Vector3d planeOrigin, Vector3d planeNormal)
-    {
-        double diag = Math.Max(1e-6, Math.Max(kept.GetBounds().DiagonalLength, removed.GetBounds().DiagonalLength));
-        double planeTol = 1e-6 * diag;
-        double snapTol = 1e-10 * diag;
-        double snapTolSq = snapTol * snapTol;
-
-        // 1. For axis-aligned cut planes, clamp 1-ULP off-plane jitter on BOTH Kept and Removed to exact planeCoord,
-        //    so recursive child cuts on Kept and Removed stay strictly coplanar and cancel cleanly in ExactMeshBoolean.Union.
-        int axisIdx = -1;
-        double planeCoord = 0;
-        if (Math.Abs(Math.Abs(planeNormal.x) - 1.0) <= 1e-12 && Math.Abs(planeNormal.y) <= 1e-12 && Math.Abs(planeNormal.z) <= 1e-12)
-        { axisIdx = 0; planeCoord = planeOrigin.x; }
-        else if (Math.Abs(Math.Abs(planeNormal.y) - 1.0) <= 1e-12 && Math.Abs(planeNormal.x) <= 1e-12 && Math.Abs(planeNormal.z) <= 1e-12)
-        { axisIdx = 1; planeCoord = planeOrigin.y; }
-        else if (Math.Abs(Math.Abs(planeNormal.z) - 1.0) <= 1e-12 && Math.Abs(planeNormal.x) <= 1e-12 && Math.Abs(planeNormal.y) <= 1e-12)
-        { axisIdx = 2; planeCoord = planeOrigin.z; }
-
-        DMesh3 outKept = kept;
-        DMesh3 outRemoved = removed;
-        int totalSnapped = 0;
-
-        if (axisIdx >= 0)
-        {
-            var clampedK = ClampAxisCutPlane(kept, axisIdx, planeCoord, snapTol, out int ck);
-            var clampedR = ClampAxisCutPlane(removed, axisIdx, planeCoord, snapTol, out int cr);
-            if (ck > 0 && MeshCleanlinessOracle.Check(clampedK, checkSelfIntersections: true).Clean)
-            {
-                outKept = clampedK;
-                totalSnapped += ck;
-            }
-            if (cr > 0 && MeshCleanlinessOracle.Check(clampedR, checkSelfIntersections: true).Clean)
-            {
-                outRemoved = clampedR;
-                totalSnapped += cr;
-            }
-        }
-
-        // 2. Snap any cut-face vertices on Removed that still differ by (0, snapTol] from Kept's cut-face vertices.
-        var keptCutVerts = new List<Vector3d>();
-        foreach (int vid in outKept.VertexIndices())
-        {
-            Vector3d v = outKept.GetVertex(vid);
-            if (Math.Abs((v - planeOrigin).Dot(planeNormal)) <= planeTol)
-                keptCutVerts.Add(v);
-        }
-        if (keptCutVerts.Count > 0)
-        {
-            var copy = new DMesh3(outRemoved, bCompact: true);
-            int snapped = 0;
-            foreach (int vid in copy.VertexIndices())
-            {
-                Vector3d v = copy.GetVertex(vid);
-                if (Math.Abs((v - planeOrigin).Dot(planeNormal)) > planeTol)
-                    continue;
-                double bestD2 = double.PositiveInfinity;
-                Vector3d bestV = v;
-                for (int i = 0; i < keptCutVerts.Count; i++)
-                {
-                    double d2 = v.DistanceSquared(keptCutVerts[i]);
-                    if (d2 < bestD2)
-                    {
-                        bestD2 = d2;
-                        bestV = keptCutVerts[i];
-                    }
-                }
-                if (bestD2 > 0 && bestD2 <= snapTolSq)
-                {
-                    copy.SetVertex(vid, bestV);
-                    snapped++;
-                }
-            }
-            if (snapped > 0 && MeshCleanlinessOracle.Check(copy, checkSelfIntersections: true).Clean)
-            {
-                outRemoved = copy;
-                totalSnapped += snapped;
-            }
-        }
-
-        return (outKept, outRemoved, totalSnapped);
-    }
-
-    private static DMesh3 ClampAxisCutPlane(DMesh3 mesh, int axisIdx, double planeCoord, double snapTol, out int clampedCount)
-    {
-        clampedCount = 0;
-        var copy = new DMesh3(mesh, bCompact: true);
-        foreach (int vid in copy.VertexIndices())
-        {
-            Vector3d v = copy.GetVertex(vid);
-            double c = axisIdx == 0 ? v.x : (axisIdx == 1 ? v.y : v.z);
-            double diff = Math.Abs(c - planeCoord);
-            if (diff > 0 && diff <= snapTol)
-            {
-                if (axisIdx == 0) v.x = planeCoord;
-                else if (axisIdx == 1) v.y = planeCoord;
-                else v.z = planeCoord;
-                copy.SetVertex(vid, v);
-                clampedCount++;
-            }
-        }
-        return copy;
     }
 }

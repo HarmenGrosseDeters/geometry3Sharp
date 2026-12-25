@@ -110,6 +110,7 @@ public sealed record CutRecord(
     Vector3d PlaneOrigin,
     Vector3d PlaneNormal,
     bool UsedExactBoolean,
+    bool CutFacesMatch,
     double CutAreaEstimate,
     double ElapsedMs,
     IReadOnlyList<int> KeptPieceIds,
@@ -189,6 +190,10 @@ public sealed record SplitResult
     public string? FailingLibraryCall { get; init; }
     public DMesh3? InputMesh { get; init; }
     public DMesh3? RepairedMesh { get; init; }
+    /// <summary>The pieces are in this frame: RepairedMesh turned once, so that every cut is across a coordinate axis.</summary>
+    public CutFrame Frame { get; init; } = CutFrame.File;
+    /// <summary>Separate solids too small to print that are in RepairedMesh but in no piece.</summary>
+    public IReadOnlyList<DMesh3> LeftOutSpecks { get; init; } = [];
     public double AppliedScale { get; init; } = 1.0;
     public double InputSizeMm { get; init; }
     public bool SizeWasAssumed { get; init; }
