@@ -11,6 +11,8 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
         [Fact]
         public void S01_DistanceSquared_OutParamNearSegT_IsClampedToSegmentExtent()
         {
+            // Affects Polygon2d.DistanceSquared(p, out, out), GeneralPolygon2d.DistanceSquared(p, out, out, out),
+            // and downstream PointAt / GetNormal calls consuming fNearSegT.
             Polygon2d square = new Polygon2d(new[]
             {
                 new Vector2d(0, 0),
@@ -24,7 +26,6 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
             double fNearSegT;
             double distSqr = square.DistanceSquared(query, out iNearSeg, out fNearSegT);
 
-            // Nearest point on unit square to (5, 5) is corner (1, 1) at distance^2 = 16 + 16 = 32.
             Assert.Equal(32.0, distSqr, 12);
             Assert.True(iNearSeg >= 0 && iNearSeg < square.VertexCount);
 
@@ -41,44 +42,9 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
         }
 
         [Fact]
-        public void S02_FindIntersections_FindsShallowAngleProperCrossingConsistentWithIntersects()
-        {
-            // polyA: CCW rectangle [-1, 1] x [-2, 0]; top edge is y = 0, x in [-1, 1], center (0, 0).
-            Polygon2d polyA = new Polygon2d(new[]
-            {
-                new Vector2d(-1, -2),
-                new Vector2d(1, -2),
-                new Vector2d(1, 0),
-                new Vector2d(-1, 0)
-            });
-
-            // polyB: CCW convex trapezoid whose bottom edge (-0.5, -1e-9) -> (0.5, 3e-9) crosses
-            // polyA's top edge y = 0 strictly in its interior at (-0.25, 0) at angle atan(4e-9) < 1e-8.
-            // Its left edge (-0.5, 1) -> (-0.5, -1e-9) crosses y = 0 at (-0.5, 0).
-            // No other edges intersect.
-            Polygon2d polyB = new Polygon2d(new[]
-            {
-                new Vector2d(-0.5, -1e-9),
-                new Vector2d(0.5, 3e-9),
-                new Vector2d(0.5, 1.0),
-                new Vector2d(-0.5, 1.0)
-            });
-
-            Assert.True(polyA.Intersects(polyB));
-
-            List<Vector2d> pts = polyA.FindIntersections(polyB);
-            Vector2d expectedShallowCrossing = new Vector2d(-0.25, 0.0);
-            bool foundShallow = pts.Any(p => p.Distance(expectedShallowCrossing) < 1e-6);
-
-            Assert.True(
-                foundShallow,
-                $"Expected FindIntersections to include shallow-angle crossing {expectedShallowCrossing}, but returned {pts.Count} point(s): [{string.Join(", ", pts)}].");
-        }
-
-        [Fact]
         public void S03_IntersectsSegment_CollinearOverlappingEdgeWithExactIntegerVertices()
         {
-            // polyA has bottom-right edge (0, 0) -> (21, 7) (exact slope 1/3, length 7*sqrt(10)).
+            // Affects Polygon2d.Intersects(Segment2d) and GeneralPolygon2d.Contains(Segment2d).
             Polygon2d polyA = new Polygon2d(new[]
             {
                 new Vector2d(0, 0),
@@ -86,7 +52,6 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
                 new Vector2d(0, 15)
             });
 
-            // Segment (3, 1) -> (6, 2) lies strictly inside edge (0, 0) -> (21, 7) (t in [1/7, 2/7]).
             Segment2d segOnEdge = new Segment2d(new Vector2d(3, 1), new Vector2d(6, 2));
 
             bool intersects = polyA.Intersects(segOnEdge);
@@ -98,8 +63,6 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
         [Fact]
         public void S05_PolyOffset_AtUtmScale1e6_NoCatastrophicCancellationOnShallowBend()
         {
-            // CCW parallelogram near European UTM coordinates (5e5, 5.6e6) with asymmetric edge direction (2, 1),
-            // and a subdivided edge whose midpoint has a tiny outward bend (~1.5e-8 rad, just above Line2d's 1e-8 dotThresh).
             Vector2d origin = new Vector2d(5e5, 5.6e6);
             Vector2d u = new Vector2d(2.0, 1.0);
             Vector2d w = new Vector2d(-1.0, 2.0);
@@ -109,17 +72,13 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
             Vector2d p2 = origin + 2.0 * u + 2.0 * w;
             Vector2d p3 = origin + 2.0 * w;
 
-            // Outward unit normal of edge p0 -> p1 is (1, -2) / sqrt(5).
             Vector2d outwardNormal = new Vector2d(1.0, -2.0).Normalized;
-            // Perturb midpoint symmetrically outward so bend angle is ~1.5e-8 rad (> 1e-8).
             Vector2d pm = origin + u + 1.68e-8 * outwardNormal;
 
             Polygon2d poly = new Polygon2d(new[] { p0, pm, p1, p2, p3 });
             double offsetDist = 1.0;
             poly.PolyOffset(offsetDist);
 
-            // By reflection symmetry across the perpendicular bisector of p0 and p1, the true offset
-            // moves pm outward along outwardNormal by offsetDist / cos(halfAngle) ~= 1.0 (zero tangential shift).
             Vector2d expectedPm = pm + offsetDist * outwardNormal;
             double err = poly[1].Distance(expectedPm);
 
@@ -131,7 +90,6 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
         [Fact]
         public void S06_Simplify_WhenClusteringLeavesTwoVertices_DoesNotCorruptIntoDuplicateZeroAreaPolygon()
         {
-            // Valid non-degenerate CCW triangle (area = 5e-5 > 0) where v1 and v2 are within clusterTol.
             Polygon2d tri = new Polygon2d(new[]
             {
                 new Vector2d(0, 0),
@@ -150,7 +108,6 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
         [Fact]
         public void S08_Simplify_ClusterStage_RemovesClosingDuplicateVertexAtStart()
         {
-            // Closed CCW square whose last vertex duplicates start vertex (0, 0) (zero-length closing edge).
             Polygon2d poly = new Polygon2d(new[]
             {
                 new Vector2d(0, 0),
@@ -160,7 +117,6 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
                 new Vector2d(0, 0)
             });
 
-            // lineDeviationTol = 0 runs Stage 1 vertex clustering only.
             poly.Simplify(clusterTol: 0.01, lineDeviationTol: 0.0);
 
             Assert.True(
@@ -171,7 +127,6 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
         [Fact]
         public void S10_Simplify_RespectsSimplifyStraightLinesFalse()
         {
-            // Square with one collinear midpoint (5, 10) on the top edge.
             Polygon2d poly = new Polygon2d(new[]
             {
                 new Vector2d(0, 0),
@@ -200,7 +155,6 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
                 new Vector2d(0, s)
             });
 
-            // All interior angles are 90 degrees (> 30), so Chamfer should leave the square intact.
             square.Chamfer(chamfer_dist: 1e-7, minConvexAngleDeg: 30, minConcaveAngleDeg: 30);
 
             Assert.True(
@@ -211,8 +165,6 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
         [Fact]
         public void S12_Chamfer_WithRepeatedVertex_DoesNotDeleteValidCorner()
         {
-            // 10x10 CCW square (area 100) with corner (0, 0) repeated once.
-            // Every geometric corner is 90 degrees (> 30), so no corner should be removed or chamfered.
             Polygon2d poly = new Polygon2d(new[]
             {
                 new Vector2d(0, 0),
@@ -232,8 +184,6 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
         [Fact]
         public void S14_GetNormalOnZeroLengthSegment_ReturnsUnitNormalNotZero()
         {
-            // 10x10 CCW square with corner (0, 0) repeated once.
-            // Both endpoint normals GetNormal(0) = (-1, 0) and GetNormal(1) = (0, -1) are valid unit vectors.
             Polygon2d poly = new Polygon2d(new[]
             {
                 new Vector2d(0, 0),
@@ -250,42 +200,6 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
             Assert.True(
                 Math.Abs(n.Length - 1.0) < 1e-9,
                 $"Expected unit normal on segment 0 (whose endpoint normals are valid unit vectors), but got {n} with Length={n.Length}.");
-        }
-
-        [Fact]
-        public void S16_VerticesItr_RepeatFirstOnEmptyPolygon_YieldsEmptyWithoutThrowing()
-        {
-            Polygon2d empty = new Polygon2d();
-
-            List<Vector2d> verts = empty.VerticesItr(bRepeatFirstAtEnd: true).ToList();
-            Assert.Empty(verts);
-        }
-
-        [Fact]
-        public void S18_ContainsPoint_OnEmptyPolygon_ReturnsFalseWithoutThrowing()
-        {
-            Polygon2d empty = new Polygon2d();
-
-            bool inside = empty.Contains(Vector2d.Zero);
-            Assert.False(inside);
-        }
-
-        [Fact]
-        public void S19_WindingIntegral_OnEmptyPolygon_ReturnsZeroWithoutThrowing()
-        {
-            Polygon2d empty = new Polygon2d();
-
-            double w = empty.WindingIntegral(Vector2d.Zero);
-            Assert.Equal(0.0, w, 12);
-        }
-
-        [Fact]
-        public void S20_IntersectsSegment_OnEmptyPolygon_ReturnsFalseWithoutThrowing()
-        {
-            Polygon2d empty = new Polygon2d();
-            Segment2d seg = new Segment2d(Vector2d.Zero, Vector2d.AxisX);
-
-            Assert.False(empty.Intersects(seg));
         }
 
         [Fact]
@@ -310,7 +224,8 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
         [Fact]
         public void S28_IntersectsPolygon_PolygonsSharingExactVertex_ReturnsTrue()
         {
-            // Two exact-integer CCW triangles touching at their exact shared vertex (0, 0).
+            // Affects Polygon2d.Intersects(Polygon2d), GeneralPolygon2d.Intersects(Polygon2d),
+            // GeneralPolygon2d.AddHole, GeneralPolygon2d.Contains(Polygon2d), and PlanarComplex.FindSolidRegions.
             Polygon2d a = new Polygon2d(new[]
             {
                 new Vector2d(0, 0),

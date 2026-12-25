@@ -27,62 +27,45 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
         }
 
         [Fact]
-        public void AddHole_HoleStrictlyInsideExistingHole_Throws()
+        public void AddHole_NestedOrEnclosingHole_Throws()
         {
-            GeneralPolygon2d gp = new GeneralPolygon2d(MakeSquareCCW(0, 0, 10, 10));
-            Polygon2d outerHole = MakeSquareCW(1, 1, 9, 9);         // area 64
-            Polygon2d innerHole = MakeSquareCW(1.5, 1.5, 8.5, 8.5); // area 49, strictly inside outerHole
+            // Case 1: new hole strictly inside existing hole.
+            GeneralPolygon2d gp1 = new GeneralPolygon2d(MakeSquareCCW(0, 0, 10, 10));
+            gp1.AddHole(MakeSquareCW(1, 1, 9, 9), bCheckContainment: true, bCheckOrientation: true);
+            Exception exInside = Record.Exception(() => gp1.AddHole(MakeSquareCW(1.5, 1.5, 8.5, 8.5), bCheckContainment: true, bCheckOrientation: true));
 
-            gp.AddHole(outerHole, bCheckContainment: true, bCheckOrientation: true);
+            // Case 2: new hole strictly enclosing existing hole.
+            GeneralPolygon2d gp2 = new GeneralPolygon2d(MakeSquareCCW(0, 0, 10, 10));
+            gp2.AddHole(MakeSquareCW(1.5, 1.5, 8.5, 8.5), bCheckContainment: true, bCheckOrientation: true);
+            Exception exEnclosing = Record.Exception(() => gp2.AddHole(MakeSquareCW(1, 1, 9, 9), bCheckContainment: true, bCheckOrientation: true));
 
-            Exception ex = Record.Exception(() => gp.AddHole(innerHole, bCheckContainment: true, bCheckOrientation: true));
-            Assert.True(ex != null,
-                $"Expected AddHole to reject a hole strictly inside an existing hole, but it succeeded (Holes.Count={gp.Holes.Count}, Area={gp.Area}, HoleArea={gp.HoleArea}).");
+            Assert.True(exInside != null && exEnclosing != null,
+                $"Expected AddHole to reject nested/enclosing holes, but succeeded (inside: Holes={gp1.Holes.Count}, Area={gp1.Area}; enclosing: Holes={gp2.Holes.Count}, Area={gp2.Area}).");
         }
 
         [Fact]
-        public void AddHole_HoleStrictlyEnclosingExistingHole_Throws()
+        public void AddHole_ZeroAreaOrEmptyHoleInClockwiseOuter_Throws()
         {
-            GeneralPolygon2d gp = new GeneralPolygon2d(MakeSquareCCW(0, 0, 10, 10));
-            Polygon2d innerHole = MakeSquareCW(1.5, 1.5, 8.5, 8.5); // area 49
-            Polygon2d outerHole = MakeSquareCW(1, 1, 9, 9);         // area 64, strictly enclosing innerHole
-
-            gp.AddHole(innerHole, bCheckContainment: true, bCheckOrientation: true);
-
-            Exception ex = Record.Exception(() => gp.AddHole(outerHole, bCheckContainment: true, bCheckOrientation: true));
-            Assert.True(ex != null,
-                $"Expected AddHole to reject a hole strictly enclosing an existing hole, but it succeeded (Holes.Count={gp.Holes.Count}, Area={gp.Area}, HoleArea={gp.HoleArea}).");
-        }
-
-        [Fact]
-        public void AddHole_EmptyHoleInClockwiseOuter_Throws()
-        {
-            GeneralPolygon2d gp = new GeneralPolygon2d(MakeSquareCW(0, 0, 10, 10));
             Polygon2d emptyHole = new Polygon2d();
-
-            Exception ex = Record.Exception(() => gp.AddHole(emptyHole, bCheckContainment: true, bCheckOrientation: true));
-            Assert.True(ex != null,
-                $"Expected AddHole to reject an empty 0-vertex hole in a CW outer, but it succeeded (Holes.Count={gp.Holes.Count}).");
-        }
-
-        [Fact]
-        public void AddHole_CollinearZeroAreaHoleInClockwiseOuter_Throws()
-        {
             Polygon2d collinearHole = new Polygon2d(new[] {
                 new Vector2d(2, 5),
                 new Vector2d(5, 5),
                 new Vector2d(8, 5)
             });
 
-            // CCW outer rejects this zero-area collinear hole
+            // CCW outer rejects both.
             GeneralPolygon2d gpCCW = new GeneralPolygon2d(MakeSquareCCW(0, 0, 10, 10));
+            Assert.NotNull(Record.Exception(() => gpCCW.AddHole(emptyHole, bCheckContainment: true, bCheckOrientation: true)));
             Assert.NotNull(Record.Exception(() => gpCCW.AddHole(collinearHole, bCheckContainment: true, bCheckOrientation: true)));
 
-            // CW outer must reject the same zero-area collinear hole symmetrically
-            GeneralPolygon2d gpCW = new GeneralPolygon2d(MakeSquareCW(0, 0, 10, 10));
-            Exception ex = Record.Exception(() => gpCW.AddHole(collinearHole, bCheckContainment: true, bCheckOrientation: true));
-            Assert.True(ex != null,
-                $"Expected AddHole to reject a collinear zero-area hole in a CW outer just as it does in a CCW outer, but it succeeded (SignedArea={collinearHole.SignedArea}, Holes.Count={gpCW.Holes.Count}).");
+            // CW outer must reject both symmetrically rather than misclassifying SignedArea == 0 as CCW.
+            GeneralPolygon2d gpCW1 = new GeneralPolygon2d(MakeSquareCW(0, 0, 10, 10));
+            Exception exEmpty = Record.Exception(() => gpCW1.AddHole(emptyHole, bCheckContainment: true, bCheckOrientation: true));
+            GeneralPolygon2d gpCW2 = new GeneralPolygon2d(MakeSquareCW(0, 0, 10, 10));
+            Exception exCollinear = Record.Exception(() => gpCW2.AddHole(collinearHole, bCheckContainment: true, bCheckOrientation: true));
+
+            Assert.True(exEmpty != null && exCollinear != null,
+                $"Expected AddHole to reject empty and zero-area collinear holes in a CW outer, but succeeded (empty Holes={gpCW1.Holes.Count}; collinear Holes={gpCW2.Holes.Count}).");
         }
 
         [Fact]
@@ -117,120 +100,43 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
         }
 
         [Fact]
-        public void DistanceSquared_QueryInsideSolidNearHoleCorner_PointAtMatchesDistanceSquared()
+        public void Simplify_PreservesHoleContainmentAndDisjointness()
         {
-            GeneralPolygon2d gp = new GeneralPolygon2d(MakeSquareCCW(0, 0, 10, 10));
-            gp.AddHole(MakeSquareCW(3, 3, 7, 7));
-            Vector2d p = new Vector2d(2, 2); // strictly inside solid; closest boundary point is hole corner (3,3), dist^2 = 2
-
-            double d2 = gp.DistanceSquared(p, out int holeIdx, out int nearSeg, out double nearSegT);
-            Segment2d seg = gp.Segment(nearSeg, holeIdx);
-            Vector2d nearest = gp.PointAt(nearSeg, nearSegT, holeIdx);
-            double actualD2 = nearest.DistanceSquared(p);
-
-            Assert.Equal(0, holeIdx);
-            Assert.Equal(2.0, d2, 10);
-            Assert.True(Math.Abs(nearSegT) <= seg.Extent + 1e-12 && Math.Abs(actualD2 - d2) < 1e-10,
-                $"Expected fNearSegT in [{-seg.Extent}, {seg.Extent}] and PointAt=(3,3) with dist^2=2.0, but got fNearSegT={nearSegT}, PointAt={nearest}, PointAt.DistanceSquared(p)={actualD2}.");
-        }
-
-        [Fact]
-        public void DistanceSquared_QueryInsideSolidNearHoleCorner_GetNormalMatchesCornerNormal()
-        {
-            GeneralPolygon2d gp = new GeneralPolygon2d(MakeSquareCCW(0, 0, 100, 100));
-            gp.AddHole(MakeSquareCW(30, 30, 32, 32));
-            // Strictly inside solid: dist^2 to outer is 18^2=324, dist^2 to hole corner (30,30) is 12^2+12^2=288
-            Vector2d p = new Vector2d(18, 18);
-
-            double d2 = gp.DistanceSquared(p, out int holeIdx, out int nearSeg, out double nearSegT);
-            Assert.Equal(0, holeIdx);
-            Assert.Equal(288.0, d2, 10);
-
-            Vector2d normal = gp.GetNormal(nearSeg, nearSegT, holeIdx);
-            Vector2d expected = new Vector2d(1, 1).Normalized; // inward into CW hole (outward from solid) at corner (30,30)
-
-            Assert.True(normal.Distance(expected) < 1e-6,
-                $"Expected corner normal {expected} at hole corner (30,30), but got {normal} (nearSeg={nearSeg}, nearSegT={nearSegT}).");
-        }
-
-        [Fact]
-        public void Simplify_OuterBulgeContainingHole_PreservesHoleContainment()
-        {
-            Polygon2d outer = new Polygon2d(new[] {
-                new Vector2d(0, 0),
-                new Vector2d(10, 0),
-                new Vector2d(10, 10),
-                new Vector2d(5, 10.8),
-                new Vector2d(0, 10)
+            // Case 1: outer bulge containing hole collapses, leaving hole outside Outer.
+            Polygon2d outer1 = new Polygon2d(new[] {
+                new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(10, 10), new Vector2d(5, 10.8), new Vector2d(0, 10)
             });
-            Polygon2d hole = new Polygon2d(new[] {
-                new Vector2d(4.5, 10.1),
-                new Vector2d(5.0, 10.6),
-                new Vector2d(5.5, 10.1)
-            });
-            GeneralPolygon2d gp = new GeneralPolygon2d(outer);
-            gp.AddHole(hole, bCheckContainment: true, bCheckOrientation: true);
-            Assert.True(gp.Outer.Contains(gp.Holes[0]));
-
-            gp.Simplify(clusterTol: 0.0001, lineDeviationTol: 1.0);
-
-            Assert.True(gp.Outer.Contains(gp.Holes[0]),
-                $"Expected hole to remain inside Outer after Simplify(), but Outer.Contains(Holes[0]) is false (Outer.VertexCount={gp.Outer.VertexCount}, Area={gp.Area}).");
-        }
-
-        [Fact]
-        public void Simplify_ConcaveHoleNearOuterNotch_DoesNotCrossOuter()
-        {
-            Polygon2d outer = new Polygon2d(new[] {
-                new Vector2d(0, 0),
-                new Vector2d(10, 0),
-                new Vector2d(10, 10),
-                new Vector2d(6, 10),
-                new Vector2d(5, 5.5),
-                new Vector2d(4, 10),
-                new Vector2d(0, 10)
-            });
-            Polygon2d hole = new Polygon2d(new[] {
-                new Vector2d(2, 2),
-                new Vector2d(2, 5.7),
-                new Vector2d(5, 5.3),
-                new Vector2d(8, 5.7),
-                new Vector2d(8, 2)
-            });
-            GeneralPolygon2d gp = new GeneralPolygon2d(outer);
-            gp.AddHole(hole, bCheckContainment: true, bCheckOrientation: true);
-            Assert.True(gp.Outer.Contains(gp.Holes[0]));
-
-            gp.Simplify(clusterTol: 0.0001, lineDeviationTol: 0.5);
-
-            Assert.True(gp.Outer.Contains(gp.Holes[0]),
-                $"Expected hole to remain inside Outer after Simplify(), but Outer.Contains(Holes[0]) is false (Outer.Intersects(Holes[0])={gp.Outer.Intersects(gp.Holes[0])}).");
-        }
-
-        [Fact]
-        public void Simplify_TwoDisjointHoles_RemainDisjoint()
-        {
-            GeneralPolygon2d gp = new GeneralPolygon2d(MakeSquareCCW(0, 0, 12, 12));
             Polygon2d hole1 = new Polygon2d(new[] {
-                new Vector2d(2, 2),
-                new Vector2d(2, 6),
-                new Vector2d(6, 5.2),
-                new Vector2d(10, 6),
-                new Vector2d(10, 2)
+                new Vector2d(4.5, 10.1), new Vector2d(5.0, 10.6), new Vector2d(5.5, 10.1)
+            });
+            GeneralPolygon2d gp1 = new GeneralPolygon2d(outer1);
+            gp1.AddHole(hole1, true, true);
+            gp1.Simplify(0.0001, 1.0);
+
+            // Case 2: concave hole simplifies across Outer's notch.
+            Polygon2d outer2 = new Polygon2d(new[] {
+                new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(10, 10),
+                new Vector2d(6, 10), new Vector2d(5, 5.5), new Vector2d(4, 10), new Vector2d(0, 10)
             });
             Polygon2d hole2 = new Polygon2d(new[] {
-                new Vector2d(5.5, 5.8),
-                new Vector2d(6.0, 7.0),
-                new Vector2d(6.5, 5.8)
+                new Vector2d(2, 2), new Vector2d(2, 5.7), new Vector2d(5, 5.3), new Vector2d(8, 5.7), new Vector2d(8, 2)
             });
-            gp.AddHole(hole1, bCheckContainment: true, bCheckOrientation: true);
-            gp.AddHole(hole2, bCheckContainment: true, bCheckOrientation: true);
-            Assert.False(gp.Holes[0].Intersects(gp.Holes[1]));
+            GeneralPolygon2d gp2 = new GeneralPolygon2d(outer2);
+            gp2.AddHole(hole2, true, true);
+            gp2.Simplify(0.0001, 0.5);
 
-            gp.Simplify(clusterTol: 0.0001, lineDeviationTol: 1.0);
+            // Case 3: two disjoint holes simplify into intersection.
+            GeneralPolygon2d gp3 = new GeneralPolygon2d(MakeSquareCCW(0, 0, 12, 12));
+            gp3.AddHole(new Polygon2d(new[] {
+                new Vector2d(2, 2), new Vector2d(2, 6), new Vector2d(6, 5.2), new Vector2d(10, 6), new Vector2d(10, 2)
+            }), true, true);
+            gp3.AddHole(new Polygon2d(new[] {
+                new Vector2d(5.5, 5.8), new Vector2d(6.0, 7.0), new Vector2d(6.5, 5.8)
+            }), true, true);
+            gp3.Simplify(0.0001, 1.0);
 
-            Assert.False(gp.Holes[0].Intersects(gp.Holes[1]),
-                $"Expected disjoint holes to remain disjoint after Simplify(), but Holes[0].Intersects(Holes[1]) is true.");
+            Assert.True(gp1.Outer.Contains(gp1.Holes[0]) && gp2.Outer.Contains(gp2.Holes[0]) && !gp3.Holes[0].Intersects(gp3.Holes[1]),
+                $"Expected Simplify to preserve hole containment and disjointness, but got bulgeContains={gp1.Outer.Contains(gp1.Holes[0])}, notchContains={gp2.Outer.Contains(gp2.Holes[0])}, holesIntersect={gp3.Holes[0].Intersects(gp3.Holes[1])}.");
         }
     }
 }

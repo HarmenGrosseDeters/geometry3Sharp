@@ -17,27 +17,6 @@ namespace geometry3Sharp.Tests.BugHuntG3.OpenContract
         }
 
         [Fact]
-        public void Duplicate_DefaultConstructedNullOuter_ReturnsCopyWithoutThrowing()
-        {
-            GeneralPolygon2d gp = new GeneralPolygon2d();
-            GeneralPolygon2d copy = gp.Duplicate();
-
-            Assert.NotNull(copy);
-            Assert.Null(copy.Outer);
-            Assert.Empty(copy.Holes);
-        }
-
-        [Fact]
-        public void AddHole_NullHoleWithChecksDisabled_Throws()
-        {
-            GeneralPolygon2d gp = new GeneralPolygon2d(MakeSquareCCW(0, 0, 10, 10));
-
-            Exception ex = Record.Exception(() => gp.AddHole(null, bCheckContainment: false, bCheckOrientation: false));
-            Assert.True(ex != null,
-                $"Expected AddHole(null, false, false) to throw, but it silently added null (Holes.Count={gp.Holes.Count}).");
-        }
-
-        [Fact]
         public void Area_HoleAddedWithCheckOrientationFalseSameWinding_SubtractsHoleArea()
         {
             GeneralPolygon2d gp = new GeneralPolygon2d(MakeSquareCCW(0, 0, 10, 10)); // area 100

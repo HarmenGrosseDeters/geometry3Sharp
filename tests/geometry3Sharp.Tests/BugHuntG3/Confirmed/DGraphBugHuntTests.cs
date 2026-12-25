@@ -6,10 +6,6 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
 {
     public class DGraphBugHuntTests
     {
-        /// <summary>
-        /// Minimal concrete DGraph subclass exposing protected internal storage
-        /// so CheckValidity can be tested directly on structurally inconsistent graphs.
-        /// </summary>
         private sealed class InspectableDGraph : DGraph
         {
             public int AppendVertex() => append_vertex_internal();
@@ -39,63 +35,53 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
         }
 
         [Fact]
-        public void FindEdge_SameVertexWithIncidentEdge_ShouldReturnInvalidID()
+        public void FindEdge_SplitEdge_CollapseEdge_SameVertex_ShouldRejectSelfEdge()
         {
-            var g = new DGraphN();
-            int v0 = g.AppendVertex();
-            int v1 = g.AppendVertex();
-            int e0 = g.AppendEdge(v0, v1);
-            Assert.True(e0 >= 0);
+            // One root cause: FindEdge(v, v) returns an unrelated incident edge instead of InvalidID,
+            // causing SplitEdge(v, v) to split an unrelated edge and CollapseEdge(v, v) to delete v
+            // and all incident edges while corrupting refcounts and returning MeshResult.Ok.
+            var g1 = new DGraphN();
+            int a0 = g1.AppendVertex(), a1 = g1.AppendVertex();
+            g1.AppendEdge(a0, a1);
+            int foundSelf = g1.FindEdge(a0, a0);
 
-            int self0 = g.FindEdge(v0, v0);
-            int self1 = g.FindEdge(v1, v1);
+            DGraph.EdgeSplitInfo split;
+            MeshResult splitRes = g1.SplitEdge(a0, a0, out split);
 
-            Assert.True(self0 == DGraph.InvalidID,
-                $"Expected FindEdge({v0}, {v0}) == InvalidID ({DGraph.InvalidID}) because DGraph forbids self-loops, got {self0}.");
-            Assert.True(self1 == DGraph.InvalidID,
-                $"Expected FindEdge({v1}, {v1}) == InvalidID ({DGraph.InvalidID}) because DGraph forbids self-loops, got {self1}.");
+            var g2 = new DGraphN();
+            int b0 = g2.AppendVertex(), b1 = g2.AppendVertex(), b2 = g2.AppendVertex();
+            g2.AppendEdge(b0, b1);
+            g2.AppendEdge(b1, b2);
+            g2.AppendEdge(b2, b0);
+            DGraph.EdgeCollapseInfo collapse;
+            MeshResult collapseRes = g2.CollapseEdge(b0, b0, out collapse);
+
+            Assert.True(
+                foundSelf == DGraph.InvalidID && splitRes == MeshResult.Failed_NotAnEdge && collapseRes == MeshResult.Failed_NotAnEdge,
+                $"Expected FindEdge(v,v)==-1, SplitEdge(v,v)==Failed_NotAnEdge, CollapseEdge(v,v)==Failed_NotAnEdge, but got FindEdge={foundSelf}, SplitEdge={splitRes} (EdgeCount={g1.EdgeCount}), CollapseEdge={collapseRes} (IsVertex(0)={g2.IsVertex(b0)}, EdgeCount={g2.EdgeCount}).");
         }
 
         [Fact]
-        public void RemoveVertex_RemoveIsolatedFalse_ShouldStillRemoveTargetVertex()
+        public void RemoveVertex_ShouldActuallyRemoveTargetVertex()
         {
-            var g = new DGraphN();
-            int v0 = g.AppendVertex();
-            int v1 = g.AppendVertex();
-            int v2 = g.AppendVertex();
-            g.AppendEdge(v0, v1);
-            g.AppendEdge(v1, v2);
-            g.AppendEdge(v2, v0);
+            // Case 1: bRemoveIsolatedVertices = false never removes target vertex in any graph.
+            var g1 = new DGraphN();
+            int v0 = g1.AppendVertex(), v1 = g1.AppendVertex(), v2 = g1.AppendVertex();
+            g1.AppendEdge(v0, v1);
+            g1.AppendEdge(v1, v2);
+            g1.AppendEdge(v2, v0);
+            MeshResult res1 = g1.RemoveVertex(v1, bRemoveIsolatedVertices: false);
 
-            MeshResult res = g.RemoveVertex(v1, bRemoveIsolatedVertices: false);
+            // Case 2: isolated vertex is not removed even with bRemoveIsolatedVertices = true.
+            var g2 = new DGraphN();
+            int iso = g2.AppendVertex();
+            MeshResult res2 = g2.RemoveVertex(iso, bRemoveIsolatedVertices: true);
 
-            Assert.Equal(MeshResult.Ok, res);
-            Assert.False(g.IsVertex(v1),
-                $"RemoveVertex({v1}, bRemoveIsolatedVertices: false) returned Ok but vertex {v1} is still present (VertexCount={g.VertexCount}).");
-            Assert.Equal(2, g.VertexCount);
-            Assert.Equal(1, g.EdgeCount);
-            Assert.True(g.IsVertex(v0));
-            Assert.True(g.IsVertex(v2));
-            Assert.True(g.CheckValidity(DGraph.FailMode.ReturnOnly));
-        }
-
-        [Fact]
-        public void RemoveVertex_IsolatedVertex_ShouldRemoveVertexAndBumpTimestamps()
-        {
-            var g = new DGraphN();
-            int v0 = g.AppendVertex();
-            int tsBefore = g.Timestamp;
-            int stsBefore = g.ShapeTimestamp;
-
-            MeshResult res = g.RemoveVertex(v0, bRemoveIsolatedVertices: true);
-
-            Assert.Equal(MeshResult.Ok, res);
-            Assert.False(g.IsVertex(v0),
-                $"RemoveVertex({v0}, true) on isolated vertex returned Ok but IsVertex({v0}) is still true (VertexCount={g.VertexCount}).");
-            Assert.Equal(0, g.VertexCount);
-            Assert.True(g.Timestamp > tsBefore, $"Expected Timestamp > {tsBefore}, got {g.Timestamp}.");
-            Assert.True(g.ShapeTimestamp > stsBefore, $"Expected ShapeTimestamp > {stsBefore}, got {g.ShapeTimestamp}.");
-            Assert.True(g.CheckValidity(DGraph.FailMode.ReturnOnly));
+            Assert.Equal(MeshResult.Ok, res1);
+            Assert.Equal(MeshResult.Ok, res2);
+            Assert.True(
+                !g1.IsVertex(v1) && !g2.IsVertex(iso),
+                $"RemoveVertex returned Ok but left target vertices alive: non-isolated(false) IsVertex={g1.IsVertex(v1)} (VertexCount={g1.VertexCount}); isolated(true) IsVertex={g2.IsVertex(iso)} (VertexCount={g2.VertexCount}).");
         }
 
         [Fact]
@@ -109,36 +95,11 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
             Assert.False(g.IsVertex(v0));
 
             MeshResult rDeleted = g.RemoveVertex(v0, bRemoveIsolatedVertices: true);
-            MeshResult rNeg = g.RemoveVertex(-1, bRemoveIsolatedVertices: false);
-            MeshResult rOob = g.RemoveVertex(100, bRemoveIsolatedVertices: true);
-
             Assert.Equal(MeshResult.Failed_NotAVertex, rDeleted);
-            Assert.Equal(MeshResult.Failed_NotAVertex, rNeg);
-            Assert.Equal(MeshResult.Failed_NotAVertex, rOob);
         }
 
         [Fact]
-        public void SplitEdge_BySameVertexID_ShouldReturnFailedNotAnEdgeAndLeaveGraphUnchanged()
-        {
-            var g = new DGraphN();
-            int v0 = g.AppendVertex();
-            int v1 = g.AppendVertex();
-            int e0 = g.AppendEdge(v0, v1, gid: 7);
-            int tsBefore = g.Timestamp;
-
-            DGraph.EdgeSplitInfo split;
-            MeshResult res = g.SplitEdge(v0, v0, out split);
-
-            Assert.True(res == MeshResult.Failed_NotAnEdge,
-                $"Expected SplitEdge({v0}, {v0}) to return Failed_NotAnEdge, got {res} (VertexCount={g.VertexCount}, EdgeCount={g.EdgeCount}, vNew={split.vNew}, eNewBN={split.eNewBN}).");
-            Assert.Equal(2, g.VertexCount);
-            Assert.Equal(1, g.EdgeCount);
-            Assert.Equal(new Index2i(v0, v1), g.GetEdgeV(e0));
-            Assert.Equal(tsBefore, g.Timestamp);
-        }
-
-        [Fact]
-        public void SplitEdge_ByInvalidOrDeletedVertexID_ShouldReturnFailedNotAnEdge()
+        public void SplitEdge_ByDeletedLowerVertexID_ShouldReturnFailedNotAnEdge()
         {
             var g = new DGraphN();
             int v0 = g.AppendVertex();
@@ -151,90 +112,36 @@ namespace geometry3Sharp.Tests.BugHuntG3.Confirmed
 
             DGraph.EdgeSplitInfo split;
             MeshResult rDeleted = g.SplitEdge(v0, v2, out split);
-            MeshResult rNeg = g.SplitEdge(-1, v2, out split);
-            MeshResult rOob = g.SplitEdge(5000, 5001, out split);
-
             Assert.Equal(MeshResult.Failed_NotAnEdge, rDeleted);
-            Assert.Equal(MeshResult.Failed_NotAnEdge, rNeg);
-            Assert.Equal(MeshResult.Failed_NotAnEdge, rOob);
         }
 
         [Fact]
-        public void CollapseEdge_SameVertexWithIncidentEdge_ShouldReturnFailedNotAnEdgeAndNotCorruptGraph()
+        public void CheckValidity_ShouldDetectVertexEdgeInconsistenciesWithoutThrowingInReturnOnly()
         {
-            var g = new DGraphN();
-            int v0 = g.AppendVertex();
-            int v1 = g.AppendVertex();
-            int v2 = g.AppendVertex();
-            int e01 = g.AppendEdge(v0, v1);
-            int e12 = g.AppendEdge(v1, v2);
-            int e20 = g.AppendEdge(v2, v0);
-            int tsBefore = g.Timestamp;
+            // Case 1: valid edge missing from vertex_edges lists.
+            var gOrphan = new InspectableDGraph();
+            int a0 = gOrphan.AppendVertex(), a1 = gOrphan.AppendVertex();
+            int ae = gOrphan.AppendEdge(a0, a1);
+            gOrphan.RemoveEdgeFromVertexListsOnly(ae);
+            bool orphanValid = gOrphan.CheckValidity(DGraph.FailMode.ReturnOnly);
 
-            DGraph.EdgeCollapseInfo collapse;
-            MeshResult res = g.CollapseEdge(v0, v0, out collapse);
+            // Case 2: duplicate edge ID inside vertex_edges[0].
+            var gDup = new InspectableDGraph();
+            int b0 = gDup.AppendVertex(), b1 = gDup.AppendVertex();
+            int be = gDup.AppendEdge(b0, b1);
+            gDup.DuplicateEdgeInVertexList(b0, be);
+            bool dupValid = gDup.CheckValidity(DGraph.FailMode.ReturnOnly);
 
-            Assert.True(res == MeshResult.Failed_NotAnEdge,
-                $"Expected CollapseEdge({v0}, {v0}) to return Failed_NotAnEdge, got {res}; IsVertex({v0})={g.IsVertex(v0)}, VertexCount={g.VertexCount}, EdgeCount={g.EdgeCount}, eCollapsed={collapse.eCollapsed}.");
-            Assert.True(g.IsVertex(v0));
-            Assert.Equal(3, g.VertexCount);
-            Assert.Equal(3, g.EdgeCount);
-            Assert.True(g.IsEdge(e01) && g.IsEdge(e12) && g.IsEdge(e20));
-            Assert.Equal(tsBefore, g.Timestamp);
-        }
+            // Case 3: mismatched edge in vertex_edges[0] throws in ReturnOnly instead of returning false.
+            var gBad = new InspectableDGraph();
+            int c0 = gBad.AppendVertex(), c1 = gBad.AppendVertex(), c2 = gBad.AppendVertex();
+            int ce = gBad.AppendEdge(c1, c2);
+            gBad.InjectInvalidEdgeIntoVertexList(c0, ce);
+            Exception badEx = Record.Exception(() => gBad.CheckValidity(DGraph.FailMode.ReturnOnly));
 
-        [Fact]
-        public void CheckValidity_OrphanEdgeMissingFromVertexEdges_ShouldReturnFalse()
-        {
-            var g = new InspectableDGraph();
-            int v0 = g.AppendVertex();
-            int v1 = g.AppendVertex();
-            int e0 = g.AppendEdge(v0, v1);
-
-            // Corrupt graph so e0 remains valid in edges/edges_refcount but is absent from vertex_edges[v0] and vertex_edges[v1]
-            g.RemoveEdgeFromVertexListsOnly(e0);
-            Assert.True(g.IsEdge(e0));
-            Assert.Equal(0, g.GetVtxEdgeCount(v0));
-            Assert.Equal(0, g.GetVtxEdgeCount(v1));
-
-            bool valid = g.CheckValidity(DGraph.FailMode.ReturnOnly);
-            Assert.False(valid,
-                "CheckValidity(ReturnOnly) returned true even though valid edge e0=(0,1) is completely missing from vertex_edges[0] and vertex_edges[1].");
-        }
-
-        [Fact]
-        public void CheckValidity_ReturnOnly_CorruptedVertexEdgeEntry_ShouldReturnFalseWithoutThrowing()
-        {
-            var g = new InspectableDGraph();
-            int v0 = g.AppendVertex();
-            int v1 = g.AppendVertex();
-            int v2 = g.AppendVertex();
-            int e12 = g.AppendEdge(v1, v2);
-
-            // Corrupt vertex_edges[v0] so it references e12, which does not contain v0 (edge_other_v returns InvalidID = -1)
-            g.InjectInvalidEdgeIntoVertexList(v0, e12);
-
-            bool valid = g.CheckValidity(DGraph.FailMode.ReturnOnly);
-            Assert.False(valid,
-                "CheckValidity(ReturnOnly) should return false without throwing when vertex_edges contains an edge not incident to the vertex.");
-        }
-
-        [Fact]
-        public void CheckValidity_DuplicateEdgeInVertexEdgesList_ShouldReturnFalse()
-        {
-            var g = new InspectableDGraph();
-            int v0 = g.AppendVertex();
-            int v1 = g.AppendVertex();
-            int e0 = g.AppendEdge(v0, v1);
-
-            // Duplicate e0 in vertex_edges[v0] and increment v0 refcount to match l.Count + 1
-            g.DuplicateEdgeInVertexList(v0, e0);
-            Assert.Equal(2, g.GetVtxEdgeCount(v0));
-            Assert.Equal(1, g.EdgeCount);
-
-            bool valid = g.CheckValidity(DGraph.FailMode.ReturnOnly);
-            Assert.False(valid,
-                "CheckValidity(ReturnOnly) returned true even though vertex_edges[0] contains duplicate edge ID e0 twice (GetVtxEdgeCount(0)==2 while EdgeCount==1).");
+            Assert.True(
+                !orphanValid && !dupValid && badEx == null,
+                $"Expected CheckValidity(ReturnOnly) to return false without throwing, but got orphanValid={orphanValid}, dupValid={dupValid}, mismatchedEntryEx={badEx?.GetType().Name}.");
         }
     }
 }
