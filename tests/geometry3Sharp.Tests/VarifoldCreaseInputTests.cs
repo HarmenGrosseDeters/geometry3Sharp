@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// AlphaWrapFeaturePass.VarifoldCreases (docs/design/VARIFOLD_CREASE_INPUT.md): the input's creases from its unoriented
+    /// AlphaWrapFeaturePass.VarifoldCreases (docs/internal/design/VARIFOLD_CREASE_INPUT.md): the input's creases from its unoriented
     /// varifold, so an unwelded, flipped, duplicated triangle soup, where the dihedral of its edges finds no crease, gets its
     /// creases back; the pass's guarantees are kept; off by default; deterministic, reusable, 2^k invariant; and the crease
     /// test itself (VarifoldCreaseQuery) rejects faces, fillets wider than its ball, narrow lips and sheets that do not meet.

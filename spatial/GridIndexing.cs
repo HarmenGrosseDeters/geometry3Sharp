@@ -179,10 +179,10 @@ namespace g3
             return point;
         }
 
+        /// <summary>The corner of the cell, in double: with an axis-aligned frame at the origin it comes back from ToGrid.</summary>
         public Vector3d FromGrid(Vector3i gridpoint)
         {
-            Vector3f pointf = CellSize * (Vector3f)gridpoint;
-            return (Vector3d)GridFrame.FromFrameP(ref pointf);
+            return FromGrid(new Vector3d(gridpoint.x, gridpoint.y, gridpoint.z));
         }
 
         public Vector3d FromGrid(Vector3d gridpointf)

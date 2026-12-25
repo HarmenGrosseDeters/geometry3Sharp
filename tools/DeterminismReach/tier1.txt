@@ -1,4 +1,4 @@
-# Tier 1 of the golden-master policy (docs/design/DETERMINISM.md, "Golden masters, two tiers"): documented operations whose
+# Tier 1 of the golden-master policy (docs/internal/design/DETERMINISM.md, "Golden masters, two tiers"): documented operations whose
 # reachable set (the upper bound `cha` of tools/DeterminismReach) has no platform libm. `DeterminismReach tier` fails when a listed
 # type gains a libm edge. A line `Type<TAB>argument: ...` is a type that reaches libm and is tier 1 by an argument and a test.
 # Regenerate with `DeterminismReach tier <library.dll> --docs docs/OPERATIONS.md --docs docs/guides --baseline tools/DeterminismReach/tier1.txt --update`.

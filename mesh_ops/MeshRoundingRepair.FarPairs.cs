@@ -2,7 +2,7 @@ using System;
 
 namespace g3
 {
-    // Pairs that are apart although their boxes overlap (#2764, docs/design/ROUNDING_EFFORT_CHARGE.md). The box of a long thin triangle that lies askew to the
+    // Pairs that are apart although their boxes overlap (#2764, docs/internal/design/ROUNDING_EFFORT_CHARGE.md). The box of a long thin triangle that lies askew to the
     // axes is as large as the triangle is long, so an edit at such a triangle had an exact test with each of thousands of far triangles, and a solid that repairs
     // in one frame ran out of MaxPairTests in another. A pair that a separating axis of one of its triangles proves apart (TriangleSeparatingAxes, the filter of the
     // full pair search) gets no exact test: it is one more box neighbour, and is charged as one. The decisions are those of the exact test.

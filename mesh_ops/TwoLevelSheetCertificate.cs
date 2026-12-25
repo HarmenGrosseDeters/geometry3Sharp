@@ -58,7 +58,7 @@ namespace g3
     /// mesh that belongs to it is isotopic to it, by a map that keeps every certified cube and every block in place. The two
     /// statements are per level: the pair of surfaces together is not covered. Internal, report only.
     ///
-    /// The proof is Theorem 8 of docs/design/CONTOURING_BLOCK_CERTIFICATE.md (Theorem 5 of the contouring note on a complex
+    /// The proof is Theorem 8 of docs/internal/design/CONTOURING_BLOCK_CERTIFICATE.md (Theorem 5 of the contouring note on a complex
     /// with box-shaped blocks) with Lemma 9 as its mesh side. Nothing here is an estimate: every decision is the sign of a
     /// bound of an outward-rounded interval (ExactInterval), an exact comparison of doubles, or a count on the mesher's record.
     ///

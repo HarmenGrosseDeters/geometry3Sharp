@@ -113,6 +113,10 @@ namespace g3
         {
             if (Mesh.VertexCount == 0)      // the grid is sized from the bounds, which are Empty
                 throw new ArgumentException("CachingMeshSDF.Initialize: mesh is empty");
+            // the grids of an earlier run (this one may not compute them, or be cancelled)
+            closest_tri_grid = null;
+            intersections_grid = null;
+
             // figure out origin & dimensions
             AxisAlignedBox3d bounds = Mesh.CachedBounds;
 
@@ -256,66 +260,7 @@ namespace g3
         // fill the intersection grid w/ number of intersections in each cell
         void compute_intersections(Vector3d origin, float dx, int ni, int nj, int nk, DenseGrid3i intersection_count)
         {
-            double ox = (double)origin[0], oy = (double)origin[1], oz = (double)origin[2];
-            double invdx = 1.0 / dx;
-
-            bool cancelled = false;
-
-            // this is what we will do for each triangle. There are no grid-reads, only grid-writes, 
-            // since we use atomic_increment, it is always thread-safe
-            Action<int> ProcessTriangleF = (tid) => {
-                if (tid % 100 == 0 && CancelF() == true)
-                    cancelled = true;
-                if (cancelled) return;
-
-                Vector3d xp = Vector3d.Zero, xq = Vector3d.Zero, xr = Vector3d.Zero;
-                Mesh.GetTriVertices(tid, ref xp, ref xq, ref xr);
-
-
-                bool neg_x = false;
-                if (InsideMode == InsideModes.ParityCount) {
-                    Vector3d n = MathUtil.FastNormalDirection(ref xp, ref xq, ref xr);
-                    neg_x = n.x > 0;
-                }
-
-                // real ijk coordinates of xp/xq/xr
-                double fip = (xp[0] - ox) * invdx, fjp = (xp[1] - oy) * invdx, fkp = (xp[2] - oz) * invdx;
-                double fiq = (xq[0] - ox) * invdx, fjq = (xq[1] - oy) * invdx, fkq = (xq[2] - oz) * invdx;
-                double fir = (xr[0] - ox) * invdx, fjr = (xr[1] - oy) * invdx, fkr = (xr[2] - oz) * invdx;
-
-                // recompute j/k integer bounds of triangle w/o exact band
-                int j0 = MathUtil.Clamp(MathUtil.ToIntSaturating(Math.Ceiling(MathUtil.Min(fjp, fjq, fjr))), 0, nj - 1);
-                int j1 = MathUtil.Clamp(MathUtil.FloorToIntSaturating(MathUtil.Max(fjp, fjq, fjr)), 0, nj - 1);
-                int k0 = MathUtil.Clamp(MathUtil.ToIntSaturating(Math.Ceiling(MathUtil.Min(fkp, fkq, fkr))), 0, nk - 1);
-                int k1 = MathUtil.Clamp(MathUtil.FloorToIntSaturating(MathUtil.Max(fkp, fkq, fkr)), 0, nk - 1);
-
-                // and do intersection counts
-                for (int k = k0; k <= k1; ++k) {
-                    for (int j = j0; j <= j1; ++j) {
-                        double a, b, c;
-                        if (point_in_triangle_2d(j, k, fjp, fkp, fjq, fkq, fjr, fkr, out a, out b, out c)) {
-                            double fi = a * fip + b * fiq + c * fir; // intersection i coordinate
-                            int i_interval = MathUtil.ToIntSaturating(Math.Ceiling(fi)); // intersection is in (i_interval-1,i_interval]
-                            if (i_interval < 0) {
-                                intersection_count.atomic_incdec(0, j, k, neg_x);
-                            } else if (i_interval < ni) {
-                                intersection_count.atomic_incdec(i_interval, j, k, neg_x);
-                            } else {
-                                // we ignore intersections that are beyond the +x side of the grid
-                            }
-                        }
-                    }
-                }
-            };
-
-            if (UseParallel) {
-                gParallel.ForEach(Mesh.TriangleIndices(), ProcessTriangleF);
-            } else {
-                foreach (int tid in Mesh.TriangleIndices()) {
-                    ProcessTriangleF(tid);
-                }
-            }
-
+            GridRowCrossings.Count(Mesh, origin, dx, ni, nj, nk, InsideMode == InsideModes.ParityCount, UseParallel, CancelF, intersection_count);
         }
 
 
@@ -374,14 +319,7 @@ namespace g3
         // return an SOS-determined sign (-1, +1, or 0 only if it's a truly degenerate triangle)
         static public int orientation(double x1, double y1, double x2, double y2, out double twice_signed_area)
         {
-            twice_signed_area = y1 * x2 - x1 * y2;
-            if (twice_signed_area > 0) return 1;
-            else if (twice_signed_area < 0) return -1;
-            else if (y2 > y1) return 1;
-            else if (y2 < y1) return -1;
-            else if (x1 > x2) return 1;
-            else if (x1 < x2) return -1;
-            else return 0; // only true when x1==x2 and y1==y2
+            return GridRowCrossings.Orientation(x1, y1, x2, y2, out twice_signed_area);
         }
 
 
@@ -391,23 +329,7 @@ namespace g3
                                          double x1, double y1, double x2, double y2, double x3, double y3,
                                          out double a, out double b, out double c)
         {
-            a = b = c = 0;
-            x1 -= x0; x2 -= x0; x3 -= x0;
-            y1 -= y0; y2 -= y0; y3 -= y0;
-            int signa = orientation(x2, y2, x3, y3, out a);
-            if (signa == 0) return false;
-            int signb = orientation(x3, y3, x1, y1, out b);
-            if (signb != signa) return false;
-            int signc = orientation(x1, y1, x2, y2, out c);
-            if (signc != signa) return false;
-            double sum = a + b + c;
-            // if the SOS signs match and are nonzero, there's no way all of a, b, and c are zero.
-            if (sum == 0)
-                throw new Exception("MakeNarrowBandLevelSet.point_in_triangle_2d: badness!");
-            a /= sum;
-            b /= sum;
-            c /= sum;
-            return true;
+            return GridRowCrossings.PointInTriangle(x0, y0, x1, y1, x2, y2, x3, y3, out a, out b, out c) != 0;
         }
 
     }
@@ -448,6 +370,8 @@ namespace g3
 
         public AxisAlignedBox3d Bounds()
         {
+            if (SDF.Grid.ni <= 0 || SDF.Grid.nj <= 0 || SDF.Grid.nk <= 0)
+                return AxisAlignedBox3d.Empty;
             return new AxisAlignedBox3d(
                 GridOrigin.x, GridOrigin.y, GridOrigin.z,
                 GridOrigin.x + CellSize * SDF.Grid.ni,
@@ -469,10 +393,14 @@ namespace g3
             int z0 = MathUtil.FloorToIntSaturating(gridPt.z), z1 = z0 + 1;
 
             // clamp to grid (compared without x0 + 1: a saturated int.MaxValue, from a huge coordinate, must not wrap around, #804)
-            if (x0 < 0 || x0 >= SDF.Grid.ni - 1 ||
-                y0 < 0 || y0 >= SDF.Grid.nj - 1 ||
-                z0 < 0 || z0 >= SDF.Grid.nk - 1)
+            // (the max faces are inside; there the last cell is used, an axis with one sample has one plane)
+            if (!DenseGridTrilinearImplicit.OnAxis(ref gridPt.x, pt.x, GridOrigin.x, CellSize, SDF.Grid.ni) ||
+                !DenseGridTrilinearImplicit.OnAxis(ref gridPt.y, pt.y, GridOrigin.y, CellSize, SDF.Grid.nj) ||
+                !DenseGridTrilinearImplicit.OnAxis(ref gridPt.z, pt.z, GridOrigin.z, CellSize, SDF.Grid.nk))
                 return Outside;
+            x0 = Math.Max(Math.Min(x0, SDF.Grid.ni - 2), 0);
+            y0 = Math.Max(Math.Min(y0, SDF.Grid.nj - 2), 0); y1 = Math.Min(y0 + 1, SDF.Grid.nj - 1);
+            z0 = Math.Max(Math.Min(z0, SDF.Grid.nk - 2), 0); z1 = Math.Min(z0 + 1, SDF.Grid.nk - 1);
 
             // convert double coords to [0,1] range
             double fAx = gridPt.x - (double)x0;
@@ -523,7 +451,7 @@ namespace g3
         void get_value_pair(int i, int j, int k, out double a, out double b)
         {
             a = SDF.GetValue(new Vector3i(i,j,k));
-            b = SDF.GetValue(new Vector3i(i+1,j,k));
+            b = SDF.GetValue(new Vector3i(Math.Min(i + 1, SDF.Grid.ni - 1), j, k));
         }
 
 
@@ -535,16 +463,16 @@ namespace g3
                 ((pt.y - GridOrigin.y) / CellSize),
                 ((pt.z - GridOrigin.z) / CellSize));
 
-            // clamp to grid
-            if (gridPt.x < 0 || gridPt.x >= SDF.Grid.ni - 1 ||
-                gridPt.y < 0 || gridPt.y >= SDF.Grid.nj - 1 ||
-                gridPt.z < 0 || gridPt.z >= SDF.Grid.nk - 1)
+            // zero outside the sampled region; on a max face the derivative of the last cell (as in Value)
+            if (!DenseGridTrilinearImplicit.OnAxis(ref gridPt.x, pt.x, GridOrigin.x, CellSize, SDF.Grid.ni) ||
+                !DenseGridTrilinearImplicit.OnAxis(ref gridPt.y, pt.y, GridOrigin.y, CellSize, SDF.Grid.nj) ||
+                !DenseGridTrilinearImplicit.OnAxis(ref gridPt.z, pt.z, GridOrigin.z, CellSize, SDF.Grid.nk))
                 return Vector3d.Zero;
 
             // compute integer coordinates
-            int x0 = MathUtil.ToIntSaturating(gridPt.x);
-            int y0 = MathUtil.ToIntSaturating(gridPt.y), y1 = y0 + 1;
-            int z0 = MathUtil.ToIntSaturating(gridPt.z), z1 = z0 + 1;
+            int x0 = Math.Max(Math.Min(MathUtil.ToIntSaturating(gridPt.x), SDF.Grid.ni - 2), 0);
+            int y0 = Math.Max(Math.Min(MathUtil.ToIntSaturating(gridPt.y), SDF.Grid.nj - 2), 0), y1 = Math.Min(y0 + 1, SDF.Grid.nj - 1);
+            int z0 = Math.Max(Math.Min(MathUtil.ToIntSaturating(gridPt.z), SDF.Grid.nk - 2), 0), z1 = Math.Min(z0 + 1, SDF.Grid.nk - 1);
 
             // convert double coords to [0,1] range
             double fAx = gridPt.x - (double)x0;
