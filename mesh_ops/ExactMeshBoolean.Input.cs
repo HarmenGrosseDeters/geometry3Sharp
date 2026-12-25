@@ -685,6 +685,7 @@ namespace g3
         {
             Result = null;
             ResultProvenance = null;
+            Sources = null;
             TracedSurfaceCarried = TracedSurfaceReplayed = 0;
             TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;
