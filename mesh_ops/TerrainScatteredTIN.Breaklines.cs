@@ -28,7 +28,7 @@ namespace gs
     }
 
     /// <summary>
-    /// Breaklines, outline and holes (issue #3844, docs/design/TERRAIN_SCATTERED_TIN.md section 5). All lines and rings are cut against each other
+    /// Breaklines, outline and holes (issue #3844, docs/internal/design/TERRAIN_SCATTERED_TIN.md section 5). All lines and rings are cut against each other
     /// in plan first, then the lines are fixed as edges, then the points refine the surface, then the rings cut it. No step moves a
     /// line, a ring or a point; lines that contradict the points are kept and reported.
     /// </summary>

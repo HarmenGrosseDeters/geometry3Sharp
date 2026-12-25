@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Delaunay3.RefinementSupport (docs/design/TET_MESHING.md): the undo of the last insertion restores the
+    /// Delaunay3.RefinementSupport (docs/algorithms/TET_MESHING.md): the undo of the last insertion restores the
     /// triangulation exactly (cells, ids, neighbours, stamps, labels, the id allocation), labels pass to the new cells from the
     /// cells they replace, and IsEdge / IsFacet / IncidentCells agree with a brute-force scan of all cells.
     /// </summary>

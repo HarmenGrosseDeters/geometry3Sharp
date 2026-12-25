@@ -70,7 +70,7 @@ namespace g3
     /// A part that starts wholly inside the other's solid touches nothing; SolidParts reports it too.
     ///
     /// First contact (CollectAll = false): trees of boxes that move with their primitives, searched in the order of the time
-    /// at which two boxes first meet, up to the earliest near contact (docs/design/CCD.md 10.15). The result depends only on
+    /// at which two boxes first meet, up to the earliest near contact (docs/internal/design/CCD.md 10.15). The result depends only on
     /// the input, not on the schedule.
     ///
     /// All candidates (CollectAll = true): the box of each primitive's start and end positions (the primitive stays in it under linear
@@ -115,7 +115,7 @@ namespace g3
         /// sub-step. Fewer candidates for large motions; every candidate is still solved over the whole step, so a pair's
         /// result does not depend on SubSteps. A pair is left out only if its boxes are farther apart than MinSeparation
         /// in every sub-step: no contact is lost, but a pair that SubSteps = 1 reports as a false positive (within the
-        /// error bound) or at the iteration limit can be left out (docs/design/CCD.md 10.10). Then Status can go from
+        /// error bound) or at the iteration limit can be left out (docs/internal/design/CCD.md 10.10). Then Status can go from
         /// Collision to NoCollision, the earliest times can be later (never past a true contact), and with CollectAll =
         /// false Contacts can hold pairs that SubSteps = 1 leaves out (those up to the later EarliestNearContactTime): the
         /// subset holds for the candidates and per-pair results. SubSteps = 1 gives the behaviour before this option.

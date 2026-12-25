@@ -10,7 +10,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Tests for the internal exact XY origin shift in ExactSlopeKernel and SlopeMap (docs/design/TERRAIN.md 5.8, #2344):
+    /// Tests for the internal exact XY origin shift in ExactSlopeKernel and SlopeMap (docs/internal/design/TERRAIN.md 5.8, #2344):
     /// differential bit-identity against EnableKernelOriginShift = false across offsets 0, 1e8, 9e9, 6e10, pure-Y/pure-X,
     /// ramps and open toes; no double shift under LocalFrame; exact-only fallback to (0, 0); ApproxLocal error bound;
     /// reuse and Similarity.All() invariance; and direct kills for the exact-kernel and quadtree hand mutants.

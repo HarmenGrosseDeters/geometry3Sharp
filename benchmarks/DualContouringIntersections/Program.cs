@@ -1,4 +1,4 @@
-// Upper bound for intersection-free dual contouring (Phase 5 item 4, docs/design/DC_INTERSECTION_FREE.md): counts the
+// Upper bound for intersection-free dual contouring (Phase 5 item 4, docs/internal/design/DC_INTERSECTION_FREE.md): counts the
 // self-intersections of today's DualContouring / WindingContouring and how many dual polygons would need more than a
 // diagonal choice under Wang's envelope criterion. Measurement only: uses the internal DualContouring diagnostics hook
 // (off by default, no effect on the result).

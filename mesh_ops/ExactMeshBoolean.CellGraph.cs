@@ -158,7 +158,7 @@ namespace g3
         }
 
         // -----------------------------------------------------------------------------------------------------------------
-        // Stage 3A (4A-1, docs/design/EXACT_MESH_PARTITION.md §2): Patch-Level Cell-Graph DFS for dense closed-solid
+        // Stage 3A (4A-1, docs/internal/design/EXACT_MESH_PARTITION.md §2): Patch-Level Cell-Graph DFS for dense closed-solid
         // arrangements. Populates patchWinding[find_const(parent, r)] for every join_pieces root r in firsts with the exact
         // same sparse [m0, w0, ...] contents as patch_winding(r, ...), using 1 exact anchor ray per connected cell-graph
         // component instead of O(Patches) rays.
@@ -1028,7 +1028,7 @@ namespace g3
         /// <summary> internal diagnostic: parallel components merged by ExactPlanarSimplify in the last Compute </summary>
         internal int SimplifyParallelComponents;
         /// <summary> internal diagnostic: holes of ExactPlanarSimplify that kernel_ears left to ear_clip in the last Compute (0 for a
-        /// valid arrangement, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9) </summary>
+        /// valid arrangement, docs/internal/design/PLANAR_SIMPLIFY_REGIONS.md section 9) </summary>
         internal long SimplifyKernelFallbacks;
         /// <summary> internal diagnostic: sum of removed-vertex degrees in ExactPlanarSimplify in the last Compute </summary>
         internal long SimplifyRemoveDegreeSum;
