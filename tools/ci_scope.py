@@ -481,6 +481,14 @@ NET48_SHARD_A = (
     "DefectFreeReduceTests", "DMesh3PropertyTests", "AlphaWrapTargetTests", "ExactMeshBooleanTestsLocalFilter", "RobustnessSweepTests",
     "BooleanCertificateTests", "QuadRemesherSurfaceRepairRegressionTests", "TetRefinementWorkBoundTests", "ScenarioS1PrintPrepTests",
     "ExactBooleanCoverageRound2Tests",
+    # (2026-12-25: moved from shard c, which reached the 60-minute job limit: 4,083 summed net48 s on 2026-12-24.)
+    "MeshOffsetMissingSurfaceTests", "SolidBooleanPipelineAutoRepairLossTests", "DistanceCoreTests", "CoveredCutLinesTests",
+    "MeshRobustRepairLostSurfaceTests", "MeshRobustRepairWrapMissingVolumeTests", "RobustRepairWrapLostPartRetryTests",
+    "MeshOffsetTipsTests", "MeshOffsetNearbyTests", "MeshOffsetSparseTests", "SolidBooleanPipelineResultCheckWindingTests",
+    "MeshRobustRepairHollowsTests", "MeshRobustRepairCompletionTests", "MeshRobustRepairSurfaceInputTests",
+    "PointCloudNormalsTests", "MeshRobustRepairClusterRepairTests", "MeshRobustRepairTwoReadingsTests",
+    "RepairLostBodiesTests", "InvalidInputGuardTests", "MeshOffsetFrameVerdictTests",
+    "MeshRobustRepairAcceptInputAsGivenTests", "ReferencePartsTests", "MeshConvexDecompositionLinkedPartsTests",
 )
 # Shard b (2026-12-22, owner OK: the former shard b, everything but a, reached the 60-minute job timeout in 3 of 6 master batches):
 # substrings of the FullyQualifiedName, matched after a; dotnet test compares them ignoring case ("Tet" also takes PointTriangle).
