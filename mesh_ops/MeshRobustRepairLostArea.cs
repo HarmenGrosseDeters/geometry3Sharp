@@ -20,6 +20,8 @@ namespace gs
         /// <summary> about this many samples in all for triangles of the mean area (k*k per triangle, k in 1..MaxSubdivisions): the cost is that many nearest-triangle queries </summary>
         internal const int SamplesTarget = 1 << 19;
         internal const int MaxSubdivisions = 4;
+        /// <summary> the largest distance of a point on a triangle to that triangle, as computed, in units in the last place of the largest coordinate (as MeshRobustRepair.LostAreaQueryUlps) </summary>
+        internal const double RoundingUlps = MeshRobustRepair.LostAreaQueryUlps;
         /// <summary>
         /// a triangle of more than the mean area gets k scaled by the square root of its area over the mean (so about the same area per sample),
         /// at most this: 1024 samples. The samples spent this way add up to about the base budget again (the areas sum to n times the mean). Beyond the
@@ -93,9 +95,10 @@ namespace gs
         /// minutes where the result is a file of many loose triangles; not with classify. farthest false: without MaxDistance (0), so that no distance is searched farther than the
         /// tolerance (with classify: than moved, if that is more), and the winding numbers are asked for the lost samples only. The areas are the same bit for bit, but LostArea and
         /// LostTriangles are those of all samples with classify too. Many times faster where the result is large or the surface lies deep in its solid.
-        /// resultTree: the tree of result, if the caller has it
+        /// resultTree: the tree of result, if the caller has it. unchanged: the triangles that input and result share, if the caller has them: they are not sampled. No area is lost there, so the
+        /// report is the same but for the counts of samples, and MaxDistance is asked again of all if the other triangles leave it within the rounding of a distance
         /// </summary>
-        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0, bool outsideArea = true, bool farthest = true, DMeshAABBTree3 resultTree = null)
+        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0, bool outsideArea = true, bool farthest = true, DMeshAABBTree3 resultTree = null, Unchanged unchanged = null)
         {
             if (double.IsNaN(tolerance) || tolerance < 0)
                 throw new ArgumentOutOfRangeException("tolerance", "the tolerance of the lost-area report must be a number of at least 0");
@@ -121,8 +124,19 @@ namespace gs
             var ks = new int[n];
             for (int i = 0; i < n; ++i)
                 ks[i] = SubdivisionsOf(areas[i], mean, kBase);
-            if (classify && skip_unchanged(input, result, ids, ks) == false)
-                return report;
+            if (classify && unchanged == null)
+                unchanged = new Unchanged(input, result);
+            // (the rounding of a distance: a sample on its own triangle is no farther. A tolerance below it can count one as lost, so that no triangle is left out then)
+            double rounding = 0;
+            if (unchanged != null) {
+                AxisAlignedBox3d all = MeshRepairMetrics.TriangleBounds(input);
+                all.Contain(MeshRepairMetrics.TriangleBounds(result));
+                rounding = RoundingUlps * Ulp(Math.Max(all.Min.MaxAbs, all.Max.MaxAbs));
+                if (classify == false && (tolerance > rounding) == false)
+                    unchanged = null;
+                else if (skip(input, unchanged, ids, ks) == false && (classify || farthest == false))
+                    return report;
+            }
             DMeshAABBTree3 tree = result.TriangleCount > 0 ? resultTree ?? new DMeshAABBTree3(result, true) : null;
             var options = new BatchOptions() { Parallel = parallel };
             if (farthest == false && tree != null)
@@ -219,6 +233,8 @@ namespace gs
                 }
                 first += count;
             }
+            if (unchanged != null && classify == false && farthest && (maxDist > rounding) == false)
+                return Measure(input, result, tolerance, parallel, cancel, false, moved, outsideArea, true, tree);
             report.LostArea = lost;
             report.LostOutsideArea = lostOutside;
             if (gone != null && gone.Count > 0 && sort_gone(report, input, tree, gone, tolerance, moved, parallel, cancel) == false)
@@ -254,20 +270,55 @@ namespace gs
             return outside;
         }
 
-        // ks = 0 for the triangles that are in the result with the same three corners; false if these are all
-        static bool skip_unchanged(DMesh3 input, DMesh3 result, int[] ids, int[] ks)
+        /// <summary> the triangles with the same three corners in two meshes </summary>
+        internal sealed class Unchanged
         {
-            var at = new Dictionary<Vector3d, int>(result.VertexCount);
-            foreach (int v in result.VertexIndices())
-                at[result.GetVertex(v)] = v;
+            public readonly DMesh3 Input, Result;
+            readonly bool[] ofInput, ofResult;
+            readonly int inputStamp, resultStamp;
+
+            public Unchanged(DMesh3 input, DMesh3 result)
+            {
+                Input = input; Result = result;
+                inputStamp = input.ShapeTimestamp; resultStamp = result.ShapeTimestamp;
+                ofInput = new bool[input.MaxTriangleID];
+                ofResult = new bool[result.MaxTriangleID];
+                var at = new Dictionary<Vector3d, int>(result.VertexCount);
+                foreach (int v in result.VertexIndices())
+                    at[result.GetVertex(v)] = v;
+                // (each corner once, not in each of its triangles)
+                var to = new int[input.MaxVertexID];
+                foreach (int v in input.VertexIndices())
+                    to[v] = at.TryGetValue(input.GetVertex(v), out int r) ? r : DMesh3.InvalidID;
+                foreach (int t in input.TriangleIndices()) {
+                    Index3i tv = input.GetTriangle(t);
+                    int a = to[tv.a], b = to[tv.b], c = to[tv.c];
+                    if (a == DMesh3.InvalidID || b == DMesh3.InvalidID || c == DMesh3.InvalidID || a == b || b == c || c == a)
+                        continue;
+                    int r = result.FindTriangle(a, b, c);
+                    if (r != DMesh3.InvalidID)
+                        ofInput[t] = ofResult[r] = true;
+                }
+            }
+
+            /// <summary> per triangle id of m, one of the two meshes; null if m is neither or has changed since </summary>
+            public bool[] Of(DMesh3 m)
+            {
+                if (Input.ShapeTimestamp != inputStamp || Result.ShapeTimestamp != resultStamp)
+                    return null;
+                return ReferenceEquals(m, Input) ? ofInput : ReferenceEquals(m, Result) ? ofResult : null;
+            }
+        }
+
+        // ks = 0 for the triangles that are unchanged; false if these are all
+        static bool skip(DMesh3 input, Unchanged unchanged, int[] ids, int[] ks)
+        {
+            bool[] same = unchanged.Of(input);
             bool any = false;
             for (int i = 0; i < ids.Length; ++i) {
                 if (ks[i] == 0)
                     continue;
-                Index3i t = input.GetTriangle(ids[i]);
-                int a, b, c;
-                if (at.TryGetValue(input.GetVertex(t.a), out a) && at.TryGetValue(input.GetVertex(t.b), out b) && at.TryGetValue(input.GetVertex(t.c), out c)
-                    && a != b && b != c && c != a && result.FindTriangle(a, b, c) != DMesh3.InvalidID)
+                if (same != null && same[ids[i]])
                     ks[i] = 0;
                 else
                     any = true;
