@@ -250,6 +250,8 @@ namespace geometry3Sharp.Tests
                     Vector3d p = Assert.Single(d.TerrainLeftAtToe);
                     // (on the wall west of the start, above the toe)
                     Assert.True(p.x < 28 && p.x >= 26 && p.z > ToeZ + 1, p.ToString());
+                    // (the furthest place of the whole part, not of the face at the toe: the top of the wall)
+                    Assert.Equal(96.0, p.z, 1e-6);
                 } else {
                     Assert.True(cut > 12, $"cut {cut:R}");
                     Assert.Empty(d.TerrainLeftAtToe);

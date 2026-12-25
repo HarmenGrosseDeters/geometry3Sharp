@@ -382,7 +382,7 @@ namespace gs
             for (int i = 0; i < Faces.Count; ++i)
                 if (Faces[i].Seed) seeded.Add(find(i));
             for (int i = 0; i < Faces.Count; ++i)
-                Faces[i].Region = Faces[i].Negative && seeded.Contains(find(Faces[i].Component = i));
+                Faces[i].Region = Faces[i].Negative && seeded.Contains(Faces[i].Component = find(i));
 
             // does the region reach the terrain's boundary or the height limit?
             foreach (var kv in EdgeFaces) {
