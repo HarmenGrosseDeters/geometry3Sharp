@@ -9,11 +9,15 @@ namespace g3
     /// Find mesh triangles enclosed by a curve embedded in the mesh
     /// If a seed triangle in the enclosed region is not provided, then the
     /// smaller of the two largest connected-components is chosen as the "inside".
+    /// The curve points can be far apart: between two points, the triangles nearest to the straight segment are taken.
+    /// The triangles that the curve crosses (<see cref="PathTriangles"/>) are part of the result with a seed, and not
+    /// part of it without one.
     /// </summary>
     public class MeshFacesFromLoop
     {
         public DMesh3 Mesh;
 
+        DCurve3 Curve;
         int[] InitialLoopT;
 
         List<int> PathT;
@@ -26,6 +30,7 @@ namespace g3
             this.Mesh = Mesh;
 
             int N = SpaceCurve.VertexCount;
+            Curve = SpaceCurve;
             InitialLoopT = new int[N];
             for (int i = 0; i < N; ++i)
                 InitialLoopT[i] = Spatial.FindNearestTriangle(SpaceCurve[i]);
@@ -35,19 +40,38 @@ namespace g3
         }
 
 
+        /// <summary>
+        /// tSeed is a triangle on the enclosed side of the curve. If the curve crosses it, the side of its centroid is
+        /// taken; where a point inside the curve is known, use the constructor with a seed point.
+        /// </summary>
         public MeshFacesFromLoop(DMesh3 Mesh, DCurve3 SpaceCurve, ISpatial Spatial, int tSeed)
+            : this(Mesh, SpaceCurve, Spatial, tSeed, null)
+        {
+        }
+
+        /// <summary>
+        /// vSeed is a point on the mesh on the enclosed side of the curve; it may lie in a triangle that the curve crosses.
+        /// </summary>
+        public MeshFacesFromLoop(DMesh3 Mesh, DCurve3 SpaceCurve, ISpatial Spatial, Vector3d vSeed)
+            : this(Mesh, SpaceCurve, Spatial, Spatial.FindNearestTriangle(vSeed), vSeed)
+        {
+        }
+
+        // vSeed: the seed point in tSeed, if known
+        internal MeshFacesFromLoop(DMesh3 Mesh, DCurve3 SpaceCurve, ISpatial Spatial, int tSeed, Vector3d? vSeed)
         {
             if (SpaceCurve == null)
                 throw new ArgumentNullException(nameof(SpaceCurve));
             this.Mesh = Mesh;
 
             int N = SpaceCurve.VertexCount;
+            Curve = SpaceCurve;
             InitialLoopT = new int[N];
             for (int i = 0; i < N; ++i)
                 InitialLoopT[i] = Spatial.FindNearestTriangle(SpaceCurve[i]);
 
             find_path();
-            find_interior_from_seed(tSeed);
+            find_interior_from_seed(tSeed, vSeed);
         }
 
         /// <summary>
@@ -73,58 +97,188 @@ namespace g3
         }
 
 
-        // assumes PathT is contains set of triangles
+        // The connected components of the mesh without the path triangles that border on the path, each with its
+        // triangles in the ring beside the path, in the order of the path.
+        // assumes PathT contains set of triangles
         // that are fully connected, ie a flood-fill cannot escape!
-        void find_interior_from_tris()
+        List<List<int>> find_regions_beside_path()
         {
-            MeshFaceSelection pathNbrs = new MeshFaceSelection(Mesh);
-            pathNbrs.Select(PathT);
-            pathNbrs.ExpandToOneRingNeighbours();
-            pathNbrs.Deselect(PathT);
-
-            MeshConnectedComponents connected = new MeshConnectedComponents(Mesh);
-            connected.FilterSet = pathNbrs;
-            connected.FindConnectedT();
-            int N = connected.Count;
-
-            if (N < 2)
-                throw new Exception("MeshFacesFromLoop.find_interior: only found one connected component!");
-
-            // only consider 2 largest. somehow we are sometimes getting additional
-            // "outside" components, and if we do growing from there, it covers whole mesh??
-            connected.SortByCount(false);
-            N = 2;
-
-            MeshFaceSelection[] selections = new MeshFaceSelection[N];
-            bool[] done = new bool[N];
-            for (int i = 0; i < N; ++i) {
-                selections[i] = new MeshFaceSelection(Mesh);
-                selections[i].Select(connected.Components[i].Indices);
-                done[i] = false;
+            HashSet<int> path = new HashSet<int>(PathT);
+            Dictionary<int, int> regionOf = new Dictionary<int, int>();
+            List<List<int>> rings = new List<List<int>>();
+            HashSet<int> inRing = new HashSet<int>();
+            Stack<int> stack = new Stack<int>();
+            foreach (int pathT in PathT) {
+                Index3i nbrs = Mesh.GetTriNeighbourTris(pathT);
+                for (int j = 0; j < 3; ++j) {
+                    int t = nbrs[j];
+                    if (t == DMesh3.InvalidID || path.Contains(t))
+                        continue;
+                    int region;
+                    if (regionOf.TryGetValue(t, out region) == false) {
+                        region = rings.Count;
+                        rings.Add(new List<int>());
+                        regionOf[t] = region;
+                        stack.Push(t);
+                        while (stack.Count > 0) {
+                            Index3i around = Mesh.GetTriNeighbourTris(stack.Pop());
+                            for (int k = 0; k < 3; ++k) {
+                                int n = around[k];
+                                if (n == DMesh3.InvalidID || path.Contains(n) || regionOf.ContainsKey(n))
+                                    continue;
+                                regionOf[n] = region;
+                                stack.Push(n);
+                            }
+                        }
+                    }
+                    if (inRing.Add(t))
+                        rings[region].Add(t);
+                }
             }
-
-            HashSet<int> border_tris = new HashSet<int>(PathT);
-            Func<int, bool> borderF = (tid) => { return border_tris.Contains(tid) == false; };
-
-            // 'largest' flood fill is expensive...if we had a sense of tooth size we could reduce cost?
-            for (int i = 0; i < N; ++i) {
-                selections[i].FloodFill(connected.Components[i].Indices, borderF);
-            }
-            Array.Sort(selections, (a, b) => { return a.Count.CompareTo(b.Count); });
-            InteriorT = new List<int>(selections[0]);
+            return rings;
         }
 
 
-        // assumes PathT contains set of triangles
-        // that are fully connected, ie a flood-fill cannot escape!
-        void find_interior_from_seed(int tSeed)
+        void find_interior_from_tris()
+        {
+            List<List<int>> rings = find_regions_beside_path();
+            if (rings.Count < 2)
+                throw new Exception("MeshFacesFromLoop.find_interior: only found one connected component!");
+
+            // Only consider the 2 components with the most triangles along the path: small pockets between two pieces
+            // of the path are neither side. (Components of the mesh, not of the ring: holes beside the path split the
+            // ring of one side into several pieces.)
+            int first = -1, second = -1;
+            for (int i = 0; i < rings.Count; ++i) {
+                if (first == -1 || rings[i].Count > rings[first].Count) {
+                    second = first;
+                    first = i;
+                } else if (second == -1 || rings[i].Count > rings[second].Count) {
+                    second = i;
+                }
+            }
+
+            // 'largest' flood fill is expensive...if we had a sense of tooth size we could reduce cost?
+            HashSet<int> border_tris = new HashSet<int>(PathT);
+            Func<int, bool> borderF = (tid) => { return border_tris.Contains(tid) == false; };
+            MeshFaceSelection a = new MeshFaceSelection(Mesh), b = new MeshFaceSelection(Mesh);
+            a.FloodFill(rings[first].ToArray(), borderF);
+            b.FloodFill(rings[second].ToArray(), borderF);
+            InteriorT = new List<int>(b.Count < a.Count ? b : a);
+        }
+
+
+        void find_interior_from_seed(int tSeed, Vector3d? vSeed)
         {
             MeshFaceSelection selection = new MeshFaceSelection(Mesh);
             selection.Select(PathT);
-            if (Mesh.IsTriangle(tSeed))
-                selection.FloodFill(tSeed);
+            if (Mesh.IsTriangle(tSeed)) {
+                if (selection.IsSelected(tSeed) == false) {
+                    selection.FloodFill(tSeed);
+                } else {
+                    // a flood from a path triangle would run to both sides of the curve
+                    foreach (List<int> ring in rings_on_side_of(vSeed ?? Mesh.GetTriCentroid(tSeed), tSeed))
+                        selection.FloodFill(ring.ToArray());
+                }
+            }
 
             InteriorT = new List<int>(selection);
+        }
+
+
+        // The rings (find_regions_beside_path) of the regions on the same side of the curve as point p of triangle t
+        List<List<int>> rings_on_side_of(Vector3d p, int t)
+        {
+            List<List<int>> result = new List<List<int>>();
+            CurveSides sides = new CurveSides(Curve);
+            int seedSide = Math.Sign(sides.Side(p, surface_normal(t)));
+            if (seedSide == 0)
+                return result;
+
+            HashSet<int> path = new HashSet<int>(PathT);
+            foreach (List<int> ring in find_regions_beside_path()) {
+                // Each ring triangle votes with a point near its edge on the path: single votes can be wrong where the
+                // curve bends within a triangle or leaves the surface.
+                int vote = 0;
+                foreach (int tid in ring) {
+                    Index3i edges = Mesh.GetTriEdges(tid), nbrs = Mesh.GetTriNeighbourTris(tid);
+                    Vector3d normal = surface_normal(tid), center = Mesh.GetTriCentroid(tid);
+                    for (int j = 0; j < 3; ++j) {
+                        if (path.Contains(nbrs[j]) == false)
+                            continue;
+                        Index2i ev = Mesh.GetEdgeV(edges[j]);
+                        Vector3d a = Mesh.GetVertex(ev.a), b = Mesh.GetVertex(ev.b);
+                        vote += Math.Sign(sides.Side(0.5 * (0.5 * (a + b) + center), normal));
+                    }
+                }
+                if (Math.Sign(vote) == seedSide)
+                    result.Add(ring);
+            }
+            return result;
+        }
+
+
+        // The direction of the normal of triangle t (not normalized: only signs are taken of it). That of a needle is
+        // rounding noise: the area-weighted normal of the triangles around it instead.
+        Vector3d surface_normal(int t)
+        {
+            Index3i tv = Mesh.GetTriangle(t);
+            Vector3d a = Mesh.GetVertex(tv.a), b = Mesh.GetVertex(tv.b), c = Mesh.GetVertex(tv.c);
+            Vector3d normal = (b - a).Cross(c - a);
+            double longest = Math.Max(a.DistanceSquared(b), Math.Max(b.DistanceSquared(c), c.DistanceSquared(a)));
+            if (normal.Length > 1e-6 * longest)
+                return normal;
+            normal = Vector3d.Zero;
+            for (int j = 0; j < 3; ++j) {
+                foreach (int nbr in Mesh.VtxTrianglesItr(tv[j])) {
+                    Index3i nv = Mesh.GetTriangle(nbr);
+                    Vector3d v0 = Mesh.GetVertex(nv.a);
+                    normal += (Mesh.GetVertex(nv.b) - v0).Cross(Mesh.GetVertex(nv.c) - v0);
+                }
+            }
+            return normal;
+        }
+
+
+        // On which side of a closed curve a point of the surface lies, judged at the point's nearest point of the curve
+        class CurveSides
+        {
+            readonly DCurve3 curve;     // closed, without repeated points; null if fewer than 2 are left
+            readonly DCurve3BoxTree tree;
+
+            public CurveSides(DCurve3 c)
+            {
+                List<Vector3d> points = new List<Vector3d>();
+                for (int i = 0; i < c.VertexCount; ++i) {
+                    if (points.Count == 0 || points[points.Count - 1] != c[i])
+                        points.Add(c[i]);
+                }
+                while (points.Count > 1 && points[points.Count - 1] == points[0])
+                    points.RemoveAt(points.Count - 1);
+                if (points.Count < 2)
+                    return;
+                curve = new DCurve3(points, true);
+                tree = new DCurve3BoxTree(curve);
+            }
+
+            // > 0: left of the curve, < 0: right of it, seen from the tip of the surface normal; 0: on the curve
+            public double Side(Vector3d p, Vector3d normal)
+            {
+                if (curve == null)
+                    return 0;
+                int i;
+                double t;
+                tree.SquaredDistance(p, out i, out t);
+                Segment3d seg = curve.GetSegment(i);
+                Vector3d direction = seg.Direction, nearest = seg.PointAt(MathUtil.Clamp(t, -seg.Extent, seg.Extent));
+                // nearest to a corner: the bisector of the two segments separates the sides, not one segment's line
+                int n = curve.VertexCount;
+                if (t <= -seg.Extent)
+                    direction += curve.GetSegment((i + n - 1) % n).Direction;
+                else if (t >= seg.Extent)
+                    direction += curve.GetSegment((i + 1) % n).Direction;
+                return normal.Cross(direction).Dot(p - nearest);
+            }
         }
 
 
@@ -154,8 +308,7 @@ namespace g3
                 }
 
                 // otherwise we have to find a path
-                List<int> path = find_path(prevT, nextT);
-                PathT.AddRange(path);
+                PathT.AddRange(find_path(prevT, nextT, Curve[i - 1], Curve[i % InitialLoopT.Length]));
                 PathT.Add(nextT);
             }
 
@@ -164,65 +317,46 @@ namespace g3
         }
 
 
-        struct TriWithParent
+        // Returns the triangles connecting triangle t1 to t2 along the segment from a to b, without t1 and t2: the path of
+        // neighbours with the smallest (length x distance to the segment). Triangles that the segment runs through have
+        // distance 0, so on a flat part these are the path; on a curved one, the triangles nearest to the segment.
+        List<int> find_path(int t1, int t2, Vector3d a, Vector3d b)
         {
-            public int tID;
-            public int parentIdx;
-        }
-        List<TriWithParent> sequence = new List<TriWithParent>(32);
-        HashSet<int> used = new HashSet<int>();
-        List<int> buffer = new List<int>(32);
+            Segment3d segment = new Segment3d(a, b);
+            // lengths relative to the segment: the path does not depend on the scale, and the costs stay in the range of float
+            double scale = Math.Max(a.Distance(b), Mesh.GetTriCentroid(t1).Distance(Mesh.GetTriCentroid(t2)));
+            if (!(scale > 0))
+                scale = 1;
 
+            Dictionary<int, double> distances = new Dictionary<int, double>();
+            Func<int, double> distanceF = (tid) => {
+                double d;
+                if (distances.TryGetValue(tid, out d) == false) {
+                    Triangle3d tri = new Triangle3d();
+                    Mesh.GetTriVertices(tid, ref tri.V0, ref tri.V1, ref tri.V2);
+                    d = new DistSegment3Triangle3(segment, tri).Get() / scale;
+                    distances[tid] = d;
+                }
+                return d;
+            };
+            Func<int, int, float> costF = (ta, tb) => {
+                double step = Mesh.GetTriCentroid(ta).Distance(Mesh.GetTriCentroid(tb)) / scale;
+                // (the constant decides between triangles that all touch the segment: the shortest path)
+                return (float)(step * (distanceF(ta) + distanceF(tb) + 1e-6));
+            };
 
-        void push_onto_sequence(int parentID, int parentIdx)
-        {
-            Index3i nbrs = Mesh.GetTriNeighbourTris(parentID);
-            for (int j = 0; j < 3; ++j) {
-                int nbr = nbrs[j];
-                if (nbr == DMesh3.InvalidID || used.Contains(nbr))
-                    continue;
-                sequence.Add(new TriWithParent() { tID = nbr, parentIdx = parentIdx });
-                used.Add(nbr);
-            }
-        }
-
-
-        // returns set of triangles connecting triangle t1 to t2.
-        // set does *not* contain t1 or t2
-        List<int> find_path(int t1, int t2)
-        {
-            buffer.Clear();
-            sequence.Clear();
-
-            used.Clear();
-            used.Add(t1);
-
-            push_onto_sequence(t1, -1);
-            int si = 0;
-            int foundi = -1;
-
-            while (foundi == -1 && si < sequence.Count) {
-                TriWithParent t = sequence[si];
-                Index3i nbrs = Mesh.GetTriNeighbourTris(t.tID);
-                if (nbrs.a == t2 || nbrs.b == t2 || nbrs.c == t2)
-                    foundi = si;
-                else
-                    push_onto_sequence(t.tID, si);
-                si++;
-            }
-            if (foundi == -1)
+            DijkstraGraphDistance dijkstra = new DijkstraGraphDistance(Mesh.MaxTriangleID, true,
+                Mesh.IsTriangle, costF, Mesh.TriTrianglesItr);
+            dijkstra.AddSeed(t1, 0);
+            dijkstra.ComputeToNode(t2);
+            List<int> path = new List<int>();
+            if (dijkstra.GetPathToSeed(t2, path) == false)
                 throw new Exception("MeshFacesFromLoop.find_path : could not find path!!");
 
-            // walk backwards along path in O(path length)
-            int curIdx = foundi;
-            while (curIdx >= 0) {
-                TriWithParent tCur = sequence[curIdx];
-                buffer.Add(tCur.tID);
-                curIdx = tCur.parentIdx;
-            }
-
-            buffer.Reverse();
-            return buffer;
+            path.RemoveAt(path.Count - 1);
+            path.RemoveAt(0);
+            path.Reverse();
+            return path;
         }
 
 
