@@ -731,10 +731,6 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
 
-- `DVector<T>.copy` and `DVector<T>.back` (#3926): `copy` copies by `Length` instead of `Blocks.Count` (fixing crashes across block multiples and after `pop_back`, including `SetVerticesMeshChange.Apply`/`Revert`), and `back` get/set work when `resize` left the current block empty at a block multiple.
-- `RefCountVector.is_dense` and `RefCountVector.trim` (#3926): `is_dense` checks `used_count == ref_counts.size` (so `DMesh3.IsCompact` becomes true after `InsertVertex` fills the last hole), and `trim` scans the kept range to preserve accurate `count`, `is_dense`, and `free_indices` when holes remain inside `[0, maxIndex)`.
-- `SmallListSet(SmallListSet)` (#3926): copy constructor now copies `allocated_count` so `MemoryUsage` matches the source; `Size` and `Resize` doc comments clarify that `Size` is the number of lists and `Resize` only grows.
-- `BufferUtil.ToVector3d`, `ToVector3f`, `ToIndex3i`, `BufferUtil.Filter`, and `DeepCopy.Array` (#3926): read `IEnumerable<T>` once instead of calling `Count()` first, and `Filter` evaluates its predicate once per element.
 - `DijkstraGraphDistance.AddSeed` after a run that stopped early (#3930): a seed nearer than an already computed node left that node's distance and path as they were; the next `Compute*` call now computes all distances again from all seeds.
 - `DijkstraGraphDistance.ComputeToNode(int)` and `GetOrder` (#3930): a node that is already computed returns at once instead of computing the whole graph, and `Reset` clears the order of the run before.
 - `SparseList.NonZeroValues` and `SparseObjectList.NonZeroValues` (#3930): leave out elements set back to zero or `null` in the dictionary storage too, as in the array storage.
