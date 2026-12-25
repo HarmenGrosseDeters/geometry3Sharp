@@ -89,7 +89,7 @@ namespace gs
     /// <summary>
     /// Quad-dominant remeshing by an instant field-aligned mesh: the cross field (CrossField, Knöppel et al. 2013), the position
     /// field (PositionField, Jakob et al. 2015) and the extraction of the polygon mesh from the integer lattice offsets with a
-    /// cleanup, after the same paper (written from the paper; docs/design/QUAD_REMESHING.md stage 2). Mostly quads with a few
+    /// cleanup, after the same paper (written from the paper; docs/internal/design/QUAD_REMESHING.md stage 2). Mostly quads with a few
     /// triangles, pentagons and hexagons near the singularities.
     ///
     /// The extraction: two neighbouring vertices whose lattice points are the same are merged (union-find over the edges of the
@@ -176,7 +176,7 @@ namespace gs
         /// <summary>
         /// Off (default): the quads have the edge length TargetEdgeLength everywhere. Scale or ScaleAndRotation: a size field (and a rotation
         /// of the cross field) from IntegrableFrames lets the lattice close up on curved surfaces, which halves the irregular vertices of
-        /// closed smooth shapes (sphere, torus) at the price of edge lengths that vary by a factor of about 2 (docs/design/QUAD_REMESHING.md
+        /// closed smooth shapes (sphere, torus) at the price of edge lengths that vary by a factor of about 2 (docs/internal/design/QUAD_REMESHING.md
         /// 4.5). It is used only if it lowers the curl by SizeAdaptationMinGain (otherwise the result is the uniform one); on shapes with sharp
         /// features (a filleted box) and with boundaries it may not help or may worsen the counts. Default Off: the output is then bit for bit the
         /// one without the option.

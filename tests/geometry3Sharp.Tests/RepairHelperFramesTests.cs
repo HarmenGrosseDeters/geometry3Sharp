@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Invariance of the repair and attribute helpers over Similarity.All() (scale and position coverage matrix,
-    /// docs/qa/scale-position-matrix.md, area 1): the 2^k frames must give the same result bit for bit, the other frames
+    /// docs/internal/qa/scale-position-matrix.md, area 1): the 2^k frames must give the same result bit for bit, the other frames
     /// the same result within a tolerance derived from the coordinate resolution. The results are checked (closed,
     /// manifold, finite), not only the status.
     /// </summary>

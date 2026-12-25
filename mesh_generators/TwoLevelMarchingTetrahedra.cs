@@ -29,7 +29,7 @@ namespace g3
     ///
     /// From Baktash, Gillespie, Crane, "Subgrid Marching Tetrahedra" (2026): several crossings per grid edge; here
     /// restricted to the crossings of linear interpolants, which need no case analysis beyond clipping convex polygons.
-    /// See docs/guides/contouring-and-offsets.md and docs/design/TPMS_LATTICE.md section 10. Reusable: Generate recomputes everything.
+    /// See docs/guides/contouring-and-offsets.md and docs/internal/design/TPMS_LATTICE.md section 10. Reusable: Generate recomputes everything.
     /// </summary>
     public class TwoLevelMarchingTetrahedra
     {
@@ -83,7 +83,7 @@ namespace g3
         public int RimNodesMoved;
 
         /// <summary>
-        /// What a certificate of the result reads (docs/design/CONTOURING_BLOCK_CERTIFICATE.md, Lemma 9 and its remark 6):
+        /// What a certificate of the result reads (docs/internal/design/CONTOURING_BLOCK_CERTIFICATE.md, Lemma 9 and its remark 6):
         /// kept by a Generate with RecordCertificateData and without a Domain, null otherwise. Internal state, not output.
         /// </summary>
         internal sealed class CertificateRecord

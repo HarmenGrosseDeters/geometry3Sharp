@@ -12,7 +12,7 @@ using Modes = gs.SolidBooleanPipeline.SheetExtensionModes;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// SolidBooleanPipeline.SheetExtension (docs/design/SHEET_EXTENSION.md, section 6; pipeline option C): a sheet that the sheet role refuses with
+    /// SolidBooleanPipeline.SheetExtension (docs/internal/design/SHEET_EXTENSION.md, section 6; pipeline option C): a sheet that the sheet role refuses with
     /// RimInsideWorkpiece because its rim ends a little short of the workpiece's surface is continued by MeshSheetExtension and cut again. The workpiece is the
     /// cube [0,10]^3, the sheet a grid that bends at x = 5 (z = 5 up to there, then rising with slope 0.3; normals up, so the kept part is the one above:
     /// 462.5, a wrong side or a missed strip gives another volume) whose rim ends a share of its own diagonal short of x = 10. All inputs are procedural.

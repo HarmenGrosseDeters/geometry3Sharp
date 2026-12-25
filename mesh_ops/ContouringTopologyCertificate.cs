@@ -105,7 +105,7 @@ namespace g3
     }
 
     /// <summary>
-    /// The level-set side of the contouring's topology certificate (docs/design/CONTOURING_TOPOLOGY.md, section 7.4,
+    /// The level-set side of the contouring's topology certificate (docs/internal/design/CONTOURING_TOPOLOGY.md, section 7.4,
     /// Theorem 3): for a closed manifold triangle mesh L without self-intersections and a grid with the contour's
     /// pattern (the edges it crosses, the face rule), whether L meets a cell, its faces and their edges compatibly
     /// (each edge at most once, a face in arcs between edge crossings, the cell in disks) and with the same pattern.
@@ -720,7 +720,7 @@ namespace g3
             return ContouringCertificateReason.None;
         }
 
-        // ---- blocks (Theorem 6, section 7.10 of docs/design/CONTOURING_TOPOLOGY.md) ----
+        // ---- blocks (Theorem 6, section 7.10 of docs/internal/design/CONTOURING_TOPOLOGY.md) ----
 
         /// <summary>
         /// The level-set side of the block test (Lemmas 6.2 and 6.3): the block R is the union of the cells (min node) of
