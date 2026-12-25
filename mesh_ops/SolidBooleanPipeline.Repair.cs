@@ -36,6 +36,7 @@ namespace gs
         {
             repaired = null;
             robustRefusal = null;
+            hollowsMade = 0;
             var clock = Stopwatch.StartNew();
             if (InputRepair == InputRepairModes.ThickenOpenSheet) {
                 MeshMiteredOffset.SplitClosedAndOpenComponents(input, out DMesh3 closedPart, out DMesh3 openPart);
@@ -81,6 +82,12 @@ namespace gs
                     robustRefusal = "MeshMiteredOffset " + miter.Status + (string.IsNullOrEmpty(miter.Error) ? "" : ": " + miter.Error);
                     return null;
                 }
+                // (a surface that is open to the outside encloses nothing: a hollow space means that it was as good as closed)
+                hollowsMade = HollowSpacesOf(miter.Result);
+                Report.RepairVolumeNotConfirmed |= hollowsMade > 0;
+                // (the nesting of the bodies among themselves, before the thickened sheets that may cross them: a mesh that crosses itself has none)
+                if (Orientation == ExactMeshBoolean.OrientationModes.ByNesting && closedPart.TriangleCount > 0)
+                    closedPart = ExactMeshBoolean.OrientedByNesting(closedPart, Cancellation);
                 repaired = (openPart.TriangleCount > 0 && closedPart.TriangleCount > 0)
                     ? MeshMiteredOffset.CombinePreservingAll(closedPart, miter.Result)
                     : miter.Result;
@@ -146,6 +153,22 @@ namespace gs
                 lastClosedInput = i;
             newSurface = true;
             return r;
+        }
+
+        // the hollow spaces in the last sheet that ThickenOpenSheet thickened
+        int hollowsMade;
+
+        // the shells of a closed, consistently oriented mesh that enclose a negative volume (exact sign): the walls of its hollow spaces
+        internal static int HollowSpacesOf(DMesh3 mesh)
+        {
+            var parts = new MeshConnectedComponents(mesh);
+            parts.FindConnectedT();
+            int hollows = 0;
+            long work = 0;
+            foreach (MeshConnectedComponents.Component c in parts.Components)
+                if (exactVolumeSignOf(new DSubmesh3(mesh, c.Indices).SubMesh, ref work) < 0)
+                    hollows++;
+            return hollows;
         }
 
         // InputRepair closed an input: the result is compared with the inputs as given (lossyCopyRefused). The last closed one, or -1; before it one of which every closed copy

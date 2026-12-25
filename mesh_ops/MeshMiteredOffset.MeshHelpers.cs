@@ -96,7 +96,8 @@ namespace gs
 
         /// <summary>
         /// Splits an input mesh into its winding-closed edge-connected components (kept as solid) and its open
-        /// components (to be thickened by DoubleSided MeshMiteredOffset). Welds by exact canonical position so
+        /// components (to be thickened by DoubleSided MeshMiteredOffset). A component that is closed once its flipped triangles
+        /// agree is not open: it goes to the closed part as given, and the boolean's Orientation decides about it. Welds by exact canonical position so
         /// unwelded STL soups separate cleanly.
         /// </summary>
         internal static void SplitClosedAndOpenComponents(DMesh3 input, out DMesh3 closedPart, out DMesh3 openPart)
@@ -167,7 +168,7 @@ namespace gs
                         append_raw_triangle(compMesh, vertArr[f.a], vertArr[f.b], vertArr[f.c]);
                 }
 
-                DMesh3 target = ExactMeshBoolean.IsWindingClosed(compMesh) ? closedPart : openPart;
+                DMesh3 target = ExactMeshBoolean.prepare_input(compMesh).Closed ? closedPart : openPart;
                 append_mesh_preserving_all(target, compMesh);
             }
         }
