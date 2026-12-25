@@ -88,9 +88,9 @@ namespace geometry3Sharp.Tests
                 Same(a.Mesh, b.Mesh);
             }
             // (no triangle: not for want of a new surface)
-            var empty = new MeshRobustRepair(new DMesh3()) { NewSurfaceFallback = false };
-            empty.Apply();
-            Assert.DoesNotContain(MeshRobustRepair.NewSurfaceNeeded, empty.ResultReason);
+            without.Mesh = new DMesh3();
+            without.Apply();
+            Assert.DoesNotContain(MeshRobustRepair.NewSurfaceNeeded, without.ResultReason);
         }
 
         [Fact]
@@ -158,6 +158,10 @@ namespace geometry3Sharp.Tests
             Assert.False(p.Compute());
             Refused(p, true);
             Assert.Contains("input 1 is wide open", Route(p));
+            // (no repair could change that, so none runs)
+            p.RobustRepairSetupForTests = r => throw new InvalidOperationException("repaired");
+            Assert.False(p.Compute());
+            p.RobustRepairSetupForTests = null;
             p.RepairOnRefusalMarkOpenShare = 10;
             p.RepairOnRefusalMaxResultError = 1;
             Assert.True(p.Compute(), Route(p));
@@ -176,6 +180,25 @@ namespace geometry3Sharp.Tests
             q = Run(Join(Holed(Workpiece()), sheet), Tool(), Ops.Union, false, true);
             Refused(q, true);
             Assert.Contains("the copy of input 0 lacks loose sheets", Route(q));
+        }
+
+        // a tool that may be a cutting surface: it stays one where that works, and is never closed into a solid that would be marked
+        [Fact]
+        public void AToolThatMayBeACuttingSurface_IsNotClosed()
+        {
+            // no face at x = 1, x = 3 and z = 6: caps of 20 for 20, so the limits are raised; the rim of the opening lies in the workpiece, which refuses it as a cutting surface
+            foreach (bool holed in new[] { false, true }) {
+                DMesh3 a = holed ? Holed(Workpiece()) : Workpiece(), open = Without(Tool(), n => Math.Abs(n.x) > 0.5 || n.z > 0.5);
+                var p = new SolidBooleanPipeline(a, open, Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalMaxOpenShare = 10 };
+                Assert.True(p.Compute() && p.Report.RepairedInputs.Exists(r => r.ClosedSurface) && p.Report.RepairVolumeNotConfirmed, p.Error + Route(p));
+                p.RepairOnRefusalRefuseNotConfirmed = true;
+                int repaired = 0;
+                p.RobustRepairSetupForTests = r => ++repaired;
+                Assert.False(p.Compute());
+                Refused(p, true);
+                Assert.Contains("a tool that may be a cutting surface", Route(p));
+                Assert.Equal(1, repaired);       // (the workpiece alone)
+            }
         }
 
         [Fact]
@@ -221,6 +244,20 @@ namespace geometry3Sharp.Tests
                 Assert.True(on.Status == PS.Success, on.Error);
                 Refused(off, false);
                 Refused(again, false);
+            }
+        }
+
+        // a part that got lost is put back repaired by itself: that repair keeps to the exact stages too
+        [Fact]
+        public void ALostPartThatNeedsANewSurface_IsNotPutBack()
+        {
+            DMesh3 ball = RobustRepairHollowWrapTests.Bowl(8, 1), part = RobustRepairHollowWrapTests.Bowl(4, 0.3);      // (the second one has an opening that only the solidify closes)
+            MeshTransforms.Scale(part, 0.1);       // (so small that the solid as a whole passes without it)
+            MeshTransforms.Translate(part, new Vector3d(3, 0, 0));
+            foreach (bool newSurface in new[] { true, false }) {
+                var r = new MeshRobustRepair(Join(ball, part)) { NewSurfaceFallback = newSurface, RepairF = m => new DMesh3(ball), PassThroughCleanParts = false };
+                Assert.True(newSurface == r.Apply(), r.ResultPath + " " + r.ResultReason + " " + r.LostPartsPutBack);
+                Assert.Equal(newSurface ? 1 : 0, r.LostPartsPutBack);
             }
         }
 
