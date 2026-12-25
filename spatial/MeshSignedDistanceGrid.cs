@@ -268,17 +268,6 @@ namespace g3
             return (float)(((double)grid.ni + grid.nj + grid.nk) * CellSize);
         }
 
-        float cell_tri_dist(Vector3i idx, int tid)
-        {
-            Vector3d xp = Vector3d.Zero, xq = Vector3d.Zero, xr = Vector3d.Zero;
-            Vector3d c = cell_center(idx);
-            Mesh.GetTriVertices(tid, ref xp, ref xq, ref xr);
-            return (float)point_triangle_distance(ref c, ref xp, ref xq, ref xr);
-        }
-
-
-
-
         void make_level_set3(Vector3d origin, float dx,
                              int ni, int nj, int nk,
                              DenseGrid3f distances, int exact_band)

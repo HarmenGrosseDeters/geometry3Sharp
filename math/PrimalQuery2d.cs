@@ -113,18 +113,6 @@ namespace g3
             return 0;
         }
 
-        // For a triangle with counterclockwise vertices V0, V1, and V2,
-        // ToTriangle returns
-        //   +1, P outside triangle
-        //   -1, P inside triangle
-        //    0, P on triangle
-        // The query involves three calls to ToLine, so the numbers match those
-        // of ToLine.
-        public int ToTriangle(int i, int v0, int v1, int v2)
-        {
-            return ToTriangle(PointF(i), v0, v1, v2);
-
-        }
         public int ToTriangle(Vector2d test, int v0, int v1, int v2)
         {
             int sign0 = ToLine(test, v1, v2);
@@ -147,19 +135,6 @@ namespace g3
 
 
 
-        // [RMS] added to handle queries where mesh is not consistently oriented
-        // For a triangle with vertices V0, V1, and V2, oriented cw or ccw,
-        // ToTriangleUnsigned returns
-        //   +1, P outside triangle
-        //   -1, P inside triangle
-        //    0, P on triangle
-        // The query involves three calls to ToLine, so the numbers match those
-        // of ToLine.
-        public int ToTriangleUnsigned(int i, int v0, int v1, int v2)
-        {
-            return ToTriangleUnsigned(PointF(i), v0, v1, v2);
-
-        }
         public int ToTriangleUnsigned(Vector2d test, int v0, int v1, int v2)
         {
             int sign0 = ToLine(test, v1, v2);
@@ -178,17 +153,6 @@ namespace g3
 
 
 
-        // For a triangle with counterclockwise vertices V0, V1, and V2,
-        // ToCircumcircle returns
-        //   +1, P outside circumcircle of triangle
-        //   -1, P inside circumcircle of triangle
-        //    0, P on circumcircle of triangle
-        // The query involves three calls of ToLine, so the numbers match those
-        // of ToLine.
-        public int ToCircumcircle(int i, int v0, int v1, int v2)
-        {
-            return ToCircumcircle(PointF(i), v0, v1, v2);
-        }
         public int ToCircumcircle(Vector2d test, int v0, int v1, int v2)
         {
             Vector2d vec0 = PointF(v0);
@@ -258,73 +222,6 @@ namespace g3
             ORDER_COLLINEAR_CONTAIN
         };
 
-        // Choice of N for UIntegerFP32<N>.
-        //    input type | compute type | N
-        //    -----------+--------------+-----
-        //    float      | BSNumber     |   18
-        //    double     | BSNumber     |  132
-        //    float      | BSRational   |  214
-        //    double     | BSRational   | 1587
-        // This is the same as the first-listed ToLine calls because the worst-case
-        // path has the same computational complexity.
-        public OrderType ToLineExtended(Vector2d P, Vector2d Q0, Vector2d Q1)
-        {
-            const double zero = 0.0;
-
-            double x0 = Q1[0] - Q0[0];
-            double y0 = Q1[1] - Q0[1];
-            if (x0 == zero && y0 == zero) {
-                return OrderType.ORDER_Q0_EQUALS_Q1;
-            }
-
-            double x1 = P[0] - Q0[0];
-            double y1 = P[1] - Q0[1];
-            if (x1 == zero && y1 == zero) {
-                return OrderType.ORDER_P_EQUALS_Q0;
-            }
-
-            double x2 = P[0] - Q1[0];
-            double y2 = P[1] - Q1[1];
-            if (x2 == zero && y2 == zero) {
-                return OrderType.ORDER_P_EQUALS_Q1;
-            }
-
-            // The theoretical classification relies on computing exactly the sign of
-            // the determinant.  Numerical roundoff errors can cause misclassification.
-            double x0y1 = x0 * y1;
-            double x1y0 = x1 * y0;
-            double det = x0y1 - x1y0;
-
-            if (det != zero) {
-                if (det > zero) {
-                    // The points form a counterclockwise triangle <P,Q0,Q1>.
-                    return OrderType.ORDER_POSITIVE;
-                } else {
-                    // The points form a clockwise triangle <P,Q1,Q0>.
-                    return OrderType.ORDER_NEGATIVE;
-                }
-            } else {
-                // The points are collinear; P is on the line through Q0 and Q1.
-                double x0x1 = x0 * x1;
-                double y0y1 = y0 * y1;
-                double dot = x0x1 + y0y1;
-                if (dot < zero) {
-                    // The line ordering is <P,Q0,Q1>.
-                    return OrderType.ORDER_COLLINEAR_LEFT;
-                }
-
-                double x0x0 = x0 * x0;
-                double y0y0 = y0 * y0;
-                double sqrLength = x0x0 + y0y0;
-                if (dot > sqrLength) {
-                    // The line ordering is <Q0,Q1,P>.
-                    return OrderType.ORDER_COLLINEAR_RIGHT;
-                }
-
-                // The line ordering is <Q0,P,Q1> with P strictly between Q0 and Q1.
-                return OrderType.ORDER_COLLINEAR_CONTAIN;
-            }
-        }
     }
 
 }
