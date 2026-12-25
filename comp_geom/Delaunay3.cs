@@ -233,7 +233,8 @@ namespace g3
         }
 
         // The usual tetrahedra (longest edge up to about 4000 times the shortest) keep the plain formulas and their bits; above, volume and
-        // circumcenter are computed exactly and rounded. So the plain formulas are off by at most about 2^(MaxLostBits - 50) from this.
+        // circumcenter are computed exactly and rounded. So for a well-shaped needle the plain formulas are off by at most about
+        // 2^(MaxLostBits - 50). A nearly flat one loses digits by its flatness too, and the two losses multiply.
         const int MaxLostBits = 24;
 
         /// <summary>
