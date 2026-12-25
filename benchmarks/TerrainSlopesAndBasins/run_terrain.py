@@ -46,6 +46,8 @@ BASIN_SPILL_TOL = 0.0  # exact vertex height equality on piecewise-linear TIN
 SLOPE_VOL_REL_TOL = 1e-3
 SLOPE_VOL_ABS_TOL = 1e-3
 SLOPE_AREA2D_REL_TOL = 1e-5
+SLOPE_REGION_COMP_Z_TOL = 1e-6
+SLOPE_CATCH_BORDER_TOL = 1e-5
 SLOPE_ORACLE_L1_REL_TOL = 0.05
 SLOPE_ORACLE_L1_ABS_TOL = 0.25
 SLOPE_WRONG_SIDE_ABS_TOL = 0.05
@@ -76,6 +78,14 @@ REQUIRED_SLOPE_JUDGE_KEYS = (
     "inverted_slope_tris",
     "steep_slope_tris",
     "max_slope_ratio_vs_spec",
+    "reg_comp_missing",
+    "max_reg_comp_z_err",
+    "reg_border_edges",
+    "reg_border_non_toe_edges",
+    "catch_missing_reg_border",
+    "max_catch_to_reg_border_err",
+    "reg_border_missing_catch",
+    "max_reg_border_to_catch_err",
     "active_toe_samples",
     "toe_missing_on_region",
     "max_toe_region_err",
@@ -719,6 +729,8 @@ def classify_slope_verdict(
     for ik in (
         "reg_n_tris", "comp_n_tris", "reg_dup_vert_tris", "comp_dup_vert_tris",
         "inverted_slope_tris", "steep_slope_tris",
+        "reg_comp_missing", "reg_border_edges", "reg_border_non_toe_edges",
+        "catch_missing_reg_border", "reg_border_missing_catch",
         "active_toe_samples", "toe_missing_on_region",
         "n_catch_pts", "catch_nonfinite", "catch_off_footprint",
         "inverted_comp_tris", "xy_overlap_pairs", "oracle_active_cells",
@@ -740,7 +752,9 @@ def classify_slope_verdict(
         return "wrong_shape", "empty_composite", {}
 
     for fk in (
-        "max_slope_ratio_vs_spec", "max_toe_region_err", "max_catch_terrain_err",
+        "max_slope_ratio_vs_spec", "max_reg_comp_z_err",
+        "max_catch_to_reg_border_err", "max_reg_border_to_catch_err",
+        "max_toe_region_err", "max_catch_terrain_err",
         "terr_area2d", "comp_area2d", "area2d_rel_err", "overlay_area_rel_err", "bbox_err",
         "ref_cut_vol", "ref_fill_vol", "ref_cut_area", "ref_fill_area",
         "oracle_cut_vol", "oracle_fill_vol", "oracle_max_z_err", "oracle_p99_z_err",
@@ -820,6 +834,34 @@ def classify_slope_verdict(
     l1_tol = max(SLOPE_ORACLE_L1_ABS_TOL, SLOPE_ORACLE_L1_REL_TOL * max(1.0, oracle_total))
     if judge_rec["oracle_l1_vol_diff"] > l1_tol:
         return "wrong_shape", f"oracle_l1_vol_diff={judge_rec['oracle_l1_vol_diff']:.3f}>{l1_tol:.3f}", {}
+
+    # 5b. SlopeRegion height agreement with Composite (every vertex and every triangle midpoint, limit 1e-6 m)
+    if judge_rec["reg_comp_missing"] > 0:
+        return "wrong_shape", f"reg_comp_missing={judge_rec['reg_comp_missing']}", {}
+    if judge_rec["max_reg_comp_z_err"] > SLOPE_REGION_COMP_Z_TOL:
+        return (
+            "wrong_shape",
+            f"max_reg_comp_z_err={judge_rec['max_reg_comp_z_err']:.3e}>{SLOPE_REGION_COMP_Z_TOL:.1e}",
+            {},
+        )
+
+    # 5c. Bidirectional CatchLine vs SlopeRegion border agreement (limit 1e-5 m)
+    if judge_rec["catch_missing_reg_border"] > 0:
+        return "wrong_toe_or_catch", f"catch_missing_reg_border={judge_rec['catch_missing_reg_border']}", {}
+    if judge_rec["max_catch_to_reg_border_err"] > SLOPE_CATCH_BORDER_TOL:
+        return (
+            "wrong_toe_or_catch",
+            f"max_catch_to_reg_border_err={judge_rec['max_catch_to_reg_border_err']:.3e}>{SLOPE_CATCH_BORDER_TOL:.1e}",
+            {},
+        )
+    if judge_rec["reg_border_missing_catch"] > 0:
+        return "wrong_toe_or_catch", f"reg_border_missing_catch={judge_rec['reg_border_missing_catch']}", {}
+    if judge_rec["max_reg_border_to_catch_err"] > SLOPE_CATCH_BORDER_TOL:
+        return (
+            "wrong_toe_or_catch",
+            f"max_reg_border_to_catch_err={judge_rec['max_reg_border_to_catch_err']:.3e}>{SLOPE_CATCH_BORDER_TOL:.1e}",
+            {},
+        )
 
     # 6. Independent cut & fill volume verification (plus overlay area conservation sanity check)
     if judge_rec["overlay_area_rel_err"] > 1e-4:
@@ -1227,6 +1269,55 @@ def run_selfcheck():
         write_g3tb(p24_reg, rv24, rt24, rg24)
         check_planted_cut("P24_steep_slope_above_1e6", p24_reg, comp_p, catch_p, base_drec, "wrong_slope_angle")
 
+        # P25-P33: Review #3820 round-2 planted wrong results on hill_81 across all three scenarios
+        # (cut_pad, fill_pad, auto_open):
+        #  - P25-P27: SlopeRegion half as steep as the surface it belongs to (honest Composite & CatchLines)
+        #  - P28-P30: CatchLine replaced by a line in a corner of the terrain (on exact terrain Z)
+        #  - P31-P33: Only the first three points of the CatchLine
+        p_idx = 25
+        for scen in SLOPE_SCENARIOS:
+            sp_dict, sp, rp, cp, kp, dr = hill_honest[scen]
+            ox, oy = dr["used_origin_x"], dr["used_origin_y"]
+
+            # Half-steep SlopeRegion: halve (z - z_toe) on every vertex of the honest SlopeRegion
+            # (preserves exact toe height and XY footprint, cuts gradient in half <= spec, disagrees with Composite)
+            z_toe = float(sp_dict["points"][0][2])
+            rv_h, rt_h, rg_h = read_g3tb(rp)
+            rv_half = [(x, y, z_toe + 0.5 * (z - z_toe)) for (x, y, z) in rv_h]
+            rp_half = os.path.join(td, f"p{p_idx}_half_{scen}.g3tb")
+            write_g3tb(rp_half, rv_half, rt_h, rg_h)
+            check_planted_slope(
+                f"P{p_idx}_region_half_steep_{scen}",
+                hill_tin, sp, rp_half, cp, kp, dr, sp_dict["tolerance"], ox, oy, "wrong_shape",
+            )
+            p_idx += 1
+
+            # CatchLine replaced by a 4-point line in the (2..5, 2..5) corner of the terrain on exact terrain Z
+            corner_pts = [
+                (hill_x0 + 2.0 - ox, hill_y0 + 2.0 - oy, z_hill[2][2]),
+                (hill_x0 + 3.0 - ox, hill_y0 + 2.0 - oy, z_hill[2][3]),
+                (hill_x0 + 4.0 - ox, hill_y0 + 2.0 - oy, z_hill[2][4]),
+                (hill_x0 + 5.0 - ox, hill_y0 + 2.0 - oy, z_hill[2][5]),
+            ]
+            kp_corner = os.path.join(td, f"p{p_idx}_corner_{scen}.bin")
+            write_catch_bin(kp_corner, [(False, corner_pts)])
+            check_planted_slope(
+                f"P{p_idx}_catch_in_corner_{scen}",
+                hill_tin, sp, rp, cp, kp_corner, dr, sp_dict["tolerance"], ox, oy, "wrong_toe_or_catch",
+            )
+            p_idx += 1
+
+            # CatchLine truncated to only the first 3 points of the first catch line
+            orig_catches = read_catch_bin(kp)
+            first_pts = orig_catches[0][1][:3]
+            kp_trunc = os.path.join(td, f"p{p_idx}_first3_{scen}.bin")
+            write_catch_bin(kp_trunc, [(False, first_pts)])
+            check_planted_slope(
+                f"P{p_idx}_catch_first_3_pts_{scen}",
+                hill_tin, sp, rp, cp, kp_trunc, dr, sp_dict["tolerance"], ox, oy, "wrong_toe_or_catch",
+            )
+            p_idx += 1
+
     return {
         "selftest_ok": True,
         "basins_canary": {"verdict": vb, "closed_leaves": ref_b["ref_closed_leaf_count"], **bdiag},
@@ -1568,7 +1659,11 @@ def cmd_run(args):
                     if isinstance(jrec, dict):
                         for k in (
                             "reg_n_tris", "comp_n_tris", "inverted_slope_tris", "steep_slope_tris",
-                            "max_slope_ratio_vs_spec", "active_toe_samples", "toe_missing_on_region",
+                            "max_slope_ratio_vs_spec", "reg_comp_missing", "max_reg_comp_z_err",
+                            "reg_border_edges", "reg_border_non_toe_edges",
+                            "catch_missing_reg_border", "max_catch_to_reg_border_err",
+                            "reg_border_missing_catch", "max_reg_border_to_catch_err",
+                            "active_toe_samples", "toe_missing_on_region",
                             "max_toe_region_err", "n_catch_pts", "max_catch_terrain_err",
                             "inverted_comp_tris", "xy_overlap_pairs", "area2d_rel_err",
                             "ref_cut_vol", "ref_fill_vol",

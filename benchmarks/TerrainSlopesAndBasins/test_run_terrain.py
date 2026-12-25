@@ -93,6 +93,14 @@ def _clean_slope_judge(**overrides):
         "inverted_slope_tris": 0,
         "steep_slope_tris": 0,
         "max_slope_ratio_vs_spec": 0.999999,
+        "reg_comp_missing": 0,
+        "max_reg_comp_z_err": 1e-10,
+        "reg_border_edges": 84,
+        "reg_border_non_toe_edges": 80,
+        "catch_missing_reg_border": 0,
+        "max_catch_to_reg_border_err": 1e-9,
+        "reg_border_missing_catch": 0,
+        "max_reg_border_to_catch_err": 1e-9,
         "active_toe_samples": 16,
         "toe_missing_on_region": 0,
         "max_toe_region_err": 1e-6,
@@ -126,7 +134,7 @@ def _clean_slope_judge(**overrides):
 
 
 class TestRunTerrain(unittest.TestCase):
-    def test_selfcheck_canaries_and_24_planted(self):
+    def test_selfcheck_canaries_and_33_planted(self):
         res = rt.run_selfcheck()
         self.assertTrue(res["selftest_ok"])
         self.assertEqual(res["basins_canary"]["verdict"], "right")
@@ -134,11 +142,20 @@ class TestRunTerrain(unittest.TestCase):
             self.assertEqual(res["slopes_canary"][scen]["verdict"], "right")
         self.assertFalse(res["daylight_canary"]["daylighting_reaches_boundary"])
         self.assertTrue(res["daylight_canary"]["nodaylight_reaches_boundary"])
-        self.assertEqual(res["planted_count"], 24)
+        self.assertEqual(res["planted_count"], 33)
         by_name = {p["name"]: p["detail"] for p in res["planted"]}
         self.assertTrue(by_name["P18_wrong_side_cut_pad"].startswith("wrong_side_vol="))
         self.assertTrue(by_name["P19_wrong_side_auto_open"].startswith("wrong_side_vol="))
         self.assertTrue(by_name["P21_slope_3x_flatter_auto_open"].startswith("oracle_p99_z_err="))
+        self.assertTrue(by_name["P25_region_half_steep_cut_pad"].startswith("max_reg_comp_z_err="))
+        self.assertTrue(by_name["P26_catch_in_corner_cut_pad"].startswith("max_catch_to_reg_border_err="))
+        self.assertTrue(by_name["P27_catch_first_3_pts_cut_pad"].startswith("max_reg_border_to_catch_err="))
+        self.assertTrue(by_name["P28_region_half_steep_fill_pad"].startswith("max_reg_comp_z_err="))
+        self.assertTrue(by_name["P29_catch_in_corner_fill_pad"].startswith("max_catch_to_reg_border_err="))
+        self.assertTrue(by_name["P30_catch_first_3_pts_fill_pad"].startswith("max_reg_border_to_catch_err="))
+        self.assertTrue(by_name["P31_region_half_steep_auto_open"].startswith("max_reg_comp_z_err="))
+        self.assertTrue(by_name["P32_catch_in_corner_auto_open"].startswith("max_catch_to_reg_border_err="))
+        self.assertTrue(by_name["P33_catch_first_3_pts_auto_open"].startswith("max_reg_border_to_catch_err="))
 
     def test_basins_verdict_fail_closed_missing_and_malformed(self):
         drv = _clean_basins_drv()

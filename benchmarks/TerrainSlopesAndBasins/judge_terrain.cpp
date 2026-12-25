@@ -269,6 +269,40 @@ struct TriBvh2D {
         return found;
     }
 
+    // Evaluates the containing triangle whose Z is closest to target_z (handles vertical steps
+    // in Composite right along the toe where two sheets meet at the same XY).
+    bool eval_z_closest(double x, double y, double target_z, double& z_out,
+                        double eps = 1e-7, long double bary_tol = 1e-6L) const {
+        Box2 q{x, y, x, y};
+        Vec2L p{static_cast<long double>(x), static_cast<long double>(y)};
+        bool found = false;
+        long double best_err = std::numeric_limits<long double>::infinity();
+        long double best_z = 0.0L;
+        query_box(q, eps, [&](int tid) {
+            const Tri& t = mesh->F[tid];
+            Vec2L a{mesh->V[t.a].x, mesh->V[t.a].y};
+            Vec2L b{mesh->V[t.b].x, mesh->V[t.b].y};
+            Vec2L c{mesh->V[t.c].x, mesh->V[t.c].y};
+            long double area2 = orient2d_ld(a, b, c);
+            if (std::fabs(area2) <= 1e-24L) return;
+            long double w0 = orient2d_ld(b, c, p) / area2;
+            long double w1 = orient2d_ld(c, a, p) / area2;
+            long double w2 = 1.0L - w0 - w1;
+            long double mn = std::min(w0, std::min(w1, w2));
+            if (mn >= -bary_tol) {
+                long double z = w0 * mesh->V[t.a].z + w1 * mesh->V[t.b].z + w2 * mesh->V[t.c].z;
+                long double err = std::fabs(z - static_cast<long double>(target_z));
+                if (!found || err < best_err) {
+                    best_err = err;
+                    best_z = z;
+                    found = true;
+                }
+            }
+        });
+        if (found) z_out = static_cast<double>(best_z);
+        return found;
+    }
+
     // Distance-aware lookup for boundary points (e.g. toe vertices on SlopeRegion):
     // evaluates the triangle whose 2D point-to-triangle distance is <= max_xy_dist
     // (preferring triangles containing (x, y) or closest to it in XY).
@@ -298,6 +332,169 @@ struct TriBvh2D {
         });
         if (found) z_out = best_z;
         return found;
+    }
+};
+
+struct Seg3 {
+    Vec3 a, b;
+};
+
+static inline long double pt_seg_dist2_3d_ld(const Vec3& p, const Vec3& a, const Vec3& b) {
+    long double dx = static_cast<long double>(b.x) - a.x;
+    long double dy = static_cast<long double>(b.y) - a.y;
+    long double dz = static_cast<long double>(b.z) - a.z;
+    long double px = static_cast<long double>(p.x) - a.x;
+    long double py = static_cast<long double>(p.y) - a.y;
+    long double pz = static_cast<long double>(p.z) - a.z;
+    long double l2 = dx * dx + dy * dy + dz * dz;
+    long double t = 0.0L;
+    if (l2 > 0.0L) {
+        t = (px * dx + py * dy + pz * dz) / l2;
+        if (t < 0.0L) t = 0.0L;
+        else if (t > 1.0L) t = 1.0L;
+    }
+    long double rx = px - t * dx;
+    long double ry = py - t * dy;
+    long double rz = pz - t * dz;
+    return rx * rx + ry * ry + rz * rz;
+}
+
+static inline long double pt_seg_dist_2d_ld(double px, double py, const Vec3& a, const Vec3& b) {
+    long double dx = static_cast<long double>(b.x) - a.x;
+    long double dy = static_cast<long double>(b.y) - a.y;
+    long double qx = static_cast<long double>(px) - a.x;
+    long double qy = static_cast<long double>(py) - a.y;
+    long double l2 = dx * dx + dy * dy;
+    long double t = 0.0L;
+    if (l2 > 0.0L) {
+        t = (qx * dx + qy * dy) / l2;
+        if (t < 0.0L) t = 0.0L;
+        else if (t > 1.0L) t = 1.0L;
+    }
+    long double rx = qx - t * dx;
+    long double ry = qy - t * dy;
+    return std::hypot(rx, ry);
+}
+
+static inline long double box_dist2_2d_ld(const Box2& b, double x, double y) {
+    long double dx = 0.0L;
+    if (x < b.x0) dx = static_cast<long double>(b.x0) - x;
+    else if (x > b.x1) dx = static_cast<long double>(x) - b.x1;
+    long double dy = 0.0L;
+    if (y < b.y0) dy = static_cast<long double>(b.y0) - y;
+    else if (y > b.y1) dy = static_cast<long double>(y) - b.y1;
+    return dx * dx + dy * dy;
+}
+
+struct SegBvh2D {
+    struct Node {
+        Box2 box = Box2::empty();
+        int left = -1, right = -1;
+        int start = 0, count = 0;
+    };
+    std::vector<Seg3> segs;
+    std::vector<int> sids;
+    std::vector<Box2> sboxes;
+    std::vector<Vec2L> scent;
+    std::vector<Node> nodes;
+
+    void build(const std::vector<Seg3>& in_segs) {
+        segs = in_segs;
+        int ns = static_cast<int>(segs.size());
+        sids.resize(ns);
+        sboxes.resize(ns);
+        scent.resize(ns);
+        for (int i = 0; i < ns; ++i) {
+            sids[i] = i;
+            Box2 b = Box2::empty();
+            b.expand(segs[i].a.x, segs[i].a.y);
+            b.expand(segs[i].b.x, segs[i].b.y);
+            sboxes[i] = b;
+            scent[i] = {
+                0.5L * (static_cast<long double>(segs[i].a.x) + segs[i].b.x),
+                0.5L * (static_cast<long double>(segs[i].a.y) + segs[i].b.y)
+            };
+        }
+        nodes.clear();
+        if (ns == 0) return;
+        nodes.reserve(2 * ns);
+        build_node(0, ns);
+    }
+
+    int build_node(int start, int count) {
+        int idx = static_cast<int>(nodes.size());
+        nodes.push_back(Node{});
+        Box2 b = Box2::empty();
+        Box2 cb = Box2::empty();
+        for (int i = start; i < start + count; ++i) {
+            int sid = sids[i];
+            b.expand(sboxes[sid]);
+            cb.expand(static_cast<double>(scent[sid].x), static_cast<double>(scent[sid].y));
+        }
+        nodes[idx].box = b;
+        if (count <= 8) {
+            nodes[idx].start = start;
+            nodes[idx].count = count;
+            return idx;
+        }
+        int axis = (cb.y1 - cb.y0 > cb.x1 - cb.x0) ? 1 : 0;
+        int mid = start + count / 2;
+        std::nth_element(sids.begin() + start, sids.begin() + mid, sids.begin() + start + count,
+                         [&](int i, int j) {
+                             long double ci = axis == 0 ? scent[i].x : scent[i].y;
+                             long double cj = axis == 0 ? scent[j].x : scent[j].y;
+                             if (ci != cj) return ci < cj;
+                             return i < j;
+                         });
+        int l = build_node(start, mid - start);
+        int r = build_node(mid, start + count - mid);
+        nodes[idx].left = l;
+        nodes[idx].right = r;
+        return idx;
+    }
+
+    double min_dist3d(const Vec3& p) const {
+        if (nodes.empty()) return std::numeric_limits<double>::infinity();
+        long double best_d2 = std::numeric_limits<long double>::infinity();
+        int st[128];
+        int sp = 0;
+        std::vector<int> overflow;
+        st[sp++] = 0;
+        while (sp > 0 || !overflow.empty()) {
+            int ni;
+            if (!overflow.empty()) {
+                ni = overflow.back();
+                overflow.pop_back();
+            } else {
+                ni = st[--sp];
+            }
+            const Node& nd = nodes[ni];
+            if (box_dist2_2d_ld(nd.box, p.x, p.y) >= best_d2) continue;
+            if (nd.count > 0) {
+                for (int i = nd.start; i < nd.start + nd.count; ++i) {
+                    int sid = sids[i];
+                    if (box_dist2_2d_ld(sboxes[sid], p.x, p.y) >= best_d2) continue;
+                    long double d2 = pt_seg_dist2_3d_ld(p, segs[sid].a, segs[sid].b);
+                    if (d2 < best_d2) best_d2 = d2;
+                }
+            } else {
+                long double dl = box_dist2_2d_ld(nodes[nd.left].box, p.x, p.y);
+                long double dr = box_dist2_2d_ld(nodes[nd.right].box, p.x, p.y);
+                int first = (dl <= dr) ? nd.left : nd.right;
+                int second = (dl <= dr) ? nd.right : nd.left;
+                long double d_second = (dl <= dr) ? dr : dl;
+                long double d_first = (dl <= dr) ? dl : dr;
+                if (d_second < best_d2) {
+                    if (sp < 128) st[sp++] = second;
+                    else overflow.push_back(second);
+                }
+                if (d_first < best_d2) {
+                    if (sp < 128) st[sp++] = first;
+                    else overflow.push_back(first);
+                }
+            }
+        }
+        return static_cast<double>(std::sqrt(best_d2));
     }
 };
 
@@ -376,7 +573,8 @@ static void split_and_integrate_linear(const std::vector<PolyPt>& poly,
             long double contrib = sign * area * d_avg;
             if (contrib > 0.0L) {
                 vol_acc += contrib;
-                area_acc += area;
+                if (sign * d_avg > 1e-9L)
+                    area_acc += area;
             }
         }
     };
@@ -1400,6 +1598,212 @@ static int run_slope_judge(const std::string& tin_path,
         osr = evaluate_ordered_surface(terr_bvh, terr_box, order, nullptr);
     }
 
+    // 4. SlopeRegion vs Composite height check at every vertex and every triangle midpoint (limit 1e-6 m)
+    int reg_comp_missing = 0;
+    double max_reg_comp_z_err = 0.0;
+    if (reg_fin && reg_idx && reg_dup_v == 0 && !Reg.F.empty() &&
+        comp_fin && comp_idx && comp_dup_v == 0 && !Comp.F.empty()) {
+        TriBvh2D comp_bvh_reg;
+        comp_bvh_reg.build(Comp);
+        auto eval_comp_vert = [&](const Vec3& p, double& zc) -> bool {
+            if (comp_bvh_reg.eval_z_closest(p.x, p.y, p.z, zc)) return true;
+            return comp_bvh_reg.eval_z_near_boundary(p.x, p.y, 1e-6, zc);
+        };
+        auto eval_comp_mid = [&](double x, double y, double& zc) -> bool {
+            if (comp_bvh_reg.eval_z(x, y, zc)) return true;
+            return comp_bvh_reg.eval_z_near_boundary(x, y, 1e-6, zc);
+        };
+        std::vector<char> v_used(Reg.V.size(), 0);
+        for (const auto& t : Reg.F) {
+            v_used[t.a] = 1;
+            v_used[t.b] = 1;
+            v_used[t.c] = 1;
+        }
+        for (size_t vi = 0; vi < Reg.V.size(); ++vi) {
+            if (!v_used[vi]) continue;
+            const Vec3& p = Reg.V[vi];
+            double zc = 0.0;
+            if (!eval_comp_vert(p, zc)) {
+                reg_comp_missing++;
+            } else {
+                double ez = std::fabs(zc - p.z);
+                if (ez > max_reg_comp_z_err) max_reg_comp_z_err = ez;
+            }
+        }
+        for (const auto& t : Reg.F) {
+            const Vec3& a = Reg.V[t.a];
+            const Vec3& b = Reg.V[t.b];
+            const Vec3& c = Reg.V[t.c];
+            double mx = (a.x + b.x + c.x) / 3.0;
+            double my = (a.y + b.y + c.y) / 3.0;
+            double mz = (a.z + b.z + c.z) / 3.0;
+            double zc = 0.0;
+            if (!eval_comp_mid(mx, my, zc)) {
+                reg_comp_missing++;
+            } else {
+                double ez = std::fabs(zc - mz);
+                if (ez > max_reg_comp_z_err) max_reg_comp_z_err = ez;
+            }
+        }
+    }
+
+    // 5. Bidirectional CatchLine vs SlopeRegion border check (limit 1e-5 m)
+    int reg_border_edges = 0;
+    int reg_border_non_toe_edges = 0;
+    int catch_missing_reg_border = 0;
+    double max_catch_to_reg_border_err = 0.0;
+    int reg_border_missing_catch = 0;
+    double max_reg_border_to_catch_err = 0.0;
+    {
+        std::vector<Seg3> border_segs;
+        if (reg_fin && reg_idx && reg_dup_v == 0 && !Reg.F.empty()) {
+            std::vector<uint64_t> edge_keys;
+            edge_keys.reserve(Reg.F.size() * 3);
+            auto push_e = [&](int u, int v) {
+                uint32_t lo = static_cast<uint32_t>(std::min(u, v));
+                uint32_t hi = static_cast<uint32_t>(std::max(u, v));
+                edge_keys.push_back((static_cast<uint64_t>(lo) << 32) | static_cast<uint64_t>(hi));
+            };
+            for (const auto& t : Reg.F) {
+                push_e(t.a, t.b);
+                push_e(t.b, t.c);
+                push_e(t.c, t.a);
+            }
+            std::sort(edge_keys.begin(), edge_keys.end());
+            size_t i = 0;
+            while (i < edge_keys.size()) {
+                size_t j = i + 1;
+                while (j < edge_keys.size() && edge_keys[j] == edge_keys[i]) ++j;
+                if (j - i == 1) {
+                    int u = static_cast<int>(edge_keys[i] >> 32);
+                    int v = static_cast<int>(edge_keys[i] & 0xFFFFFFFFULL);
+                    border_segs.push_back({Reg.V[u], Reg.V[v]});
+                }
+                i = j;
+            }
+        }
+        reg_border_edges = static_cast<int>(border_segs.size());
+
+        SegBvh2D border_bvh;
+        border_bvh.build(border_segs);
+
+        // Direction A: every finite catch-line point lies on the border of SlopeRegion
+        for (const auto& cl : catches) {
+            for (const auto& p : cl.pts) {
+                if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) continue;
+                if (border_bvh.nodes.empty()) {
+                    catch_missing_reg_border++;
+                } else {
+                    double d = border_bvh.min_dist3d(p);
+                    if (d > max_catch_to_reg_border_err) max_catch_to_reg_border_err = d;
+                }
+            }
+        }
+
+        // Direction B: every border edge of SlopeRegion not on the toe (or open end-limit rays) lies on a catch line
+        std::vector<Seg3> catch_segs;
+        for (const auto& cl : catches) {
+            size_t np = cl.pts.size();
+            if (np < 2) continue;
+            for (size_t k = 0; k + 1 < np; ++k) {
+                const Vec3& a = cl.pts[k];
+                const Vec3& b = cl.pts[k + 1];
+                if (std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z) &&
+                    std::isfinite(b.x) && std::isfinite(b.y) && std::isfinite(b.z)) {
+                    catch_segs.push_back({a, b});
+                }
+            }
+            if (cl.closed) {
+                const Vec3& a = cl.pts[np - 1];
+                const Vec3& b = cl.pts[0];
+                if (std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z) &&
+                    std::isfinite(b.x) && std::isfinite(b.y) && std::isfinite(b.z)) {
+                    catch_segs.push_back({a, b});
+                }
+            }
+        }
+        SegBvh2D catch_bvh;
+        catch_bvh.build(catch_segs);
+
+        // Build toe segments & optional open-toe perpendicular end-limit rays
+        std::vector<Seg3> toe_segs;
+        int n_tpts = static_cast<int>(order.pts.size());
+        int n_tsegs = order.closed ? n_tpts : std::max(0, n_tpts - 1);
+        for (int k = 0; k < n_tsegs; ++k) {
+            const Vec3& a = order.pts[k];
+            const Vec3& b = order.pts[(k + 1) % n_tpts];
+            if (std::hypot(b.x - a.x, b.y - a.y) > 0.0) {
+                toe_segs.push_back({a, b});
+            }
+        }
+        struct Ray2L {
+            long double ox, oy, dx, dy;
+            long double dist_2d(double px, double py) const {
+                long double qx = static_cast<long double>(px) - ox;
+                long double qy = static_cast<long double>(py) - oy;
+                long double t = qx * dx + qy * dy;
+                if (t < 0.0L) return std::hypot(qx, qy);
+                return std::fabs(qx * (-dy) + qy * dx);
+            }
+        };
+        std::vector<Ray2L> end_rays;
+        if (!order.closed && !toe_segs.empty()) {
+            long double side_sgn = (order.side == 2) ? 1.0L : -1.0L; // Left=+1, Right=-1
+            {
+                const Seg3& s0 = toe_segs.front();
+                long double dx = static_cast<long double>(s0.b.x) - s0.a.x;
+                long double dy = static_cast<long double>(s0.b.y) - s0.a.y;
+                long double L = std::hypot(dx, dy);
+                if (L > 0.0L) {
+                    end_rays.push_back({s0.a.x, s0.a.y, side_sgn * (-dy / L), side_sgn * (dx / L)});
+                }
+            }
+            {
+                const Seg3& sm = toe_segs.back();
+                long double dx = static_cast<long double>(sm.b.x) - sm.a.x;
+                long double dy = static_cast<long double>(sm.b.y) - sm.a.y;
+                long double L = std::hypot(dx, dy);
+                if (L > 0.0L) {
+                    end_rays.push_back({sm.b.x, sm.b.y, side_sgn * (-dy / L), side_sgn * (dx / L)});
+                }
+            }
+        }
+
+        auto pt_on_toe = [&](const Vec3& q) -> bool {
+            for (const auto& ts : toe_segs) {
+                if (pt_seg_dist_2d_ld(q.x, q.y, ts.a, ts.b) <= 1e-5L) return true;
+            }
+            return false;
+        };
+        auto edge_on_end_ray = [&](const Vec3& a, const Vec3& m, const Vec3& b) -> bool {
+            for (const auto& ray : end_rays) {
+                if (ray.dist_2d(a.x, a.y) <= 1e-5L &&
+                    ray.dist_2d(m.x, m.y) <= 1e-5L &&
+                    ray.dist_2d(b.x, b.y) <= 1e-5L) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        for (const auto& e : border_segs) {
+            Vec3 m{0.5 * (e.a.x + e.b.x), 0.5 * (e.a.y + e.b.y), 0.5 * (e.a.z + e.b.z)};
+            if ((pt_on_toe(e.a) && pt_on_toe(m) && pt_on_toe(e.b)) || edge_on_end_ray(e.a, m, e.b)) {
+                continue;
+            }
+            reg_border_non_toe_edges++;
+            if (catch_bvh.nodes.empty()) {
+                reg_border_missing_catch++;
+            } else {
+                double da = catch_bvh.min_dist3d(e.a);
+                double dm = catch_bvh.min_dist3d(m);
+                double db = catch_bvh.min_dist3d(e.b);
+                double dmax = std::max(da, std::max(dm, db));
+                if (dmax > max_reg_border_to_catch_err) max_reg_border_to_catch_err = dmax;
+            }
+        }
+    }
+
     double area2d_rel_err = (terr_area2d > 0.0L)
         ? static_cast<double>(std::fabs(comp_area2d - terr_area2d) / terr_area2d)
         : 0.0;
@@ -1421,6 +1825,13 @@ static int run_slope_judge(const std::string& tin_path,
     std::printf("\"inverted_slope_tris\":%d,\"steep_slope_tris\":%d,",
                 inverted_slope_tris, steep_slope_tris);
     print_double_json("max_slope_ratio_vs_spec", static_cast<double>(max_slope_ratio_vs_spec), true);
+    std::printf("\"reg_comp_missing\":%d,", reg_comp_missing);
+    print_double_json("max_reg_comp_z_err", max_reg_comp_z_err, true);
+    std::printf("\"reg_border_edges\":%d,\"reg_border_non_toe_edges\":%d,\"catch_missing_reg_border\":%d,",
+                reg_border_edges, reg_border_non_toe_edges, catch_missing_reg_border);
+    print_double_json("max_catch_to_reg_border_err", max_catch_to_reg_border_err, true);
+    std::printf("\"reg_border_missing_catch\":%d,", reg_border_missing_catch);
+    print_double_json("max_reg_border_to_catch_err", max_reg_border_to_catch_err, true);
     std::printf("\"active_toe_samples\":%d,\"toe_missing_on_region\":%d,",
                 active_toe_samples, toe_missing_on_region);
     print_double_json("max_toe_region_err", max_toe_region_err, true);
@@ -1528,12 +1939,19 @@ static int run_selftest() {
         return 13;
     }
 
-    // 5. Verify untouched d == 0 polygon contributes 0 volume AND 0 cut/fill area
+    // 5. Verify untouched d == 0 and rounding-noise (1e-12 m) polygons contribute 0 cut/fill area
     std::vector<PolyPt> zero_sq = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
     long double zfv = 0, zcv = 0, zfa = 0, zca = 0;
     split_and_integrate_linear(zero_sq, zfv, zcv, zfa, zca);
     if (zfv != 0.0L || zcv != 0.0L || zfa != 0.0L || zca != 0.0L) {
         std::fprintf(stderr, "zero-diff area selftest failed: fa=%.9Lf ca=%.9Lf\n", zfa, zca);
+        return 14;
+    }
+    std::vector<PolyPt> noise_sq = {{0, 0, 1e-12L}, {1, 0, 1e-12L}, {1, 1, 1e-12L}, {0, 1, 1e-12L}};
+    long double nfv = 0, ncv = 0, nfa = 0, nca = 0;
+    split_and_integrate_linear(noise_sq, nfv, ncv, nfa, nca);
+    if (nfa != 0.0L || nca != 0.0L) {
+        std::fprintf(stderr, "rounding-noise area selftest failed: fa=%.9Lf ca=%.9Lf\n", nfa, nca);
         return 14;
     }
 
@@ -1595,6 +2013,24 @@ static int run_selftest() {
         if (!r_out.oracle_reaches_boundary) {
             std::fprintf(stderr, "ordered-surface boundary-exit selftest failed\n");
             return 18;
+        }
+    }
+
+    // 9. Verify SegBvh2D 3D point-to-segment distance
+    {
+        std::vector<Seg3> segs = {
+            {{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}},
+            {{4.0, 0.0, 0.0}, {4.0, 3.0, 0.0}},
+            {{10.0, 10.0, 5.0}, {12.0, 10.0, 5.0}}
+        };
+        SegBvh2D sbvh;
+        sbvh.build(segs);
+        double d1 = sbvh.min_dist3d({2.0, 0.0, 3.0});
+        double d2 = sbvh.min_dist3d({4.0, 1.5, 0.0});
+        double d3 = sbvh.min_dist3d({11.0, 13.0, 9.0}); // sqrt(3^2 + 4^2) = 5
+        if (std::fabs(d1 - 3.0) > 1e-12 || d2 > 1e-12 || std::fabs(d3 - 5.0) > 1e-12) {
+            std::fprintf(stderr, "SegBvh2D selftest failed: d1=%.9f d2=%.9f d3=%.9f\n", d1, d2, d3);
+            return 19;
         }
     }
 
