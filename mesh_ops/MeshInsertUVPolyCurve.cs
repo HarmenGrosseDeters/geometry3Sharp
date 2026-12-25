@@ -615,7 +615,8 @@ namespace g3
         /// <summary>
         /// Generally after calling Apply(), we have over-triangulated the mesh, because we have split
         /// the original edges multiple times, etc. This function will walk the edges and collapse 
-        /// the unnecessary edges/vertices along the inserted loops. 
+        /// the unnecessary edges/vertices along the inserted loops. A vertex stays where the border of the mesh, or the border
+        /// between two triangle groups, has a corner or crosses the loop: these borders keep their course (seen in x,y).
         /// </summary>
         public void Simplify()
         {
@@ -651,31 +652,70 @@ namespace g3
         }
 
 
+        // Would the border of the mesh, or a border between triangle groups, take another course (in x,y) if this vertex went to
+        // that point, along an edge? The two border edges at the vertex then run to the point instead.
+        bool bends_a_border(int vid, Vector2d to, double tolerance)
+        {
+            Vector2d v = Mesh.GetVertex(vid).xy, a = v, b = v;
+            int count = 0;
+            foreach (int eid in Mesh.VtxEdgesItr(vid)) {
+                Index2i et = Mesh.GetEdgeT(eid);
+                if (et.b != DMesh3.InvalidID && Mesh.GetTriangleGroup(et.a) == Mesh.GetTriangleGroup(et.b))
+                    continue;
+                Index2i ev = Mesh.GetEdgeV(eid);
+                Vector2d other = Mesh.GetVertex(ev.a == vid ? ev.b : ev.a).xy;
+                if (count == 0)
+                    a = other;
+                else
+                    b = other;
+                ++count;
+            }
+            if (count == 0)
+                return false;
+            return count != 2 || corner_distance(v, a, to, b) > tolerance || corner_distance(to, a, v, b) > tolerance;
+        }
+
+        // distance of p to the path from a over corner to b
+        static double corner_distance(Vector2d p, Vector2d a, Vector2d corner, Vector2d b)
+        {
+            return Math.Sqrt(Math.Min(Segment2d.FastDistanceSquared(ref a, ref corner, ref p), Segment2d.FastDistanceSquared(ref corner, ref b, ref p)));
+        }
+
+
         // Walk along edge loop and collapse to inserted curve vertices. 
         EdgeLoop simplify(EdgeLoop loop)
         {
-            HashSet<int> curve_verts = new HashSet<int>(CurveVertices);
+            HashSet<int> fixed_verts = new HashSet<int>(CurveVertices);
+            if (KeepVertices != null)
+                fixed_verts.UnionWith(KeepVertices);
+
+            // what the vertices on a straight border are off its line by rounding
+            AxisAlignedBox2d bounds = Curve.Bounds;
+            double tolerance = 1e-8 * bounds.MaxDim + 1e-14 * Math.Max(Math.Max(Math.Abs(bounds.Min.x), Math.Abs(bounds.Max.x)), Math.Max(Math.Abs(bounds.Min.y), Math.Abs(bounds.Max.y)));
 
             List<int> remaining_edges = new List<int>();
             for ( int li = 0; li < loop.EdgeCount; ++li) {
                 int eid = loop.Edges[li];
                 Index2i ev = Mesh.GetEdgeV(eid);
                 
-                // cannot collapse edge between two "original" polygon verts (ie created by face pokes)
-                if (curve_verts.Contains(ev.a) && curve_verts.Contains(ev.b)) {
+                // cannot collapse edge between two vertices that have to stay: "original" polygon verts (ie created by face
+                // pokes), vertices of another ring, or those that hold a border of the mesh or of a triangle group in place
+                bool stays_a = fixed_verts.Contains(ev.a) || bends_a_border(ev.a, Mesh.GetVertex(ev.b).xy, tolerance);
+                bool stays_b = fixed_verts.Contains(ev.b) || bends_a_border(ev.b, Mesh.GetVertex(ev.a).xy, tolerance);
+                if (stays_a && stays_b) {
                     remaining_edges.Add(eid);
                     continue;
                 }
 
-                // if we have an original vert, we need to keep it (and its position!)
+                // if one of them has to stay, we need to keep it (and its position!)
                 int keep = ev.a, discard = ev.b;
                 Vector3d set_to = Vector3d.Zero;
                 bool to_middle = false;
-                if (curve_verts.Contains(ev.b)) {
+                if (stays_b) {
                     keep = ev.b;
                     discard = ev.a;
                     set_to = Mesh.GetVertex(ev.b);
-                } else if ( curve_verts.Contains(ev.a) ) {
+                } else if (stays_a) {
                     set_to = Mesh.GetVertex(ev.a);
                 } else {
                     set_to = 0.5 * (Mesh.GetVertex(ev.a) + Mesh.GetVertex(ev.b));
@@ -700,13 +740,6 @@ namespace g3
                 int ec = Mesh.FindEdge(discard, c);
                 int ed = d == DMesh3.InvalidID ? DMesh3.InvalidID : Mesh.FindEdge(discard, d);
                 if (OnCutEdges.Contains(ec) || OnCutEdges.Contains(ed)) {
-                    remaining_edges.Add(eid);
-                    continue;
-                }
-
-                // another ring runs through these vertices: taking one away, or moving it, would bend that ring
-                if (KeepVertices != null && (KeepVertices.Contains(discard)
-                        || (KeepVertices.Contains(keep) && set_to != Mesh.GetVertex(keep)))) {
                     remaining_edges.Add(eid);
                     continue;
                 }
