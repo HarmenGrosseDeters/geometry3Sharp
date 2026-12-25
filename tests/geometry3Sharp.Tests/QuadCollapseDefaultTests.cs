@@ -6,7 +6,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// QuadRemesher.CollapseLength defaults to 0.6 (owner 2026-11-19; it was 0.4, docs/design/QUAD_REMESHING.md 4.5): the short edges of the
+    /// QuadRemesher.CollapseLength defaults to 0.6 (owner 2026-11-19; it was 0.4, docs/internal/design/QUAD_REMESHING.md 4.5): the short edges of the
     /// ragged boundary of an open mesh collapse, the closed shapes hardly change. (Much of that ragged boundary was the lattice line bug of #1179; the patch of OpenPatch_RaggedBoundaryCollapses_ComparedWithTheOldDefault no longer has one.)
     /// </summary>
     public class QuadCollapseDefaultTests

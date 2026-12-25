@@ -6,7 +6,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Is there a crease of the input at a point, asked without the input's connectivity (docs/design/VARIFOLD_CREASE_INPUT.md):
+    /// Is there a crease of the input at a point, asked without the input's connectivity (docs/internal/design/VARIFOLD_CREASE_INPUT.md):
     /// the input as an unoriented varifold, a measure on position x unoriented plane (Buet, Leonardi, Masnou, ARMA 2017 and
     /// Nonlinear Analysis 2022), so an unwelded, duplicated, flipped or T-junctioned soup is the same measure as its clean mesh.
     /// The measure: every triangle cut into congruent pieces no longer than Radius / 2, the edge-midpoint rule on each (exact

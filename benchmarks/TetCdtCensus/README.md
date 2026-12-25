@@ -1,6 +1,6 @@
 # TetCdtCensus
 
-Step 0 of the P4(c) design study ([docs/design/TET_CDT_DESIGN.md](../../docs/design/TET_CDT_DESIGN.md) section 9, pre-registration
+Step 0 of the P4(c) design study ([docs/internal/design/TET_CDT_DESIGN.md](../../docs/internal/design/TET_CDT_DESIGN.md) section 9, pre-registration
 [#2736](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2736)): per input mesh, what an exact constrained Delaunay tetrahedralization
 would have to deal with. Measurement only, no library change.
 

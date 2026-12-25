@@ -2,7 +2,7 @@
 
 Compares implementations of orient2d, incircle and orient3d with an exact reference: the doubles of a case
 are written as integers `m * 2^e` on a common exponent and the determinant is evaluated in `BigInteger`.
-Exceptions and NaN results count as wrong signs. Results and discussion: [EXACT_PREDICATES_INVENTORY_2026_10.md](../../docs/archive/audits/EXACT_PREDICATES_INVENTORY_2026_10.md).
+Exceptions and NaN results count as wrong signs. Results and discussion: [EXACT_PREDICATES_INVENTORY_2026_10.md](../../docs/internal/archive/audits/EXACT_PREDICATES_INVENTORY_2026_10.md).
 
 Scenarios (20 000 cases each, fixed seeds):
 - nearly degenerate: c = a + t (b - a) / four points on a circle / d = a + u (b - a) + v (c - a), every
@@ -68,7 +68,7 @@ The general-position row is the common case of the AABB tree queries: `Test()` 3
 The oblique-planes `Test()` is 5-30 % faster; the other special families are within the noise (about 5 %).
 
 Contact points rounded once (22 November 2026, same machine): `Find()` of a generic crossing selects its end points with exact signs and computes
-their coordinates with certified double-word arithmetic (exact fallback, docs/design/TRI3TRI3_DOUBLE_WORD.md). `Find()` on 20000 hit pairs,
+their coordinates with certified double-word arithmetic (exact fallback, docs/internal/design/TRI3TRI3_DOUBLE_WORD.md). `Find()` on 20000 hit pairs,
 `Stopwatch` per call (median / p90): random mesh-like 759 / 923 ns (master) against 952 / 1632 ns, axis-aligned lattice 894 / 1098 ns against 1034 / 11088 ns
 (4.8 % of the lattice points need the exact route, 3.2 us each; none of the random ones). Whole operations, 3 alternating rounds each, medians:
 `MeshMeshCutContactBenchmark` (`RefuseContact = false`, `Compute()`), 4332 / 18252 / 74892 triangles: master 15.3 / 21.1 / 62.1 ms, now 13.2 / 21.4 / 56.8 ms;

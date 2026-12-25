@@ -327,7 +327,7 @@ namespace LigniteDesktop
         public int LakeRecoveryYears { get; set; } = 80;
         public double LakeRainMmPerYear { get; set; } = 720.0;
         public double LakeEvapMmPerYear { get; set; } = 650.0;
-        /// <summary> additional constant inflow (m3 per year) beside the Rhine-type transfer, which is scaled to the lake volume (docs/design/MINE_PIT_LAKE.md) </summary>
+        /// <summary> additional constant inflow (m3 per year) beside the Rhine-type transfer, which is scaled to the lake volume (docs/internal/design/MINE_PIT_LAKE.md) </summary>
         public double RiverFeedM3PerYear { get; set; } = 0.0;
         /// <summary> permeability of the shore dump in m/s (ASSUMED: sand and gravel) </summary>
         public double DumpPermeabilityMps { get; set; } = 1e-5;
@@ -501,7 +501,7 @@ namespace LigniteDesktop
             double floorZ = pitElevs[0];
             rep.PitFloorZ = floorZ;
             int years = Math.Clamp(opts.LakeRecoveryYears, 1, 200);
-            // designed shore, dump of the shore wedge, transfer-fed filling and slope stability along the rising level (PitLake.cs, docs/design/MINE_PIT_LAKE.md)
+            // designed shore, dump of the shore wedge, transfer-fed filling and slope stability along the rising level (PitLake.cs, docs/internal/design/MINE_PIT_LAKE.md)
             var basin = new PitLakeBasin(pitElevs, cellArea, naturalRimZ, zTargetLake, new ShoreDesign());
             rep.PitRimZ = basin.RimZ;
             var lakeOpts = new PitLakeOptions {

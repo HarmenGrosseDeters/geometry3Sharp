@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using g3;
 
-// #1630, stage 3 of docs/design/COPLANAR_REGION_CLIPPING.md: the doubling series of two coplanar fans (the union of a capped cylinder and a copy shifted along x),
+// #1630, stage 3 of docs/internal/design/COPLANAR_REGION_CLIPPING.md: the doubling series of two coplanar fans (the union of a capped cylinder and a copy shifted along x),
 // with the old rule and with ExactMeshBoolean.RegionClipping, and a case with no coplanar cluster.
 //   dotnet run -c Release --project benchmarks/CoplanarRegionClipping -- [--old-all] [--rings 61,121,241,481,961] [--reps 3]
 // The old rule at ring 481 takes about 27 s and at 961 much more: it runs up to ring 241 unless --old-all.

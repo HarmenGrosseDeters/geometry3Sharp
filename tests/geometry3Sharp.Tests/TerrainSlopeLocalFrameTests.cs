@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// TerrainSlopeDesign.LocalFrame (docs/design/TERRAIN.md 5.8.1): the design computed on the inputs translated in XY
+    /// TerrainSlopeDesign.LocalFrame (docs/internal/design/TERRAIN.md 5.8.1): the design computed on the inputs translated in XY
     /// to a local origin, the outputs in that local frame with UsedOrigin.
     /// </summary>
     public class TerrainSlopeLocalFrameTests

@@ -10,7 +10,7 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Robustness sweep over the public operations, mostly upstream code (docs/QA.md 2.10, findings table in
+    /// Robustness sweep over the public operations, mostly upstream code (docs/internal/QA.md 2.10, findings table in
     /// docs/ROBUSTNESS_SWEEP.md). Each operation runs
     /// - under every Similarity of Similarity.All() plus two extreme power-of-two scales: the result, mapped back to the
     ///   input's units, must equal the result on the original bit for bit for power-of-two scales (absolute thresholds
@@ -306,8 +306,6 @@ namespace geometry3Sharp.Tests
         // ---- expected failures: "operation|case" -> finding id in docs/ROBUSTNESS_SWEEP.md ("hang R..": not run) ----
 
         public static readonly Dictionary<string, string> KnownFailures = new Dictionary<string, string> {
-            { "LaplacianMeshSmoother|rotated", "R21" },
-            { "LaplacianMeshSmoother|rotated, scale 1e-3, utm", "R21" },
             { "MeshBoolean|rotated", "R6" },
             { "MeshBoolean|rotated, scale 1e-3, utm", "hang R6" },
             { "MeshBoolean|scale 1e-3", "R6" },

@@ -11,7 +11,7 @@ namespace g3
     // What a caller of FastWindingNumber does with the value (a comparison, a stored float), three to four times faster and with the same outcome bit for bit (#2429). Near a triangle most of the
     // time of a query goes into one correctly rounded atan2 per exact term, about 1,000 of them. A term is the angle of the complex number (bottom, top) of MathUtil.TriSolidAngle: here these numbers
     // are multiplied, the full turns counted, and one atan2 per lane is taken at the end. The sum differs from FastWindingNumber's in the last digits, by less than a proven bound; where that could
-    // matter, FastWindingNumber decides. Bound and proof: docs/design/FAST_WINDING_DECISIONS.md
+    // matter, FastWindingNumber decides. Bound and proof: docs/internal/design/FAST_WINDING_DECISIONS.md
     public partial class DMeshAABBTree3
     {
         /// <summary> (tests) FastWindingFor and FastWindingFloat always take FastWindingNumber </summary>
@@ -104,7 +104,7 @@ namespace g3
         double decided_winding(ref Vector3d p, out double error)
         {
             error = double.PositiveInfinity;
-            if (WindingDecisionsOff || FastWindingForceScalar || FastWindingLeafKernel.Available == false || FWNApproxOrder != 2 || !(FWNBeta >= 0))
+            if (WindingDecisionsOff || TriangleFilterF != null || FastWindingForceScalar || FastWindingLeafKernel.Available == false || FWNApproxOrder != 2 || !(FWNBeta >= 0))
                 return 0;
             // (first: this timestamp is written last when another thread computes the expansions again, and the arrays below may be built only from finished ones)
             if (fast_winding_cache_timestamp != mesh.ShapeTimestamp || mesh_timestamp != mesh.ShapeTimestamp)
