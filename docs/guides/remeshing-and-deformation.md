@@ -334,6 +334,7 @@ Three settings carry what the segments alone do not say:
 
 | Case | What happens | What to do |
 |---|---|---|
+| A vest or jacket and a limb split into several bones | A short bone of the limb runs through the garment, which then follows the whole limb, also a hand in front of it | One bone per upper arm and thigh, or `AllowedBones` for the garment |
 | Limbs that touch (inner thighs) | A vertex on the line of contact can follow the other limb | Set `BoneGroups`; a few vertices on that line can still go to the wrong side. `AllowedBones` decides them |
 | Held or worn objects (sword, bag) | No bone runs through a sword, so its tip follows the body part it comes near | Keep the object a separate piece and allow it only the bone that holds it (`AllowedBones`) |
 | Loose plates (armour, thigh plates) | A plate beside another limb can follow that limb | The same: `AllowedBones` with the bone the plate is fixed to |

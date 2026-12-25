@@ -54,6 +54,7 @@ namespace g3
         /// One number per bone, or null for all 0. Group 0 (the trunk) can share a vertex with any bone; no vertex follows two other groups, however close
         /// they lie: what they would share goes to group 0 where that pulls too (the crotch), else to the stronger one (feet that touch). A
         /// separate piece of the mesh follows, besides group 0, only the groups whose bones run through its inside (a hand resting on a robe does not pull it); where only group 0 does, also the bones that start in it (a jacket follows the thighs, a vest the upper arms).
+        /// If the upper arm is split into several bones, one of them runs through the vest, which then follows the whole arm.
         /// </summary>
         public IReadOnlyList<int> BoneGroups;
 
@@ -335,7 +336,7 @@ namespace g3
             }
         }
 
-        /// <summary>The bones that the piece each vertex belongs to may follow: those of the groups that run through its inside; null for a vertex whose piece has none.</summary>
+        /// <summary>The bones that the piece each vertex belongs to may follow: those of the groups that run through its inside or, if no limb does, that start in it; null for a vertex whose piece has none.</summary>
         bool[][] BonesInside()
         {
             var result = new bool[Mesh.MaxVertexID][];
@@ -362,7 +363,7 @@ namespace g3
                 var tree = new DMeshAABBTree3(new DSubmesh3(Mesh, piece.Value).SubMesh, true);
                 var found = new bool[groupCount]; var reached = new bool[Bones.Count];
                 for (int b = 0; b < Bones.Count; b++) found[group[b]] = found[group[b]] || RunsThrough(Bones[b], tree, out reached[b]);
-                if (!found.Any(x => x)) continue;
+                if (!found.Any(x => x) && !reached.Any(x => x)) continue;
                 // a jacket or high trousers: only the trunk runs through them, but they also follow the bones that start in them (the upper arm, not the hand)
                 bool trunkOnly = !found.Skip(1).Any(x => x);
                 inside[piece.Key] = group.Select((g, b) => g == 0 || found[g] || (trunkOnly && reached[b])).ToArray();
