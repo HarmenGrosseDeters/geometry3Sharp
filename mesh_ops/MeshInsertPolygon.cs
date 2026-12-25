@@ -37,19 +37,21 @@ namespace g3
             if (SimplifyInsertion)
                 OuterInsert.Simplify();
 
+            double tolerance = 1e-5 * Polygon.Bounds.MaxDim;
             HoleInserts = new List<MeshInsertUVPolyCurve>(Polygon.Holes.Count);
             for (int hi = 0; hi < Polygon.Holes.Count; ++hi) {
                 MeshInsertUVPolyCurve insert = new MeshInsertUVPolyCurve(Mesh, Polygon.Holes[hi]);
                 Util.gDevAssert(insert.Validate() == ValidationStatus.Ok);
                 insert.Apply();
-                if (SimplifyInsertion)
+                if (SimplifyInsertion) {
+                    insert.KeepVertices = ring_vertices(tolerance);
                     insert.Simplify();
+                }
                 HoleInserts.Add(insert);
             }
 
 
             // a later ring can split edges of an earlier one (where rings touch or share a side): take up the new pieces
-            double tolerance = 1e-5 * Polygon.Bounds.MaxDim;
             OuterInsert.Loops[0] = follow_splits(OuterInsert.Loops[0], tolerance);
             foreach (MeshInsertUVPolyCurve hole in HoleInserts) {
                 if (hole.Loops.Count > 0)
@@ -93,6 +95,18 @@ namespace g3
             InteriorTriangles.FloodFill(seed_tri, null, (eid) => { return InsertedPolygonEdges.Contains(eid) == false; });
 
             return new RingCheck(Polygon, tolerance).Holds(Mesh, InteriorTriangles);
+        }
+
+
+        // the vertices on the rings inserted so far, also where a later ring split their edges
+        HashSet<int> ring_vertices(double tolerance)
+        {
+            var vertices = new HashSet<int>(follow_splits(OuterInsert.Loops[0], tolerance).Vertices);
+            foreach (MeshInsertUVPolyCurve hole in HoleInserts) {
+                if (hole.Loops.Count > 0)
+                    vertices.UnionWith(follow_splits(hole.Loops[0], tolerance).Vertices);
+            }
+            return vertices;
         }
 
 
@@ -214,6 +228,11 @@ namespace g3
                 foreach (int tid in mesh.TriangleIndices()) {
                     Index3i t = mesh.GetTriangle(tid);
                     Vector2d a = mesh.GetVertex(t.a).xy, b = mesh.GetVertex(t.b).xy, c = mesh.GetVertex(t.c).xy;
+                    // outside the rings' box, a triangle that is not selected is right
+                    if (selected.IsSelected(tid) == false && (Math.Min(a.x, Math.Min(b.x, c.x)) > box.Max.x
+                            || Math.Max(a.x, Math.Max(b.x, c.x)) < box.Min.x || Math.Min(a.y, Math.Min(b.y, c.y)) > box.Max.y
+                            || Math.Max(a.y, Math.Max(b.y, c.y)) < box.Min.y))
+                        continue;
                     double longest = Math.Max(a.Distance(b), Math.Max(b.Distance(c), c.Distance(a)));
                     // a triangle no higher than the tolerance has no inside to cross or to be on the wrong side with
                     if (Math.Abs((b - a).Cross(c - a)) <= 2 * tolerance * longest)

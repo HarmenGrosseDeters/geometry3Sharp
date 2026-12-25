@@ -257,7 +257,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
-| `MeshInsertPolygon.Insert()` | Could return true with a wrong inside, eg the whole mesh where a hole touched the outer ring | Right where a hole touches the outer ring; returns false where a ring still crosses a triangle or a triangle is on the wrong side, judged to 1e-5 of the polygon size |
+| `MeshInsertPolygon.Insert()` | Could return true with a wrong inside, eg the whole mesh where a hole touched the outer ring | Right in far more of these cases, also because simplifying one ring leaves the vertices of the others in place; returns false where a ring still crosses a triangle or a triangle is on the wrong side, judged to 1e-5 of the polygon size |
 | `DistSegment3Triangle3` with a segment of length 0 | The distance could be wrong (too large) | It is the point-triangle distance |
 | `DistLine2Segment2` with a segment of length 0, or nearly parallel (below about `1e-4` rad) | Distance `0` for a point off the line; near-parallel pairs counted as parallel | Point-line distance; the same near-parallel solver as `DistLine2Line2` |
 | `DistPoint3Circle3`, circle with a normal that is not exactly unit (`float` frame) | The closest point lay off the circle's plane by about `1e-7`, and far off for points near the axis | The closest point is on the circle; other results change in the last bits (axis-aligned normals: identical) |

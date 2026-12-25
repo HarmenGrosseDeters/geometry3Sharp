@@ -572,6 +572,9 @@ namespace g3
         /// the original edges multiple times, etc. This function will walk the edges and collapse 
         /// the unnecessary edges/vertices along the inserted loops. 
         /// </summary>
+        // vertices of other inserted curves, which Simplify() leaves where they are
+        internal HashSet<int> KeepVertices;
+
         public void Simplify()
         {
             for ( int k = 0; k < Loops.Count; ++k) {
@@ -626,6 +629,13 @@ namespace g3
                 int ec = Mesh.FindEdge(discard, c);
                 int ed = Mesh.FindEdge(discard, d);
                 if (OnCutEdges.Contains(ec) || OnCutEdges.Contains(ed)) {
+                    remaining_edges.Add(eid);
+                    continue;
+                }
+
+                // another ring runs through these vertices: taking one away, or moving it, would bend that ring
+                if (KeepVertices != null && (KeepVertices.Contains(discard)
+                        || (KeepVertices.Contains(keep) && set_to != Mesh.GetVertex(keep)))) {
                     remaining_edges.Add(eid);
                     continue;
                 }

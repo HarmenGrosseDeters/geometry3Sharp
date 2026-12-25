@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using g3;
 using Xunit;
@@ -54,6 +54,46 @@ namespace geometry3Sharp.Tests
         }
 
         // a hole in the middle of a turned square: rounded segment ends must not turn the inside-outside test around
+        // A hole with a corner on a corner of the outline: simplifying the hole's loop took away, or moved, vertices
+        // of the outline. On this coarse grid the flood then leaked out.
+        [Theory]
+        [InlineData(0.5, new double[] { 2, 0, -3.4, -0.7, 0.4, -3.5 }, new double[] { 2, 0, 0.8, 0, 0.6, -0.2 })]
+        [InlineData(0.25, new double[] { 3, 0, -2, -0.4, -1.5, -2.6 }, new double[] { 3, 0, 1.1, 0, 0.9, -0.2 })]
+        public void HoleAtACornerOfTheOutline_KeepsTheOutline(double jitter, double[] outer, double[] hole)
+        {
+            var generator = new GriddedRectGenerator { Width = 10, Height = 10, EdgeVertices = 3, IndicesMap = new Index2i(1, 2) };
+            DMesh3 mesh = generator.Generate().MakeDMesh();
+            foreach (int vid in mesh.VertexIndices().ToArray()) {
+                if (mesh.IsBoundaryVertex(vid) == false) {
+                    Vector3d p = mesh.GetVertex(vid);
+                    mesh.SetVertex(vid, new Vector3d(p.x + jitter * Math.Sin(7 * vid), p.y + jitter * Math.Cos(11 * vid), 0));
+                }
+            }
+            Polygon2d Ring(double[] xy) => new Polygon2d(Enumerable.Range(0, xy.Length / 2).Select(i => new Vector2d(xy[2 * i], xy[2 * i + 1])));
+            var polygon = new GeneralPolygon2d(Ring(outer));
+            polygon.AddHole(Ring(hole), false, false);
+            var insert = new MeshInsertPolygon { Mesh = mesh, Polygon = polygon };
+
+            Assert.True(insert.Insert());
+
+            var selected = insert.InteriorTriangles.Select(tid => {
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                return new Polygon2d(new[] { a.xy, b.xy, c.xy });
+            }).ToList();
+            var random = new Random(1);
+            Polygon2d outline = Ring(outer), cut = Ring(hole);
+            AxisAlignedBox2d box = outline.Bounds;
+            int wrong = 0;
+            for (int i = 0; i < 5000; ++i) {
+                var p = new Vector2d(box.Min.x + random.NextDouble() * box.Width, box.Min.y + random.NextDouble() * box.Height);
+                bool want = outline.Contains(p) && cut.Contains(p) == false;
+                if (selected.Any(t => t.Contains(p)) != want)
+                    ++wrong;
+            }
+            Assert.Equal(0, wrong);
+        }
+
         [Fact]
         public void TurnedSquareHoleOnTheCentre_IsRight()
         {
@@ -64,12 +104,15 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // holes that run over each other: a result that is not the outer ring without the holes is not reported as success
         [Fact]
-        public void WrongResult_ReturnsFalse()
+        public void HolesThatRunOverEachOther_AreBothCutOut()
         {
-            Assert.False(Insert(Rectangle(20, 2), Square, Ring(-3, -3, 1, -3, 1, 1, -3, 1), Ring(0, 0, 3, 0, 3, 3, 0, 3)).ok);
-            Assert.False(Insert(Rectangle(20, 2), Square, Ring(-3, -3, 0, -3, 0, 0, -3, 0), Ring(0, -2, 3, -2, 3, 2, 0, 2)).ok);
+            var first = Insert(Rectangle(20, 2), Square, Ring(-3, -3, 1, -3, 1, 1, -3, 1), Ring(0, 0, 3, 0, 3, 3, 0, 3));
+            Assert.True(first.ok);
+            Assert.Equal(76, first.area, 9);
+            var second = Insert(Rectangle(20, 2), Square, Ring(-3, -3, 0, -3, 0, 0, -3, 0), Ring(0, -2, 3, -2, 3, 2, 0, 2));
+            Assert.True(second.ok);
+            Assert.Equal(79, second.area, 9);
         }
 
         // coordinates as given, moved to the middle of a rectangle around the outer ring, a tenth of its diagonal larger
@@ -92,13 +135,26 @@ namespace geometry3Sharp.Tests
             Assert.False(InsertCentred(new[] { new double[] { 0, 0, 10, 0, 10, 10, 0, 10, 0, 0, 10, 0, 10, 10, 0, 10 } }).ok);
         }
 
-        // holes that share a piece of an edge: an edge of one hole runs through a triangle, every centre is on the right side
+        // holes that share a piece of an edge: simplifying the second hole bent the first
         [Fact]
-        public void RingThatTheMeshIsNotCutAlong_ReturnsFalse()
+        public void HolesThatShareAPieceOfAnEdge_AreBothKept()
         {
-            Assert.False(InsertCentred(new[] { TenBox,
+            var result = InsertCentred(new[] { TenBox,
                 new[] { 1.6023277771204372, 1.0811439392069093, 2.78656883295, 1.0811439392069093, 2.78656883295, 3.0890852918797567, 1.6023277771204372, 3.0890852918797567 },
-                new[] { 2.78656883295, 2.085114615543333, 3.970809888779563, 2.085114615543333, 3.970809888779563, 4.093055968216181, 2.78656883295, 4.093055968216181 } }).ok);
+                new[] { 2.78656883295, 2.085114615543333, 3.970809888779563, 2.085114615543333, 3.970809888779563, 4.093055968216181, 2.78656883295, 4.093055968216181 } });
+            Assert.True(result.ok);
+            Assert.Equal(100 - 2 * (2.78656883295 - 1.6023277771204372) * (3.0890852918797567 - 1.0811439392069093), result.area, 8);
+        }
+
+        // every triangle center is on its side here, but a ring still runs through a triangle
+        [Theory]
+        [InlineData(new double[] { -2, 0, -4, -1, 3, -4 }, new double[] { -2, 0, 0, -1, 1, -3 })]
+        [InlineData(new double[] { 1, 3, 3, 0, -4, 3 }, new double[] { 1, 3, 2, -4, 3, 1 })]
+        public void RingThroughATriangle_ReturnsFalse(double[] outer, double[] hole)
+        {
+            Vector2d[] Corners(double[] xy) => Enumerable.Range(0, xy.Length / 2).Select(i => new Vector2d(xy[2 * i], xy[2 * i + 1])).ToArray();
+            var generator = new GriddedRectGenerator { Width = 10, Height = 10, EdgeVertices = 3, IndicesMap = new Index2i(1, 2) };
+            Assert.False(Insert(generator.Generate().MakeDMesh(), Corners(outer), Corners(hole)).ok);
         }
 
         // right results with slivers along a ring, whose centres round to the other side
