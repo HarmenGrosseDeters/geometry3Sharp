@@ -414,3 +414,15 @@ Implemented from the published algorithm (no third-party code read or referenced
 | Part | Source |
 |---|---|
 | Canonical vertex-index diagonal rule subdividing triangular prisms into 3 conforming tetrahedra (`(min_bot, max_top)` per vertical quad face), preserving exact shared interfaces and pinch-outs | J. Dompierre, P. Labbé, M.-G. Vallet, R. Camarero, *How to Subdivide Pyramids, Prisms, and Hexahedra into Tetrahedra*, Proc. 8th International Meshing Roundtable, 1999, pp. 195–204 |
+
+---
+
+## Terrain contours and height profiles (`TerrainContours`, `TerrainProfile`)
+
+Own implementation from standard triangle linear-interpolation rules and existing exact predicates (`ExactPredicates.Orient2d`, `TriangleQuadtree2d`). No GPL contouring code read or ported.
+
+| Part | Source |
+|---|---|
+| Unsmoothed per-triangle linear contour extraction on TINs (prior art reference) | Esri ArcGIS Pro documentation, *How Surface Contour works* (<https://doc.esri.com/en/arcgis-pro/3.7/tool-reference/3d-analyst/how-surface-contour-works.html>) |
+| Exact `z >= level` half-edge orientation, 1D knife-edge cancellation, saddle simple-cycle split, and exact rational `Orient2d` segment-triangle profile clipping | Own construction using existing `ExactPredicates.Orient2d` (Shewchuk 1997) and `TriangleQuadtree2d` |
+| External real-data verification tiles (not committed; fetched to temp storage for testing only) | Copernicus DEM GLO-30 (ESA / DLR / Airbus, AWS Open Data Registry), Copernicus DEM Open Data Licence (<https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf>) |

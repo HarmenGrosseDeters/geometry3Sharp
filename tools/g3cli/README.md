@@ -10,7 +10,7 @@ Detailed flags, input schemas, additive JSON fields, and worked examples are org
 
 - **[Mesh Commands](docs/mesh-commands.md)** — `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `convex_decomp`, `remesh`, `remesh_quality`, `smooth`, `deform`, `simplify`, `offset`, `mitered_offset`, `wrap`, `passage_wrap`, `sweep`, `plane_cut`, `partition`, `tolerance_boolean`, `quad`, `tetmesh`, `uv`, `convert`
 - **[Analysis & Query Commands](docs/analysis-commands.md)** — `measure`, `qa`, `fidelity`, `quality`, `curvature`, `deviation`, `thickness`, `fit`, `hull3d`, `icp`, `geodesic`, `query3d`
-- **[2D, Terrain & Lattice Commands](docs/2d-and-terrain.md)** — `mesh2d`, `query2d`, `polygon2d`, `polygon_solids`, `hull2d`, `svg_export`, `point_cloud`, `dgm`, `dgm_tin`, `terrain_basins`, `slope`, `cell_volumes`, `tpms`
+- **[2D, Terrain & Lattice Commands](docs/2d-and-terrain.md)** — `mesh2d`, `query2d`, `polygon2d`, `polygon_solids`, `hull2d`, `svg_export`, `point_cloud`, `dgm`, `dgm_tin`, `terrain_basins`, `contours`, `profile`, `slope`, `cell_volumes`, `tpms`
 - **[MCP Server Reference](docs/mcp-reference.md)** — `g3cli mcp` stdio setup, Claude Code & JSON config, tool schemas, raw JSON-RPC examples
 
 | Command | Summary | Library classes | Reference |
@@ -57,6 +57,7 @@ Detailed flags, input schemas, additive JSON fields, and worked examples are org
 | `hull2d` | 2D convex hull of points or mesh XY vertices (`double` or `int64`) | `ConvexHull2` | [2D & Terrain](docs/2d-and-terrain.md#polygon2d-polygon_solids--hull2d) |
 | `dgm` / `dgm_tin` | Read XYZ/ESRI/GeoTIFF height grids, write XYZ/ESRI, build error-certified TINs with breaklines | `HeightGridReader`/`Writer`, `GeoTiffReader`, `TerrainGridTin` | [2D & Terrain](docs/2d-and-terrain.md#height-grids-dgm-dgm_tin) |
 | `terrain_basins` | Depression merge tree, spill levels, depths, and lake volumes of a terrain mesh | `TerrainBasins` | [2D & Terrain](docs/2d-and-terrain.md#terrain_basins) |
+| `contours` / `profile` | Unsmoothed terrain TIN contour lines and exact polyline height profiles (GeoJSON) | `TerrainContours`, `TerrainProfile` | [2D & Terrain](docs/2d-and-terrain.md#contours--profile) |
 | `mitered_offset` | Exact mitered offset or double-sided sheet thickening (`outward`/`inward`/`double_sided`) | `MeshMiteredOffset` | [Mesh](docs/mesh-commands.md#mitered_offset) |
 | `slope` | Certified cut/fill slope design from GeoJSON toes to a terrain TIN | `TerrainSlopeDesign`, `SlopeToe`, `SlopeSpec` | [2D & Terrain](docs/2d-and-terrain.md#slope-design-input-slope) |
 | `cell_volumes` | Cut/fill volumes per regular XY lattice cell (and elevation band, `--bands`) between two terrains | `TerrainCellVolumes` | [2D & Terrain](docs/2d-and-terrain.md#cell_volumes--tpms) |
