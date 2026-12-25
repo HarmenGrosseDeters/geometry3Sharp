@@ -430,9 +430,24 @@ namespace g3
         /// interiorWeight is soft constraint added to all vertices.
         /// nIncludeExteriorRings expands the region by that many one-rings first; if bPreserveExteriorRings, the
         /// added vertices are snapped back to their original positions after the solve.
-        /// The mesh is modified in place (only the region's vertex positions).
+        /// The mesh is modified in place (only the region's vertex positions). If the solve fails the mesh stays as it was, without
+        /// a message: use <see cref="TryRegionSmooth"/> to see that.
         /// </summary>
         public static void RegionSmooth(DMesh3 mesh, IEnumerable<int> triangles, 
+            int nConstrainLoops, 
+            int nIncludeExteriorRings,
+            bool bPreserveExteriorRings,
+            double borderWeight = 10.0, double interiorWeight = 0.0)
+        {
+            TryRegionSmooth(mesh, triangles, nConstrainLoops, nIncludeExteriorRings, bPreserveExteriorRings, borderWeight, interiorWeight);
+        }
+
+
+        /// <summary>
+        /// <see cref="RegionSmooth"/> that returns whether the solve succeeded. false: the mesh is as it was. That happens if
+        /// a position or weight is not finite, or if the system is too close to singular (<see cref="SolveAndUpdateMesh"/>).
+        /// </summary>
+        public static bool TryRegionSmooth(DMesh3 mesh, IEnumerable<int> triangles, 
             int nConstrainLoops, 
             int nIncludeExteriorRings,
             bool bPreserveExteriorRings,
@@ -514,8 +529,10 @@ namespace g3
                 }
             }
 
-            smoother.SolveAndUpdateMesh();
+            if (smoother.SolveAndUpdateMesh() == false)
+                return false;
             region.BackPropropagateVertices(true);
+            return true;
         }
 
 
