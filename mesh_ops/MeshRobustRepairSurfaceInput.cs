@@ -97,6 +97,7 @@ namespace gs
             filledShare = filled_space_share(given, Mesh, grid_cell());
             if (!(filledShare > FilledSpaceLimit))
                 return false;
+            resultTree = null;          // (the wrap needs the memory)
             MeshRobustRepair wrap = wrap_as_given(given);
             if (wrap == null)
                 return false;
@@ -138,11 +139,11 @@ namespace gs
         internal const double MaxSolidLostByWrap = 0.01, MaxSpaceFilledByWrap = 0.01;
 
         // cell: of the grid that made the result, 0 for any other
-        double filled_space_share(DMesh3 given, DMesh3 result, double cell = 0)
+        double filled_space_share(DMesh3 given, DMesh3 result, double cell = 0, DMeshAABBTree3 givenTree = null)
         {
             // (a clock of its own: the phase timer also holds the steps since the last phase)
             var own = System.Diagnostics.Stopwatch.StartNew();
-            double share = MeshRobustRepairFilledOpenings.Share(given, result, CancelF, cell);
+            double share = MeshRobustRepairFilledOpenings.Share(given, result, CancelF, cell, givenTree, kept_tree(result));
             add_phase("filled_space", own.ElapsedMilliseconds);
             // (else the next phase counts this time again)
             phase_timer.Restart();
