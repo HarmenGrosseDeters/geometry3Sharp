@@ -633,4 +633,5 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `OBJWriter` and `StandardMeshWriter` via `MeshIOUtil.CheckFinite` (#3926): check separate `WriteMesh.UVs` layers for non-finite coordinates when writing OBJ, refusing with `IOCode.WriterError` before writing.
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
-
+- `ClothSimulationFilter` (fork-only; #3930): with a `TimeStep` below about 0.047 the cloth stopped above the points and `Compute()` gave `true` with no ground; it now falls down, and a cloth that reaches no point gives `false` with an `Error`. The same bits from 0.05 on.
+- `IntrinsicCommonSubdivision.ToMesh` (fork-only; #3930): faces that `DMesh3` refused as non-manifold (flat two-sided triangles) are no longer lost; they get copies of their vertices, with ids after those of `Points`.
