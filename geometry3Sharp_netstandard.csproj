@@ -127,6 +127,8 @@
     <InternalsVisibleTo Include="MeshMiteredOffsetProvenance" />
     <!-- ExactPlaneCut Milestone-0 probe and A/B benchmark (#3084) -->
     <InternalsVisibleTo Include="ConvexDecompositionBenchmark" />
+    <!-- G6 no-wrap tetrahedralization research prototype (branch-only, outside default paths) -->
+    <InternalsVisibleTo Include="TetNoWrapPrototype" />
   </ItemGroup>
 
   <!-- banned APIs and analyzers in the exact-arithmetic code (BannedSymbols.txt, G3E0001-3; scoped by .editorconfig;
