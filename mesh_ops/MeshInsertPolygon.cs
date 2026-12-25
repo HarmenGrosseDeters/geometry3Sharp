@@ -385,7 +385,7 @@ namespace g3
         }
 
 
-        struct Segment2dEnds
+        internal struct Segment2dEnds
         {
             public Vector2d A, B;
         }
@@ -393,7 +393,7 @@ namespace g3
 
         // Does the segment come to the triangle: no line along the segment or along a side has them apart. A small margin
         // takes along what the segment only comes close to.
-        static bool reaches(Vector2d a, Vector2d b, Vector2d c, Segment2dEnds segment)
+        internal static bool reaches(Vector2d a, Vector2d b, Vector2d c, Segment2dEnds segment)
         {
             Vector2d s0 = segment.A, s1 = segment.B, d = s1 - s0;
             double length = d.Length;
@@ -627,7 +627,7 @@ namespace g3
         }
 
 
-        static int containing(TriangleBinsGrid2d bins, Vector2d[,] uv, int count, Vector2d p)
+        internal static int containing(TriangleBinsGrid2d bins, Vector2d[,] uv, int count, Vector2d p)
         {
             Func<int, Vector2d, bool> holds = (i, q) => outside_by(uv, i, q) <= 0;
             int found = bins.FindContainingTriangle(p, holds);
