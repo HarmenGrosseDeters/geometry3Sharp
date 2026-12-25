@@ -858,6 +858,52 @@ struct TriBvh {
         }
         return best;
     }
+
+    // true if a triangle lies on the open ray o + t * d (t > 0, d of length 1); two-sided, a ray in the plane of a triangle does not hit it
+    bool ray_hits(const Vec3& o, const Vec3& d) const {
+        if (nodes.empty()) return false;
+        const double od[3] = {o.x, o.y, o.z}, dd[3] = {d.x, d.y, d.z};
+        std::vector<int> stack;
+        stack.reserve(64);
+        stack.push_back(0);
+        while (!stack.empty()) {
+            const Node& nd = nodes[stack.back()];
+            stack.pop_back();
+            double t0 = 0.0, t1 = std::numeric_limits<double>::infinity();
+            bool miss = false;
+            for (int k = 0; k < 3 && !miss; ++k) {
+                if (dd[k] == 0.0) {
+                    miss = od[k] < nd.box.lo[k] || od[k] > nd.box.hi[k];
+                    continue;
+                }
+                double a = (nd.box.lo[k] - od[k]) / dd[k], b = (nd.box.hi[k] - od[k]) / dd[k];
+                if (a > b) std::swap(a, b);
+                double slack = 1e-12 * (std::fabs(a) + std::fabs(b));   // (the box test may only err towards "hit")
+                t0 = std::max(t0, a - slack);
+                t1 = std::min(t1, b + slack);
+                miss = t0 > t1;
+            }
+            if (miss) continue;
+            if (nd.count == 0) {
+                stack.push_back(nd.left);
+                stack.push_back(nd.right);
+                continue;
+            }
+            for (int i = nd.start; i < nd.start + nd.count; ++i) {
+                const Tri& t = mesh->F[tids[i]];
+                Vec3 e1 = mesh->V[t.b] - mesh->V[t.a], e2 = mesh->V[t.c] - mesh->V[t.a], h = cross(d, e2);
+                double det = dot(e1, h);
+                if (det == 0.0) continue;
+                Vec3 s = o - mesh->V[t.a];
+                double u = dot(s, h) / det;
+                if (!(u >= 0.0 && u <= 1.0)) continue;
+                Vec3 q = cross(s, e1);
+                double v = dot(d, q) / det;
+                if (v >= 0.0 && u + v <= 1.0 && dot(e2, q) / det > 0.0) return true;
+            }
+        }
+        return false;
+    }
 };
 
 // ============================================================================
@@ -1350,7 +1396,76 @@ struct ShapeReport {
     double area_ratio = 0.0;
     double vol_ratio = 0.0;
     bool has_vol_ratio = false;
+    // the input's surface that is seen from outside (see visible_surface), as shares of the samples
+    int vis_samples = 0;
+    double vis_share = 0.0;         // of all samples: seen from at least one side
+    double vis_two_sided = 0.0;     // of the seen ones: seen from both sides, eg an open sheet or the inside of a bowl; such surface bounds no solid
+    double vis_lost_one = 0.0;      // of the seen ones: one-sided and farther than 1 % of the diagonal from the output
+    double vis_lost_two = 0.0;      // the same for the two-sided ones
+    double vis_lost_one_fine = 0.0; // one-sided and farther than 0.2 % of the diagonal
 };
+
+// Which part of the input's surface is seen from outside, and which part of that is missing in the output. No winding number and no orientation is used, so files with
+// turned or doubled faces are judged like others; walls inside a union of bodies are not seen and may go. 4000 area-weighted samples, 64 directions.
+static void visible_surface(const Mesh& In, const MeshReport& ri, const TriBvh& bvh_in, const TriBvh& bvh_out, ShapeReport& sr) {
+    std::vector<double> cdf;
+    double acc = 0.0;
+    for (size_t tid = 0; tid < In.F.size(); ++tid) {
+        acc += std::max(0.0, ri.tri_areas[tid]);
+        cdf.push_back(acc);
+    }
+    if (!(acc > 0.0)) return;
+    std::vector<Vec3> dirs;
+    for (int i = 0; i < 64; ++i) {
+        double z = 1.0 - 2.0 * (i + 0.5) / 64.0, r = std::sqrt(1.0 - z * z), f = 2.39996322972865332 * i;
+        dirs.push_back({r * std::cos(f), r * std::sin(f), z});
+    }
+    SplitMix64 rng(0x5649534942454c45ULL);
+    const int N = 4000;
+    const double eps = 1e-6 * ri.diag;
+    int seen = 0, two = 0, lost1 = 0, lost2 = 0, fine1 = 0;
+    for (int i = 0; i < N; ++i) {
+        double u = rng.next_unit() * acc;
+        size_t tid = static_cast<size_t>(std::upper_bound(cdf.begin(), cdf.end(), u) - cdf.begin());
+        if (tid >= In.F.size()) tid = In.F.size() - 1;
+        const Tri& t = In.F[tid];
+        const Vec3 &a = In.V[t.a], &b = In.V[t.b], &c = In.V[t.c];
+        double r1 = std::sqrt(rng.next_unit()), r2 = rng.next_unit();
+        Vec3 p = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2);
+        Vec3 n = cross(b - a, c - a);
+        double nl = norm(n);
+        if (!(nl > 0.0)) continue;
+        n = n * (1.0 / nl);
+        bool side[2] = {false, false};
+        for (int k = 0; k < 2; ++k) {
+            double sign = k == 0 ? 1.0 : -1.0;
+            for (const Vec3& d : dirs) {
+                if (sign * dot(d, n) <= 0.0) continue;
+                if (!bvh_in.ray_hits(p + n * (sign * eps), d)) {
+                    side[k] = true;
+                    break;
+                }
+            }
+        }
+        if (!side[0] && !side[1]) continue;
+        seen++;
+        double dist = std::sqrt(bvh_out.nearest_dist2(p));
+        if (side[0] && side[1]) {
+            two++;
+            if (dist > 0.01 * ri.diag) lost2++;
+        } else {
+            if (dist > 0.01 * ri.diag) lost1++;
+            if (dist > 0.002 * ri.diag) fine1++;
+        }
+    }
+    sr.vis_samples = seen;
+    sr.vis_share = seen / static_cast<double>(N);
+    if (seen == 0) return;
+    sr.vis_two_sided = two / static_cast<double>(seen);
+    sr.vis_lost_one = lost1 / static_cast<double>(seen);
+    sr.vis_lost_two = lost2 / static_cast<double>(seen);
+    sr.vis_lost_one_fine = fine1 / static_cast<double>(seen);
+}
 
 static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mesh& Out, const MeshReport& ro) {
     ShapeReport sr;
@@ -1363,6 +1478,7 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
     bvh_in.build(In);
     bvh_out.build(Out);
 
+    visible_surface(In, ri, bvh_in, bvh_out, sr);
     sr.hd_in_to_out = directed_hausdorff_bvh(In, bvh_out);
     HoleLocalHausdorff hl = directed_hausdorff_out_to_in_hole_local(Out, bvh_in, ri.bdr_comp_boxes, ri.diag);
     sr.hd_out_to_in = hl.hd_global;
@@ -1769,6 +1885,12 @@ int main(int argc, char** argv) {
     print_double_json("lost_comp_area_frac", sr.lost_comp_area_frac, true);
     std::printf("\"invented_comp_count\":%d,", sr.invented_comp_count);
     print_double_json("invented_comp_area_frac", sr.invented_comp_area_frac, true);
+    std::printf("\"vis_samples\":%d,", sr.vis_samples);
+    print_double_json("vis_share", sr.vis_share, true);
+    print_double_json("vis_two_sided", sr.vis_two_sided, true);
+    print_double_json("vis_lost_one", sr.vis_lost_one, true);
+    print_double_json("vis_lost_two", sr.vis_lost_two, true);
+    print_double_json("vis_lost_one_fine", sr.vis_lost_one_fine, true);
     print_double_json("area_ratio", sr.area_ratio, true);
     std::printf("\"has_vol_ratio\":%s,", sr.has_vol_ratio ? "true" : "false");
     print_double_json("vol_ratio", sr.vol_ratio, false);

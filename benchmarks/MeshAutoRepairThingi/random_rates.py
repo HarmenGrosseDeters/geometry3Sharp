@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Rates of MeshRobustRepair and MeshAutoRepair on a random slice of all files (release check, #3423).
+
+run_autorepair.py measures MeshAutoRepair on broken Thingi10K models of up to 30,000 faces, stratified by defect. This script takes a slice of the random orders that
+PrintPrep uses (demos/PrintPrep/data: every Thingi10K file equally likely; web models of Objaverse, CC BY and CC0), so its shares are rates. Every file goes through
+MeshRobustRepair ("robust") and the three settings of MeshAutoRepair, and the independent judge (judge_autorepair.cpp, no library code) looks at each result.
+
+  random_rates.py plan  cases.jsonl --source web --first 1600 --count 300 [--shard 0 --shards 8 | --ids a,b]
+  random_rates.py run   cases.jsonl rows.jsonl --data DIR       (DIR outside the repository; each file is fetched, used and deleted)
+  random_rates.py summary rows*.jsonl
+
+A row holds ids, counts, shares, times and verdicts: no geometry, no path.
+"""
+import argparse
+import csv
+import json
+import os
+import sys
+import tempfile
+import time
+from collections import Counter
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import run_autorepair as ra
+
+LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv"}
+BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"}
+MODES = ["robust"] + ra.MODES
+REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
+JUDGE_TIMEOUT_S = 180.0
+MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep
+CANARY = "canary-boxes"     # two overlapping unit boxes, union volume 1.5
+SOLID_SHARE = 0.5           # a file counts as a solid if at most this share of the seen surface is seen from both sides
+
+
+def plan(out, source, first, count, shard=0, shards=1, ids=()):
+    path = os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS[source])
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = [{"idx": i, "source": source, "id": r["file_id"], "path": r["path"]} for i, r in enumerate(csv.DictReader(f))]
+    if ids:
+        by_id = {r["id"]: r for r in rows}
+        unknown = [i for i in ids if i not in by_id]
+        if unknown:
+            sys.exit(f"not in {LISTS[source]}: {unknown[:5]}")
+        rows = [by_id[i] for i in ids]
+    else:
+        if first < 0 or count < 1 or first + count > len(rows):
+            sys.exit(f"{LISTS[source]} has {len(rows)} files: first {first} and count {count} do not fit")
+        rows = rows[first:first + count]
+    rows = rows[shard::shards]
+    with open(out, "w") as w:
+        for r in rows:
+            w.write(json.dumps(r) + "\n")
+    print(f"{len(rows)} files of {LISTS[source]} (shard {shard} of {shards})")
+    return rows
+
+
+def classify_robust(drv, j):
+    """MeshRobustRepair promises a closed result without crossings, whatever the input was: stricter than the verdict on MeshAutoRepair for crossings. For the shape only
+    surface seen from outside has to stay, because walls inside a union of bodies go on purpose."""
+    v, detail = ra.classify_autorepair_verdict(drv, dict(j, in_exact_si_pairs=0, in_si_capped=False))
+    if v not in ("right", "wrong_shape"):
+        return v, detail
+    for k in ("vis_samples", "vis_lost_one", "vis_lost_two", "vis_two_sided"):
+        if not ra._is_finite_number(j.get(k)):
+            return "not_judged", f"missing_judge_key:{k}"
+    if j["vis_samples"] == 0:
+        return "not_judged", "no_visible_surface"
+    if j["vis_lost_one"] > MAX_LOST:
+        return "lost_surface", f"vis_lost_one={j['vis_lost_one']:.4f}"
+    if j["hd_out_to_in_outside_holes_rel"] > ra.HD_SYM_REL_MAX or j["hd_out_to_in_excess_rel"] > 0:
+        return "added_surface", f"outside_holes={j['hd_out_to_in_outside_holes_rel']:.4f}, excess={j['hd_out_to_in_excess_rel']:.4f}"
+    if j["wn_iou_valid"] and j["wn_iou"] < ra.WN_IOU_MIN:
+        return "other_solid", f"wn_iou={j['wn_iou']:.4f}"
+    if j["wn_iou_valid"] and j["lost_comp_area_frac"] > ra.LOST_COMP_AREA_FRAC_MAX:
+        return "lost_body", f"lost_comp_area_frac={j['lost_comp_area_frac']:.4f}"
+    if j["wn_iou_valid"] and j["invented_comp_area_frac"] > ra.INVENTED_COMP_AREA_FRAC_MAX:
+        return "added_body", f"invented_comp_area_frac={j['invented_comp_area_frac']:.4f}"
+    if j["vis_lost_two"] > MAX_LOST:
+        return "lost_open_surface", f"vis_lost_two={j['vis_lost_two']:.4f}"
+    return "right", "ok"
+
+
+def classify(mode, drv, j, **kw):
+    if any(kw.values()) or not isinstance(drv, dict) or not isinstance(j, dict) or mode != "robust":
+        return ra.classify_autorepair_verdict(drv, j, **kw)
+    return classify_robust(drv, j)
+
+
+def repair_and_judge(in_g3ar, mode, td):
+    """one run: the row without the file's own fields"""
+    out = os.path.join(td, f"out_{mode}.g3ar")
+    if os.path.exists(out):
+        os.remove(out)
+    drv, wall, late, crashed, err = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "repair", in_g3ar, mode, out], REPAIR_TIMEOUT_S)
+    j, failed, judge_ms = None, False, 0.0
+    if not late and not crashed:
+        failed = not os.path.exists(out)
+        if not failed:
+            j, judge_ms, jl, jc, _ = ra._run_subprocess_json([ra.JUDGE_BIN, in_g3ar, out], JUDGE_TIMEOUT_S)
+            failed = jl or jc or not j
+    # (a refusal without a result has nothing to judge, but it is a refusal)
+    if failed and isinstance(drv, dict) and drv.get("apply_ok") is False:
+        verdict, detail = "refused", "no_result"
+    else:
+        verdict, detail = classify(mode, drv, j, timed_out=late, crashed=crashed, judge_failed=failed)
+    row = {"mode": mode, "verdict": verdict, "detail": detail, "ms": round(drv["elapsed_ms"] if isinstance(drv, dict) and ra._is_finite_number(drv.get("elapsed_ms")) else wall),
+           "judge_ms": round(judge_ms)}
+    if isinstance(drv, dict):
+        row.update({k: drv.get(k) for k in ("path", "marks", "reason") if drv.get(k) is not None})
+        if crashed:
+            row["error"] = str(drv.get("exception") or drv.get("crash")).split(":")[0]     # (the type only: a message could quote the file)
+    if isinstance(j, dict):
+        row.update({k: v for k, v in j.items() if not k.endswith("signed_volume") or mode == "robust"})
+    return row
+
+
+def write_canary(path):
+    v1, t1 = ra._make_box_verts_tris(0, 0, 0, 1, 1, 1)
+    v2, t2 = ra._make_box_verts_tris(0.5, 0, 0, 1.5, 1, 1)
+    ra.write_g3ar(path, *ra._merge_meshes(v1, t1, v2, t2))
+
+
+def canary_ok(r):
+    return r.get("verdict") == "right" and abs((r.get("out_signed_volume") or 0) - 1.5) < 1e-9
+
+
+def run(cases, out, data, modes):
+    if os.path.commonpath([os.path.abspath(data), ra.REPO_ROOT]) == ra.REPO_ROOT:
+        sys.exit("--data must be outside the repository")
+    os.makedirs(data, exist_ok=True)
+    ra.run_selfcheck()
+    prov = {k: v for k, v in ra._compute_provenance().items() if k != "library_dll_sha256"}
+    print("selfcheck ok", json.dumps(prov), flush=True)
+
+    def emit(w, row):
+        w.write(json.dumps(row) + "\n")
+        w.flush()
+        print("row|", json.dumps(row), flush=True)
+
+    with open(cases) as f:
+        todo = [json.loads(x) for x in f if x.strip()]
+    with open(out, "w") as w, tempfile.TemporaryDirectory(prefix="g3rr_") as td:
+        src = os.path.join(td, "in.g3ar")
+        write_canary(src)
+        row = repair_and_judge(src, "robust", td)
+        emit(w, {"id": CANARY, "source": "canary", **row, **prov})
+        if not canary_ok(row):
+            sys.exit("CANARY FAILED: the run is invalid")
+        for c in todo:
+            head = {"id": c["id"], "idx": c["idx"], "source": c["source"]}
+            f = os.path.join(data, os.path.basename(c["path"]))
+            state, load = "", None
+            if not ra._download_one(BASES[c["source"]] + c["path"], f):
+                state = "not_fetched"
+            else:
+                load, _, late, crashed, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "load", f, "none", src], REPAIR_TIMEOUT_S)
+                state = "load_timeout" if late else "load_failed" if crashed or not load or not load.get("load_ok") else "no_triangles" if load["tris"] == 0 else ""
+            if os.path.exists(f):
+                os.remove(f)
+            if state:
+                emit(w, {**head, "mode": "load", "verdict": state})
+                continue
+            for m in modes:
+                emit(w, {**head, "tris": load["tris"], **repair_and_judge(src, m, td)})
+    return 0
+
+
+def load_rows(paths):
+    rows = []
+    for p in paths:
+        with open(p, encoding="utf-8") as f:
+            for x in f:
+                x = x[x.index("row| ") + 5:] if "row| " in x else x     # (a saved job log works too)
+                if x.startswith("{"):
+                    rows.append(json.loads(x))
+    seen = {}
+    for r in rows:
+        if r["source"] != "canary":
+            seen.setdefault((r["source"], r["id"], r["mode"]), r)
+    return [r for r in rows if r["source"] == "canary"], list(seen.values())
+
+
+def defects_in(r):
+    return [k for k in ("boundary_edges", "nonmanifold_edges", "bowtie_verts", "inconsistent_edges", "dup_tris", "degen_tris", "outer_inverted_components", "exact_si_pairs") if r.get("in_" + k)]
+
+
+def share(k, n):
+    lo, hi = ra.wilson_ci(k, n)
+    return f"{k} of {n} = {100.0 * k / n:.1f} % ({100 * lo:.1f} to {100 * hi:.1f})" if n else "0 of 0"
+
+
+def summary(paths, planned=0):
+    canary, rows = load_rows(paths)
+    bad_canary = not canary or not all(canary_ok(r) for r in canary)
+    print(f"canary {CANARY}: {'FAIL or missing, the run is invalid' if bad_canary else f'PASS in {len(canary)} shards'}; commits {sorted({r['library_commit'] for r in canary})}\n")
+    for source in sorted({r["source"] for r in rows}):
+        rs = [r for r in rows if r["source"] == source]
+        files = {r["id"] for r in rs}
+        print(f"## {source}: {len(files)} files" + (f" of {planned} planned" if planned else ""))
+        states = Counter(r["verdict"] for r in rs if r["mode"] == "load")
+        if states:
+            print("no repair was tried: " + ", ".join(f"{k} {v} ({', '.join(r['id'] for r in rs if r['mode'] == 'load' and r['verdict'] == k)})" for k, v in states.items()))
+        facts = {r["id"]: r for r in rs if r.get("vis_samples")}      # (the measures of the input are the same in every mode)
+        solid = {i for i, r in facts.items() if r["vis_two_sided"] <= SOLID_SHARE}
+        broken = {i for i, r in facts.items() if defects_in(r)}
+        print(f"judged inputs {len(facts)}: with a defect {len(broken)}, solids (at least half of the seen surface is seen from one side only) {len(solid)}\n")
+        for mode in MODES:
+            mr = [r for r in rs if r["mode"] == mode]
+            if not mr:
+                continue
+            print(f"### {source}, {mode}")
+            for name, sub in (("all files", mr), ("files with a defect", [r for r in mr if r["id"] in broken or r["id"] not in facts]), ("solids", [r for r in mr if r["id"] in solid]),
+                              ("solids with a defect", [r for r in mr if r["id"] in solid & broken])):
+                print(f"- right, {name}: {share(sum(r['verdict'] == 'right' for r in sub), len(sub))}")
+            ok = [r for r in mr if r["verdict"] == "right"]
+            wrong = [r for r in mr if r["verdict"] not in ("right", "refused", "timeout", "crash", "not_judged")]
+            if mode == "robust":
+                silent = [r for r in wrong if r.get("marks", "None") == "None"]
+                print(f"- reported as a success but wrong: {share(len(wrong), len(mr))}; without any mark (silent): {share(len(silent), len(mr))}; right results that carry a mark: {sum(r.get('marks', 'None') != 'None' for r in ok)}")
+                print("- made by: " + ", ".join(f"{k} {v} ({sum(r['verdict'] == 'right' for r in mr if r.get('path') == k)} right)" for k, v in Counter(r.get("path", "no answer") for r in mr).most_common()))
+            ms = sorted(r["ms"] for r in mr)
+            lost = sum(r["ms"] for r in mr if r["verdict"] in ("timeout", "crash", "not_judged"))
+            print(f"- time: median {ms[len(ms) // 2] / 1000:.2f} s, above 20 s {sum(m > 20000 for m in ms)}, share of the time without a result {100.0 * lost / max(1, sum(ms)):.0f} %\n")
+            print("| verdict | files | silent | median triangles | examples (id, detail) |\n|---|---|---|---|---|")
+            for v, n in Counter(r["verdict"] for r in mr).most_common():
+                sub = [r for r in mr if r["verdict"] == v]
+                tris = sorted(r["tris"] for r in sub)
+                quiet = sum(r.get("marks", "None") == "None" for r in sub) if mode == "robust" and v not in ("right", "refused", "timeout", "crash", "not_judged") else ""
+                ex = "" if v == "right" else "; ".join(f"{r['id']} {r.get('reason') or r['detail']}" for r in sub[:6])
+                print(f"| {v} | {n} | {quiet} | {tris[len(tris) // 2]} | {ex} |")
+            print()
+    return 2 if bad_canary else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--source", choices=sorted(LISTS), required=True); p.add_argument("--first", type=int, default=0)
+    p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default=",".join(MODES))
+    p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0)
+    a = ap.parse_args(argv)
+    if a.cmd == "plan":
+        plan(a.out, a.source, a.first, a.count, a.shard, a.shards, [i for i in a.ids.replace(" ", "").split(",") if i])
+        return 0
+    if a.cmd == "run":
+        modes = a.modes.split(",")
+        if any(m not in MODES for m in modes):
+            sys.exit(f"modes are {MODES}")
+        return run(a.cases, a.rows, a.data, modes)
+    return summary(a.rows, a.planned)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

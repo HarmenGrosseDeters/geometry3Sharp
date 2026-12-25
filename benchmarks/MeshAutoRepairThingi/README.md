@@ -166,3 +166,26 @@ python3 benchmarks/MeshAutoRepairThingi/run_autorepair.py fetch --data-dir /tmp/
 python3 benchmarks/MeshAutoRepairThingi/run_autorepair.py run --data-dir /tmp/g3ar_data --split main --out /tmp/g3ar_data/rows_main.jsonl
 python3 benchmarks/MeshAutoRepairThingi/run_autorepair.py report --rows /tmp/g3ar_data/rows_main.jsonl
 ```
+
+## Random slices of all files: `random_rates.py` (release check, #4098)
+
+The runs above use broken models only, chosen by defect. `random_rates.py` takes a slice of the random lists of PrintPrep (every Thingi10K file equally likely, or web models
+of Objaverse, CC BY and CC0), so its shares are rates. Every file goes through `MeshRobustRepair` with its defaults (mode `robust`) and through the three settings above.
+
+- The verdict on `MeshAutoRepair` is the one above.
+- `robust` is judged more strictly for crossings (none may be left, whatever the input had) and differently for the shape: walls inside a union of bodies go on purpose, so only
+  surface that is seen from outside has to stay. The judge takes 4,000 random points of the input and 64 directions (`vis_*` fields); no winding number and no direction of a face
+  is used. At most 0.1 % of the seen surface may be farther than 1 % of the diagonal from the result. Surface seen from both sides, such as an open sheet, is counted apart
+  (`vis_two_sided`, verdict `lost_open_surface`).
+- `marks` is `ResultLosses`. A wrong result with `None` there is a silent one.
+- Not seen: a filled space behind an opening (an attic), and small bodies closer than 1 % of the diagonal to something that stays.
+
+```bash
+S=benchmarks/MeshAutoRepairThingi/random_rates.py      # driver and judge built as above
+python3 $S plan cases.jsonl --source web --first 1600 --count 300
+python3 $S run cases.jsonl rows.jsonl --data /tmp/models       # each file is fetched, used and deleted
+python3 $S summary rows.jsonl
+python3 -m unittest benchmarks/MeshAutoRepairThingi/test_random_rates.py
+```
+
+On GitHub: `.github/workflows/release-rates.yml` (manual), `what` = `repair`.

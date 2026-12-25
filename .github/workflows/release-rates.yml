@@ -1,0 +1,218 @@
+name: Release rates (repair and file formats)
+
+# What share of random real files our repairs get right, and whether our readers and writers keep every triangle (release list, #3423). Manual only (workflow_dispatch).
+#   repair  MeshRobustRepair and MeshAutoRepair (3 settings) on a slice of a random list: benchmarks/MeshAutoRepairThingi/random_rates.py, judged by judge_autorepair.cpp
+#   read    our readers against trimesh: benchmarks/FileWritersAnd3mfImport/read_formats.py
+#   write   our writers read back by trimesh and lib3mf: run_group_a.py, models that no earlier run used
+#   3mf     our 3MF reader against lib3mf and trimesh: run_group_a.py, all files of its list
+# The judges use none of our code (trimesh MIT, lib3mf BSD, own C++). The models are fetched into the runner's temporary folder, deleted there and never committed or uploaded;
+# a row holds ids, counts, shares and verdicts and is also printed to the log as "row| <json>". Every shard first runs its canary and planted faults.
+# GitHub-hosted runners, read-only token, no secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/internal/qa/benchmark-rules.md'
+        default: ''
+      full_reason:
+        description: 'Required above 8 files: why a pilot cannot settle the question. docs/internal/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
+      ref:
+        description: 'Full 40-character commit SHA of the library, the benchmarks and the scripts'
+        required: true
+      what:
+        description: 'What to measure'
+        type: choice
+        options: [repair, read, write, 3mf]
+        default: repair
+      list:
+        description: 'repair: web or thingi. read: written (by trimesh, all formats), stl, obj (all OBJ, OFF and PLY of Thingi10K) or glb. Ignored by write and 3mf'
+        type: choice
+        options: [web, thingi, written, stl, obj, glb]
+        default: web
+      first:
+        description: 'repair and read: position in the random list. write: files of its list to leave out (130 were used before)'
+        default: '1600'
+      count:
+        description: 'Files (3mf: always its whole list, give 180)'
+        default: '5'
+      stress:
+        description: 'write: further models that are also written far from the origin and very small (4 places each)'
+        default: '0'
+      shards:
+        description: 'Number of shards (1 to 24); the files go round robin over them'
+        default: '1'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  PACKAGES: numpy==2.5.5 scipy==1.18.1 trimesh==5.2.6 lib3mf==2.5.0 lxml==6.2.1 networkx==3.7
+
+concurrency:
+  group: release-rates-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch)
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.m.outputs.shards }}
+    permissions:
+      contents: read
+      actions: read          # the queue check of the dispatch guard
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/internal/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: release-rates
+          G_MODELS: ${{ inputs.count }}
+          G_SHARDS: ${{ inputs.shards }}
+          G_QUESTION: ${{ inputs.question }}
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I guard/tools/dispatch_guard.py
+      - id: m
+        env:
+          REF: ${{ inputs.ref }}
+          WHAT: ${{ inputs.what }}
+          LIST: ${{ inputs.list }}
+          FIRST: ${{ inputs.first }}
+          COUNT: ${{ inputs.count }}
+          STRESS: ${{ inputs.stress }}
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "ref must be a full commit id"; exit 1; }
+          [[ "$FIRST" =~ ^[0-9]{1,5}$ && "$COUNT" =~ ^[1-9][0-9]{0,3}$ && "$STRESS" =~ ^[0-9]{1,2}$ ]] || { echo "first, count or stress is not a number in range"; exit 1; }
+          [[ "$SHARDS" =~ ^([1-9]|1[0-9]|2[0-4])$ ]] || { echo "shards must be 1 to 24"; exit 1; }
+          case "$WHAT/$LIST" in
+            repair/web|repair/thingi|read/written|read/stl|read/obj|read/glb|write/*|3mf/*) ;;
+            *) echo "$WHAT does not know the list $LIST"; exit 1;;
+          esac
+          if [ "$WHAT" = 3mf ] && [ "$COUNT" != 180 ]; then echo "3mf runs its whole list: count must be 180"; exit 1; fi
+          echo "shards=[$(seq -s, 0 $((SHARDS - 1)))]" >> "$GITHUB_OUTPUT"
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 8   # (one run must not take the whole runner pool)
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    env:
+      WHAT: ${{ inputs.what }}
+      LIST: ${{ inputs.list }}
+      FIRST: ${{ inputs.first }}
+      COUNT: ${{ inputs.count }}
+      STRESS: ${{ inputs.stress }}
+      SHARD: ${{ matrix.shard }}
+      SHARDS: ${{ inputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: |
+          git rev-parse HEAD; nproc; dotnet --version
+          if [ "$WHAT" = repair ]; then
+            dotnet build benchmarks/MeshAutoRepairThingi -c Release
+            g++ -O3 -std=c++17 -Wall -Wextra -Werror -o benchmarks/MeshAutoRepairThingi/bin/Release/judge_autorepair benchmarks/MeshAutoRepairThingi/judge_autorepair.cpp
+          else
+            dotnet build benchmarks/FileWritersAnd3mfImport -c Release
+            python3 -m venv "$RUNNER_TEMP/venv"
+            "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet $PACKAGES
+          fi
+      - name: Run (canary first; every row is printed to the log)
+        env:
+          GH_TOKEN: ${{ github.token }}   # (3mf: lists and fetches files of public repositories)
+        run: |
+          mkdir -p "$RUNNER_TEMP/rows"
+          C="$RUNNER_TEMP/cases.jsonl"; D="$RUNNER_TEMP/data"; R="$RUNNER_TEMP/rows/rows-$SHARD.jsonl"
+          PY="$RUNNER_TEMP/venv/bin/python"; F=benchmarks/FileWritersAnd3mfImport
+          mine() { awk -v n="$SHARDS" -v s="$SHARD" '(NR - 1) % n == s' "$C.all" > "$C"; wc -l "$C.all" "$C"; }
+          case "$WHAT" in
+            repair)
+              S=benchmarks/MeshAutoRepairThingi/random_rates.py
+              python3 $S plan "$C" --source "$LIST" --first "$FIRST" --count "$COUNT" --shard "$SHARD" --shards "$SHARDS"
+              python3 $S run "$C" "$R" --data "$D" ;;
+            read)
+              "$PY" $F/read_formats.py plan "$C" --kind "$LIST" --first "$FIRST" --count "$COUNT" --shard "$SHARD" --shards "$SHARDS"
+              "$PY" $F/read_formats.py run "$C" "$R" --data "$D" ;;
+            write)
+              "$PY" $F/run_group_a.py plan-writers "$D" "$C.all" --pilot "$FIRST" --main "$COUNT" --stress "$STRESS"
+              grep -v '"split": "pilot"' "$C.all" > "$C.new" && mv "$C.new" "$C.all"; mine
+              "$PY" $F/run_group_a.py fetch-writers "$D" "$C"
+              "$PY" $F/run_group_a.py run-writers "$D" "$C" "$R" --split all ;;
+            3mf)
+              mkdir -p "$D"
+              "$PY" $F/run_group_a.py plan-3mf "$C.all" --pilot 110 --main 70; mine
+              "$PY" $F/run_group_a.py fetch-3mf "$D" "$C"
+              "$PY" $F/run_group_a.py run-3mf "$D" "$C" "$R" --split all ;;
+          esac
+          if [ "$WHAT" = write ] || [ "$WHAT" = 3mf ]; then sed 's/^/row| /' "$R"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.shard }}
+          path: ${{ runner.temp }}/rows/
+
+  report:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: rows-*
+          merge-multiple: true
+      - name: Summary (also in this log)
+        env:
+          WHAT: ${{ inputs.what }}
+          COUNT: ${{ inputs.count }}
+        run: |
+          set -o pipefail
+          F=benchmarks/FileWritersAnd3mfImport
+          if [ "$WHAT" != repair ]; then
+            python3 -m venv "$RUNNER_TEMP/venv"
+            "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet $PACKAGES
+          fi
+          PY="$RUNNER_TEMP/venv/bin/python"
+          case "$WHAT" in
+            repair) python3 benchmarks/MeshAutoRepairThingi/random_rates.py summary art/rows-*.jsonl --planned "$COUNT" ;;
+            read) "$PY" $F/read_formats.py summary art/rows-*.jsonl ;;
+            write) "$PY" $F/run_group_a.py summary-writers art/rows-*.jsonl --split main; "$PY" $F/run_group_a.py summary-writers art/rows-*.jsonl --split stress ;;
+            3mf) echo "Files that no earlier run used:"; "$PY" $F/run_group_a.py summary-3mf art/rows-*.jsonl --split main
+                 echo; echo "Files of the run of 2026-12-22:"; "$PY" $F/run_group_a.py summary-3mf art/rows-*.jsonl --split pilot ;;
+          esac | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report
+          path: |
+            report.md
+            art/rows-*.jsonl

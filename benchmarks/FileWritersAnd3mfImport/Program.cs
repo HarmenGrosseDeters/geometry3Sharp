@@ -23,7 +23,7 @@ static class Program
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
         if (args.Length < 1) {
-            Console.Error.WriteLine("usage: load-ref <mesh> <outDir> [--regime ...] | write <mesh> <outDir> [--regime ...] [--formats a,b] | write-raw <ref.bin> <outDir> [--formats a,b] [--skip-ref] | read-3mf <file.3mf> <outDir>");
+            Console.Error.WriteLine("usage: load-ref <mesh> <outDir> [--regime ...] | write <mesh> <outDir> [--regime ...] [--formats a,b] | write-raw <ref.bin> <outDir> [--formats a,b] [--skip-ref] | read-3mf <file.3mf> <outDir> | read <file> <out.bin>");
             return 2;
         }
         try {
@@ -36,6 +36,8 @@ static class Program
                     return RunWrite(args, fromRaw: true);
                 case "read-3mf":
                     return RunRead3mf(args);
+                case "read":
+                    return RunRead(args);
                 default:
                     Console.Error.WriteLine("unknown command: " + args[0]);
                     return 2;
@@ -247,6 +249,36 @@ static class Program
             fields.Add(("exception", JsonStr(exc)));
 
         Console.WriteLine(JsonObj(fields));
+        return 0;
+    }
+
+    // any format, as a user reads a whole file: StandardMeshReader with its defaults, all parts as one mesh. What the reader said beside Ok (a warning, a message in the
+    // result) is only counted: its text can quote the file
+    static int RunRead(string[] args)
+    {
+        if (args.Length != 3) {
+            Console.Error.WriteLine("usage: read <file> <out.bin>");
+            return 2;
+        }
+        int warnings = 0;
+        var builder = new DMesh3Builder();
+        var reader = new StandardMeshReader { MeshBuilder = builder };
+        reader.warningEvent += (_, _) => warnings++;
+        var sw = Stopwatch.StartNew();
+        IOReadResult res = reader.Read(args[1], ReadOptions.Defaults);
+        sw.Stop();
+        DMesh3 merged = res.code == IOCode.Ok ? StandardMeshReader.ReadMergedMesh(args[1]) : null;
+        if (merged != null)
+            WriteRawBin(args[2], merged);
+        Console.WriteLine(JsonObj(new (string, string)[] {
+            ("code", JsonStr(res.code.ToString())),
+            ("said", (warnings > 0 || res.message != "(no message)") ? "true" : "false"),
+            ("warnings", warnings.ToString(CultureInfo.InvariantCulture)),
+            ("refused_tris", builder.RefusedTriangles.ToString(CultureInfo.InvariantCulture)),
+            ("parts", builder.Meshes.Count.ToString(CultureInfo.InvariantCulture)),
+            ("tris", (merged?.TriangleCount ?? 0).ToString(CultureInfo.InvariantCulture)),
+            ("read_ms", FmtDouble(sw.Elapsed.TotalMilliseconds))
+        }));
         return 0;
     }
 
