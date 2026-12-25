@@ -1297,10 +1297,11 @@ namespace gs
 
         // the edge of a block of NearbyTriangles, in mean edges of the surface (its size changes the time only, not the result). (tests) 0: the tree alone
         internal static double NearbyBlockEdges = 4;
-        // (tests) false: a failing triangle is split to the end all the same (the time only, not the result)
-        internal static bool StopFailed = true;
-        // (tests) true: the tightening of BandDeviation leaves nothing out
-        internal static bool TightenAll = false;
+        // (tests, on the thread that calls: the count of the distances depends on it) false: a failing triangle is split to the end all the same (the time only, not the result)
+        [ThreadStatic] static bool splitFailed;
+        internal static bool StopFailed { get { return !splitFailed; } set { splitFailed = !value; } }
+        // (tests, on the thread that calls) true: the tightening of BandDeviation leaves nothing out
+        [ThreadStatic] internal static bool TightenAll;
         // (tests) false: never the bounds of DMeshAABBTree3.UseDirectionBoundsIfTheyPay (they change the time only; the certificate's bounds can differ slightly on
         // extremely thin needles, and stay valid)
         internal bool ThinTriangleBounds = true;
@@ -1330,6 +1331,7 @@ namespace gs
             bool closed = closed_and_finite(input);      // (always true in the library: Compute and CertifyBand refuse other inputs)
             bool cancelled = false;
             long used = 0;
+            double failedFrom = StopFailed ? 0 : double.NegativeInfinity;      // (read here, not on the threads of the loop)
             double block = closed ? NearbyBlockEdges * mean_edge(surface, tris) : 0;
             var visitOrder = (block > 0) ? new DMeshAABBTree3.NearestOrder(tree) : null;
             Func<BandQueryState> newState = () => new BandQueryState(input, closed, (visitOrder != null) ? new NearbyTriangles(input, tree, visitOrder, block) : null);
@@ -1339,7 +1341,7 @@ namespace gs
                 Index3i t = surface.GetTriangle(tris[ti]);
                 Vector3d v0 = surface.GetVertex(t.a), v1 = surface.GetVertex(t.b), v2 = surface.GetVertex(t.c);
                 bool ok;
-                st.FailedDev = StopFailed ? 0 : double.NegativeInfinity;
+                st.FailedDev = failedFrom;
                 st.Evals = 0;
                 dev[ti] = triangle_deviation(st, tree, v0, v1, v2, new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1),
                     d, tol, maxDepth, default(SignWitness), -2, out ok);
