@@ -228,6 +228,7 @@ namespace gs
             CreaseEdges = new HashSet<int>();
             BoundaryEdges = new HashSet<int>();
 
+            angle_tol = Math.Min(angle_tol, 180);     // no fold is sharper; the cosine rises again beyond
             double dot_tol = CorrectlyRoundedThreshold ? g3.CoreMathPort.CoreMath.Cos(angle_tol * MathUtil.Deg2Rad) : Math.Cos(angle_tol * MathUtil.Deg2Rad);
 
             foreach ( int eid in Mesh.EdgeIndices() ) {

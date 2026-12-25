@@ -137,7 +137,8 @@ namespace geometry3Sharp.Tests
         public void Frames_CurlAfter_IsTheCurlOfTheLatticeThatPositionFieldBuilds(string name)
         {
             // an independent evaluation: the orientation rotated the way PositionField applies RotationAngles (about the vertex normal, by +phi),
-            // the spacing s * Spacing, the edge vectors measured in the averaged, aligned frames of the rotated orientation
+            // the spacing s * Spacing, the edge vectors measured in the averaged, aligned frames of the rotated orientation: both axes are averaged
+            // over the ends of the edge, and the frames are aligned to the last corner of the triangle (the library: to the first)
             IntegrableFrames fr = Frames(name);
             Assert.True(fr.MaxRotationUsedDegrees > 1, "the test needs a rotation");
             DMesh3 m = Shape(name); CrossField cf = FieldOf(name);
@@ -147,17 +148,17 @@ namespace geometry3Sharp.Tests
             foreach (int t in m.TriangleIndices()) {
                 if (singular.Contains(t)) continue;
                 Index3i tv = m.GetTriangle(t); int[] c = { tv.a, tv.b, tv.c };
-                Vector3d qa = q(c[0]), na = cf.VertexNormal(c[0]);
+                Vector3d qa = q(c[2]), na = cf.VertexNormal(c[2]);
                 Vector3d w = Vector3d.Zero;
                 for (int e = 0; e < 3; ++e) {
                     int i = c[e], j = c[(e + 1) % 3];
                     Vector3d x0, x1, y0, y1;
                     PositionField.CompatOrient(qa, na, q(i), cf.VertexNormal(i), out x0, out x1);
                     PositionField.CompatOrient(qa, na, q(j), cf.VertexNormal(j), out y0, out y1);
-                    Vector3d qe = (x1 + y1).Normalized;
+                    Vector3d qe = (x1 + y1).Normalized, te = (cf.VertexNormal(i).Cross(x1) + cf.VertexNormal(j).Cross(y1)).Normalized;
                     double spacing = SizeOf(name) * Math.Exp(0.5 * (Math.Log(fr.Spacing[i]) + Math.Log(fr.Spacing[j])));
                     Vector3d ev = (m.GetVertex(j) - m.GetVertex(i)) / spacing;
-                    w += new Vector3d(ev.Dot(qe), ev.Dot(na.Cross(qe)), 0);
+                    w += new Vector3d(ev.Dot(qe), ev.Dot(te), 0);
                 }
                 curl += w.Length;
             }
@@ -239,12 +240,13 @@ namespace geometry3Sharp.Tests
             Assert.All(one.Rotation, r => Assert.Equal(0.0, r));
         }
 
-        // the curl of the scale-only solve, from the code before the scalar layout (master c57dd5d2, the 2 unknowns layout, without boundary spacing regularization);
+        // the curl of the scale-only solve without boundary spacing regularization (first taken from the code before the scalar layout, master c57dd5d2; new values
+        // since both axes of the edge frame are averaged over its ends, #3930: before 34.46 / 41.03 / 38.51, after 16.68 / 26.36 / 22.16);
         // a change of the solver (the gauge, the step clamp, the backtracking) moves it, a rounding difference of the factorization does not
         [Theory]
-        [InlineData("sphere", 34.46081647091396, 16.67876727883907)]
-        [InlineData("torus", 41.03431585999114, 26.35672846387382)]
-        [InlineData("cap", 38.51016218953355, 22.158187902757724)]
+        [InlineData("sphere", 34.362914176798164, 16.553089447057403)]
+        [InlineData("torus", 37.99847404000076, 23.454109849358506)]
+        [InlineData("cap", 38.51706834105612, 22.073419229555643)]
         public void Frames_ScaleOnlyCurlIsThatOfTheSolverBeforeTheScalarLayout(string name, double before, double after)
         {
             IntegrableFrames fr = Frames(name, f => { f.UseRotation = false; f.BoundarySpacingWeight = 0; });
@@ -728,7 +730,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(PureQuadStatus.NotRequested, qr.PureQuadStatus);
 
             // a failing pure-quad fallback with SizeAdaptation active also leaves no stale state for the next call
-            var qrFail = new QuadRemesher(Shape("sphere")) { Field = FieldOf("sphere"), TargetEdgeLength = 0.25, PureQuads = true, SizeAdaptation = SizeAdaptationMode.ScaleAndRotation, SignPenalty = false, PureQuadRetry = false };   // the first attempt alone: the second one repairs this fold
+            var qrFail = new QuadRemesher(Shape("sphere")) { Field = FieldOf("sphere"), TargetEdgeLength = 0.24, PureQuads = true, SizeAdaptation = SizeAdaptationMode.ScaleAndRotation, SignPenalty = false, PureQuadRetry = false };   // the first attempt alone: the second one repairs this fold
             Assert.Equal(QuadRemeshStatus.Success, qrFail.Compute());
             Assert.True(qrFail.SizeAdaptationApplied);
             Assert.NotEqual(PureQuadStatus.Success, qrFail.PureQuadStatus);
@@ -736,7 +738,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(QuadRemeshStatus.Success, qrFail.Compute());
             Assert.True(qrFail.SizeAdaptationApplied);
             // the second Compute() is the same as a fresh instance with the same options, whatever its status (success or the stage 2 fallback)
-            QuadRemesher fresh = Run("sphere", SizeAdaptationMode.ScaleAndRotation, q => { q.PureQuads = true; q.TargetEdgeLength = 0.25; });
+            QuadRemesher fresh = Run("sphere", SizeAdaptationMode.ScaleAndRotation, q => { q.PureQuads = true; q.TargetEdgeLength = 0.24; });
             Assert.Equal(fresh.PureQuadStatus, qrFail.PureQuadStatus);
             Assert.Equal(fresh.InvertedTriangles, qrFail.InvertedTriangles);
             Assert.Equal(fresh.FlippedQuads, qrFail.FlippedQuads);

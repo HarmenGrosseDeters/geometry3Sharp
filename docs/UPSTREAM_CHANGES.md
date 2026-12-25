@@ -633,4 +633,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `OBJWriter` and `StandardMeshWriter` via `MeshIOUtil.CheckFinite` (#3926): check separate `WriteMesh.UVs` layers for non-finite coordinates when writing OBJ, refusing with `IOCode.WriterError` before writing.
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
-
+- `CrossField`, and so `QuadRemesher` (fork-only; #3930): two connected vertices at the same point no longer turn the field by 45 degrees. Quads of such meshes change; other meshes give the same quads bit for bit.
+- `IntegrableFrames` (fork-only; #3930): the curl no longer depends on the corner a triangle is stored with first, and is 0 on a cylinder. Quads change with `QuadRemesher.SizeAdaptation` or `SizeFunction`, both off by default.
+- `PositionField` (fork-only; #3930): `Orientation` has the sign of the field's direction 0 at every boundary vertex, `HasPosition` is false after a refused `Compute()`, and `CornerAngleDegrees` above 180 is refused, as in `QuadRemesher`.
+- `MeshTopology.CreaseAngle` and `cornerAngle` of `MeshConstraintUtil.PreserveBoundaryAndFeatures` (#3930): an angle above 180 degrees finds no crease or corner, like 180. Before, 360 made every bend one.

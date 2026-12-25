@@ -52,7 +52,7 @@ namespace gs
         public int Sweeps = 20;
         /// <summary> run the vertices of one colour in parallel (the result does not depend on it) </summary>
         public bool Parallel = true;
-        /// <summary> a boundary or crease vertex where the feature curve turns by more than this angle is a corner (a lattice point) </summary>
+        /// <summary> a boundary or crease vertex where the feature curve turns by more than this angle, from 0 to 180, is a corner (a lattice point) </summary>
         public double CornerAngleDegrees = 30;
         /// <summary>
         /// optional (default false: bit-identical to without this option): treat interior sharp crease edges (dihedral angle above
@@ -102,7 +102,7 @@ namespace gs
         public bool Success { get { return Status == PositionFieldStatus.Success; } }
 
         /// <summary> vertex vid has a position (the last Compute() succeeded and the vertex has a field) </summary>
-        public bool HasPosition(int vid) { return ToCompact != null && vid >= 0 && vid < ToCompact.Length && ToCompact[vid] >= 0; }
+        public bool HasPosition(int vid) { return Origins != null && vid >= 0 && vid < ToCompact.Length && ToCompact[vid] >= 0; }
         /// <summary> the lattice point o of vertex vid (in its tangent plane, within s / sqrt 2 of the vertex); only for vertices with HasPosition </summary>
         public Vector3d Origin(int vid) { return Origins[ToCompact[vid]]; }
         /// <summary> (only for vertices with HasPosition) the unit orientation q of the lattice at vid (cross direction 0 of the field; at a boundary or crease vertex the feature direction is exact) </summary>
@@ -129,8 +129,8 @@ namespace gs
             if (Mesh == null || Field == null || !Field.Success) return Fail("a successful cross field is required");
             double s = TargetEdgeLength;
             if (!(s > 0) || double.IsInfinity(s)) return Fail("TargetEdgeLength must be positive and finite");
-            if (!(MiddleRegularization >= 1e-6) || !(CornerAngleDegrees >= 0) || !(CreaseAngleDegrees >= 0 && CreaseAngleDegrees <= 180))
-                return Fail("invalid settings (MiddleRegularization must be at least 1e-6, CornerAngleDegrees >= 0, CreaseAngleDegrees in [0, 180])");
+            if (!(MiddleRegularization >= 1e-6) || !(CornerAngleDegrees >= 0 && CornerAngleDegrees <= 180) || !(CreaseAngleDegrees >= 0 && CreaseAngleDegrees <= 180))
+                return Fail("invalid settings (MiddleRegularization must be at least 1e-6, CornerAngleDegrees and CreaseAngleDegrees in [0, 180])");
 
             int maxId = Mesh.MaxVertexID;
             ToCompact = new int[maxId];
@@ -352,7 +352,7 @@ namespace gs
                     double dq = L.Q[i].Dot(d), dt = L.T[i].Dot(d);
                     Vector3d dperp = L.Nrm[i].Cross(d);
                     if (Math.Abs(dq) >= Math.Abs(dt)) { L.Q[i] = dq >= 0 ? d : -d; L.Cb[i] = dperp; }
-                    else { L.Q[i] = dt >= 0 ? dperp : -dperp; L.Cb[i] = dperp; }     // the boundary line is along t here: still the perpendicular is removed (#1179)
+                    else { L.Q[i] = dt >= 0 ? -dperp : dperp; L.Cb[i] = dperp; }     // the boundary line is along t here (q = t x n): still the perpendicular is removed (#1179)
                     L.T[i] = L.Nrm[i].Cross(L.Q[i]);
                 }
             }

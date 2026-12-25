@@ -31,7 +31,8 @@ namespace gs
     ///     parallel to the normal, so it does not depend on the storage order of the mesh);
     ///   - the field at i is the complex number z_i = u_i^4, u_i a unit tangent vector in i's frame (|z_i| is a
     ///     relative confidence); the parallel transport along an edge ij adds rho_ij = theta_ji + pi - theta_ij,
-    ///     where theta_ij is the angle of the edge ij in i's frame;
+    ///     where theta_ij is the angle of the edge ij in i's frame. An edge without such an angle (two vertices at one point, or an edge
+    ///     along the normal of an end) carries the direction over by the smallest rotation between the two normals;
     ///   - the smoothness energy is E(z) = sum_ij w_ij |z_j - exp(4 i rho_ij) z_i|^2 with the cotangent weights w_ij
     ///     (mollified at degenerate triangles by ParamMesh, clamped to [1e-3, 1e4]); the smoothest field is the
     ///     eigenvector of the smallest eigenvalue of the Hermitian matrix of E against the lumped vertex areas M,
@@ -272,10 +273,9 @@ namespace gs
                 for (int s = 0; s < 2; ++s) {
                     int i = s == 0 ? ea[e] : eb[e], j = s == 0 ? eb[e] : ea[e];
                     Vector3d d = pm.Pos[j] - pm.Pos[i];
+                    if (!has_angle(d, nrm[i]) || pm.ToVertex[j] >= bestId[i]) continue;
                     Vector3d p = d - d.Dot(nrm[i]) * nrm[i];
-                    double pl = p.Length;
-                    if (!(pl > 1e-6 * d.Length) || pm.ToVertex[j] >= bestId[i]) continue;
-                    bestId[i] = pm.ToVertex[j]; vE_[i] = p / pl;
+                    bestId[i] = pm.ToVertex[j]; vE_[i] = p / p.Length;
                 }
             }
             for (int i = 0; i < N; ++i) {
@@ -286,6 +286,12 @@ namespace gs
             gParallel.ForRange(E, e => {     // each edge writes only its own entry
                 int a = ea[e], b = eb[e];
                 Vector3d d = pm.Pos[b] - pm.Pos[a];
+                if (!has_angle(d, nrm[a]) || !has_angle(d, nrm[b])) {
+                    // no direction of the edge to measure against (two vertices at one point, or the edge along a normal): the angle of a's
+                    // frame in b's frame under the smallest rotation between the two normals
+                    rho[e] = CoreMath.Atan2(vE_[a].Dot(vB[b]) - vB[a].Dot(vE_[b]), vE_[a].Dot(vE_[b]) + vB[a].Dot(vB[b]));
+                    return;
+                }
                 rho[e] = CoreMath.Atan2(-d.Dot(vB[b]), -d.Dot(vE_[b])) + Math.PI - CoreMath.Atan2(d.Dot(vB[a]), d.Dot(vE_[a]));
             });
 
@@ -611,6 +617,12 @@ namespace gs
                 double re = x[2 * i], im = x[2 * i + 1];
                 x[2 * i] = re * cr[c] - im * ci[c]; x[2 * i + 1] = re * ci[c] + im * cr[c];
             }
+        }
+
+        /// <summary> edge vector d has a direction in the tangent plane of the unit normal n (not two vertices at one point, not an edge along the normal) </summary>
+        static bool has_angle(Vector3d d, Vector3d n)
+        {
+            return (d - d.Dot(n) * n).Length > 1e-6 * d.Length;
         }
 
         static int LabelComponents(ParamMesh pm, int[] comp)
