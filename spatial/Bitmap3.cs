@@ -154,7 +154,7 @@ namespace g3
         {
             Bitmap3 copy = new Bitmap3(Dimensions);
             if (bCopy)
-                throw new NotImplementedException();
+                copy.Bits = new BitArray(Bits);
             return copy;
         }
 

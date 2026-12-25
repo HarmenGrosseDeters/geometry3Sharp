@@ -36,40 +36,31 @@ namespace g3
             }
         }
 
-        /// <summary> doubles per group of four triangles: ax ay az bx by bz cx cy cz, four lanes each </summary>
-        internal const int GroupSize = 36;
-
-        /// <summary>
-        /// Stores the n (1 to 4) triangles of verts[from .. from + 3n - 1] (corners a b c per triangle) as one group at
-        /// lanes[o ..]; the lanes after n repeat the first triangle (their terms are not used)
-        /// </summary>
-        internal static void StoreGroup(double[] lanes, int o, Vector3d[] verts, int from, int n)
+        /// <summary> stores a triangle: corners[0 .. 8] are the arrays of ax ay az bx by bz cx cy cz, with room for three triangles after the last one </summary>
+        internal static void StoreTriangle(double[][] corners, int t, Vector3d a, Vector3d b, Vector3d c)
         {
-            for (int t = 0; t < 4; ++t) {
-                int s = from + 3 * (t < n ? t : 0);
-                for (int k = 0; k < 3; ++k) {
-                    Vector3d v = verts[s + k];
-                    lanes[o + 12 * k + t] = v.x;
-                    lanes[o + 12 * k + 4 + t] = v.y;
-                    lanes[o + 12 * k + 8 + t] = v.z;
-                }
-            }
+            corners[0][t] = a.x; corners[1][t] = a.y; corners[2][t] = a.z;
+            corners[3][t] = b.x; corners[4][t] = b.y; corners[5][t] = b.z;
+            corners[6][t] = c.x; corners[7][t] = c.y; corners[8][t] = c.z;
         }
 
 #if NET8_0_OR_GREATER
         /// <summary>
-        /// Adds the terms of the first n (1 to 4) triangles of the group at lanes[o ..] at p to sum, one after the other
+        /// Adds the terms of the n (1 to 4) triangles from corners[..][t] on at p to sum, one after the other
         /// (sum += term / 4 pi); false, sum unchanged, if a triangle of the group needs the rescaled scalar path
         /// </summary>
-        internal static bool TrySum(double[] lanes, int o, ref Vector3d p, int n, ref double sum)
+        internal static bool TrySum(double[][] corners, int t, ref Vector3d p, int n, ref double sum)
         {
             Vector256<double> px = Vector256.Create(p.x), py = Vector256.Create(p.y), pz = Vector256.Create(p.z);
-            Vector256<double> ax = Vector256.LoadUnsafe(ref lanes[o]) - px, ay = Vector256.LoadUnsafe(ref lanes[o + 4]) - py, az = Vector256.LoadUnsafe(ref lanes[o + 8]) - pz;
-            Vector256<double> bx = Vector256.LoadUnsafe(ref lanes[o + 12]) - px, by = Vector256.LoadUnsafe(ref lanes[o + 16]) - py, bz = Vector256.LoadUnsafe(ref lanes[o + 20]) - pz;
-            Vector256<double> cx = Vector256.LoadUnsafe(ref lanes[o + 24]) - px, cy = Vector256.LoadUnsafe(ref lanes[o + 28]) - py, cz = Vector256.LoadUnsafe(ref lanes[o + 32]) - pz;
+            Vector256<double> ax = Load(corners[0], t) - px, ay = Load(corners[1], t) - py, az = Load(corners[2], t) - pz;
+            Vector256<double> bx = Load(corners[3], t) - px, by = Load(corners[4], t) - py, bz = Load(corners[5], t) - pz;
+            Vector256<double> cx = Load(corners[6], t) - px, cy = Load(corners[7], t) - py, cz = Load(corners[8], t) - pz;
             // (the range of TriSolidAngle: inside [lo, hi] it does not rescale; a NaN fails both comparisons, so the scalar path decides)
             Vector256<double> m = Vector256.Max(Vector256.Max(Vector256.Max(Vector256.Abs(ax), Vector256.Abs(ay)), Vector256.Max(Vector256.Abs(az), Vector256.Abs(bx))),
                 Vector256.Max(Vector256.Max(Vector256.Abs(by), Vector256.Abs(bz)), Vector256.Max(Vector256.Max(Vector256.Abs(cx), Vector256.Abs(cy)), Vector256.Abs(cz))));
+            // (the lanes after n hold triangles of the next leaves, or nothing: they decide nothing)
+            if (n < 4)
+                m = Vector256.ConditionalSelect(Vector256.LessThan(Vector256.Create(0.0, 1.0, 2.0, 3.0), Vector256.Create((double)n)), m, Vector256.Create(1.0));
             if (Vector256.GreaterThanOrEqualAll(m, Vector256.Create(7.8886090522101181e-31)) == false || Vector256.LessThanOrEqualAll(m, Vector256.Create(1.2676506002282294e30)) == false)
                 return false;
             Vector256<double> la = Vector256.Sqrt(ax * ax + ay * ay + az * az);
@@ -89,6 +80,13 @@ namespace g3
             if (n > 2) sum += term.GetElement(2);
             if (n > 3) sum += term.GetElement(3);
             return true;
+        }
+        static Vector256<double> Load(double[] values, int t)
+        {
+            // (checked once for the four lanes: a leaf at the end reads into the three triangles of room)
+            if ((uint)t + 3 >= (uint)values.Length)
+                throw new ArgumentOutOfRangeException(nameof(t));
+            return Vector256.LoadUnsafe(ref MemoryMarshal.GetArrayDataReference(values), (nuint)t);
         }
 
         /// <summary>
