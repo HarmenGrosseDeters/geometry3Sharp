@@ -105,6 +105,74 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        // the surface of unit cubes on the given cells of the plane, 0 <= z <= 1
+        static DMesh3 Cells(params (int x, int y)[] cells)
+        {
+            var m = new DMesh3();
+            var ids = new Dictionary<(int, int, int), int>();
+            var filled = new HashSet<(int, int, int)>(cells.Select(c => (c.x, c.y, 0)));
+            int Id((int x, int y, int z) p)
+            {
+                if (!ids.TryGetValue(p, out int id))
+                    ids[p] = id = m.AppendVertex(new Vector3d(p.x, p.y, p.z));
+                return id;
+            }
+            int[][] faces = {
+                new[] { -1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0 }, new[] { 1, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1 },
+                new[] { 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1 }, new[] { 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0 },
+                new[] { 0, 0, -1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0 }, new[] { 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1 } };
+            foreach (var (x, y, z) in filled)
+                foreach (var f in faces) {
+                    if (filled.Contains((x + f[0], y + f[1], z + f[2])))
+                        continue;
+                    var q = new int[4];
+                    for (int i = 0; i < 4; ++i)
+                        q[i] = Id((x + f[3 + 3 * i], y + f[4 + 3 * i], z + f[5 + 3 * i]));
+                    m.AppendTriangle(q[0], q[1], q[2]);
+                    m.AppendTriangle(q[0], q[2], q[3]);
+                }
+            return m;
+        }
+
+        // a box that lies flush on the floor of the gap of a U still is inside it after both are turned and moved: rounding alone moves the
+        // touching vertices across the faces by a unit in the last place
+        [Theory]
+        [InlineData(0.5, 0.25, 0.25, 2.5, 1, 0.75)]
+        [InlineData(0.25, 0.5, 0.1, 2.75, 1, 0.9)]
+        public void Sort_TouchingMeshes_AreStillContained_WhenTurned(double x0, double y0, double z0, double x1, double y1, double z1)
+        {
+            DMesh3 u = Cells((0, 0), (1, 0), (2, 0), (0, 1), (2, 1));
+            DMesh3 box = Box(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1));
+            Assert.Equal(1, InsideOfCount(u, box));
+            var random = new Random(5);
+            double Next() => 2 * random.NextDouble() - 1;
+            for (int trial = 0; trial < 200; ++trial) {
+                var turn = new Quaterniond(new Vector3d(Next(), Next(), Next()).Normalized, 180 * Next());
+                var move = 3 * new Vector3d(Next(), Next(), Next());
+                var frame = new Similarity("turned", 1, turn.ToRotationMatrix(), move);
+                Assert.True(InsideOfCount(Moved(u, frame), Moved(box, frame)) == 1, "trial " + trial);
+            }
+        }
+
+        // the radius stops the run before the seeds: they have uv all the same, and MaxUVDistance covers them
+        [Fact]
+        public void LocalParam_MaxUVDistance_CoversTheSeeds_WhenTheRadiusStopsBeforeThem()
+        {
+            var mesh = new DMesh3();
+            mesh.AppendVertex(new Vector3d(1, 0, 0));
+            mesh.AppendVertex(new Vector3d(0, 2, 0));
+            mesh.AppendVertex(new Vector3d(-3, -3, 0));
+            mesh.AppendTriangle(0, 1, 2);
+            var param = new MeshLocalParam(mesh.MaxVertexID, mesh.GetVertexf, v => Vector3f.AxisZ, mesh.VtxVerticesItr);
+            param.ComputeToMaxDistance(new Frame3f(Vector3d.Zero, Vector3d.AxisZ), mesh.GetTriangle(0), 0.5f);
+            float largest = 0;
+            for (int v = 0; v < 3; ++v) {
+                Assert.NotEqual(MeshLocalParam.InvalidUV, param.GetUV(v));
+                largest = Math.Max(largest, param.GetUV(v).Length);
+            }
+            Assert.Equal(largest, param.MaxUVDistance);
+        }
+
         [Fact]
         public void Sort_ReadsTheLiveVertices_OfAMeshWithGapsInItsIds()
         {

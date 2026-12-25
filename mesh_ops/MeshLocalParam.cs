@@ -95,6 +95,7 @@ namespace g3
                 g.uv = compute_local_uv(ref SeedFrame, PositionF(vid));
                 g.graph_distance = g.uv.Length;
                 g.frozen = true;
+                max_uv_distance = Math.Max(max_uv_distance, g.uv.Length);   // (a seed has its uv also when the radius stops the run before it)
                 Debug.Assert(SparseQueue.Contains(g) == false);
                 SparseQueue.Enqueue(g, g.graph_distance);
             }

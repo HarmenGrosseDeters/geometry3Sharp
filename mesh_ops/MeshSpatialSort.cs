@@ -96,8 +96,9 @@ namespace gs
                 return contained;
             }
 
-            // whether an edge of one of the two meshes passes through the inside of a triangle of the other, from one side to the other (exact). Touching is no
-            // crossing; a passage through the sides or corners of the triangles cannot be told from touching and does not count
+            // whether an edge of one of the two meshes passes through the inside of a triangle of the other, from one side to the other. Touching is no crossing, and
+            // neither is what rounding alone does to touching meshes (TouchSlack); a passage through the sides or corners of the triangles cannot be told from
+            // touching and does not count
             bool Crosses(ComponentMesh mesh2)
             {
                 DMesh3 other = mesh2.Mesh;
@@ -124,22 +125,57 @@ namespace gs
                 return crosses;
             }
 
+            // how far from a plane or a line a point must lie to count as beside it, as a part of the largest coordinate of the two triangles: turning or moving
+            // touching meshes leaves their vertices a few units in the last place off
+            const double TouchSlack = 1.0 / (1L << 40);
+
             static bool EdgeCrosses(ref Triangle3d edges, ref Triangle3d tri)
             {
-                int s0 = ExactPredicates.Orient3d(tri.V0, tri.V1, tri.V2, edges.V0), s1 = ExactPredicates.Orient3d(tri.V0, tri.V1, tri.V2, edges.V1),
-                    s2 = ExactPredicates.Orient3d(tri.V0, tri.V1, tri.V2, edges.V2);
-                return (s0 * s1 < 0 && PassesInside(edges.V0, edges.V1, ref tri))
-                    || (s1 * s2 < 0 && PassesInside(edges.V1, edges.V2, ref tri))
-                    || (s2 * s0 < 0 && PassesInside(edges.V2, edges.V0, ref tri));
+                int s0 = Side(ref tri, edges.V0, ref edges), s1 = Side(ref tri, edges.V1, ref edges), s2 = Side(ref tri, edges.V2, ref edges);
+                return (s0 * s1 < 0 && PassesInside(edges.V0, edges.V1, ref tri, ref edges))
+                    || (s1 * s2 < 0 && PassesInside(edges.V1, edges.V2, ref tri, ref edges))
+                    || (s2 * s0 < 0 && PassesInside(edges.V2, edges.V0, ref tri, ref edges));
             }
 
-            // the line through p and q passes inside the triangle, off its sides and corners
-            static bool PassesInside(Vector3d p, Vector3d q, ref Triangle3d tri)
+            // the largest coordinate of the two triangles, as the factor that brings it to 1 (all differences and products below then neither overflow nor underflow)
+            static double Normalization(ref Triangle3d a, ref Triangle3d b)
+            {
+                double largest = Math.Max(Math.Max(MaxAbs(a.V0), MaxAbs(a.V1)), Math.Max(MaxAbs(a.V2), MaxAbs(b.V0)));
+                largest = Math.Max(largest, Math.Max(MaxAbs(b.V1), MaxAbs(b.V2)));
+                return 1 / largest;
+            }
+
+            static double MaxAbs(Vector3d v) => Math.Max(Math.Abs(v.x), Math.Max(Math.Abs(v.y), Math.Abs(v.z)));
+
+            // the side of the triangle's plane p lies on (exact), 0 also within the slack of the plane
+            static int Side(ref Triangle3d tri, Vector3d p, ref Triangle3d other)
+            {
+                int side = ExactPredicates.Orient3d(tri.V0, tri.V1, tri.V2, p);
+                if (side == 0)
+                    return 0;
+                double k = Normalization(ref tri, ref other);
+                Vector3d v0 = k * tri.V0, normal = (k * tri.V1 - v0).Cross(k * tri.V2 - v0);
+                return Math.Abs(normal.Dot(k * p - v0)) > TouchSlack * normal.Length ? side : 0;
+            }
+
+            // the line through p and q passes inside the triangle, off its sides and corners by more than the slack
+            static bool PassesInside(Vector3d p, Vector3d q, ref Triangle3d tri, ref Triangle3d other)
             {
                 int a = ExactPredicates.Orient3d(p, q, tri.V0, tri.V1);
-                return a != 0 && ExactPredicates.Orient3d(p, q, tri.V1, tri.V2) == a && ExactPredicates.Orient3d(p, q, tri.V2, tri.V0) == a;
+                if (a == 0 || ExactPredicates.Orient3d(p, q, tri.V1, tri.V2) != a || ExactPredicates.Orient3d(p, q, tri.V2, tri.V0) != a)
+                    return false;
+                double k = Normalization(ref tri, ref other);
+                return Clear(k * p, k * q, k * tri.V0, k * tri.V1) && Clear(k * p, k * q, k * tri.V1, k * tri.V2) && Clear(k * p, k * q, k * tri.V2, k * tri.V0);
+            }
+
+            // the lines pq and uv pass each other farther apart than the slack
+            static bool Clear(Vector3d p, Vector3d q, Vector3d u, Vector3d v)
+            {
+                Vector3d both = (q - p).Cross(v - u);
+                return Math.Abs(both.Dot(u - p)) > TouchSlack * both.Length;
             }
         }
+
 
 
 
