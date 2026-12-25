@@ -64,6 +64,28 @@ class Judge(unittest.TestCase):
         self.assertEqual(j["vis_lost_one"], 0)
         self.assertEqual(rr.classify_robust(OK, j)[0], "lost_open_surface")
 
+    def test_a_lid_over_a_rim_of_many_pieces(self):
+        n = 8       # (the big box without its top, and a rim of loose triangles: no edge is shared, so no hole has the size of the opening)
+        v, t = [], []
+        for x in range(n):
+            for y in range(n):
+                a, b, c, d = (x * 10 / n, y * 10 / n), ((x + 1) * 10 / n, y * 10 / n), ((x + 1) * 10 / n, (y + 1) * 10 / n), (x * 10 / n, (y + 1) * 10 / n)
+                for q in ((a, c, b), (a, d, c)):
+                    faces = [[(*p, 0.0) for p in q]] + [[f(p) for p in q[::o]] for f, o in ((lambda p: (p[0], 0.0, p[1]), -1), (lambda p: (p[0], 10.0, p[1]), 1),
+                                                                                           (lambda p: (0.0, p[0], p[1]), 1), (lambda p: (10.0, p[0], p[1]), -1))]
+                    for f in faces:
+                        t.append((len(v), len(v) + 1, len(v) + 2))
+                        v += f
+        cup = (v, t)
+        j = judged(*cup, *self.big)
+        self.assertGreater(j["hd_out_to_in_outside_holes_rel"], 0.02)
+        self.assertGreater(j["add_far"], 0.1)
+        self.assertEqual(j["add_free"], 0)
+        self.assertEqual(rr.classify_robust(OK, j)[0], "right")
+        self.assertEqual(self.verdict(cup, merge(*self.big, *box(12, 0, 0, 12.6, 0.6, 0.6))), "added_surface")
+        self.assertEqual(self.verdict(self.big, merge(*self.big, *box(3, 3, 3, 7, 7, 7, invert=True))), "added_surface")
+        self.assertEqual(rr.classify_robust(OK, dict(j, add_far=0))[0], "added_surface")
+
     def test_sheets_made_thick_are_told_apart(self):
         plate = [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)], [(0, 1, 2), (0, 2, 3)]
         thick, thin = box(0, 0, -0.05, 10, 10, 0.05), box(0, 0, -0.05, 9, 10, 0.05)

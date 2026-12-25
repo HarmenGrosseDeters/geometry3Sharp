@@ -29,6 +29,7 @@ MODES = ["robust"] + ra.MODES
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
 JUDGE_TIMEOUT_S = 300.0
 MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep
+MAX_ADDED = 0.001           # share of the result's surface that may be new and close no opening
 CANARY = "canary-boxes"     # two overlapping unit boxes, union volume 1.5
 SOLID_SHARE = 0.5           # a file counts as a solid if at most this share of the seen surface is seen from both sides
 
@@ -63,15 +64,17 @@ def classify_robust(drv, j):
     v, detail = ra.classify_autorepair_verdict(drv, dict(j, in_exact_si_pairs=0, in_si_capped=False))
     if v not in ("right", "wrong_shape"):
         return v, detail
-    for k in ("vis_samples", "vis_lost_one", "vis_lost_two", "vis_two_sided"):
+    for k in ("vis_samples", "vis_lost_one", "vis_lost_two", "vis_two_sided", "add_far", "add_free"):
         if not ra._is_finite_number(j.get(k)):
             return "not_judged", f"missing_judge_key:{k}"
     if j["vis_samples"] == 0:
         return "not_judged", "no_visible_surface"
     if j["vis_lost_one"] > MAX_LOST:
         return "lost_surface", f"vis_lost_one={j['vis_lost_one']:.4f}"
-    if j["hd_out_to_in_outside_holes_rel"] > ra.HD_SYM_REL_MAX or j["hd_out_to_in_excess_rel"] > 0:
-        return "added_surface", f"outside_holes={j['hd_out_to_in_outside_holes_rel']:.4f}, excess={j['hd_out_to_in_excess_rel']:.4f}"
+    # (a rim made of many pieces is no hole to the distance measure: there the winding number tells a lid from added surface)
+    lid = j["add_far"] > 0 and j["add_free"] <= MAX_ADDED
+    if (j["hd_out_to_in_outside_holes_rel"] > ra.HD_SYM_REL_MAX or j["hd_out_to_in_excess_rel"] > 0) and not lid:
+        return "added_surface", f"outside_holes={j['hd_out_to_in_outside_holes_rel']:.4f}, excess={j['hd_out_to_in_excess_rel']:.4f}, add_free={j['add_free']:.4f}"
     if j["vis_two_sided"] > SOLID_SHARE and "ThickenedSurface" in str(drv.get("marks")) and j["vis_lost_two"] <= MAX_LOST:
         return "thickened_sheet", f"vis_two_sided={j['vis_two_sided']:.4f}"      # (the file bounds no solid to compare with, and the result says that it made the sheets thick)
     if j["wn_iou_valid"] and j["wn_iou"] < ra.WN_IOU_MIN:

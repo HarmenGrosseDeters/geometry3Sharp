@@ -1415,6 +1415,8 @@ struct ShapeReport {
     double vis_lost_one = 0.0;      // of the seen ones: one-sided and farther than 1 % of the diagonal from the output
     double vis_lost_two = 0.0;      // the same for the two-sided ones
     double vis_lost_one_fine = 0.0; // one-sided and farther than 0.2 % of the diagonal
+    double add_far = 0.0;           // share of the output's area farther than 2 % of the diagonal from the input (measured only if hd_out_to_in is above that)
+    double add_free = 0.0;          // the part of add_far that closes no opening (see added_surface)
 };
 
 // Which part of the input's surface is seen from outside, and which part of that is missing in the output. No winding number and no orientation is used, so files with
@@ -1479,6 +1481,39 @@ static void visible_surface(const Mesh& In, const MeshReport& ri, const TriBvh& 
     sr.vis_lost_one_fine = fine1 / static_cast<double>(seen);
 }
 
+// Does surface that is far from the input close an opening of it? There the winding number of the input lies between outside (0) and inside (1), whatever number of pieces the
+// rim has; around a body that was added it is about 0, in a filled hollow about 1. 1000 area-weighted samples of the output triangles whose centre is far from the input.
+static void added_surface(const Mesh& In, const MeshReport& ri, const Mesh& Out, const MeshReport& ro, const TriBvh& bvh_in, ShapeReport& sr) {
+    const double limit = 0.02 * ri.diag;
+    if (!(sr.hd_out_to_in > limit) || !(ro.area > 0.0)) return;
+    std::vector<char> far(Out.F.size(), 0);
+    parallel_for(Out.F.size(), 64, [&](size_t i, int) {
+        const Tri& t = Out.F[i];
+        far[i] = bvh_in.nearest_dist2((Out.V[t.a] + Out.V[t.b] + Out.V[t.c]) * (1.0 / 3.0)) > limit * limit;
+    });
+    std::vector<double> cdf;
+    double acc = 0.0;
+    for (size_t i = 0; i < Out.F.size(); ++i) {
+        if (far[i]) acc += std::max(0.0, ro.tri_areas[i]);
+        cdf.push_back(acc);
+    }
+    if (!(acc > 0.0)) return;
+    SplitMix64 rng(0x4144444544535552ULL);
+    std::vector<Vec3> p;
+    for (int i = 0; i < 1000; ++i) {
+        size_t tid = static_cast<size_t>(std::upper_bound(cdf.begin(), cdf.end(), rng.next_unit() * acc) - cdf.begin());
+        const Tri& t = Out.F[std::min(tid, Out.F.size() - 1)];
+        double r1 = std::sqrt(rng.next_unit()), r2 = rng.next_unit();
+        p.push_back(Out.V[t.a] * (1.0 - r1) + Out.V[t.b] * (r1 * (1.0 - r2)) + Out.V[t.c] * (r1 * r2));
+    }
+    std::vector<double> w(p.size());
+    parallel_for(p.size(), 4, [&](size_t i, int) { w[i] = std::fabs(mesh_winding_number(In, p[i])); });
+    int open = 0;
+    for (double x : w) open += !(x > 0.15 && x < 0.85);
+    sr.add_far = acc / ro.area;
+    sr.add_free = sr.add_far * open / static_cast<double>(p.size());
+}
+
 static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mesh& Out, const MeshReport& ro) {
     ShapeReport sr;
     if (!ri.all_finite || !ri.valid_indices || ri.n_tris == 0 ||
@@ -1496,6 +1531,7 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
     sr.hd_out_to_in = hl.hd_global;
     sr.hd_out_to_in_outside_holes = hl.hd_outside_holes;
     sr.hd_out_to_in_excess_rel = hl.excess_rel;
+    added_surface(In, ri, Out, ro, bvh_in, sr);
     sr.hd_sym_rel = std::max(sr.hd_in_to_out, sr.hd_out_to_in) / ri.diag;
 
     if (ri.area > 0.0) sr.area_ratio = ro.area / ri.area;
@@ -1914,6 +1950,8 @@ int main(int argc, char** argv) {
     print_double_json("vis_lost_one", sr.vis_lost_one, true);
     print_double_json("vis_lost_two", sr.vis_lost_two, true);
     print_double_json("vis_lost_one_fine", sr.vis_lost_one_fine, true);
+    print_double_json("add_far", sr.add_far, true);
+    print_double_json("add_free", sr.add_free, true);
     print_double_json("area_ratio", sr.area_ratio, true);
     std::printf("\"has_vol_ratio\":%s,", sr.has_vol_ratio ? "true" : "false");
     print_double_json("vol_ratio", sr.vol_ratio, false);
