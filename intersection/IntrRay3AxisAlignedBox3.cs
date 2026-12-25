@@ -63,12 +63,14 @@ namespace g3
 			// [RMS] if either line direction is not a normalized vector, 
 			//   results are garbage, so fail query
 			if ( ray.Direction.IsNormalized == false )  {
+				Quantity = 0;
 				Type = IntersectionType.Empty;
 				Result = IntersectionResult.InvalidQuery;
 				return false;
 			}
 
 			if (IntrExactBox3.IsFinite(ref ray.Origin, ref ray.Direction) == false) {
+				Quantity = 0;
 				Type = IntersectionType.Empty;
 				Result = IntersectionResult.InvalidQuery;
 				return false;

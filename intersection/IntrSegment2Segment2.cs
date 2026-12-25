@@ -110,10 +110,9 @@ namespace g3
 				return (Result == IntersectionResult.Intersects);
             // (no output of an earlier query of this instance stays, also where this one finds nothing or is invalid)
             Quantity = 0;
+            Type = IntersectionType.Empty;
             Point0 = Point1 = Vector2d.Zero;
             Parameter0 = Parameter1 = 0;
-
-            Quantity = 0;      // (no exit below keeps the count of an earlier query)
 
 			// [RMS] if either segment direction is not a normalized vector, 
 			//   results are garbage, so fail query
@@ -191,7 +190,16 @@ namespace g3
 					Point0 = segment1.Center +
 						Parameter0*segment1.Direction;
 				} else {
-					Type = IntersectionType.Empty;
+					// the ends do not overlap. With a threshold, a gap of up to twice the threshold is a hit in its middle, as for
+					// two segments at an angle, which are each extended by the threshold
+					double gap = Math.Max(tmin - segment1.Extent, -segment1.Extent - tmax);
+					if (intervalThresh > 0 && gap <= 2 * intervalThresh) {
+						Type = IntersectionType.Point;
+						Quantity = 1;
+						Parameter0 = tmin > segment1.Extent ? 0.5 * (segment1.Extent + tmin) : 0.5 * (tmax - segment1.Extent);
+						Point0 = segment1.Center + Parameter0*segment1.Direction;
+					} else
+						Type = IntersectionType.Empty;
 				}
 			} else {
 				Quantity = 0;
@@ -239,9 +247,10 @@ namespace g3
 				else if (o3 == 0) set_point(a, ref Point0, ref Parameter0);
 				else if (o4 == 0) set_point(b, ref Point0, ref Parameter0);
 				else {
-					// a proper crossing: on segment 1, from the distances of its ends to the line of segment 2 (in floating
-					// point, on the segment: the fraction is where the rounded distances change sign)
-					Point0 = IntrExact2d.Lerp(a, b, IntrExact2d.FractionOnSegment(segment2.Center, segment2.Direction, a, b));
+					// a proper crossing: on segment 1, from the distances of its ends to the line through the ends of segment 2 (in
+					// floating point, on the segment: the fraction is where the rounded distances change sign). Not from the direction
+					// of segment 2, which is far off for a short segment far from the origin
+					Point0 = IntrExact2d.Lerp(a, b, IntrExact2d.FractionOnSegmentByPoints(c, d, a, b));
 					Parameter0 = IntrExact2d.ParameterAlong(segment1.Center, segment1.Direction, Point0);
 				}
 			} else {
