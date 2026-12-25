@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Remesher.MaxDeviation (the band guard of docs/design/CERTIFIED_REMESHING.md section 10, item 1) and RemeshCertificate
+    /// Remesher.MaxDeviation (the band guard of docs/internal/design/CERTIFIED_REMESHING.md section 10, item 1) and RemeshCertificate
     /// (item 2). Procedural inputs only.
     /// </summary>
     public class RemesherBandTests

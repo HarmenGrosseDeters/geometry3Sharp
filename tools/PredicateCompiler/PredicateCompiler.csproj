@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- derives the bounds of predicates.spec (docs/design/FIXED_WIDTH_EXACT_POINTS.md section 5);
+  <!-- derives the bounds of predicates.spec (docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md section 5);
        command line in tools/PredicateCompiler/README.md -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

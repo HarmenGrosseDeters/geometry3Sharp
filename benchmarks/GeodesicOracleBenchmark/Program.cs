@@ -1,11 +1,11 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 // Width of the certified geodesic enclosure of ExactMeshGeodesicDistance (internal) on procedural grids, its time and
-// window count (#1058, docs/design/GEODESICS_PROOFS.md A.5, A.6). No mesh files. Set G3_FLAT_EMITS=1 for the S1 behaviour
+// window count (#1058, docs/internal/design/GEODESICS_PROOFS.md A.5, A.6). No mesh files. Set G3_FLAT_EMITS=1 for the S1 behaviour
 // (flat vertices emit) to compare with A7'.
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- reach      the reach meshes
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- sweep      domes and saddles over a curvature sweep
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- path 101,201   TracePath of the public class: the exact paths to about 2000 vertices (time, points, length against distance)
-//   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- poly 101,201,317   the public PolyhedralGeodesicDistance (docs/design/GEODESICS.md): time, windows, memory; no oracle
+//   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- poly 101,201,317   the public PolyhedralGeodesicDistance (docs/algorithms/GEODESICS.md): time, windows, memory; no oracle
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- thin-strip   540 procedural runs and a result digest
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- agree 81,101   the saddle against the oracle, the check of the Nightly test (#2234)
 using System;

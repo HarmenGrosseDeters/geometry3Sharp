@@ -18,7 +18,7 @@ DOTNET_TieredPGO=0 dotnet run -c Release --no-build --project benchmarks/MeshOff
 dotnet run -c Release --no-build --project benchmarks/MeshOffsetBenchmark -- thin 3
 ```
 
-The box 1 x 0.7 x 0.5 inset (guide claim "Thin-part cost" in [docs/qa/guide-claims.md](../../docs/qa/guide-claims.md)); the near-limit case starts at `RelativeCellSize` 0.05 and has the retry and the sparse grid off, as in `NearLimitEmpty_CostsAtMostOneRefinement`:
+The box 1 x 0.7 x 0.5 inset (guide claim "Thin-part cost" in [docs/internal/qa/guide-claims.md](../../docs/internal/qa/guide-claims.md)); the near-limit case starts at `RelativeCellSize` 0.05 and has the retry and the sparse grid off, as in `NearLimitEmpty_CostsAtMostOneRefinement`:
 
 | case | d | ms | status | used cell | tris |
 |---|---:|---:|---|---:|---:|

@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// #738: the rounding allowance of subdivision points (HausdorffRounding; docs/design/HAUSDORFF_CERTIFIED_BOUNDS.md c1, c2),
+    /// #738: the rounding allowance of subdivision points (HausdorffRounding; docs/internal/design/HAUSDORFF_CERTIFIED_BOUNDS.md c1, c2),
     /// against the exact error of each midpoint computed in integers, including subnormal sums and remainders
     /// </summary>
     public class HausdorffRoundingTests

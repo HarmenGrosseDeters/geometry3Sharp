@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// SafeRounding's work outside the edits (the T1b profile, docs/roadmap/exact-boolean.md): the per-triangle scans
+    /// SafeRounding's work outside the edits (the T1b profile, docs/internal/roadmap/exact-boolean.md): the per-triangle scans
     /// (anchors, finiteness, the input range, the degenerate triangles, the tree's boxes) run over blocks of 4096 triangle
     /// ids in parallel, and remove_tiny_components walks the components with its own depth-first search instead of
     /// MeshConnectedComponents. Both are meant to give the same result bit for bit: the components in the same order and

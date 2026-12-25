@@ -21,11 +21,11 @@ namespace g3
     /// The conflict region of a new point is grown, where needed, until it is star-shaped from the point, so
     /// every cell has positive volume (exactly) and the adjacency stays valid also for degenerate input.
     ///
-    /// RefinementSupport (off by default) adds what Delaunay refinement needs (docs/design/TET_MESHING.md):
+    /// RefinementSupport (off by default) adds what Delaunay refinement needs (docs/algorithms/TET_MESHING.md):
     /// an int label per cell (new cells take the label of the cavity cell whose facet they are built on), one incident cell
     /// per vertex (IncidentCells, IsEdge, IsFacet), and an undo record of the last successful insertion (UndoLastInsert).
     ///
-    /// SymbolicPerturbation (internal, off by default; docs/design/BISECTOR_PREDICATES.md section 3) breaks the ties of
+    /// SymbolicPerturbation (internal, off by default; docs/internal/design/BISECTOR_PREDICATES.md section 3) breaks the ties of
     /// cospherical points by infinitesimal weights in vertex-id order (ExactBisectorSoS.InSphere): the triangulation is then
     /// the regular triangulation of the weighted vertices, the one Delaunay triangulation that the perturbed bisector
     /// predicates of the restricted Voronoi diagram see. The ids are the insertion indices, so for given ids the result does not
@@ -1182,7 +1182,7 @@ namespace g3
         }
 
 
-        // ---- round insertion (Alpha Wrap 3.0 lever (B), docs/design/ALPHA_WRAP_ROUNDS.md) ----
+        // ---- round insertion (Alpha Wrap 3.0 lever (B), docs/internal/design/ALPHA_WRAP_ROUNDS.md) ----
         //
         // Insert split in three steps so that several points with pairwise disjoint cavities can be inserted in parallel
         // with the same result for every thread count: PlanInsert (read only: the cavity, its boundary and the checks of
@@ -1355,7 +1355,7 @@ namespace g3
             var boundary = plan.Boundary;
             // (the star-shape growth of Insert, kept for parity with it: in an exact Delaunay triangulation it never adds a
             // cell, as a point in the plane of a boundary facet lies inside both circumspheres of the facet's cells or inside
-            // neither, both meeting that plane in the facet's circumcircle; docs/design/ALPHA_WRAP_ROUNDS.md section 6)
+            // neither, both meeting that plane in the facet's circumcircle; docs/internal/design/ALPHA_WRAP_ROUNDS.md section 6)
             while (true) {
                 boundary.Clear();
                 bool grown = false, outside = false;

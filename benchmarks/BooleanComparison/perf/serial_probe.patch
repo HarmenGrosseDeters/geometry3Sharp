@@ -280,7 +280,7 @@ index 2acdd9a..74f11ce 100644
                  rebuild_tree();
 @@ -1089,8 +1127,9 @@ namespace g3
          // the intersecting pairs of the whole mesh (ta < tb, sorted); with skipExact, the pairs of two exact triangles of
-         // the start are not tested: they do not intersect beyond what they share (docs/design/ROUNDING_EXACT_PAIRS.md),
+         // the start are not tested: they do not intersect beyond what they share (docs/internal/design/ROUNDING_EXACT_PAIRS.md),
          // so the result is the same
 +        List<Index2i> intersecting_pairs_all(bool skipExact = true) { long _sp0 = SerialProbe.T(); try { return intersecting_pairs_all_p(skipExact); } finally { SerialProbe.E(SP_intersecting_pairs_all, _sp0); } }
          [MethodImpl(JitHints.Optimize)]

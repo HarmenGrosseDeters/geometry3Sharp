@@ -10,7 +10,7 @@ using Kind = g3.MeshRoundingRepair.ScriptKind;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The measured drift of MeshRoundingRepair (#2641, docs/design/SAFE_ROUNDING_D1_DRIFT.md section 9): where defects are left, the
+    /// The measured drift of MeshRoundingRepair (#2641, docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md section 9): where defects are left, the
     /// distance to the surface at the start is measured around them and replaces the carried bounds. A rounded box with noise and
     /// its triangles in a shuffled order: its mitered offset was refused with one degenerate triangle left, because the vertices next to
     /// it had slid along a flat crease. The scripted cases check the measured records against the distance of the surfaces.

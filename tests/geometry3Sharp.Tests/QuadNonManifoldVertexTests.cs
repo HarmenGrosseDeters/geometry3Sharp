@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// QuadRemesher.BuildFaces splits a vertex whose kept faces form more than one fan into one copy per fan, so that the polygon mesh is manifold at every
-    /// vertex (docs/design/QUAD_REMESHING.md 4.2, "narrow strip"). The degenerate star on strips (#1179) had its cause in the position field: a boundary vertex whose cross
+    /// vertex (docs/internal/design/QUAD_REMESHING.md 4.2, "narrow strip"). The degenerate star on strips (#1179) had its cause in the position field: a boundary vertex whose cross
     /// representative was nearer the perpendicular of the boundary kept no lattice line along the boundary (PositionField.Prepare, Cb), so the origins of a whole boundary
     /// row slid freely, all rounded to one lattice point, and the extraction merged the row into one cluster (130 vertices over 25 s for the first case).
     /// </summary>
