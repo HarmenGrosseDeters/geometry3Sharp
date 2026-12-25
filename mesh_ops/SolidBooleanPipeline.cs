@@ -1125,7 +1125,8 @@ namespace gs
         /// <summary>
         /// Per-triangle provenance of Result, indexed by Result triangle id (compacted), or null unless
         /// <see cref="TrackFaceProvenance"/> is true, Compute() succeeded, and no reduction ran.
-        /// Triangles from inputs repaired by InputRepair carry <see cref="TriangleProvenance.None"/>.
+        /// Triangles from inputs repaired by InputRepair carry <see cref="TriangleProvenance.None"/>, and so do those of the strip
+        /// that <see cref="SheetExtension"/> adds. <see cref="TriangleProvenance.Reversed"/> is about the triangle as the caller passed it.
         /// </summary>
         public TriangleProvenance[] ResultProvenance { get; private set; }
         // (tests) runs before the reduction
