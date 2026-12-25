@@ -193,6 +193,7 @@ namespace gs
             // shorter edges if it folds back over the seam or intersects the mesh (#1507)
             bool guarded = ConstrainToHoleInterior && OffsetDistance <= 0 && useLoop.Vertices.Length > 3;
             AttemptCount = 0;
+            MostTriangles = 0;
             RestoreIncomplete = false;
             VolumeGuardRetried = false;
             ConstrainedFallbackUsed = false;
@@ -274,6 +275,7 @@ namespace gs
                     FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
                     return true;
                 }
+                MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
                 bool sound = !blownUp && ((guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles));
                 // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
                 bool degenerate = guarded && judge_degenerate && sound && HoleFillDegenerate.Spoils(Mesh, FillTriangles);
@@ -1159,6 +1161,8 @@ namespace gs
                     Mesh.RemoveTriangle(tid, true, false);
         }
 
+        // the most triangles that a fill checked by the last Apply() had (for tests of the cost)
+        internal int MostTriangles;
         // the smoothing of this attempt blew the fill up, so it was not remeshed: declined
         bool blownUp;
 
@@ -1170,7 +1174,7 @@ namespace gs
         // a hole cut through a detailed model, the fill can swell to hundreds of times its area, far through the rest of the mesh, and the
         // remeshing then makes up to millions of triangles of a fill that the check declines (#4081). True if the fill would get more than
         // BlownUpTriangles triangles, and grew more than BlownUpArea times and cuts the mesh as it is, or grew more than BlownUpAreaAnyway times.
-        // (Not with an offset, which has no other attempt)
+        // (Not with an offset, whose fill is meant to leave the surface)
         bool blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
         {
             double area = area_of(tris);
@@ -1178,6 +1182,21 @@ namespace gs
             if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangleArea))
                 return false;
             return area > BlownUpAreaAnyway * areaBefore || fill_cuts_mesh(tris.ToArray());
+        }
+
+        // false: the smoothing blew the fill up, which ends this attempt
+        bool smooth(MeshFaceSelection tris, bool preserveSurroundings, double targetEdgeLength)
+        {
+            if (EnableLaplacianSmooth == false)
+                return true;
+            double before = area_of(tris);
+            if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, preserveSurroundings) == false) SmoothingFailed = true;
+            if (RemeshAfterSmooth && OffsetDistance <= 0 && blows_up(tris, before, targetEdgeLength)) {
+                blownUp = true;
+                FillTriangles = tris.ToArray();
+                return false;
+            }
+            return true;
         }
 
         double area_of(IEnumerable<int> tris)
@@ -1189,15 +1208,8 @@ namespace gs
 
         void smooth_and_remesh_preserve(MeshFaceSelection tris, bool bFinal, double targetEdgeLength)
         {
-            if (EnableLaplacianSmooth) {
-                double before = area_of(tris);
-                if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, true) == false) SmoothingFailed = true;
-                if (RemeshAfterSmooth && OffsetDistance <= 0 && blows_up(tris, before, targetEdgeLength)) {
-                    blownUp = true;
-                    FillTriangles = tris.ToArray();
-                    return;
-                }
-            }
+            if (smooth(tris, true, targetEdgeLength) == false)
+                return;
 
             if (RemeshAfterSmooth) {
                 MeshProjectionTarget target = (bFinal) ? MeshProjectionTarget.Auto(Mesh, tris, 5) : null;
@@ -1222,9 +1234,8 @@ namespace gs
 
         void smooth_and_remesh(MeshFaceSelection tris, double targetEdgeLength)
         {
-            if (EnableLaplacianSmooth) {
-                if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, false) == false) SmoothingFailed = true;
-            }
+            if (smooth(tris, false, targetEdgeLength) == false)
+                return;
 
             if (RemeshAfterSmooth) {
                 tris.ExpandToOneRingNeighbours(2);

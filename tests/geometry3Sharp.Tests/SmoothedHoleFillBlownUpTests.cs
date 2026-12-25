@@ -14,15 +14,16 @@ namespace geometry3Sharp.Tests
         const int N0 = 64;
 
         // a horn, closed at the bottom and open at the top, whose wall rises 'steep' over 0.02 in each ring: the smoothed fill rises far above the
-        // hole. With a lid (a box of its own above the hole) the fill runs into it
-        static DMesh3 Horn(double steep, bool lid, int N = N0)
+        // hole. With a lid (a box of its own above the hole) the fill runs into it. gentle: so many rings at the hole rise 0.05 only
+        static DMesh3 Horn(double steep, bool lid, int N = N0, int gentle = 0)
         {
-            const int rings = 4;
+            int rings = 4 + gentle;
+            double Depth(int k) => 0.05 * Math.Min(k, gentle) + steep * Math.Max(0, k - gentle);
             var m = new DMesh3();
             for (int k = 0; k < rings; ++k)
                 for (int i = 0; i < N; ++i) {
                     double t = 2 * Math.PI * i / N, r = 1 + 0.02 * k;
-                    m.AppendVertex(new Vector3d(r * Math.Cos(t), r * Math.Sin(t), -k * steep));
+                    m.AppendVertex(new Vector3d(r * Math.Cos(t), r * Math.Sin(t), -Depth(k)));
                 }
             for (int k = 0; k + 1 < rings; ++k)
                 for (int i = 0; i < N; ++i) {
@@ -30,7 +31,7 @@ namespace geometry3Sharp.Tests
                     m.AppendTriangle(k * N + i, (k + 1) * N + i, (k + 1) * N + j);
                     m.AppendTriangle(k * N + i, (k + 1) * N + j, k * N + j);
                 }
-            int bottom = m.AppendVertex(new Vector3d(0, 0, -(rings - 1) * steep));
+            int bottom = m.AppendVertex(new Vector3d(0, 0, -Depth(rings - 1)));
             for (int i = 0; i < N; ++i)
                 m.AppendTriangle(bottom, (rings - 1) * N + (i + 1) % N, (rings - 1) * N + i);
             if (lid) {
@@ -87,6 +88,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, f.AttemptCount);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
             Assert.Equal(N0 - 2, f.FillTriangles.Length);
+        }
+
+        // the fill that also remeshes the surroundings ends as early; without another way to fill the hole the mesh is put back
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void WithTheSurroundings_ItIsDeclinedToo(bool fallBack)
+        {
+            DMesh3 m = Horn(2, true, N0, 2), before = Horn(2, true, N0, 2);
+            SmoothedHoleFill f = Fill(m);
+            f.KeepSurroundings = false;
+            f.FallBackToConstrained = fallBack;
+            Assert.Equal(fallBack, f.Apply());
+            Assert.Equal(fallBack, f.ConstrainedFallbackUsed);
+            Assert.False(f.RestoreIncomplete);
+            Assert.Equal(fallBack ? 2 : 1, f.AttemptCount);
+            Assert.True(f.MostTriangles < 10000, $"{f.MostTriangles}");
+            if (fallBack) { Assert.Equal("", MeshRobustRepair.NotCleanReason(m)); return; }
+            Assert.Equal(Triples(before, before.TriangleIndices()), Triples(m, m.TriangleIndices()));
+            foreach (int v in before.VertexIndices()) Assert.Equal(before.GetVertex(v), m.GetVertex(v));
         }
 
         // a small one is remeshed and checked as before (no time to save); the second case passes 10,000 triangles with the third length only
