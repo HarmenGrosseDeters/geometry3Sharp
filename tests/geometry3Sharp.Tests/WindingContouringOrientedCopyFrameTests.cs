@@ -96,18 +96,19 @@ namespace geometry3Sharp.Tests
         }
 
         // the whole scene inside out: its closed components are inside out for themselves and are reversed in every frame (36 triangles per part: three
-        // boxes); the open box of a part has its full volume but is outvoted by the closed ones (the sum of the capped volumes of the part is positive after their
-        // reversal), so the whole is not reversed again and the open box stays as given (the same in every frame)
+        // boxes). The open box of a part is outvoted by them (the capped volume of the scene is positive after their reversal), so the whole is not reversed again;
+        // it is turned by its own direction (#3930, before it stayed inside out). So every triangle is reversed
         [Theory]
         [MemberData(nameof(Cases))]
-        public void InsideOutOpenPlateScene_IsReversedAsAWhole_InAnyFrame(int parts, string name)
+        public void InsideOutOpenPlateScene_IsReversedCompletely_InAnyFrame(int parts, string name)
         {
             Similarity s = Similarity.ByName(name);
             DMesh3 outward = Invariance.Transformed(PlateScene(parts), s);
             DMesh3 inside = new DMesh3(outward);
             inside.ReverseOrientation(false);
             DMesh3 copy = WindingContouring.OrientedCopy(inside);
-            Assert.Equal(36 * parts, Reversed(inside, copy));
+            Assert.Equal(inside.TriangleCount, Reversed(inside, copy));
+            Assert.Equal(47 * parts, inside.TriangleCount);
         }
 
         static DMesh3 OpenBox(Vector3d at)
