@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       alkis_only:
-        description: 'Run only the ALKIS job (to time it cold and warm)'
+        description: 'Run only the ALKIS job (real parcel tiles; it runs on this input alone, not daily)'
         type: boolean
         default: false
       ref:
@@ -166,6 +166,77 @@ jobs:
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 -I tools/nightly_issues.py report nightly-replay.json "$GITHUB_SHA" "$URL"
 
+  # The full net48 suite once a day, split by measured time (owner 2026-12-25; tools/net48_split.py, docs/qa/ci-and-gates.md "The
+  # daily net48 run"). PRs and batched master runs build net48 and run a smaller set. A run that is not green keeps one issue open
+  # (job net48-report), so a failed or unfinished day is seen.
+  net48-plan:
+    needs: guard
+    if: ${{ needs.guard.outputs.run == 'true' && !inputs.alkis_only && inputs.ref == '' && inputs.nightly_filter == '' && inputs.wholesim_steps == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      legs: ${{ steps.legs.outputs.legs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: legs
+        run: |
+          set -o pipefail
+          python3 tools/net48_split.py legs --summary "$GITHUB_STEP_SUMMARY" | tee -a "$GITHUB_OUTPUT"
+
+  net48:
+    name: net48 ${{ matrix.shard }}
+    needs: net48-plan
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.net48-plan.outputs.legs) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Test (net48 / netstandard2.0)
+        shell: bash
+        run: |
+          echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          python tools/net48_split.py settings --leg "${{ matrix.shard }}" > shard.runsettings
+          dotnet test tests/geometry3Sharp.Tests -c Release -f net48 -p:TestNet48=true --blame --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type mini --settings shard.runsettings --logger "trx;LogFileName=net48-${{ matrix.name }}.trx" --results-directory test-results
+      - name: Blame summary (the tests that did not complete)
+        if: failure() || cancelled()
+        continue-on-error: true
+        run: python tools/blame_summary.py test-results --summary $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.name }}-results
+          path: test-results/
+
+  net48-report:
+    needs: [guard, net48-plan, net48]
+    if: ${{ always() && needs.guard.outputs.run == 'true' && !inputs.alkis_only && inputs.ref == '' && inputs.nightly_filter == '' && inputs.wholesim_steps == '' && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write        # the one issue of the daily net48 run; nothing else is written
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.net48.result }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 tools/net48_split.py report --repo "$GITHUB_REPOSITORY" --result "$RESULT" --url "$URL" --sha "$GITHUB_SHA"
+
   # Random Boolean scenes with a new seed each night (benchmarks/BooleanBreeder, #3569). A report only: a find is a warning with its
   # recipe in the log, not a failure. The job fails only when its canary does (a scene with a known result) or the tool breaks.
   boolean-random:
@@ -198,13 +269,15 @@ jobs:
           path: boolean-random.log
           if-no-files-found: ignore
 
+  # Started by hand only (input alkis_only; owner 2026-12-25): before a release or after a change to the 2D meshers. The daily
+  # check of this input class is the generated QualityMesh2ParcelTests.
   # Real cadastral tiles (ALKIS, Geobasis NRW, dl-de/zero-2-0), fetched at run time; nothing is committed. A fixed subset of the sample
   # of benchmarks/Meshing2Benchmark/corpus/alkis_sample.py (the first tile of each of the 10 strata): mesher and oracle on every
   # input, every run VALID except the findings listed in alkis_known.json (a ratchet). The prepared inputs (about 2 MB) are cached,
   # keyed by the preparation version and the host's listing of the six districts; a cold run downloads about 1 GB of district archives.
   alkis:
     needs: guard
-    if: ${{ needs.guard.outputs.run == 'true' && inputs.ref == '' && inputs.nightly_filter == '' && inputs.wholesim_steps == '' }}
+    if: ${{ needs.guard.outputs.run == 'true' && inputs.alkis_only && inputs.ref == '' && inputs.nightly_filter == '' && inputs.wholesim_steps == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
