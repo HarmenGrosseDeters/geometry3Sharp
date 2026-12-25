@@ -1698,3 +1698,43 @@ results of touching solids and 632 of six Thingi10K models with near copies of t
 
 **What is left.** 21 of the 154,332 are wrong and clean as before: the whole result is one tetrahedron thinner than a fifth of a unit in the last place, turned over by
 the rounding. Section 9.6 does not remove all of a mesh.
+
+### 9.8 The cure for open surfaces: whole points move (#3913, 2026-12-25)
+
+**What blocks the repair there.** Real models are often open. Of 3,000 random Thingi10K models, 2.1 % of the Booleans leave a defect at the default bound: about 16 % of the
+open results and 0.45 % of the closed ones. Every stage above holds a vertex at an open edge, and an edge of more than two triangles is stored as several open edges, so a
+seam between sheets counts as open too. The distance limit is not what blocks: the positions exist, nobody may move there.
+
+**The unit is the point.** All vertices at one position with one exact point id (the copies) move together, so no seam opens. A vertex without a known id that shares its position
+stays, and so does a hard-fixed one. Two sheets that lie at one position by rounding only (different ids) are a contact, and can part.
+
+**The rule** (`MeshRoundingRepair.OpenEdges.cs`, `MovePointsAtOpenEdges`; `ExactMeshBoolean.RoundingLeftoverCure`; off by default). After every stage above, if a defect is left:
+- *The joint sample again* (9.5), with whole points. The room of a point is the intersection of the balls around the anchors of all its corners, in triangles and ghosts, each
+  with the maximum displacement less the carried bound; a proposal outside is pulled in, a few times. 512, then 8,192 proposals per defect.
+- *A walk of points* (`MeshRoundingRepair.PointWalk.cs`) for each group of defects that the sample leaves: one to three points of a random defect, or neighbours, move at a time.
+  A step stays if it leaves no more defects at its triangles than before and, at the same number, no greater depth; one in 24 may add one. After 400 steps without a better
+  state it starts again, from the mesh or from the best state. This is the min-conflicts search with random steps and restarts of constraint solving.
+- *Crossed contacts* (9.3) of closed parts are defects as well, in a second run after that stage. The first run may not make more of them.
+- *Not tried:* more than 1,000 defects. A triangle with two corners at one point has no area wherever its points go: it stays, and no work is spent on it.
+
+**What is accepted.** The walk happens beside the mesh. Its last state, or the best one with fewer defects and no kind of defect more, goes into the mesh only through the checks of
+the joint sample: no moved point on another one, every triangle and ghost within the drift bound, no part jumped over or taken to the wrong side (9.4).
+
+**Guarantees.** Only positions change: triangles, vertices and seams are the same, so nothing can be added, removed or turned around as a whole. The drift bound holds as for
+every edit. The defects fall with every change. A result that is clean before the stage keeps its bits. The numbers come from a fixed sequence, so runs repeat, and a 2^k
+scale gives the same bits. The depth orders the steps only; exact tests decide what counts as a defect.
+
+**The work limit** is `OpenEdgeMaxPairTests` (12.5 million pair tests, `RoundingLeftoverCureMaxPairTests` of the Boolean), on top of `MaxPairTests`. A cure that works
+needs 0.1 to 3 s, one that fails up to about 10 s.
+
+**Result.** @@RESULT@@
+
+**What it does not promise.** The cured surface is not nearer to the exact one than before; it is as near, within the bound, and free of defects. Rims of an open mesh move
+by up to the bound, and walls that only touched can part. What it gives is a clean mark, and a next cut that starts from a clean mesh: without the cure, 12 of 42 such results left
+a new defect in the next cut.
+
+**What is left:**
+- Tangles in closed results, some of them with a small room left by earlier edits (one had 3 % of the bound).
+- Triangles with two corners at one point (about 2 % of generated cases). To take one out, or to part its corners, leaves two fans at a vertex or opens a seam. Taking them out was
+  tried and dropped: it gave meshes that `CheckValidity` refuses.
+- What is no defect that a move could remove: a removed part that counts as real, and scale disparity.

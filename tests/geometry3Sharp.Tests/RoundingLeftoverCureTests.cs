@@ -310,15 +310,40 @@ namespace geometry3Sharp.Tests
             Assert.True(some.Rounding.MaxDrift <= some.Rounding.MaxLength);
         }
 
+        // the cure alone, on what is left without it
+        static MeshRoundingRepair Again(ExactMeshBoolean off, Action<MeshRoundingRepair> set)
+        {
+            var r = new MeshRoundingRepair(new DMesh3(off.Result)) { SharedPositionsTouch = true, ConflictSearch = true, MovePointsAtOpenEdges = true, PointIdF = off.Rounding.PointIdF };
+            set(r);
+            r.Apply();
+            return r;
+        }
+
+        /// <summary> a hard-fixed vertex keeps its whole point, and so does a vertex at a shared position whose exact point is not known </summary>
+        [Fact]
+        public void FixedAndUnknownPoints_Stay()
+        {
+            ExactMeshBoolean off = Union("walk", false);
+            DMesh3 x = off.Result;
+            Func<MeshRoundingRepair, HashSet<Vector3d>> moved = (r) => new HashSet<Vector3d>(x.VertexIndices().Where(v => x.GetVertex(v) != r.Mesh.GetVertex(v)).Select(v => x.GetVertex(v)));
+            HashSet<Vector3d> free = moved(Again(off, r => { }));
+            // (one vertex of each position that moves, and of these the positions of more than one vertex)
+            var first = new HashSet<int>(x.VertexIndices().Where(v => free.Contains(x.GetVertex(v))).GroupBy(v => x.GetVertex(v)).Select(g => g.First()));
+            var shared = new HashSet<int>(x.VertexIndices().Where(v => free.Contains(x.GetVertex(v))).GroupBy(v => x.GetVertex(v)).Where(g => g.Count() > 1).Select(g => g.First()));
+            Assert.True(first.Count > shared.Count && shared.Count > 0);
+            HashSet<Vector3d> withFixed = moved(Again(off, r => { r.OpenEdgeMaxPairTests = 200000; r.FixedHard = true; r.FixedVertexF = first.Contains; }));
+            Assert.Empty(withFixed.Where(free.Contains));
+            Func<int, int> id = off.Rounding.PointIdF;
+            HashSet<Vector3d> withUnknown = moved(Again(off, r => { r.OpenEdgeMaxPairTests = 200000; r.PointIdF = v => shared.Contains(v) ? -1 : id(v); }));
+            Assert.Empty(withUnknown.Where(p => shared.Any(v => x.GetVertex(v) == p)));
+            Assert.NotEmpty(withUnknown);
+        }
+
         [Fact]
         public void ATangle_IsNotTried()
         {
             ExactMeshBoolean off = Union("walk", false);
-            Func<int, MeshRoundingRepair> repair = (most) => {
-                var r = new MeshRoundingRepair(new DMesh3(off.Result)) { SharedPositionsTouch = true, ConflictSearch = true, MovePointsAtOpenEdges = true, OpenEdgeMaxDefects = most, PointIdF = off.Rounding.PointIdF };
-                r.Apply();
-                return r;
-            };
+            Func<int, MeshRoundingRepair> repair = (most) => Again(off, r => r.OpenEdgeMaxDefects = most);
             MeshRoundingRepair tried = repair(12), not = repair(11);
             Assert.True(tried.IsClean && tried.OpenEdgePairTests > 0, tried.NotCleanReason);
             Assert.Equal(12, not.RemainingDegenerate);
