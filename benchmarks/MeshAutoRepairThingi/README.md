@@ -185,7 +185,7 @@ of Objaverse, CC BY and CC0), so its shares are rates. Every file goes through `
   winding number is between 0.15 and 0.85 (`add_far`, `add_free`), so it can be a lid over a rim of loose pieces, or something else beside it. `look_sheets`: more than half
   of the seen surface is seen from both sides, so the file bounds no solid to compare with; no surface is lost and the result says `ThickenedSurface`.
 - `look_hollow`: a hollow that nobody sees from outside was filled. For up to 500 samples that are seen from no side, the judge looks 1 % of the diagonal to both sides; at more than
-  0.1 % of all samples the input is empty there and the result solid (`hollow_filled`). A wall inside a union has solid on both sides. It needs consistent directions of the faces.
+  0.1 % of all samples the input is empty there and the result solid, 0.5 % deep or more (`hollow_filled`). A wall inside a union has solid on both sides. It needs consistent directions of the faces.
 - Not seen: a filled space behind an opening (an attic), hollows thinner than 1 % of the diagonal, and small bodies closer than 1 % of the diagonal to something that stays.
 
 ```bash

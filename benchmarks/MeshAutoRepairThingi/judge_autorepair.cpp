@@ -1415,7 +1415,7 @@ struct ShapeReport {
     double vis_lost_one = 0.0;      // of the seen ones: one-sided and farther than 1 % of the diagonal from the output
     double vis_lost_two = 0.0;      // the same for the two-sided ones
     double vis_lost_one_fine = 0.0; // one-sided and farther than 0.2 % of the diagonal
-    double hollow_filled = 0.0;     // share of all samples: seen from no side, and 1 % of the diagonal beside it the input is empty and the output solid
+    double hollow_filled = 0.0;     // share of all samples: seen from no side, and 1 % of the diagonal beside it the input is empty and the output solid (at least 0.5 % deep)
     double add_far = 0.0;           // share of the output's area farther than 2 % of the diagonal from the input (measured only if hd_out_to_in is above that)
     double add_free = 0.0;          // the part of add_far that closes no opening (see added_surface)
 };
@@ -1484,7 +1484,9 @@ static void visible_surface(const Mesh& In, const MeshReport& ri, const Mesh& Ou
     if (unseen > 0) {
         std::vector<char> filled(beside.size(), 0);
         parallel_for(beside.size(), 4, [&](size_t i, int) {
-            filled[i] = std::fabs(mesh_winding_number(In, beside[i])) < 0.5 && std::fabs(mesh_winding_number(Out, beside[i])) > 0.5;
+            // (deeper than 0.5 %: beside an edge of the hollow a wall that moved a little covers the place too)
+            filled[i] = bvh_out.nearest_dist2(beside[i]) > 0.005 * 0.005 * ri.diag * ri.diag
+                && std::fabs(mesh_winding_number(In, beside[i])) < 0.5 && std::fabs(mesh_winding_number(Out, beside[i])) > 0.5;
         });
         int k = 0;
         for (size_t i = 0; i < filled.size(); i += 2) k += filled[i] || filled[i + 1];

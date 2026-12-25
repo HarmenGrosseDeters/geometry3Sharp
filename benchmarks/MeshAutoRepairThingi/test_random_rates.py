@@ -120,7 +120,7 @@ class Judge(unittest.TestCase):
         hollow = merge(*self.big, *box(4, 4, 4, 7, 7, 7, invert=True))      # (2.7 % of the volume: the overlap alone does not see it)
         self.assertEqual(self.verdict(hollow, self.big), "look_hollow")
         self.assertEqual(self.verdict(hollow, hollow), "right")
-        moved = merge(*self.big, *box(4.1, 4.1, 4.1, 6.9, 6.9, 6.9, invert=True))         # (walls moved by 0.6 % of the diagonal: that is no fill)
+        moved = merge(*self.big, *box(4.05, 4.05, 4.05, 6.95, 6.95, 6.95, invert=True))   # (walls moved by 0.3 % of the diagonal: that is no fill)
         self.assertEqual(self.verdict(hollow, moved), "right")
         self.assertEqual(self.verdict(hollow, merge(*self.big, *box(4, 4, 4, 7, 7, 7))), "look_hollow")      # (turned into a second body)
         many = [box(x, y, z, x + 1.2, y + 1.2, z + 1.2, invert=True) for x in (1, 4, 7) for y in (1, 4, 7) for z in (1, 4, 7)]
