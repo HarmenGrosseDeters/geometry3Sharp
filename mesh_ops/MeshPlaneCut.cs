@@ -95,8 +95,8 @@ namespace g3
 		/// after FillHoles(): what is not clean at the cut, also where FillHoles() returns true. Flags of MeshRobustRepair.FindDefects:
 		/// DegenerateTriangles (a triangle at the plane, often from a plane a tiny distance beside a vertex), Bowties (two sheets that meet in one
 		/// vertex on the plane) and SelfIntersections (a cap crosses or touches another triangle, or a triangle that the collapse of short cut
-		/// edges moved does). None says nothing about the rest of the mesh: defects of the input, or a hole that is still open, are not
-		/// reported. For halves that are checked as a whole use <see cref="gs.SolidPlaneCut"/>
+		/// edges moved does; not looked for among the caps when one of their triangles is degenerate). None says nothing about the rest of the
+		/// mesh: defects of the input, or a hole that is still open, are not reported. For halves that are checked as a whole use <see cref="gs.SolidPlaneCut"/>
 		/// </summary>
 		public gs.MeshRobustRepair.Defects CutDefects { get; private set; }
 
@@ -253,6 +253,9 @@ namespace g3
 				// no crossing
 				if (f0 * f1 > 0)
 					continue;
+				// (no point on the plane: the plane or a corner is not finite)
+				if (!MathUtil.IsFinite(f0) || !MathUtil.IsFinite(f1))
+					continue;
 
 				DMesh3.EdgeSplitInfo splitInfo;
 				// split at the plane intersection, so that the attributes of the new vertex are those of that point
@@ -296,8 +299,14 @@ namespace g3
                 remove_faces_in_plane(OnPlane, bounds, inward ? -PlaneNormal : PlaneNormal);
 
             // collapse degenerate edges if we got em
+            // (OnCutEdges also has the edge from a new vertex to the corner of the triangle that is beside the plane. Collapsed, it would take that corner to the
+            // plane, and the walls there could close the loop before the cap does)
+            HashSet<int> InPlane(HashSet<int> edges) => new HashSet<int>(edges.Where(eid => Mesh.IsEdge(eid) && OnPlane(Mesh.GetEdgeV(eid).a) && OnPlane(Mesh.GetEdgeV(eid).b)));
+            HashSet<int> cutInPlane = InPlane(OnCutEdges), zeroInPlane = InPlane(ZeroEdges);
+            HasShortCutEdges = cutInPlane.Any(is_short) || zeroInPlane.Any(is_short);
+            LargestCollapseMove = 0;
             if (CollapseDegenerateEdgesOnCut) {
-                collapse_degenerate_edges(OnCutEdges, ZeroEdges);
+                collapse_degenerate_edges(cutInPlane, zeroInPlane);
             }
 
 
@@ -513,6 +522,19 @@ namespace g3
             return m * Math.Sqrt((h.x / m) * (h.x / m) + (h.y / m) * (h.y / m) + (h.z / m) * (h.z / m)) > 0.5 * tol;
         }
 
+        // after Cut(): an edge on the plane was not longer than EffectiveDegenerateEdgeTol, so CollapseDegenerateEdgesOnCut makes a difference
+        internal bool HasShortCutEdges { get; private set; }
+
+        // after Cut(): the largest distance from a point of the cut or a corner in the plane to the vertex that the collapse of short edges left for it
+        internal double LargestCollapseMove { get; private set; }
+
+        bool is_short(int eid)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero;
+            Mesh.GetEdgeV(eid, ref a, ref b);
+            return !longer_than(a, b, EffectiveDegenerateEdgeTol, EffectiveDegenerateEdgeTol * EffectiveDegenerateEdgeTol);
+        }
+
         protected void collapse_degenerate_edges(HashSet<int> OnCutEdges, HashSet<int> ZeroEdges)
         {
             HashSet<int>[] sets = new HashSet<int>[2] { OnCutEdges, ZeroEdges };
@@ -522,6 +544,7 @@ namespace g3
             double tol2 = tol * tol;
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero;
             int collapsed = 0;
+            var moved = new Dictionary<int, List<Vector3d>>();       // (where the points that a vertex stands for were)
             do {
                 collapsed = 0;
                 foreach (var edge_set in sets) {
@@ -538,6 +561,17 @@ namespace g3
                         if (result == MeshResult.Ok) {
                             collapsed++;
                             collapsed_vertices.Add(collapseInfo.vKept);
+                            int kept = collapseInfo.vKept, gone = collapseInfo.vRemoved;
+                            Vector3d at = Mesh.GetVertex(kept);
+                            List<Vector3d> points;
+                            if (!moved.TryGetValue(kept, out points))
+                                moved.Add(kept, points = new List<Vector3d>());
+                            points.Add(kept == ev.a ? b : a);
+                            if (moved.TryGetValue(gone, out List<Vector3d> before))
+                                points.AddRange(before);
+                            moved.Remove(gone);
+                            foreach (Vector3d q in points)
+                                LargestCollapseMove = Math.Max(LargestCollapseMove, at.Distance(q));
                         }
                     }
                 }
