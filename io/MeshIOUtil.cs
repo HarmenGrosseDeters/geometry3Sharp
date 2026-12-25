@@ -351,7 +351,8 @@ namespace g3
 	///
 	/// Readers: <see cref="ReadPLY"/> uses <see cref="PLYReader"/> (all its variants) with a <see cref="DPolyMeshBuilder"/>, so
 	/// polygons stay whole and "face_group" is the group. <see cref="ReadOBJ"/> is a small separate parser: "v" (first
-	/// three numbers; a line that does not parse is skipped, as in <see cref="OBJReader"/>) and "f" lines (v, v/vt,
+	/// three numbers; a line that does not parse is a <see cref="IOCode.FileParsingError"/>, as in <see cref="OBJReader"/>:
+	/// without that vertex all later faces would use others) and "f" lines (v, v/vt,
 	/// v//vn, v/vt/vn; negative indices count back from the last vertex so far) and "g" lines; normals, UVs, colors,
 	/// materials and objects are ignored. A face with fewer than 3 corners or an index that is zero, unparseable or
 	/// beyond the vertices is skipped with a warning (<c>warnings</c>); repeated vertices are kept (see
@@ -559,8 +560,8 @@ namespace g3
 						if (ReadOptions.RejectsPosition(options, x, y, z))
 							return ReadOptions.NonFinitePosition(x, y, z);
 						xyz.Add(x); xyz.Add(y); xyz.Add(z);
-					} else if (warnings != null)
-						warnings("[PolyMeshIO] OBJ line " + firstLine + ": vertex skipped", null);
+					} else
+						return new IOReadResult(IOCode.FileParsingError, "OBJ line " + firstLine + ": a vertex needs 3 coordinates: " + line);
 				} else if (key == "f") {
 					face.Clear();
 					bool ok = tokens.Length >= 4;
