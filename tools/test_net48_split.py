@@ -73,6 +73,11 @@ class Split(unittest.TestCase):
         text = "(FullyQualifiedName!~.ATests.&FullyQualifiedName!~+ATests.)&Category!=Nightly"
         self.assertEqual(text, ET.fromstring(s.settings(text).split("\n", 1)[1]).find("RunConfiguration/TestCaseFilter").text)
 
+    def test_a_job_that_runs_no_test_fails(self):
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(s.settings("Category!=Nightly").split("\n", 1)[1])
+        self.assertEqual("true", root.find("RunConfiguration/TreatNoTestsAsError").text)
+
     def test_the_legs_are_named_like_the_checks(self):
         legs = s.legs([["A"], ["B"], ["C"]])
         self.assertEqual(["netstandard", "netstandard-2", "netstandard-3"], [x["name"] for x in legs])

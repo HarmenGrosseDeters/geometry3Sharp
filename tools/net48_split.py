@@ -101,6 +101,8 @@ def legs(bins):
 def settings(text_filter):
     return ('<?xml version="1.0" encoding="utf-8"?>\n<RunSettings>\n  <RunConfiguration>\n'
             f"    <TestCaseFilter>{escape(text_filter)}</TestCaseFilter>\n"
+            # without this a filter that matches nothing, or is malformed, runs no test and dotnet test exits 0
+            "    <TreatNoTestsAsError>true</TreatNoTestsAsError>\n"
             "  </RunConfiguration>\n</RunSettings>\n")
 
 
