@@ -148,6 +148,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, MathUtil.AspectRatio(new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1)), 14);
         }
 
+        // MinimalHoleFill flips edges by comparing two of these ratios, which are often equal: other rounding gives other triangles there
+        [Fact]
+        public void AspectRatio_OrdinaryTrianglesKeepTheirRounding()
+        {
+            var random = new Random(5);
+            Vector3d next() => new Vector3d(random.NextDouble(), random.NextDouble(), 0.01 * random.NextDouble());
+            for (int i = 0; i < 2000; ++i) {
+                Vector3d p = next(), q = next(), r = i % 2 == 0 ? next() : 0.5 * (p + q) + 0.02 * next();
+                double a = p.Distance(q), b = q.Distance(r), c = r.Distance(p), s = (a + b + c) / 2;
+                if (s - Math.Max(a, Math.Max(b, c)) > 1e-4 * s)
+                    Assert.Equal((a * b * c) / (8.0 * (s - a) * (s - b) * (s - c)), MathUtil.AspectRatio(p, q, r));
+            }
+        }
+
         [Fact]
         public void AspectRatio_WithoutAreaIsInfinite()
         {
