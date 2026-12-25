@@ -1051,7 +1051,7 @@ namespace g3
                 // So a runaway can occur only via repeated Cross calls without progress, or an unbounded run of splits without finishing
                 // a piece (a LIFO split chain of a single piece visits each vertex at most once).
                 // Because pending is a pure LIFO stack (InsertPiece, Split and Cross only Push onto it and never inspect it), streaming
-                // each initial piece in input order and draining its splits/crossings before moving to the next initial piece executes
+                // each initial piece (in the order chosen below) and draining its splits/crossings before moving to the next initial piece executes
                 // the exact same InsertPiece sequence without buffering O(estEdges) pieces in work and pending.
                 long m = sources.Count, vertexLimit = m * (m - 1) / 2 + 2 * m + 1000, steps = 0;
                 nodingCrosses = 0; nodingConsecutiveSplits = 0;
@@ -1116,7 +1116,7 @@ namespace g3
             [ThreadStatic] internal static long LastCrossedEdgesOnThisThread;
             [ThreadStatic] internal static int LastSegmentsInRandomOrderOnThisThread;
 
-            // the input constraints as pieces, in input order: the edges of the rings and the preloaded sources, then the segments
+            // the input constraints as pieces, in input order: the edges of the rings and region rings, then the segments (a preloaded source counts through the segments that name it)
             IEnumerable<Piece> InitialPieces(int preloadOffset, int segSourceStart)
             {
                 var compact = sources.Items;

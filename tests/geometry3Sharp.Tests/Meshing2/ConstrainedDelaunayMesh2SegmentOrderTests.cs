@@ -137,6 +137,54 @@ namespace geometry3Sharp.Tests
             Assert.True(report.Ok, report.ToString());
         }
 
+        // the long segment crosses the edge (2, 1)-(2, -1) when it goes in, and its first piece crosses it again after the split;
+        // on the way to the constraint it also crosses the diagonal between that edge and the constraint
+        [Theory]
+        [InlineData(false, 2)]  // split at the point (5, 0) on it
+        [InlineData(true, 3)]   // split where it crosses the constraint (5, 1)-(5, -1)
+        public void CrossedEdges_AlsoCountsWalksThatEndInASplit(bool atACrossing, long expected)
+        {
+            var input = new ConstrainedMesh2Input();
+            foreach (var (x, y) in new[] { (0.0, 0.0), (10, 0), (2, 1), (2, -1) }) input.Points.Add(new Vector2d(x, y));
+            if (atACrossing) {
+                input.Points.Add(new Vector2d(5, 1)); input.Points.Add(new Vector2d(5, -1));
+                input.Segments.Add(new Mesh2Segment(4, 5));
+            } else
+                input.Points.Add(new Vector2d(5, 0));
+            input.Segments.Add(new Mesh2Segment(0, 1));
+            Mesh(input, 0);
+            Assert.Equal(expected, Builder.LastCrossedEdgesOnThisThread);
+        }
+
+        // 1,500 long segments with about 280,000 crossings: more crossed edges than the budget for the input alone (218,000)
+        [Fact]
+        public void Budget_GrowsWithTheCrossingPoints()
+        {
+            Mesh(Crossing(1500, 1), 0);
+            Assert.True(Builder.LastCrossedEdgesOnThisThread > Builder.CrossedEdgeBudget(4500));
+            Assert.Equal(0, Builder.LastSegmentsInRandomOrderOnThisThread);
+        }
+
+        // a crossing met among the segments in random order is still reported, whichever segment comes last
+        [Fact]
+        public void ResolveCrossingsOff_RandomOrder_ReportsTheCrossing()
+        {
+            ConstrainedMesh2Input input = Comb(50, 30, null, true);
+            int n = input.Points.Count;
+            foreach (var (x, y) in new[] { (0.0, -50.0), (10, -40), (0, -40), (10, -50) }) input.Points.Add(new Vector2d(x, y));
+            input.Segments.Add(new Mesh2Segment(n, n + 1));
+            input.Segments.Add(new Mesh2Segment(n + 2, n + 3));
+            foreach (long budget in new[] { long.MaxValue, -1 }) {
+                Builder.CrossedEdgeBudgetForTests = budget;
+                try {
+                    ConstrainedTriangulation2Result r = new ConstrainedDelaunayMesh2 { ResolveCrossings = false }.Compute(input);
+                    Assert.Equal(Triangulation2Status.Failed, r.Status);
+                    Assert.Equal(Triangulation2FailureKind.CrossingConstraints, r.FailureKind);
+                    Assert.Equal(new Vector2d(5, -45), r.ProblemCoordinate.Value);
+                } finally { Builder.CrossedEdgeBudgetForTests = 0; }
+            }
+        }
+
         // above 16,384 points the points are triangulated in parallel: the switch comes at the same segment for any thread count
         [Fact]
         public void LargeComb_ReuseAndThreads_SameBits()
