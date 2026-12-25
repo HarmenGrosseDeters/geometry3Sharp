@@ -1663,6 +1663,7 @@ namespace gs
                 mark_lost_surface(lostAreaInput, Mesh);      // (a cancel ends the mark only: the result is complete, and its success does not depend on the note)
                 end_phase("lost_surface");
             }
+            unchangedPair = null;
             if (BodiesLost > 0)
                 ResultLosses |= Losses.Body;
             if (ok == false && parts != null && ResultPath != ResultPaths.None && CancelF() == false) {
@@ -1706,6 +1707,17 @@ namespace gs
             LostPartsSearched = false;
         }
 
+        // the triangles that a repair in place left as they were (most of a large scan), for the measures of lost and added surface; null: a new surface, of which nothing is shared
+        MeshRobustRepairLostArea.Unchanged unchangedPair;
+        MeshRobustRepairLostArea.Unchanged unchanged_of(DMesh3 input, DMesh3 result)
+        {
+            if (DisableApplyCacheOnThisThread || ResultPath == ResultPaths.Solidify || ResultPath == ResultPaths.AlphaWrap)
+                return null;
+            if (unchangedPair == null || ReferenceEquals(unchangedPair.Input, input) == false || ReferenceEquals(unchangedPair.Result, result) == false || unchangedPair.Of(input) == null)
+                unchangedPair = new MeshRobustRepairLostArea.Unchanged(input, result);
+            return unchangedPair;
+        }
+
         // MarkLostSurface, in the working frame (a share does not depend on it). Cancelled: not measured
         void mark_lost_surface(DMesh3 input, DMesh3 result)
         {
@@ -1713,7 +1725,7 @@ namespace gs
             // (nothing to measure, or coordinates that are not finite: not marked, and LostSurfaceShare says that it was not measured)
             if (input.TriangleCount == 0 || !(tol > 0 && tol < double.PositiveInfinity))
                 return;
-            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, true, Math.Max(tol, stage_term()), farthest: false, resultTree: kept_tree(result));
+            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, true, Math.Max(tol, stage_term()), farthest: false, resultTree: kept_tree(result), unchanged: unchanged_of(input, result));
             if (rep == null || !(rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity))
                 return;
             LostSurfaceShare = (rep.LostOutsideArea - rep.MovedArea) / rep.InputArea;
@@ -1742,7 +1754,7 @@ namespace gs
                 if (!(tol > 0))
                     return true;
             }
-            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, resultTree: kept_tree(result));
+            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, resultTree: kept_tree(result), unchanged: unchanged_of(input, result));
             if (rep == null)
                 return false;
             UsedLostAreaTolerance = tol;

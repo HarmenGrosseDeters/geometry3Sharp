@@ -274,7 +274,8 @@ namespace gs
         // the lost-area report the other way round: the share of the result's surface that is far from the input. NaN if cancelled
         double added_surface_share(DMesh3 given, DMesh3 result, double tolerance, DMeshAABBTree3 givenTree = null)
         {
-            var added = MeshRobustRepairLostArea.Measure(result, given, tolerance, true, CancelF, outsideArea: false, farthest: false, resultTree: givenTree);
+            var added = MeshRobustRepairLostArea.Measure(result, given, tolerance, true, CancelF, outsideArea: false, farthest: false, resultTree: givenTree, unchanged: unchanged_of(given, result));
+            unchangedPair = null;
             if (added == null)
                 return double.NaN;
             return added.InputArea > 0 ? added.LostArea / added.InputArea : 0;
