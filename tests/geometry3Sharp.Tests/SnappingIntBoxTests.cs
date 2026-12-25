@@ -128,6 +128,13 @@ namespace geometry3Sharp.Tests
             // sides above int.MaxValue
             Assert.Equal(int.MaxValue, AxisAlignedBox2i.Infinite.DiagonalLength);
             Assert.Equal(int.MaxValue, AxisAlignedBox3i.Infinite.DiagonalLength);
+            // (4e9 on one axis wrapped to 294967296)
+            const int far = 2000000000;
+            Assert.Equal(int.MaxValue, new AxisAlignedBox2i(-far, 0, far, 0).DiagonalLength);
+            Assert.Equal(int.MaxValue, new AxisAlignedBox2i(0, -far, 0, far).DiagonalLength);
+            Assert.Equal(int.MaxValue, new AxisAlignedBox3i(-far, 0, 0, far, 0, 0).DiagonalLength);
+            Assert.Equal(int.MaxValue, new AxisAlignedBox3i(0, -far, 0, 0, far, 0).DiagonalLength);
+            Assert.Equal(int.MaxValue, new AxisAlignedBox3i(0, 0, -far, 0, 0, far).DiagonalLength);
             // (an inverted box that is not Empty keeps the length of its Diagonal)
             Assert.Equal(5, new AxisAlignedBox2i(3, 4, 0, 0).DiagonalLength);
             Assert.Equal(5, new AxisAlignedBox3i(3, 4, 0, 0, 0, 0).DiagonalLength);
