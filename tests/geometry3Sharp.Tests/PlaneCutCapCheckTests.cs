@@ -156,14 +156,20 @@ namespace geometry3Sharp.Tests
                 double d = 20 + 0.01 * i;
                 mesh.AppendTriangle(mesh.AppendVertex(new Vector3d(0.3, 50 + d, -50)), mesh.AppendVertex(new Vector3d(0.3, -50 + d, 50)), mesh.AppendVertex(new Vector3d(2.3, d, 0)));
             }
-            var part = new MeshFaceSelection(mesh);
-            part.Select(cutPart);
-            foreach (bool allPairs in new[] { false, true }) {
-                var cut = new MeshPlaneCut(new DMesh3(mesh), Origin, Vector3d.AxisX) { CapCheckAllPairs = allPairs, CutFaceSet = part };
-                Assert.True(cut.Cut());
-                Assert.True(cut.FillHoles());
-                Assert.Equal(-1, cut.CapWallPairs);
-                Assert.Equal(MeshRobustRepair.Defects.None, cut.CutDefects);
+            foreach (bool crossed in new[] { false, true }) {
+                // (one that goes through the cap)
+                if (crossed)
+                    mesh.AppendTriangle(mesh.AppendVertex(new Vector3d(1, 0.2, 0.1)), mesh.AppendVertex(new Vector3d(1, 0.3, 0.1)), mesh.AppendVertex(new Vector3d(2, 0.2, 0.2)));
+                var part = new MeshFaceSelection(mesh);
+                part.Select(cutPart);
+                foreach (bool allPairs in new[] { false, true }) {
+                    var cut = new MeshPlaneCut(new DMesh3(mesh), Origin, Vector3d.AxisX) { CapCheckAllPairs = allPairs, CutFaceSet = part };
+                    Assert.True(cut.Cut());
+                    Assert.Equal(!crossed, cut.FillHoles());
+                    Assert.Equal(crossed, cut.CapNotClean);
+                    Assert.Equal(-1, cut.CapWallPairs);
+                    Assert.Equal(crossed ? MeshRobustRepair.Defects.SelfIntersections : MeshRobustRepair.Defects.None, cut.CutDefects);
+                }
             }
         }
 

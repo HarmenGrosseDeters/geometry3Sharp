@@ -27,7 +27,7 @@ namespace g3
             return 10000 + 32L * count;
         }
 
-        // (tests: the last call on this thread) the pairs of edges, and of a loop and an edge, that CoversOnce looked at
+        // (tests: the last call on this thread) the pairs of edges with overlapping boxes in CoversOnce
         [ThreadStatic] internal static long LastEdgePairs;
 
         /// <summary>
@@ -151,7 +151,8 @@ namespace g3
         // from there towards smaller x. An edge is taken from its lower end up to but without its upper end. No other loop goes through p, and
         // the loop itself has nothing before p.
         // The loops are taken in the order of p.x. Edges that end before p.x cross the ray if p.y is in their range: they are counted together, as sums over the
-        // sorted y (a Fenwick tree), so that a row of loops is not quadratic. For the others that reach p.x, whose boxes contain p, Orient2d decides
+        // sorted y (a Fenwick tree), so that a row of loops is not quadratic. For the others that reach p.x, whose boxes contain p, Orient2d decides. They are few: each overlaps
+        // the edge that starts at p, so CoversOnce counted that pair
         static bool nested_as_holes(List<int> starts, int[] next, int[] previous, Vector2d[] at, TriangleBoxTree tree)
         {
             var seen = new bool[next.Length];
@@ -188,8 +189,6 @@ namespace g3
                 int winding = sum(sums, Array.BinarySearch(heights, p.y));
                 hits.Clear();
                 tree.Query(new AxisAlignedBox3d(p.x, p.y, 0, p.x, p.y, 0), hits);
-                if ((LastEdgePairs += hits.Count) > Limit(starts.Count))
-                    return false;
                 foreach (int hit in hits) {
                     int a = starts[hit], b = next[a];
                     if (a == first || b == first)
