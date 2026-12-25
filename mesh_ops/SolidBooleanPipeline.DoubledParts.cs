@@ -155,6 +155,8 @@ namespace gs
             // (not where the caller wants inside-out parts as they are, or oriented by nesting)
             bool turn = RepairOnRefusal && !AllowInsideOutInputs && Orientation != ExactMeshBoolean.OrientationModes.ByNesting;
             List<DMesh3> given = Inputs, read = readParts(oneSide, turn, found, turned);
+            readDoubled = found;
+            readTurned = turned;
             bool refuse = found.Exists(d => d.Parts > 0) && DoubledPartsMode == DoubledPartsModes.Refuse;
             bool done;
             try {
@@ -166,9 +168,7 @@ namespace gs
             }
             Report.DoubledInputs = found;
             Report.TurnedInputs = turned;
-            Report.RepairVolumeNotConfirmed |= done && oneSide && found.Exists(d => d.UnclearSides);
-            // (where the input was repaired, the checks of the repaired copy have compared the result with the file, except for a part that may be either)
-            Report.RepairVolumeNotConfirmed |= done && turned.Exists(u => u.PartsBetween > 0 || (u.UnclearParts > 0 && !Report.RepairedInputs.Exists(r => r.Index == u.Index)));
+            Report.RepairVolumeNotConfirmed |= done && readingNotConfirmed(Report.RepairedInputs);
             if (read != null) {
                 var steps = new List<SolidBooleanRouteStep>();
                 foreach (SolidBooleanDoubledInput d in found.FindAll(x => x.ReadOneSide))

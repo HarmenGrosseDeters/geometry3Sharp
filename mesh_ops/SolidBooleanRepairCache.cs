@@ -16,6 +16,7 @@ namespace gs
         {
             public readonly DMesh3 Input;
             public readonly int Timestamp;
+            public readonly bool NewSurface;        // (MeshRobustRepair.NewSurfaceFallback of the repair)
             // the repaired copy, or why the repair was refused. Booleans do not change their inputs; RepairedTimestamp guards the copy all the same
             public DMesh3 Repaired;
             public int RepairedTimestamp;
@@ -27,9 +28,10 @@ namespace gs
             public double OpenPartsLostAreaShare;
             public string Refused;
 
-            public Entry(DMesh3 input)
+            public Entry(DMesh3 input, bool newSurface = true)
             {
                 Input = input;
+                NewSurface = newSurface;
                 Timestamp = input.Timestamp;
             }
         }
@@ -104,10 +106,10 @@ namespace gs
             return u == null ? null : new SolidBooleanTurnedInput { Index = u.Index, Parts = u.Parts, UnclearParts = u.UnclearParts, PartsBetween = u.PartsBetween, Triangles = u.Triangles, Volume = u.Volume };
         }
 
-        internal Entry Find(DMesh3 mesh)
+        internal Entry Find(DMesh3 mesh, bool newSurface = true)
         {
             lock (entries)
-                return entries.Find(e => ReferenceEquals(e.Input, mesh) && e.Timestamp == mesh.Timestamp && (e.Repaired == null || e.RepairedTimestamp == e.Repaired.Timestamp));
+                return entries.Find(e => ReferenceEquals(e.Input, mesh) && e.NewSurface == newSurface && e.Timestamp == mesh.Timestamp && (e.Repaired == null || e.RepairedTimestamp == e.Repaired.Timestamp));
         }
 
         internal void Add(Entry entry)

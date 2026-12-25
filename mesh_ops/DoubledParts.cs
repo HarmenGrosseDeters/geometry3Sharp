@@ -377,7 +377,7 @@ namespace gs
                 }
             }
             double size = box.DiagonalLength;
-            return Math.Abs(volume) > Math.Max(Flat * area * Math.Max(size, Math.Sqrt(area)), Rounding * size * size * size);
+            return Math.Abs(volume) > Math.Max(Flat * area * Math.Sqrt(area), Rounding * size * size * size);
         }
 
         // the volumes of patches that make a surface together, over the middle of all their corners: a flat one has none by itself

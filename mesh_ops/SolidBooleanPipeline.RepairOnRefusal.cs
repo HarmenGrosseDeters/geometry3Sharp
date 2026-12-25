@@ -61,6 +61,51 @@ namespace gs
         /// </summary>
         public SolidBooleanRepairCache RepairOnRefusalCache = null;
 
+        /// <summary>
+        /// RepairOnRefusal: may the repair make a new surface (MeshRobustRepair.NewSurfaceFallback: Solidify, AlphaWrap) where its exact stages give no clean solid? Default true. A new surface closes
+        /// openings by a guess: on 210 pairs of web models it gave 24 of the 27 wrong results and most of the runs above 20 s, but only 12 of the 239 right ones without a mark (#1786).
+        /// With false such an input is refused, and the first refusal is the result
+        /// </summary>
+        public bool RepairOnRefusalNewSurface = true;
+
+        /// <summary>
+        /// RepairOnRefusal: refuse a result of the repair that would be marked with Report.RepairVolumeNotConfirmed, so that every result with repaired copies is one that the check against the inputs as given
+        /// confirms. The first refusal is the result then, Report.RepairResultRefused is set, and the step RepairOnRefusal of the route says what was not confirmed. Default false: such a result is returned, marked.
+        /// A result without a repair is not refused, also where it has a mark of its own (DoubledPartsMode, turned parts)
+        /// </summary>
+        public bool RepairOnRefusalRefuseNotConfirmed = false;
+
+        // how the inputs of the running Compute() were read (computeRoute)
+        List<SolidBooleanDoubledInput> readDoubled = new List<SolidBooleanDoubledInput>();
+        List<SolidBooleanTurnedInput> readTurned = new List<SolidBooleanTurnedInput>();
+
+        // does the reading of the inputs mark the result: a side or a part that is a guess
+        bool readingNotConfirmed(List<SolidBooleanInputRepair> repairs)
+        {
+            // (where the input was repaired, the checks of the repaired copy have compared the result with the file, except for a part that may be either)
+            return DoubledPartsMode == DoubledPartsModes.ReadOneSide && readDoubled.Exists(d => d.UnclearSides)
+                || readTurned.Exists(u => u.PartsBetween > 0 || (u.UnclearParts > 0 && !repairs.Exists(r => r.Index == u.Index)));
+        }
+
+        // why a result with repaired copies is marked
+        string notConfirmedText(List<SolidBooleanInputRepair> repairs)
+        {
+            var why = new List<string>();
+            if (Report.RepairLostParts > 0)
+                why.Add("it lost " + Report.RepairLostParts + " part(s) of the inputs");
+            if (Report.RepairResultError > 0)
+                why.Add("about " + (100 * Report.RepairResultError).ToString("G2", CultureInfo.InvariantCulture) + " % of the solid is on the wrong side");
+            foreach (SolidBooleanInputRepair r in repairs) {
+                if (r.OpenShare > RepairOnRefusalMarkOpenShare)
+                    why.Add("input " + r.Index + " is wide open (OpenShare " + r.OpenShare.ToString("G3", CultureInfo.InvariantCulture) + ")");
+                if (r.OpenPartsLost > 0)
+                    why.Add("the copy of input " + r.Index + " lacks loose sheets");
+            }
+            if (readingNotConfirmed(repairs))
+                why.Add("a part of an input can be read in two ways");
+            return why.Count > 0 ? string.Join(", ", why) : "it cannot be compared with them well enough";
+        }
+
         // the inputs that the repair of RepairOnRefusal stands in for (while its run is under way), else null
         bool[] refusalRepaired;
         // the inputs as passed while that run is under way (Inputs has the copies then), else null
@@ -344,6 +389,9 @@ namespace gs
                 else if (marked)
                     rejected = "its result may differ from the operation on the inputs as given";
             }
+            bool notConfirmed = RepairOnRefusalRefuseNotConfirmed && done && rejected == null && (marked || readingNotConfirmed(repairs));
+            if (notConfirmed)
+                rejected = "its result is not confirmed by the inputs as given (" + notConfirmedText(repairs) + "; RepairOnRefusalRefuseNotConfirmed)";
             if ((done && rejected == null) || Status == PipelineStatus.Cancelled) {
                 s.Change = before + "the run is done again with repaired copies of the inputs: " + repairsText(repairs);
                 firstRoute.AddRange(route);
@@ -370,6 +418,7 @@ namespace gs
             sheetExt = firstExt;
             sheetExtMs = firstExtMs;
             Report = firstReport;
+            Report.RepairResultRefused = notConfirmed;
             Status = firstStatus;
             Error = firstError;
             BooleanStatus = firstBoolean;
@@ -486,11 +535,11 @@ namespace gs
         {
             refused = null;
             var clock = Stopwatch.StartNew();
-            SolidBooleanRepairCache.Entry e = RepairOnRefusalCache?.Find(given[i]);
+            SolidBooleanRepairCache.Entry e = RepairOnRefusalCache?.Find(given[i], RepairOnRefusalNewSurface);
             bool reused = e != null;
             if (!reused) {
-                e = new SolidBooleanRepairCache.Entry(given[i]);
-                var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, MarkLostSurface = false, WrapInput = MeshRobustRepair.InputWraps.None, CancelF = () => Cancellation.IsCancellationRequested };
+                e = new SolidBooleanRepairCache.Entry(given[i], RepairOnRefusalNewSurface);
+                var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, MarkLostSurface = false, WrapInput = MeshRobustRepair.InputWraps.None, NewSurfaceFallback = RepairOnRefusalNewSurface, CancelF = () => Cancellation.IsCancellationRequested };
                 RobustRepairSetupForTests?.Invoke(robust);
                 bool ok = robust.Apply();
                 if (Cancellation.IsCancellationRequested)

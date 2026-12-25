@@ -300,6 +300,10 @@ namespace gs
                         BooleanStatus = ExactMeshBoolean.BooleanStatus.RoundingNotClean;
                         return fail(PipelineStatus.BooleanFailed, BooleanStatus + ": a removed piece is a whole component of an input", total);
                     }
+                    if (dust && RepairOnRefusalRefuseNotConfirmed) {
+                        BooleanStatus = ExactMeshBoolean.BooleanStatus.RoundingNotClean;
+                        return fail(PipelineStatus.BooleanFailed, BooleanStatus + ": a removed piece is a tiny whole component of an input (RepairOnRefusalRefuseNotConfirmed)", total);
+                    }
                     Report.RepairVolumeNotConfirmed |= dust;
                 }
                 Report.InsideOutCells = op.InsideOutCells;
