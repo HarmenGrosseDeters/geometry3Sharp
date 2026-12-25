@@ -29,7 +29,7 @@ namespace gs
 
             var points = new Point[rings.Length][];
             var areas = new BigInteger[rings.Length];         // twice the area, positive
-            var all = new List<Edge>[rings.Length];
+            var all = new EdgeSet[rings.Length];
             for (int r = 0; r < rings.Length; ++r) {
                 int n = rings[r].Length;
                 if (n < 3)
@@ -48,9 +48,10 @@ namespace gs
                 var edges = new Edge[n];
                 for (int i = 0; i < n; ++i)
                     edges[i] = new Edge(p[i], p[(i + 1) % n], Line.Through(p[i], p[(i + 1) % n]));
+                var bands = new Bands(n, i => edges[i].MinY, i => edges[i].MaxY);
                 for (int i = 0; i < n; ++i)
-                    for (int j = i + 1; j < n; ++j)
-                        if (RingTouchesItself(edges[i], edges[j], j == i + 1, i == 0 && j == n - 1))
+                    foreach (int j in bands.Query(edges[i].MinY, edges[i].MaxY))     // neighbours share a corner, so they are among them
+                        if (j > i && RingTouchesItself(edges[i], edges[j], j == i + 1, i == 0 && j == n - 1))
                             return Refuse(result, PolygonHeightStatisticsStatus.SelfCrossingRing, "ring " + r + ": edges " + i + " and " + j + " cross or touch");
 
                 BigInteger twice = BigInteger.Zero;
@@ -66,15 +67,15 @@ namespace gs
                 }
                 points[r] = p;
                 areas[r] = BigInteger.Abs(twice);
-                all[r] = new List<Edge>(edges);
+                all[r] = new EdgeSet(new List<Edge>(edges));
             }
 
             // holes: no crossing, no shared piece, inside the outer ring and not inside each other
             for (int r = 1; r < rings.Length; ++r)
                 for (int q = 0; q < rings.Length; ++q) {
                     if (q == r) continue;
-                    foreach (var e in all[r])
-                        foreach (var f in all[q])
+                    foreach (var e in all[r].All)
+                        foreach (var f in all[q].Band(e.MinY, e.MaxY))
                             if (!e.Misses(f) && CrossOrShare(e, f))
                                 return Refuse(result, PolygonHeightStatisticsStatus.HoleOutsideOrCrossing, "ring " + r + " crosses ring " + q + " or shares an edge with it");
                     if (!OnItsSide(all[r], all[q], q == 0))
@@ -88,26 +89,29 @@ namespace gs
             if (area.Sign <= 0)
                 return Refuse(result, PolygonHeightStatisticsStatus.NoArea, "the holes leave no area");
 
-            var polygon = new PlanPolygon { Edges = new List<Edge>(), TwiceArea = area };
-            foreach (var list in all)
-                polygon.Edges.AddRange(list);
-            int origin = 0;
-            for (int i = 1; i < rings[0].Length; ++i)
-                if (rings[0][i].x < rings[0][origin].x || (rings[0][i].x == rings[0][origin].x && rings[0][i].y < rings[0][origin].y))
-                    origin = i;
-            polygon.Origin = frame.Plan(rings[0][origin].x, rings[0][origin].y);
+            var every = new List<Edge>();
+            foreach (var ring in all)
+                every.AddRange(ring.All);
+            var polygon = new PlanPolygon { Edges = new EdgeSet(every), TwiceArea = area };
             polygon.Box = new AxisAlignedBox2d(rings[0][0]);
             foreach (var v in rings[0])
                 polygon.Box.Contain(v);
-            polygon.Rings = rings;
-            var boxes = new List<AxisAlignedBox2d>();
+            var from = new List<Vector2d>(every.Count);
+            var to = new List<Vector2d>(every.Count);
+            var boxes = new List<AxisAlignedBox2d>(every.Count);
             foreach (var ring in rings)
                 for (int i = 0; i < ring.Length; ++i) {
-                    var box = new AxisAlignedBox2d(ring[i]);
-                    box.Contain(ring[(i + 1) % ring.Length]);
+                    Vector2d a = ring[i], b = ring[(i + 1) % ring.Length];
+                    from.Add(a);
+                    to.Add(b);
+                    var box = new AxisAlignedBox2d(a);
+                    box.Contain(b);
                     boxes.Add(box);
                 }
+            polygon.From = from.ToArray();
+            polygon.To = to.ToArray();
             polygon.EdgeBoxes = boxes.ToArray();
+            polygon.EdgeBands = new Bands(boxes.Count, i => boxes[i].Min.y, i => boxes[i].Max.y);
             return polygon;
         }
 
@@ -148,17 +152,18 @@ namespace gs
         }
 
         // every piece of ring between the points where it touches the other lies inside it (inside: true) or outside it
-        static bool OnItsSide(List<Edge> ring, List<Edge> other, bool inside)
+        static bool OnItsSide(EdgeSet ring, EdgeSet other, bool inside)
         {
             // the region of a hole is on the right of its edges; the winding number does not care about the direction
             var cuts = new List<Point>();
-            foreach (var e in ring) {
+            foreach (var e in ring.All) {
                 cuts.Clear();
                 cuts.Add(e.U);
-                foreach (var f in other)
+                var level = other.Band(e.MinY, e.MaxY);
+                foreach (var f in level)
                     if (e.Line.Side(f.U) == 0 && e.Line.Between(e.U, e.V, f.U))
                         cuts.Add(f.U);
-                foreach (var f in other)
+                foreach (var f in level)
                     if (f.Line.Side(e.U) * f.Line.Side(e.V) < 0 && e.Line.Side(f.U) * e.Line.Side(f.V) <= 0 && !(e.Line.Side(f.U) == 0 && e.Line.Side(f.V) == 0))
                         cuts.Add(e.Line.Meet(f.Line));
                 Line along = e.Line;

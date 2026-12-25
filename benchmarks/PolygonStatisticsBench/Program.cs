@@ -340,6 +340,20 @@ static class Program
                 Console.WriteLine($"N={tin.TriangleCount * (two ? 2 : 1)} surfaces={(two ? 2 : 1)} status={op.Status} time={times[1]:F1} ms expected={expected:F1} ms factor={times[1] / expected:F1} I={inside:F0} B={met:F0} J={pairs:F0}");
             }
         }
+        // one long ring on 80,000 triangles: the checks and the clipping must not compare every edge with every other
+        DMesh3 ground = Grid(201, 201, 1000.5, 2000.25, 1, (i, j) => Math.Round(100 + 7 * Math.Sin(i * 0.11) * Math.Cos(j * 0.13), 3));
+        foreach (int n in new[] { 1000, 10000, 100000 }) {
+            var ring = new List<Vector2d>();
+            for (int i = 0; i < n; ++i)
+                ring.Add(new Vector2d(1100.5 + 87.4 * Math.Cos(i * 2 * Math.PI / n), 2100.25 + 87.4 * Math.Sin(i * 2 * Math.PI / n)));
+            var op = new TerrainPolygonStatistics(ground, new[] { new GeneralPolygon2d(new Polygon2d(ring)) });
+            op.Compute();
+            var watch = Stopwatch.StartNew();
+            op.Compute();
+            double ms = watch.Elapsed.TotalMilliseconds, inside = Math.PI * 87.4 * 87.4 * 2, met = 2 * Math.PI * 87.4 * 2.5;
+            double expected = (1.5 * ground.TriangleCount + 0.3 * inside + 5 * met + n) / 1000;
+            Console.WriteLine($"N={ground.TriangleCount} ring={n} status={op.Status} time={ms:F1} ms expected={expected:F1} ms factor={ms / expected:F1}");
+        }
         return 0;
     }
 }

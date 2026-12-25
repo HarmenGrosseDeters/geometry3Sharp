@@ -195,7 +195,7 @@ foreach (PolygonHeightStatistics p in statistics.Results) { /* p.Status, p.Cover
 ```
 
 - **Example:** [TerrainPolygonStatisticsExample.cs](../examples/TerrainPolygonStatisticsExample.cs)
-- **Accuracy:** every number is within the reported bound (`AreaErrorBound`, `ValueErrorBound`, `IntegralErrorBound`) of the exact value for the given doubles. Which triangles and parts count is decided exactly, without a tolerance.
+- **Accuracy:** every number is within the reported bound (`AreaErrorBound`, `ValueErrorBound`, `IntegralErrorBound`) of the exact value for the given doubles; a number that cannot be bounded is NaN. Which triangles and parts count is decided exactly, without a tolerance.
 - **Rings:** closed implicitly, any orientation. A closing point equal to the first and a point repeated directly after itself are dropped. Holes lie inside the outer ring and may touch it or each other at points, not along an edge. Add them with `AddHole(hole, false, false)`.
 - **Per polygon status:** a ring that crosses or touches itself, a hole outside, crossing or inside another hole, no area, fewer than 3 points or a coordinate that is not finite gives that polygon its own status with the ring in `Message`; the other polygons are computed. Polygons are independent: overlapping ones each get their full numbers.
 - **Coverage:** covered means covered by all given surfaces; with two, `FirstOnlyArea`, `SecondOnlyArea` and `NeitherArea` name the rest. A polygon without covered area is `NoCoverage` with NaN heights and integrals. `UncoveredArea` is exactly 0 where the polygon is covered.

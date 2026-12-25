@@ -80,10 +80,15 @@ namespace gs
 
         static double Round(DoubleWord x, int exp, ref double bound)
         {
+            if (!x.IsValid)                                 // no bound: no number
+                return double.NaN;
             double v = x.Hi + x.Lo;
             double rest = (x.Hi - v) + x.Lo;
-            bound = Math.Max(bound, Times2((x.Err + Math.Abs(rest)) * (1 + Power2(-40)), exp));
-            return Times2(v, exp) + 0.0;
+            double result = Times2(v, exp) + 0.0;
+            // (a result below the normal range is rounded once more)
+            double below = v != 0 && Math.Abs(result) < Power2(-1022) ? double.Epsilon : 0;
+            bound = Math.Max(bound, Times2((x.Err + Math.Abs(rest)) * (1 + Power2(-40)), exp) + below);
+            return result;
         }
 
         // ---- points, lines, edges
@@ -148,6 +153,91 @@ namespace gs
             public bool Misses(Edge o) { return MinX > o.MaxX || o.MinX > MaxX || MinY > o.MaxY || o.MinY > MaxY; }
         }
 
+        // the items of a list by the y range of their boxes: sorted by the lower end, read as a binary tree of halves, each with its
+        // largest upper end. A query costs about log n plus the items found, so long rings are not compared edge by edge with each other.
+        sealed class Bands
+        {
+            readonly int[] order;
+            readonly double[] low, high, reach;
+
+            public Bands(int count, Func<int, double> min, Func<int, double> max)
+            {
+                order = new int[count];
+                low = new double[count];
+                high = new double[count];
+                reach = new double[count];
+                for (int i = 0; i < count; ++i) {
+                    order[i] = i;
+                    low[i] = double.IsNaN(min(i)) ? double.NegativeInfinity : min(i);    // an overflowed approximation is kept
+                    high[i] = double.IsNaN(max(i)) ? double.PositiveInfinity : max(i);
+                }
+                Array.Sort(low, order);
+                var upper = new double[count];
+                for (int i = 0; i < count; ++i)
+                    upper[i] = high[order[i]];
+                high = upper;
+                Reach(0, count);
+            }
+
+            double Reach(int from, int to)
+            {
+                if (from >= to)
+                    return double.NegativeInfinity;
+                int mid = (from + to) / 2;
+                return reach[mid] = Math.Max(high[mid], Math.Max(Reach(from, mid), Reach(mid + 1, to)));
+            }
+
+            /// <summary> the items whose y range meets [lo, hi], in ascending order </summary>
+            public List<int> Query(double lo, double hi)
+            {
+                var found = new List<int>();
+                Query(0, order.Length, lo, hi, found);
+                found.Sort();
+                return found;
+            }
+
+            void Query(int from, int to, double lo, double hi, List<int> found)
+            {
+                if (from >= to)
+                    return;
+                int mid = (from + to) / 2;
+                if (reach[mid] < lo)
+                    return;
+                Query(from, mid, lo, hi, found);
+                if (low[mid] > hi)
+                    return;
+                if (!(high[mid] < lo))
+                    found.Add(order[mid]);
+                Query(mid + 1, to, lo, hi, found);
+            }
+        }
+
+        // edges with their y band index
+        sealed class EdgeSet
+        {
+            public readonly List<Edge> All;
+            readonly Bands bands;
+
+            public EdgeSet(List<Edge> edges)
+            {
+                All = edges;
+                if (edges.Count > 16)                       // a few edges are faster read one by one
+                    bands = new Bands(edges.Count, i => edges[i].MinY, i => edges[i].MaxY);
+            }
+
+            /// <summary> at least every edge whose y range meets [lo, hi], in the order of All; the caller still tests each </summary>
+            public List<Edge> Band(double lo, double hi)
+            {
+                if (bands == null || double.IsNaN(lo) || double.IsNaN(hi))
+                    return All;
+                var found = bands.Query(lo, hi);
+                var list = new List<Edge>(found.Count);
+                foreach (int i in found)
+                    list.Add(All[i]);
+                return list;
+            }
+        }
+
         struct Piece
         {
             public Point U, V;
@@ -156,12 +246,12 @@ namespace gs
         enum Where { Outside, Inside, OnSame, OnOpposite }
 
         /// <summary> where the point m of a piece with line along lies, for a region given by its outline (winding number) </summary>
-        static Where Locate(List<Edge> region, in Point m, in Line along)
+        static Where Locate(EdgeSet region, in Point m, in Line along)
         {
             int winding = 0;
             double mx = m.ApproxX, my = m.ApproxY;
             double sx = 1e-9 * Math.Abs(mx), sy = 1e-9 * Math.Abs(my);
-            foreach (var e in region) {
+            foreach (var e in region.Band(my - sy, my + sy)) {
                 if (e.MinY > my + sy || e.MaxY < my - sy || e.MaxX < mx - sx)
                     continue;
                 int side = e.Line.Side(m);
@@ -178,19 +268,19 @@ namespace gs
         /// The boundaries of the sets S(in region 0, in region 1, ...), bit r of the argument for region r. split[r]: the edges of region r that
         /// can meet the window of interest; locate[r]: those a ray from a point of the window can meet. Each set's pieces have it on the left.
         /// </summary>
-        static List<Piece>[] Boundaries(List<Edge>[] split, List<Edge>[] locate, Func<int, bool>[] sets)
+        static List<Piece>[] Boundaries(EdgeSet[] split, EdgeSet[] locate, Func<int, bool>[] sets)
         {
             var result = new List<Piece>[sets.Length];
             for (int s = 0; s < sets.Length; ++s)
                 result[s] = new List<Piece>();
             var cuts = new List<Point>();
             for (int r = 0; r < split.Length; ++r) {
-                foreach (var e in split[r]) {
+                foreach (var e in split[r].All) {
                     cuts.Clear();
                     cuts.Add(e.U);
                     for (int q = 0; q < split.Length; ++q) {
                         if (q == r) continue;
-                        foreach (var f in split[q]) {
+                        foreach (var f in split[q].Band(e.MinY, e.MaxY)) {
                             if (e.Misses(f)) continue;
                             int t1 = e.Line.Side(f.U), t2 = e.Line.Side(f.V);
                             if (t1 == 0 && t2 == 0) {
@@ -292,6 +382,7 @@ namespace gs
             public readonly Triangle3d[] Triangles;         // counter-clockwise in plan, from the lexicographically smallest corner
             public readonly TriangleQuadtree2d Tree;
             public readonly List<Edge> Outline;             // the boundary of the covered plan region
+            public readonly Point Low;                      // the lower left corner of the triangles
 
             public Surface(DMesh3 mesh, Frame frame)
             {
@@ -308,6 +399,12 @@ namespace gs
                     Count(net, a, b); Count(net, b, c); Count(net, c, a);
                 }
                 Triangles = triangles.ToArray();
+                double left = double.MaxValue, bottom = double.MaxValue;
+                foreach (var t in Triangles) {
+                    left = Math.Min(left, t.V0.x);          // V0 has the smallest x
+                    bottom = Math.Min(bottom, Math.Min(t.V0.y, Math.Min(t.V1.y, t.V2.y)));
+                }
+                Low = Triangles.Length > 0 ? frame.Plan(left, bottom) : frame.Plan(0, 0);
                 Tree = TriangleQuadtree2d.Over(Triangles);
                 Outline = OutlineOf(net, frame);
             }
@@ -500,27 +597,28 @@ namespace gs
                 x1 = Math.Max(x1, f.MaxX); y1 = Math.Max(y1, f.MaxY);
             }
             // every outline edge that can reach into the piece, also one that stays inside it (a small hole)
-            var near = polygon.Edges.FindAll(e => !(e.MinX > x1 || e.MaxX < x0 || e.MinY > y1 || e.MaxY < y0));
-            var pieces = Boundaries(new[] { near, convex }, new[] { polygon.Edges, convex }, new Func<int, bool>[] { bits => bits == 3 })[0];
+            var near = polygon.Edges.Band(y0, y1).FindAll(e => !(e.MinX > x1 || e.MaxX < x0 || e.MinY > y1 || e.MaxY < y0));
+            var inside = new EdgeSet(convex);
+            var pieces = Boundaries(new[] { new EdgeSet(near), inside }, new[] { polygon.Edges, inside }, new Func<int, bool>[] { bits => bits == 3 })[0];
             return pieces.Count > 0 ? pieces : null;
         }
 
         sealed class PlanPolygon
         {
-            public List<Edge> Edges;                        // outer ring counter-clockwise, holes clockwise
-            public Point Origin;                            // its lexicographically smallest corner
+            public EdgeSet Edges;                           // outer ring counter-clockwise, holes clockwise
             public BigInteger TwiceArea;                    // in integer units
             public AxisAlignedBox2d Box;                    // in the coordinates of the input
-            public Vector2d[][] Rings;                      // the input rings, for the tests that need no integers
             public AxisAlignedBox2d[] EdgeBoxes;            // of their edges, in the coordinates of the input
+            public Vector2d[] From, To;                     // their ends, in the order of the boxes
+            public Bands EdgeBands;                         // over the boxes
 
             /// <summary> no edge of the outline comes near the box: what lies in it is all inside or all outside </summary>
             public bool Clear(in AxisAlignedBox2d box)
             {
                 if (!box.Intersects(Box))
                     return true;
-                foreach (var e in EdgeBoxes)
-                    if (!(e.Min.x > box.Max.x || e.Max.x < box.Min.x || e.Min.y > box.Max.y || e.Max.y < box.Min.y))
+                foreach (int i in EdgeBands.Query(box.Min.y, box.Max.y))
+                    if (!(EdgeBoxes[i].Min.x > box.Max.x || EdgeBoxes[i].Max.x < box.Min.x))
                         return false;
                 return true;
             }
@@ -529,13 +627,12 @@ namespace gs
             public bool Contains(Vector2d p)
             {
                 int winding = 0;
-                foreach (var ring in Rings)
-                    for (int i = 0; i < ring.Length; ++i) {
-                        Vector2d a = ring[i], b = ring[(i + 1) % ring.Length];
-                        if (a.y <= p.y) {
-                            if (b.y > p.y && ExactPredicates.Orient2d(a, b, p) > 0) ++winding;
-                        } else if (b.y <= p.y && ExactPredicates.Orient2d(a, b, p) < 0) --winding;
-                    }
+                foreach (int i in EdgeBands.Query(p.y, p.y)) {
+                    Vector2d a = From[i], b = To[i];
+                    if (a.y <= p.y) {
+                        if (b.y > p.y && ExactPredicates.Orient2d(a, b, p) > 0) ++winding;
+                    } else if (b.y <= p.y && ExactPredicates.Orient2d(a, b, p) < 0) --winding;
+                }
                 // the rings keep their input orientation here: an odd count is inside
                 return (winding & 1) != 0;
             }
@@ -543,12 +640,11 @@ namespace gs
         }
 
         // the integrals, positive and negative part and the extrema of f - datum over polygon intersected with the piece
-        static void Accumulate(PlanPolygon polygon, List<Corner> corners, bool whole, in Plane f, Frame frame, Totals totals)
+        static void Accumulate(PlanPolygon polygon, List<Corner> corners, in Point o, bool whole, in Plane f, Frame frame, Totals totals)
         {
             var boundary = whole ? Outline(corners) : Intersection(polygon, corners);
             if (boundary == null)
                 return;
-            Point o = polygon.Origin;
             Integrate(boundary, o, f, BigInteger.Zero, frame, totals.Raw, BigInteger.One);
             BigInteger datum = frame.Datum;
             bool above = false, below = false;
@@ -635,7 +731,8 @@ namespace gs
                 if (whole && AccumulateWhole(t, frame, totals))
                     return;
                 var s = new Facet(t, frame);
-                Accumulate(polygon, s.Corners(), whole, new Plane { Gx = s.Gx, Gy = s.Gy, G = s.G, Det = s.Det }, frame, totals);
+                var piece = s.Corners();
+                Accumulate(polygon, piece, piece[0].At, whole, new Plane { Gx = s.Gx, Gy = s.Gy, G = s.G, Det = s.Det }, frame, totals);
                 return;
             }
             var a = new Facet(t, frame);
@@ -653,7 +750,7 @@ namespace gs
                 }
                 if (both.Count == 0) continue;
                 var d = new Plane { Gx = b.Gx * a.Det - a.Gx * b.Det, Gy = b.Gy * a.Det - a.Gy * b.Det, G = b.G * a.Det - a.G * b.Det, Det = a.Det * b.Det };
-                Accumulate(polygon, both, whole, d, frame, totals);
+                Accumulate(polygon, both, corners[0].At, whole, d, frame, totals);
             }
         }
 
@@ -665,28 +762,30 @@ namespace gs
                 return result;
 
             // ---- areas from the outlines
-            var split = new List<Edge>[1 + surfaces.Length];
-            var locate = new List<Edge>[1 + surfaces.Length];
+            var split = new EdgeSet[1 + surfaces.Length];
+            var locate = new EdgeSet[1 + surfaces.Length];
             split[0] = locate[0] = polygon.Edges;
             double wx0 = double.MaxValue, wy0 = double.MaxValue, wx1 = double.MinValue, wy1 = double.MinValue;
-            foreach (var e in polygon.Edges) {
+            foreach (var e in polygon.Edges.All) {
                 wx0 = Math.Min(wx0, e.MinX); wy0 = Math.Min(wy0, e.MinY);
                 wx1 = Math.Max(wx1, e.MaxX); wy1 = Math.Max(wy1, e.MaxY);
             }
             for (int s = 0; s < surfaces.Length; ++s) {
-                split[1 + s] = new List<Edge>();
-                locate[1 + s] = new List<Edge>();
+                var window = new List<Edge>();
+                var rays = new List<Edge>();
                 foreach (var e in surfaces[s].Outline) {
                     if (e.MinY > wy1 || e.MaxY < wy0 || e.MaxX < wx0) continue;
-                    locate[1 + s].Add(e);
-                    if (!(e.MinX > wx1)) split[1 + s].Add(e);
+                    rays.Add(e);
+                    if (!(e.MinX > wx1)) window.Add(e);
                 }
+                split[1 + s] = new EdgeSet(window);
+                locate[1 + s] = new EdgeSet(rays);
             }
             var sets = surfaces.Length == 2
                 ? new Func<int, bool>[] { b => b == 7, b => (b & 1) != 0 && b != 7, b => b == 3, b => b == 5, b => b == 1 }
                 : new Func<int, bool>[] { b => b == 3, b => b == 1 };
             var boundaries = Boundaries(split, locate, sets);
-            Point o = polygon.Origin;
+            Point o = surfaces[0].Low;
             var areas = new DoubleWord[5];
             for (int s = 0; s < 5; ++s)
                 areas[s] = s < boundaries.Length ? Area(boundaries[s], o, frame) : DoubleWord.Of(0);

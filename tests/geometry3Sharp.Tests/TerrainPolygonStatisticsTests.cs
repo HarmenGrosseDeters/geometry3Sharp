@@ -467,5 +467,134 @@ namespace geometry3Sharp.Tests
             Assert.InRange(r.Mean, r.Minimum, r.Maximum);
             Assert.Equal(r.Mean * r.CoveredArea, r.Integral, 8);
         }
+
+        // ---- found by the review: faults that the tests above did not notice ---------------------------------------------
+
+        [Fact]
+        public void Datum_WithMoreDigitsThanTheHeights()
+        {
+            var mesh = Grid(5, 5, 0, 0, 1, (x, y) => x == 4 && y == 4 ? 1024 : 0);
+            var r = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(Box(0, 0, 2, 2)) }) { Datum = 0.1 });
+            Assert.Equal(0.4, r[0].NegativePart);
+        }
+
+        [Fact]
+        public void RingDirection_DoesNotMatter()
+        {
+            var mesh = Grid(9, 9, 0, 0, 1, Bumpy);
+            var a = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(Box(1.5, 1.5, 6.5, 6.5), Box(3.25, 3.25, 4.75, 4.75)) }));
+            var b = Run(new TerrainPolygonStatistics(mesh, new[] {
+                Polygon(Ring(1.5, 1.5, 1.5, 6.5, 6.5, 6.5, 6.5, 1.5), Ring(3.25, 3.25, 3.25, 4.75, 4.75, 4.75, 4.75, 3.25)) }));
+            AssertBitEqual(a, b);
+        }
+
+        [Fact]
+        public void PolygonThatOnlyTouchesTheTerrainAlongTheAxis_HasNoCoverage()
+        {
+            var r = Run(new TerrainPolygonStatistics(Grid(3, 3, 0, 0, 1, (x, y) => 1), new[] { Polygon(Ring(0.25, 0, 0.5, -1, 1.5, -1, 1.5, 0)) }), TerrainPolygonStatisticsStatus.PartialFailure);
+            Assert.Equal(PolygonHeightStatisticsStatus.NoCoverage, r[0].Status);
+            Assert.Equal(0, r[0].CoveredArea);
+        }
+
+        [Theory]
+        [InlineData(new double[] { 0, 0, 4, 0, 4, 4, 2, 0, 0, 4 })]                      // a corner on an earlier edge
+        [InlineData(new double[] { 4, 4, 2, 0, 0, 4, 0, 0, 4, 0 })]                      // the same ring: the corner is on a later edge
+        public void RingWithACornerOnAnotherEdge_IsRefused(double[] xy)
+        {
+            var r = Run(new TerrainPolygonStatistics(Grid(9, 9, 0, 0, 1, Bumpy), new[] { Polygon(Ring(xy)) }), TerrainPolygonStatisticsStatus.PartialFailure);
+            Assert.Equal(PolygonHeightStatisticsStatus.SelfCrossingRing, r[0].Status);
+        }
+
+        [Fact]
+        public void Bounds_HoldForVerySmallNumbers()
+        {
+            // heights below the smallest normal double: the lowest height, half of x at 1, is not a double
+            double tiny = 7 * double.Epsilon;
+            var r = Run(new TerrainPolygonStatistics(Grid(5, 5, 0, 0, 1, (x, y) => x * tiny), new[] { Polygon(Box(0.5, 0.5, 1.5, 1.5)) }));
+            Assert.True(r[0].ValueErrorBound > 0, $"{r[0].Minimum} {r[0].ValueErrorBound}");
+        }
+
+        [Theory]
+        [InlineData(1e-17)] [InlineData(1e-30)] [InlineData(1e-40)]
+        public void NarrowStripOfCoverage_NoNumberWithoutABound(double width)
+        {
+            // covered: width x 1, heights x + 2y from 2 to 4, mean 3 (+ width / 2)
+            var r = Run(new TerrainPolygonStatistics(Grid(5, 5, 0, 0, 1, (x, y) => x + 2 * y), new[] { Polygon(Box(-3, 1, width, 2)) }))[0];
+            Assert.True(r.ValueErrorBound < 0.01, $"bound {r.ValueErrorBound}");
+            Assert.True(double.IsNaN(r.Mean) || Covers(r.Mean, r.ValueErrorBound, 3, 1), $"mean {r.Mean} +- {r.ValueErrorBound}");
+        }
+
+        [Fact]
+        public void ErrorBounds_AreTheSameForEveryTriangleOrder()
+        {
+            var mesh = Grid(9, 9, 0, 0, 1, (x, y) => Math.Sin(3 * x + y));
+            var turned = new DMesh3(false, false, false);
+            foreach (int v in mesh.VertexIndices()) turned.AppendVertex(mesh.GetVertex(v));
+            foreach (int t in mesh.TriangleIndices().Reverse()) turned.AppendTriangle(mesh.GetTriangle(t));
+            var a = Run(new TerrainPolygonStatistics(mesh, Mixed().Skip(3).ToList()));
+            var b = Run(new TerrainPolygonStatistics(turned, Mixed().Skip(3).ToList()));
+            for (int i = 0; i < a.Length; ++i) {
+                Assert.Equal(a[i].ValueErrorBound, b[i].ValueErrorBound);
+                Assert.Equal(a[i].IntegralErrorBound, b[i].IntegralErrorBound);
+                Assert.Equal(Numbers(a[i]), Numbers(b[i]));
+            }
+        }
+
+        [Fact]
+        public void AGiganticPolygonAndAVeryNarrowStrip_KeepTheMean()
+        {
+            var plane = Grid(5, 5, 0, 0, 1, (x, y) => x + 2 * y);
+            var r = Run(new TerrainPolygonStatistics(plane, new[] { Polygon(Box(-1e40, -1e40, 1e40, 1e40)), Polygon(Box(-3, 1, 1e-30, 2)) }));
+            Assert.Equal(16, r[0].CoveredArea, 9);
+            Assert.Equal(6, r[0].Mean, 9);
+            Assert.Equal(96, r[0].Integral, 9);
+            Assert.Equal(3, r[1].Mean, 9);
+            Assert.True(r[1].ValueErrorBound < 1e-9, $"bound {r[1].ValueErrorBound}");
+        }
+
+
+        [Fact]
+        public void ANumberThatCannotBeBounded_IsNaN_AndTheOthersKeepTheirBound()
+        {
+            // the covered strip of width 1e-40 lies 1000 away from the corner the areas are summed from: its area drowns in the rounding
+            var mesh = Grid(5, 5, 0, 0, 1, (x, y) => x + 2 * y);
+            MeshEditor.Append(mesh, Grid(2, 2, -1000, 0, 1, (x, y) => 0));
+            var r = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(Box(-3, 1, 1e-40, 2)) }))[0];
+            Assert.True(double.IsNaN(r.Mean), $"mean {r.Mean} +- {r.ValueErrorBound}");
+            Assert.True(Math.Abs(r.CoveredArea - 1e-40) <= r.AreaErrorBound, $"area {r.CoveredArea} +- {r.AreaErrorBound}");   // drowned, but within its bound
+            Assert.Equal(2, r.Minimum);
+            Assert.Equal(4, r.Maximum);
+            Assert.True(r.ValueErrorBound < 1e-9, $"bound {r.ValueErrorBound}");
+        }
+
+        [Fact]
+        public void ALongRing_IsCheckedAndCut_LikeAShortOne()
+        {
+            // 2000 points: the edges are searched by their y range; a square with every side split into 500 pieces is the same region
+            var mesh = Grid(9, 9, 0, 0, 1, Bumpy);
+            var split = new List<Vector2d>();
+            var corners = new[] { new Vector2d(1.5, 1.25), new Vector2d(6.5, 1.25), new Vector2d(6.5, 6.75), new Vector2d(1.5, 6.75) };
+            for (int c = 0; c < 4; ++c)
+                for (int i = 0; i < 500; ++i)
+                    split.Add(corners[c] + (i / 512.0) * (corners[(c + 1) % 4] - corners[c]));
+            var hole = Box(3, 3, 5, 5);
+            var a = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(new Polygon2d(corners), hole) }));
+            var b = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(new Polygon2d(split), hole) }));
+            for (int k = 0; k < Numbers(a[0]).Length; ++k)
+                Assert.Equal(Numbers(a[0])[k], Numbers(b[0])[k], 9);
+
+            var crossed = new List<Vector2d>(split);
+            (crossed[700], crossed[1700]) = (crossed[1700], crossed[700]);
+            var r = Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(new Polygon2d(crossed)) }), TerrainPolygonStatisticsStatus.PartialFailure);
+            Assert.Equal(PolygonHeightStatisticsStatus.SelfCrossingRing, r[0].Status);
+        }
+
+        [Fact]
+        public void AnEmptyListOfPolygons_IsInvalidInput()
+        {
+            var op = new TerrainPolygonStatistics(Grid(3, 3, 0, 0, 1, (x, y) => 0), new List<GeneralPolygon2d>());
+            Assert.False(op.Compute());
+            Assert.Equal(TerrainPolygonStatisticsStatus.InvalidInput, op.Status);
+        }
     }
 }

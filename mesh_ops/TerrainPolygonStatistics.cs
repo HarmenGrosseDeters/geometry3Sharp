@@ -144,8 +144,8 @@ namespace gs
             cancelled = false;
             if (First == null || (two && Second == null))
                 return Fail(TerrainPolygonStatisticsStatus.InvalidInput, "a surface is null");
-            if (Polygons == null)
-                return Fail(TerrainPolygonStatisticsStatus.InvalidInput, "Polygons is null");
+            if (Polygons == null || Polygons.Count == 0)
+                return Fail(TerrainPolygonStatisticsStatus.InvalidInput, "Polygons is null or empty");
             for (int i = 0; i < Polygons.Count; ++i)
                 if (Polygons[i] == null || Polygons[i].Outer == null)
                     return Fail(TerrainPolygonStatisticsStatus.InvalidInput, "polygon " + i + " or its outer ring is null");
