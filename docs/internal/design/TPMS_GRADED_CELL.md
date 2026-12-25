@@ -38,6 +38,8 @@ public sealed class TpmsPhaseGrade { Map, JacobianBound, Axis, TransverseHalfExt
   the transverse phase is the coordinate over the local period. It derives the Jacobian bound itself
   (`sqrt(3 / Lmin^2 + 2 (e |slope| / Lmin^2)^2)`, the Frobenius norm, with `e` the transverse half extent) and the library checks that the
   domain lies within that extent (`InvalidOptions` if not; the check is on the domain plus the grid pad of 3.5 cubes, since the grid reaches 3 cubes beyond the box and a shifted grid one more). `WallThickness` is not defined with a map or a grade.
+  A derived bound more than 64 times the estimate of a `PhaseMap` (1.5 times the sampled gradient) does not normalise the field, except
+  for `Enclosure` and `TwoLevelSheet`: such a flat field let the sliver guard fill the whole box (#3930), so the estimate is used.
 
 ## 3. What stays guaranteed, what is not
 
