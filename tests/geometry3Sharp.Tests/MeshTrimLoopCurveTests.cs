@@ -63,6 +63,14 @@ namespace geometry3Sharp.Tests
             return Polygon(z, 1, Enumerable.Range(0, n).SelectMany(i => new[] { cx + r * Math.Cos(2 * Math.PI * i / n), cy + r * Math.Sin(2 * Math.PI * i / n) }).ToArray());
         }
 
+        // 1: equilateral, 0: no area
+        static double Quality(DMesh3 m, int t)
+        {
+            Index3i tv = m.GetTriangle(t);
+            Vector3d a = m.GetVertex(tv.a), b = m.GetVertex(tv.b), c = m.GetVertex(tv.c);
+            return 4 * Math.Sqrt(3) * m.GetTriArea(t) / (a.DistanceSquared(b) + b.DistanceSquared(c) + c.DistanceSquared(a));
+        }
+
         static double CircleArea(double r, int n) => 0.5 * n * r * r * Math.Sin(2 * Math.PI / n);
 
         static double BorderDistance(DMesh3 m, DCurve3 curve)
@@ -293,14 +301,66 @@ namespace geometry3Sharp.Tests
                     m.SetVertex(v, m.GetVertex(v) * (1 + amplitude * (30.0 / edgeVertices) * (random.NextDouble() - 0.5)));
                 Assert.True(new MeshTrimLoop(m, Circle(0, 0, Math.Sqrt(0.75), 0.5, 48), Vector3d.AxisZ).Trim());
                 foreach (int t in m.TriangleIndices()) {
-                    Index3i tv = m.GetTriangle(t);
-                    Vector3d a = m.GetVertex(tv.a), b = m.GetVertex(tv.b), c = m.GetVertex(tv.c);
-                    double quality = 4 * Math.Sqrt(3) * m.GetTriArea(t) / (a.DistanceSquared(b) + b.DistanceSquared(c) + c.DistanceSquared(a));
-                    if (quality < 0.05 || m.GetTriNormal(t).Dot(m.GetTriCentroid(t)) < 0)
+                    if (Quality(m, t) < 0.05 || m.GetTriNormal(t).Dot(m.GetTriCentroid(t)) < 0)
                         ++bad;
                 }
             }
             Assert.InRange(bad, 0, 5);
+        }
+
+        [Theory]
+        [InlineData(0.06, 148)]     // here only the remesh without held edges leaves no triangle without area
+        [InlineData(0.09, 10)]
+        [InlineData(0.09, 127)]
+        [InlineData(0.06, 142)]     // here it leaves no thin one
+        [InlineData(0.09, 1)]       // and here only the remesh with held edges leaves no thin one
+        public void Trim_RoughSphere_NoThinTriangle(double amplitude, int seed)
+        {
+            DMesh3 m = Sphere(30);
+            var random = new Random(seed);
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, m.GetVertex(v) * (1 + amplitude * (random.NextDouble() - 0.5)));
+            var surface = new DMeshAABBTree3(new DMesh3(m), true);
+            Vector3d On(Vector3d p) => MeshQueries.TriangleDistance(surface.Mesh, surface.FindNearestTriangle(p), p).TriangleClosest;
+            DCurve3 circle = Circle(0, 0, Math.Sqrt(0.75), 0.5, 48);
+            for (int i = 0; i < circle.VertexCount; ++i)
+                circle[i] = On(circle[i]);
+            Assert.True(new MeshTrimLoop(m, circle, On(Vector3d.AxisZ)).Trim());
+            Assert.All(m.TriangleIndices(), t => Assert.True(Quality(m, t) > 0.05));
+        }
+
+        [Fact]
+        public void Trim_AcrossEdgesOf45Degrees_KeepsThem()
+        {
+            // a tube with 8 sides, cut across
+            const int sides = 8, rows = 24;
+            var m = new DMesh3();
+            for (int j = 0; j <= rows; ++j)
+                for (int i = 0; i < 2 * sides; ++i) {
+                    Vector3d a = Corner(i / 2), b = Corner((i + 1) / 2);
+                    m.AppendVertex(new Vector3d((a.x + b.x) / 2, (a.y + b.y) / 2, 0.25 * j));
+                }
+            for (int j = 0; j < rows; ++j)
+                for (int i = 0; i < 2 * sides; ++i) {
+                    int a = 2 * sides * j + i, b = 2 * sides * j + (i + 1) % (2 * sides);
+                    m.AppendTriangle(a, b, b + 2 * sides);
+                    m.AppendTriangle(a, b + 2 * sides, a + 2 * sides);
+                }
+            var cut = new DCurve3() { Closed = true };
+            for (int i = 0; i < 4 * sides; ++i) {
+                Vector3d a = Corner(i / 4), b = Corner(i / 4 + 1);
+                cut.AppendVertex(new Vector3d(a.x + (b.x - a.x) * (i % 4) / 4, a.y + (b.y - a.y) * (i % 4) / 4, 3.1));
+            }
+            Assert.True(new MeshTrimLoop(m, cut, new Vector3d(Corner(0).x, Corner(0).y, 5.9)).Trim());
+            AssertTrimmed(m, 2);
+            var tree = new DMeshAABBTree3(m, true);
+            for (int i = 0; i < sides; ++i)
+                for (int k = 0; k <= 24; ++k) {
+                    Vector3d onEdge = Corner(i) + 0.1 * k * Vector3d.AxisZ;
+                    Assert.InRange(MeshQueries.TriangleDistance(m, tree.FindNearestTriangle(onEdge), onEdge).DistanceSquared, 0, 1e-12);
+                }
+
+            Vector3d Corner(int i) => new Vector3d(Math.Cos(i * Math.PI / 4), Math.Sin(i * Math.PI / 4), 0);
         }
 
         [Fact]
