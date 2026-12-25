@@ -1640,9 +1640,7 @@ namespace gs
                 ok = false;         // (a check of the result that did not run is no success)
             } else if (nestingToCheck) {
                 double nestingIoU;
-                var readingSolid = applyCache != null
-                    ? new MeshRepairMetrics.SolidReference(nestedReading, applyCache.GetOrientedCopy)
-                    : new MeshRepairMetrics.SolidReference(nestedReading);
+                var readingSolid = solid_of(nestedReading);
                 var unionSolid = unoriented_solid(nestedUnion);
                 // (the repair follows the nonzero rule, so the union stays: only an input whose two readings differ by more than half of the solid, a
                 // hollow body whose inner wall has the wrong orientation or an insert that fills its housing, is refused, #2609)
@@ -1809,10 +1807,7 @@ namespace gs
             else {
                 inputSolid = null;      // (nothing asks it again, and two of them would be in memory)
                 inputSolidOf = null;
-                DMesh3 withoutFlat = WithoutFlatSheets(input);
-                reference = applyCache != null
-                    ? new MeshRepairMetrics.SolidReference(withoutFlat, applyCache.GetOrientedCopy)
-                    : new MeshRepairMetrics.SolidReference(withoutFlat);
+                reference = solid_of(WithoutFlatSheets(input));
             }
             FinalInputSolidReused = same;
             var resultSolid = unoriented_solid(result);
@@ -3647,8 +3642,7 @@ namespace gs
             input_solid(input);
             if (rawReferenceMesh != null && ReferenceEquals(input, rawReferenceFor)) {
                 if (rawReferenceSolid == null) {
-                    DMesh3 rawFlat = WithoutFlatSheets(rawReferenceMesh);
-                    rawReferenceSolid = applyCache != null ? new MeshRepairMetrics.SolidReference(rawFlat, applyCache.GetOrientedCopy) : new MeshRepairMetrics.SolidReference(rawFlat);
+                    rawReferenceSolid = solid_of(WithoutFlatSheets(rawReferenceMesh));
                 }
                 inputSolid = rawReferenceSolid;
                 inputSolidOf = input;
@@ -3736,7 +3730,7 @@ namespace gs
             if (asGivenCandidates.Count == 0 || ReferenceEquals(input, reference))
                 return false;
             DMesh3 flatOut = WithoutFlatSheets(input);
-            var asGiven = applyCache != null ? new MeshRepairMetrics.SolidReference(flatOut, applyCache.GetOrientedCopy) : new MeshRepairMetrics.SolidReference(flatOut);
+            var asGiven = solid_of(flatOut);
             MeshRepairMetrics.SolidReference reading = input_solid(reference);
             List<MeshRobustRepairLostParts.Part> parts = NoLostPartCheck ? null : MeshRobustRepairLostParts.Parts(input);
             bool accepted = false;
@@ -3968,14 +3962,14 @@ namespace gs
         MeshRepairMetrics.SolidReference rawReferenceSolid;
         /// <summary> triangles of the reference mesh of the last volume check (for tests) </summary>
         internal int VolumeReferenceTriangles;
+        // the solid of m, from its oriented copy, with and without the kept data. Not the reading of #3132 (SolidReference without a function: welded, every triangle turned to its neighbours), where
+        // triangles of m disagree in orientation: m is that reading already, or it is the input as given (RawInputReference, AcceptInputAsGiven), which is asked because that reading says no
+        MeshRepairMetrics.SolidReference solid_of(DMesh3 m) { return new MeshRepairMetrics.SolidReference(m, oriented_copy); }
         // the input's solid of the volume checks, once per Apply(): its flat open components left out (WithoutFlatSheets, #2010)
         MeshRepairMetrics.SolidReference input_solid(DMesh3 input)
         {
             if (inputSolid == null || inputSolidOf != input) {
-                DMesh3 withoutFlat = WithoutFlatSheets(input);
-                inputSolid = applyCache != null
-                    ? new MeshRepairMetrics.SolidReference(withoutFlat, applyCache.GetOrientedCopy)
-                    : new MeshRepairMetrics.SolidReference(withoutFlat);
+                inputSolid = solid_of(WithoutFlatSheets(input));
                 inputSolidOf = input;
             }
             return inputSolid;

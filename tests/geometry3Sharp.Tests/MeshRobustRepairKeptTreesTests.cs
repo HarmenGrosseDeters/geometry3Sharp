@@ -68,7 +68,7 @@ namespace geometry3Sharp.Tests
         public static IEnumerable<object[]> Cases()
         {
             foreach (string c in new[] { "grid", "wrap", "open", "sheet beside", "raw reference", "inside out", "two readings", "touching", "far parts", "clean", "clean part", "refused", "surface alone", "no volume checks", "strict",
-                "wrap input", "repair lost surface", "keep exact", "resolve open", "hollow" })
+                "wrap input", "repair lost surface", "keep exact", "resolve open", "hollow", "capped sheet" })
                 yield return new object[] { c };
         }
 
@@ -95,6 +95,7 @@ namespace geometry3Sharp.Tests
                 case "keep exact": return (WithoutTriangles(Overlapping(), 5, 9), r => r.KeepExactOnLoss = true);
                 case "resolve open": return (WithoutTriangles(Overlapping(), 5, 9), r => r.ResolveOpenInputs = true);
                 case "hollow": return (Joined(Box(Vector3d.Zero, 3, 4), Reversed(Box(Vector3d.Zero, 1.5)), Box(new Vector3d(3, 0.5, 0.25), 1)), null);
+                case "capped sheet": return (RobustRepairCurvedSheetFrameTests.BoxWithCurvedSheet(), r => r.ResolveLostParts = true);
                 default: throw new ArgumentException(name);
             }
         }
@@ -155,6 +156,77 @@ namespace geometry3Sharp.Tests
             Assert.True(kept.FinalInputSolidReused);
             Assert.False(kept.FinalVolumeIoUReused);
             Assert.True(kept.ResultVolumeIoU < 0.9);
+        }
+
+        /// <summary> without ResultVolumeIoU nothing builds the solid of the changed result before the measures ask for its tree </summary>
+        [Fact]
+        public void AResultThatIsChanged_IsNotMeasuredWithItsOldTree()
+        {
+            Action<MeshRobustRepair> settings = r => {
+                r.MeasureResultVolumeIoU = false;
+                r.AfterApplyCoreTestHook = m => MeshEditor.Append(m, Box(new Vector3d(9, 0, 0), 1.5));
+            };
+            AssertTheSame(Overlapping(), "changed", settings);
+        }
+
+        /// <summary> the answer of a volume check counts only for the same solid and the same question </summary>
+        [Fact]
+        public void AnAnswer_IsNotThatOfAnotherQuestion()
+        {
+            var solid = MeshRepairMetrics.SolidReference.Unoriented(Box(Vector3d.Zero, 1));
+            var answer = new MeshRepairMetrics.VolumeAnswer(solid, 0.99, true, 8, 0.5);
+            Assert.True(answer.Answers(solid, 0.99, true, 8));
+            Assert.False(answer.Answers(MeshRepairMetrics.SolidReference.Unoriented(Box(Vector3d.Zero, 1)), 0.99, true, 8));
+            Assert.False(answer.Answers(solid, 0.98, true, 8));
+            Assert.False(answer.Answers(solid, 0.99, false, 8));
+            Assert.False(answer.Answers(solid, 0.99, true, 9));
+        }
+
+        static DMesh3 Damaged(int seed)
+        {
+            var q = new Random(seed);
+            var m = new DMesh3();
+            for (int k = 1 + q.Next(3); k > 0; --k) {
+                DMesh3 b = Box(new Vector3d(3 * q.NextDouble(), 3 * q.NextDouble(), 3 * q.NextDouble()), 0.4 + 1.2 * q.NextDouble(), 1 + q.Next(2));
+                MeshEditor.Append(m, q.Next(4) == 0 ? Reversed(b) : b);
+            }
+            if (q.Next(4) == 0) MeshEditor.Append(m, Sheet(3 * q.NextDouble()));
+            if (q.Next(2) == 0)
+                foreach (int t in m.TriangleIndices().ToArray())
+                    if (q.Next(8) == 0) m.ReverseTriOrientation(t);
+            if (q.Next(3) == 0)
+                foreach (int t in m.TriangleIndices().ToArray())
+                    if (q.Next(15) == 0) m.RemoveTriangle(t);
+            return q.Next(4) == 0 ? Soup(m, q.Next(6), q.Next(2) == 0 ? 1e-11 : 1e-3) : m;
+        }
+
+        /// <summary>
+        /// Random damaged models, with what an Apply() keeps between its stages and with nothing kept: every output is the same. The two readings of the input as given (RawInputReference,
+        /// AcceptInputAsGiven) differed where triangles disagree in orientation: with nothing kept they were read as #3132 reads them
+        /// </summary>
+        [Fact]
+        public void RandomDamagedModels_GiveTheSame()
+        {
+            var paths = new HashSet<MeshRobustRepair.ResultPaths>();
+            // (the even ones with RawInputReference: each of these six differed)
+            foreach (int seed in new[] { 1, 3, 5, 7, 9, 11, 20, 58, 60, 66, 68, 84 }) {
+                MeshRobustRepair r = AssertTheSame(Damaged(seed), "seed " + seed, x => { x.SolidifyResolution = 8; x.AlphaWrapFallback = false; x.RawInputReference = seed % 2 == 0; });
+                paths.Add(r.ResultPath);
+            }
+            Assert.True(paths.Count >= 2, string.Join(", ", paths));
+        }
+
+        /// <summary> the reading drops doubled triangles and refuses the box, the input as given accepts it, although the triangles of a small part disagree in orientation </summary>
+        [Fact]
+        public void AResultAcceptedAsGiven_WithTrianglesThatDisagree_IsTheSame()
+        {
+            DMesh3 part = Box(new Vector3d(3, 0, 0), 0.05);
+            part.ReverseTriOrientation(5);
+            foreach (Similarity sim in Similarity.All().Where(f => f.IsExact)) {
+                MeshRobustRepair r = AssertTheSame(Invariance.Transformed(Joined(MeshRobustRepairAcceptInputAsGivenTests.OpenBoxWithDoubledTriangles(), part), sim), sim.Name);
+                Assert.True(r.AcceptedAsGiven, sim.Name);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            }
         }
     }
 }
