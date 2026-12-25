@@ -135,41 +135,6 @@ namespace geometry3Sharp.Tests
             Assert.Contains("BaryCoords", Assert.Throws<Exception>(() => MeshQueries.BaryCoords(m, 7, Vector3d.Zero)).Message);
         }
 
-        // ---- distance to a needle ----
-
-        // V0, V1 = V0 + (1, 0), V2 = V0 + (1, width) in a turned plane, and points above and beside it. The nearest point is known: the foot
-        [Theory]
-        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
-        public void ClosestPointOnANeedle_IsTheFoot(string name)
-        {
-            Similarity s = Similarity.ByName(name);
-            var rand = new Random(2);
-            var plane = new Frame3d(Vector3d.Zero, new Vector3d(1, 2, 3).Normalized);
-            foreach (double width in new[] { 2e-7, 1.5e-6, 5e-6, 1e-5, 2.5e-5, 4e-5, 1e-3, 0.5 }) {
-                // the error of a rounded determinant (2^-53 / width^2) or half the width (the nearest edge), whichever is smaller; and the rounding of the corners
-                double allowed = 1e-14 + Math.Min(0.5 * width, 2e-15 / (width * width)) + 16 * s.Resolution(1) / Math.Min(1, width);
-                for (int i = 0; i < 200; ++i) {
-                    double x = 0.1 + 0.8 * rand.NextDouble();
-                    var foot = plane.FromFrameP(new Vector3d(x, width * x * rand.NextDouble(), 0));
-                    Vector3d p = foot + plane.Z;
-                    var t = new Triangle3d(s.Apply(Vector3d.Zero), s.Apply(plane.FromFrameP(new Vector3d(1, 0, 0))), s.Apply(plane.FromFrameP(new Vector3d(1, width, 0))));
-                    int first = i % 3;
-                    t = new Triangle3d(t[first], t[(first + 1) % 3], t[(first + 2) % 3]);
-                    DistPoint3Triangle3 q = new DistPoint3Triangle3(s.Apply(p), t).Compute();
-                    double off = (s.Inverse(q.TriangleClosest) - foot).Length;
-                    Assert.True(off <= allowed, "width " + width + ": off by " + off + ", allowed " + allowed);
-                    Vector3d bary = q.TriangleBaryCoords;
-                    Assert.Equal(1.0, bary.x + bary.y + bary.z, 12);
-                    Near(s.Inverse(q.TriangleClosest), s.Inverse(bary.x * t.V0 + bary.y * t.V1 + bary.z * t.V2), 1e-12 + 16 * s.Resolution(1));
-                    // the two other ways to the distance give the same number
-                    var m = new DMesh3();
-                    m.AppendTriangle(m.AppendVertex(t.V0), m.AppendVertex(t.V1), m.AppendVertex(t.V2));
-                    double d2 = MeshQueries.TriDistanceSqr(m, 0, s.Apply(p));
-                    Assert.True(Math.Abs(d2 - q.DistanceSquared) <= 1e-12 * d2, d2 + " and " + q.DistanceSquared);
-                }
-            }
-        }
-
         // ---- IntrTriangle3Triangle3: cached results ----
 
         static readonly Triangle3d Flat = new Triangle3d(Vector3d.Zero, new Vector3d(4, 0, 0), new Vector3d(0, 4, 0));

@@ -1480,6 +1480,8 @@ namespace g3
                 if (mesh.IsTriangle(tid) == false || filter(tid) == false)
                     continue;
                 mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                if (a.IsFinite == false || b.IsFinite == false || c.IsFinite == false)
+                    continue;       // (as without a filter)
                 sum += ExactWindingCache.TriangleTerm(a, b, c, p);
             }
             return sum;
@@ -3131,6 +3133,8 @@ namespace g3
         /// </summary>
         public double TotalExtentSum()
         {
+            if (mesh.TriangleCount == 0)
+                return 0;       // (an empty root box)
             double extSum = Bounds.Extents.LengthL1;
             TreeTraversal t = new TreeTraversal() {
                 NextBoxDF = (box, depth) => {

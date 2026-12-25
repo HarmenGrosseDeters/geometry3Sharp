@@ -534,7 +534,10 @@ namespace g3
         /// </summary>
         public double TotalExtentSum()
         {
-            double extSum = Bounds.Extents.LengthL1;
+            AxisAlignedBox3d root = Bounds;
+            if (root.Min.x > root.Max.x)
+                return 0;       // (no points: an empty root box)
+            double extSum = root.Extents.LengthL1;
             TreeTraversal t = new TreeTraversal() {
                 NextBoxF = (box, depth) => {
                     extSum += box.Extents.LengthL1;

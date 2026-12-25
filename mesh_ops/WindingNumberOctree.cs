@@ -226,7 +226,7 @@ namespace gs
         // set by any thread of refine that saw CancelF return true (only ever set to true there, so the writes do not race in effect)
         volatile bool cancelled = false;
         double cacheIso, cacheMargin, cacheFwnBeta;
-        bool cacheExact;
+        bool cacheExact, cacheFiltered;
         int cacheOpenMinTris, cacheOpenMaxEdges, cacheFwnOrder;
 
         void build()
@@ -260,7 +260,9 @@ namespace gs
                 Spatial.EnsureFastWindingBoundCache();
 
             // the cached values were computed with the same rules (rounded or not, exact or fast, closed or open propagation)
-            keepCache = keepCache && prop == propagate && openProp == openPropagate
+            // (a filter is a function: whether it lets the same triangles pass as last time is not known)
+            bool filtered = Spatials.Any(s => s.TriangleFilterF != null);
+            keepCache = keepCache && !filtered && !cacheFiltered && prop == propagate && openProp == openPropagate
                 && WindingIso == cacheIso && PropagateMargin == cacheMargin && UseExactWinding == cacheExact
                 && OpenPropagateMinTriangles == cacheOpenMinTris && OpenPropagateMaxOpenEdges == cacheOpenMaxEdges
                 && (!openProp || (Spatial.FWNBeta == cacheFwnBeta && Spatial.FWNApproxOrder == cacheFwnOrder));
@@ -285,6 +287,7 @@ namespace gs
             cacheIso = WindingIso;
             cacheMargin = PropagateMargin;
             cacheExact = UseExactWinding;
+            cacheFiltered = filtered;
             cacheOpenMinTris = OpenPropagateMinTriangles;
             cacheOpenMaxEdges = OpenPropagateMaxOpenEdges;
             cacheFwnBeta = Spatial.FWNBeta;

@@ -181,6 +181,48 @@ namespace geometry3Sharp.Tests
                         Assert.Equal(a.NodeValue(new Vector3i(i, j, k)), b.NodeValue(new Vector3i(i, j, k)));
         }
 
+        // building again on the same grid keeps the values, but not those of other triangles
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void WindingOctree_BuiltAgainWithAnotherFilter(bool exact)
+        {
+            DMesh3 m = TwoSpheres(out int nFirst);
+            m.RemoveTriangle(0);
+            var filters = new Func<int, bool>[] { null, t => t < nFirst, t => t >= nFirst, null };
+            var tree = new DMeshAABBTree3(m, true);
+            var origin = new Vector3d(-2, -2, -2);
+            var again = new WindingNumberOctree(m, tree) { UseExactWinding = exact };
+            foreach (var filter in filters) {
+                tree.TriangleFilterF = filter;
+                again.BuildOnGrid(origin, 0.625, 4);
+                var fresh = new WindingNumberOctree(m, tree) { UseExactWinding = exact };
+                fresh.BuildOnGrid(origin, 0.625, 4);
+                Assert.Equal(fresh.SurfaceCells, again.SurfaceCells);
+                for (int k = 0; k <= 8; k += 2)
+                    for (int j = 0; j <= 8; j += 2)
+                        for (int i = 0; i <= 16; ++i)
+                            Assert.Equal(fresh.NodeValue(new Vector3i(i, j, k)), again.NodeValue(new Vector3i(i, j, k)));
+            }
+        }
+
+        // a triangle with a vertex that is not finite has no solid angle, with a filter as without
+        [Theory]
+        [InlineData(double.NaN)]
+        [InlineData(double.PositiveInfinity)]
+        public void WindingNumber_WithAFilter_SkipsTrianglesThatAreNotFinite(double x)
+        {
+            for (int corner = 0; corner < 3; ++corner) {
+                DMesh3 m = Sphere(1, Vector3d.Zero);
+                int[] v = Enumerable.Range(0, 3).Select(i => m.AppendVertex(i == corner ? new Vector3d(1, x, 0) : new Vector3d(3 + i, i * i, 0))).ToArray();
+                m.AppendTriangle(v[0], v[1], v[2]);
+                var tree = new DMeshAABBTree3(m, true) { TriangleFilterF = t => true };
+                Assert.Equal(1.0, tree.WindingNumber(new Vector3d(0.1, 0.2, 0.3)), 9);
+                Assert.Equal(1.0, tree.FastWindingNumber(new Vector3d(0.1, 0.2, 0.3)), 9);
+                Assert.Equal(0.0, tree.WindingNumber(new Vector3d(0.1, 2, 0.3)), 9);
+            }
+        }
+
         // ---- building ----
 
         static IEnumerable<DMeshAABBTree3.ClusterPolicy> Policies => new[] { DMeshAABBTree3.ClusterPolicy.Fastest, DMeshAABBTree3.ClusterPolicy.FastVolumeMetric, DMeshAABBTree3.ClusterPolicy.MinimalVolume };
@@ -289,6 +331,15 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1.5, points.TotalExtentSum(), 4);
         }
 
+        [Fact]
+        public void TotalVolumeAndExtents_WithoutTriangles_AreZero()
+        {
+            var tree = new DMeshAABBTree3(new DMesh3(), true);
+            Assert.Equal((0.0, 0.0), (tree.TotalVolume(), tree.TotalExtentSum()));
+            var points = new PointAABBTree3(new DMesh3(), true);
+            Assert.Equal((0.0, 0.0), (points.TotalVolume(), points.TotalExtentSum()));
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void TotalVolumeAndExtents_FollowTheSize(string name)
@@ -338,6 +389,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(-1, seg);
             Assert.Equal(double.MaxValue, new Polygon2dBoxTree(new Polygon2d(circle.Select(v => v.xy))).SquaredDistance(p.xy, out seg, out segT, limit));
             Assert.Equal(-1, seg);
+        }
+
+        // a segment at exactly the limit counts, also at 0; below 0 nothing does
+        [Fact]
+        public void CurveTrees_QueryOnTheCurve_WithALimit()
+        {
+            var square = new[] { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(0, 1, 0) };
+            var curve = new DCurve3BoxTree(new DCurve3(square, true));
+            var polygon = new Polygon2dBoxTree(new Polygon2d(square.Select(v => v.xy)));
+            foreach (var p in new[] { new Vector3d(0, 0, 0), new Vector3d(0.5, 0, 0), new Vector3d(0.5, 1, 0) }) {
+                Assert.Equal(0.0, curve.SquaredDistance(p, out int seg, out _, 0));
+                Assert.InRange(seg, 0, 3);
+                Assert.Equal(double.MaxValue, curve.SquaredDistance(p, out seg, out _, -1));
+                Assert.Equal(-1, seg);
+                Assert.Equal(0.0, polygon.SquaredDistance(p.xy, out seg, out _, 0));
+                Assert.InRange(seg, 0, 3);
+                Assert.Equal(double.MaxValue, polygon.SquaredDistance(p.xy, out seg, out _, -1));
+                Assert.Equal(-1, seg);
+            }
         }
 
         [Fact]
