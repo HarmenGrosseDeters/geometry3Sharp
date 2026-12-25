@@ -258,6 +258,7 @@ namespace gs
         /// <returns>false if cancelled, otherwise true, also if the mesh could not be closed (check Mesh.IsClosed()); throws ArgumentNullException if Mesh is null</returns>
 		public bool Apply()
 		{
+            minimalFills.Clear();
             EffectiveRepairTolerance = 0;
             EffectiveMinEdgeLength = 0;
             if (Mesh == null)
@@ -505,6 +506,7 @@ namespace gs
 					if (filled == false) {
 						MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop) { CheckFill = false };   // (unchanged behaviour, #2657)
 						filled = filler.Apply();
+						if (filled) minimalFills.Add((loop, filler));
 					}
 					if (filled == false) {
 						SimpleHoleFiller fallback = new SimpleHoleFiller(Mesh, loop);
@@ -515,6 +517,7 @@ namespace gs
 				if (filled == false)
 					++nRemaining;
 			}
+			replace_intersecting_fills();
 		}
 
 
@@ -545,6 +548,7 @@ namespace gs
                 if (filled == false) {
                     MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop) { CheckFill = false };   // (unchanged behaviour, #2657)
                     filled = filler.Apply();
+                    if (filled && loop.VertexCount >= 4) minimalFills.Add((loop, filler));
                 }
 				if (filled == false) {
                     if (Cancelled()) break;
@@ -552,7 +556,131 @@ namespace gs
 					filled = fallback.Fill();
 				}
 			}
+			replace_intersecting_fills();
 		}
+
+
+        // (MeshRobustRepair and SolidBooleanPipeline: their exact steps resolve such a fill, their results stay as they are)
+        internal bool KeepIntersectingFills = false;
+
+        readonly List<(EdgeLoop loop, MinimalHoleFill filler)> minimalFills = new List<(EdgeLoop, MinimalHoleFill)>();
+
+        // MinimalHoleFill runs unchecked here, so that every hole is closed (#2657). Its chords can cut through the surface: where a
+        // fill meets the mesh and LiepaHoleFill (checked) has one that does not, that one is taken instead (#3810). All fills of a
+        // pass are judged in one query
+        void replace_intersecting_fills()
+        {
+            var fills = new List<(EdgeLoop loop, MinimalHoleFill filler)>(minimalFills);
+            minimalFills.Clear();
+            if (KeepIntersectingFills || fills.Count == 0 || Cancelled())
+                return;
+            HashSet<int> meeting = intersecting_fill_triangles(fills);
+            if (meeting.Count == 0)
+                return;
+            // (a fill must not come out with a first degenerate triangle instead: area relative to the squared diagonal, as NotCleanReason)
+            double diag = MeshRepairMetrics.TriangleBounds(Mesh).DiagonalLength;
+            foreach (var (loop, filler) in fills) {
+                if (Cancelled()) break;
+                int[] old = filler.FillTriangles;
+                // (a fill with a new vertex, or one that split an edge of the mesh, cannot be taken out again)
+                if (filler.FillVertices.Length != 0 || Array.Exists(old, meeting.Contains) == false || only_loop_vertices(old, loop) == false)
+                    continue;
+                var removed = new List<(int tid, Index3i tv, int gid)>();
+                foreach (int tid in old) {
+                    removed.Add((tid, Mesh.GetTriangle(tid), Mesh.HasTriangleGroups ? Mesh.GetTriangleGroup(tid) : -1));
+                    Mesh.RemoveTriangle(tid, false, false);
+                }
+                bool degenerate = removed.Exists(r => is_degenerate(r.tv, diag));
+                var liepa = new LiepaHoleFill(Mesh, loop);
+                bool ok = liepa.Apply();
+                if (ok && degenerate == false && Array.Exists(liepa.FillTriangles, tid => is_degenerate(Mesh.GetTriangle(tid), diag))) {
+                    foreach (int tid in liepa.FillTriangles)
+                        Mesh.RemoveTriangle(tid, false, false);
+                    ok = false;
+                }
+                if (ok == false) {
+                    foreach (var r in removed)
+                        Mesh.InsertTriangle(r.tid, r.tv, r.gid);
+                }
+            }
+        }
+
+        bool is_degenerate(Index3i t, double diag)
+        {
+            Vector3d a = Mesh.GetVertex(t.a), b = Mesh.GetVertex(t.b), c = Mesh.GetVertex(t.c);
+            return MathUtil.Area(ref a, ref b, ref c) / diag / diag < 1e-12;
+        }
+
+        bool only_loop_vertices(int[] tris, EdgeLoop loop)
+        {
+            var verts = new HashSet<int>(loop.Vertices);
+            foreach (int tid in tris) {
+                if (Mesh.IsTriangle(tid) == false)
+                    return false;
+                Index3i t = Mesh.GetTriangle(tid);
+                if (verts.Contains(t.a) == false || verts.Contains(t.b) == false || verts.Contains(t.c) == false)
+                    return false;
+            }
+            // (n - 2 triangles: none of the loop's surroundings was split)
+            return tris.Length == loop.Vertices.Length - 2;
+        }
+
+        // the triangles of these fills that meet another triangle of the mesh (exact test, as SelfIntersections; one pass over the
+        // mesh for all fills, which asks a tree of the fill triangles)
+        HashSet<int> intersecting_fill_triangles(List<(EdgeLoop loop, MinimalHoleFill filler)> fills)
+        {
+            var fill = new List<int>();
+            var boxes = new List<AxisAlignedBox3d>();
+            AxisAlignedBox3d all = AxisAlignedBox3d.Empty;
+            foreach (var f in fills)
+                foreach (int tid in f.filler.FillTriangles) {
+                    if (Mesh.IsTriangle(tid) == false)
+                        continue;
+                    fill.Add(tid);
+                    boxes.Add(Mesh.GetTriBounds(tid));
+                    all.Contain(boxes[boxes.Count - 1]);
+                }
+            var meeting = new HashSet<int>();
+            if (fill.Count == 0)
+                return meeting;
+            var tree = new TriangleBoxTree(boxes);
+            var candidates = new List<int>();
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            try {
+                foreach (int tid in Mesh.TriangleIndices()) {
+                    Mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                    AxisAlignedBox3d box = new AxisAlignedBox3d(a);
+                    box.Contain(b);
+                    box.Contain(c);
+                    // (closed boxes: a planar hole and the triangles beside it have flat ones, which Intersects calls apart)
+                    if (box.Max.x < all.Min.x || box.Min.x > all.Max.x || box.Max.y < all.Min.y || box.Min.y > all.Max.y || box.Max.z < all.Min.z || box.Min.z > all.Max.z)
+                        continue;
+                    candidates.Clear();
+                    tree.Query(box, candidates);
+                    if (candidates.Count == 0)
+                        continue;
+                    var other = new Triangle3d(a, b, c);
+                    if (ExactTriangleIntersection.IsDegenerate(ref other))
+                        continue;
+                    Index3i tv = Mesh.GetTriangle(tid);
+                    foreach (int i in candidates) {
+                        if (fill[i] == tid || (meeting.Contains(fill[i]) && meeting.Contains(tid)))
+                            continue;
+                        var mine = new Triangle3d();
+                        Mesh.GetTriVertices(fill[i], ref mine.V0, ref mine.V1, ref mine.V2);
+                        if (ExactTriangleIntersection.IsDegenerate(ref mine) == false &&
+                            Remesher.pair_intersects(Mesh.GetTriangle(fill[i]), ref mine, tv, ref other)) {
+                            meeting.Add(fill[i]);
+                            meeting.Add(tid);
+                        }
+                    }
+                }
+            } catch (ArgumentException) {
+                // coordinates beyond the range of the exact tests: the fills are kept
+                meeting.Clear();
+            }
+            return meeting;
+        }
 
 
         bool smoothed_fill(EdgeLoop loop)

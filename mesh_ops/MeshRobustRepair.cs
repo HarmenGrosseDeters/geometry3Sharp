@@ -2589,7 +2589,7 @@ namespace gs
             if (RepairF != null) {
                 result = RepairF(Mesh);
             } else {
-                var repair = new MeshAutoRepair(Mesh) { PostRepairCleanup = true, InvertedCache = applyCache?.Inverted };
+                var repair = new MeshAutoRepair(Mesh) { PostRepairCleanup = true, KeepIntersectingFills = true, InvertedCache = applyCache?.Inverted };
                 ConfigureRepair?.Invoke(repair);
                 if (frameScale != 1) {
                     // lengths the caller set are in its units: into the frame (a default value stays the default, which is relative)
