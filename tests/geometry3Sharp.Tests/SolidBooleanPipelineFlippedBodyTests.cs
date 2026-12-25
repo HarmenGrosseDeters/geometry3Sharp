@@ -136,6 +136,80 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { 1 }, p.Report.Route.Where(s => s.Name == "InputRepair").Select(s => s.Input));
         }
 
+        // a plate of 2 x 1 stored twice the same way round: with the same triangles, with the other diagonal, with a vertex of its own inside the second copy, bent
+        static DMesh3 Twice(string how, bool turned)
+        {
+            var m = new DMesh3();
+            for (int copy = 0; copy < 2; ++copy) {
+                double bend = how.StartsWith("bent") ? 0.3 : 0;
+                int a = m.AppendVertex(new Vector3d(5, 0, 0)), b = m.AppendVertex(new Vector3d(7, 0, bend)), c = m.AppendVertex(new Vector3d(7, 1, 2 * bend)), d = m.AppendVertex(new Vector3d(5, 1, bend));
+                if (copy == 1 && how.EndsWith("own vertex")) {
+                    int e = m.AppendVertex(new Vector3d(6.2, 0.3, 0.45 * 2 * bend));
+                    m.AppendTriangle(a, b, e); m.AppendTriangle(b, c, e); m.AppendTriangle(c, d, e); m.AppendTriangle(d, a, e);
+                } else if (copy == 1 && how.EndsWith("other diagonal")) {
+                    m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d);
+                } else {
+                    m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d);
+                }
+            }
+            if (turned)
+                MeshTransforms.Rotate(m, new Vector3d(1, 2, 3), new Quaterniond(new Vector3d(1, 2, 3).Normalized, 40));
+            return m;
+        }
+
+        // a sheet stored twice the same way round closes once one copy is turned, and then the copies cancel: it must not be gone with Success
+        [Theory]
+        [InlineData("same", false)]
+        [InlineData("same", true)]
+        [InlineData("other diagonal", false)]
+        [InlineData("other diagonal", true)]
+        [InlineData("own vertex", false)]
+        [InlineData("own vertex", true)]
+        [InlineData("bent, same", false)]
+        public void ASheetStoredTwice_BesideAnotherOpenOne_IsNotTakenForAClosedBody(string how, bool turned)
+        {
+            DMesh3 twice = Twice(how, turned), other = Sheet(5, 5, 5), box = Box(10, 0, 0, 11, 1, 1);
+            Assert.True(MeshMiteredOffset.ClosesByFoldingASheet(twice));
+            NotGone(twice, other, box);
+            NotGone(Join(twice, other), box);
+            NotGone(Join(twice, Flipped(Body(), 0)), other, box);
+        }
+
+        [Fact]
+        public void AFinStoredTwiceOnABody_IsNotGone()
+        {
+            DMesh3 fin = new DMesh3();
+            int a = fin.AppendVertex(new Vector3d(0, 2, 2)), b = fin.AppendVertex(new Vector3d(2, 2, 2)), c = fin.AppendVertex(new Vector3d(2, 2, 3)), d = fin.AppendVertex(new Vector3d(0, 2, 3));
+            fin.AppendTriangle(a, b, c);
+            fin.AppendTriangle(a, c, d);
+            NotGone(Join(Body(), fin, fin), Sheet(5, 5, 5), Box(10, 0, 0, 11, 1, 1));
+            NotGone(Join(Body(), fin, fin, Sheet(5, 5, 5)), Box(10, 0, 0, 11, 1, 1));
+        }
+
+        static void NotGone(params DMesh3[] inputs)
+        {
+            foreach (Similarity s in Similarity.All()) {
+                SolidBooleanPipeline p = Pipe(Ops.Union, Orient.AreaMajority, Repair.ThickenOpenSheet, s.Scale, inputs.Select(m => Invariance.Transformed(m, s)).ToArray());
+                if (p.Compute()) {
+                    Assert.True(p.Report.RepairVolumeNotConfirmed, s + ": volume " + Invariance.Volume(p.Result) + ", not marked");
+                    Assert.Contains("1 part(s) have a sheet stored twice", string.Join(" ", p.Report.Route.Select(x => x.Change)));
+                } else
+                    Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
+            }
+        }
+
+        [Fact]
+        public void ClosesByFoldingASheet_IsNoForBodies()
+        {
+            Assert.False(MeshMiteredOffset.ClosesByFoldingASheet(Body()));
+            Assert.False(MeshMiteredOffset.ClosesByFoldingASheet(Flipped(Body(), 0)));
+            Assert.False(MeshMiteredOffset.ClosesByFoldingASheet(HollowBody(true)));
+            // a thin plate, and a sheet stored with both sides, which cancels as given
+            Assert.False(MeshMiteredOffset.ClosesByFoldingASheet(Flipped(Box(0, 0, 0, 1, 1, 1e-5), 0)));
+            Assert.False(MeshMiteredOffset.ClosesByFoldingASheet(Join(Sheet(0, 0, 0), Reversed(Sheet(0, 0, 0)), Flipped(Box(5, 0, 0, 6, 1, 1), 3))));
+            Assert.False(MeshMiteredOffset.ClosesByFoldingASheet(Sheet(0, 0, 0)));
+        }
+
         [Fact]
         public void WithByNesting_AHollowBodyCrossedByAPlateInOneMesh_IsRefused_FlippedOrNot()
         {
@@ -185,7 +259,7 @@ namespace geometry3Sharp.Tests
             // also where the next run repairs in another way
             DMesh3 open = Body();
             open.RemoveTriangle(0, false);
-            foreach (DMesh3 first in new[] { Join(body, fin), open }) {
+            foreach (DMesh3 first in new[] { Join(body, fin), Join(Twice("own vertex", false), Sheet(5, 5, 5)), open }) {
                 p.Inputs = new List<DMesh3> { first, Box(10, 0, 0, 11, 1, 1) };
                 p.InputRepair = first == open ? Repair.AutoRepair : Repair.ThickenOpenSheet;
                 p.OpenSheetHalfThickness = first == open ? 0 : HalfThickness;
@@ -194,6 +268,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(9, Invariance.Volume(p.Result), 9);
             Assert.False(p.Report.RepairVolumeNotConfirmed);
             Assert.DoesNotContain("hollow", p.Report.Route.Single(s => s.Name == "InputRepair").Change);
+            Assert.DoesNotContain("stored twice", p.Report.Route.Single(s => s.Name == "InputRepair").Change);
         }
 
         [Theory]

@@ -97,11 +97,18 @@ namespace gs
         /// <summary>
         /// Splits an input mesh into its winding-closed edge-connected components (kept as solid) and its open
         /// components (to be thickened by DoubleSided MeshMiteredOffset). A component that is closed once its flipped triangles
-        /// agree is not open: it goes to the closed part as given, and the boolean's Orientation decides about it. Welds by exact canonical position so
+        /// agree is not open (unless ClosesByFoldingASheet): it goes to the closed part as given, and the boolean's Orientation decides about it. Welds by exact canonical position so
         /// unwelded STL soups separate cleanly.
         /// </summary>
         internal static void SplitClosedAndOpenComponents(DMesh3 input, out DMesh3 closedPart, out DMesh3 openPart)
         {
+            SplitClosedAndOpenComponents(input, out closedPart, out openPart, out _);
+        }
+
+        /// <summary> the same; sheetsTwice counts the open components with a sheet that is stored twice (ClosesByFoldingASheet) </summary>
+        internal static void SplitClosedAndOpenComponents(DMesh3 input, out DMesh3 closedPart, out DMesh3 openPart, out int sheetsTwice)
+        {
+            sheetsTwice = 0;
             closedPart = new DMesh3();
             openPart = new DMesh3();
             if (input == null || input.TriangleCount == 0)
@@ -168,10 +175,44 @@ namespace gs
                         append_raw_triangle(compMesh, vertArr[f.a], vertArr[f.b], vertArr[f.c]);
                 }
 
-                DMesh3 target = ExactMeshBoolean.prepare_input(compMesh).Closed ? closedPart : openPart;
-                append_mesh_preserving_all(target, compMesh);
+                bool twice = ClosesByFoldingASheet(compMesh);
+                sheetsTwice += twice ? 1 : 0;
+                append_mesh_preserving_all(twice == false && ExactMeshBoolean.prepare_input(compMesh).Closed ? closedPart : openPart, compMesh);
             }
         }
+
+        /// <summary>
+        /// The mesh is open as given and closed once its triangles agree, but a part that is turned for that is flat: a sheet that is stored twice the same way round.
+        /// It encloses nothing. Both copies would cancel once one is turned, and the sheet would be gone without a word
+        /// </summary>
+        internal static bool ClosesByFoldingASheet(DMesh3 mesh)
+        {
+            ExactMeshBoolean.PreparedInput p = ExactMeshBoolean.prepare_input(mesh, null, true);
+            if (p.Closed == false || p.Input == mesh)
+                return false;
+            for (int c = 0; c + 1 < p.ComponentStart.Length; ++c) {
+                Vector3d o = p.Input.GetVertex(p.Input.GetTriangle(p.ComponentTriangles[p.ComponentStart[c]]).a);
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                double volume = 0, area = 0;
+                bool turned = false;
+                for (int k = p.ComponentStart[c]; k < p.ComponentStart[c + 1]; ++k) {
+                    int t = p.ComponentTriangles[k];
+                    turned |= p.Input.GetTriangle(t) != mesh.GetTriangle(t);
+                    Vector3d x = Vector3d.Zero, y = Vector3d.Zero, z = Vector3d.Zero;
+                    p.Input.GetTriVertices(t, ref x, ref y, ref z);
+                    box.Contain(x);
+                    box.Contain(y);
+                    box.Contain(z);
+                    volume += (x - o).Dot((y - o).Cross(z - o)) / 6;
+                    area += (y - x).Cross(z - x).Length / 2;
+                }
+                // (the mean thickness is 2 volume / area; two copies with their own inner vertices, rounded to float, are up to about 1e-7 of the size apart)
+                if (turned && Math.Abs(volume) <= FlatShare * area * box.DiagonalLength)
+                    return true;
+            }
+            return false;
+        }
+        const double FlatShare = 1e-7;
 
         internal static DMesh3 CombinePreservingAll(DMesh3 a, DMesh3 b)
         {

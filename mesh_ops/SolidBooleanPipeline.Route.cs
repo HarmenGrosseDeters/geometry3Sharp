@@ -144,7 +144,7 @@ namespace gs
                 done = compute(total, false);
                 // (the time of the refused sheet attempt is boolean time of this run)
                 Report.BooleanMilliseconds += attempt;
-                // (refused is input 0 where the first input is open: no sheet was wrong then)
+                // (refused is no sheet where the first input is open)
                 if (Status == PipelineStatus.OpenInput)
                     Error += (routed || refused <= 0 ? " (the open tool was tried as a sheet first, which refused: " : " (a sheet stated in InputRoles was refused first: ") + refusal + ": " + text + ")";
                 if (!gridTried && gridFailure())

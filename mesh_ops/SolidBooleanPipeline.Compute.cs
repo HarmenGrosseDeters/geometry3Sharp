@@ -236,8 +236,8 @@ namespace gs
                     for (int k = 0; k < active.Count; ++k) {
                         int i = active[k];
                         // (nor one that is closed once its flipped triangles agree, which InputClosed counts as open: the boolean's own verdict,
-                        // as above. Orientation decides about it, no repair does)
-                        if (Report.InputClosed[i] || isSheet(i) || (op.ExactWinding != null && op.ExactWinding[k]))
+                        // as above. Orientation decides about it, no repair does. A sheet stored twice is open, though turning one copy closes it)
+                        if (Report.InputClosed[i] || isSheet(i) || (op.ExactWinding != null && op.ExactWinding[k] && MeshMiteredOffset.ClosesByFoldingASheet(given[i]) == false))
                             continue;
                         DMesh3 repaired;
                         SolidBooleanInputRepair r = repair(i, given[i], out repaired);
@@ -252,6 +252,7 @@ namespace gs
                         step("InputRepair", i, "input " + i + " is not closed and the boolean refuses it as open (InputRepair = " + InputRepair + ")",
                             "closed by " + r.Method + " on a copy, " + r.TrianglesBefore + " -> " + r.TrianglesAfter + " triangles" + innerShellsText(r)
                             + (hollowsMade > 0 ? "; the thickened surface encloses " + hollowsMade + " hollow space(s): the input may be meant as a solid" : "")
+                            + (sheetsTwice > 0 ? "; " + sheetsTwice + " part(s) have a sheet stored twice the same way round" : "")
                             + (r.UnclearHollowSpaces > 0 ? "; " + r.UnclearHollowSpaces + " component(s) filled that may be hollow spaces" : "")
                             + (lastClosedInput == i && lossyCopy != null ? "; " + lossyCopy + ", so the result is compared with the inputs as given" : ""));
                         // (a MeshAutoRepair copy that self-intersects where the input did not: the repair crosses the input, eg the fill of the
