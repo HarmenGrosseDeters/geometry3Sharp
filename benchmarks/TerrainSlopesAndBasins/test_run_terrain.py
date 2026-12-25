@@ -134,7 +134,7 @@ def _clean_slope_judge(**overrides):
 
 
 class TestRunTerrain(unittest.TestCase):
-    def test_selfcheck_canaries_and_33_planted(self):
+    def test_selfcheck_canaries_and_37_planted(self):
         res = rt.run_selfcheck()
         self.assertTrue(res["selftest_ok"])
         self.assertEqual(res["basins_canary"]["verdict"], "right")
@@ -142,7 +142,7 @@ class TestRunTerrain(unittest.TestCase):
             self.assertEqual(res["slopes_canary"][scen]["verdict"], "right")
         self.assertFalse(res["daylight_canary"]["daylighting_reaches_boundary"])
         self.assertTrue(res["daylight_canary"]["nodaylight_reaches_boundary"])
-        self.assertEqual(res["planted_count"], 33)
+        self.assertEqual(res["planted_count"], 37)
         by_name = {p["name"]: p["detail"] for p in res["planted"]}
         self.assertTrue(by_name["P18_wrong_side_cut_pad"].startswith("wrong_side_vol="))
         self.assertTrue(by_name["P19_wrong_side_auto_open"].startswith("wrong_side_vol="))
@@ -156,6 +156,10 @@ class TestRunTerrain(unittest.TestCase):
         self.assertTrue(by_name["P31_region_half_steep_auto_open"].startswith("max_reg_comp_z_err="))
         self.assertTrue(by_name["P32_catch_in_corner_auto_open"].startswith("max_catch_to_reg_border_err="))
         self.assertTrue(by_name["P33_catch_first_3_pts_auto_open"].startswith("max_reg_border_to_catch_err="))
+        self.assertTrue(by_name["P34_catch_extra_chord_cut_pad"].startswith("max_catch_to_reg_border_err="))
+        self.assertTrue(by_name["P35_catch_extra_chord_fill_pad"].startswith("max_catch_to_reg_border_err="))
+        self.assertTrue(by_name["P36_catch_extra_chord_auto_open"].startswith("max_catch_to_reg_border_err="))
+        self.assertTrue(by_name["P37_catch_open_marked_closed_auto_open"].startswith("max_catch_to_reg_border_err="))
 
     def test_basins_verdict_fail_closed_missing_and_malformed(self):
         drv = _clean_basins_drv()

@@ -1318,6 +1318,35 @@ def run_selfcheck():
             )
             p_idx += 1
 
+        # P34-P37: Review #3820 round-3 planted wrong results on hill_81:
+        #  - P34-P36: one extra two-point catch line crossing the region between two real catch points (all 3 scenarios)
+        #  - P37: auto_open open catch lines marked closed=True (adds closing chords across the region)
+        for scen in SLOPE_SCENARIOS:
+            sp_dict, sp, rp, cp, kp, dr = hill_honest[scen]
+            ox, oy = dr["used_origin_x"], dr["used_origin_y"]
+            orig_catches = read_catch_bin(kp)
+            longest_closed, longest_pts = max(orig_catches, key=lambda item: len(item[1]))
+            other_i = (len(longest_pts) // 2) if longest_closed else (len(longest_pts) - 1)
+            extra_chord = (False, [longest_pts[0], longest_pts[other_i]])
+            kp_chord = os.path.join(td, f"p{p_idx}_extra_chord_{scen}.bin")
+            write_catch_bin(kp_chord, list(orig_catches) + [extra_chord])
+            check_planted_slope(
+                f"P{p_idx}_catch_extra_chord_{scen}",
+                hill_tin, sp, rp, cp, kp_chord, dr, sp_dict["tolerance"], ox, oy, "wrong_toe_or_catch",
+            )
+            p_idx += 1
+
+        ao_spec, ao_sp, ao_rp, ao_cp, ao_kp, ao_dr = hill_honest["auto_open"]
+        ao_orig_catches = read_catch_bin(ao_kp)
+        kp_closed_ao = os.path.join(td, f"p{p_idx}_open_marked_closed_auto_open.bin")
+        write_catch_bin(kp_closed_ao, [(True, pts) for (_, pts) in ao_orig_catches])
+        check_planted_slope(
+            f"P{p_idx}_catch_open_marked_closed_auto_open",
+            hill_tin, ao_sp, ao_rp, ao_cp, kp_closed_ao, ao_dr, ao_spec["tolerance"],
+            ao_dr["used_origin_x"], ao_dr["used_origin_y"], "wrong_toe_or_catch",
+        )
+        p_idx += 1
+
     return {
         "selftest_ok": True,
         "basins_canary": {"verdict": vb, "closed_leaves": ref_b["ref_closed_leaf_count"], **bdiag},

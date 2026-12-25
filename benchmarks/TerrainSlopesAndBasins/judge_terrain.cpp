@@ -1722,6 +1722,20 @@ static int run_slope_judge(const std::string& tin_path,
                 }
             }
         }
+        // Direction A (segment interiors): sample 7 interior points per catch segment (including closing segments)
+        for (const auto& sg : catch_segs) {
+            if (border_bvh.nodes.empty()) break;
+            for (int q = 1; q < 8; ++q) {
+                double t = q / 8.0;
+                Vec3 m = sg.a;
+                m.x += t * (sg.b.x - sg.a.x);
+                m.y += t * (sg.b.y - sg.a.y);
+                m.z += t * (sg.b.z - sg.a.z);
+                double d = border_bvh.min_dist3d(m);
+                if (d > max_catch_to_reg_border_err) max_catch_to_reg_border_err = d;
+            }
+        }
+
         SegBvh2D catch_bvh;
         catch_bvh.build(catch_segs);
 
