@@ -184,18 +184,29 @@ namespace g3 {
 
 
 
-		// the unique knots inside the time interval of the curve (see SetTimeInterval), and its two ends. The interval can lie outside
-		// of [0,1], where a periodic curve repeats its knots
+		// the unique knots inside the time interval of the curve (see SetTimeInterval), and its two ends. Outside of [0,1] a periodic
+		// curve repeats its knots, and an open curve has nothing to sample. A knot that differs from the one before or from an end
+		// only by rounding is left out (0.6 and 3 * 0.2)
 		static List<double> GetParamIntervals(NURBSCurve2 curve)
 		{
 			double t0 = curve.GetMinTime(), t1 = curve.GetMaxTime();
 			List<double> knots = curve.GetParamIntervals();
-			double first = (curve.IsPeriodic) ? Math.Floor(t0) : 0, last = (curve.IsPeriodic) ? Math.Floor(t1) : 0;
+			double first = 0, last = 0;
+			if ( curve.IsPeriodic ) {
+				first = Math.Floor(t0);
+				last = Math.Floor(t1);
+				if ( first + 1 == first || last + 1 == last )
+					throw new ArgumentException("CurveSampler2: the time interval of the curve is too far from 0");
+			} else {
+				t0 = MathUtil.Clamp(t0, 0.0, 1.0);
+				t1 = MathUtil.Clamp(t1, 0.0, 1.0);
+			}
+			double tol = 4 * MathUtil.Epsilon * Math.Max(1, Math.Max(Math.Abs(t0), Math.Abs(t1)));
 			List<double> intervals = new List<double>() { t0 };
 			for ( double turn = first; turn <= last; ++turn ) {
 				foreach ( double knot in knots ) {
 					double t = turn + knot;
-					if ( t > intervals[intervals.Count-1] && t < t1 )
+					if ( t > intervals[intervals.Count-1] + tol && t < t1 - tol )
 						intervals.Add(t);
 				}
 			}

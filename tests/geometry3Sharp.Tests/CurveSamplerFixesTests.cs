@@ -81,15 +81,52 @@ namespace geometry3Sharp.Tests
             Assert.Equal(4 * (t1 - t0), new PolyLine2d(v).ArcLength, 12);
         }
 
-        /// <summary> An open curve stays at its end behind it, and has no knots there. </summary>
+        /// <summary> An open curve has nothing behind its ends: an interval beyond them gives the samples of the curve. </summary>
         [Fact]
-        public void Nurbs_OpenBehindItsEnd_HasNoKnotsThere()
+        public void Nurbs_OpenBehindItsEnds_IsTheCurve()
         {
-            var c = new NURBSCurve2(3, new[] { V(0, 0), V(1, 0), V(1, 1) }, new double[] { 1, 1, 1 }, 1, false, true);
-            c.SetTimeInterval(0, 3);
-            List<Vector2d> v = Points(CurveSampler2.AutoSample(c, 100, 0.1));
-            // (three spans with a point in the middle, 0 to 0.5 to 1 to 3)
-            Assert.Equal(new[] { V(0, 0), V(0.5, 0), V(1, 0), V(1, 0.5), V(1, 1), V(1, 1), V(1, 1) }, v);
+            NURBSCurve2 whole = Nurbs(Similarity.Identity), c = Nurbs(Similarity.Identity);
+            c.SetTimeInterval(-1, 2);
+            Assert.Equal(Points(CurveSampler2.AutoSample(whole, 0.3, 0.1)), Points(CurveSampler2.AutoSample(c, 0.3, 0.1)));
+            c.SetTimeInterval(0.25, 2);
+            whole.SetTimeInterval(0.25, 1);
+            Assert.Equal(Points(CurveSampler2.AutoSample(whole, 0.3, 0.1)), Points(CurveSampler2.AutoSample(c, 0.3, 0.1)));
+        }
+
+        /// <summary> An end of the interval that is a knot up to rounding, eg 0.6 and 3 * 0.2, gives no repeated point. </summary>
+        [Fact]
+        public void Nurbs_BetweenTwoKnots_HasNoRepeatedPoint()
+        {
+            var rnd = new Random(8);
+            for (int n = 4; n < 13; ++n) {
+                for (int degree = 1; degree < 4; ++degree) {
+                    foreach (bool periodic in new[] { false, true }) {
+                        Vector2d[] ctrl = Enumerable.Range(0, n).Select(i => V(9 * rnd.NextDouble(), 9 * rnd.NextDouble())).ToArray();
+                        var c = new NURBSCurve2(n, ctrl, ctrl.Select(p => 1.0).ToArray(), degree, periodic, periodic == false);
+                        int spans = periodic ? n : n - degree;
+                        for (int a = periodic ? -spans : 0; a < spans; ++a) {
+                            for (int b = a + 1; b <= (periodic ? 2 * spans : spans); b += 1 + rnd.Next(3)) {
+                                c.SetTimeInterval((double)a / spans, (double)b / spans);
+                                List<Vector2d> v = Points(CurveSampler2.AutoSample(c, 100, 0.1));
+                                Assert.True(v.Count == 2 * (b - a) + 1, $"{n} {degree} {periodic} {a} {b}: {v.Count} points");
+                                Assert.All(Enumerable.Range(1, v.Count - 1), i => Assert.True(v[i].Distance(v[i - 1]) > 1e-9));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary> So far from 0 that a turn is not to be told from the next one: refused, not endless. </summary>
+        [Theory]
+        [InlineData(9.1e15, 9.2e15)]
+        [InlineData(-1e300, 0)]
+        [InlineData(0, double.PositiveInfinity)]
+        public void Nurbs_PeriodicFarAway_IsRefused(double t0, double t1)
+        {
+            var c = new NURBSCurve2(4, new[] { V(0, 0), V(1, 0), V(1, 1), V(0, 1) }, new double[] { 1, 1, 1, 1 }, 1, true, false);
+            c.SetTimeInterval(t0, t1);
+            Assert.Throws<ArgumentException>(() => CurveSampler2.AutoSample(c, 100, 0.1));
         }
 
         [Fact]
@@ -307,7 +344,9 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < 300; ++k) {
                 double a = 7 * rnd.NextDouble();
                 Vector2d x = V(Math.Cos(a), Math.Sin(a)), y = x.Perp;
-                Vector2d[] corners = { V(0, 0), 10 * x, 10 * x + 5 * y, 5 * y };
+                // (also far from the origin on each side)
+                Vector2d far = (k % 5) switch { 0 => V(0, 0), 1 => V(-5e6, 0), 2 => V(5e6, 0), 3 => V(0, -5e6), _ => V(0, 5e6) };
+                Vector2d[] corners = { far, far + 10 * x, far + 10 * x + 5 * y, far + 5 * y };
                 var pts = new List<Vector2d>();
                 for (int e = 0; e < 4; ++e) {
                     pts.Add(corners[e]);
@@ -324,7 +363,7 @@ namespace geometry3Sharp.Tests
                     all += may ? 1 : 0;
                     moved += (p[i] != input[i]) ? 1 : 0;
                     Assert.Equal(may, p[i] != input[i]);
-                    Assert.True(input.DistanceSquared(p[i]) < 1e-28);
+                    Assert.True(Math.Sqrt(input.DistanceSquared(p[i])) < (k % 5 == 0 ? 1e-14 : 1e-8));
                 }
             }
             Assert.True(moved > 1000 && moved == all, moved + " " + all);
