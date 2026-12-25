@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Threading;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR11
+namespace geometry3Sharp.Tests.BugHuntCloudR11.Confirmed
 {
     // Promise: the name, "DiagonalLength", ie sqrt(dx^2 + dy^2 + dz^2), as in AxisAlignedBox2i / 2f / 3f / 2d / 3d.
     // The square root in AxisAlignedBox3i closes after the x term: sqrt(dx^2) + dy^2 + dz^2.
@@ -19,7 +21,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR11
             Assert.True(actual == 7, "DiagonalLength of the 2 x 3 x 6 box: expected 7, actual " + actual);
         }
     }
-
 
     // Promise: the names (and DistanceSquared returns double). The differences are multiplied as int, which wraps from 46341 on.
     public class BoxA_02_IntProductsWrap
@@ -62,7 +63,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR11
         }
     }
 
-
     // Promise: the name; AxisAlignedBox3d / 3f.Scale scale the box about its center, so factor 1 leaves it as it is.
     // The int versions build the box from Center and Extents, which are both cut by the integer division by 2.
     // All expected boxes below have integer corners, so no rounding is involved.
@@ -98,7 +98,6 @@ namespace geometry3Sharp.Tests.BugHuntCloudR11
             Assert.True(box == expected, "Scale(1,1,1) (2i): expected " + expected + ", actual " + box);
         }
     }
-
 
     // Promise: the name Empty, and the summary of AxisAlignedBox3f.Empty: "Inverted empty-box sentinel ... for initializing
     // Contain(...) accumulators". An empty box that is moved or made smaller has no points; Translate and MoveMin of the

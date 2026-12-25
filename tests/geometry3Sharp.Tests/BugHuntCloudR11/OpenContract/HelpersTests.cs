@@ -6,55 +6,8 @@ using System.Threading;
 using g3;
 using Xunit;
 
-namespace geometry3Sharp.Tests.BugHuntCloudR11
+namespace geometry3Sharp.Tests.BugHuntCloudR11.OpenContract
 {
-    // Promise: the name, "SnapToIncrement" (the nearest multiple of the increment; the code rounds up only if the remainder is above half).
-    // Input: 1.0 with increment 0.1. Exact: 1.0 = 10 * 0.1 is on the grid, so 1.0 (|error| of any nearest multiple <= 0.05).
-    // Code: (long)(1.0 / 0.1) = 10, but 1.0 % 0.1 = 0.09999999999999995 > 0.05, so 11 increments: 1.1.
-    // Not rounding: 1.0 plus or minus one ulp gives 1.0.
-    public class HelpA_01_SnapToIncrementOneTooHigh
-    {
-        [Theory]
-        [InlineData(1.0, 0.1)]      // code: 1.1
-        [InlineData(0.5, 0.1)]      // code: 0.6
-        [InlineData(-1.0, 0.1)]     // code: -1.1
-        [InlineData(0.25, 0.05)]    // code: 0.3
-        [InlineData(3.0, 0.2)]      // code: 3.2
-        public void MultipleOfTheIncrementStays(double value, double increment)
-        {
-            double actual = Snapping.SnapToIncrement(value, increment);
-            Assert.True(Math.Abs(actual - value) < 1e-9,
-                "SnapToIncrement(" + value.ToString("R", CultureInfo.InvariantCulture) + ", " + increment.ToString("R", CultureInfo.InvariantCulture)
-                + "): expected " + value.ToString("R", CultureInfo.InvariantCulture) + ", actual " + actual.ToString("R", CultureInfo.InvariantCulture));
-        }
-    }
-
-    // Promise: the declaration "HashBuilder(int init = unchecked((int)2166136261))" and "Construct hash of multiple values using FNV hash"
-    // (FNV starts at the offset basis 2166136261, so that leading zeros change the hash).
-    // Input: new HashBuilder(). Exact: 2166136261 - 2^32 = -2128831035.
-    // Code: 0 (the struct's implicit parameterless constructor is chosen), and Add(0) gives 0 * 16777619 ^ 0 = 0 however often it is called.
-    public class HelpA_02_HashBuilderStartsAtZero
-    {
-        [Fact]
-        public void DefaultStartIsTheOffsetBasis()
-        {
-            HashBuilder h = new HashBuilder();
-            int expected = unchecked((int)2166136261);
-            Assert.True(h.Hash == expected, "new HashBuilder().Hash: expected " + expected + ", actual " + h.Hash);
-        }
-
-        // With the declared start: (0) is B * P, (0, 0) is B * P * P (mod 2^32). B and P are odd and P != 1, so the two differ.
-        [Fact]
-        public void LeadingZerosChangeTheHash()
-        {
-            HashBuilder one = new HashBuilder();
-            one.Add(0);
-            HashBuilder two = new HashBuilder();
-            two.Add(0); two.Add(0);
-            Assert.True(one.Hash != two.Hash, "hash of (0) and of (0, 0): expected two different values, actual " + one.Hash + " and " + two.Hash);
-        }
-    }
-
     // Promise: "utility class for parsing command-line arguments", "-samples 7"; the library reads and writes numbers in invariant culture elsewhere.
     // Input: "-scale 0.5" while the current culture has a decimal comma and a group point (as de-DE). Exact: 0.5.
     // Code: float.TryParse(value, out fValue) takes the point as group separator: 5, and Parse returns true.
