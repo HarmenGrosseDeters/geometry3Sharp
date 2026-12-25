@@ -73,6 +73,8 @@ Cases where the library reports success and the result can be wrong:
   without a mark ([#4035](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4035)).
 - `TerrainSlopeDesign` with several toes: the end line of an open toe can cut off the slopes of the other toes, so the
   volume is too small ([#4045](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4045)).
+- `TerrainSlopeDesign`: a wall that a toe reaches only at its start can stay uncut. `TerrainLeftAtToe` names such places
+  only within `Tolerance` of the toe ([#3870](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3870)).
 - `QualityMesh2` with locked sides and `MaxArea` can return triangles of zero area ([#4061](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4061)).
 - `TerrainSlopeDesign` without `LocalFrame`, at map coordinates: catch lines can lie up to 5 mm off the slope surface
   ([#3908](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3908)).
@@ -86,6 +88,9 @@ Cases where the library reports success and the result can be wrong:
   `LostSurfaceShare` say so.
 - `ExactMeshBoolean` expects closed, outward-oriented solids. An inside-out input returns `Success` with a wrong solid. Use
   `SolidBooleanPipeline`, which refuses it.
+
+A check of the less used classes is still running and finds wrong results in some of them
+([#3930](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3930)).
 
 Other limits:
 

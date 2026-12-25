@@ -53,8 +53,10 @@ Steps for `2.0.0-beta.1`, in this order:
 2. Check the known limits of the [notes](release-notes-draft.md) against the reports closed and opened since their last
    check. A docs-only commit after the green run is fine; the tag then goes on the last commit that changed code.
 3. In a clean checkout of that commit:
-   `dotnet pack geometry3Sharp_netstandard.csproj -c Release -o out` and the same for
-   `addons/geometry3Sharp.Clipper2/geometry3Sharp.Clipper2.csproj`.
+   `dotnet pack geometry3Sharp_netstandard.csproj -c Release -o out -p:ContinuousIntegrationBuild=true` and the same
+   for `addons/geometry3Sharp.Clipper2/geometry3Sharp.Clipper2.csproj`. Without the switch the dlls and symbol files
+   hold the path of the build folder. Check: unzip every package file and search for the full path of the checkout
+   (`grep -rla "$PWD" <unzipped>`); nothing may match.
 4. Run both package smoke tests (`tests/PackageSmokeTest`, `tests/Clipper2PackageSmokeTest`; commands in `CLAUDE.md`,
    with `-p:G3PackageVersion=2.0.0-beta.1`).
 5. Owner: tag `v2.0.0-beta.1` on that commit, create the GitHub release as a pre-release with the text below the line of
