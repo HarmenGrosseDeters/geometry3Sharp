@@ -157,6 +157,21 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Compute(), Text(p));
             Assert.Equal(4, Assert.Single(p.Report.LeftOutParts).Triangles);
             Assert.Equal((0.0, false), (p.Report.LeftOutVolumeShare, p.Report.RepairVolumeNotConfirmed));
+            // a wall across a hollow space, from edge to edge: reported, no mark (what is on its sides the walls of the space say). One that ends in the space may be what is left of a solid
+            // (two rooms, the second the mirror image of the first, so that both have the same triangles in the wall between them)
+            DMesh3 room = Turned(Box(1, 1, 1, 2, 3, 3)), mirrored = Turned(room);
+            foreach (int v in mirrored.VertexIndices())
+                mirrored.SetVertex(v, new Vector3d(4 - mirrored.GetVertex(v).x, mirrored.GetVertex(v).y, mirrored.GetVertex(v).z));
+            DMesh3 walls = Join(Block(), room, mirrored);
+            p.Inputs[0] = walls;
+            Assert.True(p.Compute(), Text(p));
+            Assert.Equal((4, 0.0, false), (Assert.Single(p.Report.LeftOutParts).Triangles, p.Report.LeftOutVolumeShare, p.Report.RepairVolumeNotConfirmed));
+            p.Inputs[0] = Join(Block(), Turned(Box(0.5, 0.5, 0.5, 3.5, 3.5, 3.5)), BothSides(Only(Box(1, 1, 1, 3, 3, 1.9), n => n.z < -0.5 || n.x > 0.5)));
+            p.Inputs[1] = Box(9, 0, 0, 10, 1, 1);
+            Assert.True(p.Compute(), Text(p));
+            Assert.Single(p.Report.LeftOutParts);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            p.Inputs[1] = Box(1, 1, 2, 3, 3, 6);
             // the same sheet inside the block changes nothing in the solid
             p.Inputs[0] = Join(Block(), BothSides(Only(Box(1, 1, 1, 3, 3, 3), n => n.z > 0.5 || n.x > 0.5)));
             Assert.True(p.Compute(), Text(p));
@@ -177,6 +192,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(12, Assert.Single(p.Report.LeftOutParts).Triangles);
             Assert.InRange(p.Report.LeftOutVolumeShare, 2 * 48 * 0.001 / 128, 2 * 48.1 * 0.00174 / 128);
             Assert.False(p.Report.RepairVolumeNotConfirmed);
+            // an Intersection with a box at one end of an edge: of two layers along that edge, whose boxes meet, only the one that lies there counts
+            DMesh3 Edge(double x0, double x1) => BothSides(Only(Box(x0, 3, 3, x1, 4.001, 4.001), n => n.y > 0.5 || n.z > 0.5));
+            p = new SolidBooleanPipeline(Join(Block(), Edge(0, 2), Edge(2.0005, 4)), Box(-1, 3, 3, 1, 5, 5), Ops.Intersection);
+            Assert.True(p.Compute(), Text(p));
+            Assert.Equal(2, p.Report.LeftOutParts.Count);
+            Assert.InRange(p.Report.LeftOutVolumeShare, 0.0113, 0.0114);        // (2 sides of 2 x 2 x 1.001, 0.001 sqrt(2) away at the corner, of a result of 1)
         }
 
         [Fact]
