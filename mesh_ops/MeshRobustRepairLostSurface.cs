@@ -241,6 +241,7 @@ namespace gs
             AlphaWrapShareAbove170 = c.AlphaWrapShareAbove170;
             ClusterCount = c.ClusterCount;
             PassedThroughTriangles = c.PassedThroughTriangles;
+            LooseTrianglesLeftOut = c.LooseTrianglesLeftOut;
             clusterStageTerm = c.clusterStageTerm;
             UsedFullReading = c.UsedFullReading;            // (a wrap takes the triangles as they are)
             RepeatedTrianglesDropped = c.RepeatedTrianglesDropped;

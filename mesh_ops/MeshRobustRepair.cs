@@ -1064,6 +1064,7 @@ namespace gs
             reset_lost_area();
             ResultPath = ResultPaths.None;
             PassedThroughTriangles = 0;
+            LooseTrianglesLeftOut = 0;
             PassThroughFellBack = false;
             LostPartCheckSkipped = "not reached";
             PartGuardSkipped = "not reached";
@@ -1144,6 +1145,11 @@ namespace gs
         public bool PassThroughCleanParts = true;
         /// <summary> triangles of the clean parts the last Apply() passed through untouched (PassThroughCleanParts; 0 if none) </summary>
         public int PassedThroughTriangles { get; private set; }
+        /// <summary>
+        /// loose triangles of the input that the last Apply() left out of the result (#3824): everything beside the clean parts was triangles that enclose nothing. 0 if none, and also where the repair stage
+        /// removes loose triangles beside parts it repairs (their surface is then in LostSurfaceShare)
+        /// </summary>
+        public int LooseTrianglesLeftOut { get; private set; }
         /// <summary> (tests) the last Apply() split off clean parts, but the result of the others met one of them, so the input was repaired as a whole </summary>
         internal bool PassThroughFellBack { get; private set; }
         /// <summary> (tests) called with the result of the others before it is checked against the passed parts (the geometry of the solidify and the wrap grows by about a cell) </summary>
@@ -1739,6 +1745,7 @@ namespace gs
             if (passThroughOff == false)
                 PassThroughFellBack = false;
             PassedThroughTriangles = 0;
+            LooseTrianglesLeftOut = 0;
             wholePassedThrough = false;
             DMesh3 passed = null, rest = null;
             List<AxisAlignedBox3d> passedBoxes = null;
@@ -1761,11 +1768,14 @@ namespace gs
             return apply_checked_whole();
         }
 
+        // the running attempt repairs what is left beside parts that pass through; it ended because these are loose triangles that the repair stage removed
+        bool besidePassed, looseTrianglesDropped;
+
         // the parts that pass through are put back into the result of the others
         bool apply_passing_through(DMesh3 passed, DMesh3 rest, List<AxisAlignedBox3d> passedBoxes)
         {
             DMesh3 original = Mesh;
-            int passedTriangles = passed.TriangleCount;
+            int passedTriangles = passed.TriangleCount, restTriangles = rest.TriangleCount;
             bool ok;
             if (rest.TriangleCount == 0) {
                 // every part is clean: nothing to repair
@@ -1776,12 +1786,22 @@ namespace gs
             } else {
                 Mesh = rest;
                 bool done = false;
+                besidePassed = true;
                 try {
                     ok = apply_checked_whole();
                     done = true;
                 } finally {
+                    besidePassed = false;
                     if (done == false)
                         Mesh = original;        // (an exception: the instance keeps the mesh it was given)
+                }
+                if (looseTrianglesDropped) {
+                    // (#3824) the repair stage removed all of the others, as it does in an input repaired as a whole: the clean parts are the result
+                    looseTrianglesDropped = false;
+                    LooseTrianglesLeftOut = restTriangles;
+                    Mesh = new DMesh3();
+                    ResultReason = FallbackReason = "";
+                    ok = true;
                 }
                 if (ok && PassThroughTestHook != null)
                     PassThroughTestHook(Mesh);
@@ -1790,6 +1810,7 @@ namespace gs
                     Mesh = original;
                     reset_outputs_keeping_attempt();
                     passThroughOff = true;
+                    LooseTrianglesLeftOut = 0;
                     PassThroughFellBack = true;
                     try { return apply_checked_whole(); } finally { passThroughOff = false; }
                 }
@@ -1815,6 +1836,8 @@ namespace gs
                         Mesh = original;
                         reset_outputs_keeping_attempt();
                         passThroughOff = true;
+                        int leftOut = LooseTrianglesLeftOut;
+                        LooseTrianglesLeftOut = 0;
                         PassThroughFellBack = true;
                         bool wholeOk;
                         try { wholeOk = apply_checked_whole(); } finally { passThroughOff = false; }
@@ -1824,6 +1847,7 @@ namespace gs
                         }
                         Mesh = union;       // (the diagnostics are those of the failed repair as a whole)
                         PassedThroughTriangles = passedTriangles;
+                        LooseTrianglesLeftOut = leftOut;
                         ResultReason = unionReason == "degenerate triangles" ? ScaleDisparity : unionReason;
                         return false;
                     }
@@ -1846,7 +1870,7 @@ namespace gs
             bool ok = apply_checked_whole_once();
             DMesh3 input = coreInput;
             coreInput = null;
-            if (ok || NoClusterRepair || input == null || CancelF())
+            if (ok || looseTrianglesDropped || NoClusterRepair || input == null || CancelF())
                 return ok;
             // (#1930) refused or failed as a whole: the clusters one by one
             List<DMesh3> clusters = MeshRobustRepairClusters.Split(input);
@@ -2008,6 +2032,7 @@ namespace gs
             var c = (MeshRobustRepair)MemberwiseClone();
             c.Mesh = cluster;
             c.passThroughOff = false;
+            c.besidePassed = c.looseTrianglesDropped = false;
             c.MeasureResultVolumeIoU = false;       // (measured on the union by this instance)
             c.MeasureLostArea = false;
             c.MarkLostSurface = false;
@@ -2667,6 +2692,11 @@ namespace gs
                 }
                 end_phase("volume");
             } else if (result.TriangleCount == 0) {
+                // (#3824) the fallbacks would make a body of a loose triangle
+                if (besidePassed && MeshRobustRepairPassThrough.AreLooseTriangles(input)) {
+                    looseTrianglesDropped = true;
+                    return false;
+                }
                 solidifyFrom = reference;
             } else if (ExactResolve == false || input.TriangleCount == 0) {
                 // (an empty input: the check sends the fallbacks to it, and Apply() stops below, as before)

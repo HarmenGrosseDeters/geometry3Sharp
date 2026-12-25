@@ -365,6 +365,9 @@ namespace g3cli
                     };
                     o["exact_resolve_rounds_used"] = repair.ExactResolveRoundsUsed;
                     o["passed_through_triangles"] = repair.PassedThroughTriangles;
+                    o["loose_triangles_left_out"] = repair.LooseTrianglesLeftOut;
+                    if (repair.LooseTrianglesLeftOut > 0)
+                        warnings.Add(repair.LooseTrianglesLeftOut + " loose triangle(s) that enclose nothing are not in the result");
                     var phases = new JsonObject();
                     foreach (var kv in repair.PhaseMilliseconds.OrderBy(k => k.Key, StringComparer.Ordinal))
                         phases[kv.Key] = kv.Value;

@@ -178,6 +178,7 @@ namespace g3cli
                 repairActions["result_path"] = repair.ResultPath.ToString();
                 repairActions["actions"] = actions;
                 repairActions["passed_through_triangles"] = repair.PassedThroughTriangles;
+                repairActions["loose_triangles_left_out"] = repair.LooseTrianglesLeftOut;
                 repairActions["exact_resolve_used"] = repair.UsedExactResolve;
                 repairActions["exact_resolve_rounds_used"] = repair.ExactResolveRoundsUsed;
                 repairActions["exact_resolve_reason"] = string.IsNullOrEmpty(repair.ExactResolveReason) ? null : repair.ExactResolveReason;
