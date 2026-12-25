@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections.Generic;
 using System.Numerics;
@@ -127,6 +128,10 @@ namespace LigniteDesktop
         /// <summary> Synchronizes internal cutting anchor state when taking over <paramref name="unit"/>. </summary>
         public void Attach(AutoExcavatorUnit unit)
         {
+            _held.Clear();
+            _holdingInGround = false;
+            _rawSweeps.Clear();
+            _emptySweeps.Clear();
             if (unit == null) return;
             _cutAnchorSlew = unit.BoomSlew;
             _cutAnchorInitialized = true;
@@ -248,6 +253,7 @@ namespace LigniteDesktop
                     var zs = new List<double> { greq.FromZ, greq.ToZ };
                     var gt = store.GradeCorridor(pts, zs, greq.HalfWidthM, tanCut: 0.7, tanFill: 0.6, out _, out _, maxBatterM: 25.0);
                     foreach (int t in gt) touchedTiles?.Add(t);
+                    _emptySweeps.Clear();   // grading also fills: ground may stand where nothing was
                 } finally {
                     store.EarthworkTag = prevTag;
                 }
@@ -303,18 +309,21 @@ namespace LigniteDesktop
                 _cutterFailure = "";
 
             if (isDown) {
-                simRefusal = "blocked: machine down";
+                simRefusal = EgoReasons.MachineDown;
             } else if (!bridgeConnected) {
-                if (pose?.WheelOn == true) simRefusal = "blocked: belt disconnected";
+                if (pose?.WheelOn == true) simRefusal = EgoReasons.BeltDisconnected;
             } else {
-                // Coalescing cut pipeline: drain ALL pending WheelSweepSegments in strict FIFO sim-time order
-                // and union them into ONE cutter applied in ONE exact Boolean difference per worker tick.
-                // Backlog can never grow and zero swept cuts are ever dropped (even on boom lift or wheel-off).
+                // Coalescing cut pipeline: drain ALL pending WheelSweepSegments in strict FIFO sim-time order, join them
+                // and cut them in batches. The engine holds the machine while cuts are behind, so the queue stays short.
                 var drained = new List<WheelSweepSegment>();
                 egoEngine.DrainAllSweepSegments(unit.Id, drained);
                 if (drained.Count > 0) {
+                    // the wheel sends four pieces per simulated second; cut by cut that grew into a queue of thousands, so join them first
+                    _rawSweeps.AddRange(drained);   // a refused chord is cut again piece by piece, so the stop stays as fine as before
+                    if (drained.Count > 16) drained = ExcavatorWheelKinematics.CompressSweeps(drained);
                     // Split only on ReallyFunMode transitions so Realistic and Free-Play runs stay strictly separated in sim-time order
                     int runStart = 0;
+                    bool holding = false;
                     while (runStart < drained.Count) {
                         bool runFun = drained[runStart].ReallyFunMode;
                         int runEnd = runStart + 1;
@@ -328,11 +337,38 @@ namespace LigniteDesktop
                                 ? drained
                                 : drained.GetRange(subStart, subCount);
 
-                            ExecuteCoalescedSweepBatch(
-                                unit, store, net, touchedTiles, coalAssayFn,
-                                batch, runFun, capBankPerSec,
-                                ref totalRemoved, ref totalAttempted, ref totalRefused,
-                                ref refusedOverhang, ref overhangSign, ref overhangAnchor, ref cutAny);
+                            // cutting ground that is already dug removes nothing and still adds triangles, without end: keep such
+                            // pieces until together they take off enough to be seen
+                            // a sweep where the last cut already found nothing is not tried again
+                            _held.AddRange(batch.FindAll(s => !_emptySweeps.Contains(SweepKey(s))));
+                            var tried = _held.FindAll(s => s.ReallyFunMode == runFun);   // the other mode's pieces stay held
+                            double bite = EstimateBiteM3(store, unit.Spec, tried);
+                            if (bite < MinBiteM3) {
+                                // contact is judged on the newest pieces only: an old graze stays held after the wheel has left
+                                holding = EstimateBiteM3(store, unit.Spec, tried.GetRange(Math.Max(0, tried.Count - 4), Math.Min(4, tried.Count))) > 0.1;
+                                if (_held.Count > MaxHeldSweeps) _held.RemoveRange(0, _held.Count - MaxHeldSweeps);
+                                _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, batch[batch.Count - 1].Seq);
+                                subStart += subCount;
+                                continue;
+                            }
+                            _held.RemoveAll(s => s.ReallyFunMode == runFun);
+                            double removedBefore = totalRemoved;
+                            int refusedBefore = totalRefused;
+                            try {
+                                ExecuteCoalescedSweepBatch(
+                                    unit, store, net, touchedTiles, coalAssayFn,
+                                    tried, runFun, capBankPerSec,
+                                    ref totalRemoved, ref totalAttempted, ref totalRefused,
+                                    ref refusedOverhang, ref overhangSign, ref overhangAnchor, ref cutAny);
+                                if (totalRemoved - removedBefore < 1.0 && totalRefused == refusedBefore)
+                                    foreach (var s in tried) _emptySweeps.Add(SweepKey(s));
+                            } catch (Exception ex) {
+                                // one failed cut is dropped (nothing booked); it must not stop the simulation
+                                System.Diagnostics.Trace.WriteLine("LigniteDesktop ego cut failed: " + ex);
+                                totalRefused++;
+                                _cutError = EgoReasons.CutFailedPrefix + ": " + ex.Message;
+                                _cutErrorHoldSec = EgoMessageHold.HoldSeconds;
+                            }
 
                             long maxBatchSeq = batch[batch.Count - 1].Seq;
                             _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, maxBatchSeq);
@@ -342,12 +378,23 @@ namespace LigniteDesktop
                     }
 
                     if (refusedOverhang) {
-                        simRefusal = "blocked: face above reach / overhang (raise boom ↑ or reverse slew)";
+                        simRefusal = EgoReasons.Overhang;
                         _stickyWheelHint = simRefusal;
-                    } else if (cutAny) {
-                        _stickyWheelHint = "";
+                        _holdingInGround = false;
+                    } else if (cutAny || holding) {
+                        _holdingInGround = holding;
+                        _stickyWheelHint = "";   // held pieces are in the ground, not in the air
                     } else if (wheelOn) {
-                        _stickyWheelHint = "wheel in air — drive closer (W) or dip boom ↓";
+                        _holdingInGround = false;
+                        _stickyWheelHint = EgoReasons.WheelInAir;
+                    }
+
+                    // the raw pieces behind what is still held
+                    if (_held.Count == 0) _rawSweeps.Clear();
+                    else {
+                        double oldest = _held.Min(s => s.SimTimeStart);
+                        _rawSweeps.RemoveAll(s => s.SimTimeStart < oldest);
+                        if (_rawSweeps.Count > 4096) _rawSweeps.RemoveRange(0, _rawSweeps.Count - 4096);
                     }
 
                     // Restore live pose if the operator kept slewing/moving while the coalesced cut executed
@@ -357,18 +404,23 @@ namespace LigniteDesktop
                 }
             }
 
+            // one worker tick can run two sub-steps: the second must not wipe out what the first one reports
+            if (_cutErrorHoldSec > 0.0) {
+                _cutErrorHoldSec -= realDt;
+                simRefusal = _cutError;
+            }
             if (_cutterFailure.Length > 0)
                 simRefusal = _cutterFailure;
 
             bool wheelFeedBusy = !reallyFun && metered && net.WheelFeedBankM3(unit.Id) > 1e-9;
             bool beltFull = !reallyFun && (wheelFeedBlockedByHopper || (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id)));
             if (string.IsNullOrEmpty(simRefusal) && beltFull && (wheelOn || wheelFeedBusy))
-                simRefusal = "blocked: belt full";
+                simRefusal = EgoReasons.BeltFull;
             if (!reallyFun && string.IsNullOrEmpty(simRefusal) && wheelOn && !string.IsNullOrEmpty(_stickyWheelHint))
                 simRefusal = _stickyWheelHint;
 
-            unit.SetManualCuttingState(cutAny || (wheelFeedBusy && !beltFull) || (reallyFun && wheelOn), blockedDownstream: !reallyFun && (beltFull || !bridgeConnected));
-            bool silent = reallyFun && _cutterFailure.Length == 0;   // free play shows no refusals, only errors
+            unit.SetManualCuttingState(cutAny || (_holdingInGround && wheelOn && !isDown && bridgeConnected) || (wheelFeedBusy && !beltFull) || (reallyFun && wheelOn), blockedDownstream: !reallyFun && (beltFull || !bridgeConnected));
+            bool silent = reallyFun && _cutterFailure.Length == 0 && _cutErrorHoldSec <= 0.0;   // free play shows no refusals, only errors
             unit.LastManualRefusalReason = silent ? "" : (!string.IsNullOrEmpty(simRefusal) ? simRefusal : (pose?.LocalRefusalReason ?? ""));
 
             double beltFillPct = 0.0;
@@ -446,7 +498,7 @@ namespace LigniteDesktop
             if (isDown) {
                 unit.SetManualCuttingState(false, blockedDownstream: false);
                 if (MathF.Abs(throttle) > 1e-3f || MathF.Abs(steer) > 1e-3f || input.WheelOn)
-                    unit.LastManualRefusalReason = "blocked: machine down";
+                    unit.LastManualRefusalReason = EgoReasons.MachineDown;
                 return;
             }
 
@@ -465,10 +517,10 @@ namespace LigniteDesktop
 
                 if (candPos.X < MapBoundaryMarginM || candPos.Y < MapBoundaryMarginM
                     || candPos.X > store.WidthMetres - MapBoundaryMarginM || candPos.Y > store.HeightMetres - MapBoundaryMarginM) {
-                    unit.LastManualRefusalReason = "blocked: pit boundary";
+                    unit.LastManualRefusalReason = EgoReasons.PitBoundary;
                 } else if (!CanMoveManualStep(unit, store, candPos, heading, stepLen, out _)) {
                     unit.NoteManualRefusedTravel();
-                    unit.LastManualRefusalReason = "blocked: slope";
+                    unit.LastManualRefusalReason = EgoReasons.Slope;
                 } else {
                     unit.ApplyManualTravel(store, candPos, candYaw, dYaw, stepLen, heading);
                     _cutAnchorSlew = unit.BoomSlew;
@@ -477,7 +529,7 @@ namespace LigniteDesktop
                     _lastGroundSlopeDeg = Math.Max(unit.CurrentGradeDeg, MeasureLocalBaselineGradeDeg(store, unit.Pos, heading));
                     _lastCrossSlopeDeg = TerrainPlanner.CrossSlopeDegAt(store, unit.Pos, new Vector2(-heading.Y, heading.X), unit.Spec?.Width ?? 46.0);
                     moved = true;
-                    if (unit.LastManualRefusalReason == "blocked: slope" || unit.LastManualRefusalReason == "blocked: pit boundary")
+                    if (unit.LastManualRefusalReason == EgoReasons.Slope || unit.LastManualRefusalReason == EgoReasons.PitBoundary)
                         unit.LastManualRefusalReason = "";
                 }
             } else if (MathF.Abs(steer) > 1e-4f) {
@@ -491,13 +543,13 @@ namespace LigniteDesktop
                 double newCross = TerrainPlanner.CrossSlopeDegAt(store, unit.Pos, new Vector2(-candHeading.Y, candHeading.X), width);
                 if (newCross > crossLim && newCross > curCross + 1e-6) {
                     unit.NoteManualRefusedTravel();
-                    unit.LastManualRefusalReason = "blocked: slope";
+                    unit.LastManualRefusalReason = EgoReasons.Slope;
                 } else {
                     unit.ApplyManualInPlaceTurn(candYaw, dYaw);
                     _cutAnchorSlew = unit.BoomSlew;
                     _overhangBlockedSign = 0;
                     _lastCrossSlopeDeg = newCross;
-                    if (unit.LastManualRefusalReason == "blocked: slope")
+                    if (unit.LastManualRefusalReason == EgoReasons.Slope)
                         unit.LastManualRefusalReason = "";
                 }
             }
@@ -511,7 +563,7 @@ namespace LigniteDesktop
                 float nextPitch = Math.Clamp(unit.BoomPitch + dPitch, MinBoomPitchRad, MaxBoomPitchRad);
                 unit.ApplyManualBoomPitch(nextPitch, FloorZFromBoomPitch(unit.Spec, unit.Z, nextPitch));
                 _overhangBlockedSign = 0;
-                if (unit.LastManualRefusalReason == "blocked: would leave an overhang")
+                if (unit.LastManualRefusalReason == EgoReasons.WouldOverhang)
                     unit.LastManualRefusalReason = "";
             } else if (moved) {
                 // Keep cut floor aligned with the boom pitch at the new ground elevation after driving
@@ -551,9 +603,9 @@ namespace LigniteDesktop
                     float dSlew = slewIn * SlewRateRadPerS * rateScale * simDt;
                     unit.ApplyManualBoomSlew(Wrap(unit.BoomSlew + dSlew));
                 }
-                if (unit.LastManualRefusalReason == "digesting cut (capacity limit)"
-                    || unit.LastManualRefusalReason == "blocked: would leave an overhang"
-                    || (unit.LastManualRefusalReason == "blocked: belt full" && !wheelFeedBlockedByHopper))
+                if (unit.LastManualRefusalReason == EgoReasons.Digesting
+                    || unit.LastManualRefusalReason == EgoReasons.WouldOverhang
+                    || (unit.LastManualRefusalReason == EgoReasons.BeltFull && !wheelFeedBlockedByHopper))
                     unit.LastManualRefusalReason = "";
                 _cutAnchorSlew = unit.BoomSlew;
                 _lastSlewSign = 0;
@@ -573,7 +625,7 @@ namespace LigniteDesktop
             // Belt connection check (only when a conveyor network is present and has a loader bridge entry for this excavator)
             if (!bridgeConnected) {
                 unit.SetManualCuttingState(false, blockedDownstream: true);
-                unit.LastManualRefusalReason = "blocked: belt disconnected";
+                unit.LastManualRefusalReason = EgoReasons.BeltDisconnected;
                 return;
             }
 
@@ -583,7 +635,7 @@ namespace LigniteDesktop
                 unit.SetManualCuttingState(!hopperFull, blockedDownstream: hopperFull);
                 if (hopperFull && !wheelFeedBlockedByHopper)
                     unit.NoteManualBeltBlocked(simDt, effSeconds, capBankPerSec);
-                unit.LastManualRefusalReason = hopperFull ? "blocked: belt full" : "digesting cut (capacity limit)";
+                unit.LastManualRefusalReason = hopperFull ? EgoReasons.BeltFull : EgoReasons.Digesting;
                 return;
             }
 
@@ -591,10 +643,10 @@ namespace LigniteDesktop
             if (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id)) {
                 unit.SetManualCuttingState(false, blockedDownstream: true);
                 unit.NoteManualBeltBlocked(simDt, effSeconds, capBankPerSec);
-                unit.LastManualRefusalReason = "blocked: belt full";
+                unit.LastManualRefusalReason = EgoReasons.BeltFull;
                 return;
             }
-            if (unit.LastManualRefusalReason == "blocked: belt full" || unit.LastManualRefusalReason == "blocked: belt disconnected")
+            if (unit.LastManualRefusalReason == EgoReasons.BeltFull || unit.LastManualRefusalReason == EgoReasons.BeltDisconnected)
                 unit.LastManualRefusalReason = "";
 
             if (MathF.Abs(slewIn) <= 1e-4f) {
@@ -612,7 +664,7 @@ namespace LigniteDesktop
             // If this slew direction was already blocked by an overhang at _cutAnchorSlew, hold steady without
             // creeping forward and snapping back every tick (cleared when operator reverses slew, pitches boom, moves, or stops wheel).
             if (_overhangBlockedSign == slewSign) {
-                unit.LastManualRefusalReason = "blocked: would leave an overhang";
+                unit.LastManualRefusalReason = EgoReasons.WouldOverhang;
                 unit.SetManualCuttingState(false, blockedDownstream: false);
                 return;
             }
@@ -620,10 +672,10 @@ namespace LigniteDesktop
             // If still digesting the previous cut's nameplate volume budget, hold slew until budget recovers and report why in HUD
             if (!unit.HasDigBudget) {
                 unit.SetManualCuttingState(true, blockedDownstream: false);
-                unit.LastManualRefusalReason = "digesting cut (capacity limit)";
+                unit.LastManualRefusalReason = EgoReasons.Digesting;
                 return;
             }
-            if (unit.LastManualRefusalReason == "digesting cut (capacity limit)")
+            if (unit.LastManualRefusalReason == EgoReasons.Digesting)
                 unit.LastManualRefusalReason = "";
 
             float maxSlewAdvance = MathF.Abs(slewIn) * SlewRateRadPerS * rateScale * simDt;
@@ -648,7 +700,7 @@ namespace LigniteDesktop
                 if (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id)) {
                     unit.SetManualCuttingState(cutAny, blockedDownstream: true);
                     unit.NoteManualBeltBlocked(simDt, effSeconds, capBankPerSec);
-                    unit.LastManualRefusalReason = "blocked: belt full";
+                    unit.LastManualRefusalReason = EgoReasons.BeltFull;
                     return;
                 }
 
@@ -668,7 +720,7 @@ namespace LigniteDesktop
                 if (stripRefused) {
                     totalRefused++;
                     _overhangBlockedSign = slewSign;
-                    unit.LastManualRefusalReason = "blocked: would leave an overhang";
+                    unit.LastManualRefusalReason = EgoReasons.WouldOverhang;
                     // Stop the boom at the refusal boundary instead of slewing through an overhang
                     unit.ApplyManualBoomSlew(Wrap(_cutAnchorSlew));
                     unit.SetManualCuttingState(cutAny, blockedDownstream: false);
@@ -682,9 +734,9 @@ namespace LigniteDesktop
                 if (removed > 0.05) {
                     totalRemoved += removed;
                     cutAny = true;
-                    if (unit.LastManualRefusalReason == "blocked: would leave an overhang"
-                        || unit.LastManualRefusalReason == "blocked: belt full"
-                        || unit.LastManualRefusalReason == "blocked: belt disconnected") {
+                    if (unit.LastManualRefusalReason == EgoReasons.WouldOverhang
+                        || unit.LastManualRefusalReason == EgoReasons.BeltFull
+                        || unit.LastManualRefusalReason == EgoReasons.BeltDisconnected) {
                         unit.LastManualRefusalReason = "";
                     }
                 }
@@ -704,6 +756,63 @@ namespace LigniteDesktop
         /// If a multi-segment Realistic batch triggers an I3 overhang refusal, recursively splits in sim-time order
         /// so every valid non-overhanging segment is committed and only overhanging segment(s) are refused.
         /// </summary>
+        /// <summary> A cut is made once it takes off at least this much (estimated on the height grid). </summary>
+        public const double MinBiteM3 = 5.0;
+        const int MaxHeldSweeps = 48;
+        bool _holdingInGround;
+        readonly List<WheelSweepSegment> _held = new List<WheelSweepSegment>();
+
+        readonly HashSet<(int, int, int, int, int, int, int, int, int, int)> _emptySweeps = new HashSet<(int, int, int, int, int, int, int, int, int, int)>();
+
+        /// <summary> A sweep's two poses, to 1 m, 0.2 m of height, about half a degree of heading and a tenth of boom pitch. </summary>
+        static (int, int, int, int, int, int, int, int, int, int) SweepKey(WheelSweepSegment s)
+        {
+            static int M(float v) => (int)MathF.Round(v);
+            static int A(float v) => (int)MathF.Round(v * 100f);
+            var a = s.StartPose;
+            var b = s.EndPose;
+            return (M(a.Pos.X), M(a.Pos.Y), M((float)a.Z * 5f), A(a.Yaw + a.BoomSlew), A(a.BoomPitch * 5f),
+                M(b.Pos.X), M(b.Pos.Y), M((float)b.Z * 5f), A(b.Yaw + b.BoomSlew), A(b.BoomPitch * 5f));
+        }
+
+        /// <summary> Ground (m3) standing more than 0.2 m above the wheel along the sweeps, on 1 m cells of the height grid. </summary>
+        static double EstimateBiteM3(DgmTileStore store, ExcavatorSpec spec, List<WheelSweepSegment> sweeps)
+        {
+            var cells = new Dictionary<(int, int), double>();
+            foreach (var seg in sweeps) {
+                var a = seg.StartPose;
+                var b = seg.EndPose;
+                float dYaw = MathF.IEEERemainder(b.Yaw - a.Yaw, 2f * MathF.PI), dSlew = MathF.IEEERemainder(b.BoomSlew - a.BoomSlew, 2f * MathF.PI);
+                for (int k = 0; k <= 4; ++k) {
+                    float t = k / 4f;
+                    var tf = ExcavatorWheelKinematics.ComputeTransforms(spec, new ExcavatorPoseState(Vector2.Lerp(a.Pos, b.Pos, t), a.Z + (b.Z - a.Z) * t,
+                        a.Yaw + dYaw * t, a.GroundPitch, a.GroundRoll, a.BoomSlew + dSlew * t, a.BoomPitch + (b.BoomPitch - a.BoomPitch) * t, a.WheelSpin));
+                    double r = tf.WheelRadius, w = tf.WheelHalfWidth;
+                    const int chords = ExcavatorWheelKinematics.DefaultSemicircleSegments;
+                    for (int i = 0; i <= 3 * chords; ++i) {
+                        // on the cutter's own polygon: its chords run up to 0.2 m above the circle, and that ground stays
+                        int chord = Math.Min(chords - 1, i / 3);
+                        double f = i / 3.0 - chord, t0 = Math.PI + Math.PI * chord / chords, t1 = Math.PI + Math.PI * (chord + 1) / chords;
+                        double lx = r * ((1 - f) * Math.Cos(t0) + f * Math.Cos(t1)), lz = r * ((1 - f) * Math.Sin(t0) + f * Math.Sin(t1));
+                        for (int j = -1; j <= 1; ++j) {
+                            var p = tf.TransformWheelHubPoint(lx, 0.8 * w * j, lz);
+                            double depth = store.SampleHeight(p.x, p.y) - p.z;
+                            if (depth <= 0.2) continue;
+                            var key = ((int)Math.Floor(p.x), (int)Math.Floor(p.y));
+                            if (!cells.TryGetValue(key, out double d) || depth > d) cells[key] = depth;
+                        }
+                    }
+                }
+            }
+            double volume = 0.0;
+            foreach (double d in cells.Values) volume += d;
+            return volume;
+        }
+
+        List<WheelSweepSegment> _rawSweeps = new List<WheelSweepSegment>();
+        string _cutError = "";
+        double _cutErrorHoldSec;
+
         void ExecuteCoalescedSweepBatch(
             AutoExcavatorUnit unit,
             DgmTileStore store,
@@ -760,6 +869,17 @@ namespace LigniteDesktop
                         ref totalRemoved, ref totalAttempted, ref totalRefused,
                         ref refusedOverhang, ref overhangSign, ref overhangAnchor, ref cutAny);
                     return;
+                }
+                if (!isFunMode) {
+                    var pieces = _rawSweeps.FindAll(s => s.Seq <= batch[0].Seq && s.SimTimeStart >= batch[0].SimTimeStart);
+                    if (pieces.Count > 1) {
+                        ExecuteCoalescedSweepBatch(
+                            unit, store, net, touchedTiles, coalAssayFn,
+                            pieces, false, capBankPerSec,
+                            ref totalRemoved, ref totalAttempted, ref totalRefused,
+                            ref refusedOverhang, ref overhangSign, ref overhangAnchor, ref cutAny);
+                        return;
+                    }
                 }
                 totalRefused++;
                 refusedOverhang = true;
