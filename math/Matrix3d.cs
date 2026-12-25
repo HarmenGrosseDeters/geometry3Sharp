@@ -181,9 +181,10 @@ namespace g3
         }
 
         public void Multiply(ref Vector3d v, ref Vector3d vOut) {
-            vOut.x = Row0.x * v.x + Row0.y * v.y + Row0.z * v.z;
-            vOut.y = Row1.x * v.x + Row1.y * v.y + Row1.z * v.z;
-            vOut.z = Row2.x * v.x + Row2.y * v.y + Row2.z * v.z;
+            double x = v.x, y = v.y, z = v.z;      // v and vOut may be the same vector
+            vOut.x = Row0.x * x + Row0.y * y + Row0.z * z;
+            vOut.y = Row1.x * x + Row1.y * y + Row1.z * z;
+            vOut.z = Row2.x * x + Row2.y * y + Row2.z * z;
         }
 
 		public static Matrix3d operator *(Matrix3d mat1, Matrix3d mat2)
@@ -232,6 +233,9 @@ namespace g3
 		}
 
 
+        /// <summary>
+        /// Returns the inverse. Throws if the determinant is 0 up to rounding.
+        /// </summary>
 		public Matrix3d Inverse() {
             double a11 = Row0.x, a12 = Row0.y, a13 = Row0.z, a21 = Row1.x, a22 = Row1.y, a23 = Row1.z, a31 = Row2.x, a32 = Row2.y, a33 = Row2.z;
             double i00 = a33 * a22 - a32 * a23;
@@ -247,9 +251,13 @@ namespace g3
             double i22 = a22*a11 - a21*a12;
 
             double det = a11 * i00 + a21 * i01 + a31 * i02;
-            // relative to the Hadamard bound |det| <= |Row0|*|Row1|*|Row2|, so the test is
-            // independent of the matrix scale and catches determinants that are only round-off
-			if (Math.Abs(det) <= 8 * MathUtil.Epsilon * Row0.Length * Row1.Length * Row2.Length)
+            // compared with the same sum over the absolute terms: rounding moves det by at most 2.5 epsilon times that sum, and
+            // rounded entries by another 1.5. So the test refuses determinants that are only round-off, does not depend on the
+            // scale of any row or column, and keeps a matrix with a large shift, whose large entries appear in no term
+            double terms = Math.Abs(a11) * (Math.Abs(a33 * a22) + Math.Abs(a32 * a23))
+                + Math.Abs(a21) * (Math.Abs(a33 * a12) + Math.Abs(a32 * a13))
+                + Math.Abs(a31) * (Math.Abs(a23 * a12) + Math.Abs(a22 * a13));
+			if (Math.Abs(det) <= 6 * MathUtil.Epsilon * terms)
 				throw new Exception("Matrix3d.Inverse: matrix is not invertible");
 			det = 1.0 / det;
 			return new Matrix3d(i00 * det, i01 * det, i02 * det, i10 * det, i11 * det, i12 * det, i20 * det, i21 * det, i22 * det);

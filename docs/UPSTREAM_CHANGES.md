@@ -279,6 +279,8 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
+| `Matrix3d.Inverse`, `Matrix3f.Inverse` of a singular matrix | A determinant that is only rounding error gave entries of about `1e17` | Throws where the determinant is at most 6 rounding steps of its terms; a matrix with a large shift or a large column stays invertible |
+| `Matrix3d.Multiply(ref v, ref vOut)`, also `Matrix3f`, with one vector for both | Read values it had already overwritten: a quarter turn of (1, 2, 3) gave (-2, -2, 3) | The product, (-2, 1, 3) |
 | `TriangulatedPolygonGenerator` (#3816, #3780) | Cut the polygon into a rectangle with rounded tests; could throw, or return a wrong area without an error | Triangulates with `ConstrainedDelaunayMesh2`: other triangles, same orientation and UVs; inside the outer ring and in no hole, each ring by itself read by even-odd |
 | `TriangulatedPolygonGenerator`, new refusals and results | A hole in a hole or equal to the outer ring gave a wrong area or threw | Empty mesh where nothing is inside; a ring point lost because its ring comes within 2^-41 of the extent of itself throws |
 | `TriangulatedPolygonGenerator.ComputeResult` | `insertion` held the state of the cut | `insertion` holds the ring loops on the result, their edges and all triangles; loop vertices are the ring vertices |
