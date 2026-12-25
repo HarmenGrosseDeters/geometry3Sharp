@@ -1,0 +1,269 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// NestingVotes: how many of a few points per part lie inside another part, counted in one pass over that part's triangles. Judged against the exact
+    /// winding number of each part, and the parts to turn against a body of which every small part's place is known.
+    /// </summary>
+    public class NestingVotesTests
+    {
+        static DMesh3 Box(Vector3d c, double h)
+        {
+            var g = new TrivialBox3Generator { Box = new Box3d(c, new Vector3d(h, h, h)), NoSharedVertices = false };
+            g.Generate();
+            return g.MakeDMesh();
+        }
+
+        static DMesh3 Ball(double r, int n)
+        {
+            return new Sphere3Generator_NormalizedCube { Radius = r, EdgeVertices = n }.Generate().MakeDMesh();
+        }
+
+        // the parts of the mesh with their boxes, points and the parts whose boxes contain each
+        sealed class Parts
+        {
+            public readonly DMesh3 Mesh;
+            public readonly List<int[]> Closed;
+            public readonly List<AxisAlignedBox3d> Boxes;
+            public readonly List<int>[] Containers;
+            public readonly List<Vector3d>[] Points;
+
+            public Parts(DMesh3 mesh, Func<int, AxisAlignedBox3d, List<Vector3d>> points)
+            {
+                Mesh = mesh;
+                var find = new MeshConnectedComponents(mesh);
+                find.FindConnectedT();
+                Closed = find.Components.Select(c => c.Indices).ToList();
+                Boxes = Closed.Select(c => {
+                    var box = AxisAlignedBox3d.Empty;
+                    foreach (int t in c) box.Contain(mesh.GetTriBounds(t));
+                    return box;
+                }).ToList();
+                Containers = MeshPostRepairCleanup.enclosing_boxes(Boxes);
+                Points = Boxes.Select((b, i) => points(i, b)).ToArray();
+            }
+
+            public NestingVotes Votes() { return new NestingVotes(Mesh, Closed, Boxes, Containers, i => Points[i]); }
+
+            public List<int> All()
+            {
+                NestingVotes votes = Votes();
+                return Enumerable.Range(0, Closed.Count).SelectMany(i => Containers[i].Select(j => votes.Of(i, j))).ToList();
+            }
+
+            public List<int> Expected()
+            {
+                var trees = Closed.Select(c => new DMeshAABBTree3(new DSubmesh3(Mesh, c).SubMesh, true)).ToList();
+                return Enumerable.Range(0, Closed.Count).SelectMany(i => Containers[i].Select(j => Points[i].Count(p => Math.Abs(trees[j].WindingNumber(p)) > 0.5))).ToList();
+            }
+        }
+
+        // a ball with a hollow space and boxes at random places in its box: in the wall, in the hollow space, outside the ball
+        static DMesh3 Scene(int seed)
+        {
+            var r = new Random(seed);
+            DMesh3 m = Ball(10, 24);
+            DMesh3 hollow = Ball(6, 12);
+            hollow.ReverseOrientation(false);
+            MeshEditor.Append(m, hollow);
+            for (int k = 0; k < 40; ++k) {
+                DMesh3 b = Box(new Vector3d(18 * r.NextDouble() - 9, 18 * r.NextDouble() - 9, 18 * r.NextDouble() - 9), 0.05 + 0.4 * r.NextDouble());
+                if (r.Next(2) == 0)
+                    b.ReverseOrientation(false);
+                MeshEditor.Append(m, b);
+            }
+            return m;
+        }
+
+        static List<Vector3d> SomeIn(int seed, AxisAlignedBox3d b, int n = 9)
+        {
+            var r = new Random(seed);
+            return Enumerable.Range(0, n).Select(_ => b.Min + new Vector3d(r.NextDouble() * b.Width, r.NextDouble() * b.Height, r.NextDouble() * b.Depth)).ToList();
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Counts_AreThoseOfTheWindingNumber_InEveryFrame(string name)
+        {
+            for (int seed = 0; seed < 4; ++seed) {
+                var parts = new Parts(Invariance.Transformed(Scene(seed), Similarity.ByName(name)), (i, b) => SomeIn(i, b));
+                List<int> votes = parts.All();
+                Assert.DoesNotContain(NestingVotes.Unknown, votes);
+                Assert.Equal(parts.Expected(), votes);
+                Assert.Contains(0, votes);
+                Assert.Contains(9, votes);
+                Assert.Contains(votes, v => v > 0 && v < 9);       // (a box in the wall of the ball)
+            }
+        }
+
+        [Fact]
+        public void Counts_AreRight_WhereRaysMeetEdgesAndCorners()
+        {
+            // points at the heights of the corners of a grid of boxes: every ray in +x runs through edges, corners and along faces
+            DMesh3 m = Box(Vector3d.Zero, 10);
+            MeshEditor.Append(m, Box(new Vector3d(5, 0, 0), 2));
+            MeshEditor.Append(m, Box(Vector3d.Zero, 9));
+            MeshEditor.Append(m, Box(new Vector3d(-5, 0, 0), 2));
+            var parts = new Parts(m, (i, b) => new List<Vector3d> {
+                new Vector3d(-5, 2, 2), new Vector3d(-5, -2, 2), new Vector3d(-5, 0, 0), new Vector3d(-5, 2, 0), new Vector3d(-8, 2, -2), new Vector3d(-9.5, 9, 9), new Vector3d(-9.5, 0, 0) });
+            List<int> votes = parts.All();
+            Assert.DoesNotContain(NestingVotes.Unknown, votes);
+            Assert.Equal(parts.Expected(), votes);
+        }
+
+        [Fact]
+        public void Counts_AreRight_AtTheHeightsOfTheCorners()
+        {
+            // for every corner of a ball a point in it at the same height and one beside it: the triangles above it begin exactly at the height of the ray
+            DMesh3 m = Ball(10, 12);
+            List<Vector3d> corners = m.Vertices().Where((v, i) => i % 5 == 0 && Math.Abs(v.z) < 9).ToList();     // (with all of them the count gives up: too many points per triangle)
+            MeshEditor.Append(m, Box(Vector3d.Zero, 1));
+            var parts = new Parts(m, (i, b) => corners.SelectMany(v => new[] { new Vector3d(0.9 * v.x, 0.9 * v.y, v.z), new Vector3d(-11, v.y, v.z) }).ToList());
+            NestingVotes votes = parts.Votes();
+            int box = parts.Closed.FindIndex(c => c.Length == 12);
+            Assert.Equal(corners.Count, votes.Of(box, 1 - box));
+            Assert.Equal(parts.Expected(), parts.All());
+        }
+
+        [Fact]
+        public void APointOnTheTopCorner_IsUnknown()
+        {
+            // (each triangle there ends exactly at the height of the point)
+            foreach (Vector3d corner in new[] { new Vector3d(10, 10, 10), new Vector3d(-10, -10, -10), new Vector3d(10, -10, 10), new Vector3d(0, 0, 10) }) {
+                DMesh3 m = Box(Vector3d.Zero, 10);
+                MeshEditor.Append(m, Box(Vector3d.Zero, 1));
+                Assert.Equal(new[] { NestingVotes.Unknown }, new Parts(m, (i, b) => new List<Vector3d> { corner }).All());
+            }
+        }
+
+        [Fact]
+        public void APointOnTheOtherPart_IsUnknown_ForThatPartOnly()
+        {
+            DMesh3 m = Box(Vector3d.Zero, 10);
+            MeshEditor.Append(m, Box(new Vector3d(9, 0, 0), 1));       // (touches the wall at x = 10)
+            MeshEditor.Append(m, Box(new Vector3d(-5, 0, 0), 1));
+            var parts = new Parts(m, (i, b) => new List<Vector3d> { b.Center, new Vector3d(b.Max.x, b.Center.y, b.Center.z) });
+            int touching = parts.Boxes.FindIndex(b => b.Center.x == 9), free = parts.Boxes.FindIndex(b => b.Center.x == -5), body = parts.Boxes.FindIndex(b => b.Width == 20);
+            NestingVotes votes = parts.Votes();
+            Assert.Equal(NestingVotes.Unknown, votes.Of(touching, body));
+            Assert.Equal(2, votes.Of(free, body));
+        }
+
+        [Fact]
+        public void APartWhoseTrianglesDisagree_IsUnknown()
+        {
+            // without open edges, but no whole winding number: the answer would depend on the direction of the ray (real model 51323)
+            foreach (int turned in new[] { 0, 700, 1500, Ball(10, 16).MaxTriangleID - 1 }) {
+                DMesh3 m = Ball(10, 16);
+                m.ReverseTriOrientation(turned);
+                MeshEditor.Append(m, Box(Vector3d.Zero, 1));
+                Assert.Equal(new[] { NestingVotes.Unknown }, new Parts(m, (i, b) => SomeIn(i, b)).All());
+            }
+        }
+
+        [Fact]
+        public void NumbersThatAreNotFinite_AreUnknown()
+        {
+            foreach (double bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity }) {
+                DMesh3 m = Box(Vector3d.Zero, 10);
+                MeshEditor.Append(m, Box(Vector3d.Zero, 1));
+                Assert.Equal(new[] { NestingVotes.Unknown }, new Parts(m, (i, b) => new List<Vector3d> { b.Center, new Vector3d(bad, 0, 0) }).All());
+            }
+            DMesh3 far = Box(Vector3d.Zero, 10);
+            far.SetVertex(far.GetTriangle(0).a, new Vector3d(double.PositiveInfinity, 20, 20));
+            MeshEditor.Append(far, Box(Vector3d.Zero, 1));
+            Assert.Equal(new[] { NestingVotes.Unknown }, new Parts(far, (i, b) => new List<Vector3d> { b.Center }).All());
+        }
+
+        [Fact]
+        public void ManyPointsAndLongTriangles_AreUnknown_SoATreeIsAsked()
+        {
+            // 100 boxes with 9 points each at the height of every triangle of a box: a pass would test all of them with every triangle
+            DMesh3 m = Box(Vector3d.Zero, 10);
+            for (int k = 0; k < 100; ++k)
+                MeshEditor.Append(m, Box(new Vector3d(-9 + 0.18 * k, 0, 0), 0.05));
+            List<int> votes = new Parts(m, (i, b) => SomeIn(i, b)).All();
+            Assert.Equal(100, votes.Count);
+            Assert.All(votes, v => Assert.Equal(NestingVotes.Unknown, v));
+        }
+
+        [Fact]
+        public void SeveralBlocks_AndASerialRun_GiveTheSameCounts()
+        {
+            // more triangles than one block of the parallel loop
+            DMesh3 m = Ball(10, 80);
+            Assert.True(m.TriangleCount > 2 * 16384);
+            for (int k = 0; k < 9; ++k)
+                MeshEditor.Append(m, Box(new Vector3d(-8 + 2 * k, 1, 2), 0.3));
+            // (their rays leave the ball through each of its six sides, so through every block)
+            foreach (Vector3d side in new[] { Vector3d.AxisY, -Vector3d.AxisY, Vector3d.AxisZ, -Vector3d.AxisZ, Vector3d.AxisX })
+                MeshEditor.Append(m, Box(9 * side, 0.3));
+            MeshEditor.Append(m, Box(new Vector3d(8, 8, 8), 0.3));
+            // and beside it, where the rays enter the ball and leave it again: without one of the blocks some would count as inside
+            foreach (double y in new[] { -6, -3.5, 3.5, 6 })
+                foreach (double z in new[] { -6, -3.5, 3.5, 6 })
+                    MeshEditor.Append(m, Box(new Vector3d(-9.5, y, z), 0.3));
+            var parts = new Parts(m, (i, b) => SomeIn(i, b));
+            List<int> votes = parts.All();
+            Assert.Equal(Enumerable.Repeat(9, 14).Concat(Enumerable.Repeat(0, 17)), votes);
+            for (int run = 0; run < 3; ++run)
+                Assert.Equal(votes, parts.All());
+            gParallel.SerialOnThisThread = true;
+            try {
+                Assert.Equal(votes, parts.All());
+            } finally {
+                gParallel.SerialOnThisThread = false;
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void SmallPartsBesideALargeBody_NeedNoTree_AndTheSamePartsAreTurned(string name)
+        {
+            // boxes in the corners of the ball's box, outside the ball, every second inside out: those are turned, and no tree of the ball is built to find that out
+            DMesh3 m = Ball(10, 40);
+            int first = m.MaxTriangleID;
+            for (int k = 0; k < 8; ++k) {
+                DMesh3 b = Box(new Vector3d((k & 1) == 0 ? 9 : -9, (k & 2) == 0 ? 9 : -9, (k & 4) == 0 ? 9 : -9), 0.5);
+                if (k % 2 == 1)
+                    b.ReverseOrientation(false);
+                MeshEditor.Append(m, b);
+            }
+            m = Invariance.Transformed(m, Similarity.ByName(name));
+            foreach (bool parity in new[] { false, true }) {
+                MeshPostRepairCleanup.ContainerTreesBuilt = 0;
+                List<int[]> turn = parity ? MeshPostRepairCleanup.FindInvertedComponents(m) : MeshPostRepairCleanup.OrientationFlips(m, null);
+                Assert.Equal(4, turn.Count);
+                Assert.All(turn, c => Assert.Equal(1, (c.Min() - first) / 12 % 2));
+                Assert.Equal(0, MeshPostRepairCleanup.ContainerTreesBuilt);
+            }
+        }
+
+        [Theory]       // (frames without a rotation: in the others the box can leave the ball's box, so that nothing is asked)
+        [InlineData("identity")]
+        [InlineData("utm")]
+        [InlineData("scale 2^-10")]
+        [InlineData("scale 2^10")]
+        [InlineData("scale 1e-3")]
+        [InlineData("scale 1e3")]
+        public void AFlatPart_IsAskedOfTheWindingNumber(string name)
+        {
+            // a closed box without thickness has no inside for a point: its samples lie on its own surface, and where that lies on the wall of the body the rounding of the
+            // winding number decides, as before. So the body's tree is built for it, but not for the same box with a thickness
+            foreach (double thickness in new[] { 0, 0.5 }) {
+                DMesh3 m = Ball(10, 16);
+                MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(new Vector3d(8.5, 8.5, 8.5), new Vector3d(1, 1, thickness)), NoSharedVertices = false }.Generate().MakeDMesh());
+                m = Invariance.Transformed(m, Similarity.ByName(name));
+                MeshPostRepairCleanup.ContainerTreesBuilt = 0;
+                Assert.Empty(MeshPostRepairCleanup.OrientationFlips(m, null));
+                Assert.Equal(thickness == 0 ? 1 : 0, MeshPostRepairCleanup.ContainerTreesBuilt);
+            }
+        }
+    }
+}
