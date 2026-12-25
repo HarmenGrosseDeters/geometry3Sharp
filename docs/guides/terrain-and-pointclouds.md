@@ -12,6 +12,9 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
 - **Guarantees & limits:**
   - `HeightGrid.BuildMesh` builds the full 2-triangles-per-cell grid TIN.
   - `TerrainGridTin` produces a drastically lighter TIN with a **certified exact vertical error**: the exact maximum distance between the TIN and the grid surface is at most `Epsilon` (reported in `SurfaceError`, including output world-coordinate rounding).
+  - For raw scattered `(x, y, z)` points without grid snapping, `gs.TerrainScatteredTIN` builds an exact 2D Delaunay TIN with a guaranteed vertical height error (`MaxError`) against one representative height per unique `(x, y)` position ([design note](../design/TERRAIN_SCATTERED_TIN.md), [example](../examples/TerrainScatteredTINExample.cs), #2973).
+    - **Exact `(x, y)` duplicates:** when duplicates have different heights, no height field can fit all of them; check `RawMaxErrorMet`, `RawAchievedError`, and `Message`.
+    - **Unfiltered noisy scans:** set `MaxVertices` (no cap by default) or filter ground returns first; `MaxError` below noise inserts up to ~2n triangles and worsens true-surface error.
   - Breaklines (`TerrainBreakline`) are preserved as edge chains using either grid heights or surveyed input `z` heights (`TerrainBreaklineHeights`, `BreaklineError`); no-data cells are omitted.
 - **Height at (x, y) on a TIN:** build a `g3.TriangleQuadtree2d` from its triangles and call `TryGetHeight`; `QueryHeights` returns every surface above the point ([semantics](analysis-and-queries.md#2d-loose-quadtrees-loosequadtree2d--adapters)).
 - **CLI:** `g3cli dgm`, `g3cli dgm_tin` ([g3cli README](../../tools/g3cli/README.md)).
@@ -52,7 +55,7 @@ if (design.Status != TerrainSlopeDesign.Statuses.Success
 
 ### Key Options & UTM Local Frame
 
-- **Slope directions & specs:** Cut, fill, or mixed `Directions.Auto`. Specify slopes via `SlopeSpec.Ratio(n)` (`1:n`), `Percent`, `Degrees`, or `Rise` (open toes use `Left`/`Right` sides with lateral limits; closed toes use `Inside`/`Outside`).
+- **Slope directions & specs:** Cut, fill, or mixed `Directions.Auto`. Specify slopes via `SlopeSpec.Ratio(n)` (`1:n`), `Percent`, `Degrees`, or `Rise` (open toes use `Left`/`Right` sides with lateral limits; closed toes use `Inside`/`Outside`). A U-shaped open toe with the slope inside needs level ends (within `Tolerance` where one limit would pass the other end and the other runs into the toe): the two limits are then the segment between them.
 - **Bench levels & ramps:** `TargetHeights` extracts level lines (`TargetHeightLines`); `Ramps` cuts access ramps into cut slopes (`SlopeRamp`, cut-only in phase R1).
 - **Composite modes:** `CompositeKinds.Full` (default) outputs the entire modified terrain; `CompositeKinds.Replacement` outputs only the replaced patch along with `ReplacedTerrainTriangles` and `CompositeTerrainVertices`.
 - **UTM coordinates & `LocalFrame`:** Because output vertices round to world coordinates, `UsedMinFeatureSize` scales with coordinate magnitude (~1.5 cm at UTM with default `SlopeMargin`, micrometers near origin). Enable `LocalFrame = true` to compute in a local origin near the toes (`UsedOrigin`); all outputs are returned in that local frame (add `UsedOrigin` to XY to map back to world coordinates, noting half-ULP rounding is outside exact checks). While `Compute()` runs with `LocalFrame = true`, `Terrain` is translated in place and restored bit-for-bit on return (do not share that `Terrain` across concurrent threads).
@@ -73,7 +76,7 @@ if (design.Status != TerrainSlopeDesign.Statuses.Success
 | `NotImplemented` | `UnsupportedByMethod` | Varying slope along one segment, non-cut ramp, or unsupported ramp turn |
 | `SlopeViolation`, `CatchLineAccuracyNotReached` | `NotCertified` | Could not certify within `Tolerance` or `RequiredCatchLineAccuracy`; widen `Tolerance` or enable `LocalFrame` at UTM |
 | `Cancelled` | `Cancelled` | `CancelF` returned `true`; no result |
-| `CompositeFailed`, `Failed` | `Internal` | Internal failure (`CompositeFailed` still keeps `SlopeSurface` and `CatchLines`) |
+| `CompositeFailed`, `Failed` | `Internal` | Internal failure (`CompositeFailed` still keeps `SlopeSurface` and `CatchLines`), also a surface or a terrain with the slope in it that has a bowtie vertex away from the toes (`LocalFrame` can avoid it at large coordinates) |
 
 ---
 

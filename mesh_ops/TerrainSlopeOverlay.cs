@@ -264,6 +264,9 @@ namespace gs
             var ap = new Vector3d[3]; var bp = new Vector3d[3];
             var vInB = new bool[3]; var wInA = new bool[3];
             var cr = new bool[3, 3];
+            // with a Band the signs above are those of the lowered terrain. What is joined to the toe is decided on the
+            // terrain as it is, as without a band (#3870): the signs, faces and seeds for that
+            Joined joined = Band != 0 ? new Joined() : null;
             foreach (int ta in A.TriangleIndices()) {
                 if (cancel != null && cancel()) throw new OperationCanceledException();
                 Index3i t = A.GetTriangle(ta);
@@ -301,6 +304,7 @@ namespace gs
                     var f = new Face() { TA = ta, TB = tb };
                     int fi = Faces.Count;
                     Faces.Add(f); uf.Add(fi);
+                    if (joined != null) joined.Add(fi);
                     FaceOf[fkey(ta, tb)] = fi;
                     // the parts of the edges of ta inside tb
                     for (int i = 0; i < 3; ++i) {
@@ -349,6 +353,26 @@ namespace gs
                         foreach (long k in new[] { oe.P, oe.Q })
                             if (vkind(k) == 2 && Sign.ContainsKey(k) == false)
                                 Sign[k] = sign_x(vfirst(k), vsecond(k));
+                    if (joined != null) {
+                        for (int i = 0; i < 3; ++i)
+                            if (vInB[i] && joined.Sign.ContainsKey(vkeyA(av[i])) == false)
+                                joined.Sign[vkeyA(av[i])] = SignAV(ap[i], B.GetVertex(bv[0]), B.GetVertex(bv[1]), B.GetVertex(bv[2]), dir);
+                        for (int j = 0; j < 3; ++j)
+                            if (wInA[j] && joined.Sign.ContainsKey(vkeyB(bv[j])) == false)
+                                joined.Sign[vkeyB(bv[j])] = SignBV(B.GetVertex(bv[j]), ap[0], ap[1], ap[2], dir);
+                        foreach (OEdge oe in f.Edges) {
+                            foreach (long k in new[] { oe.P, oe.Q })
+                                if (vkind(k) == 2 && joined.Sign.ContainsKey(k) == false) {
+                                    Index2i va = A.GetEdgeV(vfirst(k)), vb = B.GetEdgeV(vsecond(k));
+                                    joined.Sign[k] = SignX(A.GetVertex(va.a), A.GetVertex(va.b), B.GetVertex(vb.a), B.GetVertex(vb.b), dir);
+                                }
+                            if (joined.Sign[oe.P] > 0 && joined.Sign[oe.Q] > 0) continue;
+                            int kind;
+                            if (ekind(oe.Key) == 0 && aBoundaryKind.TryGetValue(eedge(oe.Key), out kind) && kind == KindToe) joined.Seeds.Add(fi);
+                            Index2i other;
+                            if (EdgeFaces.TryGetValue(oe.Key, out other)) joined.Union(other.a, fi);
+                        }
+                    }
                     // catch points: the edges where the sign changes (0 or 2 on a convex face, D linear)
                     int changes = 0;
                     foreach (OEdge oe in f.Edges) {
@@ -383,6 +407,13 @@ namespace gs
                 if (Faces[i].Seed) seeded.Add(find(i));
             for (int i = 0; i < Faces.Count; ++i)
                 Faces[i].Region = Faces[i].Negative && seeded.Contains(Faces[i].Component = find(i));
+            // (what is negative on the lowered terrain is negative on the terrain as it is, so this only adds faces)
+            if (joined != null) {
+                var reached = new HashSet<int>();
+                foreach (int i in joined.Seeds) reached.Add(joined.Find(i));
+                for (int i = 0; i < Faces.Count; ++i)
+                    if (Faces[i].Negative && reached.Contains(joined.Find(i))) Faces[i].Region = true;
+            }
 
             // does the region reach the terrain's boundary or the height limit?
             foreach (var kv in EdgeFaces) {
@@ -467,6 +498,25 @@ namespace gs
                 }
             }
             return false;
+        }
+
+        // faces joined through edges with a negative end on the terrain as it is, when the signs are those of a lowered one
+        sealed class Joined
+        {
+            public readonly Dictionary<long, sbyte> Sign = new Dictionary<long, sbyte>(EdgeKeyComparer.Instance);
+            public readonly List<int> Seeds = new List<int>();
+            readonly List<int> parent = new List<int>();
+            public void Add(int i) { parent.Add(i); }
+            public int Find(int i)
+            {
+                while (parent[i] != i) i = parent[i] = parent[parent[i]];
+                return i;
+            }
+            public void Union(int a, int b)
+            {
+                a = Find(a); b = Find(b);
+                if (a != b) parent[Math.Max(a, b)] = Math.Min(a, b);
+            }
         }
 
         // does an edge line of the counter-clockwise triangle T (vertices of B) have all of U on its closed outer side?

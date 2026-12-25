@@ -8,6 +8,9 @@ namespace g3
 		public double Radius;
 		public bool IsReversed;		// use cw orientation instead of ccw
 
+		// Angle of the point SampleT(0): 0 until a transform turns the circle. In a sequence the next curve starts at this point.
+		double start_angle = 0;
+
         public Circle2d(double radius) {
             IsReversed = false;
             Center = Vector2d.Zero;
@@ -42,7 +45,7 @@ namespace g3
 
         public IParametricCurve2d Clone() {
             return new Circle2d(this.Center, this.Radius) 
-                { IsReversed = this.IsReversed };
+                { IsReversed = this.IsReversed, start_angle = this.start_angle };
         }
 
         public bool IsTransformable { get { return true; } }
@@ -53,6 +56,11 @@ namespace g3
             Vector2d ay = xform.TransformP(Center + Vector2d.AxisY) - xform.TransformP(Center);
             if (ax.Perp.Dot(ay) > 0)        // Perp = (y,-x), so this is -det
                 IsReversed = !IsReversed;
+
+            // the start point moves along (from a point at distance 1 or more, so that it has digits left far from the origin)
+            double r = Math.Max(1, Math.Abs(Radius));
+            Vector2d start = xform.TransformP(Center + new Vector2d(r * Math.Cos(start_angle), r * Math.Sin(start_angle))) - xform.TransformP(Center);
+            start_angle = Math.Atan2(start.y, start.x);
 
             Center = xform.TransformP(Center);
             Radius = xform.TransformScalar(Radius);
@@ -80,16 +88,16 @@ namespace g3
 			get { return 1.0f; }
 		}
 
-		// t in range[0,1] spans circle [0,2pi]
+		// t in range[0,1] goes round the circle once, from angle 0 (or where a transform moved that point)
 		public Vector2d SampleT(double t) {
-			double theta = (IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI;
+			double theta = start_angle + ((IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI);
 			double c = Math.Cos(theta), s = Math.Sin(theta);
 			return new Vector2d(Center.x + Radius*c, Center.y + Radius*s);
 		}
 
         public Vector2d TangentT(double t)
         {
-			double theta = (IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI;
+			double theta = start_angle + ((IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI);
             Vector2d tangent = new Vector2d(-Math.Sin(theta), Math.Cos(theta));
             if (IsReversed)
                 tangent = -tangent;
@@ -108,7 +116,7 @@ namespace g3
 
 		public Vector2d SampleArcLength(double a) {
 			double t = a / ArcLength;
-			double theta = (IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI;
+			double theta = start_angle + ((IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI);
 			double c = Math.Cos(theta), s = Math.Sin(theta);
 			return new Vector2d(Center.x + Radius*c, Center.y + Radius*s);
 		}

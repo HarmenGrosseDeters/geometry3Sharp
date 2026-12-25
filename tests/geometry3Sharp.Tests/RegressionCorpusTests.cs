@@ -192,7 +192,7 @@ namespace geometry3Sharp.Tests
         // - "T-junction" and "sliver cap" differ between the origin and UTM: Invariance.Transformed rounds the
         //   coordinates, so at UTM the split vertex is no longer exactly on the edge. ExactMeshBoolean then sees a real
         //   gap (not closed), and the cap of MeshAutoRepair is no longer below the degenerate-area threshold.
-        // - MeshAutoRepair leaves the zero-area triangles of "sliver cap" and "T-junction" at the origin (degenerate
+        // - MeshAutoRepair leaves the zero-area triangles of "sliver cap" at the origin (degenerate
         //   triangles), and the overlaps of the soups (self-intersections): it does not promise more.
         // - ExactMeshBoolean keeps open input open (not closed); see DefectInputTests for "random edits 6".
         // - Remesher and Reducer run on the defect input as it is, so most outcomes are the input's own defects; the
@@ -204,7 +204,7 @@ namespace geometry3Sharp.Tests
                 ["single triangle"] = "failed",
                 ["zero-area ears"] = "clean 4.012",
                 ["sliver cap"] = "degenerate triangles",
-                ["T-junction"] = "degenerate triangles",
+                ["T-junction"] = "clean 4.012",
                 ["triangle soup"] = "clean 4.012",
                 ["interior bowtie"] = "self-intersections",
                 ["touching boxes"] = "self-intersections",
