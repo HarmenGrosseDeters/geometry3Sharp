@@ -197,10 +197,24 @@ namespace g3 {
 
 
         /// <summary>
-        /// update the box to contain set of input points. More efficient tha ncalling Contain() many times
-        /// code ported from GTEngine GteContOrientedBox3.h 
+        /// Update the box to contain a set of points, and all it contained before. More efficient than calling Contain() many times.
         /// </summary>
         public void Contain(IEnumerable<Vector3d> points)
+        {
+            contain(points, true);
+        }
+
+        /// <summary>
+        /// Keep the axes, and make the box as small as the points allow: what it contained before does not count.
+        /// Without points the box stays as it is.
+        /// </summary>
+        public void FitExtents(IEnumerable<Vector3d> points)
+        {
+            contain(points, false);
+        }
+
+        // code ported from GTEngine GteContOrientedBox3.h
+        void contain(IEnumerable<Vector3d> points, bool keepOld)
         {
             // Let C be the box center and let U0, U1, and U2 be the box axes.
             // Each input point is of the form X = C + y0*U0 + y1*U1 + y2*U2.
@@ -215,6 +229,10 @@ namespace g3 {
             Vector3d diff = points_itr.Current - Center;
             Vector3d pmin = new Vector3d( diff.Dot(AxisX) * fx, diff.Dot(AxisY) * fy, diff.Dot(AxisZ) * fz);
             Vector3d pmax = pmin;
+            for (int j = 0; j < 3 && keepOld; ++j) {
+                pmin[j] = Math.Min(pmin[j], -Extent[j]);
+                pmax[j] = Math.Max(pmax[j], Extent[j]);
+            }
             while (points_itr.MoveNext()) {
                 diff = points_itr.Current - Center;
 
@@ -231,6 +249,8 @@ namespace g3 {
                 else if (dotz > pmax[2]) pmax[2] = dotz;
             }
             for (int j = 0; j < 3; ++j) {
+                if (keepOld && double.IsInfinity(Extent[j]))
+                    continue;       // (holds every point already)
                 Center += (((double)0.5) * (pmin[j] + pmax[j])) * Axis(j);
                 Extent[j] = ((double)0.5) * (pmax[j] - pmin[j]);
             }
@@ -264,14 +284,75 @@ namespace g3 {
 			Center += v;
 		}
 
+        /// <summary>
+        /// Scale the box about the origin, along the coordinate axes. Where that keeps the edges perpendicular (a uniform factor,
+        /// or a box along the coordinate axes), the result is the scaled box. Else the scaled box is a skew one, and the result
+        /// is a box around it. Negative factors mirror, a factor of 0 flattens; the axes stay unit vectors and keep their handedness.
+        /// </summary>
         public void Scale(Vector3d s)
         {
             Center *= s;
-            Extent *= s;
-            AxisX *= s; AxisX.Normalize();
-            AxisY *= s; AxisY.Normalize();
-            AxisZ *= s; AxisZ.Normalize();
+            if (s.x == s.y && s.y == s.z) {
+                Extent = (s.x == 0) ? Vector3d.Zero : Extent * Math.Abs(s.x);      // (infinite times 0 is no number)
+                return;
+            }
+
+            // the edges of the scaled box lie along scaled[i]; the new axes start at the longest edge
+            Vector3d[] axes = new Vector3d[] { AxisX, AxisY, AxisZ };
+            Vector3d f = s / s.MaxAbs;      // (no underflow of the squares)
+            Vector3d[] scaled = new Vector3d[] { AxisX * f, AxisY * f, AxisZ * f };
+            int first = 0;
+            for (int i = 1; i < 3; ++i) {
+                double edge = edge_length(Extent[i], scaled[i].Length), longest = edge_length(Extent[first], scaled[first].Length);
+                if (edge > longest || (edge == longest && scaled[i].Length > scaled[first].Length))
+                    first = i;
+            }
+            if (scaled[first].Length == 0) {        // (nothing is left of the axes: the box is a point)
+                this = new Box3d(Center);
+                return;
+            }
+            Vector3d u = scaled[first] / scaled[first].Length;
+
+            // second axis: the scaled one that is further from the line of the first; if both lie on it (up to rounding, two
+            // factors are 0), an old axis does as well
+            int i1 = (first + 1) % 3, i2 = (first + 2) % 3;
+            Vector3d r1 = scaled[i1] - scaled[i1].Dot(u) * u, r2 = scaled[i2] - scaled[i2].Dot(u) * u;
+            if (Math.Max(r1.Length, r2.Length) <= 1e-12 * scaled[first].Length) {
+                r1 = axes[i1] - axes[i1].Dot(u) * u;
+                r2 = axes[i2] - axes[i2].Dot(u) * u;
+            }
+            int second = (r1.Length >= r2.Length) ? i1 : i2, third = 3 - first - second;
+            Vector3d v = (second == i1) ? r1 : r2;
+            if (v.Length == 0)      // (axes of length 0)
+                v = (Math.Abs(u.x) < 0.9) ? u.Cross(Vector3d.AxisX) : u.Cross(Vector3d.AxisY);
+            v /= v.Length;
+            v -= v.Dot(u) * u;      // once more: r is short, and its rounding error not, where the scaled axes are nearly parallel
+            v /= v.Length;
+
+            // as close to the old directions as a mirror allows, and the third axis so that the handedness stays
+            if (u.Dot(axes[first]) < 0)
+                u = -u;
+            if (v.Dot(axes[second]) < 0)
+                v = -v;
+            Vector3d w = u.Cross(v);
+            if (axes[first].Cross(axes[second]).Dot(axes[third]) < 0)
+                w = -w;
+
+            Vector3d[] result = new Vector3d[3];
+            result[first] = u; result[second] = v; result[third] = w;
+            Vector3d extent = Vector3d.Zero;
+            for (int i = 0; i < 3; ++i) {
+                for (int j = 0; j < 3; ++j) {
+                    double along = (axes[j] * s).Dot(result[i]);
+                    if (along != 0)             // (an infinite extent times 0 is no number)
+                        extent[i] += Math.Abs(Extent[j] * along);
+                }
+            }
+            AxisX = result[0]; AxisY = result[1]; AxisZ = result[2];
+            Extent = extent;
         }
+
+        static double edge_length(double extent, double scale) { return scale == 0 ? 0 : Math.Abs(extent) * scale; }
 
         public void ScaleExtents(Vector3d s)
         {
@@ -680,13 +761,16 @@ namespace g3 {
 			Center += v;
 		}
 
+        /// <summary>
+        /// Scale the box about the origin, along the coordinate axes. Where that keeps the edges perpendicular (a uniform factor,
+        /// or a box along the coordinate axes), the result is the scaled box. Else the scaled box is a skew one, and the result
+        /// is a box around it. Negative factors mirror, a factor of 0 flattens; the axes stay unit vectors and keep their handedness.
+        /// </summary>
         public void Scale(Vector3f s)
         {
-            Center *= s;
-            Extent *= s;
-            AxisX *= s; AxisX.Normalize();
-            AxisY *= s; AxisY.Normalize();
-            AxisZ *= s; AxisZ.Normalize();
+            Box3d box = this;
+            box.Scale((Vector3d)s);
+            this = (Box3f)box;
         }
 
         public void ScaleExtents(Vector3f s)

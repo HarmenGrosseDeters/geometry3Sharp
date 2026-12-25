@@ -251,7 +251,8 @@ namespace g3
 		public IIndexMap TriToMaterialMap;
 
         /// <summary>
-        /// Separate UV layer (just one for now), only written by OBJ. Assumes the UV mesh has the same triangles as Mesh.
+        /// Separate UV layer (just one for now), only written by OBJ. TriangleUVs has one entry per triangle id of Mesh (up to
+        /// MaxTriangleID), or one per triangle in the order of Mesh.TriangleIndices(); another count is a WriterError.
         /// </summary>
 		public DenseUVMesh UVs;
 

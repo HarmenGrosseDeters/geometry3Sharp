@@ -34,7 +34,11 @@ namespace gs
         VertexLimitReached,
         Cancelled,
         /// <summary> Unexpected internal triangulation or error-bound failure. </summary>
-        TriangulationFailed
+        TriangulationFailed,
+        /// <summary> Breaklines meet at one place with heights that differ by more than MaxError; all such places are in <see cref="TerrainScatteredTIN.ContradictingPlaces"/>, Result is null. </summary>
+        ContradictingLines,
+        /// <summary> The outline and the holes leave no part of the area of the points; Result is null. </summary>
+        EmptyDomain
     }
 
     /// <summary>
@@ -64,11 +68,14 @@ namespace gs
     /// <para>Deterministic and exact under power-of-two scalings of (x, y, z, MaxError). Output is a height field (all triangles
     /// counter-clockwise from above, no XY overlap) covering the exact convex hull of the finite input points.</para>
     /// </remarks>
-    public class TerrainScatteredTIN
+    public partial class TerrainScatteredTIN
     {
         public IReadOnlyList<Vector3d> Points;
 
-        /// <summary> Maximum allowed vertical distance |z_TIN(x, y) - z_rep| from every unique input point (0 = exact height interpolation of all unique points; coplanar/collinear points with zero error are omitted). On noisy unfiltered scans, set <see cref="MaxVertices"/> or filter ground returns first. </summary>
+        /// <summary> Maximum allowed vertical distance |z_TIN(x, y) - z_rep| from every unique input point (0 = exact height interpolation of all unique points; coplanar/collinear points with zero error are omitted). On noisy unfiltered scans, set <see cref="MaxVertices"/> or filter ground returns first.
+        /// It bounds the height at the points, not along the border: an edge on the convex hull can run straight past points that lie less than their
+        /// rounding behind it (the outer row of a grid that is not parallel to the axes) and be many times MaxError off them, although
+        /// <see cref="MaxErrorMet"/> is true (#4108). </summary>
         public double MaxError = 0.1;
 
         /// <summary> Optional cap on total output vertices (stops early with <see cref="TerrainScatteredTINStatus.VertexLimitReached"/> if error remains above MaxError; strict convex-hull corners are always kept to preserve coverage). No cap by default. </summary>
@@ -132,8 +139,45 @@ namespace gs
                 && DuplicateMode != DuplicateHeightMode.Min && DuplicateMode != DuplicateHeightMode.Max)
                 return Fail(TerrainScatteredTINStatus.InvalidInput, "Unknown DuplicateMode: " + DuplicateMode);
 
-            Func<bool> cancel = CancelF ?? (() => false);
+            if (!CheckConstraintInput(out string constraintProblem))
+                return Fail(TerrainScatteredTINStatus.InvalidInput, constraintProblem);
 
+            Func<bool> cancel = CancelF ?? (() => false);
+            bool constrained = HasConstraints;
+            if (!LoadPoints(cancel, constrained, out Cloud cloud)) return false;
+            if (constrained) return ComputeConstrained(cloud, cancel);
+
+            if (!ScanHull(cloud, cancel, out int[] hull)) return false;
+            if (!Renumber(cloud, hull, cancel)) return false;
+            var run = new Refinement(cloud, cancel, MaxError, MaxVertices);
+            if (!run.Seed(hull) || !run.AssignPoints(null, null) || !run.EvaluateAll() || !run.Refine())
+                return Fail(run.FailStatus, run.FailMessage);
+            var bound = new Bound();
+            if (!run.FinalBound(ref bound, null))
+                return Fail(run.FailStatus, run.FailMessage);
+            return Finish(run, bound, null);
+        }
+
+        /// <summary> the unique input points (sorted by x, y, or in Hilbert order after <see cref="Renumber"/>) with their duplicates' heights </summary>
+        sealed class Cloud
+        {
+            public double[] X, Y, Z, HalfSpread, ZMin, ZMax;
+            public int Count;
+            /// <summary> per point its rank in the sorted order (the tie-break), null while the points are still in that order </summary>
+            public int[] Rank;
+            /// <summary> the input points in sorted order, and per rank the first of its group (kept only with breaklines or rings) </summary>
+            public RawPoint[] Raw;
+            public int[] GroupStart;
+
+            int RankOf(int u) => Rank != null ? Rank[u] : u;
+            public int GroupSize(int u) { int r = RankOf(u); return GroupStart[r + 1] - GroupStart[r]; }
+            /// <summary> the lowest input index at this position </summary>
+            public int FirstInput(int u) => Raw[GroupStart[RankOf(u)]].InputIndex;
+        }
+
+        bool LoadPoints(Func<bool> cancel, bool keepGroups, out Cloud cloud)
+        {
+            cloud = null;
             // 1. Filter finite points within ExactPredicates / DelaunayMesh2 coordinate range.
             int rawCount = Points.Count;
             var filtered = new RawPoint[rawCount];
@@ -169,6 +213,7 @@ namespace gs
             double[] uZMin = null;
             double[] uZMax = null;
             double[] groupZ = null;
+            int[] groupStart = keepGroups ? new int[fc + 1] : null;
             int un = 0;
             int dups = 0;
             double maxSpread = 0;
@@ -227,6 +272,7 @@ namespace gs
                 ux[un] = gx;
                 uy[un] = gy;
                 uz[un] = zRep;
+                if (groupStart != null) groupStart[un] = gStart;
                 un++;
                 gStart = gEnd;
             }
@@ -236,8 +282,18 @@ namespace gs
             if (un < 3)
                 return Fail(TerrainScatteredTINStatus.TooFewPoints, "fewer than 3 unique (x, y) points");
 
-            // 3. Exact 2D convex hull (strict corners, CCW) via Andrew's monotone chain with ExactPredicates.Orient2d.
-            int[] hull = ComputeConvexHullStrict(ux, uy, un, cancel, out bool hullCancelled);
+            if (groupStart != null) groupStart[un] = fc;
+            cloud = new Cloud {
+                X = ux, Y = uy, Z = uz, HalfSpread = uHalfSpread, ZMin = uZMin, ZMax = uZMax, Count = un,
+                Raw = keepGroups ? filtered : null, GroupStart = groupStart
+            };
+            return true;
+        }
+
+        // Exact 2D convex hull (strict corners, CCW) of the unique points via Andrew's monotone chain with ExactPredicates.Orient2d.
+        bool ScanHull(Cloud cloud, Func<bool> cancel, out int[] hull)
+        {
+            hull = ComputeConvexHullStrict(cloud.X, cloud.Y, cloud.Count, cancel, out bool hullCancelled);
             if (hullCancelled)
                 return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
             if (hull.Length < 3)
@@ -245,306 +301,55 @@ namespace gs
             HullVertexCount = hull.Length;
             if (cancel())
                 return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
+            return true;
+        }
 
-            // 3b. Renumber unique points along a 16-bit-per-axis Hilbert curve derived from their bounding box
-            // (2^k scale-invariant) for 2D memory locality during greedy refinement. Break ties by uOrigRank
-            // to preserve the pre-Hilbert lexicographic tie-breaking order.
-            int[] uOrigRank = RenumberHilbert(ref ux, ref uy, ref uz, ref uHalfSpread, ref uZMin, ref uZMax, un, hull, cancel, out bool hilbertCancelled);
-            if (hilbertCancelled)
-                return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
+        // Renumber unique points along a 16-bit-per-axis Hilbert curve derived from their bounding box
+        // (2^k scale-invariant) for 2D memory locality during greedy refinement. Break ties by rank
+        // to preserve the pre-Hilbert lexicographic tie-breaking order.
+        bool Renumber(Cloud cloud, int[] hull, Func<bool> cancel)
+        {
+            cloud.Rank = RenumberHilbert(ref cloud.X, ref cloud.Y, ref cloud.Z, ref cloud.HalfSpread, ref cloud.ZMin, ref cloud.ZMax, cloud.Count, hull, cancel, out bool cancelled);
+            return !cancelled || Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
+        }
 
-            // 4. Seed DelaunayKernel2 with the strict convex hull corners.
-            int hn = hull.Length;
-            var isSeed = new bool[un];
-            var hullPts = new Vector2d[hn];
-            var hullIdx = new int[hn];
-            for (int i = 0; i < hn; ++i) {
-                int u = hull[i];
-                isSeed[u] = true;
-                hullPts[i] = new Vector2d(ux[u], uy[u]);
-                hullIdx[i] = u;
-            }
-
-            var kernel = new DelaunayKernel2(hullPts, hullIdx);
-            try {
-                if (!kernel.Build(CancellationToken.None))
-                    return Fail(TerrainScatteredTINStatus.CollinearPoints, "convex hull has zero area");
-            } catch (Exception ex) {
-                return Fail(TerrainScatteredTINStatus.TriangulationFailed, ex.Message);
-            }
-            if (cancel())
-                return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
-            kernel.BeginConstraints();
-            var dirty = new List<int>(64);
-            kernel.Dirty = dirty;
-
-            // Map kernel vertex id -> unique point index.
-            // Kernel hull vertices are 0..hn-1; Infinite is hn; inserted vertices start at hn+1.
-            var kToU = new int[Math.Max(64, hn + 256)];
-            for (int i = 0; i < kToU.Length; ++i) kToU[i] = -1;
-            for (int i = 0; i < hn; ++i) kToU[i] = hull[i];
-
-            // 5. Per-triangle unassigned point lists, best candidate tracking, and indexed binary max-heap.
-            var state = new RefineState(kernel, ux, uy, uz, uOrigRank, kToU, MaxError);
-            state.EnsureTriCapacity(kernel.TriangleSlots);
-
-            // Assign all non-hull unique points (ordered along the Hilbert curve for high 2D walk locality).
-            int lastTri = -1;
-            for (int t = 0; t < kernel.TriangleSlots; ++t) {
-                if (!kernel.IsGhost(t)) { lastTri = t; break; }
-            }
-            if (lastTri < 0)
-                return Fail(TerrainScatteredTINStatus.TriangulationFailed, "no real triangle in initial hull");
-
-            int[] kV = kernel.V;
-            Vector2d[] kPts = kernel.Pts;
-            int workCounter = 0;
-
-            for (int u = 0; u < un; ++u) {
-                if ((++workCounter & 4095) == 0 && cancel())
-                    return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
-                if (isSeed[u]) continue;
-                double px = ux[u], py = uy[u];
-                int tri = lastTri;
-                if (kernel.IsGhost(tri) || !ContainsClosed(kPts, kV, tri, px, py)) {
-                    tri = kernel.LocatePointFrom(px, py, lastTri, out int existing);
-                    if (existing >= 0) continue; // should not happen after dedup
-                    if (kernel.IsGhost(tri)) {
-                        tri = FindContainingRealTriangle(kernel, px, py, cancel, out bool scanCancelled);
-                        if (scanCancelled) return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
-                        if (tri < 0)
-                            return Fail(TerrainScatteredTINStatus.TriangulationFailed, "point outside convex hull");
-                    }
-                }
-                lastTri = tri;
-                state.AddPointToTriangle(tri, u);
-            }
-
-            // Compute initial triangle errors and push violating triangles to indexed max-heap.
-            var heap = new IndexedMaxHeap(kernel.TriangleSlots, uOrigRank);
-            try {
-                for (int t = 0; t < kernel.TriangleSlots; ++t) {
-                    if ((++workCounter & 4095) == 0 && cancel())
-                        return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
-                    if (kernel.IsGhost(t)) continue;
-                    if (!state.EvaluateTriangle(t, heap, cancel, ref workCounter, out bool evalCancelled) && evalCancelled)
-                        return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
-                }
-            } catch (InvalidOperationException ex) {
-                return Fail(TerrainScatteredTINStatus.TriangulationFailed, ex.Message);
-            }
-
-            // 6. Greedy insertion loop.
-            int totalVertices = hn;
-            int inserted = 0;
-            bool hitLimit = false;
-            var collected = new List<int>(256);
-            var uniqueDirty = new List<int>(32);
-            var starFan = new StarFanLocator();
-
-            try {
-                while (heap.Count > 0) {
-                    if (cancel())
-                        return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
-                    heap.Peek(out int t, out int cand);
-                    if (totalVertices >= MaxVertices) {
-                        hitLimit = true;
-                        break;
-                    }
-                    heap.Pop(state.Slots);
-
-                    // Determine if cand lies on an edge of t (exact Orient2d).
-                    double px = ux[cand], py = uy[cand];
-                    int onEdge = FindOnEdge(kernel, t, px, py);
-
-                    // Insert cand with exact Lawson legalization and capture all rewritten triangle slots.
-                    dirty.Clear();
-                    int kv = kernel.InsertPointLocated(px, py, t, onEdge);
-                    state.EnsureVertexCapacity(kv + 1);
-                    state.KToU[kv] = cand;
-                    state.EnsureTriCapacity(kernel.TriangleSlots);
-                    totalVertices++;
-                    inserted++;
-
-                    // Deduplicate dirty slots, remove them from heap, and collect unassigned points.
-                    int stamp = state.NextStamp();
-                    uniqueDirty.Clear();
-                    collected.Clear();
-                    RefineState.TriSlot[] slots = state.Slots;
-                    for (int i = 0; i < dirty.Count; ++i) {
-                        int dt = dirty[i];
-                        if (slots[dt].DirtyStamp == stamp) continue;
-                        slots[dt].DirtyStamp = stamp;
-                        if (slots[dt].HeapPos >= 0)
-                            heap.Remove(slots, dt);
-                        if (kernel.IsGhost(dt)) {
-                            int p = slots[dt].Head;
-                            while (p >= 0) {
-                                int nx = state.Next[p];
-                                if (p != cand) collected.Add(p);
-                                state.Next[p] = -1;
-                                p = nx;
-                            }
-                            slots[dt].Head = -1;
-                            slots[dt].BestPt = -1;
-                            slots[dt].BestErr = 0;
-                            slots[dt].BestExceeds = false;
-                            continue;
-                        }
-                        int head = slots[dt].Head;
-                        while (head >= 0) {
-                            int nx = state.Next[head];
-                            if (head != cand) collected.Add(head);
-                            state.Next[head] = -1;
-                            head = nx;
-                        }
-                        slots[dt].Head = -1;
-                        slots[dt].BestPt = -1;
-                        slots[dt].BestErr = 0;
-                        slots[dt].BestExceeds = false;
-                        uniqueDirty.Add(dt);
-                    }
-
-                    int nd = uniqueDirty.Count;
-                    if (collected.Count == 0) continue;
-
-                    // Cache triangle geometry once for fast containment + error evaluation across collected points.
-                    state.PrepareDirtyCache(uniqueDirty);
-                    kV = kernel.V;
-                    kPts = kernel.Pts;
-
-                    bool useStar = nd > 64;
-                    if (useStar) {
-                        useStar = starFan.Build(kernel, kv);
-                    }
-                    int walkHint = nd > 0 ? uniqueDirty[0] : -1;
-
-                    for (int i = 0; i < collected.Count; ++i) {
-                        if ((++workCounter & 8191) == 0 && cancel())
-                            return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
-                        int p = collected[i];
-                        double qx = ux[p], qy = uy[p];
-                        if (useStar) {
-                            int triHit = starFan.Locate(kernel, qx, qy);
-                            if (triHit >= 0 && !kernel.IsGhost(triHit)) {
-                                if (state.Slots[triHit].DirtyStamp == stamp) {
-                                    state.AddPointAndEvaluateCached(state.CacheSlotOfTri[triHit], p);
-                                } else {
-                                    state.AddPointAndEvaluate(triHit, p, heap);
-                                }
-                                continue;
-                            }
-                        }
-                        int target = useStar ? -1 : state.AssignToDirty(nd, qx, qy);
-                        if (target < 0) {
-                            int triHit = kernel.LocatePointFrom(qx, qy, walkHint, out int existing);
-                            if (existing >= 0) continue;
-                            if (kernel.IsGhost(triHit)) {
-                                triHit = FindContainingRealTriangle(kernel, qx, qy, cancel, out bool scanCancelled);
-                                if (scanCancelled) return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
-                                if (triHit < 0)
-                                    return Fail(TerrainScatteredTINStatus.TriangulationFailed, "lost point during redistribution");
-                            }
-                            walkHint = triHit;
-                            if (state.Slots[triHit].DirtyStamp == stamp) {
-                                state.AddPointAndEvaluateCached(state.CacheSlotOfTri[triHit], p);
-                            } else {
-                                state.AddPointAndEvaluate(triHit, p, heap);
-                            }
-                            continue;
-                        }
-                        state.AddPointAndEvaluateCached(target, p);
-                    }
-
-                    // Push updated dirty triangles whose worst point exceeds MaxError.
-                    slots = state.Slots;
-                    for (int i = 0; i < nd; ++i) {
-                        int dt = uniqueDirty[i];
-                        if (slots[dt].BestPt >= 0 && slots[dt].BestExceeds)
-                            heap.Push(slots, dt, slots[dt].BestErr, slots[dt].BestPt);
-                    }
-                }
-            } catch (Exception ex) {
-                return Fail(TerrainScatteredTINStatus.TriangulationFailed, ex.Message);
-            }
-
-            // 7. Compute final sound upper-bound error across all live real triangles and verify bound.
-            double maxUpperErr = 0;
-            double maxMargin = 0;
-            double maxRawUpperErr = 0;
-            bool boundViolated = false;
-            bool anyDupOverMax = false;
-
-            // Inserted vertices (hull + interior) interpolate their representative height exactly; include their duplicate spread.
-            for (int kv = 0; kv < kernel.VertexCount; ++kv) {
-                if (kv == kernel.Infinite) continue;
-                int u = state.KToU[kv];
-                if (u < 0 || uHalfSpread[u] == 0) continue;
-                if (uHalfSpread[u] > maxRawUpperErr) maxRawUpperErr = uHalfSpread[u];
-                // (only here the surface passes through the representative height; elsewhere it can lie between the duplicates)
-                if (!anyDupOverMax && (ExactDiffExceeds(uZMax[u], uz[u], MaxError) || ExactDiffExceeds(uz[u], uZMin[u], MaxError)))
-                    anyDupOverMax = true;
-            }
-            try {
-                for (int t = 0; t < kernel.TriangleSlots; ++t) {
-                    if ((++workCounter & 4095) == 0 && cancel())
-                        return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
-                    if (kernel.IsGhost(t)) continue;
-                    int p = state.Slots[t].Head;
-                    while (p >= 0) {
-                        if ((++workCounter & 16383) == 0 && cancel())
-                            return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
-                        state.EvalError(t, p, out double errD, out double margin);
-                        double ub = errD + margin;
-                        if (!IsFinite(errD) || !IsFinite(margin) || !IsFinite(ub))
-                            return Fail(TerrainScatteredTINStatus.TriangulationFailed, "non-finite error bound in final check");
-                        if (!hitLimit && errD - margin > MaxError)
-                            boundViolated = true;
-                        if (ub > maxUpperErr) maxUpperErr = ub;
-                        if (margin > maxMargin) maxMargin = margin;
-                        double hs = uHalfSpread[p];
-                        double rawUb = hs > 0 ? ub + hs : ub;
-                        if (hs > 0 && rawUb >= SubnormalSafeFloor) rawUb += 2.0 * UnitRoundoff * rawUb;
-                        if (rawUb > maxRawUpperErr) maxRawUpperErr = rawUb;
-                        // Only points with exact (x, y) duplicates of different heights need the raw bound check;
-                        // unique points are already certified by the exact check behind MaxErrorMet.
-                        if (!hitLimit && hs > 0 && !anyDupOverMax && rawUb > MaxError) {
-                            if (state.ExactExceedsAtZ(t, p, uZMin[p]) || state.ExactExceedsAtZ(t, p, uZMax[p]))
-                                anyDupOverMax = true;
-                        }
-                        p = state.Next[p];
-                    }
-                }
-            } catch (Exception ex) {
-                return Fail(TerrainScatteredTINStatus.TriangulationFailed, ex.Message);
-            }
-
+        // Builds the mesh, sets the outputs and the status; lines is null without breaklines and rings.
+        bool Finish(Refinement run, in Bound bound, LineRun lines)
+        {
+            Cloud cloud = run.Cloud;
             // Defense-in-depth check: with the gx/gy ProdUnderflow guards in BuildTriCache, this check
             // is no longer reachable by any known input.
-            if (!hitLimit && (boundViolated || !IsFinite(maxUpperErr)))
+            if (!run.HitLimit && (bound.Violated || !IsFinite(bound.MaxError)))
                 return Fail(TerrainScatteredTINStatus.TriangulationFailed,
-                    "internal error-bound violation: achieved error " + maxUpperErr + " exceeds MaxError " + MaxError);
+                    "internal error-bound violation: achieved error " + bound.MaxError + " exceeds MaxError " + MaxError);
 
             // Build DMesh3 via bulk edge structure (exact same vertex/triangle/edge order as AppendVertex + AppendTriangle).
-            DMesh3 mesh = BuildDMesh3Bulk(kernel, state.KToU, ux, uy, uz);
+            DMesh3 mesh = BuildDMesh3Bulk(run.Kernel, run.State.KToU, cloud.X, cloud.Y, cloud.Z, out int[] kvToMesh);
             if (mesh == null)
                 return Fail(TerrainScatteredTINStatus.TriangulationFailed, "vertex exceeds DMesh3 valence limit (32766 triangles)");
+            if (lines != null && !lines.SetResults(this, run, mesh, kvToMesh))
+                return Fail(TerrainScatteredTINStatus.TriangulationFailed, "a breakline piece is no edge of the result");
 
             Result = mesh;
-            InsertedInteriorCount = inserted;
-            AchievedError = maxUpperErr;
-            RawAchievedError = maxRawUpperErr;
-            RoundingMargin = maxMargin;
+            InsertedInteriorCount = run.Inserted;
+            AchievedError = bound.MaxError;
+            RawAchievedError = bound.MaxRawError;
+            RoundingMargin = bound.MaxMargin;
 
-            string skipNote = skipped > 0
-                ? "Skipped " + skipped + " input point(s) (non-finite or outside coordinate limit " + limit + ")."
+            string skipNote = SkippedNonFiniteCount > 0
+                ? "Skipped " + SkippedNonFiniteCount + " input point(s) (non-finite or outside coordinate limit " + DelaunayMesh2.CoordinateLimit + ")."
                 : "";
+            if (lines != null && lines.Note.Length > 0)
+                skipNote = skipNote.Length > 0 ? lines.Note + " " + skipNote : lines.Note;
 
-            if (hitLimit) {
+            if (run.HitLimit) {
                 Status = TerrainScatteredTINStatus.VertexLimitReached;
-                string limMsg = totalVertices > MaxVertices
-                    ? "MaxVertices (" + MaxVertices + ") is below HullVertexCount (" + hn + "); hull corners are kept to preserve coverage; achieved error " + maxUpperErr + " exceeds MaxError " + MaxError
-                    : "MaxVertices reached (" + totalVertices + "); achieved error " + maxUpperErr + " exceeds MaxError " + MaxError;
+                string limMsg = run.TotalVertices > MaxVertices
+                    ? "MaxVertices (" + MaxVertices + ") is below " + (lines == null
+                        ? "HullVertexCount (" + HullVertexCount + "); hull corners are kept to preserve coverage; achieved error "
+                        : "the " + run.TotalVertices + " vertices of the hull, the breaklines, the rings and the points inserted before the rings; these are kept; achieved error ")
+                        + bound.MaxError + (bound.MaxError > MaxError ? " exceeds MaxError " : ", MaxError ") + MaxError
+                    : "MaxVertices reached (" + run.TotalVertices + "); achieved error " + bound.MaxError + " exceeds MaxError " + MaxError;
                 Message = skipNote.Length > 0 ? limMsg + " " + skipNote : limMsg;
                 MaxErrorMet = false;
                 RawMaxErrorMet = false;
@@ -552,21 +357,20 @@ namespace gs
             }
 
             Status = TerrainScatteredTINStatus.Ok;
-            MaxErrorMet = true;
-            bool rawMet = !anyDupOverMax;
-            RawMaxErrorMet = rawMet;
+            MaxErrorMet = lines == null || lines.Conflicts.Count == 0;
+            bool rawMet = !bound.DuplicateOverMax;
+            RawMaxErrorMet = MaxErrorMet && rawMet;
             if (!rawMet) {
-                string dupMsg = "Exact (x, y) duplicates have different heights (DuplicateCount=" + dups
-                    + ", MaxDuplicateSpread=" + maxSpread + "); unique representative points meet MaxError ("
-                    + MaxError + "), but some of these duplicates exceed it (raw input points are at most " + maxRawUpperErr + " away).";
+                string dupMsg = "Exact (x, y) duplicates have different heights (DuplicateCount=" + DuplicateCount
+                    + ", MaxDuplicateSpread=" + MaxDuplicateSpread + "); " + (MaxErrorMet ? "unique representative points meet MaxError ("
+                    + MaxError + "), but " : "") + "some of these duplicates exceed " + (MaxErrorMet ? "it" : "MaxError (" + MaxError + ")") + " (raw input points are at most " + bound.MaxRawError + " away).";
                 Message = skipNote.Length > 0 ? dupMsg + " " + skipNote : dupMsg;
             } else {
                 Message = skipNote;
             }
             return true;
         }
-
-        static DMesh3 BuildDMesh3Bulk(DelaunayKernel2 kernel, int[] kToU, double[] ux, double[] uy, double[] uz)
+        static DMesh3 BuildDMesh3Bulk(DelaunayKernel2 kernel, int[] kToU, double[] ux, double[] uy, double[] uz, out int[] kvToMesh)
         {
             int[] kV = kernel.V;
             int[] kH = kernel.H;
@@ -575,12 +379,11 @@ namespace gs
 
             int nt = 0;
             for (int t = 0; t < triSlots; ++t) {
-                if (!kernel.IsGhost(t)) nt++;
+                if (InDomain(kernel, t)) nt++;
             }
-            if (nt == 0) return new DMesh3(MeshComponents.None);
-
-            var kvToMesh = new int[kVertCount];
+            kvToMesh = new int[kVertCount];
             for (int i = 0; i < kVertCount; ++i) kvToMesh[i] = -1;
+            if (nt == 0) return new DMesh3(MeshComponents.None);
 
             var tris = new int[3 * nt];
             var realTriOfSlot = new int[triSlots];
@@ -590,7 +393,7 @@ namespace gs
             int nv = 0;
             int ti = 0;
             for (int t = 0; t < triSlots; ++t) {
-                if (kernel.IsGhost(t)) continue;
+                if (!InDomain(kernel, t)) continue;
                 realTriOfSlot[t] = ti;
                 int b = 3 * t, tb = 3 * ti;
                 for (int k = 0; k < 3; ++k) {
@@ -689,6 +492,7 @@ namespace gs
             MaxDuplicateSpread = 0;
             HullVertexCount = 0;
             InsertedInteriorCount = 0;
+            ResetLineOutputs();
         }
 
         bool Fail(TerrainScatteredTINStatus status, string message)
@@ -1160,7 +964,7 @@ namespace gs
             }
 
             readonly DelaunayKernel2 kernel;
-            readonly double[] ux, uy, uz;
+            double[] ux, uy, uz;
             readonly int[] origRank;
             readonly double maxError;
 
@@ -1183,6 +987,14 @@ namespace gs
                 this.maxError = maxError;
                 Next = new int[ux.Length];
                 for (int i = 0; i < Next.Length; ++i) Next[i] = -1;
+            }
+
+            /// <summary> the point arrays were replaced by longer copies (vertices that are no scan points were added) </summary>
+            public void SetPoints(double[] x, double[] y, double[] z)
+            {
+                ux = x;
+                uy = y;
+                uz = z;
             }
 
             public int NextStamp()
@@ -1405,7 +1217,7 @@ namespace gs
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            bool CheckExceeds(int t, int p, double err, double margin)
+            public bool CheckExceeds(int t, int p, double err, double margin)
             {
                 // Fast sound filter (never trust when margin is 0 or non-finite; subnormal values go straight to ExactExceeds).
                 if (IsFinite(err) && IsFinite(margin) && margin > 0) {

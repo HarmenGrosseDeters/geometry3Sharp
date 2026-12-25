@@ -120,9 +120,16 @@ namespace g3
         /// and contours that touch keep the bridged composite; when the roofs make the stack fail (status BandFailed, SelfIntersecting, BridgeNotFound or CapFailed) it is built again without them.
         /// </summary>
         public bool LoweredSaddle;
-        /// <summary> Mesher of the roof of <see cref="LoweredSaddle"/> (contour edges are locked); null: <c>new QualityMesh2()</c> (minimum angle 20 degrees). Not changed by the loft. </summary>
+        /// <summary>
+        /// Mesher of the roof of <see cref="LoweredSaddle"/> (contour edges are locked); null: <c>new QualityMesh2()</c> (minimum angle 20 degrees). Not changed by the loft.
+        /// Its lengths, areas and size function are in input units, as for <see cref="CapMesher"/>.
+        /// </summary>
         public QualityMesh2 SaddleMesher;
-        /// <summary> Options of the cap meshes (not changed by the loft); null: a constrained Delaunay triangulation without refinement. </summary>
+        /// <summary>
+        /// Options of the cap meshes (not changed by the loft); null: a constrained Delaunay triangulation without refinement. Lengths and areas
+        /// (<see cref="QualityMesh2.MaxArea"/>, the tolerances) are in input units. <see cref="QualityMesh2.SizeFunction"/> gets the two input
+        /// coordinates besides the main axis of the stacking direction (x and y for slices along z, z and x along y) and returns an input length.
+        /// </summary>
         public QualityMesh2 CapMesher;
 
         /// <exception cref="ArgumentNullException">slices or a contour is null.</exception>
@@ -137,17 +144,29 @@ namespace g3
                 if (s == null) throw new ArgumentNullException("a slice is null");
                 foreach (var c in s) if (c == null) throw new ArgumentNullException("a contour is null");
             }
-            if (!LoweredSaddle) return new ContourLoftStackRun(this, slices, cancellationToken).Execute();
+            // Holes that lie inside each other take the direct band also under a branching group; where that band crosses the group's
+            // surface, the stack is built again with them through the group's intermediate plane.
+            ContourLoftStackResult Build(bool roofs)
+            {
+                var run = new ContourLoftStackRun(this, slices, cancellationToken, roofs);
+                ContourLoftStackResult first = run.Execute();
+                if (run.HoleSkippedPlane && (first.Status == ContourLoftStackStatus.SelfIntersecting || first.Status == ContourLoftStackStatus.BandFailed)) {
+                    ContourLoftStackResult through = new ContourLoftStackRun(this, slices, cancellationToken, roofs, true).Execute();
+                    if (through.Status == ContourLoftStackStatus.Success) return through;
+                }
+                return first;
+            }
+            if (!LoweredSaddle) return Build(false);
             // The roofs of two neighbouring slabs share the contours of the slice between them: a chord of the mesher across a gap can be the
             // same edge in both. Whatever the roofs make fail (a non-manifold edge, a crossing, no bridge), the stack is built again without
             // them: LoweredSaddle never turns a stack that succeeds without it into a failure.
-            var result = new ContourLoftStackRun(this, slices, cancellationToken, true).Execute();
+            var result = Build(true);
             switch (result.Status) {
                 case ContourLoftStackStatus.BandFailed:
                 case ContourLoftStackStatus.SelfIntersecting:
                 case ContourLoftStackStatus.BridgeNotFound:
                 case ContourLoftStackStatus.CapFailed:
-                    return new ContourLoftStackRun(this, slices, cancellationToken).Execute();
+                    return Build(false);
                 default:
                     return result;
             }

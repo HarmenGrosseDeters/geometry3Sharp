@@ -471,7 +471,7 @@ Q6 guard & retry ladder (ComputeCore, after first ComputeStages): # mesh_ops/Qua
        if !closed and totalCoverage < MinOpenCoverage (0.5) -> Fail(NoFaces)
 ```
 
-[code (read)] Underneath `OpenReason`, `DPolyMesh.ToDMesh3` (`mesh/SimpleQuadMesh.cs`) ear-clips faces of `4..MaxEarClipVertices` (`256`) in the Newell-normal plane and passes over any ear cut that already exists as a mesh edge or earlier cut (`avoid`) so a closed manifold polygon mesh does not lose triangles to non-manifold cuts in `DMesh3`.
+[code (read)] Underneath `OpenReason`, `DPolyMesh.ToDMesh3` (`mesh/SimpleQuadMesh.cs`) ear-clips faces of `4..MaxEarClipVertices` (`256`) in the Newell-normal plane and passes over any ear cut that already exists as a mesh edge or earlier cut (`avoid`) so a closed manifold polygon mesh does not lose triangles to non-manifold cuts in `DMesh3`. Larger faces get a fan or, with an inward corner, `ConstrainedDelaunayMesh2`, without that rule.
 
 **Names** [code (read)]: `QuadRemesher.OpenReason`, `QuadRemesher.Coverage`, `QuadRemesher.RefinedCopy`, `QuadRemesher.TryRemeshedRun`, `QuadRemesher.RemeshedCopy`, `QuadRemesher.TryFinerRun`, `QuadRemesher.TryAdaptedRun`, `QuadRemesher.TryAlignCreasesLadder`, `QuadRemesher.RemeshedRefusal`, `QuadHoleFill.TryClose`, `DPolyMesh.ToDMesh3`, `PolyMeshMetrics.Compute`.
 

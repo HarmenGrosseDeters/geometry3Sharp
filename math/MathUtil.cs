@@ -627,35 +627,47 @@ namespace g3
 
 
         /// <summary>
-        /// aspect ratio of triangle 
+        /// Aspect ratio of a triangle, the circumradius divided by twice the inradius: 1 for the equilateral triangle, larger for every
+        /// other one, +infinity for a triangle without area.
         /// </summary>
         public static double AspectRatio(ref Vector3d v1, ref Vector3d v2, ref Vector3d v3)
         {
             double a = v1.Distance(ref v2), b = v2.Distance(ref v3), c = v3.Distance(ref v1);
             double s = (a + b + c) / 2.0;
-            return (a * b * c) / (8.0 * (s - a) * (s - b) * (s - c));
+            double longest = Math.Max(a, Math.Max(b, c));
+            if (s - longest > 1e-6 * s)
+                return (a * b * c) / (8.0 * (s - a) * (s - b) * (s - c));
+            // In a thin triangle these differences cancel and can turn negative: there the same with Heron's formula for the area. Its terms have
+            // the fourth power of the size, so the triangle is scaled first, by a power of two (exact: collinear corners stay collinear).
+            if (longest == 0)
+                return double.PositiveInfinity;
+            double size = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(longest) & 0x7FF0000000000000);
+            double cross2 = ((v2 - v1) / size).Cross((v3 - v1) / size).LengthSquared;
+            return (cross2 == 0) ? double.PositiveInfinity : (a / size) * (b / size) * (c / size) * (2 * s / size) / (4.0 * cross2);
         }
         public static double AspectRatio(Vector3d v1, Vector3d v2, Vector3d v3) {
             return AspectRatio(ref v1, ref v2, ref v3);
         }
 
 
-		//! fast cotangent between two normalized vectors 
-		//! cot = cos/sin, both of which can be computed from vector identities
-		//! returns zero if result would be unstable (eg infinity)
+		//! cotangent of the angle between two vectors: cot = cos/sin, from the dot and cross products
+		//! returns zero if there is no angle to measure (a zero vector, or vectors parallel to within 2^-40 rad)
 		// formula from http://www.geometry.caltech.edu/pubs/DMSB_III.pdf
 		public static double VectorCot( Vector3d v1, Vector3d v2 )
 		{
 			double fDot = v1.Dot(v2);
-			double lensqr1 = v1.LengthSquared;
-			double lensqr2 = v2.LengthSquared;
-			double d = MathUtil.Clamp(lensqr1 * lensqr2 - fDot*fDot, 0.0f, Double.MaxValue);
-			// relative to the lengths for short vectors (the cotangent does not depend on them), so that short edges do not give 0
-			if ( d < MathUtil.ZeroTolerance * Math.Min(1.0, lensqr1 * lensqr2) || d == 0 )
+			double product = v1.LengthSquared * v2.LengthSquared;
+			double d = product - fDot*fDot;		// (|v1|^2 |v2|^2 sin^2)
+			// the difference cancels near 0 and pi, the cross product does not. (Where the sine is above 0.1 both are
+			// accurate, and the difference keeps the bits of earlier results.)
+			if ( !(d > 0.01 * product) )
+				d = v1.Cross(v2).LengthSquared;
+			// (below this the cross product is rounding noise; also false for NaN)
+			if ( !(d > MinCotSinSqr * product) || d == 0 )
 				return 0;
-			else
-				return fDot / Math.Sqrt( d );
+			return fDot / Math.Sqrt( d );
 		}
+		const double MinCotSinSqr = 1.0 / (1L << 40) / (1L << 40);
 
 		public static double VectorTan( Vector3d v1, Vector3d v2 )
 		{
@@ -700,22 +712,18 @@ namespace g3
         /// <summary>
         /// Compute barycentric coordinates/weights of vPoint inside triangle (V0,V1,V2). 
         /// If point is in triangle plane and inside triangle, coords will be positive and sum to 1.
-        /// ie if result is a, then vPoint = a.x*V0 + a.y*V1 + a.z*V2.
+        /// ie if result is a, then vPoint = a.x*V0 + a.y*V1 + a.z*V2. Not finite for a triangle without area.
         /// </summary>
         public static Vector3d BarycentricCoords(ref Vector3d vPoint, ref Vector3d V0, ref Vector3d V1, ref Vector3d V2)
         {
+            // (ratios of areas along the normal. The normal equations would square the ratio of length to height: 1e-8 off at 300000 : 3)
             Vector3d kV02 = V0 - V2;
             Vector3d kV12 = V1 - V2;
             Vector3d kPV2 = vPoint - V2;
-            double fM00 = kV02.Dot(kV02);
-            double fM01 = kV02.Dot(kV12);
-            double fM11 = kV12.Dot(kV12);
-            double fR0 = kV02.Dot(kPV2);
-            double fR1 = kV12.Dot(kPV2);
-            double fDet = fM00 * fM11 - fM01 * fM01;
-            double fInvDet = 1.0 / fDet;
-            double fBary1 = (fM11 * fR0 - fM01 * fR1) * fInvDet;
-            double fBary2 = (fM00 * fR1 - fM01 * fR0) * fInvDet;
+            Vector3d kNormal = kV02.Cross(kV12);
+            double fArea = kNormal.LengthSquared;
+            double fBary1 = kPV2.Cross(kV12).Dot(kNormal) / fArea;
+            double fBary2 = kV02.Cross(kPV2).Dot(kNormal) / fArea;
             double fBary3 = 1.0 - fBary1 - fBary2;
             return new Vector3d(fBary1, fBary2, fBary3);
         }
@@ -725,25 +733,29 @@ namespace g3
 
         /// <summary>
         /// Compute barycentric coordinates/weights of vPoint inside triangle (V0,V1,V2). 
-        /// If point is inside triangle, coords will pe positive and sum to 1.
-        /// ie if result is a, then vPoint = a.x*V0 + a.y*V1 + a.z*V2.
+        /// If point is inside triangle, coords will be positive and sum to 1.
+        /// ie if result is a, then vPoint = a.x*V0 + a.y*V1 + a.z*V2. Not finite for a triangle without area.
         /// </summary>
         public static Vector3d BarycentricCoords(Vector2d vPoint, Vector2d V0, Vector2d V1, Vector2d V2)
         {
             Vector2d kV02 = V0 - V2;
             Vector2d kV12 = V1 - V2;
             Vector2d kPV2 = vPoint - V2;
-            double fM00 = kV02.Dot(kV02);
-            double fM01 = kV02.Dot(kV12);
-            double fM11 = kV12.Dot(kV12);
-            double fR0 = kV02.Dot(kPV2);
-            double fR1 = kV12.Dot(kPV2);
-            double fDet = fM00 * fM11 - fM01 * fM01;
-            double fInvDet = 1.0 / fDet;
-            double fBary1 = (fM11 * fR0 - fM01 * fR1) * fInvDet;
-            double fBary2 = (fM00 * fR1 - fM01 * fR0) * fInvDet;
+            double fArea = kV02.x * kV12.y - kV02.y * kV12.x;
+            double fBary1 = (kPV2.x * kV12.y - kPV2.y * kV12.x) / fArea;
+            double fBary2 = (kV02.x * kPV2.y - kV02.y * kPV2.x) / fArea;
             double fBary3 = 1.0 - fBary1 - fBary2;
             return new Vector3d(fBary1, fBary2, fBary3);
+        }
+
+
+        // For a point on the lines of all three edges by the sign tests: the triangle has no area and is the longest of its edges, whose points
+        // are those of the line inside the bounds of the corners. (Also reached by a point that is not a number, and by triangles below 1e-160,
+        // whose products are 0: outside the bounds is outside there, too.)
+        internal static bool InTriangleBounds(ref Vector2d p, Vector2d a, Vector2d b, Vector2d c)
+        {
+            return p.x >= Math.Min(a.x, Math.Min(b.x, c.x)) && p.x <= Math.Max(a.x, Math.Max(b.x, c.x))
+                && p.y >= Math.Min(a.y, Math.Min(b.y, c.y)) && p.y <= Math.Max(a.y, Math.Max(b.y, c.y));
         }
 
 

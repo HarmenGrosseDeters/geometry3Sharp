@@ -12,7 +12,7 @@ class Delaunay3CosphericalZ3Tests(unittest.TestCase):
         run_test(self, pilot.run, 'Z3_DELAUNAY3_COSPHERICAL_REPORT')
 
     def test_source_drift_is_rejected(self):
-        # 9 unique-context drift mutations covering all 7 distinct DT_ANCHORS (including CellVolume and plan_insert star-shape)
+        # 11 unique-context drift mutations covering all 7 distinct DT_ANCHORS (including CellVolume and plan_insert star-shape)
         cases = [
             ('return SafeDistance(a, b) <= minSeparation;',
              'return a.DistanceSquared(b) <= minSeparation * minSeparation;'),
@@ -20,6 +20,8 @@ class Delaunay3CosphericalZ3Tests(unittest.TestCase):
              'return us.Cross(vs).Dot(ws) / 6.0;'),
             ('int shift = maxE - 1000;',
              'int shift = 0;'),
+            ('if (lost > MaxLostBits) return ExactFormula(a, b, c, d, true);',
+             ''),
             ('if (n < 0)\n                                return InsertResult.Outside;',
              'if (n < 0)\n                                break;'),
             ('foreach (int v in boundaryVerts)\n                if (WithinSeparation(vertices[v], p, minSeparation)) return InsertResult.TooClose;\n\n            if (support) {',

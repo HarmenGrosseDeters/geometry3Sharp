@@ -73,12 +73,13 @@ namespace g3
         public double MinPieceFraction = 0.01;
 
         /// <summary>
-        /// How far the break faces leave the flat faces between the cells, as a fraction of the solid's diagonal (at most
-        /// about twice this). 0, the default, keeps them flat. After the cut, the break faces are split into triangles with
-        /// edges of at most a sixth of <see cref="RoughnessSize"/> and moved by a noise that depends only on the position, so
-        /// both pieces at a face still have the same triangles. Vertices on the solid's surface only move within a flat part
-        /// of it, so the surface stays where it was, and no vertex moves farther than half its distance from the surface.
-        /// Where rough faces would cross each other they stay flatter.
+        /// How far the break faces leave the flat faces between the cells, as a fraction of the solid's diagonal (mostly less
+        /// than twice this, never more than 3.5 times). 0, the default, keeps them flat. After the cut, the break faces are
+        /// split into triangles with edges of at most a sixth of <see cref="RoughnessSize"/> and moved by a noise that depends
+        /// only on the position, so both pieces at a face still have the same triangles. Vertices on the solid's surface only
+        /// move within a flat part of it with one triangle group, so the surface and the borders of its groups stay where they
+        /// were, and no vertex moves farther than half its distance from the surface. Where rough faces would cross each other
+        /// they stay flatter.
         /// </summary>
         public double Roughness = 0;
 

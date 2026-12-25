@@ -455,7 +455,7 @@ namespace gs
         /// <summary>
         /// the level at which the lake of <paramref name="node"/> holds <paramref name="volume"/>. The lake of a node exists from <see cref="TerrainBasinNode.Level"/> (a leaf: its
         /// minimum) to its <see cref="TerrainBasinNode.SpillLevel"/>; false if the volume lies outside what it holds in that range: level = SpillLevel if it exceeds the
-        /// capacity (the lake overflows into its parent first), level = Level if an inner node's children already hold more at the saddle. Solved by bisection on the monotone
+        /// capacity (the lake overflows into its parent first), level = Level (a leaf: its minimum) if it is negative, or if an inner node's children already hold more at the saddle. Solved by bisection on the monotone
         /// volume; <paramref name="tolerance"/> is the absolute height tolerance (0: 2^-40 of the range).
         /// </summary>
         public bool TryLevelForVolume(int node, double volume, out double level, double tolerance = 0.0)
@@ -465,8 +465,8 @@ namespace gs
             double lo = nd.IsLeaf ? nd.MinHeight : nd.Level, hi = nd.SpillLevel;
             level = lo;
             if (double.IsNaN(volume) || nd.IsOpen || nd.IsOutside) return false;
-            if (!(volume > 0.0)) return true;
-            if (!nd.IsLeaf && VolumeBelow(node, lo) > volume) return false;
+            if (volume < 0.0 || (!nd.IsLeaf && VolumeBelow(node, lo) > volume)) return false;
+            if (volume == 0.0) return true;
             if (double.IsPositiveInfinity(hi)) hi = MaxHeightOf(node);
             if (VolumeBelow(node, hi) < volume) { level = nd.SpillLevel; return false; }
             double tol = tolerance > 0.0 ? tolerance : (hi - lo) * Math.Pow(2.0, -40);

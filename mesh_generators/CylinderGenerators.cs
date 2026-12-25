@@ -9,6 +9,7 @@ namespace g3
     /// Generate an open cylinder (or cone section if BaseRadius != TopRadius) without caps: a single ring of
     /// 2*Slices triangles between y = 0 (BaseRadius) and y = Height (TopRadius), around the Y axis.
     /// StartAngleDeg / EndAngleDeg give a partial (wedge) surface. The result has boundary loops at both ends.
+    /// Side normals follow the slope. Descending angles give the same surface, also facing outward.
     /// </summary>
     public class OpenCylinderGenerator : MeshGenerator
     {
@@ -29,9 +30,11 @@ namespace g3
         {
             // the triangles below are listed clockwise as seen from outside, so they are reversed
             // by default to get the counter-clockwise (outward-facing) convention of the other generators
-            bool cycle = (Clockwise == false);
+            // (descending angles list them the other way round, so they are reversed again)
+            bool bDescending = EndAngleDeg < StartAngleDeg;
+            bool cycle = (Clockwise == false) != bDescending;
 
-            bool bClosed = ((EndAngleDeg - StartAngleDeg) > 359.99f);
+            bool bClosed = (Math.Abs(EndAngleDeg - StartAngleDeg) > 359.99f);
             int nRingSize = (NoSharedVertices && bClosed) ? Slices + 1 : Slices;
             vertices = new VectorArray3d(2 * nRingSize);
             uv = new VectorArray2f(vertices.Count);
@@ -50,9 +53,7 @@ namespace g3
                 float t = (float)k / (float)Slices;
                 uv[k] = new Vector2f(t, 0.0f);
                 uv[nRingSize + k] = new Vector2f(t, 1.0f);
-                Vector3f n = new Vector3f((float)cosa, 0, (float)sina);
-                n.Normalize();
-                normals[k] = normals[nRingSize + k] = n;
+                normals[k] = normals[nRingSize + k] = side_normal(cosa, sina, BaseRadius, TopRadius, Height);
             }
 
             int ti = 0;
@@ -79,6 +80,7 @@ namespace g3
     /// You get a cone unless BaseRadius = TopRadius
     /// No subdivisions along top/base rings or height steps.
     /// cylinder triangles have groupid = 1, bottom cap = 2, top cap = 3, wedge faces 4 and 5
+    /// Side normals follow the slope. Descending angles give the same solid, also facing outward.
     /// With the default NoSharedVertices = false and a full 360 degree range the mesh is closed, with outward normals.
     /// </summary>
     public class CappedCylinderGenerator : MeshGenerator
@@ -97,9 +99,11 @@ namespace g3
         {
             // the triangles below are listed clockwise as seen from outside, so they are reversed
             // by default to get the counter-clockwise (outward-facing) convention of the other generators
-            bool cycle = (Clockwise == false);
+            // (descending angles list them the other way round, so they are reversed again)
+            bool bDescending = EndAngleDeg < StartAngleDeg;
+            bool cycle = (Clockwise == false) != bDescending;
 
-            bool bClosed = ((EndAngleDeg - StartAngleDeg) > 359.99f);
+            bool bClosed = (Math.Abs(EndAngleDeg - StartAngleDeg) > 359.99f);
             int nRingSize = (NoSharedVertices && bClosed) ? Slices + 1 : Slices;
             int nCapVertices = (NoSharedVertices) ? Slices + 1 : 1;
             int nFaceVertices = (NoSharedVertices && bClosed == false) ? 8 : 0;
@@ -127,9 +131,7 @@ namespace g3
                 float t = (float)k / (float)Slices;
                 uv[k] = new Vector2f(t, 0.0f);
                 uv[nRingSize + k] = new Vector2f(t, 1.0f);
-                Vector3f n = new Vector3f((float)cosa, 0, (float)sina);
-                n.Normalize();
-                normals[k] = normals[nRingSize + k] = n;
+                normals[k] = normals[nRingSize + k] = side_normal(cosa, sina, BaseRadius, TopRadius, Height);
             }
 
             // generate cylinder panels
@@ -188,9 +190,9 @@ namespace g3
                     vertices[nStartF + 6] = vertices[nRingSize - 1];
                     vertices[nStartF + 7] = vertices[2 * nRingSize - 1];
                     normals[nStartF] = normals[nStartF + 1] = normals[nStartF + 2] = normals[nStartF + 3]
-                        = estimate_normal(nStartF, nStartF + 1, nStartF + 2);
+                        = wedge_normal(fStartRad, false, bDescending);
                     normals[nStartF + 4] = normals[nStartF + 5] = normals[nStartF + 6] = normals[nStartF + 7]
-                        = estimate_normal(nStartF + 4, nStartF + 5, nStartF + 6);
+                        = wedge_normal(fStartRad + (float)(Slices - 1) * fDelta, true, bDescending);
 
                     uv[nStartF] = uv[nStartF + 5] = new Vector2f(0, 0);
                     uv[nStartF + 1] = uv[nStartF + 4] = new Vector2f(0, 1);
@@ -224,6 +226,7 @@ namespace g3
     /// Also, if NoSharedVertices, then the 'tip' vertex is duplicated (once per panel).
     /// For the conical region, we use the planar disc parameterization (ie tip at .5,.5) rather than
     /// a cylinder-like projection
+    /// Descending angles give the same solid as ascending ones, also facing outward.
     /// </summary>
     public class ConeGenerator : MeshGenerator
     {
@@ -241,9 +244,11 @@ namespace g3
         {
             // the triangles below are listed clockwise as seen from outside, so they are reversed
             // by default to get the counter-clockwise (outward-facing) convention of the other generators
-            bool cycle = (Clockwise == false);
+            // (descending angles list them the other way round, so they are reversed again)
+            bool bDescending = EndAngleDeg < StartAngleDeg;
+            bool cycle = (Clockwise == false) != bDescending;
 
-            bool bClosed = ((EndAngleDeg - StartAngleDeg) > 359.99f);
+            bool bClosed = (Math.Abs(EndAngleDeg - StartAngleDeg) > 359.99f);
             int nRingSize = (NoSharedVertices && bClosed) ? Slices + 1 : Slices;
             int nPanels = (bClosed) ? Slices : Slices - 1;     // a wedge has one panel less than slices
             int nTipVertices = (NoSharedVertices) ? nPanels : 1;
@@ -316,9 +321,9 @@ namespace g3
                     vertices[nStartF + 2] = vertices[0]; ;
                     vertices[nStartF + 5] = vertices[nRingSize-1];
                     normals[nStartF] = normals[nStartF + 1] = normals[nStartF + 2]
-                        = estimate_normal(nStartF, nStartF + 1, nStartF + 2);
+                        = wedge_normal(fStartRad, false, bDescending);
                     normals[nStartF + 3] = normals[nStartF + 4] = normals[nStartF + 5]
-                        = estimate_normal(nStartF + 3, nStartF + 4, nStartF + 5);
+                        = wedge_normal(fStartRad + (float)(Slices - 1) * fDelta, true, bDescending);
 
                     uv[nStartF] = uv[nStartF + 4] = new Vector2f(0, 0);
                     uv[nStartF + 1] = uv[nStartF + 3] = new Vector2f(0, 1);
@@ -355,6 +360,8 @@ namespace g3
     /// eg a vase or a stepped cylinder, optionally with flat caps at the first and last section.
     /// Sections must be set before Generate() and ordered by SectionY. Note that NoSharedVertices defaults to true
     /// here, so the default result is not a closed mesh.
+    /// Side normals follow the slope of the profile (a flat step has vertical normals); a shared ring gets the
+    /// normal halfway between its two bands.
     /// </summary>
     public class VerticalGeneralizedCylinderGenerator : MeshGenerator
     {
@@ -378,6 +385,7 @@ namespace g3
             // the triangles below are listed clockwise as seen from outside, so they are reversed
             // by default to get the counter-clockwise (outward-facing) convention of the other generators
             bool cycle = (Clockwise == false);
+            startCapCenterIndex = endCapCenterIndex = -1;
 
             int nRings = (NoSharedVertices) ? 2 * (Sections.Length-1) : Sections.Length;
             int nRingSize = (NoSharedVertices) ? Slices + 1 : Slices;
@@ -411,14 +419,24 @@ namespace g3
                     vertices[k] = new Vector3d(Sections[si].Radius * cosa, y, Sections[si].Radius * sina);
                     float t = (float)j / (float)Slices;
                     uv[k] = new Vector2f(t, yt);
-                    Vector3f n = new Vector3f((float)cosa, 0, (float)sina);
-                    n.Normalize();
-                    normals[k] = n;
                 }
                 ri++;
                 if (NoSharedVertices && si != 0 && si != Sections.Length - 1) {
                     duplicate_vertex_span(nStartR, nRingSize);
                     ri++;
+                }
+            }
+
+            // side normals follow the slope of the profile
+            for (int j = 0; j < nRingSize; ++j) {
+                float angle = (float)j * fDelta;
+                double cosa = Math.Cos(angle), sina = Math.Sin(angle);
+                if (NoSharedVertices) {     // rings 2b and 2b+1 belong to the band from section b to b+1 alone
+                    for (int b = 0; b < Sections.Length - 1; ++b)
+                        normals[2 * b * nRingSize + j] = normals[(2 * b + 1) * nRingSize + j] = band_normal(b, cosa, sina);
+                } else {
+                    for (int si = 0; si < Sections.Length; ++si)
+                        normals[si * nRingSize + j] = shared_ring_normal(si, cosa, sina);
                 }
             }
 
@@ -483,6 +501,39 @@ namespace g3
             }
 
             return this;
+        }
+
+        Vector3f band_normal(int b, double cosa, double sina)
+        {
+            CircularSection s0 = Sections[b], s1 = Sections[b + 1];
+            return side_normal(cosa, sina, s0.Radius, s1.Radius, (double)s1.SectionY - s0.SectionY);
+        }
+
+        // false for a band without extent (a repeated section), which has no direction
+        bool is_band(int b)
+        {
+            return b >= 0 && b < Sections.Length - 1
+                && (Sections[b].Radius != Sections[b + 1].Radius || Sections[b].SectionY != Sections[b + 1].SectionY);
+        }
+
+        // normal of a ring that the bands below and above section si share: halfway between theirs
+        Vector3f shared_ring_normal(int si, double cosa, double sina)
+        {
+            bool bBelow = is_band(si - 1), bAbove = is_band(si);
+            Vector3f radial = side_normal(cosa, sina, 0, 0, 0);
+            if (bBelow == false)
+                return bAbove ? band_normal(si, cosa, sina) : radial;
+            Vector3f below = band_normal(si - 1, cosa, sina);
+            if (bAbove == false)
+                return below;
+            Vector3f above = band_normal(si, cosa, sina);
+            if (below == above)
+                return below;
+            Vector3f sum = below + above;
+            if (sum.LengthSquared < 1e-6f)      // the profile turns straight back
+                return radial;
+            sum.Normalize();
+            return sum;
         }
     }
 

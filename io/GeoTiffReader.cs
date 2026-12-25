@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
@@ -273,7 +274,7 @@ namespace g3
                     tags, bytes, le, nx, ny, bytesPerSample, compression, noData, x0, y0, cellSize);
             } else {
                 result = DecodeTiles(
-                    tags, bytes, le, nx, ny, bytesPerSample, compression, maxNodes, noData, x0, y0, cellSize);
+                    tags, bytes, le, nx, ny, bytesPerSample, compression, noData, x0, y0, cellSize);
             }
             if (result.Ok) {
                 string notes = UnusedContent(tags, bytes, le, ifdOffset, ifdEnd);
@@ -433,7 +434,6 @@ namespace g3
             int ny,
             int bytesPerSample,
             ushort compression,
-            long maxNodes,
             double? noData,
             double x0,
             double y0,
@@ -445,9 +445,10 @@ namespace g3
                 return HeightGridReadResult.Fail(status, msg ?? "missing TileLength tag");
             if (tileWU == 0 || tileLU == 0)
                 return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "tile dimensions must be positive");
-            long tileNodesMax = Math.Min(maxNodes, Math.Max((long)nx * ny * 16L, 512L * 512L));
-            if (tileWU > Math.Max((uint)nx, 4096U) || tileLU > Math.Max((uint)ny, 4096U) || (long)tileWU * tileLU > tileNodesMax)
-                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "tile size exceeds image/MaxNodes limits");
+            // a tile may be larger than the image (its rest is padding), and MaxNodes does not limit it. What it can cost is bounded below: an uncompressed one has to be in
+            // the file, a compressed one is limited by the expansion ratio and by MaxDecodedChunkBytes (64 MB)
+            if ((ulong)tileWU * tileLU > (ulong)(int.MaxValue / bytesPerSample))
+                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "tile byte size exceeds integer limit");
             int tileW = (int)tileWU;
             int tileH = (int)tileLU;
 
@@ -462,10 +463,7 @@ namespace g3
             if (offsets.Length != expectedTiles || byteCounts.Length != expectedTiles)
                 return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "tile offset/byteCount array length mismatch");
 
-            long expectedRawBytesLong = (long)tileW * tileH * bytesPerSample;
-            if (expectedRawBytesLong > int.MaxValue)
-                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "tile byte size exceeds integer limit");
-            int expectedRawBytes = (int)expectedRawBytesLong;
+            int expectedRawBytes = tileW * tileH * bytesPerSample;
 
             long totalCompressedBytes = 0;
             for (int t = 0; t < offsets.Length; ++t) {
@@ -886,6 +884,14 @@ namespace g3
                 return false;
             }
             cellSize = sx == sy ? sx : 0.5 * (sx + sy);
+            // the difference adds up from the top left corner to the far end of the grid
+            double farthest = 0.5 * Math.Abs(sx - sy) * (Math.Max(nx, ny) - 0.5);
+            if (farthest > options.GridTolerance * cellSize) {
+                status = HeightGridStatus.NonSquareCells;
+                msg = "non-square GeoTIFF pixels: dx=" + sx.ToString("R", CultureInfo.InvariantCulture) + ", dy=" + sy.ToString("R", CultureInfo.InvariantCulture)
+                    + ", which over " + nx + " x " + ny + " nodes is more than GridTolerance";
+                return false;
+            }
 
             bool pixelIsPoint = false;
             if (tags.TryGetValue(TagGeoKeyDirectory, out TagEntry geoKeysTag)) {

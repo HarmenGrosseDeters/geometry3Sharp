@@ -1031,5 +1031,53 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(tested >= samples / 4, "only " + tested + " near-surface points");
         }
+
+        // MarchingCubes returns a partial mesh after the first true; Compute asked CancelF a second time and judged the half mesh (NotClean)
+        [Fact]
+        public void CancelF_TrueOnceInsideTheContouring_GivesCancelled()
+        {
+            int calls = 0;
+            var t = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.SkeletalLow, VolumeFraction = 0.3, CellSize = 1, Divisions = 16,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 1)), ParallelCompute = false
+            };
+            t.CancelF = () => ++calls == 244;      // 22 x 22 rows: the middle slab
+            t.Compute();
+            Assert.True(calls >= 244, "the contouring polled CancelF only " + calls + " times");
+            Assert.True(t.Status == TpmsStatus.Cancelled, t.Status + ": " + t.Message);
+            Assert.Null(t.Mesh);
+            // the request is forgotten on the next call
+            t.Compute();
+            Assert.True(t.Status == TpmsStatus.Ok, t.Status + ": " + t.Message);
+        }
+
+        // Two separate posts, one above the other: a single true between them ended marching cubes after the first post, which is closed,
+        // so the half lattice passed the check and came back as Ok.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CancelF_TrueOnceBetweenTwoParts_DoesNotReturnHalfTheLattice(bool parallel)
+        {
+            Func<TpmsLattice> make = () => new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.SkeletalLow, VolumeFraction = 0.15, CellSize = 1, Divisions = 10,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 2)), ParallelCompute = parallel, VerifySelfIntersections = false
+            };
+            int polls = 0;
+            TpmsLattice full = make();
+            full.CancelF = () => { System.Threading.Interlocked.Increment(ref polls); return false; };
+            full.Compute();
+            Assert.Equal(TpmsStatus.Ok, full.Status);
+            Assert.True(polls > 8, polls + " polls");
+
+            // every 7th position and the ones around the middle, where the first post is complete
+            for (int at = 1; at <= polls; at += at > polls / 3 && at < 2 * polls / 3 ? 1 : 7) {
+                int calls = 0;
+                TpmsLattice t = make();
+                t.CancelF = () => System.Threading.Interlocked.Increment(ref calls) == at;
+                t.Compute();
+                Assert.True(t.Status == TpmsStatus.Cancelled, "true at poll " + at + " of " + polls + ": " + t.Status + " " + t.RealizedVolumeFraction);
+                Assert.Null(t.Mesh);
+            }
+        }
     }
 }

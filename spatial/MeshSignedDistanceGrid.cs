@@ -59,8 +59,9 @@ namespace g3
         public float CellSize;
 
         /// <summary>
-        /// Width (in cells) of the band around triangles for which exact distances are computed
-        /// (In fact this is conservative, the band is often larger locally)
+        /// Width (in cells) of the band around triangles for which exact distances are computed: every sample closer to the
+        /// mesh than ExactBandWidth*CellSize has its exact distance. Farther samples may have it too, or a larger value
+        /// (a placeholder, or the swept value in FullGrid), and which ones do depends on whether Spatial is set.
         /// </summary>
         public int ExactBandWidth = 1;
 
@@ -75,7 +76,7 @@ namespace g3
 
         /// <summary>
         /// The narrow band is always computed exactly, and the full grid is always signed (if ComputeSigns is true).
-        /// FullGrid also fills in the rest of the grid with fast sweeping. This is 
+        /// FullGrid also fills in the rest of the grid with fast sweeping (with or without signs). This is 
         /// quite computationally intensive, though, and not parallelizable 
         /// (time only depends on grid resolution).
         /// NarrowBand_SpatialFloodFill computes exact distances out to NarrowBandMaxDistance using Spatial
@@ -93,7 +94,7 @@ namespace g3
         /// <summary>
         /// How wide of narrow band should we compute, in mesh units. This value is 
         /// only used by ComputeModes.NarrowBand_SpatialFloodFill, which uses the Spatial data structure
-        /// to efficiently explore the space.
+        /// to efficiently explore the space: every sample closer to the mesh than this has its exact distance.
         /// </summary>
         public double NarrowBandMaxDistance = 0;
 
@@ -179,7 +180,7 @@ namespace g3
 
             grid = new DenseGrid3f();
             if (ComputeMode == ComputeModes.NarrowBand_SpatialFloodFill) {
-                if (Spatial == null || NarrowBandMaxDistance == 0 || UseParallel == false)
+                if (Spatial == null || !(NarrowBandMaxDistance > 0) || UseParallel == false)
                     throw new Exception("MeshSignedDistanceGrid.Compute: must set Spatial data structure and band max distance, and UseParallel=true");
                 make_level_set3_parallel_floodfill(grid_origin, CellSize, ni, nj, nk, grid, ExactBandWidth);
 
@@ -331,6 +332,16 @@ namespace g3
             if (CancelF())
                 return;
 
+            if (ComputeMode == ComputeModes.FullGrid) {
+                // and now we fill in the rest of the distances with fast sweeping (with or without signs)
+                for (int pass = 0; pass < 2; ++pass) {
+                    sweep_pass(origin, dx, distances, closest_tri);
+                    if (CancelF())
+                        return;
+                }
+                if (DebugPrint) System.Console.WriteLine("done sweeping");
+            }
+
             if (ComputeSigns == true) {
 
                 if (DebugPrint) System.Console.WriteLine("done narrow-band");
@@ -340,19 +351,6 @@ namespace g3
                     return;
 
                 if (DebugPrint) System.Console.WriteLine("done intersections");
-
-                if (ComputeMode == ComputeModes.FullGrid) {
-                    // and now we fill in the rest of the distances with fast sweeping
-                    for (int pass = 0; pass < 2; ++pass) {
-                        sweep_pass(origin, dx, distances, closest_tri);
-                        if (CancelF())
-                            return;
-                    }
-                        if (DebugPrint) System.Console.WriteLine("done sweeping");
-                } else {
-                    // nothing!
-                    if (DebugPrint) System.Console.WriteLine("skipped sweeping");
-                }
 
 
                 // then figure out signs (inside/outside) from intersection counts
@@ -460,6 +458,16 @@ namespace g3
                 return;
 
 
+            if (ComputeMode == ComputeModes.FullGrid) {
+                // and now we fill in the rest of the distances with fast sweeping (with or without signs)
+                for (int pass = 0; pass < 2; ++pass) {
+                    sweep_pass(origin, dx, distances, closest_tri);
+                    if (CancelF())
+                        return;
+                }
+                if (DebugPrint) System.Console.WriteLine("done sweeping");
+            }
+
             if (ComputeSigns == true) {
 
                 compute_intersections(origin, dx, ni, nj, nk, intersection_count);
@@ -467,21 +475,6 @@ namespace g3
                     return;
 
                 if (DebugPrint) System.Console.WriteLine("done intersections");
-
-                if (ComputeMode == ComputeModes.FullGrid) {
-                    // and now we fill in the rest of the distances with fast sweeping
-                    for (int pass = 0; pass < 2; ++pass) {
-                        sweep_pass(origin, dx, distances, closest_tri);
-                        if (CancelF())
-                            return;
-                    }
-                    if (DebugPrint) System.Console.WriteLine("done sweeping");
-                } else {
-                    // nothing!
-                    if (DebugPrint) System.Console.WriteLine("skipped sweeping");
-                }
-
-                if (DebugPrint) System.Console.WriteLine("done sweeping");
 
                 // then figure out signs (inside/outside) from intersection counts
                 compute_signs(ni, nj, nk, distances, intersection_count);
@@ -568,7 +561,9 @@ namespace g3
 
             if (DebugPrint) System.Console.WriteLine("done narrow-band tagging");
 
-            double max_dist = exact_band * (dx * MathUtil.SqrtTwo);
+            // (with ExactBandWidth 0 this radius was 0: no sample was found, and FullGrid had nothing to sweep from. The
+            //  sample nearest to a point of the surface is within 0.87 cells of it)
+            double max_dist = Math.Max(exact_band, 1) * (dx * MathUtil.SqrtTwo);
             gParallel.ForEach(grid.Indices(), (idx) => {
                 if ( distances[idx] == 1 ) {
                     int i = idx.x, j = idx.y, k = idx.z;
@@ -594,6 +589,16 @@ namespace g3
             if (CancelF())
                 return;
 
+            if (ComputeMode == ComputeModes.FullGrid) {
+                // and now we fill in the rest of the distances with fast sweeping (with or without signs)
+                for (int pass = 0; pass < 2; ++pass) {
+                    sweep_pass(origin, dx, distances, closest_tri);
+                    if (CancelF())
+                        return;
+                }
+                if (DebugPrint) System.Console.WriteLine("done sweeping");
+            }
+
             if (ComputeSigns == true) {
 
                 if (DebugPrint) System.Console.WriteLine("done narrow-band");
@@ -603,21 +608,6 @@ namespace g3
                     return;
 
                 if (DebugPrint) System.Console.WriteLine("done intersections");
-
-                if (ComputeMode == ComputeModes.FullGrid) {
-                    // and now we fill in the rest of the distances with fast sweeping
-                    for (int pass = 0; pass < 2; ++pass) {
-                        sweep_pass(origin, dx, distances, closest_tri);
-                        if (CancelF())
-                            return;
-                    }
-                    if (DebugPrint) System.Console.WriteLine("done sweeping");
-                } else {
-                    // nothing!
-                    if (DebugPrint) System.Console.WriteLine("skipped sweeping");
-                }
-
-                if (DebugPrint) System.Console.WriteLine("done sweeping");
 
                 // then figure out signs (inside/outside) from intersection counts
                 compute_signs(ni, nj, nk, distances, intersection_count);
@@ -696,6 +686,8 @@ namespace g3
                 try {
                     Vector3d p = cell_center(idx);
                     int near_tid = Spatial.FindNearestTriangle(p);
+                    if (near_tid == DMesh3.InvalidID)       // (vertices and no triangle)
+                        return;
                     Triangle3d tri = new Triangle3d();
                     Mesh.GetTriVertices(near_tid, ref tri.V0, ref tri.V1, ref tri.V2);
                     Vector3d closest = new Vector3d(), bary = new Vector3d();
@@ -718,6 +710,9 @@ namespace g3
             AxisAlignedBox3i bounds = distances.BoundsInclusive;
             double max_dist = NarrowBandMaxDistance; 
             double max_query_dist = max_dist + (2*dx*MathUtil.SqrtTwo);
+            // (the sample nearest to a point of the surface is within half a cell diagonal of it, and those samples of one
+            // part are neighbours of each other: they are followed even if NarrowBandMaxDistance is smaller)
+            double surface_dist = 0.867 * dx;
             int next_pass_count = Q.Count;
             while (next_pass_count > 0) {
 
@@ -751,7 +746,7 @@ namespace g3
                             distances[nbr_linear_idx] = (float)dist;
                             closest_tri[nbr_linear_idx] = near_tid;
                             done[nbr_linear_idx] = true;
-                            if (dist < max_dist) 
+                            if (dist < max_dist || dist < surface_dist)
                                 next_Q.Add(nbr_linear_idx);
                         }
                         grid_lock.Exit();
@@ -846,29 +841,39 @@ namespace g3
                    Vector3d origin, float dx,
                    int di, int dj, int dk)
         {
-            int i0, i1;
-            if (di > 0) { i0 = 1; i1 = phi.ni; } else { i0 = phi.ni - 2; i1 = -1; }
-            int j0, j1;
-            if (dj > 0) { j0 = 1; j1 = phi.nj; } else { j0 = phi.nj - 2; j1 = -1; }
-            int k0, k1;
-            if (dk > 0) { k0 = 1; k1 = phi.nk; } else { k0 = phi.nk - 2; k1 = -1; }
+            int i0, i1, bi;
+            sweep_range(phi.ni, ref di, out i0, out i1, out bi);
+            int j0, j1, bj;
+            sweep_range(phi.nj, ref dj, out j0, out j1, out bj);
+            int k0, k1, bk;
+            sweep_range(phi.nk, ref dk, out k0, out k1, out bk);
             for (int k = k0; k != k1; k += dk) {
                 if (CancelF()) return;
                 for (int j = j0; j != j1; j += dj) {
                     for (int i = i0; i != i1; i += di) {
                         Vector3d gx = new Vector3d((double)i * dx + origin[0], (double)j * dx + origin[1], (double)k * dx + origin[2]);
-                        check_neighbour(phi, closest_tri, ref gx, i, j, k, i - di, j, k);
-                        check_neighbour(phi, closest_tri, ref gx, i, j, k, i, j - dj, k);
-                        check_neighbour(phi, closest_tri, ref gx, i, j, k, i - di, j - dj, k);
-                        check_neighbour(phi, closest_tri, ref gx, i, j, k, i, j, k - dk);
-                        check_neighbour(phi, closest_tri, ref gx, i, j, k, i - di, j, k - dk);
-                        check_neighbour(phi, closest_tri, ref gx, i, j, k, i, j - dj, k - dk);
-                        check_neighbour(phi, closest_tri, ref gx, i, j, k, i - di, j - dj, k - dk);
+                        check_neighbour(phi, closest_tri, ref gx, i, j, k, i - bi, j, k);
+                        check_neighbour(phi, closest_tri, ref gx, i, j, k, i, j - bj, k);
+                        check_neighbour(phi, closest_tri, ref gx, i, j, k, i - bi, j - bj, k);
+                        check_neighbour(phi, closest_tri, ref gx, i, j, k, i, j, k - bk);
+                        check_neighbour(phi, closest_tri, ref gx, i, j, k, i - bi, j, k - bk);
+                        check_neighbour(phi, closest_tri, ref gx, i, j, k, i, j - bj, k - bk);
+                        check_neighbour(phi, closest_tri, ref gx, i, j, k, i - bi, j - bj, k - bk);
                     }
                 }
             }
         }
 
+
+
+        // the samples of one axis in sweep order, and the step back to the neighbour already visited
+        static void sweep_range(int n, ref int d, out int from, out int to, out int back)
+        {
+            // (an axis with one sample has no neighbour along it, but its slice has to be swept along the others)
+            if (n == 1) { d = 1; from = 0; to = 1; back = 0; return; }
+            back = d;
+            if (d > 0) { from = 1; to = n; } else { from = n - 2; to = -1; }
+        }
 
 
         void check_neighbour(DenseGrid3f phi, DenseGrid3i closest_tri,
@@ -998,10 +1003,11 @@ namespace g3
             Vector3f x03 = (x0 - x3);
             float m13 = x13.LengthSquared, m23 = x23.LengthSquared, d = x13.Dot(x23);
             float det = m13 * m23 - d * d;
-            // degenerate (collinear or coincident vertices) triangle: barycentrics are meaningless
-            if (!(det > 1e-6f * m13 * m23))
-                return Math.Min(point_segment_distance(ref x0, ref x1, ref x2),
-                    Math.Min(point_segment_distance(ref x0, ref x1, ref x3), point_segment_distance(ref x0, ref x2, ref x3)));
+            // thin at x3 (or no area): det cancels, and the barycentric coordinates below would be noise
+            if (!(det > 1e-2f * m13 * m23)) {
+                Vector3d p = x0, a1 = x1, a2 = x2, a3 = x3;
+                return (float)point_triangle_distance(ref p, ref a1, ref a2, ref a3);
+            }
             float invdet = 1.0f / det;
             float a = x13.Dot(x03), b = x23.Dot(x03);
             // the barycentric coordinates themselves
@@ -1030,10 +1036,12 @@ namespace g3
             Vector3d x03 = (x0 - x3);
             double m13 = x13.LengthSquared, m23 = x23.LengthSquared, d = x13.Dot(ref x23);
             double det = m13 * m23 - d * d;
-            // degenerate (collinear or coincident vertices) triangle: barycentrics are meaningless
-            if (!(det > 1e-12 * m13 * m23))
-                return Math.Min(point_segment_distance(ref x0, ref x1, ref x2),
-                    Math.Min(point_segment_distance(ref x0, ref x1, ref x3), point_segment_distance(ref x0, ref x2, ref x3)));
+            // thin at x3 (or no area): det cancels, and the barycentric coordinates below would be noise
+            if (!(det > 1e-4 * m13 * m23)) {
+                Vector3d p = x0;
+                Triangle3d thin = new Triangle3d(x1, x2, x3);
+                return Math.Sqrt(DistPoint3Triangle3.DistanceSqr(ref p, ref thin, out _, out _));
+            }
             double invdet = 1.0 / det;
             double a = x13.Dot(ref x03), b = x23.Dot(ref x03);
             // the barycentric coordinates themselves

@@ -115,6 +115,9 @@ namespace g3cli
         static Param DgmNoData() =>
             new Param("no_data", ParamType.Number, "a height equal to this is no data (ESRI ASCII / GeoTIFF: used if the header has no nodata value)");
 
+        static Param DgmGridTolerance() =>
+            new Param("grid_tolerance", ParamType.Number, "XYZ / GeoTIFF: how far a node may lie off the square lattice, in cells (> 0, < 0.5); larger for cells that are square only nearly") { Default = 0.001 };
+
         static HeightGrid ReadDgm(Args args, List<string> warnings = null)
         {
             string path = args.String("input"), format = args.String("format");
@@ -127,6 +130,9 @@ namespace g3cli
             if (File.Exists(path) == false) throw new CommandException(ResultCodes.ReadError, $"file not found: {path}");
             var options = new HeightGridReadOptions();
             if (args.Has("no_data")) options.NoDataValue = args.Number("no_data");
+            options.GridTolerance = args.Number("grid_tolerance");
+            if (!(options.GridTolerance > 0 && options.GridTolerance < 0.5))
+                throw new CommandException(ResultCodes.InvalidArguments, "'grid_tolerance' must be > 0 and < 0.5");
             HeightGridReadResult r;
             if (format == "esri") r = HeightGridReader.ReadEsriAsciiFile(path, options);
             else if (format == "geotiff") r = HeightGridReader.ReadGeoTiffFile(path, options);
@@ -179,6 +185,7 @@ namespace g3cli
             c.Params.Add(new Param("output", ParamType.String, "optional output height grid; .asc is written as ESRI ASCII Grid, anything else as XYZ (unless output_format)") { Positional = true });
             c.Params.Add(DgmFormat());
             c.Params.Add(DgmNoData());
+            c.Params.Add(DgmGridTolerance());
             c.Params.Add(new Param("output_format", ParamType.String, "format of 'output': auto (by extension), xyz or esri") { Default = "auto", Enum = DgmOutputFormats });
             c.Params.Add(new Param("output_no_data", ParamType.Number, "NODATA_value written to an ESRI ASCII Grid") { Default = -9999.0 });
             c.Params.Add(new Param("mesh", ParamType.String, "optional output mesh file of the grid TIN (HeightGrid.BuildMesh)"));
@@ -255,6 +262,7 @@ namespace g3cli
             c.Params.Add(new Param("epsilon", ParamType.Number, "the guaranteed vertical error (the unit of the heights), positive") { Required = true });
             c.Params.Add(DgmFormat());
             c.Params.Add(DgmNoData());
+            c.Params.Add(DgmGridTolerance());
             c.Params.Add(new Param("breaklines", ParamType.String, "breaklines, a GeoJSON file (see the description); or give breaklines_geojson"));
             c.Params.Add(new Param("breaklines_geojson", ParamType.String, "the breaklines as inline GeoJSON text, instead of a file"));
             c.Params.Add(new Param("breakline_heights", ParamType.String, "grid: heights of the breaklines from the grid (the bound holds along them); input: from the z of the positions") { Default = "grid", Enum = new[] { "grid", "input" } });
