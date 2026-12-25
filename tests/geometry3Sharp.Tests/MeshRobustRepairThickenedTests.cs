@@ -154,6 +154,30 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Share(fin, Join(Box(Vector3d.Zero, new Vector3d(5.01, 5.01, 5.01)), Box(new Vector3d(0, 0, 5.3), new Vector3d(5.05, 0.05, 0.25)))), 0.006, 0.01);      // (5 of 605)
         }
 
+        // a sheet joined to a solid along an edge is no part of its own, but a sheet all the same
+        [Fact]
+        public void ASheetJoinedToASolid_Counts()
+        {
+            // (two vertices of the box's top edge, and a flag of the same height as the box is wide)
+            DMesh3 m = Box(Vector3d.Zero, new Vector3d(5, 5, 5), 2);
+            int[] top = m.VertexIndices().Where(v => m.GetVertex(v).x > 4 && m.GetVertex(v).z > 4).OrderBy(v => m.GetVertex(v).y).ToArray();
+            int edge = m.FindEdge(top[0], top[1]);
+            m.RemoveTriangle(m.GetEdgeT(edge).a);
+            int a = m.AppendVertex(new Vector3d(5, -5, 15)), b = m.AppendVertex(new Vector3d(5, 5, 15));
+            Assert.True(m.AppendTriangle(top[0], top[1], b) >= 0 && m.AppendTriangle(top[0], b, a) >= 0);
+            DMesh3 made = Join(Box(Vector3d.Zero, new Vector3d(5.05, 5.05, 5.05)), Box(new Vector3d(5, 0, 10.2), new Vector3d(0.05, 5.05, 5)));
+            double flag = 100 / m.TriangleIndices().Sum(m.GetTriArea);
+            Assert.InRange(Share(m, made), 0.8 * flag, 1.05 * flag);
+        }
+
+        // a large backdrop of which the grid keeps only a scrap is a sheet, whatever became of the rest
+        [Fact]
+        public void AScrapOfASheet_Counts()
+        {
+            DMesh3 sheet = Sheet(new Vector3d(-5, -5, 0), new Vector3d(10, 0, 0), new Vector3d(0, 10, 0), 1);
+            Assert.InRange(Share(sheet, Box(new Vector3d(-4, 0, 0), new Vector3d(0.3, 5, 0.1))), 0.05, 0.07);
+        }
+
         // a narrow plate without its rim: its two walls bound a thin solid, although the winding number between them is low
         [Fact]
         public void ASecondWallInThePlate_IsAThinSolid()
