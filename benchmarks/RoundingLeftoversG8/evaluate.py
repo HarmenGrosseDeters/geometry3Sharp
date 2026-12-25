@@ -32,8 +32,8 @@ def case(a, spec, tmp, arms=None):
             rows.append((spec["id"], "end", end))
         for f in sorted(os.listdir(s)):
             try:
-                r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "audit.py"), os.path.join(s, f)], capture_output=True, text=True, timeout=a.timeout)
-                rows.append((spec["id"], which(f), r.stdout.strip() or "FAIL no output"))
+                r = subprocess.run([sys.executable, os.path.join(HERE, "audit.py"), os.path.join(s, f)], capture_output=True, text=True, timeout=a.timeout)
+                rows.append((spec["id"], which(f), r.stdout.strip() or "FAIL no output " + " ".join(r.stderr.split())[-200:]))
             except subprocess.TimeoutExpired:
                 rows.append((spec["id"], which(f), "FAIL timeout"))
         return rows
@@ -60,7 +60,7 @@ def run(a):
     with tempfile.TemporaryDirectory() as tmp:
         for c in CANARY:
             rows = case(a, c, tmp, "cure,false"); got = result(rows); false = [t.endswith("FAIL") for _, arm, t in rows if "_false" in arm]
-            print("canary %s: %s; false cures refused by the audit: %d of %d" % (c["id"], got, sum(false), len(false)), flush=True)
+            print(*(" | ".join(r) for r in rows if r[1].startswith("audit")), sep="\n"); print("canary %s: %s; false cures refused by the audit: %d of %d" % (c["id"], got, sum(false), len(false)), flush=True)
             if got != CANARY_WANT[c["id"]] or not all(false) or len(false) != (2 if got == "CURED" else 0):
                 sys.exit("canary WRONG")
         with open(a.out, "w") as out:
