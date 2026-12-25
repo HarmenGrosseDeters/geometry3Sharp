@@ -131,10 +131,15 @@ namespace g3
 
 
         public bool IsTransformable { get { return true; } }
+
+        /// <summary>
+        /// Transforms the curves in place, but replaces a circle or an arc in this list if the transform turns it into an ellipse
+        /// (CurveUtils2.TransformCurve)
+        /// </summary>
         public void Transform(ITransform2 xform)
         {
-            foreach (var c in this.curves)
-                c.Transform(xform);
+            for (int i = 0; i < curves.Count; ++i)
+                curves[i] = CurveUtils2.TransformCurve(curves[i], xform);
         }
 
     }

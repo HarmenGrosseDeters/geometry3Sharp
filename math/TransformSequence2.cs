@@ -12,6 +12,52 @@ namespace g3
     }
 
 
+    /// <summary>
+    /// The linear part of an affine ITransform2: the images of the two axis directions, with their lengths.
+    /// </summary>
+    internal readonly struct LinearTransform2
+    {
+        public readonly Vector2d AxisX, AxisY;
+        readonly double scale;
+
+        /// <summary>
+        /// The transform keeps shapes: it only moves, turns, mirrors and scales by the same factor in all directions (up to 1.2e-7 of that
+        /// factor, as in TransformSequence2). Also true for a curve of size 0: a point stays a point.
+        /// </summary>
+        public readonly bool IsSimilarity;
+
+        /// <summary> For a curve of this size at this place </summary>
+        public LinearTransform2(ITransform2 xform, Vector2d center, double size)
+        {
+            // Take a step much longer than the coordinates before and after, so that its image keeps nearly all digits
+            Vector2d moved = xform.TransformP(center);
+            double step = (1 << 20) * Math.Max(Math.Abs(size), Math.Max(
+                Math.Max(Math.Abs(center.x), Math.Abs(center.y)), Math.Max(Math.Abs(moved.x), Math.Abs(moved.y))));
+            AxisX = (xform.TransformP(new Vector2d(center.x + step, center.y)) - moved) / step;
+            AxisY = (xform.TransformP(new Vector2d(center.x, center.y + step)) - moved) / step;
+            double x = AxisX.Length, y = AxisY.Length;
+            scale = Math.Max(x, y);
+            // (written so that NaN, from a transform that is not finite, counts as a similarity and goes on into the result)
+            IsSimilarity = size == 0 || !(Math.Abs(x - y) > MathUtil.Epsilonf * scale || Math.Abs(AxisX.Dot(AxisY)) > MathUtil.Epsilonf * scale * scale);
+        }
+
+        public Vector2d Transform(Vector2d v)
+        {
+            return v.x * AxisX + v.y * AxisY;
+        }
+
+        /// <summary>
+        /// A length under a similarity. TransformScalar() is wrong if the similarity is made of parts that are none, eg twice (scale by (2,1),
+        /// turn by 90 degrees): it uses the x scale of each part.
+        /// </summary>
+        public double TransformLength(ITransform2 xform, double length)
+        {
+            double s = xform.TransformScalar(length), exact = scale * length;
+            return Math.Abs(s - exact) > 1e-6 * Math.Abs(exact) ? exact : s;
+        }
+    }
+
+
 
     /// <summary>
     /// TransformSequence stores an ordered list of basic transformations.
@@ -73,6 +119,11 @@ namespace g3
         public TransformSequence2()
         {
             Operations = new List<XForm>();
+        }
+
+        public TransformSequence2(TransformSequence2 copy)
+        {
+            Operations = new List<XForm>(copy.Operations);
         }
 
 
@@ -137,11 +188,15 @@ namespace g3
             return this;
         }
 
+        /// <summary>
+        /// Apply t2 after the transforms so far. Of a TransformSequence2 the present transforms are copied: later changes of it have no
+        /// effect here. Any other ITransform2 is held by reference.
+        /// </summary>
         public TransformSequence2 Append(ITransform2 t2)
         {
             Operations.Add(new XForm() {
                 type = XFormType.NestedITransform2,
-                xform = t2
+                xform = (t2 is TransformSequence2 sequence) ? new TransformSequence2(sequence) : t2
             });
             return this;
         }
@@ -243,7 +298,8 @@ namespace g3
 
 
         /// <summary>
-        /// Apply transforms to scalar dimension, eg a length or radius. It keeps its sign: a negative scale (a mirror image or
+        /// Apply transforms to scalar dimension, eg a length or radius. Only for scales that are the same in x and y (the x scale is used;
+        /// the Transform() of the curves handles other scales). It keeps its sign: a negative scale (a mirror image or
         /// a half turn) changes points and directions, not the size.
         /// </summary>
         public double TransformScalar(double s)

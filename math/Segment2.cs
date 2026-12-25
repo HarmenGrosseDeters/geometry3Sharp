@@ -156,9 +156,18 @@ namespace g3
         public bool IsTransformable { get { return true; } }
         public void Transform(ITransform2 xform)
         {
+            var linear = new LinearTransform2(xform, Center, Extent);
             Center = xform.TransformP(Center);
-            Direction = xform.TransformN(Direction);
-            Extent = xform.TransformScalar(Extent);
+            if (linear.IsSimilarity) {
+                Extent = linear.TransformLength(xform, Extent);
+                Direction = xform.TransformN(Direction);
+            } else {        // the length depends on the direction
+                Vector2d d = linear.Transform(Direction);
+                double length = d.Length;
+                Extent *= length;
+                if (length > 0)
+                    Direction = d / length;
+            }
         }
 
 

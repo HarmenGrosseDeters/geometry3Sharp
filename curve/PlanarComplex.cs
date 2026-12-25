@@ -995,7 +995,7 @@ namespace g3
                 if ( element is SmoothLoopElement ) {
                     var loop = element as SmoothLoopElement;
                     if (bApplyToSources && loop.source != loop.polygon)
-                        loop.source.Transform(xform);
+                        loop.source = CurveUtils2.TransformCurve(loop.source, xform);
 
                     if ( bRecomputePolygons )
                         UpdateSampling(loop);
@@ -1005,7 +1005,7 @@ namespace g3
                 } else if (element is SmoothCurveElement) {
                     var curve = element as SmoothCurveElement;
                     if (bApplyToSources && curve.source != curve.polyLine)
-                        curve.source.Transform(xform);
+                        curve.source = CurveUtils2.TransformCurve(curve.source, xform);
 
                     if (bRecomputePolygons)
                         UpdateSampling(curve);
