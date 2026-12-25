@@ -456,8 +456,8 @@ namespace g3
     /// from its vertex 0. If no ear exists (self-intersecting or fully degenerate ring), corner 1 is cut anyway,
     /// and a face with a zero Newell normal is a fan from vertex 0. A face with more than <see cref="MaxEarClipVertices"/> (256) vertices
     /// is a fan from vertex 0 too, unless a triangle of that fan points against the normal: then it gets its constrained Delaunay
-    /// triangulation (<see cref="ConstrainedDelaunayMesh2"/>), or stays the fan if its ring crosses itself. A power-of-two scale of the
-    /// vertices gives the same triangles.
+    /// triangulation (<see cref="ConstrainedDelaunayMesh2"/>), or stays the fan if its ring crosses itself, or touches itself other
+    /// than along whole edges. A power-of-two scale of the vertices gives the same triangles (as long as nothing over- or underflows).
     /// <see cref="ToDMesh3"/> adds a rule for the whole mesh: a cut whose new edge is already an edge of a face of the mesh, or the new
     /// edge of a face triangulated before, would give that edge three or four triangles, which DMesh3 refuses (a face would be missing,
     /// the result open): such an ear is passed over for the next one in the scan (if there is no other ear, the first is cut as before).

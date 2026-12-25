@@ -19,7 +19,8 @@ namespace g3
         /// <summary>
         /// The triangles of the polygon with these corners, as indices into corners, in the orientation of the polygon;
         /// null if the fan (0, k, k+1) is to be used. overlaps is true if the fan is used although one of its triangles
-        /// faces against the polygon (no other split either: a self-intersecting outline).
+        /// faces against the polygon (no other split either: the outline crosses itself, or one with more than
+        /// <see cref="DPolyMesh.MaxEarClipVertices"/> corners touches itself; see Delaunay).
         /// </summary>
         public static List<Index3i> Ears(IReadOnlyList<Vector3d> corners, out bool overlaps)
         {
@@ -65,23 +66,38 @@ namespace g3
         }
 
         // The constrained Delaunay triangulation of the polygon in the plane of its normal, as n - 2 triangles of corner
-        // indices, or null if the outline has none (it crosses itself, or comes closer to itself than the tolerance of the
-        // triangulation, 2^-41 of its size). An outline may run along an edge twice, there and back: that is how files write
+        // indices, or null if it has none with a vertex per corner: the outline crosses itself, or touches itself (within the
+        // tolerance of the triangulation, 2^-41 of its size) other than along whole edges. An outline may run along an edge twice, there and back: that is how files write
         // a face with holes. The triangulation has one vertex where such an outline has two corners, so each triangle corner
         // is given to the outline corner whose sector it lies in.
         static List<Index3i> Delaunay(IReadOnlyList<Vector3d> corners, Vector3d normal)
         {
-            // (a corner at the position of the one before it is an ear without area, cut first)
+            // in the plane, relative to the first corner: the tolerance follows the largest coordinate
             int n = corners.Count;
+            normal.Normalize(0);
+            Vector3d.MakePerpVectors(ref normal, out Vector3d u, out Vector3d w);
+            var points = new Vector2d[n];
+            double size = 0;
+            for (int k = 0; k < n; ++k) {
+                Vector3d d = corners[k] - corners[0];
+                points[k] = new Vector2d(d.Dot(u), d.Dot(w));
+                size = Math.Max(size, Math.Max(Math.Abs(points[k].x), Math.Abs(points[k].y)));
+            }
+            if (!(size <= DelaunayMesh2.CoordinateLimit))
+                return null;
+
+            // (a corner that the triangulation would merge with the one before it, eg the end of an arc computed twice, is
+            // an ear without area, cut first)
+            double merge = 2 * ConstrainedDelaunayMesh2.AutoToleranceFactor * size;
             var triangles = new List<Index3i>(n - 2);
             var ring = new List<int>(n);
             for (int k = 0; k < n; ++k) {
-                if (ring.Count > 0 && corners[k] == corners[ring[ring.Count - 1]])
+                if (ring.Count > 0 && points[k].Distance(points[ring[ring.Count - 1]]) <= merge)
                     triangles.Add(new Index3i(ring[ring.Count - 1], k, (k + 1) % n));
                 else
                     ring.Add(k);
             }
-            while (ring.Count > 3 && corners[ring[ring.Count - 1]] == corners[0]) {
+            while (ring.Count > 3 && points[ring[ring.Count - 1]].Distance(points[0]) <= merge) {
                 triangles.Add(new Index3i(ring[ring.Count - 2], ring[ring.Count - 1], 0));
                 ring.RemoveAt(ring.Count - 1);
             }
@@ -89,15 +105,10 @@ namespace g3
             if (m < 3)
                 return null;
 
-            // relative to the first corner: the tolerance follows the largest coordinate
-            Vector3d u = Vector3d.Zero, w = Vector3d.Zero;
-            normal.Normalize(0);
-            Vector3d.MakePerpVectors(ref normal, out u, out w);
             var input = new ConstrainedMesh2Input();
             var outline = new int[m];
             for (int k = 0; k < m; ++k) {
-                Vector3d d = corners[ring[k]] - corners[0];
-                input.Points.Add(new Vector2d(d.Dot(u), d.Dot(w)));
+                input.Points.Add(points[ring[k]]);
                 outline[k] = k;
             }
             input.Rings.Add(new Mesh2Ring(outline));

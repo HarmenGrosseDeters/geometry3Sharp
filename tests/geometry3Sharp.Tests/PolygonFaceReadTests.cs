@@ -295,6 +295,38 @@ namespace geometry3Sharp.Tests
             Assert.Equal(AreaOf(outline), triangles.Sum(t => 0.5 * (outline[t.b] - outline[t.a]).Cross(outline[t.c] - outline[t.a]).Length), 6);
         }
 
+        // a corner twice, the second time a rounding step beside, above or below the first (the end of an arc, computed twice)
+        [Theory]
+        [InlineData(1e-15, 0)]
+        [InlineData(1e-12, 0)]
+        [InlineData(0, 1e-15)]
+        [InlineData(0, -1e-10)]
+        public void LargeFace_NearlyEqualCorners_DoNotOverlap(double beside, double above)
+        {
+            foreach (int at in new[] { 0, 7, 299 }) {
+                List<Vector3d> outline = Gear(75);
+                outline.Insert(at + 1, outline[at] + new Vector3d(beside, 0, above));
+                var warnings = new List<string>();
+                DMesh3 m = Read("off", Text("off", outline, new List<int[]> { Enumerable.Range(0, 301).ToArray() }), warnings);
+                Assert.Empty(warnings);
+                Assert.Equal(299, m.TriangleCount);
+                Assert.Equal(301, m.BoundaryEdgeIndices().Count());
+                Assert.Equal(AreaOf(outline), Surface(m), 6);
+            }
+        }
+
+        // too large for the triangulation in the plane (1e70): the fan, no exception
+        [Fact]
+        public void LargeFace_HugeCoordinates_KeepsTheFan()
+        {
+            var polygon = new DPolyMesh();
+            foreach (Vector3d p in Gear(75)) polygon.AppendVertex(1e71 * p);
+            polygon.AppendFace(Enumerable.Range(0, 300).ToArray());
+            var triangles = new List<Index3i>();
+            Assert.Equal(298, polygon.TriangulateFace(0, triangles));
+            Assert.Equal(Enumerable.Range(1, 298).Select(k => new Index3i(0, k, k + 1)), triangles);
+        }
+
         // an outline with n^2 / 8 crossings: the fan and a warning, without looking at all of them
         [Fact]
         public void LargeSelfIntersectingFace_KeepsTheFanAndWarns()
