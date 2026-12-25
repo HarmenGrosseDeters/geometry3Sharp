@@ -92,7 +92,7 @@ namespace geometry3Sharp.Tests
         public void Pipeline_RefusesAnInconsistentlyOrientedInput_ByDefault()
         {
             var parts = new List<DMesh3> { Box(-1, -1, -1, 2, 2, 2), FlippedCube(3) };
-            var p = new SolidBooleanPipeline(parts, D);
+            var p = new SolidBooleanPipeline(parts, D) { RepairOnRefusal = false };
             Assert.Equal(ExactMeshBoolean.OrientationModes.Refuse, p.Orientation);
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InconsistentOrientation, p.Status);
@@ -101,10 +101,10 @@ namespace geometry3Sharp.Tests
             Assert.Empty(p.Report.RepairedInputs);
             // the earlier behaviour on request
             // (the area majority makes this tool inside-out, an empty solid: the pipeline refuses that unless it is allowed)
-            var legacy = new SolidBooleanPipeline(parts, D) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
+            var legacy = new SolidBooleanPipeline(parts, D) { RepairOnRefusal = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
             Assert.False(legacy.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, legacy.Status);
-            legacy = new SolidBooleanPipeline(parts, D) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowInsideOutInputs = true };
+            legacy = new SolidBooleanPipeline(parts, D) { RepairOnRefusal = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowInsideOutInputs = true };
             Assert.True(legacy.Compute(), legacy.Error);
             Assert.Equal(27, Volume(legacy.Result), 9);
         }

@@ -58,7 +58,7 @@ namespace geometry3Sharp.Tests
 
         static SolidBooleanPipeline Run(DMesh3 a, DMesh3 b, Ops op, Modes mode, bool repair = false)
         {
-            var p = new SolidBooleanPipeline(a, b, op) { DoubledPartsMode = mode, RepairOnRefusal = repair };
+            var p = new SolidBooleanPipeline(a, b, op) { DoubledPartsMode = mode, RepairOnRefusal = repair, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
             p.Compute();
             return p;
         }
@@ -168,7 +168,7 @@ namespace geometry3Sharp.Tests
         public void AnOpenDoubledSolid_IsRefusedAsOpen_AndDiagnoseSaysSo()
         {
             DMesh3 open = BothSides(Without(Tool(), 0));
-            var p = new SolidBooleanPipeline(Workpiece(), open, Ops.Union);
+            var p = new SolidBooleanPipeline(Workpiece(), open, Ops.Union) { RepairOnRefusal = false };
             Assert.False(p.Compute());
             Assert.Equal(PS.OpenInput, p.Status);
             Assert.False(p.Diagnose());
@@ -400,7 +400,7 @@ namespace geometry3Sharp.Tests
             var cache = new SolidBooleanRepairCache();
             int repairs = 0;
             foreach (Ops op in AllOps) {
-                var with = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = true, RepairOnRefusalCache = cache, RobustRepairSetupForTests = r => repairs++ };
+                var with = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RepairOnRefusalCache = cache, RobustRepairSetupForTests = r => repairs++ };
                 Assert.True(with.Compute(), with.Status + ": " + with.Error);
                 SolidBooleanPipeline without = Run(a, b, op, Modes.ReadOneSide, true);
                 AssertSameMesh(without.Result, with.Result);
@@ -410,7 +410,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, repairs);
             // another mesh in the same object is another input
             b.Copy(BothSides(Box(1, 1, 3, 3, 3, 6)));
-            var changed = new SolidBooleanPipeline(a, b, Ops.Intersection) { RepairOnRefusal = true, RepairOnRefusalCache = cache };
+            var changed = new SolidBooleanPipeline(a, b, Ops.Intersection) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RepairOnRefusalCache = cache };
             Assert.True(changed.Compute());
             AssertSolid(changed, 4, 0);
             cache.Clear();
@@ -550,7 +550,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal((PS.Success, true), (p.Status, p.Report.RepairVolumeNotConfirmed));
             var cache = new SolidBooleanRepairCache();
             for (int i = 0; i < 2; ++i) {
-                var q = new SolidBooleanPipeline(file, Box(10, 0, 0, 11, 1, 1), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalCache = cache };
+                var q = new SolidBooleanPipeline(file, Box(10, 0, 0, 11, 1, 1), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RepairOnRefusalCache = cache };
                 Assert.True(q.Compute());
                 Assert.True(q.Report.RepairVolumeNotConfirmed && q.Report.DoubledInputs[0].UnclearSides);
             }

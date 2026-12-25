@@ -92,7 +92,7 @@ namespace gs
                     if (d != null && d.ReadOneSide)
                         copy = parts.OneSide(given[i]);
                     if (turn) {
-                        List<List<int>> inward = TurnedParts.Find(copy ?? given[i], out double volume, out int unclear, out int between);
+                        List<List<int>> inward = partsToTurn(copy ?? given[i], out double volume, out int unclear, out int between);
                         if (unclear > 0)
                             u = new SolidBooleanTurnedInput { UnclearParts = unclear, PartsBetween = between };
                         if (inward != null) {
@@ -120,6 +120,19 @@ namespace gs
                 }
             }
             return read;
+        }
+
+        // The parts to turn, without the thin leftovers that the run drops (DropThinInsideOut): turned they would add a sliver to a result that is right without them
+        static List<List<int>> partsToTurn(DMesh3 mesh, out double volume, out int unclear, out int between)
+        {
+            List<List<int>> inward = TurnedParts.Find(mesh, out volume, out unclear, out between);
+            if ((inward != null || unclear > 0) && ExactMeshBoolean.IsWindingClosed(mesh)) {
+                var dropped = new List<SolidBooleanDroppedComponent>();
+                DMesh3 rest = DropThinInsideOut(new List<DMesh3> { mesh }, new[] { true }, dropped)[0];
+                if (dropped.Count > 0)      // (the copy keeps the ids of the triangles)
+                    inward = TurnedParts.Find(rest, out volume, out unclear, out between);
+            }
+            return inward;
         }
 
         // (the triangle counts of the report are those of the inputs as given)

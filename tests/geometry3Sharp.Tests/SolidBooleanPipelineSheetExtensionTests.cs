@@ -47,7 +47,7 @@ namespace geometry3Sharp.Tests
 
         static SolidBooleanPipeline Make(IEnumerable<DMesh3> inputs, Modes mode, bool stated, Action<SolidBooleanPipeline> more = null)
         {
-            var p = new SolidBooleanPipeline(inputs.ToList(), D) { SheetExtension = mode };
+            var p = new SolidBooleanPipeline(inputs.ToList(), D) { RepairOnRefusal = false, SheetExtension = mode };
             if (stated) p.InputRoles = new Roles(inputs.Select((m, i) => i == 0 || m.IsClosed() ? Sol : S));
             more?.Invoke(p);
             return p;
@@ -77,7 +77,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Off_IsTheDefault_AndAShortSheetIsRefusedAsToday()
         {
-            var stated = new SolidBooleanPipeline(new List<DMesh3> { Cube(), Short(0.005) }, D) { InputRoles = Stated(Sol, S) };
+            var stated = new SolidBooleanPipeline(new List<DMesh3> { Cube(), Short(0.005) }, D) { RepairOnRefusal = false, InputRoles = Stated(Sol, S) };
             Assert.Equal(Modes.Off, stated.SheetExtension);
             Assert.False(stated.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.BooleanFailed, stated.Status);
@@ -85,7 +85,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Rim, stated.SheetReason);
             Assert.Empty(stated.Report.SheetExtensions);
             Assert.Empty(stated.Report.Route);
-            var routed = new SolidBooleanPipeline(new List<DMesh3> { Cube(), Short(0.005) }, D);
+            var routed = new SolidBooleanPipeline(new List<DMesh3> { Cube(), Short(0.005) }, D) { RepairOnRefusal = false };
             Assert.False(routed.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, routed.Status);
             Assert.Equal("SheetRole,Grid,Fallback,Refused", Names(routed));
@@ -427,8 +427,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AFlushRim_IsCuredByTheGridRetryFirst_TheExtensionIsNotReached()
         {
-            var p = new SolidBooleanPipeline(new List<DMesh3> { FlushBlock(), FlushCutter() }, D) { SheetExtension = Modes.AlsoAutoRoutedTools };
-            var without = new SolidBooleanPipeline(new List<DMesh3> { FlushBlock(), FlushCutter() }, D);
+            var p = new SolidBooleanPipeline(new List<DMesh3> { FlushBlock(), FlushCutter() }, D) { RepairOnRefusal = false, SheetExtension = Modes.AlsoAutoRoutedTools };
+            var without = new SolidBooleanPipeline(new List<DMesh3> { FlushBlock(), FlushCutter() }, D) { RepairOnRefusal = false };
             Assert.True(p.Compute(), p.Status + " " + p.Error);
             Assert.True(without.Compute(), without.Error);
             Assert.Equal("SheetRole,Grid,SheetRole", Names(p));

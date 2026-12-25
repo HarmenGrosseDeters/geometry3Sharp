@@ -218,7 +218,7 @@ namespace geometry3Sharp.Tests
 
         static SolidBooleanPipeline Pipeline(SolidBooleanPipeline.AutomaticStepModes? steps = null, Action<ExactMeshBoolean> configure = null)
         {
-            var p = new SolidBooleanPipeline(new List<DMesh3> { Input() }, ExactMeshBoolean.Operations.Union) { ConfigureBoolean = configure };
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Input() }, ExactMeshBoolean.Operations.Union) { RepairOnRefusal = false, ConfigureBoolean = configure };
             if (steps != null)
                 p.AutomaticSteps = steps.Value;
             p.Compute();
@@ -297,7 +297,7 @@ namespace geometry3Sharp.Tests
             DMesh3 tool = new TrivialBox3Generator { Box = new Box3d(b.Center, new Vector3d(h, h, h)) }.Generate().MakeDMesh();
             tool.RemoveTriangle(0);
             var p = new SolidBooleanPipeline(input, tool, ExactMeshBoolean.Operations.Difference) {
-                AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair
+                RepairOnRefusal = false, AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair
             };
             Assert.True(p.Compute(), p.Error);
             Assert.Equal(new[] { "SheetRole", "Fallback", "InputRepair", "ConflictSearch", "InputRepair" }, p.Report.Route.Select(s => s.Name));
@@ -319,7 +319,7 @@ namespace geometry3Sharp.Tests
             sheet.AppendTriangle(0, 2, 3);
             var skipped = new List<bool>();
             var p = new SolidBooleanPipeline(input, sheet, ExactMeshBoolean.Operations.Union) {
-                AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, InputRepair = SolidBooleanPipeline.InputRepairModes.ThickenOpenSheet, OpenSheetHalfThickness = h / 4,
+                RepairOnRefusal = false, AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, InputRepair = SolidBooleanPipeline.InputRepairModes.ThickenOpenSheet, OpenSheetHalfThickness = h / 4,
                 SheetOffsetSetupForTests = m => skipped.Add(m.SkipConflictRun)
             };
             Assert.True(p.Compute(), p.Error);
@@ -372,7 +372,7 @@ namespace geometry3Sharp.Tests
             // on the last run a closed box that holds the whole input is subtracted: a clean result without a triangle
             int booleans = 0;
             DMesh3 big = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0, 0, 0), new Vector3d(1e8, 1e8, 1e8)) }.Generate().MakeDMesh();
-            var p = new SolidBooleanPipeline(new List<DMesh3> { Input(), new DMesh3() }, ExactMeshBoolean.Operations.Difference) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Input(), new DMesh3() }, ExactMeshBoolean.Operations.Difference) { RepairOnRefusal = false, AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
             p.ConfigureBoolean = b => { if (++booleans == 2) b.Meshes[1] = big; };
             Assert.False(p.Compute());
             Assert.Equal(2, booleans);
