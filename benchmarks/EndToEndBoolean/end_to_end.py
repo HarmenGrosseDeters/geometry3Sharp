@@ -18,7 +18,7 @@ SEED = 20261222
 POSES = [x for x in os.environ.get("E2E_POSES", "").split(",") if x] or ["random", "flush", "near"]
 OPS = ["Union", "Intersection", "Difference"]
 OLD = ["pipeline_refusal_old", "repair_old"] if os.environ.get("E2E_TOOL_OLD") else []      # (run branch: the same paths with a second build of the library)
-OURS = OLD + ["exact", "pipeline", "pipeline_given", "pipeline_repair", "pipeline_refusal", "repair", "repair_raw"]      # (repair_raw: with MeshRobustRepair.RawInputReference)
+OURS = OLD + ["exact", "pipeline", "pipeline_given", "pipeline_repair", "pipeline_refusal", "pipeline_strict", "repair", "repair_raw"]      # (repair_raw: with MeshRobustRepair.RawInputReference)
 ORDER = OURS + ["repair_manifold", "manifold", "meshfix_manifold"]
 ONLY = [x for x in os.environ.get("E2E_PATHS", "").split(",") if x]             # only these paths (empty: all)
 WRONG = 0.01          # a wrong solid: the points on the wrong side are more than this share of the solid the operation should give ...
@@ -719,7 +719,8 @@ def canary(fix=None):
                 why = r["paths"][p][OPS[0]].get("why", "")
                 if "crash" in v[p]: print("canary crash", p, why)
             if v["repair"] != ["right"] * 3: bad.append(f"{n} {pose}: repair {v['repair']}")
-            if v.get("pipeline_refusal", ["right"] * 3) != ["right"] * 3: bad.append(f"{n} {pose}: pipeline_refusal {v['pipeline_refusal']}")
+            for p in ("pipeline_refusal", "pipeline_strict"):
+                if v.get(p, ["right"] * 3) != ["right"] * 3: bad.append(f"{n} {pose}: {p} {v[p]}")
             if n == "clean" and any(x != ["right"] * 3 for x in v.values()): bad.append(f"clean {pose}: {v}")
     # a touch is no crossing: two cubes with a common edge are right on every path of ours and marked as touching; two overlapping shells handed on as they are cross
     edge = box((1, 1, 0), (2, 2, 1)); write_off(os.path.join(d, "edge.off"), *join(clean, edge))

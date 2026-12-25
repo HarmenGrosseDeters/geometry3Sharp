@@ -189,14 +189,18 @@ static class Program
                         p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
                         p.Orientation = ExactMeshBoolean.OrientationModes.ByNesting;
                     }
-                    p.RepairOnRefusal = path == "pipeline_refusal";
+                    bool strict = path == "pipeline_strict", onRefusal = strict || path == "pipeline_refusal";      // (strict: the exact repair only, no result that is not confirmed)
+                    p.RepairOnRefusal = onRefusal;
+                    p.RepairOnRefusalNewSurface = !strict;
+                    p.RepairOnRefusalRefuseNotConfirmed = strict;
                     if (path == "pipeline_given") p.DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.Report;     // (solids stored with both sides are nothing, #3729)
                     p.RepairOnRefusalCache = repaired;     // (the three operations repair each input once)
                     ok = p.Compute(); result = p.Result; status = p.Status + " " + p.Report.ResultKind;
                     o["clean"] = p.Report.Clean || p.Report.OnlyContacts || p.Report.ResultKind == SolidBooleanResultKind.EmptyExact;
                     o["not_confirmed"] = p.Report.RepairVolumeNotConfirmed;
-                    if (path != "pipeline_refusal") o["one_side"] = p.Report.DoubledInputs.Count(d => d.ReadOneSide);
-                    if (path == "pipeline_refusal") {
+                    if (!onRefusal) o["one_side"] = p.Report.DoubledInputs.Count(d => d.ReadOneSide);
+                    if (onRefusal) {
+                        o["result_refused"] = p.Report.RepairResultRefused;
                         o["repaired"] = p.Report.RepairedInputs.Select(r => "AB"[r.Index] + " " + r.RepairPath + " iou " + r.VolumeIoU.ToString("G4") + " " + r.TrianglesBefore + ">" + r.TrianglesAfter + " v " + r.VolumeBefore.ToString("G5") + ">" + r.VolumeAfter.ToString("G5") + " a " + r.AreaBefore.ToString("G5") + ">" + r.AreaAfter.ToString("G5")).ToArray();
                         var step = p.Report.Route.LastOrDefault(r => r.Name == "RepairOnRefusal");
                         if (step != null) { o["step"] = step.Reason.Split(':')[0]; if (!ok) { string sf = NoCoordinates(step.Change); o["step_failed"] = sf.Length > 300 ? sf.Substring(0, 300) : sf; } }
