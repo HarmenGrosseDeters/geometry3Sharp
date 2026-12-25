@@ -28,14 +28,14 @@ namespace geometry3Sharp.Tests
             var simple = new SimpleMesh(mesh);
             var quads = new SimpleQuadMesh();
             for (int k = 0; k < 4; ++k) quads.AppendVertex(k & 1, k >> 1, 0);
-            quads.AppendQuad(0, 1, 3, 2);
+            for (int k = 0; k < 3; ++k) quads.AppendQuad(0, 1, 3, 2);
             // (the last two: 3 or 4 times the id does not fit into an int)
             foreach (int id in new[] { -1, -2, int.MinValue, 0, 1, 3, 4, 5, int.MaxValue, 0x60000000, 0x40000000 }) {
                 Assert.Equal(id >= 0 && id < 4, simple.IsVertex(id));
                 Assert.Equal(mesh.IsVertex(id), simple.IsVertex(id));
                 Assert.Equal(mesh.IsTriangle(id), simple.IsTriangle(id));
                 Assert.Equal(id >= 0 && id < 4, quads.IsVertex(id));
-                Assert.Equal(id == 0, quads.IsQuad(id));
+                Assert.Equal(id >= 0 && id < 3, quads.IsQuad(id));
             }
         }
 
