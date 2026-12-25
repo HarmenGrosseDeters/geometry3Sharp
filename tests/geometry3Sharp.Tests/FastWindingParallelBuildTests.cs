@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// The fast-winding cache of DMeshAABBTree3 is built with the two subtrees of the top three levels concurrently,
     /// and ExactMeshBoolean builds the trees of its open meshes concurrently (Lévy classification phase 2,
-    /// docs/design/LEVY_CLASSIFICATION.md 4.1). No floating-point sum crosses threads, so both must give what the serial
+    /// docs/internal/design/LEVY_CLASSIFICATION.md 4.1). No floating-point sum crosses threads, so both must give what the serial
     /// build gives, bit for bit, on every run.
     /// </summary>
     // (FastWindingParallelDepth is static: the tests that set it and restore it run one after another)

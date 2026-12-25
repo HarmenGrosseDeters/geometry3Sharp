@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 namespace g3
 {
     /// <summary>
-    /// Exact slope predicate of a triangle given by double coordinates (docs/design/TERRAIN.md 5.4, oracle (i)).
+    /// Exact slope predicate of a triangle given by double coordinates (docs/internal/design/TERRAIN.md 5.4, oracle (i)).
     /// With n = (b - a) x (c - a), the slope (magnitude of the gradient over XY) is sqrt(nx^2 + ny^2) / |nz|. The
     /// comparison against a limit is a polynomial sign, decided by interval arithmetic (ExactInterval) and, if the
     /// interval contains 0, exactly (ExactDyadic). The orientation does not matter (both sides are squares).

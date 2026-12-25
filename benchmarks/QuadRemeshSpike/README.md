@@ -1,6 +1,6 @@
 # QuadRemeshSpike
 
-A throwaway feasibility prototype for quad remeshing ([QUAD_REMESHING.md](../../docs/design/QUAD_REMESHING.md),
+A throwaway feasibility prototype for quad remeshing ([QUAD_REMESHING.md](../../docs/internal/design/QUAD_REMESHING.md),
 section 3). It is **not** library code and has no tests. It shows what a first field-aligned quad pipeline built
 from the library's existing blocks delivers on procedural shapes. Once a design is chosen, the stages are rebuilt
 in the library with tests. This code is not promoted as it is.

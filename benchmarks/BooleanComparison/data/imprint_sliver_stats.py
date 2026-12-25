@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The exact imprint before and after the sliver cleanup at near contact (#1034, docs/design/IMPRINT_SLIVER_CLEANUP.md).
+"""The exact imprint before and after the sliver cleanup at near contact (#1034, docs/internal/design/IMPRINT_SLIVER_CLEANUP.md).
 
 Reads the results-*.jsonl of two runs of thingi-contact.yml in mode imprint (the rows of compare.py, one per case and method; the
 exact imprint's fields are prefixed with the operation, a_by_b_ / b_by_a_) and writes, per class:

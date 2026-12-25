@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Bugs in spatial/, distance/, queries/ and containment/ from the class-by-class review
-    /// (docs/Analyse-2026-10.md, section 2.4).
+    /// (docs/internal/Analyse-2026-10.md, section 2.4).
     /// </summary>
     public class SpatialFixesTests
     {

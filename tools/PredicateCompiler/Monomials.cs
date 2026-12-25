@@ -1,7 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 //
 // Predicate compiler, the monomial pass: exact sign predicates on double coordinates of any exponent
-// (docs/design/EXACT_FALLBACK_MONOMIALS.md). It reads 'dpredicate' entries (doubles.spec), whose formula is a
+// (docs/internal/design/EXACT_FALLBACK_MONOMIALS.md). It reads 'dpredicate' entries (doubles.spec), whose formula is a
 // homogeneous polynomial of degree d in the input coordinates (the determinant with a column of ones, so no
 // differences of inputs are needed), and generates for each a kernel without floating-point arithmetic:
 //
@@ -156,7 +156,7 @@ namespace G3PredicateCompiler
             sb.Append("using System;\nusing System.Runtime.CompilerServices;\n\nnamespace g3\n{\n");
             sb.Append("    /// <summary>\n");
             sb.Append("    /// Exact sign predicates on double coordinates of any exponent, generated from their formulas by\n");
-            sb.Append("    /// tools/PredicateCompiler (the monomial pass; docs/design/EXACT_FALLBACK_MONOMIALS.md). Every finite double is\n");
+            sb.Append("    /// tools/PredicateCompiler (the monomial pass; docs/internal/design/EXACT_FALLBACK_MONOMIALS.md). Every finite double is\n");
             sb.Append("    /// m 2^e with an integer |m| below 2^53. The predicate is a sum of signed monomials, each a product of d\n");
             sb.Append("    /// mantissas (below 2^(53 d): d limbs) times 2^(the sum of its exponents). The positive and the negative monomials\n");
             sb.Append("    /// are added, shifted to their exponent, into two magnitude accumulators on the stack, and the sign is the\n");

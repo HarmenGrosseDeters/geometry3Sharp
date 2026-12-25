@@ -7,7 +7,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Constrained Delaunay tetrahedralization of a triangle surface, exact (#3297, docs/design/TET_KEEP_SURFACE.md): every input triangle is a union
+    /// Constrained Delaunay tetrahedralization of a triangle surface, exact (#3297, docs/internal/design/TET_KEEP_SURFACE.md): every input triangle is a union
     /// of faces of the result. Steps: check that the triangles meet only in shared vertices and edges; Delaunay tetrahedralization of the vertices; split
     /// every input edge until each piece is an edge of it (H. Si, K. Gaertner 2005; split points on shells around shared vertices, J. R. Shewchuk 2002);
     /// recover each missing triangle by removing the cells it crosses and filling both sides from the triangle and the border of the hole

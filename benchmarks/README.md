@@ -8,7 +8,7 @@ Run any benchmark in Release mode:
 dotnet run --project benchmarks/<BenchmarkName> -c Release
 ```
 
-For cross-cutting performance analyses and profiling write-ups, see [docs/perf/README.md](../docs/perf/README.md).
+For cross-cutting performance analyses and profiling write-ups, see [docs/internal/perf/README.md](../docs/internal/perf/README.md).
 
 ---
 
