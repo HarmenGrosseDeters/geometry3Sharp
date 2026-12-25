@@ -51,7 +51,10 @@ namespace gs
         // bool argument is true before smooth, false after
         public Action<Remesher, bool> ConfigureRemesherF = null;
 
-        // the laplacian smooth is what gives us the smooth fill
+        /// <summary>
+        /// Smooth the fill, so that it continues the surface around the hole (default). Set it to false for a hole in a flat face or a missing flat lid: the
+        /// smoothing can bend the fill out of the plane of the rim (#3930)
+        /// </summary>
         public bool EnableLaplacianSmooth = true;
 
         // higher iterations == smoother result, but more expensive
