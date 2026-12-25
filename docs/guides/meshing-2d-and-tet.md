@@ -125,7 +125,18 @@ if (!free.Ok)
 ## Loop Nesting & 2D Convex Hull (Core Library)
 
 - **Solid regions from arbitrary loops (`g3.PlanarComplex.FindSolidRegions`):** Groups outer rings and nested holes purely by containment regardless of input winding. Note that default simplification tolerance is `0.1` (absolute); set it smaller or `0` for closely spaced loops. A hole that crosses or touches another hole is left out and listed in `DroppedHoles`. With `TrustOrientations`, a hole that crosses or touches its outer loop, or lies inside two, becomes a polygon of its own and is listed in `HolesAsSolids`; without it that is not listed. Check both lists before using the result.
-- **2D convex hull (`g3.ConvexHull2`):** Supports `QueryNumberType.QT_DOUBLE` (exact side tests) and `QT_INT64` (2^20 rounded grid), passed to the constructor (there is no default). `QT_RATIONAL`, `QT_INTEGER` and `QT_FILTERED` are not implemented: the constructor throws `NotImplementedException` for them (on a two-dimensional point set). Coordinates are scaled by an exact power of two internally so small extents behave consistently.
+- **2D convex hull (`g3.ConvexHull2`):** Construct `new ConvexHull2(IList<Vector2d> vertices, double epsilon, QueryNumberType queryType)` with `QueryNumberType.QT_DOUBLE` (exact side tests) or `QT_INT64` (2^20 rounded grid); `QT_RATIONAL`, `QT_INTEGER` and `QT_FILTERED` throw `NotImplementedException`. Coordinates are scaled by an exact power of two internally so small extents behave consistently. Read `Dimension` (`0`, `1`, or `2`), `NumSimplices`, `HullIndices`, and `GetHullPolygon()` ([Meshing2DExample.cs](../examples/Meshing2DExample.cs)).
+
+```csharp
+using System.Collections.Generic;
+using g3;
+
+var hull = new ConvexHull2(points, 0.0, QueryNumberType.QT_DOUBLE);
+if (hull.Dimension == 2) {
+    Polygon2d poly = hull.GetHullPolygon();
+    int[] indices = hull.HullIndices;
+}
+```
 
 ---
 

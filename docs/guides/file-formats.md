@@ -15,14 +15,26 @@
 - **Example:** [MeshIOExample.cs](../examples/MeshIOExample.cs)
 
 ```csharp
+using System.Collections.Generic;
 using g3;
 
+// Simple static read/write
 DMesh3 mesh = StandardMeshReader.ReadMergedMesh("scan.glb");
 if (mesh != null) {
     IOWriteResult res = StandardMeshWriter.WriteMesh("scan.3mf", mesh, WriteOptions.Defaults);
     if (res.code != IOCode.Ok)
         Console.WriteLine(res.message);
 }
+
+// Write several named parts into one .3mf file (read back with StandardMeshReader.ReadMeshes)
+var parts = new List<WriteMesh> { new WriteMesh(partA, "part_a"), new WriteMesh(partB, "part_b") };
+IOWriteResult plateRes = StandardMeshWriter.WriteFile("plate.3mf", parts, WriteOptions.Defaults);
+
+// Capture reader warnings (warningEvent is an instance event, not available on static helpers)
+var builder = new DMesh3Builder();
+var reader = new StandardMeshReader { MeshBuilder = builder };
+reader.warningEvent += (msg, _) => Console.WriteLine("warning: " + msg);
+IOReadResult readRes = reader.Read("scan.off", ReadOptions.Defaults);
 ```
 
 ### Supported Formats

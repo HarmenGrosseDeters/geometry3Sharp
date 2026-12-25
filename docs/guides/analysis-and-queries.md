@@ -89,18 +89,37 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 - **Namespace & classes:** `g3.ContinuousCollision`, `g3.ExactContinuousCollision`, `g3.MeshSweepCollision`
 - **Purpose:** Conservative (`ContinuousCollision`, supports `MinSeparation >= 0`) and exact-predicate (`ExactContinuousCollision`, zero false positives at `MinSeparation == 0`, exact algebraic `ExactCcdTime`) continuous collision queries for linearly moving triangles, edges, and meshes (`MeshSweepCollision.ExactCertification`).
 - **Example:** [BatchQueriesAndCcdExample.cs](../examples/BatchQueriesAndCcdExample.cs)
+- **Mesh sweep setup (`MeshSweepCollision`):** Pass two start meshes and per-vertex end-position arrays indexed by vertex ID (`Vector3d[mesh.MaxVertexID]`), configure `ExactCertification`, `SolidParts`, `CollectAll`, `Parallel`, or `Options.MinSeparation` (`Options.MinSeparation > 0` requires `ExactCertification = false`, else `Compute()` returns `MeshSweepStatus.InvalidInput`), then call `Compute()` which returns `MeshSweepStatus` (`NoCollision`, `Collision`, `InvalidInput`). Inspect `EarliestTimeOfImpact`, `Contacts`, and `CandidatePairCount`.
 - **Overlapping start (`MeshSweepCollision`):** surfaces that cross at `t = 0` are a `Collision` at time 0, decided exactly. `Contacts` lists the crossing edges as `SweepContactKind.EdgeTriangle`, in a self sweep too. A part wholly inside the other mesh's solid touches no surface: set `SolidParts = true` (closed, oriented meshes) to report it as `VertexInSolid`.
 - **First contact or all pairs:** the default (`CollectAll = false`) stops at the first contact and stays fast for motions of many times the mesh size. `CollectAll = true` returns every candidate pair of the whole step, and their number can grow with the product of the triangle counts. `SubSteps` applies to `CollectAll = true` only.
 - **Benchmark note:** On synthetic and sphere-sweep benchmarks (`benchmarks/CcdBenchmark`), `ExactCertification` removed `0` false positives at roughly `4-9x` the cost of conservative `ContinuousCollision`. On the real-data ToI sample `n-body-simulation/18ee` (41,036 EE queries vs `mma_bool`, independent review, 2026-12-20), conservative CCD had `1` false positive (`q7669`) and exact CCD had `0` FP / `0` FN (`177 ms` max; cost ratio not measured on `18ee`) — worth it only where a single false positive matters.
 - **Further reading:** [CCD.md](../design/CCD.md), [EXACT_CCD.md](../design/EXACT_CCD.md)
 
+```csharp
+using g3;
+
+var endA = new Vector3d[meshA.MaxVertexID];
+foreach (int vid in meshA.VertexIndices()) endA[vid] = meshA.GetVertex(vid);
+var endB = new Vector3d[meshB.MaxVertexID];
+foreach (int vid in meshB.VertexIndices()) endB[vid] = meshB.GetVertex(vid) + delta;
+
+var sweep = new MeshSweepCollision(meshA, endA, meshB, endB) {
+    ExactCertification = true,
+    SolidParts = true
+};
+MeshSweepStatus status = sweep.Compute();
+if (status == MeshSweepStatus.Collision)
+    Console.WriteLine($"hit at t={sweep.EarliestTimeOfImpact:F4}, contacts={sweep.Contacts.Count}");
+```
+
 ---
 
-## Exact 3D Convex Hull (`ConvexHull3`)
+## Exact 3D Convex Hull (`ConvexHull3`) & Oriented Bounding Box (`ContOrientedBox3`)
 
-- **Namespace & class:** `g3.ConvexHull3` (`ConvexHull3.HullStatus`)
-- **Purpose:** Deterministic exact 3D Quickhull with optional coplanar facet merging (`MergeCoplanarFaces = true` by default), exact reduced rational volume (`ComputeExactVolume`), exact point-in-hull classification (`PointLocation`: `-1`/`0`/`+1`), directional support queries (`SupportIndex` / `Support`), and exact closed-mesh convexity testing (`IsClosedMeshConvex`).
-- **Example:** [ConvexHull3Example.cs](../examples/ConvexHull3Example.cs)
+- **Namespace & classes:** `g3.ConvexHull3` (`ConvexHull3.HullStatus`), `g3.ContOrientedBox3`
+- **Purpose (`ConvexHull3`):** Deterministic exact 3D Quickhull with optional coplanar facet merging (`MergeCoplanarFaces = true` by default), exact reduced rational volume (`ComputeExactVolume`), exact point-in-hull classification (`PointLocation`: `-1`/`0`/`+1`), directional support queries (`SupportIndex` / `Support`), and exact closed-mesh convexity testing (`IsClosedMeshConvex`).
+- **Purpose (`ContOrientedBox3`):** Computes a PCA-oriented bounding box (`Box3d Box`, `bool ResultValid`) enclosing an `IEnumerable<Vector3d>` point set (with optional `IEnumerable<double>` weights, e.g. triangle areas).
+- **Examples:** [ConvexHull3Example.cs](../examples/ConvexHull3Example.cs), [AnalysisBuildingBlocksExample.cs](../examples/AnalysisBuildingBlocksExample.cs)
 - **Further reading:** [CONVEX_HULL_3D.md](../design/CONVEX_HULL_3D.md)
 
 ```csharp
@@ -114,4 +133,8 @@ if (hull.Compute())
     Vector3d far = hull.Support(new Vector3d(1, 1, 1));
     bool isConvex = ConvexHull3.IsClosedMeshConvex(hull.Result);
 }
+
+var obb = new ContOrientedBox3(mesh.Vertices());   // or new ContOrientedBox3(points, weights)
+if (obb.ResultValid)
+    Console.WriteLine($"OBB center={obb.Box.Center}, extent={obb.Box.Extent}");
 ```

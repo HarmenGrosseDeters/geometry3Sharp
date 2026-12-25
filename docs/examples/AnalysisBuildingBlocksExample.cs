@@ -47,5 +47,13 @@ namespace g3.Examples
             fit.Compute();
             return fit;
         }
+
+        /// <summary> Fits a tight PCA-oriented bounding box (ContOrientedBox3) to vertices of a rotated 6 x 2 x 1 box. </summary>
+        public static ContOrientedBox3 FitOrientedBox()
+        {
+            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(3, 1, 0.5)) }.Generate().MakeDMesh();
+            MeshTransforms.Rotate(box, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 35.0));
+            return new ContOrientedBox3(box.Vertices());
+        }
     }
 }

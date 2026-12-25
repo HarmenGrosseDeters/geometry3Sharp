@@ -90,5 +90,49 @@ namespace g3.Examples
             }
             return System.Math.Sqrt(maxSqr);
         }
+
+        /// <summary>
+        /// Writes multiple named parts into a single .3mf file via StandardMeshWriter.WriteFile
+        /// and reads every build item back with StandardMeshReader.ReadMeshes.
+        /// </summary>
+        public static List<DMesh3> WriteAndReadMultiMesh3mf(string directory)
+        {
+            DMesh3 partA = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, Vector3d.One) }.Generate().MakeDMesh();
+            DMesh3 partB = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(6, 0, 0), Vector3d.One) }.Generate().MakeDMesh();
+
+            string path = Path.Combine(directory, "plate.3mf");
+            var meshes = new List<WriteMesh> {
+                new WriteMesh(partA, "part_a"),
+                new WriteMesh(partB, "part_b")
+            };
+            IOWriteResult written = StandardMeshWriter.WriteFile(path, meshes, WriteOptions.Defaults);
+            if (written.code != IOCode.Ok)
+                throw new IOException(written.message);
+
+            List<DMesh3> loaded = StandardMeshReader.ReadMeshes(path);
+            if (loaded == null)
+                throw new IOException("failed to read multi-mesh 3MF: " + path);
+            return loaded;
+        }
+
+        /// <summary>
+        /// Captures non-fatal reader warnings by instantiating StandardMeshReader, attaching warningEvent,
+        /// setting MeshBuilder, and calling the instance Read method.
+        /// </summary>
+        public static IOReadResult ReadWithWarnings(string directory, out DMesh3 mesh, out List<string> warnings)
+        {
+            string path = Path.Combine(directory, "extra_data.off");
+            File.WriteAllText(path, "OFF\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n3 0 1 2\n");
+
+            warnings = new List<string>();
+            List<string> captured = warnings;
+            var builder = new DMesh3Builder();
+            var reader = new StandardMeshReader { MeshBuilder = builder };
+            reader.warningEvent += (message, extra) => captured.Add(message);
+
+            IOReadResult res = reader.Read(path, ReadOptions.Defaults);
+            mesh = builder.Meshes.Count > 0 ? builder.Meshes[0] : null;
+            return res;
+        }
     }
 }

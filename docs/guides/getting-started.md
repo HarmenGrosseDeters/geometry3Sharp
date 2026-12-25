@@ -117,9 +117,15 @@ tet.AppendTriangle(v0, v1, v3);
 tet.AppendTriangle(v1, v2, v3);
 tet.AppendTriangle(v2, v0, v3);
 
-// Procedural generator
+// Procedural generators
 DMesh3 box = new GridBox3Generator { EdgeVertices = 5 }.Generate().MakeDMesh();
+// CappedCylinderGenerator: float dimensions along +Y (y = 0 to Height); default NoSharedVertices = false gives a closed mesh
+DMesh3 cyl = new CappedCylinderGenerator {
+    BaseRadius = 1.5f, TopRadius = 1.5f, Height = 3.0f, Slices = 32, NoSharedVertices = false
+}.Generate().MakeDMesh();
 ```
+
+`CappedCylinderGenerator` uses `float` for `BaseRadius`, `TopRadius`, `Height`, `StartAngleDeg`, and `EndAngleDeg`, aligns the axis along `+Y` from `y = 0` to `y = Height`, and defaults `NoSharedVertices = false` (closed welded mesh; setting `NoSharedVertices = true` duplicates seam and cap rim vertices for UVs/sharp edges, leaving open boundaries).
 
 Compiled example: [MeshConstructionExample.cs](../examples/MeshConstructionExample.cs).
 
