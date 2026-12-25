@@ -369,6 +369,8 @@ namespace geometry3Sharp.Tests
             Assert.True(CoversOnce(Points(ring.Concat(new double[] { 10, 0, 12, 0, 10, 5 }).ToArray()), Ring.Concat(new[] { 8, 9, 10 }).ToArray()));
             // beside a square on its tip, at the height of its left and right corners (each side's line of sight passes two edges there)
             Assert.True(CoversOnce(Points(0, 0, 1, -1, 2, 0, 1, 1, 4, 0, 5, -1, 5, 1), 0, 1, 2, 0, 2, 3, 4, 5, 6));
+            // inside another one, where the line of sight passes a corner of the outer one at its own height
+            Assert.False(CoversOnce(Points(-10, 0, 20, -10, 20, 10, 1, 0, 2, 0, 1, 1), 0, 1, 2, 3, 4, 5));
             // a triangle on the ring, over the ring's inner outline, around all of it
             Assert.False(CoversOnce(Points(ring.Concat(new double[] { 1, 1, 2, 1, 1, 2 }).ToArray()), Ring.Concat(new[] { 8, 9, 10 }).ToArray()));
             Assert.False(CoversOnce(Points(ring.Concat(new double[] { 4, 1, 5, 1, 4, 5 }).ToArray()), Ring.Concat(new[] { 8, 9, 10 }).ToArray()));
