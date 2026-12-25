@@ -694,6 +694,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal((1, 1, true), (p.Report.DoubledInputs[0].Parts, p.Report.DoubledInputs[0].NestedParts, p.Report.DoubledInputs[0].ReadOneSide));
         }
 
+        // triangles whose three corners lie on a line, stored in both directions (a print model of Thingi10K has five of them beside its solid): they enclose nothing, turned in space neither, where the corners are
+        // on the line up to rounding only
+        [Fact]
+        public void TrianglesWithoutArea_AreNoOpenSolid()
+        {
+            var random = new Random(339);
+            for (int i = 0; i < 300; ++i) {
+                var line = new DMesh3();
+                for (int k = 0; k < 1 + i % 3; ++k) {
+                    Vector3d at = new Vector3d(5 + k, random.NextDouble(), random.NextDouble()), along = new Vector3d(0, 0.4 * (1 + i % 2), 0);
+                    line.AppendTriangle(line.AppendVertex(at), line.AppendVertex(at + along), line.AppendVertex(at + (i % 4 == 0 ? 1.5 : 2) * along));
+                }
+                DMesh3 file = Join(Box(0, 0, 0, 1, 1, 1), BothSides(line));
+                if (i > 3) {
+                    MeshTransforms.Rotate(file, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(random.NextDouble(), random.NextDouble(), 0.1).Normalized, 360 * random.NextDouble()));
+                    MeshTransforms.Scale(file, Math.Pow(10, random.Next(7) - 3));
+                }
+                DoubledParts d = DoubledParts.Find(file, 0.45);
+                Assert.True(d == null || d.Any == false, "case " + i);
+            }
+            // a thin rod is a solid
+            Assert.Equal((1, 0), Counts(BothSides(Box(0, 0, 0, 1e-5, 1e-5, 1))));
+        }
+
         [Fact]
         public void APartOutsideOfARoom_IsNotNested()
         {
