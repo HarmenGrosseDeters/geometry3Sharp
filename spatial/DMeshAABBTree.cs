@@ -618,6 +618,54 @@ namespace g3
             return nCount;
         }
 
+        /// <summary>
+        /// The parity (0 or 1) of the crossings of the segment from origin to origin + length * direction with a closed mesh, or -1 if it is not decided: a triangle that the
+        /// line crosses is nearly parallel to it, so that the place of the crossing is not known well enough. direction: a unit vector. The ends must not be on or next to
+        /// the mesh (nearer than about 1e-11 of the coordinates). Counts as IsInside does (ExactRayTriangle.RayHitPerturbedDirection), but looks only at the boxes along the segment.
+        /// </summary>
+        internal int SegmentParity(Vector3d origin, Vector3d direction, double length)
+        {
+            if (mesh_timestamp != mesh.ShapeTimestamp)
+                throw new Exception("DMeshAABBTree3.SegmentParity: mesh has been modified since tree construction");
+            Ray3d ray = new Ray3d(origin, direction, true);
+            Vector3d lineDirection = ExactRayTriangle.LineDirection(ray.Origin, ray.Direction);
+            int hits = segment_crossings(root_index, ref ray, ref lineDirection, length);
+            return hits < 0 ? -1 : hits & 1;
+        }
+
+        int segment_crossings(int iBox, ref Ray3d ray, ref Vector3d lineDirection, double length)
+        {
+            int idx = box_to_index[iBox];
+            if (idx < triangles_end) {
+                int hits = 0;
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                for (int i = 1; i <= index_list[idx]; ++i) {
+                    mesh.GetTriVertices(index_list[idx + i], ref a, ref b, ref c);
+                    if (ExactRayTriangle.RayHitPerturbedDirection(ray.Origin, lineDirection, a, b, c) == ExactRayTriangle.Miss) continue;
+                    Vector3d n = (b - a).Cross(c - a);
+                    double along = n.Dot(ray.Direction);
+                    if (!(Math.Abs(along) > 1e-4 * n.Length)) return -1;
+                    if (n.Dot(a - ray.Origin) / along < length) hits++;
+                }
+                return hits;
+            }
+            double reach = length + MathUtil.ZeroTolerancef;
+            int child = index_list[idx];
+            if (child < 0) {
+                child = (-child) - 1;
+                return box_ray_intersect_t(child, ray) <= reach ? segment_crossings(child, ref ray, ref lineDirection, length) : 0;
+            }
+            int sum = 0;
+            for (int k = 0; k < 2; ++k) {
+                child = index_list[idx + k] - 1;
+                if (!(box_ray_intersect_t(child, ray) <= reach)) continue;
+                int hits = segment_crossings(child, ref ray, ref lineDirection, length);
+                if (hits < 0) return -1;
+                sum += hits;
+            }
+            return sum;
+        }
+
         protected int find_all_hit_triangles(int iBox, List<int> hitTriangles, ref Ray3d ray, double fMaxDist)
         {
             Vector3d d = ExactRayTriangle.LineDirection(ray.Origin, ray.Direction);
@@ -3161,6 +3209,7 @@ namespace g3
             int leafLimit = Math.Max(TopDownLeafMaxTriCount, 2);    // a set is a leaf if its count is below this; below 2 the split never ends
             int rootnode = (bSorted) ?
                 split_tri_set_sorted(triangles, centers, 0, count, 0, leafLimit, tris, nodes, out rootBox)
+                : count > 4 * ParallelBuildSet && !BuildOnOneThread ? split_tri_set_parallel(triangles, centers, count, leafLimit, tris, nodes, out rootBox)
                 : split_tri_set_midpoint(triangles, centers, 0, count, 0, leafLimit, tris, nodes, out rootBox);
 
             box_to_index = tris.box_to_index;
@@ -3272,29 +3321,9 @@ namespace g3
 
 
 
-        int split_tri_set_midpoint(int[] triangles, Vector3d[] centers, int iStart, int iCount, int depth, int minTriCount,
-            boxes_set tris, boxes_set nodes, out AxisAlignedBox3d box)
+        // sorts the set into the two halves of its interval along the axis of this depth, the lower one first, and gives the number of triangles in that one
+        static int split_midpoint(int[] triangles, Vector3d[] centers, int iStart, int iCount, int depth)
         {
-            box = AxisAlignedBox3d.Empty;
-            int iBox = -1;
-
-            if ( iCount < minTriCount ) {
-                // append new triangles box
-                iBox = tris.iBoxCur++;
-                tris.box_to_index.insert(tris.iIndicesCur, iBox);
-
-                tris.index_list.insert(iCount, tris.iIndicesCur++);
-                for (int i = 0; i < iCount; ++i) {
-                    tris.index_list.insert(triangles[iStart+i], tris.iIndicesCur++);
-                    box.Contain(mesh.GetTriBounds(triangles[iStart + i]));
-                }
-
-                tris.box_centers.insert(box.Center, iBox);
-                tris.box_extents.insert(box.Extents, iBox);
-                
-                return -(iBox+1);
-            }
-
             //compute interval along an axis and find midpoint
             int axis = depth % 3;
             Interval1d interval = Interval1d.Empty;
@@ -3302,7 +3331,7 @@ namespace g3
                 interval.Contain(centers[iStart + i][axis]);
             double midpoint = interval.Center;
 
-            int n0, n1;
+            int n0;
             // (any spread splits: a spread below an absolute 1e-8 (small meshes, thin sets) made another tree than the same
             // mesh scaled up, and so other tie-breaks in the queries; a midpoint that rounds onto an end is handled below)
             if (interval.a < interval.b) {
@@ -3332,19 +3361,108 @@ namespace g3
                 }
 
                 n0 = l;
-                n1 = iCount - n0;
                 // a side left empty (every center on one side of the rounded midpoint): half and half, as for a
                 // near-empty interval (before, the same set recursed with the next axis, without end on all three:
                 // a stack overflow)
-                if (n0 < 1 || n1 < 1) {
+                if (n0 < 1 || n0 >= iCount)
                     n0 = iCount / 2;
-                    n1 = iCount - n0;
-                }
             } else {
                 // interval is near-empty, so no point trying to do sorting, just split half and half
                 n0 = iCount / 2;
-                n1 = iCount - n0;
             }
+            return n0;
+        }
+
+        // The same tree as split_tri_set_midpoint(.., 0, count, 0, ..) makes, box by box, on several threads: the large sets are split one level after the other, the sets of a
+        // level at once; the small ones that are left are built at once, each into boxes of its own; and these are put together in the order of the recursion.
+        const int ParallelBuildSet = 8192;
+        internal bool BuildOnOneThread;      // (tests; the same tree)
+        class build_set { public int Start, Count, Depth, Root; public build_set Low, High; public boxes_set Tris, Nodes; public AxisAlignedBox3d Box; }
+
+        int split_tri_set_parallel(int[] triangles, Vector3d[] centers, int count, int minTriCount, boxes_set tris, boxes_set nodes, out AxisAlignedBox3d box)
+        {
+            var root = new build_set { Count = count };
+            var level = new List<build_set> { root };
+            var small = new List<build_set>();
+            int limit = Math.Max(ParallelBuildSet, minTriCount);
+            while (level.Count > 0) {
+                List<build_set> now = level;
+                gParallel.ForEach(Interval1i.Range(now.Count), (k) => {
+                    build_set s = now[k];
+                    if (s.Count <= limit) return;
+                    int n0 = split_midpoint(triangles, centers, s.Start, s.Count, s.Depth);
+                    s.Low = new build_set { Start = s.Start, Count = n0, Depth = s.Depth + 1 };
+                    s.High = new build_set { Start = s.Start + n0, Count = s.Count - n0, Depth = s.Depth + 1 };
+                });
+                level = new List<build_set>();
+                foreach (build_set s in now) {
+                    if (s.Low == null) small.Add(s);
+                    else { level.Add(s.Low); level.Add(s.High); }
+                }
+            }
+            gParallel.ForEach(Interval1i.Range(small.Count), (k) => {
+                build_set s = small[k];
+                s.Tris = new boxes_set(); s.Nodes = new boxes_set();
+                s.Root = split_tri_set_midpoint(triangles, centers, s.Start, s.Count, s.Depth, minTriCount, s.Tris, s.Nodes, out s.Box);
+            });
+            return join_sets(root, tris, nodes, out box);
+        }
+
+        // (as deep as there are levels of large sets)
+        static int join_sets(build_set s, boxes_set tris, boxes_set nodes, out AxisAlignedBox3d box)
+        {
+            if (s.Low == null) {
+                int triBox = tris.iBoxCur, triIndex = tris.iIndicesCur, nodeBox = nodes.iBoxCur, nodeIndex = nodes.iIndicesCur;
+                for (int i = 0; i < s.Tris.iBoxCur; ++i) append_box(tris, s.Tris.box_to_index[i] + triIndex, s.Tris.box_centers[i], s.Tris.box_extents[i]);
+                for (int i = 0; i < s.Tris.iIndicesCur; ++i) tris.index_list.insert(s.Tris.index_list[i], tris.iIndicesCur++);
+                for (int i = 0; i < s.Nodes.iBoxCur; ++i) append_box(nodes, s.Nodes.box_to_index[i] + nodeIndex, s.Nodes.box_centers[i], s.Nodes.box_extents[i]);
+                for (int i = 0; i < s.Nodes.iIndicesCur; ++i) {
+                    int child = s.Nodes.index_list[i];
+                    nodes.index_list.insert(child < 0 ? child - triBox : child + nodeBox, nodes.iIndicesCur++);
+                }
+                box = s.Box;
+                return s.Root < 0 ? s.Root - triBox : s.Root + nodeBox;
+            }
+            AxisAlignedBox3d box1;
+            int child0 = join_sets(s.Low, tris, nodes, out box), child1 = join_sets(s.High, tris, nodes, out box1);
+            box.Contain(box1);
+            int iBox = append_box(nodes, nodes.iIndicesCur, box.Center, box.Extents);
+            nodes.index_list.insert(child0, nodes.iIndicesCur++);
+            nodes.index_list.insert(child1, nodes.iIndicesCur++);
+            return iBox;
+        }
+
+        static int append_box(boxes_set set, int index, Vector3d center, Vector3d extents)
+        {
+            int iBox = set.iBoxCur++;
+            set.box_to_index.insert(index, iBox); set.box_centers.insert(center, iBox); set.box_extents.insert(extents, iBox);
+            return iBox;
+        }
+
+        int split_tri_set_midpoint(int[] triangles, Vector3d[] centers, int iStart, int iCount, int depth, int minTriCount,
+            boxes_set tris, boxes_set nodes, out AxisAlignedBox3d box)
+        {
+            box = AxisAlignedBox3d.Empty;
+            int iBox = -1;
+
+            if ( iCount < minTriCount ) {
+                // append new triangles box
+                iBox = tris.iBoxCur++;
+                tris.box_to_index.insert(tris.iIndicesCur, iBox);
+
+                tris.index_list.insert(iCount, tris.iIndicesCur++);
+                for (int i = 0; i < iCount; ++i) {
+                    tris.index_list.insert(triangles[iStart+i], tris.iIndicesCur++);
+                    box.Contain(mesh.GetTriBounds(triangles[iStart + i]));
+                }
+
+                tris.box_centers.insert(box.Center, iBox);
+                tris.box_extents.insert(box.Extents, iBox);
+                
+                return -(iBox+1);
+            }
+
+            int n0 = split_midpoint(triangles, centers, iStart, iCount, depth), n1 = iCount - n0;
 
             // create child boxes
             AxisAlignedBox3d box1;
