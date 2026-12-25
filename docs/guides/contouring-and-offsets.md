@@ -26,7 +26,7 @@ This guide covers implicit iso-surface extraction (`MarchingCubes`, `DualContour
 - **Input / mutability:** Evaluates a `BoundedImplicitFunction3d`; outputs a new `DMesh3` in `Mesh`.
 - **Guarantees & limits:** `MarchingCubes.Generate` evaluates slabs in parallel and publishes vertices/triangles in deterministic serial `z/y/x` order, matching serial output bit-for-bit for deterministic thread-safe fields. Validates finite positive `CubeSize` and `int`-representable axis counts (`ArgumentException` before evaluation).
 - **Far from the origin:** `MarchingCubes` keeps a crossing off the ends of its grid edge also where `1e-6 * CubeSize` is below the rounding of the coordinates, so the mesh stays closed as long as a cell has numbers between its corners.
-- **Size of `MarchingCubesPro`:** at most 1,048,575 cells per axis (`GenerateContinuation`: 1,048,574), else `ArgumentException` before any evaluation. Its grid keeps each value as a `float` of the distance to `IsoValue`, so a large level (a pressure of 101325) costs no accuracy near the surface.
+- **Size of `MarchingCubesPro`:** no limit per axis (except in the mode `LinearEdges`), but at most 2^31 - 1 grid nodes in all, else `ArgumentException` before any evaluation; a node takes 4 bytes, with `GenerateContinuation` 8. The grid keeps each value as a `float` of the distance to `IsoValue`, so a large level (a pressure of 101325) costs no accuracy near the surface.
 - **Example:** [OffsetSurfaceExample.cs](../examples/OffsetSurfaceExample.cs)
 - **Further reading:** [CONSERVATIVE_MC_AUDIT.md][o1]
 

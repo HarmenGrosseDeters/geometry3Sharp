@@ -309,17 +309,22 @@ namespace geometry3Sharp.Tests
             Assert.True(infinite.Mesh.IsClosed());
         }
 
-        // two balls 65,536 cells apart shared the keys of their edges
+        // two balls 65,536 cells apart shared the keys of their edges; 2^20 apart: a key with a fixed number of bits per axis would do so again
         [Theory]
-        [InlineData(0, false)]
-        [InlineData(1, false)]
-        [InlineData(2, false)]
-        [InlineData(0, true)]
-        [InlineData(2, true)]
-        public void MarchingCubesPro_MoreThan65535Cells_KeepsTheBallsApart(int axis, bool continuation)
+        [InlineData(0, 65536, false)]
+        [InlineData(1, 65536, false)]
+        [InlineData(2, 65536, false)]
+        [InlineData(0, 65536, true)]
+        [InlineData(2, 65536, true)]
+        [InlineData(0, 1 << 20, false)]
+        [InlineData(1, 1 << 20, false)]
+        [InlineData(2, 1 << 20, false)]
+        [InlineData(1, 1 << 20, true)]
+        [InlineData(0, 1 << 21, true)]
+        public void MarchingCubesPro_LongGrid_KeepsTheBallsApart(int axis, int apart, bool continuation)
         {
             Vector3d a = new Vector3d(1, 1, 1), b = a, size = new Vector3d(2, 2, 2);
-            b[axis] += 65536; size[axis] = 65540;
+            b[axis] += apart; size[axis] = apart + 4;
             var mc = Pro(p => Math.Min(p.Distance(a), p.Distance(b)) - 0.6, 0, new AxisAlignedBox3d(Vector3d.Zero, size), 1);
             Vector3d sa = a, sb = b;
             sa[axis] += 0.55; sb[axis] += 0.55;
@@ -329,19 +334,48 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, MeshConnectedComponents.Separate(mc.Mesh).Length);
         }
 
-        [Fact]
-        public void MarchingCubesPro_MoreThan2Pow20Corners_IsRefused()
+        // a surface that runs through every side of the grid, with other sizes along each axis: no two edges share a vertex
+        [Theory]
+        [InlineData(5, 9, 7, false)]
+        [InlineData(9, 7, 5, false)]
+        [InlineData(7, 5, 9, true)]
+        [InlineData(5, 9, 7, true)]
+        public void MarchingCubesPro_SurfaceThroughAllSides_HasOneVertexPerEdge(int nx, int ny, int nz, bool continuation)
         {
-            foreach (var size in new[] { new Vector3d(1 << 20, 2, 2), new Vector3d(2, (1 << 20) - 1, 2), new Vector3d(2, 2, 3e8) }) {
-                MarchingCubesPro mc = Pro(p => throw new InvalidOperationException("the field was sampled"), 0, new AxisAlignedBox3d(Vector3d.Zero, size), 1);
-                Assert.Contains("cells per axis", Assert.Throws<ArgumentException>(() => mc.Generate()).Message);
-                Assert.Contains("cells per axis", Assert.Throws<ArgumentException>(() => mc.GenerateContinuation(new[] { Vector3d.One })).Message);
+            var box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(nx - 0.5, ny - 0.5, nz - 0.5));
+            MarchingCubesPro mc = Pro(p => Math.Sin(2.1 * p.x) + Math.Sin(2.3 * p.y) + Math.Sin(1.9 * p.z), 0.05, box, 1);
+            var cells = new List<Vector3d>();
+            for (int z = 0; z <= nz; ++z)
+                for (int y = 0; y <= ny; ++y)
+                    for (int x = 0; x <= nx; ++x) cells.Add(new Vector3d(x + 0.5, y + 0.5, z + 0.5));
+            if (continuation) mc.GenerateContinuation(cells); else mc.Generate();
+            // each vertex lies on a grid edge, so two coordinates are whole, and each edge of a triangle lies in one cell
+            Assert.True(mc.Mesh.TriangleCount > 300, "triangles " + mc.Mesh.TriangleCount);
+            var places = new HashSet<Vector3d>();
+            foreach (Vector3d v in mc.Mesh.Vertices()) Assert.True(places.Add(v), "two vertices at " + v);
+            foreach (int eid in mc.Mesh.EdgeIndices()) {
+                Vector3d d = mc.Mesh.GetEdgePoint(eid, 0) - mc.Mesh.GetEdgePoint(eid, 1);
+                Assert.True(d.MaxAbs <= 1, "an edge longer than a cell: " + d);
             }
-            // the last cell that Generate visits and the continuation, which visits one more, does not
-            MarchingCubesPro last = Pro(p => 1, 0, new AxisAlignedBox3d(Vector3d.Zero, new Vector3d((1 << 20) - 2, 0.5, 0.5)), 1);
-            last.Generate();
-            Assert.Equal(0, last.Mesh.TriangleCount);
-            Assert.Throws<ArgumentException>(() => last.GenerateContinuation(new[] { Vector3d.One }));
+        }
+
+        // more nodes than an int counts: the index of the grid would wrap round (65,536 x 32,768 x 4 nodes: to an empty grid)
+        [Fact]
+        public void MarchingCubesPro_MoreNodesThanAnIntCounts_IsRefused()
+        {
+            foreach (var size in new[] { new Vector3d(65534.5, 32766.5, 2.5), new Vector3d(3e8, 2, 2), new Vector3d(2, 2, 2147483646.5) }) {
+                MarchingCubesPro mc = Pro(p => throw new InvalidOperationException("the field was sampled"), 0, new AxisAlignedBox3d(Vector3d.Zero, size), 1);
+                Assert.Contains("nodes", Assert.Throws<ArgumentException>(() => mc.Generate()).Message);
+                Assert.Contains("nodes", Assert.Throws<ArgumentException>(() => mc.GenerateContinuation(new[] { Vector3d.One })).Message);
+            }
+            // LinearEdges samples each cell again and does not read the grid: Generate() goes on as before, the continuation keeps a mark per cell
+            MarchingCubesPro linear = Pro(p => 1, 0, new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(65534.5, 32766.5, 2.5)), 1);
+            linear.RootMode = MarchingCubesPro.RootfindingModes.LinearEdges;
+            linear.CancelF = () => true;
+            linear.Generate();
+            Assert.Equal(0, linear.Mesh.TriangleCount);
+            linear.Bounds.Max.x = 65533.5;
+            Assert.Contains("nodes", Assert.Throws<ArgumentException>(() => linear.GenerateContinuation(new[] { Vector3d.One })).Message);
         }
     }
 }

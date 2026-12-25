@@ -74,7 +74,7 @@ namespace g3
         /// still round a crossing onto a corner); it never repairs a violation: Generate() then throws
         /// InvalidOperationException (a crossing on a grid corner, a collapsed triangle, or as a guard a rejected
         /// one) or ArgumentException (non-finite values), also from the parallel path (InvalidOperationException
-        /// preferred if several cells fail), and the partial mesh must not be used. MarchingCubesPro additionally
+        /// preferred if several cells fail), and the partial mesh must not be used. In this mode MarchingCubesPro additionally
         /// needs a finite positive CubeSize and at most 65535 cells per axis for Generate(), 65534 for
         /// GenerateContinuation(), whose seeds must lie in the grid (cell indices 0 to n), and
         /// otherwise throws ArgumentException before any work. The mode alone certifies nothing about an arbitrary field: the conditional enclosure recipe and
