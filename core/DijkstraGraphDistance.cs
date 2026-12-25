@@ -73,7 +73,7 @@ namespace g3
 
         // maybe should be sparse array?
         List<int> Seeds;
-        List<float> SeedDistances;     // the distance of each entry of Seeds, to start over
+        Dictionary<int,float> SeedDistances;     // the seed distance of each id in Seeds, to start over
         float max_value;
 
         int max_id;
@@ -122,7 +122,7 @@ namespace g3
             }
 
             Seeds = new List<int>();
-            SeedDistances = new List<float>();
+            SeedDistances = new Dictionary<int,float>();
             max_value = float.MinValue;
             if (seeds != null) {
                 foreach (var v in seeds)
@@ -176,7 +176,7 @@ namespace g3
         {
             clear_search();
             Seeds = new List<int>();
-            SeedDistances = new List<float>();
+            SeedDistances = new Dictionary<int,float>();
         }
 
 
@@ -256,13 +256,13 @@ namespace g3
             }
             enqueue_seed(id, seed_dist);
             Seeds.Add(id);
-            SeedDistances.Add(seed_dist);
+            SeedDistances[id] = seed_dist;
             if (seed_dist < max_frozen && (stopped_early || NodeFilterF(id) == false))
                 restart_pending = true;
         }
         void lower_seed(int id, float seed_dist)
         {
-            SeedDistances[Seeds.IndexOf(id)] = seed_dist;
+            SeedDistances[id] = seed_dist;
             if (seed_dist < max_frozen)
                 restart_pending = true;
         }
@@ -284,8 +284,8 @@ namespace g3
         {
             if (restart_pending) {
                 clear_search();
-                for (int i = 0; i < Seeds.Count; ++i)
-                    enqueue_seed(Seeds[i], SeedDistances[i]);
+                foreach (int id in Seeds)
+                    enqueue_seed(id, SeedDistances[id]);
             }
             if (TrackOrder == true)
                 order = new List<int>();
