@@ -57,10 +57,16 @@ if (mesh != null) {
 | Domain | Classes | Formats | Notes |
 |---|---|---|---|
 | Quad / polygon meshes | `g3.PolyMeshIO` | `.obj`, `.ply` (ASCII & binary) | Preserves whole quads and n-gons (`DPolyMesh`); used by `QuadRemesher` |
-| Tetrahedral meshes | `gs.TetMeshWriter`, `gs.TetMeshReader` | `.mesh` (Medit), `.msh` (Gmsh 4.1 / 2.2), `.vtk` (legacy ASCII) | Read & write ASCII with boundary patch markers & region refs; reader uses status results and bounded allocations |
+| Tetrahedral meshes | `gs.TetMeshWriter`, `gs.TetMeshReader` | `.mesh` (Medit), `.msh` (Gmsh 4.1 / 2.2; the reader also takes 4.2), `.vtk` (legacy ASCII) | Read & write ASCII with boundary patch markers & region refs; reader uses status results and bounded allocations |
 | Height grids (DGM / DTM) | `g3.HeightGridReader`, `g3.GeoTiffReader`, `g3.HeightGridWriter`, `g3.GeoTiffWriter` | `.xyz` (regular lattice), `.asc` (ESRI ASCII Grid), `.tif` / `.tiff` (single-band float32/float64 GeoTIFF: read uncompressed/LZW/Deflate, write uncompressed/Deflate; stripped or tiled) | Status-based error reporting, no-data gaps; feeds `TerrainGridTin`; reader bounds compressed chunks (`MaxNodes`, expansion ratio, 64 MiB/chunk) |
 | 2D vector export | `g3.SVGWriter` | `.svg` | Exports 2D curves, polygons, and polylines |
 | Triangle 2D meshes (CLI) | `g3cli mesh2d` | `.poly`, `.node`, `.ele` | Exchange format for 2D constrained/quality meshing ([g3cli README](../../tools/g3cli/README.md)) |
+
+`TetMeshReader` reads 4-node tetrahedra and 3-node triangles and leaves out points and lines. A file with another surface or
+volume element (quadrilateral, prism, pyramid, hexahedron, second-order element) fails with `UnsupportedFormat`, because the mesh
+would have a hole without it. A section that it does not know in a Medit or VTK file fails with `BadHeader`; unknown Gmsh sections
+are skipped, as the Gmsh manual describes. An element in several Gmsh physical groups gets the first of their tags.
+VTK region tags are read from an integer array named `ref`, `CellEntityIds`, `gmsh:physical` or `medit:ref`; without one they are 0.
 
 A height grid that reads `Ok` can still carry a note in `HeightGridReadResult.Message`: no node has a height, or a GeoTIFF
 holds a GDAL scale / offset or further pages that are not used.

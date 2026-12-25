@@ -837,18 +837,22 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData("meshio-vtk42")]
         [InlineData("meshio-vtk51")]
-        public void MutatedRealWorldVtkFiles_ReadSafely(string variant)
+        [InlineData("vtk-all-sections")]
+        [InlineData("msh41-partitioned")]
+        public void MutatedRealWorldTetFiles_ReadSafely(string variant)
         {
-            string text = variant == "meshio-vtk51"
-                ? TetMeshReaderTests.MakeVtk51OffsetsConnectivity()
+            string text = variant == "meshio-vtk51" ? TetMeshReaderTests.MakeVtk51OffsetsConnectivity()
+                : variant == "vtk-all-sections" ? TetMeshReaderLossTests.MakeVtkWithAllSections()
+                : variant == "msh41-partitioned" ? TetMeshReaderLossTests.MakePartitionedMsh41()
                 : TetMeshReaderTests.MakeMeshioStyleVtk42();
+            gs.TetMeshWriter.Format format = variant == "msh41-partitioned" ? gs.TetMeshWriter.Format.Msh41 : gs.TetMeshWriter.Format.Vtk;
             byte[] valid = Encoding.UTF8.GetBytes(text);
-            Assert.Equal("", CheckTetMeshFile(valid, gs.TetMeshWriter.Format.Vtk));
+            Assert.Equal("", CheckTetMeshFile(valid, format));
             var failures = new List<string>();
             for (int seed = 0; seed < CasesPerFormat; ++seed) {
                 var rand = new Random(seed * 7919 + variant.Length * 313 + 7);
                 byte[] data = Mutate(valid, true, rand, out string what);
-                string failure = CheckTetMeshFile(data, gs.TetMeshWriter.Format.Vtk);
+                string failure = CheckTetMeshFile(data, format);
                 if (failure != "") failures.Add($"{variant} seed {seed} ({what}): {failure}");
                 if (failure.StartsWith("no result")) break;
             }
