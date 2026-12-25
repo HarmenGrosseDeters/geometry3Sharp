@@ -69,6 +69,10 @@ namespace g3
         }
 
 
+        /// <summary>
+        /// Append the fill of the polygon of the spans. Returns false if the fill is not bounded by that polygon
+        /// edge for edge, eg because the spans cross (the fill is appended then, too).
+        /// </summary>
         public bool Fill()
         {
             compute_polygon();
@@ -82,8 +86,6 @@ namespace g3
 
             Dictionary<PlanarComplex.Element, int> ElemToLoopMap = new Dictionary<PlanarComplex.Element, int>();
 
-            // generate planar mesh that we will insert polygons into
-            MeshGenerator meshgen;
             float planeW = 1.5f;
             int nDivisions = 0;
             if ( FillTargetEdgeLen < double.MaxValue && FillTargetEdgeLen > 0) {
@@ -91,45 +93,12 @@ namespace g3
                 nDivisions = (n <= 1) ? 0 : n;
             }
 
-            if (nDivisions == 0) {
-                meshgen = new TrivialRectGenerator() {
-                    IndicesMap = new Index2i(1, 2), Width = planeW, Height = planeW,
-                };
-            } else {
-                meshgen = new GriddedRectGenerator() {
-                    IndicesMap = new Index2i(1, 2), Width = planeW, Height = planeW,
-                    EdgeVertices = nDivisions
-                };
-            }
-            DMesh3 FillMesh = meshgen.Generate().MakeDMesh();
-            FillMesh.ReverseOrientation();   // why?!?
-
-            int[] polyVertices = null;
-
-            // insert each poly
-            MeshInsertUVPolyCurve insert = new MeshInsertUVPolyCurve(FillMesh, SpansPoly);
-            ValidationStatus status = insert.Validate(MathUtil.ZeroTolerancef);
-            bool failed = true;
-            if (status == ValidationStatus.Ok) {
-                if (insert.Apply()) {
-                    insert.Simplify();
-                    polyVertices = insert.CurveVertices;
-                    failed = false;
-                }
-            }
-            if (failed)
-                return false;
-            
-            // remove any triangles not contained in gpoly
-            // [TODO] degenerate triangle handling? may be 'on' edge of gpoly...
-            List<int> removeT = new List<int>();
-            foreach (int tid in FillMesh.TriangleIndices()) {
-                Vector3d v = FillMesh.GetTriCentroid(tid);
-                if ( SpansPoly.Contains(v.xy) == false)
-                    removeT.Add(tid);
-            }
-            foreach (int tid in removeT)
-                FillMesh.RemoveTriangle(tid, true, false);
+            // triangulate the polygon
+            int[][] ringVertices;
+            bool[] cut;
+            DMesh3 FillMesh = PlanarFillMesher.Mesh(new List<Polygon2d>() { SpansPoly }, SpansPoly.Contains,
+                planeW, nDivisions, out ringVertices, out cut);
+            int[] polyVertices = ringVertices[0];
 
             //Util.WriteDebugMesh(FillMesh, "c:\\scratch\\CLIPPED_MESH.obj");
 
@@ -175,7 +144,7 @@ namespace g3
 
             // [TODO] should verify that we actually merged the loops...
 
-            return true;
+            return cut[0];
         }
 
 
