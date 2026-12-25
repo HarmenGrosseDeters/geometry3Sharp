@@ -254,6 +254,7 @@ namespace gs
                 segOf[key(a, b)] = barToe.Count;
                 barToe.Add(t); barSeg.Add(0); barDomainSign.Add(domainSign[t]);
                 mouth[t] = true;
+                ++MouthBars;
             }
             cdt.MakeDelaunay();
 
@@ -313,10 +314,14 @@ namespace gs
                 int b1 = add_ray(p[n - 1].xy, n1, -u1, 4 * S, t, n - 2, out l1, out ahead1);
                 // each ray ends where it first meets a toe or the other ray (normals that converge on the slope side)
                 trim_ray(b0, p[0].xy, n0, first_hit(p[0].xy, n0, p[n - 1].xy, n1, toes, closed));
-                limits.Add(new OwnLimit { Toe = t, Bar = b0, Line = l0, Ahead = ahead0 });
-                limits.Add(new OwnLimit { Toe = t, Bar = b1, Line = l1, Ahead = ahead1 });
+                limits.Add(new OwnLimit { Toe = t, Bar = b0, Line = l0, Ahead = ahead0, U0 = p[0].xy, N = n0, Stop = first_hit(p[0].xy, n0, p[n - 1].xy, n1, new List<List<Vector3d>> { p }, new List<bool> { false }) });
+                limits.Add(new OwnLimit { Toe = t, Bar = b1, Line = l1, Ahead = ahead1, U0 = p[n - 1].xy, N = n1, Stop = first_hit(p[n - 1].xy, n1, p[0].xy, n0, new List<List<Vector3d>> { p }, new List<bool> { false }) });
                 trim_ray(b1, p[n - 1].xy, n1, first_hit(p[n - 1].xy, n1, p[0].xy, n0, toes, closed));
             }
+
+            closedToe = closed;
+            if (toes.Count > 1 && OwnLimitsOnly)
+                return reach_of_each(toes.Count, limits, out why, out where);
 
             // components of the faces between the barriers; each must lie on the domain side of all its barriers
             var comp = new int[fEdge.Count];
@@ -359,27 +364,117 @@ namespace gs
             return true;
         }
 
-        struct OwnLimit
+        /// <summary> probe of #4045: an end line limits its own toe only, and the domain is what at least one toe reaches </summary>
+        internal static bool OwnLimitsOnly = System.Environment.GetEnvironmentVariable("G3OLD") == null;
+        bool steps;
+        List<bool> closedToe;
+        internal static bool OpenToesBlock = System.Environment.GetEnvironmentVariable("G3BLOCK") != null;
+
+        // toe t by itself: the areas between its segments and its end lines (each up to its first crossing with the toe or the
+        // other one) each lie on one side
+        bool agrees_alone(int t, List<OwnLimit> limits, out int badBar)
         {
-            public int Toe, Bar, Line, Ahead;
+            badBar = -1;
+            var own = limits.Where(l => l.Toe == t).ToList();
+            Func<int, int> verdict = (h) => {
+                if (hBar[h] >= 0 && barToe[hBar[h]] == t && hBar[h] < toeBarriers + MouthBars) return hBarSide[h] == barDomainSign[hBar[h]] ? 1 : -1;
+                int bar = limit_at(own, h);
+                if (bar < 0) return 0;
+                OwnLimit l = own.First(x => x.Bar == bar);
+                if (double.IsInfinity(l.Stop) == false) {
+                    Vector2d u = to_local(l.U0);
+                    if (Math.Max((K.ApproxLocal(hOrig[h]) - u).Dot(l.N), (K.ApproxLocal(hOrig[hTwin[h]]) - u).Dot(l.N)) > l.Stop + 1e-9 * (l.Stop + u.Length)) return 0;
+                }
+                int side = 0;
+                foreach (int x in cycle(hFace[h])) if ((side = K.Side(hOrig[x], l.Line)) != 0) break;
+                return side == barDomainSign[bar] ? 1 : -1;
+            };
+            var comp = new int[fEdge.Count];
+            for (int f = 0; f < comp.Length; ++f) comp[f] = -1;
+            var stack = new Stack<int>();
+            for (int f0 = 0; f0 < comp.Length; ++f0) {
+                if (comp[f0] >= 0) continue;
+                stack.Push(f0); comp[f0] = f0;
+                int all = 0;
+                while (stack.Count > 0) {
+                    int f = stack.Pop();
+                    foreach (int h in cycle(f)) {
+                        int g = hFace[hTwin[h]];
+                        if (g < 0) continue;
+                        int v = verdict(h);
+                        if (v != 0) {
+                            if (all == 0) all = v; else if (all != v) { badBar = hBar[h] >= 0 ? hBar[h] : limit_at(own, h); return false; }
+                            continue;
+                        }
+                        if (comp[g] < 0) { comp[g] = f0; stack.Push(g); }
+                    }
+                }
+            }
+            return true;
         }
 
-        // toe t's slope reaches the faces connected to its slope side without crossing the toe or, if it is open, its own end
-        // limits (other toes do not move those). The others are marked, and where such a face meets one the slope does
-        // reach, the edge becomes part of the limit: the surface may step there. (An end limit is the whole ray here, also
-        // past the toe itself: what lies on both sides there is next to the toe, so both are reached)
-        void clip_to_own_limits(int t, List<OwnLimit> limits)
+        bool reach_of_each(int nToes, List<OwnLimit> limits, out string why, out Index2i where)
+        {
+            why = ""; where = new Index2i(-1, -1);
+            for (int t = 0; t < nToes; ++t) {
+                int b;
+                if (agrees_alone(t, limits, out b)) continue;
+                why = $"the sides of the toes do not agree (toe {barToe[b]} by itself)";
+                where = new Index2i(barToe[b], barSeg[b]);
+                return false;
+            }
+            steps = true;
+            int nf = fEdge.Count;
+            var reach = new bool[nToes][];
+            for (int t = 0; t < nToes; ++t) reach[t] = reached_by(t, limits, true);
+            var ids = new Dictionary<string, int>();
+            for (int f = 0; f < nf; ++f) {
+                var not = new HashSet<int>();
+                for (int t = 0; t < nToes; ++t) if (reach[t][f] == false) not.Add(t);
+                fDomain[f] = not.Count < nToes;
+                string k = string.Join(",", not.OrderBy(i => i));
+                int id;
+                if (ids.TryGetValue(k, out id) == false) {
+                    if (not.Count == 0) id = 0; else { id = excluded.Count; excluded.Add(not); }
+                    ids[k] = id;
+                }
+                fClip[f] = id;
+            }
+            if (fDomain.Any(d => d) == false) { why = "no slope region on the chosen sides"; return false; }
+            var limitAt = new Func<int, int>[nToes];
+            for (int t = 0; t < nToes; ++t) { var own = limits.Where(l => l.Toe == t).ToList(); limitAt[t] = (h) => limit_at(own, h); }
+            for (int h = 0; h < hOrig.Count; ++h) {
+                int f = hFace[h], g = hFace[hTwin[h]];
+                if (hAlive[h] == false || f < 0 || g < 0 || h > hTwin[h] || (hBar[h] >= 0 && hBar[h] < toeBarriers)) continue;
+                int bar = -1;
+                if (fClip[f] != fClip[g]) {
+                    int old = hBar[h];
+                    if (old >= 0 && old < toeBarriers + MouthBars) bar = old;
+                    for (int t = 0; t < nToes && bar < 0; ++t)
+                        if (reach[t][f] != reach[t][g]) bar = limitAt[t](h);
+                    if (bar < 0) throw new InvalidOperationException("SlopeMap: reach ends at no limit");
+                }
+                hBar[h] = hBar[hTwin[h]] = bar;
+            }
+            return true;
+        }
+        int MouthBars;
+
+        int limit_at(List<OwnLimit> own, int h)
+        {
+            int a = hOrig[h], b = hOrig[hTwin[h]];
+            foreach (var l in own)
+                // (on the line, and not behind the toe's end, as add_ray sets the limit)
+                if (K.Side(a, l.Line) == 0 && K.Side(b, l.Line) == 0 && K.Side(a, l.Ahead) <= 0 && K.Side(b, l.Ahead) <= 0) return l.Bar;
+            return -1;
+        }
+
+        bool[] reached_by(int t, List<OwnLimit> limits, bool allToes)
         {
             var own = limits.Where(l => l.Toe == t).ToList();
-            Func<int, int> limit_at = (h) => {
-                int a = hOrig[h], b = hOrig[hTwin[h]];
-                foreach (var l in own)
-                    // (on the line, and not behind the toe's end, as add_ray sets the limit)
-                    if (K.Side(a, l.Line) == 0 && K.Side(b, l.Line) == 0 && K.Side(a, l.Ahead) <= 0 && K.Side(b, l.Ahead) <= 0) return l.Bar;
-                return -1;
-            };
             // (toe segments and, for a mouth, the segment between the ends carry the toe's own bars)
             Func<int, bool> own_bar = (h) => hBar[h] >= 0 && barToe[hBar[h]] == t && own.All(l => l.Bar != hBar[h]);
+            Func<int, bool> blocks = (h) => own_bar(h) || (allToes && hBar[h] >= 0 && hBar[h] < toeBarriers && (OpenToesBlock || closedToe[barToe[hBar[h]]]));
             var reached = new bool[fEdge.Count];
             var stack = new Stack<int>();
             for (int f = 0; f < fEdge.Count; ++f)
@@ -389,10 +484,29 @@ namespace gs
                 int f = stack.Pop();
                 foreach (int h in cycle(f)) {
                     int g = hFace[hTwin[h]];
-                    if (g < 0 || reached[g] || own_bar(h) || own_bar(hTwin[h]) || limit_at(h) >= 0) continue;
+                    if (g < 0 || reached[g] || blocks(h) || blocks(hTwin[h]) || limit_at(own, h) >= 0) continue;
                     reached[g] = true; stack.Push(g);
                 }
             }
+            return reached;
+        }
+
+        struct OwnLimit
+        {
+            public int Toe, Bar, Line, Ahead;
+            public Vector2d U0, N;
+            public double Stop;
+        }
+
+        // toe t's slope reaches the faces connected to its slope side without crossing the toe or, if it is open, its own end
+        // limits (other toes do not move those). The others are marked, and where such a face meets one the slope does
+        // reach, the edge becomes part of the limit: the surface may step there. (An end limit is the whole ray here, also
+        // past the toe itself: what lies on both sides there is next to the toe, so both are reached)
+        void clip_to_own_limits(int t, List<OwnLimit> limits)
+        {
+            var own = limits.Where(l => l.Toe == t).ToList();
+            Func<int, int> limit_at = (h) => this.limit_at(own, h);
+            var reached = reached_by(t, limits, false);
             var ids = new Dictionary<int, int>();
             for (int f = 0; f < fEdge.Count; ++f) {
                 if (reached[f] || fDomain[f] == false) continue;
@@ -1099,6 +1213,11 @@ namespace gs
         public void Simplify()
         {
             int nf = fEdge.Count;
+            // (an end line with the same slope on both sides is no step)
+            if (steps)
+                for (int h = 0; h < hOrig.Count; ++h)
+                    if (hAlive[h] && hBar[h] >= toeBarriers && in_domain(hFace[h]) && in_domain(hFace[hTwin[h]]) && fLabel[hFace[h]] == fLabel[hFace[hTwin[h]]])
+                        hBar[h] = hBar[hTwin[h]] = -1;
             // the components
             var uf = new int[nf];
             for (int i = 0; i < nf; ++i) uf[i] = i;
@@ -1494,13 +1613,27 @@ namespace gs
                 }
                 if (fLabel[f] != cap) faces.Add(f);
             }
+            Dictionary<long, int> sectorOf = null;                  // (face, kernel vertex) at a step -> its sector
+            Dictionary<int, List<int>> sectorLabels = null;
+            int faceNow = -1;
             var outId = new Dictionary<Vector2d, int>();
+            var sectorId = new Dictionary<int, int>();
             var repOf = new Dictionary<Vector2d, Vector2d>();
             Func<int, int> outVertex = (v) => {
                 Vector2d r = K.Rounded(v);
                 Vector2d rep;
                 if (repOf.TryGetValue(r, out rep)) r = rep;
                 int o;
+                int sector;
+                if (sectorOf != null && sectorOf.TryGetValue(key(faceNow, v), out sector)) {
+                    if (sectorId.TryGetValue(sector, out o)) return o;
+                    double zs = double.MaxValue;
+                    foreach (int l in sectorLabels[sector]) zs = MathUtil.MinExact(zs, K.Height(l, r.x, r.y, lower));
+                    o = mesh.AppendVertex(new Vector3d(r.x, r.y, fill ? -zs : zs));
+                    sectorId[sector] = o;
+                    OutLabels.Add(sectorLabels[sector]);
+                    return o;
+                }
                 if (outId.TryGetValue(r, out o)) return o;
                 double z = double.MaxValue;
                 foreach (int l in labelsAt[r]) z = MathUtil.MinExact(z, K.Height(l, r.x, r.y, lower));     // (the output height: one zero on every runtime)
@@ -1526,11 +1659,42 @@ namespace gs
                 }
             foreach (var l in BarriersAt.Values) l.Sort();
             merge_close_positions(labelsAt, barrierPos, BarriersAt, mergeRadius, repOf);
+            if (steps) find_sectors(repOf, out sectorOf, out sectorLabels);
             DroppedTriangles = append_faces(mesh,
-                faces.Select(f => new KeyValuePair<int, List<int>>(owner[fLabel[f]], cycle(f).Select(h => hOrig[h]).ToList())),
+                faces.Select(f => { faceNow = f; return f; }).Select(f => new KeyValuePair<int, List<int>>(owner[fLabel[f]], cycle(f).Select(h => hOrig[h]).ToList())),
                 triangulate, outVertex, strict, mergeRadius, zip);
             foreach (int v in mesh.VertexIndices()) OnBarrier.Add(barrierPos.Contains(mesh.GetVertex(v).xy));
             return mesh;
+        }
+
+        // where the surface steps (an end line or a toe with slope faces on both sides), the corners of the faces at a position are
+        // grouped into sectors that are connected without crossing a barrier: each gets its own vertex
+        void find_sectors(Dictionary<Vector2d, Vector2d> repOf, out Dictionary<long, int> sectorOf, out Dictionary<int, List<int>> labels)
+        {
+            sectorOf = null; labels = null;
+            Func<int, Vector2d> at = (v) => { Vector2d r = K.Rounded(v), q; return repOf.TryGetValue(r, out q) ? q : r; };
+            var stepAt = new HashSet<Vector2d>();
+            for (int h = 0; h < hOrig.Count; ++h)
+                if (hAlive[h] && hBar[h] >= 0 && in_domain(hFace[h]) && in_domain(hFace[hTwin[h]])) { stepAt.Add(at(hOrig[h])); stepAt.Add(at(hOrig[hTwin[h]])); }
+            if (stepAt.Count == 0) return;
+            var uf = new int[hOrig.Count];
+            for (int i = 0; i < uf.Length; ++i) uf[i] = i;
+            for (int h = 0; h < hOrig.Count; ++h) {
+                if (hAlive[h] == false || in_domain(hFace[h]) == false) continue;
+                if (at(hOrig[h]) == at(hOrig[hNext[h]])) union(uf, h, hNext[h]);
+                int t = hTwin[h];
+                if (hBar[h] < 0 && in_domain(hFace[t])) union(uf, h, hNext[t]);
+            }
+            sectorOf = new Dictionary<long, int>(EdgeKeyComparer.Instance); labels = new Dictionary<int, List<int>>();
+            foreach (int f in OrderedFaces())
+                foreach (int h in cycle(f)) {
+                    if (stepAt.Contains(at(hOrig[h])) == false) continue;
+                    int root = find(uf, h);
+                    sectorOf[key(f, hOrig[h])] = root;
+                    List<int> l;
+                    if (labels.TryGetValue(root, out l) == false) { l = new List<int>(); labels[root] = l; }
+                    if (l.Contains(fLabel[f]) == false) l.Add(fLabel[f]);
+                }
         }
 
         // Positions nearer than the radius become one vertex (z the lowest of the planes of all of them; the exact check
