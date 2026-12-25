@@ -262,6 +262,33 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a floor at the toe's height with one block on it: the second run cuts what a toe a little below the floor cuts,
+        // which needs no toe band. Each scene goes wrong when one part of what joins the toe is taken from the lowered
+        // terrain (the signs at the slope's vertices, those at the terrain's, the seeds), or when the signs or the kind of
+        // an edge are ignored
+        [Theory]
+        [InlineData(16, 16, 21, 19, 3, new[] { 19, 15, 11, 3, 5, 17 }, false, 1.8293)]
+        [InlineData(12, 14, 17, 18, 2, new[] { 13, 9, 10, 15 }, false, 2.1346)]
+        [InlineData(9, 17, 11, 22, 3, new[] { 9, 16, 20, 9 }, true, 4.0099)]
+        [InlineData(11, 12, 12, 17, 3, new[] { 9, 16, 10, 9 }, true, 0.0)]
+        public void BlockBesideTheToe_CutAsWithTheToeBelowTheFloor(int x0, int y0, int x1, int y1, int height, int[] toeXY, bool left, double volume)
+        {
+            var volumes = new List<double>();
+            foreach (double below in new[] { 0, 1e-5 }) {
+                var terrain = Grid(25, 0, 0, (i, j) => i >= x0 && i <= x1 && j >= y0 && j <= y1 ? ToeZ + height : ToeZ);
+                var toe = Enumerable.Range(0, toeXY.Length / 2).Select(i => new Vector3d(toeXY[2 * i], toeXY[2 * i + 1], ToeZ - below));
+                var d = Design(terrain, toe, left ? SlopeToe.Sides.Left : SlopeToe.Sides.Right, TerrainSlopeDesign.Directions.Cut, Similarity.Identity);
+                Assert.True(d.Compute(), d.Status + " " + d.Message);
+                // (the toe step is λ, less the rounding of a height)
+                TerrainSlopeCatchLineTests.AssertComposite(d, false, 0.5 * d.UsedToeLowering);
+                Assert.Equal(below == 0, d.UsedToeBand > 0);
+                Assert.Empty(d.TerrainLeftAtToe);
+                volumes.Add(d.Volume);
+            }
+            Assert.Equal(volume, volumes[1], 1e-3);
+            Assert.Equal(volumes[1], volumes[0], 1e-3);
+        }
+
         // (that the cases above reach the second run)
         [Fact]
         public void WithoutTheToeBand_Refused()
