@@ -955,3 +955,29 @@ Written by a project thread on the coordinator's request. The request said there
 2. Result of the reserved web pairs; then the pipeline row in #3694 or a follow-up.
 3. Parallel mode ends today (12-24): week plan thread and review caps apply again; every open PR needs an owner.
 4. Wide-opening brainstorm ends today; apply the 08:56 limit if it brought nothing more.
+
+## 2026-12-25 07:10 (Berlin): merges since 24 Dec 10:30, batches, decisions
+
+### Merged (master 9ca7df4d07cb023f1b029580d0f7783fe79456bc)
+- Laptop-checked batches via #3706, #3750, #3763, #3773, #3796, #3827, plus #3752; each with the owner's yes.
+- 68 PRs closed as merged since 24 Dec 10:30, train PRs included: #3627 #3641 #3665 #3667 #3677 #3680 #3681 #3686 #3687 #3694 #3695 #3700 #3701 #3703 #3704 #3705 #3707 #3709 #3711 #3712 #3713 #3715 #3716 #3718 #3720 #3725 #3726 #3727 #3728 #3731 #3732 #3734 #3735 #3740 #3741 #3743 #3744 #3745 #3746 #3747 #3748 #3749 #3750 #3752 #3753 #3754 #3757 #3758 #3761 #3763 #3764 #3765 #3766 #3767 #3769 #3771 #3772 #3773 #3774 #3778 #3781 #3783 #3784 #3790 #3793 #3796 #3799 #3827
+
+### Waiting for the owner's yes (nothing merged overnight)
+- Batch one: train/night4-20261225 at c7e3bec7991004fd2b3814588c222a2f8bc45cda, 36 PRs.
+- Batch two (contains batch one): train/two-20261225 at 35ebc0454a09a385cf9de41c63404ec46c1ecbfc; adds #3828 #3830 #3836 #3837 #3851 #3853 #3854 #3859 #3860 #3862 #3863 #3865 #3866 #3868 #3869 #3871 #3872 #3880.
+- Checks: Windows block for 35ebc0454 with the owner; complete Linux run on the same commit started 07:07, not finished at the time of writing.
+- Order rules: #3862 contains #3828; #3860 only with #3880; #3853 contains #3822, #3828 contains #3795 (batch one). In batch one: #3823 needs #3811, #3825 needs #3788, #3751 needs #3742, #3846 needs #3801, #3668 needs #3792.
+
+### Later batch (check the PASS on each final head first)
+- #3847 (behaviour decided, merge not; small conflict with #3855), #3874 (after #3863), #3877 (after or with #3825), #3878 (after #3872), #3883, #3884 (after or with #3869), #3886 (after #3859 and #3875), #3887, #3888, #3890.
+- #3786, #3787, #3826 in this order after #3742 (heads bc014b26, b58c3695, 166170d6).
+
+### Owner decisions since 24 Dec (details in the PRs and issues)
+- Never suppress errors, always return them.
+- The order of triangles and vertices in a result does not matter (runs must still repeat).
+- Repair of web models: 90 % goal dropped; only wrong results that look right and the speed steps in review continue; time goes to MiteredOffset and MeshOffset.
+- Performance phase after batch 6; also repository cleanup.
+- #3853: zero-area files are refused (yes). #3847: "Allow refusing" (25 Dec 06:33). #3828: open filled attics by default (yes).
+
+### Lessons
+- Faults that only the combined run showed: a stored outcome table, a generated document, proof source hashes, and two PRs disagreeing on zero-area input.
