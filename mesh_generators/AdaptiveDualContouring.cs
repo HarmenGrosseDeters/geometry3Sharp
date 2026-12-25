@@ -524,7 +524,7 @@ namespace g3
             // What the checks before do not see, because they look at the triangles that are left: surface whose triangles all collapsed.
             // Each part (connected component) of the uniform contour must stay one part with the same Euler characteristic (a border or a tunnel
             // that closes raises it), and a closed part must not turn over. And a vertex that has no triangle any more (a spike whose rings each
-            // became a point) must lie within a cell of the result. Returns the clusters to take back.
+            // became a point) must lie within a cell of the result, and a merged vertex within a cell of the uniform contour. Returns the clusters to take back.
             List<Key> lost_surface_culprits(DMesh3 m, List<Key> clusterOfOut, Dictionary<Key, int> clusterIds)
             {
                 var result = new List<Key>();
@@ -562,6 +562,20 @@ namespace g3
                             // (a vertex of a cluster has a neighbour in it)
                             foreach (int nb in M0.VtxVerticesItr(v)) if (clusterOfOut[image[nb]].Level >= 1) bad.Add(clusterOfOut[image[nb]]);
                         }
+                    }
+                }
+                // and the other way: nearly parallel planes can meet far from the surface, so a merged vertex must lie within a cell of the uniform contour
+                if (bad.Count == 0) {
+                    DMeshAABBTree3 baseTree = null;
+                    foreach (var kv in clusterIds) {
+                        if (outPart[kv.Value] < 0) continue;
+                        Vector3d p = m.GetVertex(kv.Value);
+                        double d = double.PositiveInfinity;
+                        foreach (int v in members[kv.Key.Level][kv.Key.Root]) d = Math.Min(d, p.DistanceSquared(P0[v]));
+                        if (d <= owner.CellSize * owner.CellSize) continue;
+                        if (baseTree == null) baseTree = new DMeshAABBTree3(M0, true);
+                        baseTree.FindNearestTriangle(p, out d);
+                        if (!(d <= owner.CellSize * owner.CellSize)) bad.Add(kv.Key);
                     }
                 }
                 result.AddRange(bad);

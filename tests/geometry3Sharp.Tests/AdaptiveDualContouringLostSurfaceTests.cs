@@ -195,6 +195,38 @@ namespace geometry3Sharp.Tests
             Assert.True(left / all < share, "mean share of the triangles left: " + left / all);
         }
 
+        // Nearly parallel planes can meet far from the surface: a merged vertex must not leave it (a corner of this tilted plate came out
+        // 2.7 cells away)
+        [Fact]
+        public void MergedVertex_StaysNearTheUniformContour()
+        {
+            Func<Vector3d, double> plate = p => Math.Max(Math.Max(Math.Abs(p.x - 8.4) - 3.2, Math.Abs(p.y - 6) - 1.8),
+                Math.Abs(p.z - 5 + 0.065 * p.x + 0.11 * p.y) - 0.2);
+            DMesh3 uniform = Contour(plate, Grid, 1, 0).Mesh, merged = Contour(plate, Grid, 1, 0.25).Mesh;
+            Assert.Equal(Topology(uniform), Topology(merged));
+            Assert.InRange(Farthest(merged, uniform), 0, 1.0);
+            Assert.InRange(Farthest(uniform, merged), 0, 1.0);
+            Assert.True(merged.TriangleCount < uniform.TriangleCount / 2);
+        }
+
+        // far from the origin the signs of the volumes are still known: no part seems turned over, so the merge goes as far as at the origin
+        [Fact]
+        public void RandomShapes_FarFromTheOrigin_KeepTheirPartsAndDirection()
+        {
+            var far = new Vector3d(1 << 26, -(1 << 26), 1 << 26);
+            double left = 0;
+            for (int seed = 0; seed < 40; ++seed) {
+                var random = new Random(seed);
+                double cell = 0.06 + 0.08 * random.NextDouble();
+                Func<Vector3d, double> f = RandomShape(random, cell, 1);
+                var box = new AxisAlignedBox3d(far - 1.5 * Vector3d.One, far + 1.5 * Vector3d.One);
+                AdaptiveDualContouring uniform = Contour(p => f(p - far), box, cell, 0), merged = Contour(p => f(p - far), box, cell, 0.25);
+                AssertNothingLost(uniform, merged, 2, "seed " + seed);
+                left += (double)merged.Mesh.TriangleCount / Math.Max(1, uniform.Mesh.TriangleCount);
+            }
+            Assert.True(left / 40 < 0.4, "mean share of the triangles left: " + left / 40);
+        }
+
         // a thin part whose clusters are all disks and collapsed onto each other: only the largest are taken back (630 triangles, 658 with all)
         [Fact]
         public void ThinPartOfDisks_GivesBackItsLargestClustersOnly()
