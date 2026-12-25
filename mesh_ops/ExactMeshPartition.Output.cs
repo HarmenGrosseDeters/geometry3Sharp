@@ -89,12 +89,10 @@ namespace g3
         /// </summary>
         /// <param name="materialId">Positive material ID to extract.</param>
         /// <returns>Closed 2-manifold <see cref="DMesh3"/> (empty if <see cref="Complex"/> is null or the material is absent).</returns>
-        [MethodImpl(JitHints.Optimize)]
         public DMesh3 ExtractMaterial(int materialId)
         {
-            var result = new DMesh3();
             if (Status != PartitionStatus.Success || Complex == null || InterfaceMaterials == null || materialId <= 0)
-                return result;
+                return new DMesh3();
 
             var matTris = new List<Index3i>();
             int maxCT = Complex.MaxTriangleID;
@@ -108,6 +106,14 @@ namespace g3
                     matTris.Add(new Index3i(t.a, t.c, t.b));
                 }
             }
+            return build_manifold(Complex, matTris);
+        }
+
+        // triangles with corners in complex as a mesh of their own, separated where they touch themselves (also for ToleranceBandBoolean)
+        [MethodImpl(JitHints.Optimize)]
+        internal static DMesh3 build_manifold(NTMesh3 complex, List<Index3i> matTris)
+        {
+            var result = new DMesh3();
             if (matTris.Count == 0)
                 return result;
 
@@ -141,7 +147,7 @@ namespace g3
                     }
                 } else if (groupList.Count > 2) {
                     var pairs = new List<Index2i>(groupList.Count / 2);
-                    pair_nonmanifold_rounded_edge(Complex, matTris, groupList, u, v, slotParent, pairs);
+                    pair_nonmanifold_rounded_edge(complex, matTris, groupList, u, v, slotParent, pairs);
                     if (pairs.Count > 1) {
                         nmEdgeUV.Add(new Index2i(u, v));
                         nmEdgePairs.Add(pairs);
@@ -157,7 +163,7 @@ namespace g3
             for (int vid = 0; vid < vertexCount; ++vid) {
                 int s0 = rootSlot[vid];
                 int cVid = matTris[s0 / 3][s0 % 3];
-                result.AppendVertex(Complex.GetVertex(cVid));
+                result.AppendVertex(complex.GetVertex(cVid));
             }
 
             // Where a single material touches itself along an edge and its surface reconnects around both endpoints,
@@ -184,7 +190,7 @@ namespace g3
                 for (int gi = 0; gi < groups.Count; ++gi) {
                     var grp = groups[gi];
                     if (grp.Count < 2) continue;
-                    Vector3d mid = 0.5 * Complex.GetVertex(nmU) + 0.5 * Complex.GetVertex(nmV);
+                    Vector3d mid = 0.5 * complex.GetVertex(nmU) + 0.5 * complex.GetVertex(nmV);
                     for (int pi = 0; pi < grp.Count; ++pi) {
                         Index2i pair = grp[pi];
                         int mVid = result.AppendVertex(mid);
@@ -215,9 +221,9 @@ namespace g3
                     int tid = result.AppendTriangle(poly[0], poly[1], poly[2]);
                     if (tid < 0) {
                         Index3i mt = matTris[t];
-                        int la = result.AppendVertex(Complex.GetVertex(mt.a));
-                        int lb = result.AppendVertex(Complex.GetVertex(mt.b));
-                        int lc = result.AppendVertex(Complex.GetVertex(mt.c));
+                        int la = result.AppendVertex(complex.GetVertex(mt.a));
+                        int lb = result.AppendVertex(complex.GetVertex(mt.b));
+                        int lc = result.AppendVertex(complex.GetVertex(mt.c));
                         result.AppendTriangle(la, lb, lc);
                     }
                 } else {

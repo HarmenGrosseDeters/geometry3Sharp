@@ -208,8 +208,9 @@ namespace g3
             /// rounded fan comes from its own exact fan there. A rounded fan comes from an exact fan when it has a vertex that only that exact
             /// fan has there, and none that only another one has; the exact ids are mapped to their survivors (the rounding keeps the global
             /// ids of the vertices it does not merge; the Stage 1 repair moves or removes only vertices inside a sheet, and new vertices match
-            /// nothing). A vertex of two exact fans (an edge pinch) credits neither, so a rounded fan with only such vertices, or with vertices
-            /// of two exact fans (glued together by the rounding), comes from none. Two rounded fans from one exact fan, a rounded fan from
+            /// nothing). A vertex of two exact fans (an edge pinch) credits neither; a rounded fan with only such vertices comes from an exact fan
+            /// with the same vertices (cells of a grid that touch along several edges at one vertex), else from none, as one with vertices of
+            /// two exact fans (glued together by the rounding). Two rounded fans from one exact fan, a rounded fan from
             /// none, or fans from two exact vertices that the rounding merged are a contact the rounding made (conservative: refused rather
             /// than called clean).
             /// </summary>
@@ -234,6 +235,7 @@ namespace g3
                         }
                     var used = new bool[fansAt.Count];
                     bool all = true;
+                    List<int[]> unowned = null;
                     for (int i = 0; i < roundedFans.Count && all; ++i) {
                         int from = -1;
                         foreach (int x in roundedFans[i]) {
@@ -241,14 +243,34 @@ namespace g3
                             if (from < 0) from = o;
                             else if (from != o) { from = -1; break; }
                         }
-                        // each rounded fan has at most one exact fan it can come from, so the assignment needs no matching
-                        if (from < 0 || used[from]) all = false;
+                        // a fan with an exclusive vertex can come from one exact fan only (one with those of two: no exact fan has its vertices, below)
+                        if (from < 0) (unowned ?? (unowned = new List<int[]>())).Add(roundedFans[i]);
+                        else if (used[from]) all = false;
+                        else used[from] = true;
+                    }
+                    // a fan without an exclusive vertex: from an exact fan with the same vertices (equal ones are interchangeable, so the first free one)
+                    for (int i = 0; unowned != null && i < unowned.Count && all; ++i) {
+                        int from = 0;
+                        while (from < fansAt.Count && (used[from] || !same_vertices(unowned[i], fansAt[from], into))) ++from;
+                        if (from == fansAt.Count) all = false;
                         else used[from] = true;
                     }
                     if (all)
                         return true;
                 }
                 return false;
+            }
+
+            // whether the vertices of an exact fan, each replaced by the one it was merged into, are those of a rounded fan (sorted, as fan_neighbours gives them)
+            static bool same_vertices(int[] rounded, int[] exact, Dictionary<int, int> into)
+            {
+                var mapped = new List<int>(exact.Length);
+                foreach (int w in exact)
+                    add_sorted_unique(mapped, into.TryGetValue(w, out int k) ? k : w);
+                if (mapped.Count != rounded.Length) return false;
+                for (int i = 0; i < rounded.Length; ++i)
+                    if (mapped[i] != rounded[i]) return false;
+                return true;
             }
         }
 
@@ -261,14 +283,13 @@ namespace g3
         ///   keeps such exact contacts as valid output. They are returned for thin-cell absorption only. Decided on the vertex ids, so exactly.
         /// - unclean: the other cavities when the floating-point nesting test of NotCleanReason
         ///   (MeshPostRepairCleanup.FindInvertedComponents: interior samples and winding numbers) cannot see them nested, as one thinner
-        ///   than the ulp of its coordinates ("inside-out components"). The test runs once per material, on all its shells as separate
-        ///   components (as ExtractMaterial gives them; it nests a touching cavity, also a sub-ulp one), so no tolerance of its own enters.
-        ///   It answers for the material, not per shell: when it
-        ///   fires, every non-touching cavity is returned. A shell that is not 2-manifold on its own (a pinch inside one shell) cannot be
-        ///   built for the test: then those cavities are returned too (refused rather than called clean).
+        ///   than the ulp of its coordinates ("inside-out components"). The test runs once per material, on all its shells, separated where
+        ///   they touch each other or themselves (build_manifold, as ExtractMaterial; it nests a touching cavity, also a sub-ulp one), so no
+        ///   tolerance of its own enters. It answers for the material, not per shell: when it
+        ///   fires, every non-touching cavity is returned, and also when the separated copy is not closed (refused rather than called clean).
         /// Both lists are in ascending shell order.
         /// </summary>
-        static void cavities_not_clean_after_extraction(Vector3d[] pos, List<List<Index3i>> shells, List<(int Shell, List<int> Enclosers)> cavities,
+        internal static void cavities_not_clean_after_extraction(Vector3d[] pos, List<List<Index3i>> shells, List<(int Shell, List<int> Enclosers)> cavities,
             out List<int> unclean, out List<int> touchingShells)
         {
             unclean = new List<int>();
@@ -298,20 +319,15 @@ namespace g3
             }
             if (remaining == 0)
                 return;
-            // all shells of the material as separate components, in the order of the shell list (deterministic)
-            var mesh = new DMesh3();
-            bool built = true;
-            for (int k = 0; k < shells.Count && built; ++k) {
-                var map = new Dictionary<int, int>();
-                foreach (Index3i t in shells[k]) {
-                    int a = map_shell_vertex(mesh, map, pos, t.a), b = map_shell_vertex(mesh, map, pos, t.b), c = map_shell_vertex(mesh, map, pos, t.c);
-                    if (mesh.AppendTriangle(a, b, c) < 0) {
-                        built = false;
-                        break;
-                    }
-                }
-            }
-            bool fires = !built || (gs.MeshRobustRepair.FindDefects(mesh, false) & gs.MeshRobustRepair.Defects.InsideOutComponents) != 0;
+            // all shells of the material, separated where they touch as ExtractMaterial separates them, in the order of the shell list (deterministic)
+            var corners = new NTMesh3();
+            var map = new Dictionary<int, int>();
+            var tris = new List<Index3i>();
+            for (int k = 0; k < shells.Count; ++k)
+                foreach (Index3i t in shells[k])
+                    tris.Add(new Index3i(shell_corner(corners, map, pos, t.a), shell_corner(corners, map, pos, t.b), shell_corner(corners, map, pos, t.c)));
+            DMesh3 mesh = build_manifold(corners, tris);
+            bool fires = !mesh.IsClosed() || (gs.MeshRobustRepair.FindDefects(mesh, false) & gs.MeshRobustRepair.Defects.InsideOutComponents) != 0;
             if (!fires)
                 return;
             for (int ci = 0; ci < cavities.Count; ++ci)
@@ -319,10 +335,10 @@ namespace g3
                     unclean.Add(cavities[ci].Shell);
         }
 
-        static int map_shell_vertex(DMesh3 mesh, Dictionary<int, int> map, Vector3d[] pos, int v)
+        static int shell_corner(NTMesh3 corners, Dictionary<int, int> map, Vector3d[] pos, int v)
         {
             if (!map.TryGetValue(v, out int id)) {
-                id = mesh.AppendVertex(pos[v]);
+                id = corners.AppendVertex(pos[v]);
                 map[v] = id;
             }
             return id;
@@ -363,7 +379,7 @@ namespace g3
         }
 
         // Exact nesting test: tests whether closed shell inner lies strictly inside closed shell outer using
-        // ExactRayTriangle.RayHitPerturbedDirection from a sample point of inner disjoint from outer's surface.
+        // ExactRayTriangle.RayHitPerturbedDirection from a vertex of inner that is not one of outer, or the exact barycentre of a triangle of inner.
         static bool shell_is_inside_other_exact(Vector3d[] pos, List<Index3i> inner, List<Index3i> outer, AxisAlignedBox3d outerBox)
         {
             var outerVerts = new HashSet<int>();
@@ -387,14 +403,11 @@ namespace g3
                         return (parity & 1) == 1;
                 }
             }
+            // (cells that touch at all their corners. The barycentre is taken exactly: rounded to doubles it can lie on the other side of a surface
+            // that is closer than the rounding)
             for (int i = 0; i < inner.Count; ++i) {
-                Index3i t = inner[i];
-                Vector3d c = (pos[t.a] + pos[t.b] + pos[t.c]) * (1.0 / 3.0);
-                if (!is_finite_vec(c)) continue;
-                if (!box_contains(outerBox, c))
-                    return false;
                 int parity;
-                if (try_exact_ray_parity(pos, c, outer, out parity))
+                if (try_exact_barycentre_ray_parity(pos, inner[i], outer, out parity))
                     return (parity & 1) == 1;
             }
             return false;
