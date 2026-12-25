@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Summary of the order-randomized A/B of the coplanar pre-decision (method ours_ab of abc_chained.py, `chain-ab` of the benchmark tool;
-docs/perf/BOOLEAN_COPLANAR_PREDECISION.md). Input: result rows (jsonl) or the text of a job log with the lines `AB {json}`.
+docs/internal/perf/BOOLEAN_COPLANAR_PREDECISION.md). Input: result rows (jsonl) or the text of a job log with the lines `AB {json}`.
 Usage: coplanar_ab.py summary <file>...
 
 Per step: the sum over chains of the median times with the pre-decision on and off (s), their change, the median of the per-chain changes,

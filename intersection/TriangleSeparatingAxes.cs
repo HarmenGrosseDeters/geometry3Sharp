@@ -7,7 +7,7 @@ namespace g3
     /// A conservative "apart" test for two triangles with double corners, from axes computed once per triangle: the
     /// filter in front of the pair test of MeshRoundingRepair's full pair search, where a query triangle has hundreds of
     /// box neighbours on results with long thin triangles on tilted faces and none of them intersects
-    /// (docs/research/ROUNDING_COST_2026-11.md section 5, docs/design/SNAP_ROUNDING_3D.md section 5.3).
+    /// (docs/internal/research/ROUNDING_COST_2026-11.md section 5, docs/internal/design/SNAP_ROUNDING_3D.md section 5.3).
     ///
     /// Rule. A triangle T has four axes a_0 .. a_3 with double components: its normal n = (T1 - T0) x (T2 - T0) and the
     /// in-plane normals of its edges, n x (T1 - T0), n x (T2 - T1), n x (T0 - T2), all computed in doubles. For an axis
@@ -44,7 +44,7 @@ namespace g3
     /// underflow) corresponds to the lemma of the Z3 pilot (tools/Z3Pilot/separating_axis.py) for its prototype
     /// (benchmarks/SnapRoundingExperiment/CandidateCulling.cs); this file has no source contract with the pilot, and the pilot
     /// has no Tiny term and assumes no underflow. The full bound (with Tiny and the underflow case split below) is derived
-    /// here and in docs/design/SNAP_ROUNDING_3D.md section 5.3, and checked by the value tests of TriangleSeparatingAxesTests
+    /// here and in docs/internal/design/SNAP_ROUNDING_3D.md section 5.3, and checked by the value tests of TriangleSeparatingAxesTests
     /// and by review.
     ///
     /// Size. MeshRoundingRepair keeps the axes (Stride doubles per triangle) in one array and uses none above

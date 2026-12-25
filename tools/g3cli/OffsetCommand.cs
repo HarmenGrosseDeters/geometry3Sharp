@@ -8,9 +8,9 @@ using g3;
 namespace g3cli
 {
     /// <summary>
-    /// offset: the offset surface of a closed mesh by marching cubes on a signed distance grid (docs/design/CLI_MCP_UPDATE.md section 1,
+    /// offset: the offset surface of a closed mesh by marching cubes on a signed distance grid (docs/internal/design/CLI_MCP_UPDATE.md section 1,
     /// owner decision Q1: LinearEdges as an option, enclosure_claim "none"), or, opt-in with method mesh_offset, by gs.MeshOffset
-    /// (docs/design/MESH_OFFSET.md section 10: a band certificate, enclosure_claim "band"; coordinator decision 2026-11-13,
+    /// (docs/internal/design/MESH_OFFSET.md section 10: a band certificate, enclosure_claim "band"; coordinator decision 2026-11-13,
     /// the default stays sdf_mc).
     /// </summary>
     public static partial class Commands
@@ -27,7 +27,7 @@ namespace g3cli
                     "original corner samples without the endpoint nudges (the mode of the conservative marching cubes audit): it requires finite samples, no sample exactly at the iso value and crossings " +
                     "strictly inside their edges and never repairs a violation (the command then fails with operation_failed and offset_status linear_edges_precondition, and writes nothing). " +
                     "The result states enclosure_claim \"none\": this command promises nothing about the offset surface enclosing the input; the signed distance of a mesh is sampled in float and is " +
-                    "not the exact 1-Lipschitz field the enclosure recipe (docs/design/CONSERVATIVE_MC_AUDIT.md) assumes. Inputs that are not closed, or whose triangles face inward (negative volume), are refused (the sign comes from the inside test; a mesh with some components inside out is not detected). " +
+                    "not the exact 1-Lipschitz field the enclosure recipe (docs/internal/design/CONSERVATIVE_MC_AUDIT.md) assumes. Inputs that are not closed, or whose triangles face inward (negative volume), are refused (the sign comes from the inside test; a mesh with some components inside out is not detected). " +
                     "method mesh_offset (opt-in) uses MeshOffset instead: dual contouring of the exact distance field with sharp creases where offset sheets meet, the self-intersection test decided exactly " +
                     "(self_intersection_free), and a proven band (band_deviation: every point of the result has a signed distance within that of distance; missing_bound: every point of the offset surface is within that of the result; band_certified: both within half a cell, so no part of the offset surface is missing); " +
                     "enclosure_claim is then \"band\". It needs a cell of at most half of |distance| (cell_size or relative_cell_size as for sdf_mc; default |distance| / 4), max_cells bounds its grid nodes, root_mode other than " +

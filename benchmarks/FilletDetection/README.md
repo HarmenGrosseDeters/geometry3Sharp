@@ -1,7 +1,7 @@
 # FilletDetection
 
 Research spike (2026-11): can the fillets of a CAD mesh be found, and the sharp design edge rebuilt? Study and numbers in
-[docs/research/DEFILLET_SPIKE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/DEFILLET_SPIKE_2026-11.md). No library change; everything here is
+[docs/internal/research/DEFILLET_SPIKE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/DEFILLET_SPIKE_2026-11.md). No library change; everything here is
 prototype code.
 
 ```
@@ -127,5 +127,5 @@ patch that is not a fillet by its rule (bores, bosses, blends of other types) as
 may be fillet-like geometry the heuristic does not call a fillet. The procedural solids (where the detector left the
 rod and the bore unmarked) do not show which share that is. Telling the two apart would need a label source this project
 does not have; without it there is no principled fix in the sense of the rule. Outcome: the analysis
-class (option A of the [study](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/DEFILLET_SPIKE_2026-11.md)) is not built, and with it the label
+class (option A of the [study](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/DEFILLET_SPIKE_2026-11.md)) is not built, and with it the label
 consumers (option B).

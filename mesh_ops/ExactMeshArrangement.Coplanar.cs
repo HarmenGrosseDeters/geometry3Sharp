@@ -10,7 +10,7 @@ namespace g3
     internal partial class ExactMeshArrangement
     {
         /// <summary>
-        /// for tests and the benchmark A/B (docs/perf/BOOLEAN_COPLANAR_PREDECISION.md): decide the coplanar pairs that meet only in
+        /// for tests and the benchmark A/B (docs/internal/perf/BOOLEAN_COPLANAR_PREDECISION.md): decide the coplanar pairs that meet only in
         /// their shared corners or their shared edge before clipping them (meets_only_at_shared). Default true; false clips every pair
         /// as before. The result is the same either way (the pairs add only corners and boundary edges of the triangles they are
         /// added to, which prepare_touched and triangulate_touched treat as nothing).

@@ -12,7 +12,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// QA 2.0 T11 (MarchingCubes; the terrain relations follow in their own PR): CsCheck campaign for MarchingCubes and MarchingCubesPro on random compositions of exact signed distance
     /// primitives (sphere, box, torus, capsule; union and subtraction), all 1-Lipschitz.
-    ///   - LinearEdges at the normalized recipe (docs/design/CONSERVATIVE_MC_AUDIT.md: dyadic grid h = 2^-4 on [-1/2, 1/2]^3, level
+    ///   - LinearEdges at the normalized recipe (docs/internal/design/CONSERVATIVE_MC_AUDIT.md: dyadic grid h = 2^-4 on [-1/2, 1/2]^3, level
     ///     sqrt(3) h / 2 + 2^-26, shapes away from the boundary): no exception, closed, valid, finite, and every sampled point of
     ///     {f &lt;= 0} has winding number above 0.99 (the enclosure);
     ///   - every root mode (MarchingCubes): parallel equals serial and a repeated run equals the first bit for bit; MarchingCubesPro is

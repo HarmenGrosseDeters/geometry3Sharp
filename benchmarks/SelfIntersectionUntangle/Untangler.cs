@@ -5,7 +5,7 @@ using g3;
 using gs;
 
 // A simple floating-point prototype of local self-intersection untangling, for the upper-bound measurement of
-// docs/research/SELF_INTERSECTION_UNTANGLING_2026-11.md. Benchmark only, not library code. The connectivity is never changed:
+// docs/internal/research/SELF_INTERSECTION_UNTANGLING_2026-11.md. Benchmark only, not library code. The connectivity is never changed:
 // only vertices move. Every success is decided by the exact check (MeshRobustRepair.NotCleanReason), never by the pushes.
 //
 // One round:

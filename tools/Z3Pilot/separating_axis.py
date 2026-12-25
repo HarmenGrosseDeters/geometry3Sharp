@@ -1,4 +1,4 @@
-"""Z3 check of the separating-axis prefilter (docs/design/SNAP_ROUNDING_3D.md, section 5; a candidate rule, the prototype
+"""Z3 check of the separating-axis prefilter (docs/internal/design/SNAP_ROUNDING_3D.md, section 5; a candidate rule, the prototype
 is benchmarks/SnapRoundingExperiment/CandidateCulling.cs, not library code).
 
 The rule. For two triangles A, B with double corners and ANY vector a with double components (the prototype takes the

@@ -11,7 +11,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The rounding's setup scans (lever 1a, step 2, docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md): the measurement before
+    /// The rounding's setup scans (lever 1a, step 2, docs/internal/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md): the measurement before
     /// the edits is lazy (taken when the removal asks, from a record of the mesh before its first change).
     /// MeshRoundingRepair.EagerSetupOnThisThread is the reference (the measurement at once):
     /// every result must be the same, bit for bit (ids, coordinates, the removed components and their reasons,

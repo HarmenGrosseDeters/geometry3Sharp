@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Reducer.MaxDeviationTwoSided (docs/design/BOUNDED_SIMPLIFICATION.md): the input stays within MaxDeviation of the
+    /// Reducer.MaxDeviationTwoSided (docs/internal/design/BOUNDED_SIMPLIFICATION.md): the input stays within MaxDeviation of the
     /// result (h(M, S)), on top of MaxDeviation's h(S, M). Checked with MeshHausdorffDistance's certified bounds; the
     /// one-sided reduction of the same inputs is shown to violate h(M, S), so the tests exercise the option.
     /// </summary>

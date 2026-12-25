@@ -1,4 +1,4 @@
-// Probe of docs/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md: where the tets above the radius-edge bound sit and why the
+// Probe of docs/internal/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md: where the tets above the radius-edge bound sit and why the
 // refinement leaves them.
 //   ... -- surfprobe [relativeAlpha] [surfaceMinAngle] [improve 0|1] [slide] [inputs: all | sphere,torus,boxhole,twist] [relH: TargetEdgeLength = diagonal / relH, 0 = off] [follow 0|1: BoundaryFollowsSize]
 // For each procedural input one MeshTetrahedralization run, then per tet of Result with radius-edge > MaxRadiusEdgeRatio:

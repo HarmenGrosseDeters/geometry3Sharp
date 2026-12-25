@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// MeshRobustRepair.LostOutsideArea / LostOutsideShare (#1479): the part of the lost area that lies outside the result's solid. Dropped
     /// inside the solid (an interior wall, a part inside a part) is by design; outside it the surface is gone (an open sheet through a solid,
-    /// docs/research/ROBUST_REPAIR_AREA_LOSS_2026-11.md section 7 class c). Plus the reproducers of class b of that note (a closed box with part of
+    /// docs/internal/research/ROBUST_REPAIR_AREA_LOSS_2026-11.md section 7 class c). Plus the reproducers of class b of that note (a closed box with part of
     /// its triangles reversed), which the repair now keeps whole: pinned here.
     /// </summary>
     public class MeshRobustRepairLostOutsideTests

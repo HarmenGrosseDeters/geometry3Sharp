@@ -1,4 +1,4 @@
-// Exact Boolean 3.0 pre-study (docs/design/EXACT_BOOLEAN_30_PRESTUDY.md): probes on benchmark level, no library change.
+// Exact Boolean 3.0 pre-study (docs/internal/design/EXACT_BOOLEAN_30_PRESTUDY.md): probes on benchmark level, no library change.
 //   prestudy-memory <case dir> <op> [--no-boolean] [--no-arrangement-probe]
 //       one operation per process: the arrangement alone (retained heap after Compute, points by representation,
 //       pieces), then the full boolean (allocations per phase, GC, peak working set). One JSON line.

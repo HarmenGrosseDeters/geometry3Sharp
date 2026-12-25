@@ -16,7 +16,7 @@
 #      symbol (triangulate, tetrahedralize, tetgenio) in the library.
 set -euo pipefail
 GEOGRAM_REPO=https://github.com/BrunoLevy/geogram.git
-GEOGRAM_SHA=16440c45c6ec5015b50f4a430c5ea1a300c2542f   # the commit of docs/research/GEOGRAM_SURVEY_2026-11.md
+GEOGRAM_SHA=16440c45c6ec5015b50f4a430c5ea1a300c2542f   # the commit of docs/internal/research/GEOGRAM_SURVEY_2026-11.md
 here=$(cd "$(dirname "$0")" && pwd)
 
 # the paths that must never be on the runner (sparse-checkout patterns, non-cone mode). mesh_tetrahedralize.cpp is geogram's own

@@ -78,7 +78,7 @@ namespace g3
         /// needs a finite positive CubeSize and at most 65535 cells per axis for Generate(), 65534 for
         /// GenerateContinuation() (its 16-bit grid hash), whose seeds must lie in the grid (cell indices 0 to n), and
         /// otherwise throws ArgumentException before any work. The mode alone certifies nothing about an arbitrary field: the conditional enclosure recipe and
-        /// its further preconditions are in docs/design/CONSERVATIVE_MC_AUDIT.md.
+        /// its further preconditions are in docs/internal/design/CONSERVATIVE_MC_AUDIT.md.
         /// </summary>
         public enum RootfindingModes { SingleLerp, LerpSteps, Bisection, LinearEdges }
 

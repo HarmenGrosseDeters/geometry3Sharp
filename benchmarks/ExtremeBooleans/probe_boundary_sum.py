@@ -1,4 +1,4 @@
-# Probe of lever O2 of docs/perf/EXTREME_RUNTIME_BOOLEANS.md: a hierarchical evaluation of the Antipodal boundary sum.
+# Probe of lever O2 of docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md: a hierarchical evaluation of the Antipodal boundary sum.
 # The open winding number at p is chi(x0) + (1/4 pi) sum over the boundary segments (a, b) of
 #     2 atan2(A . (B x x1), 1 + A.B + A.x1 + B.x1),  A, B the unit vectors from p to a, b, x1 = -x0
 # (EXACT_BOOLEAN_30_PRESTUDY.md section 5.1); today every evaluation sums all B segments. Here the segments are ordered

@@ -1,4 +1,4 @@
-# The shared profile categories of docs/perf/EXTREME_RUNTIME_BOOLEANS.md section 4.8 from dotnet-trace Speedscope files
+# The shared profile categories of docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md section 4.8 from dotnet-trace Speedscope files
 # (sampled thread time, CPU samples only, of the library: samples with a geometry3Sharp frame, the mesh readers left
 # out; this includes the worker threads of the parallel loops, whose stacks do not reach ExactMeshBoolean.Compute, and
 # the small warm-up booleans of `profile`). Each CPU sample goes to the first category

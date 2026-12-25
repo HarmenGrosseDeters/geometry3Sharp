@@ -93,7 +93,7 @@ namespace g3
 
         /// <summary>
         /// the product of the complex numbers (bottom, top) of many triangles, in four lanes: its angle, with the full turns, is the sum of their angles, half the solid angles
-        /// (docs/design/FAST_WINDING_DECISIONS.md)
+        /// (docs/internal/design/FAST_WINDING_DECISIONS.md)
         /// </summary>
         internal struct Product
         {

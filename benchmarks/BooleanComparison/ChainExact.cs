@@ -1,4 +1,4 @@
-// Exact Boolean 4.0 stage 0 (docs/design/EXACT_BOOLEAN_40_DESIGN.md): the upper bound of keeping exact intermediate results in a
+// Exact Boolean 4.0 stage 0 (docs/internal/design/EXACT_BOOLEAN_40_DESIGN.md): the upper bound of keeping exact intermediate results in a
 // chain of booleans, measured without a 4.0 build. A chain R1 = X0 op1 X1, R2 = R1 op2 X2, ... is computed two ways:
 //   chained:  today, each step one ExactMeshBoolean on the previous step's rounded result (SafeRounding at every step);
 //   onepass:  step k as one ExactMeshBoolean over the original operands X0..Xk with the composed winding predicate. Regularized
@@ -265,7 +265,7 @@ static class ChainExact
         return 0;
     }
 
-    // A/B of the coplanar pre-decision (ExactMeshArrangement.PreDecideCoplanar, docs/perf/BOOLEAN_COPLANAR_PREDECISION.md) on today's chain
+    // A/B of the coplanar pre-decision (ExactMeshArrangement.PreDecideCoplanar, docs/internal/perf/BOOLEAN_COPLANAR_PREDECISION.md) on today's chain
     // (each step on the previous rounded result): per step and repetition both settings, in a random order (a fixed seed), a full GC before
     // each; one row per step with the times, their medians, the result hashes (which must be equal) and the change of the median.
     //   chain-ab <A.off> <B.off> <C.off> <ucd|dui|iud> <reps>        chain-ab-proc <mixed|generic|abc-...> <seed> <steps> <reps>

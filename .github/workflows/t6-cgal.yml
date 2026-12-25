@@ -1,12 +1,12 @@
 name: T6 comparison (CGAL EPECK or Geogram)
 
-# Exact Boolean 3.0 target T6 (docs/roadmap/exact-boolean.md): time ratio ours / CGAL EPECK on 1k-100k triangles. Manual only
+# Exact Boolean 3.0 target T6 (docs/internal/roadmap/exact-boolean.md): time ratio ours / CGAL EPECK on 1k-100k triangles. Manual only
 # (workflow_dispatch): the job fetches the Thingi10K models from huggingface at run time, which a PR-tier test never does.
 # CGAL runs only here, as a black box on a GitHub-hosted runner (owner decision 2026-11-15): cgal_bool.cpp (the repo's own
 # driver) is built against the runner's libcgal-dev (GPL, the binary is not distributed); no CGAL source is read or ported.
 # Two jobs, one thread and all cores for ours (CGAL is single-threaded). Raw rows go to the data branch runs/t6-cgal.
 # Case set and report: benchmarks/BooleanComparison/perf/t6.py. No mesh is committed.
-# The same run against Geogram (methods ours,geogram; docs/research/GEOGRAM_BOOLEAN_COMPARISON_2026-11.md): geogram (BSD-3) is
+# The same run against Geogram (methods ours,geogram; docs/internal/research/GEOGRAM_BOOLEAN_COMPARISON_2026-11.md): geogram (BSD-3) is
 # fetched at a pinned commit and built on the runner by external/build_geogram.sh (from the ref the workflow runs on), without
 # Triangle or any TetGen path (sparse clone, both switches off, checked); the binary is not distributed. Geogram is multi-threaded:
 # in the one-thread job both tools are pinned to core 0 and geogram is capped at one thread (GEOGRAM_THREADS=1).
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       question:
-        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/internal/qa/benchmark-rules.md'
         default: ''
       queue_override:
         description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
@@ -56,7 +56,7 @@ jobs:
           sparse-checkout: tools/dispatch_guard.py
           path: guard
           persist-credentials: false
-      - name: Dispatch guard (question, queue; docs/qa/benchmark-rules.md)
+      - name: Dispatch guard (question, queue; docs/internal/qa/benchmark-rules.md)
         env:
           G_WORKFLOW: t6-cgal
           G_PILOT_RULE: 'off'

@@ -1,6 +1,6 @@
 ######## relations (A1, P1), dotnet run --project benchmarks/MetamorphicFalsification -c Release -- relations
 ######## master 097b33b (control, fixed code)
-== relations on 10.0.15 (A1 and P1 of docs/research/METAMORPHIC_TESTING.md, section 5)
+== relations on 10.0.15 (A1 and P1 of docs/internal/research/METAMORPHIC_TESTING.md, section 5)
   A1 #712 repair (flattened vs unflattened)    not caught wrap 0 vs 94, result 4 vs 84 triangles
   A1 unit tetrahedron, x by 2^-46              not caught wrap 0 vs 94
   A1 unit tetrahedron, x by 2^46               not caught wrap 0 vs 52
@@ -13,7 +13,7 @@
   (unit #719 union: 402:3208.7229880566224)
 
 ######## parent cbf8b78 (the parent of the #712 fix)
-== relations on 10.0.15 (A1 and P1 of docs/research/METAMORPHIC_TESTING.md, section 5)
+== relations on 10.0.15 (A1 and P1 of docs/internal/research/METAMORPHIC_TESTING.md, section 5)
   A1 #712 repair (flattened vs unflattened)    CAUGHT wrap 0 vs 136018, result 4 vs 7652 triangles | wrap triangles: 0 vs 136018 (more than 2 times the reference and above the floor 5000)
   A1 unit tetrahedron, x by 2^-46              CAUGHT wrap 0 vs 136018 | wrap triangles: 0 vs 136018 (more than 2 times the reference and above the floor 5000)
   A1 unit tetrahedron, x by 2^46               not caught wrap 0 vs 3548
@@ -25,7 +25,7 @@
   P1 IsInside, smallest coord 2^-1000          not caught 200 points
 
 ######## parent c677da7 (the parent of the #719 fix)
-== relations on 10.0.15 (A1 and P1 of docs/research/METAMORPHIC_TESTING.md, section 5)
+== relations on 10.0.15 (A1 and P1 of docs/internal/research/METAMORPHIC_TESTING.md, section 5)
   A1 #712 repair (flattened vs unflattened)    not caught wrap 0 vs 94, result 4 vs 84 triangles
   A1 unit tetrahedron, x by 2^-46              not caught wrap 0 vs 94
   A1 unit tetrahedron, x by 2^46               not caught wrap 0 vs 52

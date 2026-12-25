@@ -1,7 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 // Mode "boundarycurv": interleaved before/after probe for P3-A (BoundaryFollowsSize extended to
 // CurvatureSizingFactor and custom MinSizeFactor) on 3 mixed-curvature shapes (filleted_box, boxhole,
-// cylinder), using the radius-edge metric of docs/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md
+// cylinder), using the radius-edge metric of docs/internal/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md
 // alongside curved-vs-flat boundary triangle edge sizes and warmed-up median-of-3 timing.
 //
 //   dotnet run -c Release --project benchmarks/TetMeshBenchmark -- boundarycurv [relativeAlpha]

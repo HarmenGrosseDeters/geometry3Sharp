@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The exact points of ExactMeshArrangement in fixed width (FixedPoint3, FixedArith;
-    /// docs/design/FIXED_WIDTH_EXACT_POINTS.md): the conversions at every bit length and at the admission limit
+    /// docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md): the conversions at every bit length and at the admission limit
     /// 2^255 - 1, the portable paths of netstandard2.0, the predicates against their BigInteger formulas up to the
     /// limit, and whole booleans that must be bit-identical with the fixed width switched off, also where fixed and
     /// BigInteger points are mixed.

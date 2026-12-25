@@ -1,4 +1,4 @@
-// The snap-rounding experiment (docs/design/SAFE_ROUNDING.md section 8): SafeRounding against option B (snap to a grid
+// The snap-rounding experiment (docs/internal/design/SAFE_ROUNDING.md section 8): SafeRounding against option B (snap to a grid
 // and resolve again, SnapFallback.cs), one case per call, so that a driver can run every case in its own process with a time limit
 // (run.py; resumable, one JSON line per result).
 //   list <set>                  the case names of a set: clusters (the 198 dense and folded clusters of
@@ -12,7 +12,7 @@
 //                               (the upper bound of a patch-wise B). Option A (the separation by linear programs) was
 //                               measured and closed; its prototype is on the branch claude/snap-rounding-A-archive
 //   bound <case>                the upper-bound measurement of a rounding with a guarantee (GuaranteeBound.cs,
-//                               docs/research/SNAP_ROUNDING_3D_GUARANTEE_2026-11.md); also the set "scale"
+//                               docs/internal/research/SNAP_ROUNDING_3D_GUARANTEE_2026-11.md); also the set "scale"
 //   A case is a set name and its parameters, eg cluster:FoldedCluster:44:8:1, utm:Cluster:30:4:1, cylinder:2,
 //   bool:ShortEdge:44:Union:0, file:<path> (the self-union of a mesh file, eg Thingi10K), or bc:<dir>:<op> (a
 //   BooleanComparison case directory with A.off and B.off, and the operation).
@@ -34,7 +34,7 @@ static class Program
 
     static int Main(string[] args)
     {
-        // (the removal of thin and tiny components, #1216: ThinSolids.cs, docs/research/ROUNDING_THIN_SOLIDS_2026-11.md)
+        // (the removal of thin and tiny components, #1216: ThinSolids.cs, docs/internal/research/ROUNDING_THIN_SOLIDS_2026-11.md)
         if (args.Length >= 2 && args[0] == "thin")
             return ThinSolids.Run(args.Skip(1).ToArray());
         if (args.Length >= 2 && args[0] == "list") {
@@ -59,7 +59,7 @@ static class Program
             Console.WriteLine(GuaranteeBound.Run(args[1], ba, bb, bop));
             return 0;
         }
-        // the empty ball as a guarantee (EmptyBall.cs, ball.py, docs/research/SNAP_ROUNDING_EMPTY_BALL_GUARANTEE_2026-11.md)
+        // the empty ball as a guarantee (EmptyBall.cs, ball.py, docs/internal/research/SNAP_ROUNDING_EMPTY_BALL_GUARANTEE_2026-11.md)
         if (args.Length >= 2 && args[0] == "ball") {
             var (ea, eb, eop) = Input(args[1]);
             Console.WriteLine(EmptyBall.Run(args[1], ea, eb, eop));

@@ -8,7 +8,7 @@ using g3.CoreMathPort;
 namespace gs
 {
     /// <summary>
-    /// The planar map of the slope envelope (docs/design/TERRAIN_1A_PLAN.md): convex faces in a half-edge structure,
+    /// The planar map of the slope envelope (docs/internal/design/TERRAIN_1A_PLAN.md): convex faces in a half-edge structure,
     /// each labelled with a plane (the cap, or a plane of a toe piece). Faces are split along lines of the exact kernel
     /// only, so neighbouring faces share their vertices. All decisions are exact (ExactSlopeKernel); approximations
     /// serve the bounding boxes and a conservative prefilter only.
@@ -510,7 +510,7 @@ namespace gs
         }
 
         /// <summary>
-        /// A convex polygon piece (a ramp's road part, docs/design/TERRAIN_RAMPS.md): F = max(the road plane, the walls'
+        /// A convex polygon piece (a ramp's road part, docs/internal/design/TERRAIN_RAMPS.md): F = max(the road plane, the walls'
         /// strip planes, the corner fans), which is the road plane on the polygon and its slope cone outside. The faces
         /// where F is lower than their label get its planes, as InsertPiece does; the road plane is owned by roadOwner,
         /// the wall planes by wallOwner. zmin, slb: F &gt;= zmin + slb * distance to the polygon (its box bounds the
@@ -966,7 +966,7 @@ namespace gs
 
         /// <summary>
         /// Replace the faces by the canonical partition of the labelled domain, a function of the labels only and not of
-        /// the order in which the pieces split the faces (docs/design/TERRAIN_1C_PLAN.md, section 9):
+        /// the order in which the pieces split the faces (docs/internal/design/TERRAIN_1C_PLAN.md, section 9):
         /// a component (the faces of one label, connected across edges that are no barrier) is cut along a ray from
         /// each of its reflex corners, the extension of the edge into the corner up to the first point of the
         /// component's boundary; each part of a component between the rays is one convex face, and a vertex of degree

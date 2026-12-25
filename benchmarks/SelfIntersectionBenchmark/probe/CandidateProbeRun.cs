@@ -1,6 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 // Where TriangleTriangleFilter's time goes in the self-intersection checks, and upper bounds of the candidates that
-// attack it (docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md). Compiled only with -p:CandidateProbe=true, against a
+// attack it (docs/internal/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md). Compiled only with -p:CandidateProbe=true, against a
 // library with probe/candidate_probe.patch applied (see README.md).
 using System;
 using System.Collections.Generic;

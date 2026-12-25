@@ -10,7 +10,7 @@ namespace g3
 {
     /// <summary>
     /// Exact 3D Minkowski sum <c>A ⊕ B = { a + b : a ∈ A, b ∈ B }</c> for closed, outward-oriented polyhedra
-    /// (see <c>docs/design/EXACT_MINKOWSKI_SUM.md</c>, issue #3077).
+    /// (see <c>docs/internal/design/EXACT_MINKOWSKI_SUM.md</c>, issue #3077).
     ///
     /// Two exact execution paths are supported (additive API; no existing defaults are changed):
     /// <list type="bullet">

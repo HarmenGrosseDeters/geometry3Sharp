@@ -1,4 +1,4 @@
-# Second measurement of the fillet detector (docs/research/DEFILLET_SPIKE_2026-11.md): the medial-ball detector of
+# Second measurement of the fillet detector (docs/internal/research/DEFILLET_SPIKE_2026-11.md): the medial-ball detector of
 # benchmarks/FilletDetection against a frozen heuristic on the B-rep patches of ABC models (Koch et al., CVPR 2019).
 # Manual only. The data is downloaded to the runner's temp disk, used and deleted: no cache, nothing committed, and the
 # artifact holds scores per model id, no geometry. One chunk is downloaded and only the sampled files are extracted.

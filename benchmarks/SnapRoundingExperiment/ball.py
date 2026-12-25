@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The empty ball as a guarantee: exact clearances of the exact result against the rounding displacement.
 
-docs/research/SNAP_ROUNDING_EMPTY_BALL_GUARANTEE_2026-11.md. Reads the JSON lines of `SnapRoundingExperiment ball <case>`
+docs/internal/research/SNAP_ROUNDING_EMPTY_BALL_GUARANTEE_2026-11.md. Reads the JSON lines of `SnapRoundingExperiment ball <case>`
 (EmptyBall.cs) and decides everything with fractions (no floating-point decision):
 
 - delta_v = |round(p_v) - p_v|, the displacement of plain rounding (p_v the exact rational vertex);

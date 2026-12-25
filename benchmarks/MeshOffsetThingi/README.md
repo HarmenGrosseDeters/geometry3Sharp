@@ -1,6 +1,6 @@
 # MeshOffsetThingi
 
-`MeshOffset` (signed distance field + dual contouring, [design](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET.md)) on real closed solids: Outward and Inward at a few
+`MeshOffset` (signed distance field + dual contouring, [design](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/MESH_OFFSET.md)) on real closed solids: Outward and Inward at a few
 distances (fractions of the bounding box diagonal) on the seeded sample of the clean Thingi10K models that [MeshMiteredOffsetThingi](../MeshMiteredOffsetThingi/README.md)
 uses; the planning, fetching and running are that benchmark's script (`thingi_offset.py`), so the same count, max-tris, fractions and modes give the same cases.
 Nothing of the data is committed; the rows hold ids, sizes, verdicts and times, never a mesh or a coordinate.

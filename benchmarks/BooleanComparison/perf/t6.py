@@ -1,5 +1,5 @@
-# T6 of Exact Boolean 3.0 (docs/roadmap/exact-boolean.md): time ratio ours / CGAL EPECK on 1k-100k triangles, and the same case set
-# against Geogram (docs/research/GEOGRAM_BOOLEAN_COMPARISON_2026-11.md).
+# T6 of Exact Boolean 3.0 (docs/internal/roadmap/exact-boolean.md): time ratio ours / CGAL EPECK on 1k-100k triangles, and the same case set
+# against Geogram (docs/internal/research/GEOGRAM_BOOLEAN_COMPARISON_2026-11.md).
 # Helper of .github/workflows/t6-cgal.yml; no meshes are part of the repository, they are fetched at run time.
 #
 #   python3 perf/t6.py pairs <out.csv>                   the pairs of the case set (see below) as a pair list

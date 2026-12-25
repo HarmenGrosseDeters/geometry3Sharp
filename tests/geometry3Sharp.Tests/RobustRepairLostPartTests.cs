@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The final lost-part check of MeshRobustRepair (F1, docs/design/ROBUST_REPAIR_SCALE_FREE_STUDY.md section 6): a small separable part
+    /// The final lost-part check of MeshRobustRepair (F1, docs/internal/design/ROBUST_REPAIR_SCALE_FREE_STUDY.md section 6): a small separable part
     /// next to a unit sphere must not be lost with Apply() true (the owner's rule of 2026-11-10: the loss of a part is reported). Each scene
     /// is one of the three paths traced in section 3.1, all of which returned true without the part on master 86e94029:
     /// - a clean box removed by the safe rounding's tiny test (the area relative to the largest component);

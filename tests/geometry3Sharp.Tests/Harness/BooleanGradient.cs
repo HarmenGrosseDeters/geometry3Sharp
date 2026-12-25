@@ -7,7 +7,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Research prototype (docs/research/EXACT_BOOLEAN_GRADIENTS_2026-11.md), test-only: the gradient of the volume and
+    /// Research prototype (docs/internal/research/EXACT_BOOLEAN_GRADIENTS_2026-11.md), test-only: the gradient of the volume and
     /// the area of an ExactMeshBoolean result (the exact result, before the rounding) with respect to the input vertex
     /// positions.
     ///

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Upper bound of the rounding-search levers (docs/perf/EXTREME_RUNTIME_BOOLEANS.md section 9): per case one process with
+# Upper bound of the rounding-search levers (docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md section 9): per case one process with
 # DOTNET_TieredPGO=0 (issue #825) and G3_ROUND_PROBE=1 on a build with probe_rounding_search.py applied,
 # `profile --repeat 5 --median --safe-rounding --ops union`; one JSON line per case with the profile row and the
 # ROUND_PROBE lines of the five timed runs (the warm-up booleans' lines dropped). Resumable.

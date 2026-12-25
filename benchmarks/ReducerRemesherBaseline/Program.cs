@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Baseline of Reducer and Remesher (Reducer / Remesher 2.0, docs/design/REDUCER_REMESHER_20.md): per case and
+// Baseline of Reducer and Remesher (Reducer / Remesher 2.0, docs/internal/design/REDUCER_REMESHER_20.md): per case and
 // variant the time, the triangle quality (min angle, p01, slivers < 0.5 and > 170 degrees), the fidelity (Hausdorff
 // both ways, F-score, volume IoU), the topology (genus kept, manifold, new self-intersections), the determinism
 // (repeated runs, parallel = serial) and the scale invariance (the eight similarities of tests/.../Invariance.cs).

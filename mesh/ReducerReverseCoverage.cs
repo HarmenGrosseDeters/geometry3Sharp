@@ -6,7 +6,7 @@ namespace g3
 {
     /// <summary>
     /// The reverse direction of Reducer.MaxDeviationTwoSided: every point of the input surface stays within eps of the
-    /// reduced mesh (docs/design/BOUNDED_SIMPLIFICATION.md, option O1).
+    /// reduced mesh (docs/internal/design/BOUNDED_SIMPLIFICATION.md, option O1).
     ///
     /// Every input triangle T keeps a small set D(T) of current output triangle ids with the invariant
     ///   (I) every point of T is within eps of the union of the triangles D(T), with their current geometry.

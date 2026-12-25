@@ -1,7 +1,7 @@
 # SelfIntersectionUntangle
 
 The measurement behind
-[docs/research/SELF_INTERSECTION_UNTANGLING_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SELF_INTERSECTION_UNTANGLING_2026-11.md):
+[docs/internal/research/SELF_INTERSECTION_UNTANGLING_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/SELF_INTERSECTION_UNTANGLING_2026-11.md):
 is a local untangling that keeps the connectivity worth running before the alpha wrap of `MeshRobustRepair`? It changes
 no library code and is not a test: it measures, and the note draws the conclusions (in short: no-go for untangling
 the input, which the exact resolve already repairs; open, pending a real-mesh run, for the solidify's contour).

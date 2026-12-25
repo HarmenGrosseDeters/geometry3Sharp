@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The volume that SafeRounding (the default of ExactMeshBoolean and SolidBooleanPipeline) moves on thin results
-    /// (docs/research/ROUNDING_THIN_VOLUME_2026-11.md). These tests document the behaviour as it is: the rounding repair contracts
+    /// (docs/internal/research/ROUNDING_THIN_VOLUME_2026-11.md). These tests document the behaviour as it is: the rounding repair contracts
     /// an edge between two features of the exact result that nearly coincide, within its bound, and where the vertex that moves
     /// carries a fan over a large flat face, the volume under the fan changes by a third of the move times the fan's area, whatever
     /// the thickness of the solid. The run reports Success, clean, nothing removed. The fixtures are shapes described by the owner,

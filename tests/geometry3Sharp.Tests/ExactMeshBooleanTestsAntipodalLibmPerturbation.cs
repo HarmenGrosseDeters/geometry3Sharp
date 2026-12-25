@@ -8,7 +8,7 @@ using Tree = geometry3Sharp.Tests.ExactMeshBooleanTestsAntipodalTree;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// F2 of docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md: antipodal_tree_value calls Math.Acos, Math.Asin and Math.Cos (twice)
+    /// F2 of docs/internal/research/DETERMINISM_CROSS_RUNTIME_2026-11.md: antipodal_tree_value calls Math.Acos, Math.Asin and Math.Cos (twice)
     /// for fullBound, whose results differ by an ulp between C libraries. They do not enter the tree's value or its bound, only
     /// fullBound, and tree_decides compares that with 0.999e-6, 0.1% below the 1e-6 limit of the full sum. These tests move
     /// the four results through the test hook (ExactMeshBoolean.LibmPerturbForTests): by 1 ulp up, down and by the low bit of

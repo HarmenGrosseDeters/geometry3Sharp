@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Decide from the changed files of a pull request which parts of CI have to run (docs/QA.md, "Test tiers").
+"""Decide from the changed files of a pull request which parts of CI have to run (docs/internal/QA.md, "Test tiers").
 
 A PR that changes only tools, benchmarks or docs that the library build and the test projects do not read need not run
 the library test suites (net10.0, net48 shards, Clipper2): the library is the same, and the tests of the tool or
 benchmark that changed run anyway (tool tests, benchmark builds, the package checks). Anything not known to be
 irrelevant counts as relevant: a path is "tool only" only if it is under tools/, benchmarks/ or docs/ and is not
 one the test projects read (SHARED below; test_ci_scope.py checks that every path a tests/*.csproj includes from
-there is listed; a test that opens a file there by path needs a hand-made entry). Markdown files outside docs/design are not CI triggers at all (the paths filter of ci.yml).
+there is listed; a test that opens a file there by path needs a hand-made entry). Markdown files outside docs/internal/design are not CI triggers at all (the paths filter of ci.yml).
 
 Prints key=value lines for $GITHUB_OUTPUT:
     library=true|false    the library test suites run (net10.0, net48, Clipper2)
@@ -146,13 +146,13 @@ SHARED = (
     "docs/examples/",
     "docs/OPERATIONS.md",             # DocExamplesTests
     "docs/ROBUSTNESS_SWEEP.md",      # RobustnessSweepTests
-    "docs/design/EXACT_FALLBACK_MONOMIALS.md",
-    "docs/design/FIXED_WIDTH_EXACT_POINTS.md",
-    "docs/design/DETERMINISM_PROOF.md",       # DeterminismScopeAnalyzerTests (the stage 0 ledger)
-    "docs/design/INDIRECT_PREDICATES.md",
-    "docs/design/BISECTOR_PREDICATES.md",     # GeneratedPredicatesBisectorTests (the bound table)
-    "docs/design/MESHING2D_GOLDEN_FORMAT.md",
-    "docs/design/MESHING2D_CATALOGUE.md",
+    "docs/internal/design/EXACT_FALLBACK_MONOMIALS.md",
+    "docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md",
+    "docs/internal/design/DETERMINISM_PROOF.md",       # DeterminismScopeAnalyzerTests (the stage 0 ledger)
+    "docs/internal/design/INDIRECT_PREDICATES.md",
+    "docs/internal/design/BISECTOR_PREDICATES.md",     # GeneratedPredicatesBisectorTests (the bound table)
+    "docs/internal/design/MESHING2D_GOLDEN_FORMAT.md",
+    "docs/internal/design/MESHING2D_CATALOGUE.md",
 )
 TOOL_DIRS = ("tools/", "benchmarks/", "docs/", "demos/")   # demos/: the browser demos (demos/G3Demos), built by the linux job
 PS1_DIRS = ("benchmarks/MeshRepairBenchmark/", "benchmarks/net48-compare/", "benchmarks/BooleanComparison/", "benchmarks/SmallInputWrapBenchmark/")
@@ -176,7 +176,7 @@ def affects_library_tests(path):
     return True
 
 
-# --- the path gates of steps that had no failure in 30 days (owner 2026-12-08, CI audit, docs/qa/ci-and-gates.md 2.19): on a pull
+# --- the path gates of steps that had no failure in 30 days (owner 2026-12-08, CI audit, docs/internal/qa/ci-and-gates.md 2.19): on a pull
 # request each runs only when its area changed; a master batch, workflow_dispatch and tags run all of them (ci.yml reads the outputs
 # only on a PR). A change to ci.yml or to this file runs all of them (the gates themselves changed).
 GATE_FILES = (".github/workflows/ci.yml", "tools/ci_scope.py")
@@ -466,7 +466,7 @@ def platform_filter(classes=(), in_global=(), indirect=()):
     return "(" + "|".join(terms) + ")&" + QUICK_FILTER_TAIL
 
 
-# --- the net48 job `netstandard` of ci.yml (owner 2026-12-03, 30-day cost audit; docs/qa/ci-and-gates.md 2.16). On master (batch),
+# --- the net48 job `netstandard` of ci.yml (owner 2026-12-03, 30-day cost audit; docs/internal/qa/ci-and-gates.md 2.16). On master (batch),
 # schedule, workflow_dispatch and tags it runs the whole net48 suite in three shards with complementary filters (every test exactly
 # once): shard a is the classes of NET48_SHARD_A, shard b those of NET48_SHARD_B (minus what also matches a), shard c everything else. On a pull request it runs one job: the net48 build of the test
 # project (the missing APIs of .NET Framework), the classes of the --quick selection (the PR's own and affected tests, where the

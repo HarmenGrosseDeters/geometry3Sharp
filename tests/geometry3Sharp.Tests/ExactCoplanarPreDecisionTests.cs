@@ -10,7 +10,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The pre-decision of coplanar pairs (ExactMeshArrangement.meets_only_at_shared, PreDecideCoplanar; docs/perf/BOOLEAN_CHAINS_PROBE_2026-11.md):
+    /// The pre-decision of coplanar pairs (ExactMeshArrangement.meets_only_at_shared, PreDecideCoplanar; docs/internal/perf/BOOLEAN_CHAINS_PROBE_2026-11.md):
     /// two coplanar triangles that meet only in their shared corners or shared edge are not clipped, since the clips would add only corners and
     /// boundary edges. The decision is checked against the clips themselves (the arrangement with the pre-decision off), and the result of booleans
     /// that use it against the result without it, bit for bit.

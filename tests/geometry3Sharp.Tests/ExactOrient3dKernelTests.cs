@@ -6,7 +6,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The 64-bit integer exact stage of ExactPredicates.Orient3d (orient3d_int, docs/design/CHEAPER_CONSTRUCTIONS.md
+    /// The 64-bit integer exact stage of ExactPredicates.Orient3d (orient3d_int, docs/internal/design/CHEAPER_CONSTRUCTIONS.md
     /// section 4.2) against the BigInteger determinant: same sign whenever it admits the input, admission exactly for
     /// coordinate differences below 2^62 units of the lowest set bit, and the public predicate unchanged.
     /// </summary>

@@ -9,7 +9,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Step B of docs/research/CERTIFYING_BOOLEANS_2026-11.md: the certificate of an ExactMeshBoolean as bytes, and a checker
+    /// Step B of docs/internal/research/CERTIFYING_BOOLEANS_2026-11.md: the certificate of an ExactMeshBoolean as bytes, and a checker
     /// that reads (input meshes, output mesh, bytes) and decides C0-C5 with the checker of BooleanCertificate, without the
     /// boolean or its arrangement (this file and BooleanCertificate.cs do not name them; BooleanCertificate.Recording.cs is the
     /// only part that does, and CertificateFileTests checks that by reading the sources).

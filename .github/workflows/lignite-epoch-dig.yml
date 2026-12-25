@@ -1,6 +1,6 @@
 name: Lignite epoch dig on NRW terrain (2022 to 2025)
 
-# The real-data verdict run of part 1 of the pre-registration in issue 3000 (design: docs/design/LIGNITE_STRESS_TEST.md): the exact dig of the lignite demo
+# The real-data verdict run of part 1 of the pre-registration in issue 3000 (design: docs/internal/design/LIGNITE_STRESS_TEST.md): the exact dig of the lignite demo
 # replays the change between two terrain epochs of the Hambach pit (E0 = DGM1 2022, E2 = bDOM50 2025) and is checked against the prism reference and the
 # analytic canaries. The procedural canaries run first; the run is invalid if one fails. The survey noise band of E2 - E0 is fixed on issue 3000 (0.7 m, 95 %).
 # Data: Geobasis NRW (licence dl-de/zero-2-0), downloaded at run time from www.opengeodata.nrw.de, deleted with the runner, never committed or uploaded;

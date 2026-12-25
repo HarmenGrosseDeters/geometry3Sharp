@@ -5,7 +5,7 @@ using System.Runtime.CompilerServices;
 namespace g3
 {
     /// <summary>
-    /// The result mesh of ExactMeshBoolean.assemble built in parallel (docs/perf/BOOLEAN_THREAD_SCALING.md, lever 2, step A.9),
+    /// The result mesh of ExactMeshBoolean.assemble built in parallel (docs/internal/perf/BOOLEAN_THREAD_SCALING.md, lever 2, step A.9),
     /// for the common case in which every edge of the kept pieces has one piece or two pieces running it opposite ways: then
     /// no AppendTriangle can fail or find an edge already there with a second triangle, and the vertex, triangle and edge ids of
     /// the mesh that AppendVertex / AppendTriangle would build are a function of the sorted edge groups:

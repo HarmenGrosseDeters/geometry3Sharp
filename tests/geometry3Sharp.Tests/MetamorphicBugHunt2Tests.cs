@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The relations of the second metamorphic bug hunt that hold (docs/research/METAMORPHIC_BUG_HUNT_2_2026-11.md): one test per
+    /// The relations of the second metamorphic bug hunt that hold (docs/internal/research/METAMORPHIC_BUG_HUNT_2_2026-11.md): one test per
     /// area, each on small procedural inputs, each checking the result with IndependentChecks (not only the status). The harness
     /// with the full sweep is benchmarks/MetamorphicBugHunt (stages io, loft, contour2, geodesic, intrinsic, quad, wrap2, mesh2d2,
     /// tet); these tests pin the relations a regression would break first.

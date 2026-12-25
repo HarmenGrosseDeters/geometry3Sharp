@@ -9,7 +9,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// RC4a of docs/research/BOOLEAN_TRIAGE_2026-11.md (owner 2026-11-17): SafeRounding's effort budget grows with the initial
+    /// RC4a of docs/internal/research/BOOLEAN_TRIAGE_2026-11.md (owner 2026-11-17): SafeRounding's effort budget grows with the initial
     /// defects, MaxPairTests times min(max(1, D / PairTestsDefectScale), PairTestsMaxGrowth) (defaults: min(max(5M, 250 D), 20M); the scale was 50000 until #2763). Measured on the abc-chained
     /// unions and intersections of a model with its 1-ulp copy, which reached the fixed 5M: they need 64 to 83 pair tests per
     /// defect and finish clean. The same law at a small scale (3000 pair tests, a scale of 100 defects) runs here on two nearly

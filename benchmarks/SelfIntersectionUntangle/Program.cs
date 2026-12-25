@@ -7,7 +7,7 @@ using g3;
 using gs;
 
 // Upper-bound measurement for local self-intersection untangling as a repair step
-// (docs/research/SELF_INTERSECTION_UNTANGLING_2026-11.md). For every procedural self-intersecting solid and frame:
+// (docs/internal/research/SELF_INTERSECTION_UNTANGLING_2026-11.md). For every procedural self-intersecting solid and frame:
 // the untangling prototype (Untangler.cs, four variants) against MeshRobustRepair as it is, the exact resolve alone,
 // the solidify alone and the alpha wrap alone (with the repair's defaults). "clean" is always
 // MeshRobustRepair.NotCleanReason == "" with the exact self-intersection check. Distances are MeshHausdorffDistance upper

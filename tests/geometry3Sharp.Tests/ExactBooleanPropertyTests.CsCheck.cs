@@ -54,7 +54,7 @@ namespace geometry3Sharp.Tests
         static Gen<BoxCase> GenCase(Gen<(IntBox a, IntBox b)> pair) =>
             Gen.Select(pair, GenFrame, (p, f) => new BoxCase(p.a, p.b, f.k, f.t));
 
-        /// <summary> the box families of docs/design/BOOLEAN_PROPERTY_TESTS.md section 1, each its own campaign </summary>
+        /// <summary> the box families of docs/internal/design/BOOLEAN_PROPERTY_TESTS.md section 1, each its own campaign </summary>
         static Gen<(IntBox, IntBox)> GenFamily(string family)
         {
             switch (family) {
@@ -187,7 +187,7 @@ namespace geometry3Sharp.Tests
         /// </summary>
         void Campaign<T>(string name, Gen<T> gen, Func<T, string> property, int samples, uint campaign)
         {
-            // Serial on this thread (#698, docs/research/SLOW_TESTS_2026-11.md): a case is a Boolean of two 12-triangle boxes, whose
+            // Serial on this thread (#698, docs/internal/research/SLOW_TESTS_2026-11.md): a case is a Boolean of two 12-triangle boxes, whose
             // library loops (gParallel.ForRange over a few dozen items) cost nothing alone (the whole campaign: 5.1 s parallel, 4.4 s
             // serial) but, in a full run on a busy pool, each waits for pool workers (the campaign: 944 s parallel, 14 s serial under four
             // busy parallel loops; 17-52 s in CI full runs against 2-5 s alone). The parallel path is checked against the serial one in

@@ -52,7 +52,7 @@ namespace g3
     /// units in the last place of its largest coordinate (exact, for the computed area), one that keeps a defect (a
     /// degenerate triangle, an intersecting pair, a contact the rounding made), one whose volume the edits changed by more
     /// than a factor 2 or turned over (exact), and one that was not measured before the edits (neither tiny nor thin then,
-    /// within a factor 2). A thin solid that the edits left as it was stays (docs/research/ROUNDING_THIN_SOLIDS_2026-11.md:
+    /// within a factor 2). A thin solid that the edits left as it was stays (docs/internal/research/ROUNDING_THIN_SOLIDS_2026-11.md:
     /// before, one contraction of 1e-10 anywhere in a sheet removed the sheet). Every removed component is listed
     /// (RemovedComponentInfos: triangles, area, volume, thickness, reason). A removed component that was at least 256 units
     /// in the last place and 1e-3 of the bound thick before the edits and went for one of the other reasons (or, edited, for a
@@ -82,11 +82,11 @@ namespace g3
     /// -1, 0, 1 by its room over 2^j, j = 7 down to 0 (the smallest size first; the room: the bound minus the largest
     /// bound of the triangles and ghosts at the vertex), to the first position that is accepted like every edit: within the bound,
     /// no new intersection or degenerate triangle, one defect fewer. Then the passes run again, and the search, until it
-    /// accepts nothing (PositionSearchMoves; docs/design/SAFE_ROUNDING.md section 9). Not with MaxPasses 0. Its
+    /// accepts nothing (PositionSearchMoves; docs/internal/design/SAFE_ROUNDING.md section 9). Not with MaxPasses 0. Its
     /// candidates are evaluated within the effort limits like the edits of the passes, so on a result with many defects
     /// that no position repairs the search can be what reaches the limit (EvaluationLimitReached).
     /// The last resort, after everything else (the removal of tiny components included) and only for a degenerate triangle that is
-    /// still left (JointSearch, JointMoves; docs/research/ROUNDING_DEGENERATE_LEFT_2026-11.md): two of its free corners move together,
+    /// still left (JointSearch, JointMoves; docs/internal/research/ROUNDING_DEGENERATE_LEFT_2026-11.md): two of its free corners move together,
     /// each by its room over 2^j (the same j, the smallest first) along one of the 26 directions, in the order of their positions. A
     /// triangle with an edge of 1e-10 cannot be lifted above the degenerate area by one corner within the bound, by two it can. The pair
     /// is one edit for improves (the triangles of both are removed and added again; no defect more, fewer in all, the orientation rule
@@ -94,11 +94,11 @@ namespace g3
     /// room, so the bound holds). A result that has no degenerate triangle without it is the same with it, bit for bit. The stage has its
     /// own evaluation budget (JointStageEvaluationsPerDefect) and never sets EvaluationLimitReached; it skips a closed component that is
     /// inside out (a cavity is not). Where the rounds of the free pairs make no move and a degenerate triangle is left, the extension of the stage (JointExtension,
-    /// JointMovesWithFixedCorner; docs/design/SAFE_ROUNDING.md section 9.1.1) goes on: the pairs that include a corner that FixedVertexF marks
+    /// JointMovesWithFixedCorner; docs/internal/design/SAFE_ROUNDING.md section 9.1.1) goes on: the pairs that include a corner that FixedVertexF marks
     /// (a preference; never one that FixedHard keeps), then the free pairs with two levels j that differ (by at most 3), each round with
     /// a budget of its own; a corner that FixedVertexF marks can be moved by it, within the bound like every other. The work of its searches
     /// that make no move is capped for the stage (JointExtensionWastedProposals, JointExtensionWastedProbes: about 32 triangles it cannot repair).
-    /// The same for a crossing, or a contact the rounding made, that is still left (ConflictSearch, ConflictMoves; docs/design/SAFE_ROUNDING.md
+    /// The same for a crossing, or a contact the rounding made, that is still left (ConflictSearch, ConflictMoves; docs/internal/design/SAFE_ROUNDING.md
     /// section 9.2): on a thin sheet every single move that removes it makes a crossing with the next triangle, so the vertex moves together
     /// with a corner of that crossing, as one edit of the same rule. What even that leaves, degenerate triangles included, is tried with up to
     /// eight vertices around the defect moved at once (MeshRoundingRepairJointSample.cs, JointSampleRepairs; section 9.5).
@@ -116,7 +116,7 @@ namespace g3
     /// the features before rounding; this works on the rounded mesh and has no guarantee that every case can
     /// be repaired).
     ///
-    /// Bounded displacement (the reference rule, docs/design/SAFE_ROUNDING_D1_DRIFT.md): every triangle has three anchors,
+    /// Bounded displacement (the reference rule, docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md): every triangle has three anchors,
     /// where its corners were when its bound was last certified, and a carried bound c; at the start the anchors are its
     /// corners and c = 0. Its bound is c plus the largest distance of a corner from its anchor. A triangle that a
     /// contraction collapses becomes a ghost with the same record, on the vertex or edge it collapsed onto (the ghosts of
@@ -151,7 +151,7 @@ namespace g3
     /// degenerate area).
     /// Cost: one global exact self-intersection check (two or more if there are intersections), plus local
     /// work per defect.
-    /// Supported input range (docs/QA.md 2.5a): the largest coordinate magnitude of the triangles is in [2^-200, 2^200] (about 6e-61 to
+    /// Supported input range (docs/internal/QA.md 2.5a): the largest coordinate magnitude of the triangles is in [2^-200, 2^200] (about 6e-61 to
     /// 2e60) and no coordinate is subnormal. A single coordinate far smaller than the largest (a result coordinate that cancels toward 0) is in range.
     /// Components far apart in size are not a range matter (remove_tiny_components, ScaleDisparity). ExactMeshBoolean judges its result, not its inputs.
     /// Outside, Apply() returns false with OutsideRange and the mesh is not touched.
@@ -199,7 +199,7 @@ namespace g3
         /// </summary>
         internal Func<int, Vector3d, bool> AllowedPositionF = null;
         /// <summary>
-        /// FixedVertexF as a hard constraint (the exact imprint, docs/design/EXACT_IMPRINT.md 4.2): a fixed vertex is never moved
+        /// FixedVertexF as a hard constraint (the exact imprint, docs/internal/design/EXACT_IMPRINT.md 4.2): a fixed vertex is never moved
         /// and never removed (in no edit: a contraction keeps it at its position, a strip zip, a vertex removal and the separation
         /// of false contacts leave it alone), also where the coordinates are coarse. Tiny components are not removed: set
         /// RemoveTinyComponents to false with it (Apply does not remove any while FixedVertexF would lose a vertex). Without it
@@ -255,7 +255,7 @@ namespace g3
         /// <summary> the key of the undirected edge (a, b) in LockedEdges </summary>
         public static long LockedKey(int a, int b) { return a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a; }
         /// <summary>
-        /// edges locked by a rule, kept as a set (the exact imprint: the parts of the target's split edges, docs/design/IMPRINT_SLIVER_CLEANUP.md).
+        /// edges locked by a rule, kept as a set (the exact imprint: the parts of the target's split edges, docs/internal/design/IMPRINT_SLIVER_CLEANUP.md).
         /// Locked as by LockedEdgeF while the passes and the position search run; a contraction at a vertex with such a lock
         /// to a vertex without one is refused, as for LockedEdgeF. If RuleLocksFollow and they leave a defect, the passes and the
         /// search run once more (before RemoveTinyComponents: with FixedHard, which keeps it off, only where the result is not clean without
@@ -347,7 +347,7 @@ namespace g3
         /// triangles, contacts the rounding made). With the defaults: min(max(5M, 250 D), 20M) (the scale was 50000, 100 D, until #2763: owner 2026-12-16, measured on real models that needed 1.03 to 1.6 times the budget they had). A repair that finished within
         /// MaxPairTests is unchanged, bit for bit (the budget is only compared with the count). Measured on the abc-chained
         /// cases that reached 5M: unions and intersections of a model with its 1-ulp copy needed 64 to 83 pair tests per
-        /// defect and at most 12.7M to finish clean (docs/research/BOOLEAN_TRIAGE_2026-11.md, RC4a). The ceiling bounds the time
+        /// defect and at most 12.7M to finish clean (docs/internal/research/BOOLEAN_TRIAGE_2026-11.md, RC4a). The ceiling bounds the time
         /// where more pair tests buy nothing: unlimited, a difference that ends empty and clean at any budget took 112M pair
         /// tests and 60 s. 0 or less: no growth
         /// </summary>
@@ -421,7 +421,7 @@ namespace g3
         /// Far from the origin compared to its size (eg UTM coordinates), a mesh's rounding errors exceed the relative
         /// bound; there the ulp term lets the edits remove what the rounding broke (owner decision of 2026-11-02, 256:
         /// 0.24 micrometres at 5.7e6). It changes nothing unless the largest coordinate exceeds about 1.75e8 times the
-        /// diagonal (docs/design/SAFE_ROUNDING.md section 5). 0 turns it off.
+        /// diagonal (docs/internal/design/SAFE_ROUNDING.md section 5). 0 turns it off.
         /// </summary>
         public double UlpFactor = 256;
         /// <summary>
@@ -696,7 +696,7 @@ namespace g3
         /// also with finite coordinates outside the supported range (OutsideRange: Apply returns early, the volumes are computed all the
         /// same), where the products of the sum overflow (coordinates towards 1e308). The repair bounds the distance the surface moves (MaxDrift), not the volume: on a thin solid a
         /// small move of a vertex whose triangles cover a large face can change the volume by a share that matters
-        /// (docs/research/ROUNDING_THIN_VOLUME_2026-11.md)
+        /// (docs/internal/research/ROUNDING_THIN_VOLUME_2026-11.md)
         /// </summary>
         public double VolumeBefore, VolumeAfter;
         /// <summary>
@@ -830,7 +830,7 @@ namespace g3
         double sizeArea_of(int v) { return sizeAreaC[componentOf[v]]; }
         double maxLength_of(int v) { return maxLengthC[componentOf[v]]; }
         bool coarse_at(int v) { return coarseC[componentOf[v]]; }
-        // the drift (see the class comment; docs/design/SAFE_ROUNDING_D1_DRIFT.md section 3). Per triangle id: its reference
+        // the drift (see the class comment; docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md section 3). Per triangle id: its reference
         // corners (anchors, three per id in the order of its corners: where its corners were when its bound was last
         // certified) and its carried bound; the bound of a triangle is the carried bound plus the largest distance of a
         // corner to its anchor
@@ -901,7 +901,7 @@ namespace g3
         // the boxes of the pending triangles (6 doubles each, in the order of pending; nothing meaningful for an entry
         // that is no triangle), kept from query to query: near compared 100 and more of them per query, each computed
         // from the mesh again, although the mesh changes only once per accepted edit and a query is asked 8 to 36 times
-        // per edit (docs/research/ROUNDING_COST_2026-11.md section 6). They are those of the mesh as long as version is
+        // per edit (docs/internal/research/ROUNDING_COST_2026-11.md section 6). They are those of the mesh as long as version is
         // the one of their computation: every change of a triangle's corners or positions, and every entry added to
         // pending, comes with a mark_dirty before the next query (set_vertex's callers, the flip, every appended
         // triangle), which raises version. A triangle that is only removed raises nothing: the query asks IsTriangle
@@ -955,7 +955,7 @@ namespace g3
         bool check;
         // the vertices at their exact position (ExactMeshBoolean: the input points of the result), or null: the full search
         // skips the pairs of two triangles that existed at the start with three such vertices and have not changed since
-        // (the exact arrangement already resolved them, docs/design/ROUNDING_EXACT_PAIRS.md); used with
+        // (the exact arrangement already resolved them, docs/internal/design/ROUNDING_EXACT_PAIRS.md); used with
         // SharedPositionsTouch only, and by the next Apply only (it is cleared there). The caller's promise holds
         // at the start of that Apply: such a vertex is at its exact point (an input point at its input double, not rounded
         // or snapped); a vertex the repair moves (set_vertex, the one place that writes positions) takes its triangles
@@ -991,7 +991,7 @@ namespace g3
         internal long ProposalsPastTheLimit;
         // the effort limit is reached: improves rejects every edit from here on (evaluations and pairTests only grow), so
         // no edit is proposed any more (the proposals, 20 to 26 million moves on rotated Thingi10K results that reach the
-        // limit, were up to three quarters of the rounding time, docs/design/SNAP_ROUNDING_3D.md section 5.5)
+        // limit, were up to three quarters of the rounding time, docs/internal/design/SNAP_ROUNDING_3D.md section 5.5)
         bool stopped { get { return EvaluationLimitReached && ProposePastTheLimit == false; } }
         // for tests (with CheckOnThisThread): the pair tests of the last Apply, and those the projection filter decided
         // (each compared with the exact test), and the threads they ran on
@@ -2242,7 +2242,7 @@ namespace g3
         }
 
         // the intersecting pairs of the whole mesh (ta < tb, sorted); with skipExact, the pairs of two exact triangles of
-        // the start are not tested: they do not intersect beyond what they share (docs/design/ROUNDING_EXACT_PAIRS.md),
+        // the start are not tested: they do not intersect beyond what they share (docs/internal/design/ROUNDING_EXACT_PAIRS.md),
         // so the result is the same
         [MethodImpl(JitHints.Optimize)]
         List<Index2i> intersecting_pairs_all(bool skipExact = true)
@@ -2280,7 +2280,7 @@ namespace g3
             // The separating axes of every triangle of the tree, once (TriangleSeparatingAxes: a pair that is apart
             // along one of them has no common point, so its pair test would say "not intersecting"): on results with
             // long thin triangles on tilted faces a query has hundreds of box neighbours and none of them intersects
-            // (docs/research/ROUNDING_COST_2026-11.md section 5). Not for the full search of the check, which tests
+            // (docs/internal/research/ROUNDING_COST_2026-11.md section 5). Not for the full search of the check, which tests
             // every pair. The mesh does not change during the search (no edit is pending: the tree is the mesh)
             double[] axes = null;
             if (skipExact && useAxes && tris.Length <= MaxAxesTriangles) {
@@ -3518,7 +3518,7 @@ namespace g3
         static long scan_weight() { return ScanWeightOnThisThread > 0 ? ScanWeightOnThisThread : ScanWeight; }
         long scanUnits;
         internal long ScanUnits { get { return scanUnits; } }
-        // (diagnostics of the effort limit, RC4a of docs/research/BOOLEAN_TRIAGE_2026-11.md: the evaluations and the effort of
+        // (diagnostics of the effort limit, RC4a of docs/internal/research/BOOLEAN_TRIAGE_2026-11.md: the evaluations and the effort of
         // the last Apply, the evaluation cap, and which of the two limits stopped the repair)
         internal long Evaluations { get { return evaluations; } }
 
@@ -3958,7 +3958,7 @@ namespace g3
         // (they are counted against the budget, pairTests)
         internal long ExactPairTests, ExactPairTestsOld, ExactPairTestsAdded;
 
-        // (diagnostics, #1047 / the lever comparison of docs/research/ROUNDING_BUDGET_LEVERS_2026-12.md, 4a; no behaviour change) the
+        // (diagnostics, #1047 / the lever comparison of docs/internal/research/ROUNDING_BUDGET_LEVERS_2026-12.md, 4a; no behaviour change) the
         // evaluations that improves rejects on the count, when the added triangles' intersections pass the removed ones' (newI > oldI):
         // how many, the exact tests of their new side (the added triangles against their box neighbours and each other), and the fewest
         // tests that can reach that exit (oldI + 1, every test a hit). CountRejectionRatios counts them by tests made over that fewest:
@@ -3967,7 +3967,7 @@ namespace g3
         internal readonly long[] CountRejectionRatios = new long[6];
         long newSideStart;
 
-        // The tie exit with the old partners first (H1 + 4a of docs/research/ROUNDING_BUDGET_LEVERS_2026-12.md; owner 2026-12-08; #1047,
+        // The tie exit with the old partners first (H1 + 4a of docs/internal/research/ROUNDING_BUDGET_LEVERS_2026-12.md; owner 2026-12-08; #1047,
         // 42327). improves accepts an edit only if it removes a defect: where it removes no degenerate triangle (newB == oldB), removes no
         // contact and is not a neutral contraction, only newI < oldI is accepted, so a tie (newI == oldI) is rejected like newI > oldI and
         // the new side's count can stop at oldI - 1 instead of oldI (the tie exit). Before the added triangles are tested against their box
@@ -3980,7 +3980,7 @@ namespace g3
         // the evaluations are the same unless the run stops on the pair-test budget. The budget counts fewer tests, so a run that stops
         // makes more evaluations and stops later (the class of O3c, #2394). That it stops no earlier and leaves no more defects is
         // measured, not proved: the pass can test a pair the old order would not have reached before its exit
-        // (docs/design/SAFE_ROUNDING.md, "The tie exit with the old partners first")
+        // (docs/internal/design/SAFE_ROUNDING.md, "The tie exit with the old partners first")
         [ThreadStatic] internal static bool NoOldPartnersFirstOnThisThread;
         [ThreadStatic] internal static bool NoTieExitOnThisThread;
         // for tests: the evaluations that may accept a tie with oldI > 0 and newB == oldB, [0] neutral contractions, [1] edits that remove a
@@ -6514,7 +6514,7 @@ namespace g3
             // the edit: the strip and the split outer triangles removed, those outer triangles split along the merged
             // chain. An outer triangle with |rank[r] - rank[p]| == 1 is not split at all; leaving it untouched avoids
             // stamping the strip's editDrift onto it (#2355). Proof of Hausdorff(R, A) <= 2 w and (J1)-(J3):
-            // docs/design/SAFE_ROUNDING_D1_DRIFT.md section 3.6.
+            // docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md section 3.6.
             begin_edit();
             removed.AddRange(strip);
             var outerSet = new HashSet<int>();
@@ -7133,7 +7133,7 @@ namespace g3
         // 1 the lens is flipped, not contracted) and by the measurement before #1464, where at 4 FoldedCluster 52 8 4 was not clean and
         // at 1 also ShortEdge and DensePatch (on top of #1464 those no longer fail). With 1024 a cap with a ratio of a few hundred was
         // still contracted (a step with a long edge of 4e-5 to 4e-4: 2 contractions, +0.21 % volume); at 32 it is flipped; a cap below
-        // 32 (a ratio of 19 in the same step) is still contracted. See docs/research/ROUNDING_THIN_VOLUME_2026-11.md, "Caps first"
+        // 32 (a ratio of 19 in the same step) is still contracted. See docs/internal/research/ROUNDING_THIN_VOLUME_2026-11.md, "Caps first"
         // A cap needs a nonzero shortest edge and a positive area threshold: with a threshold of 0 (DegenerateArea 0, or an underflow)
         // the test 0 >= 0 would make every bad triangle a cap, also one with a zero-length edge, which a contraction removes
         const double CapRatio = 32;
@@ -7151,7 +7151,7 @@ namespace g3
             // times the degenerate area at a right angle: the sine of the angle between them is below 1 / CapRatio). A flip of its longest edge
             // removes it and moves no vertex; a contraction of its short edge moves a vertex by the edge's length and with it every
             // triangle of that vertex, which on a short edge across a thin strip changes the volume
-            // (docs/research/ROUNDING_THIN_VOLUME_2026-11.md, "Caps first")
+            // (docs/internal/research/ROUNDING_THIN_VOLUME_2026-11.md, "Caps first")
             double capArea = areaEps_of(tv.a);
             bool cap = len[2] < 0 && capArea > 0 && 0.5 * len[2] * len[0] >= CapRatio * capArea;
             if (cap && try_flip(te[order[0]]))
@@ -7211,7 +7211,7 @@ namespace g3
                     return;
         }
 
-        // ---- the position search (docs/design/SAFE_ROUNDING.md section 9) ----
+        // ---- the position search (docs/internal/design/SAFE_ROUNDING.md section 9) ----
 
         // the sizes of the search: the room of the vertex over 2^j, j < SearchSizes, the smallest first (as the moves of
         // the passes: the surface moves no farther than the defect needs)
@@ -7291,14 +7291,14 @@ namespace g3
 
         /// <summary>
         /// the evaluations the joint stage may use per degenerate triangle it starts with (the proposals that reach improves; the
-        /// evaluations that succeeded took at most 301 in the sample of docs/research/ROUNDING_DEGENERATE_LEFT_2026-11.md section 10, a
+        /// evaluations that succeeded took at most 301 in the sample of docs/internal/research/ROUNDING_DEGENERATE_LEFT_2026-11.md section 10, a
         /// pair that failed took 1 872 in the samples: a measurement, not a bound). The stage has its own budget so that it does not use up the one of the repair: it
         /// stops at it, or before the repair's effort limit, without setting EvaluationLimitReached
         /// </summary>
         internal int JointStageEvaluationsPerDefect = 1024;
 
         // the same for the rounds after the first (JointExtension): a triangle that no round repairs takes about 4 000 to 5 000 proposals in
-        // them, the repairs of the sample took at most 3 100 (docs/design/SAFE_ROUNDING.md section 9.1.1)
+        // them, the repairs of the sample took at most 3 100 (docs/internal/design/SAFE_ROUNDING.md section 9.1.1)
         internal int JointExtensionEvaluationsPerDefect = 4096;
 
         // the work of the searches that make no move once the extension has been reached (its own rounds, and the rounds 0 after one of its moves,
@@ -7306,7 +7306,7 @@ namespace g3
         // ends. The budget per triangle above is linear in the number of triangles, and so is the cost of the ones the stage cannot repair (about
         // 4 100 proposals and 27 000 probes, 35 to 85 ms each), which a mesh with a few hundred of them would turn into many seconds; with the cap it
         // is the work of about 32 of them. A search that makes a move does not count, so the repairs of any number of triangles go on
-        // (docs/design/SAFE_ROUNDING.md section 9.1.1)
+        // (docs/internal/design/SAFE_ROUNDING.md section 9.1.1)
         internal const long JointExtensionWastedProposals = 32 * 4096;
         internal const long JointExtensionWastedProbes = 1 << 20;
         // for tests: the caps of this thread are the constants divided by these (0 or 1: the constants; at least 1 remains), so that a test with a
@@ -7657,7 +7657,7 @@ namespace g3
             return false;
         }
 
-        // ---- the conflict stage (docs/design/SAFE_ROUNDING.md section 9.2) ----
+        // ---- the conflict stage (docs/internal/design/SAFE_ROUNDING.md section 9.2) ----
 
         /// <summary>
         /// the last resort for a crossing that is left after everything else (#2978: thin sheets of nearly coplanar inputs): a corner u of
@@ -8240,7 +8240,7 @@ namespace g3
         // closed components touch)
         int[] beforeOfVertex;
         List<Before> befores;
-        // The measurement is lazy (lever 1a, step 2, docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md): where it is due (an
+        // The measurement is lazy (lever 1a, step 2, docs/internal/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md): where it is due (an
         // edit can follow), Apply does not measure at once but only marks it due; the first change of the mesh records the mesh
         // as it is then (snapshot_before_edit, from begin_edit, set_vertex and remove_triangle: every change of the mesh goes
         // through one of them before it is made), and the first before_of measures that mesh: the mesh itself if nothing changed

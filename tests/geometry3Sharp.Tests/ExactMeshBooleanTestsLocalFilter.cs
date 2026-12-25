@@ -9,7 +9,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// L3 of the tail case (docs/design/EXACT_BOOLEAN_TAIL_55928.md, section 4): the triangulation's Orient and InCircle
+    /// L3 of the tail case (docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md, section 4): the triangulation's Orient and InCircle
     /// get a second filter on the points' coordinates relative to the triangle's first corner (each the exact difference,
     /// rounded once). The predicates' values are exact, so the results must be bit-identical with and without it; it
     /// must decide where the approximations' absolute errors are large against the points' distances (a knot and a copy

@@ -1,7 +1,7 @@
 # QuadSeamlessSeedSpike
 
 The upper-bound measurement of the research spike
-[docs/research/QUAD_SEAMLESS_SEED_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/QUAD_SEAMLESS_SEED_2026-11.md): how far would the frames of a seamless
+[docs/internal/research/QUAD_SEAMLESS_SEED_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/QUAD_SEAMLESS_SEED_2026-11.md): how far would the frames of a seamless
 parametrization (Corman, Crane, *Rectangular Surface Parameterization*, 2025; Capouellez et al., *Feature-Aligned Parametrization in Penner
 Coordinates*, 2025) cut the irregular vertices of `gs.QuadRemesher`, if they seeded `gs.PositionField`? A throwaway prototype in one file:
 nothing of it is library code, and no library file is changed. Sources: [docs/sources/meshing-and-repair.md](../../docs/sources/meshing-and-repair.md).
@@ -23,7 +23,7 @@ spacing factor in the clamped column, `aniso=0` skips the two-scale solves (the 
   faces; the largest disagreement at an edge that closes a loop is the "seam defect"; one global rotation fitted to the input field); from
   both a spacing `exp(-u)` and a rotation per vertex, scaled to the expected cell count of the uniform spacing. The clamped variant keeps
   the spacing factor at `minsp` or above and finds the scale again for the same expected cell count.
-- **Table 1**, the curl mass of [QUAD_REMESHING.md](../../docs/design/QUAD_REMESHING.md) 4.5, re-implemented here with a spacing per axis
+- **Table 1**, the curl mass of [QUAD_REMESHING.md](../../docs/internal/design/QUAD_REMESHING.md) 4.5, re-implemented here with a spacing per axis
   (without a rotation it is the formula of `IntegrableFrames`; with one, the frames are turned first, which agrees with the library's
   `CurlAfter` to first order). "library CurlBefore" and the bracketed `CurlAfter` are the library's own values on all non-singular
   triangles; the other columns leave out the triangles at the oracle's cone vertices as well. Columns: the uniform lattice, `IntegrableFrames`

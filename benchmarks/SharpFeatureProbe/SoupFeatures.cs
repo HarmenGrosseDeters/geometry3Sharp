@@ -1,5 +1,5 @@
 // Crease detection and curvature without connectivity, from the unoriented varifold of a soup or a point cloud
-// (docs/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md). No library change. Written from the papers (no code read):
+// (docs/internal/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md). No library change. Written from the papers (no code read):
 //   - B. Buet, G. P. Leonardi, S. Masnou, "A varifold approach to surface approximation", ARMA 226, 2017, and "Weak and
 //     approximate curvatures of a measure: a varifold perspective", Nonlinear Analysis 222, 2022: the regularised first
 //     variation  H_e(x) = -(dV * rho'_e)(x) / (|V| * xi_e)(x)  with the kernel pair xi(r) = -r rho'(r) / d;

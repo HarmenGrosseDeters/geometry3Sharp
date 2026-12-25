@@ -56,9 +56,9 @@ holes of an open result (loop lengths, capped Euler characteristic, components),
 target edge over the bounding box diagonal (default 0.04), `BENCH_QUAD_RETRY=0` switches the retry on a remeshed copy off, `BENCH_QUAD_PURE=1` is `PureQuads`, `BENCH_QUAD_CREASE=1`
 is `PreserveCreases`, `BENCH_QUAD_PREREMESH=1` remeshes the input first (forced, not only after a refusal). The sample is `cases/quad_thingi_list850.txt`: 850 closed, clean, single component
 models of `thingi-pairs/clean_models.csv`, stratified by size and seeded (ids only; the models are fetched at run time on GitHub-hosted runners, never committed). Results and the method:
-[docs/perf/QUAD_REMESHER_THINGI10K.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/QUAD_REMESHER_THINGI10K.md).
+[docs/internal/perf/QUAD_REMESHER_THINGI10K.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/perf/QUAD_REMESHER_THINGI10K.md).
 
-`BENCH_QUAD_CENSUS=1` adds the stage 0 census of the cross and position field of the run (`QuadCensus.cs`, keys `c_*`; `BENCH_QUAD_CENSUS_FLOW=1` adds the integer map of the pure quad repair; `--quad-census-selftest` checks the probe on procedural meshes), see [QUAD_CONES_INTEGER_SEAMS_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/QUAD_CONES_INTEGER_SEAMS_2026-12.md) section 8. `quad_reference.py` reads extra `BENCH_QUAD_*` settings for our remesher from `cases/quad_ours_env.txt` when that file exists (a workflow input would be an owner decision); it is absent on master, and `quad-reference.yml` refuses it (its judge runs the default options or all retries).
+`BENCH_QUAD_CENSUS=1` adds the stage 0 census of the cross and position field of the run (`QuadCensus.cs`, keys `c_*`; `BENCH_QUAD_CENSUS_FLOW=1` adds the integer map of the pure quad repair; `--quad-census-selftest` checks the probe on procedural meshes), see [QUAD_CONES_INTEGER_SEAMS_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/QUAD_CONES_INTEGER_SEAMS_2026-12.md) section 8. `quad_reference.py` reads extra `BENCH_QUAD_*` settings for our remesher from `cases/quad_ours_env.txt` when that file exists (a workflow input would be an owner decision); it is absent on master, and `quad-reference.yml` refuses it (its judge runs the default options or all retries).
 
 ### Reference comparison (`quad_reference.py`, `quad-reference.yml`)
 
@@ -95,7 +95,7 @@ reference.
 
 `MeshRepairMetrics.VolumeIoUAtLeast` samples only the octree cells at the surfaces when the input and the result are
 winding-closed, and counts the cells inside with their exact volume
-([design/VOLUME_CHECK_SAMPLING.md](../../docs/design/VOLUME_CHECK_SAMPLING.md) section 4). A/B in one build (branch
+([design/VOLUME_CHECK_SAMPLING.md](../../docs/internal/design/VOLUME_CHECK_SAMPLING.md) section 4). A/B in one build (branch
 `claude/iou-sample-region`, 63f4c2e; the later commits change tests and docs only): `BENCH_IOU_CELLS=1` and `=0` (the old region) run one after the other on each mesh,
 `BENCH_REPAIR=robust BENCH_FIDELITY=0 TIMEOUT=300`, 2 meshes in parallel on 4 cores, nothing else running (the first 50
 meshes were re-run because a test build had overlapped them). The statistics come from the new `robust_volume_checks`
@@ -796,7 +796,7 @@ Options and their upper bounds (`BENCH_REPAIR=robust`, the 17 meshes, `BENCH_P=2
   207 s → 13 s, the same accept decision on all 17;
 - **faster self-intersection check of the `Reducer`**: at most about 70 s (reduction with / without the check, eg
   96373 22.6 s / 3.8 s); 73 % of it is in `TriangleHashGrid.Query`. Not done here: it needs a cheaper certificate per
-  collapse (eg the patch certificate of `docs/design/SELF_INTERSECTION_PATCH_CERTIFICATE.md`), not a tuning.
+  collapse (eg the patch certificate of `docs/internal/design/SELF_INTERSECTION_PATCH_CERTIFICATE.md`), not a tuning.
 
 Result, master `7910e06` against the branch, `BENCH_REPAIR=robust BENCH_P=2 TIMEOUT=600`, the 17 meshes
 (`run.sh` per mesh as in `run_all.sh`; a second branch run after the review fixes: 137 s and 557 s, results again identical):
@@ -1215,7 +1215,7 @@ The simplified wrap keeps slivers: the `Reducer` stops at needles and caps of ab
 
 The result is used only if it is clean and certified within half the offset, like the simplification. The design,
 the gates, the variants tried (including the discarded ones) and the literature are in
-[docs/design/ALPHA_WRAP_QUALITY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/ALPHA_WRAP_QUALITY.md).
+[docs/internal/design/ALPHA_WRAP_QUALITY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/ALPHA_WRAP_QUALITY.md).
 
 The angle diagnostics of the result are in `AlphaWrapMinAngleDegrees`, `AlphaWrapMaxAngleDegrees` and
 `AlphaWrapShareAbove170`. They are measured, not enforced: a mesh that ends with more than 0.1 % of its triangles
@@ -1456,7 +1456,7 @@ double-sided faces of the input (its median outer share is 1.0, p10 0.87).
 Thingi10K holds broken 3D-print meshes. [Objaverse 1.0](https://huggingface.co/datasets/allenai/objaverse)
 (Sketchfab models: game assets, scans, CAD exports) breaks differently: open shells, many separate parts,
 double-sided and interior faces, inconsistent normals. `fetch_objaverse.py` downloads a reproducible selection
-as a second corpus (docs/QA.md 2.7a):
+as a second corpus (docs/internal/QA.md 2.7a):
 
 ```
 python3 fetch_objaverse.py                      # ~1.2 GB with all metadata: 300 objects with 500..100k faces, data/objaverse/
@@ -1703,7 +1703,7 @@ alpha and offset given), so it wraps over cavities and gaps up to about 2 * Used
 
 `BENCH_WRAP_TARGET`, `BENCH_WRAP_TARGET_FACTOR` (of the input's triangle count) and `BENCH_WRAP_TARGET_DIST` (offsets) set the options;
 `robust_wrap_target`, `robust_wrap_target_reached` and `robust_wrap_target_limit` are in the output. Design and the measurement behind it:
-[alpha-wrap-and-repair.md](../../docs/roadmap/alpha-wrap-and-repair.md), "Triangle target of the wrap". `BENCH_REPAIR=robust BENCH_FIDELITY=hd`,
+[alpha-wrap-and-repair.md](../../docs/internal/roadmap/alpha-wrap-and-repair.md), "Triangle target of the wrap". `BENCH_REPAIR=robust BENCH_FIDELITY=hd`,
 the corpus case "flat" (a closed sphere of 1452 triangles flattened onto z = 0, written as an OBJ from the test harness' shape code; the only one of the procedural
 shapes that the robust pipeline wraps), one process each, 4-core container, target = the input's count (factor 1):
 
@@ -1747,7 +1747,7 @@ parallel (slabs) would change the result and is not part of this.
 ## Alpha Wrap 3.0 lever (B): round-based parallel carving (`MeshAlphaWrap`, 2026-11-13)
 
 The main carving in rounds of gates with disjoint cells, evaluated in parallel, committed in heap order
-([docs/design/ALPHA_WRAP_ROUNDS.md](../../docs/design/ALPHA_WRAP_ROUNDS.md)); the output bits change against master, the
+([docs/internal/design/ALPHA_WRAP_ROUNDS.md](../../docs/internal/design/ALPHA_WRAP_ROUNDS.md)); the output bits change against master, the
 resolution does not (alpha, offset, size criterion unchanged; raw triangles +0.03 %). Run: master 58644af against the
 branch, `BENCH_REPAIR=wrappipe BENCH_FIDELITY=none` (alpha = diag / 300, offset = diag / 3000, warm = soup, quality pass
 off), one process at a time on the 4-core cloud container (default thread count 4). Corpus: the first 20 of the
@@ -1785,7 +1785,7 @@ passes (second PR).
 ### Lever (B), part 2: the trial passes in parallel (2026-11-14)
 
 The pinch refinement's and the manifold step's passes run in parallel (the stars by vertex ranges, the pocket search
-level-synchronous, the manifold step's vertex checks prechecked; [ALPHA_WRAP_ROUNDS.md](../../docs/design/ALPHA_WRAP_ROUNDS.md)
+level-synchronous, the manifold step's vertex checks prechecked; [ALPHA_WRAP_ROUNDS.md](../../docs/internal/design/ALPHA_WRAP_ROUNDS.md)
 section 5). The result is the serial passes' bit for bit: 50 / 50 outputs equal to the round-based carving alone. The run and
 corpus are those of the section above: 4 cores, `wrappipe`; master 58644af, the round-based carving, and both levers together.
 
@@ -1950,7 +1950,7 @@ which is why the constant is 1000. Not measured here: the corpus split (Thingi10
 
 ## Certified empty-rest solid-angle cover (`#2142` lever 2a, `VolumeEmptyRestCertificate`)
 
-`MeshRepairMetrics.sample_region` builds an outward-rounded solid-angle empty-rest certificate (`docs/design/VOLUME_EMPTY_REST_CERTIFICATE.md`): winding-closed components keep their exact triangle AABB (`r = 0`), open components get outward-rounded solid-angle halos (tightened by Stokes boundary-cap cones when smaller than surface area) verified in `ExactInterval` to keep `|w(p)| <= 0.40 < 0.50` outside the cover, and sparse scenes above `MaxSampledComponents` (64) sample the cover directly via `O(log C)` CDF sampling with exact `restWeight = 0`. Large triangle soups (> 1,024 open components) bail out before area/halo/overlap work to avoid quadratic cost.
+`MeshRepairMetrics.sample_region` builds an outward-rounded solid-angle empty-rest certificate (`docs/internal/design/VOLUME_EMPTY_REST_CERTIFICATE.md`): winding-closed components keep their exact triangle AABB (`r = 0`), open components get outward-rounded solid-angle halos (tightened by Stokes boundary-cap cones when smaller than surface area) verified in `ExactInterval` to keep `|w(p)| <= 0.40 < 0.50` outside the cover, and sparse scenes above `MaxSampledComponents` (64) sample the cover directly via `O(log C)` CDF sampling with exact `restWeight = 0`. Large triangle soups (> 1,024 open components) bail out before area/halo/overlap work to avoid quadratic cost.
 
 Command (Windows 11, .NET 10.0 Release, JIT-warmed best-of-3, before = `master` `a87986c5e`, after = `#2425`):
 

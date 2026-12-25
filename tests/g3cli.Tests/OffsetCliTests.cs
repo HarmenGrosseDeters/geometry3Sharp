@@ -8,7 +8,7 @@ using static g3cli.Tests.TestMeshes;
 
 namespace g3cli.Tests
 {
-    /// <summary> offset (MeshSignedDistanceGrid + MarchingCubes, root modes incl. LinearEdges; docs/design/CLI_MCP_UPDATE.md section 1). The cube is [-1, 1]^3. </summary>
+    /// <summary> offset (MeshSignedDistanceGrid + MarchingCubes, root modes incl. LinearEdges; docs/internal/design/CLI_MCP_UPDATE.md section 1). The cube is [-1, 1]^3. </summary>
     public class OffsetCliTests : IClassFixture<TestMeshes>
     {
         readonly TestMeshes m;

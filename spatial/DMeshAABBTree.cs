@@ -36,7 +36,7 @@ namespace g3
     ///   - FastWindingNumber(point)
     ///   - DoTraversal(generic_traversal_object)
     /// 
-    /// Supported input range (docs/QA.md 2.5a): coordinate magnitudes up to 2^1000 (about 1e301) for the ray queries,
+    /// Supported input range (docs/internal/QA.md 2.5a): coordinate magnitudes up to 2^1000 (about 1e301) for the ray queries,
     /// IsInside and the winding numbers (fuzzed to there, MeshFuzzPilot); the squared distances of the nearest queries
     /// are representable for a mesh extent between 2^-450 and 2^450. Subnormal coordinates are fine for the queries, but
     /// a scaling by 2^k is exact only for normal numbers. Non-finite coordinates are outside.
@@ -2315,7 +2315,7 @@ namespace g3
         }
 
         // Dimensionless signed order-3 octupole tensor and conservative cubic moment for
-        // fast-winding error certification (docs/design/FWN_OPEN_PROPAGATION_BOUND.md).
+        // fast-winding error certification (docs/internal/design/FWN_OPEN_PROPAGATION_BOUND.md).
         // Normalized by RBound = max(R, max_v |v - cen|) * (1 + 1e-12) so cache entries stay O(1) across 2^k scales.
         struct FWNBoundInfo
         {

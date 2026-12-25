@@ -255,7 +255,7 @@ namespace g3cli.Tests
             Assert.Null(r["exact_resolve_code"]);
         }
 
-        // ---- repair: the options and result fields added with the CLI / MCP update (docs/design/CLI_MCP_UPDATE.md, PR A) ----
+        // ---- repair: the options and result fields added with the CLI / MCP update (docs/internal/design/CLI_MCP_UPDATE.md, PR A) ----
 
         [Fact]
         public void Repair_NewOptions_ReachTheLibraryAndAreReported()

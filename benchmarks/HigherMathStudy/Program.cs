@@ -1,4 +1,4 @@
-// The probes of docs/research/HIGHER_MATH_STUDY_2026-11.md. Procedural inputs only. Research only: nothing here is library code.
+// The probes of docs/internal/research/HIGHER_MATH_STUDY_2026-11.md. Procedural inputs only. Research only: nothing here is library code.
 //   dotnet run -c Release -- valuation   idea 1: valuation identity on the exact Boolean results, defects caught / missed, cost
 //   dotnet run -c Release -- bigint      idea 2: the workload profiled with dotnet-trace for the BigInteger share
 //   dotnet run -c Release -- orient      idea 3: orientation of triangle soups, library vs Z2 synchronization

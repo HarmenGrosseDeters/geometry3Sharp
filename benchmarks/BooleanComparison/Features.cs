@@ -7,7 +7,7 @@ using System.Text.Json;
 using g3;
 using gs;
 
-// The cheap features of the stratified boolean benchmark (docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md): numbers computed before a
+// The cheap features of the stratified boolean benchmark (docs/internal/design/BOOLEAN_BENCHMARK_STRATIFICATION.md): numbers computed before a
 // run and without a boolean, per model and per placed pair, from which data/strata.py assigns the strata of the eight axes. Everything
 // here is O(T log T) plus the box sweep (capped by MaxSweepTests box comparisons and MaxCandidatePairs candidates); no exact
 // triangle-triangle test is made. Exact predicates are used only for coplanarity: Orient3d of a vertex against a triangle's plane, once

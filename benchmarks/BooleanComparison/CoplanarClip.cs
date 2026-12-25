@@ -1,4 +1,4 @@
-// Research spike (docs/research/BOOLEAN_CERTIFIED_MODE_2026-11.md, part C): the intersection polygon of two coplanar
+// Research spike (docs/internal/research/BOOLEAN_CERTIFIED_MODE_2026-11.md, part C): the intersection polygon of two coplanar
 // triangles. An exact clip (rational coordinates, a prototype) is the reference; against it the floating-point clip of
 // IntrTriangle2Triangle2 (unchanged from WildMagic5) and the coplanar route of IntrTriangle3Triangle3.Find (exact
 // decisions, crossing points rounded from exact determinants) are compared on procedural pairs: the decision, the

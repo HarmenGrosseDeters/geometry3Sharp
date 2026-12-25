@@ -35,14 +35,14 @@ namespace Meshing2Acceptance
   cases                             list the cases with their generators and input hashes
   compare [--rows <file>]           our rows against rows of another producer, read from <file> or G3_MESH2_REFERENCE_ROWS;
                                     skipped with a message if there are none; not part of CI
-  catalogue                         print the failure catalogue table (the table only: paste it below the legend of docs/design/MESHING2D_CATALOGUE.md, do not redirect over the file)
-  format-tables                     print the generated parts of docs/design/MESHING2D_GOLDEN_FORMAT.md
+  catalogue                         print the failure catalogue table (the table only: paste it below the legend of docs/internal/design/MESHING2D_CATALOGUE.md, do not redirect over the file)
+  format-tables                     print the generated parts of docs/internal/design/MESHING2D_GOLDEN_FORMAT.md
   perf [--sizes 1000,4096,...] [--kinds uniform,grid,utm,clustered] [--repeats 5]
                                     time and allocation of the M1 kernel alone (spec 3.1)
   snapcost [--filter water] [--grid 12,16,20]   (prototype SR + SRR restore on the corpus, extent / 2^k pixels; timing only)
   planarmap [--kinds soup,bundle,...] [--sizes small,large|<n>] [--tolerances 0,9.5367431640625e-07] [--repeats 3] [--judge [--judge-limit 40000]]
                                     the constrained mesher as an exact planar map on near-degenerate segment sets, with two yardsticks
-                                    (docs/research/ROBUST_PLANAR_MAPS_2026-11.md); a measurement, not a gate
+                                    (docs/internal/research/ROBUST_PLANAR_MAPS_2026-11.md); a measurement, not a gate
   rows [--milestone M3] [--filter F-4] [--seconds 60] [--fast] [--pending] [--mode constrained] [--snapped-area]   (--fast skips the slow rows; --pending also runs pending rows; --snapped-area reports mesh - snapped area, slow)
   corpus [--dir <d>] [--angles 0,20,25,30] [--filter water] [--seconds 120] [--judge-limit 60000] [--mode constrained] [--snapped-area]
                                     public inputs fetched by corpus/fetch.py, meshed and judged; statistics only
@@ -70,7 +70,7 @@ namespace Meshing2Acceptance
             catch (InvalidOperationException ex) { Console.Error.WriteLine(ex.Message); return 2; }
             // mesh --no-oracle times the mesher alone: nothing is judged, so the self-check is not needed either
             if (args[0] == "mesh" && Has(args, "--no-oracle")) return Mesh(args);
-            // the lfs yardstick judges nothing either (docs/research/GEOGRAM_MEASUREMENTS_2026-11.md, item 2)
+            // the lfs yardstick judges nothing either (docs/internal/research/GEOGRAM_MEASUREMENTS_2026-11.md, item 2)
             if (args[0] == "lfs") return LfsYardstick.Run(args, Arg);
             // the quality statistics judge with the oracle unless --no-oracle; no self-check needed for the statistics alone
             if (args[0] == "angles" && Has(args, "--no-oracle")) return AngleStats.Run(args, Arg);

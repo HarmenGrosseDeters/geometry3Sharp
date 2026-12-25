@@ -11,7 +11,7 @@ using Status = g3.ExactMeshBoolean.BooleanStatus;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The fail-fast budget and the cancellation of ExactMeshBoolean (docs/design/EXACT_BOOLEAN_TAIL_55928.md, section 5):
+    /// The fail-fast budget and the cancellation of ExactMeshBoolean (docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md, section 5):
     /// the predicted piece count (Euler, before the triangulation) equals the pieces, MaxPieces stops with BudgetExceeded,
     /// Cancellation with Cancelled, both without a result and with a reusable instance. (The class name keeps the mutation
     /// shards' test filter, FullyQualifiedName~ExactMeshBooleanTests.)

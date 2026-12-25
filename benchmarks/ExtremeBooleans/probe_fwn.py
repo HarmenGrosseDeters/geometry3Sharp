@@ -1,4 +1,4 @@
-# Scratch instrumentation of mesh_ops/ExactMeshBoolean.cs for docs/perf/EXTREME_RUNTIME_BOOLEANS.md (lever C1): counts
+# Scratch instrumentation of mesh_ops/ExactMeshBoolean.cs for docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md (lever C1): counts
 # the fast-winding-number queries of the open-operand classification (front_generalized_winding), split into queries
 # against the piece's own input mesh and against another mesh, with their time. Needs probe_bigint.py applied to
 # math/ExactPredicates.cs first (it reuses its BigProbe class); prints "FWN_PROBE {...}" on stderr at exit with

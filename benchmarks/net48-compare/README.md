@@ -35,7 +35,7 @@ by it) are not in the strata; the hash comparison covers `grid:<n>` and the file
 ## Data (fetched at run time, nothing is committed)
 
 `-BData` (default `%BDATA%` or `~\bdata`) holds `cases\<class>\<case>\{A,B}.off`, as for `perf/run_classes.sh`
-(`docs/perf/EXACT_BOOLEAN_PERFORMANCE.md`, "How to reproduce"); the case lists are `benchmarks/BooleanComparison/perf/cases-*.txt`.
+(`docs/internal/perf/EXACT_BOOLEAN_PERFORMANCE.md`, "How to reproduce"); the case lists are `benchmarks/BooleanComparison/perf/cases-*.txt`.
 
 ```powershell
 $B = "$HOME\bdata"
@@ -96,7 +96,7 @@ Import-Csv runs.csv | Group-Object stratum, threads, runtime | ForEach-Object {
 ## Thread scaling per phase (#858)
 
 `-Scaling` runs the stratum `scaling-b30` on both runtimes at 1, 2, 4, 6 and 12 threads, 3 rounds each (`-ThreadCounts`, `-ScalingRounds`): the 73
-models of the Exact Boolean 3.0 pre-study (`benchmarks/Boolean30Prestudy/results/scaling_ids.txt`, `docs/design/EXACT_BOOLEAN_30_PRESTUDY.md`
+models of the Exact Boolean 3.0 pre-study (`benchmarks/Boolean30Prestudy/results/scaling_ids.txt`, `docs/internal/design/EXACT_BOOLEAN_30_PRESTUDY.md`
 section 1), the #385 pairing (B = A rotated 20 degrees and shifted, `BooleanComparison export`), union / intersection / difference, SafeRounding on,
 one timed run per operation after the warm-up. **The whole matrix is a long, overnight run** (the pre-study's 1-core pass alone took 1086 s per
 runtime, times 5 thread counts, 3 rounds and 2 runtimes, plus the 12-thread passes' own startup); nothing else may run on the machine.

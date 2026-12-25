@@ -25,7 +25,7 @@ namespace g3
     /// for uniform, well-shaped triangles of a given edge length (Reducer keeps long thin triangles in flat
     /// regions).
     ///
-    /// Supported input range (docs/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^200]. Measured (sphere, reduction to a quarter of the
+    /// Supported input range (docs/internal/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^200]. Measured (sphere, reduction to a quarter of the
     /// triangles): works from 2^-250 to 2^500; below 2^-300 it reduces nothing, above 2^700 the mesh turns invalid.
     /// </summary>
 	public partial class Reducer : MeshRefinerBase
@@ -118,7 +118,7 @@ namespace g3
         /// MaxDeviation of the reduced mesh, so together with MaxDeviation the two-sided (Hausdorff) distance between input
         /// and result is at most MaxDeviation; thin input features (eg a spike) are then kept. Every input triangle keeps
         /// the few output triangles it is certified against, and a collapse re-certifies only the input triangles that
-        /// depend on its one-ring (bounds of TriangleDeviationBounds' kind, floating point; docs/design/BOUNDED_SIMPLIFICATION.md).
+        /// depend on its one-ring (bounds of TriangleDeviationBounds' kind, floating point; docs/internal/design/BOUNDED_SIMPLIFICATION.md).
         /// Costs about 1.4x the time of a MaxDeviation reduction (median, benchmarks/ReducerBenchmark README, "twosided"; up to
         /// 1.7x there, up to 2.5x in FastCollapsePass). Off by default.
         /// Applies to FastCollapsePass as well. Throws InvalidOperationException where the bound cannot be kept: with a ProjectionTarget

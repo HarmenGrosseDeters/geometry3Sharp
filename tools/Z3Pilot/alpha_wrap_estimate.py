@@ -1,7 +1,7 @@
 """Local Z3 obligations, lemmas, and binary64 replays for AlphaWrapEstimate.
 
 Context: the documented Alpha Wrap budget and size-estimator cliffs (issues #1113, #1593, #1726, and Thingi10K 40118 in
-docs/perf/ALPHA_DEFAULTS_800.md) and the extreme-scale range work on mesh_ops/AlphaWrapEstimate.cs.
+docs/internal/perf/ALPHA_DEFAULTS_800.md) and the extreme-scale range work on mesh_ops/AlphaWrapEstimate.cs.
 
 Code obligations (constants read from the pinned C#; a rerun on a one-change copy of the source goes sat):
 1. Grid welding: with fl(maxAbs / cell) <= SafeGridLimit (fast path) or fl(2 / workCell) <= SafeGridLimit (normalized path,
@@ -402,7 +402,7 @@ def replay_fp():
         passed=math.isinf(old_open_big) and (old_open_small == 0.0) and new_exact,
     ))
 
-    # 6. Thingi10K 40118 budget cliff replay (docs/perf/ALPHA_DEFAULTS_800.md: E = 2.70M, B = 300k, neck cliff in (1.22, 1.50))
+    # 6. Thingi10K 40118 budget cliff replay (docs/internal/perf/ALPHA_DEFAULTS_800.md: E = 2.70M, B = 300k, neck cliff in (1.22, 1.50))
     est_40118, budget_40118 = 2_700_000.0, 300_000.0
     k_uncapped = math.sqrt(est_40118 / budget_40118)
     k_capped = min(k_uncapped, 1.2)

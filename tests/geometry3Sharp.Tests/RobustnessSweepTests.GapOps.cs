@@ -7,7 +7,7 @@ using gs;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The operations of the QA 2.0 gap list (docs/design/QA20_INVENTORY.md section 4, task T1) in the sweep table:
+    /// The operations of the QA 2.0 gap list (docs/internal/design/QA20_INVENTORY.md section 4, task T1) in the sweep table:
     /// alpha wrap, the repairs, the winding-number operations, the envelope, the editing operations, Delaunay3,
     /// ConvexHull2, the point tree, the batch queries, MarchingCubesPro and the analysis operations. The same two
     /// checks as for the first rows (scale / similarity invariance, non-finite vertex and parameter), plus the claims

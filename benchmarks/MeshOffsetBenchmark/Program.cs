@@ -1,4 +1,4 @@
-// MeshOffset (docs/design/MESH_OFFSET.md, stage A1) against the signed distance grid + marching cubes path of `g3cli offset`
+// MeshOffset (docs/internal/design/MESH_OFFSET.md, stage A1) against the signed distance grid + marching cubes path of `g3cli offset`
 // (docs/examples/OffsetSurfaceExample.cs), on procedural inputs only (no mesh files). Both results get the same band
 // certificate (MeshOffset.CertifyBand, tolerance half a cell, 6 splits), so the band column compares like with like.
 // Usage:

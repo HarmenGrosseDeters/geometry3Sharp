@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Static reachability of the sources of cross-runtime differences (docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md).
+// Static reachability of the sources of cross-runtime differences (docs/internal/research/DETERMINISM_CROSS_RUNTIME_2026-11.md).
 //   DeterminismReach report <library.dll> [--docs <dir or file> ...] [--harness <harness.dll>] [--tsv <file>] [--why <Type> <source>]
 //   DeterminismReach self-test
 // The call graph is read from the IL of the compiled library (Mono.Cecil). An edge is a call, a constructor call or a
@@ -398,7 +398,7 @@ namespace DeterminismReach
         // (Cecil names a generic type `Name`1`; the documentation says `Name<`)
         static string SimpleName(TypeDefinition t) { int k = t.Name.IndexOf('`'); return k < 0 ? t.Name : t.Name.Substring(0, k); }
 
-        const string TierHeader = "# Tier 1 of the golden-master policy (docs/design/DETERMINISM.md, \"Golden masters, two tiers\"): documented operations whose\n"
+        const string TierHeader = "# Tier 1 of the golden-master policy (docs/internal/design/DETERMINISM.md, \"Golden masters, two tiers\"): documented operations whose\n"
             + "# reachable set (the upper bound `cha` of tools/DeterminismReach) has no platform libm. `DeterminismReach tier` fails when a listed\n"
             + "# type gains a libm edge. A line `Type<TAB>argument: ...` is a type that reaches libm and is tier 1 by an argument and a test.\n"
             + "# Regenerate with `DeterminismReach tier <library.dll> --docs docs/OPERATIONS.md --docs docs/guides --baseline tools/DeterminismReach/tier1.txt --update`.\n";

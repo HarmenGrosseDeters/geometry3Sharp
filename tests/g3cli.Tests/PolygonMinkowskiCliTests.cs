@@ -8,7 +8,7 @@ using static g3cli.Tests.TestMeshes;
 
 namespace g3cli.Tests
 {
-    /// <summary> polygon2d: minkowski_sum and minkowski_difference (docs/design/CLI_MCP_UPDATE.md section 6). </summary>
+    /// <summary> polygon2d: minkowski_sum and minkowski_difference (docs/internal/design/CLI_MCP_UPDATE.md section 6). </summary>
     public class PolygonMinkowskiCliTests : IClassFixture<TestMeshes>
     {
         readonly TestMeshes m;

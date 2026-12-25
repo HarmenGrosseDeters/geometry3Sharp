@@ -219,7 +219,7 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // ---- coordinates far from the origin: the ulp tolerance (docs/design/SAFE_ROUNDING.md section 5) ----
+        // ---- coordinates far from the origin: the ulp tolerance (docs/internal/design/SAFE_ROUNDING.md section 5) ----
 
         // the dense clusters, folded clusters, collinear pokes and slivers of SafeRoundingDegenerateInputTests at scale
         // 1e-3, rotated, near UTM coordinates (up to 5.7e6, one ulp 9.3e-10): 114 inputs whose rounding breaks more than
@@ -245,9 +245,9 @@ namespace geometry3Sharp.Tests
         {
             // 106 of 114 clean with the default (UlpFactor 256); 104 with the relative bound only (UlpFactor 0; 95 under
             // the apex rule, 92 before the drift was charged to the apex of an edit, 102 with the reference rule of
-            // docs/design/SAFE_ROUNDING_D1_DRIFT.md). Until #1464: 108 and 102; the repair now gets the result with ids
+            // docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md). Until #1464: 108 and 102; the repair now gets the result with ids
             // given by its geometry, takes its edits in another order, and on these inputs ends clean in two fewer
-            // cases by default and two more with the relative bound only (docs/research/BOOLEAN_INPUT_ORDER_2026-11.md).
+            // cases by default and two more with the relative bound only (docs/internal/research/BOOLEAN_INPUT_ORDER_2026-11.md).
             // Every result within its bound, MaxDrift <= MaxLength = 256 ulps (0.24 micrometres here)
             int clean = 0, cleanRelative = 0, removals = 0, n = 0;
             foreach (var (name, mesh) in UtmCases()) {
@@ -276,7 +276,7 @@ namespace geometry3Sharp.Tests
         // SafeRoundingDegenerateInputTests differed at 2^-10 or 2^10 (eg Cluster k0 count 4 seed 5: clean only at 2^10):
         // fix_degenerate moved the apex of a cap along Normalized, fix_intersection along GetTriNormal and Normalized, and
         // those return 0 below the absolute MathUtil.Epsilon, so an offset of 1e-17 gave no move at scale 1 but one at
-        // 2^10 (docs/design/SAFE_ROUNDING.md, the snap-rounding experiment)
+        // 2^10 (docs/internal/design/SAFE_ROUNDING.md, the snap-rounding experiment)
         [Trait("Category", "Slow")]
         [Theory]
         [InlineData(SafeRoundingDegenerateInputTests.Family.Cluster, 0, 4, 5)]

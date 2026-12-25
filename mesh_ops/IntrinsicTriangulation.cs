@@ -47,7 +47,7 @@ namespace gs
         /// <summary> mean input edge length (before mollification), in the units of the mesh </summary>
         public double MeanEdgeLength { get { return Up(meanEdgeLengthU); } }
 
-        // Unit scale (docs/research/MAGNITUDE_ROBUSTNESS_2026-11.md, option (a)): the lengths are stored times 2^-ScaleExponent,
+        // Unit scale (docs/internal/research/MAGNITUDE_ROBUSTNESS_2026-11.md, option (a)): the lengths are stored times 2^-ScaleExponent,
         // with ScaleExponent the binary exponent of the largest coordinate difference along an input edge, so that the longest
         // edge is in [1, 2 sqrt 3). A mesh scaled by 2^j has the same scaled lengths bit for bit, at every scale: the squares
         // and fourth powers of the geometry (areas, cotangents) neither overflow nor underflow, and the absolute thresholds of the

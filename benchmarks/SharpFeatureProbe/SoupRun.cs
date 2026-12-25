@@ -1,4 +1,4 @@
-// Driver of the varifold feature / curvature study (docs/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md). No library change.
+// Driver of the varifold feature / curvature study (docs/internal/research/VARIFOLD_FEATURES_CURVATURE_2026-11.md). No library change.
 //
 //   SharpFeatureProbe soup crease <out.jsonl> [tris=50000] [shapes=box,slot,...] [breaks=clean,soup,...] [c=2]
 //   SharpFeatureProbe soup curv   <out.jsonl> [tris=50000] [shapes=fillet,rbox] [breaks=...] [eps=3,5]
@@ -321,7 +321,7 @@ static class SoupRun
         }
     }
 
-    // ---- the cost bound of a varifold crease input to AlphaWrapFeaturePass (docs/design/VARIFOLD_CREASE_INPUT.md) ----
+    // ---- the cost bound of a varifold crease input to AlphaWrapFeaturePass (docs/internal/design/VARIFOLD_CREASE_INPUT.md) ----
 
     // per shape: the alpha wrap (300 / 3000) of the broken soup (mix:0.5) and its time; the feature pass on the clean welded input
     // (its crossing edges bound the crease-point queries: at most 3 per crossing edge) and on the soup (today: no input crease)
@@ -356,7 +356,7 @@ static class SoupRun
         }
     }
 
-    // the sharp-feature pass on the wrap of a broken soup (docs/design/VARIFOLD_CREASE_INPUT.md): before (the default pass on the
+    // the sharp-feature pass on the wrap of a broken soup (docs/internal/design/VARIFOLD_CREASE_INPUT.md): before (the default pass on the
     // soup: dihedral creases), after (VarifoldCreases on the soup) and the ceiling (the default pass on the wrap of the clean
     // welded copy). Every row measured against the clean welded copy's creases (EdgeClass: recall of the input's miter lines by the
     // result's sharp edges within 1 and 3 offsets, precision the other way), with the clean status and the times

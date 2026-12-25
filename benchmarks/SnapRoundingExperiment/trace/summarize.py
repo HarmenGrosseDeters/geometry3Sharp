@@ -1,4 +1,4 @@
-"""Tables of docs/design/SNAP_ROUNDING_3D.md from the raw results in results/.
+"""Tables of docs/internal/design/SNAP_ROUNDING_3D.md from the raw results in results/.
 
   summarize.py trace <trace.jsonl> <baseline.jsonl>   where the rounding time goes (run_trace.sh; the baseline is the
                                                       untraced `BooleanComparison profile --repeat 1 --safe-rounding`)

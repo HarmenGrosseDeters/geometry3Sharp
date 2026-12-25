@@ -1,4 +1,4 @@
-// Procedural cases with long thin triangles on tilted flat faces, for docs/research/ROUNDING_COST_2026-11.md: the kind of
+// Procedural cases with long thin triangles on tilted flat faces, for docs/internal/research/ROUNDING_COST_2026-11.md: the kind of
 // result on which SafeRounding's first search returns hundreds of box neighbours per query triangle (CAD parts, the
 // rotated copy). No mesh files: everything is generated, and written only to the directory of a run.
 //

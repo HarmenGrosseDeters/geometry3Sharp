@@ -323,7 +323,7 @@ static class Program
                 case "q0.2": r.MinTriangleQuality = 0.2; break;
                 case "q0.3": r.MinTriangleQuality = 0.3; break;
                 case "q0.4": r.MinTriangleQuality = 0.4; break;
-                case "inv_off": r.RejectInvertingPasses = false; break;      // (the snapshot and the sign counts of RejectInvertingPasses, docs/design/INVERSION_GUARD_SNAPSHOT.md)
+                case "inv_off": r.RejectInvertingPasses = false; break;      // (the snapshot and the sign counts of RejectInvertingPasses, docs/internal/design/INVERSION_GUARD_SNAPSHOT.md)
                 case "smooth0.25": r.SmoothSpeedT = 0.25; break;
                 case "smooth1": r.SmoothSpeedT = 1.0; break;
                 default: throw new ArgumentException("unknown variant part " + part);

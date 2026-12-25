@@ -10,8 +10,8 @@ namespace geometry3Sharp.Tests
     /// rounding error is large, through the library's own evaluation (VolumeSumWithBound evaluates the determinant as
     /// Orient3dFilter does and returns its bound). Sign tests cannot see a bound that is too small (Shewchuk's bound is
     /// several times the typical error): the hand mutant H5 of #1572, 7 u to 4 u, survived all 522 predicate tests
-    /// (docs/qa/exact-bound-inventory.md, gap G6). The proof of the constant is EP-2 of tools/ErrorBoundAudit and
-    /// no Z3 lemma (docs/qa/exact-bound-inventory.md section 7); this test is the witness that kills any constant below 4.3 u.
+    /// (docs/internal/qa/exact-bound-inventory.md, gap G6). The proof of the constant is EP-2 of tools/ErrorBoundAudit and
+    /// no Z3 lemma (docs/internal/qa/exact-bound-inventory.md section 7); this test is the witness that kills any constant below 4.3 u.
     /// It reaches Orient3dFilter through the shared constant only: a change of the bound expression inside Orient3dFilter
     /// alone is the ErrorBoundAudit anchors' to catch.
     /// </summary>

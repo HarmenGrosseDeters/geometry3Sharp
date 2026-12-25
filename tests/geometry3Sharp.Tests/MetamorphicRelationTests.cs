@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The metamorphic relations A1 (anisotropic scale: flatten or stretch one axis by 2^e) and P1 (tiny perturbation: one coordinate
-    /// of smallest magnitude set to 2^e) of docs/research/METAMORPHIC_TESTING.md, sections 5 to 7. A1 may change the result of an
+    /// of smallest magnitude set to 2^e) of docs/internal/research/METAMORPHIC_TESTING.md, sections 5 to 7. A1 may change the result of an
     /// operation (a flat input is a different input), but not its cost or its validity: the output counts stay within a factor of the
     /// unflattened reference (or under a floor), and a result that is clean for the unflattened input is clean for the flattened one.
     /// P1 may change a classification or a value by at most the shift, which is far below the features. Each relation runs a few

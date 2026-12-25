@@ -9,14 +9,14 @@ namespace gs
     /// <summary>
     /// Offset (Distance &gt; 0) and inset (Distance &lt; 0) of a closed mesh by the Euclidean distance |Distance|: the boundary
     /// of the points whose signed distance sd to the input (positive outside) is at most Distance. Stage A1 of
-    /// docs/design/MESH_OFFSET.md: dual contouring of the field F = Distance - sd on a regular grid, with Hermite data from the
+    /// docs/internal/design/MESH_OFFSET.md: dual contouring of the field F = Distance - sd on a regular grid, with Hermite data from the
     /// exact geometry of the input (the point of the offset surface on the grid edge and the direction to the nearest input
     /// point), so that the creases where two offset sheets meet stay sharp; the convex parts are round, as the offset surface is.
     ///
     /// Guarantees and reports (see the design note, section 6):
     ///   - closed and 2-manifold (manifold dual contouring with face vertices, DualContouring), checked: Status Failed otherwise;
     ///   - SelfIntersectionFree (reported, like BandCertified): true if the result has no self-intersections, decided exactly
-    ///     by DualContouring (options A and B of docs/design/DC_INTERSECTION_FREE.md and its exact check of the remaining
+    ///     by DualContouring (options A and B of docs/internal/design/DC_INTERSECTION_FREE.md and its exact check of the remaining
     ///     triangles); false if its repair could not remove every intersection (not seen in the tests and the benchmark), with
     ///     Status still Success. It is also false if a triangle that MeshRobustRepair.NotCleanReason calls degenerate is left (area below
     ///     1e-12 of the squared diagonal of the result's box; the quad splitting avoids them, another grid shift is tried first, #2211), so
@@ -1153,7 +1153,7 @@ namespace gs
         }
 
         /// <summary>
-        /// The band certificate of docs/design/MESH_OFFSET.md (section 4, option A item 3) for any surface: an upper bound B,
+        /// The band certificate of docs/internal/design/MESH_OFFSET.md (section 4, option A item 3) for any surface: an upper bound B,
         /// proven, of |sd(x) - distance| over every point x of the triangles of surface, sd the signed distance to input
         /// (positive outside; input closed, outward, without self-intersections, as for MeshOffset). Triangles whose bound
         /// exceeds tolerance are split into 4 for the check, up to maxDepth times (extraCertDepth = 0; MeshOffset.Compute adds ExtraCertifyDepth when opted in &gt; 0). Returns false for invalid arguments

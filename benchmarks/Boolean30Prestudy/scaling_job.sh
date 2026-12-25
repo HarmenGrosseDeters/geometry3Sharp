@@ -1,5 +1,5 @@
 #!/bin/bash
-# Exact Boolean 3.0 pre-study, topic 1: per-phase profile at 1, 2 and 4 cores (docs/design/EXACT_BOOLEAN_30_PRESTUDY.md).
+# Exact Boolean 3.0 pre-study, topic 1: per-phase profile at 1, 2 and 4 cores (docs/internal/design/EXACT_BOOLEAN_30_PRESTUDY.md).
 # usage: bash scaling_job.sh <work dir> <ids file> [cores list, default "4 2 1"]
 #   <work dir> holds tool_master/ (BooleanComparison built from the measured commit, net10.0) and cases/<id>/{A,B}.off
 #   (`BooleanComparison export`, the #385 pairing); <ids file>: "<thingi id> <cohort>" per line.

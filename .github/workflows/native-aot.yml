@@ -1,4 +1,4 @@
-# NativeAOT feasibility spike (docs/design/NATIVE_AOT_FEASIBILITY.md): the C ABI of tools/NativeAotSpike published as a
+# NativeAOT feasibility spike (docs/internal/design/NATIVE_AOT_FEASIBILITY.md): the C ABI of tools/NativeAotSpike published as a
 # shared library, a C caller (self test) and the bit-for-bit comparison of its results with the managed library.
 # Not part of the PR gate and not packed: it runs when the spike changes, and on demand.
 name: native-aot

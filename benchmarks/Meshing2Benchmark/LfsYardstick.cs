@@ -6,7 +6,7 @@ using System.Linq;
 namespace Meshing2Acceptance
 {
     /// <summary>
-    /// The size-optimality yardstick of the 2D grading gap (docs/research/GEOGRAM_MEASUREMENTS_2026-11.md, item 2): the integral
+    /// The size-optimality yardstick of the 2D grading gap (docs/internal/research/GEOGRAM_MEASUREMENTS_2026-11.md, item 2): the integral
     /// I = ∫ 1/lfs(p)^2 dA over the domain, lfs the local feature size of the PSLG (Ruppert 1995: the radius of the smallest disc
     /// centred at p that meets two features, vertices or segments, that do not share a point). Ruppert's and Mitchell's results bound
     /// the triangle count of any mesh with a minimum angle alpha from below by c(alpha) * I and Ruppert's refinement from above by
@@ -135,7 +135,7 @@ namespace Meshing2Acceptance
         {
             var ids = (arg(args, "--cases") ?? "f-11/a,f-11/b,f-40/angle-33.75").Split(',');
             int levels = int.Parse(arg(args, "--levels") ?? "6", CultureInfo.InvariantCulture);
-            // the reference mesher's triangle counts of docs/design/MESHING2D_GRADING.md (default mode, no constrained quality)
+            // the reference mesher's triangle counts of docs/internal/design/MESHING2D_GRADING.md (default mode, no constrained quality)
             var reference = (arg(args, "--reference") ?? "108,205,130").Split(',').Select(s => s.Length == 0 ? (double?)null : double.Parse(s, CultureInfo.InvariantCulture)).ToArray();
             string F(double x) => x.ToString("G4", CultureInfo.InvariantCulture);
             Console.WriteLine("| case | mode | triangles | I = ∫ 1/lfs² (L = 0 .. " + levels + ") | triangles / I | reference triangles | reference / I |");

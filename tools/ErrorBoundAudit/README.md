@@ -2,7 +2,7 @@
 
 Re-derives the hand-written floating-point error bounds of the exact code from their expressions, independently of
 the comments that justify them, and runs the library's filters against exact arithmetic on adversarial inputs.
-The audit, its table and its findings: [docs/research/ERROR_BOUND_AUDIT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ERROR_BOUND_AUDIT_2026-11.md).
+The audit, its table and its findings: [docs/internal/research/ERROR_BOUND_AUDIT_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ERROR_BOUND_AUDIT_2026-11.md).
 
 | File | Purpose |
 |---|---|

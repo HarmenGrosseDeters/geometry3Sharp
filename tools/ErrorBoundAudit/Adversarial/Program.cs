@@ -5,7 +5,7 @@ using System.Linq;
 using System.Reflection;
 using g3;
 
-// The adversarial run of the error bound audit (docs/research/ERROR_BOUND_AUDIT_2026-11.md). Every check calls the
+// The adversarial run of the error bound audit (docs/internal/research/ERROR_BOUND_AUDIT_2026-11.md). Every check calls the
 // library's own code by reflection (so the source is what is tested, not a transcription) and compares with the exact
 // value in the library's exact dyadic type (ExactDyadic: every double is a dyadic number, and so is every exact point
 // used here). Inputs are near-degenerate (the filter's value near its bound) with mantissas that make roundings large

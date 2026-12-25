@@ -1,6 +1,6 @@
 # HigherMathStudy: probes of the three "higher mathematics" ideas
 
-The probes of the research note [docs/research/HIGHER_MATH_STUDY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/HIGHER_MATH_STUDY_2026-11.md):
+The probes of the research note [docs/internal/research/HIGHER_MATH_STUDY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/HIGHER_MATH_STUDY_2026-11.md):
 an integral-geometry certificate for the exact Booleans, multi-modular zero tests, and triangle-soup orientation as Z2
 synchronization. Nothing here is library code, and nothing here is a gate. The inputs are procedural. The note has the method,
 the tables and the options. This file has the commands and the layout.

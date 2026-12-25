@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MeshOffset (stage A1 of docs/design/MESH_OFFSET.md): offset and inset of closed meshes by dual contouring of the
+    /// MeshOffset (stage A1 of docs/internal/design/MESH_OFFSET.md): offset and inset of closed meshes by dual contouring of the
     /// distance field, with the band certificate. Oracles: the Steiner formula for the volume of the offset of a box (and
     /// the shrunken box for the inset), the signed distance of the result's vertices recomputed independently, the
     /// components of a hollow part and of two boxes across a gap, the sharp crease of an L-shape's offset; plus invariance

@@ -15,7 +15,7 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
   - Breaklines (`TerrainBreakline`) are preserved as edge chains using either grid heights or surveyed input `z` heights (`TerrainBreaklineHeights`, `BreaklineError`); no-data cells are omitted.
 - **Height at (x, y) on a TIN:** build a `g3.TriangleQuadtree2d` from its triangles and call `TryGetHeight`; `QueryHeights` returns every surface above the point ([semantics](analysis-and-queries.md#2d-loose-quadtrees-loosequadtree2d--adapters)).
 - **CLI:** `g3cli dgm`, `g3cli dgm_tin` ([g3cli README](../../tools/g3cli/README.md)).
-- **Further reading:** [TERRAIN_DGM_TO_TIN.md](../design/TERRAIN_DGM_TO_TIN.md)
+- **Further reading:** [TERRAIN_DGM_TO_TIN.md](../internal/design/TERRAIN_DGM_TO_TIN.md)
 
 ---
 
@@ -32,7 +32,7 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
   - **Determinism:** Independent of toe-piece ordering; single-threaded; bit-identical under power-of-two scaling.
 - **Example:** [TerrainSlopeExample.cs](../examples/TerrainSlopeExample.cs)
 - **End-to-end showcase:** [Site Model](showcases/site-model.md) ([SiteModelShowcaseExample.cs](../examples/SiteModelShowcaseExample.cs))
-- **Further reading:** [TERRAIN.md](../design/TERRAIN.md), [TERRAIN_RAMPS.md](../design/TERRAIN_RAMPS.md)
+- **Further reading:** [TERRAIN.md](../internal/design/TERRAIN.md), [TERRAIN_RAMPS.md](../internal/design/TERRAIN_RAMPS.md)
 
 ```csharp
 using g3;
@@ -141,7 +141,7 @@ A plane at a level also cuts the depressions that a rim keeps apart from the wat
 - **Exact part:** connectivity, spill levels and merge order use only comparisons of input heights, so they are bit-identical under translation, rotation of the plane and scaling by a power of two; ties between equal heights are broken by vertex id.
 - **Volumes and areas:** closed-form sums over clipped triangles in double precision, in an order that does not depend on triangle ids or insertion order, so a repeated run is bit-identical. The error is measured in the tests against exact rationals, not certified.
 - **Not covered:** a time-varying inflow over the tree (the tree gives the numbers), and tiles whose edge cuts a basin (the basin is open there; the true level depends on the neighbour tile).
-- **More:** design and the pre-registered check in [TERRAIN_BASINS.md](../design/TERRAIN_BASINS.md); benchmark `benchmarks/TerrainBasinsBench`.
+- **More:** design and the pre-registered check in [TERRAIN_BASINS.md](../internal/design/TERRAIN_BASINS.md); benchmark `benchmarks/TerrainBasinsBench`.
 - **Example:** [TerrainBasinsExample.cs](../examples/TerrainBasinsExample.cs) (`TwoPits`)
 
 ## Point Cloud Processing
@@ -149,7 +149,7 @@ A plane at a level also cuts the depressions that a rim keeps apart from the wat
 Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using `.xyz` (`x y z` or `x y z nx ny nz`) or face-less `.ply` (loads as a vertex-only `DMesh3`).
 
 - **Example:** [PointCloudExample.cs](../examples/PointCloudExample.cs)
-- **Further reading:** [POINT_CLOUD_RECONSTRUCTION.md](../design/POINT_CLOUD_RECONSTRUCTION.md)
+- **Further reading:** [POINT_CLOUD_RECONSTRUCTION.md](../internal/design/POINT_CLOUD_RECONSTRUCTION.md)
 
 ### 1. Alpha Wrapping Point Clouds (`MeshAlphaWrap`)
 

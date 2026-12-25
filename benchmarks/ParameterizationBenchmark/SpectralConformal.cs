@@ -7,7 +7,7 @@ using System.Linq;
 using g3;
 
 /// <summary>
-/// Measurement spike (docs/research/GEOGRAM_MEASUREMENTS_2026-11.md, item 1): the pin-free spectral conformal
+/// Measurement spike (docs/internal/research/GEOGRAM_MEASUREMENTS_2026-11.md, item 1): the pin-free spectral conformal
 /// parameterization of Mullen, Tong, Alliez, Desbrun, "Spectral Conformal Parameterization", SGP 2008, written from
 /// the paper. Not library code.
 ///

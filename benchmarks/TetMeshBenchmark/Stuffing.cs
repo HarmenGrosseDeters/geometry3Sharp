@@ -1,4 +1,4 @@
-// Spike prototype (docs/research/TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md), NOT library code: uniform isosurface stuffing after
+// Spike prototype (docs/internal/research/TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md), NOT library code: uniform isosurface stuffing after
 // F. Labelle, J. R. Shewchuk, "Isosurface Stuffing: Fast Tetrahedral Meshes with Good Dihedral Angles", SIGGRAPH 2007,
 // implemented from the paper's text only (sections 3.1-3.3: BCC lattice, cut points, warping with alpha_long / alpha_short,
 // the two diagonal rules; the stencils are derived from the rules, not copied from a table). It measures what a lattice

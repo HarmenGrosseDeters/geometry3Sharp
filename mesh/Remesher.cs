@@ -31,7 +31,7 @@ namespace g3 {
 	/// driver), <see cref="RegionRemesher"/> to remesh only part of a mesh, and <see cref="Reducer"/> for
 	/// simplification to a triangle count or error (Remesher only targets edge lengths).
 	///
-	/// Supported input range (docs/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^200]. Measured (sphere):
+	/// Supported input range (docs/internal/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^200]. Measured (sphere):
 	/// works from 2^-250 to 2^500, the mesh turns invalid at 2^700.
 	/// </summary>
 	public partial class Remesher : MeshRefinerBase
@@ -213,7 +213,7 @@ namespace g3 {
         /// Opt-in "safe" preset: sets MinTriangleQuality to
         /// SafePresetMinTriangleQuality (0.2) and PreventSelfIntersections to true, nothing else. Call it before the
         /// passes; a later assignment of either option overrides it. The measured combination of
-        /// docs/perf/REMESHER_PHASE2_MEASURED.md (20 Thingi10K meshes, the g3cli remesh settings: 20 passes,
+        /// docs/internal/perf/REMESHER_PHASE2_MEASURED.md (20 Thingi10K meshes, the g3cli remesh settings: 20 passes,
         /// smoothing 0.5, projection, 30 degree creases): the only combination of the two options with no new
         /// self-intersecting pair and few flat triangles (PreventSelfIntersections alone also adds no pair, but leaves 7 times as many
         /// flat triangles and costs 42 times the default; the default left 19768 pairs, the preset 1108, all of them
@@ -262,7 +262,7 @@ namespace g3 {
         public long GuardWork { get; private set; }
 
         /// <summary>
-        /// Opt-in band (default 0 = off, docs/design/CERTIFIED_REMESHING.md section 10): if positive, every triangle a
+        /// Opt-in band (default 0 = off, docs/internal/design/CERTIFIED_REMESHING.md section 10): if positive, every triangle a
         /// collapse, flip or split creates, and every triangle a smoothing or projection move changes, must lie within
         /// MaxDeviation of the deviation reference (TriangleDeviationBounds.IsWithin, as Reducer.MaxDeviation; floating
         /// point, no explicit rounding term), else the operation is refused (a split's new vertex stays at the edge

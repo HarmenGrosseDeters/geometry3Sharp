@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Stage 1a spike runner (docs/design/CERTIFIED_REMESHING.md, section 11). Procedural inputs only.
+// Stage 1a spike runner (docs/internal/design/CERTIFIED_REMESHING.md, section 11). Procedural inputs only.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -141,7 +141,7 @@ namespace RestrictedDelaunaySpike
                 $"\"region_violations\":{rdr.RegionViolations},\"rounds\":{rdr.Rounds},\"far_violations\":{rdr.FarViolations},\"min_angle\":{F(amin)},\"p01_angle\":{F(p01)},\"bad_ratio_share\":{F((double)rep.BadRatio / Math.Max(1, rep.Restricted))}}}");
         }
 
-        // item 3 of docs/research/GEOGRAM_MEASUREMENTS_2026-11.md: the true restricted Voronoi cells against the region proxy, on the
+        // item 3 of docs/internal/research/GEOGRAM_MEASUREMENTS_2026-11.md: the true restricted Voronoi cells against the region proxy, on the
         // state before the first region round and on the final state
         static string Compare(Rdr rdr, DMesh3 input, double rmax, string when)
         {

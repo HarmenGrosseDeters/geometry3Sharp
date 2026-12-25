@@ -365,7 +365,7 @@ def run_method(m, case, d0, plan, files, timeout, rows, info):
 EXACT_TIME_REPS = 3
 
 def run_exact(case, files, rows, info, timeout, method="ours_exact"):
-    """method ours_exact (Exact Boolean 4.0 stage 0, docs/design/EXACT_BOOLEAN_40_DESIGN.md): the chain once as today (each step on
+    """method ours_exact (Exact Boolean 4.0 stage 0, docs/internal/design/EXACT_BOOLEAN_40_DESIGN.md): the chain once as today (each step on
     the previous rounded result) and each step once as one n-ary boolean over the original A, B, C (exact intermediates, one
     rounding), in one process (`chain-exact`); one row per step, class abc-chained-exact (read by chain_exact.py summary, not by
     summary here). Method ours_exact_time: the order-randomized timing of today's chain against ExactMesh.Round() (`chain-exact-time`,
@@ -398,7 +398,7 @@ AB_CLASS = "abc-chained-ab"     # rows of the method ours_ab (run_ab)
 AB_REPS = 4
 
 def run_ab(case, files, rows, info, timeout):
-    """method ours_ab (docs/perf/BOOLEAN_COPLANAR_PREDECISION.md): `chain-ab` on the chain's A, B, C: per step the coplanar pre-decision
+    """method ours_ab (docs/internal/perf/BOOLEAN_COPLANAR_PREDECISION.md): `chain-ab` on the chain's A, B, C: per step the coplanar pre-decision
     (ExactMeshArrangement.PreDecideCoplanar) on and off, in a random order, in one process; one row per step, also printed as a line
     `AB {json}` (the job log keeps it where the artifact cannot be fetched); class abc-chained-ab (read by coplanar_ab.py)"""
     import compare

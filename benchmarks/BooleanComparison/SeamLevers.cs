@@ -1,4 +1,4 @@
-// Upper-bound probes of the speed study docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md: large operands with a small
+// Upper-bound probes of the speed study docs/internal/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md: large operands with a small
 // intersection seam. Measurement only: nothing here changes a result of the library, and no library code is changed.
 //   seam-levers [options]
 //     --k <n>                 segments around a tube (default 96; the cell size along the tube is the same)
@@ -17,7 +17,7 @@
 //   part "boolean":     ExactMeshBoolean with its phase timers (the rows of `profile`), per operation
 //                       with --local-rounding also a prototype of the rounding's first pair search without a tree of
 //                       all result triangles. Today (MeshRoundingRepair.intersecting_pairs_all, with the exact pairs of
-//                       docs/design/ROUNDING_EXACT_PAIRS.md skipped): a tree of all triangles, queried from the new ones
+//                       docs/internal/design/ROUNDING_EXACT_PAIRS.md skipped): a tree of all triangles, queried from the new ones
 //                       (those with a vertex that is no input vertex). The prototype: a tree of the new triangles only,
 //                       joined with itself, and every other triangle's box passed through it. Both enumerate the pairs
 //                       (new, any) with overlapping boxes, each once; "same_pairs" compares their numbers. "New" is by

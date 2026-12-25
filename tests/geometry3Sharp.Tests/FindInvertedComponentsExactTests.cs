@@ -11,7 +11,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// RC3 of docs/research/BOOLEAN_TRIAGE_2026-11.md, through the public API only (so that the tests also run against the
+    /// RC3 of docs/internal/research/BOOLEAN_TRIAGE_2026-11.md, through the public API only (so that the tests also run against the
     /// library before the fix, where they fail): MeshPostRepairCleanup.FindInvertedComponents, and so NotCleanReason's
     /// "inside-out components", took the orientation of a closed component from a rounded volume sign. The exact signs here
     /// are a test oracle of their own (BigInteger), independent of the library's ExactPredicates.VolumeSign

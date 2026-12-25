@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Measurement for docs/research/GEOGRAM_MEASUREMENTS_2026-11.md, item 3: true restricted Voronoi cells (RVCs) of the samples
+// Measurement for docs/internal/research/GEOGRAM_MEASUREMENTS_2026-11.md, item 3: true restricted Voronoi cells (RVCs) of the samples
 // on S, in floating point, against the (C') / R2 proxy of Rdr.region_violations (input vertices labelled by their nearest
 // sample). Written from Yan, Lévy, Liu, Sun, Wang, "Isotropic remeshing with fast and exact computation of restricted Voronoi
 // diagram", SGP 2009 (T14 of CERTIFIED_REMESHING.md): each input triangle is clipped by the bisector planes of a sample and

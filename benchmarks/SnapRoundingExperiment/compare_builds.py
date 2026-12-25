@@ -6,7 +6,7 @@
 A and B are copies of bin/Release/net10.0 of two builds (eg of the library with and without a change). The cases: every third case of
 the sets booleans, utm and clusters, all of cylinder and drop, scale up to resolution 81 (214 cases); two passes, the order of the
 builds alternating, the faster run per case counts. Prints the total times, the cases whose result (clean, triangles, edits, drift)
-differs, and the largest ratio of a single case above 200 ms. Used for docs/research/ROUNDING_THIN_VOLUME_2026-11.md ("Caps first").
+differs, and the largest ratio of a single case above 200 ms. Used for docs/internal/research/ROUNDING_THIN_VOLUME_2026-11.md ("Caps first").
 """
 import json, subprocess, sys, os
 DIRS = {"base": sys.argv[1], "c32": sys.argv[2]}

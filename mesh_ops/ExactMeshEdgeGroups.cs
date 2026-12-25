@@ -6,7 +6,7 @@ using System.Threading;
 namespace g3
 {
     /// <summary>
-    /// The parallel building blocks of the boolean's classification and assembly (docs/perf/BOOLEAN_THREAD_SCALING.md,
+    /// The parallel building blocks of the boolean's classification and assembly (docs/internal/perf/BOOLEAN_THREAD_SCALING.md,
     /// levers 2 and 4): the undirected edges of a triangle list grouped by a stable radix sort, and a union-find whose
     /// partition and roots do not depend on the order or the schedule of the unions.
     ///

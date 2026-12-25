@@ -1,4 +1,4 @@
-// Upper-bound probe for the SIGGRAPH 2026 contouring upgrades (docs/research/CONTOURING_SDF_SUBGRID_2026-11.md).
+// Upper-bound probe for the SIGGRAPH 2026 contouring upgrades (docs/internal/research/CONTOURING_SDF_SUBGRID_2026-11.md).
 // Measurement only, public API only, no library change. Three parts:
 //   sharp : DualContouring from a discrete SDF grid; grid-only Hermite data against an oracle (exact crossing and normal)
 //   thin  : walls thinner than a cell; MarchingCubes / DualContouring against a restricted subgrid marching tetrahedra

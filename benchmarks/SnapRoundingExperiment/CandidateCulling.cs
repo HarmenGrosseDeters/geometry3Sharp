@@ -1,4 +1,4 @@
-// Upper-bound prototype for docs/design/SNAP_ROUNDING_3D.md (section 4): the first full self-intersection search of
+// Upper-bound prototype for docs/internal/design/SNAP_ROUNDING_3D.md (section 4): the first full self-intersection search of
 // SafeRounding (MeshRoundingRepair.intersecting_pairs_all) on a rounded boolean result, with tighter candidate culling.
 // Not library code: it measures what a separating-axis certificate would save, and checks that the set of
 // intersecting pairs stays the same.
@@ -6,7 +6,7 @@
 //   cull <case dir with A.off, B.off> <union|intersection|difference> [--serial] [--variants a,b,...] [--parts k] [--visits]
 //
 // Variants (all search from the triangles with a vertex that is not an input position, as the library's search skips the
-// pairs of two exact triangles, docs/design/ROUNDING_EXACT_PAIRS.md; here "exact" is taken from the positions, an
+// pairs of two exact triangles, docs/internal/design/ROUNDING_EXACT_PAIRS.md; here "exact" is taken from the positions, an
 // approximation of the library's flag that is good enough for an upper bound):
 //   box       the library's search: TriangleBoxTree.Query with the triangle's box, then the pair test
 //             (TriangleTriangleFilter.IntersectsBeyondShared) on every hit
@@ -19,7 +19,7 @@
 //             lemma checked in tools/Z3Pilot/separating_axis.py)
 //   axes      this file's box tree, a node (and a leaf's box) also culled if it is apart from the query triangle along
 //             one of the query's 4 axes; then box+axes' test of the pair
-// Variants of docs/research/ROUNDING_COST_2026-11.md (2026-11-22; --variants, not in the default list):
+// Variants of docs/internal/research/ROUNDING_COST_2026-11.md (2026-11-22; --variants, not in the default list):
 //   enum, own-enum   the hits only, no pair test (what the enumeration alone costs): the library tree, this file's tree
 //   box+dop     the library's hits; before the pair test, the pair is dropped if the two triangles' intervals along
 //               x+y, x-y, x+z, x-z, y+z, y-z (an 18-DOP with the box; each sum rounded outwards by one ulp) are apart

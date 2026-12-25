@@ -1,6 +1,6 @@
 # Snap-rounding experiment
 
-The measurement of [docs/design/SAFE_ROUNDING.md](../../docs/design/SAFE_ROUNDING.md) section 8: SafeRounding
+The measurement of [docs/internal/design/SAFE_ROUNDING.md](../../docs/internal/design/SAFE_ROUNDING.md) section 8: SafeRounding
 (`MeshRoundingRepair`, the default of `ExactMeshBoolean`) against two prototypes for what it leaves.
 
 - **A, separation**: the expansion stage of Milenkovic and Sacks extended to degenerate triangles (sequential linear
@@ -22,7 +22,7 @@ disjoint features farther apart than 2e = √3 ulp of the largest coordinate; `u
 
 ## Rounding cost and the leads of 3D snap rounding (2026-11-12)
 
-The measurements of [docs/design/SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/SNAP_ROUNDING_3D.md), which holds the tables and
+The measurements of [docs/internal/design/SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/SNAP_ROUNDING_3D.md), which holds the tables and
 the commands (section 9):
 - `trace/`: `instrument.py` patches `MeshRoundingRepair.cs` in a throw-away worktree (never committed to the library)
   with a phase trace, a separating-axis prefilter and a stop at the evaluation limit behind environment variables;
@@ -41,7 +41,7 @@ the commands (section 9):
 
 ## Upper bounds of a rounding with a guarantee (2026-11-22)
 
-The measurement of [docs/research/SNAP_ROUNDING_3D_GUARANTEE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SNAP_ROUNDING_3D_GUARANTEE_2026-11.md)
+The measurement of [docs/internal/research/SNAP_ROUNDING_3D_GUARANTEE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/SNAP_ROUNDING_3D_GUARANTEE_2026-11.md)
 (the tables and their reading are there): `bound <case>` (`GuaranteeBound.cs`) prints one JSON line with what
 SafeRounding leaves and removes today (each removed component with its thickness in cells of the grid a guaranteed
 scheme would use), a lower bound of the output size of the algorithm of Devillers, Lazard and Lenhart (SoCG 2018;
@@ -57,7 +57,7 @@ each removed component (`no_removal_volume_ratio`: its volume after over before,
 
 ## The cost of the rounding: box neighbours, `near`, tree and setup (2026-11-22)
 
-The measurement of [docs/research/ROUNDING_COST_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_COST_2026-11.md) (hard problem
+The measurement of [docs/internal/research/ROUNDING_COST_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ROUNDING_COST_2026-11.md) (hard problem
 3, parts b to d; the tables and their reading are there). Nothing here is library code.
 
 - `gen <shape> <dir>` (`ProceduralThin.cs`) writes a procedural case with long thin triangles on tilted flat faces:
@@ -66,7 +66,7 @@ The measurement of [docs/research/ROUNDING_COST_2026-11.md](https://github.com/H
 - `cull <dir> <op> --variants <list> [--parts k] [--visits] [--serial]` (`CandidateCulling.cs`) repeats the first full
   search outside the library with other candidate sets; every variant must report the same intersecting pairs
   (`same_pairs`). New variants: `enum`, `own-enum` (the enumeration alone), `box+axesf` (the separating axes of section
-  5.3 of [SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/SNAP_ROUNDING_3D.md), cached flat), `box+dop` (an 18-DOP per triangle), `split`, `split+axes`, `split+axesf`,
+  5.3 of [SNAP_ROUNDING_3D.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/SNAP_ROUNDING_3D.md), cached flat), `box+dop` (an 18-DOP per triangle), `split`, `split+axes`, `split+axesf`,
   `split+dop`, `split-enum` (a tree over split-clipped sub-boxes, `SplitBoxes.cs`). `--visits` adds the nodes a query
   visits in the library's tree and in a median-split tree.
 - `trace/instrument_phases.py` patches `MeshRoundingRepair.cs` (and, with a second argument, `ExactMeshArrangement.cs`)
@@ -92,7 +92,7 @@ python3 benchmarks/SnapRoundingExperiment/trace/summarize_phases.py ab ab/base a
 ```
 ## Thin and tiny components: what the removal takes, and candidate rules (2026-11-22, #1216)
 
-The measurement of [docs/research/ROUNDING_THIN_SOLIDS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_THIN_SOLIDS_2026-11.md)
+The measurement of [docs/internal/research/ROUNDING_THIN_SOLIDS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ROUNDING_THIN_SOLIDS_2026-11.md)
 (the tables and their reading are there). `thin <case>...` (`ThinSolids.cs`) prints one JSON line per case: the boolean
 as it is today, the exact result plainly rounded, and the boolean's own repair run on it again with
 `RemoveTinyComponents` off (the same options; the fixed vertices and point ids are read from the boolean by
@@ -151,7 +151,7 @@ The results are in SAFE_ROUNDING.md section 8.
 `compare_builds.py <dir A> <dir B> [<out.json>]` runs `run <case> safe` of 214 cases (every third of booleans, utm and clusters, all of
 cylinder and drop, scale up to 81) on two copies of `bin/Release/net10.0`, one process per run, two passes with the order alternating, the
 faster run per case counting, and prints the total times and the cases whose result (clean, triangles, edits, drift) differs. About 35
-minutes. The cost of the cap limit of `MeshRoundingRepair` ([docs/research/ROUNDING_THIN_VOLUME_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROUNDING_THIN_VOLUME_2026-11.md), "Caps first") was measured
+minutes. The cost of the cap limit of `MeshRoundingRepair` ([docs/internal/research/ROUNDING_THIN_VOLUME_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/ROUNDING_THIN_VOLUME_2026-11.md), "Caps first") was measured
 with the library built once with `CapRatio = 1e300` (no cap is taken) and once with 32:
 
 ```sh
@@ -161,7 +161,7 @@ python3 compare_builds.py /tmp/buildA /tmp/buildB
 
 ## The empty ball as a rounding guarantee (2026-11-24)
 
-The probe of [docs/research/SNAP_ROUNDING_EMPTY_BALL_GUARANTEE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/SNAP_ROUNDING_EMPTY_BALL_GUARANTEE_2026-11.md):
+The probe of [docs/internal/research/SNAP_ROUNDING_EMPTY_BALL_GUARANTEE_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/SNAP_ROUNDING_EMPTY_BALL_GUARANTEE_2026-11.md):
 `ball <case>` (`EmptyBall.cs`) prints the exact result (rational vertices), its pairs closer than 16 ulps that share no
 corner, and the leftovers of SafeRounding; `ball.py run <out.jsonl> <case>...` decides the clearance lemma with
 fractions, `ball.py tables <out.jsonl> [--unclean]` prints the tables, `ball.py selfcheck` checks the exact distance.

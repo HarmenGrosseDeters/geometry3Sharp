@@ -1,4 +1,4 @@
-# Thread scaling of ExactMeshBoolean on the T6 case set (docs/perf/BOOLEAN_THREAD_SCALING.md): the same cases at 1, 2, 4, 8, 12 threads, on net10.0 (and net48),
+# Thread scaling of ExactMeshBoolean on the T6 case set (docs/internal/perf/BOOLEAN_THREAD_SCALING.md): the same cases at 1, 2, 4, 8, 12 threads, on net10.0 (and net48),
 # the combinations alternated round by round, phase rows and result hashes to CSV, a drift check at the end. Works in Windows PowerShell 5.1 and PowerShell 7
 # (also on Linux, where the affinity is set with the same API).
 #

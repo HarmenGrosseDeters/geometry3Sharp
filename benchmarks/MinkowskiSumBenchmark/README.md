@@ -1,6 +1,6 @@
 # MinkowskiSumBenchmark
 
-Benchmark for `ExactMeshMinkowskiSum` (`docs/design/EXACT_MINKOWSKI_SUM.md`, issue #3077). No mesh files are committed; pass a local Thingi10K directory via `--dir`.
+Benchmark for `ExactMeshMinkowskiSum` (`docs/internal/design/EXACT_MINKOWSKI_SUM.md`, issue #3077). No mesh files are committed; pass a local Thingi10K directory via `--dir`.
 
 ## Usage
 
@@ -49,7 +49,7 @@ Ten Thingi10K models with 1,214 to 16,528 triangles, cube and icosahedron of 1 %
 | 1601406 | ico | 14507 | 5472 | 27.8 | 14.3 | 1.9 | 83152 | 80326 | `3.9E-011` | 0 |
 
 - The 5 and 1 differing points (112230 cube, 38781 ico) lie within the displacement that `SafeRounding` may use. On 112230 the volumes before the last rounding vary by 5e-10 of the volume over the group sizes 2 to 16 with one hull per patch and by 5e-12 with joined patches: fewer union levels round less.
-- What is left is the exact union: about three quarters of the time. Pieces wholly inside others do not exist beyond coplanar leftovers ([EXACT_MINKOWSKI_SUM.md](../../docs/design/EXACT_MINKOWSKI_SUM.md) 3.6).
+- What is left is the exact union: about three quarters of the time. Pieces wholly inside others do not exist beyond coplanar leftovers ([EXACT_MINKOWSKI_SUM.md](../../docs/internal/design/EXACT_MINKOWSKI_SUM.md) 3.6).
 
 ## Results (measured 2026-12-18, Release, `net10.0`, local Thingi10K STLs)
 
@@ -67,7 +67,7 @@ Command: `dotnet run --project benchmarks/MinkowskiSumBenchmark/MinkowskiSumBenc
 | `sphere300+ico12` (5%, `CubeMapping`) | 300 | 246 | `BoundaryPatchSweep` | `Success` | 2722 | 572 | clean | n/a | `0.00E+00` | `1.78E-15` | 0/60 |
 | `sphere300+cube` (5%, `CubeMapping`) | 300 | 246 | `BoundaryPatchSweep` | `Success` | 1430 | 588 | clean | n/a | `0.00E+00` | `1.78E-15` | 0/60 |
 
-`Sphere3Generator_NormalizedCube` (`CubeMapping`) bends quad diagonals by ~1 ulp, so zero-tolerance convexity routes it through `BoundaryPatchSweep` (246 patches; 2.72 s with `ico12` vs 4.5 s in the [MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESH_OFFSET.md) §5.1 probe). `icosphere320` is strictly convex and takes `ConvexConvex` in 175 ms.
+`Sphere3Generator_NormalizedCube` (`CubeMapping`) bends quad diagonals by ~1 ulp, so zero-tolerance convexity routes it through `BoundaryPatchSweep` (246 patches; 2.72 s with `ico12` vs 4.5 s in the [MESH_OFFSET.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/design/MESH_OFFSET.md) §5.1 probe). `icosphere320` is strictly convex and takes `ConvexConvex` in 175 ms.
 
 ### Interleaved A/B (`single` vs `tree2` vs `tree8`, `cube` at 2% diagonal, `<= 1,300` tris)
 

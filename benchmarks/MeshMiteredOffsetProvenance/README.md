@@ -48,7 +48,7 @@ done
 
 ## GX Brainstorm Spike Modes (`MiteredOffsetC1Spike`)
 
-Read-only measurement spike (zero library code changes in `mesh_ops/`, documented in `docs/design/MITERED_OFFSET_STRATEGY.md` §8.8):
+Read-only measurement spike (zero library code changes in `mesh_ops/`, documented in `docs/internal/design/MITERED_OFFSET_STRATEGY.md` §8.8):
 
 - `--spike-pv`: exact `BigInteger` 3D Voronoi-cone LP (`P_v = {0}`, zero tolerance, Farkas-certified) on `WaveSheet8/16/24_DS`, `CubeSphere16_Out`, `N2114_1030101_Out`
 - `--spike-mixed [--case <name>] [--reps N]`: scratch C1 Voronoi-cone prototype (`C1Tier1Only`, `C1MixedOnly`, `C1Tier1AndMixed`) interleaved against `origin/master` with slab-vs-outer piece deltas, exact `ExactMeshBoolean` symmetric-difference volume, and `MiteredOffsetOracle.CheckSampledContainment`

@@ -1,7 +1,7 @@
 # Tables of the upper-bound probe (`SharpFeatureProbe bound`, 2026-11-22)
 
 Master ed93ef26, one process, 4-core container, alpha 1/300 and offset 1/3000 of the diagonal; written by `bound_tables.py`.
-Study: [PROVABLE_SHARP_WRAP_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/PROVABLE_SHARP_WRAP_STUDY.md). Distances in offsets.
+Study: [PROVABLE_SHARP_WRAP_STUDY.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/PROVABLE_SHARP_WRAP_STUDY.md). Distances in offsets.
 
 ### Totals
 

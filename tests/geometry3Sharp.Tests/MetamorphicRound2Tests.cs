@@ -9,7 +9,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Metamorphic relations, round 2 (docs/qa/testing-and-invariance.md item 10), on the procedural solids of CurvedSolids:
+    /// Metamorphic relations, round 2 (docs/internal/qa/testing-and-invariance.md item 10), on the procedural solids of CurvedSolids:
     /// the winding-number Boolean and solidify against the exact pipeline, the alpha wrap contains the input within its
     /// documented band, bounded simplification keeps its deviation certificate, and the TPMS lattice is periodic.
     /// Every tolerance is derived in the test that uses it.
@@ -190,7 +190,7 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// Reducer with MaxDeviation D and MaxDeviationTwoSided: every point of the result is within D of the input and every point of
-        /// the input within D of the result (a certificate, docs/design/BOUNDED_SIMPLIFICATION.md). Checked on the vertices and the triangle centroids of
+        /// the input within D of the result (a certificate, docs/internal/design/BOUNDED_SIMPLIFICATION.md). Checked on the vertices and the triangle centroids of
         /// both meshes (a sample of the certificate). The volume then differs by at most D times the larger area. Closed and clean with PreventSelfIntersections.
         /// reduced = false rows: the coarse input has no collapse that stays within D of its own surface (the certified bound refuses every one), so
         /// the mesh must stay as it is (and the bands hold trivially).

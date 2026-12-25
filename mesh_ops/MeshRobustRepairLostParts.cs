@@ -5,7 +5,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// The final lost-part check of <see cref="MeshRobustRepair"/> (F1 of docs/design/ROBUST_REPAIR_SCALE_FREE_STUDY.md, owner 2026-11-17):
+    /// The final lost-part check of <see cref="MeshRobustRepair"/> (F1 of docs/internal/design/ROBUST_REPAIR_SCALE_FREE_STUDY.md, owner 2026-11-17):
     /// the input is split into separable parts, components linked when their bounding boxes, each padded by 1e-3 of its own diagonal, meet
     /// (closed and open components alike). A part is lost when no triangle of the result lies within a quarter of the part's own diagonal of
     /// any of its sampled vertices. Every part is judged against its own size, not against the scene or the largest component, so a small part far

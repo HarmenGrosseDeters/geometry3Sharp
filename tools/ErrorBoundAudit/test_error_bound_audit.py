@@ -1,4 +1,4 @@
-"""The checks of the error bound audit (docs/research/ERROR_BOUND_AUDIT_2026-11.md), fast enough for every CI run:
+"""The checks of the error bound audit (docs/internal/research/ERROR_BOUND_AUDIT_2026-11.md), fast enough for every CI run:
 
 - every anchor of every model is still in the source (a changed filter or constant must be re-derived);
 - every derivation still proves its bound, and the open findings are exactly the recorded ones;

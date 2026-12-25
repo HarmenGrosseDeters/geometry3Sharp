@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The removal of thin and tiny components (#1216): docs/research/ROUNDING_THIN_SOLIDS_2026-11.md (ThinSolids.cs).
+"""The removal of thin and tiny components (#1216): docs/internal/research/ROUNDING_THIN_SOLIDS_2026-11.md (ThinSolids.cs).
 
   python3 thin.py run <dir> [<set>...] [-j 4]   `thin set <set>` per set, one file <dir>/<set>.jsonl.gz each
   python3 thin.py tables <dir>                  the tables of the note

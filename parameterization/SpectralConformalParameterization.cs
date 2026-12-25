@@ -13,7 +13,7 @@ namespace g3
     /// minimizer is the eigenvector of A x = lambda B x of the smallest nonzero eigenvalue. As there is no pin choice,
     /// the map has the symmetries of the input (a mirror-symmetric disc gives a mirror-symmetric map to rounding, which
     /// LSCM gives only with pins at a mirrored pair). On smooth curved discs the maximum conformal distortion is lower
-    /// than LSCM's or within 0.1 % of it (docs/research/GEOGRAM_MEASUREMENTS_2026-11.md, item 1); on the charts of real atlases the
+    /// than LSCM's or within 0.1 % of it (docs/internal/research/GEOGRAM_MEASUREMENTS_2026-11.md, item 1); on the charts of real atlases the
     /// two are about even, and either one can be much worse on a given chart (benchmarks/UVAtlasBenchmark/README.md,
     /// chart-ab). It costs about 2x LSCM's time (inverse iterations on one factorization, and an estimate of the next
     /// eigenvalue pair).

@@ -1,4 +1,4 @@
-# Exact Boolean 4.0 stage 0 (docs/design/EXACT_BOOLEAN_40_DESIGN.md, section 4): today's round-each-step chain against exact
+# Exact Boolean 4.0 stage 0 (docs/internal/design/EXACT_BOOLEAN_40_DESIGN.md, section 4): today's round-each-step chain against exact
 # intermediates with one final rounding (the one-pass n-ary boolean over the original operands, `chain-exact` of the tool).
 #
 #   python3 chain_exact.py proc <out.jsonl> [--seeds N] [--steps K] [--families mixed,generic]   procedural chains, resumable

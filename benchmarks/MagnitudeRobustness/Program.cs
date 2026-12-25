@@ -9,7 +9,7 @@ using gs;
 namespace MagnitudeRobustness
 {
     /// <summary>
-    /// Probes of the magnitude study (docs/research/MAGNITUDE_ROBUSTNESS_2026-11.md): what the geodesic and intrinsic classes
+    /// Probes of the magnitude study (docs/internal/research/MAGNITUDE_ROBUSTNESS_2026-11.md): what the geodesic and intrinsic classes
     /// and DualContouring return for an input scaled by 2^e, which expression leaves the double range first, and what a
     /// power-of-two prescaling of the input (option a of the note) gives and costs. No library change: the prescaling is a
     /// wrapper in this project.

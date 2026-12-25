@@ -1,4 +1,4 @@
-# Scratch instrumentation of math/ExactPredicates.cs for docs/perf/EXTREME_RUNTIME_BOOLEANS.md (lever B1): counts the
+# Scratch instrumentation of math/ExactPredicates.cs for docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md (lever B1): counts the
 # BigInteger exact stages of Orient3d / Orient2d, their time, how many are exactly zero, how many have nonzero
 # coordinate magnitudes within a span of 2^200 (a power-of-two scaling would bring them into the expansion range), and
 # how many a "leading-term" certificate would decide (coordinates below 2^(Emax-200) flushed to 0, the exact sign of the

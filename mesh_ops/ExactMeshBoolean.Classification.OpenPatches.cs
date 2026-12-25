@@ -98,7 +98,7 @@ namespace g3
         [ThreadStatic] static int[] gradBvhStack;
 
         /// <summary>
-        /// L1 (docs/design/EXACT_BOOLEAN_TAIL_55928.md, section 2). For a patch (pieces of one mesh joined across edges
+        /// L1 (docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md, section 2). For a patch (pieces of one mesh joined across edges
         /// that are not on intersection curves, without coplanar stacks) and an open mesh M on the Antipodal path:
         /// - off M, the gradient of M's generalized winding number w is the Biot-Savart field of M's boundary: at a point
         ///   at distance at least d from the box of a boundary segment s, the field of s is at most

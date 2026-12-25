@@ -1,6 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 //
-// Research probe (docs/research/MULTISCALE_SPARSE_CHOLESKY_2026-11.md): can a multiscale approximate (inverse) Cholesky factor,
+// Research probe (docs/internal/research/MULTISCALE_SPARSE_CHOLESKY_2026-11.md): can a multiscale approximate (inverse) Cholesky factor,
 // used as the preconditioner of a fixed-order conjugate gradient iteration, beat the direct SparseCholesky on the systems of
 // the library? Prototype code, not a library candidate: serial, scalar, no tuning. It measures
 //   - the direct solver (minimum degree and nested dissection): Factorize, nnz(L), Solve;

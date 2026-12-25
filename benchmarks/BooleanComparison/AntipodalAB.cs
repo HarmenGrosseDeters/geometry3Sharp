@@ -1,6 +1,6 @@
 // A/B of the open-operand classification: the Antipodal Method with the boundary-segment switch (the default) against
 // fast winding numbers everywhere (AntipodalMaxBoundarySegments = 0, the classification of master before), on a case
-// directory (A.off, B.off; `export`, the #385 pairing). docs/design/EXACT_BOOLEAN_30_PRESTUDY.md section 5.1.
+// directory (A.off, B.off; `export`, the #385 pairing). docs/internal/design/EXACT_BOOLEAN_30_PRESTUDY.md section 5.1.
 //   antipodal-ab <case dir> [--ops union,intersection,difference] [--check <max triangles>] [--uncapped] [--segments n] [--no-rays]
 // One JSON line per operation: times and classification times of both, whether the results are equal (hash), the
 // boundary segments and the meshes on the Antipodal path, and the differing result triangles checked against the

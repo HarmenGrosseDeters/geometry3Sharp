@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// The tier rule of the golden-master policy (docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md section 6, docs/design/DETERMINISM.md
+// The tier rule of the golden-master policy (docs/internal/research/DETERMINISM_CROSS_RUNTIME_2026-11.md section 6, docs/internal/design/DETERMINISM.md
 // "Golden masters, two tiers"): a documented operation whose reachable set has no platform libm (the upper bound `cha`) is tier 1,
 // bit-exact on every platform; a list of them is kept in tier1.txt, and the check fails when a listed type gains a libm edge
 // (or disappears). A type with a proof argument (a libm call that cannot change a result) is listed with `<TAB>argument: ...`;

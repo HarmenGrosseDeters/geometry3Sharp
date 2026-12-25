@@ -8,7 +8,7 @@ using static g3cli.Tests.TestMeshes;
 
 namespace g3cli.Tests
 {
-    /// <summary> polygon2d: the ops simplify, simplify_lines, clip_lines and offset_lines (docs/design/CLI_MCP_UPDATE.md section 6). </summary>
+    /// <summary> polygon2d: the ops simplify, simplify_lines, clip_lines and offset_lines (docs/internal/design/CLI_MCP_UPDATE.md section 6). </summary>
     public class PolygonLinesCliTests : IClassFixture<TestMeshes>
     {
         readonly TestMeshes m;

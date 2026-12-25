@@ -1,14 +1,14 @@
 name: CI
 
 on:
-  # Two stages on a pull request (owner 2026-11-23, runner load; docs/QA.md "Test tiers", docs/qa/ci-and-gates.md "Two-stage PR CI"):
+  # Two stages on a pull request (owner 2026-11-23, runner load; docs/internal/QA.md "Test tiers", docs/internal/qa/ci-and-gates.md "Two-stage PR CI"):
   # every event of a ready PR runs the job `quick` (the builds and the net10.0 tests of the changed areas, a signal); the full
   # matrix (linux, netstandard with net48, windows-net10, determinism, new-tests-on-base with `bugfix`) runs only while the PR has the label `full-ci` (set by the
   # coordinator, like `bugfix`): the labeled event starts it on the current head; a later push removes the label (job `scope`).
   # The merge gate is the commit status `full-ci` (job full-ci-status): green only from a full run on the PR's head.
   # Master (owner 2026-11-23): no run per merge. A run every 2 hours (schedule) tests master's head if anything the library tests
   # read changed since the last tested head (tools/master_batch.py); a red batch is narrowed down with tools/master_bisect.py.
-  # Tags and workflow_dispatch run the full matrix as before, except a dispatch with `batch`, which decides like the schedule. CI audit 2026-12-08 (docs/qa/ci-and-gates.md 2.19): the jobs isolated and
+  # Tags and workflow_dispatch run the full matrix as before, except a dispatch with `batch`, which decides like the schedule. CI audit 2026-12-08 (docs/internal/qa/ci-and-gates.md 2.19): the jobs isolated and
   # time-rule (the 5 s / 10 s rule judged alone) run on master batches, workflow_dispatch and tags only, not on a PR; the steps that had no
   # failure in 30 days run on a PR only when their area changed (tools/ci_scope.py path_gates); new-tests-on-base runs on a PR with the label
   # `bugfix`; the tier rule is a step of the leg `linux`. The jobs net11 (the suite on .NET 11, #2261) and the net48 shards b and c run on master,
@@ -28,7 +28,7 @@ on:
   # The Markdown in the paths is what the tests or the tier rule read (tools/ci_scope.py CI_MARKDOWN, kept equal by its tests).
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled, closed]
-    paths: ['**', '!**/*.md', 'docs/OPERATIONS.md', 'docs/ROBUSTNESS_SWEEP.md', 'docs/design/EXACT_FALLBACK_MONOMIALS.md', 'docs/design/FIXED_WIDTH_EXACT_POINTS.md', 'docs/design/DETERMINISM_PROOF.md', 'docs/design/INDIRECT_PREDICATES.md', 'docs/design/BISECTOR_PREDICATES.md', 'docs/design/MESHING2D_GOLDEN_FORMAT.md', 'docs/design/MESHING2D_CATALOGUE.md', 'docs/guides/**']
+    paths: ['**', '!**/*.md', 'docs/OPERATIONS.md', 'docs/ROBUSTNESS_SWEEP.md', 'docs/internal/design/EXACT_FALLBACK_MONOMIALS.md', 'docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md', 'docs/internal/design/DETERMINISM_PROOF.md', 'docs/internal/design/INDIRECT_PREDICATES.md', 'docs/internal/design/BISECTOR_PREDICATES.md', 'docs/internal/design/MESHING2D_GOLDEN_FORMAT.md', 'docs/internal/design/MESHING2D_CATALOGUE.md', 'docs/guides/**']
   schedule:
     - cron: '41 */2 * * *'     # every 2 hours: the batched master run (skipped when there is nothing new to test)
   # `batch` (owner 2026-12-22, GitHub drops most scheduled runs): a dispatch that behaves like the scheduled run, ie it tests
@@ -50,7 +50,7 @@ concurrency:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  # Two tiers (docs/QA.md, "Test tiers"): the library tests of a draft PR skip the tests tagged [Trait("Category", "Slow")]
+  # Two tiers (docs/internal/QA.md, "Test tiers"): the library tests of a draft PR skip the tests tagged [Trait("Category", "Slow")]
   # (5 s and more); a PR that is ready for review, master and manual runs run all of them.
   FULL_TIER: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
 
@@ -252,7 +252,7 @@ jobs:
           dotnet-version: 10.0.x
       - name: Build
         run: dotnet build geometry3Sharp_netstandard.csproj -c Release
-      # Tier rule (golden-master policy, docs/design/DETERMINISM.md 6b; the workflow tier-rule.yml stays for a manual run): a documented
+      # Tier rule (golden-master policy, docs/internal/design/DETERMINISM.md 6b; the workflow tier-rule.yml stays for a manual run): a documented
       # operation of tier 1 may not gain a call path to the platform libm. A step of this leg since 2026-12-08 (it was a job of its own with
       # the same build; CI audit item 4): it reads the library built above, and a failure fails `linux`.
       - name: Tier rule (self-test and the libm reach of the documented tier 1 operations)
@@ -344,7 +344,7 @@ jobs:
 
   # The benchmark, predicate-compiler, error-bound-audit, 2D-mesher-gate and benchmark-analysis steps (about 6 min) were steps of leg b of the job
   # `linux` since 2026-12-07; a job of their own runs them in parallel with the three test legs, so leg b is only tests (owner 2026-12-14, the
-  # CI time analysis: leg b was the critical path with 5.7 min of non-test steps; docs/qa/ci-and-gates.md 2.18). Same conditions as before; a
+  # CI time analysis: leg b was the critical path with 5.7 min of non-test steps; docs/internal/qa/ci-and-gates.md 2.18). Same conditions as before; a
   # failure fails the status `full-ci` (full-ci-status needs it) and, on master, tools/master_batch.py (NEWER) counts it.
   linux-tools:
     needs: scope
@@ -420,7 +420,7 @@ jobs:
           TERRAIN_BENCHMARK_DLL="$PWD/benchmarks/TerrainBenchmark/bin/Release/net10.0/TerrainBenchmark.dll" python3 -m unittest discover -s benchmarks/TerrainBenchmark -p 'test_*.py' -v
 
   # The time rule of CLAUDE.md ("Test time") is judged on the time of a test alone: in a full run the test classes and the
-  # library's parallel loops compete for the cores, so a test takes several times its time alone (docs/QA.md, "Judged
+  # library's parallel loops compete for the cores, so a test takes several times its time alone (docs/internal/QA.md, "Judged
   # alone"). This job runs the tests that can be above the rule, the tests tagged Slow and the methods of SLOW_BACKLOG.txt, one
   # class after the other, in parallel to the job linux (it needs no result of it). The job time-rule judges.
   # Master batches, workflow_dispatch and tags only (owner 2026-12-08, CI audit: 27 % of the PR Linux minutes, no catch in 30 days, and the rule
@@ -542,7 +542,7 @@ jobs:
           python3 tools/trx_durations.py full/net10-a.trx full/net10-b.trx full/net10-c.trx --by-class 25 "${iso[@]}" "${slow[@]}" --threshold 5 --backlog tests/geometry3Sharp.Tests/SLOW_BACKLOG.txt "${base[@]}" $([ "$RATCHET_ENFORCE" = 1 ] || echo --report-only) --summary "$GITHUB_STEP_SUMMARY"
 
   # The net48 job (.NET Framework against the netstandard2.0 build of the library). Owner 2026-12-03 (30-day cost audit,
-  # docs/qa/ci-and-gates.md 2.16): the two net48 shards cost 2,128 of 3,930 runner hours a month (54 % of this workflow) and found one
+  # docs/internal/qa/ci-and-gates.md 2.16): the two net48 shards cost 2,128 of 3,930 runner hours a month (54 % of this workflow) and found one
   # library defect (#882); their other catches were a PR's own new tests on another platform (formatting, missing APIs, libm) and
   # flaky timing tests. So the leg depends on the event (the matrix below):
   # - a pull request (full stage): ONE job `netstandard` (shard pr), not the a/b pair: the net48 build of the test project (missing
@@ -673,7 +673,7 @@ jobs:
           name: ${{ matrix.name }}-results
           path: test-results/
 
-  # The Windows net10.0 leg (owner 2026-11-27, #1713; docs/qa/ci-and-gates.md): the platform libm differs between the Windows CRT and
+  # The Windows net10.0 leg (owner 2026-11-27, #1713; docs/internal/qa/ci-and-gates.md): the platform libm differs between the Windows CRT and
   # glibc, and the netstandard jobs above run .NET Framework, whose libm is another one again, so a result that depends on Math.Sin /
   # Cos / Atan2 ... showed up only in a local Windows run (QuadRemesherCrossingTests gear/18). The net10.0 tests of the changed areas
   # (tools/ci_scope.py --platform: the selection of the quick stage) plus a fixed platform-sensitive set (the quad pipeline and the

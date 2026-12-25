@@ -1,4 +1,4 @@
-// The rounding's setup scans (lever 1a, step 2 of docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md): ExactMeshBoolean on the
+// The rounding's setup scans (lever 1a, step 2 of docs/internal/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md): ExactMeshBoolean on the
 // procedural seam inputs of SeamLevers (two long tubes that cross near the origin), run alternately with the reference path of
 // MeshRoundingRepair (EagerSetupOnThisThread: the measurement before the edits taken at once) and the default path (the
 // measurement lazy, from a flat record of the mesh taken at its first change), in one process, so that both see the same machine state. Per case and operation one JSON line:

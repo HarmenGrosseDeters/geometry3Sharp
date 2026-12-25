@@ -1,4 +1,4 @@
-// Research spike (docs/research/PIPELINE_CERTIFICATE_SPIKE_2026-11.md): can a run of SolidBooleanPipeline be certified against its
+// Research spike (docs/internal/research/PIPELINE_CERTIFICATE_SPIKE_2026-11.md): can a run of SolidBooleanPipeline be certified against its
 // inputs alone? Measures the harness tests/geometry3Sharp.Tests/Harness/PipelineCertificate.cs (the exact stage's BooleanCertificate, the
 // NotClean check and the #1488-style rounding checks) per corpus: the shares Certified / NotCertifiable / Rejected (by clause), and the
 // cost of the certificate as a factor of the boolean (BigInteger as built, and with the filtered embedding check of Certify.cs).

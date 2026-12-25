@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tables of the upper-bound probe (SharpFeatureProbe bound; docs/research/PROVABLE_SHARP_WRAP_STUDY.md).
+"""Tables of the upper-bound probe (SharpFeatureProbe bound; docs/internal/research/PROVABLE_SHARP_WRAP_STUDY.md).
 
 usage: bound_tables.py <bound.jsonl>
 Distances are in offsets. cov = share of the oracle's feature network within that many offsets of a sharp edge of the

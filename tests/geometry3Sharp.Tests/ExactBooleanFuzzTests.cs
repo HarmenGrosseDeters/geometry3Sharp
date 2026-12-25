@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Metamorphic and differential fuzzing of ExactMeshBoolean (and ExactMeshArrangement under it; SolidBooleanPipeline as a
-    /// consumer): docs/research/EXACT_BOOLEAN_FUZZ_2026-11.md. Generators: Harness/BooleanFuzzCases.cs (coplanar faces, shared
+    /// consumer): docs/internal/research/EXACT_BOOLEAN_FUZZ_2026-11.md. Generators: Harness/BooleanFuzzCases.cs (coplanar faces, shared
     /// edges and vertices, offsets of a unit in the last place, tilted thin slabs, nested shells, all of them rotated, open
     /// meshes). Relations: Harness/BooleanFuzzCheck.cs, exact where they can be (SurfaceFingerprint).
     ///

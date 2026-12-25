@@ -9,7 +9,7 @@ using static g3cli.Tests.TestMeshes;
 
 namespace g3cli.Tests
 {
-    /// <summary> query3d --camera: the rays of a pinhole camera, the distance image (docs/design/CLI_MCP_UPDATE.md section 5.4). The cube is [-1, 1]^3. </summary>
+    /// <summary> query3d --camera: the rays of a pinhole camera, the distance image (docs/internal/design/CLI_MCP_UPDATE.md section 5.4). The cube is [-1, 1]^3. </summary>
     public class CameraCliTests : IClassFixture<TestMeshes>
     {
         readonly TestMeshes m;

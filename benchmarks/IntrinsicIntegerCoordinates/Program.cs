@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Study: integer (normal) coordinates for intrinsic triangulations (docs/research/INTRINSIC_INTEGER_COORDINATES_2026-11.md).
+// Study: integer (normal) coordinates for intrinsic triangulations (docs/internal/research/INTRINSIC_INTEGER_COORDINATES_2026-11.md).
 //
 //   dotnet run -c Release --project benchmarks/IntrinsicIntegerCoordinates [-- signpost | integer | cost | library] [--verbose]
 //

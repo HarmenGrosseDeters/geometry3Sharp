@@ -1,6 +1,6 @@
 """Z3 as an offline oracle for the degenerate triangles that MeshRoundingRepair leaves (#1465): can a left-over degenerate
 triangle be removed by moving up to k vertices of its neighbourhood within their drift bounds, or is that provably
-impossible? Research spike, docs/research/ROUNDING_Z3_ORACLE_2026-11.md. No library code; the state comes from
+impossible? Research spike, docs/internal/research/ROUNDING_Z3_ORACLE_2026-11.md. No library code; the state comes from
 `BooleanInputOrder oracle dump` (every coordinate, anchor and bound as the bits of its double).
 
 The question, per degenerate triangle t of a state, for a vertex set M (the movable vertices within ring r of t's corners:

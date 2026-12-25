@@ -1,4 +1,4 @@
-// Falsification run of docs/research/METAMORPHIC_TESTING.md: apply metamorphic relations to the procedural repro of a known
+// Falsification run of docs/internal/research/METAMORPHIC_TESTING.md: apply metamorphic relations to the procedural repro of a known
 // bug on the fixing commit's parent and report whether the relation exposes it. Uses only the base public API, so it
 // compiles against old commits (copy this folder into a worktree of the parent). No mesh files: every input is procedural.
 using System;

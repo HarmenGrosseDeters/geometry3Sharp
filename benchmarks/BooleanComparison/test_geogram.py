@@ -1,4 +1,4 @@
-"""Tests of the Geogram comparison harness (docs/research/GEOGRAM_BOOLEAN_COMPARISON_2026-11.md): the Triangle / TetGen path guard of
+"""Tests of the Geogram comparison harness (docs/internal/research/GEOGRAM_BOOLEAN_COMPARISON_2026-11.md): the Triangle / TetGen path guard of
 external/build_geogram.sh, the geogram method of compare.py (with a fake geogram_bool, no geogram is built here), the T6 report against
 geogram (ratios, volume agreement) and the step-wise ABC comparison (data/abc_chained.py versus)."""
 import io, json, os, re, subprocess, sys, tempfile, unittest

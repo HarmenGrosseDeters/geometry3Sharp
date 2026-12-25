@@ -1,4 +1,4 @@
-# Scratch instrumentation of mesh_ops/MeshRoundingRepair.cs for docs/research/ROUNDING_COST_2026-11.md (hard problem 3,
+# Scratch instrumentation of mesh_ops/MeshRoundingRepair.cs for docs/internal/research/ROUNDING_COST_2026-11.md (hard problem 3,
 # parts b to d). The successor of instrument.py, whose anchors match 46529be only. Applied to a throw-away worktree,
 # never committed to the library:
 #     git worktree add --detach <wt> 57623890          # the commit the anchors below match

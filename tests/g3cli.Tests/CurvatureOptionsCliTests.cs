@@ -10,7 +10,7 @@ using static g3cli.Tests.TestMeshes;
 
 namespace g3cli.Tests
 {
-    /// <summary> curvature (MeshCurvature), the fidelity options outer_offset and sharp_edge_min_height, the geodesic refinement, trace and path options (docs/design/CLI_MCP_UPDATE.md sections 2-4). </summary>
+    /// <summary> curvature (MeshCurvature), the fidelity options outer_offset and sharp_edge_min_height, the geodesic refinement, trace and path options (docs/internal/design/CLI_MCP_UPDATE.md sections 2-4). </summary>
     public class CurvatureOptionsCliTests : IClassFixture<TestMeshes>
     {
         readonly TestMeshes m;

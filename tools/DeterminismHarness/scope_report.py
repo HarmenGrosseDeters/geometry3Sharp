@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 """What a determinism proof scope would have to register, from the build log of the library with the scope turned on
-(the first step of a stage of docs/design/DETERMINISM_PROOF.md; used for the stage 2 estimate of
-docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md section 5).
+(the first step of a stage of docs/internal/design/DETERMINISM_PROOF.md; used for the stage 2 estimate of
+docs/internal/research/DETERMINISM_CROSS_RUNTIME_2026-11.md section 5).
 
     python3 scope_report.py <build log> [--members]
 

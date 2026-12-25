@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NativeAOT spike (docs/design/NATIVE_AOT_FEASIBILITY.md): publish the C ABI as a shared library, run the C caller's
+# NativeAOT spike (docs/internal/design/NATIVE_AOT_FEASIBILITY.md): publish the C ABI as a shared library, run the C caller's
 # self test, and compare the result hashes of the native library with the managed (JIT) driver, bit for bit.
 # usage: run_spike.sh [rid] [outdir]    (Linux and macOS; needs the .NET 10 SDK, the ILCompiler runtime pack and a C compiler)
 set -euo pipefail

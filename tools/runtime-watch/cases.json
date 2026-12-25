@@ -65,7 +65,7 @@
       "id": "boolean-thingi-55928-union",
       "area": "boolean",
       "kind": "thingi",
-      "description": "Thingi10K 55928 (the open, self-intersecting knot, docs/design/EXACT_BOOLEAN_TAIL_55928.md) with its rotated, shifted copy (BooleanComparison export), union. Fetched at run time.",
+      "description": "Thingi10K 55928 (the open, self-intersecting knot, docs/internal/design/EXACT_BOOLEAN_TAIL_55928.md) with its rotated, shifted copy (BooleanComparison export), union. Fetched at run time.",
       "thingi": [
         "55928"
       ],

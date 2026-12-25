@@ -21,7 +21,7 @@ CONTRACT = [
 
 
 class PlateauSearchTests(unittest.TestCase):
-    """Pilot 8: the plateau variant of the position search (docs/design/SNAP_ROUNDING_3D.md section 10, not built)."""
+    """Pilot 8: the plateau variant of the position search (docs/internal/design/SNAP_ROUNDING_3D.md section 10, not built)."""
 
     def test_lemma_and_mutants(self):
         ok, report = plateau_search.run(TIMEOUT_MS)

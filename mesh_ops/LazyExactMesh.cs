@@ -8,7 +8,7 @@ namespace g3
     /// A solid given as a boolean expression (union, difference, intersection) over double meshes, evaluated lazily:
     /// chained operations build the expression without computing anything, and Round() computes the whole expression
     /// as one exact n-ary ExactMeshBoolean over the original meshes, with one rounding at the end (Exact Boolean 4.0
-    /// stage 1, docs/design/EXACT_BOOLEAN_40_DESIGN.md). The result is the solid an exact chain of booleans would give:
+    /// stage 1, docs/internal/design/EXACT_BOOLEAN_40_DESIGN.md). The result is the solid an exact chain of booleans would give:
     /// the intermediate results are never rounded, so their faces stay exactly in the planes of the original triangles.
     /// A chain of ExactMeshBoolean calls instead rounds every intermediate result to doubles.
     ///

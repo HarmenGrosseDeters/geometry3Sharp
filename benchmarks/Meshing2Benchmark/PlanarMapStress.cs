@@ -8,7 +8,7 @@ using g3;
 namespace Meshing2Acceptance
 {
     /// <summary>
-    /// The measurement of docs/research/ROBUST_PLANAR_MAPS_2026-11.md: the library's exact planar map (the constrained mesher with its
+    /// The measurement of docs/internal/research/ROBUST_PLANAR_MAPS_2026-11.md: the library's exact planar map (the constrained mesher with its
     /// noding, at the automatic tolerance and with snap rounding) on procedural segment sets that are near-degenerate in the ways the
     /// planar maps of projected 3D curves are (Fuchs and Crane 2026): bundles of near-parallel segments, many segments through one point,
     /// endpoints that almost meet, collinear overlaps, chains of T-junctions; a random soup is the generic reference.

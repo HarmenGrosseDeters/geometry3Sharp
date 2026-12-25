@@ -1,6 +1,6 @@
 # ExtremeBooleans
 
-Scripts of [docs/perf/EXTREME_RUNTIME_BOOLEANS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/EXTREME_RUNTIME_BOOLEANS.md): the inventory of the
+Scripts of [docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/perf/EXTREME_RUNTIME_BOOLEANS.md): the inventory of the
 `ExactMeshBoolean` examples with extreme run time, their stage profile and peak memory, and the probes behind its
 levers. They drive `benchmarks/BooleanComparison` (`profile`, `export`); nothing here is a library change.
 

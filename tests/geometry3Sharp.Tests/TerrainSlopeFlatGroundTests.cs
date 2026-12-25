@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// TerrainSlopeDesign on flat ground (docs/design/TERRAIN.md 5.5): a lateral limit through terrain vertices on an
+    /// TerrainSlopeDesign on flat ground (docs/internal/design/TERRAIN.md 5.5): a lateral limit through terrain vertices on an
     /// edge along y = 0 or x = 0 (#3817), and terrain at the height of the toe (#3818).
     /// </summary>
     public class TerrainSlopeFlatGroundTests

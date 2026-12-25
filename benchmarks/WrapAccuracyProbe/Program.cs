@@ -1,4 +1,4 @@
-// WrapAccuracyProbe: how accurate can a wrap-based result get (research note docs/research/ALPHA_WRAP_ACCURACY_2026-11.md).
+// WrapAccuracyProbe: how accurate can a wrap-based result get (research note docs/internal/research/ALPHA_WRAP_ACCURACY_2026-11.md).
 //   Spike A: wrap, then "snap back" (every vertex onto the input, naive and validity-preserving).
 //   Spike B: inputs with holes: which part of the wrap is made-up surface, against MeshAutoRepair / MeshRobustRepair.
 // No library change; public API only. See README.md.

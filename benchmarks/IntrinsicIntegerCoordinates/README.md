@@ -2,7 +2,7 @@
 
 Research spike for plan #1284: integer (normal) coordinates for intrinsic triangulations (Gillespie, Sharp, Crane,
 *Integer Coordinates for Intrinsic Geometry Processing*, 2021). The study, the options and the leaning are in
-[docs/research/INTRINSIC_INTEGER_COORDINATES_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/INTRINSIC_INTEGER_COORDINATES_2026-11.md).
+[docs/internal/research/INTRINSIC_INTEGER_COORDINATES_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/internal/research/INTRINSIC_INTEGER_COORDINATES_2026-11.md).
 This is a prototype, not library code, and it changes no library code.
 
 ```

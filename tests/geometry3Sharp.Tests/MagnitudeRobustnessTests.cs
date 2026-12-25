@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The geodesic and intrinsic classes at every power of two (#1352, #1377; docs/research/MAGNITUDE_ROBUSTNESS_2026-11.md,
+    /// The geodesic and intrinsic classes at every power of two (#1352, #1377; docs/internal/research/MAGNITUDE_ROBUSTNESS_2026-11.md,
     /// option (a)): the lengths are processed times 2^-k with k from the longest edge, so a mesh scaled by 2^e gives the result
     /// of the unit mesh times 2^e bit for bit, from 2^-500 to 2^500 (before: false successes and NaN beyond about 2^+-255).
     /// </summary>

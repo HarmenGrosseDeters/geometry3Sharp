@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Research spike (docs/research/ENVELOPE_GUARANTEED_SIMPLIFICATION_2026-11.md): a whole reduction driven by the exact
+// Research spike (docs/internal/research/ENVELOPE_GUARANTEED_SIMPLIFICATION_2026-11.md): a whole reduction driven by the exact
 // polyhedral envelope of Wang et al. 2020 (PolyhedralEnvelope.ContainsTriangle, internal) as the collapse check, against
 // the current Reducer (MaxDeviation: TriangleDeviationBounds.IsWithin). A prototype in a Reducer subclass, not library
 // code: the check runs before base.CollapseEdge, so the control "hook + IsWithin" shows what the hook's position costs
