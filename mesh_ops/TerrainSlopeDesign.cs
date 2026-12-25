@@ -329,7 +329,11 @@ namespace gs
         /// <summary> the slope triangles; group id = index into Pieces. Null if Compute failed </summary>
         public DMesh3 SlopeSurface;
         public List<SlopePiece> Pieces = new List<SlopePiece>();
-        /// <summary> with Terrain: where the slope meets the terrain, on the slope surface (closed, or with end reasons) </summary>
+        /// <summary>
+        /// with Terrain: where the slope meets the terrain, on the slope surface (closed, or with end reasons). With a
+        /// composite, the edges its slope part and the terrain share, on their vertices; without one (BuildComposite false,
+        /// CompositeFailed) before the composite's merge of points nearer than UsedMinFeatureSize
+        /// </summary>
         public List<CatchLine> CatchLines = new List<CatchLine>();
         /// <summary>
         /// with Terrain and BuildComposite: the slope surface clipped to the region it excavates (cut) or fills, every
@@ -339,7 +343,10 @@ namespace gs
         /// <summary>
         /// with Terrain and BuildComposite: the terrain with the region replaced by SlopeRegion. Joined through shared
         /// vertices along the catch lines; the slope ends at the lowered toe (z - UsedToeLowering), with a step to the
-        /// terrain there and at the lateral limits, where the caller's design goes
+        /// terrain there and at the lateral limits, where the caller's design goes. With Direction Auto, the cut and the
+        /// fill share one vertex where the terrain crosses the toe; in SlopeRegion each has its own there, by about their two
+        /// toe lowerings apart in height. The triangles at such a vertex are checked for steepness, but their planes can pass the
+        /// toe's ends on the wrong side, up to 2.0e-4 m in measured designs, without a bound; those of SlopeRegion do not
         /// </summary>
         public DMesh3 Composite;
         /// <summary>
@@ -913,10 +920,9 @@ namespace gs
                     SlopeSurface.AppendTriangle(map[tv.a], map[tv.b], map[tv.c], r.SlopeSurface.GetTriangleGroup(t) + off);
                 }
             }
-            CatchLines = c.CatchLines.Concat(f.CatchLines).ToList();
-            int lc = c.CatchLines.Count;
-            IllConditionedCatchLine = c.IllConditionedCatchLine.Concat(f.IllConditionedCatchLine.Select(x => new Index2i(x.a + lc, x.b))).ToList();
-            TangentialContact = c.TangentialContact.Concat(f.TangentialContact.Select(x => new Index2i(x.a + lc, x.b))).ToList();
+            // (the overlays' own lines: each run's follow its own composite, the mixed one's are set with it below. Their
+            // reports, IllConditionedCatchLine and TangentialContact, are made of the final lines: catch_line_accuracy)
+            CatchLines = c.lastOverlay.CatchLines.Concat(f.lastOverlay.CatchLines).ToList();
             CatchLineBandWithoutLine = c.CatchLineBandWithoutLine.Concat(f.CatchLineBandWithoutLine).ToList();
             TerrainLeftAtToe = c.TerrainLeftAtToe.Concat(f.TerrainLeftAtToe).ToList();
             CutVolume = c.Volume; CutArea = c.PlanArea; FillVolume = f.Volume; FillArea = f.PlanArea;
@@ -945,8 +951,16 @@ namespace gs
                 CopyTerrain = CompositeKind == CompositeKinds.Full,
                 Partner = new SlopeComposite(f.lastOverlay, Pieces.Count, f.UsedMinFeatureSize, CancelF) { GroupOffset = nc },
                 SegmentOfGroup = Pieces.Select(p => ((long)p.Toe << 20) + p.Segment).ToArray(),
-                PartnerSnapRadius = 1e-4 * toeBox.DiagonalLength
+                PartnerSnapRadius = 1e-4 * toeBox.DiagonalLength,
+                JoinHeight = 4 * (c.UsedToeLowering + f.UsedToeLowering)
             };
+            // (a slope triangle of the mixed composite against its run's piece, fill mirrored)
+            Action<int, Vector3d, Vector3d, Vector3d, bool[]> check_mixed = (g, a, b, cc, ok) => {
+                bool fillPiece = g >= nc;
+                if (fillPiece) { a.z = -a.z; b.z = -b.z; cc.z = -cc.z; }
+                check_piece(fillPiece ? f.lastPieces[g - nc] : c.lastPieces[g], a, b, cc, out ok[0], out ok[1]);
+            };
+            comp.JoinCheck = (g, a, b, cc) => { var ok = new bool[2]; check_mixed(g, a, b, cc, ok); return ok[0]; };
             if (comp.Build() == false)
                 return mixed_failed(Statuses.CompositeFailed, "composite: " + comp.Problem);
             // the clipped slope triangles of both get the exact check (O1), each with its run's piece (fill mirrored)
@@ -954,13 +968,9 @@ namespace gs
             foreach (int tid in comp.Region.TriangleIndices()) {
                 Vector3d a = Vector3d.Zero, b = Vector3d.Zero, cc = Vector3d.Zero;
                 comp.Region.GetTriVertices(tid, ref a, ref b, ref cc);
-                int g = comp.Region.GetTriangleGroup(tid);
-                bool fillPiece = g >= nc;
-                InPiece pc = fillPiece ? f.lastPieces[g - nc] : c.lastPieces[g];
-                if (fillPiece) { a.z = -a.z; b.z = -b.z; cc.z = -cc.z; }
-                bool slopeOk, supportOk;
-                check_piece(pc, a, b, cc, out slopeOk, out supportOk);
-                if (slopeOk == false || supportOk == false) bad.Add(tid);
+                var ok = new bool[2];
+                check_mixed(comp.Region.GetTriangleGroup(tid), a, b, cc, ok);
+                if (ok[0] == false || ok[1] == false) bad.Add(tid);
             }
             // (final: each run raised its margin and lowering for its own region; the mixed one does not build again)
             if (bad.Count > 0) {
@@ -972,11 +982,14 @@ namespace gs
             {
                 double budget = MathUtil.MaxExact(c.SnapBudget, f.SnapBudget);
                 double dev = comp.SnapDeviation();
+                // (and the heights joined at the toe crossings)
+                if (comp.MaxJoin > 0) dev = ExactInterval.Up(dev + comp.MaxJoin);
                 CatchMove = CatchLineMove(comp);
                 SnapBudget = budget; SnapCertificate = dev; SnapTriangles = comp.SnapTriangles; SnapTriangleBounds = comp.SnapTriangleBounds; SnapStep = comp.SnapStep; SnapMoves = comp.SnapMoves;
                 if (!(ExactInterval.Up(budget + dev) <= Tolerance))
                     return mixed_failed(Statuses.SlopeViolation, cert_message(comp, dev, budget));
             }
+            CatchLines = comp.PlacedCatchLines().Concat(comp.Partner.PlacedCatchLines()).ToList();
             SlopeRegion = comp.Region;
             Composite = CompositeKind == CompositeKinds.Full ? comp.Composite : null;
             Replacement = CompositeKind == CompositeKinds.Replacement ? comp.Composite : null;
@@ -2439,6 +2452,7 @@ namespace gs
                     br.CertFail = cert_message(comp, dev, SnapBudget);
                     return Statuses.SlopeViolation;
                 }
+                br.CatchLines = comp.PlacedCatchLines();
                 br.Region = comp.Region;
                 br.Composite = comp.Composite;
                 br.Replaced = comp.Replaced.ToList();
