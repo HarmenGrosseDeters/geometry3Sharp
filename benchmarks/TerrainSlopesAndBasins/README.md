@@ -35,21 +35,23 @@ Independent real-data benchmark for `gs.TerrainBasins` and `gs.TerrainSlopeDesig
   2. **Non-empty region & catch lines:** Refuses empty `SlopeRegion` (`reg_n_tris == 0`) or empty `CatchLines` (`n_catch_pts == 0`) whenever earthwork is ordered or moved (`oracle_total > 0.01` or `ref_total > 0.01`).
   3. **Registered toe support on `SlopeRegion` & catch line on terrain:** Samples every toe vertex plus 3 interior points per toe segment; every active sample (`|z_toe - z_terrain| > 1e-3` in the active direction) must be supported by `SlopeRegion` within `UsedToeLowering + Tolerance + 1e-3`. Independent 2D BVH barycentric terrain lookup checks every catch-line vertex (`|z_catch - z_terrain(x, y)| <= max(1e-3, Tolerance)`) and `UsedToeLowering <= Tolerance + 1e-6`.
   4. **Ordered-surface agreement (ordered toe, side, direction, ratio):** Evaluates the independent ordered cone-envelope surface on a `0.25 m` cell-center grid restricted to the ordered side and 8-connected to the toe, verifying `oracle_wrong_side_vol <= max(0.05, 0.005 * oracle_total)`, `oracle_p99_z_err <= max(2 * Tolerance, 0.10)`, `oracle_max_z_err <= max(4 * Tolerance, 0.25)` (for `d_toe > 0.02 m`), and `oracle_l1_vol_diff <= max(0.25, 0.05 * oracle_total)`.
-  5. **Height-field & composite shape:** All coordinates finite, every `Composite` triangle strictly upward-oriented in XY (`orient2d > 0`), zero XY-overlapping triangle pairs (independent 2D BVH + exact 2D polygon intersection area check), and exact XY area & bounding-box preservation (`area2d_rel_err <= 1e-5`).
-  6. **Independent cut & fill volume calculation:** Independent exact 2D Sutherland–Hodgman polygon-clipping overlay between every `Composite` triangle and every overlapping `Terrain` triangle via 2D BVH, splitting each convex intersection polygon along `z_comp - z_orig = 0` and integrating cut and fill analytically in 80-bit `long double` (`rel_tol = 1e-3`, `abs_tol = 1e-3 m^3`), plus `sum(Pieces.Volume) == CutVolume + FillVolume`.
-  7. **Independent `NoDaylight` verification (`judge_terrain check_daylight`):** Every `Status == NoDaylight` refusal runs the independent ordered cone-envelope connected-component check to verify whether the ordered surface geometrically reaches the patch boundary (`oracle_reaches_boundary`).
+  5. **Slope region vs. composite (`1e-6 m`):** Compares `SlopeRegion` height against `Composite` at every referenced vertex (handling vertical steps at the toe) and every triangle midpoint (`max_reg_comp_z_err <= 1e-6 m`, `reg_comp_missing == 0`).
+  6. **Catch lines vs. slope region border (`1e-5 m`, bidirectional):** Checks every finite `CatchLines` point lies within `1e-5 m` (3D) of a `SlopeRegion` border edge (`max_catch_to_reg_border_err <= 1e-5 m`), and every `SlopeRegion` border edge not on the toe (or open-toe perpendicular end-limit rays) lies within `1e-5 m` of `CatchLines` at both endpoints and its midpoint (`max_reg_border_to_catch_err <= 1e-5 m`).
+  7. **Height-field & composite shape:** All coordinates finite, every `Composite` triangle strictly upward-oriented in XY (`orient2d > 0`), zero XY-overlapping triangle pairs (independent 2D BVH + exact 2D polygon intersection area check), and exact XY area & bounding-box preservation (`area2d_rel_err <= 1e-5`).
+  8. **Independent cut & fill volume calculation:** Independent exact 2D Sutherland–Hodgman polygon-clipping overlay between every `Composite` triangle and every overlapping `Terrain` triangle via 2D BVH, splitting along `z_comp - z_orig = 0` and integrating analytically in 80-bit `long double` (`rel_tol = 1e-3`, `abs_tol = 1e-3 m^3`; `ref_cut_area`/`ref_fill_area` start counting at `1e-9 m`), plus `sum(Pieces.Volume) == CutVolume + FillVolume`.
+  9. **Independent `NoDaylight` verification (`judge_terrain check_daylight`):** Every `Status == NoDaylight` refusal runs the independent ordered cone-envelope connected-component check to verify whether the ordered surface geometrically reaches the patch boundary (`oracle_reaches_boundary`).
 - **Verdict classes (all stay in denominator; `not_judged` is its own class):** `timeout` (`60 s`), `crash`, `not_judged` (tile/nodata failure, missing/malformed judge key, overlay area mismatch, `120 s` judge limit), `refused` (`Compute() == false`, `Status != Success`, or `IsComplete == false`), `wrong_basins`, `wrong_slope_angle`, `wrong_toe_or_catch`, `wrong_volume`, `wrong_shape`, `right`.
 
 ## Provenance & Judge Change History
 
-The initial `82a3ffdb` run (on `master` `f30fc4b1`) had loosened the slope-angle limit from the registered `1 + 1e-6` to `1 + 1e-5` without documentation, omitted the registered toe-support check on `SlopeRegion`, and did not pass `<spec.json>` to `judge_terrain slope` or verify `NoDaylight` refusals geometrically. Following review `#3820`, all of these were fixed, pre-registered on [#3423](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3423#issuecomment-8047087881), and **all `520` runs (`pilot` `40` + `main` `400` + `stress` `80`) were re-measured cleanly on one single commit** on merged `origin/master` `9ca7df4d`:
+After the initial `82a3ffdb` run (`f30fc4b1`) and the round-1 hardening at `3f7f7a83` (`9ca7df4d`, adding the ordered-surface oracle, restored `1 + 1e-6` slope limit, registered toe support, and `NoDaylight` check), round-2 review on PR `#3820` requested comparing `SlopeRegion` against `Composite` (`1e-6 m`), checking `CatchLines` against `SlopeRegion`'s border in both directions (`1e-5 m`), and starting `ref_cut_area`/`ref_fill_area` at `1e-9 m`. All `520` runs (`pilot` `40` + `main` `400` + `stress` `80`) were re-measured cleanly on one commit on merged `origin/master` `9ca7df4d`:
 
 - `origin/master` measured: `9ca7df4d` (clean merge commit `8eb24800`)
-- `library_commit`: `3f7f7a8395487de39923eabf158ae1e33085f067`
-- `harness_sha256`: `77119caa21503daccb4cdf0e9d2b9f793e8fe0f104991993b32261c6b92b90ff`
+- `library_commit`: `c087add94d931296efd3af4d172dc1b559c45201`
+- `harness_sha256`: `78d56d96fc4dbf0a5c471c0ef82eabc6c32f6e9f56f289c00f904d2c965af990`
 - `driver_sha256`: `50b8783d05c3834c0c2a6ff52cb08b583925795f9a2785b187b7c93634e360ea`
-- `judge_cpp_sha256`: `726ac1d87e013e2fc3d586b1517238dfdff75fe1f6d6db75358ff1fbd4b93474`
-- `library_dll_sha256`: `c14e801fea5053fbdbbffb97f6d882246204cf512789de380f9dac2d8e0e1c70`
+- `judge_cpp_sha256`: `839bb127215627e0a5e5c39f786fef16b054759b1f167d2b83656ad853464e91`
+- `library_dll_sha256`: `398d8cc06608c5a489b96a6de3e2f4bc537a1ebbf3be2b2856cb380fd3210419`
 
 All `520` sanitized result rows (no geometry, no local paths) are published in:
 - `results/rows_pilot.jsonl` (`40` rows)
@@ -59,58 +61,59 @@ All `520` sanitized result rows (no geometry, no local paths) are published in:
 
 ## Selfcheck, Canaries & Mutants
 
-- `selfcheck` passes C++ selftest (80-bit triangle volume vs fine quadrature, 2D overlay linear cut/fill split with untouched `d == 0` area check, 2D triangle overlap, terraced bowl merge tree, malformed terrain index rejection, steep tiny-area needle rejection, and ordered-surface analytical cut-pad + boundary-exit checks), basins canary (`21 x 21` double-bowl + flat bottom: `0.0` spill/vol/area error), `3/3` slope canaries, `2/2` `check_daylight` canaries (`False` daylighting, `True` boundary-exit), and **`24/24` planted wrong results (`P01`–`P24`)** through the real `judge_terrain` binary:
+- `selfcheck` passes C++ selftest (80-bit triangle volume vs fine quadrature, 2D overlay linear cut/fill split with untouched `d == 0` and `1e-12 m` rounding-noise area check, 2D triangle overlap, terraced bowl merge tree, malformed terrain index rejection, steep tiny-area needle rejection, ordered-surface analytical cut-pad + boundary-exit checks, and `SegBvh2D` 3D point-to-segment distance), basins canary (`21 x 21` double-bowl + flat bottom: `0.0` spill/vol/area error), `3/3` slope canaries, `2/2` `check_daylight` canaries, and **`33/33` planted wrong results (`P01`–`P33`)**:
   - `P01`–`P05`: basin leaf count, closed count, spill height, volume, area.
   - `P06`–`P14`: steep triangle, inverted triangle, catch line lifted `+1 m`, cut volume `+15%`, piece-volume mismatch, XY-overlapping composite, interior crack, NaN coord, empty composite.
-  - `P15`–`P24` (on an `81 x 81` smooth hill, matching every row of review `#3820`'s wrong-result table plus the restored `1 + 1e-6` limit): nothing built (`P15`), toe shifted `6 m` (`P16`), toe `+2 m` higher (`P17`), wrong side on `cut_pad` (`P18`) and `auto_open` (`P19`), one toe point dropped (`P20`), slope `3x` flatter (`P21`), catch line missing (`P22`), slope region missing (`P23`), and a triangle at `1 + 5e-6` of specified gradient (`P24`).
+  - `P15`–`P24` (on an `81 x 81` smooth hill): nothing built (`P15`), toe shifted `6 m` (`P16`), toe `+2 m` higher (`P17`), wrong side on `cut_pad` (`P18`) and `auto_open` (`P19`), one toe point dropped (`P20`), slope `3x` flatter (`P21`), catch line missing (`P22`), slope region missing (`P23`), and a triangle at `1 + 5e-6` of specified gradient (`P24`).
+  - `P25`–`P33` (round-2 review cases across all three scenarios `cut_pad`, `fill_pad`, `auto_open`): `SlopeRegion` half as steep as `Composite` (`P25`, `P28`, `P31` -> `wrong_shape` via `max_reg_comp_z_err`), `CatchLines` replaced by a terrain-Z line in a corner (`P26`, `P29`, `P32` -> `wrong_toe_or_catch` via `max_catch_to_reg_border_err`), and only the first three points of `CatchLines` kept (`P27`, `P30`, `P33` -> `wrong_toe_or_catch` via `max_reg_border_to_catch_err`).
 - Unit tests (`python3 -W default -m unittest benchmarks/TerrainSlopesAndBasins/test_run_terrain.py -v`): `6/6` passed (zero warnings).
-- Hand-applied C++ judge mutants (`M1` loosen `1e-6` to `1e-5`, `M2` disable `toe_missing_on_region`, `M3` disable `max_toe_region_err`, `M4` disable `oracle_wrong_side_vol`, `M5` disable `oracle_p99_z_err`, `M6` disable `oracle_reaches_boundary`): `6/6` killed by `test_run_terrain.py`.
+- Hand-applied C++ judge mutants (`M1` loosen `1e-6` to `1e-5`, `M2` disable `toe_missing_on_region`, `M3` disable `max_toe_region_err`, `M4` disable `oracle_wrong_side_vol`, `M5` disable `oracle_p99_z_err`, `M6` disable `oracle_reaches_boundary`, `M7` disable `max_reg_comp_z_err`, `M8` disable `max_catch_to_reg_border_err`, `M9` disable `max_reg_border_to_catch_err`): `9/9` killed by `test_run_terrain.py`.
 
-## Results (`3f7f7a83` on `origin/master` `9ca7df4d`)
+## Results (`c087add9` on `origin/master` `9ca7df4d`)
 
-Zero silent wrong answers across all `520` runs (`0` wrong basins, `0` wrong angles, `0` wrong toes/catch lines, `0` wrong volumes, `0` wrong shapes, `0` timeouts, `0` crashes, `0` `not_judged`, `0` runs `> 20 s`).
+Zero silent wrong answers across all `40` `pilot` runs, all `400` unseen `main` runs, and all `60` `LocalFrame = true` `stress` runs (`quantized_flat` + `synthetic`). On the `raw_utm` (`LocalFrame = false`) stress subset, the new bidirectional catch-vs-region-border check (`1e-5 m`) caught `10/11` `Success` runs where `CatchLines` diverges from `SlopeRegion`'s border by `0.22 mm`–`5.06 mm` (filed as [#3908](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3908)); `0` timeouts, `0` crashes, `0` `not_judged`, `0` runs `> 20 s`.
 
 ### Pilot (`10` Tiles, `40` Runs — Excluded from Unseen Tables)
 
 | Mode | Right | 95% Wilson CI | Refused | Wrong | Med ms | Slowest ms |
 |---|---:|---|---:|---:|---:|---:|
-| `basins` | **10/10 (100.0%)** | [72.2%, 100.0%] | 0 | 0 | 77.9 | 83.5 |
-| `cut_pad` | **9/10 (90.0%)** | [59.6%, 98.2%] | 1 | 0 | 1,215.9 | 3,327.1 |
-| `fill_pad` | **9/10 (90.0%)** | [59.6%, 98.2%] | 1 | 0 | 1,749.0 | 3,266.5 |
-| `auto_open` | **10/10 (100.0%)** | [72.2%, 100.0%] | 0 | 0 | 803.4 | 1,365.1 |
+| `basins` | **10/10 (100.0%)** | [72.2%, 100.0%] | 0 | 0 | 80.5 | 86.4 |
+| `cut_pad` | **9/10 (90.0%)** | [59.6%, 98.2%] | 1 | 0 | 1,278.2 | 3,442.9 |
+| `fill_pad` | **9/10 (90.0%)** | [59.6%, 98.2%] | 1 | 0 | 1,862.9 | 3,492.8 |
+| `auto_open` | **10/10 (100.0%)** | [72.2%, 100.0%] | 0 | 0 | 847.6 | 1,350.7 |
 
-(`pilot` `basins`: `2,145` closed nodes, `0.0` spill/vol/area error; `pilot` slopes: `max_slope_ratio = 0.9999990`, `max_toe_err = 3.93e-6 m`, `oracle_max_z_err = 0.0249 m`, `oracle_wrong_side_vol = 2.56e-10 m^3`; `2/2` `NoDaylight` verified `oracle_reaches_boundary = True`. No harness or judge changes were made after this pilot.)
+(`pilot` `basins`: `2,145` closed nodes, `0.0` spill/vol/area error; `pilot` slopes: `max_slope_ratio = 0.9999990`, `max_reg_comp_z_err = 1.28e-13 m`, `max_catch_to_reg_border_err = 5.15e-10 m`, `max_reg_border_to_catch_err = 5.22e-10 m`, `max_toe_err = 3.93e-6 m`, `oracle_max_z_err = 0.0249 m`, `oracle_wrong_side_vol = 2.56e-10 m^3`; `2/2` `NoDaylight` verified `oracle_reaches_boundary = True`. No harness or judge changes were made after this pilot.)
 
 ### Unseen Main (`100` Random NRW DGM1 Tiles, `400` Runs)
 
 | Mode | Right | 95% Wilson CI | Refused | W.Basin | W.Angle | W.Catch | W.Vol | W.Shape | TO | Crash | NJ | Med ms | Slowest ms |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `basins` | **100/100 (100.0%)** | [96.3%, 100.0%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 78.1 | 97.1 |
-| `cut_pad` | **95/100 (95.0%)** | [88.8%, 97.8%] | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1,253.3 | 3,998.4 |
-| `fill_pad` | **90/100 (90.0%)** | [82.6%, 94.5%] | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1,505.1 | 4,527.0 |
-| `auto_open` | **89/100 (89.0%)** | [81.4%, 93.7%] | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 830.0 | 1,640.9 |
+| `basins` | **100/100 (100.0%)** | [96.3%, 100.0%] | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 81.3 | 112.1 |
+| `cut_pad` | **95/100 (95.0%)** | [88.8%, 97.8%] | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1,326.7 | 4,207.9 |
+| `fill_pad` | **90/100 (90.0%)** | [82.6%, 94.5%] | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1,598.4 | 4,873.0 |
+| `auto_open` | **89/100 (89.0%)** | [81.4%, 93.7%] | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 847.4 | 1,562.7 |
 
 **Verified accuracy across all `right` unseen runs (`100` basins + `274` slopes):**
 - `basins` (`21,203` closed nodes, `18,283` closed leaves, `90,010` multi-vertex flats up to `376` vertices): `max_spill_err = 0.00e+00`, `max_vol_rel = 2.07e-15`, `max_area_rel = 1.32e-15`.
-- `cut_pad` (`95` right): `max_slope_ratio = 0.9999991`, `max_toe_err = 9.27e-07 m`, `max_catch_err = 1.14e-13 m`, `oracle_max_z_err = 0.0311 m`, `oracle_p99_z_err = 0.0111 m`, `oracle_wrong_side_vol = 0.00e+00`, `max_cut_rel = 6.48e-15`, `max_area2d_rel = 6.94e-19`.
-- `fill_pad` (`90` right): `max_slope_ratio = 0.9999991`, `max_toe_err = 3.81e-05 m`, `max_catch_err = 1.14e-13 m`, `oracle_max_z_err = 0.0299 m`, `oracle_p99_z_err = 0.0117 m`, `oracle_wrong_side_vol = 0.00e+00`, `max_fill_rel = 1.23e-14`, `max_area2d_rel = 7.63e-19`.
-- `auto_open` (`89` right): `max_slope_ratio = 0.9999990`, `max_toe_err = 8.47e-08 m`, `max_catch_err = 1.14e-13 m`, `oracle_max_z_err = 0.0185 m`, `oracle_p99_z_err = 0.0087 m`, `oracle_wrong_side_vol = 1.65e-08 m^3`, `max_cut_rel = 6.97e-12`, `max_fill_rel = 1.66e-07`, `max_area2d_rel = 1.03e-17`.
+- `cut_pad` (`95` right): `max_slope_ratio = 0.9999991`, `max_reg_comp_z = 1.99e-13 m`, `max_c2b = 1.14e-13 m`, `max_b2c = 1.71e-13 m`, `max_toe_err = 9.27e-07 m`, `oracle_max_z_err = 0.0311 m`, `oracle_wrong_side_vol = 0.00e+00`, `max_cut_rel = 6.48e-15`, `max_area2d_rel = 6.94e-19`.
+- `fill_pad` (`90` right): `max_slope_ratio = 0.9999991`, `max_reg_comp_z = 3.70e-13 m`, `max_c2b = 1.70e-11 m`, `max_b2c = 8.51e-12 m`, `max_toe_err = 3.81e-05 m`, `oracle_max_z_err = 0.0299 m`, `oracle_wrong_side_vol = 0.00e+00`, `max_fill_rel = 1.23e-14`, `max_area2d_rel = 7.63e-19`.
+- `auto_open` (`89` right): `max_slope_ratio = 0.9999990`, `max_reg_comp_z = 1.14e-13 m`, `max_c2b = 8.47e-08 m`, `max_b2c = 8.47e-08 m`, `max_toe_err = 8.47e-08 m`, `oracle_max_z_err = 0.0185 m`, `oracle_wrong_side_vol = 1.65e-08 m^3`, `max_cut_rel = 6.97e-12`, `max_fill_rel = 1.66e-07`, `max_area2d_rel = 1.03e-17`.
 
 **Slowest unseen runs (`0/400` over `20 s`):**
-- `idx=55` (`fill_pad`, `39.1 m` relief, `NoDaylight`): `4,527.0 ms`.
-- `idx=52` (`cut_pad`, `35.1 m` relief, `NoDaylight`): `3,998.4 ms`.
-- `idx=95` (`fill_pad`, `44.2 m` relief, `NoDaylight`): `3,940.9 ms`.
+- `idx=55` (`fill_pad`, `39.1 m` relief, `NoDaylight`): `4,873.0 ms`.
+- `idx=52` (`cut_pad`, `35.1 m` relief, `NoDaylight`): `4,207.9 ms`.
+- `idx=62` (`fill_pad`, `22.5 m` relief, `NoDaylight`): `3,928.5 ms`.
 
 ### Flat / Equal-Height & Raw-UTM Stress (`20` Cases, `80` Runs)
 
-| Mode | Right | 95% Wilson CI | Refused | Quantized Flat (10) | Raw UTM (5) | Synthetic Flat (5) | Med ms | Slowest ms |
-|---|---:|---|---:|---:|---:|---:|---:|---:|
-| `basins` | **20/20 (100.0%)** | [83.9%, 100.0%] | 0 | 10/10 | 5/5 | 5/5 | 79.1 | 120.9 |
-| `cut_pad` | **18/20 (90.0%)** | [69.9%, 97.2%] | 2 | 9/10 (`1` ND) | 4/5 (`1` ND) | 5/5 | 1,342.0 | 3,791.5 |
-| `fill_pad` | **17/20 (85.0%)** | [64.0%, 94.8%] | 3 | 9/10 (`1` ND) | 3/5 (`2` ND) | 5/5 | 1,511.9 | 4,682.9 |
-| `auto_open` | **11/20 (55.0%)** | [34.2%, 74.2%] | 9 | 5/10 (`4` CF, `1` SV) | 4/5 (`1` CF) | 2/5 (`2` CF, `1` SV) | 863.3 | 1,250.9 |
+| Mode | Right | 95% Wilson CI | Refused | W.Catch | Quantized Flat (10) | Raw UTM (5) | Synthetic Flat (5) | Med ms | Slowest ms |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| `basins` | **20/20 (100.0%)** | [83.9%, 100.0%] | 0 | 0 | 10/10 | 5/5 | 5/5 | 82.3 | 104.8 |
+| `cut_pad` | **14/20 (70.0%)** | [48.1%, 85.5%] | 2 | 4 | 9/10 (`1` ND) | 0/5 (`4` WC, `1` ND) | 5/5 | 1,409.9 | 3,049.6 |
+| `fill_pad` | **14/20 (70.0%)** | [48.1%, 85.5%] | 3 | 3 | 9/10 (`1` ND) | 0/5 (`3` WC, `2` ND) | 5/5 | 1,599.1 | 5,013.8 |
+| `auto_open` | **8/20 (40.0%)** | [21.9%, 61.3%] | 9 | 3 | 5/10 (`4` CF, `1` SV) | 1/5 (`3` WC, `1` CF) | 2/5 (`2` CF, `1` SV) | 860.1 | 1,254.9 |
 
-(`ND` = `NoDaylight`, `CF` = `CompositeFailed`, `SV` = `SlopeViolation`; `basins` on stress verified `1,087` closed nodes and `6,537` flats up to `6,561` vertices with `0.00e+00` spill/vol/area error; across `46` passing stress slopes: `max_slope_ratio = 0.9999991`, `max_toe_err = 2.46e-06 m`, `oracle_max_z_err = 0.0299 m`, `oracle_wrong_side_vol = 1.13e-08 m^3`; `raw_utm` had `max_catch_err = 6.82e-10 m`, `max_cut_rel = 4.47e-06`, `oracle_max_z_err = 0.0280 m`.)
+(`ND` = `NoDaylight`, `CF` = `CompositeFailed`, `SV` = `SlopeViolation`, `WC` = `wrong_toe_or_catch`; `basins` on stress verified `1,087` closed nodes and `6,537` flats up to `6,561` vertices with `0.00e+00` spill/vol/area error; across the `36` passing stress slopes: `max_slope_ratio = 0.9999991`, `max_reg_comp_z = 8.28e-10 m`, `max_c2b = 9.71e-09 m`, `max_b2c = 1.25e-08 m`, `max_toe_err = 2.46e-06 m`, `oracle_max_z_err = 0.0299 m`.)
 
 ## Independent `NoDaylight` Verification (`22/22` Genuine)
 
@@ -143,21 +146,23 @@ Every `Status == NoDaylight` refusal across `pilot` (`2`), `main` (`15`), and `s
 
 ## Causes & Filed Defect Issues
 
-All `42` non-right rows across the `520` runs are clean `refused` verdicts (`22` verified `NoDaylight`, `16` `CompositeFailed`, `4` `SlopeViolation`):
+Across all `520` runs, `42` are clean `refused` verdicts (`22` verified `NoDaylight`, `16` `CompositeFailed`, `4` `SlopeViolation`) and `10` (`raw_utm`, `LocalFrame = false` only) are `wrong_toe_or_catch`:
 
-1. **`CompositeFailed` on `auto_open` (`9/100` `main`, `7/20` `stress` — `16` total) splits into three distinct sub-causes from the untruncated error messages:**
+1. **`CatchLines` vs. `SlopeRegion` border divergence at UTM coordinates with `LocalFrame = false` (`10/11` passing `raw_utm` stress runs) — filed as [#3908](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3908):**
+   - `stress` `idx=120` (`cut_pad` `0.83 mm`, `fill_pad` `0.35 mm`), `idx=121` (`cut_pad` `0.70 mm`, `fill_pad` `1.35 mm`, `auto_open` `0.48 mm`), `idx=122` (`cut_pad` `2.34 mm`, `auto_open` `5.06 mm`), and `idx=123` (`cut_pad` `0.48 mm`, `fill_pad` `0.51 mm`, `auto_open` `0.22 mm`). `SlopeRegion` and `Composite` still agree to `<= 8.28e-10 m`, but `LocalFrame = false` raises `UsedMinFeatureSize` to `~0.015 m` and collapses short `SlopeRegion` border edges without updating `CatchLines`. All `312/312` passing `LocalFrame = true` runs stay `<= 8.47e-8 m`.
+2. **`CompositeFailed` on `auto_open` (`9/100` `main`, `7/20` `stress` — `16` total) splits into three distinct sub-causes from the untruncated error messages:**
    - **`y = 0` signed-zero (`-0.0` vs `+0.0`) boundary crossing (`4/16`) — filed as [#3817](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3817):** `main` `idx=81` (`real_utm`), `stress` `idx=118` (`quantized_flat`), `idx=125` (`syn_flat_sheet`), and `idx=127` (`syn_triple_equal_saddle`) — all with `LocalFrame = true`, all hitting `terrain triangle 6293` (`segments -14.0 -1.0 -13.0 -0.0 and -13.0 -0.0 -14.0 0.0 cross`).
-   - **Non-`y = 0` micro-sliver / zero-length boundary segment collapse after rounding (`9/16`):** `main` `idx=24` (`tri 6167`, `(3.0, -1.5)`), `idx=31` & `idx=33` (`tri 6171`, `(6.0, -1.0)`), `idx=74` (`tri 6478`, `(-0.6667, 0.3333)`), `idx=91` (`tri 6634`, `(-2.2143, 1.1072)`); `stress` `idx=111` (`tri 6335`, `(7.0, -0.5)`), `idx=113` (`tri 6323`, `(1.0, -0.5)`), `idx=115` (`tri 6322`, `(1.3333, -0.6667)`), AND `raw_utm` `idx=120` (`LocalFrame = false`, `tri 6633`, `466495.50000021 5692502.49999990` vs `466495.50000002 5692502.50000000`) — showing that boundary rounding self-crossings occur at arbitrary non-zero coordinates and even with `LocalFrame = false`.
-   - **Non-manifold / XY-overlapping composite triangles (`3/16`):** `main` `idx=37` (`tri 6298`, `"overlaps one already built (non-manifold composite)"`), `idx=70` (`"5 pairs of composite triangles overlap in XY"`), and `idx=94` (`tri 6636`, `"overlaps one already built (non-manifold composite)"`).
-2. **`SlopeViolation` refusal on flat-rim / coplanar-toe terrain (`Direction = Auto`, `4` total) — filed as [#3818](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3818):**
-   - `main` `idx=15` (catch point shifted `8.55e-10` with infinite slope-envelope bound) and `idx=80` (`cut: 1 triangles failed the exact check`), `stress` `idx=112` (`quantized_flat`, `cut: 11 triangles failed`) and `idx=128` (`syn_flat_rim_shelf`, `fill: 9 triangles failed`). Note: the exact certificate correctly refuses rather than returning a violating triangle (`0` silent violations).
-3. **Verified geometric `NoDaylight` on steep hillsides (`2` `pilot`, `15` `main`, `5` `stress` — `22/22` `oracle_reaches_boundary = True`):**
+   - **Non-`y = 0` micro-sliver / zero-length boundary segment collapse after rounding (`9/16`):** `main` `idx=24` (`tri 6167`), `idx=31` & `idx=33` (`tri 6171`), `idx=74` (`tri 6478`), `idx=91` (`tri 6634`); `stress` `idx=111` (`tri 6335`), `idx=113` (`tri 6323`), `idx=115` (`tri 6322`), and `raw_utm` `idx=120` (`LocalFrame = false`, `tri 6633`).
+   - **Non-manifold / XY-overlapping composite triangles (`3/16`):** `main` `idx=37` (`tri 6298`), `idx=70` (`5` overlapping pairs), and `idx=94` (`tri 6636`).
+3. **`SlopeViolation` refusal on flat-rim / coplanar-toe terrain (`Direction = Auto`, `4` total) — filed as [#3818](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3818):**
+   - `main` `idx=15` and `idx=80`, `stress` `idx=112` (`quantized_flat`) and `idx=128` (`syn_flat_rim_shelf`). Note: the exact certificate refuses rather than returning a violating triangle (`0` silent violations).
+4. **Verified geometric `NoDaylight` on steep hillsides (`2` `pilot`, `15` `main`, `5` `stress` — `22/22` `oracle_reaches_boundary = True`):**
    - Kept in the denominator; all `22` independently confirmed to exit the `80 x 80 m` patch footprint.
 
 ## Weakest Point
 
-- **Library weakest point:** `TerrainSlopeDesign` refuses `auto_open` with `CompositeFailed` on `9/100` unseen tiles and `7/20` flat/UTM stress cases (`3` distinct composite-clipping sub-causes including `#3817`) and `SlopeViolation` on `2/100` unseen + `2/20` flat stress cases (`#3818`), pulling `auto_open` down to `89.0%` on unseen tiles and `55.0%` on stress despite `0` silent wrong answers across all `520` runs.
-- **Measurement weakest point:** Each tile was evaluated on an `80 x 80 m` (`12,800`-triangle) 1 m grid patch rather than a full `1000 x 1000 m` (`2M`-triangle) tile — which keeps local runtime tractable (`~12 min` for `520` runs) but causes `5%` (`cut_pad`) and `10%` (`fill_pad`) verified `NoDaylight` exits on steep hillsides (`22–53 m` relief) and does not stress multi-million-triangle scaling; `TerrainSlopeDesign` was also tested with constant slopes (`1:1.5`, `1:2.0`) without ramps or variable slopes.
+- **Library weakest point:** With `LocalFrame = true`, `TerrainSlopeDesign` has `0` silent wrong answers across `440` pilot+main and `60` flat stress runs, but refuses `auto_open` with `CompositeFailed` (`9/100` unseen, `6/15` flat stress, `#3817`) and `SlopeViolation` (`2/100` unseen, `2/15` flat stress, `#3818`); with `LocalFrame = false` at UTM coordinates (`raw_utm`), `CatchLines` diverges from `SlopeRegion`'s border by `0.22–5.06 mm` on `10/11` `Success` runs (`#3908`).
+- **Measurement weakest point:** Each tile was evaluated on an `80 x 80 m` (`12,800`-triangle) 1 m grid patch rather than a full `1000 x 1000 m` (`2M`-triangle) tile — keeping local runtime tractable (`~12 min` for `520` runs) but causing `5%` (`cut_pad`) and `10%` (`fill_pad`) verified `NoDaylight` exits on steep hillsides (`22–53 m` relief); `TerrainSlopeDesign` was also tested with constant slopes (`1:1.5`, `1:2.0`) without ramps or variable slopes.
 
 ## Usage & Reproduction
 
