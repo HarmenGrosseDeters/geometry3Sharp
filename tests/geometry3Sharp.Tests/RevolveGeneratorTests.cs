@@ -32,7 +32,7 @@ namespace geometry3Sharp.Tests
         [InlineData(false, true, true)]
         public void NormalsAgreeWithTheTriangles_AndTheSolidFacesOutward(bool curveAxis, bool descending, bool clockwise)
         {
-            Vector3d[] profile = descending ? Dome.Reverse().ToArray() : Dome;
+            Vector3d[] profile = descending ? Enumerable.Reverse(Dome).ToArray() : Dome;
             MeshGenerator gen = curveAxis
                 ? (MeshGenerator)new Curve3Curve3RevolveGenerator() { Curve = profile, Axis = new[] { Vector3d.Zero, new Vector3d(0, 5, 0) },
                     Capped = false, NoSharedVertices = false, Clockwise = clockwise }
