@@ -57,35 +57,53 @@ No limit depends on the clock; the only parallel loop (the winding numbers) deci
 
 ## Results
 
-Registrations and full results: #2964, comments 8071201479 (gates) and after. Tuned on ten Thingi10K models, then ten fresh ones drawn by seed with the state frozen
-(2026-12-25). Tets / volume error (exact symmetric difference where the input is closed, else sampled) / smallest angle and its 1st percentile in degrees:
+Registrations and full results: #2964, comments 8071201479 (gates) and after. The 20 models below are known ones (ten of gate 3, ten of the review of PR 4016) and the canary 218730.
+The method was changed after they were seen, so they show the state and give no rate. Run 51839720211 on GitHub runners, 2026-12-25, one process at a time. "Finished": `SurfaceTolerance`
+= 0.001 with `FinishSurfaceTolerance`. Tets / volume error (exact for closed inputs, else sampled) / smallest angle and its 1st percentile in degrees / time without the judge:
 
-| model | this method | default | `SurfaceTolerance` 0.001 | fTetWild (`pytetwild` 0.4.2) |
-|---|---|---|---|---|
-| 83852 | 27,542 / 4.81 % / 7.4, 11.9 | 336,333 / 4.51 % / 10.0, 11.2 | as the default | border not a manifold |
-| 1772294 | 10,196 / 0.20 % / 7.8, 16.5 | 31,444 / 1.45 % / 10.0, 11.4 | as the default | not finished after 25 min |
-| 92417 | 11,028 / 0.28 % / 8.8, 12.7 | 240,150 / 4.44 % / 10.0, 11.7 | as the default | border not a manifold |
-| 852089 | 4,334 / 0.15 % / 14.4, 21.6 | 10,326 / 3.20 % / 10.0, 11.7 | 1,050 / 0.31 % / 7.8, 9.1 | 7,763 / 0.06 % / 17.9, 24.3 |
-| 195682 | 17,625 / 0.79 % / 9.4, 18.9 | 165,128 / 1.91 % / 10.0, 11.5 | as the default | border not a manifold |
-| 94662 | 2,105 / 1.33 % / 11.8, 22.5 | 36,617 / 1.91 % / 10.0, 11.5 | 5,189 / 0.95 % / 7.3, 10.1 | 5,697 / 0.74 % / 11.5, 22.3 |
-| 126286 | 474 / 0.00 % / 10.2, 15.5 | 24,489 / 3.54 % / 10.0, 11.2 | 522 / 0.56 % / 7.0, 7.7 | 586 / 0.00 % / 15.5, 21.6 |
-| 65587 | 3,569 / 0.01 % / 9.1, 17.1 | 319,759 / 2.00 % / 10.0, 11.7 | 3,688 / 4.47 % / 4.3, 6.8 | 4,689 / 0.02 % / 13.2, 22.1 |
-| 264707 | 11,558 / 0.16 % / 11.8, 22.1 | 10,113 / 1.44 % / 10.0, 11.5 | as the default | 22,102 / 0.09 % / 13.0, 20.6 |
-| 39880 | 10,974 / 1.01 % / 7.8, 15.2 | 63,850 / 4.46 % / 10.0, 11.4 | 83,868 / 2.58 % / 1.2, 9.7 | 54,866 / 0.98 % / 10.8, 23.3 |
+| model | this method | `SurfaceTolerance`, finished | default |
+|---|---|---|---|
+| 83852 | 55,630 / 0.91 % / 7.1, 11.3 / 66 s | **wrong** 336,333 / 4.51 % / 10.0, 11.2 / 21 s | **wrong** 336,333 / 4.51 % / 10.0, 11.2 / 16 s |
+| 1772294 (open) | 14,365 / 0.15 % / 7.7, 17.3 / 112 s | 31,444 / 1.45 % / 10.0, 11.4 / 19 s | 31,444 / 1.45 % / 10.0, 11.4 / 18 s |
+| 92417 | 16,455 / 0.23 % / 7.8, 13.0 / 17 s | 240,150 / 4.44 % / 10.0, 11.7 / 22 s | 240,150 / 4.44 % / 10.0, 11.7 / 6 s |
+| 852089 | 4,362 / 0.15 % / 14.3, 20.9 / 4 s | 1,181 / 0.31 % / 10.0, 10.1 / 3 s | 10,326 / 3.20 % / 10.0, 11.7 / 1 s |
+| 195682 (open) | 18,683 / 1.28 % / 8.3, 18.9 / 23 s | 165,128 / 1.91 % / 10.0, 11.5 / 27 s | 165,128 / 1.91 % / 10.0, 11.5 / 9 s |
+| 94662 | 2,105 / 1.32 % / 9.8, 22.2 / 8 s | 5,287 / 0.95 % / 10.0, 10.2 / 10 s | 36,617 / 1.91 % / 10.0, 11.5 / 3 s |
+| 126286 | 470 / 0.00 % / 10.2, 15.5 / 1 s | 540 / 0.56 % / 10.0, 10.1 / 1 s | 24,489 / 3.54 % / 10.0, 11.2 / 1 s |
+| 65587 | 3,566 / 0.01 % / 9.1, 17.1 / 5 s | 4,822 / 4.05 % / 7.0, 9.1 / 6 s | 319,759 / 2.00 % / 10.0, 11.7 / 10 s |
+| 264707 | 11,558 / 0.16 % / 16.0, 21.4 / 8 s | 10,113 / 1.44 % / 10.0, 11.5 / 17 s | 10,113 / 1.44 % / 10.0, 11.5 / 1 s |
+| 39880 | 12,866 / 1.03 % / 8.3, 15.5 / 15 s | 87,960 / 2.59 % / 6.2, 10.0 / 35 s | 63,850 / 4.46 % / 10.0, 11.4 / 3 s |
+| 95418 | 11,606 / 0.12 % / 10.0, 18.6 / 8 s | **wrong** 14,816 / 3.49 % / 10.0, 11.3 / 2 s | **wrong** 14,816 / 3.49 % / 10.0, 11.3 / 1 s |
+| 69932 | 2,762 / 0.24 % / 13.4, 23.7 / 4 s | 3,253 / 0.57 % / 10.0, 10.1 / 4 s | 154,789 / 0.44 % / 10.0, 11.9 / 6 s |
+| 99911 | 2,567 / 0.44 % / 10.8, 15.6 / 5 s | 29,310 / 1.14 % / 1.6, 6.8 / 26 s | 34,652 / 1.69 % / 10.0, 11.7 / 3 s |
+| 734962 | 10,925 / 1.58 % / 7.8, 16.2 / 13 s | 50,899 / 2.35 % / 3.8, 9.2 / 29 s | 139,567 / 2.05 % / 10.0, 11.5 / 6 s |
+| 557384 | 3,059 / 0.43 % / 17.3, 23.8 / 17 s | 7,089 / 2.83 % / 6.4, 9.6 / 38 s | 71,702 / 3.53 % / 10.0, 11.7 / 3 s |
+| 1036464 | 5,750 / 0.38 % / 11.3, 18.3 / 9 s | 6,179 / 0.60 % / 5.4, 9.9 / 10 s | **wrong** 7,240 / 4.37 % / 10.0, 11.7 / 2 s |
+| 886948 | 14,339 / 0.45 % / 9.1, 15.7 / 30 s | 62,593 / 1.55 % / 10.0, 11.3 / 21 s | 62,593 / 1.55 % / 10.0, 11.3 / 5 s |
+| 120756 | 1,875 / 0.00 % / 18.4, 23.7 / 2 s | 235 / 0.73 % / 10.0, 10.1 / 1 s | 53,979 / 1.59 % / 10.0, 11.6 / 2 s |
+| 40986 | 4,572 / 1.43 % / 8.8, 18.9 / 10 s | 5,062 / 1.31 % / 6.0, 10.0 / 12 s | 23,871 / 1.79 % / 10.0, 11.3 / 2 s |
+| 117682 (open) | refused | refused | refused |
+| 218730 | 4,389 / 0.26 % / 18.1, 21.4 / 6 s | 3,402 / 0.35 % / 5.7, 9.9 / 9 s | **wrong** 7,730 / 2.92 % / 10.0, 11.6 / 1 s |
 
-Solved by the common judge: 10, 10, 10 and 6 of 10. fTetWild does not promise a manifold border, so its 6 says little about it. "As the default": the option fell back to the wrap.
-Ten models cannot tell the success rates of the first three apart. What they show is fewer tets than the default (median factor 11, from 0.9 to 90) and a smaller volume error on nine of ten.
+Right by the judge: this method 20 of 21, `SurfaceTolerance` 18 with and without the finish, the default 16. 117682 has loose sheets that enclose nothing; every method refuses it (this one
+since the run: its own check had looked at the middles of triangles only). On the 18 models that both solve, the median 1st percentile of the angles is 18.6 degrees against 10.1
+(higher on all 18), the median tet count 4,480 against 6,634. The very smallest angle is no better (median 10.0 and 10.0). The time is 0.83 of the other's in the median and the
+same in total; the largest input (1772294, 341,349 triangles) takes six times as long.
 
-Known shapes: cube, hollow box (volume 0.875, one hollow) and cube with an antenna are exact; plate 1 x 1 x 0.003: 27,487 tets, 0.6 % volume error. A result without the antenna is rejected.
+fTetWild (`pytetwild` 0.4.2, black box) gave a manifold border on 6 of the first ten; it does not promise one.
 
-The judge of that comparison does not compare the topology of inputs that cross themselves. The `strict:` part of its output does (parts and hollow spaces against the exact
-union or the input's own count). By it the default is wrong on one of the ten (92417: two parts joined, a hollow space lost), this method on none of the closed ones.
+Known shapes: cube, hollow box, box inside out, two boxes of which one is inside out, and a cube with an antenna are exact; plate 1 x 1 x 0.003: 27,454 tets, 0.6 % volume error; a fin
+0.16 % of the diagonal thick keeps its rim within 0.28 %.
+
+The same model gives the same bits on every machine tried (Intel and AMD, Ubuntu 24.04 and 26.04) and at a scale by a power of 2. For that the cube root in the energy is our own:
+the C library's differs between the two systems in the last bit, and 83852 once came out with other tets and a wrong through hole.
 
 ## Limits
 
-- No success rate yet: ten fresh models only. The default solves 86 to 89 of 100, so 100 fresh models are the next test.
-- Slower than the default on eight of the ten. Most of the time goes into the envelope questions of the improvement, on large inputs into the simplification.
-- Walls about as thin as the envelope lose volume (83852: 4.81 % at 0.1 % of the diagonal; with an envelope of 0.05 % it is 0.89 %, checked by volumes, with 56,300 tets).
-- Smallest angles of 7 to 14 degrees; the default stops at 10.
+- No success rate yet: 100 fresh models are the next test.
+- Time on large inputs: half of it is the simplification.
+- Walls about as thin as the envelope lose volume; where it is more than 5 % the second try with half the envelope helps (83852: 0.9 %).
+- A plate as thin as the envelope itself: 72 s and tets down to 2.5 degrees.
+- Two crossing bodies of which one is inside out: the overlap is empty (winding number 0), as in the rest of the library.
 - Parts that cross are united; gaps narrower than the envelope may close when the tets there cannot be made good otherwise.
-- Vertices are doubles; there is no rational fallback. No triangle was left out on any of the 20 models.
+- Vertices are doubles; there is no rational fallback. Triangles were left out on one of the models tried (3 of 35,556 on 117682).
