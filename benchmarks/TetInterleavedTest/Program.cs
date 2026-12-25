@@ -34,6 +34,8 @@ namespace TetInterleavedTest
                 }
                 case "keep": case "tol": return RunOption(args[0], args[1]);
                 case "tets": return CheckTets(args[1], args[2]);
+                case "census": return Census(args[1], double.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture));
+                case "census-canary": return CensusCanary();
                 case "export": {   // the checker's welded surface, so that the other program gets exactly what is judged
                     Surf sf = args[1] == "hollow_box" ? HollowBox() : IndependentChecker.ReadStl(args[1]);
                     write_surf(sf, args[2]); return 0;
@@ -255,6 +257,134 @@ namespace TetInterleavedTest
             if (mt.Result == null) { Console.WriteLine($"{name} | {option} | {sec:F2}s | NOT-SOLVED | status {mt.Status} | no result | {mt.Error} | {note}"); return 0; }
             var rep = IndependentChecker.Check(s, to_tets(mt.Result));
             Console.WriteLine($"{name} | {option} | {sec:F2}s | {solved(rep)} | status {mt.Status} | {note} | " + rep.Line());
+            return 0;
+        }
+
+        static double min_dihedral(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
+        {
+            Vector3d[] p = { a, b, c, d };
+            double mn = 180;
+            for (int i = 0; i < 4; ++i)
+                for (int j = i + 1; j < 4; ++j) {
+                    int k = -1, l = -1;
+                    for (int m = 0; m < 4; ++m) if (m != i && m != j) { if (k < 0) k = m; else l = m; }
+                    Vector3d e = (p[j] - p[i]).Normalized, u = p[k] - p[i], v = p[l] - p[i];
+                    u -= u.Dot(e) * e; v -= v.Dot(e) * e;
+                    mn = Math.Min(mn, Math.Atan2(u.Cross(v).Length, u.Dot(v)) * 180 / Math.PI);
+                }
+            return mn;
+        }
+
+        /// <summary> upper bound, measuring only: for each bad tet, is there a collapse of one of its surface edges that keeps every changed tet
+        /// positive, raises their smallest dihedral angle and keeps the moved surface triangles within the tolerance (crossings and link condition not tested) </summary>
+        static int Census(string path, double tol)
+        {
+            DMesh3 input = StandardMeshReader.ReadMesh(path);
+            new MergeCoincidentEdges(input) { MergeDistance = 0 }.Apply();
+            var mt = new MeshTetrahedralization(new DMesh3(input, true)) { SurfaceTolerance = tol };
+            mt.Compute();
+            if (mt.Result == null || mt.SurfaceToleranceRefusal != null) { Console.WriteLine($"no tolerance result: {mt.SurfaceToleranceRefusal ?? mt.Error}"); return 1; }
+            return CensusOn(Path.GetFileNameWithoutExtension(path), mt.Result, input, tol);
+        }
+
+        /// <summary> known gain: a unit cube whose top face has a vertex 0.0005 from a corner; keeping it forces flat tets, removing it stays within 0.001 </summary>
+        static int CensusCanary()
+        {
+            DMesh3 m = to_dmesh(Cube());
+            var top = m.TriangleIndices().Where(t => { Index3i f = m.GetTriangle(t); return m.GetVertex(f.a).z == 1 && m.GetVertex(f.b).z == 1 && m.GetVertex(f.c).z == 1; }).ToList();
+            var r = m.PokeTriangle(top[0], out DMesh3.PokeTriangleInfo info);
+            Index3i tri = m.GetTriangle(top[1]);
+            Index3i nf = m.GetTriangle(info.new_t1);
+            Vector3d corner = m.GetVertex(m.VertexIndices().First(v => v != info.new_vid && m.GetVertex(v).z == 1 && (nf.a == v || nf.b == v || nf.c == v)));
+            m.SetVertex(info.new_vid, corner + (m.GetVertex(info.new_vid) - corner).Normalized * 0.0005);
+            // tets: every boundary triangle coned to the cube's centre, so the needles at the near vertex are flat tets
+            var tm = new TetMesh3();
+            var map = new Dictionary<int, int>();
+            foreach (int v in m.VertexIndices()) { map[v] = tm.Vertices.Count; tm.Vertices.Add(m.GetVertex(v)); }
+            int c = tm.Vertices.Count; tm.Vertices.Add(new Vector3d(0.5, 0.5, 0.5));
+            foreach (int t in m.TriangleIndices()) {
+                Index3i f = m.GetTriangle(t);
+                tm.BoundaryTriangles.Add(new Index3i(map[f.a], map[f.b], map[f.c]));
+                tm.Tets.Add(new Index4i(map[f.a], map[f.b], map[f.c], c));
+            }
+            return CensusOn("canary", tm, m, 0.001);
+        }
+
+        static int CensusOn(string name, TetMesh3 m, DMesh3 input, double tol)
+        {
+            var V = m.Vertices;
+            var tree = new DMeshAABBTree3(input, true);
+            var bounds = new TriangleDeviationBounds(input);
+            var pf = typeof(TriangleDeviationBounds).GetField("PatchBound", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (pf != null) pf.SetValue(bounds, true); else typeof(TriangleDeviationBounds).GetProperty("PatchBound", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(bounds, true);
+            double dist = tol * input.GetBounds().Diagonal.Length;
+            var vt = new List<int>[V.Count];
+            var vf = new List<int>[V.Count];
+            for (int i = 0; i < V.Count; ++i) { vt[i] = new List<int>(); vf[i] = new List<int>(); }
+            for (int t = 0; t < m.Tets.Count; ++t) for (int k = 0; k < 4; ++k) vt[m.Tets[t][k]].Add(t);
+            for (int f = 0; f < m.BoundaryTriangles.Count; ++f) for (int k = 0; k < 3; ++k) vf[m.BoundaryTriangles[f][k]].Add(f);
+            double orient(Vector3d a, Vector3d b, Vector3d c, Vector3d d) => ExactPredicates.Orient3d(a, b, c, d);
+            bool has(Index4i t, int v) => t.a == v || t.b == v || t.c == v || t.d == v;
+            bool loose = false;   // second count, not registered: positive and within tolerance, whatever the angles become (a later repair might fix them)
+            int loose5 = 0, four5 = 0;
+            int lastReason = 0;   // 1: a changed tet would be flat, inverted or no better; 2: the surface would leave the tolerance
+            bool collapse_helps(int u, int w)
+            {
+                lastReason = 1;
+                double old = 180;
+                foreach (int id in vt[u]) { var t = m.Tets[id]; old = Math.Min(old, min_dihedral(V[t.a], V[t.b], V[t.c], V[t.d])); }
+                foreach (int id in vt[u]) {
+                    var t = m.Tets[id];
+                    if (has(t, w)) continue;
+                    double before = orient(V[t.a], V[t.b], V[t.c], V[t.d]);
+                    var n = t; for (int i = 0; i < 4; ++i) if (n[i] == u) n[i] = w;
+                    double after = orient(V[n.a], V[n.b], V[n.c], V[n.d]);
+                    if (after == 0 || (after > 0) != (before > 0)) return false;
+                    if (!loose && !(min_dihedral(V[n.a], V[n.b], V[n.c], V[n.d]) > old)) return false;
+                }
+                foreach (int f in vf[u]) {
+                    var t = m.BoundaryTriangles[f];
+                    if (t.a == w || t.b == w || t.c == w) continue;
+                    var n = t; for (int i = 0; i < 3; ++i) if (n[i] == u) n[i] = w;
+                    if (!bounds.IsWithin(tree, V[n.a], V[n.b], V[n.c], dist)) { lastReason = 2; return false; }
+                }
+                return true;
+            }
+            int bad5 = 0, bad10 = 0, fix5 = 0, fix10 = 0, noedge = 0;
+            int env5 = 0, q5 = 0;
+            double worst = 180;
+            foreach (var t in m.Tets) {
+                double a = min_dihedral(V[t.a], V[t.b], V[t.c], V[t.d]);
+                worst = Math.Min(worst, a);
+                if (a >= 10) continue;
+                bad10++; if (a < 5) bad5++;
+                bool fix = false, any = false, env = false;
+                for (int i = 0; i < 4 && !fix; ++i)
+                    for (int j = 0; j < 4 && !fix; ++j) {
+                        int u = t[i], w = t[j];
+                        if (i == j || !vf[u].Any(f => { var q = m.BoundaryTriangles[f]; return q.a == w || q.b == w || q.c == w; })) continue;
+                        any = true;
+                        fix = collapse_helps(u, w);
+                        if (!fix && lastReason == 2) env = true;
+                    }
+                if (!any) noedge++;
+                if (a < 5) {
+                    if (vf[t.a].Count > 0 && vf[t.b].Count > 0 && vf[t.c].Count > 0 && vf[t.d].Count > 0) four5++;
+                    loose = true;
+                    bool l = false;
+                    for (int i = 0; i < 4 && !l; ++i)
+                        for (int j = 0; j < 4 && !l; ++j) {
+                            int u = t[i], w = t[j];
+                            if (i == j || !vf[u].Any(f => { var q = m.BoundaryTriangles[f]; return q.a == w || q.b == w || q.c == w; })) continue;
+                            l = collapse_helps(u, w);
+                        }
+                    loose = false;
+                    if (l) loose5++;
+                }
+                if (fix) { fix10++; if (a < 5) fix5++; }
+                else if (any && a < 5) { if (env) env5++; else q5++; }
+            }
+            Console.WriteLine($"{name} | tol {tol} | tets {m.Tets.Count} | worst {worst:F2} | below 5: {bad5}, of them with a helping collapse {fix5} | below 10: {bad10}, helping {fix10} | bad tets without a surface edge {noedge} | below 5 refused only by the tolerance {env5}, by the tets themselves {q5} | below 5: all four vertices on the surface {four5}, with a valid in-tolerance collapse ignoring angles {loose5}");
             return 0;
         }
 
