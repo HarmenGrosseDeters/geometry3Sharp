@@ -188,5 +188,48 @@ namespace geometry3Sharp.Tests
                 Assert.Equal((expected, solved), (solved, Triangles(once)));
             }
         }
+
+        /// <summary> the tree leaves such triangles out </summary>
+        [Theory]
+        [InlineData(double.NaN, 1)]
+        [InlineData(double.PositiveInfinity, 1)]
+        [InlineData(double.NaN, 2)]
+        public void ACornerThatIsNotFinite_IsPassedOver(double bad, int parts)
+        {
+            DMesh3 m = Ball(Vector3d.Zero, 1, 12, true);
+            if (parts == 2) MeshEditor.Append(m, Ball(new Vector3d(5, 0, 0), 1, 12, true));
+            m.SetVertex(7, new Vector3d(bad, 0, 0));
+            Oriented(m, true, out string expected);
+            Oriented(m, false, out string found);
+            Assert.Equal(expected, found);
+            Assert.NotEqual(Triangles(m), found);
+        }
+
+        [Fact]
+        public void AFilterOfTheGivenTree_IsNotUsed()
+        {
+            DMesh3 m = Ball(Vector3d.Zero, 1, 12, true);
+            new MeshRepairOrientation(m).OrientComponents();
+            var tree = new DMeshAABBTree3(m, true) { TriangleFilterF = t => false };
+            var o = new MeshRepairOrientation(m, tree) { SplitLongTriangles = false };
+            o.OrientComponents();
+            o.SolveGlobalOrientation();
+            Assert.True(Invariance.Volume(m) > 3);
+        }
+
+        /// <summary> no triangle gives evidence, so no ray is shot and a tree that the mesh has left behind does not matter </summary>
+        [Fact]
+        public void AnOldTree_IsNotAskedWithoutEvidence()
+        {
+            DMesh3 m = Ball(Vector3d.Zero, 1, 12, true);
+            var tree = new DMeshAABBTree3(m, true);
+            foreach (int vid in m.VertexIndices().ToArray())
+                m.SetVertex(vid, new Vector3d(m.GetVertex(vid).x, 0, 0));
+            string before = Triangles(m);
+            var o = new MeshRepairOrientation(m, tree) { SplitLongTriangles = false };
+            o.OrientComponents();
+            o.SolveGlobalOrientation();
+            Assert.Equal(before, Triangles(m));
+        }
     }
 }

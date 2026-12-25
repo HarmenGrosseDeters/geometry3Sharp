@@ -377,18 +377,24 @@ namespace gs
 
 			int[] inTree = new int[n];
 			int at = 0;
-			if (tree == null) {
+			// (a tree that the mesh has left behind is not asked here: the rays report it, if there is one to shoot)
+			if (tree == null || tree.IsValid == false) {
 				for (int i = 0; i < n; ++i) inTree[i] = i;
 			} else {
 				int[] indexOf = null;
+				var seen = new bool[n];
 				if (own == false) {
 					indexOf = new int[Mesh.MaxTriangleID];
+					for (int i = 0; i < indexOf.Length; ++i) indexOf[i] = -1;
 					for (int i = 0; i < n; ++i) indexOf[c.triangles[i]] = i;
 				}
-				// (a tree of this mesh or of the component alone has every triangle of it once)
-				tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() { NextTriangleF = (t) => { inTree[at++] = own ? t : indexOf[t]; } });
-				if (at != n)
-					throw new InvalidOperationException("MeshRepairOrientation: the tree does not hold the triangles of the component");
+				tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() { NextTriangleF = (t) => {
+					int i = own ? t : indexOf[t];
+					if (i >= 0) { seen[i] = true; inTree[at++] = i; }
+				} });
+				// (the tree leaves out triangles with a corner that is not finite: they give no evidence)
+				for (int i = 0; i < n; ++i)
+					if (seen[i] == false) inTree[at++] = i;
 			}
 
 			// by size, in steps of 1/8 of a power of two (the upper bits of the number), the largest first; then cut into the rounds
@@ -525,6 +531,7 @@ namespace gs
             if (own == false && rayTree == null) {
                 tree = spatial ?? Spatial;
                 // (the only component has all triangles: nothing to leave out)
+                tree.TriangleFilterF = null;
                 if (NC < Mesh.TriangleCount) {
                     HashSet<int> tris = new HashSet<int>(c.triangles);
                     tree.TriangleFilterF = tris.Contains;
