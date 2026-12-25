@@ -114,6 +114,10 @@ def plan(count, shard=75, only=""):
         include = [j for j in include if j["id"] in wanted]
     return {"include": include}
 
+def missing_jobs(matrix, art):
+    """the ids of the planned jobs that left no result rows under art/<id>/ (a failed download, a lost artifact)"""
+    return [j["id"] for j in matrix["include"] if not os.path.isfile(os.path.join(art, j["id"], f"results-{j['id']}.jsonl"))]
+
 def case(d, r):
     """the compare.py case of a row"""
     cls = CLASSES[r["kind"]]
@@ -243,6 +247,8 @@ def main(a):
         print(json.dumps(plan(opt("--count", sum(COUNTS.values()), int), opt("--shard", 75, int), opt("--only", ""))))
     elif a[:1] == ["manifest"]:
         cmd_manifest(a[1], a[2], a[3], opt("--lo", 0, int), opt("--hi", None, int))
+    elif a[:1] == ["missing"]:
+        print(",".join(missing_jobs(json.loads(a[2]), a[1])))
     elif a[:1] == ["summary"]:
         cmd_summary(a[1:])
     elif a[:1] == ["rows"]:

@@ -329,5 +329,19 @@ class FeatureTests(unittest.TestCase):
         self.assertAlmostEqual(float(c["center_over_diag"]), 0.5)
         self.assertEqual(float(c["min_angle_deg"]), 45.0)
 
+class MissingJobs(unittest.TestCase):
+    def test_a_job_without_rows_is_named(self):
+        matrix = ap.plan(100, shard=25)
+        with tempfile.TemporaryDirectory() as art:
+            for i in (0, 2):
+                os.mkdir(os.path.join(art, f"pairs-{i}"))
+                open(os.path.join(art, f"pairs-{i}", f"results-pairs-{i}.jsonl"), "w").close()
+            os.mkdir(os.path.join(art, "pairs-1"))      # (an artifact without rows: the download failed)
+            self.assertEqual(ap.missing_jobs(matrix, art), ["pairs-1", "pairs-3"])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                ap.main(["missing", art, json.dumps(matrix)])
+            self.assertEqual(out.getvalue().strip(), "pairs-1,pairs-3")
+
 if __name__ == "__main__":
     unittest.main()

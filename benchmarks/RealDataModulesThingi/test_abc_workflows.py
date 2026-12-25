@@ -6,7 +6,7 @@ class DownloadLimit(unittest.TestCase):
 
     def test_every_retried_download_of_an_abc_workflow_has_a_time_limit(self):
         here = os.path.dirname(os.path.abspath(__file__))
-        files = glob.glob(os.path.join(here, "..", "..", "..", ".github", "workflows", "*abc*.yml"))
+        files = glob.glob(os.path.join(here, "..", "..", ".github", "workflows", "*abc*.yml"))
         found = 0
         for p in files:
             if os.path.basename(p) == "real-data-reduce-abc.yml":   # (PR 3881)
