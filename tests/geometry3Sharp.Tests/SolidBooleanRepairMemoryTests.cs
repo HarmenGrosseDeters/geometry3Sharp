@@ -197,5 +197,20 @@ namespace geometry3Sharp.Tests
                 Same(alone[k % 3], got[k]);
             Assert.All(Run(memory, a, b, Ops.Union).Report.RepairedInputs, r => Assert.True(r.Reused));
         }
+
+        // every corner of a triangle belongs to what is compared
+        [Theory]
+        [InlineData(0)] [InlineData(1)] [InlineData(2)]
+        public void ACornerChangedInTheRawBuffer_IsSeen(int corner)
+        {
+            DMesh3 m = new TrivialBox3Generator { Box = Box3d.UnitZeroCentered }.Generate().MakeDMesh();
+            var memory = new SolidBooleanRepairMemory();
+            SolidBooleanRepairCache kept = memory.For(m);
+            Assert.Same(kept, memory.Of(m));
+            int stamp = m.Timestamp;
+            m.TrianglesBuffer[corner] = (m.TrianglesBuffer[corner] + 5) % 8;
+            Assert.Equal(stamp, m.Timestamp);
+            Assert.Null(memory.Of(m));
+        }
     }
 }

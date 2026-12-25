@@ -139,10 +139,13 @@ namespace geometry3Sharp.Tests
         [InlineData(0.3, 2.0, false)]
         [InlineData(0.2, 2.0, true)]
         [InlineData(0.25, 2.02, true)]
-        public void AFlatLidOverAPit_IsWorthThePit(double from, double z, bool bothSides)
+        [InlineData(0.3, 2.0, false, true)]
+        public void AFlatLidOverAPit_IsWorthThePit(double from, double z, bool bothSides, bool facingThePit = false)
         {
             foreach (Similarity s in Similarity.All()) {
                 DMesh3 lid = Square(from, from, 2 - from, 2 - from, z);
+                if (facingThePit)
+                    lid.ReverseOrientation();
                 DMesh3 a = Invariance.Transformed(Join(Pit(), bothSides ? BothSides(lid) : lid), s), b = Invariance.Transformed(Box(20, 0, 0, 21, 1, 1), s);
                 SolidBooleanPipeline p = Run(a, b, Ops.Union, false);
                 Assert.True(p.Status == PS.Success, s.Name + Text(p));
@@ -237,6 +240,41 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, SolidBooleanPipeline.CopyDifference.VolumeIn(d.LeftOut, null, new List<SolidBooleanPipeline.Space>()));
             d = SolidBooleanPipeline.CopyDifference.Find(Join(Block(), BothSides(Box(9, 0, 0, 10, 1, 1))), Block(), false, () => false);
             Near(1, SolidBooleanPipeline.CopyDifference.VolumeIn(d.LeftOut, null, new List<SolidBooleanPipeline.Space>()));
+        }
+
+        // with flipped triangles the winding number of the other input says "outside" everywhere, although Orientation makes a solid of it
+        [Theory]
+        [InlineData(0)]
+        [InlineData(4)]
+        public void InTheSolidOfAnInputWithFlippedTriangles_ALeftOutPartCounts(int flipped)
+        {
+            DMesh3 big = Box(-10, -10, -10, 20, 14, 14);
+            foreach (int t in big.TriangleIndices().Where(t => t % 2 == 0).Take(flipped).ToArray())
+                big.ReverseTriOrientation(t);
+            var p = new SolidBooleanPipeline(Join(Block(), Corner(9, 3)), big, Ops.Intersection) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
+            Assert.True(p.Compute(), Text(p));
+            Assert.InRange(p.Report.LeftOutVolumeShare, 0.2, 0.22);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a tool of a Difference needs the first input around it, not the other tools
+        [Fact]
+        public void ALeftOutPartOfASecondTool_CountsOutsideOfTheFirst()
+        {
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Box(-1, -1, -1, 13, 5, 5), Box(1, 1, 1, 2, 2, 2), Join(Box(4, 1, 1, 5, 2, 2), Corner(9, 3)) }, Ops.Difference);
+            Assert.True(p.Compute(), Text(p));
+            Assert.Equal(2, Assert.Single(p.Report.LeftOutParts).Index);
+            Assert.InRange(p.Report.LeftOutVolumeShare, 0.026, 0.028);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a report that is kept does not keep the copies
+        [Fact]
+        public void TheReport_HoldsNoCopy()
+        {
+            SolidBooleanPipeline p = Run(Holed(), Box(1, 1, 2, 3, 3, 6), Ops.Union, false);
+            Assert.True(p.Status == PS.Success, Text(p));
+            Assert.Null(Assert.Single(p.Report.RepairedInputs).Copy);
         }
 
         [Fact]

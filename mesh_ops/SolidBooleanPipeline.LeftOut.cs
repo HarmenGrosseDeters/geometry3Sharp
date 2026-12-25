@@ -464,9 +464,11 @@ namespace gs
         {
             readonly List<(DMeshAABBTree3 tree, ResultCheck.WindingNumber winding)> meshes = new List<(DMeshAABBTree3, ResultCheck.WindingNumber)>();
 
-            public Space(DMesh3 given, DMesh3 used)
+            public Space(DMesh3 given, DMesh3 used, bool turned = false)
             {
-                foreach (DMesh3 m in new[] { given, used })
+                // (the winding number of a file with flipped triangles can be 0 inside: where the boolean turns them, ask that mesh too)
+                DMesh3 oriented = turned && given != null && given.TriangleCount > 0 ? ExactMeshBoolean.prepare_input(given).Input : null;
+                foreach (DMesh3 m in new[] { given, oriented == given ? null : oriented, used })
                     if (m != null && m.TriangleCount > 0)
                         meshes.Add((new DMeshAABBTree3(m, true), new ResultCheck.WindingNumber(m)));
             }
@@ -492,7 +494,7 @@ namespace gs
                 return solids;
             for (int k = 0; k < given.Count; ++k)
                 if (k != i && (k == 0 || Operation == ExactMeshBoolean.Operations.Intersection))
-                    solids.Add(new Space(given[k], repairs.FindLast(r => r.Index == k)?.Copy));
+                    solids.Add(new Space(given[k], repairs.FindLast(r => r.Index == k)?.Copy, Orientation != ExactMeshBoolean.OrientationModes.Refuse));
             return solids;
         }
 
