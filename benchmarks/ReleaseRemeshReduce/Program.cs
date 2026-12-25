@@ -1,0 +1,249 @@
+// Release gate for Remesher and Reducer (#2229, criteria registered in comment 8077620718). Run branch only.
+//   screen <mesh>   -> prints "clean <tris>" if the mesh as read is clean and has at most 150,000 triangles, else "no <why>"
+//   run <mesh> <id> -> one JSON row per operation (flushed), judged from the meshes
+//   canary          -> a known good case must pass, three planted faults must fail
+// G3_WELD=1 joins coincident edges first (web GLB files keep a vertex per texture seam).
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Text.Json;
+using g3;
+using gs;
+
+static class Program
+{
+    const int MaxTris = 150000;
+
+    static int Main(string[] args)
+    {
+        CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        if (args.Length == 1 && args[0] == "canary") return Canary();
+        if (args.Length >= 2 && args[0] == "screen") {
+            DMesh3 m = Load(args[1]);
+            string why = m == null ? "load-failed" : m.TriangleCount < 4 ? "empty" : m.TriangleCount > MaxTris ? "too-large" : MeshRobustRepair.NotCleanReason(m);
+            Console.WriteLine(why == "" ? "clean " + m.TriangleCount : "no " + why);
+            return 0;
+        }
+        if (args.Length == 3 && args[0] == "run") {
+            DMesh3 m = Load(args[1]);
+            if (m == null) { Console.WriteLine("{\"error\":\"load-failed\"}"); return 1; }
+            foreach (var op in Ops) Run(m, args[2], op);
+            return 0;
+        }
+        Console.Error.WriteLine("usage: screen <mesh> | run <mesh> <id> | canary");
+        return 2;
+    }
+
+    static DMesh3 Load(string file)
+    {
+        try {
+            var builder = new DMesh3Builder();
+            IOReadResult rr = StandardMeshReader.ReadFile(file, ReadOptions.Defaults, builder);
+            if (rr.code != IOCode.Ok || builder.Meshes.Count == 0) return null;
+            DMesh3 a = builder.Meshes[0];
+            for (int i = 1; i < builder.Meshes.Count; ++i) MeshEditor.Append(a, builder.Meshes[i]);
+            if (Environment.GetEnvironmentVariable("G3_WELD") == "1") new MergeCoincidentEdges(a).Apply();
+            return a.IsCompact ? a : new DMesh3(a, true);
+        } catch (Exception) { return null; }
+    }
+
+    // ---- operations ----
+
+    sealed class Outcome
+    {
+        public DMesh3 Mesh;
+        public string Flag = "";     // what the library itself says is wrong
+        public string Status = "";
+    }
+
+    sealed class Op
+    {
+        public string Name;
+        public Func<DMesh3, Scale, Outcome> Apply;
+        public Func<DMesh3, double> Limit;   // distance limit of the input mesh, 0: none promised
+        public bool VolumeRule;
+    }
+
+    struct Scale { public double H, Dev; public int Target; }
+
+    static Scale ScaleOf(DMesh3 m)
+    {
+        double diag = m.GetBounds().DiagonalLength, sum = 0; int n = 0;
+        foreach (int e in m.EdgeIndices()) { Index2i ev = m.GetEdgeV(e); sum += m.GetVertex(ev.a).Distance(m.GetVertex(ev.b)); ++n; }
+        return new Scale { H = Math.Max(sum / Math.Max(1, n), diag / 120), Dev = 0.005 * diag, Target = m.TriangleCount };
+    }
+
+    static readonly Op[] Ops = {
+        new Op { Name = "remesh", VolumeRule = true, Limit = m => ScaleOf(m).H, Apply = (input, s) => {
+            var m = new DMesh3(input);
+            var status = GuardedRemesh.Remesh(m, s.H, out GuardedRemeshReport rep);
+            var o = new Outcome { Mesh = m, Status = status.ToString() };
+            if (rep.Loss.SurfaceLost) o.Flag = "SurfaceLost";
+            else if (status == GuardedRemeshStatus.TooLargeForRerun || status == GuardedRemeshStatus.InputIntersecting || status == GuardedRemeshStatus.RerunBudgetExceeded) o.Flag = status.ToString();
+            return o;
+        } },
+        Reduce("r50", 0.5, false),
+        Reduce("r10", 0.1, false),
+        Reduce("r10d", 0.1, true),
+    };
+
+    static Op Reduce(string name, double ratio, bool limit) => new Op {
+        Name = name,
+        Limit = m => limit ? ScaleOf(m).Dev : 0,
+        Apply = (input, s) => {
+            var m = new DMesh3(input);
+            var r = new Reducer(m) { PreventSelfIntersections = true };
+            if (limit) { r.MaxDeviation = s.Dev; r.MaxDeviationTwoSided = true; }
+            r.ReduceToTriangleCount(Math.Max(4, (int)(s.Target * ratio)));
+            return new Outcome { Mesh = m };
+        }
+    };
+
+    static void Run(DMesh3 input, string id, Op op)
+    {
+        var row = new Dictionary<string, object> { ["id"] = id, ["op"] = op.Name, ["tris_in"] = input.TriangleCount };
+        Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["start"] = id, ["op"] = op.Name }));
+        Console.Out.Flush();
+        try {
+            Scale s = ScaleOf(input);
+            var sw = Stopwatch.StartNew();
+            Outcome a = op.Apply(input, s);
+            row["seconds"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
+            row["status"] = a.Status; row["flag"] = a.Flag;
+            row["tris_out"] = a.Mesh.TriangleCount;
+            var faults = Judge(input, a.Mesh, op.Limit(input), op.VolumeRule, row);
+            row["faults"] = faults;
+            // the same input again, and the input scaled by 2^10
+            Outcome b = op.Apply(input, s);
+            row["same_twice"] = SameBits(a.Mesh, b.Mesh, 1);
+            var big = new DMesh3(input);
+            foreach (int v in big.VertexIndices()) big.SetVertex(v, big.GetVertex(v) * 1024.0);
+            Outcome c = op.Apply(big, new Scale { H = s.H * 1024, Dev = s.Dev * 1024, Target = s.Target });
+            row["same_scaled"] = SameBits(a.Mesh, c.Mesh, 1024);
+            row["verdict"] = faults.Count == 0 ? "good" : a.Flag != "" ? "flagged" : "silent_wrong";
+        } catch (Exception e) {
+            string msg = e.GetType().Name + ": " + e.Message.Split('\n')[0];
+            row["verdict"] = "exception"; row["error"] = msg.Length > 200 ? msg.Substring(0, 200) : msg;
+        }
+        Console.WriteLine(JsonSerializer.Serialize(row));
+        Console.Out.Flush();
+    }
+
+    static bool SameBits(DMesh3 a, DMesh3 b, double factor)
+    {
+        if (a.VertexCount != b.VertexCount || a.TriangleCount != b.TriangleCount || a.MaxVertexID != b.MaxVertexID || a.MaxTriangleID != b.MaxTriangleID) return false;
+        foreach (int v in a.VertexIndices()) {
+            if (!b.IsVertex(v)) return false;
+            Vector3d p = a.GetVertex(v) * factor, q = b.GetVertex(v);
+            if (p.x != q.x || p.y != q.y || p.z != q.z) return false;
+        }
+        foreach (int t in a.TriangleIndices()) {
+            if (!b.IsTriangle(t)) return false;
+            Index3i x = a.GetTriangle(t), y = b.GetTriangle(t);
+            if (x.a != y.a || x.b != y.b || x.c != y.c) return false;
+        }
+        return true;
+    }
+
+    // ---- judge ----
+
+    static List<string> Judge(DMesh3 input, DMesh3 res, double limit, bool volumeRule, Dictionary<string, object> row)
+    {
+        var f = new List<string>();
+        if (res.TriangleCount == 0) { f.Add("empty"); return f; }
+        foreach (int v in res.VertexIndices()) {
+            Vector3d p = res.GetVertex(v);
+            if (!double.IsFinite(p.x) || !double.IsFinite(p.y) || !double.IsFinite(p.z)) { f.Add("not_finite"); return f; }
+        }
+        var c = res.IsCompact ? res : new DMesh3(res, true);
+        string nc = MeshRobustRepair.NotCleanReason(c);     // self-intersections included; the inputs are closed: a border is a fault
+        if (nc != "") f.Add("not_clean:" + (nc.Length > 60 ? nc.Substring(0, 60) : nc));
+        MeshTopologySummary ti = MeshTopologySummary.Compute(input), tr = MeshTopologySummary.Compute(c);
+        if (ti.Components != tr.Components) f.Add($"parts:{ti.Components}->{tr.Components}");
+        if (ti.Genus != tr.Genus) f.Add($"genus:{ti.Genus}->{tr.Genus}");
+        List<(Vector3d center, double volume)> pi = Parts(input), pr = Parts(c);
+        if (pi.Count == pr.Count) {
+            var left = new List<(Vector3d center, double volume)>(pr);
+            double worst = 0;
+            foreach (var p in pi.OrderByDescending(p => Math.Abs(p.volume))) {
+                int best = 0;
+                for (int k = 1; k < left.Count; ++k)
+                    if (p.center.DistanceSquared(left[k].center) < p.center.DistanceSquared(left[best].center)) best = k;
+                var q = left[best]; left.RemoveAt(best);
+                if (p.volume != 0 && Math.Sign(p.volume) != Math.Sign(q.volume)) { if (!f.Contains("inside_out")) f.Add("inside_out"); }
+                if (p.volume != 0) worst = Math.Max(worst, Math.Abs(q.volume / p.volume - 1));
+            }
+            row["worst_part_volume_change"] = Math.Round(worst, 4);
+            if (volumeRule && worst > 0.25) f.Add("volume");
+        }
+        double diag = input.GetBounds().DiagonalLength;
+        var sw = Stopwatch.StartNew();
+        var hd = new MeshHausdorffDistance(input, c) { Tolerance = limit > 0 ? 0.01 * limit : 0.0005 * diag, CancelF = () => sw.Elapsed.TotalSeconds > 60 };
+        hd.Compute();
+        row["distance_lower_over_diag"] = hd.LowerBound / diag; row["distance_upper_over_diag"] = hd.UpperBound / diag;
+        if (limit > 0) {
+            row["limit_over_diag"] = limit / diag;
+            if (hd.LowerBound > limit * (1 + 1e-9)) f.Add("distance");
+            else if (!(hd.UpperBound <= limit * 1.02)) f.Add("distance_undecided");
+        }
+        return f;
+    }
+
+    /// <summary> per connected part: bounding box centre and signed volume </summary>
+    static List<(Vector3d, double)> Parts(DMesh3 m)
+    {
+        var cc = new MeshConnectedComponents(m);
+        cc.FindConnectedT();
+        var list = new List<(Vector3d, double)>();
+        foreach (var comp in cc.Components) {
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int t in comp.Indices) { Index3i tv = m.GetTriangle(t); box.Contain(m.GetVertex(tv.a)); box.Contain(m.GetVertex(tv.b)); box.Contain(m.GetVertex(tv.c)); }
+            Vector3d o = box.Center; double vol = 0;
+            foreach (int t in comp.Indices) { Index3i tv = m.GetTriangle(t); vol += (m.GetVertex(tv.a) - o).Dot((m.GetVertex(tv.b) - o).Cross(m.GetVertex(tv.c) - o)) / 6; }
+            list.Add((o, vol));
+        }
+        return list;
+    }
+
+    // ---- canary ----
+
+    static DMesh3 TwoBalls()
+    {
+        var g = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 17 };
+        DMesh3 a = g.Generate().MakeDMesh();
+        DMesh3 b = new DMesh3(a);
+        foreach (int v in b.VertexIndices()) b.SetVertex(v, b.GetVertex(v) * 0.5 + new Vector3d(3, 0, 0));
+        MeshEditor.Append(a, b);
+        return a.IsCompact ? a : new DMesh3(a, true);
+    }
+
+    static int Canary()
+    {
+        DMesh3 m = TwoBalls();
+        var bad = new List<string>();
+        if (MeshRobustRepair.NotCleanReason(m) != "") bad.Add("canary input not clean: " + MeshRobustRepair.NotCleanReason(m));
+        foreach (var op in Ops) {
+            var o = op.Apply(m, ScaleOf(m));
+            var f = Judge(m, o.Mesh, op.Limit(m), op.VolumeRule, new Dictionary<string, object>());
+            if (f.Count > 0) bad.Add(op.Name + " on the good case: " + string.Join(",", f));
+        }
+        double limit = ScaleOf(m).Dev;
+        var hole = new DMesh3(m); hole.RemoveTriangle(hole.TriangleIndices().First());
+        var lost = new DMesh3(m);
+        foreach (int t in lost.TriangleIndices().ToList()) if (lost.GetTriCentroid(t).x > 2) lost.RemoveTriangle(t);
+        var moved = new DMesh3(m); int vid = moved.VertexIndices().First();
+        moved.SetVertex(vid, moved.GetVertex(vid) * (1 + 3 * limit));
+        var crossed = new DMesh3(m);     // the small ball pushed into the large one
+        foreach (int v in crossed.VertexIndices().ToList()) if (crossed.GetVertex(v).x > 2) crossed.SetVertex(v, crossed.GetVertex(v) - new Vector3d(1.9, 0, 0));
+        foreach (var (name, fault, want) in new[] { ("crossing", crossed, "not_clean:self-intersections"), ("hole", hole, "not_clean"), ("lost part", lost, "parts"), ("moved vertex", moved, "distance") }) {
+            var f = Judge(m, fault, limit, true, new Dictionary<string, object>());
+            if (!f.Any(x => x.StartsWith(want))) bad.Add(name + " not rejected: " + string.Join(",", f));
+        }
+        if (!SameBits(m, new DMesh3(m), 1)) bad.Add("SameBits false on a copy");
+        if (SameBits(m, moved, 1)) bad.Add("SameBits true on a changed mesh");
+        Console.WriteLine(bad.Count == 0 ? "canary ok" : "CANARY WRONG: " + string.Join(" | ", bad));
+        return bad.Count == 0 ? 0 : 1;
+    }
+}
