@@ -184,9 +184,10 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 one = Defective();
             DMesh3 chain = Copies(one, 3, 0.1);
-            MeshRoundingRepair r = Repair(chain, 5000000, 8);
+            // the budget is set before the repair runs: a small one stops it early and shows the same groups
+            MeshRoundingRepair r = Repair(chain, 1000, 8);
             Assert.True(r.InitialIntersections > 0);
-            Assert.Equal(5000000L, r.PairBudget);
+            Assert.Equal(1000L, r.PairBudget);
         }
 
         // debris does not raise the budget: seven one-triangle specks next to a defective part add under 1 % (kills weighting by nothing)

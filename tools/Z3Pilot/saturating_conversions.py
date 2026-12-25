@@ -13,13 +13,19 @@ ANCHORS = [
 ]
 GRID = 'implicit/CachingGridImplicit3d.cs'
 GRID_ANCHORS = [
-    ('if (x0 < 0 || x0 >= Grid.ni - 1 ||', 'if (gridPt.x < 0 || gridPt.x >= Grid.ni - 1 ||', '3cef0f0f4a40778e3354be4efb83e7404c80c39b2a4a3c468d72667c4bf081fa'),
+    ('int x0 = MathUtil.FloorToIntSaturating(gridPt.x);', '// convert double coords to [0,1] range', '3c98443f6b39466d4494eedffc75c138b4e8f3ba7e4cb084c39edda68e64173c'),
+    ('// zero outside the sampled region; on a max face', '// convert double coords to [0,1] range', 'd09317be37d7f13738eec3e82d48613968ad6a2ff1fd01643307f32666992bd8'),
+    ('int i1 = Math.Min(i + 1, Grid.ni - 1);', 'if (fa == Invalid)', '407fc1927be2156d99dd1ba64018efe376d3815fc976b9c30e660f4ffe4a32bb'),
 ]
-
+AXIS = 'implicit/GridImplicits3d.cs'
+AXIS_ANCHORS = [
+    ('internal static bool OnAxis(', 'public AxisAlignedBox3d Bounds()', '874a1102519fc9877c60287bb37932831097430807892de70505fc576fb40522'),
+]
 
 def run(timeout_ms=120000):
     source_contract(SOURCE, ANCHORS)
     source_contract(GRID, GRID_ANCHORS)
+    source_contract(AXIS, AXIS_ANCHORS)
     reports = {}
     for bits in (32, 64):
         limit = 2**(bits - 1)
@@ -49,18 +55,52 @@ def run(timeout_ms=120000):
             ('negative_fraction_reachable', '(and (= kind 0) (< x 0) (> x (- 1)) (= f (- 1)))', 'sat'),
             ('nan_zero_reachable', '(and (= kind 1) (= modern 0) (= legacy 0))', 'sat'),
         ], timeout_ms)
+    # The grid guard: OnAxis rejects n <= 0, then the cell is max(min(x0, n - 2), 0) and its upper sample
+    # min(that + 1, n - 1). x0 is any int (the saturated conversion), so nothing may wrap.
     grid = """
     (declare-const x (_ BitVec 32))
     (declare-const n (_ BitVec 32))
-    (assert (and (bvsge x (_ bv0 32)) (bvsgt n (_ bv0 32))))
-    (define-fun next () (_ BitVec 32) (bvadd x (_ bv1 32)))
-    (define-fun valid () Bool (bvslt x (bvsub n (_ bv1 32))))
-    (define-fun outOfRange () Bool (or (bvslt next (_ bv0 32)) (bvsge next n)))
+    (define-fun zero () (_ BitVec 32) (_ bv0 32))
+    (define-fun one () (_ BitVec 32) (_ bv1 32))
+    (define-fun min32 ((a (_ BitVec 32)) (b (_ BitVec 32))) (_ BitVec 32) (ite (bvslt a b) a b))
+    (define-fun max32 ((a (_ BitVec 32)) (b (_ BitVec 32))) (_ BitVec 32) (ite (bvsgt a b) a b))
+    (define-fun accepted () Bool (bvsgt n zero))
+    (define-fun low () (_ BitVec 32) (max32 (min32 x (bvsub n (_ bv2 32))) zero))
+    (define-fun high () (_ BitVec 32) (min32 (bvadd low one) (bvsub n one)))
+    (define-fun outside ((i (_ BitVec 32))) Bool (or (bvslt i zero) (bvsge i n)))
     """
     reports['grid'] = verify('QF_BV', grid, [
-        ('current_neighbor_guard_reachable', 'valid', 'sat'),
-        ('current_guard_allows_wrapped_or_past_end_neighbor', '(and valid outOfRange)', 'unsat'),
-        ('wrapped_neighbor_mutant', '(and (bvslt next n) outOfRange)', 'sat'),
+        ('guard_reachable', 'accepted', 'sat'),
+        ('huge_coordinate_reachable', '(and accepted (= x #x7fffffff))', 'sat'),
+        ('one_sample_axis_reachable', '(and accepted (= n one))', 'sat'),
+        ('sample_index_out_of_range', '(and accepted (or (outside low) (outside high)))', 'unsat'),
+        ('two_samples_not_neighbors', '(and accepted (bvsgt n one) (distinct high (bvadd low one)))', 'unsat'),
+        ('no_upper_clamp_mutant', '(and accepted (outside (max32 x zero)))', 'sat'),
+        ('no_lower_clamp_mutant', '(and accepted (outside (min32 x (bvsub n (_ bv2 32)))))', 'sat'),
+        ('unclamped_upper_sample_mutant', '(and accepted (outside (bvadd low one)))', 'sat'),
+        ('empty_grid_accepted_mutant', '(and (= n zero) (outside low))', 'sat'),
+    ], timeout_ms)
+    # The weight of the upper sample, gridCoord - cell, over the reals: g is the grid coordinate, moved onto the
+    # last sample where the point is on the max face (p_on_box) and g rounded past it. Value converts g, Gradient
+    # the moved coordinate. NaN is outside the model: it passes OnAxis, converts to 0 and gives a NaN value.
+    axis = """
+    (declare-const g Real)
+    (declare-const n Int)
+    (declare-const f Int)
+    (declare-const h Int)
+    (declare-const p_on_box Bool)
+    (define-fun accepted () Bool (and (>= g 0) (> n 0) (or (<= g (- n 1)) p_on_box)))
+    (define-fun moved () Real (ite (> g (- n 1)) (to_real (- n 1)) g))
+    (assert (and (<= f g) (< g (+ f 1))))
+    (assert (and (<= h moved) (< moved (+ h 1))))
+    (define-fun cell ((x Int)) Int (ite (> (ite (< x (- n 2)) x (- n 2)) 0) (ite (< x (- n 2)) x (- n 2)) 0))
+    (define-fun bad ((w Real)) Bool (or (< w 0) (> w 1)))
+    """
+    reports['weight'] = verify('QF_LIRA', axis, [
+        ('rounded_past_face_reachable', '(and accepted (> g (- n 1)))', 'sat'),
+        ('value_weight_outside_unit', '(and accepted (bad (- moved (cell f))))', 'unsat'),
+        ('gradient_weight_outside_unit', '(and accepted (bad (- moved (cell h))))', 'unsat'),
+        ('coordinate_not_moved_mutant', '(and accepted (bad (- g (cell f))))', 'sat'),
     ], timeout_ms)
     return dict(passed=all(r['passed'] for r in reports.values()), checks=reports)
 

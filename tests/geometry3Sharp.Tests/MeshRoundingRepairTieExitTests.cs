@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
     // triangles are tested against the removed triangles' old partners. Every decision is the same: without a stop the result and the
     // evaluations are those without the lever, bit for bit, and only the exact tests drop. With a stop on the pair-test budget the run
     // makes more evaluations and stops later; that it leaves no more defects is measured here, not proved
-    public class MeshRoundingRepairTieExitTests
+    public class MeshRoundingRepairTieExitTests : IDisposable
     {
         struct Run
         {
@@ -30,6 +30,8 @@ namespace geometry3Sharp.Tests
         }
 
         static void Reset() => Set(true, true);
+        // (every test resets in a finally; this is the guard's view of it, LoopOrderRestoredTests)
+        public void Dispose() { MeshRoundingRepair.NoTieExitOnThisThread = MeshRoundingRepair.NoOldPartnersFirstOnThisThread = MeshRoundingRepair.CheckOnThisThread = false; }
 
         static Run Of(MeshRoundingRepair r, DMesh3 result, bool clean)
         {
