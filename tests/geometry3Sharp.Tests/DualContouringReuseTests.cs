@@ -57,7 +57,7 @@ namespace geometry3Sharp.Tests
 
         static string Report(DualContouring dc)
         {
-            return "free " + dc.SelfIntersectionFree + ", reversed " + dc.ResultReversed + ", certificate " + dc.CertificateRun.HasValue
+            return "free " + dc.SelfIntersectionFree + ", certificate " + dc.CertificateRun.HasValue
                 + ", left out " + dc.NonManifoldTriangles + ", transition errors " + dc.TransitionErrors
                 + ", hidden " + dc.HiddenGapEdges + " + " + dc.HiddenWallEdges + ", imposed " + dc.ImposedEdges + " + " + dc.ImposedFaces
                 + ", crossings found " + dc.SelfIntersectionsFound + ", left " + dc.SelfIntersectionsLeft
