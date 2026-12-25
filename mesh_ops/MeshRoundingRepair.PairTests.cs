@@ -247,7 +247,7 @@ namespace g3
                     if (axes != null && (TriangleSeparatingAxes.Apart(axes, TriangleSeparatingAxes.Stride * k, B.V0, B.V1, B.V2)
                         || TriangleSeparatingAxes.Apart(axes, TriangleSeparatingAxes.Stride * i, A.V0, A.V1, A.V2))) {
                         apartHere++;
-                        // (CheckOnThisThread: the pair test must agree; the counts of the check stay those without the axes)
+                        // (CheckOnThisThread: the pair test must agree; on the same boxes the counts of the check stay those without the axes)
                         if (check && ExactTriangleIntersection.IsDegenerate(ref B) == false && (ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A)))
                             throw new InvalidOperationException("MeshRoundingRepair: two triangles apart along a separating axis intersect");
                         return;

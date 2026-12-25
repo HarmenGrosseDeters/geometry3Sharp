@@ -164,8 +164,10 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Wall(300, 37, 240);
             Func<string> run = () => {
                 var r = new MeshRoundingRepair(new DMesh3(m)) { MaxPasses = 0, SharedPositionsTouch = true, ExactVertexF = v => v < 600 };
+                long before = ExactMeshAlignedBoxes.Activations;
                 MeshRoundingRepair.CheckOnThisThread = true;
                 try { r.Apply(); } finally { MeshRoundingRepair.CheckOnThisThread = false; }
+                Assert.Equal(ExactMeshAlignedBoxes.ForceOnThisThread, ExactMeshAlignedBoxes.Activations > before);
                 Assert.Equal(600, r.SkippedExactQueries);
                 Assert.Equal(1, r.FullPairSearches);
                 Assert.True(r.InitialIntersections > 200, $"{r.InitialIntersections} pairs");
@@ -175,6 +177,29 @@ namespace geometry3Sharp.Tests
                 return first.ToString();
             };
             Assert.Equal(With(false, run), With(true, run));
+        }
+
+        [Fact]
+        public void Rounding_WithoutHubs_AfterTheMeshMoved_SearchesNewBoxes()
+        {
+            // the cutters (from vertex 600 on) start far from the wall and each other and move into it: boxes of the first search
+            // would miss their pairs
+            DMesh3 m = Wall(300, 37, 240), apart = new DMesh3(m);
+            foreach (int t in m.TriangleIndices()) {
+                Index3i tv = m.GetTriangle(t);
+                if (tv.a >= 600)
+                    for (int j = 0; j < 3; ++j) apart.SetVertex(tv[j], m.GetVertex(tv[j]) + new Vector3d(200 + 50 * t, 0, 0));
+            }
+            var r = new MeshRoundingRepair(apart) { MaxPasses = 0, SharedPositionsTouch = true };
+            With(true, () => r.Apply());
+            Assert.Equal(0, r.InitialIntersections);
+            foreach (int v in m.VertexIndices()) r.Mesh.SetVertex(v, m.GetVertex(v));
+            With(true, () => r.Apply());
+            int again = r.InitialIntersections;
+            var fresh = new MeshRoundingRepair(new DMesh3(r.Mesh)) { MaxPasses = 0, SharedPositionsTouch = true };
+            With(false, () => fresh.Apply());
+            Assert.True(again > 200, $"{again} pairs");
+            Assert.Equal(fresh.InitialIntersections, again);
         }
 
         [Fact]
