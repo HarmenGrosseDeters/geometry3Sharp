@@ -548,6 +548,11 @@ namespace OpenScadComparison
             }
             if (solids.Count == 0) return null;
             DMesh3 combined = solids.Count == 1 ? solids[0] : RunBoolean(solids, ExactMeshBoolean.Operations.Union);
+            if (Environment.GetEnvironmentVariable("G3_SOLIDS") == "1") {
+                Console.Error.WriteLine($"DIAGCLEAN extrude straight={straight} solids={solids.Count} " +
+                    string.Join(" ", solids.Select(s => $"[tris={s.TriangleCount} '{MeshRobustRepair.NotCleanReason(s, true)}']")) +
+                    $" union={(combined == null ? "null" : $"tris={combined.TriangleCount} '{MeshRobustRepair.NotCleanReason(combined, true)}'")}");
+            }
             if (combined == null) return null;
             return ApplyTransform(combined, xform);
         }

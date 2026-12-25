@@ -1251,6 +1251,9 @@ def main():
 
             _, stdout, g3_wall_ms, err_eval, g3_stderr = run_dotnet(eval_cmd, args.timeout + 15, sanitize_roots)
             rec["g3_wall_ms"] = g3_wall_ms
+            for line in (g3_stderr or "").splitlines():
+                if "DIAGCLEAN" in line:
+                    print(f"{mid} {line.strip()}", flush=True)
             if err_eval == "timeout":
                 ev = {"status": "cancelled", "message": "subprocess timeout"}
             else:
