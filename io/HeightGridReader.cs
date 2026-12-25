@@ -23,7 +23,7 @@ namespace g3
         BadValue,
         /// <summary> XYZ: the points are not on one regular grid (spacing varies, or a point is off the nodes) </summary>
         NotOnGrid,
-        /// <summary> XYZ: the node spacing in x and y differs, or a cell size is given twice and differs (cells must be square) </summary>
+        /// <summary> the node spacing in x and y differs (cells must be square; <see cref="HeightGridReadOptions.GridTolerance"/>), or a cell size is given twice and differs </summary>
         NonSquareCells,
         /// <summary> XYZ: two points on the same node </summary>
         DuplicateNode,
@@ -76,7 +76,8 @@ namespace g3
         public long MaxNodes = 1L << 26;     // (capped at 2^27 whatever is set: arrays stay below 1 GB, and below the 2 GB limit of .NET Framework)
         /// <summary> XYZ: a grid with more than this many nodes per point read (and more than 1024) is rejected as TooSparse </summary>
         public int MaxNodesPerPoint = 64;
-        /// <summary> XYZ: node positions may differ from the regular lattice by this fraction of the cell size </summary>
+        /// <summary> XYZ and GeoTIFF: node positions may differ from the regular square lattice by this fraction of the cell size. That holds for the far end of the
+        /// grid too: cells that are 1 by 1.0001 are square for 10 nodes, and are not for 10,000 </summary>
         public double GridTolerance = 1e-3;
         /// <summary> XYZ: the most points read (guards memory: about 100 bytes per point) </summary>
         public long MaxPoints = 1L << 26;
@@ -90,7 +91,8 @@ namespace g3
     /// throwing on bad input.
     /// <list type="bullet">
     /// <item>XYZ ASCII: one point per line, "x y z" separated by blanks, tabs, commas or semicolons (further columns are
-    /// ignored; empty lines and lines starting with # are skipped). The points need not be sorted. They must lie on
+    /// ignored; empty lines and lines starting with # are skipped). Numbers have a decimal point: a comma beside another separator must be followed by a
+    /// blank ("1, 2, 3"), else it may be a decimal comma ("1;2;3,5") and the line is a BadLine, like one with an empty field ("1;2;;4"). The points need not be sorted. They must lie on
     /// one regular square lattice; nodes without a point are NaN (gaps). Otherwise the status says why not.</item>
     /// <item>ESRI ASCII Grid (.asc): the header ncols, nrows, xllcorner | xllcenter, yllcorner | yllcenter, cellsize
     /// (or dx = dy), optional NODATA_value, then nrows rows of ncols values, north row first.</item>
@@ -101,7 +103,7 @@ namespace g3
     /// </summary>
     public static class HeightGridReader
     {
-        static readonly char[] Separators = { ' ', '\t', ',', ';', '\r' };
+        static readonly char[] Separators = { ' ', '\t', ',', ';', '\r' }, OtherSeparators = { ' ', '\t', ';', '\r' };
 
         public static HeightGridReadResult ReadXyzFile(string path, HeightGridReadOptions options = null)
         {
@@ -176,9 +178,9 @@ namespace g3
                     string line = sb.ToString();
                     string[] t = line.Split(Separators, StringSplitOptions.RemoveEmptyEntries);
                     if (t.Length == 0 || t[0][0] == '#') continue;
-                    // "632000,5 5712000,5 12,3" (decimal commas) would read as other numbers: a comma next to blanks is no separator
-                    if (line.IndexOf(',') >= 0 && (line.IndexOf(' ') >= 0 || line.IndexOf('\t') >= 0))
-                        return HeightGridReadResult.Fail(HeightGridStatus.BadLine, "line " + lineNo + " mixes commas and blanks (decimal commas?)");
+                    string unclear = UnclearSeparator(line);
+                    if (unclear != null)
+                        return HeightGridReadResult.Fail(HeightGridStatus.BadLine, "line " + lineNo + " " + unclear);
                     double x, y, z;
                     if (t.Length < 3 || !TryNumber(t[0], out x) || !TryNumber(t[1], out y) || !TryNumber(t[2], out z)
                         || double.IsNaN(x) || double.IsInfinity(x) || double.IsNaN(y) || double.IsInfinity(y) || double.IsInfinity(z))
@@ -205,6 +207,15 @@ namespace g3
             if (Math.Abs(dx - dy) > options.GridTolerance * Math.Max(dx, dy))
                 return HeightGridReadResult.Fail(HeightGridStatus.NonSquareCells, "spacing " + dx.ToString("R", CultureInfo.InvariantCulture) + " in x, " + dy.ToString("R", CultureInfo.InvariantCulture) + " in y");
 
+            // one cell size for both directions: a small difference of the spacings adds up over the grid
+            double cell = nx >= ny ? dx : dy, gridX0 = x0, gridY0 = y0;
+            double size = 0;        // (the rounding of the largest coordinate is in the spacing too)
+            for (int k = 0; k < n; ++k) size = Math.Max(size, Math.Max(Math.Abs(px[k]), Math.Abs(py[k])));
+            double tol = options.GridTolerance * cell + 4 * size * 2.220446049250313e-16;
+            if (!FitsCell(px, ref gridX0, dx, cell, tol) || !FitsCell(py, ref gridY0, dy, cell, tol))
+                return HeightGridReadResult.Fail(HeightGridStatus.NonSquareCells, "spacing " + dx.ToString("R", CultureInfo.InvariantCulture) + " in x, " + dy.ToString("R", CultureInfo.InvariantCulture)
+                    + " in y: over " + nx + " x " + ny + " nodes this is more than GridTolerance");
+
             long nodes = (long)nx * ny;
             if (nodes > Math.Max(1024L, (long)options.MaxNodesPerPoint * n))
                 return HeightGridReadResult.Fail(HeightGridStatus.TooSparse, n + " points on " + nx + " x " + ny + " nodes");
@@ -222,7 +233,55 @@ namespace g3
                 seen[idx] = true;
                 zs[idx] = pz[k];
             }
-            return HeightGridReadResult.Success(new HeightGrid(zs, nx, ny, x0, y0, nx >= ny ? dx : dy), zs);
+            return HeightGridReadResult.Success(new HeightGrid(zs, nx, ny, gridX0, gridY0, cell), zs);
+        }
+
+        /// <summary>
+        /// null, or what makes the first three fields of a line unclear: a comma that may be a decimal comma, because other separators are there too and no blank
+        /// follows it, or an empty field, whose place a later column would take
+        /// </summary>
+        static string UnclearSeparator(string line)
+        {
+            line = line.Trim(' ', '\t', '\r');
+            bool others = line.IndexOfAny(OtherSeparators) >= 0;
+            bool inField = false, afterSeparator = true;        // (afterSeparator: only blanks since the last comma or semicolon, or since the start)
+            int fields = 0;
+            for (int k = 0; k < line.Length && fields < 3; ++k) {
+                char c = line[k];
+                if (Array.IndexOf(Separators, c) < 0) {
+                    inField = true;
+                    afterSeparator = false;
+                    continue;
+                }
+                if (c == ',' && others && k + 1 < line.Length && Array.IndexOf(Separators, line[k + 1]) < 0)
+                    return "has a comma without a blank after it beside other separators (decimal commas?)";
+                if (inField)
+                    ++fields;
+                if (c == ',' || c == ';') {
+                    if (inField == false && afterSeparator)
+                        return "has an empty field";
+                    afterSeparator = true;
+                }
+                inField = false;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// True if all values lie within tol of a lattice of spacing cell instead of their own step; origin is moved to the middle of the deviations if that is
+        /// needed (values with jitter)
+        /// </summary>
+        static bool FitsCell(List<double> v, ref double origin, double step, double cell, double tol)
+        {
+            if (step == cell) return true;
+            double lo = double.PositiveInfinity, hi = double.NegativeInfinity;
+            foreach (double u in v) {
+                double at = u - Math.Round((u - origin) / step) * cell;
+                lo = Math.Min(lo, at); hi = Math.Max(hi, at);
+            }
+            if (hi - origin <= tol && origin - lo <= tol) return true;
+            origin = lo + 0.5 * (hi - lo);
+            return hi - lo <= 2 * tol;
         }
 
         /// <summary>
@@ -378,7 +437,8 @@ namespace g3
                     string key = tok.ToLowerInvariant();
                     string val = tokens.Next();
                     double v;
-                    if (val == null || tokens.Overflow || !TryNumber(val, out v) || double.IsNaN(v) || double.IsInfinity(v))
+                    // (NODATA_value nan: the values without data are written as nan, which are no data anyway)
+                    if (val == null || tokens.Overflow || !TryNumber(val, out v) || (double.IsNaN(v) && key != "nodata_value") || double.IsInfinity(v))
                         return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "header entry " + key + " has no valid number");
                     if (h.ContainsKey(key))
                         return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "header entry " + key + " is repeated");

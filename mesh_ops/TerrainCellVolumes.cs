@@ -95,6 +95,7 @@ namespace gs
             CutVolume = FillVolume = CutArea = FillArea = OverlapArea = null;
             BlockCutVolume = BlockFillVolume = null; BandCount = 0;
             TotalCutVolume = TotalFillVolume = TotalOverlapArea = 0;
+            BeforeOverlaps = AfterOverlaps = 0;
             if (Before == null || After == null || !(DX > 0) || !(DY > 0) || double.IsInfinity(DX) || double.IsInfinity(DY) || NX < 1 || NY < 1 || (long)NX * NY > MaxCells
                 || double.IsNaN(X0) || double.IsNaN(Y0) || double.IsInfinity(X0) || double.IsInfinity(Y0))
                 return false;
