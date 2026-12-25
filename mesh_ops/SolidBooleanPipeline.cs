@@ -122,7 +122,7 @@ namespace gs
         /// (MeshRobustRepair.AddedSurfaceTolerance). NaN if not measured (the run has no result). What it can be worth is in SolidBooleanReport.ClosedOpeningVolumeShare
         /// </summary>
         public double AddedSurfaceShare = double.NaN;
-        /// <summary> with RepairOnRefusal: the copy was taken from RepairOnRefusalCache, no repair ran </summary>
+        /// <summary> with RepairOnRefusal: the copy was kept by an earlier run (RepairOnRefusalCache, RepairOnRefusalRemember), no repair ran </summary>
         public bool Reused;
         // what the copy lacks and adds, and the copy where that is still to be found (InputRepair)
         internal SolidBooleanPipeline.CopyDifference Difference;
