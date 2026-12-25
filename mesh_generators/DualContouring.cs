@@ -77,6 +77,7 @@ namespace g3
     {
         public ImplicitFunction3d Implicit;
         public double IsoValue = 0;
+        /// <summary> inside is where the field is less than IsoValue: set it for a distance field (negative inside), else a solid comes out inside out </summary>
         public bool InsideIsLess = false;
 
         /// <summary> region to contour, should be large enough that the surface does not touch its border </summary>
