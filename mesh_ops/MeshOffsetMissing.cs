@@ -558,7 +558,8 @@ namespace gs
         // the cells of the triangles that were not certified in a rejected round, with the 26 around each: they join the finer ones when it is repeated
         internal sealed class RejectedCells
         {
-            const int MaxRepeats = 3;
+            // (after the finest factor no other round needs what is left of the work limit. A repeat contours only its new cells, and the limit still ends it. A real model needed the fourth, #3894)
+            const int MaxRepeats = 3, MaxFinestRepeats = 8;
             internal const int MaxWayCells = 1 << 20;       // (the way of about 1,000 cells through a grid of 300: beyond it the way ends early)
             int wayFrom, wayCount;
             readonly HashSet<long> keys = new HashSet<long>(EdgeKeyComparer.Instance);
@@ -600,7 +601,7 @@ namespace gs
                 }
                 last.Clear(); last.AddRange(bad);
                 bad.Clear(); bad.AddRange(all);
-                return all.Count > before && ++repeats <= MaxRepeats && !stop;
+                return all.Count > before && ++repeats <= (F >= FinestRound ? MaxFinestRepeats : MaxRepeats) && !stop;
             }
             void around(Vector3i c)
             {

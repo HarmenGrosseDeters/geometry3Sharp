@@ -615,6 +615,17 @@ namespace geometry3Sharp.Tests
             Assert.Contains(new Vector3i(22, 60, 20), next);
         }
 
+        // a round that gets on (each time another number of triangles) is repeated: at the finest factor, after which nothing else needs the rest of the work limit, more often
+        [Theory]
+        [InlineData(2, 3)] [InlineData(4, 3)] [InlineData(8, 8)]
+        public void RejectedCells_AtTheFinestFactor_AreRepeatedMoreOften(int F, int repeats)
+        {
+            var cells = new MeshOffset.RejectedCells(new Vector3i(1000, 1000, 1000));
+            int count = 0;
+            while (cells.Add(new List<Vector3i> { new Vector3i(10, 10 * count + 10, 10) }, F, 100 - count, 0.5)) ++count;
+            Assert.Equal(repeats, count);
+        }
+
         [Fact]
         public void RejectedCells_TheWayHasALimit()
         {
