@@ -53,7 +53,9 @@ def plan(out, source, first, count, shard=0, shards=1, ids=()):
             sys.exit(f"{LISTS[source]} has {len(rows)} files: first {first} and count {count} do not fit")
         rows = rows[first:first + count]
     probe = os.path.join(os.path.dirname(os.path.abspath(__file__)), "probe_ids.json")
-    if os.path.exists(probe) and count > 100:     # (probe, #4098: only these files of the slice)
+    if count > 100 and first >= 5600:      # (probe on fresh files: every file as now, and those that the grid step ends once more with the new limit)
+        rows = [dict(r, modes=["rim50"], fresh=True) for r in rows]
+    elif os.path.exists(probe) and count > 100:     # (probe, #4098: only these files of the slice)
         want = json.load(open(probe))[source]
         rows = [r for r in rows if r["id"] in want["fine"] or r["id"] in want["grid"]]
         for r in rows:
@@ -206,8 +208,11 @@ def run(cases, out, data, modes):
                 emit(w, {**head, "mode": "load", "verdict": state})
                 continue
             measured = False
-            for m in c.get("modes") or modes:
+            todo_modes = list(c.get("modes") or modes)
+            for m in todo_modes:
                 row = repair_and_judge(src, m, td)
+                if c.get("fresh") and m == "rim50" and row.get("path") == "Solidify":
+                    todo_modes.append("rim75")
                 measured = measured or bool(row.get("vis_samples"))
                 emit(w, {**head, "tris": load["tris"], **row})
             if not measured:        # (no result to judge: the file is measured against itself, so that it is not missing among the solids)
