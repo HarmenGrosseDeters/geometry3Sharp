@@ -21,7 +21,7 @@ namespace gs
     /// lattice that exists. A coframe of unit spacing along a cross field closes up (a lattice of constant spacing exists) only where the
     /// surface is flat, so on a curved surface the position field (PositionField) has to absorb the rest in dislocations (a triangle
     /// with a valence 5 vertex), about 60 of them for a sphere of radius 1 at spacing 0.1, against 8 singularities of the field
-    /// (docs/design/QUAD_REMESHING.md 4.5). With a spacing that varies smoothly (by a factor of about 2 across a sphere: the cells shrink
+    /// (docs/internal/design/QUAD_REMESHING.md 4.5). With a spacing that varies smoothly (by a factor of about 2 across a sphere: the cells shrink
     /// towards the cones, as on a cube sphere) and a rotation of up to some 10 degrees, most of that disappears.
     ///
     /// The method: for every triangle without a singularity of the field, w is the sum over its three edges of the edge vector in the

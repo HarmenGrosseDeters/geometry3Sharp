@@ -145,7 +145,7 @@ namespace g3
         /// committed serially in the serial order, so the result is the serial one bit for bit for every thread count
         /// (<see cref="CoarseningMaxThreads"/>). The global path visits every vertex in a round; the opt-in
         /// <see cref="CoarseningLocalSmoothing"/> keeps a frontier between rounds. On the 200k-triangle benchmark the idle rule
-        /// keeps 100 requested rounds below 10 s on net10.0 (docs/design/MESHING2D_GRADED_SEEDING.md).
+        /// keeps 100 requested rounds below 10 s on net10.0 (docs/internal/design/MESHING2D_GRADED_SEEDING.md).
         /// </summary>
         public int CoarseningRounds;
 
@@ -154,7 +154,7 @@ namespace g3
         /// smoothing moves only vertices near the removals and (2,1) moves of the rounds, and each pass tries only the vertices whose
         /// neighbourhood changed since that pass last tried them. The later rounds then cost in proportion to what changes, not to
         /// the mesh; the result has somewhat more triangles than with the global smoothing (on 200k triangles about 0.7 to
-        /// 0.8 % more for about 30 to 40 % less time; on small meshes about 2 % more and no gain; docs/design/MESHING2D_GRADED_SEEDING.md). Every bound is kept
+        /// 0.8 % more for about 30 to 40 % less time; on small meshes about 2 % more and no gain; docs/internal/design/MESHING2D_GRADED_SEEDING.md). Every bound is kept
         /// as with the default; deterministic. Ignored on the snap grid (its pixel checks reach beyond a vertex's neighbourhood).
         /// </summary>
         public bool CoarseningLocalSmoothing;
@@ -176,7 +176,7 @@ namespace g3
         /// <see cref="OutputDecimalPlaces"/>) is active; ignored otherwise. When active, poor-angle triangles split smallest-area
         /// first using a scale-invariant normalized exponent key, and <c>PetalCandidates</c> adds 5 arc points per side plus
         /// Voronoi-edge/petal-circle intersections while strictly preserving the <c>BestCandidate</c> insertion-radius floor
-        /// (docs/design/MESHING2D_GRADING.md, section 7). Trade-off: cuts triangle counts on most graded inputs (−21 % on the
+        /// (docs/internal/design/MESHING2D_GRADING.md, section 7). Trade-off: cuts triangle counts on most graded inputs (−21 % on the
         /// <c>angles</c> suite, −4.5 to −11.7 % across 83 corpus inputs), while a few inputs grow slightly (e.g., <c>f-37</c>
         /// 100 001 → 100 005) and corpus median runtime increases 4–16 % outside <c>angles</c>. Deterministic and <c>2^k</c>
         /// scale-invariant.
@@ -769,7 +769,7 @@ namespace g3
             readonly double areaFloor4;
 
             /// <summary>
-            /// A_min / L^2 for a triangle on a locked edge of length L with all angles in [theta_min, theta_max] (docs/design/Q3_MAX_ANGLE.md,
+            /// A_min / L^2 for a triangle on a locked edge of length L with all angles in [theta_min, theta_max] (docs/internal/design/Q3_MAX_ANGLE.md,
             /// section 3): the base angles are at least alpha = max(theta_min, 180 - 2 theta_max) and the area grows with both of them, so the
             /// least area is that of the isosceles triangle with base angles theta_min when theta_max >= 180 - 2 theta_min, otherwise that of
             /// the triangle with base angles alpha and 180 - theta_max - alpha. 0 when alpha is 0 (no floor)

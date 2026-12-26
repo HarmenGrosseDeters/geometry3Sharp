@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// PassageWrap: an alpha wrap driven by "this passage must stay open" (test pins: polyline axis and radius), docs/design/PASSAGE_WRAP.md.
+    /// PassageWrap: an alpha wrap driven by "this passage must stay open" (test pins: polyline axis and radius), docs/internal/design/PASSAGE_WRAP.md.
     /// Procedural parts: a block with a cross bore, an angled channel (two bores meeting) and a blind hole (marching cubes of the
     /// signed distance of the block minus a capsule chain around the pin axis), and inputs that are not solids (a triangle soup, an open
     /// tube, random clutter with many pinches).

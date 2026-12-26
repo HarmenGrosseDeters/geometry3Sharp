@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Exact-predicate continuous collision detection tests (<see cref="ExactContinuousCollision"/>,
-    /// <see cref="ExactCcdTime"/>, and <see cref="MeshSweepCollision.ExactCertification"/>; docs/design/EXACT_CCD.md).
+    /// <see cref="ExactCcdTime"/>, and <see cref="MeshSweepCollision.ExactCertification"/>; docs/internal/design/EXACT_CCD.md).
     /// </summary>
     public class ExactContinuousCollisionTests
     {

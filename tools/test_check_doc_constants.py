@@ -19,11 +19,11 @@ class A {
 class CheckDocConstants(unittest.TestCase):
     def check(self, doc, code=CODE):
         with tempfile.TemporaryDirectory() as root:
-            os.makedirs(os.path.join(root, "docs", "design"))
+            os.makedirs(os.path.join(root, "docs", "algorithms"))
             os.makedirs(os.path.join(root, "mesh"))
             with open(os.path.join(root, "mesh", "A.cs"), "w") as f:
                 f.write(code)
-            with open(os.path.join(root, "docs", "design", "X_ALGORITHM.md"), "w") as f:
+            with open(os.path.join(root, "docs", "algorithms", "X_ALGORITHM.md"), "w") as f:
                 f.write(doc)
             return cdc.check(root)
 
@@ -59,8 +59,8 @@ class CheckDocConstants(unittest.TestCase):
 
     def test_a_setting_that_matches_nothing_is_reported(self):
         with tempfile.TemporaryDirectory() as root:
-            os.makedirs(os.path.join(root, "docs", "design"))
-            with open(os.path.join(root, "docs", "design", "REPAIR_ALGORITHM.md"), "w") as f:
+            os.makedirs(os.path.join(root, "docs", "algorithms"))
+            with open(os.path.join(root, "docs", "algorithms", "REPAIR_ALGORITHM.md"), "w") as f:
                 f.write("nothing\n")
             errors, _, _ = cdc.check(root)
             self.assertEqual(1, len(errors))

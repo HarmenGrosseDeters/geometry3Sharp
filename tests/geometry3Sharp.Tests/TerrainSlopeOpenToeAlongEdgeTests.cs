@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// A replaced terrain triangle with nodes inside an edge whose neighbour has no region face (docs/design/TERRAIN.md
+    /// A replaced terrain triangle with nodes inside an edge whose neighbour has no region face (docs/internal/design/TERRAIN.md
     /// §11): an open toe along a terrain edge that ends inside it, a lateral limit along a terrain edge, a catch point
     /// rounded onto a terrain edge. The neighbour was copied whole, so the composite had a T-junction there: a crack
     /// between two terrain triangles that the area and overlap checks do not see (TerrainSlopeCatchLineTests.TJunction

@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// OBJ forms that exporters write and that must read the same mesh (docs/qa/io-robustness-matrix.md): CRLF, lone CR, BOM, tabs,
+    /// OBJ forms that exporters write and that must read the same mesh (docs/internal/qa/io-robustness-matrix.md): CRLF, lone CR, BOM, tabs,
     /// comments, relative (negative) indices, the four face forms, polygons, colored vertices, trailing spaces. Only inputs
     /// that read correctly today: a bad or short `v` line (#1869) and dropped faces (#1871) are not tested here.
     /// </summary>

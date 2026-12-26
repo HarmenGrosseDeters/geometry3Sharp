@@ -1,7 +1,7 @@
 # HausdorffBenchmark
 
 `MeshHausdorffDistance` with the default upper bound (the floating-point model of the distance queries) against
-`CertifiedUpper` (#742, [HAUSDORFF_CERTIFIED_UPPER.md](../../docs/design/HAUSDORFF_CERTIFIED_UPPER.md)). Procedural
+`CertifiedUpper` (#742, [HAUSDORFF_CERTIFIED_UPPER.md](../../docs/internal/design/HAUSDORFF_CERTIFIED_UPPER.md)). Procedural
 meshes, fixed seeds; the 18 cases of #738 (symmetric and one-sided) and a small triangle 1e-9 above a tilted one.
 
     dotnet run --project benchmarks/HausdorffBenchmark -c Release [-- <runs>]
@@ -124,7 +124,7 @@ one-sided branch and bound written out in `PatchOracle.cs`, with the certified c
 patch bound as the oracle (internals by reflection), on reduced meshes against their originals and other procedural
 inputs. `predcost`: nanoseconds of the sign of a 3x3 determinant by a filtered double evaluation, by intervals and by
 `AdaptivePredicates.Orient2d`. Tables, reading and the recommendation:
-[docs/design/CERTIFIED_PATCH_BOUND.md](../../docs/design/CERTIFIED_PATCH_BOUND.md) section 7.
+[docs/internal/design/CERTIFIED_PATCH_BOUND.md](../../docs/internal/design/CERTIFIED_PATCH_BOUND.md) section 7.
 
 ## Certified patch bound, the library's own rows (#848)
 
@@ -133,7 +133,7 @@ inputs. `predcost`: nanoseconds of the sign of a 3x3 determinant by a filtered d
 `MeshHausdorffDistance` with `CertifiedUpper`, one-sided A -> B, tolerance 1e-4 of the diagonal, the library's parallel run, without
 and with the (internal) `PatchBound` option, which uses `TriangleDeviationBounds.certified_patch_bound` under `CertifiedUpper`.
 Same cases as `patch`. Container, 4 cores, median of 5 runs (the table is section 10 of
-[docs/design/CERTIFIED_PATCH_BOUND.md](../../docs/design/CERTIFIED_PATCH_BOUND.md)).
+[docs/internal/design/CERTIFIED_PATCH_BOUND.md](../../docs/internal/design/CERTIFIED_PATCH_BOUND.md)).
 
 | case (tris A / B) | upper without -> with patch | subdivisions without -> with | ms without -> with | time |
 |---|---|---|---|---|

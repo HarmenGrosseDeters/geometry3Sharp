@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// #2142 lever 2a: exact empty-rest solid-angle certificate (<see cref="VolumeEmptyRestCertificate"/>) and
-    /// O(log C) component-box sampling (<c>docs/design/VOLUME_EMPTY_REST_CERTIFICATE.md</c>).
+    /// O(log C) component-box sampling (<c>docs/internal/design/VOLUME_EMPTY_REST_CERTIFICATE.md</c>).
     /// </summary>
     public class VolumeEmptyRestCertificateTests
     {

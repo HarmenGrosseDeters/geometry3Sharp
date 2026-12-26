@@ -82,7 +82,7 @@ namespace g3
     /// -1, 0, 1 by its room over 2^j, j = 7 down to 0 (the smallest size first; the room: the bound minus the largest
     /// bound of the triangles and ghosts at the vertex), to the first position that is accepted like every edit: within the bound,
     /// no new intersection or degenerate triangle, one defect fewer. Then the passes run again, and the search, until it
-    /// accepts nothing (PositionSearchMoves; docs/design/SAFE_ROUNDING.md section 9). Not with MaxPasses 0. Its
+    /// accepts nothing (PositionSearchMoves; docs/internal/design/SAFE_ROUNDING.md section 9). Not with MaxPasses 0. Its
     /// candidates are evaluated within the effort limits like the edits of the passes, so on a result with many defects
     /// that no position repairs the search can be what reaches the limit (EvaluationLimitReached).
     /// The last resort, after everything else (the removal of tiny components included) and only for a degenerate triangle that is
@@ -94,11 +94,11 @@ namespace g3
     /// room, so the bound holds). A result that has no degenerate triangle without it is the same with it, bit for bit. The stage has its
     /// own evaluation budget (JointStageEvaluationsPerDefect) and never sets EvaluationLimitReached; it skips a closed component that is
     /// inside out (a cavity is not). Where the rounds of the free pairs make no move and a degenerate triangle is left, the extension of the stage (JointExtension,
-    /// JointMovesWithFixedCorner; docs/design/SAFE_ROUNDING.md section 9.1.1) goes on: the pairs that include a corner that FixedVertexF marks
+    /// JointMovesWithFixedCorner; docs/internal/design/SAFE_ROUNDING.md section 9.1.1) goes on: the pairs that include a corner that FixedVertexF marks
     /// (a preference; never one that FixedHard keeps), then the free pairs with two levels j that differ (by at most 3), each round with
     /// a budget of its own; a corner that FixedVertexF marks can be moved by it, within the bound like every other. The work of its searches
     /// that make no move is capped for the stage (JointExtensionWastedProposals, JointExtensionWastedProbes: about 32 triangles it cannot repair).
-    /// The same for a crossing, or a contact the rounding made, that is still left (ConflictSearch, ConflictMoves; docs/design/SAFE_ROUNDING.md
+    /// The same for a crossing, or a contact the rounding made, that is still left (ConflictSearch, ConflictMoves; docs/internal/design/SAFE_ROUNDING.md
     /// section 9.2): on a thin sheet every single move that removes it makes a crossing with the next triangle, so the vertex moves together
     /// with a corner of that crossing, as one edit of the same rule. What even that leaves, degenerate triangles included, is tried with up to
     /// eight vertices around the defect moved at once (MeshRoundingRepairJointSample.cs, JointSampleRepairs; section 9.5).
@@ -116,7 +116,7 @@ namespace g3
     /// the features before rounding; this works on the rounded mesh and has no guarantee that every case can
     /// be repaired).
     ///
-    /// Bounded displacement (the reference rule, docs/design/SAFE_ROUNDING_D1_DRIFT.md): every triangle has three anchors,
+    /// Bounded displacement (the reference rule, docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md): every triangle has three anchors,
     /// where its corners were when its bound was last certified, and a carried bound c; at the start the anchors are its
     /// corners and c = 0. Its bound is c plus the largest distance of a corner from its anchor. A triangle that a
     /// contraction collapses becomes a ghost with the same record, on the vertex or edge it collapsed onto (the ghosts of
@@ -151,7 +151,7 @@ namespace g3
     /// degenerate area).
     /// Cost: one global exact self-intersection check (two or more if there are intersections), plus local
     /// work per defect.
-    /// Supported input range (docs/QA.md 2.5a): the largest coordinate magnitude of the triangles is in [2^-200, 2^200] (about 6e-61 to
+    /// Supported input range (docs/internal/QA.md 2.5a): the largest coordinate magnitude of the triangles is in [2^-200, 2^200] (about 6e-61 to
     /// 2e60) and no coordinate is subnormal. A single coordinate far smaller than the largest (a result coordinate that cancels toward 0) is in range.
     /// Components far apart in size are not a range matter (remove_tiny_components, ScaleDisparity). ExactMeshBoolean judges its result, not its inputs.
     /// Outside, Apply() returns false with OutsideRange and the mesh is not touched.
@@ -199,7 +199,7 @@ namespace g3
         /// </summary>
         internal Func<int, Vector3d, bool> AllowedPositionF = null;
         /// <summary>
-        /// FixedVertexF as a hard constraint (the exact imprint, docs/design/EXACT_IMPRINT.md 4.2): a fixed vertex is never moved
+        /// FixedVertexF as a hard constraint (the exact imprint, docs/internal/design/EXACT_IMPRINT.md 4.2): a fixed vertex is never moved
         /// and never removed (in no edit: a contraction keeps it at its position, a strip zip, a vertex removal and the separation
         /// of false contacts leave it alone), also where the coordinates are coarse. Tiny components are not removed: set
         /// RemoveTinyComponents to false with it (Apply does not remove any while FixedVertexF would lose a vertex). Without it
@@ -255,7 +255,7 @@ namespace g3
         /// <summary> the key of the undirected edge (a, b) in LockedEdges </summary>
         public static long LockedKey(int a, int b) { return a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a; }
         /// <summary>
-        /// edges locked by a rule, kept as a set (the exact imprint: the parts of the target's split edges, docs/design/IMPRINT_SLIVER_CLEANUP.md).
+        /// edges locked by a rule, kept as a set (the exact imprint: the parts of the target's split edges, docs/internal/design/IMPRINT_SLIVER_CLEANUP.md).
         /// Locked as by LockedEdgeF while the passes and the position search run; a contraction at a vertex with such a lock
         /// to a vertex without one is refused, as for LockedEdgeF. If RuleLocksFollow and they leave a defect, the passes and the
         /// search run once more (before RemoveTinyComponents: with FixedHard, which keeps it off, only where the result is not clean without
@@ -421,7 +421,7 @@ namespace g3
         /// Far from the origin compared to its size (eg UTM coordinates), a mesh's rounding errors exceed the relative
         /// bound; there the ulp term lets the edits remove what the rounding broke (owner decision of 2026-11-02, 256:
         /// 0.24 micrometres at 5.7e6). It changes nothing unless the largest coordinate exceeds about 1.75e8 times the
-        /// diagonal (docs/design/SAFE_ROUNDING.md section 5). 0 turns it off.
+        /// diagonal (docs/internal/design/SAFE_ROUNDING.md section 5). 0 turns it off.
         /// </summary>
         public double UlpFactor = 256;
         /// <summary>
@@ -830,7 +830,7 @@ namespace g3
         double sizeArea_of(int v) { return sizeAreaC[componentOf[v]]; }
         double maxLength_of(int v) { return maxLengthC[componentOf[v]]; }
         bool coarse_at(int v) { return coarseC[componentOf[v]]; }
-        // the drift (see the class comment; docs/design/SAFE_ROUNDING_D1_DRIFT.md section 3). Per triangle id: its reference
+        // the drift (see the class comment; docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md section 3). Per triangle id: its reference
         // corners (anchors, three per id in the order of its corners: where its corners were when its bound was last
         // certified) and its carried bound; the bound of a triangle is the carried bound plus the largest distance of a
         // corner to its anchor
@@ -955,7 +955,7 @@ namespace g3
         bool check;
         // the vertices at their exact position (ExactMeshBoolean: the input points of the result), or null: the full search
         // skips the pairs of two triangles that existed at the start with three such vertices and have not changed since
-        // (the exact arrangement already resolved them, docs/design/ROUNDING_EXACT_PAIRS.md); used with
+        // (the exact arrangement already resolved them, docs/internal/design/ROUNDING_EXACT_PAIRS.md); used with
         // SharedPositionsTouch only, and by the next Apply only (it is cleared there). The caller's promise holds
         // at the start of that Apply: such a vertex is at its exact point (an input point at its input double, not rounded
         // or snapped); a vertex the repair moves (set_vertex, the one place that writes positions) takes its triangles
@@ -2803,7 +2803,7 @@ namespace g3
         // the evaluations are the same unless the run stops on the pair-test budget. The budget counts fewer tests, so a run that stops
         // makes more evaluations and stops later (the class of O3c, #2394). That it stops no earlier and leaves no more defects is
         // measured, not proved: the pass can test a pair the old order would not have reached before its exit
-        // (docs/design/SAFE_ROUNDING.md, "The tie exit with the old partners first")
+        // (docs/internal/design/SAFE_ROUNDING.md, "The tie exit with the old partners first")
         [ThreadStatic] internal static bool NoOldPartnersFirstOnThisThread;
         [ThreadStatic] internal static bool NoTieExitOnThisThread;
         // for tests: the evaluations that may accept a tie with oldI > 0 and newB == oldB, [0] neutral contractions, [1] edits that remove a
@@ -4549,7 +4549,7 @@ namespace g3
             // the edit: the strip and the split outer triangles removed, those outer triangles split along the merged
             // chain. An outer triangle with |rank[r] - rank[p]| == 1 is not split at all; leaving it untouched avoids
             // stamping the strip's editDrift onto it (#2355). Proof of Hausdorff(R, A) <= 2 w and (J1)-(J3):
-            // docs/design/SAFE_ROUNDING_D1_DRIFT.md section 3.6.
+            // docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md section 3.6.
             begin_edit();
             removed.AddRange(strip);
             var outerSet = new HashSet<int>();
@@ -5246,7 +5246,7 @@ namespace g3
                     return;
         }
 
-        // ---- the position search (docs/design/SAFE_ROUNDING.md section 9) ----
+        // ---- the position search (docs/internal/design/SAFE_ROUNDING.md section 9) ----
 
         // the sizes of the search: the room of the vertex over 2^j, j < SearchSizes, the smallest first (as the moves of
         // the passes: the surface moves no farther than the defect needs)
@@ -5333,7 +5333,7 @@ namespace g3
         internal int JointStageEvaluationsPerDefect = 1024;
 
         // the same for the rounds after the first (JointExtension): a triangle that no round repairs takes about 4 000 to 5 000 proposals in
-        // them, the repairs of the sample took at most 3 100 (docs/design/SAFE_ROUNDING.md section 9.1.1)
+        // them, the repairs of the sample took at most 3 100 (docs/internal/design/SAFE_ROUNDING.md section 9.1.1)
         internal int JointExtensionEvaluationsPerDefect = 4096;
 
         // the work of the searches that make no move once the extension has been reached (its own rounds, and the rounds 0 after one of its moves,
@@ -5341,7 +5341,7 @@ namespace g3
         // ends. The budget per triangle above is linear in the number of triangles, and so is the cost of the ones the stage cannot repair (about
         // 4 100 proposals and 27 000 probes, 35 to 85 ms each), which a mesh with a few hundred of them would turn into many seconds; with the cap it
         // is the work of about 32 of them. A search that makes a move does not count, so the repairs of any number of triangles go on
-        // (docs/design/SAFE_ROUNDING.md section 9.1.1)
+        // (docs/internal/design/SAFE_ROUNDING.md section 9.1.1)
         internal const long JointExtensionWastedProposals = 32 * 4096;
         internal const long JointExtensionWastedProbes = 1 << 20;
         // for tests: the caps of this thread are the constants divided by these (0 or 1: the constants; at least 1 remains), so that a test with a
@@ -5692,7 +5692,7 @@ namespace g3
             return false;
         }
 
-        // ---- the conflict stage (docs/design/SAFE_ROUNDING.md section 9.2) ----
+        // ---- the conflict stage (docs/internal/design/SAFE_ROUNDING.md section 9.2) ----
 
         /// <summary>
         /// the last resort for a crossing that is left after everything else (#2978: thin sheets of nearly coplanar inputs): a corner u of

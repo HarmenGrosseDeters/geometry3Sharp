@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Cases of the determinism proof stage 2 (docs/design/DETERMINISM_PROOF.md section 5.5): the arrangement and the Boolean on inputs whose
+// Cases of the determinism proof stage 2 (docs/internal/design/DETERMINISM_PROOF.md section 5.5): the arrangement and the Boolean on inputs whose
 // coplanar triangles meet only at shared vertices and edges (no point, no segment: the Coplanar list is filled by the pair loop in
 // schedule order), on boxes that touch along faces, and on an open sheet against a closed solid. Inputs from + - * / only. A hash seed or a
 // schedule that reached a result would show as a different trace between two processes or under the loop orders of `adversary`.

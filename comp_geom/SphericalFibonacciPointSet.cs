@@ -79,7 +79,8 @@ namespace g3
         int inverseSF(ref Vector3d p)
         {
             double phi = Math.Min(Math.Atan2(p.y, p.x), Math.PI);
-            double cosTheta = p.z;
+            // (a unit vector can have |z| a rounding above 1, then 1 - z*z is negative and its logarithm NaN)
+            double cosTheta = MathUtil.Clamp(p.z, -1.0, 1.0);
             double k = Math.Max(2.0, Math.Floor(
                 Math.Log(N * Math.PI * Math.Sqrt(5.0) * (1.0 - cosTheta*cosTheta)) / Math.Log(PHI*PHI)));
             double Fk = Math.Pow(PHI, k) / Math.Sqrt(5.0);

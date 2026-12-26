@@ -48,11 +48,12 @@ namespace g3
 
         public int LengthSquared
         {
-			get { return (a-b)*(a-b); }
+			get { return b < a ? 0 : (a-b)*(a-b); }
         }
+        /// <summary> b - a; 0 for an empty interval (b &lt; a) </summary>
         public int Length
         {
-            get { return b-a; }
+            get { return b < a ? 0 : b-a; }
         }
 
         public int Center {
@@ -72,7 +73,7 @@ namespace g3
 
 
 		public bool Overlaps(Interval1i o) {
-			return ! ( o.a > b || o.b < a ); 
+			return a <= b && o.a <= o.b && ! ( o.a > b || o.b < a ); 
 		}
 
         public int SquaredDist(Interval1i o) {

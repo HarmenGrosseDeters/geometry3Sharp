@@ -185,8 +185,8 @@ namespace g3
         /// normals, colours or UVs are allocated. Coordinates are copied as they are; nothing is rounded or moved.
         /// </summary>
         /// <exception cref="InvalidOperationException">A triangle could not be added to the <see cref="DMesh3"/> (a non-manifold edge
-        /// or a repeated vertex). Not reachable for a mesh this class returns, whose triangles form a valid triangulation; the check
-        /// guards the id correspondence.</exception>
+        /// or a repeated vertex, which a mesh of this class does not have, or more than 32,766 triangles at one vertex, the limit of
+        /// <see cref="DMesh3.AppendTriangle(Index3i, int)"/>).</exception>
         public DMesh3 ToDMesh3(bool labelsAsGroups = true)
         {
             var mesh = new DMesh3(false, false, false, labelsAsGroups);

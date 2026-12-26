@@ -667,7 +667,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void OrientedBoxes_CancellingSlabs_BoundsNearHuge_AgreeWithTheOracle_ForEveryEntry()
         {
-            // the standing property test of the infinite-bound rule (docs/design/BOX3_EXACT_FILTER.md "The infinite bounds"): oriented boxes whose
+            // the standing property test of the infinite-bound rule (docs/internal/design/BOX3_EXACT_FILTER.md "The infinite bounds"): oriented boxes whose
             // slab value P cancels against the face (the origin placed so that the bound face - P over Q is about 1e285 to 1e292), extreme
             // scales and limits of the caller within +-1e291; every entry against the exact rational oracle
             var r = new Random(20261123);

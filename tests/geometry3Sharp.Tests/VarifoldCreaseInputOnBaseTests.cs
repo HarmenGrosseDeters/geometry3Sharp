@@ -6,7 +6,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The sharp-feature pass on an unwelded soup (docs/design/VARIFOLD_CREASE_INPUT.md). Written against the API of the base
+    /// The sharp-feature pass on an unwelded soup (docs/internal/design/VARIFOLD_CREASE_INPUT.md). Written against the API of the base
     /// (the switch is set by reflection), so it compiles there and shows the defect: on the base the pass finds no crease in a
     /// soup (every edge has one triangle) and recovers nothing.
     /// </summary>

@@ -1,6 +1,6 @@
 # Downloads the public test inputs of the 2D mesher's corpus run to corpus/data (git-ignored; nothing is committed).
 # Only test fixtures (data) are taken from these projects, never code; sources and licenses are listed in
-# docs/design/MESHING2D_PROVENANCE.md (section "Corpus") and copied next to the data as LICENSE-<source>.
+# docs/internal/design/MESHING2D_PROVENANCE.md (section "Corpus") and copied next to the data as LICENSE-<source>.
 #
 #   python3 benchmarks/Meshing2Benchmark/corpus/fetch.py
 #   dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- corpus

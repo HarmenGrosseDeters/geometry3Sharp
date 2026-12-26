@@ -90,7 +90,7 @@ namespace LigniteDesktop
     /// <see cref="ChunkCells"/> x <see cref="ChunkCells"/> cells; each chunk is a closed solid (the terrain top surface, side walls, flat bottom at ZMin) built lazily from the grid.
     /// Adjacent chunks share their border sample column, and their seam faces stay identical vertex for vertex. A cut is the exact difference chunk solid
     /// minus the cutter solid (<see cref="ExactMeshBoolean"/> with SafeRounding off: the nearest double of every exact point, then the seams made identical
-    /// and the rounding repaired with the seam vertices fixed; docs/design/LIGNITE_EXACT_DIG.md) for every chunk that can hold ground above the cut floor, in
+    /// and the rounding repaired with the seam vertices fixed; docs/internal/design/LIGNITE_EXACT_DIG.md) for every chunk that can hold ground above the cut floor, in
     /// parallel. The cut is atomic: a cut that would leave ground overhanging it is refused (nothing changes, no grid fall-back); a cut whose result is not
     /// clean or whose seams disagree commits nothing here and the caller falls back to the height grid (counted). The grid is updated from the result
     /// (highest surface at every sample), so renderer, planner, flow and volumes keep consuming it. A chunk whose cells were changed by something else

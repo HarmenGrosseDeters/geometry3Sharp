@@ -21,16 +21,9 @@ import re
 import sys
 
 DOCS_ROOT_ALLOWLIST = frozenset({
-    "AGENT_WORKFLOW.md",
-    "Analyse-2026-10.md",
-    "ISSUE_CASE_FINDINGS.md",
-    "OPEN_TOPICS.md",
     "OPERATIONS.md",
     "PREDICATES.md",
-    "QA.md",
     "README.md",
-    "REVIEW_CHECKLIST.md",
-    "ROADMAP.md",
     "ROBUSTNESS_SWEEP.md",
     "SOURCES.md",
     "UPSTREAM_CHANGES.md",
@@ -159,18 +152,19 @@ def anchor_checked_files(root):
         "README.md",
         "docs/README.md",
         "docs/OPERATIONS.md",
-        "docs/QA.md",
+        "docs/internal/QA.md",
         "docs/SOURCES.md",
         "docs/UPSTREAM_CHANGES.md",
-        "docs/design/README.md",
-        "docs/archive/README.md",
+        "docs/internal/design/README.md",
+        "docs/internal/archive/README.md",
         "tools/README.md",
         "benchmarks/README.md",
         "tools/g3cli/README.md",
     ]
     globs = [
         "docs/guides/*.md",
-        "docs/qa/*.md",
+        "docs/algorithms/*.md",
+        "docs/internal/qa/*.md",
         "docs/sources/*.md",
         "tools/g3cli/docs/*.md",
     ]
@@ -357,7 +351,7 @@ def check_paragraph_lengths(root, baseline=None, limit=PARAGRAPH_CHAR_LIMIT):
                 sample += f", ... (+{len(viols) - 5} more)"
             errors.append(
                 f"{rel}: {len(viols)} paragraph(s) over {limit} chars (baseline {cap}): {sample}; "
-                f"split into shorter bullets/subsections or move derivations to docs/design/"
+                f"split into shorter bullets/subsections or move derivations to docs/internal/design/"
             )
     return errors
 
@@ -384,20 +378,20 @@ def check_index_completeness(root):
                 errors.append(f"{index_rel}: missing index entry for '{item}'")
 
     # Subdirectory README indexes listing sibling *.md files
-    for subdir in ("docs/qa", "docs/sources", "docs/perf", "docs/research"):
+    for subdir in ("docs/algorithms", "docs/internal/qa", "docs/sources", "docs/internal/perf", "docs/internal/research"):
         d = os.path.join(root, subdir)
         if os.path.isdir(d):
             items = [f for f in os.listdir(d) if f.endswith(".md") and f != "README.md"]
             require_indexed(f"{subdir}/README.md", items)
 
-    # docs/design/README.md lists every file in docs/design/
-    design_dir = os.path.join(root, "docs/design")
+    # docs/internal/design/README.md lists every file in docs/internal/design/
+    design_dir = os.path.join(root, "docs/internal/design")
     if os.path.isdir(design_dir):
         items = [f for f in os.listdir(design_dir) if f != "README.md" and os.path.isfile(os.path.join(design_dir, f))]
-        require_indexed("docs/design/README.md", items)
+        require_indexed("docs/internal/design/README.md", items)
 
-    # docs/archive/README.md lists every archived *.md under docs/archive/ (at any depth)
-    archive_dir = os.path.join(root, "docs/archive")
+    # docs/internal/archive/README.md lists every archived *.md under docs/internal/archive/ (at any depth)
+    archive_dir = os.path.join(root, "docs/internal/archive")
     if os.path.isdir(archive_dir):
         items = []
         for dirpath, dirnames, filenames in os.walk(archive_dir):
@@ -407,7 +401,7 @@ def check_index_completeness(root):
                     rel = os.path.relpath(os.path.join(dirpath, fn), archive_dir).replace("\\", "/")
                     if rel != "README.md":
                         items.append(rel)
-        require_indexed("docs/archive/README.md", items)
+        require_indexed("docs/internal/archive/README.md", items)
 
     # docs/guides/*.md listed in docs/OPERATIONS.md (except upstream-history-and-tutorials.md, indexed in docs/README.md)
     guides_dir = os.path.join(root, "docs/guides")
@@ -449,7 +443,7 @@ def check_docs_root_allowlist(root):
     for fn in sorted(os.listdir(docs_dir)):
         if fn.endswith(".md") and fn not in DOCS_ROOT_ALLOWLIST:
             errors.append(
-                f"docs/{fn}: unexpected file in docs/ root; place new docs in docs/guides/, docs/design/, docs/qa/, docs/sources/, docs/perf/, docs/research/, or docs/archive/"
+                f"docs/{fn}: unexpected file in docs/ root; place new docs in docs/guides/, docs/algorithms/, docs/internal/design/, docs/internal/qa/, docs/sources/, docs/internal/perf/, docs/internal/research/, or docs/internal/archive/"
             )
     return errors
 

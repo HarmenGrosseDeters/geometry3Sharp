@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// ExactMeshImprint on ulp-shifted near-duplicates far from the origin (#1489, docs/design/IMPRINT_SLIVER_CLEANUP.md section 5), through the public API only
+    /// ExactMeshImprint on ulp-shifted near-duplicates far from the origin (#1489, docs/internal/design/IMPRINT_SLIVER_CLEANUP.md section 5), through the public API only
     /// (the shapes, the shift and the checks of ExactMeshImprintSliverTests), so that these tests compile against the base library and fail there
     /// </summary>
     public class ExactMeshImprintFarFrameTests

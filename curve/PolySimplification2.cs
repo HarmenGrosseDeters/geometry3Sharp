@@ -226,6 +226,20 @@ namespace g3
 
 
 
+        // Polygon2d / PolyLine2d.Simplify(bSimplifyStraightLines: false): mark every point of v[0..n) that lies on the
+        // segment between its two neighbours, to 1e-9 of that segment's length (the same after a rotation or a scaling)
+        internal static void keep_straight_points(Vector2d[] v, int n, bool[] mk, bool isLoop)
+        {
+            for (int i = isLoop ? 0 : 1; i < (isLoop ? n : n - 1); ++i) {
+                Vector2d a = v[(i + n - 1) % n], b = v[(i + 1) % n], e = b - a, d = v[i] - a;
+                double len2 = e.LengthSquared, along = d.Dot(e);
+                // (and the rounding of the coordinates themselves, eg of map coordinates: 2 units in the last place of the largest)
+                double rounding = 2 * MathUtil.Epsilon * Math.Max(Math.Max(Math.Abs(a.x), Math.Abs(a.y)), Math.Max(Math.Abs(b.x), Math.Abs(b.y)));
+                if (along > 0 && along < len2 && Math.Abs(e.DotPerp(d)) <= 1e-9 * len2 + rounding * Math.Sqrt(len2))
+                    mk[i] = true;
+            }
+        }
+
         // the number of edge pairs that cross properly (touching and collinear overlap do not count), or -1 when
         // counting would take too many comparisons (long edges that all overlap, in both directions). Edges are
         // sorted by their smallest coordinate along the axis where their extents are shorter in total, so that only

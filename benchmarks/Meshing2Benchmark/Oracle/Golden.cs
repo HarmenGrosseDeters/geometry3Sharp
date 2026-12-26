@@ -5,7 +5,7 @@ using System.Linq;
 
 namespace Meshing2Acceptance
 {
-    /// <summary>One row of a golden file (schema: docs/design/MESHING2D_GOLDEN_FORMAT.md, section 5).</summary>
+    /// <summary>One row of a golden file (schema: docs/internal/design/MESHING2D_GOLDEN_FORMAT.md, section 5).</summary>
     public sealed class GoldenRow
     {
         public string Case, Milestone, Producer, Generator, InputSha256, Status;

@@ -9,7 +9,7 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Terrain phase 1a: the slope surface from the cone envelope (docs/design/TERRAIN.md 5.1-5.4, 7). Every success
+    /// Terrain phase 1a: the slope surface from the cone envelope (docs/internal/design/TERRAIN.md 5.1-5.4, 7). Every success
     /// path checks the result with oracles that share no code with the construction: O1 (Slope.IsSupportedBy per
     /// triangle, exact), O2 (a brute-force minimum of exact cones: 0 &lt;= S_ref - S &lt;= Tolerance), and the surface
     /// (finite, a height field with counter-clockwise triangles, manifold, boundary only at the toe, the lateral limits

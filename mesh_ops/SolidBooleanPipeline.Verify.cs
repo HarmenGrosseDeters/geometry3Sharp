@@ -148,7 +148,7 @@ namespace gs
 
         // The distance of p to the nearest triangle of the trees (|p - closest point|, DistPoint3Triangle3).
         // Fast path: a search bounded by `bound`, which prunes the tree for a point on an input (the usual sample). The tree ranks triangles by the squared
-        // form of the distance (MeshQueries.TriDistanceSqr), whose absolute error is about eps E^2 for a triangle of size E: for a triangle much larger than
+        // form of the distance (MeshQueries.TriDistanceSqr), whose absolute error was, until #3898, about eps E^2 for a triangle of size E: for a triangle much larger than
         // the tolerance that ranking is noise, and the search may return a triangle that is far from p, or miss the near one. So the fast path decides only
         // what it can prove: a triangle that it returns and whose EXACT distance is at most `tolerance` shows that p is within the tolerance of an input
         // (that distance is returned, an upper bound of the nearest; the exact decision is not changed by it).

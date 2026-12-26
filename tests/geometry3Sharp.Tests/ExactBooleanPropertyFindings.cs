@@ -23,7 +23,7 @@ namespace geometry3Sharp.Tests
     /// Design question 1b, resolved by the owner's decision (November 2026): an input that is already not clean (a
     /// triangle below the threshold, MeshRobustRepair "degenerate triangles") is repaired too, within the same bound.
     /// The test asserts a clean result, the drift bound and the same solid within MaxDrift. The families of degenerate
-    /// input are in SafeRoundingDegenerateInputTests (docs/design/SAFE_ROUNDING.md section 2).
+    /// input are in SafeRoundingDegenerateInputTests (docs/internal/design/SAFE_ROUNDING.md section 2).
     /// </summary>
     public class ExactBooleanPropertyFindings
     {

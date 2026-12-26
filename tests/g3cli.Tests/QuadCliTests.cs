@@ -12,7 +12,7 @@ using static g3cli.Tests.TestMeshes;
 namespace g3cli.Tests
 {
     /// <summary>
-    /// quad (QuadRemesher, PolyMeshIO; docs/design/QUAD_REMESHING.md): the quad-dominant default, the opt-in pure quads and its fallback status,
+    /// quad (QuadRemesher, PolyMeshIO; docs/internal/design/QUAD_REMESHING.md): the quad-dominant default, the opt-in pure quads and its fallback status,
     /// OBJ / PLY output with whole faces, the result codes, nothing written on failure. Small procedural inputs (a sphere of 384 triangles).
     /// </summary>
     public class QuadCliTests : IClassFixture<TestMeshes>

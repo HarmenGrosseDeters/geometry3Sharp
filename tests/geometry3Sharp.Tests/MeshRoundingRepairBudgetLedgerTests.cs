@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
     /// #2478 lever B: the budget ledger of MeshRoundingRepair. The effort that the pair-test budget limits is the exact pair tests
     /// made, plus 1/16 of the box neighbours the loop keeps, plus 1/ScanWeight of the scan units: the vertex-star size of the hub of
     /// each added triangle that the hub index or the batch answers (a quantity of the mesh, not of the structure that lists the
-    /// star). These tests pin the ledger on fixed inputs (class 16 of docs/REVIEW_CHECKLIST.md: the charge does not depend on the
+    /// star). These tests pin the ledger on fixed inputs (class 16 of docs/internal/REVIEW_CHECKLIST.md: the charge does not depend on the
     /// implementation; the total is pinned; an exhausted budget is reported).
     /// </summary>
     public class MeshRoundingRepairBudgetLedgerTests

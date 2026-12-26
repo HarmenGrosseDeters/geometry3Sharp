@@ -7,7 +7,7 @@ using g3;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Independent validity oracle for tetrahedral meshes (docs/design/TET_MESHING.md): shares no code with
+    /// Independent validity oracle for tetrahedral meshes (docs/algorithms/TET_MESHING.md): shares no code with
     /// Delaunay3, ExactPredicates or TetMeshQuality. Doubles become integers (mantissa shifted to a common exponent),
     /// orientation and volume are BigInteger determinants, faces are identified by their coordinates, not by indices.
     /// </summary>

@@ -466,7 +466,7 @@ namespace gs
             return dc.Mesh;
         }
 
-        // The topology certificate of the contour of dc (docs/design/CONTOURING_TOPOLOGY.md, section 7): the level set L of
+        // The topology certificate of the contour of dc (docs/internal/design/CONTOURING_TOPOLOGY.md, section 7): the level set L of
         // the input's exact winding number at 1/2 (a clean input only: its components across which it steps 0 -> 1),
         // the exact tests of Theorem 3 on every cell L or the contour touches (ContouringTopologyCertificate), and the
         // mesh side of Theorem 2 (DualContouring.CertificateMeshCells / CertificateMeshFails). The contour is isotopic to
@@ -551,7 +551,7 @@ namespace gs
         }
 
         /// <summary>
-        /// (tests) the block test of the certificate (Theorem 6 of docs/design/CONTOURING_TOPOLOGY.md, section 7.10): the
+        /// (tests) the block test of the certificate (Theorem 6 of docs/internal/design/CONTOURING_TOPOLOGY.md, section 7.10): the
         /// uncertified cells are grouped into blocks, which are certified as a whole where the level set and the contour
         /// both meet them in disjoint disks; on by default with ComputeTopologyCertificate
         /// </summary>

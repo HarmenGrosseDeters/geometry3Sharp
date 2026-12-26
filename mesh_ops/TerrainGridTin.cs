@@ -7,7 +7,7 @@ using g3;
 
 namespace gs
 {
-    /// <summary> where the heights of a <see cref="TerrainBreakline"/> in the TIN come from (decision D4 of docs/design/TERRAIN_DGM_TO_TIN.md) </summary>
+    /// <summary> where the heights of a <see cref="TerrainBreakline"/> in the TIN come from (decision D4 of docs/internal/design/TERRAIN_DGM_TO_TIN.md) </summary>
     public enum TerrainBreaklineHeights
     {
         /// <summary> the grid surface (the grid is the truth); the surface error bound holds along the breakline; a z of the input is ignored </summary>
@@ -62,7 +62,7 @@ namespace gs
     }
 
     /// <summary>
-    /// TIN of a height grid (DGM) with a guaranteed vertical error and breaklines (docs/design/TERRAIN_DGM_TO_TIN.md, method B2).
+    /// TIN of a height grid (DGM) with a guaranteed vertical error and breaklines (docs/internal/design/TERRAIN_DGM_TO_TIN.md, method B2).
     /// The guarantee is the **surface error**: the exact maximum of |TIN - S| over the whole TIN, where S is the grid TIN
     /// (<see cref="HeightGrid.Height"/>: fixed diagonal, no-data cells have no surface), at most <see cref="Epsilon"/>.
     /// The TIN is a height field (counter-clockwise from above), has an edge chain for every breakline, and covers exactly the cells with data.

@@ -89,7 +89,7 @@ static class Program
         sw.Restart();
         foreach (Triangle3d t in tris) if (env.ContainsTriangle(t.V0, t.V1, t.V2)) inE++;
         double usE = 1000.0 * sw.Elapsed.TotalMilliseconds / tris.Count;
-        // the polyhedral envelope (internal, docs/design/ENVELOPE.md): best of three rounds
+        // the polyhedral envelope (internal, docs/internal/design/ENVELOPE.md): best of three rounds
         int inP = 0; double usP = double.MaxValue;
         for (int round = 0; round < 3; ++round) {
             inP = 0;

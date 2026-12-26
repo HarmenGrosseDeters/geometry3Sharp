@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// QuadHoleFill (#2338 option A, docs/design/QUAD_EXTRACTION_GUARANTEE.md section 8): the fallback that closes the holes of a closed input's
+    /// QuadHoleFill (#2338 option A, docs/internal/design/QUAD_EXTRACTION_GUARANTEE.md section 8): the fallback that closes the holes of a closed input's
     /// open result, on hand-built polygon meshes, and its effect in QuadRemesher (only where the result was refused before)
     /// </summary>
     public class QuadHoleFillTests

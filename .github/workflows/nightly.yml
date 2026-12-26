@@ -1,7 +1,7 @@
 name: Nightly
 
 # The tests tagged [Trait("Category", "Nightly")]: checks whose run is the check and takes more than 10 s (CLAUDE.md, "Test time";
-# docs/QA.md, "Test tiers"), e.g. the exact reference path of the 2D mesher oracle on its largest catalogue rows. They do not run in
+# docs/internal/QA.md, "Test tiers"), e.g. the exact reference path of the 2D mesher oracle on its largest catalogue rows. They do not run in
 # PR or master CI (ci.yml excludes the category). Daily on master, and on demand. Started by the external dispatcher at 02:30 UTC
 # (workflow_dispatch; `alkis_only` is a custom run) and, as the fallback, by the cron line, which GitHub runs hours late: the guard job keeps it to one run a day.
 on:
@@ -42,7 +42,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Runs once a day although two things start it (docs/QA.md, "Scheduled runs"): the external dispatcher at a fixed time and the
+  # Runs once a day although two things start it (docs/internal/QA.md, "Scheduled runs"): the external dispatcher at a fixed time and the
   # cron line as the fallback. Skips when an earlier plain daily run of today is under way or green (tools/schedule_guard.py).
   guard:
     runs-on: ubuntu-latest
@@ -124,7 +124,7 @@ jobs:
         with:
           name: nightly-results
           path: test-results/
-      # Issues for new failures (docs/qa/ci-and-gates.md, "Nightly failures"): a failing seed is filed only when it fails again, and an
+      # Issues for new failures (docs/internal/qa/ci-and-gates.md, "Nightly failures"): a failing seed is filed only when it fails again, and an
       # open issue whose seeds pass again is closed. Only for the plain daily run on master.
       - name: Failures of the run and the seeds of the open issues
         if: always() && env.PLAIN == 'true'
@@ -166,7 +166,7 @@ jobs:
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 -I tools/nightly_issues.py report nightly-replay.json "$GITHUB_SHA" "$URL"
 
-  # The full net48 suite once a day, split by measured time (owner 2026-12-25; tools/net48_split.py, docs/qa/ci-and-gates.md "The
+  # The full net48 suite once a day, split by measured time (owner 2026-12-25; tools/net48_split.py, docs/internal/qa/ci-and-gates.md "The
   # daily net48 run"). PRs and batched master runs build net48 and run a smaller set. A run that is not green keeps one issue open
   # (job net48-report), so a failed or unfinished day is seen.
   net48-plan:

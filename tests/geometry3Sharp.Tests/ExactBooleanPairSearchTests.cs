@@ -10,7 +10,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The candidate pair search of ExactMeshArrangement (docs/design/PAIR_SEARCH.md): the self-join of a mesh's box
+    /// The candidate pair search of ExactMeshArrangement (docs/internal/design/PAIR_SEARCH.md): the self-join of a mesh's box
     /// tree gives exactly the pairs of the query per triangle (the reference, SelfJoin = false), for any split into
     /// work items, and the same arrangement; the order of its pairs depends only on the input.
     /// </summary>

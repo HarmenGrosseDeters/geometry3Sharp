@@ -146,7 +146,7 @@ namespace g3
 		}
 
 		public void Reverse() {
-			update_from_endpoints(P1,P0);
+			Direction = -Direction;      // (from the rounded ends again it moved: 0.15 % of an edge of 1e-6 in map coordinates)
 		}
 
         public IParametricCurve2d Clone() {

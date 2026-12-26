@@ -15,7 +15,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The closed world of the determinism proof scope, stages 0 and 1 (docs/design/DETERMINISM_PROOF.md, issue 859): the rules
+    /// The closed world of the determinism proof scope, stages 0 and 1 (docs/internal/design/DETERMINISM_PROOF.md, issue 859): the rules
     /// G3D0001-9 of tools/analyzers/G3ExactCodeAnalyzers/DeterminismAnalyzers.cs on small sources, the allow list
     /// DeterministicApis.txt (well formed, every member and test it names exists), the scope in .editorconfig (exactly the
     /// kernel and the stage 1 files) and the ledger of the design note, which is generated from the list.
@@ -819,7 +819,7 @@ namespace geometry3Sharp.Tests
 
         /// <summary> the files of stages 1 and 2 (the exact building blocks, then the arrangement and the Boolean as a whole) </summary>
         public static readonly string[] Stage1 = { "mesh_ops/ExactTriangulation2.cs", "mesh_ops/ExactPlanarSimplify.cs", "comp_geom/SnapRounding2.cs", "mesh_ops/ExactMeshArrangement.cs", "mesh_ops/ExactMeshArrangement.Containers.cs", "mesh_ops/ExactMeshArrangement.Coplanar.cs", "mesh_ops/ExactMeshArrangement.Merge.cs", "mesh_ops/ExactMeshArrangement.OutlierBoxPartition.cs", "mesh_ops/ExactMeshArrangement.Points.cs", "mesh_ops/ExactMeshArrangement.Predicates.cs", "mesh_ops/ExactMeshArrangement.SelfJoin.cs", "mesh_ops/ExactMeshArrangement.Setup.cs", "mesh_ops/ExactMeshArrangement.Triangulation.cs", "mesh_ops/ExactMeshArrangementRegions.cs", "mesh_ops/ExactMeshArrangementRegions.ActivePlanes.cs", "mesh_ops/ExactMeshArrangementRegions.CoplanarPasses.cs", "mesh_ops/ExactMeshArrangementRegions.LinearPairs.cs", "mesh_ops/ExactMeshArrangementRegions.ProxyGeometry.cs", "mesh_ops/ExactMeshArrangementRegions.Walks.cs", "mesh_ops/ExactMeshArrangement.CoveredLines.cs", "mesh_ops/ExactMeshArrangement.CoveredCells.cs", "mesh_ops/ExactMeshCoplanarPlane.cs", "mesh_ops/ExactMeshBoolean.cs", "mesh_ops/ExactMeshBoolean.Input.cs", "mesh_ops/ExactMeshBoolean.Classification.cs", "mesh_ops/ExactMeshBoolean.Classification.OpenPatches.cs", "mesh_ops/ExactMeshBoolean.Classification.Trace.cs", "mesh_ops/ExactMeshBoolean.Classification.Winding.cs", "mesh_ops/ExactMeshBoolean.Classification.Antipodal.cs", "mesh_ops/ExactMeshBoolean.Geometry.cs", "mesh_ops/ExactMeshBoolean.Assembly.cs", "mesh_ops/ExactMeshBoolean.CellGraph.cs", "mesh_ops/ExactMeshPartition.cs", "mesh_ops/ExactMeshPartition.Absorption.cs", "mesh_ops/ExactMeshPartition.Audit.cs", "mesh_ops/ExactMeshPartition.Materials.cs", "mesh_ops/ExactMeshPartition.Output.cs", "mesh_ops/ExactMeshPartition.PolicyR2.cs", "mesh_ops/ExactMeshPartition.Rounding.cs", "mesh_ops/ExactMeshPartition.Sheets.cs", "mesh_ops/ExactMeshPartition.ShellPairing.cs", "mesh_ops/ExactMeshPartition.Volumes.cs", "mesh_ops/ExactMeshPartitionCoupledRounding.cs",
-            "mesh_ops/PolyhedralCutCellMesher.cs", "mesh_ops/PolyhedralMesh3.cs",
+            "mesh_ops/PolyhedralCutCellMesher.cs", "mesh_ops/PolyhedralCutCellMesher.Finalize.cs", "mesh_ops/PolyhedralCutCellMesher.Loops.cs", "mesh_ops/PolyhedralCutCellMesher.Setup.cs", "mesh_ops/PolyhedralCutCellMesher.Slicing.cs", "mesh_ops/PolyhedralMesh3.cs",
             "mesh_ops/ExactRestrictedVoronoi.cs", "mesh_ops/RestrictedDelaunayRefinement.cs" };
 
         static readonly string[] ScopeRules = { DeterminismScopeAnalyzer.ApiId, DeterminismScopeAnalyzer.RestrictedId, DeterminismScopeAnalyzer.ConditionalId,
@@ -947,9 +947,9 @@ namespace geometry3Sharp.Tests
         public void DesignNote_StatesTheGeneratedLedger()
         {
             string root = ExactCodeAnalyzerTests.RepoRoot();
-            string doc = File.ReadAllText(Path.Combine(root, "docs", "design", "DETERMINISM_PROOF.md")).Replace("\r\n", "\n");
+            string doc = File.ReadAllText(Path.Combine(root, "docs", "internal", "design", "DETERMINISM_PROOF.md")).Replace("\r\n", "\n");
             string ledger = Ledger(DeterministicApiList.Parse(ListText()));
-            Assert.True(doc.Contains(ledger), "docs/design/DETERMINISM_PROOF.md section 5.4 must contain: " + ledger);
+            Assert.True(doc.Contains(ledger), "docs/internal/design/DETERMINISM_PROOF.md section 5.4 must contain: " + ledger);
         }
     }
 }

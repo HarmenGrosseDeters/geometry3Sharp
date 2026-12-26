@@ -54,7 +54,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, 1e-12 * diag * diag);
             DMesh3 before = new DMesh3(m);
             MeshRoundingRepair r = ApplyWithin(m, 30);
-            // below 2^-200 the coordinates are outside the supported range (docs/QA.md 2.5a): reported, the mesh not touched
+            // below 2^-200 the coordinates are outside the supported range (docs/internal/QA.md 2.5a): reported, the mesh not touched
             // (it hung or removed the whole mesh as tiny and reported it clean before)
             Assert.True(r.OutsideRange);
             Assert.False(r.IsClean);

@@ -7,19 +7,19 @@ using g3;
 
 namespace gs
 {
-    // The opt-in local frame (docs/design/TERRAIN.md 5.8.1): the inputs translated in XY to a local origin, the design
+    // The opt-in local frame (docs/internal/design/TERRAIN.md 5.8.1): the inputs translated in XY to a local origin, the design
     // computed there, and the outputs returned in that local frame with the origin
     public partial class TerrainSlopeDesign
     {
         /// <summary>
-        /// Compute in a local frame (docs/design/TERRAIN.md 5.8.1). The toes and the terrain are translated in XY to an
+        /// Compute in a local frame (docs/internal/design/TERRAIN.md 5.8.1). The toes and the terrain are translated in XY to an
         /// origin near the toes, and the design is computed there. The toes are copied; the terrain's positions are
         /// translated in place and restored when Compute returns (also if it throws), bit for bit, as every translation is
         /// checked exact. The terrain's timestamps do not change, so a spatial index the caller holds on it stays valid
         /// afterwards. While Compute runs, though, the caller's Terrain is in the local frame: it must not be read, or
         /// shared with another design or other work running concurrently (a concurrent change would also be translated
         /// back, and could leave the terrain corrupted). A copy instead cost 10-20 % of the run on a 2-million-triangle
-        /// terrain (docs/design/TERRAIN.md 5.8.1). Every output
+        /// terrain (docs/internal/design/TERRAIN.md 5.8.1). Every output
         /// (SlopeSurface, Pieces, CatchLines, TerrainLeftAtToe, SlopeRegion, Composite, Replacement, TargetHeightLines) is in that local
         /// frame: its XY plus UsedOrigin is the input's frame. The derived sizes
         /// (UsedMinFeatureSize, the margins, λ) follow from the local coordinates, not from the magnitude of the input's

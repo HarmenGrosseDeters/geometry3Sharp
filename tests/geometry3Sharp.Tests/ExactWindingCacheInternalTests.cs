@@ -525,7 +525,7 @@ namespace geometry3Sharp.Tests
         }
 
 
-        // ---- the clauses of the node bound, one test each (docs/REVIEW_CHECKLIST.md 10a) ----
+        // ---- the clauses of the node bound, one test each (docs/internal/REVIEW_CHECKLIST.md 10a) ----
 
         static ExactWindingCache OffsetGridCache(Vector3d offset, int n, out DMesh3 mesh)
         {

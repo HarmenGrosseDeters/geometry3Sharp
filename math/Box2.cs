@@ -41,8 +41,9 @@ namespace g3 {
         public Box2d(Segment2d seg)
         {
             Center = seg.Center;
-            AxisX = seg.Direction;
-            AxisY = -seg.Direction.Perp;
+            // (a segment that is a point has no direction: the standard axes, so that the box can grow)
+            AxisX = (seg.Direction == Vector2d.Zero) ? Vector2d.AxisX : seg.Direction;
+            AxisY = -AxisX.Perp;
             Extent = new Vector2d(seg.Extent, 0);
         }
 
@@ -96,7 +97,7 @@ namespace g3 {
 		public void Contain( Vector2d v) {
 			Vector2d lv = v - Center;
 			for (int k = 0; k < 2; ++k) {
-				double t = lv.Dot(Axis(k));
+				double t = lv.Dot(Axis(k)) * CoefficientFactor(Axis(k).LengthSquared);
 				if ( Math.Abs(t) > Extent[k]) {
 					double min = -Extent[k], max = Extent[k];
 					if ( t < min )
@@ -117,7 +118,19 @@ namespace g3 {
 				Contain(v[k]);
 		}
 
+		// a point Center + x AxisX + y AxisY has x = (point - Center).Dot(AxisX) times this: 1 for a unit axis, and 0 for an axis
+		// of length 0, which spans nothing
+		static double CoefficientFactor(double sqrLength)
+		{
+			if (Math.Abs(sqrLength - 1) <= NearParallelDistance.UnitTolerance)
+				return 1;
+			return (sqrLength > 0) ? 1 / sqrLength : 0;
+		}
+
+		/// <summary> True if v is Center + x AxisX + y AxisY with |x| &lt;= Extent.x and |y| &lt;= Extent.y. The axes may have any length. </summary>
 		public bool Contains( Vector2d v ) {
+			if (HasUnitAxes == false)
+				return DistanceSquaredAnyAxes(v, out _) == 0;
 			Vector2d lv = v - Center;
 			return (Math.Abs(lv.Dot(AxisX)) <= Extent.x) &&
 				(Math.Abs(lv.Dot(AxisY)) <= Extent.y);
@@ -141,12 +154,43 @@ namespace g3 {
 
 
 
+        // the axes have length 1 up to rounding (those of a box from the float types, or of one made from a segment
+        // that is a point, do not)
+        internal bool HasUnitAxes
+        {
+            get {
+                return Math.Abs(AxisX.LengthSquared - 1) <= NearParallelDistance.UnitTolerance &&
+                       Math.Abs(AxisY.LengthSquared - 1) <= NearParallelDistance.UnitTolerance;
+            }
+        }
+
+        // DistanceSquared and ClosestPoint for axes of any length, 0 too: the box is Center + x AxisX + ... with |x| <= Extent.x
+        // and so on, and an axis of length 0 spans nothing (#3916)
+        internal double DistanceSquaredAnyAxes(Vector2d v, out Vector2d closestPoint)
+        {
+            Vector2d offset = v - this.Center, nearest = Vector2d.Zero;
+            bool inside = true;
+            for (int i = 0; i < 2; ++i) {
+                Vector2d axis = (i == 0) ? AxisX : AxisY;
+                double sqr = axis.LengthSquared;
+                double t = (sqr > 0) ? offset.Dot(axis) / sqr : 0;
+                double clamped = MathUtil.Clamp(t, -Extent[i], Extent[i]);
+                inside = inside && sqr > 0 && clamped == t;
+                nearest += clamped * axis;
+            }
+            closestPoint = inside ? v : Center + nearest;
+            return inside ? 0 : (offset - nearest).LengthSquared;
+        }
+
         /// <summary>
         /// Returns distance to box, or 0 if point is inside box.
         /// Ported from WildMagic5 Wm5DistPoint2Box2.cpp
         /// </summary>
         public double DistanceSquared(Vector2d v)
         {
+            if (HasUnitAxes == false)
+                return DistanceSquaredAnyAxes(v, out _);
+
             // Work in the box's coordinate system.
             v -= this.Center;
 
@@ -176,6 +220,11 @@ namespace g3 {
 
         public Vector2d ClosestPoint(Vector2d v)
         {
+            if (HasUnitAxes == false) {
+                DistanceSquaredAnyAxes(v, out Vector2d closestPoint);
+                return closestPoint;
+            }
+
             // Work in the box's coordinate system.
             Vector2d diff = v - this.Center;
 
@@ -392,6 +441,11 @@ namespace g3 {
 			Vector2f lv = v - Center;
 			for (int k = 0; k < 2; ++k) {
 				double t = lv.Dot(Axis(k));
+				Vector2f axis = Axis(k);
+				if (IsUnit(axis) == false) {
+					double sqr = (double)axis.x * axis.x + (double)axis.y * axis.y;
+					t = (sqr > 0) ? t / sqr : 0;
+				}
 				if ( Math.Abs(t) > Extent[k]) {
 					double min = -Extent[k], max = Extent[k];
 					if ( t < min )
@@ -412,7 +466,16 @@ namespace g3 {
 				Contain(v[k]);
 		}
 
+		// a unit vector up to the rounding of float
+		static bool IsUnit(Vector2f axis)
+		{
+			return Math.Abs(axis.LengthSquared - 1) <= 1e-5f;
+		}
+
+		/// <summary> True if v is Center + x AxisX + y AxisY with |x| &lt;= Extent.x and |y| &lt;= Extent.y. The axes may have any length. </summary>
 		public bool Contains( Vector2f v ) {
+			if (IsUnit(AxisX) == false || IsUnit(AxisY) == false)
+				return ((Box2d)this).Contains((Vector2d)v);
 			Vector2f lv = v - Center;
 			return (Math.Abs(lv.Dot(AxisX)) <= Extent.x) &&
 				(Math.Abs(lv.Dot(AxisY)) <= Extent.y);
