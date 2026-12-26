@@ -208,7 +208,7 @@ static class Program
                         o["result_refused"] = p.Report.RepairResultRefused;
                         o["repaired"] = p.Report.RepairedInputs.Select(r => "AB"[r.Index] + " " + r.RepairPath + " iou " + r.VolumeIoU.ToString("G4") + " " + r.TrianglesBefore + ">" + r.TrianglesAfter + " v " + r.VolumeBefore.ToString("G5") + ">" + r.VolumeAfter.ToString("G5") + " a " + r.AreaBefore.ToString("G5") + ">" + r.AreaAfter.ToString("G5")).ToArray();
                         var step = p.Report.Route.LastOrDefault(r => r.Name == "RepairOnRefusal");
-                        if (step != null) { o["step"] = step.Reason.Split(':')[0]; if (!ok) { string sf = NoCoordinates(step.Change); o["step_failed"] = sf.Length > 300 ? sf.Substring(0, 300) : sf; } }
+                        if (step != null) { o["step"] = step.Reason.Split(':')[0]; if (!ok) { string sf = NoCoordinates(step.Change); o["step_failed"] = sf.Length > 1200 ? sf.Substring(0, 1200) : sf; } }
                         o["steps"] = p.Report.Route.Select(r => r.Name);
                         o["doubled"] = p.Report.DoubledInputs.Select(d => "AB"[d.Index] + " parts " + d.Parts + " open " + d.OpenParts + " nested " + d.NestedParts + " triangles " + d.Triangles + " v " + d.Volume.ToString("G4") + (d.UnclearSides ? " unclear" : ""));
                         o["turned"] = p.Report.TurnedInputs.Select(d => "AB"[d.Index] + " parts " + d.Parts + " blocked " + d.UnclearParts + " triangles " + d.Triangles + " v " + d.Volume.ToString("G4"));
