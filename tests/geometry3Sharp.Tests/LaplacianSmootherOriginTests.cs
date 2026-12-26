@@ -86,6 +86,8 @@ namespace geometry3Sharp.Tests
                 DMesh3 m = Defects.Sphere(Vector3d.Zero, 1, 6);
                 int top = m.VertexIndices().OrderByDescending(v => m.GetVertex(v).z).ThenBy(v => v).First();
                 foreach (int t in m.VtxTrianglesItr(top).ToList()) m.RemoveTriangle(t, true, false);
+                // (without the symmetry of the sphere, where the last bit decides which of two equal diagonals the fill gets)
+                foreach (int v in m.VertexIndices().ToArray()) { Vector3d p = m.GetVertex(v); m.SetVertex(v, new Vector3d(1.3 * p.x, 1.12 * p.y + 0.06 * p.x * p.x, p.z)); }
                 m = Invariance.Transformed(m, s);
                 var fill = new SmoothedHoleFill(m, new MeshBoundaryLoops(m).Loops[0]) { TargetEdgeLength = 0.15 };
                 Assert.True(fill.Apply());
