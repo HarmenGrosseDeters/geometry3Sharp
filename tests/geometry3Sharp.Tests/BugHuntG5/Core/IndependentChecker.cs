@@ -1353,7 +1353,7 @@ namespace BugHuntG5.CoreChecker
         }
 
         public static CheckVerdict CheckRepair(string stepName, RawMesh input, RawMesh repaired, ulong seed,
-                                               double maxSurfaceDriftFrac = 0.05, int numPoints = 300)
+                                               double maxSurfaceDriftFrac = 0.04, int numPoints = 300)
         {
             var v = CheckCleanSolid(stepName, repaired, allowEmpty: false);
             if (repaired.TriangleCount == 0) return v;
@@ -1366,14 +1366,19 @@ namespace BugHuntG5.CoreChecker
             v.Distance = ComputeSurfaceDistance(input, repaired, 300, seed, bvhIn, bvhRep);
             if (v.Distance.MaxBtoA > maxSurfaceDriftFrac * diag && topoIn.BoundaryEdges == 0)
                 v.Violations.Add("repaired surface drifts from closed input by " + (v.Distance.MaxBtoA / diag).ToString("G4") + "*diag");
+            if (v.Distance.MeanAtoB > 0.02 * diag)
+                v.Violations.Add("input surface mean distance to repaired is " + (v.Distance.MeanAtoB / diag).ToString("G4") + "*diag");
 
-            if (topoIn.IsClosedManifoldOriented && topoIn.TotalSignedVolume > 0.0)
+            input.GetBounds(out double minX, out double minY, out double minZ, out double maxX, out double maxY, out double maxZ);
+            double margin = 2e-3 * diag;
+            var rng = new SplitMix64(seed ^ 0xBEEFUL);
+            var occ = new OccupancyReport();
+            bool useClosedRay = topoIn.IsClosedManifoldOriented && topoIn.TotalSignedVolume > 0.0;
+            bool useSolidAngle = !useClosedRay && input.TriangleCount <= 5000 && topoIn.BoundaryEdges < input.TriangleCount && topoIn.NonManifoldEdges == 0 && topoIn.OrientationMismatchEdges == 0 && topoIn.DuplicateFaces == 0 && topoIn.OppositeDuplicateFaces == 0;
+            if (useClosedRay || useSolidAngle)
             {
-                input.GetBounds(out double minX, out double minY, out double minZ, out double maxX, out double maxY, out double maxZ);
-                double margin = 2e-3 * diag;
-                var rng = new SplitMix64(seed ^ 0xBEEFUL);
-                var occ = new OccupancyReport();
-                for (int i = 0; i < numPoints; ++i)
+                int limit = useClosedRay ? numPoints : Math.Min(numPoints, 120);
+                for (int i = 0; i < limit; ++i)
                 {
                     double px = rng.NextRange(minX - 0.05 * diag, maxX + 0.05 * diag);
                     double py = rng.NextRange(minY - 0.05 * diag, maxY + 0.05 * diag);
@@ -1383,18 +1388,26 @@ namespace BugHuntG5.CoreChecker
                         occ.SkippedNearBoundary++;
                         continue;
                     }
-                    if (!TryRayWinding(bvhIn, px, py, pz, diag, out int wIn)
-                        || !TryRayWinding(bvhRep, px, py, pz, diag, out int wRep))
+                    bool inIn;
+                    if (useClosedRay)
                     {
-                        occ.AmbiguousRayPoints++;
-                        continue;
+                        if (!TryRayWinding(bvhIn, px, py, pz, diag, out int wIn)) { occ.AmbiguousRayPoints++; continue; }
+                        inIn = wIn > 0;
                     }
+                    else
+                    {
+                        double wSa = DirectSolidAngleWinding(input, px, py, pz);
+                        if (wSa > 0.25 && wSa < 0.75) { occ.SkippedNearBoundary++; continue; }
+                        inIn = wSa >= 0.75;
+                    }
+                    if (!TryRayWinding(bvhRep, px, py, pz, diag, out int wRep)) { occ.AmbiguousRayPoints++; continue; }
                     occ.TestedPoints++;
-                    if ((wIn > 0) != (wRep > 0)) occ.Mismatches++;
+                    if (inIn != (wRep > 0)) occ.Mismatches++;
                 }
                 v.Occupancy = occ;
-                if (occ.TestedPoints > 20 && occ.Mismatches > Math.Max(1, occ.TestedPoints / 50))
-                    v.Violations.Add("repair ray occupancy mismatches=" + occ.Mismatches + "/" + occ.TestedPoints);
+                int allowed = useClosedRay ? Math.Max(1, occ.TestedPoints / 50) : Math.Max(2, occ.TestedPoints / 25);
+                if (occ.TestedPoints > 20 && occ.Mismatches > allowed)
+                    v.Violations.Add("repair occupancy mismatches=" + occ.Mismatches + "/" + occ.TestedPoints);
             }
 
             v.Passed = v.Violations.Count == 0;
