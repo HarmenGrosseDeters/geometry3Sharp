@@ -193,6 +193,24 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void SlopeAcrossAnotherOpenToe_IsNamed()
+        {
+            // toe 1 lies below the slope of toe 0, which runs across it; alone toe 0 has no such pair and no warning
+            string t = WriteTerrain("across_terrain.obj", Terrain(Vector3d.Zero)), props = "\"side\": \"left\", \"slope\": 1";
+            string low = LineFeature(new List<Vector3d> { new Vector3d(-15.2, -10.3, -1), new Vector3d(15.2, -10.3, -1) }, props);
+            string high = LineFeature(new List<Vector3d> { new Vector3d(-5.2, -6.8, 1.5), new Vector3d(5.2, -6.8, 1.5) }, props);
+            foreach (bool both in new[] { true, false }) {
+                string toes = m.Path_("across.geojson");
+                File.WriteAllText(toes, both ? Collection(low, high) : Collection(low));
+                var (exit, r) = Run("slope", t, toes, m.Path_("across.g3mesh"), "--tolerance", "0.05");
+                Assert.True(exit == 0, r.ToJsonString());
+                Assert.Equal("success", S(r["design_status"]));
+                Assert.Equal(both ? "[[0,1]]" : null, r["slopes_across_toes"]?.ToJsonString());
+                Assert.Equal(both, r["warnings"] is JsonArray w && w.Any(x => S(x).StartsWith("slopes_across_toes")));
+            }
+        }
+
+        [Fact]
         public void LocalFrame_OutputsAreLocal_WithTheOrigin()
         {
             // the pit at UTM; the outputs are the library's local outputs, bit for bit, and used_origin is reported

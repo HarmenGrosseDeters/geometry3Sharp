@@ -61,7 +61,7 @@ Outcomes other than `Ok` leave `Distance` as NaN, except `PartiallyReached` (rea
 - **Window count.** Memory and time grow with the windows. The budget is for the whole run, by default 256 times the number of vertices (`MaxWindows`), so a single vertex may create more; beyond it the run ends `WindowLimit`. On meshes with many saddles the count per vertex grows with the grid width, about 0.8 to 0.9 times the vertices per side on the saddle `0.3 (x^2 - y^2)`.
 - **Needle triangles** (aspect beyond about 1e5) cost windows and accuracy; the first run often refuses and the second attempt, without paths, answers.
 - **Distances from vertices only.** A source must be a vertex; `TracePath` can end at a point inside a triangle.
-- `TracePath` fails (`TraceFailed`) on a few percent of targets next to triangles narrower than about 1e-5 of the mesh size.
+- `TracePath` fails (`TraceFailed`) on a few percent of targets next to triangles narrower than about 1e-5 of the mesh size. A path that is found there can be longer than the distance by up to 1e-6 of the mesh size; `Length` says so.
 
 ## Measured
 

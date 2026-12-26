@@ -105,7 +105,8 @@ namespace gs
         /// <summary>
         /// with MeshRobustRepair: the shells inside the solid of the input that run the same way as it (MeshRobustRepair.UnclearShellsFilled), eg the wall of a hollow space with the wrong
         /// orientation. The input does not say which it is; they are taken for solid (nonzero rule), so a cut does not open them. For an input that needs no repair see
-        /// SolidBooleanReport.InputsWithWindingOutsideZeroOne. Not a fault by itself
+        /// SolidBooleanReport.InputsWithWindingOutsideZeroOne. Not a fault by itself; where the input as given also has a negative winding
+        /// number, it sets Report.RepairVolumeNotConfirmed
         /// </summary>
         public int UnclearShellsFilled;
         /// <summary> with MeshRobustRepair: the repair had filled a hollow space and its wall was put back (MeshRobustRepair.HollowSpacesPutBack) </summary>
@@ -391,7 +392,7 @@ namespace gs
         /// <summary>
         /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError) or lost a part of them (RepairLostParts),
         /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
-        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
+        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or RepairOnRefusal did so for an input with a negative winding number (SolidBooleanInputRepair.UnclearShellsFilled) or thickened a surface that encloses one (ThickenOpenSheet), or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
         /// </summary>
         public bool RepairVolumeNotConfirmed;
         /// <summary>
@@ -716,8 +717,9 @@ namespace gs
             /// Thicken open inputs into closed mitered solids of thickness 2 * halfThickness using <see cref="MeshMiteredOffset"/>
             /// (<see cref="MeshMiteredOffset.OffsetModes.DoubleSided"/>, Cao et al. SIGGRAPH 2026) instead of hole-filling or alpha wrapping.
             /// Designed for intentionally open CAD / sheet-metal shells in Union, Intersection, or Difference where planar faces and
-            /// sharp creases should stay crisp with low triangle count. Closed inputs and inputs with explicit role
-            /// <see cref="ExactMeshBoolean.InputRole.Sheet"/> are left untouched.
+            /// sharp creases should stay crisp with low triangle count. Closed inputs, closed parts of an open input and inputs with explicit role
+            /// <see cref="ExactMeshBoolean.InputRole.Sheet"/> are left untouched; one that is closed once its flipped triangles agree counts as closed (Orientation decides about it).
+            /// Where the thickened surface encloses a hollow space, the input may be meant as a solid: RepairVolumeNotConfirmed.
             /// Note: <see cref="MinThickness"/> evaluates unthickened inputs before repair (open sheets have thickness 0), and
             /// <see cref="VerificationModes.NoInventedSurface"/> compares against the original unthickened inputs (so offset faces count as invented surface).
             /// </summary>
@@ -1277,6 +1279,7 @@ namespace gs
         {
             Result = null;
             ResultProvenance = null;
+            Sources = null;
             Status = status;
             Error = error;
             Report.TotalMilliseconds = total.ElapsedMilliseconds;
@@ -1436,9 +1439,15 @@ namespace gs
         public bool Compute()
         {
             var total = Stopwatch.StartNew();
+            // (kept apart: a retry may run the boolean on copies that stand in for Inputs)
+            callerInputs = TrackSources && Inputs != null ? new List<DMesh3>(Inputs) : null;
+            Sources = null;
             bool done = computeRoute(total);
             if (done && Verification != VerificationModes.None)
                 done = verify(total);
+            callerInputs = null;
+            if (Result == null)
+                Sources = null;
             Report.ResultKind = KindOf(Status, Result, Report, ThinInputs, Operation);
             populateRemediations();
             return done;
@@ -1470,6 +1479,7 @@ namespace gs
             var total = Stopwatch.StartNew();
             Result = null;
             ResultProvenance = null;
+            Sources = null;
             Error = null;
             BooleanStatus = ExactMeshBoolean.BooleanStatus.NotComputed;
             SheetReason = ExactMeshBoolean.SheetRefusal.None;
