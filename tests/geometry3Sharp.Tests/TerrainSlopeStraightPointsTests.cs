@@ -301,14 +301,16 @@ namespace geometry3Sharp.Tests
 
         // at a corner the plane on the design side of one side is part of the slope beside a steeper neighbour: it is not lowered there
         [Theory]
-        [InlineData(300, false, new[] { 3, 12, 15, 21 })]
-        [InlineData(300, true, new[] { 27, 33, 36, 45 })]
-        [InlineData(5712000, false, new[] { 24, 27, 30, 45 })]
-        public void OnePoint_SidesOfDifferentSlopes(double origin, bool local, int[] degrees)
+        [InlineData(300, false, new[] { 1 / 1.5, 2, 1 }, 2, 0.9482, new[] { 3, 12, 15, 21 })]
+        [InlineData(300, true, new[] { 1 / 1.5, 2, 1 }, 2, 0.9482, new[] { 27, 33, 36, 45 })]
+        [InlineData(5712000, false, new[] { 1 / 1.5, 2, 1 }, 2, 0.9482, new[] { 24, 27, 30, 45 })]
+        [InlineData(300, false, new[] { 1.0, 2, 1 }, 2, 0.9482, new[] { 0, 3, 6, 12 })]            // (only the side before is another)
+        [InlineData(300, true, new[] { 1.0, 1, 2 }, 1, 0.05, new[] { 21, 111, 129, 291 })]         // (only the side after)
+        public void OnePoint_SidesOfDifferentSlopes(double origin, bool local, double[] rises, int side, double share, int[] degrees)
         {
             foreach (int k in degrees) {
                 Func<bool, TerrainSlopeDesign> make = withPoint => Sides(Turned(k + 0.65, origin), local, withPoint, 1,
-                    (SlopeToe.Sides.Outside, new[] { new Vector3d(1.48, 0.08, 0.0007637), new Vector3d(0.14, 1.34, -0.1041), new Vector3d(-2.22, -2.25, -0.05) }, new[] { 1 / 1.5, 2, 1 }, new[] { (2, 0.9482) }));
+                    (SlopeToe.Sides.Outside, new[] { new Vector3d(1.48, 0.08, 0.0007637), new Vector3d(0.14, 1.34, -0.1041), new Vector3d(-2.22, -2.25, -0.05) }, rises, new[] { (side, share) }));
                 string what = $"{k}.65 degrees at {origin}, local {local}";
                 double expected = Built(make(false), what);
                 var d = make(true);
@@ -316,6 +318,69 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(1, d.StraightPointCount);
                 Assert.Equal(1, d.Attempts);
             }
+        }
+
+        // the first and the last side of an open toe have no neighbour at the open end, also where the slopes at the two ends differ
+        [Theory]
+        [InlineData(300, false, true, new[] { 12, 18, 24 })]
+        [InlineData(5712000, true, true, new[] { 6, 12, 18 })]
+        [InlineData(300, false, false, new[] { 12, 18, 24 })]
+        [InlineData(5712000, true, false, new[] { 6, 12, 18 })]
+        public void OnePoint_EndsOfDifferentSlopes(double origin, bool local, bool atFirst, int[] degrees)
+        {
+            foreach (int k in degrees) {
+                Func<bool, TerrainSlopeDesign> make = withPoint => Sides(Turned(k + 0.65, origin), local, withPoint, 1,
+                    atFirst ? (SlopeToe.Sides.Left, new[] { new Vector3d(0, 0, 0), new Vector3d(4, 0, 0), new Vector3d(5, -1, 0), new Vector3d(5.5, -2.5, 0) }, new[] { 1.0, 1, 2 }, new[] { (0, 0.5) })
+                            : (SlopeToe.Sides.Left, new[] { new Vector3d(-1.5, -2.5, 0), new Vector3d(-1, -1, 0), new Vector3d(0, 0, 0), new Vector3d(4, 0, 0) }, new[] { 2.0, 1, 1 }, new[] { (2, 0.5) }),
+                    (SlopeToe.Sides.Right, new[] { new Vector3d(0.5, 1.2, 0), new Vector3d(3.5, 1.2, 0) }, new[] { 1.0 }, None));
+                string what = $"{k}.65 degrees at {origin}, first side {atFirst}";
+                double expected = Built(make(false), what);
+                var d = make(true);
+                Assert.Equal(expected, Built(d, what + ", with the point"), 1e-4 * expected);
+                Assert.Equal(1, d.Attempts);
+            }
+        }
+
+        // an exception of the first run is a refusal, so the second run follows; an exception of both leaves the first one's message
+        [Fact]
+        public void TheFirstRunThrows_TheSecondBuilds()
+        {
+            double expected = Built(FacingToes(Turned(39.65, 300), true, true), "nothing thrown");
+            var d = FacingToes(Turned(39.65, 300), true, true);
+            int builds = 0;
+            d.AfterSimplify = map => { if (++builds == 1) throw new InvalidOperationException("thrown by the test"); };
+            Assert.Equal(expected, Built(d, "thrown once"), 1e-4 * expected);
+            Assert.True(builds > 1);
+
+            builds = 0;
+            d.AfterSimplify = map => { throw new InvalidOperationException("thrown by the test, build " + ++builds); };
+            Assert.False(d.Compute());
+            Assert.Equal(2, builds);
+            Assert.Equal(TerrainSlopeDesign.Statuses.Failed, d.Status);
+            Assert.Contains("build 1", d.Message);
+        }
+
+        // the first run ends without a composite but with its surface; the second one's refusal leaves that surface
+        [Fact]
+        public void BothRunsRefused_TheResultsOfTheFirstStay()
+        {
+            var d = FacingToes(Turned(39.65, 300), true, true);
+            int builds = 0, of_first = 0;
+            d.AfterSimplify = map => { if (++builds > of_first && of_first > 0) throw new InvalidOperationException("thrown by the test"); };
+            SlopeComposite.ThrowOnBuildForTests = () => true;
+            try { Assert.False(d.Compute()); } finally { SlopeComposite.ThrowOnBuildForTests = null; }
+            of_first = builds / 2;
+            DMesh3 surface = d.SlopeSurface;
+            double volume = d.Volume;
+            Assert.Equal(TerrainSlopeDesign.Statuses.CompositeFailed, d.Status);
+            builds = 0;
+            SlopeComposite.ThrowOnBuildForTests = () => true;
+            try { Assert.False(d.Compute()); } finally { SlopeComposite.ThrowOnBuildForTests = null; }
+            Assert.Equal(of_first + 1, builds);
+            Assert.Equal(TerrainSlopeDesign.Statuses.CompositeFailed, d.Status);
+            Assert.True(volume > 3.6 && surface != null);
+            Assert.Equal(volume, d.Volume);
+            Assert.Equal("", Invariance.Difference(surface, d.SlopeSurface));
         }
 
         // two closed toes face each other. With one slope all round the plane on the design side is lowered, and one attempt does; beside a side

@@ -1369,7 +1369,6 @@ namespace gs
         // strips where they were not, and not lowered where they were. A refusal keeps the first run's results and diagnostics)
         Statuses attempts(List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
         {
-            otherStripDrop = false;
             if (pieces.Any(pc => pc.RunDrop > 0) == false) return attempts_of_strips(pieces, toePts, H, fill);
             Statuses st;
             try {
