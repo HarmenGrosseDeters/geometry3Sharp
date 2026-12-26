@@ -61,6 +61,27 @@ namespace geometry3Sharp.Tests
             foreach (DMesh3 input in new[] { crossing, nested }) AssertDistance(0, Measured(Cube, input), input);
         }
 
+        // an open box with a box inside it: the exact solid is not known, the inner box still is not its surface
+        [Fact]
+        public void FacesInsideAnOpenInput_DoNotCount()
+        {
+            DMesh3 open = Box(0, 0, 0, 10, 10, 10); int lid = open.TriangleIndices().First(t => open.GetTriCentroid(t).z > 9.9); open.RemoveTriangle(lid);
+            DMesh3 input = Together(open, Box(4, 4, 1, 6, 6, 3)); AssertDistance(0, Measured(Cube, input), input);
+            // (one that sticks out does)
+            input = Together(open, Box(4, 4, -2, 6, 6, 3)); AssertDistance(2, Measured(Cube, input), input);
+            // (a spike, its base 3 deep inside, its tip 2 outside: of each of its sides only a part counts)
+            var spike = new DMesh3(); foreach (var p in new[] { new Vector3d(4, 4, 3), new Vector3d(6, 4, 3), new Vector3d(5, 6, 3), new Vector3d(5, 5, -2) }) spike.AppendVertex(p);
+            spike.AppendTriangle(0, 1, 2); spike.AppendTriangle(0, 3, 1); spike.AppendTriangle(1, 3, 2); spike.AppendTriangle(2, 3, 0); Assert.True(spike.IsClosed() && BooleanOracle.Volume(spike) > 0);
+            input = Together(open, spike); AssertDistance(2, Measured(Cube, input), input);
+        }
+
+        // two halves with a slit between them, held together by a bar: the walls of the slit are 5 deep
+        [Theory, InlineData(0.0005, 0), InlineData(0.05, 3)]
+        public void SlitsWithoutWidth_DoNotCount(double slit, double expected)
+        {
+            DMesh3 input = Together(Box(0, 0, 0, 5 - slit / 2, 10, 10), Box(5 + slit / 2, 0, 0, 10, 10, 10), Box(3, 3, 3, 7, 7, 7)); AssertDistance(expected, Measured(Cube, input), input);
+        }
+
         [Fact]
         public void AFilledHollow_CountsUnlessItIsMeantToBeFilled()
         {
