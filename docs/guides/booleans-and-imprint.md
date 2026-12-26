@@ -635,10 +635,10 @@ It flags self-overlapping or inside-out inputs, **not wrong results**: the resul
 
 **Hollow spaces filled by copies (`Report.InputsWithFilledHollows`, #1786).** Where a solid is stored more often than the walls of a hollow space in it, eg a box twice and its hollow once, the winding number in the hollow is 2 - 1 = 1 and the result has it filled. A full box and a hollow one in one file are the same triangles, so the file does not say which is meant.
 
-- **What the pipeline does:** the result stays as it is; `InputsWithFilledHollows` names the input and `RepairVolumeNotConfirmed` is set, with or without a repair, where the operation depends on that space.
+- **What the pipeline does:** the result stays as it is; `InputsWithFilledHollows` names the input and `RepairVolumeNotConfirmed` is set, with or without a repair, where the operation gives another volume with every triangle of these inputs stored once.
 - **What to do:** store each solid once if the hollow is meant.
 - **Limit:** only exact copies are seen (the same corners in the same orientation). A copy that is moved by a rounding, or has other triangles, still fills the hollow without this mark; `InputsWithWindingOutsideZeroOne` lists it.
-- **Cost:** nothing for an input whose winding numbers are 0 and 1, unless another input was repaired.
+- **Cost:** about 2 % for an input without repeated triangles. One that has such a space takes about three times as long, since the operation runs again to compare. If that comparison is refused, the input is named as well.
 
 ### Key Options
 
