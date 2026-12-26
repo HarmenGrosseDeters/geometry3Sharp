@@ -870,9 +870,26 @@ namespace gs
             if (ExactPredicates.Orient2d(b0, b1, a0) == 0) { at = a0; ta = 0; tb = clamp01((a0 - b0).Dot(db) / db.LengthSquared); return; }
             if (ExactPredicates.Orient2d(b0, b1, a1) == 0) { at = a1; ta = 1; tb = clamp01((a1 - b0).Dot(db) / db.LengthSquared); return; }
             double den = da.x * db.y - da.y * db.x;
+            // (#4110: two edges on one line up to rounding, eg a toe along a terrain edge in a turned frame, cross anywhere: rounded,
+            // ta and tb were two places metres apart, each with the height of its own edge. Then their exact values, rounded once)
+            if (!(Math.Abs(den) > NearParallel * (Math.Abs(da.x * db.y) + Math.Abs(da.y * db.x)))) {
+                exact_crossing(a0, a1, b0, b1, out ta, out tb);
+                return;
+            }
             ta = (d0.x * db.y - d0.y * db.x) / den;
             tb = (d0.x * da.y - d0.y * da.x) / den;
             ta = clamp01(ta); tb = clamp01(tb);
+        }
+
+        const double NearParallel = 1.0 / (1 << 20);
+
+        static void exact_crossing(Vector2d a0, Vector2d a1, Vector2d b0, Vector2d b1, out double ta, out double tb)
+        {
+            ExactDyadic ax = ExactDyadic.Of(a0.x), ay = ExactDyadic.Of(a0.y), bx = ExactDyadic.Of(b0.x), by = ExactDyadic.Of(b0.y);
+            ExactDyadic dax = ExactDyadic.Of(a1.x) - ax, day = ExactDyadic.Of(a1.y) - ay, dbx = ExactDyadic.Of(b1.x) - bx, dby = ExactDyadic.Of(b1.y) - by;
+            ExactDyadic dx = bx - ax, dy = by - ay, den = dax * dby - day * dbx;
+            ta = clamp01(ExactDyadic.Quotient(dx * dby - dy * dbx, den));
+            tb = clamp01(ExactDyadic.Quotient(dx * day - dy * dax, den));
         }
 
         static double clamp01(double t) { return (t >= 0) ? (t <= 1 ? t : 1) : 0; }

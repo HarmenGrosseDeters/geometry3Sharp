@@ -42,7 +42,9 @@ namespace g3
         /// the strip's length), this keeps every reached vertex; on curved ones only those the straight distance reaches. Next to slivers a window's value can lie below the straight distance, within its error
         /// bound xi (measured: 0.4 % on a MarchingCubes torus, #1850); with up to 64 sources such a value is raised to the straight distance to the nearest one (#3320). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
     /// <para><b>Paths.</b> <see cref="TracePath(int)"/> returns the shortest path from the nearest source to a vertex (or, with a barycentric point, to a point in a triangle) as a polyline on the
-    /// surface, by backtracing through the unfolded origin images (GEODESICS_PROOFS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).</para>
+    /// surface, by backtracing through the unfolded origin images (GEODESICS_PROOFS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).
+    /// Two cases are longer: next to triangles narrower than about 1e-5 of the extent a path can be up to 1e-6 of the extent longer than the distance (rare; a larger difference is TraceFailed), and a path to a point of a triangle within
+    /// about 1e-8 of the extent of a vertex can run through that vertex and be up to about 2e-9 of the extent longer. <see cref="PolyhedralGeodesicPath.Length"/> is always the length of the points.</para>
     /// <para>Memory: a window is an 80-byte struct; a run holds at most about 136 bytes x (MaxWindows + 2 x the largest vertex
     /// valence) plus about 105 bytes per vertex (see the design note; 16 of them the overshoot bound of #2228 and the fans of #3492; 32 of them are the record of how a vertex's distance arose, for <see cref="TracePath(int)"/>)
     /// plus transient storage for precomputed side frames (80 bytes per edge) and the edge-side window index
@@ -72,7 +74,7 @@ namespace g3
         public double MaxErrorBound { get; private set; } = double.NaN;
         /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, every vertex unless Status is Ok, PartiallyReached or WindowLimit, and at WindowLimit every vertex where the keep test of GEODESICS_PROOFS.md A.11 fails </summary>
         public double[] Distance { get; private set; }
-        /// <summary> per vertex id: the source that realises Distance (the lowest id at an exact tie), -1 where Distance is NaN </summary>
+        /// <summary> per vertex id: the source that realises Distance, -1 where Distance is NaN. Its own distance is at most Distance + <see cref="MaxErrorBound"/>; of sources that are equally near within twice that bound any can be named, not always the lowest id </summary>
         public int[] NearestSource { get; private set; }
         /// <summary> the windows created by the last Compute </summary>
         public long Windows { get; private set; }
@@ -139,6 +141,10 @@ namespace g3
         double[] cov;
         // upper[v]: the smallest d + xi of all candidates, an upper bound of the true distance (#3346)
         double[] upper;
+        // upperRoot[v]: the source of that candidate, whose own distance is at most upper[v]. near[v]: the source reported for v, whose own distance is at most dist[v] + xiV[v]. Both are handed on
+        // as the upperRoot of the origin, not as its root: a window can be used after its origin got a lower value with a larger xi from another source, which the window's own xi does not hold (#3930).
+        // root[v] only decides which of two equal values stays
+        int[] upperRoot, near;
         // sent[v]: the cov[v] that v's last emission carried (#3346)
         double[] sent;
         double[] vx, vy, vz;
@@ -245,8 +251,8 @@ namespace g3
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); elen[e] = Len(ev.a, ev.b); }
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); bool vanished = elen[e] == 0 && (vx[ev.a] != vx[ev.b] || vy[ev.a] != vy[ev.b] || vz[ev.a] != vz[ev.b]); if (vanished || (elen[e] > 0 && elen[e] < DisparityLimit)) return PolyhedralGeodesicStatus.DegenerateTriangles; }     // edge lengths more than 2^200 apart
             vrec = new VRec[n];
-            dist = new double[n]; xiV = new double[n]; cov = new double[n]; fan = new double[n]; upper = new double[n]; sent = new double[n]; StartReserve(n); xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
-            for (int v = 0; v < n; ++v) { dist[v] = emitted[v] = upper[v] = double.PositiveInfinity; root[v] = -1; vpos[v] = -1; }
+            dist = new double[n]; xiV = new double[n]; cov = new double[n]; fan = new double[n]; upper = new double[n]; upperRoot = new int[n]; near = new int[n]; sent = new double[n]; StartReserve(n); xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
+            for (int v = 0; v < n; ++v) { dist[v] = emitted[v] = upper[v] = double.PositiveInfinity; root[v] = near[v] = upperRoot[v] = -1; vpos[v] = -1; }
             var oracle = new ExactMeshGeodesicDistance(Mesh);
             flat = new bool[n];
             foreach (int v in Mesh.VertexIndices()) {
@@ -306,7 +312,7 @@ namespace g3
             wchunks = new Window[1][] { new Window[firstChunk] }; nchunks = new int[1][] { new int[firstChunk] }; pchunks = new int[1][] { new int[firstChunk] };
             wcount = 0; hn = 0;
 
-            foreach (int s in src) { kind[s] = 1; root[s] = s; dist[s] = 0; vrec[s].Kind = 1; Push(~s, 0); }
+            foreach (int s in src) { kind[s] = 1; root[s] = near[s] = upperRoot[s] = s; dist[s] = 0; vrec[s].Kind = 1; Push(~s, 0); }
             long pops = 0;
             while (hn > 0) {
                 if (Windows > maxWindows) { KeepFinalAtStop(n); return PolyhedralGeodesicStatus.WindowLimit; }
@@ -400,7 +406,7 @@ namespace g3
 
         // no path is shorter than the straight line to the nearest source: a window's value next to slivers can be, by its error (#3320). A
         // value more than 64 cEps below that line is raised to it (smaller shortfalls are rounding and keep their bits); where the line is beyond
-        // MaxDistance, so is the vertex. Up to ChordSourceLimit sources, as the chord rule. NearestSource stays the source the value came from
+        // MaxDistance, so is the vertex. Up to ChordSourceLimit sources, as the chord rule. NearestSource stays the source of the path that bounds the error (LimitByPaths)
         void Report(int v)
         {
             double d = dist[v];
@@ -409,7 +415,7 @@ namespace g3
                 if (L - d > 64 * cEps) d = L;
             }
             if (!(d <= maxDistU)) return;
-            Distance[v] = Up(d); NearestSource[v] = root[v];
+            Distance[v] = Up(d); NearestSource[v] = near[v];
         }
 
         // whether a candidate d with error xi can cover a vertex whose value is distV with error xiVv (A.11 point 7): by R the true distance is at most
@@ -585,16 +591,16 @@ namespace g3
 
         void SetDist(int v, double d, int rootSource, double xi, double cover, byte how = 0, int e = -1, int side = -1, int origin = -1, double ox = 0, double oy = 0)
         {
-            double offered = d; if (PlantedError != null) d += PlantedError[v] * extent;
+            int source = origin >= 0 ? upperRoot[origin] : rootSource; double offered = d; if (PlantedError != null) d += PlantedError[v] * extent;
             // (by R d + xi is an upper bound of the true distance, whichever candidate stays: the smallest one bounds the error at the end, A.16)
-            upper[v] = Math.Min(upper[v], d + xi);
+            if (d + xi < upper[v]) { upper[v] = d + xi; if (upperRoot[v] != v) upperRoot[v] = source; }      // (a source keeps itself)
             // (A.11: X must bound the xi of whichever candidate covers v, accepted or not; a candidate can cover only if d - xi <= d(v) <= dist + xiV, by R;
             // the factor keeps a covering candidate within the rounding of the two sums)
             if (cover > xiSeen && MayCover(d, cover, dist[v], xiV[v])) xiSeen = cover;
             if (d < dist[v] || (d == dist[v] && rootSource >= 0 && rootSource < root[v])) {
                 bool lower = d < dist[v];
                 cov[v] = CoverAfterAccept(cov[v], dist[v], d, cover);
-                dist[v] = d; root[v] = rootSource; xiV[v] = xi;
+                dist[v] = d; root[v] = rootSource; near[v] = source; xiV[v] = xi;
                 ref VRec vr = ref vrec[v]; vr.Kind = how; vr.E = e; vr.Side = side; vr.Org = origin; vr.X = ox; vr.Y = oy;
                 if (lower && kind[v] == 1 && d <= maxDistU) Push(~v, d);
             }

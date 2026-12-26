@@ -8,12 +8,8 @@ namespace geometry3Sharp.Tests
 {
     // (#3894) The limit on the repair of missing surface counts the distances of the certificate and the patches of the check, too: at a tight tolerance they take
     // nearly all of the time (2 minutes on a plain box)
-    public class MeshOffsetRepairWorkTests : IDisposable
+    public class MeshOffsetRepairWorkTests
     {
-        // (with the bound of a piece as a whole the certificate needs so little that these cases end complete before the limit)
-        readonly CentreBoundsOnly old = new CentreBoundsOnly();
-        public void Dispose() { old.Dispose(); }
-
         const double Distance = 2, Cell = 0.5;
 
         static DMesh3 Box(double size = 1)
@@ -21,10 +17,11 @@ namespace geometry3Sharp.Tests
             return new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, 0.5 * size * Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh();
         }
 
-        static MeshOffset Run(DMesh3 m, double cells, long limit, bool parallel = true, double scale = 1)
+        static MeshOffset Run(DMesh3 m, double cells, long limit, bool parallel = true, double scale = 1, long work = -1)
         {
             var o = new MeshOffset(m, scale * Distance) { BandTolerance = scale * cells * Cell, MaxMissingRefineCells = limit, UseParallel = parallel };
             if (limit > 0 && limit < 100000) o.MissingWorkForTests = 128 * limit;      // (a quarter of what the limit gives, so that small boxes get there)
+            if (work >= 0) o.MissingWorkForTests = work;
             Assert.True(o.Compute(), o.ResultStatus.ToString());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
             return o;
@@ -45,7 +42,7 @@ namespace geometry3Sharp.Tests
             var plain = new MeshOffset(m, Distance) { BandTolerance = Cells * Cell, RefineMissingSurface = false };
             Assert.True(plain.Compute());
             Assert.False(plain.SurfaceComplete);
-            MeshOffset o = Run(m, Cells, Limit), all = Run(m, Cells, 300000);
+            MeshOffset o = Run(m, Cells, Limit, work: 20000), all = Run(m, Cells, 300000);
             Assert.Equal(("", 2, true), (all.RefineRejectReason, all.MissingRefineFactor, all.SurfaceComplete));
             Assert.InRange(all.MissingRefineCells, 1, Limit);       // (counting cells alone it would fit)
             Assert.Equal(("work limit", 1, false, false), (o.RefineRejectReason, o.MissingRefineFactor, o.SurfaceComplete, o.BandCertified));
@@ -67,7 +64,7 @@ namespace geometry3Sharp.Tests
         public void AfterTheCheckUsedItUp_NoRoundStarts()
         {
             DMesh3 m = Box();
-            MeshOffset check = Run(m, 0.04, 16000), certificate = Run(m, 0.04, 40000);
+            MeshOffset check = Run(m, 0.04, 40000, work: 768000), certificate = Run(m, 0.04, 40000, work: 2850000);
             foreach (MeshOffset o in new[] { check, certificate })
                 Assert.Equal(("work limit", 2, false, false), (o.RefineRejectReason, o.MissingRefineFactor, o.SurfaceComplete, o.BandCertified));
             Assert.True(check.MissingWorkLeft < 0);
@@ -88,32 +85,32 @@ namespace geometry3Sharp.Tests
 
         // on one thread and several, at a second run (and scaled by powers of two, below) all is the same, also what is left of the work
         [Theory]
-        [InlineData(0.05, 4000)]
-        [InlineData(0.04, 16000)]
-        public void TheLimit_StopsAtTheSamePlace_InEveryRun(double cells, long limit)
+        [InlineData(0.05, 4000, 20000)]      // (in the first certificate)
+        [InlineData(0.04, 16000, -1)]         // (in the check)
+        public void TheLimit_StopsAtTheSamePlace_InEveryRun(double cells, long limit, long work)
         {
             DMesh3 m = Box();
-            MeshOffset o = Run(m, cells, limit);
+            MeshOffset o = Run(m, cells, limit, work: work);
             var state = State(o);
             Assert.Equal("work limit", o.RefineRejectReason);
             DMesh3 first = o.Result;
             Assert.True(o.Compute());
             Assert.Equal(state, State(o));
             Assert.Equal("", Invariance.Difference(first, o.Result));
-            MeshOffset serial = Run(m, cells, limit, parallel: false);
+            MeshOffset serial = Run(m, cells, limit, parallel: false, work: work);
             Assert.Equal(state, State(serial));
             Assert.Equal("", Invariance.Difference(first, serial.Result));
         }
 
         [Theory]
-        [InlineData(0.05, 4000)]
-        [InlineData(0.04, 16000)]
-        public void TheLimit_StopsAtTheSamePlace_ScaledByPowersOfTwo(double cells, long limit)
+        [InlineData(0.05, 4000, 20000)]      // (in the first certificate)
+        [InlineData(0.04, 16000, -1)]         // (in the check)
+        public void TheLimit_StopsAtTheSamePlace_ScaledByPowersOfTwo(double cells, long limit, long work)
         {
             DMesh3 m = Box();
-            MeshOffset o = Run(m, cells, limit);
+            MeshOffset o = Run(m, cells, limit, work: work);
             foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large }) {
-                MeshOffset t = Run(Invariance.Transformed(m, s), cells, limit, scale: s.Scale);
+                MeshOffset t = Run(Invariance.Transformed(m, s), cells, limit, scale: s.Scale, work: work);
                 Assert.Equal(State(o), State(t, s.Scale));
                 Assert.Equal("", Invariance.Difference(o.Result, Invariance.MappedBack(t.Result, s)));
             }
@@ -125,19 +122,20 @@ namespace geometry3Sharp.Tests
         public void TheLimit_HoldsInEveryFrame(string frame)
         {
             Similarity s = Similarity.ByName(frame);
-            MeshOffset o = Run(Invariance.Transformed(Box(), s), 0.05, 4000, scale: s.Scale);
+            MeshOffset o = Run(Invariance.Transformed(Box(), s), 0.05, 4000, scale: s.Scale, work: 20000);
             Assert.InRange(o.MissingRefineCells, 0, 4000);
-            Assert.True(o.SurfaceComplete ? o.RefineRejectReason == "" : o.RefineRejectReason == "work limit", $"{o.SurfaceComplete} {o.RefineRejectReason}");
+            Assert.Equal(("work limit", false, 0L), (o.RefineRejectReason, o.SurfaceComplete, o.MissingWorkLeft));
         }
 
         // The certificate with exactly the distances it asks, and with one less, is the same on any number of threads: where all triangles pass, where 81 fail and pass
         // with more levels (0.11), where many fail and some of them are tightened, and where all do
+        // (centreOnly: without the bound of a piece as a whole, which leaves fewer of them)
         [Theory]
-        [InlineData(0.5, 0, 0)] [InlineData(0.11, 0, 0)] [InlineData(0.105, 100, 300)] [InlineData(0.08, 700, 900)] [InlineData(0.05, 1036, 1036)]
-        [InlineData(0.08, 1, 100, true)] [InlineData(0.05, 600, 700, true)]
-        public void TheCertificate_StopsAtTheSameCount_OnOneThreadAndSeveral(double cells, int least, int most, bool wholePieces = false)
+        [InlineData(0.5, 0, 0, true)] [InlineData(0.11, 0, 0, true)] [InlineData(0.105, 100, 300, true)] [InlineData(0.08, 700, 900, true)] [InlineData(0.05, 1036, 1036, true)]
+        [InlineData(0.105, 0, 0, false)] [InlineData(0.08, 1, 100, false)] [InlineData(0.05, 600, 700, false)]
+        public void TheCertificate_StopsAtTheSameCount_OnOneThreadAndSeveral(double cells, int least, int most, bool centreOnly)
         {
-            MeshOffset.CentreBoundsOnlyForTests = !wholePieces;
+            using var old = centreOnly ? new CentreBoundsOnly() : null;
             DMesh3 m = Box();
             var plain = new MeshOffset(m, Distance) { CheckMissingSurface = false };
             Assert.True(plain.Compute());
@@ -151,9 +149,10 @@ namespace geometry3Sharp.Tests
             const long Much = 1L << 40;
             double free = MeshOffset.band_deviation(m, tree, plain.Result, Distance, cells * Cell, 4, false, out int bad, null, 2);
             Assert.InRange(bad, least, most);
-            MeshOffset.BandEvaluationsForTests = 0;
+            MeshOffset.BandEvaluationsForTests = MeshOffset.PieceBoundsForTests = 0;
             long asked = Much - run(Much, false).Item3;
-            Assert.Equal(MeshOffset.BandEvaluationsForTests, asked);       // (all of them, also those of the extra levels and of the tightening)
+            Assert.Equal(centreOnly || cells == 0.5, MeshOffset.PieceBoundsForTests == 0);
+            Assert.Equal(MeshOffset.BandEvaluationsForTests + 4 * MeshOffset.PieceBoundsForTests, asked);       // (all of them, also those of the extra levels and of the tightening)
             foreach (bool parallel in new[] { false, true }) {
                 Assert.Equal((free, bad, Much - asked, false), run(Much, parallel));
                 Assert.Equal((free, bad, 0L, false), run(asked, parallel));
@@ -201,9 +200,9 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Lid(length, width, slopeX, slopeY, turn, block);
             const long Much = 1L << 40;
             Func<bool, (MeshOffset, long)> counted = (repair) => {
-                MeshOffset.BandEvaluationsForTests = MeshOffset.CoverPatchesForTests = 0;
+                MeshOffset.BandEvaluationsForTests = MeshOffset.PieceBoundsForTests = MeshOffset.CoverPatchesForTests = 0;
                 MeshOffset o = Inset(m, tolerance, local, repair, Much, false);
-                return (o, MeshOffset.BandEvaluationsForTests + 4 * MeshOffset.CoverPatchesForTests);
+                return (o, MeshOffset.BandEvaluationsForTests + 4 * MeshOffset.PieceBoundsForTests + 4 * MeshOffset.CoverPatchesForTests);
             };
             var (plain, before) = counted(false);
             var (all, both) = counted(true);
