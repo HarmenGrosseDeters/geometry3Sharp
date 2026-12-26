@@ -2357,7 +2357,11 @@ namespace gs
                 int kind = SlopeTerrainOverlay.KindOther;
                 if (map.BarriersAt.TryGetValue(mesh.GetVertex(ev.a).xy, out b0) && map.BarriersAt.TryGetValue(mesh.GetVertex(ev.b).xy, out b1))
                     foreach (int bar in b0)
-                        if (b1.Contains(bar)) { kind = bar < map.ToeBarrierCount ? SlopeTerrainOverlay.KindToe : SlopeTerrainOverlay.KindLateral; break; }
+                        // (a toe on another toe's end line, joined by a merge: the edge is on both, and the toe counts)
+                        if (b1.Contains(bar)) {
+                            kind = bar < map.ToeBarrierCount ? SlopeTerrainOverlay.KindToe : SlopeTerrainOverlay.KindLateral;
+                            if (kind == SlopeTerrainOverlay.KindToe) break;
+                        }
                 kinds[e] = kind;
             }
             var overlay = new SlopeTerrainOverlay(mesh, Terrain, fill, kinds, CancelF, UsedToeBand);

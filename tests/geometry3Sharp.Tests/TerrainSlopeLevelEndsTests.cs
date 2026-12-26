@@ -303,5 +303,37 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(expected, volume(false), 3e-4 * expected);
             }
         }
+
+        // a toe that lies on the end line of another one, beyond the reach of that one's slope: the end line and the toe are one line up to
+        // rounding only, and each slope is the one of its toe alone
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(-1.0)]
+        public void AToeOnTheEndLineOfAnother_KeepsItsSlope(double side)
+        {
+            for (int k = 0; k < 36; ++k)
+                foreach (double origin in new[] { 0, 5712000.0 }) {
+                    var place = Turned(10 * k + 3, origin);
+                    Func<bool, bool, double> volume = (a, b) => {
+                        var d = Design(a ? new[] { T(-4, 0, 0, 0, Up) } : new Toe[0], place);
+                        if (b) d.Toes.Add(SlopeToe.Constant(new[] { new Vector3d(0, 2, 0), new Vector3d(0, 4, 0) }.Select(place).ToList(), false,
+                                                            side > 0 ? SlopeToe.Sides.Right : SlopeToe.Sides.Left, SlopeSpec.Ratio(1)));
+                        return Built(d, $"{10 * k + 3} degrees at {origin}");
+                    };
+                    double expected = volume(true, false) + volume(false, true);
+                    Assert.Equal(expected, volume(true, true), 1e-3 * expected);
+                }
+        }
+
+        // four ends that miss one line by 2.4e-8, at UTM coordinates: a limit of 1e-9 of the size leaves strips between their end lines
+        [Fact]
+        public void FourEndsAlmostOnOneLineAtUtm()
+        {
+            const double off = 2.4e-8;
+            var toes = new[] { T(0, 3.87, -1.66, -0.15, Down), T(-1.02, -off, -0.82, -0.03, Up), T(-3.83, 0, -0.48, 0, Down), T(-2.82, -off, -1.74, -0.12, Up) };
+            double expected = Built(Design(toes, p => p), "axis-parallel");
+            for (int k = 0; k < 24; ++k)
+                Assert.Equal(expected, Built(Design(toes, Turned(15 * k + 7, 5712000)), $"{15 * k + 7} degrees"), 1e-3 * expected);
+        }
     }
 }

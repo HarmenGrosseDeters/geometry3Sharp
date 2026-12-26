@@ -1083,6 +1083,11 @@ documentation says so.
   a chain of segments, then the ray. Both limits are then the same edges. A corner of the chain is a bend by the rounding only, so
   `Simplify` sends no ray from it (`straightCorners`). Ends farther apart than that are left as given: a strip of 1e-7 to 1e-5 m
   at UTM coordinates without `LocalFrame` can still be refused (`SlopeViolation`), as before.
+  Two cases with three or more toes are refused that were built before, both only with ends 1e-8 to 1e-7 m off one line: ends joined in a row,
+  A with B and B with C, where A and C are farther apart than the limit; and three toes' sides at one step, where the
+  joint collapse moves a side without a neighbour there (a bowtie in the composite).
+- **A toe on another toe's end line.** A merge joins the vertices of both, so their edge is on the toe and on the limit: it
+  counts as the toe, where the slope region starts.
 - **Slopes that touch in one point.** The end line of one toe can pass the end of another that runs at an angle: the two
   parts of the domain then share only that point, at different heights. Like at a step each gets its own vertex there (`find_sectors`).
 
