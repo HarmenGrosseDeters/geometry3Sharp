@@ -384,7 +384,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ASmallFillThatSwellsFar_IsMadeAsBefore()
         {
-            DMesh3 m = Horn(1.4, false), old = new DMesh3(m);
+            DMesh3 m = Horn(1.7, false, 92), old = new DMesh3(m);
             SmoothedHoleFill f = Fill(m), g = Fill(old);
             f.TrialTriangles = 100;
             g.TrialTriangles = NoTrial;
