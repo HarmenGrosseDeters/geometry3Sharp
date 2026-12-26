@@ -456,9 +456,13 @@ namespace geometry3Sharp.Tests
         // joined cells that touch a cavity's tip: the seeds are moved, and moved seeds keep their cells as computed. Only
         // where that fails too are the moved cells joined
         [Theory]
-        [InlineData(9, -1, 2, 1, false)]
-        [InlineData(11, -2, 4, 5, true)]
-        public void SeedsOnACircle_ThroughTheTipOfACavity_AreMoved(int n, double x, double y, double z, bool joined)
+        [InlineData(9, -1, 2, 1, true, false)]
+        [InlineData(15, 3, 3, 4, true, true)]
+        // (the last step of the partition's rounding makes these clean with the seeds as given; they were moved before, #3982)
+        [InlineData(11, -2, 4, 5, false, true)]
+        // (a cut tried first at a crossing would leave that crossing)
+        [InlineData(11, -1, -3, 5, false, true)]
+        public void SeedsOnACircle_ThroughTheTipOfACavity_AreMovedWhereNeeded(int n, double x, double y, double z, bool moved, bool joined)
         {
             DMesh3 solid = Box(Vector3d.Zero, 0.5);
             var hole = new DMesh3();
@@ -473,8 +477,8 @@ namespace geometry3Sharp.Tests
             var seeds = Enumerable.Range(0, n).Select(i =>
                 .3 * (Math.Cos(2 * Math.PI * i / n) * u + Math.Sin(2 * Math.PI * i / n) * w)).ToList();
             var f = Run(solid, seeds, 0);
-            CheckPieces(solid, f, 1e-5, 1e-5);
-            Assert.True(f.SeedsMoved);
+            CheckPieces(solid, f, 1e-5, moved ? 1e-5 : 1e-9);
+            Assert.Equal(moved, f.SeedsMoved);
             Assert.Equal(joined, f.Joined);
             Assert.Equal(n, f.Pieces.Count);
         }

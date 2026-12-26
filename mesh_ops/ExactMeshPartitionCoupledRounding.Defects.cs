@@ -162,13 +162,21 @@ namespace g3
                 if (seenPt.Add(t.b)) usedPts.Add(t.b);
                 if (seenPt.Add(t.c)) usedPts.Add(t.c);
             }
-            ExactPoint3 origin = arr.Exact(originId);
+            var points = new Dictionary<int, ExactPoint3>(usedPts.Count);
+            foreach (int pid in usedPts) points[pid] = arr.Exact(pid);
+            return exact_shell_volume_sign(points, usedPts, originId, exactTris, forceExact);
+        }
+
+        // the sign of the volume in a closed shell, exact. points: the exact point of each of its vertices (usedPts), originId: the one to sum from
+        static int exact_shell_volume_sign(Dictionary<int, ExactPoint3> points, List<int> usedPts, int originId, List<Index3i> exactTris, bool forceExact)
+        {
+            ExactPoint3 origin = points[originId];
 
             long normExp = long.MinValue;
             var diffs = new Dictionary<int, (BigInteger dx, BigInteger dy, BigInteger dz, BigInteger den)>(usedPts.Count);
             for (int k = 0; k < usedPts.Count; ++k) {
                 int pid = usedPts[k];
-                ExactPoint3 ep = arr.Exact(pid);
+                ExactPoint3 ep = points[pid];
                 BigInteger dx = ep.X * origin.W - origin.X * ep.W;
                 BigInteger dy = ep.Y * origin.W - origin.Y * ep.W;
                 BigInteger dz = ep.Z * origin.W - origin.Z * ep.W;

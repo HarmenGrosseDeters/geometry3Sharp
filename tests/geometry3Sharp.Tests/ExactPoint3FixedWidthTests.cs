@@ -696,6 +696,60 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ExactPoints_ReadByEveryThread_AreRight()
+        {
+            // every thread reads every id in the same order, so that one thread reads a point while another stores it. (The test above
+            // hands the readers of one id to one thread mostly: a slot published before its data failed it in 3 of 1,000 runs, and
+            // fails about every second round here; #3893)
+            const int Threads = 4, Rounds = 100;
+            DMesh3 box = Box(new Vector3d(-1.2, -1.1, -0.9), new Vector3d(0.3, 0.6, 1.1));
+            DMesh3 sphere = Sphere(new Vector3d(-0.6, -0.5, 0.2), 0.7, 8);
+            var fresh = new ExactMeshArrangement[Rounds];
+            ExactPoint3[] want;
+            bool serial = gParallel.SerialOnThisThread;
+            int order = gParallel.SerialOrderOnThisThread;
+            gParallel.SerialOnThisThread = true;        // (the same point ids in every arrangement)
+            gParallel.SerialOrderOnThisThread = 0;
+            try {
+                var reference = new ExactMeshArrangement(new List<DMesh3>() { box, sphere }) { FixedWidthPoints = false };
+                reference.Compute();
+                want = Enumerable.Range(0, reference.PointCount).Select(id => reference.Exact(id)).ToArray();
+                for (int round = 0; round < Rounds; ++round) {
+                    fresh[round] = new ExactMeshArrangement(new List<DMesh3>() { box, sphere });
+                    fresh[round].Compute();
+                    Assert.Equal(want.Length, fresh[round].PointCount);
+                }
+            } finally {
+                gParallel.SerialOnThisThread = serial;
+                gParallel.SerialOrderOnThisThread = order;
+            }
+            var ids = Enumerable.Range(0, want.Length).OrderBy(id => id * 7919L % 104729).ToArray();
+            var wrong = new string[Threads];
+            using (var start = new System.Threading.Barrier(Threads)) {
+                var threads = Enumerable.Range(0, Threads).Select(t => new System.Threading.Thread(() => {
+                    for (int round = 0; round < Rounds; ++round) {
+                        start.SignalAndWait();
+                        foreach (int id in ids) {
+                            string got = null;
+                            try {
+                                ExactPoint3 x = fresh[round].Exact(id);
+                                if (!x.Equals(want[id]))
+                                    got = x.W.IsZero ? "no point (W = 0)" : x.ToString();
+                            } catch (Exception e) {
+                                got = e.GetType().Name;     // (a half-written point can throw; an exception must not end the test process)
+                            }
+                            if (got != null && wrong[t] == null)
+                                wrong[t] = $"round {round}, point {id}: expected {want[id]}, got {got}";
+                        }
+                    }
+                })).ToArray();
+                foreach (var t in threads) t.Start();
+                foreach (var t in threads) t.Join();
+            }
+            Assert.True(wrong.All(w => w == null), string.Join("; ", wrong.Where(w => w != null)));
+        }
+
+        [Fact]
         public unsafe void Div128By64_MatchesBigIntegerDivRem()
         {
             var r = new Random(1047);

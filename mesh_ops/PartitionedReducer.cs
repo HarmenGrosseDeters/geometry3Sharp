@@ -52,7 +52,8 @@ namespace gs
     ///  - An exception thrown while reducing on the partition path (in a part, or by Configure) surfaces as an
     ///    <see cref="AggregateException"/> for every <see cref="MaxThreads"/> (the serial fallback throws the original).
     ///  - Falls back to one serial Reducer run (same settings) when the mesh has fewer than
-    ///    <see cref="MinTriangles"/> triangles (the partition does not pay below about 20k; default 20000), and when the
+    ///    <see cref="MinTriangles"/> triangles (the partition does not pay below about 20k; default 20000), when
+    ///    <see cref="Configure"/> sets <see cref="Reducer.PairCoincidentVertices"/> (it cannot hold the borders of the parts), and when the
     ///    slabs cannot be kept apart (the gap is lost in the rounding of the coordinates). <see cref="UsedPartition"/> tells.
     ///  - The instance keeps no state between calls except the outputs; it is not thread-safe.
     /// Sources: Garland and Heckbert 1997 (quadrics); the partition with frozen borders is the approach of out-of-core
@@ -136,7 +137,8 @@ namespace gs
             // (a copy without the vertices no triangle uses: they would steer the axis and the cuts of the slabs)
             DMesh3 work = new DMesh3(mesh, true, MeshComponents.None);
             RemoveIsolatedVertices(work);
-            if (work.TriangleCount >= MinTriangles) {
+            // (PairCoincidentVertices refuses edge constraints, which hold the borders of the parts: one serial run)
+            if (work.TriangleCount >= MinTriangles && !probe.PairCoincidentVertices) {
                 var pr = new PartitionedReduction() { Slabs = Slabs, MaxThreads = MaxThreads, Configure = configure, GapEdgeLengths = GapEdgeLengths,
                     MinComponentVolumeRelative = probe.MinComponentVolumeRelative };
                 if (CancelF != null) pr.CancelF = CancelF;

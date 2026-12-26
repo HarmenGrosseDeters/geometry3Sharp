@@ -240,6 +240,59 @@ namespace geometry3Sharp.Tests
             Assert.Equal(kinds[0], kinds[2]);
         }
 
+        // the tracker around both repairs: what a repair keeps is named, what it adds or rebuilds is not claimed
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Repairs_KeptTrianglesAreNamedAndOnlyTrueClaims(bool robust)
+        {
+            // a closed sphere, and one with a hole
+            foreach (DMesh3 input in new[] { Sphere(new Vector3d(0.1, 0.2, 0.3), 1), Holed() }) {
+                var tracker = new SourceTracker(input);
+                DMesh3 result;
+                if (robust) {
+                    var repair = new MeshRobustRepair(new DMesh3(input));
+                    Assert.True(repair.Apply(), repair.ResultReason);
+                    result = repair.Mesh;
+                } else {
+                    var repair = new MeshAutoRepair(new DMesh3(input));
+                    Assert.True(repair.Apply());
+                    result = repair.Mesh;
+                }
+                SourceMap map = tracker.Trace(result);
+                Judge(result, map, false, input);
+                int on = Count(result, map, SourceKind.On), unknown = Count(result, map, SourceKind.Unknown);
+                Assert.Equal(result.TriangleCount, on + unknown);
+                if (input.IsClosed())
+                    Assert.Equal(result.TriangleCount, on);
+                else
+                    Assert.True(unknown > 0);
+                // (the robust repair may rebuild an open mesh, then little is named; the other keeps it and fills the hole)
+                if (!robust)
+                    Assert.True(on == input.TriangleCount);
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ReducerAndRemesher_MovedTrianglesAreUnknown(bool remesh)
+        {
+            DMesh3 input = Sphere(new Vector3d(0.1, 0.2, 0.3), 1), result = new DMesh3(input);
+            var tracker = new SourceTracker(input);
+            if (remesh) {
+                var remesher = new Remesher(result);
+                remesher.SetTargetEdgeLength(0.2);
+                remesher.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+                for (int pass = 0; pass < 5; ++pass)
+                    remesher.BasicRemeshPass();
+            } else
+                new Reducer(result).ReduceToTriangleCount(input.TriangleCount / 2);
+            SourceMap map = tracker.Trace(result);
+            Judge(result, map, false, input);
+            Assert.True(Count(result, map, SourceKind.Unknown) > result.TriangleCount / 2);
+        }
+
         [Fact]
         public void MeshPlaneCut_SplitPartsNameTheirTriangle_AndTheCapIsNew()
         {
