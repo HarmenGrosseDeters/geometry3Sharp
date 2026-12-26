@@ -559,14 +559,16 @@ namespace geometry3Sharp.Tests
                 Vector3d n = new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5).Normalized;
                 Vector3d side = n.Cross(Math.Abs(n.x) < 0.5 ? Vector3d.AxisX : Vector3d.AxisY).Normalized;
                 Vector3d turned(double rad) => (Math.Cos(rad) * n + Math.Sin(rad) * side).Normalized;
-                foreach (double deg in new[] { 0, 1e-6, 1e-3, 1.0, 90.0 }) {
+                foreach (double deg in new[] { 0, 1e-7, 1e-6, 1e-3, 0.0999, 0.1001, 1.0, 90.0 }) {
                     double rad = deg * MathUtil.Deg2Rad;
                     Assert.Equal(0, SplitsBetween(n, n, deg));
                     Assert.Equal(0, SplitsBetween(n, turned(0.99 * rad), deg));
-                    if (deg != 1e-6)        // (its cosine is 1 up to rounding)
-                        Assert.Equal(2, SplitsBetween(n, turned(1.01 * rad + 1e-7), deg));
+                    // (above the slack of 1e-9)
+                    Assert.Equal(2, SplitsBetween(n, turned(1.01 * rad + 1.1e-9), deg));
                 }
-                Assert.Equal(2, SplitsBetween(n, turned(1e-7), 0));
+                Assert.Equal(0, SplitsBetween(n, turned(0.9e-9), 0));
+                // (nearly opposite normals: the cosine decides)
+                Assert.Equal(2, SplitsBetween(n, turned(Math.PI), 179.999));
                 Assert.Equal(0, SplitsBetween(n, turned(3.1), 180));
             }
         }
@@ -602,6 +604,29 @@ namespace geometry3Sharp.Tests
             Assert.InRange(thin, 200, 900);
         }
 
+        [Theory]
+        [InlineData(0, 1e-10)]
+        [InlineData(0, 1e-12)]
+        [InlineData(5e6, 9.313225746154785e-10)]        // the spacing of the numbers there
+        [InlineData(5e6, 9.313225746154785e-09)]
+        public void LocalBarycentric_RoundedPointsBesideAThinTriangle_KeepTheirPlaceAlongIt(double at, double height)
+        {
+            // the point is off the triangle by up to twice its height: its weights are large and of both signs, and cutting off the negative ones moved it
+            // along the triangle by up to its length
+            Vector3d a = new Vector3d(at, at, 0), b = new Vector3d(at + 1, at, 0);
+            foreach (double top in new[] { 0.125, 0.5, 0.75 })
+                for (int i = -2; i <= 34; ++i)
+                    foreach (double off in new[] { -2, -1, 0, 1, 2 }) {
+                        Vector3d c = new Vector3d(at + top, at + height, 0), p = new Vector3d(at + i / 32.0, at + off * height, 0);
+                        double want = MathUtil.Clamp(i / 32.0, 0, 1);
+                        Vector3d w = MeshAttributeTransfer.LocalBarycentric(p, b, c, a), u = MeshAttributeTransfer.LocalBarycentric(p, c, a, b);
+                        foreach (Vector3d x in new[] { MeshAttributeTransfer.LocalBarycentric(p, a, b, c), new Vector3d(w.z, w.x, w.y), new Vector3d(u.y, u.z, u.x) }) {
+                            Assert.True(x.x >= 0 && x.y >= 0 && x.z >= 0 && Math.Abs(x.x + x.y + x.z - 1) < 1e-12);
+                            Assert.True(Math.Abs(x.y + top * x.z - want) < 1e-6, $"{i} {off} {top}: {x}");
+                        }
+                    }
+        }
+
         [Fact]
         public void LocalBarycentric_CornersOnALine_GiveThePointOnIt()
         {
@@ -609,10 +634,13 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < 2000; ++i) {
                 Vector3d along = new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
                 double t = 3 * random.NextDouble(), at = random.NextDouble() * Math.Max(1, t);
-                Vector3d a = Vector3d.Zero, b = along, c = t * along, p = at * along;
-                Vector3d w = MeshAttributeTransfer.LocalBarycentric(p, a, b, c);
-                Assert.True(w.x >= 0 && w.y >= 0 && w.z >= 0 && Math.Abs(w.x + w.y + w.z - 1) < 1e-12);
-                Assert.True((w.x * a + w.y * b + w.z * c).Distance(p) < 1e-11, $"{along} {t} {at}: {w}");
+                // (also with a corner off the line by some units of rounding)
+                foreach (double off in new[] { 0, 1e-15, 1e-14 }) {
+                    Vector3d a = Vector3d.Zero, b = along, c = t * along + off * new Vector3d(1, -1, 1), p = at * along;
+                    Vector3d w = MeshAttributeTransfer.LocalBarycentric(p, a, b, c);
+                    Assert.True(w.x >= 0 && w.y >= 0 && w.z >= 0 && Math.Abs(w.x + w.y + w.z - 1) < 1e-12);
+                    Assert.True((w.x * a + w.y * b + w.z * c).Distance(p) < 1e-11, $"{along} {t} {at} {off}: {w}");
+                }
             }
         }
     }
