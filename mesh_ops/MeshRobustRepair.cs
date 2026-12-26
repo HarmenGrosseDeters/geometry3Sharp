@@ -1218,6 +1218,7 @@ namespace gs
             } finally {
                 ResolvesAsked = resolves.Asked;
                 ResolvesKept = resolves.Hits;
+                RoundingsKept = resolves.RoundingHits;
                 AsGivenRepeats = resolves.RepeatedResults;
                 resolves = null;
                 replacedResult = null;
@@ -1350,6 +1351,8 @@ namespace gs
         /// <summary> (tests, benchmarks) exact resolves the last Apply() asked for, and how many of them it had already computed </summary>
         internal int ResolvesAsked { get; private set; }
         internal int ResolvesKept { get; private set; }
+        /// <summary> (tests) the roundings of a separated result that the last Apply() asked for and had run already </summary>
+        internal int RoundingsKept { get; private set; }
         /// <summary> (tests, benchmarks) refused results that accept_as_given() did not judge again, as it had judged the same mesh before </summary>
         internal int AsGivenRepeats { get; private set; }
         // would the full reading give another mesh anywhere in the running plain one? (one object for all the instances of an Apply(); null: not asked)
@@ -5023,7 +5026,11 @@ namespace gs
                             PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
                             CleanUntouchedVertexF = cleanUntouched
                         };
-                        rounding.Apply();
+                        if (resolves == null)
+                            rounding.Apply();
+                        else
+                            rounding = resolves.Round(rounding, cleanUntouched == null ? null : separated);
+                        res = rounding.Mesh;
                         if (rounding.UsedLocalNonExactScan)
                             ApplyCacheSeparatedLocalScans++;
                         SeparatedRounding = rounding;

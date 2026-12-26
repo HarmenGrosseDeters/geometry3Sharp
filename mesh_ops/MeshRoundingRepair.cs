@@ -2817,7 +2817,7 @@ namespace g3
         readonly HashSet<int> witnessSet = new HashSet<int>();
         readonly List<int> witnessNear = new List<int>();
         readonly HashSet<int> witnessNearSet = new HashSet<int>();
-        readonly HashSet<long> witnessTested = new HashSet<long>(g3.EdgeKeyComparer.Instance);
+        readonly KeySet witnessTested = new KeySet();
 
         static long witness_key(int i, int x) => ((long)i << 32) | (uint)x;
 
@@ -2911,13 +2911,14 @@ namespace g3
         // evaluation counts more than without them: a run that stops on the pair-test budget stops no earlier, any other makes the same edits
         // They are tested only in a series of refusals, after BlockersAfter evaluations in a row that were refused on the count: where the edits
         // are mostly accepted the tests would be for nothing
-        const int BlockersKept = 16, BlockersAfter = 2;
+        const int BlockersKept = 128, BlockersAfter = 2;
         int refusedInARow;
         // (CheckOnThisThread: the full count after a refusal by kept pairs, which must refuse too. It charges and keeps what the refusal alone
         // does, so that a checked run stops where the run stops: the intersections the refusal found, 0 outside, and the effort before it)
         int blockedEnough;
         long blockedPairTests, blockedAddedTests, blockedNeighbours, blockedScanUnits, blockedWitnessTests, blockedWitnessHits, blockedWitnessExits;
-        readonly List<Index2i> blockers = new List<Index2i>(BlockersKept);
+        readonly List<Index2i> blockers = new List<Index2i>(BlockersKept), blockersBefore = new List<Index2i>(BlockersKept);
+        readonly KeySet blockersNow = new KeySet();
         bool useBlockers = true;
         // (the intersecting pairs of an evaluation are kept for the partner lists or for the blockers)
         bool recording { get { return usePartners || useBlockers; } }
@@ -2930,17 +2931,39 @@ namespace g3
         {
             if (blockedEnough > 0)
                 return;
-            for (int k = Math.Max(0, recordPairs.Count - BlockersKept + 1); k < recordPairs.Count; ++k)
-                keep_blocker(recordPairs[k]);
-            keep_blocker(new Index2i(i, x));
+            // (mostly the pairs of the last proposal refuse this one too, in the same order: nothing moves)
+            int same = 0, most = Math.Min(blockers.Count, recordPairs.Count + 1);
+            while (same < most && blockers[same].Equals(same == 0 ? new Index2i(i, x) : recordPairs[recordPairs.Count - same]))
+                same++;
+            if (same == Math.Min(BlockersKept, recordPairs.Count + 1))
+                return;
+            blockersBefore.Clear();
+            blockersBefore.AddRange(blockers);
+            blockers.Clear();
+            blockersNow.Clear();
+            blockersNow.Add(witness_key(i, x));
+            blockers.Add(new Index2i(i, x));
+            for (int k = recordPairs.Count - 1; k >= 0 && blockers.Count < BlockersKept; --k)
+                if (blockersNow.Add(witness_key(recordPairs[k].a, recordPairs[k].b)))
+                    blockers.Add(recordPairs[k]);
+            for (int k = 0; k < blockersBefore.Count && blockers.Count < BlockersKept; ++k)
+                if (blockersNow.Contains(witness_key(blockersBefore[k].a, blockersBefore[k].b)) == false)
+                    blockers.Add(blockersBefore[k]);
         }
 
-        void keep_blocker(Index2i pair)
+        void keep_blocker(Index2i last)
         {
-            blockers.Remove(pair);
-            if (blockers.Count == BlockersKept)
-                blockers.RemoveAt(BlockersKept - 1);
-            blockers.Insert(0, pair);
+            Index2i pair = last;
+            // (in one pass: each pair one place back, up to the place where this one was)
+            for (int k = 0; k < blockers.Count; ++k) {
+                Index2i next = blockers[k];
+                blockers[k] = pair;
+                if (next.Equals(last))
+                    return;
+                pair = next;
+            }
+            if (blockers.Count < BlockersKept)
+                blockers.Add(pair);
         }
 
         // are enough of the kept pairs intersections of the proposed edit
