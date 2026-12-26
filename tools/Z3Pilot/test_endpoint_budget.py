@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from check_pilot_obligations import ROOT, run_test, source_contract
+from check_pilot_obligations import read_source, run_test, source_contract
 from endpoint_budget import ANCHORS, SOURCE, run
 
 
@@ -11,7 +11,7 @@ class EndpointBudgetTests(TestCase):
         run_test(self, run, 'Z3_ENDPOINT_BUDGET_REPORT')
 
     def test_source_contract_catches_budget_and_clipping_mutations(self):
-        original = (ROOT / SOURCE).read_text(encoding='utf-8-sig')
+        original = read_source(SOURCE)
         for before, after in (
             ('if (lowerBound > MaxPieces)', 'if (lowerBound >= MaxPieces)'),
             ('if (is_ghost_segment(s))\n                            continue;', 'if (false)\n                            continue;'),

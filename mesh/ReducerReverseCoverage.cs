@@ -131,8 +131,10 @@ namespace g3
                 if (!ok) return;
                 int T = affected[k];
                 // the candidates: the new ring, then the members of D(T) outside R (current, unchanged by the collapse)
-                var ids = new List<int>(newIds.Count + deps[T].Length);
-                var tris = new List<Triangle3d>(newIds.Count + deps[T].Length);
+                Scratch scratch = threadScratch ?? (threadScratch = new Scratch());
+                List<int> ids = scratch.Ids, used = scratch.Used;
+                List<Triangle3d> tris = scratch.Tris;
+                ids.Clear(); tris.Clear(); used.Clear();
                 ids.AddRange(newIds); tris.AddRange(newTris);
                 Vector3d x = Vector3d.Zero, y = Vector3d.Zero, z = Vector3d.Zero;
                 foreach (int d in deps[T]) {
@@ -140,7 +142,6 @@ namespace g3
                     mesh.GetTriVertices(d, ref x, ref y, ref z);
                     ids.Add(d); tris.Add(new Triangle3d(x, y, z));
                 }
-                var used = new List<int>(4);
                 if (Within(inputCorners[3 * T], inputCorners[3 * T + 1], inputCorners[3 * T + 2], tris, Eps, maxDepth, used) == false) {
                     ok = false;
                     return;
@@ -162,6 +163,10 @@ namespace g3
             pendA = a; pendB = b;
             return true;
         }
+
+        // the lists of one certificate, reused by the thread: a large reduction makes millions of certificates
+        sealed class Scratch { public readonly List<int> Ids = new List<int>(), Used = new List<int>(); public readonly List<Triangle3d> Tris = new List<Triangle3d>(); }
+        [ThreadStatic] static Scratch threadScratch;
 
         /// <summary> apply the sets of the last accepted Check(a, b, ...), after the mesh made that collapse </summary>
         internal void Commit(DMesh3 mesh, int a, int b)

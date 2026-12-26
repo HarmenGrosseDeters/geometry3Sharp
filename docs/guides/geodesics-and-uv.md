@@ -21,6 +21,10 @@ It also keeps a reached distance that is at most 16 Eps of the extent above the 
 
 On flat thin strips (aspect ratio beyond about 1e5) the keep test holds almost nowhere, since the windows' error bounds grow to the strip's length. The chord rule keeps every reached vertex there (2016 on the strip family; the keep test alone about 1 %). On curved strips it keeps those whose geodesic is the straight distance. The run still ends in `WindowLimit` there. Where two sources lie within that tolerance of a kept vertex, its `NearestSource` can differ from the one a complete run reports, as at any tie.
 
+**Touching parts.** Where parts of the surface meet in a single vertex (a bowtie vertex), a path may run through it. The parts count as connected, and a source on that vertex reaches all of them. `PolyhedralGeodesicDistance`, its second attempt and `MeshGeodesicDistance` follow this rule. Vertices with different ids stay separate even at the same position: weld them first if a path should pass. To keep the parts apart, split the vertex.
+
+**Triangles without area.** `PolyhedralGeodesicDistance` refuses a mesh that has one (`DegenerateTriangles`). In two samples of 100 random Thingi10K models each, 29 of 200 were refused for this reason. Remove them with `MeshRobustRepair` before the call. Don't just delete them: such a triangle can join its neighbours, and without it a slit is left that every path has to go around.
+
 **Second attempt.** Where a run would end `DegenerateTriangles` (narrow triangles, not those without area), `WindowLimit` or `PartiallyReached`, `PolyhedralGeodesicDistance` computes the distances again in about 106 bits and proves them: `Status` is `Ok`, `Proven` is true, and every distance lies between the true one and `MaxErrorBound` above it (at most 1e-6 of the extent). Without a proof the first result stays.
 
 It answers 99.8 % of 16,170 such runs on generated sheets with gaps of 1e-12 to 1e-3 of the extent. It takes up to 13 s on a mesh of 27,000 vertices, and a work limit ends it after about 20 s (44 s at most on 490,000 vertices); an explicit `MaxWindows` lowers that limit in proportion. It needs about 8 kB of memory per vertex and is not tried above 1,000,000 vertices. `TracePath` is not available after a proven run; `SecondAttempt = false` keeps the first result and its paths ([derivation](../internal/design/GEODESICS_PROOFS.md#a13-a-second-attempt-with-proven-bounds-3387)).
@@ -175,6 +179,8 @@ For meshes that are already topological discs (or cut with `MeshDiscCut`), all p
 | `g3.SLIMParameterization` | Symmetric Dirichlet energy minimization, guaranteed free of flipped triangles on a disc |
 | `g3.TutteEmbedding` | Convex-combination fixed-boundary embedding |
 | `g3.FoldoverFreeParameterization` | Untangles inverted/degenerate triangles in supplied UVs while keeping every boundary vertex fixed bit-for-bit |
+
+Only `SLIMParameterization`, `TutteEmbedding` (on a disc) and a successful `FoldoverFreeParameterization` avoid flipped triangles by construction. The others, `ConeFlattening` included, can fold: with flipped, zero-area or nearly collapsed UV triangles the status is `FlippedTriangles` instead of `Success`, and `UV` and `Distortion` still hold the map, so a caller that accepts a few flipped triangles can use it. `UVAtlasGenerator` tests each chart itself and replaces a folded one.
 
 ### `FoldoverFreeParameterization` Contract
 

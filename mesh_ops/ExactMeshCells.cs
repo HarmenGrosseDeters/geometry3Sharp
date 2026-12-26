@@ -191,6 +191,8 @@ namespace g3
                     union(parent, after(p, dp), before(q, dq));
                 }
             }
+            // (found in the order of the edge keys, whose point ids depend on the threads: in the order of the pieces)
+            cells.FreeEdges.Sort((a, b) => a.Key != b.Key ? a.Key.CompareTo(b.Key) : a.Value.CompareTo(b.Value));
             // the cells in the order of their first node
             var id = new int[2 * k];
             for (int i = 0; i < id.Length; ++i)
