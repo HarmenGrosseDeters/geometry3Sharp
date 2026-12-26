@@ -342,8 +342,29 @@ namespace geometry3Sharp.Tests
             TetMeshFidelity f = Compared(CellTets(both), MeshOf(one, other, third)); AssertShape(f.InputShape, 3, 0, 0); Assert.Equal(TetMeshFidelity.TopologyResult.Different, f.SolidTopology); Assert.Equal("1 parts instead of 3", f.ShapeNote);
         }
 
-        // a plate thinner than 0.02 % of the diagonal (0.0075) is lost: it is gone if the surface moves by half of that. A thicker one is not
-        [Theory, InlineData(0.006, false), InlineData(0.02, true)]
+        // a body in a hollow space lies on its wall, or nearly (twice 0.01 % of the diagonal: 0.0139): one part or two. The wall is far from the outside
+        [Theory, InlineData(1e-9, false), InlineData(3e-3, false), InlineData(0.01, false), InlineData(0.05, true)]
+        public void ABodyOnTheWallOfAHollow_Joined_IsNotDifferent(double gap, bool differs)
+        {
+            Cells hollow = Shape(At(0, 10, 30, 40), At(0, 10, 30, 40), At(0, 10, 30, 40)); Cells insert(double from) => Shape(At(15, 25), At(15, 25), At(from, 20));
+            TetMeshFidelity f = Compared(CellTets(hollow, insert(10)), MeshOf(hollow, insert(10 + gap))); AssertShape(f.InputShape, 2, 0, 1); AssertShape(f.ResultShape, 1, 0, 1);
+            Assert.True(f.SolidTopology == (differs ? TetMeshFidelity.TopologyResult.Different : TetMeshFidelity.TopologyResult.NotComparable), f.ShapeNote);
+        }
+
+        // an octahedron just larger than 1 % of the diagonal is lost: its box shrinks by 0.035 % of it, not by 0.02 %, if the surface moves by 0.01 %
+        [Theory, InlineData(0.01033, false), InlineData(0.0105, true)]
+        public void ALostOctahedron_NearlyTooSmallToCount_IsNotDifferent(double share, bool differs)
+        {
+            Cells low = Shape(At(0, 40), At(0, 40), At(0, 10)), high = Shape(At(0, 40), At(0, 40), At(30, 40)); double r = 20 * share; var small = new DMesh3();
+            for (int k = 0; k < 6; ++k) { var p = new Vector3d(20, 20, 20); p[k / 2] += k % 2 == 0 ? r : -r; small.AppendVertex(p); }
+            foreach (int x in new[] { 0, 1 }) foreach (int y in new[] { 2, 3 }) foreach (int z in new[] { 4, 5 }) small.AppendTriangle(x, (x + y + z) % 2 == 0 ? y : z, (x + y + z) % 2 == 0 ? z : y);
+            Assert.True(small.IsClosed() && BooleanOracle.Volume(small) > 0);
+            TetMeshFidelity f = Compared(CellTets(low, high), Together(MeshOf(low, high), small)); AssertShape(f.InputShape, 3, 0, 0);
+            Assert.True(f.SolidTopology == (differs ? TetMeshFidelity.TopologyResult.Different : TetMeshFidelity.TopologyResult.NotComparable), f.ShapeNote);
+        }
+
+        // a plate thinner than 0.03 % of the diagonal (0.0113) is lost: it is too thin to count if the surface moves by 0.01 %. A thicker one is not
+        [Theory, InlineData(0.006, false), InlineData(0.0095, false), InlineData(0.02, true)]
         public void ALostPlate_NearlyTooThinToCount_IsNotDifferent(double thick, bool differs)
         {
             Cells one = Shape(At(0, 20), At(0, 20), At(0, 10)), plate = Shape(At(0, 20), At(0, 20), At(25, 25 + thick)); TetMeshFidelity f = Compared(CellTets(one), MeshOf(one, plate)); AssertShape(f.InputShape, 2, 0, 0);

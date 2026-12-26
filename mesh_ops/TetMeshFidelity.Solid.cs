@@ -192,7 +192,7 @@ namespace gs
                 // In the same way bodies that lie on each other are one part or several, and a hollow space that only such a slit opens is one or none
                 Shells least = want, most = want; least.Parts -= joinable;
                 // (a move by 0.01 % joins only bodies nearer to each other than twice that, and takes none that is not nearly as thin: more lost ones than that need no further solids, which cost most of the time)
-                bool lost = got.Parts < least.Parts && got.Parts < count_shells(solid, size, 4).Parts - touching_parts(solid, 2.1 * ThinPart * size);
+                bool lost = got.Parts < least.Parts && got.Parts < count_shells(solid, size, 4).Parts - touching_parts(solid, 2.1 * ThinPart * size, true);
                 if (!lost && !counts_if_moved(input, size, cancel, ref least, ref most)) return false;
                 // (where the solid touches itself, contacts can open a hollow space of the input, whatever way the surface moves)
                 int opened = touches ? Math.Max(0, count_shells(input, size).Hollows - want.Hollows) : 0;
@@ -264,7 +264,7 @@ namespace gs
             var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); var n = new Shells();
             foreach (MeshConnectedComponents.Component c in parts) {
                 (double volume, double area, double size) = measure_shell(m, c.Indices);
-                bool thin = size < (SmallShell + (margin - 1) * ThinPart) * diagonal || 2 * Math.Abs(volume) < margin * (volume > 0 ? ThinPart : ThinHollow) * diagonal * area;
+                bool thin = size < (margin > 1 ? SmallShell + margin * ThinPart : SmallShell) * diagonal || 2 * Math.Abs(volume) < margin * (volume > 0 ? ThinPart : ThinHollow) * diagonal * area;
                 if (volume > 0) { if (thin) n.ThinParts++; else n.Parts++; } else if (volume < 0) { if (thin) n.ThinHollows++; else n.Hollows++; }
                 if (thin || volume == 0) continue;
                 int holes = 1 - euler_number(m, c.Indices) / 2; n.Holes += holes; if (volume < 0) n.HollowHoles += holes;
@@ -286,13 +286,14 @@ namespace gs
         }
         // how many parts fewer there are if those closer than within count as one: bodies that lie on each other keep their own shells in an exact solid (contact on a face, or a gap of rounding), and
         // a tet mesh that joins them is right as well
-        internal static int touching_parts(DMesh3 m, double within)
+        // (hollows: the walls of hollow spaces count as parts too: a body can lie on such a wall, far from the outside)
+        internal static int touching_parts(DMesh3 m, double within, bool hollows = false)
         {
             var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); if (parts.Count < 2) return 0;
             var up = new int[parts.Count]; var boxes = new AxisAlignedBox3d[parts.Count]; var trees = new DMeshAABBTree3[parts.Count]; var outer = new bool[parts.Count];
             int root(int i) { while (up[i] != i) i = up[i] = up[up[i]]; return i; }
             for (int i = 0; i < parts.Count; ++i) {
-                up[i] = i; outer[i] = measure_shell(m, parts[i].Indices).Volume > 0; boxes[i] = AxisAlignedBox3d.Empty;
+                up[i] = i; outer[i] = hollows || measure_shell(m, parts[i].Indices).Volume > 0; boxes[i] = AxisAlignedBox3d.Empty;
                 foreach (int t in parts[i].Indices) boxes[i].Contain(m.GetTriBounds(t));
                 boxes[i].Expand(within);
             }
