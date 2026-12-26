@@ -338,6 +338,15 @@ namespace g3
             return false;
         }
 
+        /// <summary> as <see cref="ParseFloat"/>, false instead of an exception for text that is not a number </summary>
+        internal static bool TryParseFloat(string s, out float value)
+        {
+            if ((!PlatformFloatParseIsExact || ForceExactDecimal) && ExactDecimal.TryParseFloat(s, out value)) return true;
+            if (float.TryParse(s, Flt, Inv, out value)) return true;
+            value = 0;
+            return false;
+        }
+
 		
 		/// <summary>
 		/// Returns the distinct materials of all WriteMesh.Materials lists, in first-seen order
