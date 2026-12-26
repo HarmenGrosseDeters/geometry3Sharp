@@ -21,6 +21,7 @@ namespace g3
     /// </summary>
     public class LaplacianMeshSmoother
     {
+        public static string ZzCg = "";
         /// <summary> the mesh (SolveAndUpdateMesh() modifies it in place) </summary>
         public DMesh3 Mesh;
 
@@ -357,10 +358,12 @@ namespace g3
 
             // preconditioned solve is marginally faster
             //bool ok = Solver.Solve();
+            var zz = System.Diagnostics.Stopwatch.StartNew();
             bool ok = Solver.SolvePreconditioned();
+            ZzCg += (ok ? "c" : "f") + N + "i" + Solver.Iterations + "t" + zz.ElapsedMilliseconds; zz.Restart();
             // (a direct solve where the steps were not enough)
             if (ok == false && Solver.Iterations >= Solver.MaxIterations)
-                ok = LaplacianDirectSolve.Solve(PackedM, WeightsM.D, B, X);
+            { ok = LaplacianDirectSolve.Solve(PackedM, WeightsM.D, B, X); ZzCg += "d" + zz.ElapsedMilliseconds; }
 
             if (ok == false)
                 return false;
