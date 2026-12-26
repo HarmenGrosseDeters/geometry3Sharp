@@ -260,6 +260,13 @@ namespace g3
             bool bColors = ir >= 0 && ig >= 0 && ib >= 0;
             bool bUVs = iu >= 0 && iv >= 0;
 
+            PlyElement faceElem = elements.Find((e) => e.Name == "face");
+            if (faceElem != null && faceElem.Find("red", "diffuse_red") >= 0)
+                emit_warning("PLY face colors are not read");
+            if (faceElem != null && faceElem.Properties.Exists((p) => p.Name == "texcoord"))
+                emit_warning("PLY texture coordinates of the faces ('texcoord') are not read");
+            bool bUnscaled = false;   // a color of a signed or 32-bit integer type above 1
+
             // vertices and faces are collected first and given to the builder once the whole file has been read, so that a read that
             // fails leaves no partial mesh in the builder. Grown per vertex read, not allocated from the header count (a damaged or
             // hostile header can claim billions of vertices); a face can only use vertices read before it
@@ -289,6 +296,9 @@ namespace g3
                             info.bHaveC = true;
                             info.c = new Vector3f(color_value(elem.Properties[ir].Type, values[ir]),
                                 color_value(elem.Properties[ig].Type, values[ig]), color_value(elem.Properties[ib].Type, values[ib]));
+                            PlyType type = elem.Properties[ir].Type;
+                            bUnscaled |= type != PlyType.UInt8 && type != PlyType.UInt16 && type != PlyType.Float32 && type != PlyType.Float64
+                                && (info.c.x > 1 || info.c.y > 1 || info.c.z > 1);
                         }
                         if (bUVs) {
                             info.bHaveUV = true;
@@ -380,6 +390,8 @@ namespace g3
                 }
                 append_polygon(face, vertexMap, builder, f.Value, ears);
             }
+            if (bUnscaled)
+                emit_warning("PLY colors of this integer type are not scaled to [0,1] (only uchar and ushort are)");
             if (notFlat.Count > 0)
                 emit_warning("PLY: " + notFlat.Message);
             return IOReadResult.Ok;

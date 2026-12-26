@@ -16,11 +16,13 @@ namespace g3
     /// (ReadOptions.AllowNonFiniteCoordinates). A file without points is GarbageDataError. Whether the file has normals is
     /// decided by its first point line (6 or more values), and a later line must agree (fewer or more values than the first
     /// is a FileParsingError, except the ignored columns below six); a file "x y z r g b" is read as having normals (the
-    /// colors become normals: there is no way to tell them apart). The decimal separator is the point. Normals are read
+    /// colors become normals; a warning says so where such a "normal" has a length of 2 or more). The decimal separator is the point. Normals are read
     /// as float (one rounding), like all DMesh3 normals, and are not normalized or checked (they can be NaN or infinite).
     /// </summary>
     class XYZReader : IMeshReader
     {
+        public event ParsingMessagesHandler warningEvent;
+
         public IOReadResult Read(BinaryReader reader, ReadOptions options, IMeshBuilder builder)
         {
             return new IOReadResult(IOCode.FormatNotSupportedError, "binary read not supported for XYZ format");
@@ -28,7 +30,7 @@ namespace g3
 
         public IOReadResult Read(TextReader reader, ReadOptions options, IMeshBuilder builder)
         {
-            bool started = false, haveNormals = false;
+            bool started = false, haveNormals = false, warned = false;
             int count = 0, lineNumber = 0;
             string line;
             while ((line = reader.ReadLine()) != null) {
@@ -65,6 +67,11 @@ namespace g3
                         nz = MeshIOUtil.ParseFloat(tokens[5]);
                     } catch (FormatException) {
                         return new IOReadResult(IOCode.FileParsingError, "XYZ line " + lineNumber + ": a normal value is not a number");
+                    }
+                    // a "normal" of length 2 or more is most likely a color (x y z r g b)
+                    if (!warned && (double)nx * nx + (double)ny * ny + (double)nz * nz >= 4) {
+                        warned = true;
+                        warningEvent?.Invoke("XYZ line " + lineNumber + ": the values 4 to 6 are read as a normal, but are far from unit length (colors?)", null);
                     }
                     NewVertexInfo info = new NewVertexInfo(new Vector3d(x, y, z), new Vector3f(nx, ny, nz));
                     builder.AppendVertex(info);
