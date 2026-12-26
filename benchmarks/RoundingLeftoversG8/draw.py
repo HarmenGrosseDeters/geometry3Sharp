@@ -26,11 +26,20 @@ def fetch(url, path):
     return False
 
 
+DRAWN = [(3913, 3000), (391351, 2000), (391352, 2000), (391353, 2000)]     # seeds and sizes of the draws so far
+
+
 def draw(seed, count, low, high, tmp):
     p = os.path.join(tmp, "meta.csv")
     if not fetch(BASE + "metadata/geometry_data.csv", p):
         sys.exit("no metadata")
     ids = sorted(r["file_id"] for r in csv.DictReader(open(p)) if low <= int(float(r["num_faces"] or 0)) <= high and r["file_id"] not in SEEN)
+    # a draw after these four leaves out their models: the pool has some 8,000, so two thirds of a further draw would be used ones
+    used = set()
+    if seed not in (x for x, _ in DRAWN):
+        for x, n in DRAWN:
+            q = list(ids); random.Random(x).shuffle(q); used.update(q[:n])
+    ids = [x for x in ids if x not in used]
     random.Random(seed).shuffle(ids)
     return ids[:count], len(ids)
 
