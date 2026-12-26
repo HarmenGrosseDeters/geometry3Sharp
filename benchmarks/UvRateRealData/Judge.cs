@@ -51,16 +51,24 @@ static class Geo {
     public static double Shape(DMesh3 m, int t) { Index3i i = m.GetTriangle(t); Vector3d a = m.GetVertex(i.a), b = m.GetVertex(i.b), c = m.GetVertex(i.c);
         double L = Math.Max((b - a).LengthSquared, Math.Max((c - a).LengthSquared, (c - b).LengthSquared)); return L > 0 ? 2 * Area3(m, t) / L : 0; }
     public static double ShapeUV(Vector2d a, Vector2d b, Vector2d c) { double L = Math.Max((b - a).LengthSquared, Math.Max((c - a).LengthSquared, (c - b).LengthSquared)); return L > 0 ? (b - a).Cross(c - a) / L : 0; }
-    // singular values of the linear map surface triangle -> uv triangle, via the Gram matrices; s2 sign from the uv orientation
+    // singular values of the linear map surface triangle -> uv triangle, s2 signed by the uv orientation. The surface
+    // triangle is laid in the plane on its longest edge: the Gram form of the trace cancels to zero or below on
+    // slivers (shape about 1e-9, the area then NaN or infinite) although the map is fine
     public static (double s1, double s2) Singular(DMesh3 m, int t, IList<Vector2d> uv) {
-        Index3i i = m.GetTriangle(t); Vector3d e = m.GetVertex(i.b) - m.GetVertex(i.a), f = m.GetVertex(i.c) - m.GetVertex(i.a);
-        Vector2d g = uv[i.b] - uv[i.a], h = uv[i.c] - uv[i.a];
-        double n = e.Cross(f).LengthSquared; // det G3 without cancellation
-        double E = e.Dot(e), F = e.Dot(f), G = f.Dot(f);
-        double A = g.Dot(g), B = g.Dot(h), C = h.Dot(h);
-        double tr = (G * A - 2 * F * B + E * C) / n, det = g.Cross(h) * g.Cross(h) / n;
-        double l1 = 0.5 * (tr + Math.Sqrt(Math.Max(0, tr * tr - 4 * det))), l2 = l1 > 0 ? det / l1 : 0;
-        return (Math.Sqrt(l1), Math.Sign(g.Cross(h)) * Math.Sqrt(l2));
+        Index3i i = m.GetTriangle(t);
+        int[] v = { i.a, i.b, i.c };
+        int k = 0;
+        for (int j = 1; j < 3; ++j)
+            if ((m.GetVertex(v[(j + 1) % 3]) - m.GetVertex(v[j])).LengthSquared > (m.GetVertex(v[(k + 1) % 3]) - m.GetVertex(v[k])).LengthSquared)
+                k = j;
+        int a = v[k], b = v[(k + 1) % 3], c = v[(k + 2) % 3];
+        Vector3d e = m.GetVertex(b) - m.GetVertex(a), f = m.GetVertex(c) - m.GetVertex(a);
+        Vector2d g = uv[b] - uv[a], h = uv[c] - uv[a];
+        double len = e.Length, height = e.Cross(f).Length / len;
+        Vector2d du = g / len, dv = (h - g * (f.Dot(e) / e.Dot(e))) / height;
+        double tr = du.Dot(du) + dv.Dot(dv), det = g.Cross(h) / (len * height);
+        double s1 = Math.Sqrt(0.5 * (tr + Math.Sqrt(Math.Max(0, tr * tr - 4 * det * det))));
+        return (s1, s1 > 0 ? det / s1 : 0);
     }
     // area weighted: mean |log(area ratio / chart scale)|, mean conformal, over non-degenerate triangles
     public static (double area, double conf, int n, double minShape) Dist(DMesh3 m, IEnumerable<int> tris, IList<Vector2d> uv) {

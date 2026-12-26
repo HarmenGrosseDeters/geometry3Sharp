@@ -263,6 +263,24 @@ static class Program
         var squeezed = g.UV.Select(p => new Vector2d(p.x, 0.1 * p.y + 0.3)).ToArray();
         if (!judge(squeezed, g.AtlasMesh).Any(f => f.Contains("stretch"))) bad.Add("stretch not found");
 
+        // slivers of shape 1e-9 moved rigidly into the plane are not stretched, in any direction (they were "wrong")
+        for (int k = 0; k < 90; ++k) {
+            double turn = 0.07 * k, co = Math.Cos(turn), si = Math.Sin(turn);
+            var flat = new[] { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(0.3, 1e-9 * (1 + k % 7)) };
+            var thin = new DMesh3();
+            var place = new Vector2d[3];
+            for (int i = 0; i < 3; ++i) {
+                place[i] = new Vector2d(co * flat[i].x - si * flat[i].y, si * flat[i].x + co * flat[i].y);
+                thin.AppendVertex(new Vector3d(0.6 * flat[i].x, flat[i].y, 0.8 * flat[i].x));
+            }
+            thin.AppendTriangle(0, 1, 2);
+            var (s1, s2) = Geo.Singular(thin, 0, place);
+            if (!(Math.Abs(s1 - 1) < 1e-4 && Math.Abs(s2 - 1) < 1e-4)) {
+                bad.Add($"sliver {k} read as stretched {s1:G4} {s2:G4}");
+                break;
+            }
+        }
+
         Console.WriteLine(bad.Count == 0 ? "CANARY PASS" : "CANARY FAIL " + string.Join("; ", bad));
         return bad.Count == 0;
     }
