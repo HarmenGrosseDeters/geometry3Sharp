@@ -423,7 +423,8 @@ namespace g3
             if (cancelled)
                 return finish_cancelled();
             // nothing touches at t = 0: a part can still be wholly inside the other's solid
-            if (SolidParts && Status != MeshSweepStatus.InvalidInput && EarliestTimeOfImpact > 0) {
+            // (with TimeLimit 0 the time of "no contact" is 0 too)
+            if (SolidParts && Status != MeshSweepStatus.InvalidInput && (EarliestTimeOfImpact > 0 || Status == MeshSweepStatus.NoCollision)) {
                 var inside = new List<SweepContact>();
                 parts_in_solid(meshA, meshB, true, inside);
                 if (!cancelled)
