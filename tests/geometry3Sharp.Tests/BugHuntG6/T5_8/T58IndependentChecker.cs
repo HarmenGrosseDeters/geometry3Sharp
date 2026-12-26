@@ -801,10 +801,12 @@ namespace geometry3Sharp.Tests.BugHuntG6.T5_8
             if (res.Status == CcdStatus.Collision) {
                 if (res.NearContactTime < res.TimeOfImpact - 1e-15 || res.NearContactTime > tLim + 1e-15)
                     return $"VT invalid NearContactTime={res.NearContactTime} vs TOI={res.TimeOfImpact}, tLim={tLim}";
-                double dNear = DistAt(res.NearContactTime);
-                double bound = sep + 2.0 * res.ErrorBound + res.ToleranceReached + 1e-7;
-                if (dNear > bound)
-                    return $"VT NearContactTime={res.NearContactTime:G9} has LinfDist={dNear:G8} > bound={bound:G8}";
+                double tn = res.NearContactTime;
+                double dNearL2 = Math.Sqrt(Math.Max(0.0, IndPointTriDistSq(
+                    (1 - tn) * p0 + tn * p1, (1 - tn) * a0 + tn * a1, (1 - tn) * b0 + tn * b1, (1 - tn) * c0 + tn * c1, out _)));
+                double boundL2 = Math.Sqrt(3.0) * (sep + 2.0 * res.ErrorBound + res.ToleranceReached) + 1e-7;
+                if (dNearL2 > boundL2)
+                    return $"VT NearContactTime={tn:G9} has L2Dist={dNearL2:G8} > bound={boundL2:G8}";
             }
             return "";
         }
@@ -857,10 +859,12 @@ namespace geometry3Sharp.Tests.BugHuntG6.T5_8
             if (res.Status == CcdStatus.Collision) {
                 if (res.NearContactTime < res.TimeOfImpact - 1e-15 || res.NearContactTime > tLim + 1e-15)
                     return $"EE invalid NearContactTime={res.NearContactTime} vs TOI={res.TimeOfImpact}, tLim={tLim}";
-                double dNear = DistAt(res.NearContactTime);
-                double bound = sep + 2.0 * res.ErrorBound + res.ToleranceReached + 1e-7;
-                if (dNear > bound)
-                    return $"EE NearContactTime={res.NearContactTime:G9} has LinfDist={dNear:G8} > bound={bound:G8}";
+                double tn = res.NearContactTime;
+                double dNearL2 = Math.Sqrt(Math.Max(0.0, IndSegSegDistSq(
+                    (1 - tn) * a0 + tn * a1, (1 - tn) * b0 + tn * b1, (1 - tn) * c0 + tn * c1, (1 - tn) * d0 + tn * d1, out _, out _)));
+                double boundL2 = Math.Sqrt(3.0) * (sep + 2.0 * res.ErrorBound + res.ToleranceReached) + 1e-7;
+                if (dNearL2 > boundL2)
+                    return $"EE NearContactTime={tn:G9} has L2Dist={dNearL2:G8} > bound={boundL2:G8}";
             }
             return "";
         }

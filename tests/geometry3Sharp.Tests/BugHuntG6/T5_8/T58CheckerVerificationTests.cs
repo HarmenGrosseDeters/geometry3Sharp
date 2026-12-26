@@ -435,15 +435,23 @@ namespace geometry3Sharp.Tests.BugHuntG6.T5_8
                 results.Add($"P4_CutCellMesh | hash={h} | {(err == "" ? "PASS" : "CAUGHT: " + err)}");
             }
 
-            // P5: IntrinsicTriangulation
+            // P5: IntrinsicTriangulation (diamond folded 60 deg along its long diagonal -> FlipToDelaunay MUST flip!)
             {
-                var folded = MakeFoldedPlane(60.0);
-                var intr = new IntrinsicTriangulation(folded, 0.0);
-                intr.FlipToDelaunay();
+                double rad = 60.0 * Math.PI / 180.0;
+                var m = new DMesh3();
+                int v0 = m.AppendVertex(new Vector3d(-0.5, 0, 0));
+                int v1 = m.AppendVertex(new Vector3d(0, -3, 0));
+                int v2 = m.AppendVertex(new Vector3d(0.5 * Math.Cos(rad), 0, 0.5 * Math.Sin(rad)));
+                int v3 = m.AppendVertex(new Vector3d(0, 3, 0));
+                m.AppendTriangle(v0, v1, v3);
+                m.AppendTriangle(v1, v2, v3);
+                var intr = new IntrinsicTriangulation(m, 0.0);
+                int flips = intr.FlipToDelaunay();
                 var sb = new StringBuilder();
+                sb.Append(flips).Append('|');
                 for (int i = 0; i < intr.HalfedgeCount; ++i) sb.AppendFormat(CultureInfo.InvariantCulture, "{0:G10},", intr.Length(i));
                 string h = HashStr(sb.ToString());
-                string err = T58IndependentChecker.CheckIntrinsicTriangulation(folded, intr, expectDelaunay: true, checkCommonSubdivision: true);
+                string err = T58IndependentChecker.CheckIntrinsicTriangulation(m, intr, expectDelaunay: true, checkCommonSubdivision: true);
                 results.Add($"P5_Intrinsic   | hash={h} | {(err == "" ? "PASS" : "CAUGHT: " + err)}");
             }
 
