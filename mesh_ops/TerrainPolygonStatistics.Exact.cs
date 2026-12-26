@@ -160,7 +160,7 @@ namespace gs
             {
                 double ux = U.ApproxX, uy = U.ApproxY, vx = V.ApproxX, vy = V.ApproxY, x = p.ApproxX, y = p.ApproxY;
                 double turn = (vx - ux) * (y - uy) - (vy - uy) * (x - ux);
-                // some 90 units in the last place of the largest products; the constant covers underflow
+                // some 45 units in the last place of the largest products; the constant covers underflow
                 double doubt = 1e-14 * ((Math.Abs(vx) + Math.Abs(ux)) * (Math.Abs(y) + Math.Abs(uy))
                     + (Math.Abs(vy) + Math.Abs(uy)) * (Math.Abs(x) + Math.Abs(ux))) + 1e-290;
                 if (turn > doubt) return 1;

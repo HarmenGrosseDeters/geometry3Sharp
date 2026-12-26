@@ -734,5 +734,45 @@ namespace geometry3Sharp.Tests
             Assert.Equal(38 * 30 - area, r[0].CoveredArea, 9);
             Assert.Equal(30 * (39.0 * 39 - 1) / 2 - moment, r[0].Integral, 8);
         }
+
+        // the review's inputs for the doubles that decide a side: coordinates many magnitudes apart, where their rounding is largest
+        static PolygonHeightStatistics OnTriangles(double[] xy, string triangles, Polygon2d polygon, Func<int, double> height = null)
+        {
+            var mesh = new DMesh3();
+            for (int i = 0; i < xy.Length / 2; ++i)
+                mesh.AppendVertex(new Vector3d(xy[2 * i], xy[2 * i + 1], height?.Invoke(i) ?? i));
+            foreach (string t in triangles.Split(' '))
+                mesh.AppendTriangle(t[0] - '0', t[1] - '0', t[2] - '0');
+            return Run(new TerrainPolygonStatistics(mesh, new[] { Polygon(polygon) }))[0];
+        }
+
+        [Fact]
+        public void ADenominatorBeyondTheDoubles_DecidesNothing()
+        {
+            // the common denominator of a cut point overflows: its quotient must not read as 0
+            double a = Math.Pow(2, -509), n = Math.Pow(2, -457);
+            var r = OnTriangles(new[] { -0.5, 0.5, 0.5, 0.5, 0.5, n, -n, 0, -0.5, -2 * n, -0.5, -3, 0.5, -3, 0, -2 }, "031 132 043 567",
+                Ring(-1, 1, -1, -2 * n + a, 5, 10 * n, 5, 1), i => 1);
+            Assert.Equal(0.5, r.CoveredArea, 9);
+        }
+
+        [Fact]
+        public void TheRoundingOfBothProducts_IsAllowedFor()
+        {
+            var r = OnTriangles(new[] { 9.466330862652142E-30, 0, 3.454467422037778E-77, -40, -40, 8, 4, 24 }, "012 023",
+                Ring(-4.489733029880534E+51, -20, 2, 4, -24, -1.7516230804060213E-46));
+            Assert.Equal(95.86, r.CoveredArea, 2);
+            r = OnTriangles(new[] { 0.0, -20, 5, -24, -2, -4 }, "012",
+                Ring(1.7859177988785547E-101, -536870912, -5.714936956411375E-101, 16, 8, 0));
+            Assert.Equal(25.71, r.CoveredArea, 2);
+        }
+
+        [Fact]
+        public void ATurnWithinTheRounding_IsDecidedExactly()
+        {
+            var r = OnTriangles(new[] { 1, -8.096408020401042E-79, -0.25, 0, -1.25, 0.25 }, "012",
+                Ring(1, 2.4289224061203126E-78, -1.5, 5.397605346934028E-79, -2, -2.698802673467014E-79, -1, 8.096408020401042E-79));
+            Assert.Equal(2.59, r.Minimum / 1e-77, 2);
+        }
     }
 }
