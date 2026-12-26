@@ -122,6 +122,10 @@ namespace g3
                     align_to(ref fLoop, path_direction(ri % NV, before, after));
                 seam_twist = MathUtil.PlaneAngleSignedD(fLoop.X, fStart.X, fStart.Z);
             }
+            // spread over the points that differ from the one before, so that a copy gets the ring of its point
+            int[] step = new int[NV + 1];
+            for (int i = 1; i <= NV; ++i)
+                step[i] = step[i - 1] + ((Vertices[i % NV] != Vertices[i - 1]) ? 1 : 0);
 
             double circumference = Polygon.ArcLength;
             double pathLength = CurveUtils.ArcLength(Vertices, ClosedLoop);
@@ -135,7 +139,7 @@ namespace g3
                 Vector3d tangent = path_direction(vi, before, after);
                 fCur.Origin = (Vector3f)Vertices[vi];
                 align_to(ref fCur, tangent);
-                Frame3f fRing = (seam_twist != 0) ? fCur.Rotated(seam_twist * (float)ri / (float)NV, 2) : fCur;
+                Frame3f fRing = (seam_twist != 0) ? fCur.Rotated(seam_twist * (float)step[ri] / (float)step[NV], 2) : fCur;
 
                 // generate vertices
                 int nStartR = ri * nRingSize;
