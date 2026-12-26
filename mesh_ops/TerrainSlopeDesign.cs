@@ -501,7 +501,12 @@ namespace gs
                 bool built = compute_rounds();
                 if (built || thirdRunLeftOut == false || Status == Statuses.NoDaylight || Status == Statuses.Cancelled) return built;
             } finally { leaveOutThirdRun = false; }
-            return compute_rounds();
+            bool surfaceKept = Status == Statuses.CompositeFailed;
+            bool again = compute_rounds();
+            if (again || surfaceKept == false || Status == Statuses.NoDaylight || Status == Statuses.CompositeFailed || Status == Statuses.Cancelled) return again;
+            // (refused with the third run too: the slope surface and the catch lines that the rounds without it kept)
+            leaveOutThirdRun = true;
+            try { return compute_rounds(); } finally { leaveOutThirdRun = false; }
         }
 
         bool leaveOutThirdRun, thirdRunLeftOut;     // (see mixed_failed)

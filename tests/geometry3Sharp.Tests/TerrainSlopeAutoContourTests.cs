@@ -148,6 +148,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal(plain.Volume, third.Volume, 1e-6 * plain.Volume);
         }
 
+        // the rounds without the third run reach the accuracy, but their composite fails: the slope surface is kept. With the third run the last round is
+        // refused, which keeps none: the result of the rounds without it stays
+        [Fact]
+        public void RequiredAccuracy_KeepsTheSurface_WhereTheThirdRunIsRefused()
+        {
+            var d = Rising(0.3, true, Turned(60, 5712000));
+            MeshTransforms.Translate(d.Terrain, 0, 0, 0.013);
+            d.RequiredCatchLineAccuracy = 0.02;
+            int builds = 0;     // (two rounds of two; three rounds of three, whose third succeeds; the first two rounds again)
+            SlopeComposite.ThrowOnMixedBuildForTests = () => { ++builds; return builds <= 4 || builds > 13 || (builds - 4) % 3 != 0; };
+            try { Assert.False(d.Compute()); } finally { SlopeComposite.ThrowOnMixedBuildForTests = null; }
+            Assert.Equal(17, builds);
+            Assert.True(d.Status == TerrainSlopeDesign.Statuses.CompositeFailed, d.Status + " " + d.Message);
+            Assert.NotNull(d.SlopeSurface);
+            Assert.True(d.Volume > 0 && d.CatchLines.Count > 0);
+        }
+
         [Fact]
         public void Reuse_GivesTheSame()
         {

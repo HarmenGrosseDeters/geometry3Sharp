@@ -1092,6 +1092,7 @@ ends on the toe, in both regions. ToeBand can be smaller than λ, so the rerun w
 a band of at least 2 λ, so both regions end short of the crossing, and their ends stay apart (`SlopeComposite.EndsApart`). Synthetic slopes and ground stored in coarse steps have such points often: of 60 smooth grounds in steps of 0.1 m, 12 were
 refused. The third run changes no design that passed one of the first two. With `RequiredCatchLineAccuracy` a round's catch lines set the next round's
 Tolerance, so a round that the third run builds could end elsewhere, in a few cases refused: the rounds run without it first, and with it only if they are refused.
+If those are refused too and the first ones ended without a composite but with the slope surface (`CompositeFailed`), the rounds run without it once more, so that the surface stays.
 
 What the region joins to the toe is decided on the terrain as given (#3870): a part that only a hair-thin strip
 beyond the slope joins to the toe, eg a wall behind a floor at the toe's height, is cut, as without the band.
