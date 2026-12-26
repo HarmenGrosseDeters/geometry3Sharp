@@ -37,7 +37,7 @@ static class Program {
             bool cert = op.BandCertified, comp = op.SurfaceComplete;
             row["result_tris"] = res.NT; row["certified"] = cert; row["complete"] = comp; row["free"] = op.SelfIntersectionFree; row["uncertified"] = op.UncertifiedTriangles;
             row["missing"] = op.MissingPoints; row["thin"] = op.MissingThinPoints; row["reject"] = op.RefineRejectReason ?? "";
-            var j = Judge(inp, it, res, d, tol, 60000, true);
+            var j = Judge(inp, it, res, d, tol, Math.Max(60000, res.NT / 5), true);   // (about one sample per two cells of surface: a hole of two cells is seen)
             row["off"] = j.off; row["worst_off"] = j.worstOff; row["side"] = j.side; row["gap"] = j.gap; row["worst_gap"] = j.worstGap; row["samples"] = j.samples;
             // topology by own count of directed edges; crossings by the library's separate mesh check
             var ed = new HashSet<(int, int)>(res.t.Length); bool twice = false; for (int k = 0; k < res.NT; k++) for (int i = 0; i < 3; i++) twice |= !ed.Add((res.t[3 * k + i], res.t[3 * k + (i + 1) % 3]));
