@@ -246,6 +246,7 @@ namespace gs
             public static int UnpackL(long k) => (int)((k >> 40) & Mask);
         }
 
+        internal const int BlockLevel = 2;       // (a leaf is never larger: MaxCoarseLevel of the option)
         internal sealed class AdaptiveOctree
         {
             public readonly Vector3d Origin;
@@ -265,8 +266,12 @@ namespace gs
             }
 
             public List<OctreeLeaf> Added;      // (where it is set) the leaves added since
+            // (blocks of 4 cells) where leaves came or went since it was set
+            public HashSet<Vector3i> Changed;
+            void Note(OctreeLeaf leaf) { if (Changed != null) Changed.Add(new Vector3i((leaf.I << leaf.Level) >> BlockLevel, (leaf.J << leaf.Level) >> BlockLevel, (leaf.L << leaf.Level) >> BlockLevel)); }
             public void AddLeaf(OctreeLeaf leaf)
             {
+                Note(leaf);
                 ByLevel[leaf.Level][OctreeKey.Pack3(leaf.I, leaf.J, leaf.L)] = leaf;
                 if (Added != null) Added.Add(leaf);
             }
@@ -290,7 +295,7 @@ namespace gs
                 }
                 return lists;
             }
-            public void RemoveLeaf(OctreeLeaf leaf) => ByLevel[leaf.Level].Remove(OctreeKey.Pack3(leaf.I, leaf.J, leaf.L));
+            public void RemoveLeaf(OctreeLeaf leaf) { Note(leaf); ByLevel[leaf.Level].Remove(OctreeKey.Pack3(leaf.I, leaf.J, leaf.L)); }
 
             public bool ContainsLeaf(OctreeLeaf leaf)
                 => ByLevel[leaf.Level].ContainsKey(OctreeKey.Pack3(leaf.I, leaf.J, leaf.L));
@@ -1396,6 +1401,20 @@ namespace gs
             for (int lv = 0; lv <= kStop; ++lv) if (octree.ByLevel[lv].Count > 0) { anyLeaf = true; break; }
             if (!anyLeaf) { nothingKept = true; return octree; }
 
+            PhaseMilliseconds["o_lvl"] = oSw.ElapsedMilliseconds;
+            SettleOctree(octree, tree, d, ad, h, nodeSigns, nodeFields, null, ref maxInsideU, out tooLarge);
+            return octree;
+        }
+
+        // small: the cells that have to be small (per level), or null. From the leaves to the grid that is contoured: neighbours at most one level apart, the signs at the corners, and no
+        // large cell beside smaller ones that show another surface than it does
+        void SettleOctree(AdaptiveOctree octree, SlabAABBTree tree, double d, double ad, double h, Dictionary<long, sbyte> nodeSigns, Dictionary<long, double> nodeFields, HashSet<long>[] small,
+            ref double maxInsideU, out bool tooLarge)
+        {
+            tooLarge = false;
+            double cap = ad + 2.0 * h, sideWant = d > 0 ? 1.0 : -1.0;
+            int kStop = octree.MaxLevel, ncx = octree.Nx - 1, ncy = octree.Ny - 1, ncz = octree.Nz - 1;
+            var oSw = Stopwatch.StartNew();
             // Cached exact node sign evaluation helper for splits and transition consistency
             // the sign at a node from the slab of a leaf, else from the distance (reads only)
             NodeSign SlabCornerSign(OctreeLeaf slab, int fx, int fy, int fz)
@@ -1473,7 +1492,22 @@ namespace gs
                 }
             };
 
-            PhaseMilliseconds["o_lvl"] = oSw.ElapsedMilliseconds; oSw.Restart();
+            if (small != null) {
+                octree.Added = new List<OctreeLeaf>();      // (only what changes here is looked at again)
+                var large = new List<OctreeLeaf>();
+                for (int k = 1; k <= kStop; ++k) foreach (OctreeLeaf leaf in octree.ByLevel[k].Values) if (small[k].Contains(OctreeKey.Pack3(leaf.I, leaf.J, leaf.L))) large.Add(leaf);
+                large.Sort((x, y) => x.Level != y.Level ? y.Level.CompareTo(x.Level) : x.L != y.L ? x.L.CompareTo(y.L) : x.J != y.J ? x.J.CompareTo(y.J) : x.I.CompareTo(y.I));
+                var parts = new List<OctreeLeaf>(8);
+                for (int i = 0; i < large.Count; ++i) {      // (grows)
+                    octree.RemoveLeaf(large[i]);
+                    parts.Clear();
+                    splitOne(large[i], parts);
+                    foreach (OctreeLeaf part in parts) {
+                        octree.AddLeaf(part);
+                        if (part.Level > 0 && small[part.Level].Contains(OctreeKey.Pack3(part.I, part.J, part.L))) large.Add(part);
+                    }
+                }
+            }
             octree.Balance2To1(splitOne);
             DrainNeedRefine(octree, needRefineQueue, splitOne);
             PhaseMilliseconds["o_bal"] = oSw.ElapsedMilliseconds; oSw.Restart();
@@ -1481,13 +1515,13 @@ namespace gs
             // Step 1c: Evaluate all level-0 Fine corners in parallel (reusing SlabLeaf P+/P- proven signs!)
             EvaluateFineCorners(tree, octree, d, ad, h, cap, nodeSigns, nodeFields, ref maxInsideU, out tooLarge);
             PhaseMilliseconds["o_fine"] = oSw.ElapsedMilliseconds; oSw.Restart();
-            if (tooLarge || CancelF()) return octree;
+            if (tooLarge || CancelF()) return;
 
             // Step 1d: Transition Consistency Pass (Theorem 3 / Attack C Killer 1):
             // Ensure every subdivided coarse edge and face of every SlabLeaf matches the fine sign topology.
             var badTransition = new List<OctreeLeaf>();
             var tmpChildren = new List<OctreeLeaf>(8);
-            octree.Added = null;
+            if (small == null) octree.Added = null;
             const int CheckPart = 256;
             while (!CancelF()) {
                 badTransition.Clear();
@@ -1551,13 +1585,13 @@ namespace gs
                 DrainNeedRefine(octree, needRefineQueue, splitOne);
                 if (octree.ByLevel[0].Count > prevFineCount) {
                     EvaluateFineCorners(tree, octree, d, ad, h, cap, nodeSigns, nodeFields, ref maxInsideU, out tooLarge);
-                    if (tooLarge) return octree;
+                    if (tooLarge) return;
                 }
             }
             octree.Added = null;
             PhaseMilliseconds["o_trans"] = oSw.ElapsedMilliseconds;
 
-            return octree;
+            return;
         }
 
         static void DrainNeedRefine(AdaptiveOctree octree, Queue<OctreeLeaf> needRefineQueue, Action<OctreeLeaf, List<OctreeLeaf>> splitOne)

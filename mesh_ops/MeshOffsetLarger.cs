@@ -15,7 +15,7 @@ namespace gs
         /// <summary> the result comes from the grid with larger cells </summary>
         public bool UsedLargerCells { get; private set; }
         internal string LargerReason = "";      // why not
-        internal string LargerTimes = "";
+        internal string LargerTimes = ""; internal int LargerWholeAgain;
         bool largerPath;
         const int SmallRings = 10;              // cells around a missing place that stay small: the refined ones grow by a few, and the join needs LocalContoured more
 
@@ -49,13 +49,17 @@ namespace gs
                 if (check && RepairsMissing && !suppressRefine && !suppressMissing && cover.Bound > near) {
                     maker.KeepSmall(cover.Missing.Concat(cover.Open).Select(y => cell_at(y, origin, h)), SmallRings);
                     var before = stage;
-                    stage = maker.ContourStage(mesh, tree, d, h, origin, nx, ny, nz, tol, near, phase);
-                    LargerTimes += " | " + string.Join(" ", maker.PhaseMilliseconds.Select(k => k.Key + " " + k.Value));
-                    if (stage == null) { LargerReason = "contour with small cells"; return false; }
-                    // most of the mesh is that of the first time: only the rest is measured, and only what the changed triangles covered is checked again
                     var changed = new HashSet<Vector3i>();
-                    double[] known = known_deviations(before, stage.Mesh, origin, h, changed);
-                    phase("larger-compare");
+                    double[] known;
+                    stage = maker.SmallerStage(before, mesh, tree, d, h, near, origin, out known, changed, phase);
+                    if (CancelF()) return false;
+                    if (stage == null) {      // (the whole again)
+                        ++LargerWholeAgain;
+                        stage = maker.ContourStage(mesh, tree, d, h, origin, nx, ny, nz, tol, near, phase);
+                        if (stage == null) { LargerReason = "contour with small cells"; return false; }
+                        known = known_deviations(before, stage.Mesh, origin, h, changed);
+                    }
+                    // only the new triangles are measured, and only what the changed ones covered is checked again
                     if (!maker.CertifyStage(stage, mesh, tree, d, tol, near, phase, known)) return false;
                     foreach (Vector3d y in cover.Missing.Concat(cover.Open)) changed.Add(cell_at(y, origin, h));
                     int reach = (int)Math.Ceiling((Math.Max(h, 1.5 * tol) + tol) / h - 1e-9) + 1;

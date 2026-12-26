@@ -1,6 +1,7 @@
 // Copyright (c) geometry3Sharp contributors. Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 
 namespace gs
@@ -110,8 +111,11 @@ namespace gs
             DMesh3 inputMesh, SlabAABBTree tree, AdaptiveOctree octree,
             double d, double ad, double h, double tauSlab,
             Dictionary<long, sbyte> nodeSigns, Dictionary<long, double> nodeFields,
-            out List<TriCertMeta> triMeta, out int nonManifoldTriangles, out bool selfIntersectionFree)
+            out List<TriCertMeta> triMeta, out int nonManifoldTriangles, out bool selfIntersectionFree, HashSet<Vector3i> blocks = null)
         {
+            // blocks: only the crossings of cells in these are contoured, so the mesh is open and wrong at their rim
+            Func<OctreeLeaf, bool> within = (leaf) => blocks == null || blocks.Contains(new Vector3i((leaf.I << leaf.Level) >> BlockLevel, (leaf.J << leaf.Level) >> BlockLevel, (leaf.L << leaf.Level) >> BlockLevel));
+            if (blocks != null) foreach (OctreeLeaf leaf in octree.AllLeaves()) leaf.DenseIdx = -1;
             var metaList = new List<TriCertMeta>();
             triMeta = metaList;
             nonManifoldTriangles = 0;
@@ -125,7 +129,7 @@ namespace gs
                 int span = 1 << k;
                 foreach (var kv in octree.ByLevel[k]) {
                     OctreeLeaf leaf = kv.Value;
-                    if (leaf.Kind == LeafKind.Empty) continue;
+                    if (leaf.Kind == LeafKind.Empty || !within(leaf)) continue;
                     int fx0 = leaf.I << k, fy0 = leaf.J << k, fz0 = leaf.L << k;
                     for (int q = 0; q < 8; ++q) {
                         int nfx = fx0 + ((q & 1) != 0 ? span : 0);
@@ -168,7 +172,7 @@ namespace gs
                 int km = k - 1, kp = k + 1;
                 int span = 1 << k;
                 int half = span >> 1;
-                var leavesAtK = new List<OctreeLeaf>(levelMap.Values);
+                var leavesAtK = blocks == null ? new List<OctreeLeaf>(levelMap.Values) : levelMap.Values.Where(within).ToList();
                 leavesAtK.Sort((a, b) => {
                     int c = a.L.CompareTo(b.L); if (c != 0) return c;
                     c = a.J.CompareTo(b.J); if (c != 0) return c;
@@ -995,7 +999,7 @@ namespace gs
             PhaseMilliseconds["c_thin"] = cSw.ElapsedMilliseconds;
 
             // 9. Safety net: positive signed volume orientation
-            if (mesh.TriangleCount > 0) {
+            if (mesh.TriangleCount > 0 && blocks == null) {
                 Vector3d center = mesh.CachedBounds.Center;
                 if (MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), (vid) => mesh.GetVertex(vid) - center).x < 0)
                     mesh.ReverseOrientation(false);
