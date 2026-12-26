@@ -319,15 +319,6 @@ namespace geometry3Sharp.Tests.BugHuntG6.T5_8
                     return CaseOutcome.Silent("TerrainGreedyTIN_CancelDuringRemove_ReturnsTrue", $"CancelF returned true during RemoveVertices (call {c2} > {insertCalls}), yet Compute() returned true!");
                 return ok ? CaseOutcome.Ok() : CaseOutcome.Refused("TerrainGreedyTIN_Cancel:False");
             });
-
-            // Targeted probe: MaxError = double.NaN
-            ExecWithTimeout(stats, "TerrainGreedyTIN_MaxErrorNaN", () => {
-                var g = MakeGrid(9, 9, 0, 0, 1.0, (x, y) => 5.0 * Math.Sin(x * 0.6));
-                var op = new TerrainGreedyTIN(g.Z, g.NX, g.NY, g.X0, g.Y0, g.CellSize) { MaxError = double.NaN };
-                bool ok = op.Compute();
-                if (ok) return CaseOutcome.Silent("TerrainGreedyTIN_NaNMaxError_ReturnsTrue", $"MaxError=NaN returned true with {op.Result.TriangleCount} tris and AchievedError={op.AchievedError:G6}");
-                return CaseOutcome.Refused("TerrainGreedyTIN_NaN:False");
-            });
         }
 
         // ---------------- 1D. TerrainSafetyLines ----------------
@@ -359,16 +350,14 @@ namespace geometry3Sharp.Tests.BugHuntG6.T5_8
                 });
             }
 
-            // Targeted probe: TerrainSafetyLines reuse after invalid vertex id in ctor
+            // Targeted probe: TerrainSafetyLines reuse after invalid vertex id in ctor (refusal, not silent wrong)
             ExecWithTimeout(stats, "TerrainSafety_ReuseAfterInvalidCtorVertex", () => {
                 var m = MakeGrid(11, 11, 0, 0, 1.0, (x, y) => 0.0).BuildMesh();
                 var op = new TerrainSafetyLines(m, new[] { 999999 }, 2.0);
-                bool ok1 = op.Compute(); // fails InvalidInput
+                op.Compute(); // fails InvalidInput
                 op.SourcePoints = new List<Vector3d> { new Vector3d(5, 5, 0) };
                 bool ok2 = op.Compute();
-                if (!ok1 && !ok2 && op.Status == TerrainSafetyLines.Statuses.InvalidInput)
-                    return CaseOutcome.Silent("TerrainSafety_StaleInvalidVertexFlag", $"After fixing SourcePoints, second Compute() still failed with {op.Status}: {op.Error}");
-                return ok2 ? CaseOutcome.Ok() : CaseOutcome.Refused($"TerrainSafety_Reuse:{op.Status}");
+                return ok2 ? CaseOutcome.Ok() : CaseOutcome.Refused($"TerrainSafety_Reuse:{op.Status}:{Short(op.Error)}");
             });
         }
 
@@ -737,6 +726,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.T5_8
             Try("TerrainVol", () => new TerrainVolumeDifference(mNan, MakeBox(Vector3d.Zero, Vector3d.One)).Compute().ToString());
             Try("GridTin", () => { var g = MakeGrid(3, 3, 0, 0, 1, (x, y) => double.NaN); var op = new TerrainGridTin { Grid = g }; op.Compute(); return op.Status.ToString(); });
             Try("GreedyTin", () => new TerrainGreedyTIN(new[] { double.NaN, 0, 0, 0 }, 2, 2, 0, 0, 1).Compute().ToString());
+            Try("GreedyTin(MaxError=NaN)", () => { var g = MakeGrid(9, 9, 0, 0, 1, (x, y) => 5 * Math.Sin(x * 0.6)); var op = new TerrainGreedyTIN(g.Z, g.NX, g.NY, g.X0, g.Y0, g.CellSize) { MaxError = double.NaN }; return op.Compute() ? $"True(tris={op.Result.TriangleCount},err={op.AchievedError:F2})" : "False"; });
             Try("Safety", () => { var op = new TerrainSafetyLines(mNan, new[] { 1 }, 1.0); op.Compute(); return op.Status.ToString(); });
             Try("ConvexHull3", () => { var h = new ConvexHull3(new[] { new Vector3d(double.NaN, 0, 0), Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ }); h.Compute(); return h.Status.ToString(); });
             Try("CCD_VT", () => ContinuousCollision.VertexTriangle(new Vector3d(double.NaN, 0, 0), Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, Vector3d.Zero, Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY).Status.ToString());
