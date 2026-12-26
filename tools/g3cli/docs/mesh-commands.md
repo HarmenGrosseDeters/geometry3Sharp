@@ -298,6 +298,8 @@ g3cli convert part.obj part.stl --binary=false
 
 `uv` reports `atlas_status` (`distortion_limit_exceeded` if `--max-charts` was exhausted; layout remains overlap-free), and `achieved_padding`, the gap kept between the charts and to the border: when the packer finds no layout with `--padding` (many charts, or a padding near 0.25), it lowers the gap, `padding_lowered` is true and a warning says so.
 
+`convert` preserves vertex normals, colors, UVs, and triangle groups whenever the target format supports them (`obj`, `ply`, `gltf`/`glb`, `g3mesh` for vertex attributes; `obj` and `g3mesh` for triangle groups), and emits a warning in `warnings` when the target format omits attributes present on the input mesh.
+
 ---
 
 ## `solid_boolean` & `solid_boolean_diagnose`
@@ -417,8 +419,8 @@ g3cli tolerance_boolean a.stl b.stl --op difference --tolerance 0.05 --certain-o
 ```
 
 - **Flags:** `input_a`, `input_b`, `--op` (`difference` default, `union`, `intersection`), `--tolerance` (required, finite `> 0`), `--certain-output`, `--possible-output`, `--strict-rounding` (default `true`), `--binary`.
-- **JSON fields:** `op`, `tolerance`, `tolerance_status`, `certain_volume`, `uncertain_volume`, `possible_volume`, `volume_interval` (each `{min, max}`), optional `certain_output`, `possible_output`, `warnings`.
-- **Errors:** returns `operation_failed` with `tolerance_status` on library failure.
+- **JSON fields:** `op`, `tolerance`, `tolerance_status`, `certain_volume`, `uncertain_volume`, `possible_volume`, `volume_interval` (each `{min, max}`), optional `certain_output`, `certain_empty`, `possible_output`, `possible_empty`, `warnings`.
+- **Errors:** returns `write_error` upfront if an output directory does not exist, or `operation_failed` with `tolerance_status` on library failure.
 
 ---
 

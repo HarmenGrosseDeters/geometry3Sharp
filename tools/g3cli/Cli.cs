@@ -116,7 +116,7 @@ namespace g3cli
             var timeout = new Param("timeout_ms", ParamType.Integer, "default per-tool-call timeout in milliseconds (0 = no default timeout)") { Default = 0 };
             return Commands.Ok("help", new JsonObject() {
                 ["name"] = "mcp",
-                ["description"] = "Run as MCP server (JSON-RPC over stdio) with the commands above as tools.",
+                ["description"] = "Run as MCP server (JSON-RPC over stdio) exposing all g3cli commands as tools.",
                 ["usage"] = "g3cli mcp [--timeout-ms <ms>]",
                 ["arguments"] = new JsonObject() { [timeout.Name] = timeout.Schema() },
             });

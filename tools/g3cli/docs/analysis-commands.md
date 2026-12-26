@@ -159,6 +159,6 @@ Rigid Iterative Closest Point alignment of a source mesh or point cloud onto a t
 g3cli icp source.ply target.stl aligned.ply --max-iterations 25 --max-distance 2.0
 ```
 
-- **Flags:** `source` (mesh or vertex-only point cloud), `target` (mesh), `output` (optional aligned source mesh path), `--max-iterations` (default `25`, in `1..1000`), `--max-distance` (optional finite positive outlier cutoff), `--binary`.
+- **Flags:** `source` (mesh or vertex-only point cloud such as `.ply` or `.xyz`), `target` (mesh), `output` (optional positional or `--output` aligned source mesh path), `--max-iterations` (default `25`, in `1..1000`), `--max-distance` (optional finite positive outlier cutoff), `--binary`.
 - **JSON fields:** `source`, `target`, `converged`, `translation`, `rotation_quaternion` (`[x, y, z, w]`), `error`, `max_iterations`, optional `output`, `warnings` (includes a warning when `converged` is `false`).
 - **Errors:** returns `empty_mesh` when source has no vertices.

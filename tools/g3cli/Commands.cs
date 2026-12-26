@@ -226,19 +226,8 @@ namespace g3cli
             c.Params.Add(Binary());
             c.Run = args => {
                 MeshFiles.CheckWritable(args.String("output"));
-                var warnings = new List<string>();
-                DMesh3 mesh = MeshFiles.Read(args.String("input"), warnings);
-                bool selfInt = args.Bool("self_intersections");
-                var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output"), ["method"] = args.String("method") };
-                o["input_mesh"] = MeshReport.Metrics(mesh, selfInt);
-
-                Action<MeshAutoRepair> configure = r => {
-                    if (args.Has("tolerance")) {
-                        if (args.Number("tolerance") <= 0)
-                            throw new CommandException(ResultCodes.InvalidArguments, "'tolerance' must be > 0");
-                        r.RepairTolerance = args.Number("tolerance");
-                    }
-                };
+                if (args.Has("tolerance") && args.Number("tolerance") <= 0)
+                    throw new CommandException(ResultCodes.InvalidArguments, "'tolerance' must be > 0");
                 if (args.Integer("solidify_resolution") < 8 || args.Integer("solidify_resolution") > 2048)
                     throw new CommandException(ResultCodes.InvalidArguments, "'solidify_resolution' must be in 8..2048");
                 double minVolIoU = args.Number("min_volume_iou");
@@ -266,6 +255,17 @@ namespace g3cli
                 double separate = args.Number("separate_fraction");
                 if (!(separate > 0 && separate < 1))
                     throw new CommandException(ResultCodes.InvalidArguments, "'separate_fraction' must be in (0, 1)");
+
+                var warnings = new List<string>();
+                DMesh3 mesh = MeshFiles.Read(args.String("input"), warnings);
+                bool selfInt = args.Bool("self_intersections");
+                var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output"), ["method"] = args.String("method") };
+                o["input_mesh"] = MeshReport.Metrics(mesh, selfInt);
+
+                Action<MeshAutoRepair> configure = r => {
+                    if (args.Has("tolerance"))
+                        r.RepairTolerance = args.Number("tolerance");
+                };
 
                 DMesh3 result;
                 if (args.String("method") == "auto") {

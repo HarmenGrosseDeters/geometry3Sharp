@@ -28,6 +28,20 @@ namespace g3cli
                     $"cannot write '{path}': supported output formats are {string.Join(", ", WriteFormats)}");
         }
 
+        /// <summary> Fails with unknown_format or write_error unless path has a writable extension and its parent directory exists. </summary>
+        public static void CheckOutputPath(string path)
+        {
+            CheckWritable(path);
+            string dir;
+            try {
+                dir = Path.GetDirectoryName(Path.GetFullPath(path));
+            } catch (Exception e) {
+                throw new CommandException(ResultCodes.WriteError, $"cannot write '{path}': {e.Message}");
+            }
+            if (string.IsNullOrEmpty(dir) || Directory.Exists(dir) == false)
+                throw new CommandException(ResultCodes.WriteError, $"cannot write '{path}': directory does not exist");
+        }
+
         /// <summary>
         /// Reads all meshes of the file into one mesh. Fails with read_error, unknown_format or (no
         /// triangles) empty_mesh. Reader warnings are added to warnings.

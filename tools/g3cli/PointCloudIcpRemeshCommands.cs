@@ -23,7 +23,7 @@ namespace g3cli
                 Description = "Rigid Iterative Closest Point alignment of a source mesh or point cloud onto a target mesh (g3.MeshICP). " +
                     "Returns translation, rotation quaternion, alignment error, and optionally writes the aligned source mesh.",
             };
-            c.Params.Add(new Param("source", ParamType.String, "source mesh or point cloud file") { Required = true, Positional = true });
+            c.Params.Add(new Param("source", ParamType.String, $"source mesh or point cloud file ({string.Join(", ", MeshFiles.PointCloudReadFormats)})") { Required = true, Positional = true });
             c.Params.Add(new Param("target", ParamType.String, "target mesh file") { Required = true, Positional = true });
             c.Params.Add(new Param("output", ParamType.String, "optional output path for the aligned source mesh") { Positional = true });
             c.Params.Add(new Param("max_iterations", ParamType.Integer, "maximum ICP iterations") { Default = 25 });
@@ -84,7 +84,7 @@ namespace g3cli
                 Description = "Reconstruct a closed manifold surface mesh (gs.PointCloudSurface, which estimates and orients normals outward via gs.PointCloudNormals) " +
                     "from a point cloud (.ply, .xyz via mesh reader) or mesh vertices.",
             };
-            c.Params.Add(Input());
+            c.Params.Add(new Param("input", ParamType.String, $"input point cloud or mesh file ({string.Join(", ", MeshFiles.PointCloudReadFormats)})") { Required = true, Positional = true });
             c.Params.Add(Output());
             c.Params.Add(new Param("orient_normals", ParamType.Boolean, "consistently orient estimated normals outward (only true is supported by gs.PointCloudSurface)") { Default = true });
             c.Params.Add(SelfIntersections());
