@@ -72,7 +72,7 @@ namespace g3
                     int iNext = (ii + 1) % N;
                     Vector3d prev = Curve[iPrev], next = Curve[iNext];
                     Vector3d c = (prev + next) * 0.5f;
-                    Curve[i] = (1 - Alpha) * Curve[i] + (Alpha) * c;
+                    Curve[i] = (1 - (double)Alpha) * Curve[i] + (double)Alpha * c;
                 }
             }
         }
@@ -90,7 +90,7 @@ namespace g3
 
                     Vector3d prev = Curve[i - 1], next = Curve[i + 1];
                     Vector3d c = (prev + next) * 0.5f;
-                    Curve[i] = (1 - Alpha) * Curve[i] + (Alpha) * c;
+                    Curve[i] = (1 - (double)Alpha) * Curve[i] + (double)Alpha * c;
                 }
             }
         }
@@ -122,6 +122,7 @@ namespace g3
         }
 
         // arclength in either direction along curve, from handle, over which deformation falls off
+        // (on a closed curve both directions go on across the first vertex; where they meet, the shorter way counts)
         double _arcradius;
         public double ArcRadius {
             get { return _arcradius; }
@@ -213,59 +214,47 @@ namespace g3
                 iStart = CurveUtils.FindNearestIndex(Curve, Handle);
             }
 
-            // walk forward and backward to figure out how many verts we have in ROI
-            int nTotal = 1;
+            List<int> index = new List<int>() { iStart };
+            List<double> weights = new List<double>() { WeightFunc(0, ArcRadius) };
 
-            double cumSumFW = 0;
-            int nForward = -1;
-            for ( int i = iStart+1; i < N && cumSumFW < ArcRadius; ++i ) {
-                double d = (Curve.GetVertex(i) - Curve.GetVertex(i - 1)).Length;
-                cumSumFW += d;
-                if (cumSumFW < ArcRadius) {
-                    nTotal++;
-                    nForward = i;
+            // walk forward and backward. A closed curve goes on across vertex 0: the vertices up to half of its length are
+            // reached forward, the others backward, so that each one is reached once, on the shorter way
+            int nForward = N - 1 - iStart, nBack = iStart;
+            if (Curve.Closed) {
+                double half = Curve.ArcLength / 2, sum = 0;
+                nForward = 0;
+                while (nForward < N - 1) {
+                    int i = (iStart + nForward) % N;
+                    sum += (Curve.GetVertex((i + 1) % N) - Curve.GetVertex(i)).Length;
+                    if (sum > half)
+                        break;
+                    nForward++;
                 }
+                nBack = N - 1 - nForward;
             }
-            double cumSumBW = 0;
-            int nBack = -1;
-            for (int i = iStart - 1; i >= 0 && cumSumBW < ArcRadius; --i) {
-                double d = (Curve.GetVertex(i) - Curve.GetVertex(i+1)).Length;
-                cumSumBW += d;
-                if (cumSumBW < ArcRadius) {
-                    nTotal++;
-                    nBack = i;
-                }
-            }
+            append_roi(iStart, 1, nForward, index, weights);
+            append_roi(iStart, -1, nBack, index, weights);
 
-            if (roi_index == null || roi_index.Length != nTotal ) {
-                roi_index = new int[nTotal];
-                roi_weights = new double[nTotal];
-            }
-            int roiI = 0;
-
-            roi_index[roiI] = iStart;
-            roi_weights[roiI++] = WeightFunc(0, ArcRadius);
-
-            // now fill roi arrays
-            if (nForward >= 0) {
-                cumSumFW = 0;
-                for (int i = iStart + 1; i <= nForward; ++i) {
-                    cumSumFW += (Curve.GetVertex(i) - Curve.GetVertex(i - 1)).Length;
-                    roi_index[roiI] = i;
-                    roi_weights[roiI++] = WeightFunc(cumSumFW, ArcRadius);
-                }
-            }
-            if (nBack >= 0) {
-                cumSumBW = 0;
-                for (int i = iStart - 1; i >= nBack; --i) {
-                    cumSumBW += (Curve.GetVertex(i) - Curve.GetVertex(i + 1)).Length;
-                    roi_index[roiI] = i;
-                    roi_weights[roiI++] = WeightFunc(cumSumBW, ArcRadius);
-                }
-            }
-
+            roi_index = index.ToArray();
+            roi_weights = weights.ToArray();
             roi_valid = true;
             curve_timestamp = Curve.Timestamp;
+        }
+
+        // append up to nMax vertices after iStart in direction step (1 or -1) that are closer than ArcRadius along the curve
+        void append_roi(int iStart, int step, int nMax, List<int> index, List<double> weights)
+        {
+            int N = Curve.VertexCount;
+            double sum = 0;
+            for (int k = 0, prev = iStart; k < nMax; ++k) {
+                int i = (prev + step + N) % N;
+                sum += (Curve.GetVertex(i) - Curve.GetVertex(prev)).Length;
+                if ((sum < ArcRadius) == false)
+                    break;
+                index.Add(i);
+                weights.Add(WeightFunc(sum, ArcRadius));
+                prev = i;
+            }
         }
 
     }

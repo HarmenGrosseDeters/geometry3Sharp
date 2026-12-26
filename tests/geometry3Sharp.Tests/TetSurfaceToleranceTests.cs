@@ -592,20 +592,35 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // CancelF is also polled by a timer while the booleans run, so the number of calls differs from run to run: the cancel is placed relative to marks in the run
         [Fact]
         public void CancelWhileFinishing()
         {
-            DMesh3 m = Cylinder(); long before = 0, all = 0;
-            Finish(m, false, t => t.CancelF = () => { before++; return false; });
-            Finish(m, set: t => t.CancelF = () => { all++; return false; });
-            Assert.True(all > before);
-            // as the finishing run starts, and at the last check of its tets
-            foreach (long at in new[] { before + 1, all }) {
-                long calls = 0;
-                MeshTetrahedralization tm = Finish(m, set: t => t.CancelF = () => ++calls >= at);
-                Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); Assert.Null(tm.Result); Assert.Null(tm.Fidelity); Assert.Null(tm.Targets);
-                Assert.True(tm.Counts == null || !tm.Counts.ContainsKey("improve_visits") && !tm.Counts.ContainsKey("surface_tolerance"));
+            DMesh3 m = Cylinder();
+            // as the finishing run starts
+            bool starting = false;
+            MeshTetrahedralization tm = Finish(m, set: t => { t.FinishStartingForTest = () => starting = true; t.CancelF = () => starting; });
+            Assert.True(starting); AssertCancelled(tm);
+            // at each check of its tets in turn until a run has no check left to cancel at (on a loaded machine the last ones may be skipped)
+            int at = 1;
+            for (; at < 100; ++at) {
+                bool done = false, fired = false; int calls = 0;
+                tm = Finish(m, set: t => {
+                    t.FinishTamperForTest = r => { done = true; return r; };
+                    t.CancelF = () => { if (!done || System.Threading.Interlocked.Increment(ref calls) < at) return false; fired = true; return true; };
+                });
+                Assert.True(done);
+                if (!fired) break;
+                AssertCancelled(tm);
             }
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status);
+            Assert.InRange(at, 3, 99);      // there were checks to cancel at
+        }
+
+        static void AssertCancelled(MeshTetrahedralization tm)
+        {
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); Assert.Null(tm.Result); Assert.Null(tm.Fidelity); Assert.Null(tm.Targets);
+            Assert.True(tm.Counts == null || !tm.Counts.ContainsKey("improve_visits") && !tm.Counts.ContainsKey("surface_tolerance"));
         }
 
         [Fact]

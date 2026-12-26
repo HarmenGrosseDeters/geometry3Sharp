@@ -13,7 +13,17 @@ namespace g3
     {
         public int Hash;
 
-        public HashBuilder(int init = unchecked((int)2166136261) )
+        const int OffsetBasis = unchecked((int)2166136261);
+
+        /// <summary>
+        /// Starts at the FNV offset basis. (Without this constructor "new HashBuilder()" is the default value of the struct, and not the
+        /// constructor below: the hash was 0, and stayed 0 for any number of zeros.) default(HashBuilder) still starts at 0.
+        /// </summary>
+        public HashBuilder() : this(OffsetBasis)
+        {
+        }
+
+        public HashBuilder(int init = OffsetBasis)
         {
             Hash = init;
         }

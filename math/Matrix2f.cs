@@ -105,7 +105,7 @@ namespace g3
 
         public void Orthonormalize ()
         {
-            // Algorithm uses Gram-Schmidt orthogonalization.  If 'this' matrix is
+            // Gram-Schmidt orthogonalization.  If 'this' matrix is
             // M = [m0|m1], then orthonormal output matrix is Q = [q0|q1],
             //
             //   q0 = m0/|m0|
@@ -114,21 +114,19 @@ namespace g3
             // where |V| indicates length of vector V and A*B indicates dot
             // product of vectors A and B.
 
+            // The side of m0 on which m1 lies (exact: the products of two floats fit into a double).
+            float side = ((double)m00 * m11 - (double)m10 * m01 < 0) ? -1 : 1;
+
             // Compute q0.
             float invLength = 1.0f / (float)Math.Sqrt(m00 * m00 + m10 * m10);
 
             m00 *= invLength;
             m10 *= invLength;
 
-            // Compute q1.
-            float dot0 = m00 * m01 + m10 * m11;
-            m01 -= dot0 * m00;
-            m11 -= dot0 * m10;
-
-            invLength = 1.0f / (float)Math.Sqrt(m01 * m01 + m11 * m11);
-
-            m01 *= invLength;
-            m11 *= invLength;
+            // q1 is q0 turned by a right angle, to that side. (The difference in the formula above cancels where m1 is nearly parallel to
+            // m0, and what is left is not perpendicular to q0.)
+            m01 = -side * m10;
+            m11 = side * m00;
         }
 
 
