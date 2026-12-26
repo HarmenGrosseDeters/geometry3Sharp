@@ -248,6 +248,24 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // the mesh may grow between two runs of one instance: the touching points of the run before must not be kept (their list is as long as the mesh was then)
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ASecondComputeSeesAPartAddedInBetween(bool touches)
+        {
+            var s = Chain(3); int[] sources = { s.Flat[0].Keys.ElementAt(7) };
+            var g = new PolyhedralGeodesicDistance(s.Mesh); g.Compute(sources); AssertRight(s, sources, g);
+            int before = s.Mesh.MaxVertexID, on = touches ? s.Flat[1].Keys.First(v => !s.Touching().Contains(v)) : -1;
+            s.Add(new Random(5), 6, 5, 0, on);
+            Assert.True(s.Mesh.MaxVertexID > before);
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(sources));
+            if (touches) AssertRight(s, sources, g);
+            else Assert.All(Enumerable.Range(0, s.Mesh.MaxVertexID), v => Assert.Equal(v >= before, double.IsNaN(g.Distance[v])));
+            var fresh = new PolyhedralGeodesicDistance(s.Mesh); fresh.Compute(sources);
+            Assert.Equal(fresh.Distance, g.Distance); Assert.Equal(fresh.MaxErrorBound, g.MaxErrorBound); Assert.Equal(fresh.UnreachedVertices, g.UnreachedVertices);
+        }
+
         [Fact]
         public void ASecondComputeGivesTheSame()
         {
