@@ -391,10 +391,29 @@ namespace TetEnvelopeMesher
         }
         bool is_edge(int p, int q) { if (M.VT[p].N > M.VT[q].N) (p, q) = (q, p); foreach (int t in M.VT[p].Span) if (M.Has(t, q)) return true; return false; }
 
+        // late rounds work only near the bad tets: the rest of a large mesh is good already, and every round over it costs as much as the first (147729: 40 of 50 rounds for less than 200 of 500,000 tets)
+        public double NearOnlyBelow = 0; const int NearRings = 3;       // (the share of bad tets; 0: never)
+        bool nearOnly; bool[] close = new bool[0];
+        bool near(int v) => !nearOnly || v >= close.Length || close[v];       // (vertices made since then are near)
+        bool near(int p, int q) => near(p) || near(q);
+        bool near(int a, int b, int c, int d) => near(a) || near(b) || near(c) || near(d);
+        public int NearRounds;
+        void find_near(int bad)
+        {
+            nearOnly = bad > 0 && bad < NearOnlyBelow * M.Count; if (!nearOnly) return;
+            NearRounds++; close = new bool[M.NV]; var now = new List<int>();
+            for (int t = 0; t < M.NT; ++t) if (M.Alive(t) && M.Label[t] == 1 && energy[t] >= TargetEnergy) for (int i = 0; i < 4; ++i) { int v = M.V[4 * t + i]; if (!close[v]) { close[v] = true; now.Add(v); } }
+            for (int ring = 0; ring < NearRings; ++ring) {
+                var next = new List<int>();
+                foreach (int v in now) foreach (int t in M.VT[v].Span) for (int i = 0; i < 4; ++i) { int u = M.V[4 * t + i]; if (!close[u]) { close[u] = true; next.Add(u); } }
+                now = next;
+            }
+        }
+
         void split_pass()
         {
             // the outside only has to exist (it keeps the border from crossing itself): its own edges are not split and may be longer
-            var l = edges((p, q, len) => len > 4.0 / 3 * length_of(p, q) && has_inside(p, q), true);
+            var l = edges((p, q, len) => near(p, q) && len > 4.0 / 3 * length_of(p, q) && has_inside(p, q), true);
             foreach (var (_, p, q) in l.OrderByDescending(e => e.len).ThenBy(e => e.p).ThenBy(e => e.q)) if (is_edge(p, q)) split(p, q);
         }
         bool has_inside(int p, int q) { foreach (int t in M.VT[p].Span) if (M.Label[t] == 1 && M.Has(t, q)) return true; return false; }
@@ -402,7 +421,7 @@ namespace TetEnvelopeMesher
         {
             for (int again = 0; again < 10; ++again) {
                 long n = Collapses;
-                foreach (var (_, p, q) in edges((p, q, len) => len < 0.8 * length_of(p, q) || len < 0.8 * Length && !has_inside(p, q), again == 0 && round < 3).OrderBy(e => e.len).ThenBy(e => e.p).ThenBy(e => e.q).ToList()) {
+                foreach (var (_, p, q) in edges((p, q, len) => near(p, q) && (len < 0.8 * length_of(p, q) || len < 0.8 * Length && !has_inside(p, q)), again == 0 && round < 3).OrderBy(e => e.len).ThenBy(e => e.p).ThenBy(e => e.q).ToList()) {
                     if (M.VT[p].N == 0 || M.VT[q].N == 0 || !is_edge(p, q)) continue;
                     if (!collapse(p, q)) collapse(q, p);
                 }
@@ -413,10 +432,10 @@ namespace TetEnvelopeMesher
         double worst_around(int p, int q) { double e = 0; foreach (int t in M.VT[p].Span) if (M.Has(t, q)) e = Math.Max(e, energy[t]); return e; }
         void swap_pass()
         {
-            foreach (var (_, p, q) in edges((p, q, len) => worst_around(p, q) > 5, false).OrderByDescending(e => e.len).ThenBy(e => e.p).ThenBy(e => e.q).ToList()) if (is_edge(p, q)) swap(p, q);
-            for (int t = 0, n = M.NT; t < n; ++t) if (M.Alive(t) && energy[t] > 5) for (int f = 0; f < 4 && M.Alive(t); ++f) if (swap_face(t, f)) break;
+            foreach (var (_, p, q) in edges((p, q, len) => near(p, q) && worst_around(p, q) > 5, false).OrderByDescending(e => e.len).ThenBy(e => e.p).ThenBy(e => e.q).ToList()) if (is_edge(p, q)) swap(p, q);
+            for (int t = 0, n = M.NT; t < n; ++t) if (M.Alive(t) && energy[t] > 5 && near(M.V[4 * t], M.V[4 * t + 1], M.V[4 * t + 2], M.V[4 * t + 3])) for (int f = 0; f < 4 && M.Alive(t); ++f) if (swap_face(t, f)) break;
         }
-        void smooth_pass() { for (int v = 0; v < M.NV; ++v) if (M.VT[v].N > 0 && changed[v] >= round - 1) smooth(v); }
+        void smooth_pass() { for (int v = 0; v < M.NV; ++v) if (M.VT[v].N > 0 && changed[v] >= round - 1 && near(v)) smooth(v); }
 
         double worst(out int bad, out int inside)
         {
@@ -481,13 +500,13 @@ namespace TetEnvelopeMesher
                 Log($"    round {Rounds}: {M.Count} tets, {inside} inside, worst energy {w:G4}, {bad} above {TargetEnergy}; splits {Splits}, collapses {Collapses}, swaps {Swaps} {FaceSwaps}, moves {Moves}, envelope refused {EnvelopeRefused} of {EnvelopeAsked}{(Bits ? " | bits " + M.Bits() : "")}");
                 if (w < TargetEnergy) break;
                 if (M.Count > Math.Max(MaxTets, 3 * atStart)) throw new EnvelopeMesher.TooManyTets("they were improved");
-                bool stuck = w > 0.9 * last && bad > 0.9 * lastBad; if (stuck || GrowAtOnce) set_sizes(stuck);
+                find_near(bad); bool stuck = w > 0.9 * last && bad > 0.9 * lastBad; if (stuck || GrowAtOnce) set_sizes(stuck);
                 last = w; lastBad = bad;
                 // (thin places may need tets smaller than the smallest edge asked for: no better for 15 rounds, and closing gaps did not help either)
                 if (w < 0.95 * leastWorst || bad < 0.95 * leastBad) { still = 0; leastWorst = Math.Min(w, leastWorst); leastBad = Math.Min(bad, leastBad); } else if (++still >= 15 && Rounds > 21) break;
                 if (Rounds >= 20 && Rounds % 10 == 0) { int n = close_gaps(); if (n > 0) { Filled += n; int r = Repair(0.2 * Eps); Log($"    gaps narrower than the envelope closed: {n} tets, {r} places repaired"); } }
             }
-            coarsen(); diagnose();
+            nearOnly = false; coarsen(); diagnose();
         }
         void diagnose()
         {
@@ -544,14 +563,14 @@ namespace TetEnvelopeMesher
             var at = new List<int>(); stamp++;
             for (int t = 0; t < M.NT; ++t) if (M.Alive(t) && M.Label[t] == 1 && energy[t] >= TargetEnergy) for (int i = 0; i < 4; ++i) { int v = M.V[4 * t + i]; if (mark2[v] != stamp) { mark2[v] = stamp; at.Add(v); } }
             int s0 = stamp;
-            for (int v = 0; v < M.NV; ++v) if (M.VT[v].N > 0 && mark2[v] != s0) size[v] = Math.Min(1, 1.5 * size[v]);
+            for (int v = 0; v < M.NV; ++v) if (M.VT[v].N > 0 && mark2[v] != s0 && near(v)) size[v] = Math.Min(1, 1.5 * size[v]);
             double least = Eps / Length;
             if (smaller) foreach (int v in at) size[v] = Math.Max(least, 0.5 * size[v]);
             // graded: a neighbour at distance x may be larger by x
             var queue = new PriorityQueue<int, (double, int)>(); foreach (int v in at) queue.Enqueue(v, (size[v], v));
             while (queue.TryDequeue(out int v, out var key)) {
                 if (key.Item1 > size[v]) continue;
-                foreach (int t in M.VT[v].Span) for (int i = 0; i < 4; ++i) { int u = M.V[4 * t + i]; double s = size[v] + 0.5 * M.P[u].Distance(M.P[v]) / Length; if (s < size[u]) { size[u] = s; queue.Enqueue(u, (s, u)); } }
+                foreach (int t in M.VT[v].Span) for (int i = 0; i < 4; ++i) { int u = M.V[4 * t + i]; double s = size[v] + 0.5 * M.P[u].Distance(M.P[v]) / Length; if (s < size[u] && near(u)) { size[u] = s; queue.Enqueue(u, (s, u)); } }
             }
         }
     }

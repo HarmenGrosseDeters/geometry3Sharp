@@ -167,8 +167,8 @@ namespace TetEnvelopeMesher
         public static TetMesh3 Run(string arm, DMesh3 mesh, out string note)
         {
             note = "";
-            if (arm == "envelope" || arm == "envelope-grow") {       // (grow: sizes grow at once and a lower target energy, 18 % more tets and a ninth of the flat ones, #2964 8084122721)
-                var steps = new List<string>(); var m = new EnvelopeMesher { GrowAtOnce = arm == "envelope-grow", Log = l => { if (l.StartsWith("  ") && !l.StartsWith("   ") || l.Contains(" s  ")) steps.Add(l.Trim()); } }; TetMesh3 r = m.Compute(mesh);
+            if (arm == "envelope" || arm == "envelope-grow" || arm == "envelope-near") {       // (grow: sizes grow at once and a lower target energy, 18 % more tets and a ninth of the flat ones, #2964 8084122721)
+                var steps = new List<string>(); var m = new EnvelopeMesher { GrowAtOnce = arm == "envelope-grow", NearOnly = arm == "envelope-near", Log = l => { if (l.StartsWith("  ") && !l.StartsWith("   ") || l.Contains(" s  ")) steps.Add(l.Trim()); } }; TetMesh3 r = m.Compute(mesh);
                 note = $"tolerance {m.UsedTolerance}, rounds {m.Rounds}, never inserted {m.NeverInserted}, bits {Program.Hash(r)} | steps: {string.Join("; ", steps)}"; if (m.Refused != null) note = $"refused: {m.Refused} | {note}"; return m.Refused == null ? r : null;
             }
             if (arm == "default" || arm == "tolerance" || arm == "finished") {

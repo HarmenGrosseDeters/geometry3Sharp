@@ -98,7 +98,7 @@ namespace TetEnvelopeMesher
             Inserted = new DMesh3(S, true);
             foreach (int v in Inserted.VertexIndices()) Inserted.SetVertex(v, scaled(Inserted.GetVertex(v), exponent));
         }
-        internal bool Uncrossed = true, CheckFirstStage = true, GrowAtOnce = false;       // (to measure what they do)
+        internal bool NearOnly = false, Uncrossed = true, CheckFirstStage = true, GrowAtOnce = false;       // (to measure what they do)
         DMesh3 simplified(bool noNewCrossings)
         {
             var s = new DMesh3(input, true); double rest = 0.8;
@@ -292,10 +292,10 @@ namespace TetEnvelopeMesher
 
         void improve()
         {
-            var imp = new Improver(M, with_covers_of_openings(), eps, EdgeLength * diagonal) { Log = Log, Bits = Bits, MaxTets = MaxTets / 5 }; if (!GrowAtOnce) { imp.GrowAtOnce = false; imp.TargetEnergy = 10; imp.KeepBelow = 7; } if (KeepThin) { imp.Guard = new ThinGuard(M, input, new DMeshAABBTree3(input, true), eps); step($"points on rims of thin walls and gaps: {imp.Guard.Count}"); }
+            var imp = new Improver(M, with_covers_of_openings(), eps, EdgeLength * diagonal) { Log = Log, Bits = Bits, MaxTets = MaxTets / 5, NearOnlyBelow = NearOnly ? 0.001 : 0 }; if (!GrowAtOnce) { imp.GrowAtOnce = false; imp.TargetEnergy = 10; imp.KeepBelow = 7; } if (KeepThin) { imp.Guard = new ThinGuard(M, input, new DMeshAABBTree3(input, true), eps); step($"points on rims of thin walls and gaps: {imp.Guard.Count}"); }
             int cured = imp.Repair(0.2 * eps); if (cured > 0) step($"places where the border was not a surface: {cured}"); if (KeepThin) step($"thin places at the start: farthest {imp.Guard.Farthest / eps:F2} of the envelope, lost {imp.Guard.Lost}"); volume("repaired"); imp.Run(); Rounds = imp.Rounds; volume("improved");
             if (KeepThin) { long refused = imp.Guard.Refused; imp.Guard.Attach(3 * eps); LostThin = imp.Guard.Lost; step($"thin places at the end: farthest {imp.Guard.Farthest / eps:F2} of the envelope, lost {LostThin}, steps refused {refused}"); }
-            step($"improved in {imp.Rounds} rounds");
+            step($"improved in {imp.Rounds} rounds, {imp.NearRounds} of them only near bad tets");
         }
         public int Rounds { get; private set; }
 

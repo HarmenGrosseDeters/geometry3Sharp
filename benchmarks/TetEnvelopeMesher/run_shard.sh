@@ -16,7 +16,8 @@ fi
 CURED="112530 331745 325076 325084 226679 77525 99029 288447 314748"
 # new: 100 models that this method has never seen (fresh100b.txt; the check of PR 4135 is measured on them too), all in one run
 FRESH="$(dirname "$0")/fresh100b.txt"
-case "$MODE" in new) IDS="$(tr '\n' ' ' < "$FRESH")";; cures) IDS="$KNOWN $CURED";; xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
+# near: late rounds only near the bad tets (registration 8089372805), with and without, on the 29 known models and those of the second run
+case "$MODE" in near) IDS="$KNOWN $CURED $(tr '\n' ' ' < "$FRESH")";; new) IDS="$(tr '\n' ' ' < "$FRESH")";; cures) IDS="$KNOWN $CURED";; xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
 [ "$SHARD" = 0 ] && IDS="$IDS 218730"
 k=0
 for id in $IDS; do
@@ -29,7 +30,7 @@ for id in $IDS; do
     [ "$rc" -eq 0 ] || echo "$id | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | tee -a "$OUT"
     rm -f "$f"; continue
   fi
-  ARMS="envelope finished tolerance default"; [ "$MODE" = cures ] && ARMS="envelope envelope-grow"; [ "$MODE" = new ] && ARMS="envelope finished envelope-grow"
+  ARMS="envelope finished tolerance default"; [ "$MODE" = cures ] && ARMS="envelope envelope-grow"; [ "$MODE" = new ] && ARMS="envelope finished envelope-grow"; [ "$MODE" = near ] && ARMS="envelope envelope-near"
   for arm in $ARMS; do
     timeout 900 dotnet "$DLL" judge $arm "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}
     [ "$rc" -eq 0 ] || echo "$id | $arm | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | tee -a "$OUT"
