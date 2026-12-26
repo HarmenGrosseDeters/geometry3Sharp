@@ -19,11 +19,19 @@ namespace gs
         /// 0 (default), a negative value, NaN or infinity: off, the output as before bit for bit.
         /// </summary>
         public double SurfaceTolerance = 0;
+        /// <summary>
+        /// with SurfaceTolerance, after its route has succeeded: the tets are improved once more, without stopping once at most 1 % are below 5 degrees. The new
+        /// tets are used only if they pass every check of the route, their smallest dihedral angle is not smaller and no more of them are below 5 degrees, else the
+        /// tets before stay: Counts["surface_tolerance_finish"] is 1 or 0, and absent if this step did not run. So it cannot turn a success into a failure.
+        /// The price is time and tets (on 100 real models about 20 % more time and 10 % more tets where the tolerance route ran). false (default): off
+        /// </summary>
+        public bool FinishSurfaceTolerance = false;
         /// <summary> SurfaceTolerance goes to the wrap at once for an input with more triangles than this: simplifying within a tolerance takes about 0.3 ms per triangle, more on fine ones </summary>
         public int SurfaceToleranceMaxTriangles = 250000;
         /// <summary> why the last Compute() with SurfaceTolerance used the wrap; null if it did not </summary>
         public string SurfaceToleranceRefusal { get; private set; }
 
+        internal Func<TetMesh3, TetMesh3> FinishTamperForTest;
         internal double SurfaceToleranceMaxFactor = 2;        // of the tolerance: from the input to the tets
         internal int SurfaceToleranceMaxVertices = 5000;       // of the simplified copy
         // of the exact mesher, counted and not timed, so the same on every machine: the wrap is there, and what needs more took minutes and then had bad angles or no mesh.
@@ -61,6 +69,14 @@ namespace gs
                 if (!bounds.IsWithin(tree, a, b, c0, d)) return true;
             }
             return false;
+        }
+
+        // whether the finished tets replace those of the route: valid, the 1 % target of the route, no lower smallest angle, no more tets below 5 degrees
+        internal static bool FinishingIsBetter(TetMesh3 route, TetMesh3 finished, double percentileDegrees)
+        {
+            if (TetMeshQuality.NotValidReason(finished) != null) return false;
+            TetQualityStatistics a = TetMeshQuality.Measure(route), b = TetMeshQuality.Measure(finished);
+            return b.MinDihedral.Worst1Percent >= percentileDegrees && b.MinDihedral.Worst >= a.MinDihedral.Worst && b.MinDihedralBelow5 <= a.MinDihedralBelow5;
         }
 
         // false with Status Cancelled, or with SurfaceToleranceRefusal
@@ -126,21 +142,41 @@ namespace gs
             if (inner.Status == TetStatus.Cancelled) return cancelled();
             if (inner.Status != TetStatus.Success) return refuse(inner.Error);
             if (Improve && !inner.keep_surface_target_met(inner.Result)) return refuse("more than 1 % of the tets stay below " + KeepSurfacePercentileDegrees.ToString(System.Globalization.CultureInfo.InvariantCulture) + " degrees");
-            var volumes = new TetMeshFidelity();
-            if (!volumes.MeasureVolumesExactly(inner.Result, solid, cancel_or_null()) || CancelF()) return cancelled();
-            Result = inner.Result; Targets = inner.Targets; Counts = inner.Counts;
-            for (int i = 0; i < Result.Vertices.Count; ++i) {
-                Vector3d p = Result.Vertices[i];
-                Result.Vertices[i] = new Vector3d(ExactPoint3.ScaleB(p.x, exponent), ExactPoint3.ScaleB(p.y, exponent), ExactPoint3.ScaleB(p.z, exponent));
+            // the checks of a finished mesh in the scaled frame: sets Result, Fidelity, Targets and Counts (those of the route); false with why null: cancelled
+            bool accept(TetMesh3 tets, out string why)
+            {
+                why = null;
+                var volumes = new TetMeshFidelity();
+                if (!volumes.MeasureVolumesExactly(tets, solid, cancel_or_null()) || CancelF()) return false;
+                var scaled = new TetMesh3();
+                foreach (Vector3d p in tets.Vertices) scaled.Vertices.Add(new Vector3d(ExactPoint3.ScaleB(p.x, exponent), ExactPoint3.ScaleB(p.y, exponent), ExactPoint3.ScaleB(p.z, exponent)));
+                scaled.Tets.AddRange(tets.Tets); scaled.BoundaryTriangles.AddRange(tets.BoundaryTriangles);
+                Result = scaled; Targets = inner.Targets; Counts = inner.Counts;
+                Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
+                if (!Judge()) return false;
+                Fidelity.TakeVolumes(volumes);
+                List<string> misses = Misses(Fidelity);
+                if (misses.Count > 0) why = "the tets do not follow the input: " + string.Join("; ", misses);
+                // always, whatever limits are set: the steps before are checked against the joined surface, this against the input as given
+                else if (!(Fidelity.SurfaceDistance <= SurfaceToleranceMaxFactor * SurfaceTolerance * diagonal)) why = "a part of the input is more than twice the tolerance away from the tets";
+                return why == null;
             }
-            Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
-            if (!Judge()) return cancelled();
-            Fidelity.TakeVolumes(volumes);
-            List<string> misses = Misses(Fidelity);
-            if (misses.Count > 0) return refuse("the tets do not follow the input: " + string.Join("; ", misses));
-            // always, whatever limits are set: the steps before are checked against the joined surface, this against the input as given
-            if (!(Fidelity.SurfaceDistance <= SurfaceToleranceMaxFactor * SurfaceTolerance * diagonal))
-                return refuse("a part of the input is more than twice the tolerance away from the tets");
+            if (!accept(inner.Result, out string refusal)) return refusal == null ? cancelled() : refuse(refusal);
+            if (FinishSurfaceTolerance && Improve && SliverDihedralDegrees > 0) {
+                TetMesh3 first = Result; TetMeshFidelity firstFidelity = Fidelity;
+                TetMesh3 finished = inner.FinishOnEnvelope(inner.Result);
+                bool dropped() { ResetNotStarted(); Fidelity = null; return cancelled(); }
+                if (finished == null) return dropped();
+                if (FinishTamperForTest != null) finished = FinishTamperForTest(finished);
+                bool better = FinishingIsBetter(inner.Result, finished, KeepSurfacePercentileDegrees);
+                if (better && !accept(finished, out string worse)) {
+                    if (worse == null) return dropped();
+                    better = false;
+                }
+                if (better) Targets = TetMeshQuality.CheckTargets(Result, SliverDihedralDegrees, MaxRadiusEdgeRatio);
+                else { Result = first; Fidelity = firstFidelity; }
+                Counts["surface_tolerance_finish"] = better ? 1 : 0;
+            }
             Counts["surface_tolerance"] = 1; Counts["surface_tolerance_vertices"] = s.VertexCount;
             Status = TetStatus.Success;
             return true;

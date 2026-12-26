@@ -68,6 +68,7 @@ namespace g3
             UVs = (bWantUVs) ? new DVector<float>() : null;
             Triangles = new DVector<int>();
             FaceGroups = (bWantFaceGroups) ? new DVector<int>() : null;
+            updateTimeStamp();
         }
 
         public void Initialize(VectorArray3d v, VectorArray3i t, 
@@ -85,6 +86,7 @@ namespace g3
                 UVs = new DVector<float>(uv);
             if (g != null)
                 FaceGroups = new DVector<int>(g);
+            updateTimeStamp();
         }
 
 
@@ -273,10 +275,10 @@ namespace g3
 
 
         public bool IsVertex(int vID) {
-            return vID * 3 < Vertices.Length;
+            return vID >= 0 && vID < Vertices.Length / 3;
         }
         public bool IsTriangle(int tID) {
-            return tID * 3 < Triangles.Length;
+            return tID >= 0 && tID < Triangles.Length / 3;
         }
 
         public bool HasVertexColors
@@ -346,9 +348,10 @@ namespace g3
             return new Index3i(Triangles[3 * i], Triangles[3 * i + 1], Triangles[3 * i + 2]);
         }
 
+        /// <summary> the group of triangle i; -1 if the mesh has no groups (HasTriangleGroups), as DMesh3 </summary>
         public int GetTriangleGroup(int i)
         {
-            return FaceGroups[i];
+            return HasTriangleGroups ? FaceGroups[i] : -1;
         }
 
 
@@ -387,7 +390,7 @@ namespace g3
         {
             int N = TriangleCount;
             for (int i = 0; i < N; ++i)
-                yield return FaceGroups[i];
+                yield return GetTriangleGroup(i);
         }
 
         public IEnumerable<int> VertexIndices() {
