@@ -121,6 +121,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.T9
         static T9IndependentParsers.ParsedScene SceneFromRich(T9RandomSceneGenerator.RichScene rs, bool includeMaterials = false, bool useSeamUV = false)
         {
             var s = new T9IndependentParsers.ParsedScene { Format = "RichScene" };
+            bool sawMaterial = false;
             foreach (var wm in rs.WriteMeshes) {
                 var dm = (DMesh3)wm.Mesh;
                 var pm = T9ContentOracle.FromDMesh3(dm, wm.Name, "", useSeamUV ? wm.UVs as DenseUVMesh : null);
@@ -128,7 +129,12 @@ namespace geometry3Sharp.Tests.BugHuntG6.T9
                     int ti = 0;
                     foreach (int t in dm.TriangleIndices()) {
                         int mid = wm.TriToMaterialMap[t];
-                        if (mid >= 0 && mid < wm.Materials.Count) pm.Triangles[ti].MaterialName = wm.Materials[mid].name;
+                        if (mid >= 0 && mid < wm.Materials.Count) {
+                            pm.Triangles[ti].MaterialName = wm.Materials[mid].name;
+                            sawMaterial = true;
+                        } else if (sawMaterial) {
+                            pm.Triangles[ti].MaterialName = "default";
+                        }
                         ti++;
                     }
                 }
@@ -511,7 +517,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.T9
             wopt.RealPrecisionDigits = 15;
             wopt.bPerVertexNormals = rs.HasNormals;
             wopt.bPerVertexColors = rs.HasColors;
-            wopt.bPerVertexUVs = rs.HasPerVertexUVs;
+            wopt.bPerVertexUVs = rs.HasPerVertexUVs || rs.HasSeamUVLayer;
 
             var sw = new StringWriter(CultureInfo.InvariantCulture);
             var w1 = new OBJWriter().Write(sw, rs.WriteMeshes, wopt);
@@ -537,10 +543,10 @@ namespace geometry3Sharp.Tests.BugHuntG6.T9
             var r3 = new GLTFReader().Read(new MemoryStream(msGlb.ToArray()), ReadOptions.Defaults, b3);
             if (r3.code != IOCode.Ok) return CaseOutcome.Refused($"XConv_GLBR:{r3.code}");
 
-            var exp = SceneFromRich(rs);
+            var exp = SceneFromRich(rs, includeMaterials: false, useSeamUV: rs.HasSeamUVLayer);
             var cmp = new T9ContentOracle.CompareOptions {
                 PosTol = 1e-4, CheckNormals = rs.HasNormals, CheckColors = rs.HasColors, ColorTol = 1.0 / 254.0,
-                CheckUVs = rs.HasPerVertexUVs, MergeMeshesBeforeCompare = true
+                CheckUVs = rs.HasPerVertexUVs || rs.HasSeamUVLayer, MergeMeshesBeforeCompare = true
             };
             string err = T9ContentOracle.CompareScenes(exp, T9ContentOracle.FromBuilder(b3), cmp);
             return err == "" ? CaseOutcome.Ok() : CaseOutcome.Silent("XConv_OBJ_PLY_GLB_Mismatch", err);
@@ -847,11 +853,40 @@ namespace geometry3Sharp.Tests.BugHuntG6.T9
                     var rr = r.Read(new BinaryReader(new MemoryStream(ms.ToArray())), ReadOptions.Defaults, b);
                     if (rr.code != IOCode.Ok) return CaseOutcome.Refused($"Q10:{rr.code}");
                     var m = b.Meshes[0];
-                    var attribs = (List<int>)b.Metadata[0][STLReader.PerTriAttribMetadataName];
-                    if (attribs.Count != m.TriangleCount || (m.TriangleCount == 1 && attribs[0] != 222))
-                        return CaseOutcome.Silent("STL_TriAttribs_Misaligned", $"Mesh has {m.TriangleCount} tri, but tri_attrib has {attribs.Count} entries with attribs[0]={attribs[0]} (expected 1 entry == 222)!");
+                    var attribs = (DVector<short>)b.Metadata[0][STLReader.PerTriAttribMetadataName];
+                    if (attribs.Length != m.TriangleCount || (m.TriangleCount == 1 && attribs[0] != 222))
+                        return CaseOutcome.Silent("STL_TriAttribs_Misaligned", $"Mesh has {m.TriangleCount} tri, but tri_attrib has {attribs.Length} entries with attribs[0]={attribs[0]} (expected 1 entry == 222)!");
                     return CaseOutcome.Ok();
                 }
+            });
+
+            // Q10b. OBJ inline # comment on usemtl silently drops material assignment with IOCode.Ok & 0 warnings
+            ExecWithTimeout(stats, "Quirk_OBJ_Inline_Comment_Drops_Material", () => {
+                string tmpDir = Path.Combine(Path.GetTempPath(), "g3_t9_usemtl_" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(tmpDir);
+                try {
+                    File.WriteAllText(Path.Combine(tmpDir, "c.mtl"), "newmtl Red\nKd 1 0 0\n");
+                    string obj = "mtllib c.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Red # primary wall\nf 1 2 3\n";
+                    var warnings = new List<string>();
+                    var r = new OBJReader { MTLFileSearchPaths = new List<string> { tmpDir } };
+                    r.warningEvent += (s, _) => warnings.Add(s);
+                    var ropt = ReadOptions.Defaults; ropt.ReadMaterials = true;
+                    var b = new DMesh3Builder();
+                    var rr = r.Read(new StringReader(obj), ropt, b);
+                    if (rr.code != IOCode.Ok) return CaseOutcome.Refused($"Q10b:{rr.code}");
+                    int matId = b.MaterialAssignment != null && b.MaterialAssignment.Count > 0 ? b.MaterialAssignment[0] : -1;
+                    if (matId < 0)
+                        return CaseOutcome.Silent("OBJ_Inline_Comment_Drops_Material", $"Material 'Red' silently dropped (matId={matId}, warnings={warnings.Count}) due to inline '# primary wall'!");
+                    return CaseOutcome.Ok();
+                } finally { Directory.Delete(tmpDir, true); }
+            });
+
+            // Q10c. OBJWriter bWriteMaterials=true with MaterialFilePath=null throws NullReferenceException
+            ExecWithTimeout(stats, "Quirk_OBJWriter_NullMaterialFilePath", () => {
+                var m = T9RandomSceneGenerator.MakeRichMesh(new Random(6), 2, Vector3d.Zero, 1.0, false, false, false, false, out _);
+                var wopt = WriteOptions.Defaults; wopt.bWriteMaterials = true; wopt.MaterialFilePath = null;
+                var wr = new OBJWriter().Write(new StringWriter(), new List<WriteMesh> { new WriteMesh(m) }, wopt);
+                return wr.code == IOCode.Ok ? CaseOutcome.Ok() : CaseOutcome.Refused($"Q10c:{wr.code}");
             });
 
             // Q11. OFF inline # comment on header or counts line
@@ -1134,13 +1169,16 @@ namespace geometry3Sharp.Tests.BugHuntG6.T9
                 return CaseOutcome.Silent("Trunc_GLB_AfterJson_AcceptedOk", $"Cut right after JSON ({cutLen}/{validGlb.Length}): returned IOCode.Ok with {b.Meshes.Sum(m => m.TriangleCount)} tris (warnings={warnings.Count})!");
             });
 
-            // Extra structural cut: GLB with embedded data-URI buffer inside JSON, truncated mid-BIN-padding or extra 4 bytes
+            // Extra structural cut: GLB with embedded data-URI buffer inside JSON, truncated mid-trailing-chunk header
             ExecWithTimeout(stats, "Trunc_GLB_DeclaredLenExceedsFile_WithEmbeddedURI", () => {
-                // Build a valid GLB whose buffer uses a data: URI, then advertise a longer declared total length (file truncated at trailing chunk)
+                byte[] triBytes = new byte[36];
+                Buffer.BlockCopy(BitConverter.GetBytes(1.0f), 0, triBytes, 12, 4); // v1 = (1,0,0)
+                Buffer.BlockCopy(BitConverter.GetBytes(1.0f), 0, triBytes, 28, 4); // v2 = (0,1,0)
+                string b64 = Convert.ToBase64String(triBytes);
                 string json =
                     "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}]," +
                     "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]," +
-                    "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8=\",\"byteLength\":36}]," +
+                    $"\"buffers\":[{{\"uri\":\"data:application/octet-stream;base64,{b64}\",\"byteLength\":36}}]," +
                     "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36}]," +
                     "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}]}";
                 byte[] jb = Encoding.UTF8.GetBytes(json);
