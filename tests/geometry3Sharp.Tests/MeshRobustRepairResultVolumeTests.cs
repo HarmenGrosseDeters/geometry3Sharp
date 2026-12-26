@@ -80,6 +80,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(off.ResultReason, r.ResultReason);
             Assert.Equal(BitConverter.DoubleToInt64Bits(off.ResultVolumeIoU), BitConverter.DoubleToInt64Bits(r.ResultVolumeIoU));
             Assert.All(new[] { off.MeasuredVolumeIoU, off.ResultVolumeMissing, off.ResultVolumeExtra }, v => Assert.True(double.IsNaN(v)));
+            // (the figures alone, without ResultVolumeIoU)
+            MeshRobustRepair alone = Repair(m, 20000);
+            alone.MeasureResultVolumeIoU = false;
+            Assert.True(alone.Apply());
+            Assert.Equal(Figures(r), Figures(alone));
+            Assert.True(double.IsNaN(alone.ResultVolumeIoU));
             // (the same instance again, then with the measure switched off)
             long[] first = Figures(r);
             r.Mesh = new DMesh3(m);
@@ -107,6 +113,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(r.ResultVolumeExtra, t.ResultVolumeExtra, 2);
         }
 
+        // the repair works in a frame of its own size, so no input that it takes is too large or too small for the figures
+        [Theory]
+        [InlineData(-140)]
+        [InlineData(380)]
+        public void FiguresOfAVerySmallOrLargeInput(int exponent)
+        {
+            DMesh3 m = Scene("crossing");
+            MeshRobustRepair r = Repair(m, 5000), t = Repair(Invariance.Transformed(m, new Similarity("2^" + exponent, Math.Pow(2, exponent), Matrix3d.Identity, Vector3d.Zero)), 5000);
+            Assert.True(r.Apply());
+            Assert.True(t.Apply(), t.ResultReason);
+            Assert.Equal(Figures(r), Figures(t));
+        }
+
         [Fact]
         public void WhatIsLostAndAddedShows()
         {
@@ -115,7 +134,39 @@ namespace geometry3Sharp.Tests
             var r = new MeshRobustRepair(m) { ResultVolumeSamples = 50000, ExactResolve = false, MinVolumeIoU = 0.5, SolidifyResolution = 24 };
             Assert.True(r.Apply());
             Assert.True(r.ResultVolumeMissing + r.ResultVolumeExtra > 0, r.ResultPath.ToString());
+            Assert.True(double.IsNaN(r.ResultVolumeIoU));     // (not asked for)
             Assert.Equal((1 - r.ResultVolumeMissing) / (1 + r.ResultVolumeExtra), r.MeasuredVolumeIoU, 9);
+        }
+
+        // copies of a third of a box's triangles, loose and the other way round: the second reading of the file is taken, and its figures with it
+        [Fact]
+        public void TheSecondReadingBringsItsFigures()
+        {
+            DMesh3 box = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, 2 * Vector3d.One), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh(), m = new DMesh3(box);
+            foreach (int tid in box.TriangleIndices().Where(t => t % 3 == 2)) {
+                Index3i t = box.GetTriangle(tid);
+                m.AppendTriangle(m.AppendVertex(box.GetVertex(t.a)), m.AppendVertex(box.GetVertex(t.c)), m.AppendVertex(box.GetVertex(t.b)));
+            }
+            MeshRobustRepair r = Repair(m, 5000);
+            Assert.True(r.Apply());
+            Assert.True(r.UsedFullReading);
+            Assert.InRange(r.MeasuredVolumeIoU, 0.99, 1);
+            Assert.InRange(r.ResultVolumeMissing, 0, 0.01);
+        }
+
+        // the wrap of an open sheet: there is no solid to compare it with
+        [Fact]
+        public void NothingToMeasure_WhereASheetIsWrapped()
+        {
+            DMesh3 sheet = new GriddedRectGenerator { EdgeVertices = 12, Width = 10, Height = 10 }.Generate().MakeDMesh();
+            foreach (int v in sheet.VertexIndices()) {
+                Vector3d p = sheet.GetVertex(v);
+                sheet.SetVertex(v, new Vector3d(p.x, p.y + p.z, Math.Sin(p.x) * Math.Cos(p.y + p.z)));
+            }
+            MeshRobustRepair r = Repair(sheet, 5000);
+            r.WrapInput = MeshRobustRepair.InputWraps.GridFilledSpaces;
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.All(new[] { r.MeasuredVolumeIoU, r.ResultVolumeMissing, r.ResultVolumeExtra }, v => Assert.True(double.IsNaN(v), r.ResultPath + " " + v));
         }
 
         [Fact]

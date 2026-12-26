@@ -454,11 +454,11 @@ namespace gs
         /// reads, but with the search trees that the repair has built already: on large models a small part of the time of that call. Default 0: not measured
         /// </summary>
         public int ResultVolumeSamples = 0;
-        /// <summary> output (ResultVolumeSamples): the volume common to input and result over the volume of both together, from all samples (ResultVolumeIoU stops as soon as it is clear). NaN: not measured, or the input encloses nothing </summary>
+        /// <summary> output (ResultVolumeSamples): the volume common to input and result over the volume of both together, from all samples (ResultVolumeIoU stops as soon as it is clear). NaN, never 0 or 1: not measured, or the input encloses nothing; it says nothing about the result then </summary>
         public double MeasuredVolumeIoU { get; private set; } = double.NaN;
-        /// <summary> output (ResultVolumeSamples): the share of the input's solid that the result lacks. NaN: not measured, or the input encloses nothing </summary>
+        /// <summary> output (ResultVolumeSamples): the share of the input's solid that the result lacks. 0: measured, no sample is lost. NaN: not measured, or the input encloses nothing; something may be lost then </summary>
         public double ResultVolumeMissing { get; private set; } = double.NaN;
-        /// <summary> output (ResultVolumeSamples): the volume of the result outside the input's solid, relative to that solid. NaN: not measured, or not judged (see MeshRepairMetrics.VolumeIoU) </summary>
+        /// <summary> output (ResultVolumeSamples): the volume of the result outside the input's solid, relative to that solid. 0: measured, no sample was added. NaN: not measured, or not judged (see MeshRepairMetrics.VolumeIoU); something may have been added then </summary>
         public double ResultVolumeExtra { get; private set; } = double.NaN;
         bool measures_volume { get { return MeasureResultVolumeIoU || ResultVolumeSamples > 0; } }
         /// <summary>
