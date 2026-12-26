@@ -47,7 +47,7 @@ static class Program
             DMesh3 m = Load(args[1]);
             if (m == null) { Console.WriteLine("{\"error\":\"load-failed\"}"); return 1; }
             foreach (var (name, ratio) in new[] { ("r50", 0.5), ("r10", 0.1) })
-                foreach (string arm in new[] { "A", "B", "C" }) Place(m, args[2], name, ratio, arm);
+                foreach (string arm in new[] { "A", "B", "C", "D" }) Place(m, args[2], name, ratio, arm);
             return 0;
         }
         Console.Error.WriteLine("usage: screen <mesh> | run <mesh> <id> | canary");
@@ -155,10 +155,10 @@ static class Program
         Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["start"] = id, ["op"] = op + "_" + arm }));
         Console.Out.Flush();
         try {
-            Reducer.TrialBoundedPlacement = arm == "C";
+            Reducer.TrialPerpendicularPlanes = arm == "C" || arm == "D";
             var m = new DMesh3(input);
             var sw = Stopwatch.StartNew();
-            var r = new Reducer(m) { PreventSelfIntersections = true, MinimizeQuadricPositionError = arm != "B" };
+            var r = new Reducer(m) { PreventSelfIntersections = true, MinimizeQuadricPositionError = arm != "B", AreaWeightedQuadrics = arm != "D" };
             r.ReduceToTriangleCount(Math.Max(4, (int)(input.TriangleCount * ratio)));
             row["seconds"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
             row["tris_out"] = m.TriangleCount;

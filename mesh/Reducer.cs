@@ -42,8 +42,8 @@ namespace g3
 		/// (Also results in more invalid collapses, not sure why though...)
 		/// </summary>
 		public bool MinimizeQuadricPositionError = true;
-        /// <summary> (run branch, #4153 arm C) a quadric minimum farther from the edge midpoint than the edge is long is not used </summary>
-        public static bool TrialBoundedPlacement;
+        /// <summary> (run branch, #4153 arms C and D) along edges sharper than 30 degrees, planes through the edge at right angles to each face </summary>
+        public static bool TrialPerpendicularPlanes;
 
         /// <summary>
         /// Weight each triangle's plane quadric by its area (default). If false, every plane counts once,
