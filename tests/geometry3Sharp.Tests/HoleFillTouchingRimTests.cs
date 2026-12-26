@@ -127,6 +127,56 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(soup));
         }
 
+        // the unit box with a slit in its upper side, 1e-9 high and 0.6 long, both rims with 2 to 7 corners between its ends
+        static DMesh3 WithASlit(int seed)
+        {
+            var random = new Random(seed);
+            bool even = random.Next(2) == 0, straight = random.Next(2) == 0;
+            var m = new DMesh3();
+            int vertex(double x, double y, double z) { return m.AppendVertex(new Vector3d(x, y, z)); }
+            int[] p = { vertex(0, 0, 1), vertex(1, 0, 1), vertex(1, 1, 1), vertex(0, 1, 1) }, q = { vertex(0, 0, 0), vertex(1, 0, 0), vertex(1, 1, 0), vertex(0, 1, 0) };
+            int left = vertex(0.2, 0.5, 1), right = vertex(0.8, 0.5, 1);
+            int[] rim(int side)
+            {
+                int n = random.Next(2, 8);
+                double[] x = Enumerable.Range(0, n).Select(i => even ? (i + 0.5) / n : random.NextDouble()).OrderBy(d => d).ToArray();
+                var r = new List<int> { left };
+                foreach (double d in x)
+                    r.Add(vertex(0.21 + 0.58 * d, 0.5 + side * 1e-9 * 0.3 * (even && straight ? 1 : 1 + random.NextDouble()), 1));
+                r.Add(right);
+                return r.ToArray();
+            }
+            int[] lower = rim(-1), upper = rim(1);
+            int a = random.Next(1, lower.Length - 1), b = random.Next(1, upper.Length - 1);
+            m.AppendTriangle(p[3], p[0], left); m.AppendTriangle(p[1], p[2], right);
+            m.AppendTriangle(p[0], p[1], lower[a]); m.AppendTriangle(p[2], p[3], upper[b]);
+            for (int i = 0; i + 1 < lower.Length; ++i) m.AppendTriangle(i < a ? p[0] : p[1], lower[i + 1], lower[i]);
+            for (int i = 0; i + 1 < upper.Length; ++i) m.AppendTriangle(i < b ? p[3] : p[2], upper[i], upper[i + 1]);
+            m.AppendTriangle(q[0], q[2], q[1]); m.AppendTriangle(q[0], q[3], q[2]);
+            for (int i = 0; i < 4; ++i) {
+                int j = (i + 1) % 4;
+                m.AppendTriangle(q[i], q[j], p[j]); m.AppendTriangle(q[i], p[j], p[i]);
+            }
+            return m;
+        }
+
+        // the ratios of the thin triangles in a slit must be right: with the formula from before PR 4030 about half of these fills are refused, as they cross the surface or have a triangle without area
+        [Fact]
+        public void ANarrowSlit_IsFilled()
+        {
+            foreach (int seed in new[] { 1, 2, 3, 6, 9, 10, 11, 14, 16, 23 })
+                foreach (Similarity s in Similarity.All()) {
+                    if (s.Translation.Length > 0)
+                        continue; // so far from the origin the coordinates have no room for a slit of this height
+                    DMesh3 m = Invariance.Transformed(WithASlit(seed), s);
+                    var loops = new MeshBoundaryLoops(m);
+                    Assert.Single(loops);
+                    Assert.True(new MinimalHoleFill(m, loops[0]).Apply(), seed + " " + s.Name);
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(m) ?? "");
+                    Assert.InRange(Invariance.Volume(m) / Math.Pow(s.Scale, 3), 1 - 1e-6, 1 + 1e-6);
+                }
+        }
+
         // a 2^k scale gives the same triangles
         [Fact]
         public void TheFill_IsTheSameAtEveryPowerOfTwo()

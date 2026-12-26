@@ -65,6 +65,54 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // everything loose, the upper half turned: only the sides around the half count for how far the halves meet, not those between its own triangles
+        [Theory]
+        [InlineData("ball")]
+        [InlineData("box")]
+        public void ATurnedHalfOfALooseBodyFollowsTheRest(string name)
+        {
+            DMesh3 body = Body(name), given = Loose(body, t => body.GetTriCentroid(t).z > 0.1, t => true);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(given, s);
+                Assert.True(new MeshAutoRepair(m).Apply(), s.Name);
+                IsBody(body, m, s.Scale, s.Name);
+            }
+        }
+
+        // the same with a missing triangle at four of the 16 places where the halves meet: they agree although they do not meet all the way round
+        [Fact]
+        public void ATurnedHalfWithMissingTrianglesFollowsTheRest()
+        {
+            DMesh3 body = Body("box"), holed = new DMesh3(body);
+            var missing = body.TriangleIndices().Where(t => body.GetTriCentroid(t) is Vector3d c && Math.Abs(c.x) > 0.999 && c.z > 0.1 && c.z < 0.2 && ((c.y + 1) % 1) < 0.5).ToList();
+            Assert.Equal(4, missing.Count);
+            foreach (int t in missing) holed.RemoveTriangle(t);
+            DMesh3 given = Loose(holed, t => holed.GetTriCentroid(t).z > 0.1, t => true);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(given, s);
+                Assert.True(new MeshAutoRepair(m).Apply(), s.Name);
+                IsBody(body, m, s.Scale, s.Name);
+            }
+        }
+
+        // what lies inside is told by the direction of the triangles, so they agree before it is removed: with a smaller body inside, only the outer one is left
+        [Theory]
+        [InlineData("ball", MeshAutoRepair.RemoveModes.Interior)]
+        [InlineData("ball", MeshAutoRepair.RemoveModes.Occluded)]
+        [InlineData("box", MeshAutoRepair.RemoveModes.Interior)]
+        [InlineData("box", MeshAutoRepair.RemoveModes.Occluded)]
+        public void LooseTrianglesAgreeBeforeTheInsideIsRemoved(string name, MeshAutoRepair.RemoveModes mode)
+        {
+            DMesh3 body = Body(name), given = Loose(body, t => t % 5 == 0, t => true), small = Body(name);
+            MeshTransforms.Scale(small, 0.4);
+            MeshEditor.Append(given, Loose(small, t => t % 5 == 0, t => true));
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(given, s);
+                Assert.True(new MeshAutoRepair(m) { RemoveMode = mode }.Apply(), s.Name);
+                IsBody(body, m, s.Scale, s.Name);
+            }
+        }
+
         // the upper half loose and turned, the lower half joined
         [Theory]
         [InlineData("ball")]
@@ -89,6 +137,52 @@ namespace geometry3Sharp.Tests
             Assert.False(m.IsCompact);
             Assert.True(new MeshAutoRepair(m).Apply());
             IsBody(body, m, 1, "gaps");
+        }
+
+        // unit boxes in a grid that share whole faces, joined by position in a random order: where three and more triangles meet the open ones run in the same direction, but nothing
+        // says which belong together, and no two that would be joined disagree. Turning them as the joined ones ask left a box out
+        [Theory]
+        [InlineData(58)]
+        [InlineData(61)]
+        [InlineData(293)]
+        [InlineData(317)]
+        public void BoxesThatShareFacesStayAsTheyAre(int seed)
+        {
+            var random = new Random(seed * 7919 + 13);
+            int count = random.Next(2, 6), vertices = random.Next(2, 4);
+            var cells = new List<Vector3i>();
+            while (cells.Count < count) {
+                var cell = new Vector3i(random.Next(3), random.Next(3), random.Next(3));
+                if (cells.Contains(cell) == false) cells.Add(cell);
+            }
+            var boxes = new List<DMesh3>();
+            foreach (Vector3i cell in cells) {
+                DMesh3 box = new GridBox3Generator() { Box = new Box3d(new Vector3d(cell.x, cell.y, cell.z), 0.5 * Vector3d.One), EdgeVertices = vertices }.Generate().MakeDMesh();
+                new MergeCoincidentEdges(box).Apply();
+                boxes.Add(new DMesh3(new DMesh3(box, true), false, MeshComponents.None));
+            }
+            bool rotated = random.Next(2) == 0;
+            var turn = new Quaterniond(new Vector3d(1, 2, 3).Normalized, random.NextDouble() * 360);
+            foreach (Vector3i cell in cells) random.Next(2);
+            var order = new List<Index2i>();
+            for (int b = 0; b < count; ++b)
+                foreach (int t in boxes[b].TriangleIndices()) order.Add(new Index2i(b, t));
+            var m = new DMesh3(false, false, false, false);
+            var at = new Dictionary<Vector3d, int>();
+            foreach (Index2i bt in order.OrderBy(_ => random.Next()).ToArray()) {
+                Index3i t = boxes[bt.a].GetTriangle(bt.b);
+                var c = new int[3];
+                for (int k = 0; k < 3; ++k) {
+                    Vector3d p = boxes[bt.a].GetVertex(t[k]);
+                    if (at.TryGetValue(p, out c[k]) == false)
+                        at[p] = c[k] = m.AppendVertex(rotated ? turn * p : p);
+                }
+                if (m.AppendTriangle(c[0], c[1], c[2]) < 0)
+                    m.AppendTriangle(m.AppendVertex(m.GetVertex(c[0])), m.AppendVertex(m.GetVertex(c[1])), m.AppendVertex(m.GetVertex(c[2])));
+            }
+            Assert.True(new MeshAutoRepair(m).Apply());
+            Assert.True(m.IsClosed());
+            Assert.Equal(count, Invariance.Volume(m), 6);
         }
 
         // a whole body, and loose copies of two of its neighbouring triangles, one of them turned: the open sides of the copies are at the same place, but their triangles do not belong together
@@ -144,6 +238,46 @@ namespace geometry3Sharp.Tests
             repair.Mesh = b;
             Assert.True(repair.Apply());
             Assert.True(a.IsSameMesh(b, true, Epsilon: 0));
+        }
+
+        // Two boxes that touch along an edge or at a side, each without one triangle at the same piece of the common edge: only two open sides are left there, one of each box, and they run the
+        // same way as both boxes are right. They don't belong together: one box was turned inside out
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void TouchingBoxesWithAHoleAtTheSamePlaceStayAsTheyAre(bool side, bool loose)
+        {
+            int worked = 0;
+            foreach (int vertices in new[] { 3, 5 })
+                foreach (Similarity s in Similarity.All()) {
+                    var given = new DMesh3();
+                    foreach (Vector3d center in new[] { Vector3d.Zero, side ? new Vector3d(2, 0, 0) : new Vector3d(2, 2, 0) }) {
+                        DMesh3 box = new GridBox3Generator() { Box = new Box3d(center, Vector3d.One), EdgeVertices = vertices, NoSharedVertices = false }.Generate().MakeDMesh();
+                        // (the triangle on the upper side y = 1 of the first box and on the side below or above the edge x = y = 1 of the other)
+                        int first = box.EdgeIndices().First(e => {
+                            Vector3d a = box.GetVertex(box.GetEdgeV(e).a), b = box.GetVertex(box.GetEdgeV(e).b);
+                            return a.x == 1 && a.y == 1 && b.x == 1 && b.y == 1 && Math.Min(a.z, b.z) == -1;
+                        });
+                        Index2i beside = box.GetEdgeT(first);
+                        box.RemoveTriangle(Math.Abs(box.GetTriNormal(beside.a).y) > 0.5 ? beside.a : beside.b);
+                        foreach (int t in box.TriangleIndices().ToArray())
+                            if (loose) {
+                                Index3i c = box.GetTriangle(t);
+                                given.AppendTriangle(given.AppendVertex(box.GetVertex(c.a)), given.AppendVertex(box.GetVertex(c.b)), given.AppendVertex(box.GetVertex(c.c)));
+                            }
+                        if (loose == false) MeshEditor.Append(given, box);
+                    }
+                    DMesh3 m = Invariance.Transformed(given, s);
+                    Assert.True(new MeshAutoRepair(m).Apply());
+                    Assert.True(m.IsClosed(), s.Name);
+                    // (master closes a few of them another way: those are not turned either)
+                    double volume = Invariance.Volume(m) / Math.Pow(s.Scale, 3);
+                    Assert.True(volume > 15.5, vertices + " " + s.Name + ": volume " + volume);
+                    ++worked;
+                }
+            Assert.True(worked > 10);
         }
     }
 }

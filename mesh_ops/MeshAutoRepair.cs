@@ -297,16 +297,17 @@ namespace gs
 
 
             /*
-             * Remove parts of the mesh we don't want before we bother with anything else
+             * triangles that are not joined yet have no neighbours to agree with: the cracks would be closed
+             * between triangles that face different ways. (Before anything is removed: the sides that are open
+             * then are those of the file, and what lies inside is told by the direction of the triangles)
              */
-			do_remove_inside();
+            orient_loose(); stage("orient_loose");
                 if (Cancelled()) return false;
 
             /*
-             * triangles that are not joined yet have no neighbours to agree with: the cracks would be closed
-             * between triangles that face different ways
+             * Remove parts of the mesh we don't want before we bother with anything else
              */
-            orient_loose(); stage("orient_loose");
+			do_remove_inside();
                 if (Cancelled()) return false;
 
             int repeat_count = 0;
@@ -985,7 +986,7 @@ namespace gs
         // joined too, but not where more than two are, eg at the common edge of two boxes: nothing says which belong together. Corners are joined by the sides at them, not by their position
         // alone: bodies that touch at a corner or along an edge get corners of their own
         // (splitTouching: with open sides at the place of a joined edge, the edge is taken apart too: m can have joined triangles of two bodies there, the first two in the file)
-        static DMesh3 joined_copy(DMesh3 m, out List<int> given, bool splitTouching = false)
+        static DMesh3 joined_copy(DMesh3 m, out List<int> given, out bool disagree, bool splitTouching = false)
         {
             given = new List<int>(m.TriangleIndices());
             // (by the lowest vertex id at a position)
@@ -1019,6 +1020,14 @@ namespace gs
                 return has(place[a.a]) && has(place[a.b]) && has(place[a.c]);
             }
 
+            // does the triangle run along the side from the first place to the second?
+            bool runs_along(int t, Index2i places)
+            {
+                Index3i tv = m.GetTriangle(t);
+                int k = corner_at(t, places.a) - 3 * t;
+                return place[tv[(k + 1) % 3]] == places.b;
+            }
+
             // the triangles at each place with open sides
             var sides = new Dictionary<Index2i, List<int>>();
             foreach (int e in m.BoundaryEdgeIndices()) {
@@ -1039,9 +1048,50 @@ namespace gs
                     join(et.a, et.b, places);
                 taken.Add(places);
             }
+            var pairs = new List<(int t, int u, Index2i places)>();
             foreach (KeyValuePair<Index2i, List<int>> side in sides)
                 if (side.Value.Count == 2 && taken.Contains(side.Key) == false && same_corners(side.Value[0], side.Value[1]) == false)
-                    join(side.Value[0], side.Value[1], side.Key);
+                    pairs.Add((side.Value[0], side.Value[1], side.Key));
+
+            // patches: triangles that agree with each other
+            bool agree(int t, int u, Index2i places) { return runs_along(t, places) != runs_along(u, places); }
+            var patch = new int[m.MaxTriangleID];
+            for (int i = 0; i < patch.Length; ++i) patch[i] = i;
+            int patch_of(int t) { while (patch[t] != t) t = patch[t] = patch[patch[t]]; return t; }
+            void merge(int t, int u, Index2i places)
+            {
+                if (agree(t, u, places) == false) return;
+                int i = patch_of(t), j = patch_of(u);
+                patch[Math.Max(i, j)] = Math.Min(i, j);
+            }
+            foreach (int e in m.EdgeIndices()) {
+                Index2i et = m.GetEdgeT(e), places = places_of(m.GetEdgeV(e));
+                if (et.b != DMesh3.InvalidID && places.a != places.b) merge(et.a, et.b, places);
+            }
+            foreach (var pair in pairs) merge(pair.t, pair.u, pair.places);
+
+            // Two patches that disagree belong together if they meet all around one of them: the sides at which a patch meets such others are more than half of its rim. Bodies that touch can
+            // have two open sides at one place too, where both have a hole: those are a straight piece of the rim of the hole, which is never more than half of it
+            var rim = new double[patch.Length];
+            var meets = new double[patch.Length];
+            double length_of(Index2i places) { return m.GetVertex(places.a).Distance(m.GetVertex(places.b)); }
+            foreach (KeyValuePair<Index2i, List<int>> side in sides)
+                foreach (int t in side.Value) rim[patch_of(t)] += length_of(side.Key);
+            foreach (var pair in pairs) {
+                bool same = agree(pair.t, pair.u, pair.places);
+                foreach (int t in new int[] { pair.t, pair.u })
+                    if (same) rim[patch_of(t)] -= length_of(pair.places);
+                    else meets[patch_of(t)] += length_of(pair.places);
+            }
+            bool goes_around(int t) { int i = patch_of(t); return meets[i] > (0.5 + 1e-6) * rim[i]; }
+            disagree = false;
+            foreach (var pair in pairs) {
+                bool same = agree(pair.t, pair.u, pair.places);
+                if (same == false && goes_around(pair.t) == false && goes_around(pair.u) == false)
+                    continue;
+                join(pair.t, pair.u, pair.places);
+                disagree = disagree || same == false;
+            }
 
             var joined = new DMesh3(false, false, false, false);
             var vertex = new int[root.Length];
@@ -1066,7 +1116,9 @@ namespace gs
         {
             if (loose_disagree() == false)
                 return;
-            DMesh3 joined = joined_copy(Mesh, out List<int> given);
+            DMesh3 joined = joined_copy(Mesh, out List<int> given, out bool disagree);
+            if (disagree == false)
+                return;
             DMesh3 before = new DMesh3(joined);
             new MeshRepairOrientation(joined).OrientComponents();
             if (Cancelled()) return;
@@ -1103,7 +1155,7 @@ namespace gs
             if (RemoveMode == RemoveModes.None)
                 return;
             // (no triangle is left out, and the copy is compact and keeps their order: its triangle i is given[i])
-            DMesh3 joined = joined_copy(Mesh, out List<int> given, true);
+            DMesh3 joined = joined_copy(Mesh, out List<int> given, out _, true);
             new MeshRepairOrientation(joined).OrientComponents();
             if (Cancelled()) return;
             var remove = new RemoveOccludedTriangles(OpenPartDirections.OrientedCopy(joined)) {

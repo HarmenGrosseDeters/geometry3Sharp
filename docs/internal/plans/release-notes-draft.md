@@ -71,13 +71,12 @@ Cases where the library reports success and the result can be wrong:
   bodies are put back where possible; `BodiesLost` counts only those that are more than half missing.
 - `MeshAutoRepair` on its own can drop almost the whole surface of a cracked file and return `true`, when the cracks are just
   wider than the welding distance. `SolidBooleanPipeline` with `InputRepair` checks for this.
-- `SolidBooleanPipeline`: a solid that the input holds twice, both copies inside out, is left out of the result
-  without a mark ([#4035](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4035)).
 - `TerrainSlopeDesign` with several toes: the end line of an open toe can cut off the slopes of the other toes, so the
   volume is too small ([#4045](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4045)).
 - `TerrainSlopeDesign`: a wall that a toe reaches only at its start can stay uncut. `TerrainLeftAtToe` names such places
   only within `Tolerance` of the toe ([#3870](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3870)).
-- `QualityMesh2` with locked sides and `MaxArea` can return triangles of zero area ([#4061](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4061)).
+- `TerrainScatteredTIN` on a turned grid: a border edge can be metres off the terrain while `MaxErrorMet` is true
+  ([#4108](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4108)).
 - `TerrainSlopeDesign` without `LocalFrame`, at map coordinates: catch lines can lie up to 5 mm off the slope surface
   ([#3908](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3908)).
 - `TerrainSlopeDesign` with two open toes: the slope of one can reach past its end ([#3891](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3891)).
