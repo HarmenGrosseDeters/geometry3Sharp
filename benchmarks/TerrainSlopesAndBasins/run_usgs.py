@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """Random USGS 3DEP lidar ground for the slope and basin benchmark (run_terrain.py: same driver, judge, scenarios and verdicts).
 
-  fetch  --data-dir D [--tiles 100] [--seed S]   draw the tiles, download their ground points, write one 81 x 81 patch each (1 m grid)
+  fetch  --data-dir D [--tiles 100] [--seed S]   draw the tiles, download their ground points, write one patch each (1 m grid)
   run    --data-dir D --out rows.jsonl           canaries and planted checks first, then all scenarios on every tile, in three frames
 
+Half of the tiles are the group `random`: random ground, which is mostly flat (median relief 2 to 5 m). The other half are the group `steep`: random
+among the ground with at least STEEP_RELIEF metres between the lowest and highest point of its middle 80 m. Steep patches are 240 m wide, as a slope that runs
+up or down a hillside leaves 80 m of ground. Their rates are reported apart, never as one number.
+
 The survey server of the committed NRW sample refuses cloud machines; the USGS lidar (public domain) is an open bucket of point clouds
-(Entwine, LAZ). A draw is a dataset of the sorted list, then a random way down its octree to a cell of at most 700 m, then the 80 m
+(Entwine, LAZ). A draw is a dataset of the sorted list, then a random way down its octree to a cell of at most 700 m, then the ground
 around the cell's middle. It is dropped if less than half of the 1 m squares have a ground point (water, dense buildings) and the next
 one is drawn, so the sample is random ground, not hand-picked. Squares without a point get the mean of their neighbours.
+A download that fails ends the run: another tile in its place would be another sample.
 The true place is not kept: the patch is put at map coordinates drawn from the seed. The rows hold no geometry and no names.
 """
-import argparse, concurrent.futures, hashlib, io, json, math, os, random, re, sys, urllib.parse, urllib.request
+import argparse, concurrent.futures, hashlib, http.client, io, json, math, os, random, re, sys, time, urllib.error, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -18,19 +23,36 @@ import run_terrain as R  # noqa: E402
 
 BASE = "https://usgs-lidar-public.s3.amazonaws.com/"
 SEED_USGS = 2026122604
-CELLS = R.PATCH_CELLS
+STEEP_RELIEF = 15.0  # metres over the middle 80 m of a patch (set on 2026-12-26, before the first run)
+GROUPS = ("random", "steep")
+WAITS = (2, 5, 15, 40)  # seconds between the tries of a download
+CELLS = {"random": R.PATCH_CELLS, "steep": 3 * R.PATCH_CELLS}
+FRAMES = (  # (split and kind of run_terrain.py, height step, LocalFrame)
+    ("main", "real_utm", 0.0, True, "map coordinates with LocalFrame"),
+    ("stress", "quantized_flat", 0.25, True, "the same, heights in steps of 0.25 m"),
+    ("pilot", "raw_utm", 0.0, False, "map coordinates without LocalFrame"),
+)
 MERCATOR_RADIUS = 6378137.0
 
 
+class Missing(Exception):
+    """the bucket says that there is no such file: a property of the data, not of the network"""
+
+
 def get(path):
-    error = None
-    for _ in range(4):
+    for wait in WAITS + (None,):
         try:
             with urllib.request.urlopen(BASE + path, timeout=60) as r:
                 return r.read()
-        except Exception as e:  # noqa: BLE001 (retried, then raised)
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 404):
+                raise Missing(path) from None
             error = e
-    raise error
+        except (OSError, http.client.HTTPException) as e:
+            error = e
+        if wait is None:
+            raise RuntimeError(f"download failed {len(WAITS) + 1} times ({type(error).__name__}): the run ends, as another tile would be another sample")
+        time.sleep(wait)
 
 
 def datasets():
@@ -47,6 +69,10 @@ def datasets():
 def children(key):
     d, x, y, z = key
     return [(d + 1, 2 * x + (i & 1), 2 * y + (i >> 1 & 1), 2 * z + (i >> 2)) for i in range(8)]
+
+
+class Dropped(Exception):
+    pass
 
 
 class Cloud:
@@ -87,7 +113,7 @@ class Cloud:
             keep.append(key)
             todo += children(key)
         if len(keep) > 400:
-            return None
+            raise Dropped("more than 400 files")
 
         def read(key):
             las = laspy.read(io.BytesIO(get(f"{self.name}/ept-data/{'-'.join(map(str, key))}.laz")))
@@ -99,10 +125,10 @@ class Cloud:
             return np.concatenate(list(pool.map(read, sorted(keep))))
 
 
-def grid(points, x, y, scale):
+def grid(points, x, y, scale, cells):
     """mean height per 1 m square; None if less than half of the squares have a point"""
     import numpy as np
-    n = CELLS + 1
+    n = cells + 1
     i = np.floor((points[:, 0] - x) * scale + n / 2).astype(int)
     j = np.floor((points[:, 1] - y) * scale + n / 2).astype(int)
     m = (i >= 0) & (i < n) & (j >= 0) & (j < n)
@@ -120,55 +146,80 @@ def grid(points, x, y, scale):
     return np.round(z, 3)
 
 
-def draw(names, seed, index):
-    """tile number index of the sample: its own random numbers, so that a failed download changes no other tile"""
-    rng = random.Random(seed * 1000 + index)
+def patch_at(name, rng, cells):
+    cloud = Cloud(name)
+    middle = cloud.random_middle(rng)
+    if middle is None:
+        raise Dropped("hole")
+    x, y = middle
+    scale = 1 / math.cosh(y / MERCATOR_RADIUS)  # (web Mercator to metres on the ground)
+    points = cloud.ground(x, y, 0.55 * cells / scale)
+    if len(points) == 0:
+        raise Dropped("no point classified as ground")
+    z = grid(points, x, y, scale, cells)
+    if z is None:
+        raise Dropped("ground points in less than half of the squares")
+    return z
+
+
+def relief(z):
+    """of the middle 80 m"""
+    k = (len(z) - 1 - R.PATCH_CELLS) // 2
+    middle = z[k:len(z) - k, k:len(z) - k]
+    return float(middle.max() - middle.min())
+
+
+def draw(names, seed, group, index):
+    """tile number index of a group: its own random numbers, so that no other tile depends on it"""
+    rng = random.Random((seed * 10 + GROUPS.index(group)) * 1000 + index)
     dropped = []
-    for _ in range(60):
+    for _ in range(600):
         name = rng.choice(names)
         try:
-            cloud = Cloud(name)
-            middle = cloud.random_middle(rng)
-            if middle is None:
-                dropped.append("hole")
-                continue
-            x, y = middle
-            scale = 1 / math.cosh(y / MERCATOR_RADIUS)  # (web Mercator to metres on the ground)
-            points = cloud.ground(x, y, 0.55 * CELLS / scale)
-            z = grid(points, x, y, scale) if points is not None and len(points) > 0 else None
-            if z is None:
-                dropped.append("few ground points")
-                continue
-        except (OSError, KeyError, ValueError) as e:
-            dropped.append(type(e).__name__)
+            z = patch_at(name, rng, CELLS[group])
+            if group == "steep" and relief(z) < STEEP_RELIEF:
+                raise Dropped("less relief than the limit")
+        except Dropped as e:
+            dropped.append(str(e))
+            continue
+        except Missing:
+            dropped.append("no such file")
             continue
         rows = [[float(v) for v in row] for row in z]
         return {
-            "z_rows": rows, "step": 1.0,
+            "z_rows": rows, "step": 1.0, "relief": relief(z),
             "x0": 300000.5 + rng.randrange(400000), "y0": 5600000.5 + rng.randrange(50000),
             "sha256": hashlib.sha256(json.dumps(rows).encode()).hexdigest(), "dropped": dropped,
         }
-    raise RuntimeError(f"tile {index}: no ground in 60 draws: {dropped}")
+    raise RuntimeError(f"{group} tile {index}: nothing in 600 draws")
 
 
 def cmd_fetch(args):
-    os.makedirs(os.path.join(args.data_dir, "tiles"), exist_ok=True)
+    if args.tiles < 2 or args.tiles % 2:
+        raise SystemExit("--tiles: an even number, half of it for each group")
     names = datasets()
     print(f"datasets {len(names)}, sha256 of the sorted names {hashlib.sha256(chr(10).join(names).encode()).hexdigest()}, seed {args.seed}")
-    everything, dropped = hashlib.sha256(), {}
-    cases = []
-    with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        for index, patch in enumerate(pool.map(lambda i: draw(names, args.seed, i), range(args.tiles))):
-            with open(os.path.join(args.data_dir, "tiles", f"usgs_{index}.json"), "w", encoding="utf-8") as f:
-                json.dump(patch, f)
-            everything.update(patch["sha256"].encode())
-            for d in patch["dropped"]:
-                dropped[d] = dropped.get(d, 0) + 1
-            for split, kind, step, local in (("main", "real_utm", 0.0, True), ("stress", "quantized_flat", 0.25, True), ("pilot", "raw_utm", 0.0, False)):
-                cases.append({"idx": index, "split": split, "kind": kind, "tile_name": f"usgs_{index}.json", "quantize_step": step, "local_frame": local})
-    with open(os.path.join(args.data_dir, "cases_terrain.jsonl"), "w", encoding="utf-8") as f:
-        f.writelines(json.dumps(c) + "\n" for c in cases)
-    print(f"tiles {args.tiles}, draws dropped {dropped}, sha256 of all heights {everything.hexdigest()}")
+    for group in GROUPS:
+        folder = os.path.join(args.data_dir, group)
+        os.makedirs(os.path.join(folder, "tiles"), exist_ok=True)
+        heights, dropped, reliefs, cases = hashlib.sha256(), {}, [], []
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            for index, patch in enumerate(pool.map(lambda i: draw(names, args.seed, group, i), range(args.tiles // 2))):
+                name = f"usgs_{group}_{index}.json"
+                with open(os.path.join(folder, "tiles", name), "w", encoding="utf-8") as f:
+                    json.dump(patch, f)
+                heights.update(patch["sha256"].encode())
+                reliefs.append(patch["relief"])
+                for d in patch["dropped"]:
+                    dropped[d] = dropped.get(d, 0) + 1
+                for split, kind, step, local, _ in FRAMES:
+                    cases.append({"idx": index, "split": split, "kind": kind, "tile_name": name, "quantize_step": step, "local_frame": local})
+        with open(os.path.join(folder, "cases_terrain.jsonl"), "w", encoding="utf-8") as f:
+            f.writelines(json.dumps(c) + "\n" for c in cases)
+        reliefs.sort()
+        n = len(reliefs)
+        print(f"{group}: tiles {n}, relief {reliefs[0]:.1f} to {reliefs[-1]:.1f} m, median {(reliefs[(n - 1) // 2] + reliefs[n // 2]) / 2:.1f} m, "
+              f"draws dropped {dropped}, sha256 of all heights {heights.hexdigest()}")
     return 0
 
 
@@ -180,19 +231,36 @@ def load_patch(path, _cells, step):
     return patch, ""
 
 
+def rates(path):
+    """per scenario: right results of the designs that the ground can hold. NoDaylight is the right answer where the ordered slope leaves the patch, which the
+    judge checks by itself (nodaylight_genuine); it says nothing about building, so it is counted apart"""
+    with open(path, encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f]
+    lines = ["Rates without the slopes that leave the patch (NoDaylight, confirmed by the judge):"]
+    for mode in R.ALL_MODES:
+        of_mode = [r for r in rows if r["mode"] == mode]
+        leaves = sum(1 for r in of_mode if r.get("nodaylight_genuine") is True)
+        right, n = sum(1 for r in of_mode if r["verdict"] == "right"), len(of_mode) - leaves
+        low, high = R.wilson_ci(right, n)
+        lines.append(f"  {mode}: {right} of {n} right" + (f" ({100 * low:.1f} to {100 * high:.1f} %)" if n else "") + f", {leaves} leave the patch")
+    return "\n".join(lines)
+
+
 def cmd_run(args):
     R.load_geotiff_patch = load_patch
     R._load_sample_manifest = lambda *_: None
     parts = []
-    frames = (("main", "map coordinates with LocalFrame"), ("stress", "the same, heights in steps of 0.25 m"), ("pilot", "map coordinates without LocalFrame"))
-    for k, (split, frame) in enumerate(frames):
-        parts.append(f"{args.out}.{split}")
-        argv = ["run", "--data-dir", args.data_dir, "--split", split, "--out", parts[-1]]
-        code = R.main(argv + (["--skip-canary"] if k > 0 else []))
-        if code:
-            return code
-        print(f"\n## {split}: {frame}")
-        R.main(["report", "--rows", parts[-1]])
+    for group in GROUPS:
+        for split, _, _, _, frame in FRAMES:
+            part = f"{args.out}.{group}.{split}"
+            argv = ["run", "--data-dir", os.path.join(args.data_dir, group), "--split", split, "--out", part]
+            code = R.main(argv + (["--skip-canary"] if parts else []))
+            if code:
+                return code
+            parts.append(part)
+            print(f"\n## Group {group}" + (f" (relief of at least {STEEP_RELIEF:.0f} m)" if group == "steep" else "") + f", {frame}")
+            R.main(["report", "--rows", part])
+            print("\n" + rates(part))
     with open(args.out, "w", encoding="utf-8") as out:
         for p in parts:
             with open(p, encoding="utf-8") as f:
