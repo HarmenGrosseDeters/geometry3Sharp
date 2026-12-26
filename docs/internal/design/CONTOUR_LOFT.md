@@ -407,6 +407,9 @@ branching every 8 slices, 100 / 1000 vertices per contour, in `benchmarks/Contou
   legs to the hole of a leg runs through the fins of the bridge, `SelfIntersecting` on 6 of 18 probed inputs; with the hole
   pieces in the plane all 18 succeed. The bridges keep clear of the loops of every group of the slab (the obstacle list is the loops of
   the slab, not only of the group). A hole group of a parent group without an intermediate plane keeps the direct band.
+  Holes that lie inside each other have no pieces of their own shape and keep the direct band (also a hole group that branches by
+  itself); when the stack then fails as `SelfIntersecting` or `BandFailed`, it is built once more with them through the plane, and
+  that result counts if it is `Success` (#3930). Stacks that succeeded before are unchanged.
 - **Limits that stay.** A hole with an island inside it in a branching or merging *solid* group (`Unsupported`: "holes with islands";
   the guard rejects a member of a general group whose child has children, so an island in a hole group that branches by itself is
   built, and tested); a
