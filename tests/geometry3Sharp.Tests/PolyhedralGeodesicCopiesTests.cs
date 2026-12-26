@@ -261,12 +261,16 @@ namespace geometry3Sharp.Tests
         }
 
         // the smallest d + xi over all candidates bounds the true distance: without it this run is refused, its stated error is above 1e-4 of the extent
-        // (the second mesh of TraceThatLeavesItsFace_ProvesNothing)
+        // (a plate of 12 vertices, 4e-11 thick, at map coordinates)
         [Fact]
         public void SmallestUpperBoundOfAllCandidates_AnswersARefusedRun()
         {
-            DMesh3 m = PolyhedralGeodesicPathLimitTests.NeedleFan(); var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(Ok, g.Compute(new[] { 13 }));
-            var second = new PolyhedralGeodesicDistance(m) { MaxWindows = 1, WorkFollowsMaxWindows = false }; Assert.Equal(Ok, second.Compute(new[] { 13 })); Assert.True(second.Proven);
+            DMesh3 m = PolyhedralGeodesicStatedErrorTests.Mesh(new[] {
+                (360808.83632377116, 561361.6864477812, -60.264294176449106), (360809.7749869206, 561360.5711863715, -60.10936948121278), (360808.4769734986, 561361.3223763155, -60.707903230299635), (360809.41563635785, 561360.207114716, -60.55297814420824), (360808.47645898705, 561361.3218561907, -60.70853012894468), (360809.41512355674, 561360.2065957106, -60.55360734716358),
+                (360808.83632377116, 561361.6864477812, -60.264294176485336), (360809.7749869206, 561360.5711863715, -60.10936948124901), (360808.4769734986, 561361.3223763155, -60.707903230335866), (360809.4156363579, 561360.207114716, -60.55297814424447), (360808.4764589871, 561361.3218561907, -60.70853012898091), (360809.4151235568, 561360.2065957106, -60.55360734719981) },
+                new[] { (0, 2, 3), (6, 9, 8), (0, 3, 1), (6, 7, 9), (2, 4, 5), (8, 11, 10), (2, 5, 3), (8, 9, 11), (2, 0, 6), (2, 6, 8), (1, 3, 9), (1, 9, 7), (0, 1, 7), (0, 7, 6), (4, 2, 8), (4, 8, 10), (5, 4, 10), (5, 10, 11), (3, 5, 11), (3, 11, 9) });
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(Ok, g.Compute(new[] { 6 }));
+            var second = new PolyhedralGeodesicDistance(m) { MaxWindows = 1, WorkFollowsMaxWindows = false }; Assert.Equal(Ok, second.Compute(new[] { 6 })); Assert.True(second.Proven);
             foreach (int v in m.VertexIndices()) Assert.True(Math.Abs(g.Distance[v] - second.Distance[v]) <= g.MaxErrorBound + second.MaxErrorBound, $"vertex {v}");
         }
     }

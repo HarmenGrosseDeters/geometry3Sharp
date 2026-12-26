@@ -11,6 +11,8 @@ namespace g3
     /// 2D queries for integer coordinates. 
     /// Note that input Vector2d values are directly cast to int64 - you must
     /// scale them to suitable coordinates yourself!
+    /// The signs are exact for all of these integers. A coordinate outside the int64 range counts as the end of the
+    /// range (+-2^63), NaN as 0.
     /// </summary>
     public class Query2Int64 : Query2d
     {
@@ -22,75 +24,52 @@ namespace g3
 
         public override int ToLine(ref Vector2d test, int v0, int v1)
         {
-            Vector2d vec0 = mVertices[v0];
-            Vector2d vec1 = mVertices[v1];
+            Vector2d vec0 = mVertices[v0], vec1 = mVertices[v1];
 
-            long x0 = MathUtil.ToLongSaturating(test.x) - MathUtil.ToLongSaturating(vec0.x);
-            long y0 = MathUtil.ToLongSaturating(test.y) - MathUtil.ToLongSaturating(vec0.y);
-            long x1 = MathUtil.ToLongSaturating(vec1.x) - MathUtil.ToLongSaturating(vec0.x);
-            long y1 = MathUtil.ToLongSaturating(vec1.y) - MathUtil.ToLongSaturating(vec0.y);
+            long px = MathUtil.ToLongSaturating(test.x), py = MathUtil.ToLongSaturating(test.y);
+            long ax = MathUtil.ToLongSaturating(vec0.x), ay = MathUtil.ToLongSaturating(vec0.y);
+            long bx = MathUtil.ToLongSaturating(vec1.x), by = MathUtil.ToLongSaturating(vec1.y);
 
-            long det = Det2(x0, y0, x1, y1);
-            return (det > 0 ? +1 : (det < 0 ? -1 : 0));
+            // All coordinates in [-2^30, 2^30): the differences are below 2^31, the products below 2^62, so nothing overflows
+            // (for a coordinate near the ends of the range the sum wraps to a negative number, whose highest bit is set).
+            const long Half = 1L << 30;
+            ulong all = unchecked((ulong)(px + Half) | (ulong)(py + Half) | (ulong)(ax + Half) | (ulong)(ay + Half)
+                | (ulong)(bx + Half) | (ulong)(by + Half));
+            if (all < 2 * (ulong)Half) {
+                long det = (px - ax) * (by - ay) - (bx - ax) * (py - ay);
+                return (det > 0 ? +1 : (det < 0 ? -1 : 0));
+            }
+            return -ExactPredicates.Orient2d(ToInteger(vec0), ToInteger(vec1), ToInteger(test));
+        }
+
+
+        // (ToTriangle of the base class asks ToLine for the sides, and this for a triangle without area)
+        private protected override bool InTriangleBounds(Vector2d test, int v0, int v1, int v2)
+        {
+            Vector2d p = ToInteger(test);
+            return MathUtil.InTriangleBounds(ref p, ToInteger(mVertices[v0]), ToInteger(mVertices[v1]), ToInteger(mVertices[v2]));
         }
 
 
         public override int ToCircumcircle(ref Vector2d test, int v0, int v1, int v2)
         {
-            Vector2d vec0 = mVertices[v0];
-            Vector2d vec1 = mVertices[v1];
-            Vector2d vec2 = mVertices[v2];
-
-            Vector2l iTest = new Vector2l( MathUtil.ToLongSaturating(test.x), MathUtil.ToLongSaturating(test.y));
-            Vector2l iV0 = new Vector2l(MathUtil.ToLongSaturating(vec0.x), MathUtil.ToLongSaturating(vec0.y));
-            Vector2l iV1 = new Vector2l(MathUtil.ToLongSaturating(vec1.x), MathUtil.ToLongSaturating(vec1.y));
-            Vector2l iV2 = new Vector2l(MathUtil.ToLongSaturating(vec2.x), MathUtil.ToLongSaturating(vec2.y));
-
-            long s0x = iV0.x + iTest.x;
-            long d0x = iV0.x - iTest.x;
-            long s0y = iV0.y + iTest.y;
-            long d0y = iV0.y - iTest.y;
-            long s1x = iV1.x + iTest.x;
-            long d1x = iV1.x - iTest.x;
-            long s1y = iV1.y + iTest.y;
-            long d1y = iV1.y - iTest.y;
-            long s2x = iV2.x + iTest.x;
-            long d2x = iV2.x - iTest.x;
-            long s2y = iV2.y + iTest.y;
-            long d2y = iV2.y - iTest.y;
-            long z0 = s0x * d0x + s0y * d0y;
-            long z1 = s1x * d1x + s1y * d1y;
-            long z2 = s2x * d2x + s2y * d2y;
-            long det = Det3(d0x, d0y, z0, d1x, d1y, z1, d2x, d2y, z2);
-            return (det < 0 ? 1 : (det > 0 ? -1 : 0));
+            return -ExactPredicates.InCircle(ToInteger(mVertices[v0]), ToInteger(mVertices[v1]), ToInteger(mVertices[v2]), ToInteger(test));
         }
 
 
-        long Det2(long x0, long y0, long x1, long y1)
+        // The coordinates cast to int64, kept as doubles: every value the cast gives is a double (2^63 for long.MaxValue). The
+        // products of the determinants don't fit into int64 (the circle test needs four times the bits of a coordinate), so
+        // the exact predicates decide.
+        static Vector2d ToInteger(Vector2d v)
         {
-            return x0 * y1 - x1 * y0;
+            return new Vector2d(ToInteger(v.x), ToInteger(v.y));
         }
 
-
-        long Det3(long x0, long y0, long z0, long x1, long y1, long z1, long x2, long y2, long z2)
+        static double ToInteger(double f)
         {
-            long c00 = y1 * z2 - y2 * z1;
-            long c01 = y2 * z0 - y0 * z2;
-            long c02 = y0 * z1 - y1 * z0;
-            return x0 * c00 + x1 * c01 + x2 * c02;
+            const double Limit = 9223372036854775808.0;     // 2^63
+            if (double.IsNaN(f)) return 0;
+            return f >= Limit ? Limit : (f <= -Limit ? -Limit : Math.Truncate(f));
         }
-
-
-
-
-
-
-
-
-
-
-
-
-
     }
 }
