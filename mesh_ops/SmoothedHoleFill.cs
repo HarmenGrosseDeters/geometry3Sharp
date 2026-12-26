@@ -1448,7 +1448,7 @@ namespace gs
         bool ends_early => OffsetDistance <= 0 && ConfigureRemesherF == null;
 
         const double BlownUpArea = 10;
-        const double BlownUpAreaAnyway = 50;
+        public static double BlownUpAreaAnyway = 25; public static string ZzGrow = "-";
         const double BlownUpTriangles = 10000;
 
         // The smoothing continues the slope of the two rings of triangles around the hole into the fill. Where those are steep and jagged, eg at
@@ -1463,6 +1463,7 @@ ZzTrial=$"T{area/areaBefore:F2} {tris.Count} {(fill_cuts_mesh(tris.ToArray())?1:
                 trialCuts = area >= TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray());
                 return true;
             }
+            { double gr = area / areaBefore, ex = area / triangle_area(refine ? Math.Min(targetEdgeLength, TargetEdgeLength) : targetEdgeLength); if (gr > 10 && ex > BlownUpTriangles) ZzGrow = $"{gr:F1}/{ex:F0}"; }
             // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
             // (a coarse fill that is refined afterwards gets the triangles of the asked length)
             if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangle_area(refine ? Math.Min(targetEdgeLength, TargetEdgeLength) : targetEdgeLength)))
