@@ -145,6 +145,10 @@ namespace geometry3Sharp.Tests
             gen.Generate();
             for (int i = 1; i + 1 < path.Count; ++i)
                 for (int j = 0; j < 8; ++j) {
+                    // the normal stays that of the round tube: the widening only moves the point along the bend
+                    Vector3d n = (Vector3d)gen.normals[i * 8 + j], shift = gen.vertices[i * 8 + j] - path[i] - n;
+                    Vector3d bend = ((path[i + 1] - path[i]).Normalized - (path[i] - path[i - 1]).Normalized).Normalized;
+                    Assert.InRange((shift - shift.Dot(bend) * bend).Length, 0, 1e-5);
                     Assert.InRange(DistanceToLine(gen.vertices[i * 8 + j], path[i - 1], path[i]), Math.Cos(Math.PI / 8) - 1e-5, 1 + 1e-5);
                     // the same point on both sides: the two segments meet without a step
                     Assert.InRange(DistanceToLine(gen.vertices[i * 8 + j], path[i - 1], path[i])
