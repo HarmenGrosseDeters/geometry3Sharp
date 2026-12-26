@@ -19,7 +19,9 @@ namespace g3
         /// When true, split shared vertices of the result mesh wherever incident triangle corners disagree on an
         /// interpolated attribute (beyond the tolerances below) or on TriangleGroup (when <see cref="SplitGroupSeams"/>
         /// is true). Duplicate vertices are created at the exact same 3D coordinates, preventing attribute bleeding across
-        /// UV islands, hard creases, or material seams without altering geometry. Note: splitting vertices opens edges
+        /// UV islands, hard creases, or material seams without altering geometry. A duplicate starts as a copy of the vertex as it was
+        /// before, so attributes that are not transferred stay. A corner whose input carries a transferred attribute and one whose input does not
+        /// disagree, whatever the tolerance. Note: splitting vertices opens edges
         /// along seams (and may produce bowtie vertices at checkerboard-like multi-seam corners), so use this as a
         /// rendering/export post-pass rather than before further solid booleans (default false).
         /// </summary>
@@ -28,7 +30,10 @@ namespace g3
         public bool SplitGroupSeams = true;
         /// <summary> non-negative Euclidean UV distance threshold above which corners at a vertex are split (default 1e-5) </summary>
         public double UVSeamTolerance = 1e-5;
-        /// <summary> non-negative normal angle threshold in degrees (values >= 180 disable normal seam splitting; default 1.0) </summary>
+        /// <summary>
+        /// non-negative normal angle threshold in degrees (values >= 180 disable normal seam splitting; default 1.0). Normals that differ by less
+        /// than 1e-9 rad, below the resolution of float normals, are the same at 0 too.
+        /// </summary>
         public double NormalSeamAngleDeg = 1.0;
         /// <summary> non-negative Euclidean RGB color distance threshold above which corners at a vertex are split (default 1e-4) </summary>
         public double ColorSeamTolerance = 1e-4;
@@ -163,8 +168,18 @@ namespace g3
             double prod = d00 * d11;
             double denom = prod - d01 * d01;
 
+            // a triangle whose edges at a lie within 1e-2 rad of one line: denom is then mostly rounding, so its area comes from the cross product
+            // (error 1e-16 / sine of the angle, not / its square). Below 1e-13 that is rounding too: the triangle is a line
+            Vector3d normal = Vector3d.Zero;
+            double normalSqr = 0;
+            bool thin = denom <= 1e-4 * prod;
+            if (thin) {
+                normal = v0.Cross(v1);
+                normalSqr = normal.LengthSquared;
+            }
+
             double w1, w2;
-            if (prod <= 0 || !is_finite(denom) || Math.Abs(denom) <= 1e-30 * prod) {
+            if (prod <= 0 || !is_finite(denom) || (thin && !(normalSqr > 1e-26 * prod))) {
                 // Degenerate or near-collinear source triangle: project onto the longest edge
                 Vector3d vbc = v1 - v0;
                 double d22 = vbc.Dot(vbc);
@@ -182,6 +197,9 @@ namespace g3
                 } else {
                     return new Vector3d(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0);
                 }
+            } else if (thin) {
+                w1 = v2.Cross(v1).Dot(normal) / normalSqr;
+                w2 = v0.Cross(v2).Dot(normal) / normalSqr;
             } else {
                 w1 = (d11 * d20 - d01 * d21) / denom;
                 w2 = (d00 * d21 - d01 * d20) / denom;
@@ -492,6 +510,7 @@ namespace g3
             double colTolSq = double.IsInfinity(options.ColorSeamTolerance) ? double.PositiveInfinity : options.ColorSeamTolerance * options.ColorSeamTolerance;
             double clampedAngle = Math.Min(180.0, options.NormalSeamAngleDeg);
             double normCosMin = clampedAngle >= 180.0 ? -1.0 : Math.Cos(clampedAngle * (Math.PI / 180.0));
+            double normChordMax = 2.0 * Math.Sin(0.5 * clampedAngle * (Math.PI / 180.0)) + 1e-9;
             int splitCount = 0;
 
             for (int vid = 0; vid < origMaxV; ++vid) {
@@ -513,7 +532,7 @@ namespace g3
                         var cl = clusters[ci];
                         bool compat = true;
                         for (int j = 0; j < cl.Count; ++j) {
-                            if (!corners_compatible(result, corners, c, cl[j], doUV, doNorm, doCol, doGroupSplit, uvTolSq, normCosMin, colTolSq)) {
+                            if (!corners_compatible(result, corners, c, cl[j], doUV, doNorm, doCol, doGroupSplit, uvTolSq, normCosMin, normChordMax, colTolSq)) {
                                 compat = false;
                                 break;
                             }
@@ -530,13 +549,13 @@ namespace g3
                     }
                 }
 
+                NewVertexInfo before = result.GetVertexAll(vid);
                 write_vertex_attributes(result, vid, clusters[0], corners, doUV, doNorm, doCol);
                 if (clusters.Count <= 1)
                     continue;
 
-                Vector3d pos = result.GetVertex(vid);
                 for (int ci = 1; ci < clusters.Count; ++ci) {
-                    int newVid = result.AppendVertex(pos);
+                    int newVid = result.AppendVertex(before);
                     List<Index2i> cl = clusters[ci];
                     var movedCorners = new List<Index2i>(cl.Count);
                     for (int j = 0; j < cl.Count; ++j) {
@@ -563,7 +582,7 @@ namespace g3
         static bool corners_compatible(
             DMesh3 result, CornerAttributes corners, Index2i a, Index2i b,
             bool doUV, bool doNorm, bool doCol, bool doGroupSplit,
-            double uvTolSq, double normCosMin, double colTolSq)
+            double uvTolSq, double normCosMin, double normChordMax, double colTolSq)
         {
             if (doGroupSplit && result.GetTriangleGroup(a.a) != result.GetTriangleGroup(b.a))
                 return false;
@@ -585,7 +604,8 @@ namespace g3
                     return false;
                 if (ha && normCosMin > -1.0) {
                     double dot = corners.Normals[sa].Dot(corners.Normals[sb]);
-                    if (dot < normCosMin)
+                    // (the cosine of a small angle is 1 up to rounding, and so is the square of a unit vector: there the distance of the normals decides)
+                    if (dot < normCosMin && !(corners.Normals[sa].Distance(corners.Normals[sb]) <= normChordMax))
                         return false;
                 }
             }
