@@ -35,7 +35,8 @@ namespace gs
             // one-sided: walking over the edges, some face would have to be turned and not turned
             var parent = new int[nt];
             var turned = new int[nt];
-            for (int i = 0; i < nt; ++i) parent[i] = i;
+            var size = new int[nt];
+            for (int i = 0; i < nt; ++i) { parent[i] = i; size[i] = 1; }
             bool oneSided = false;
             var rim = new List<(Vector3d a, Vector3d b)>();
             foreach (Index2i key in order) {
@@ -45,7 +46,11 @@ namespace gs
                 int flip = e.up0 == e.up1 ? 1 : 0;
                 int r0 = find(e.t0, out int s0), r1 = find(e.t1, out int s1);
                 if (r0 == r1) oneSided |= (s0 ^ s1) != flip;
-                else { parent[r1] = r0; turned[r1] = s0 ^ s1 ^ flip; }
+                else {
+                    // (the smaller tree under the larger one: the way to a root stays short in any order of the faces)
+                    if (size[r0] < size[r1]) { int r = r0; r0 = r1; r1 = r; }
+                    parent[r1] = r0; turned[r1] = s0 ^ s1 ^ flip; size[r0] += size[r1];
+                }
             }
             if (!oneSided) return false;
 
