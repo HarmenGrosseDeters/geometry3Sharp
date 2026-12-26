@@ -11,18 +11,22 @@ using g3;
 static class Program
 {
     const int TimeoutSeconds = 600;
-    static readonly string[] Arms = { "atlas", "bff", "cones" };
+    static string[] Arms = { "atlas", "bff", "cones" };
 
     static int Main(string[] args)
     {
         if (args.Length == 3 && args[0] == "--one") {
             DMesh3 m = Read(args[2]);
             if (m == null) { Console.WriteLine("RESULT unreadable"); return 0; }
-            Console.WriteLine("RESULT " + (args[1] == "atlas" ? Atlas(m) : args[1] == "bff" ? Bff(m) : Cones(m)));
+            Console.WriteLine("RESULT " + (args[1] == "bff" ? Bff(m) : args[1] == "cones" ? Cones(m)
+                : Atlas(m, args[1] == "atlasold" ? int.MaxValue : (int?)null)));
             return 0;
         }
         if (!Canary())
             return 1;
+        bool compare = args.Length == 2 && args[0] == "compare";     // the atlas without and with the SLIM skip of #4205
+        if (compare)
+            Arms = new[] { "atlasold", "atlasnew" };
         string[] files = Directory.GetFiles(args[^1], "thingi_*").OrderBy(f => f, StringComparer.Ordinal).ToArray();
         var counts = new SortedDictionary<string, int>(StringComparer.Ordinal);
         int passed = 0;
@@ -137,16 +141,25 @@ static class Program
         public int Charts;
     }
 
-    static string Atlas(DMesh3 m)
+    // retryFloor: the internal UVAtlasGenerator.SlimRetryFloor (int.MaxValue: every chart is retried, as before #4205)
+    static string Atlas(DMesh3 m, int? retryFloor = null)
     {
         var g = new UVAtlasGenerator(m);
+        const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var floor = typeof(UVAtlasGenerator).GetField("SlimRetryFloor", hidden);
+        if (retryFloor.HasValue)
+            floor.SetValue(g, retryFloor.Value);
         g.Compute();
         if (g.AtlasMesh == null || g.UV == null || g.Status == UVAtlasStatus.Failed)
             return "refused " + g.Status;
         var map = new Map { Mesh = g.AtlasMesh, UV = g.UV, ToInputVertex = g.AtlasToInputVertex, ToInputTriangle = g.AtlasToInputTriangle, Chart = g.TriangleChart, Charts = g.ChartCount };
         List<string> faults = Judge(m, map, g.PaddingLowered ? 0 : g.Padding, g.Status == UVAtlasStatus.Success,
             g.MaxAreaDistortion, g.MaxConformalDistortion, g.FloatRoundingDefects);
-        string detail = $"status {g.Status} triangles {m.TriangleCount} charts {g.ChartCount} over {g.ChartsOverLimit} lowered {g.PaddingLowered} float {g.FloatRoundingDefects}";
+        var skipped = typeof(UVAtlasGenerator).GetField("SlimSkipped", hidden);
+        long hash = 17;
+        foreach (Vector2d uv in g.UV)
+            hash = hash * 31 + BitConverter.DoubleToInt64Bits(uv.x) * 7 + BitConverter.DoubleToInt64Bits(uv.y);
+        string detail = $"skipped {(skipped == null ? -1 : skipped.GetValue(g))} hash {hash:x} status {g.Status} triangles {m.TriangleCount} charts {g.ChartCount} over {g.ChartsOverLimit} lowered {g.PaddingLowered} float {g.FloatRoundingDefects}";
         if (faults.Count > 0)
             return "wrong " + detail + " faults: " + string.Join("; ", faults);
         return (g.Status == UVAtlasStatus.Success && !g.PaddingLowered && g.FloatRoundingDefects == 0 ? "right " : "marked ") + detail;
