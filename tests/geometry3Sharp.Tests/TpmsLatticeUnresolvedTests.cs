@@ -180,5 +180,32 @@ namespace geometry3Sharp.Tests
             // the 2^k scalings are exact: the same mesh bit for bit
             Assert.Equal("", Invariance.Difference(EnclosureReference.Value, Invariance.MappedBack(ok.Mesh, s)));
         }
+
+        // every node of this grid has |f| >= 0.7071, above the level 0.522 of a 30 % sheet: marching cubes loses the whole wall (30 % of
+        // two periods). That was reported as ContouringFailed "the lattice is empty in this domain".
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(1.0 / 1024)]
+        public void SheetThatLostAllOfItsWall_IsNotResolved_NotAnEmptyDomain(double scale)
+        {
+            var t = Lattice(TpmsStyle.Sheet, 0.3, 4, scale: scale);
+            t.Type = TpmsType.SchwarzP;
+            t.Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(2 * scale, 2 * scale, 2 * scale));
+            t.Compute();
+            Assert.True(t.Status == TpmsStatus.NotResolved, t.Status + ": " + t.Message);
+            Assert.Null(t.Mesh);
+            Assert.Equal(0, t.RealizedVolumeFraction);
+            Assert.True(t.CellsEvaluated > 0);
+        }
+
+        // the same empty grid for a skeletal solid has no NotResolved rule: still ContouringFailed
+        [Fact]
+        public void SkeletalSolidWithoutANodeInside_StaysContouringFailed()
+        {
+            var t = Lattice(TpmsStyle.SkeletalLow, 0.001, 4);
+            t.Type = TpmsType.SchwarzP;
+            t.Compute();
+            Assert.True(t.Status == TpmsStatus.ContouringFailed, t.Status + ": " + t.Message);
+        }
     }
 }
