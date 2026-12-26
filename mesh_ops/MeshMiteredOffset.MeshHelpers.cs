@@ -516,7 +516,7 @@ namespace gs
                     }
                 }
             }
-                        turn_alike_across_one_sided_seams(nt, faceNormal, patchId, edgeKeys, edgeInc);
+            turn_alike_across_one_sided_seams(nt, faceNormal, patchId, edgeKeys, edgeInc);
             return patchId;
         }
 

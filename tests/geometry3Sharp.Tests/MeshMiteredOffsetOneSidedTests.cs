@@ -65,6 +65,14 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // nine segments has creases across its one-sided edges: turning a face there too, not only where it is flat, made this offset fail
+        [Fact]
+        public void MoebiusStripWithACreaseAtTheOneSidedEdge_StaysASuccess()
+        {
+            MeshMiteredOffset o = Offset(Moebius(9, 1.5), D);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
+        }
+
         [Fact]
         public void MoebiusStrip_Pow2Frames_BitIdentical_AndRunsRepeat()
         {
