@@ -134,6 +134,18 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void ACuttingSurface_IsNoLostPart(bool turned)
+        {
+            var sheet = new DMesh3();
+            Lid(sheet, -1, -1, 5, 5, 2, 3, false, turned, false, .5);
+            var p = new SolidBooleanPipeline(Box(0, 0, 0, 4, 4, 4), sheet, ExactMeshBoolean.Operations.Difference);
+            Assert.True(p.Compute(), p.Error);
+            Assert.Empty(p.Report.LeftOutParts);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
         // the roof stops all steep ways up from the lid
         [Fact]
         public void ALidOverAPitUnderARoof_IsNotLostUnsaid()

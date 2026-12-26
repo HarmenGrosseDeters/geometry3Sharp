@@ -72,6 +72,7 @@ namespace gs
                     var solid = copy.TriangleCount > 0 ? new ResultCheck.WindingNumber(copy) : null;
                     var outside = new bool[lost.Count];
                     var asked = new Vector3d[lost.Count];
+                    double lostArea = lost.Sum(t => given.GetTriArea(t));
                     DMeshAABBTree3 surface = copy.TriangleCount > 0 ? new DMeshAABBTree3(copy, true) : null;
                     double far = (newSurface ? LostDistanceNewSurface : LostDistance) * size;
                     gParallel.ForEach(Interval1i.Range(lost.Count), k => {
@@ -82,9 +83,13 @@ namespace gs
                         if (outside[k])
                             return;
                         // (a lid can reach into the walls of its pit, so that one triangle has samples in the solid and others over the pit)
-                        var samples = new Vector3d[ShutSamples * ShutSamples];
+                        int dim = (int)Math.Ceiling(ShutSamples * Math.Sqrt(given.GetTriArea(lost[k]) / lostArea));
+                        dim = Math.Min(Math.Max(dim, lost.Count <= 4096 ? 4 : 1), ShutSamples);
+                        if (dim == 1)
+                            return;      // (one of many: its neighbours are asked)
+                        var samples = new Vector3d[dim * dim];
                         Index3i v = given.GetTriangle(lost[k]);
-                        MeshRobustRepairLostArea.Samples(given.GetVertex(v.a), given.GetVertex(v.b), given.GetVertex(v.c), ShutSamples, samples, 0);
+                        MeshRobustRepairLostArea.Samples(given.GetVertex(v.a), given.GetVertex(v.b), given.GetVertex(v.c), dim, samples, 0);
                         foreach (Vector3d c in samples) {
                             if (surface.FindNearestTriangle(c, far) != DMesh3.InvalidID || Math.Abs(solid.At(c)) >= 0.5)
                                 continue;
@@ -352,7 +357,7 @@ namespace gs
                     // (two sheets with other triangles can enclose thin bodies of both signs that meet at edges)
                     foreach (List<int> part in PartsAtEdges(used, whole.ToList())) {
                         double volume = VolumeOf(used, part, out double area);
-                        if (!(volume < 0))
+                        if (!(volume < 0) || IsClosed(used, part) == false)      // (a cutting surface has no volume of its own)
                             continue;
                         solid = solid ?? new ResultCheck.WindingNumber(used);
                         int largest = part[0];
@@ -367,6 +372,23 @@ namespace gs
                 return found;
             }
             const double ThinBody = 1e-3;      // (volume by area and size)
+
+            // whether every edge runs as often one way as the other
+            static bool IsClosed(DMesh3 mesh, List<int> part)
+            {
+                var net = new Dictionary<(Vector3d, Vector3d), int>();
+                foreach (int t in part) {
+                    Index3i v = mesh.GetTriangle(t);
+                    for (int j = 0; j < 3; ++j) {
+                        Vector3d p = mesh.GetVertex(v[j]), q = mesh.GetVertex(v[(j + 1) % 3]);
+                        bool forward = Less(p, q);
+                        var e = forward ? (p, q) : (q, p);
+                        net.TryGetValue(e, out int n);
+                        net[e] = n + (forward ? 1 : -1);
+                    }
+                }
+                return net.Values.All(n => n == 0);
+            }
 
             static double VolumeOf(DMesh3 mesh, List<int> part, out double area)
             {
@@ -532,8 +554,8 @@ namespace gs
                     near.Expand(farthest);
                     AxisAlignedBox3d lid = boxes[i];
                     double under = Covered(mesh, patches[i], counts, away, boxes[i].DiagonalLength, copyTree, ref lid);
-                    if (Environment.GetEnvironmentVariable("NOCOV") == "1") { under = 0; lid = boxes[i]; }
-                    if (Environment.GetEnvironmentVariable("NOSHUT") != "1") { under = Math.Max(under, shut); lid.Contain(behind); }
+                    under = Math.Max(under, shut);
+                    lid.Contain(behind);
                     near.Contain(lid);
                     around[group[i]].Contain(lid);
                     covered[group[i]] += under;
