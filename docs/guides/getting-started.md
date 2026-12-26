@@ -8,7 +8,8 @@ This guide covers project setup, target frameworks, namespaces, core `DMesh3` co
 
 Always reference **`geometry3Sharp_netstandard.csproj`**:
 
-- **Targets:** `net10.0`, `net8.0`, and `netstandard2.0` (compatible with .NET Framework 4.6.1+ / 4.8 and Unity).
+- **Targets:** `net10.0` and `netstandard2.0` (compatible with .NET Framework 4.6.1+ / 4.8 and Unity).
+- **NativeAOT & trimming:** `net10.0+` builds set `<IsAotCompatible>true</IsAotCompatible>`; an internal `ExperimentalAttribute` polyfill (`core/ExperimentalPolyfill.cs`) supports `netstandard2.0`.
 - **Zero external dependencies:** the core package has no third-party runtime dependencies.
 - **API compatibility:** stays public-API-compatible with upstream `geometry3Sharp 1.0.324` (validated during `dotnet pack`).
 - **XML docs & symbols:** `dotnet pack` ships XML API documentation (`.xml`) and symbols (`.snupkg`).
@@ -56,7 +57,7 @@ Most non-trivial operations follow the same pattern:
 3. Call `Compute()`, `Apply()`, or `Cut()`.
 4. Check the `bool` return value and inspect `Status`, `Error`, or diagnostic fields before using the result.
 
-Most operations report failures via status enums and error strings rather than throwing exceptions on geometric failure cases.
+Most operations report failures via status enums and error strings rather than throwing exceptions on geometric failure cases. Operations that accept `ProgressCancel` support `CancellationToken` cancellation (`ProgressCancel.FromToken`) and optional `IProgress<OperationProgress>` reporting (`ProgressCancel.FromProgress`, `OperationProgress`).
 
 ### 3. In-Place vs. New Output Mesh
 
