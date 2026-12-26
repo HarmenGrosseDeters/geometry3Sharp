@@ -491,8 +491,7 @@ namespace geometry3Sharp.Tests
             Assert.Contains("MaxDeviationTwoSided", ex.Message);
         }
 
-        /// <summary> a non-finite vertex elsewhere does not stop the option: the finite part reduces, both directions within eps </summary>
-        // A large reduction makes millions of certificates: they reuse their lists (#4171). Before, this reduction allocated about twice as much.
+        // A large reduction makes millions of certificates: they reuse their lists (#4171). Before, this reduction allocated 1,157 MB, now 835 MB.
         [Fact]
         public void TwoSidedReductionAllocatesLittle()
         {
@@ -504,10 +503,11 @@ namespace geometry3Sharp.Tests
                 r.ReduceToTriangleCount(4);
                 long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
                 Assert.InRange(m.TriangleCount, 50, 5000);
-                Assert.True(bytes < 1_000_000_000, $"{bytes} bytes");     // 835 MB, before 1,157 MB
+                Assert.True(bytes < 1_000_000_000, $"{bytes} bytes");
             } finally { gParallel.SerialOnThisThread = false; }
         }
 
+        /// <summary> a non-finite vertex elsewhere does not stop the option: the finite part reduces, both directions within eps </summary>
         [Fact]
         public void TwoSided_InputWithANonFiniteTriangle()
         {

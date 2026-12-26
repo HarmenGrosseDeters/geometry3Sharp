@@ -152,7 +152,7 @@ namespace g3
                 newDeps[k] = dedup(u);
             };
             if (count >= 8)
-                gParallel.ForRangeSmall(count, (k) => certify(k));
+                gParallel.ForRange(count, (k) => certify(k));
             else
                 for (int k = 0; k < count && ok; ++k) certify(k);
             Certified += count;
