@@ -856,13 +856,45 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ASmallPartOfAnotherCell_IsNoJoin()
+        public void ALostCell_IsNotFoundInAPartOfAnotherOne()
+        {
+            // exact: two tetrahedra (0 to 3, 4 to 7) with a passage, one cell, and a flat one (8 to 11) just above the side 4, 5, 6
+            Complex exact = new Complex(), c = new Complex();
+            const double g = 1e-6;
+            exact.Add(-2, 0, 0); exact.Add(0, -1, -1); exact.Add(0, 1, -1); exact.Add(0, 0, 1);
+            exact.Add(2, 0, 0); exact.Add(g, -1, -1); exact.Add(g, 1, -1); exact.Add(g, 0, 1);
+            Vector3d n = new Vector3d(1, 0, -2).Normalized, center = (exact.Pos[4] + exact.Pos[5] + exact.Pos[6]) / 3;
+            foreach (int v in new[] { 4, 5, 6 }) exact.Pos.Add(center + (1 - g) * (exact.Pos[v] - center) + g * n);
+            exact.Pos.Add(exact.Pos[8] + 0.1 * g * (center - exact.Pos[4]) + g * n);
+            c.Pos.AddRange(exact.Pos);
+            void Wall(Complex to, int a, int b, int d, Vector3d inside) {
+                bool turned = (to.Pos[b] - to.Pos[a]).Cross(to.Pos[d] - to.Pos[a]).Dot(to.Pos[a] - inside) < 0;
+                to.Wall(a, turned ? d : b, turned ? b : d, 1, 0);
+            }
+            Vector3d left = new Vector3d(-0.5, 0, -0.2), right = new Vector3d(0.5, 0, -0.2), mid = new Vector3d(g / 2, 0, -0.2);
+            foreach (var (i, j) in new[] { (1, 2), (2, 3), (3, 1) }) {
+                Wall(exact, 0, i, j, left); Wall(exact, 4, 4 + i, 4 + j, right); Wall(exact, i, j, 4 + j, mid); Wall(exact, i, 4 + j, 4 + i, mid);
+                Wall(c, 0, i, j, left); Wall(c, 4, 4 + i, 4 + j, right);
+            }
+            Wall(c, 1, 2, 3, left); Wall(c, 5, 6, 7, right);
+            Assert.True(Keeps(c, exact));
+            exact.Tetrahedron(8, 9, 10, 11, 1);
+            // rounded: the passage is cut, so there are two cells, and all corners of the flat one are merged into the second
+            Assert.True(Keeps(exact, exact));
+            Assert.False(Keeps(c, exact, new Dictionary<int, int> { [8] = 4, [9] = 5, [10] = 6, [11] = 4 }));
+        }
+
+        [Theory]
+        [InlineData(1, true)]       // 1 % of the walls
+        [InlineData(4.8, true)]     // 23 %
+        [InlineData(5.1, false)]    // 26 %
+        public void ASmallPartOfAnotherCell_IsNoJoin(double l, bool kept)
         {
             // a large tetrahedron (4 to 7, with 8, 9, 10 on the edges at 4) and a small one (0 to 3) in its corner at 4, with 1, 2, 3 at the places of 8, 9, 10
             Complex exact = new Complex(), c = new Complex();
-            exact.Add(-0.25, -0.25, -0.25); exact.Add(-1, 0, 0); exact.Add(0, -1, 0); exact.Add(0, 0, -1);
+            exact.Add(-0.25 * l, -0.25 * l, -0.25 * l); exact.Add(-l, 0, 0); exact.Add(0, -l, 0); exact.Add(0, 0, -l);
             exact.Add(0, 0, 0); exact.Add(-8, 0, 0); exact.Add(0, -8, 0); exact.Add(0, 0, -8);
-            exact.Add(-1, 0, 0); exact.Add(0, -1, 0); exact.Add(0, 0, -1);
+            exact.Add(-l, 0, 0); exact.Add(0, -l, 0); exact.Add(0, 0, -l);
             c.Pos.AddRange(exact.Pos);
             // (inside: a point of the cell)
             void Wall(Complex to, int a, int b, int d, double inside)
@@ -878,14 +910,14 @@ namespace geometry3Sharp.Tests
                     int j = (i + 1) % 3;
                     Wall(to, first + i, 5 + i, 5 + j, -2);
                     Wall(to, first + i, 5 + j, first + j, -2);
-                    Wall(to, 4, first + i, first + j, to == exact ? -2 : -0.05);
+                    Wall(to, 4, first + i, first + j, to == exact ? -2 : -0.05 * l);
                     // rounded: the corner at 4 goes to the small one, whose fourth wall now closes the large one
-                    if (to == c) Wall(to, 0, first + i, first + j, -0.05);
+                    if (to == c) Wall(to, 0, first + i, first + j, -0.05 * l);
                 }
             }
             Wall(c, 1, 2, 3, -2);
             Assert.True(Keeps(exact, exact));
-            Assert.True(Keeps(c, exact, new Dictionary<int, int> { [8] = 1, [9] = 2, [10] = 3 }));
+            Assert.Equal(kept, Keeps(c, exact, new Dictionary<int, int> { [8] = 1, [9] = 2, [10] = 3 }));
         }
 
         [Fact]
@@ -907,8 +939,11 @@ namespace geometry3Sharp.Tests
             Assert.False(fans.KeepsCells(pos, pos, c.Tris.GetRange(4, 4), c.Sheets.GetRange(4, 4), c.Keys));
         }
 
-        [Fact]
-        public void ATriangleWithAVertexTwice_IsNoContact()
+        [Theory]
+        [InlineData(4, 4, 5)]
+        [InlineData(5, 4, 4)]
+        [InlineData(4, 5, 4)]
+        public void ATriangleWithAVertexTwice_IsNoContact(int u, int v, int w)
         {
             // it is a defect of its own; its two corners at one vertex are not two parts of the material that touch there
             Complex exact = new Complex(), c = new Complex();
@@ -919,10 +954,86 @@ namespace geometry3Sharp.Tests
             }
             c.Pos.AddRange(exact.Pos);
             c.Tetrahedron(0, 1, 2, 3, 1);
-            c.Wall(4, 4, 5, 1, 0);
+            Assert.True(c.Spots(exact).Audit());
+            c.Wall(u, v, w, 1, 0);
             ExactMeshPartition.TinySpots s = c.Spots(exact);
             Assert.Single(s.Degenerate);
             Assert.DoesNotContain(s.Places, place => !place.Shell);
+        }
+
+        [Fact]
+        public void ATriangleWithoutArea_FailsTheAudit()
+        {
+            // a tetrahedron with a very flat cap on one side, whose tip is close to an edge
+            var c = new Complex();
+            c.Add(0, 0, 0); c.Add(1, 0, 0); c.Add(0, 1, 0); c.Add(0, 0, 1); c.Add(0.5, -1e-16, 1e-16);
+            c.Wall(0, 2, 1, 1, 0); c.Wall(0, 3, 2, 1, 0); c.Wall(1, 2, 3, 1, 0);
+            c.Wall(0, 1, 4, 1, 0); c.Wall(1, 3, 4, 1, 0); c.Wall(3, 0, 4, 1, 0);
+            ExactMeshPartition.TinySpots s = c.Spots();
+            Assert.Equal(3, Assert.Single(s.Degenerate));
+            Assert.Empty(s.Crossing);
+            Assert.Empty(s.Double);
+            Assert.Empty(s.Places);
+            Assert.False(s.Audit());
+        }
+
+        [Fact]
+        public void ACellTurnedOver_FailsTheAudit()
+        {
+            Complex exact = Cells((1, 0), (1, 0)), c = new Complex();
+            Assert.True(exact.Spots().Audit());
+            c.Pos.AddRange(exact.Pos);
+            c.Tetrahedron(0, 1, 2, 3, 1);
+            c.Tetrahedron(4, 5, 6, 7, 1);
+            for (int i = 4; i < 8; ++i) c.Tris[i] = new Index3i(c.Tris[i].a, c.Tris[i].c, c.Tris[i].b);
+            ExactMeshPartition.TinySpots s = c.Spots(exact);
+            Assert.True(Assert.Single(s.Places).Shell);
+            Assert.False(s.Audit());
+        }
+
+        [Fact]
+        public void TwoWallsAtOnePlace_FailTheAudit()
+        {
+            var c = new Complex();
+            c.Add(0, 0, 0); c.Add(1, 0, 0); c.Add(0, 1, 0); c.Add(0, 0, 1); c.Add(0, 0, -1);
+            c.Tetrahedron(0, 1, 2, 3, 1);
+            c.Tetrahedron(0, 1, 2, 4, 2);
+            ExactMeshPartition.TinySpots s = c.Spots();
+            Assert.NotEmpty(s.Double);
+            Assert.Empty(s.Places);
+            Assert.False(s.Audit());
+        }
+
+        [Fact]
+        public void AContactOfTheExactPartition_IsNoPinchAfterAMerge()
+        {
+            // two tetrahedra of a material that touch at the vertex 0 in the exact complex too; the corners 4, 5, 6 of the second are merged into 7, 8, 9
+            Complex exact = new Complex(), c = new Complex();
+            exact.Add(0, 0, 0); exact.Add(1, 0, 0); exact.Add(0, 1, 0); exact.Add(0, 0, 1); exact.Add(-1, 0, 0); exact.Add(0, -1, 0); exact.Add(0, 0, -1);
+            for (int v = 4; v < 7; ++v) exact.Pos.Add(exact.Pos[v]);
+            c.Pos.AddRange(exact.Pos);
+            foreach (Complex to in new[] { exact, c }) {
+                int o = to == exact ? 4 : 7;
+                to.Tetrahedron(0, 1, 2, 3, 1);
+                to.Tetrahedron(0, o, o + 1, o + 2, 1);
+            }
+            Assert.Equal(0, Collapse(c.Spots(exact, new Dictionary<int, int> { [4] = 7, [5] = 8, [6] = 9 })).pinches(new List<int> { 0 }, int.MaxValue));
+            Assert.Equal(1, Collapse(c.Spots(exact)).pinches(new List<int> { 0 }, int.MaxValue));
+        }
+
+        [Fact]
+        public void AFlatPieceBetweenMergedCorners_GoesToItsNeighbour()
+        {
+            // as AFlatPieceThatTheRoundingCutOff_GoesToItsNeighbour, with all corners around the vertex merged into others
+            Complex c = Hanging(Thin), exact = new Complex();
+            for (int v = 1; v < 7; ++v) c.Pos.Add(c.Pos[v]);
+            for (int i = 0; i < 6; ++i) exact.Wall(0, 7 + i, 7 + (i + 1) % 6, 1, 0);
+            ExactMeshPartition.TinySpots s = c.Spots(exact, Enumerable.Range(1, 6).ToDictionary(v => v + 6, v => v));
+            s.TryClean();
+            Assert.Equal(1, s.FilledPieces);
+            s = c.Spots(exact);
+            s.TryClean();
+            Assert.Equal(0, s.FilledPieces);
         }
 
         [Fact]
@@ -933,7 +1044,7 @@ namespace geometry3Sharp.Tests
             c.Tetrahedron(0, 1, 2, 3, 1);
             foreach (var (i, j) in new[] { (0, 1), (1, 2), (2, 0) }) { c.Wall(i, j, 5, 1, 0); c.Wall(j, i, 4, 1, 0); }
             var fans = new ExactMeshPartition.ExactComplexFans(c.Pos.Select(Exact).ToArray(), c.Tris, c.Sheets, c.Keys);
-            Assert.False(fans.FromOneFan(1, 0, new[] { 1 }, new[] { 2 }));
+            Assert.False(FromOneFan(fans, 1, 0, new[] { 1 }, new[] { 2 }));
         }
 
         // a long double cone of material 2 with n corners around, turned over, smaller than the bound, and a cell far from it. It goes when the corners around
@@ -1064,6 +1175,48 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new double[] { 1, 5, 7, 7, 0, 7 }, ExactMeshPartition.floors_of_added_sheets(new double[] { 1, 5, 7 }, keys));
         }
 
+        // whether these two fans of the material, on two pieces of it, come from one fan of the exact complex
+        static bool FromOneFan(ExactMeshPartition.ExactComplexFans fans, int material, int vtx, int[] fan, int[] other)
+        {
+            List<List<int>> parted = fans.PartedFans(material, vtx, new List<int[]> { fan, other }, new List<int> { 0, 1 }, fans.MergedInto());
+            Assert.All(parted, group => Assert.Equal(new[] { 0, 1 }, group));
+            return parted.Count > 0;
+        }
+
+        [Fact]
+        public void SeveralPartsOfExactFans_AreGrouped()
+        {
+            // cells of a material around the vertex 0, each with the vertices 3 i + 1 to 3 i + 3
+            const int n = 3000;
+            var c = new Complex();
+            c.Add(0, 0, 0);
+            for (int i = 0; i < n; ++i) {
+                double z = 1 - 2 * (i + 0.5) / n, f = 2.399963229728653 * i, r = Math.Sqrt(1 - z * z), w = 0.2 / Math.Sqrt(n);
+                var d = new Vector3d(r * Math.Cos(f), r * Math.Sin(f), z);
+                Vector3d u = d.UnitCross(Math.Abs(d.x) < 0.7 ? Vector3d.AxisX : Vector3d.AxisY), v = d.Cross(u);
+                c.Pos.Add(d + w * u); c.Pos.Add(d - w * u + w * v); c.Pos.Add(d - w * u - w * v);
+                c.Tetrahedron(0, 3 * i + 1, 3 * i + 2, 3 * i + 3, 1);
+            }
+            var fans = new ExactMeshPartition.ExactComplexFans(c.Pos.Select(Exact).ToArray(), c.Tris, c.Sheets, c.Keys);
+            List<List<int>> Parted(int[] piece, params int[][] parts) => fans.PartedFans(1, 0, parts.ToList(), piece.ToList(), fans.MergedInto());
+            int[] a = { 1 }, b = { 2 }, d1 = { 3 }, other = { 4 }, second = { 5, 6 };
+            Assert.Equal(new[] { new List<int> { 0, 1, 2 } }, Parted(new[] { 7, 8, 9 }, a, b, d1));
+            Assert.Equal(new[] { new List<int> { 0, 2, 3 }, new List<int> { 1, 4 } }, Parted(new[] { 7, 8, 9, 7, 9 }, a, other, b, d1, second));
+            // parts of one piece are not parted, but all are parted from the other piece
+            Assert.Empty(Parted(new[] { 7, 7, 7 }, a, b, d1));
+            Assert.Equal(new[] { new List<int> { 0, 1, 2 } }, Parted(new[] { 7, 7, 9 }, a, b, d1));
+            // two parts at the same edge only are not parted, but both are from a third one
+            Assert.Equal(new[] { new List<int> { 0, 1, 2 } }, Parted(new[] { 7, 8, 9 }, a, a, b));
+            Assert.Empty(Parted(new[] { 7, 8, 9 }, a, a, other));
+
+            // very many of them: the vertices around are looked up once, not for each pair (4.5 million of them)
+            var time = System.Diagnostics.Stopwatch.StartNew();
+            List<int[]> all = Enumerable.Range(0, n).SelectMany(i => new[] { new[] { 3 * i + 1, 3 * i + 2 }, new[] { 3 * i + 3 } }).ToList();
+            List<List<int>> groups = fans.PartedFans(1, 0, all, Enumerable.Range(0, 2 * n).ToList(), fans.MergedInto());
+            Assert.Equal(Enumerable.Range(0, n).Select(i => (2 * i, 2 * i + 1)).OrderBy(x => x), groups.Select(g => (g[0], g[1])).OrderBy(x => x));
+            Assert.True(time.ElapsedMilliseconds < 4000, $"{time.ElapsedMilliseconds} ms");
+        }
+
         [Fact]
         public void PartsOfOneExactFan_AreRecognised()
         {
@@ -1073,21 +1226,21 @@ namespace geometry3Sharp.Tests
             c.Tetrahedron(0, 1, 3, 5, 1);
             c.Tetrahedron(0, 1, 4, 6, 1);
             var fans = new ExactMeshPartition.ExactComplexFans(c.Pos.Select(Exact).ToArray(), c.Tris, c.Sheets, c.Keys);
-            Assert.True(fans.FromOneFan(1, 0, new[] { 3 }, new[] { 1, 5 }));
-            Assert.False(fans.FromOneFan(1, 0, new[] { 3, 5 }, new[] { 4, 6 }));
+            Assert.True(FromOneFan(fans, 1, 0, new[] { 3 }, new[] { 1, 5 }));
+            Assert.False(FromOneFan(fans, 1, 0, new[] { 3, 5 }, new[] { 4, 6 }));
             // a vertex of both fans, the same vertex, one that the exact complex does not have there and another material say nothing
-            Assert.False(fans.FromOneFan(1, 0, new[] { 1 }, new[] { 3 }));
-            Assert.False(fans.FromOneFan(1, 0, new[] { 3 }, new[] { 1 }));
-            Assert.False(fans.FromOneFan(1, 0, new[] { 3 }, new[] { 3, 7 }));
-            Assert.False(fans.FromOneFan(2, 0, new[] { 3 }, new[] { 5 }));
+            Assert.False(FromOneFan(fans, 1, 0, new[] { 1 }, new[] { 3 }));
+            Assert.False(FromOneFan(fans, 1, 0, new[] { 3 }, new[] { 1 }));
+            Assert.False(FromOneFan(fans, 1, 0, new[] { 3 }, new[] { 3, 7 }));
+            Assert.False(FromOneFan(fans, 2, 0, new[] { 3 }, new[] { 5 }));
             // 5 merged into 7, then the vertex 0 itself into 2
             fans.Merged = new List<int>[8];
             fans.Merged[7] = new List<int> { 5 };
-            Assert.True(fans.FromOneFan(1, 0, new[] { 3 }, new[] { 7 }));
-            Assert.False(fans.FromOneFan(1, 0, new[] { 3 }, new[] { 5 }));
-            Assert.False(fans.FromOneFan(1, 2, new[] { 3 }, new[] { 7 }));
+            Assert.True(FromOneFan(fans, 1, 0, new[] { 3 }, new[] { 7 }));
+            Assert.False(FromOneFan(fans, 1, 0, new[] { 3 }, new[] { 5 }));
+            Assert.False(FromOneFan(fans, 1, 2, new[] { 3 }, new[] { 7 }));
             fans.Merged[2] = new List<int> { 0 };
-            Assert.True(fans.FromOneFan(1, 2, new[] { 3 }, new[] { 7 }));
+            Assert.True(FromOneFan(fans, 1, 2, new[] { 3 }, new[] { 7 }));
         }
 
         [Fact]

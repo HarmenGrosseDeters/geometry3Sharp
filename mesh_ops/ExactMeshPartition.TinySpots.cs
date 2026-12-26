@@ -121,7 +121,6 @@ namespace g3
                     int[] corners = pair_material_edges(Pos, matTris, parent);
                     List<int> contacts = vertex_fans(matTris, corners);
                     if (contacts == null) continue;
-                    if (is_cancelled()) return filled;
 
                     var pieces = new Dictionary<int, List<int>>();
                     for (int i = 0; i < parent.Length; ++i) {
@@ -136,21 +135,15 @@ namespace g3
                     for (int i = 0; i < cell.Length; ++i) cell[i] = i;
                     Dictionary<int, List<int>> at = corners_at(matTris, contacts);
                     foreach (int contact in contacts) {
-                        List<int[]> fans = fan_neighbours(matTris, corners, contact, at[contact]);
-                        // (in the order of the fans)
+                        if (is_cancelled()) return filled;
                         var fanPiece = new List<int>();
-                        var fanRoots = new List<int>();
-                        foreach (int c in at[contact]) {
-                            if (fanRoots.Contains(uf_find(corners, c))) continue;
-                            fanRoots.Add(uf_find(corners, c));
-                            fanPiece.Add(uf_find(parent, c / 3));
-                        }
-                        for (int i = 0; i < fans.Count; ++i)
-                            for (int j = 0; j < fans.Count; ++j)
-                                if (fanPiece[i] != fanPiece[j] && Fans.FromOneFan(m, contact, fans[i], fans[j], into)) {
-                                    add_sorted_unique(cut, fanPiece[i]);
-                                    uf_union(cell, fanPiece[i], fanPiece[j]);
-                                }
+                        List<int[]> fans = fan_neighbours(matTris, corners, contact, at[contact], fanPiece);
+                        for (int i = 0; i < fanPiece.Count; ++i) fanPiece[i] = uf_find(parent, fanPiece[i]);
+                        foreach (List<int> group in Fans.PartedFans(m, contact, fans, fanPiece, into))
+                            foreach (int i in group) {
+                                add_sorted_unique(cut, fanPiece[i]);
+                                uf_union(cell, fanPiece[group[0]], fanPiece[i]);
+                            }
                     }
                     // (the piece of each cell with the largest area stays, whatever it looks like)
                     var stays = new Dictionary<int, int>();
@@ -875,7 +868,7 @@ namespace g3
             }
 
             // the materials that touch themselves at one of the vertices, each counted there, where the exact complex does not (#2205)
-            int pinches(List<int> vertices, int abortAt)
+            internal int pinches(List<int> vertices, int abortAt)
             {
                 int n = 0;
                 Dictionary<int, int> into = null;
@@ -898,10 +891,7 @@ namespace g3
                             if (key.b == m) matTris.Add(new Index3i(t.a, t.c, t.b));
                         }
                         // (every triangle at an edge from v is in the list, so the fans at v are those of the whole material)
-                        var corners = new List<int>();
-                        for (int c = 0; c < 3 * matTris.Count; ++c)
-                            if (matTris[c / 3][c % 3] == v) corners.Add(c);
-                        List<int[]> fans = fan_neighbours(matTris, pair_material_edges(Pos, matTris, null), v, corners);
+                        List<int[]> fans = fan_neighbours(matTris, pair_material_edges(Pos, matTris, null), v, corners_at(matTris, new List<int> { v })[v]);
                         if (fans.Count < 2) continue;
                         if (into == null) into = Fans.MergedInto();
                         if (!Fans.IsExactPinch(m, v, fans, into) && ++n >= abortAt) return n;

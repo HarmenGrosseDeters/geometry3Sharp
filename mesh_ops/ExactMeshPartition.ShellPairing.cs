@@ -82,7 +82,8 @@ namespace g3
         /// <summary>#2205: the fans of <paramref name="matTris"/> at <paramref name="vtx"/>, each as the sorted ids of the other vertices of its
         /// triangles there, in the order of their smallest corner.</summary>
         /// <param name="corners">the corners of the triangles at the vertex, ascending (corners_at)</param>
-        static List<int[]> fan_neighbours(IReadOnlyList<Index3i> matTris, int[] cornerParent, int vtx, List<int> corners)
+        /// <param name="triangles">gets one triangle of each fan</param>
+        static List<int[]> fan_neighbours(IReadOnlyList<Index3i> matTris, int[] cornerParent, int vtx, List<int> corners, List<int> triangles = null)
         {
             var rootIdx = new Dictionary<int, int>();
             var lists = new List<List<int>>();
@@ -93,6 +94,7 @@ namespace g3
                     fi = lists.Count;
                     rootIdx[root] = fi;
                     lists.Add(new List<int>());
+                    if (triangles != null) triangles.Add(corner / 3);
                 }
                 if (tt.a != vtx) add_sorted_unique(lists[fi], tt.a);
                 if (tt.b != vtx) add_sorted_unique(lists[fi], tt.b);
@@ -240,8 +242,10 @@ namespace g3
             /// <summary>
             /// Whether every cell of the exact complex, a hollow included (a cell of material 0), still has a shell of its own in the rounded complex, with at
             /// least half of the area of its outer shell in triangles that can come from it, and no rounded shell has a quarter of the walls of two cells in
-            /// triangles that can only come from these: then the two were joined, though one of them may have another part that is large enough. It does not matter what step did it. A shell around something else inside a cell needs no other one: what it holds is a cell itself, and two
-            /// of them become one where two solids come to touch.
+            /// triangles that can only come from these: then the two were joined, though one of them may have another part that is large enough. A rounded
+            /// shell with a quarter of the walls of one cell is not taken for another cell. A cell that loses less than a quarter to another one counts as
+            /// still there. It does not matter what step did it. A shell around something else inside a cell needs no other one: what it holds is a cell
+            /// itself, and two of them become one where two solids come to touch.
             /// </summary>
             internal bool KeepsCells(Vector3d[] pos, Vector3d[] exactPos, IReadOnlyList<Index3i> rounded, IReadOnlyList<int> roundedSheets, List<Index2i> roundedKeys)
             {
@@ -262,36 +266,45 @@ namespace g3
                 List<Index3i> now = triangles_of(m, rounded, roundedSheets, roundedKeys);
                 int[] nowShell = shells(pos, null, now);
                 cells_of(now, nowShell, pos, false, out List<int> nowOrder);
-                // the area of each rounded shell that can come from each exact cell
-                // (only: in triangles that can come from no other one)
+                var isCell = new HashSet<int>();
+                foreach (int r in nowOrder) isCell.Add(r);
+                // the area of each rounded cell that can come from each exact one
+                // (only: in triangles that can come from no other one; met: the rounded cells with such an area)
+                var met = new Dictionary<int, List<int>>();
                 var from = new Dictionary<int, Dictionary<int, double>>();
                 var only = new Dictionary<int, Dictionary<int, double>>();
                 foreach (int s in order) {
+                    met[s] = new List<int>();
                     from[s] = new Dictionary<int, double>();
                     only[s] = new Dictionary<int, double>();
                 }
                 for (int i = 0; i < now.Count; ++i) {
                     int r = uf_find(nowShell, i);
+                    if (!isCell.Contains(r)) continue;
                     List<int> common = shells_of(m, now[i]);
                     if (common == null) continue;
                     foreach (int s in common) {
                         if (!cells.ContainsKey(s)) continue;
-                        from[s].TryGetValue(r, out double area);
+                        if (!from[s].TryGetValue(r, out double area)) met[s].Add(r);
                         from[s][r] = area + area_normal(pos, now[i]).Length;
                         if (common.Count > 1) continue;
                         only[s].TryGetValue(r, out area);
                         only[s][r] = area + area_normal(pos, now[i]).Length;
                     }
                 }
-                var ofOne = new HashSet<int>();
+                // the exact cell that a rounded one has a quarter of the walls of
+                var mostly = new Dictionary<int, int>();
                 foreach (int s in order)
-                    foreach (int r in nowOrder)
-                        if (only[s].TryGetValue(r, out double area) && 4 * area >= cells[s] && !ofOne.Add(r)) return false;
+                    foreach (int r in met[s]) {
+                        if (!only[s].TryGetValue(r, out double area) || 4 * area < cells[s]) continue;
+                        if (mostly.ContainsKey(r)) return false;
+                        mostly[r] = s;
+                    }
                 var candidates = new Dictionary<int, List<int>>();
                 foreach (int s in order) {
                     candidates[s] = new List<int>();
-                    foreach (int r in nowOrder)
-                        if (from[s].TryGetValue(r, out double area) && 2 * area >= cells[s]) candidates[s].Add(r);
+                    foreach (int r in met[s])
+                        if (2 * from[s][r] >= cells[s] && (!mostly.TryGetValue(r, out int o) || o == s)) candidates[s].Add(r);
                 }
                 // a rounded cell for each exact one, by augmenting paths
                 var taken = new Dictionary<int, int>();
@@ -422,26 +435,43 @@ namespace g3
             }
 
             /// <summary>
-            /// Whether two rounded fans of the material at the vertex (their other vertices, as fan_neighbours gives them) both have vertices of one exact fan
-            /// there that no other exact fan has: the rounding parted them, so they belong to one cell of the exact complex.
+            /// The rounded fans of the material at the vertex (their other vertices, as fan_neighbours gives them) that the rounding parted: groups of indices
+            /// of fans that come from one exact fan there, so they belong to one cell of the exact complex. Two fans do if each has a vertex that only
+            /// this exact fan has, and not the same one (they can share an edge). Only fans of different pieces count.
             /// </summary>
-            /// <param name="into">MergedInto, for several calls</param>
-            internal bool FromOneFan(int material, int vtx, int[] fan, int[] other, Dictionary<int, int> into = null)
+            /// <param name="piece">the piece of the material that each fan is on</param>
+            /// <param name="into">MergedInto</param>
+            internal List<List<int>> PartedFans(int material, int vtx, List<int[]> fans, List<int> piece, Dictionary<int, int> into)
             {
-                into = into ?? MergedInto();
                 Dictionary<int, List<int[]>> exactByVertex = Of(material);
                 var members = new List<int> { vtx };
                 if (Merged != null && vtx < Merged.Length && Merged[vtx] != null)
                     foreach (int x in Merged[vtx]) members.Add(x);
+                var parted = new List<List<int>>();
                 foreach (int member in members) {
                     if (!exactByVertex.TryGetValue(member, out List<int[]> fansAt)) continue;
                     Dictionary<int, int> owner = owners(fansAt, into);
-                    foreach (int x in fan)
-                        if (owner.TryGetValue(x, out int o) && o >= 0)
-                            foreach (int y in other)
-                                if (y != x && owner.TryGetValue(y, out int q) && q == o) return true;
+                    // the rounded fans with a vertex of each exact fan, and that vertex (-1: more than one)
+                    var from = new List<Index2i>[fansAt.Count];
+                    for (int i = 0; i < fans.Count; ++i)
+                        foreach (int x in fans[i]) {
+                            if (!owner.TryGetValue(x, out int o) || o < 0) continue;
+                            List<Index2i> of = from[o] ?? (from[o] = new List<Index2i>());
+                            if (of.Count > 0 && of[of.Count - 1].a == i) of[of.Count - 1] = new Index2i(i, -1);
+                            else of.Add(new Index2i(i, x));
+                        }
+                    foreach (List<Index2i> of in from) {
+                        if (of == null) continue;
+                        // (those with a partner are all of one group: two of them without a link have the same single vertex, and then the partner of one
+                        // is a partner of the other, or on its piece)
+                        var group = new List<int>();
+                        foreach (Index2i f in of)
+                            foreach (Index2i g in of)
+                                if (piece[f.a] != piece[g.a] && (f.b < 0 || f.b != g.b)) { group.Add(f.a); break; }
+                        if (group.Count > 0) parted.Add(group);
+                    }
                 }
-                return false;
+                return parted;
             }
 
             /// <summary>
