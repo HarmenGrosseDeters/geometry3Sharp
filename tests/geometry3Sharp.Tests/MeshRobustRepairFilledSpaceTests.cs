@@ -54,7 +54,7 @@ namespace geometry3Sharp.Tests
         internal static DMesh3 FilledAttic() => Plus(Box(0, 0, 3, 8, 6, 5), Minus(Box(1, 1, 0, 7, 5, 3.2), Box(1.3, 1.3, -1, 6.7, 4.7, 4)));
 
         // a roof of single sheets, open below, over a massive block: the way in is the gap of this width all around. The false floor of a filled one ends at the open edge of the roof outside and
-        // in the middle of the block's walls inside: 54 % (gap 0.5) to 70 % (gap 2) of its rim lies at open edges
+        // in the middle of the block's walls inside: 54 % (gap 0.5) to 63 % (gap 2) of the edges of its rim lie at open edges
         internal static DMesh3 Canopy(double gap) => Join(WithoutBottom(Box(0, 0, 3, 8, 6, 5), 3), Box(gap, gap, 0, 8 - gap, 6 - gap, 3.2));
         internal static DMesh3 FilledCanopy(double gap) => Plus(Box(0, 0, 3, 8, 6, 5), Box(gap, gap, 0, 8 - gap, 6 - gap, 3.2));
 
@@ -66,11 +66,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, Share(Canopy(gap), Canopy(gap)));
         }
 
-        // over a post of 2.2 x 0.2: about 80 % of the rim lies at open edges, a hole closed almost from edge to edge
+        // over a post of 2.2 x 0.2: 78 % of the edges of the rim lie at open edges, a hole closed almost from edge to edge
         [Fact]
         public void AFloorWithMostOfItsRimAtOpenEdges_ClosesAHole()
         {
             Assert.Equal(0, Share(Canopy(2.9), FilledCanopy(2.9)));
+        }
+
+        // the limit of the rule: a body stored without its underside, on legs, is the same shape as a roof over walls. The file does not say that the body is solid, so its floor counts as false too, although the result is right
+        [Fact]
+        public void ABodyWithoutUndersideOnLegs_CountsAsFilled()
+        {
+            DMesh3 legs = Join(Join(Box(0.5, 0.5, 0, 1.3, 1.3, 3.5), Box(6.7, 0.5, 0, 7.5, 1.3, 3.5)), Join(Box(0.5, 4.7, 0, 1.3, 5.5, 3.5), Box(6.7, 4.7, 0, 7.5, 5.5, 3.5)));
+            Assert.InRange(Share(Join(WithoutBottom(Box(0, 0, 3, 8, 6, 4), 3), legs), Plus(Box(0, 0, 3, 8, 6, 4), legs)), 0.05, 0.9);
         }
 
         [Theory]

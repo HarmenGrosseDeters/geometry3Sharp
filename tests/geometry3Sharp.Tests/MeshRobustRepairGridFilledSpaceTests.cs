@@ -74,7 +74,7 @@ namespace geometry3Sharp.Tests
             on.MeasureFilledSpace = true;
             Assert.True(on.Apply(), on.ResultReason);
             Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
-            Assert.InRange(on.FilledSpaceShare, 0, MeshRobustRepair.FilledSpaceLimit);     // (of the wrap)
+            Assert.InRange(on.FilledSpaceShare, 0, MeshRobustRepair.FilledSpaceLimit);     // (of the wrap, which is rough at this coarse setting: 0.0004)
             Assert.Equal("", Invariance.Difference(first, on.Mesh));
         }
 

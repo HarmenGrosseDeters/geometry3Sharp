@@ -10,9 +10,9 @@ namespace gs
     /// - it is wide: the next triangle in the direction of the normal is at least MinWidth away, and the point q in the middle (at most MaxDepth from the surface) is at least MinClearance from every triangle
     /// - q is solid in the result
     /// - at least MinRays of the rays from q leave the input without a hit, and there run out of the result through new surface that does not close a hole of the input
-    /// New surface (farther than NewSurface from the input) is taken in connected patches. A patch closes a hole if at least ClosedRim of its rim lies at open edges of the input: a hole of a scan is
+    /// New surface (farther than NewSurface from the input) is taken in connected patches. A patch closes a hole if at least ClosedRim of the mesh edges that lead out of it end at open edges of the input: a hole of a scan is
     /// closed from edge to edge, a false floor ends in the middle of walls and beams (and may lie at open edges elsewhere, eg where parts meet that share no corners). Lengths are shares of the diagonal of the input's bounding box.
-    /// Not seen: narrow gaps, and rooms from which no ray gets out
+    /// Not seen: narrow gaps, and rooms from which no ray gets out. Seen although it can be right: the solid of a body that is stored without its underside and stands on legs, the same shape as a roof over walls
     /// </summary>
     internal static class MeshRobustRepairFilledOpenings
     {
