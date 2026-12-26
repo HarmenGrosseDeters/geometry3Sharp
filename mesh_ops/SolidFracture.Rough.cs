@@ -153,14 +153,19 @@ namespace g3
             double amplitude, double size)
         {
             // for every vertex of a break face: its move. One that also has triangles of the solid's surface moves only if
-            // those lie in one plane, within that plane
+            // those lie in one plane and have one group (else the border of the groups would move), within that plane
             var inner = new bool[points.Count];
             var normal = new Vector3d[points.Count];
             var onSurface = new bool[points.Count];
             var crease = new bool[points.Count];
+            var group = new int[points.Count];
             var shortest = Enumerable.Repeat(double.MaxValue, points.Count).ToArray();
             foreach (RoughTri tri in tris) {
-                Vector3d n = (points[tri.P.b] - points[tri.P.a]).Cross(points[tri.P.c] - points[tri.P.a]);
+                // (Normalize has a fixed limit, so edges of size 1 to 2; a power of two changes no other bit)
+                Vector3d e1 = points[tri.P.b] - points[tri.P.a], e2 = points[tri.P.c] - points[tri.P.a];
+                double longest = Math.Max(e1.MaxAbs, e2.MaxAbs);
+                double unit = longest > 0 ? ExactPoint3.ScaleB(1, -MathUtil.FloorLog2(longest)) : 1;
+                Vector3d n = (unit * e1).Cross(unit * e2);
                 bool flat = n.Normalize() > 0;
                 for (int k = 0; k < 3; ++k) {
                     int v = tri.P[k], w = tri.P[(k + 1) % 3];
@@ -172,8 +177,9 @@ namespace g3
                     } else if (!onSurface[v]) {
                         onSurface[v] = true;
                         normal[v] = n;
+                        group[v] = tri.Group;
                         crease[v] |= !flat;
-                    } else if (n.Dot(normal[v]) < 1 - 1e-12) {
+                    } else if (n.Dot(normal[v]) < 1 - 1e-12 || tri.Group != group[v]) {
                         crease[v] = true;
                     }
                 }

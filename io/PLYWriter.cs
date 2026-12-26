@@ -31,7 +31,7 @@ namespace g3
         {
             Layout layout = make_layout(vMeshes, options);
             IOWriteResult nonFinite;
-            if (MeshIOUtil.CheckFinite(vMeshes, options, false, true, !layout.bDouble, out nonFinite) == false)
+            if (MeshIOUtil.CheckFinite(vMeshes, options, false, true, !layout.bDouble, out nonFinite, checkSeparateUVs: false) == false)
                 return nonFinite;      // a coordinate that is not finite: the file would be unusable (#1873)
             writer.Write(make_header(layout, "ascii", options));
 
@@ -83,7 +83,7 @@ namespace g3
         {
             Layout layout = make_layout(vMeshes, options);
             IOWriteResult nonFinite;
-            if (MeshIOUtil.CheckFinite(vMeshes, options, false, true, !layout.bDouble, out nonFinite) == false)
+            if (MeshIOUtil.CheckFinite(vMeshes, options, false, true, !layout.bDouble, out nonFinite, checkSeparateUVs: false) == false)
                 return nonFinite;      // a coordinate that is not finite: the file would be unusable (#1873)
             writer.Write(Encoding.ASCII.GetBytes(make_header(layout, "binary_little_endian", options)));
 

@@ -22,8 +22,8 @@ namespace g3 {
 			Radius = radius;
 			AngleStartDeg = startDeg;
 			AngleEndDeg = endDeg;
-			if ( AngleEndDeg < AngleStartDeg )
-				AngleEndDeg += 360;
+			if ( AngleEndDeg < AngleStartDeg )		// more than one turn below for eg (400, 10)
+				AngleEndDeg += 360 * Math.Ceiling((AngleStartDeg - AngleEndDeg) / 360);
 
 			// [TODO] handle full arcs, which should be circles?
 		}
@@ -119,7 +119,7 @@ namespace g3 {
 		}
 
 		public Vector2d SampleArcLength(double a) {
-            if (ArcLength < MathUtil.Epsilon)
+            if ( ! (ArcLength > 0))
                 return (a < 0.5) ? SampleT(0) : SampleT(1);
 			double t = a / ArcLength;
 			double theta = (IsReversed) ?
@@ -136,16 +136,39 @@ namespace g3 {
 
         public IParametricCurve2d Clone() {
             return new Arc2d(this.Center, this.Radius, this.AngleStartDeg, this.AngleEndDeg) 
-                { IsReversed = this.IsReversed };
+                { AngleEndDeg = this.AngleEndDeg, IsReversed = this.IsReversed };   // as set, the constructor would add turns to an end below the start
         }
 
 
+        /// <summary> The same curve as an arc of an ellipse, which can take every transform that does not flatten it to a line. </summary>
+        public EllipseArc2d ToEllipseArc()
+        {
+            return new EllipseArc2d(Center, Vector2d.AxisX, Vector2d.AxisY, new Vector2d(Radius, Radius), AngleStartDeg, AngleEndDeg)
+                { AngleEndDeg = this.AngleEndDeg, IsReversed = this.IsReversed };   // as set, as in Clone()
+        }
+
+        /// <summary> False if the transform turns the curve into an ellipse. (A point stays a point.) </summary>
+        internal bool CanTransform(ITransform2 xform)
+        {
+            return Radius == 0 || new LinearTransform2(xform).IsSimilarity;
+        }
+
         public bool IsTransformable { get { return true; } }
+
+        /// <summary>
+        /// Throws InvalidOperationException, and changes nothing, if the transform turns the arc into an arc of an ellipse (a scale that
+        /// differs in x and y). For such transforms use ToEllipseArc(), or CurveUtils2.TransformCurve(). (Both
+        /// throw too if the transform flattens the arc to a line.)
+        /// </summary>
         public void Transform(ITransform2 xform)
         {
+            if (CanTransform(xform) == false)
+                throw new InvalidOperationException("Arc2d.Transform: the transform turns the arc into an arc of an ellipse, use ToEllipseArc() or CurveUtils2.TransformCurve()");
+
             Vector2d vCenter = xform.TransformP(Center);
             Vector2d vStart = xform.TransformP((IsReversed) ? P1 : P0);
             Vector2d vEnd = xform.TransformP((IsReversed) ? P0 : P1);
+            double sweep = AngleEndDeg - AngleStartDeg;
 
             // a mirroring transform turns the counter-clockwise arc into a clockwise one: the arc now runs
             // counter-clockwise from vEnd to vStart, and IsReversed flips so that P0 still maps to P0
@@ -157,6 +180,13 @@ namespace g3 {
             } else {
                 SetFromCenterAndPoints(vCenter, vStart, vEnd);
             }
+
+            // the points give the sweep only up to full turns: an arc of 360 degrees has the same points as one of 0
+            double turns = Math.Round((sweep - (AngleEndDeg - AngleStartDeg)) / 360);
+            if (turns != 0)
+                AngleEndDeg += 360 * turns;
+            if (sweep >= 0 && AngleEndDeg < AngleStartDeg)     // rounding
+                AngleEndDeg = AngleStartDeg;
         }
 
 

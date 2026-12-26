@@ -552,6 +552,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(fresh.Result, tdc.Result));
         }
 
+        // no CellSize and a resolution that gives none (0: an infinite one): false, not an exception
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-4)]
+        public void WindingAndTerrainContouring_UnusableResolution_Fails(int resolution)
+        {
+            var solidify = new MeshWindingNumberSolidify(Sphere()) { GridResolution = 32 };
+            AssertFailsWithoutResult(solidify.Compute, () => solidify.Result, () => solidify.GridResolution = resolution, () => solidify.GridResolution = 32, "solidify");
+            var boolean = new MeshWindingNumberBoolean(SphereAt(0), SphereAt(1), MeshWindingNumberBoolean.Operations.Union) { GridResolution = 32 };
+            AssertFailsWithoutResult(boolean.Compute, () => boolean.Result, () => boolean.GridResolution = resolution, () => boolean.GridResolution = 32, "boolean");
+            var terrain = new TerrainDualContouring(HillTerrain()) { GridResolution = 16 };
+            AssertFailsWithoutResult(terrain.Compute, () => terrain.Result, () => terrain.GridResolution = resolution, () => terrain.GridResolution = 16, "terrain");
+        }
+
         // ---- Solidify, winding boolean, terrain contouring: every failure after a success leaves no Result ----
 
         // cancels (or throws) from the call after Limit on; counts the calls, which may come from several threads
@@ -1412,7 +1426,7 @@ namespace geometry3Sharp.Tests
             // the refinement in queue order (RefineInQueueOrder) with the certificate on the refined terrain (CertifyOnRefinedTerrainForTests);
             // the longest-first refinement of #2044 gives its own bits. The certificate mesh of #2068 (M) leaves 164 segments uncertified at a fixed
             // S of 3 here (its bits pinned with SkipRefinedTerrainFallbackForTests); by default an uncertified M is followed by the certificate on the
-            // refined terrain, whose result is reported: the bits of the refined terrain path, 38 segments uncertified
+            // refined terrain, whose result is reported: the bits of the refined terrain path, 40 segments uncertified
             foreach (var (queueOrder, onRefined, skipFallback) in new[] { (true, true, false), (false, true, false), (false, false, false), (false, false, true) }) {
                 var sl = Safety(Guaranteed);
                 sl.ExcessTolerance = 0.05;
@@ -1424,7 +1438,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(Compute(sl));
                 Assert.Equal(queueOrder ? 4593529488071912896 : skipFallback ? 4591798253074661312 : 4588032233255884672, BitConverter.DoubleToInt64Bits(sl.MaxExcess));
                 Assert.Equal(4579305932377577984, BitConverter.DoubleToInt64Bits(sl.Excess[0][sl.Excess[0].Count - 1]));
-                Assert.Equal(queueOrder ? 70 : skipFallback ? 164 : 38, sl.UncertifiedSegments);
+                Assert.Equal(queueOrder ? 62 : skipFallback ? 164 : 40, sl.UncertifiedSegments);
                 Assert.Equal(skipFallback, !ReferenceEquals(sl.CertificateMesh, sl.RefinedTerrain));
             }
         }

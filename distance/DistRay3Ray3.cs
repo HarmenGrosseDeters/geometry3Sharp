@@ -61,16 +61,18 @@ namespace g3
             if (DistanceSquared >= 0)
                 return DistanceSquared;
 
+            Vector3d d0 = NearParallelDistance.UnitDirection(ray1.Direction, out double length0);
+            Vector3d d1 = NearParallelDistance.UnitDirection(ray2.Direction, out double length1);
             Vector3d diff = ray1.Origin - ray2.Origin;
-            double a01 = -ray1.Direction.Dot(ray2.Direction);
-            double b0 = diff.Dot(ray1.Direction);
+            double a01 = -d0.Dot(d1);
+            double b0 = diff.Dot(d0);
             double c = diff.LengthSquared;
             double det = Math.Abs(1.0 - a01 * a01);
             double b1, s0, s1, sqrDist;
 
             if (det >= NearParallelDistance.SmallDetThreshold) {
                 // Rays are not parallel.
-                b1 = -diff.Dot(ray2.Direction);
+                b1 = -diff.Dot(d1);
                 s0 = a01 * b1 - b0;
                 s1 = a01 * b0 - b1;
 
@@ -120,16 +122,20 @@ namespace g3
                     }
                 }
 
-                if (c > NearParallelDistance.CancelFactor * sqrDist &&
-                    NearParallelDistance.TryFind3D(
-                        ray1.Origin, ray1.Direction, 0, double.PositiveInfinity,
-                        ray2.Origin, ray2.Direction, 0, double.PositiveInfinity,
-                        out double gteS0, out double gteS1, out double gteSqrDist)) {
-                    s0 = gteS0; s1 = gteS1; sqrDist = gteSqrDist;
+                if (Math.Max(c, Math.Max(s0 * s0, s1 * s1)) > NearParallelDistance.CancelFactor * sqrDist) {
+                    if (NearParallelDistance.TryFind3D(
+                        ray1.Origin, d0, 0, double.PositiveInfinity,
+                        ray2.Origin, d1, 0, double.PositiveInfinity,
+                            out double gteS0, out double gteS1, out double gteSqrDist)) {
+                        s0 = gteS0; s1 = gteS1; sqrDist = gteSqrDist;
+                    } else if (NearParallelDistance.TryRecomputeCancelled3D(      // (a segment that is a point has no direction)
+                            c, sqrDist, ray1.Origin, d0, s0, ray2.Origin, d1, s1, out double pointSqrDist)) {
+                        sqrDist = pointSqrDist;
+                    }
                 }
             } else if (NearParallelDistance.TryFind3D(
-                           ray1.Origin, ray1.Direction, 0, double.PositiveInfinity,
-                           ray2.Origin, ray2.Direction, 0, double.PositiveInfinity,
+                           ray1.Origin, d0, 0, double.PositiveInfinity,
+                           ray2.Origin, d1, 0, double.PositiveInfinity,
                            out s0, out s1, out sqrDist)) {
                 // Small angle (det < SmallDetThreshold) but not parallel: solved after GTE (R65).
             } else {
@@ -147,7 +153,7 @@ namespace g3
                 } else {
                     // Same direction vectors.
                     if (b0 >= 0) {
-                        b1 = -diff.Dot(ray2.Direction);
+                        b1 = -diff.Dot(d1);
                         s0 = 0;
                         s1 = -b1;
                         sqrDist = b1 * s1 + c;
@@ -158,16 +164,16 @@ namespace g3
                     }
                 }
                 if (NearParallelDistance.TryRecomputeCancelled3D(
-                        c, sqrDist, ray1.Origin, ray1.Direction, s0, ray2.Origin, ray2.Direction, s1,
+                        c, sqrDist, ray1.Origin, d0, s0, ray2.Origin, d1, s1,
                         out double directSqrDist)) {
                     sqrDist = directSqrDist;
                 }
             }
 
-            Ray1Closest = ray1.Origin + s0 * ray1.Direction;
-            Ray2Closest = ray2.Origin + s1 * ray2.Direction;
-            Ray1Parameter = s0;
-            Ray2Parameter = s1;
+            Ray1Parameter = s0 / length0;
+            Ray2Parameter = s1 / length1;
+            Ray1Closest = ray1.Origin + Ray1Parameter * ray1.Direction;
+            Ray2Closest = ray2.Origin + Ray2Parameter * ray2.Direction;
 
             // Account for numerical round-off errors.
             if (sqrDist < 0) {

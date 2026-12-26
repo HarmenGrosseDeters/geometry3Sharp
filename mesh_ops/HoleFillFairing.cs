@@ -239,9 +239,12 @@ namespace gs
                 if (fillSet.Contains(b)) bad.Add(b);
             }
             int[] one = new int[1];
+            HoleFillDegenerate degenerate = HoleFillDegenerate.Of(mesh);
+            Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
             foreach (int t in fill) {
                 one[0] = t;
-                if (SmoothedHoleFill.CountSlivers(mesh, one) > 0) { bad.Add(t); continue; }
+                mesh.GetTriVertices(t, ref va, ref vb, ref vc);
+                if (SmoothedHoleFill.CountSlivers(mesh, one) > 0 || (degenerate.Below(va, vb, vc) && HoleFillDegenerate.Spoils(mesh, one, fill))) { bad.Add(t); continue; }
                 Vector3d normal = LiepaHoleFill.UnitTriNormal(mesh, t);
                 Index3i nbrs = mesh.GetTriNeighbourTris(t);
                 for (int j = 0; j < 3; ++j)

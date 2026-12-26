@@ -1,4 +1,4 @@
-// A measurement for Theorem 8 (docs/design/CONTOURING_BLOCK_CERTIFICATE.md): how many of the surface cells that the cell
+// A measurement for Theorem 8 (docs/internal/design/CONTOURING_BLOCK_CERTIFICATE.md): how many of the surface cells that the cell
 // test (S0)-(S3) refuses lie in box-shaped blocks that pass (B0)-(B3)? Level-set side only; the contour's count in a block
 // (Lemma 6.4) is not measured. Not a certificate: a prototype to decide whether a build is worth it.
 //

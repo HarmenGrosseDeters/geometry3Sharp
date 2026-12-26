@@ -1,14 +1,37 @@
-using System;
+﻿using System;
+using System.Collections.Generic;
 using g3;
 
 namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The mesh TriangulatedPolygonGenerator made before issue #3816: the polygon cut into a meshed rectangle with
-    /// MeshInsertPolygon. Tests whose pinned inputs were built from it keep those inputs bit for bit.
+    /// MeshInsertUVPolyCurve, as MeshInsertPolygon then did. Tests whose pinned inputs were built from it keep those
+    /// inputs bit for bit.
     /// </summary>
     static class CutPolygonFixture
     {
+        // cut the polygon into the mesh, and select the triangles inside it from one beside its loop
+        static MeshFaceSelection cut(DMesh3 mesh, Polygon2d polygon)
+        {
+            var insert = new MeshInsertUVPolyCurve(mesh, polygon);
+            if (!insert.Apply() || insert.Loops.Count == 0)
+                throw new InvalidOperationException("CutPolygonFixture: the cut failed");
+            insert.Simplify();
+            EdgeLoop loop = insert.Loops[0];
+            int seed = DMesh3.InvalidID;
+            for (int i = 0; i < loop.EdgeCount && seed == DMesh3.InvalidID; ++i) {
+                Index2i et = mesh.GetEdgeT(loop.Edges[i]);
+                bool a = polygon.Contains(mesh.GetTriCentroid(et.a).xy), b = polygon.Contains(mesh.GetTriCentroid(et.b).xy);
+                if (a != b)
+                    seed = a ? et.a : et.b;
+            }
+            var edges = new HashSet<int>(loop.Edges);
+            var inside = new MeshFaceSelection(mesh);
+            inside.FloodFill(seed, null, eid => !edges.Contains(eid));
+            return inside;
+        }
+
         public static DMesh3 Mesh(Polygon2d polygon, int subdivisions)
         {
             var shifted = new GeneralPolygon2d(new Polygon2d(polygon));
@@ -25,10 +48,7 @@ namespace geometry3Sharp.Tests
             rect.MakeMesh(mesh);
             Vector2d shift = bounds.Center;
             shifted.Translate(-shift);
-            var insert = new MeshInsertPolygon() { Mesh = mesh, Polygon = shifted };
-            if (!insert.Insert())
-                throw new InvalidOperationException("CutPolygonFixture: Insert failed");
-            MeshFaceSelection inside = insert.InteriorTriangles;
+            MeshFaceSelection inside = cut(mesh, shifted.Outer);
             new MeshEditor(mesh).RemoveTriangles(t => !inside.IsSelected(t), true);
             MeshTransforms.Translate(mesh, new Vector3d(shift.x, shift.y, 0));
 

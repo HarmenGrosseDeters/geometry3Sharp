@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// TwoLevelSheetCertificate: the per-level topology certificate of a wall made by TwoLevelMarchingTetrahedra
-    /// (docs/design/CONTOURING_BLOCK_CERTIFICATE.md, Theorem 8 and Lemma 9).
+    /// (docs/internal/design/CONTOURING_BLOCK_CERTIFICATE.md, Theorem 8 and Lemma 9).
     /// </summary>
     public class TwoLevelSheetCertificateTests
     {

@@ -396,6 +396,21 @@ namespace gs
                 }
             }
 
+            // no success that brings the first triangle below the degenerate area of NotCleanReason into the mesh (#3789): the
+            // check above knows only the hole's own frame. The triangulation of LiepaHoleFill without one, or refuse. Where the
+            // caller asks for a finer edge length than the loop's, triangles with new vertices are as small as that asks
+            bool finer = TargetEdgeLength > 0 && normTarget < meanEdge;
+            List<int> judged = finer ? addedTris.FindAll(tid => only_old(Mesh.GetTriangle(tid), addedVerts)) : addedTris;
+            if (CheckFill && HoleFillDegenerate.Spoils(Mesh, judged.ToArray(), addedTris.ToArray())) {
+                rollback(addedTris, addedVerts);
+                LiepaHoleFill liepa = new LiepaHoleFill(Mesh, FillLoop);
+                if (liepa.Apply() == false)
+                    return fail("the fill has a degenerate triangle, and no triangulation of the loop replaces it: " + liepa.FailureReason);
+                FillTriangles = liepa.FillTriangles;
+                FillVertices = new int[0];
+                return true;
+            }
+
             FillTriangles = addedTris.ToArray();
             FillVertices = addedVerts.ToArray();
             return true;
@@ -886,6 +901,11 @@ namespace gs
                     splitCount++;
             }
             return splitCount;
+        }
+
+        static bool only_old(Index3i t, List<int> addedVerts)
+        {
+            return !addedVerts.Contains(t.a) && !addedVerts.Contains(t.b) && !addedVerts.Contains(t.c);
         }
 
         void rollback(List<int> addedTris, List<int> addedVerts)

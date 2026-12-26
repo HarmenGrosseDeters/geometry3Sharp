@@ -16,7 +16,7 @@ For a field with enclosures of its value and gradient over a box (`Fields.cs`), 
 |---|---|---|
 | intervals | `Iv.cs` | a local copy of the semantics of the library's internal `ExactInterval` (round to nearest, widen by one unit in the last place), plus division, square root, and sin / cos by a Taylor polynomial with remainder (no libm) |
 | PV | `Certificate.cs`, `GridCertificate` | every grid cell passes C0 (the enclosure of f excludes 0) or C1 (no two gradients in the cell are orthogonal); a failing cell is cut into 2^t sub-boxes per axis (t up to 4) only to tighten the enclosures; C1 is then tested for every pair of sub-boxes (`all`) or on the hull of their gradient enclosures (`hull`, the published form) |
-| S | the same class | the cell test (S0) to (S3) of Theorem 5 of [CONTOURING_TOPOLOGY.md](../../docs/design/CONTOURING_TOPOLOGY.md) 7.8 with the same enclosures (t up to 3), for comparison |
+| S | the same class | the cell test (S0) to (S3) of Theorem 5 of [CONTOURING_TOPOLOGY.md](../../docs/internal/design/CONTOURING_TOPOLOGY.md) 7.8 with the same enclosures (t up to 3), for comparison |
 | subdivision | `Subdivision` | Plantinga and Vegter's first phase: an octree split until C0 or C1 holds, to four levels below the grid; counts only, no balancing, no mesh |
 | contour | `Program.cs` | `DualContouring` on the same grid and node values, its topology against the truth |
 | class P | `Program.cs` | the built certificate (`MeshWindingNumberSolidify.ComputeTopologyCertificate`, blocks and growth) on a marching-cubes mesh of the same field (160 cubes across), same cell size; it certifies its own contour, not the one above |
@@ -54,7 +54,7 @@ paper's proof covers, note section 4.3); `debug <case[:k]> <N> <seed>` prints sa
 
 `Blocks.cs`: after the cell test (S0) to (S3), every refused surface cell is the seed of a box that grows by one layer on
 the sides that carry a failing node, edge or face, until the box passes (B0) to (B3) of Theorem 8
-([CONTOURING_BLOCK_CERTIFICATE.md](../../docs/design/CONTOURING_BLOCK_CERTIFICATE.md)) or exceeds `maxSide` cells (6)
+([CONTOURING_BLOCK_CERTIFICATE.md](../../docs/internal/design/CONTOURING_BLOCK_CERTIFICATE.md)) or exceeds `maxSide` cells (6)
 or reaches the outer layer; a box that overlaps an accepted block takes the bounding box of both. Level-set side only:
 the contour is not looked at. `results/blocks.csv` is the default set (three TPMS with a smooth cap and clipped by a
 ball, at 32 and 64 cells across (16 and 32 per period), axis-aligned and rotated) plus controls; the table and the

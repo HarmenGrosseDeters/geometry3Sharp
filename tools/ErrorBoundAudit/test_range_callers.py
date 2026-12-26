@@ -18,7 +18,7 @@ class RangeCallersTests(unittest.TestCase):
     def test_every_library_call_is_guarded_or_a_known_exception(self):
         self.assertEqual(range_callers.KNOWN_UNGUARDED, range_callers.unguarded_calls(),
                          'a call of AdaptivePredicates without Expansion.InRange: guard it, or record it in '
-                         'range_callers.KNOWN_UNGUARDED and docs/qa/exact-bound-inventory.md')
+                         'range_callers.KNOWN_UNGUARDED and docs/internal/qa/exact-bound-inventory.md')
 
     def check(self, text):
         d = pathlib.Path(tempfile.mkdtemp())

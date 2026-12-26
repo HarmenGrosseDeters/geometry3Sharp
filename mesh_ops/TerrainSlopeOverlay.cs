@@ -204,6 +204,44 @@ namespace gs
         public readonly List<int> NearTerrain = new List<int>();
         public AxisAlignedBox2d NearBox = AxisAlignedBox2d.Empty;
 
+        /// <summary> #4045: two boundary edges of A on one line segment (the slope steps there), each with the other </summary>
+        internal readonly Dictionary<int, int> StepTwin = new Dictionary<int, int>();
+        readonly Dictionary<int, List<int>> stepFaces = new Dictionary<int, List<int>>();
+
+        void find_steps()
+        {
+            StepTwin.Clear(); stepFaces.Clear();
+            var at = new Dictionary<Segment2dKey, int>();
+            foreach (int e in A.BoundaryEdgeIndices()) {
+                Index2i ev = A.GetEdgeV(e);
+                Vector2d p = A.GetVertex(ev.a).xy, q = A.GetVertex(ev.b).xy;
+                if (p.x > q.x || (p.x == q.x && p.y > q.y)) { Vector2d s = p; p = q; q = s; }
+                var k = new Segment2dKey() { P = p, Q = q };
+                int o;
+                if (at.TryGetValue(k, out o)) { StepTwin[e] = o; StepTwin[o] = e; } else at[k] = e;
+            }
+        }
+        struct Segment2dKey : IEquatable<Segment2dKey>
+        {
+            public Vector2d P, Q;
+            public bool Equals(Segment2dKey o) { return P == o.P && Q == o.Q; }
+            public override int GetHashCode() { return P.GetHashCode() * 31 + Q.GetHashCode(); }
+        }
+
+        /// <summary> the overlay face in terrain triangle tb at boundary edge e of A (null if none) </summary>
+        internal Face StepNeighbour(int e, int tb)
+        {
+            Index2i ef;
+            return EdgeFaces.TryGetValue(ekey(0, e, tb), out ef) ? Faces[ef.a] : null;
+        }
+
+        bool negative_on(Face f, int e)
+        {
+            foreach (OEdge oe in f.Edges)
+                if (ekind(oe.Key) == 0 && eedge(oe.Key) == e) return Sign[oe.P] < 0 || Sign[oe.Q] < 0;
+            return false;
+        }
+
         public bool Compute()
         {
             // (a second call starts from scratch)
@@ -255,6 +293,7 @@ namespace gs
                 if (overlaps > 0) { Problem = $"{overlaps} pairs of terrain triangles overlap in XY"; NotHeightField = true; return false; }
             }
             PhaseSeconds["index"] = sw.Elapsed.TotalSeconds; sw.Restart();
+            find_steps();
             var hits = new List<int>();
             var uf = new List<int>();
             Func<int, int> find = null;
@@ -264,6 +303,9 @@ namespace gs
             var ap = new Vector3d[3]; var bp = new Vector3d[3];
             var vInB = new bool[3]; var wInA = new bool[3];
             var cr = new bool[3, 3];
+            // with a Band the signs above are those of the lowered terrain. What is joined to the toe is decided on the
+            // terrain as it is, as without a band (#3870): the signs, faces and seeds for that
+            Joined joined = Band != 0 ? new Joined() : null;
             foreach (int ta in A.TriangleIndices()) {
                 if (cancel != null && cancel()) throw new OperationCanceledException();
                 Index3i t = A.GetTriangle(ta);
@@ -300,7 +342,15 @@ namespace gs
 
                     var f = new Face() { TA = ta, TB = tb };
                     int fi = Faces.Count;
+                    if (StepTwin.Count > 0)
+                        foreach (int e in ae)
+                            if (StepTwin.ContainsKey(e)) {
+                                List<int> l;
+                                if (stepFaces.TryGetValue(e, out l) == false) stepFaces[e] = l = new List<int>();
+                                l.Add(fi);
+                            }
                     Faces.Add(f); uf.Add(fi);
+                    if (joined != null) joined.Add(fi);
                     FaceOf[fkey(ta, tb)] = fi;
                     // the parts of the edges of ta inside tb
                     for (int i = 0; i < 3; ++i) {
@@ -349,6 +399,26 @@ namespace gs
                         foreach (long k in new[] { oe.P, oe.Q })
                             if (vkind(k) == 2 && Sign.ContainsKey(k) == false)
                                 Sign[k] = sign_x(vfirst(k), vsecond(k));
+                    if (joined != null) {
+                        for (int i = 0; i < 3; ++i)
+                            if (vInB[i] && joined.Sign.ContainsKey(vkeyA(av[i])) == false)
+                                joined.Sign[vkeyA(av[i])] = SignAV(ap[i], B.GetVertex(bv[0]), B.GetVertex(bv[1]), B.GetVertex(bv[2]), dir);
+                        for (int j = 0; j < 3; ++j)
+                            if (wInA[j] && joined.Sign.ContainsKey(vkeyB(bv[j])) == false)
+                                joined.Sign[vkeyB(bv[j])] = SignBV(B.GetVertex(bv[j]), ap[0], ap[1], ap[2], dir);
+                        foreach (OEdge oe in f.Edges) {
+                            foreach (long k in new[] { oe.P, oe.Q })
+                                if (vkind(k) == 2 && joined.Sign.ContainsKey(k) == false) {
+                                    Index2i va = A.GetEdgeV(vfirst(k)), vb = B.GetEdgeV(vsecond(k));
+                                    joined.Sign[k] = SignX(A.GetVertex(va.a), A.GetVertex(va.b), B.GetVertex(vb.a), B.GetVertex(vb.b), dir);
+                                }
+                            if (joined.Sign[oe.P] > 0 && joined.Sign[oe.Q] > 0) continue;
+                            int kind;
+                            if (ekind(oe.Key) == 0 && aBoundaryKind.TryGetValue(eedge(oe.Key), out kind) && kind == KindToe) joined.Seeds.Add(fi);
+                            Index2i other;
+                            if (EdgeFaces.TryGetValue(oe.Key, out other)) joined.Union(other.a, fi);
+                        }
+                    }
                     // catch points: the edges where the sign changes (0 or 2 on a convex face, D linear)
                     int changes = 0;
                     foreach (OEdge oe in f.Edges) {
@@ -377,12 +447,34 @@ namespace gs
                 }
             }
 
+            foreach (var st in StepTwin) {
+                if (st.Key > st.Value) continue;
+                List<int> l;
+                if (stepFaces.TryGetValue(st.Key, out l) == false) continue;
+                foreach (int fi in l) {
+                    Face g = StepNeighbour(st.Value, Faces[fi].TB);
+                    if (g == null) continue;
+                    if (negative_on(Faces[fi], st.Key) == false || negative_on(g, st.Value) == false) continue;
+                    int fg = FaceOf[fkey(g.TA, g.TB)];
+                    int r0 = find(fi), r1 = find(fg);
+                    if (r0 != r1) uf[Math.Max(r0, r1)] = Math.Min(r0, r1);
+                    if (joined != null) joined.Union(fi, fg);
+                }
+            }
+
             // the region: the components with a seed
             var seeded = new HashSet<int>();
             for (int i = 0; i < Faces.Count; ++i)
                 if (Faces[i].Seed) seeded.Add(find(i));
             for (int i = 0; i < Faces.Count; ++i)
                 Faces[i].Region = Faces[i].Negative && seeded.Contains(Faces[i].Component = find(i));
+            // (what is negative on the lowered terrain is negative on the terrain as it is, so this only adds faces)
+            if (joined != null) {
+                var reached = new HashSet<int>();
+                foreach (int i in joined.Seeds) reached.Add(joined.Find(i));
+                for (int i = 0; i < Faces.Count; ++i)
+                    if (Faces[i].Negative && reached.Contains(joined.Find(i))) Faces[i].Region = true;
+            }
 
             // does the region reach the terrain's boundary or the height limit?
             foreach (var kv in EdgeFaces) {
@@ -467,6 +559,25 @@ namespace gs
                 }
             }
             return false;
+        }
+
+        // faces joined through edges with a negative end on the terrain as it is, when the signs are those of a lowered one
+        sealed class Joined
+        {
+            public readonly Dictionary<long, sbyte> Sign = new Dictionary<long, sbyte>(EdgeKeyComparer.Instance);
+            public readonly List<int> Seeds = new List<int>();
+            readonly List<int> parent = new List<int>();
+            public void Add(int i) { parent.Add(i); }
+            public int Find(int i)
+            {
+                while (parent[i] != i) i = parent[i] = parent[parent[i]];
+                return i;
+            }
+            public void Union(int a, int b)
+            {
+                a = Find(a); b = Find(b);
+                if (a != b) parent[Math.Max(a, b)] = Math.Min(a, b);
+            }
         }
 
         // does an edge line of the counter-clockwise triangle T (vertices of B) have all of U on its closed outer side?
@@ -759,9 +870,26 @@ namespace gs
             if (ExactPredicates.Orient2d(b0, b1, a0) == 0) { at = a0; ta = 0; tb = clamp01((a0 - b0).Dot(db) / db.LengthSquared); return; }
             if (ExactPredicates.Orient2d(b0, b1, a1) == 0) { at = a1; ta = 1; tb = clamp01((a1 - b0).Dot(db) / db.LengthSquared); return; }
             double den = da.x * db.y - da.y * db.x;
+            // (#4110: two edges on one line up to rounding, eg a toe along a terrain edge in a turned frame, cross anywhere: rounded,
+            // ta and tb were two places metres apart, each with the height of its own edge. Then their exact values, rounded once)
+            if (!(Math.Abs(den) > NearParallel * (Math.Abs(da.x * db.y) + Math.Abs(da.y * db.x)))) {
+                exact_crossing(a0, a1, b0, b1, out ta, out tb);
+                return;
+            }
             ta = (d0.x * db.y - d0.y * db.x) / den;
             tb = (d0.x * da.y - d0.y * da.x) / den;
             ta = clamp01(ta); tb = clamp01(tb);
+        }
+
+        const double NearParallel = 1.0 / (1 << 20);
+
+        static void exact_crossing(Vector2d a0, Vector2d a1, Vector2d b0, Vector2d b1, out double ta, out double tb)
+        {
+            ExactDyadic ax = ExactDyadic.Of(a0.x), ay = ExactDyadic.Of(a0.y), bx = ExactDyadic.Of(b0.x), by = ExactDyadic.Of(b0.y);
+            ExactDyadic dax = ExactDyadic.Of(a1.x) - ax, day = ExactDyadic.Of(a1.y) - ay, dbx = ExactDyadic.Of(b1.x) - bx, dby = ExactDyadic.Of(b1.y) - by;
+            ExactDyadic dx = bx - ax, dy = by - ay, den = dax * dby - day * dbx;
+            ta = clamp01(ExactDyadic.Quotient(dx * dby - dy * dbx, den));
+            tb = clamp01(ExactDyadic.Quotient(dx * day - dy * dax, den));
         }
 
         static double clamp01(double t) { return (t >= 0) ? (t <= 1 ? t : 1) : 0; }

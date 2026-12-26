@@ -1,4 +1,4 @@
-// Browser check of the tunnel digger tab (docs/design/TUNNEL_DIGGER_GAME.md step 3) on a published build:
+// Browser check of the tunnel digger tab (docs/internal/design/TUNNEL_DIGGER_GAME.md step 3) on a published build:
 //  1. the scripted dig sequence (Probe case "game") equals the native host bit for bit (pinned chain and out below, from
 //     `dotnet run --project demos/DigSpikeNative -c Release -- game '{"Digs":24}'`),
 //  2. real pointer clicks on the canvas dig: the page picks the point under the pointer, one Boolean per touched chunk runs in C#,

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.Globalization;
@@ -130,6 +130,23 @@ namespace g3
         }
 
         /// <summary>
+        /// "nan" and "infinity" in any case, with an optional sign and white space around them, as .NET Core 3.0 and later
+        /// read them. (.NET Framework reads only "NaN", "Infinity" and "-Infinity" as written.)
+        /// </summary>
+        internal static bool TryParseNonFinite(string s, out double value)
+        {
+            value = 0;
+            if (s == null) return false;
+            string t = s.Trim();
+            int sign = t.Length > 0 && (t[0] == '+' || t[0] == '-') ? 1 : 0;
+            bool nan = t.Length - sign == 3 && string.Compare(t, sign, "nan", 0, 3, StringComparison.OrdinalIgnoreCase) == 0;
+            bool infinity = t.Length - sign == 8 && string.Compare(t, sign, "infinity", 0, 8, StringComparison.OrdinalIgnoreCase) == 0;
+            if (nan) value = double.NaN;
+            else if (infinity) value = t[0] == '-' ? double.NegativeInfinity : double.PositiveInfinity;
+            return nan || infinity;
+        }
+
+        /// <summary>
         /// A coordinate in invariant culture (NumberStyles.Float), with a value beyond the double range read as
         /// infinity of its sign on every framework: .NET Framework throws OverflowException for eg "1e400", .NET Core
         /// returns infinity. (ReadOptions.AllowNonFiniteCoordinates then decides.) Correctly rounded on every framework
@@ -138,6 +155,7 @@ namespace g3
         internal static double ParseDouble(string s)
         {
             double v;
+            if (TryParseNonFinite(s, out v)) return v;
             if ((!PlatformDoubleParseIsExact || ForceExactDecimal) && ExactDecimal.TryParseDouble(s, out v)) return v;
             try {
                 return double.Parse(s, Flt, Inv);
@@ -147,13 +165,28 @@ namespace g3
         }
 
         /// <summary>
+        /// Writer check for formats that format coordinates with <see cref="WriteOptions.RealPrecisionDigits"/> (ascii STL, OFF):
+        /// refuses negative values with <see cref="IOCode.WriterError"/> before anything is written.
+        /// </summary>
+        internal static bool CheckPrecisionDigits(WriteOptions options, out IOWriteResult error)
+        {
+            if (options.RealPrecisionDigits < 0) {
+                error = new IOWriteResult(IOCode.WriterError, "WriteOptions.RealPrecisionDigits must not be negative: " + options.RealPrecisionDigits.ToString(Inv));
+                return false;
+            }
+            error = IOWriteResult.Ok;
+            return true;
+        }
+
+        /// <summary>
         /// Writer check: true if every coordinate a writer would write is finite, else false with a WriterError naming the first
         /// one. Positions of all vertices (of the vertices of the triangles if trianglesOnly), and the per-vertex normals,
-        /// colours and UVs that the options ask for and the mesh has (if attributes). If asFloat, a position that is
-        /// finite as a double but not as a float (beyond float.MaxValue) counts too: the writer would store an infinity.
+        /// colours and UVs that the options ask for and the mesh has (if attributes), plus separate <see cref="WriteMesh.UVs"/>
+        /// when <paramref name="checkSeparateUVs"/> is true (OBJ, where separate UVs replace per-vertex UVs). If asFloat, a position
+        /// that is finite as a double but not as a float (beyond float.MaxValue) counts too: the writer would store an infinity.
         /// Called before anything is written, so a refused write leaves no partial output.
         /// </summary>
-        internal static bool CheckFinite(List<WriteMesh> vMeshes, WriteOptions options, bool trianglesOnly, bool attributes, bool asFloat, out IOWriteResult error)
+        internal static bool CheckFinite(List<WriteMesh> vMeshes, WriteOptions options, bool trianglesOnly, bool attributes, bool asFloat, out IOWriteResult error, bool checkSeparateUVs = true)
         {
             error = IOWriteResult.Ok;
             for (int mi = 0; mi < vMeshes.Count; ++mi) {
@@ -172,7 +205,8 @@ namespace g3
                 }
                 bool normals = attributes && options.bPerVertexNormals && mesh.HasVertexNormals;
                 bool colors = attributes && options.bPerVertexColors && mesh.HasVertexColors;
-                bool uvs = attributes && options.bPerVertexUVs && mesh.HasVertexUVs;
+                bool separateUVs = attributes && checkSeparateUVs && vMeshes[mi].UVs != null;
+                bool uvs = attributes && !separateUVs && options.bPerVertexUVs && mesh.HasVertexUVs;
                 foreach (int vid in vertices) {
                     Vector3d v = mesh.GetVertex(vid);
                     if (IsFiniteValue(v.x, asFloat) == false || IsFiniteValue(v.y, asFloat) == false || IsFiniteValue(v.z, asFloat) == false)
@@ -194,6 +228,14 @@ namespace g3
                             { error = new IOWriteResult(IOCode.WriterError, "uv of vertex " + vid + where + " is not finite"); return false; }
                     }
                 }
+                if (separateUVs && vMeshes[mi].UVs.UVs != null) {
+                    DVector<Vector2f> uvList = vMeshes[mi].UVs.UVs;
+                    for (int ui = 0; ui < uvList.Length; ++ui) {
+                        Vector2f uv = uvList[ui];
+                        if (IsFiniteValue(uv.x, false) == false || IsFiniteValue(uv.y, false) == false)
+                            { error = new IOWriteResult(IOCode.WriterError, "uv " + ui + where + " is not finite"); return false; }
+                    }
+                }
             }
             return true;
         }
@@ -207,6 +249,19 @@ namespace g3
                 return !(float.IsNaN(f) || float.IsInfinity(f));
             }
             return true;
+        }
+
+        /// <summary>
+        /// Group name from an OBJ "g" line's whitespace-split tokens: "default" when bare "g", otherwise
+        /// the words after "g" joined by a single space. Shared by <see cref="OBJReader"/> and <see cref="PolyMeshIO.ReadOBJ"/>.
+        /// </summary>
+        internal static string OBJGroupName(string[] tokens)
+        {
+            if (tokens.Length <= 1)
+                return "default";
+            if (tokens.Length == 2)
+                return tokens[1];
+            return string.Join(" ", tokens, 1, tokens.Length - 1);
         }
 
         /// <summary>
@@ -263,6 +318,8 @@ namespace g3
         internal static float ParseFloat(string s)
         {
             float v;
+            double special;
+            if (TryParseNonFinite(s, out special)) return (float)special;
             if ((!PlatformFloatParseIsExact || ForceExactDecimal) && ExactDecimal.TryParseFloat(s, out v)) return v;
             try {
                 return float.Parse(s, Flt, Inv);
@@ -274,8 +331,18 @@ namespace g3
         /// <summary> as <see cref="ParseDouble"/>, false instead of an exception for text that is not a number </summary>
         internal static bool TryParseDouble(string s, out double value)
         {
+            if (TryParseNonFinite(s, out value)) return true;
             if ((!PlatformDoubleParseIsExact || ForceExactDecimal) && ExactDecimal.TryParseDouble(s, out value)) return true;
             if (double.TryParse(s, Flt, Inv, out value)) return true;
+            value = 0;
+            return false;
+        }
+
+        /// <summary> as <see cref="ParseFloat"/>, false instead of an exception for text that is not a number </summary>
+        internal static bool TryParseFloat(string s, out float value)
+        {
+            if ((!PlatformFloatParseIsExact || ForceExactDecimal) && ExactDecimal.TryParseFloat(s, out value)) return true;
+            if (float.TryParse(s, Flt, Inv, out value)) return true;
             value = 0;
             return false;
         }
@@ -314,7 +381,8 @@ namespace g3
 	///
 	/// Readers: <see cref="ReadPLY"/> uses <see cref="PLYReader"/> (all its variants) with a <see cref="DPolyMeshBuilder"/>, so
 	/// polygons stay whole and "face_group" is the group. <see cref="ReadOBJ"/> is a small separate parser: "v" (first
-	/// three numbers; a line that does not parse is skipped, as in <see cref="OBJReader"/>) and "f" lines (v, v/vt,
+	/// three numbers; a line that does not parse is a <see cref="IOCode.FileParsingError"/>, as in <see cref="OBJReader"/>:
+	/// without that vertex all later faces would use others) and "f" lines (v, v/vt,
 	/// v//vn, v/vt/vn; negative indices count back from the last vertex so far) and "g" lines; normals, UVs, colors,
 	/// materials and objects are ignored. A face with fewer than 3 corners or an index that is zero, unparseable or
 	/// beyond the vertices is skipped with a warning (<c>warnings</c>); repeated vertices are kept (see
@@ -357,11 +425,13 @@ namespace g3
 				line.Append("v ").Append(Real(v.x, true)).Append(' ').Append(Real(v.y, true)).Append(' ').Append(Real(v.z, true));
 				writer.WriteLine(line.ToString());
 			}
-			int group = int.MinValue;
+			int group = 0;
+			bool haveGroup = false;
 			for (int f = 0; f < mesh.FaceCount; ++f) {
 				if (!Writable(mesh, f)) continue;
-				if (groups && mesh.FaceGroups[f] != group) {
+				if (groups && (!haveGroup || mesh.FaceGroups[f] != group)) {
 					group = mesh.FaceGroups[f];
+					haveGroup = true;
 					writer.WriteLine("g mmGroup" + group.ToString(CultureInfo.InvariantCulture));
 				}
 				line.Clear();
@@ -506,22 +576,22 @@ namespace g3
 			string line;
 			while ((line = reader.ReadLine()) != null) {
 				int firstLine = ++lineNo;
+				int iFirst = 0;
+				while (iFirst < line.Length && char.IsWhiteSpace(line[iFirst]))
+					iFirst++;
+				if (iFirst < line.Length && (line[iFirst] == 'v' || line[iFirst] == 'f'))
+					line = MeshIOUtil.WholeOBJLine(reader, line, ref lineNo);
 				string[] tokens = line.Split(ws, StringSplitOptions.RemoveEmptyEntries);
 				if (tokens.Length == 0) continue;
 				string key = tokens[0];
-				if (key[0] == 'v' || key == "f") {
-					string whole = MeshIOUtil.WholeOBJLine(reader, line, ref lineNo);
-					if (whole != (object)line)
-						tokens = whole.Split(ws, StringSplitOptions.RemoveEmptyEntries);
-				}
 				if (key == "v") {
 					double x, y, z;
 					if (tokens.Length >= 4 && MeshIOUtil.TryParseDouble(tokens[1], out x) && MeshIOUtil.TryParseDouble(tokens[2], out y) && MeshIOUtil.TryParseDouble(tokens[3], out z)) {
 						if (ReadOptions.RejectsPosition(options, x, y, z))
 							return ReadOptions.NonFinitePosition(x, y, z);
 						xyz.Add(x); xyz.Add(y); xyz.Add(z);
-					} else if (warnings != null)
-						warnings("[PolyMeshIO] OBJ line " + firstLine + ": vertex skipped", null);
+					} else
+						return new IOReadResult(IOCode.FileParsingError, "OBJ line " + firstLine + ": a vertex needs 3 coordinates: " + line);
 				} else if (key == "f") {
 					face.Clear();
 					bool ok = tokens.Length >= 4;
@@ -535,7 +605,7 @@ namespace g3
 					if (!ok) { skipped++; continue; }
 					counts.Add(face.Count); idx.AddRange(face); faceGroups.Add(group);
 				} else if (key == "g") {
-					string name = tokens.Length == 1 ? "default" : (tokens.Length == 2 ? tokens[1] : line.Substring(line.IndexOf(tokens[1], StringComparison.Ordinal)));
+					string name = MeshIOUtil.OBJGroupName(tokens);
 					int id;
 					if (!names.TryGetValue(name, out id)) {
 						int k;

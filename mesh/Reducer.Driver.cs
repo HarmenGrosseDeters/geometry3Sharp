@@ -182,7 +182,7 @@ namespace g3
 
 
         /// <summary>
-        /// Quick pass without quadrics: collapse interior (non-boundary) edges shorter than fMinEdgeLength to
+        /// Quick pass without quadrics: collapse interior (non-boundary) edges shorter than fMinEdgeLength (and those of length 0) to
         /// their midpoint, iterating over all edges up to nRounds times (stops early when nothing collapses).
         /// Constraints, flip checks, MaxDeviation (with MaxDeviationTwoSided) and PreventSelfIntersections still apply. Pass
         /// MeshIsClosedHint = true to skip the boundary scan for a closed mesh. A NaN length accepts no collapses.
@@ -236,7 +236,8 @@ namespace g3
                         return;
 
                     mesh.GetEdgeV(eid, ref va, ref vb);
-                    if (va.DistanceSquared(ref vb) > min_sqr)
+                    double len_sqr = va.DistanceSquared(ref vb);
+                    if (len_sqr > min_sqr || (len_sqr == min_sqr && len_sqr > 0 && !double.IsInfinity(len_sqr)))     // (both squares can overflow or underflow)
                         continue;
 
                     COUNT_ITERATIONS++;
@@ -313,7 +314,7 @@ namespace g3
         /// (tests, benchmarks) the cell size of the self-intersection grid in mean edge lengths of the mesh at the
         /// start. The check's answers do not depend on it (only which candidates a query visits), so the reduction
         /// is the same bit for bit; larger cells mean fewer cells per query and per update (see
-        /// the reducer profile in docs/roadmap/alpha-wrap-and-repair.md)
+        /// the reducer profile in docs/internal/roadmap/alpha-wrap-and-repair.md)
         /// </summary>
         internal double GridCellEdgeLengths = 3.0;
         /// <summary> (tests) false: IsBowtieVertex on every collapse instead of the per-vertex states; the same answers </summary>

@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Regression tests for the core/, io/, color/ and approximation/ findings of the
-    /// class-by-class review (docs/Analyse-2026-10.md, section 2.5).
+    /// class-by-class review (docs/internal/Analyse-2026-10.md, section 2.5).
     /// </summary>
     public class CoreIOFixesTests
     {

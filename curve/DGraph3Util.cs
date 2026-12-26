@@ -26,7 +26,10 @@ namespace g3
 
 
         /// <summary>
-        /// Decompose graph into simple polylines and polygons. 
+        /// Decompose graph into simple polylines and polygons.
+        /// CurveOrientationF(eid) is true if the vertex pair of graph.GetEdgeV(eid) runs against the wanted direction
+        /// (eg MeshIsoCurves.ShouldReverseGraphEdge). Each curve takes its direction from one of its edges; without the
+        /// function it is arbitrary.
         /// </summary>
         public static Curves ExtractCurves(DGraph3 graph,
             bool bWantLoopIndices = false,
@@ -58,7 +61,7 @@ namespace g3
                 int eid = graph.GetVtxEdges(vid)[0];
                 if (used.Contains(eid))
                     continue;
-                bool reverse = (CurveOrientationF != null) ? CurveOrientationF(eid) : false;
+                bool reverse = WalkIsAgainst(graph, eid, vid, CurveOrientationF);
 
                 DCurve3 path = new DCurve3() { Closed = false };
                 List<int> pathE = (bWantLoopIndices) ? new List<int>() : null;
@@ -100,7 +103,7 @@ namespace g3
                     int vid = start_vid;
                     int eid = outgoing_eid;
 
-                    bool reverse = (CurveOrientationF != null) ? CurveOrientationF(eid) : false;
+                    bool reverse = WalkIsAgainst(graph, eid, vid, CurveOrientationF);
 
                     DCurve3 path = new DCurve3() { Closed = false };
                     List<int> pathE = (bWantLoopIndices) ? new List<int>() : null;
@@ -166,7 +169,7 @@ namespace g3
                 Index2i ev = graph.GetEdgeV(eid);
                 int vid = ev.a;
 
-                bool reverse = (CurveOrientationF != null) ? CurveOrientationF(eid) : false;
+                bool reverse = WalkIsAgainst(graph, eid, vid, CurveOrientationF);
 
                 DCurve3 poly = new DCurve3() { Closed = true };
                 List<int> polyE = (bWantLoopIndices) ? new List<int>() : null;
@@ -203,25 +206,40 @@ namespace g3
             return c;
         }
 
+        // true if a walk that crosses the edge from from_vid runs against the direction that CurveOrientationF wants
+        static bool WalkIsAgainst(DGraph3 graph, int eid, int from_vid, Func<int, bool> CurveOrientationF)
+        {
+            if (CurveOrientationF == null)
+                return false;
+            bool crossed_backwards = graph.GetEdgeV(eid).a != from_vid;
+            return CurveOrientationF(eid) != crossed_backwards;
+        }
+
 
 
 
         /// <summary>
         /// foreach edge [vid,b] connected to junction vertex vid, remove, add new vertex c, 
         /// and then add new edge [b,c]. Optionally move c a bit back along edge from vid.
+        /// The new edge has the group of the old one, and c the color of vid. The vertex vid is removed with its last edge (one of the
+        /// new vertices can get its id).
         /// </summary>
         public static void DisconnectJunction(DGraph3 graph, int vid, double shrinkFactor = 1.0)
         {
             Vector3d v = graph.GetVertex(vid);
+            if (graph.IsVertex(vid) == false)
+                return;
+            Vector3f color = graph.GetVertexColor(vid);
             int[] nbr_verts = graph.VtxVerticesItr(vid).ToArray();
             for (int k = 0; k < nbr_verts.Length; ++k) {
                 int eid = graph.FindEdge(vid, nbr_verts[k]);
-                graph.RemoveEdge(eid, true);
-                if (graph.IsVertex(nbr_verts[k])) {
-                    Vector3d newpos = Vector3d.Lerp(graph.GetVertex(nbr_verts[k]), v, shrinkFactor);
-                    int newv = graph.AppendVertex(newpos);
-                    graph.AppendEdge(nbr_verts[k], newv);
-                }
+                int gid = graph.GetEdgeGroup(eid);
+                graph.RemoveEdge(eid, false);       // not the neighbour, which may have no other edge
+                if (graph.GetVtxEdgeCount(vid) == 0)
+                    graph.RemoveVertex(vid, false);
+                Vector3d newpos = Vector3d.Lerp(graph.GetVertex(nbr_verts[k]), v, shrinkFactor);
+                int newv = graph.AppendVertex(newpos, color);
+                graph.AppendEdge(nbr_verts[k], newv, gid);
             }
         }
 

@@ -298,7 +298,7 @@ namespace g3cli
         {
             var c = new Command() {
                 Name = "slope",
-                Description = "Slope design from toe lines to a terrain (TerrainSlopeDesign; docs/design/TERRAIN.md): open-pit benches, dumps, " +
+                Description = "Slope design from toe lines to a terrain (TerrainSlopeDesign; docs/internal/design/TERRAIN.md): open-pit benches, dumps, " +
                     "embankments in cut, fill or both (direction auto), never steeper than the given slopes (every output triangle checked " +
                     "exactly), the catch lines where the slope meets the terrain, the composite terrain (or only the replacement of the changed " +
                     "triangles), cut and fill volumes and areas, level lines at target heights. Terrain: a TIN mesh file (a height field). " +
@@ -451,6 +451,10 @@ namespace g3cli
                 if (d.TerrainLeftAtToe.Count > 0) {
                     o["terrain_left_at_toe"] = new JsonArray(d.TerrainLeftAtToe.Select(p => (JsonNode)new JsonArray(p.x, p.y, p.z)).ToArray());
                     warnings.Add("terrain_left_at_toe: terrain next to the toe is beyond the slope and was not worked (no edge beyond the slope joins it to the toe): there is a step steeper than specified");
+                }
+                if (d.SlopesAcrossToes.Count > 0) {
+                    o["slopes_across_toes"] = new JsonArray(d.SlopesAcrossToes.Select(p => (JsonNode)new JsonArray(p.a, p.b)).ToArray());
+                    warnings.Add("slopes_across_toes: the slope of one toe runs across another open toe onto its design side (pairs of toe indices); an open toe does not say how far its design side goes, so check the result there");
                 }
                 o["target_height_lines"] = d.TargetHeightLines.Count;
                 if (composite == "replacement") o["replaced_terrain_triangles"] = d.ReplacedTerrainTriangles.Count;

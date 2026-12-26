@@ -50,9 +50,16 @@ namespace g3
         public void InsertSegment(T value, Vector2d center, double extent)
         {
             Vector2i idx = Indexer.ToGrid(center);
-            if (extent > MaxExtent)
-                MaxExtent = extent;
-            insert_segment(value, idx);
+            bool lockTaken = false;
+            try {
+                spinlock.Enter(ref lockTaken);
+                if (extent > MaxExtent)
+                    MaxExtent = extent;
+                insert_segment(value, idx);
+            } finally {
+                if (lockTaken)
+                    spinlock.Exit();
+            }
         }
 
         /// <summary>
@@ -63,7 +70,7 @@ namespace g3
             Vector2i idx = Indexer.ToGrid(center);
             if (extent > MaxExtent)
                 MaxExtent = extent;
-            insert_segment(value, idx, false);
+            insert_segment(value, idx);
         }
 
 
@@ -73,7 +80,14 @@ namespace g3
         public bool RemoveSegment(T value, Vector2d center)
         {
             Vector2i idx = Indexer.ToGrid(center);
-            return remove_segment(value, idx);
+            bool lockTaken = false;
+            try {
+                spinlock.Enter(ref lockTaken);
+                return remove_segment(value, idx);
+            } finally {
+                if (lockTaken)
+                    spinlock.Exit();
+            }
         }
 
         /// <summary>
@@ -82,7 +96,7 @@ namespace g3
         public bool RemoveSegmentUnsafe(T value, Vector2d center)
         {
             Vector2i idx = Indexer.ToGrid(center);
-            return remove_segment(value, idx, false);
+            return remove_segment(value, idx);
         }
 
 
@@ -91,16 +105,14 @@ namespace g3
         /// </summary>
         public void UpdateSegment(T value, Vector2d old_center, Vector2d new_center, double new_extent)
         {
-            if (new_extent > MaxExtent)
-                MaxExtent = new_extent;
-            Vector2i old_idx = Indexer.ToGrid(old_center);
-            Vector2i new_idx = Indexer.ToGrid(new_center);
-            if (old_idx == new_idx)
-                return;
-            bool ok = remove_segment(value, old_idx);
-            Util.gDevAssert(ok);
-            insert_segment(value, new_idx);
-            return;
+            bool lockTaken = false;
+            try {
+                spinlock.Enter(ref lockTaken);
+                UpdateSegmentUnsafe(value, old_center, new_center, new_extent);
+            } finally {
+                if (lockTaken)
+                    spinlock.Exit();
+            }
         }
 
 
@@ -115,9 +127,9 @@ namespace g3
             Vector2i new_idx = Indexer.ToGrid(new_center);
             if (old_idx == new_idx)
                 return;
-            bool ok = remove_segment(value, old_idx, false);
+            bool ok = remove_segment(value, old_idx);
             Util.gDevAssert(ok);
-            insert_segment(value, new_idx, false);
+            insert_segment(value, new_idx);
             return;
         }
 
@@ -221,38 +233,25 @@ namespace g3
 
 
 
-        void insert_segment(T value, Vector2i idx, bool threadsafe = true)
+        // (these two do not lock: the callers do)
+        void insert_segment(T value, Vector2i idx)
         {
-            bool lockTaken = false;
-            while (threadsafe == true && lockTaken == false)
-                spinlock.Enter(ref lockTaken);
-
             List<T> values;
             if (Hash.TryGetValue(idx, out values)) {
                 values.Add(value);
             } else {
                 Hash[idx] = new List<T>() { value };
             }
-
-            if (lockTaken)
-                spinlock.Exit();
         }
 
 
-        bool remove_segment(T value, Vector2i idx, bool threadsafe = true)
+        bool remove_segment(T value, Vector2i idx)
         {
-            bool lockTaken = false;
-            while (threadsafe == true && lockTaken == false)
-                spinlock.Enter(ref lockTaken);
-
             List<T> values;
             bool result = false;
             if (Hash.TryGetValue(idx, out values)) {
                 result = values.Remove(value);
             }
-
-            if (lockTaken)
-                spinlock.Exit();
             return result;
         }
     }

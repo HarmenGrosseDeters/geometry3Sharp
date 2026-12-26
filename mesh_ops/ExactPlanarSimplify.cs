@@ -20,7 +20,7 @@ namespace g3
     /// and either all of them are in one region, or exactly two of its edges separate two regions of different
     /// planes (then both edges lie on the line where the planes meet, on opposite sides of the point). The hole
     /// (a star-shaped polygon) is triangulated by kernel ears (spoke flips from the removed point, kernel_ears; ear
-    /// clipping where its precondition does not hold, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9), then edges inside
+    /// clipping where its precondition does not hold, docs/internal/design/PLANAR_SIMPLIFY_REGIONS.md section 9), then edges inside
     /// regions are flipped towards the Delaunay triangulation of the projection (Lawson), for better shaped triangles. The surface covers the same set, so it stays closed
     /// and keeps its exact volume; the remaining vertices keep their exact coordinates.
     ///
@@ -225,6 +225,17 @@ namespace g3
             }
             group[i] = g;
             return g;
+        }
+
+        // the group of the pieces of input triangle srcIdx in this orientation (ExactMeshBoolean.TrackSources, after Run)
+        internal int GroupOfSource(int srcIdx, bool flp)
+        {
+            int g;
+            if (srcGroup.TryGetValue(2 * srcIdx + (flp ? 1 : 0), out g))
+                return g;
+            var t = arr.Triangles[srcIdx];
+            NormalizedPlane np = normalize_plane(t.P);
+            return register_source_group(srcIdx, flp, t, ref np);
         }
 
         // pre-normalize the distinct source triangles touched by closed-fan candidate discovery in parallel
@@ -1616,6 +1627,16 @@ namespace g3
             for (int i = 0; i < Tris.Count; ++i)
                 if (alive[i])
                     r.Add(group_of(i));
+            return r;
+        }
+
+        // for each triangle of Result(), in its order, its index i here (for group_of)
+        internal List<int> ResultSlots()
+        {
+            var r = new List<int>();
+            for (int i = 0; i < Tris.Count; ++i)
+                if (alive[i])
+                    r.Add(i);
             return r;
         }
 

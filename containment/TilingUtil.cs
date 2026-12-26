@@ -49,9 +49,11 @@ namespace g3
 
 
 		/// <summary>
-		/// hex-grid tiling of circles inside bounds, with spacing between elements
+		/// hex-grid tiling of circles inside bounds, with at least spacing between any two circles
 		/// Returns list of translations to element.
 		/// Always allows at least one row and column, even if element overflows bounds in that dimension.
+		/// The element box must be square. This is checked with an absolute tolerance (MathUtil.Epsilonf), so boxes
+		/// with sides below about 1e-7 pass whatever their shape; the width is then the diameter.
 		/// </summary>
 		public static List<Vector2d> BoundedCircleTiling2(AxisAlignedBox2d element, AxisAlignedBox2d bounds,
 													   	  double spacing)
@@ -61,54 +63,31 @@ namespace g3
 			if (MathUtil.EpsilonEqual(w, h, MathUtil.Epsilonf) == false)
 				throw new Exception("BoundedHexTiling2: input box is not square");
 
-			// note: this is a circle tiling, not a hex tiling, so even though we are
-			// starting in top-left with a "tip" hex, we don't have to offset down so that tip is inside
-			// the box (circle cuts off)
+			// neighbors in a row, and in the next row, are one pitch apart
+			double pitch = w + spacing;
+			if (!(pitch > 0))
+				throw new ArgumentOutOfRangeException(nameof(spacing), "BoundedCircleTiling2: spacing must be larger than minus the diameter");
+			double rowStep = pitch * MathUtil.SqrtThree / 2;
+			double shift = pitch / 2;
 
-			double r = w / 2;
-			Hexagon2d hex = new Hexagon2d(element.Center, r, Hexagon2d.TopModes.Tip);
-			hex.InnerRadius = r;
-
-			double stepx = hex.HorzSpacing;
-			double stepy = hex.VertSpacing;
-
-			double spacingy = spacing;
-			double spacingx = spacing;
-
-			// half-rows on top and bottom add up to full row-height
-			int ny = Math.Max(1, MathUtil.ToIntSaturating(bounds.Height / stepy));
-			// reduce count so that we fit w/ spacing
-			double spaceh = (ny - 1) * spacingy;
-			while (ny > 1 && bounds.Height - (stepy * ny + spaceh) < 0) {
-				ny--;
-				spaceh = (ny - 1) * spacingy;
+			// how many circles, one step apart, fit into the length (a circle that just fits counts)
+			int fit(double length, double step)
+			{
+				double n = (length - w) / step + 1e-9;
+				return n < 0 ? 0 : MathUtil.ToIntSaturating(Math.Floor(n)) + 1;
 			}
 
-			// even rows start at x=0
-			int nx_even = Math.Max(1, MathUtil.ToIntSaturating(bounds.Width / stepx));
-			// reduce count if we spill over w/ spacing
-			double spacew = (nx_even - 1) * spacingx;
-			while (nx_even > 1 && bounds.Width - (stepx * nx_even + spacew) < 0) {
-				nx_even--;
-				spacew = (nx_even - 1) * spacingx;
-			}
-
-			// odd rows have an extra half-step added to left side,
-			// so we may need to reduce count
-			int nx_odd = nx_even;
-			spacew = (nx_odd - 1) * spacingx;
-			if (ny > 0 && (stepx * nx_odd + spacew + stepx * 0.5) > bounds.Width) {
-				nx_odd--;
-				spacew = (nx_odd - 1) * spacingx;
-			}
-
+			int ny = Math.Max(1, fit(bounds.Height, rowStep));
+			// even rows start at x=0, odd rows half a pitch further right, so they may hold one circle less
+			int nx_even = Math.Max(1, fit(bounds.Width, pitch));
+			int nx_odd = Math.Min(nx_even, fit(bounds.Width - shift, pitch));
 
 			List<Vector2d> translations = new List<Vector2d>();
 			for (int yi = 0; yi < ny; ++yi) {
-				double dy = yi*stepy + yi*spacingy;
+				double dy = yi * rowStep;
 
 				// x shift and count are different on odd rows
-				double shiftx = stepx * 0.5;
+				double shiftx = shift;
 				int nx = nx_odd;
 				if (yi % 2 == 0) {
 					shiftx = 0;
@@ -116,7 +95,7 @@ namespace g3
 				}
 
 				for (int xi = 0; xi < nx; ++xi) {
-					double dx = shiftx + xi * stepx + xi*spacingx;
+					double dx = shiftx + xi * pitch;
 					translations.Add(new Vector2d(dx, dy) + oshift + bounds.Min);
 				}
 			}

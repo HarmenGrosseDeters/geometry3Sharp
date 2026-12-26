@@ -1305,7 +1305,7 @@ namespace g3
         // is not takes part in the intersections as usual (the segments and points it adds to the other meshes' triangles are
         // the same), but its own triangles are neither triangulated nor output, and not counted in PredictedPieces. The pieces
         // of the other meshes are the same as without the mask (the triangulation is per input triangle). The exact imprint
-        // (docs/design/EXACT_IMPRINT.md) triangulates its target only.
+        // (docs/internal/design/EXACT_IMPRINT.md) triangulates its target only.
         internal bool[] TriangulateMeshes;
         bool triangulated(InputTriangle t) { return TriangulateMeshes == null || TriangulateMeshes[t.Mesh]; }
         public int SelfIntersectingPairs;
@@ -1346,7 +1346,7 @@ namespace g3
         public TriangleBoxTree[] Trees;
 
         /// <summary>
-        /// Stage 5 (4B-1, docs/design/COPLANAR_REGION_CLIPPING.md section 10): Region-Proxy 3D BVH + exact 2D coplanar walks
+        /// Stage 5 (4B-1, docs/internal/design/COPLANAR_REGION_CLIPPING.md section 10): Region-Proxy 3D BVH + exact 2D coplanar walks
         /// and Passes 2A-2C for linear coplanar pair discovery (Commit 4; default is true). Requires RegionClipping and
         /// SelfIntersections; falls back to the legacy path otherwise or when no certified proxy component exists.
         /// </summary>
@@ -1950,7 +1950,7 @@ namespace g3
                 return;
             }
             // the proper case (no vertex in the other plane): decided by the signs alone, without the points
-            // (docs/design/TRITRI_PREFILTER.md); other cases, and pairs that meet, take the construction below
+            // (docs/internal/design/TRITRI_PREFILTER.md); other cases, and pairs that meet, take the construction below
             bool proper = sT0 != 0 && sT1 != 0 && sT2 != 0 && sU0 != 0 && sU1 != 0 && sU2 != 0;
             bool apart = proper && apart_on_the_line(t0, t1, t2, sT0, sT1, sT2, u0, u1, u2, sU0, sU1, sU2);
             if (apart) {
@@ -2768,7 +2768,7 @@ namespace g3
     /// ranks where one far box would squeeze the others into a few cells) and every range splits where the highest
     /// differing bit of its codes changes (Karras 2012); smaller trees keep the median split on the longest axis. On
     /// Thingi10K this gives tighter nodes than the median split on the longest axis used before
-    /// (docs/perf/EXACT_BOOLEAN_PERFORMANCE.md). The order only steers which boxes share a node: the boxes a query
+    /// (docs/internal/perf/EXACT_BOOLEAN_PERFORMANCE.md). The order only steers which boxes share a node: the boxes a query
     /// finds, and the pairs, are the same.
     /// </summary>
     internal class TriangleBoxTree
@@ -3257,7 +3257,7 @@ namespace g3
         }
 
         // Stryker disable all: an ordering heuristic; any permutation gives the same queries and pairs (performance only,
-        // measured in docs/perf/EXACT_BOOLEAN_PERFORMANCE.md; BoxTreeOrderTests check the results under random orders)
+        // measured in docs/internal/perf/EXACT_BOOLEAN_PERFORMANCE.md; BoxTreeOrderTests check the results under random orders)
         // sort order by the Morton code of the box centres: their coordinates over the box of all centres using a
         // uniform isotropic scale (the largest axis span, so thin/planar meshes keep 2D/1D Morton locality), 21 bits per
         // axis; if that squeezes the boxes into few cells (fewer than n / 4 distinct codes), the coordinates as ranks
@@ -3396,7 +3396,7 @@ namespace g3
                 int k = rand.Next(i + 1);
                 int t = order[i]; order[i] = order[k]; order[k] = t;
             }
-            PermutedTrees++;
+            System.Threading.Interlocked.Increment(ref PermutedTrees);      // (trees of several meshes are built in parallel)
         }
 
         // per box, the rank of its centre's coordinate on the axis among all centres, scaled to 0 .. 2^21 - 1

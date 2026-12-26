@@ -133,9 +133,11 @@ namespace g3
 
 
         /// <summary>
-        /// merge members of c.Paths that have unique endpoint pairings.
+        /// merge members of c.Paths that have unique endpoint pairings: where exactly two path ends meet (closer than epsilon), the
+        /// two paths become one, and a chain that comes back to its start becomes a member of c.Loops.
         /// Does *not* extract closed loops that contain junction vertices,
-        /// unless the 'other' end of those junctions is dangling.
+        /// unless the 'other' end of those junctions is dangling. The dangling paths themselves are not chained, and a path that is
+        /// closed by itself (Start and End closer than epsilon) stays a path; a junction it touches counts both of its ends.
         /// Also, horribly innefficient!
         /// </summary>
         public static void ChainOpenPaths(Curves c, double epsilon = MathUtil.Epsilon)
@@ -162,44 +164,29 @@ namespace g3
                 to_process.Clear(); to_process.AddRange(remaining); remaining.Clear();
             }
 
-            //to_process.Clear(); to_process.AddRange(remaining); remaining.Clear();
-
             // now incrementally merge together unique matches
             // [TODO] this will not match across junctions!
-            bContinue = true;
-            while (bContinue && to_process.Count > 0) {
-                bContinue = false;
-                restart_itr:
-                foreach (PolyLine2d p in to_process) {
-                    var matches_start = find_connected_start(p, to_process, epsilon);
-                    var matches_end = find_connected_end(p, to_process, 2*epsilon);
-                    if (matches_start.Count == 1 && matches_end.Count == 1 &&
-                         matches_start[0] == matches_end[0]) {
-                        c.Loops.Add(to_loop(p, matches_start[0], epsilon));
-                        to_process.Remove(p);
-                        to_process.Remove(matches_start[0]);
-                        remaining.Remove(matches_start[0]);
-                        bContinue = true;
-                        goto restart_itr;
-                    } else if (matches_start.Count == 1 && matches_end.Count < 2) {
-                        remaining.Add(merge_paths(matches_start[0], p, 2*epsilon));
-                        to_process.Remove(p);
-                        to_process.Remove(matches_start[0]);
-                        remaining.Remove(matches_start[0]);
-                        bContinue = true;
-                        goto restart_itr;
-                    } else if (matches_end.Count == 1 && matches_start.Count < 2) {
-                        remaining.Add(merge_paths(p, matches_end[0], 2*epsilon));
-                        to_process.Remove(p);
-                        to_process.Remove(matches_end[0]);
-                        remaining.Remove(matches_end[0]);
-                        bContinue = true;
-                        goto restart_itr;
-                    } else {
-                        remaining.Add(p);
-                    }
+            // The joined path goes to the end of the list. The two ends that meet are gone then, but no other end was close to them, so a path
+            // without a match keeps having none and is not looked at again.
+            for (int i = 0; i < to_process.Count; ) {
+                PolyLine2d p = to_process[i];
+                bool match_start0, match_start1;        // is it the start of the other path that meets the start (0) or end (1) of p
+                PolyLine2d at_start = find_unique_match(p, true, to_process, epsilon, out match_start0);
+                PolyLine2d at_end = find_unique_match(p, false, to_process, epsilon, out match_start1);
+                PolyLine2d other = at_start ?? at_end;
+                if (other == null) {
+                    ++i;
+                    continue;
                 }
-                to_process.Clear(); to_process.AddRange(remaining); remaining.Clear();
+                PolyLine2d merged = null;
+                if (at_start == at_end)
+                    c.Loops.Add(to_loop(p, other, match_start1));
+                else
+                    merged = (at_start != null) ? merge_paths(at_start, match_start0, p, true) : merge_paths(p, false, at_end, match_start1);
+                to_process.Remove(p);
+                to_process.Remove(other);
+                if (merged != null)
+                    to_process.Add(merged);
             }
 
             c.Paths.AddRange(to_process);
@@ -238,31 +225,56 @@ namespace g3
             }
             return result;
         }
-        // p2 connects p1.End back to p1.Start. Its end vertices are p1's, so they are not appended again.
-        static Polygon2d to_loop(PolyLine2d p1, PolyLine2d p2, double eps = MathUtil.Epsilon)
+        // the other path whose end meets the start (or end) of p, if these two ends are the only ones there: neither has another path end,
+        // of the own path or of a third one, closer than eps
+        static PolyLine2d find_unique_match(PolyLine2d p, bool at_start, List<PolyLine2d> paths, double eps, out bool match_start)
+        {
+            Vector2d v = at_start ? p.Start : p.End;
+            PolyLine2d match;
+            if (count_ends(v, paths, eps, p, at_start, out match, out match_start) != 1 || match == p)
+                return null;
+            PolyLine2d back;
+            bool back_start;
+            return (count_ends(match_start ? match.Start : match.End, paths, eps, match, match_start, out back, out back_start) == 1) ? match : null;
+        }
+        // number of path ends closer than eps to v, without the end (skip, skip_start) itself, and the last one found
+        static int count_ends(Vector2d v, List<PolyLine2d> paths, double eps, PolyLine2d skip, bool skip_start, out PolyLine2d found, out bool found_start)
+        {
+            int count = 0;
+            found = null; found_start = false;
+            foreach (PolyLine2d p in paths) {
+                for (int k = 0; k < 2; ++k) {
+                    bool start = (k == 0);
+                    if ((p == skip && start == skip_start) || !((start ? p.Start : p.End).Distance(v) < eps))
+                        continue;
+                    count++;
+                    found = p; found_start = start;
+                }
+            }
+            return count;
+        }
+        // p2 connects p1.End, where its start (or its end) is, back to p1.Start. Its end vertices are p1's, so they are not appended again.
+        static Polygon2d to_loop(PolyLine2d p1, PolyLine2d p2, bool start2)
         {
             Polygon2d p = new Polygon2d(p1.Vertices);
             List<Vector2d> rest = new List<Vector2d>(p2.Vertices);
-            if (p1.End.Distance(p2.Start) > eps)
+            if (start2 == false)
                 rest.Reverse();
             for (int i = 1; i < rest.Count - 1; ++i)
                 p.AppendVertex(rest[i]);
             return p;               
         }
-        // join two paths at a shared end vertex, which is kept only once. The inputs are not modified.
-        static PolyLine2d merge_paths(PolyLine2d p1, PolyLine2d p2, double eps = MathUtil.Epsilon)
+        // join two paths at a shared end vertex, which is kept only once: the start or the end of p1 and of p2. (Which one has to be given, two
+        // paths can meet at both ends.) The inputs are not modified.
+        static PolyLine2d merge_paths(PolyLine2d p1, bool start1, PolyLine2d p2, bool start2)
         {
-            List<Vector2d> first, second;
-            if (p1.End.Distance(p2.Start) < eps) {
-                first = new List<Vector2d>(p1.Vertices); second = new List<Vector2d>(p2.Vertices);
-            } else if (p1.End.Distance(p2.End) < eps) {
-                first = new List<Vector2d>(p1.Vertices); second = new List<Vector2d>(p2.Vertices); second.Reverse();
-            } else if (p1.Start.Distance(p2.Start) < eps) {
-                first = new List<Vector2d>(p2.Vertices); first.Reverse(); second = new List<Vector2d>(p1.Vertices);
-            } else if (p1.Start.Distance(p2.End) < eps) {
-                first = new List<Vector2d>(p2.Vertices); second = new List<Vector2d>(p1.Vertices);
-            } else
-                throw new Exception("DGraph2Util.merge_paths: paths do not share an end vertex");
+            List<Vector2d> first = new List<Vector2d>(p1.Vertices), second = new List<Vector2d>(p2.Vertices);
+            if (start1) {           // p2 goes before p1
+                List<Vector2d> tmp = first; first = second; second = tmp;
+                if (start2)
+                    first.Reverse();
+            } else if (start2 == false)
+                second.Reverse();
             PolyLine2d pNew = new PolyLine2d(first);
             for (int i = 1; i < second.Count; ++i)
                 pNew.AppendVertex(second[i]);
@@ -278,7 +290,7 @@ namespace g3
         /// connected, and all the other edges are disconnected
         /// 
         /// [TODO] currently there is no DGraph2.SetEdge(), so the 'other' edges
-        /// are deleted and new edges inserted. Hence, edge IDs are not preserved.
+        /// are deleted and new edges inserted, with the group of the old ones. Hence, edge IDs are not preserved.
         /// </summary>
         public static int DisconnectJunctions(DGraph2 graph)
         {
@@ -316,12 +328,11 @@ namespace g3
                     if (nbr_verts[k] == best_aligned.a || nbr_verts[k] == best_aligned.b)
                         continue;
                     int eid = graph.FindEdge(vid, nbr_verts[k]);
-                    graph.RemoveEdge(eid, true);
-                    if (graph.IsVertex(nbr_verts[k])) {
-                        Vector2d newpos = Vector2d.Lerp(graph.GetVertex(nbr_verts[k]), v, 0.99);
-                        int newv = graph.AppendVertex(newpos);
-                        graph.AppendEdge(nbr_verts[k], newv);
-                    }
+                    int gid = graph.GetEdgeGroup(eid);
+                    graph.RemoveEdge(eid, false);       // not the neighbour, which may have no other edge
+                    Vector2d newpos = Vector2d.Lerp(graph.GetVertex(nbr_verts[k]), v, 0.99);
+                    int newv = graph.AppendVertex(newpos, graph.GetVertexColor(vid));
+                    graph.AppendEdge(nbr_verts[k], newv, gid);
                 }
             }
 
@@ -333,19 +344,25 @@ namespace g3
         /// <summary>
         /// foreach edge [vid,b] connected to junction vertex vid, remove, add new vertex c, 
         /// and then add new edge [b,c]. Optionally move c a bit back along edge from vid.
+        /// The new edge has the group of the old one, and c the color of vid. The vertex vid is removed with its last edge (one of the
+        /// new vertices can get its id).
         /// </summary>
         public static void DisconnectJunction(DGraph2 graph, int vid, double shrinkFactor = 1.0)
         {
             Vector2d v = graph.GetVertex(vid);
+            if (graph.IsVertex(vid) == false)
+                return;
+            Vector3f color = graph.GetVertexColor(vid);
             int[] nbr_verts = graph.VtxVerticesItr(vid).ToArray();
             for (int k = 0; k < nbr_verts.Length; ++k) {
                 int eid = graph.FindEdge(vid, nbr_verts[k]);
-                graph.RemoveEdge(eid, true);
-                if (graph.IsVertex(nbr_verts[k])) {
-                    Vector2d newpos = Vector2d.Lerp(graph.GetVertex(nbr_verts[k]), v, shrinkFactor);
-                    int newv = graph.AppendVertex(newpos);
-                    graph.AppendEdge(nbr_verts[k], newv);
-                }
+                int gid = graph.GetEdgeGroup(eid);
+                graph.RemoveEdge(eid, false);       // not the neighbour, which may have no other edge
+                if (graph.GetVtxEdgeCount(vid) == 0)
+                    graph.RemoveVertex(vid, false);
+                Vector2d newpos = Vector2d.Lerp(graph.GetVertex(nbr_verts[k]), v, shrinkFactor);
+                int newv = graph.AppendVertex(newpos, color);
+                graph.AppendEdge(nbr_verts[k], newv, gid);
             }
         }
 
@@ -365,7 +382,7 @@ namespace g3
                 centroid += graph.GetVertex(vnbr);
                 n++;
             }
-            if (n == 2) {
+            if (n >= 2) {
                 centroid /= n;
                 isValid = true;
                 return centroid-v;
@@ -378,28 +395,48 @@ namespace g3
 
 
 
+        /// <summary>
+        /// Find the nearest point after the start of the ray where it meets an edge. d must have unit length, else nothing is hit.
+        /// Whether an edge is hit is decided exactly: a ray through a vertex hits, and for an edge that lies along the ray hit_ray_t is that of
+        /// the end that comes first. An edge that the ray starts on is not hit. (hit_ray_t is rounded: it can be 0 for an edge very close to the
+        /// start, and where several edges are met at the same point any of them can be returned.)
+        /// </summary>
         public static bool FindRayIntersection(Vector2d o, Vector2d d, out int hit_eid, out double hit_ray_t, DGraph2 graph)
         {
-            Line2d line = new Line2d(o, d);
+            hit_eid = DGraph2.InvalidID;
+            hit_ray_t = double.MaxValue;
+            if (d.IsNormalized == false || IntrExact2d.IsFinite(o) == false)
+                return false;
+
+            IntrExact2d.LineRef line = IntrExact2d.LineRef.FromDirection(o, d);
             Vector2d a = Vector2d.Zero, b = Vector2d.Zero;
-
-            int near_eid = DGraph2.InvalidID;
-            double near_t = double.MaxValue;
-
-            IntrLine2Segment2 intr = new IntrLine2Segment2(line, new Segment2d(a, b));
             foreach ( int eid in graph.EdgeIndices() ) {
                 graph.GetEdgeV(eid, ref a, ref b);
-                intr.Segment = new Segment2d(a, b);
-                if ( intr.Find() && intr.IsSimpleIntersection && intr.Parameter > 0) {
-                    if ( intr.Parameter < near_t ) {
-                        near_eid = eid;
-                        near_t = intr.Parameter;
-                    }
+                if (IntrExact2d.IsFinite(a) == false || IntrExact2d.IsFinite(b) == false)
+                    continue;
+                int side_a = line.Side(a), side_b = line.Side(b);
+                if (side_a * side_b > 0)
+                    continue;
+
+                double t;
+                if (side_a == 0 && side_b == 0) {
+                    // both ends must be after the start, else the ray starts on this edge or has passed it
+                    t = Math.Min(IntrExact2d.ParameterAlong(o, d, a), IntrExact2d.ParameterAlong(o, d, b));
+                    if (t <= 0)
+                        continue;
+                } else {
+                    // the line is crossed after the start if the start is off the edge's line, on the side that d comes from
+                    if (IntrExact2d.LineRef.FromPoints(a, b).Side(o) * (side_b - side_a) <= 0)
+                        continue;
+                    Vector2d hit = (side_a == 0) ? a : (side_b == 0) ? b :
+                        IntrExact2d.Lerp(a, b, IntrExact2d.FractionOnSegment(o, d, a, b));
+                    t = Math.Max(IntrExact2d.ParameterAlong(o, d, hit), 0);
+                }
+                if (t < hit_ray_t) {
+                    hit_eid = eid;
+                    hit_ray_t = t;
                 }
             }
-
-            hit_eid = near_eid;
-            hit_ray_t = near_t;
             return (hit_ray_t < double.MaxValue);
         }
 

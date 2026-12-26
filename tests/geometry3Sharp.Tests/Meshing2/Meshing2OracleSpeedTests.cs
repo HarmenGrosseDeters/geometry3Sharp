@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The oracle's speed work (#1319, docs/design/MESHING2D_FAST_ORACLE.md section 8): the exact distance comparison without rationals,
+    /// The oracle's speed work (#1319, docs/internal/design/MESHING2D_FAST_ORACLE.md section 8): the exact distance comparison without rationals,
     /// the power-of-two path of the rational constructor, the area of many rings by the slab sweep, and the fast path's new indexes and
     /// filters (vertices near a source, ring edges near a vertex, the pieces' chains) against the reference path and, with
     /// Oracle.CheckFastPathForTests, against the scans they replace.

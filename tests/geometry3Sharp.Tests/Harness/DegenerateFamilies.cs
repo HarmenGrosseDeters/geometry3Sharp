@@ -5,7 +5,7 @@ using g3;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The generated families of degenerate input of docs/design/SAFE_ROUNDING.md section 2 (design question 1b),
+    /// The generated families of degenerate input of docs/internal/design/SAFE_ROUNDING.md section 2 (design question 1b),
     /// shared by SafeRoundingDegenerateInputTests and benchmarks/SnapRoundingExperiment (compiled into both; no xunit
     /// here).
     /// </summary>

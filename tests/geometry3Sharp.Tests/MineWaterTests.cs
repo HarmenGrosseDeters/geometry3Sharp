@@ -7,7 +7,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> Water management of the lignite demo (docs/design/MINE_WATER_MANAGEMENT.md): well function, Theis drawdown, pit balance, energy, determinism, plan JSON </summary>
+    /// <summary> Water management of the lignite demo (docs/internal/design/MINE_WATER_MANAGEMENT.md): well function, Theis drawdown, pit balance, energy, determinism, plan JSON </summary>
     public class MineWaterTests
     {
         static DgmTileStore PitTerrain()

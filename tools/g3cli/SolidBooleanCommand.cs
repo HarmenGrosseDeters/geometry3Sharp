@@ -75,6 +75,10 @@ namespace g3cli
                 "handling of inputs thinner than min_thickness (SolidBooleanPipeline.ThinInputs)") {
                 Default = "keep", Enum = new[] { "keep", "treat_as_empty", "refuse" }
             });
+            c.Params.Add(new Param("doubled_parts", ParamType.String,
+                "solids stored with both sides of every triangle, which cancel to nothing: read_one_side takes the side that faces out, report uses them as given (empty), refuse fails with doubled_input (SolidBooleanPipeline.DoubledPartsMode)") {
+                Default = "read_one_side", Enum = new[] { "report", "refuse", "read_one_side" }
+            });
             if (includeExecutionParams) {
                 c.Params.Add(new Param("policy", ParamType.String,
                     "acceptance policy: 'strict_agent' (default on MCP) fails closed with code='policy_refused' and structured remediations[] on empty_after_rounding, solid_not_clean, thin_components_kept > 0, or inputs_with_winding_outside_zero_one; 'default' (default on CLI) returns library Status.Success results as-is") {
@@ -283,6 +287,7 @@ namespace g3cli
                 SheetExtension = ParseEnumSnake<SolidBooleanPipeline.SheetExtensionModes>(args.String("sheet_extension"), "sheet_extension"),
                 MinThickness = minThickness,
                 ThinInputs = ParseEnumSnake<SolidBooleanPipeline.ThinInputModes>(args.String("thin_inputs"), "thin_inputs"),
+                DoubledPartsMode = ParseEnumSnake<SolidBooleanPipeline.DoubledPartsModes>(args.String("doubled_parts"), "doubled_parts"),
                 Cancellation = args.Cancellation,
             };
 
@@ -864,6 +869,9 @@ namespace g3cli
                     case "ThinInputs":
                         delta["thin_inputs"] = SafeSnake(val);
                         break;
+                    case "DoubledPartsMode":
+                        delta["doubled_parts"] = SafeSnake(val);
+                        break;
                     case "MinThickness":
                         delta["min_thickness"] = ParseDoubleNode(val);
                         break;
@@ -983,8 +991,25 @@ namespace g3cli
                     });
                 }
             }
+            var doubled = new JsonArray();
+            if (rep.DoubledInputs != null) {
+                foreach (SolidBooleanDoubledInput d in rep.DoubledInputs) {
+                    doubled.Add(new JsonObject() {
+                        ["index"] = d.Index,
+                        ["parts"] = d.Parts,
+                        ["open_parts"] = d.OpenParts,
+                        ["nested_parts"] = d.NestedParts,
+                        ["unclear_sides"] = d.UnclearSides,
+                        ["triangles"] = d.Triangles,
+                        ["volume"] = MeshReport.Num(d.Volume),
+                        ["read_one_side"] = d.ReadOneSide,
+                    });
+                }
+            }
             return new JsonObject() {
                 ["result_kind"] = ToSnake(rep.ResultKind.ToString()),
+                ["repair_volume_not_confirmed"] = rep.RepairVolumeNotConfirmed,
+                ["doubled_inputs"] = doubled,
                 ["clean"] = rep.Clean,
                 ["not_clean_reason"] = rep.NotCleanReason,
                 ["only_contacts"] = rep.OnlyContacts,

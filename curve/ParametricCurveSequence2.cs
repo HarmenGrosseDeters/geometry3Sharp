@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 
@@ -40,6 +40,10 @@ namespace g3
 
 		public void Prepend(IParametricCurve2d c) {
 			curves.Insert(0, c);
+		}
+
+		internal void Clear() {
+			curves.Clear();
 		}
 
 
@@ -127,10 +131,15 @@ namespace g3
 
 
         public bool IsTransformable { get { return true; } }
+
+        /// <summary>
+        /// Transforms the curves in place, but replaces a circle or an arc in this list if the transform turns it into an ellipse
+        /// (CurveUtils2.TransformCurve). An arc that is flattened to a line throws; the curves before it are transformed then.
+        /// </summary>
         public void Transform(ITransform2 xform)
         {
-            foreach (var c in this.curves)
-                c.Transform(xform);
+            for (int i = 0; i < curves.Count; ++i)
+                curves[i] = CurveUtils2.TransformCurve(curves[i], xform);
         }
 
     }

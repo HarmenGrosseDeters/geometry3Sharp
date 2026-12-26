@@ -332,11 +332,11 @@ namespace geometry3Sharp.Tests
         public void EveryOperationThatBuildsABoolean_DecidesOnTheStage()
         {
             // an operation that goes on from an unclean union in its own way must not take the default (true): its successful results would change
-            // (docs/design/SAFE_ROUNDING.md 9.2, "Where it runs"). A new caller in mesh_ops sets RoundingConflictSearch, has SafeRounding = false, or is added here
+            // (docs/internal/design/SAFE_ROUNDING.md 9.2, "Where it runs"). A new caller in mesh_ops sets RoundingConflictSearch, has SafeRounding = false, or is added here
             // with the reason
             var byDefault = new SortedDictionary<string, int>(StringComparer.Ordinal) {
                 { "ExactMeshBoolean.cs", 3 },               // the batch entry points: direct calls
-                { "ExactMeshBoolean.Input.cs", 2 },         // the orientation check (an arrangement only) and Resolve, a direct call
+                { "ExactMeshBoolean.Input.cs", 3 },         // the orientation check and OrientedByNesting (nest_input, an arrangement only) and Resolve, a direct call
                 { "LazyExactMesh.cs", 5 },                  // direct calls
                 { "ExactMeshPartition.cs", 1 },             // no mesh output
                 { "ExactMeshSweptVolume.Builder.cs", 2 },   // an unclean union is the failure of the call

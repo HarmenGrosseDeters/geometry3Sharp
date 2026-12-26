@@ -10,7 +10,7 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Pit and bench design from offsets (docs/design/MINE_PIT_OFFSETS.md, pre-registration issue 2962). The oracles are independent of the classes under test:
+    /// Pit and bench design from offsets (docs/internal/design/MINE_PIT_OFFSETS.md, pre-registration issue 2962). The oracles are independent of the classes under test:
     /// an analytic integral of the stair for the pit solid, the ear-clipping area, a box with a known offset volume, the exact boolean against sampled distances.
     /// Procedural inputs only; outputs are NOT CERTIFIED.
     /// </summary>
@@ -287,7 +287,8 @@ namespace geometry3Sharp.Tests
             var zone = Box(0, 40, 0, 25, 0, 12);
             var good = PitSafetyZones.Buffer(zone, 8.0);
             Assert.True(good.Ok && good.BandCertified);
-            var r = PitSafetyZones.Buffer(zone, 8.0, op => op.BandTolerance = 1e-9);
+            // (the repair of missing surface would chase such a tolerance up to its work limit, 2 minutes here: issue 3894; a small limit ends it)
+            var r = PitSafetyZones.Buffer(zone, 8.0, op => { op.BandTolerance = 1e-9; op.MaxMissingRefineCells = 1000; });
             Assert.Equal("Success", r.Status);
             Assert.False(r.BandCertified);
             Assert.False(r.Ok);

@@ -84,12 +84,14 @@ namespace g3
         public bool SortForCoherence = true;
         /// <summary> as the fMaxDist of the single queries: only hits strictly closer than this count </summary>
         public double MaxDistance = double.MaxValue;
+        /// <summary> NearestPointBatch: a triangle within this distance is as good as the nearest one, and the search stops at it (negative: only the nearest one is). Not with a TriangleFilterF, which is not asked then </summary>
+        internal double StopDistance = -1;
         /// <summary> checked before the call and once per block of queries (not during the sort); after Cancelled the results and statuses of the skipped blocks are not written </summary>
         public CancellationToken Cancel = default(CancellationToken);
     }
 
     /// <summary>
-    /// Batch ray and point queries against a DMeshAABBTree3 (docs/design/BATCH_QUERIES.md). Every result equals the
+    /// Batch ray and point queries against a DMeshAABBTree3 (docs/internal/design/BATCH_QUERIES.md). Every result equals the
     /// result of the single call for the same tree and query, bit for bit: a batch runs the same single queries (the
     /// tree's FindNearestHitTriangle and FindNearestTriangle, the triangle tests of IntrRay3Triangle3 and
     /// DistPoint3Triangle3) and only reorders independent queries (Morton order, for cache coherence) and runs them in
@@ -99,8 +101,7 @@ namespace g3
     /// Thread safety: the tree and its mesh are only read; the mesh must not change during a call, and a
     /// DMeshAABBTree3.TriangleFilterF must be thread-safe with Parallel (the default).
     /// A batch does not throw for a bad query (see RayStatus and PointStatus), and a stale or unbuilt tree is
-    /// BatchStatus.MeshModified instead of the single call's exception (an unbuilt tree of an empty mesh is not told apart
-    /// from a built one: every query has no result). An exception of the user's TriangleFilterF, or a mesh modified during
+    /// BatchStatus.MeshModified instead of the single call's exception. An exception of the user's TriangleFilterF, or a mesh modified during
     /// the call, ends the batch as it ends a single call (several at once from the worker threads as AggregateException)
     /// with the results partly written.
     /// </summary>
@@ -166,7 +167,7 @@ namespace g3
             if (bs != BatchStatus.Ok)
                 return bs;
             DMesh3 mesh = tree.Mesh;
-            double maxDist = options.MaxDistance;
+            double maxDist = options.MaxDistance, stop = tree.TriangleFilterF == null ? options.StopDistance : -1;
             int n = points.Length;
             var noResult = new NearestPointResult() { Triangle = DMesh3.InvalidID, Distance = double.MaxValue };
             Action<int> one = i => {
@@ -181,8 +182,12 @@ namespace g3
                     results[i] = noResult;
                     return;
                 }
-                double dSqr;
-                int tid = tree.FindNearestTriangle(p, out dSqr, maxDist);
+                double dSqr = DMeshAABBTree3.squared_limit(maxDist);
+                int tid;
+                if (stop < 0)
+                    tid = tree.FindNearestTriangle(p, out dSqr, maxDist);
+                else
+                    tree.FindTriangleWithin(p, stop, ref dSqr, out tid);
                 if (tid == DMesh3.InvalidID) {
                     results[i] = noResult;
                     return;
@@ -234,7 +239,7 @@ namespace g3
                     for (int i = 0; i < points.Length; ++i)
                         if (points[i].IsFinite) { tree.FastWindingNumber(points[i]); break; }
                 } else if (method == InsideMethod.ExactWindingNumber) {
-                    if (tree.GetType() == typeof(DMeshAABBTree3) && !tree.ForceLegacyWindingCache) {
+                    if (tree.WindingNumberIsExactCache) {
                         for (int i = 0; i < points.Length; ++i)
                             if (points[i].IsFinite) {
                                 exactCache = tree.GetExactWindingCache();
@@ -276,7 +281,7 @@ namespace g3
             if (bs != BatchStatus.Ok)
                 return bs;
             double maxDist = options.MaxDistance;
-            bool empty = tree.Mesh.TriangleCount == 0;      // (nothing to hit; an unbuilt tree of an empty mesh is not told apart from a built one)
+            bool empty = tree.Mesh.TriangleCount == 0;      // (nothing to hit)
             Action<int> one = i => {
                 Ray3d ray = rays[i];
                 RayStatus rs = RayStatus.Ok;

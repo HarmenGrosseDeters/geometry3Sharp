@@ -11,7 +11,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Items the parallel fix rounds left as "needs a decision" (docs/Analyse-2026-10.md), plus the exact
+    /// Items the parallel fix rounds left as "needs a decision" (docs/internal/Analyse-2026-10.md), plus the exact
     /// winding-number cache race found while fixing spatial/.
     /// </summary>
     public class DesignDecisionFixesTests

@@ -418,7 +418,7 @@ of the tree join, the hits of the cross queries and the candidates of the stars.
 - What is left in the cylinder rows is the pairs of the cap triangles with the wall (20 % of the pairs of the plain join): long thin
   triangles, the held second step of #2230. The zigzag control has no hub and takes the plain path in both columns, so its 1.2 is the noise
   of the machine (about 15 %); the sphere with two hubs of 256 is within it as well.
-- Step 2 of #2230 (boxes aligned to the mesh, [SELF_JOIN_STARS.md](../../docs/design/SELF_JOIN_STARS.md) section 9), one run on the same rows, "with hubs": `cylinder_fan_caps_32k` 780 to 109 ms, `_64k` 2291 to 57 ms, `_128k` 9230 to 84 ms (work 260477353 to 602772); the zigzag row, the spheres and the grid are unchanged.
+- Step 2 of #2230 (boxes aligned to the mesh, [SELF_JOIN_STARS.md](../../docs/internal/design/SELF_JOIN_STARS.md) section 9), one run on the same rows, "with hubs": `cylinder_fan_caps_32k` 780 to 109 ms, `_64k` 2291 to 57 ms, `_128k` 9230 to 84 ms (work 260477353 to 602772); the zigzag row, the spheres and the grid are unchanged.
 - `HubDegree` 16, 64 and 256 gave the same time and result on all of these (the default is 64).
 
 ## ScenarioS2 chain with certificates (`s2chain`, #2273)

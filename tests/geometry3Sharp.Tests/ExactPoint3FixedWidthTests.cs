@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The exact points of ExactMeshArrangement in fixed width (FixedPoint3, FixedArith;
-    /// docs/design/FIXED_WIDTH_EXACT_POINTS.md): the conversions at every bit length and at the admission limit
+    /// docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md): the conversions at every bit length and at the admission limit
     /// 2^255 - 1, the portable paths of netstandard2.0, the predicates against their BigInteger formulas up to the
     /// limit, and whole booleans that must be bit-identical with the fixed width switched off, also where fixed and
     /// BigInteger points are mixed.
@@ -677,8 +677,21 @@ namespace geometry3Sharp.Tests
                 var ids = Enumerable.Range(0, n).SelectMany(id => Enumerable.Repeat(id, 4)).OrderBy(id => (id * 7919L + run) % 104729).ToArray();
                 var got = new ExactPoint3[ids.Length];
                 System.Threading.Tasks.Parallel.For(0, ids.Length, k => got[k] = arr.Exact(ids[k]));
-                for (int k = 0; k < ids.Length; ++k)
-                    Assert.Equal(reference.Exact(ids[k]), got[k]);
+                // (#3893: one wrong value, seen once. The message tells a passing bad read from a wrong stored point and from ids
+                // that differ between the two arrangements)
+                for (int k = 0; k < ids.Length; ++k) {
+                    int id = ids[k];
+                    ExactPoint3 want = reference.Exact(id);
+                    if (want.Equals(got[k]))
+                        continue;
+                    bool rightNow = want.Equals(arr.Exact(id));
+                    int wrongReaders = Enumerable.Range(0, ids.Length).Count(q => ids[q] == id && !want.Equals(got[q]));
+                    string others = string.Join(",", Enumerable.Range(0, n).Where(j => reference.Exact(j).Equals(got[k])));
+                    // (one wrong stored point: only this id is wrong now; two numberings: the other id is, too)
+                    string wrongNow = string.Join(",", Enumerable.Range(0, n).Where(j => !reference.Exact(j).Equals(arr.Exact(j))));
+                    Assert.Fail($"run {run}, point {id} of {n} ({arr.KindOf(id)}, slot {arr.ExactRef(id)}), {Environment.Version}: {wrongReaders} of 4 readers wrong, "
+                        + $"read again {(rightNow ? "right" : "wrong")}, the value is reference point [{others}], ids wrong now [{wrongNow}]; expected {want}, got {(got[k].W.IsZero ? "no point (W = 0)" : got[k].ToString())}");
+                }
             }
         }
 

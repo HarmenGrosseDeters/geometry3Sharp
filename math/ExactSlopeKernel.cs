@@ -48,7 +48,7 @@ namespace g3
             public double lrx, lry;                 // rounded local position (when shifted)
         }
 
-        /// <summary> internal XY origin subtracted from coordinates inside the kernel (docs/design/TERRAIN.md 5.8) </summary>
+        /// <summary> internal XY origin subtracted from coordinates inside the kernel (docs/internal/design/TERRAIN.md 5.8) </summary>
         public readonly Vector2d Origin;
         readonly ExactInterval iOx, iOy;
         readonly ExactDyadic eOx, eOy;

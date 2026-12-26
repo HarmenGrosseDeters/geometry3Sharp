@@ -10,7 +10,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Seeded fuzzing of the mesh readers (docs/QA.md): valid files written by our writers, mutated (flipped and inserted
+    /// Seeded fuzzing of the mesh readers (docs/internal/QA.md): valid files written by our writers, mutated (flipped and inserted
     /// bytes, truncation, duplicated slices, extreme numbers in text formats), read through StandardMeshReader. Each read
     /// must return within a time budget, must not throw, must stay within an allocation budget relative to the input
     /// size, and a read that reports Ok must give valid meshes whose size is bounded by the input. A failure message
@@ -26,7 +26,7 @@ namespace geometry3Sharp.Tests
         static readonly string[] ExtremeNumbers = {
             "1e400", "-1e400", "NaN", "nan", "inf", "-0", "1,5", "2147483647", "2147483648", "-2147483649",
             "4294967296", "99999999999999999999", "-1", "0", "1e-320", "0x10", "", "1e", "--1",
-            // long digit strings, signed zeros and range limits: the exact decimal parser (docs/design/DETERMINISM.md C2)
+            // long digit strings, signed zeros and range limits: the exact decimal parser (docs/internal/design/DETERMINISM.md C2)
             "5.6348333975312060066e-8", "-0.0", "0.1000000000000000055511151231257827", "1.7976931348623159e308", "4.9406564584124654e-324",
             "9007199254740993", "+.5e1", "123456789012345678901234567890e-30", "1e-400", ".e5", "1e+"
         };
@@ -837,18 +837,22 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData("meshio-vtk42")]
         [InlineData("meshio-vtk51")]
-        public void MutatedRealWorldVtkFiles_ReadSafely(string variant)
+        [InlineData("vtk-all-sections")]
+        [InlineData("msh41-partitioned")]
+        public void MutatedRealWorldTetFiles_ReadSafely(string variant)
         {
-            string text = variant == "meshio-vtk51"
-                ? TetMeshReaderTests.MakeVtk51OffsetsConnectivity()
+            string text = variant == "meshio-vtk51" ? TetMeshReaderTests.MakeVtk51OffsetsConnectivity()
+                : variant == "vtk-all-sections" ? TetMeshReaderLossTests.MakeVtkWithAllSections()
+                : variant == "msh41-partitioned" ? TetMeshReaderLossTests.MakePartitionedMsh41()
                 : TetMeshReaderTests.MakeMeshioStyleVtk42();
+            gs.TetMeshWriter.Format format = variant == "msh41-partitioned" ? gs.TetMeshWriter.Format.Msh41 : gs.TetMeshWriter.Format.Vtk;
             byte[] valid = Encoding.UTF8.GetBytes(text);
-            Assert.Equal("", CheckTetMeshFile(valid, gs.TetMeshWriter.Format.Vtk));
+            Assert.Equal("", CheckTetMeshFile(valid, format));
             var failures = new List<string>();
             for (int seed = 0; seed < CasesPerFormat; ++seed) {
                 var rand = new Random(seed * 7919 + variant.Length * 313 + 7);
                 byte[] data = Mutate(valid, true, rand, out string what);
-                string failure = CheckTetMeshFile(data, gs.TetMeshWriter.Format.Vtk);
+                string failure = CheckTetMeshFile(data, format);
                 if (failure != "") failures.Add($"{variant} seed {seed} ({what}): {failure}");
                 if (failure.StartsWith("no result")) break;
             }
@@ -878,6 +882,110 @@ namespace geometry3Sharp.Tests
                 byte[] data = Mutate(valid, false, rand, out string what);
                 string failure = CheckGeoTiffFile(data);
                 if (failure != "") failures.Add($"geotiff-writer seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result")) break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
+
+        // ---- uncompressed LAS point clouds (LasReader) ----
+
+        static string CheckLasFile(byte[] data)
+        {
+            LasReadResult r = default(LasReadResult);
+            LasReadResult rStream = default(LasReadResult);
+            LasReadResult rFilt = default(LasReadResult);
+            LasReadResult rFiltStream = default(LasReadResult);
+            var filterOpts = new LasReadOptions { Classes = new byte[] { 2, 6 } };
+            long allocated = 0;
+            Exception thrown = null;
+            bool finished = Timed.Finishes(() => {
+                try {
+#if NETCOREAPP
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+#endif
+                    r = LasReader.Read(data);
+                    rStream = LasReader.Read(new LasReaderTests.ChunkedNonSeekableStream(data, 64));
+                    rFilt = LasReader.Read(data, filterOpts);
+                    rFiltStream = LasReader.Read(new LasReaderTests.ChunkedNonSeekableStream(data, 64), filterOpts);
+#if NETCOREAPP
+                    allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+#endif
+                } catch (Exception e) {
+                    thrown = e;
+                }
+            }, TimeBudget);
+            if (!finished) return "no result within " + TimeBudget.TotalSeconds + " s";
+            if (thrown != null) return "threw " + thrown.GetType().Name + ": " + thrown.Message;
+            if (allocated > 64L * 1024 * 1024 + 4000L * data.Length)
+                return $"allocated {allocated / (1024 * 1024)} MB for {data.Length} bytes ({r.Status})";
+            string uErr = CheckLasPair(r, rStream, "unfiltered");
+            if (uErr != "") return uErr;
+            string fErr = CheckLasPair(rFilt, rFiltStream, "filtered");
+            if (fErr != "") return fErr;
+            return "";
+        }
+
+        static string CheckLasPair(LasReadResult r, LasReadResult rStream, string label)
+        {
+            if (r.Status != rStream.Status)
+                return $"{label}: seekable status {r.Status} differs from non-seekable status {rStream.Status}";
+            if ((r.UnexplainedBytes > 0) != (rStream.UnexplainedBytes > 0))
+                return $"{label}: seekable UnexplainedBytes ({r.UnexplainedBytes}) disagrees with non-seekable ({rStream.UnexplainedBytes})";
+            if (r.UnexplainedBytes > 0 && (string.IsNullOrEmpty(r.Message) || string.IsNullOrEmpty(rStream.Message)))
+                return $"{label}: UnexplainedBytes > 0 without Message";
+            if (r.Status == LasStatus.Ok) {
+                if (!r.Ok || !rStream.Ok)
+                    return label + ": Status is Ok but Ok property is false";
+                LasPointCloud c = r.Cloud;
+                LasPointCloud cs = rStream.Cloud;
+                if (c == null || cs == null || c.Points == null || c.Classification == null || c.Intensity == null
+                    || c.ReturnNumber == null || c.NumberOfReturns == null || c.ClassificationFlags == null)
+                    return label + ": Ok with null cloud or attribute array";
+                int n = c.Count;
+                if (c.Classification.Length != n || c.Intensity.Length != n || c.ReturnNumber.Length != n
+                    || c.NumberOfReturns.Length != n || c.ClassificationFlags.Length != n)
+                    return label + ": Ok with mismatched attribute array lengths";
+                if (c.Rgb != null && c.Rgb.Length != n)
+                    return label + ": Ok with mismatched RGB array length";
+                if (cs.Count != n || cs.CrsWkt != c.CrsWkt || cs.Bounds.Min != c.Bounds.Min || cs.Bounds.Max != c.Bounds.Max)
+                    return label + ": seekable and non-seekable cloud metadata differ";
+                if ((c.Rgb == null) != (cs.Rgb == null))
+                    return label + ": seekable and non-seekable RGB presence differs";
+                for (int i = 0; i < n; ++i) {
+                    Vector3d p = c.Points[i];
+                    if (double.IsNaN(p.x) || double.IsInfinity(p.x) || double.IsNaN(p.y) || double.IsInfinity(p.y)
+                        || double.IsNaN(p.z) || double.IsInfinity(p.z))
+                        return label + ": Ok with non-finite point coordinate";
+                    if (p != cs.Points[i] || c.Classification[i] != cs.Classification[i]
+                        || c.Intensity[i] != cs.Intensity[i] || c.ReturnNumber[i] != cs.ReturnNumber[i]
+                        || c.NumberOfReturns[i] != cs.NumberOfReturns[i] || c.ClassificationFlags[i] != cs.ClassificationFlags[i]
+                        || (c.Rgb != null && c.Rgb[i] != cs.Rgb[i]))
+                        return label + ": seekable and non-seekable point " + i + " differ";
+                }
+            } else if (r.Ok || rStream.Ok || r.Cloud != null || r.Message == null || rStream.Cloud != null || rStream.Message == null) {
+                return label + ": failure " + r.Status + " with Ok=true, a cloud, or without a message";
+            }
+            return "";
+        }
+
+        [Theory]
+        [InlineData(0, 0)]
+        [InlineData(1, 1)]
+        [InlineData(2, 3)]
+        [InlineData(3, 5)]
+        [InlineData(4, 6)]
+        [InlineData(4, 7)]
+        [InlineData(5, 8)]
+        public void MutatedLasFiles_ReadSafely(byte versionMinor, byte pointFormat)
+        {
+            byte[] valid = LasReaderTests.BuildSampleLasForFuzz(versionMinor, pointFormat);
+            Assert.Equal("", CheckLasFile(valid));
+            var failures = new List<string>();
+            for (int seed = 0; seed < CasesPerFormat; ++seed) {
+                var rand = new Random(seed * 7919 + versionMinor * 131 + pointFormat * 31 + 409);
+                byte[] data = Mutate(valid, false, rand, out string what);
+                string failure = CheckLasFile(data);
+                if (failure != "") failures.Add($"las(1.{versionMinor},fmt={pointFormat}) seed {seed} ({what}): {failure}");
                 if (failure.StartsWith("no result")) break;
             }
             Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));

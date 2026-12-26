@@ -1,6 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
-using System.Collections.Generic;
 #if NET8_0_OR_GREATER
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -12,7 +11,7 @@ namespace g3
     // What a caller of FastWindingNumber does with the value (a comparison, a stored float), three to four times faster and with the same outcome bit for bit (#2429). Near a triangle most of the
     // time of a query goes into one correctly rounded atan2 per exact term, about 1,000 of them. A term is the angle of the complex number (bottom, top) of MathUtil.TriSolidAngle: here these numbers
     // are multiplied, the full turns counted, and one atan2 per lane is taken at the end. The sum differs from FastWindingNumber's in the last digits, by less than a proven bound; where that could
-    // matter, FastWindingNumber decides. Bound and proof: docs/design/FAST_WINDING_DECISIONS.md
+    // matter, FastWindingNumber decides. Bound and proof: docs/internal/design/FAST_WINDING_DECISIONS.md
     public partial class DMeshAABBTree3
     {
         /// <summary> (tests) FastWindingFor and FastWindingFloat always take FastWindingNumber </summary>
@@ -72,14 +71,14 @@ namespace g3
         }
 
 #if NET8_0_OR_GREATER
-        // the boxes in the order of the traversal (a box, then the boxes below it), and the triangles of the leaves in the same order, so that neighbouring leaves fill the vectors together
+        // the boxes in the order of the traversal (a box, then the boxes below it), the order of the triangles in fast_winding_corners too
         sealed class WindingRuns
         {
             public FWNInfo[] Cache;     // (of which these are)
             public double Beta;
             public Node[] Nodes;
-            public Far[] Fars;
-            public double[][] Corners;  // ax ay az bx by bz cx cy cz per triangle, and three triangles more
+            public Far[] Fars;          // (only of the boxes that have an expansion)
+            public double[][] Corners;  // (fast_winding_corners)
             public double MaxCoordinate;
             public int Additions;       // the longest chain of additions in FastWindingNumber
         }
@@ -88,7 +87,7 @@ namespace g3
             public double CX, CY, CZ;
             // squared distance from the centre: above High the expansion is taken, below Low it is not, between them FastWindingNumber's own test decides
             public double Low, High;
-            // the next box after this one and all below it; the triangles of a leaf (else Start is -1)
+            // the next box after this one and all below it; the triangles of a leaf (else Start is -1, and End the place of the box in Fars, or -1)
             public int Skip, Start, End, Box;
         }
         struct Far
@@ -105,7 +104,7 @@ namespace g3
         double decided_winding(ref Vector3d p, out double error)
         {
             error = double.PositiveInfinity;
-            if (WindingDecisionsOff || FastWindingForceScalar || FastWindingLeafKernel.Available == false || FWNApproxOrder != 2 || !(FWNBeta >= 0))
+            if (WindingDecisionsOff || TriangleFilterF != null || FastWindingForceScalar || FastWindingLeafKernel.Available == false || FWNApproxOrder != 2 || !(FWNBeta >= 0))
                 return 0;
             // (first: this timestamp is written last when another thread computes the expansions again, and the arrays below may be built only from finished ones)
             if (fast_winding_cache_timestamp != mesh.ShapeTimestamp || mesh_timestamp != mesh.ShapeTimestamp)
@@ -135,7 +134,7 @@ namespace g3
                         if (tiny)
                             return 0;
                     } else {
-                        ref Far f = ref runs.Fars[i];
+                        ref Far f = ref runs.Fars[n.End];
                         if ((f.MinX <= p.x && f.MinY <= p.y && f.MinZ <= p.z && f.MaxX >= p.x && f.MaxY >= p.y && f.MaxZ >= p.z) == false) {
                             // -o.d / r^3 + trace(M) / r^3 - 3 d.M.d / r^5, without the factor 1 / 4 pi
                             double inv2 = 1 / d2, m = f.XX * dx * dx + f.YY * dy * dy + f.ZZ * dz * dz + f.XY * dx * dy + f.XZ * dx * dz + f.YZ * dy * dz;
@@ -171,7 +170,7 @@ namespace g3
             tiny = false;
             if (can_use_fast_winding_cache(iBox, ref p) == false)
                 return false;
-            Vector3d d = p - FastWindingCache[iBox].Center;
+            Vector3d d = p - FastWindingCache[fast_winding_slot[iBox]].Center;
             tiny = d.LengthSquared < SmallestDistance;
             return tiny == false;
         }
@@ -188,65 +187,52 @@ namespace g3
                 runs.MaxCoordinate = Math.Max(Math.Max(Math.Max(Math.Abs(bounds.Min.x), Math.Abs(bounds.Min.y)), Math.Max(Math.Abs(bounds.Min.z), Math.Abs(bounds.Max.x))), Math.Max(Math.Abs(bounds.Max.y), Math.Abs(bounds.Max.z)));
                 // (2^95: the coordinates relative to a point in reach stay below 2^100, where MathUtil.TriSolidAngle starts to rescale)
                 if (runs.MaxCoordinate <= 3.9614081257132169e28 && fast_winding_flat != null && fast_winding_flat_padded == fast_winding_pads_boxes()) {
-                    var nodes = new List<Node>();
-                    var fars = new List<Far>();
-                    int triangles = 0;
-                    var corners = new double[9][];
-                    for (int k = 0; k < 9; ++k)
-                        corners[k] = new double[triangles_end + 3];
-                    add_winding_run(root_index, 0, runs, nodes, fars, corners, ref triangles);
-                    for (int k = 0; k < 9; ++k)
-                        Array.Resize(ref corners[k], triangles + 3);
-                    runs.Corners = corners;
-                    runs.Fars = fars.ToArray();
-                    runs.Nodes = nodes.ToArray();
+                    var nodes = new Node[fast_winding_boxes];
+                    runs.Fars = new Far[FastWindingCache.Length];
+                    runs.Corners = fast_winding_corners;
+                    int boxes = 0, fars = 0;
+                    add_winding_run(root_index, 0, runs, nodes, ref boxes, ref fars);
+                    runs.Nodes = nodes;
                 }
                 winding_runs = runs;
                 return runs;
             }
         }
 
-        void add_winding_run(int iBox, int additions, WindingRuns runs, List<Node> nodes, List<Far> fars, double[][] corners, ref int triangles)
+        void add_winding_run(int iBox, int additions, WindingRuns runs, Node[] nodes, ref int boxes, ref int fars)
         {
-            int me = nodes.Count;
+            int me = boxes++;
             FWFlatBox flat = fast_winding_flat[iBox];
             var n = new Node { CX = flat.CX, CY = flat.CY, CZ = flat.CZ, Low = double.PositiveInfinity, High = double.PositiveInfinity, Start = -1, End = -1, Box = iBox };
-            var f = new Far { MinX = flat.MinX, MinY = flat.MinY, MinZ = flat.MinZ, MaxX = flat.MaxX, MaxY = flat.MaxY, MaxZ = flat.MaxZ };
-            if (flat.Cached) {       // (never the root)
+            if (flat.Cached) {       // (never the root, and never a leaf)
+                var f = new Far { MinX = flat.MinX, MinY = flat.MinY, MinZ = flat.MinZ, MaxX = flat.MaxX, MaxY = flat.MaxY, MaxZ = flat.MaxZ };
                 double near = FWNBeta * flat.R, reach = near + 3.552713678800501e-15 * 9 * runs.MaxCoordinate;
                 n.Low = near * near * (1 - 1e-12);
                 n.High = Math.Max(reach * reach * (1 + 1e-12), SmallestDistance);
-                Vector3d o = FastWindingCache[iBox].Order1Vec;
-                Matrix3d m = FastWindingCache[iBox].Order2Mat;
+                Vector3d o = FastWindingCache[fast_winding_slot[iBox]].Order1Vec;
+                Matrix3d m = FastWindingCache[fast_winding_slot[iBox]].Order2Mat;
                 f.X = o.x; f.Y = o.y; f.Z = o.z;
                 f.XX = m.Row0.x; f.YY = m.Row1.y; f.ZZ = m.Row2.z;
                 f.XY = m.Row0.y + m.Row1.x; f.XZ = m.Row0.z + m.Row2.x; f.YZ = m.Row1.z + m.Row2.y;
                 f.Trace = f.XX + f.YY + f.ZZ;
                 double sum = m.Row0.Abs.Dot(Vector3d.One) + m.Row1.Abs.Dot(Vector3d.One) + m.Row2.Abs.Dot(Vector3d.One);
                 f.Largest = (o.Length == 0 ? 0 : o.Length / (near * near)) + (sum == 0 ? 0 : 4 * sum / (near * near * near));
+                n.End = fars;
+                runs.Fars[fars++] = f;
             }
             int idx = fast_winding_flat_to_index[iBox];
             int[] list = fast_winding_flat_index_list;
-            nodes.Add(n);
-            fars.Add(f);
             if (idx < triangles_end) {
-                n.Start = triangles;
-                for (int i = 1; i <= list[idx]; ++i, ++triangles)
-                    for (int v = 0; v < 3; ++v) {
-                        Vector3d q = fast_winding_leaf_vertices[3 * (idx + i) + v];
-                        corners[3 * v][triangles] = q.x;
-                        corners[3 * v + 1][triangles] = q.y;
-                        corners[3 * v + 2][triangles] = q.z;
-                    }
-                n.End = triangles;
+                n.Start = fast_winding_leaf_start[iBox];
+                n.End = n.Start + list[idx];
                 runs.Additions = Math.Max(runs.Additions, additions + list[idx]);
             } else if (list[idx] < 0) {
-                add_winding_run(-list[idx] - 1, additions + 1, runs, nodes, fars, corners, ref triangles);
+                add_winding_run(-list[idx] - 1, additions + 1, runs, nodes, ref boxes, ref fars);
             } else {
-                add_winding_run(list[idx] - 1, additions + 2, runs, nodes, fars, corners, ref triangles);
-                add_winding_run(list[idx + 1] - 1, additions + 2, runs, nodes, fars, corners, ref triangles);
+                add_winding_run(list[idx] - 1, additions + 2, runs, nodes, ref boxes, ref fars);
+                add_winding_run(list[idx + 1] - 1, additions + 2, runs, nodes, ref boxes, ref fars);
             }
-            n.Skip = nodes.Count;
+            n.Skip = boxes;
             nodes[me] = n;
         }
 #endif

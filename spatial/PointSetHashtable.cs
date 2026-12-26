@@ -151,7 +151,10 @@ namespace gs
 
 		public class PointList : List<int>, IGridElement3 {
 			public IGridElement3 CreateNewGridElement(bool bCopy) {
-				return new PointList();
+				var list = new PointList();
+				if (bCopy)
+					list.AddRange(this);
+				return list;
 			}
 		}
 

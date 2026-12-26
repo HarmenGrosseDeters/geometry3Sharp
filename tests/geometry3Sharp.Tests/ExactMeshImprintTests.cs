@@ -7,7 +7,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> ExactMeshImprint (docs/design/EXACT_IMPRINT.md): the guarantees G1 to G5 on procedural pairs. </summary>
+    /// <summary> ExactMeshImprint (docs/internal/design/EXACT_IMPRINT.md): the guarantees G1 to G5 on procedural pairs. </summary>
     public class ExactMeshImprintTests
     {
         internal static DMesh3 Box(Vector3d c, Vector3d h, Matrix3d rot)
@@ -370,6 +370,12 @@ namespace geometry3Sharp.Tests
             var cutter = Box(new Vector3d(1, 0.2, 0), new Vector3d(0.3, 0.5, 1), Matrix3d.Identity);
             var imprint = Run(target, cutter);
             Assert.True(imprint.HasCracks);
+            // the given degenerate triangle left a crack: the pieces touch it, so it stays refused (#3930 T2 F09)
+            Assert.Equal(1, imprint.Counts["rounding_given_degenerate"]);
+            Assert.False(imprint.RoundingClean);
+            var strict = new ExactMeshImprint { Target = target, Cutter = cutter, StrictRounding = true };
+            Assert.False(strict.Compute());
+            Assert.Equal(ExactMeshImprint.ImprintStatus.RoundingNotClean, strict.Status);
             Assert.True(imprint.Counts["unsplit_degenerate_points"] > 0);
             Assert.True(imprint.Result.IsTriangle(d), "the degenerate triangle is kept");
             Assert.Equal(target.GetTriangle(d), imprint.Result.GetTriangle(d));
@@ -677,6 +683,145 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ok.Rounding.InitialFalseContacts, ok.Counts["rounding_false_contacts"]);
             Assert.True(ok.Counts["intersecting_pairs"] > 0 && ok.Counts["points"] > 0 && ok.Counts["new_vertices"] > 0);
             Assert.Equal(ok.Rounding.LockedContractions, ok.Counts["curve_edges_contracted"]);
+        }
+
+        // a box [0,2]^3 and, far from it, three points on a line as a triangle of their own
+        static DMesh3 BoxWithAFarNeedle(out int needle)
+        {
+            DMesh3 m = Box(Vector3d.One, Vector3d.One, Matrix3d.Identity);
+            int a = m.AppendVertex(new Vector3d(10, 0, 0)), b = m.AppendVertex(new Vector3d(11, 0, 0)), c = m.AppendVertex(new Vector3d(12, 0, 0));
+            needle = m.AppendTriangle(a, b, c);
+            return m;
+        }
+
+        // #3930 T2 F09: a degenerate triangle the cut never touched blamed the cut: RoundingClean false and StrictRounding refused
+        [Fact]
+        public void DegenerateTriangleTheTargetHad_IsNoDefectOfTheCut()
+        {
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 target = Invariance.Transformed(BoxWithAFarNeedle(out int needle), sim);
+                DMesh3 cutter = Invariance.Transformed(Box(Vector3d.One, 0.5 * Vector3d.One, Matrix3d.Identity), sim);
+                var imprint = new ExactMeshImprint { Target = target, Cutter = cutter, StrictRounding = true };
+                Assert.True(imprint.Compute(), sim + " " + imprint.Status + " " + imprint.Error);
+                Assert.True(imprint.RoundingClean, sim.ToString());
+                Assert.True(imprint.Result.IsTriangle(needle));
+                // (rounding of a turned similarity far from the origin can lift the three points off their line: then there is nothing to excuse)
+                if (sim.IsExact)
+                    Assert.False(imprint.Rounding.IsClean);      // it still counts what is there
+                if (imprint.Rounding.IsClean == false)
+                    Assert.Equal(1, imprint.Counts["rounding_given_degenerate"]);
+                // the same instance on a target without one: clean the plain way
+                imprint.Target = Invariance.Transformed(Box(Vector3d.One, Vector3d.One, Matrix3d.Identity), sim);
+                Assert.True(imprint.Compute(), sim + " " + imprint.Error);
+                Assert.True(imprint.RoundingClean && imprint.Rounding.IsClean);
+                Assert.False(imprint.Counts.ContainsKey("rounding_given_degenerate"));
+            }
+        }
+
+        [Fact]
+        public void DegenerateLeftAsGiven_CountsOnlyTheTrianglesOfThatMesh()
+        {
+            static int Needle(DMesh3 m, double x) => m.AppendTriangle(m.AppendVertex(new Vector3d(x, 0, 0)), m.AppendVertex(new Vector3d(x + 1, 0, 0)), m.AppendVertex(new Vector3d(x + 2, 0, 0)));
+            static MeshRoundingRepair Fixed(DMesh3 m)
+            {
+                var repair = new MeshRoundingRepair(new DMesh3(m)) { FixedVertexF = v => true, FixedHard = true };
+                Assert.False(repair.Apply());
+                return repair;
+            }
+
+            // two needles at different places
+            DMesh3 both = BoxWithAFarNeedle(out int needle);
+            int second = Needle(both, 20);
+            MeshRoundingRepair two = Fixed(both);
+            Assert.Equal(2, two.RemainingDegenerate);
+            Assert.True(two.CleanExceptAsGiven(both, out int found));
+            Assert.Equal(2, found);
+            DMesh3 one = new DMesh3(both);
+            one.RemoveTriangle(second);
+            Assert.False(two.CleanExceptAsGiven(one, out found));
+            Assert.Equal(1, found);
+            one.RemoveTriangle(needle);
+            Assert.Equal(0, two.DegenerateLeftAsGiven(one));
+            Assert.False(two.CleanExceptAsGiven(one, out _));
+
+            // two needles at the same place count twice, and only as often as the given mesh has them
+            DMesh3 stacked = BoxWithAFarNeedle(out _);
+            Needle(stacked, 10);
+            Assert.Equal(2, Fixed(stacked).DegenerateLeftAsGiven(stacked));
+            Assert.Equal(1, Fixed(BoxWithAFarNeedle(out _)).DegenerateLeftAsGiven(stacked));
+
+            // another defect next to the needle: not excused
+            DMesh3 crossing = BoxWithAFarNeedle(out _);
+            crossing.AppendTriangle(crossing.AppendVertex(new Vector3d(30, 0, 0)), crossing.AppendVertex(new Vector3d(32, 0, 0)), crossing.AppendVertex(new Vector3d(31, 2, 0)));
+            crossing.AppendTriangle(crossing.AppendVertex(new Vector3d(31, 1, -1)), crossing.AppendVertex(new Vector3d(31, 1, 1)), crossing.AppendVertex(new Vector3d(31, -1, 0)));
+            MeshRoundingRepair crossed = Fixed(crossing);
+            Assert.True(crossed.RemainingIntersections > 0);
+            Assert.False(crossed.CleanExceptAsGiven(crossing, out found));
+            Assert.Equal(1, found);
+        }
+
+        // two corners of the degenerate triangle at one place: no intersecting pair is counted for the crack, which must not be excused (review of PR 4079)
+        [Fact]
+        public void CrackAtADegenerateTriangleWithTwoCornersAtOnePlace_StaysRefused()
+        {
+            DMesh3 target = Box(Vector3d.Zero, Vector3d.One, Matrix3d.Identity);
+            // a triangle (a, b, c) with an upright edge a-b
+            bool Upright(int u, int v) { Vector3d d = target.GetVertex(u) - target.GetVertex(v); return d.x == 0 && d.y == 0 && d.z != 0; }
+            int tid = -1; Index3i f = default;
+            foreach (int t in target.TriangleIndices()) {
+                Index3i i = target.GetTriangle(t);
+                for (int k = 0; k < 3 && tid < 0; ++k)
+                    if (Upright(i[k], i[(k + 1) % 3])) { tid = t; f = new Index3i(i[k], i[(k + 1) % 3], i[(k + 2) % 3]); }
+            }
+            Vector3d at = target.GetVertex(f.a), other = target.GetVertex(f.b);
+            target.RemoveTriangle(tid, false);
+            int n = target.AppendVertex(at);
+            Assert.True(target.AppendTriangle(f.a, n, f.c) >= 0 && target.AppendTriangle(n, f.b, f.c) >= 0 && target.AppendTriangle(f.a, f.b, n) >= 0);
+            Assert.True(target.IsClosed());
+
+            foreach (double height in new[] { 0.0, 0.2, -0.3, 0.4 }) {
+                DMesh3 cutter = Box(new Vector3d(at.x, at.y, height), 0.5 * Vector3d.One, Matrix3d.Identity);
+                var imprint = Run(target, cutter);
+                Assert.True(imprint.HasCracks, height.ToString());
+                Assert.False(imprint.RoundingClean, height.ToString());
+                var strict = new ExactMeshImprint { Target = target, Cutter = cutter, StrictRounding = true };
+                Assert.False(strict.Compute(), height.ToString());
+                Assert.Equal(ExactMeshImprint.ImprintStatus.RoundingNotClean, strict.Status);
+                Assert.Contains("crack", strict.Error);
+            }
+        }
+
+        // #3930 T2 F10: without a cutter the outputs that were asked for were left out
+        [Fact]
+        public void NoCutter_GivesTheExactVerticesAndTheCountThatWereAskedFor()
+        {
+            DMesh3 target = Box(Vector3d.One, Vector3d.One, Matrix3d.Identity);
+            target.SetVertex(0, new Vector3d(-0.1, 1e-300, -3.5e200));
+            int spare = target.AppendVertex(new Vector3d(5, 5, 5));
+            int last = target.AppendVertex(new Vector3d(6, 6, 6));
+            target.RemoveVertex(spare);
+            var imprint = new ExactMeshImprint { Target = target, Cutters = new List<DMesh3>(), ComputeExactVertices = true, CheckTargetSelfIntersections = true };
+            Assert.True(imprint.Compute(), imprint.Error);
+            Assert.True(imprint.Counts.ContainsKey("target_self_intersections"));
+            Assert.Equal(target.MaxVertexID, imprint.ResultExactVertices.Length);
+            Assert.True(imprint.ResultExactVertices[spare].W.IsZero);
+            foreach (int vid in imprint.Result.VertexIndices()) {
+                Assert.True(imprint.ResultExactVertices[vid].W.Sign > 0);
+                Assert.Equal(target.GetVertex(vid), imprint.ResultExactVertices[vid].ToVector3d());
+            }
+            Assert.False(imprint.RoundingClean);      // nothing was rounded
+            // the same values as on the path that runs the arrangement (a cutter inside the box cuts nothing)
+            DMesh3 turned = Box(new Vector3d(0.1, -0.2, 0.3), Vector3d.One, Rot());
+            var none = new ExactMeshImprint { Target = turned, Cutters = new List<DMesh3>(), ComputeExactVertices = true };
+            var inside = new ExactMeshImprint { Target = turned, Cutter = Box(new Vector3d(0.1, -0.2, 0.3), 0.3 * Vector3d.One, Matrix3d.Identity), ComputeExactVertices = true };
+            Assert.True(none.Compute() && inside.Compute());
+            foreach (int vid in turned.VertexIndices())
+                Assert.Equal(inside.ResultExactVertices[vid], none.ResultExactVertices[vid]);
+            // without the options the outputs stay empty
+            imprint.ComputeExactVertices = false; imprint.CheckTargetSelfIntersections = false;
+            Assert.True(imprint.Compute());
+            Assert.Null(imprint.ResultExactVertices);
+            Assert.False(imprint.Counts.ContainsKey("target_self_intersections"));
         }
     }
 }namespace geometry3Sharp.Tests

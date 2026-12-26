@@ -39,6 +39,8 @@ namespace g3
 
         public AxisAlignedBox3d Bounds()
 		{
+            if (Grid.ni <= 0 || Grid.nj <= 0 || Grid.nk <= 0)
+                return AxisAlignedBox3d.Empty;
 			return new AxisAlignedBox3d(
 				GridOrigin.x, GridOrigin.y, GridOrigin.z,
 				GridOrigin.x + CellSize * Grid.ni, 
@@ -60,10 +62,14 @@ namespace g3
             int z0 = MathUtil.FloorToIntSaturating(gridPt.z), z1 = z0 + 1;
 
             // clamp to grid (compared without x0 + 1: a saturated int.MaxValue, from a huge coordinate, must not wrap around, #804)
-            if (x0 < 0 || x0 >= Grid.ni - 1 ||
-                y0 < 0 || y0 >= Grid.nj - 1 ||
-                z0 < 0 || z0 >= Grid.nk - 1)
+            // (the max faces are inside; there the last cell is used, an axis with one sample has one plane)
+            if (!DenseGridTrilinearImplicit.OnAxis(ref gridPt.x, pt.x, GridOrigin.x, CellSize, Grid.ni) ||
+                !DenseGridTrilinearImplicit.OnAxis(ref gridPt.y, pt.y, GridOrigin.y, CellSize, Grid.nj) ||
+                !DenseGridTrilinearImplicit.OnAxis(ref gridPt.z, pt.z, GridOrigin.z, CellSize, Grid.nk))
                 return Outside;
+            x0 = Math.Max(Math.Min(x0, Grid.ni - 2), 0);
+            y0 = Math.Max(Math.Min(y0, Grid.nj - 2), 0); y1 = Math.Min(y0 + 1, Grid.nj - 1);
+            z0 = Math.Max(Math.Min(z0, Grid.nk - 2), 0); z1 = Math.Min(z0 + 1, Grid.nk - 1);
 
             // convert double coords to [0,1] range
             double fAx = gridPt.x - (double)x0;
@@ -114,7 +120,9 @@ namespace g3
         void get_value_pair(int i, int j, int k, out double a, out double b)
         {
             float fa, fb;
-            Grid.get_x_pair(i, j, k, out fa, out fb);
+            int i1 = Math.Min(i + 1, Grid.ni - 1);      // one sample on the x axis: the pair is that sample twice
+            fa = Grid[i, j, k];
+            fb = Grid[i1, j, k];
 
             if (fa == Invalid) {
                 Vector3d p = grid_position(i, j, k);
@@ -124,9 +132,9 @@ namespace g3
                 a = fa;
 
             if (fb == Invalid) {
-                Vector3d p = grid_position(i+1, j, k);
+                Vector3d p = grid_position(i1, j, k);
                 b = AnalyticF.Value(ref p);
-                Grid[i+1, j, k] = (float)b;
+                Grid[i1, j, k] = (float)b;
             } else
                 b = fb;
         }
@@ -144,16 +152,16 @@ namespace g3
                 ((pt.y - GridOrigin.y) / CellSize),
                 ((pt.z - GridOrigin.z) / CellSize));
 
-            // clamp to grid
-            if (gridPt.x < 0 || gridPt.x >= Grid.ni - 1 ||
-                gridPt.y < 0 || gridPt.y >= Grid.nj - 1 ||
-                gridPt.z < 0 || gridPt.z >= Grid.nk - 1)
+            // zero outside the sampled region; on a max face the derivative of the last cell (as in Value)
+            if (!DenseGridTrilinearImplicit.OnAxis(ref gridPt.x, pt.x, GridOrigin.x, CellSize, Grid.ni) ||
+                !DenseGridTrilinearImplicit.OnAxis(ref gridPt.y, pt.y, GridOrigin.y, CellSize, Grid.nj) ||
+                !DenseGridTrilinearImplicit.OnAxis(ref gridPt.z, pt.z, GridOrigin.z, CellSize, Grid.nk))
                 return Vector3d.Zero;
 
             // compute integer coordinates
-            int x0 = MathUtil.ToIntSaturating(gridPt.x);
-            int y0 = MathUtil.ToIntSaturating(gridPt.y), y1 = y0 + 1;
-            int z0 = MathUtil.ToIntSaturating(gridPt.z), z1 = z0 + 1;
+            int x0 = Math.Max(Math.Min(MathUtil.ToIntSaturating(gridPt.x), Grid.ni - 2), 0);
+            int y0 = Math.Max(Math.Min(MathUtil.ToIntSaturating(gridPt.y), Grid.nj - 2), 0), y1 = Math.Min(y0 + 1, Grid.nj - 1);
+            int z0 = Math.Max(Math.Min(MathUtil.ToIntSaturating(gridPt.z), Grid.nk - 2), 0), z1 = Math.Min(z0 + 1, Grid.nk - 1);
 
             // convert double coords to [0,1] range
             double fAx = gridPt.x - (double)x0;

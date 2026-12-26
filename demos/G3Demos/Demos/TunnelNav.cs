@@ -17,7 +17,7 @@ namespace G3Demos.Demos
     }
 
     /// <summary>
-    /// The walkable floor of a dug world (docs/design/TUNNEL_DIGGER_GAME.md section 4d, roadmap item 4), taken from the cut surface: the drawn surface of all chunks
+    /// The walkable floor of a dug world (docs/internal/design/TUNNEL_DIGGER_GAME.md section 4d, roadmap item 4), taken from the cut surface: the drawn surface of all chunks
     /// (<see cref="Stability.Surface"/>: seam faces and slivers left out) minus the world's outer faces, keeping the faces that look up with a slope of at most
     /// the limit (default 30 degrees: the z component of the unit normal at least cos 30) and a clearance above them (the next face above at least <c>Clearance</c> away).
     /// Triangles that share a (welded) vertex are neighbours; a path is A* over the triangle centroids, deterministic (ties by triangle index). Only + - * / and square roots.

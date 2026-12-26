@@ -308,9 +308,10 @@ public class RepairDesktopTests
 
         RepairOutcome outcome = RepairSession.Run(mesh, new RepairOptions { Mode = mode }, sourceName: "stray_tri.stl");
         Assert.NotEqual(VerdictKind.Clean, outcome.Verdict);
-        Assert.NotEmpty(outcome.VerdictMarks);
-        if (outcome.ResultPath is MeshRobustRepair.ResultPaths.AlphaWrap or MeshRobustRepair.ResultPaths.Solidify)
-            Assert.Contains(outcome.VerdictMarks, m => m.Contains("rebuilt", StringComparison.OrdinalIgnoreCase));
+        // The box comes back unchanged; the triangle that is not in the result is named.
+        Assert.Equal(12, outcome.ResultMesh!.TriangleCount);
+        Assert.Equal(1, outcome.LooseTrianglesLeftOut);
+        Assert.Contains(outcome.VerdictMarks, m => m == "Loose triangles of the file left out of the result: 1");
     }
 
     [Fact]
@@ -327,6 +328,159 @@ public class RepairDesktopTests
         RepairOutcome outcome = RepairSession.Run(mesh, new RepairOptions(), sourceName: "box_sheet.stl");
         Assert.NotEqual(VerdictKind.Clean, outcome.Verdict);
         Assert.NotEmpty(outcome.VerdictMarks);
+    }
+
+    [Fact]
+    public void LooseSheetBesideCrossingBoxes_IsNamed_NotClean()
+    {
+        // The exact step unites the boxes and leaves the sheet out without a loss flag.
+        DMesh3 mesh = MakeCube(5.0, Vector3d.Zero);
+        MeshEditor.Append(mesh, MakeCube(5.0, new Vector3d(4.0, 3.0, 2.0)));
+        int a = mesh.AppendVertex(new Vector3d(20.0, -5.0, -5.0));
+        int b = mesh.AppendVertex(new Vector3d(20.0, 5.0, -5.0));
+        int c = mesh.AppendVertex(new Vector3d(20.0, 5.0, 5.0));
+        int d = mesh.AppendVertex(new Vector3d(20.0, -5.0, 5.0));
+        mesh.AppendTriangle(a, b, c);
+        mesh.AppendTriangle(a, c, d);
+
+        RepairOutcome outcome = RepairSession.Run(mesh, new RepairOptions(), sourceName: "boxes_sheet.stl");
+        Assert.Equal(VerdictKind.Marked, outcome.Verdict);
+        Assert.Equal(1, outcome.ThinPiecesLeftOut);
+        Assert.Contains(outcome.VerdictMarks, m => m == "Pieces without thickness (loose sheets) left out of the result: 1");
+    }
+
+    static DMesh3 TwoCrossingBoxes()
+    {
+        DMesh3 mesh = MakeCube(5.0, Vector3d.Zero);
+        MeshEditor.Append(mesh, MakeCube(5.0, new Vector3d(4.0, 3.0, 2.0)));
+        return mesh;
+    }
+
+    static void AppendTriangle(DMesh3 mesh, Vector3d a, Vector3d b, Vector3d c)
+        => mesh.AppendTriangle(mesh.AppendVertex(a), mesh.AppendVertex(b), mesh.AppendVertex(c));
+
+    [Fact]
+    public void SmallLooseTriangleBesideCrossingBoxes_IsNamed_NotClean()
+    {
+        // The library counts it neither as a loose triangle nor as a thin piece.
+        DMesh3 mesh = TwoCrossingBoxes();
+        AppendTriangle(mesh, new Vector3d(20.0, 0.0, 0.0), new Vector3d(20.0, 0.6, 0.0), new Vector3d(20.0, 0.0, 0.6));
+
+        RepairOutcome outcome = RepairSession.Run(mesh, new RepairOptions(), sourceName: "boxes_triangle.stl");
+        Assert.Equal(VerdictKind.Marked, outcome.Verdict);
+        Assert.Equal(1, outcome.OpenPiecesMissing);
+        Assert.Contains("Open pieces of the file missing from the result: 1", outcome.VerdictMarks);
+    }
+
+    [Fact]
+    public void LostOpenPieces_CountsOnlyWholeOpenPieces()
+    {
+        DMesh3 mesh = TwoCrossingBoxes();
+        int solid = mesh.TriangleCount;
+        AppendTriangle(mesh, new Vector3d(20, 0, 0), new Vector3d(20, 1, 0), new Vector3d(20, 0, 1));
+        AppendTriangle(mesh, new Vector3d(20, 1, 0), new Vector3d(20, 1, 1), new Vector3d(20, 0, 1));   // same piece by position
+        AppendTriangle(mesh, new Vector3d(30, 0, 0), new Vector3d(30, 1, 0), new Vector3d(30, 0, 1));
+        int[] all = mesh.TriangleIndices().ToArray();
+        Assert.Equal(2, LeftoverPieces.CountLostOpenPieces(mesh, all));
+        Assert.Equal(1, LeftoverPieces.CountLostOpenPieces(mesh, all.Where(t => t != solid + 1).ToArray()));
+        Assert.Equal(0, LeftoverPieces.CountLostOpenPieces(mesh, all.Take(solid).ToArray()));
+        Assert.Equal(0, LeftoverPieces.CountLostOpenPieces(mesh, []));
+
+        // every triangle with its own corners: still two closed boxes
+        DMesh3 boxes = TwoCrossingBoxes(), soup = new();
+        foreach (int tid in boxes.TriangleIndices())
+        {
+            Index3i t = boxes.GetTriangle(tid);
+            AppendTriangle(soup, boxes.GetVertex(t.a), boxes.GetVertex(t.b), boxes.GetVertex(t.c));
+        }
+        Assert.Equal(0, LeftoverPieces.CountLostOpenPieces(soup, soup.TriangleIndices().ToArray()));
+    }
+
+    [Theory]
+    [InlineData(0.0, 4)]   // the two large sides; the others have no area
+    [InlineData(0.0001, 0)]
+    public void FlatPlaces_AreCounted_ThinPlatesAreNot(double halfThickness, int expected)
+    {
+        foreach (double far in new[] { 0.0, 1e6 })
+        {
+            DMesh3 mesh = MakeCube(5.0, new Vector3d(far, far, far));
+            DMesh3 plate = MakeCube(5.0, Vector3d.Zero);
+            foreach (int vid in plate.VertexIndices().ToArray())
+            {
+                Vector3d p = plate.GetVertex(vid);
+                // tilted, so that the flat one is flat only up to rounding
+                double z = Math.Sign(p.z) * halfThickness;
+                plate.SetVertex(vid, new Vector3d(far + 20.0 + p.x, far + p.y, far + 0.3 * p.x + 0.7 * p.y + z));
+            }
+            MeshEditor.Append(mesh, plate);
+            Assert.Equal(expected, LeftoverPieces.CountFlatTriangles(mesh));
+        }
+    }
+
+    [Theory]
+    [InlineData(0.02, 4)]    // flat area 0.0032 of 600
+    [InlineData(0.005, 0)]   // 0.0002, below a millionth
+    public void FlatPlaces_BelowAMillionthOfTheSurface_AreNotCounted(double halfSize, int expected)
+    {
+        DMesh3 mesh = MakeCube(5.0, Vector3d.Zero);
+        DMesh3 flat = MakeCube(halfSize, new Vector3d(20, 0, 0));
+        foreach (int vid in flat.VertexIndices().ToArray())
+        {
+            Vector3d p = flat.GetVertex(vid);
+            p.z = 0;
+            flat.SetVertex(vid, p);
+        }
+        MeshEditor.Append(mesh, flat);
+        Assert.Equal(expected, LeftoverPieces.CountFlatTriangles(mesh));
+    }
+
+    [Fact]
+    public void FlatBoxBesideCrossingBoxes_IsNeverClean()
+    {
+        // A box of height 0 stays in some results, as a body of its own or as a fin on a box.
+        var rand = new Random(5);
+        int bodies = 0, fins = 0;
+        for (int k = 0; k < 18; ++k)
+        {
+            DMesh3 flat = MakeCube(2.0 + k / 4 * 2, Vector3d.Zero);
+            var axis = new Vector3d(rand.NextDouble() - 0.5, rand.NextDouble() - 0.5, rand.NextDouble() - 0.5).Normalized;
+            var turn = new Quaterniond(axis, 360.0 * rand.NextDouble());
+            foreach (int vid in flat.VertexIndices().ToArray())
+            {
+                Vector3d p = flat.GetVertex(vid);
+                p.z = 0;
+                flat.SetVertex(vid, turn * p + new Vector3d(14.0 + k % 4 * 3, 0.0, 0.0));
+            }
+            DMesh3 mesh = TwoCrossingBoxes();
+            MeshEditor.Append(mesh, flat);
+
+            RepairOutcome outcome = RepairSession.Run(mesh, new RepairOptions(), sourceName: "boxes_flat.stl");
+            Assert.True(outcome.Verdict != VerdictKind.Clean, $"scene {k}");
+            if (outcome.Verdict == VerdictKind.Marked && outcome.FlatTrianglesInResult > 0)
+            {
+                Assert.Contains($"Places without thickness in the result (cannot be printed): {outcome.FlatTrianglesInResult} triangles", outcome.VerdictMarks);
+                if (MeshConnectedComponents.Separate(outcome.ResultMesh!).Length > 1)
+                    bodies++;
+                else
+                    fins++;
+            }
+        }
+        Assert.True(bodies > 0 && fins > 0, $"bodies {bodies}, fins {fins}");
+    }
+
+    [Fact]
+    public void AreaNotInResult_IsNotCalledALoss()
+    {
+        DMesh3 mesh = MakeCube(5.0, Vector3d.Zero);
+        MeshEditor.Append(mesh, MakeCube(5.0, new Vector3d(4.0, 3.0, 2.0)));
+        RepairOutcome outcome = RepairSession.Run(mesh, new RepairOptions(), sourceName: "boxes.stl");
+        Assert.Equal(VerdictKind.Clean, outcome.Verdict);
+        Assert.True(outcome.Volume.LostAreaShare > 0);
+        string line = outcome.Volume.AreaNotInResultLine();
+        Assert.StartsWith("File area not in result: ", line);
+        Assert.Contains("inner walls included, no loss by itself", line);
+        Assert.Equal("File area not in result: 0.00 %", (outcome.Volume with { LostAreaShare = 0 }).AreaNotInResultLine());
+        Assert.Equal("File area not in result: not measured", (outcome.Volume with { LostAreaShare = double.NaN }).AreaNotInResultLine());
     }
 
     [Fact]
@@ -414,24 +568,25 @@ public class RepairDesktopTests
         return file;
     }
 
-    // Solidify + exact inspection of the 10x10 curved open sheet takes ~4-7 s alone (< 10 s).
+    // Wrap + exact inspection of the 10x10 curved open sheet takes ~4-7 s alone (< 10 s).
     [Trait("Category", "Slow")]
     [Theory]
     [InlineData(RepairMode.MeshRobustRepair)]
     [InlineData(RepairMode.PrintPrep)]
-    public void EndToEnd_WavyOpenSheet_SurfacesResultLossesOpenSurface(RepairMode mode)
+    public void EndToEnd_WavyOpenSheet_SurfacesResultLossesThickenedSurface(RepairMode mode)
     {
         DMesh3 sheet = MakeWavySheet10x10();
         Assert.Equal(200, sheet.TriangleCount);
 
         RepairOutcome outcome = RepairSession.Run(sheet, new RepairOptions { Mode = mode }, sourceName: "wavy_sheet.stl");
         Assert.True(outcome.ApplyReturnedTrue, outcome.VerdictHeadline);
-        Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, outcome.ResultPath);
+        // (the grid would fill the open space under the sheet, so the library wraps the sheet as given)
+        Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, outcome.ResultPath);
         Assert.Equal(VerdictKind.Marked, outcome.Verdict);
-        Assert.True((outcome.ResultLosses & MeshRobustRepair.Losses.OpenSurface) != 0,
-            $"Expected ResultLosses to include OpenSurface, got {outcome.ResultLosses}");
+        Assert.True((outcome.ResultLosses & MeshRobustRepair.Losses.ThickenedSurface) != 0,
+            $"Expected ResultLosses to include ThickenedSurface, got {outcome.ResultLosses}");
         Assert.Contains(outcome.VerdictMarks,
-            m => m.Contains("ResultLosses:", StringComparison.Ordinal) && m.Contains("OpenSurface", StringComparison.Ordinal));
+            m => m.Contains("ResultLosses:", StringComparison.Ordinal) && m.Contains("ThickenedSurface", StringComparison.Ordinal));
     }
 
     [Theory]

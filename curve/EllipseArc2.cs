@@ -41,8 +41,8 @@ namespace g3 {
 			IsReversed = false;
 			AngleStartDeg = startDeg;
 			AngleEndDeg = endDeg;
-			if ( AngleEndDeg < AngleStartDeg )
-				AngleEndDeg += 360;
+			if ( AngleEndDeg < AngleStartDeg )		// more than one turn below for eg (400, 10)
+				AngleEndDeg += 360 * Math.Ceiling((AngleStartDeg - AngleEndDeg) / 360);
 		}
 
 		public EllipseArc2d(Vector2d center, Vector2d axis0, Vector2d axis1, Vector2d extent,
@@ -54,8 +54,8 @@ namespace g3 {
 			IsReversed = false;
 			AngleStartDeg = startDeg;
 			AngleEndDeg = endDeg;
-			if ( AngleEndDeg < AngleStartDeg )
-				AngleEndDeg += 360;
+			if ( AngleEndDeg < AngleStartDeg )		// more than one turn below for eg (400, 10)
+				AngleEndDeg += 360 * Math.Ceiling((AngleStartDeg - AngleEndDeg) / 360);
 		}
 
 
@@ -144,18 +144,52 @@ namespace g3 {
 
         public IParametricCurve2d Clone() {
             return new EllipseArc2d(this.Center, this.Axis0, this.Axis1, this.Extent, this.AngleStartDeg, this.AngleEndDeg)
-                { IsReversed = this.IsReversed };
+                { AngleEndDeg = this.AngleEndDeg, IsReversed = this.IsReversed };   // as set, the constructor would add turns to an end below the start
         }
 
 
         public bool IsTransformable { get { return true; } }
         public void Transform(ITransform2 xform)
         {
+            var linear = new LinearTransform2(xform);
+            if (linear.IsSimilarity) {
+                Center = xform.TransformP(Center);
+                Axis0 = xform.TransformN(Axis0);
+                Axis1 = xform.TransformN(Axis1);
+                Extent.x = linear.TransformLength(xform, Extent.x);
+                Extent.y = linear.TransformLength(xform, Extent.y);
+                return;
+            }
+
+            Vector2d axis0 = Axis0, axis1 = Axis1, extent = Extent;
+            double shift = Ellipse2d.SetAxes(Extent.x * linear.Transform(Axis0), Extent.y * linear.Transform(Axis1), ref axis0, ref axis1, ref extent)
+                * MathUtil.Rad2Deg;
+            bool flat = Extent.x == 0 || Extent.y == 0;     // before
+            if (!flat && linear.IsFlat)
+                throw new InvalidOperationException("EllipseArc2d.Transform: the transform flattens the arc to a line");
+
+            // The angles are directions of points as seen from the center, not the parameter s of a*cos(s) + b*sin(s), in which the ellipse
+            // is transformed: convert to s, turn, and convert back
+            double sweep = AngleEndDeg - AngleStartDeg;
+            double start = flat ? AngleStartDeg : scale_angle(scale_angle(AngleStartDeg, Extent.x, Extent.y) - shift, extent.y, extent.x);
+            double end = flat ? AngleEndDeg : scale_angle(scale_angle(AngleEndDeg, Extent.x, Extent.y) - shift, extent.y, extent.x);
+            if (sweep % 360 == 0)
+                end = start + sweep;        // full turns stay exact
+
             Center = xform.TransformP(Center);
-            Axis0 = xform.TransformN(Axis0);
-            Axis1 = xform.TransformN(Axis1);
-            Extent.x = xform.TransformScalar(Extent.x);
-            Extent.y = xform.TransformScalar(Extent.y);
+            Axis0 = axis0;
+            Axis1 = axis1;
+            Extent = extent;
+            AngleStartDeg = start;
+            AngleEndDeg = end;
+        }
+
+        // direction of the point (kx*cos(angle), ky*sin(angle)), with kx,ky > 0, in the same turn and quadrant as the angle
+        static double scale_angle(double angleDeg, double ky, double kx)
+        {
+            double angle = angleDeg * MathUtil.Deg2Rad;
+            double result = Math.Atan2(ky * Math.Sin(angle), kx * Math.Cos(angle)) * MathUtil.Rad2Deg;
+            return result + 360 * Math.Round((angleDeg - result) / 360);
         }
 
     }

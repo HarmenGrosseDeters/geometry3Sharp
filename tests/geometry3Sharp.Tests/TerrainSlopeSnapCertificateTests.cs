@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The certificate of the catch points' move (docs/design/TERRAIN.md 5.5): its bound D holds what it bounds, sampled.
+    /// The certificate of the catch points' move (docs/internal/design/TERRAIN.md 5.5): its bound D holds what it bounds, sampled.
     /// On every composite triangle it bounded, |z - c| is at most D, where c = max(S_fill, min(T, S_cut)) is the clamp
     /// of the realized surfaces (the slope triangles of a run on their own plane). Samples within twice the move of a
     /// boundary edge of a slope surface are left out (the steps, 5.5).

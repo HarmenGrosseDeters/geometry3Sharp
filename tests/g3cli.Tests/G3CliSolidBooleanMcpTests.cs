@@ -429,6 +429,32 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void SolidBoolean_SolidWithBothSides_IsReadByOne_OrRefused()
+        {
+            DMesh3 both = MakeBox(new Vector3d(10, 0, 0), new Vector3d(12, 2, 2));
+            new MeshEditor(both).AppendMesh(MakeBox(new Vector3d(10, 0, 0), new Vector3d(12, 2, 2), invert: true));
+            string bothPath = WriteObj("both_sides.obj", both), a = WriteObj("both_a.obj", MakeBox(Vector3d.Zero, new Vector3d(2, 2, 2)));
+            string outPath = m.Path_("both_out.obj");
+
+            var (exit, r) = Run("solid_boolean", a, bothPath, outPath, "--op", "union", "--compact");
+            AssertOk(exit, r);
+            AssertValidClosedSolid(outPath, 16);
+            Assert.False(B(r["report"]["repair_volume_not_confirmed"]));
+            JsonNode d = Assert.Single(r["report"]["doubled_inputs"].AsArray());
+            Assert.Equal((1, 1, 12), (I(d["index"]), I(d["parts"]), I(d["triangles"])));
+            Assert.True(B(d["read_one_side"]));
+
+            var (exit2, r2) = Run("solid_boolean", a, bothPath, m.Path_("both_given.obj"), "--op", "union", "--doubled-parts", "report", "--compact");
+            AssertOk(exit2, r2);
+            AssertValidClosedSolid(m.Path_("both_given.obj"), 8);
+
+            var (exit3, r3) = Run("solid_boolean", a, bothPath, m.Path_("both_no.obj"), "--op", "union", "--doubled-parts", "refuse", "--compact");
+            Assert.Equal(ResultCodes.ExitCode(ResultCodes.OperationFailed), exit3);
+            Assert.Equal("doubled_input", S(r3["pipeline_status"]));
+            Assert.Equal("read_one_side", S(Assert.Single(r3["remediations"].AsArray())["parameter_delta"]["doubled_parts"]));
+        }
+
+        [Fact]
         public void SheetExtend_DeepRimRefusal_Includes1704FrameLimitDisclosure()
         {
             string workpiece = WriteObj("se_deep_wp.obj", MakeBox(Vector3d.Zero, new Vector3d(10, 10, 10)));

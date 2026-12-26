@@ -43,6 +43,7 @@ namespace LigniteDesktop
         {
             Environment.CurrentDirectory = AppContext.BaseDirectory;
             InitializeComponent();
+            FitToScreen();
             Viewport.OnTerrainClicked += Viewport_OnTerrainClicked;
             Viewport.OnTerrainLeftDown += HandleTerrainLeftDown;
             Viewport.OnTerrainDrag += HandleTerrainDrag;
@@ -68,6 +69,17 @@ namespace LigniteDesktop
             bool mcpOk = _mcp.TryStart();
             if (McpStatusText != null)
                 McpStatusText.Text = mcpOk ? "MCP Server: http://127.0.0.1:5199/mcp" : "MCP Server: Port 5199 busy";
+        }
+
+        /// <summary>
+        /// The XAML size (1600 x 980 device independent units) is larger than many screens at 125 % scaling and above, which put the title bar out of reach.
+        /// The restore size is cut to the primary work area and the window starts maximized on whatever screen it opens on.
+        /// </summary>
+        void FitToScreen()
+        {
+            Rect work = SystemParameters.WorkArea;
+            (Width, Height) = WindowFit.Size(Width, Height, work.Width, work.Height);
+            WindowState = WindowState.Maximized;
         }
 
         async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -246,6 +258,7 @@ namespace LigniteDesktop
                 _store = store;
                 _store.DigMode = _digMode;
                 _store.CaptureOriginal();   // the surface of the cut/fill difference view
+                _store.DeltaFromOriginal = Viewport.ViewMode == 3;
                 SurveyOnStoreInstalled();
                 _terrainEdits.Clear();
                 Viewport.SetTileStore(_store);
@@ -1028,6 +1041,7 @@ namespace LigniteDesktop
                     var livePose = _egoEngine.StepFrame(realDt, _egoFunSpeedScale, manualInput, hSnap);
                     Viewport.SetLiveEgoPose(livePose, hSnap);
                     Viewport.SetPendingEgoSweeps(_egoEngine.GetPendingOverlaySweeps());
+                    ShowEgoReason(livePose);
                 }
             }
             Volatile.Write(ref _heroPose, new HeroExcavatorPose((float)Viewport.ExcX, (float)Viewport.ExcY, Viewport.ExcYaw));
@@ -1799,7 +1813,23 @@ namespace LigniteDesktop
 
         void ViewMode_Changed(object sender, SelectionChangedEventArgs e)
         {
-            if (_init && ViewModeCombo != null) Viewport.ViewMode = Math.Clamp(ViewModeCombo.SelectedIndex, 0, 4);
+            if (_init && ViewModeCombo != null) SetViewMode(Math.Clamp(ViewModeCombo.SelectedIndex, 0, 4));
+        }
+
+        void SetViewMode(int mode)
+        {
+            Viewport.ViewMode = mode;
+            // the difference view (3) measures from the loaded terrain, the others from the ground as it was when operation began
+            bool fromOriginal = mode == 3;
+            if (_store == null || _store.DeltaFromOriginal == fromOriginal) return;
+            using (AcquireSimExclusive()) {
+                _simWorker?.DiscardPendingTileSlices();   // they were measured the other way; every tile is uploaded again below
+                _store.DeltaFromOriginal = fromOriginal;
+                var all = new List<int>();
+                for (int i = 0; i < _store.Tiles.Length; ++i)
+                    if (_store.Tiles[i] != null) all.Add(i);
+                Viewport.UpdateTileSlices(all);
+            }
         }
 
         // ------------------------------------------------------------------ MCP AI bridge
@@ -2034,7 +2064,7 @@ namespace LigniteDesktop
             if (name == "set_view_mode") {
                 if (args["mode"] != null) {
                     int mode = Math.Clamp(args["mode"].GetValue<int>(), 0, 4);
-                    Viewport.ViewMode = mode;
+                    SetViewMode(mode);
                     if (ViewModeCombo != null) ViewModeCombo.SelectedIndex = mode;
                 }
                 if (args["texturesEnabled"] != null) {
@@ -2206,7 +2236,7 @@ namespace LigniteDesktop
 
                 case "set_view_mode": {
                     int mode = Math.Clamp(args["mode"]?.GetValue<int>() ?? 0, 0, 4);
-                    Viewport.ViewMode = mode;
+                    SetViewMode(mode);
                     if (ViewModeCombo != null) ViewModeCombo.SelectedIndex = mode;
                     return new McpToolResult { Text = $"ViewMode set to {mode}" };
                 }
@@ -2532,6 +2562,7 @@ namespace LigniteDesktop
             Viewport.EgoControlActive = false;
             Viewport.SetLiveEgoPose(null, null);
             Viewport.SetPendingEgoSweeps(null);
+            ClearEgoReason();
             Viewport.ResetEgoPoseSmoothing();
             Viewport.ControlledExcavatorIndex = -1;
             Viewport.CameraMode = ViewportCameraMode.Orbit;
@@ -2609,14 +2640,6 @@ namespace LigniteDesktop
                     ? $"Tasten: [{keysTxt}] · Geschw.: {hud.SpeedMs:F2} m/s · Neigung: {hud.GroundSlopeDeg:F1}° (Quer {hud.CrossSlopeDeg:F1}° / Limit {hud.GradeLimitDeg:F1}°) · Ausleger: {hud.BoomPitchDeg:F1}° · Rad: {wheelTxt} · Band: {hud.BeltFillPct:F0}% · Abbau: {hud.ManualBankM3:N0} m³ · Zeit: {hud.FunSpeedTimeScale:F0}x{aheadTxt}"
                     : $"Keys: [{keysTxt}] · Speed: {hud.SpeedMs:F2} m/s · Slope: {hud.GroundSlopeDeg:F1}° (cross {hud.CrossSlopeDeg:F1}° / lim {hud.GradeLimitDeg:F1}°) · Pitch: {hud.BoomPitchDeg:F1}° · Wheel: {wheelTxt} · Belt: {hud.BeltFillPct:F0}% · Dug: {hud.ManualBankM3:N0} m³ · Time: {hud.FunSpeedTimeScale:F0}x{aheadTxt}";
                 if (EgoHudMetricsText.Text != mTxt) EgoHudMetricsText.Text = mTxt;
-            }
-            if (EgoHudRefusalText != null) {
-                bool isCuttingProgress = !string.IsNullOrEmpty(hud.RefusalReason) && hud.RefusalReason.StartsWith("Cutting ", StringComparison.Ordinal);
-                string rTxt = string.IsNullOrEmpty(hud.RefusalReason) ? "" : (isCuttingProgress ? hud.RefusalReason : $"⚠ {hud.RefusalReason}");
-                if (EgoHudRefusalText.Text != rTxt) EgoHudRefusalText.Text = rTxt;
-                EgoHudRefusalText.Foreground = isCuttingProgress
-                    ? System.Windows.Media.Brushes.DeepSkyBlue
-                    : System.Windows.Media.Brushes.Salmon;
             }
         }
 

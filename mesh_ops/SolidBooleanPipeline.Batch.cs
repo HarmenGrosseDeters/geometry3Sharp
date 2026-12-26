@@ -11,12 +11,13 @@ namespace gs
     {
         internal ExactMeshBoolean runBoolean(List<DMesh3> meshes, List<int> active, bool batchLeaf = false)
         {
-            var op = new ExactMeshBoolean(meshes, Operation);
+            var op = new ExactMeshBoolean(meshes, Operation) { ReadOneSide = false, InputNumbers = active };
             op.CertifiedInputs = SelfIntersectionCertificate.ValidOf(meshes);      // (the result of a step of this pipeline that was clean, handed on as it was)
             op.Orientation = Orientation;
             op.CountInsideOutCells = true;      // (the InsideOutInput refusal and Report.InsideOutCells)
             op.PreserveTriangleGroups = PreserveTriangleGroups;
             op.TrackFaceProvenance = TrackFaceProvenance;
+            op.TrackSources = TrackSources && !batchLeaf;
             int[] activeOffsets = null;
             if (GroupOffsets != null) {
                 activeOffsets = new int[active.Count];
@@ -467,7 +468,7 @@ namespace gs
         ExactMeshBoolean runBooleanBatchMerge(DMesh3 left, DMesh3 right, int rightOrigActive)
         {
             var meshes = new List<DMesh3>(2) { left, right };
-            var op = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Union);
+            var op = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Union) { ReadOneSide = false };
             op.Orientation = Orientation;
             op.CountInsideOutCells = rightOrigActive >= 0;
             op.PreserveTriangleGroups = PreserveTriangleGroups;
@@ -538,7 +539,9 @@ namespace gs
             }
             if (op.Status == ExactMeshBoolean.BooleanStatus.InconsistentOrientation || op.Status == ExactMeshBoolean.BooleanStatus.SelfIntersectingInconsistent) {
                 Report.BooleanMilliseconds = clock.ElapsedMilliseconds;
-                return fail(PipelineStatus.InconsistentOrientation, op.Error, total);
+                // (the operands of a merge are not the inputs of the same numbers)
+                return fail(PipelineStatus.InconsistentOrientation, (opActive != null ? "" : nodeLabel + " (input mesh 0 is a union of some of the inputs, input mesh 1 " +
+                    (singleRawRightIndex >= 0 ? "is input " + singleRawRightIndex : "too") + "): ") + op.Error, total);
             }
             if (op.Status == ExactMeshBoolean.BooleanStatus.InvalidInput) {
                 Report.BooleanMilliseconds = clock.ElapsedMilliseconds;

@@ -23,7 +23,7 @@ namespace g3cli
         public static readonly List<Command> All = new List<Command>() {
             Measure(), Repair(), Boolean(), Resolve(), Remesh(), Simplify(), Uv(), Convert(), Mesh2d(), Query2d(), Slope(), Dgm(), DgmTin(), CellVolumes(),
             Fidelity(), Quality(), DeviationCommand(), Thickness(), Fit(), Wrap(), Geodesic(), Query3d(), Polygon2dCommand(), PolygonSolidsCommand(), Curvature(), Offset(), Hull2d(), Tpms(), TetMesh(), Quad(),
-            SolidBoolean(), SolidBooleanDiagnose(), SheetExtend(), SheetExtendDiagnose(), PassageWrapCommand(), Sweep(), MiteredOffset(), TerrainBasinsCommand(), Hull3d(), PlaneCut(), Partition(), ToleranceBoolean(), Icp(), PointCloud(), RemeshQuality(), Deform(), Smooth(), SvgExport(), QaCommand(), ConvexDecompCommand()
+            SolidBoolean(), SolidBooleanDiagnose(), SheetExtend(), SheetExtendDiagnose(), PassageWrapCommand(), Sweep(), MiteredOffset(), TerrainBasinsCommand(), ContoursCommand(), ProfileCommand(), Hull3d(), PlaneCut(), Partition(), ToleranceBoolean(), Icp(), PointCloud(), RemeshQuality(), Deform(), Smooth(), SvgExport(), QaCommand(), ConvexDecompCommand()
         };
 
         public static Command Find(string name)
@@ -530,11 +530,12 @@ namespace g3cli
             return list;
         }
 
-        /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, NoArea, LostFarPart, LostFarOpenPart, LostSeparatePart, LostHollowSpace, WrapTooCoarse, NestingAmbiguous, HollowFilled, InsideOutPartLost, ThinShellWrap, WrapMissingVolume, SolidifyTooCoarse and WrapPartNotKept reasons, else null (a test checks that every reason constant has one) </summary>
+        /// <summary> the short machine code of MeshRobustRepair's ScaleNotFinite, ScaleDisparity, OutsideRange, NoArea, LostFarPart, LostFarOpenPart, LostSeparatePart, LostHollowSpace, WrapTooCoarse, NestingAmbiguous, HollowFilled, InsideOutPartLost, ThinShellWrap, WrapMissingVolume, SolidifyTooCoarse, WrapPartNotKept, OpenSurfaceInput and OpenSurfaceLost reasons, else null (a test checks that every reason constant has one) </summary>
         internal static JsonNode ReasonCode(string reason)
         {
             // (MeshRobustRepair appends text to a reason: the code is set where the constant's text is part of it)
             if (string.IsNullOrEmpty(reason)) return null;
+            if (reason.Contains(MeshRobustRepair.NewSurfaceNeeded)) return "new_surface_needed";     // (first: the reason of the stage before it follows in the text)
             if (reason.Contains(MeshRobustRepair.ScaleNotFinite)) return "scale_not_finite";
             if (reason.Contains(MeshRobustRepair.ScaleDisparity)) return "scale_disparity";
             if (reason.Contains(MeshRobustRepair.OutsideRange)) return "outside_range";
@@ -551,6 +552,8 @@ namespace g3cli
             if (reason.Contains(MeshRobustRepair.SolidifyTooCoarse)) return "solidify_too_coarse";
             if (reason.Contains(MeshRobustRepair.WrapPartNotKept)) return "wrap_part_not_kept";
             if (reason.Contains(MeshRobustRepair.WrapMissingVolume)) return "wrap_missing_volume";
+            if (reason.Contains(MeshRobustRepair.OpenSurfaceInput)) return "open_surface_input";
+            if (reason.Contains(MeshRobustRepair.OpenSurfaceLost)) return "open_surface_lost";
             return null;
         }
 

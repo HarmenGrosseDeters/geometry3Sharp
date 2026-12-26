@@ -144,8 +144,9 @@ namespace gs
                 done = compute(total, false);
                 // (the time of the refused sheet attempt is boolean time of this run)
                 Report.BooleanMilliseconds += attempt;
+                // (refused is no sheet where the first input is open)
                 if (Status == PipelineStatus.OpenInput)
-                    Error += " (the open tool was tried as a sheet first, which refused: " + refusal + ": " + text + ")";
+                    Error += (routed || refused <= 0 ? " (the open tool was tried as a sheet first, which refused: " : " (a sheet stated in InputRoles was refused first: ") + refusal + ": " + text + ")";
                 if (!gridTried && gridFailure())
                     done = gridRetry(total, false, Error, SheetReason);
             } else if (gridFailure()) {
@@ -575,7 +576,7 @@ namespace gs
 
         /// <summary>
         /// the number of binades of the Grid step's cell above the rounding unit of the largest absolute input coordinate
-        /// (docs/design/PIPELINE_GRID_STEP.md derives it)
+        /// (docs/internal/design/PIPELINE_GRID_STEP.md derives it)
         /// </summary>
         internal const int GridBinades = 12;
 

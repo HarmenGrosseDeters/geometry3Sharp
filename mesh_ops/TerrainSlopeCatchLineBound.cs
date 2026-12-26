@@ -6,7 +6,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// The proven horizontal bound of the catch line (docs/design/TERRAIN.md 5.5, "The proven bound"). With the true line
+    /// The proven horizontal bound of the catch line (docs/internal/design/TERRAIN.md 5.5, "The proven bound"). With the true line
     /// {S - T = 0} in the band {lo &lt;= D̃ &lt;= hi} of the realized difference D̃ = dir (S̃ - T̃) (lo = -Tolerance - ε_T,
     /// hi = ε_T), every overlay face's part of the band is a convex polygon P_f; its vertices are enclosed in boxes by
     /// interval arithmetic, and the distance to a computed catch-line segment, convex, is bounded at the boxes' corners,

@@ -95,7 +95,7 @@ if (exact) {
 }
 ```
 
-The library does part of this itself. `TerrainSlopeDesign.LocalFrame` computes in a local origin and returns local outputs ([terrain guide](terrain-and-pointclouds.md)); without it the slope kernel shifts to an exact XY origin internally. `QuadraticFit2.FitCircle2` centres and scales inputs of large magnitude, and the 3D line, ray and segment distances switch to a cancellation-free path for near-parallel inputs.
+The library does part of this itself. `TerrainSlopeDesign.LocalFrame` computes in a local origin and returns local outputs ([terrain guide](terrain-and-pointclouds.md)); without it the slope kernel shifts to an exact XY origin internally. `QuadraticFit2.FitCircle2` centres and scales its points, and the 3D line, ray and segment distances switch to a cancellation-free path for near-parallel inputs.
 
 ---
 
@@ -126,6 +126,8 @@ DMesh3 cyl = new CappedCylinderGenerator {
 ```
 
 `CappedCylinderGenerator` uses `float` for `BaseRadius`, `TopRadius`, `Height`, `StartAngleDeg`, and `EndAngleDeg`, aligns the axis along `+Y` from `y = 0` to `y = Height`, and defaults `NoSharedVertices = false` (closed welded mesh; setting `NoSharedVertices = true` duplicates seam and cap rim vertices for UVs/sharp edges, leaving open boundaries).
+
+**Experimental:** `Cylinder3Generator` (the class may change) generates double-precision cylinders, frustums, and cones along an arbitrary `Origin` / `Axis` (or `Frame3d` via `SetFrame`), with optional `Centered`, `Capped`, and `UseApothem` (exact inscribed flat-wall distance) settings.
 
 Compiled example: [MeshConstructionExample.cs](../examples/MeshConstructionExample.cs).
 

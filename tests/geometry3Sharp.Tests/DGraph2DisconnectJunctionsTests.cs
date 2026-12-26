@@ -30,7 +30,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, n);
             Assert.True(g.IsVertex(0));
             Assert.Equal(2, g.GetVtxEdgeCount(0));
-            Assert.Equal(2, g.EdgeCount);
+            Assert.Equal(3, g.EdgeCount); // the third edge is cut off at the junction, not deleted
             Assert.True(g.CheckValidity(DGraph.FailMode.ReturnOnly));
             foreach (int v in g.VertexIndices())
                 Assert.True(g.GetVertex(v).IsFinite);

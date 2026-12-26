@@ -73,12 +73,13 @@ namespace g3
         public double MinPieceFraction = 0.01;
 
         /// <summary>
-        /// How far the break faces leave the flat faces between the cells, as a fraction of the solid's diagonal (at most
-        /// about twice this). 0, the default, keeps them flat. After the cut, the break faces are split into triangles with
-        /// edges of at most a sixth of <see cref="RoughnessSize"/> and moved by a noise that depends only on the position, so
-        /// both pieces at a face still have the same triangles. Vertices on the solid's surface only move within a flat part
-        /// of it, so the surface stays where it was, and no vertex moves farther than half its distance from the surface.
-        /// Where rough faces would cross each other they stay flatter.
+        /// How far the break faces leave the flat faces between the cells, as a fraction of the solid's diagonal (mostly less
+        /// than twice this, never more than 3.5 times). 0, the default, keeps them flat. After the cut, the break faces are
+        /// split into triangles with edges of at most a sixth of <see cref="RoughnessSize"/> and moved by a noise that depends
+        /// only on the position, so both pieces at a face still have the same triangles. Vertices on the solid's surface only
+        /// move within a flat part of it with one triangle group, so the surface and the borders of its groups stay where they
+        /// were, and no vertex moves farther than half its distance from the surface. Where rough faces would cross each other
+        /// they stay flatter.
         /// </summary>
         public double Roughness = 0;
 
@@ -98,6 +99,12 @@ namespace g3
         /// <summary>The triangle group of the inner surfaces in the last Success result.</summary>
         public int InteriorGroup { get; private set; } = -1;
 
+        /// <summary>
+        /// solid parts that Solid stores with both sides of every triangle (files made for renderers have them, #3729) cancel to nothing in the winding number. true (default): the operation uses a copy
+        /// with the side that faces out of each such part, as SolidBooleanPipeline.DoubledPartsMode does. false: the mesh as given
+        /// </summary>
+        public bool ReadOneSide = true;
+
         /// <summary>Cancels Compute().</summary>
         public CancellationToken Cancellation;
 
@@ -111,6 +118,9 @@ namespace g3
         /// diagonal, so that no cut lands in another place. The moves are the same on every platform.
         /// </summary>
         public bool SeedsMoved { get; private set; }
+
+        /// <summary> the parts of Solid that are stored with both sides, or null if there are none. With UnclearSides look at the result: a solid may be missing in it; with NestedParts a hollow space may be filled </summary>
+        public SolidBooleanDoubledInput DoubledInput { get; private set; }
 
         /// <summary>What went wrong, or null.</summary>
         public string Error { get; private set; }
@@ -184,7 +194,7 @@ namespace g3
             var result = new List<Vector3d>(Math.Max(0, count));
             if (count <= 0 || solid.TriangleCount == 0)
                 return result;
-            var tree = new DMeshAABBTree3(solid, true);
+            var tree = new DMeshAABBTree3(new DoubledPartsReading(solid, true).Mesh, true);
             for (long tries = 0; tries < 1000L * count && result.Count < count; ++tries) {
                 Vector3d p = next();
                 if (tree.WindingNumber(p) > 0.5)
@@ -219,6 +229,20 @@ namespace g3
 
         /// <summary>Computes the pieces. Returns true if Status is Success.</summary>
         public bool Compute()
+        {
+            var reading = new DoubledPartsReading(Solid, ReadOneSide);
+            read = reading.Mesh;
+            DoubledInput = reading.Doubled;
+            try {
+                return computeAsRead();
+            } finally {
+                read = null;
+            }
+        }
+
+        DMesh3 read;        // (Solid, or the copy with one side of its doubled parts)
+
+        bool computeAsRead()
         {
             SeedsMoved = false;
             JoinedAsGiven = false;
@@ -260,11 +284,11 @@ namespace g3
             if (!(Roughness >= 0 && Roughness <= 1) || !(RoughnessSize >= 0.01 && RoughnessSize <= 100))
                 return fail(SolidFractureStatus.InvalidInput, "Roughness must be in [0, 1] and RoughnessSize in [0.01, 100]");
             // without the vertices that no triangle uses (triangle ids stay)
-            DMesh3 solid = Solid;
-            foreach (int vid in Solid.VertexIndices()) {
-                if (Solid.GetVtxTriangleCount(vid) == 0) {
-                    if (solid == Solid)
-                        solid = new DMesh3(Solid);
+            DMesh3 solid = read;
+            foreach (int vid in read.VertexIndices()) {
+                if (read.GetVtxTriangleCount(vid) == 0) {
+                    if (solid == read)
+                        solid = new DMesh3(read);
                     solid.RemoveVertex(vid);
                 }
             }

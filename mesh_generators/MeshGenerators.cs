@@ -50,11 +50,17 @@ namespace g3
         abstract public MeshGenerator Generate();
 
 
-        /// <summary> Append the generated vertices and triangles to m. Generate() must have been called. </summary>
+        /// <summary> Append the generated vertices, triangles and groups to m, which need not be empty. Generate() must have been called. </summary>
         public virtual void MakeMesh(SimpleMesh m)
         {
+            int nFirst = m.VertexCount;
             m.AppendVertices(vertices, (WantNormals) ? normals : null, null, (WantUVs) ? uv : null);
-            m.AppendTriangles(triangles);
+            IndexArray3i appended = new IndexArray3i(triangles.Count);
+            for (int i = 0; i < triangles.Count; ++i) {
+                Index3i t = triangles[i];
+                appended.Set(i, nFirst + t.a, nFirst + t.b, nFirst + t.c);
+            }
+            m.AppendTriangles(appended, (WantGroups && groups != null && groups.Length == triangles.Count) ? groups : null);
         }
         /// <summary> Create a new SimpleMesh from the generated arrays. Generate() must have been called. </summary>
         public virtual SimpleMesh MakeSimpleMesh()
@@ -67,7 +73,8 @@ namespace g3
         /// <summary>
         /// Append the generated mesh to m, which should be empty: vertex i of the generator becomes vertex ID i.
         /// Enables vertex normals / UVs / triangle groups on m if they were generated and wanted.
-        /// Generate() must have been called. Triangles that DMesh3 rejects (eg non-manifold) are skipped.
+        /// Generate() must have been called. Triangles that DMesh3 rejects (eg non-manifold) are skipped, except at its limit of 32,766 triangles
+        /// per vertex (the centre of a disc, cone or cylinder cap with more sides): that throws InvalidOperationException, m is then incomplete (#3819).
         /// </summary>
         public virtual void MakeMesh(DMesh3 m)
         {
@@ -95,11 +102,34 @@ namespace g3
             if (WantGroups && groups != null && groups.Length == nT) {
                 m.EnableTriangleGroups();
                 for (int i = 0; i < nT; ++i)
-                    m.AppendTriangle(triangles[i], groups[i]);
+                    append_checked(m, triangles[i], groups[i]);
             } else {
                 for (int i = 0; i < nT; ++i)
-                    m.AppendTriangle(triangles[i]);
+                    append_checked(m, triangles[i], -1);
             }
+        }
+        // a triangle left out at the vertex limit would open the solid without a word (#3819)
+        static void append_checked(DMesh3 m, Index3i t, int gid)
+        {
+            if (m.AppendTriangle(t, gid) >= 0)
+                return;
+            for (int j = 0; j < 3; ++j) {
+                if (m.IsVertex(t[j]) && m.vertex_refs_fit(t[j], 1) == false)
+                    throw vertex_limit(t[j], "DMesh3");
+            }
+        }
+        static void append_checked(NTMesh3 m, Index3i t, int gid)
+        {
+            if (m.AppendTriangle(t, gid) >= 0)
+                return;
+            for (int j = 0; j < 3; ++j) {
+                if (m.IsVertex(t[j]) && m.vertex_refs_fit(t[j], 1) == false)
+                    throw vertex_limit(t[j], "NTMesh3");
+            }
+        }
+        static InvalidOperationException vertex_limit(int vid, string mesh)
+        {
+            return new InvalidOperationException("MeshGenerator.MakeMesh: vertex " + vid + " needs more than 32,766 triangles, which a " + mesh + " cannot hold; use fewer sides, or MakeSimpleMesh()");
         }
         /// <summary> Create a new DMesh3 from the generated arrays. Generate() must have been called. </summary>
         public virtual DMesh3 MakeDMesh()
@@ -114,7 +144,7 @@ namespace g3
 
 
 
-        /// <summary> Append the generated vertices, triangles and groups to the (empty) NTMesh3 m </summary>
+        /// <summary> Append the generated vertices, triangles and groups to the (empty) NTMesh3 m. Throws InvalidOperationException at the limit of 32,766 triangles per vertex, as MakeMesh(DMesh3) (#3819) </summary>
         public virtual void MakeMesh(NTMesh3 m)
         {
             int nV = vertices.Count;
@@ -126,10 +156,10 @@ namespace g3
             if (WantGroups && groups != null && groups.Length == nT) {
                 m.EnableTriangleGroups();
                 for (int i = 0; i < nT; ++i)
-                    m.AppendTriangle(triangles[i], groups[i]);
+                    append_checked(m, triangles[i], groups[i]);
             } else {
                 for (int i = 0; i < nT; ++i)
-                    m.AppendTriangle(triangles[i]);
+                    append_checked(m, triangles[i], -1);
             }
         }
         /// <summary> Create a new NTMesh3 from the generated arrays. Generate() must have been called. </summary>
@@ -160,6 +190,26 @@ namespace g3
             }
         }
 
+
+        // normal of the side of a surface of revolution around Y, from radius r0 to radius r1 over the height h
+        internal static Vector3f side_normal(double cosa, double sina, double r0, double r1, double h)
+        {
+            if (r0 == r1) {
+                Vector3f radial = new Vector3f((float)cosa, 0, (float)sina);
+                radial.Normalize();
+                return radial;
+            }
+            Vector3d n = new Vector3d(h * cosa, r0 - r1, h * sina);
+            n.Normalize();
+            return (Vector3f)n;
+        }
+
+        // normal of the flat start or end face of a wedge around Y that goes from the start to the end angle
+        internal static Vector3f wedge_normal(float angle, bool bEnd, bool bDescending)
+        {
+            double sign = (bEnd != bDescending) ? -1 : 1;
+            return new Vector3f((float)(sign * Math.Sin(angle)), 0, (float)(-sign * Math.Cos(angle)));
+        }
 
         protected void duplicate_vertex_span(int nStart, int nCount)
         {

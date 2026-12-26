@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 
@@ -228,6 +228,57 @@ namespace g3
 
 
 
+        /// <summary>
+        /// Apply transforms to the normal of a surface: the result is perpendicular to the transformed surface also under a scale that
+        /// differs by axis, where TransformV is not (the inverse transpose, up to a positive factor). The length has no meaning.
+        /// </summary>
+        internal Vector3d TransformNormal(Vector3d n)
+        {
+            foreach (XForm op in Operations) {
+                switch (op.type) {
+                    case XFormType.Translation:
+                        break;
+
+                    case XFormType.QuaternionRotateAroundPoint:
+                    case XFormType.QuaterionRotation:
+                        n = op.Quaternion * n;
+                        break;
+
+                    case XFormType.ScaleAroundPoint:
+                    case XFormType.Scale:
+                        // (n / Scale times |x y z|: no division, so a scale of 0 along one axis gives that axis)
+                        Vector3d s = op.Scale;
+                        double x = Math.Abs(s.x), y = Math.Abs(s.y), z = Math.Abs(s.z);
+                        n = new Vector3d((s.x < 0 ? -n.x : n.x) * (y * z), (s.y < 0 ? -n.y : n.y) * (x * z), (s.z < 0 ? -n.z : n.z) * (x * y));
+                        break;
+
+                    case XFormType.ToFrame:
+                        n = op.Frame.ToFrameV(ref n);
+                        break;
+
+                    case XFormType.FromFrame:
+                        n = op.Frame.FromFrameV(ref n);
+                        break;
+
+                    default:
+                        throw new NotImplementedException("TransformSequence.TransformNormal: unhandled type!");
+                }
+            }
+            return n;
+        }
+
+        /// <summary> a scale is one of the transforms (without one, TransformV is right for normals too) </summary>
+        internal bool HasScale {
+            get {
+                foreach (XForm op in Operations)
+                    if (op.type == XFormType.Scale || op.type == XFormType.ScaleAroundPoint)
+                        return true;
+                return false;
+            }
+        }
+
+
+
 
         /// <summary>
         /// Apply transforms to point
@@ -302,7 +353,7 @@ namespace g3
             if (version != 1)
                 throw new Exception("TransformSequence.Restore: unknown version number!");
 
-            int N = reader.ReadInt32();
+            int N = gSerialization.read_count(reader, sizeof(int) + 9 * sizeof(double));
             Operations = new List<XForm>();
             for ( int i = 0; i < N; ++i ) {
                 int type = reader.ReadInt32();

@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 1 of docs/design/TET_MESHING.md: MeshTetrahedralization refines the inside of the alpha wrap (Improve off:
+    /// Stage 1 of docs/algorithms/TET_MESHING.md: MeshTetrahedralization refines the inside of the alpha wrap (Improve off:
     /// stage 2 is tested in TetMeshingStage2Tests). The result is
     /// valid (independent exact oracle), its boundary is the wrap surface triangle by triangle, every inside tet not counted in
     /// unrefined_bad_tets meets the radius-edge and dihedral bounds, and the run is deterministic, reusable and scales by 2^k bit for bit.

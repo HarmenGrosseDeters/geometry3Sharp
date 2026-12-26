@@ -44,7 +44,7 @@ namespace gs
     /// <c>TerrainGridTin</c> from a <c>HeightGrid</c>) first. A triangle that is vertical only up to rounding (|normal.up| &lt;= 1e-12 |normal|
     /// but positive overlay area) is skipped in the volume but counted by the exact overlap test.
     ///
-    /// Supported input range (docs/QA.md 2.5a): the coordinates of both surfaces are at most 2^200 in magnitude and the extent of
+    /// Supported input range (docs/internal/QA.md 2.5a): the coordinates of both surfaces are at most 2^200 in magnitude and the extent of
     /// each is in [2^-8, 2^200]; otherwise Compute() returns false (before, a terrain of extent below 2^-25 or above 2^260
     /// gave a success with zero volumes).
     /// </summary>

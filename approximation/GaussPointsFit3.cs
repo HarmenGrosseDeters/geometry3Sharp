@@ -9,6 +9,7 @@ namespace g3
     // extents are the eigenvalues of the covariance matrix and are returned in
     // increasing order.  The quantites are stored in a Box3<Real> just to have a
     // single container.
+    // If ResultValid, the axes are right-handed (AxisX x AxisY = AxisZ).
     public class GaussPointsFit3
     {
         public Box3d Box;
@@ -113,6 +114,10 @@ namespace g3
                 Box.AxisX = new Vector3d(evectors[0], evectors[3], evectors[6]);
                 Box.AxisY = new Vector3d(evectors[1], evectors[4], evectors[7]);
                 Box.AxisZ = new Vector3d(evectors[2], evectors[5], evectors[8]);
+
+                // Q may be a reflection; a left-handed box is inside out as a mesh. Negating an axis leaves the box as it is.
+                if (Box.AxisX.Cross(Box.AxisY).Dot(Box.AxisZ) < 0)
+                    Box.AxisZ = -Box.AxisZ;
             }
         }
 

@@ -5,7 +5,10 @@ using System.Collections;
 namespace g3
 {
 	/// <summary>
-	/// 2D MarchingQuads polyline extraction from scalar field
+	/// 2D MarchingQuads polyline extraction from scalar field.
+	/// The square cells cover Bounds: Subdivisions of them along its longer side, and along the shorter side as many as it needs
+	/// (the last row may reach beyond it by a part of a cell). Seed points are points of the field, like Bounds: the search for the curve
+	/// starts in the cell that holds the seed and goes towards smaller x; a seed outside of Bounds finds nothing.
     /// [TODO] this is very, very old code. Should at minimum rewrite using current
     /// vector classes/etc.
 	/// </summary>
@@ -18,7 +21,8 @@ namespace g3
 		float m_fYShift;
 		float m_fScale;
 
-		int m_nCells;
+		int m_nCells;             // along the longer side of the bounds
+		int m_nCellsX, m_nCellsY;
 		float m_fCellSize;
 
 		static float s_fValueSentinel = 9999999.0f;
@@ -81,9 +85,6 @@ namespace g3
 			m_nCells = nSubdivisions;
 			SetBounds(bounds);
 
-			m_cells = null;
-			InitializeCells();
-
 			m_seedPoints = new ArrayList();
 			m_cellStack = new ArrayList();
 
@@ -94,7 +95,7 @@ namespace g3
 
 		public int Subdivisions {
 			get { return m_nCells; }
-			set { m_nCells = value; SetBounds( m_bounds ); InitializeCells(); }
+			set { m_nCells = value; SetBounds( m_bounds ); }
 		}
 
 		public AxisAlignedBox2f Bounds {
@@ -113,7 +114,7 @@ namespace g3
 
 
 		public void AddSeedPoint( float x, float y ) {
-			m_seedPoints.Add( new SeedPoint(x - m_fXShift, y - m_fYShift) );
+			m_seedPoints.Add( new SeedPoint(x, y) );
 		}
 
 		public void ClearSeedPoints() {
@@ -136,11 +137,15 @@ namespace g3
 			for (int i = 0; i < m_seedPoints.Count; ++i) {
 
 				SeedPoint p = (SeedPoint)m_seedPoints[i];
-				int xi = MathUtil.ToIntSaturating(p.x / m_fCellSize);
-				int yi = MathUtil.ToIntSaturating(p.y / m_fCellSize);
+				// (not Bounds.Contains, which leaves out the sides)
+				if ( !(p.x >= m_bounds.Min.x && p.x <= m_bounds.Max.x && p.y >= m_bounds.Min.y && p.y <= m_bounds.Max.y) )
+					continue;
+				// (a seed on the maximum side of the bounds lies in the last cell)
+				int xi = Math.Min(MathUtil.ToIntSaturating((p.x - m_fXShift) / m_fCellSize), m_nCellsX - 1);
+				int yi = Math.Min(MathUtil.ToIntSaturating((p.y - m_fYShift) / m_fCellSize), m_nCellsY - 1);
 
 				bool bFoundSurface = false;
-				while (!bFoundSurface && yi > 0 && yi < m_cells.Length-1 && xi > 0 && xi < m_cells[0].Length-1 ) {
+				while (!bFoundSurface && xi >= 0) {
 
 					if ( m_cells[yi][xi].bTouched == false ) {
 						bool bResult = ProcessCell(xi,yi);
@@ -371,9 +376,9 @@ namespace g3
 
 			if ((nSidesToPush & LEFT) != 0 && xi-1 >= 0 && m_cells[yi][xi-1].bTouched == false)
 				m_cellStack.Add( m_cells[yi][xi-1] );
-			if ((nSidesToPush & RIGHT) != 0 && xi+1 < m_nCells && m_cells[yi][xi+1].bTouched == false)
+			if ((nSidesToPush & RIGHT) != 0 && xi+1 < m_nCellsX && m_cells[yi][xi+1].bTouched == false)
 				m_cellStack.Add( m_cells[yi][xi+1] );
-			if ((nSidesToPush & BOTTOM) != 0 && yi+1 < m_nCells && m_cells[yi+1][xi].bTouched == false)
+			if ((nSidesToPush & BOTTOM) != 0 && yi+1 < m_nCellsY && m_cells[yi+1][xi].bTouched == false)
 				m_cellStack.Add( m_cells[yi+1][xi] );
 			if ((nSidesToPush & TOP) != 0 && yi-1 >= 0 && m_cells[yi-1][xi].bTouched == false)
 				m_cellStack.Add( m_cells[yi-1][xi] );
@@ -387,7 +392,7 @@ namespace g3
 
 		void ResetCells() {
 			for (uint y = 0; y < m_cells.Length; ++y) {
-				for (uint x = 0; x < m_cells.Length; ++x) {
+				for (uint x = 0; x < m_cells[y].Length; ++x) {
 					m_cells[y][x].bTouched = false;
 					m_cells[y][x].fValue = s_fValueSentinel;   // field may differ from last run
                     m_cells[y][x].nLeftVertex = m_cells[y][x].nTopVertex = -1;
@@ -397,10 +402,10 @@ namespace g3
 
 		void InitializeCells() {
 
-			m_cells = new Cell[m_nCells + 1][];
+			m_cells = new Cell[m_nCellsY + 1][];
 			for (uint y = 0; y < m_cells.Length; ++y) {
-				m_cells[y] = new Cell[m_nCells + 1];
-				for (uint x = 0; x < m_cells.Length; ++x) {
+				m_cells[y] = new Cell[m_nCellsX + 1];
+				for (uint x = 0; x < m_cells[y].Length; ++x) {
 					m_cells[y][x].Initialize(x,y);
 				}
 			}
@@ -416,6 +421,24 @@ namespace g3
 			m_fScale = (bounds.Width > bounds.Height) ? bounds.Width : bounds.Height;
 
 			m_fCellSize = m_fScale / m_nCells;
+
+			int nx = CellsAlong(bounds.Width), ny = CellsAlong(bounds.Height);
+			if ( m_cells == null || nx != m_nCellsX || ny != m_nCellsY ) {
+				m_nCellsX = nx;
+				m_nCellsY = ny;
+				InitializeCells();
+			}
+		}
+
+		// number of cells that cover a side of the bounds
+		int CellsAlong( float fLength ) {
+			if ( !(fLength < m_fScale) )
+				return m_nCells;
+			double fCells = (double)fLength / m_fScale * m_nCells;
+			double fNearest = Math.Round(fCells);
+			// (a whole number of cells up to the rounding of the float bounds needs no further row)
+			double fCount = (Math.Abs(fCells - fNearest) <= 1e-5 * fCells) ? fNearest : Math.Ceiling(fCells);
+			return Math.Max(1, Math.Min((int)fCount, m_nCells));
 		}
 
 

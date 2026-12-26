@@ -73,10 +73,10 @@ namespace g3
         public double Area
         {
             get {
-                double sign = (bOuterIsCW) ? -1.0 : 1.0;
-                double dArea = sign * Outer.SignedArea;
+                // (by absolute areas: Outer.Reverse() is allowed, and then the signs no longer say what is a hole)
+                double dArea = Outer.Area;
                 foreach (var h in holes)
-                    dArea += sign * h.SignedArea;
+                    dArea -= h.Area;
                 return dArea;
             }
         }
@@ -281,6 +281,10 @@ namespace g3
 
 
 
+        /// <summary>
+        /// Simplifies the outline and each hole on its own (Polygon2d.Simplify): with a large tolerance a hole can end up
+        /// crossing the outline or another hole.
+        /// </summary>
         public void Simplify(double clusterTol = 0.0001,
                               double lineDeviationTol = 0.01,
                               bool bSimplifyStraightLines = true)

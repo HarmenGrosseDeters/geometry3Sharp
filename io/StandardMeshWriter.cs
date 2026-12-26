@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -133,11 +133,14 @@ namespace g3
             // empty file is left behind (the format writers check for themselves when they are used directly)
             bool isStl = sExtension.Equals(".stl", StringComparison.OrdinalIgnoreCase), isPly = sExtension.Equals(".ply", StringComparison.OrdinalIgnoreCase);
             bool isObj = sExtension.Equals(".obj", StringComparison.OrdinalIgnoreCase);
+            bool isOff = sExtension.Equals(".off", StringComparison.OrdinalIgnoreCase);
             bool isGltf = sExtension.Equals(".glb", StringComparison.OrdinalIgnoreCase) || sExtension.Equals(".gltf", StringComparison.OrdinalIgnoreCase);
-            IOWriteResult nonFinite;
+            IOWriteResult preCheck;
+            if ((isOff || (isStl && !options.bWriteBinary)) && MeshIOUtil.CheckPrecisionDigits(options, out preCheck) == false)
+                return preCheck;
             if (MeshIOUtil.CheckFinite(vMeshes, options, isStl, isObj || isPly || isGltf,
-                    isGltf || (isStl && options.bWriteBinary) || (isPly && options.RealPrecisionDigits <= 7), out nonFinite) == false)
-                return nonFinite;
+                    isGltf || (isStl && options.bWriteBinary) || (isPly && options.RealPrecisionDigits <= 7), out preCheck, checkSeparateUVs: isObj) == false)
+                return preCheck;
 
             // save current culture
             var current_culture = Thread.CurrentThread.CurrentCulture;

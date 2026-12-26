@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Hard cases for parameterization (LSCM, ARAP, SLIM, Tutte, BFF, UVAtlasGenerator, UVPacker) from the issue trackers
-    /// of other libraries (docs/QA.md 2.11): only the failure mode, rebuilt here from simple procedural meshes. No code,
+    /// of other libraries (docs/internal/QA.md 2.11): only the failure mode, rebuilt here from simple procedural meshes. No code,
     /// test code or meshes of these projects are used. The issue URL is in the comment of each test.
     ///
     /// Every case checks the result itself: a success has finite UVs for every used vertex, the orientation of the
@@ -32,7 +32,7 @@ namespace geometry3Sharp.Tests
             try { check(); } catch (Exception e) when (e is Xunit.Sdk.XunitException) { failure = e.Message; }
             if (KnownFailures.TryGetValue(name, out string finding)) {
                 if (!IssueCases.Strict) return;
-                Assert.True(failure != "", $"{name} passes now: remove its entry ({finding}) from KnownFailures and docs/QA.md 2.11");
+                Assert.True(failure != "", $"{name} passes now: remove its entry ({finding}) from KnownFailures and docs/internal/QA.md 2.11");
             }
             else
                 Assert.True(failure == "", name + ": " + failure);

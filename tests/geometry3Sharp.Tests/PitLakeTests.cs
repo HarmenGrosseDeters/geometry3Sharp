@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    // Pre-registered checks of docs/design/MINE_PIT_LAKE.md section 5.
+    // Pre-registered checks of docs/internal/design/MINE_PIT_LAKE.md section 5.
     /// <summary> Fact that is skipped (shown as skipped, not passed) unless the environment variable is 1; real-data checks run on a runner or with network access. </summary>
     public sealed class RealTerrainFactAttribute : FactAttribute
     {

@@ -4,11 +4,70 @@ using System.IO;
 
 namespace g3
 {
+    /// <summary>
+    /// A transform of the plane. Segment2d, Circle2d, Ellipse2d and EllipseArc2d take the results of TransformN and TransformScalar for
+    /// their directions and sizes, so a self-written transform has to keep shapes near such a curve. Scales that differ in x and y
+    /// are known to these curves only from a TransformSequence2 that holds no self-written transform.
+    /// </summary>
     public interface ITransform2
     {
         Vector2d TransformP(Vector2d p);
         Vector2d TransformN(Vector2d n);
         double TransformScalar(double s);
+    }
+
+
+    /// <summary>
+    /// The linear part of a TransformSequence2: what it does to directions and lengths. Of a self-written ITransform2, also inside a
+    /// sequence, only the methods are known: IsSimilarity is true then, and TransformN() and TransformScalar() are taken as they are.
+    /// </summary>
+    internal readonly struct LinearTransform2
+    {
+        readonly Vector2d axisX, axisY;     // the images of (1,0) and (0,1)
+        readonly bool known;
+
+        /// <summary>
+        /// The transform keeps shapes: it only moves, turns, mirrors and scales by the same factor in all directions (up to 1.2e-7 of that
+        /// factor)
+        /// </summary>
+        public readonly bool IsSimilarity;
+
+        public LinearTransform2(ITransform2 xform)
+        {
+            axisX = Vector2d.AxisX;
+            axisY = Vector2d.AxisY;
+            known = xform is TransformSequence2 sequence && sequence.TransformLinear(ref axisX) && sequence.TransformLinear(ref axisY);
+            double x = axisX.Length, y = axisY.Length, scale = Math.Max(x, y);
+            // (written so that NaN counts as a similarity and goes on into the result)
+            IsSimilarity = known == false
+                || !(Math.Abs(x - y) > MathUtil.Epsilonf * scale || Math.Abs(axisX.Dot(axisY)) > MathUtil.Epsilonf * scale * scale);
+        }
+
+        /// <summary> Everything ends on one line, eg a scale of 0 in x. (After a turn the rounding leaves a width of about 1e-17.) </summary>
+        public bool IsFlat {
+            get {
+                double scale = Math.Max(axisX.Length, axisY.Length);
+                return known && Math.Abs(axisX.x * axisY.y - axisX.y * axisY.x) <= 1e-14 * scale * scale;
+            }
+        }
+
+        public Vector2d Transform(Vector2d v)
+        {
+            return v.x * axisX + v.y * axisY;
+        }
+
+        /// <summary>
+        /// A length under a similarity. TransformScalar() is wrong if the similarity is made of parts that are none, eg twice (scale by (2,1),
+        /// turn by 90 degrees): it uses the x scale of each part.
+        /// </summary>
+        public double TransformLength(ITransform2 xform, double length)
+        {
+            double s = xform.TransformScalar(length);
+            if (known == false)
+                return s;
+            double exact = Math.Max(axisX.Length, axisY.Length) * length;
+            return Math.Abs(s - exact) > 1e-6 * Math.Abs(exact) ? exact : s;
+        }
     }
 
 
@@ -57,8 +116,8 @@ namespace g3
             }
 
             public bool ScaleIsUniform {
-                // compare the two scale factors (data.V1 is the pivot of ScaleAroundPoint)
-                get { return Math.Abs(data.V0.x - data.V0.y) < MathUtil.Epsilonf; }
+                // compare the two scale factors (data.V1 is the pivot of ScaleAroundPoint); a mirror image (-s,s) is uniform too
+                get { return Math.Abs(Math.Abs(data.V0.x) - Math.Abs(data.V0.y)) < MathUtil.Epsilonf; }
             }
 
             public ITransform2 NestedITransform2 {
@@ -73,6 +132,11 @@ namespace g3
         public TransformSequence2()
         {
             Operations = new List<XForm>();
+        }
+
+        public TransformSequence2(TransformSequence2 copy)
+        {
+            Operations = new List<XForm>(copy.Operations);
         }
 
 
@@ -137,11 +201,15 @@ namespace g3
             return this;
         }
 
+        /// <summary>
+        /// Apply t2 after the transforms so far. Of a TransformSequence2 the present transforms are copied: later changes of it have no
+        /// effect here. Any other ITransform2 is held by reference.
+        /// </summary>
         public TransformSequence2 Append(ITransform2 t2)
         {
             Operations.Add(new XForm() {
                 type = XFormType.NestedITransform2,
-                xform = t2
+                xform = (t2 is TransformSequence2 sequence) ? new TransformSequence2(sequence) : t2
             });
             return this;
         }
@@ -195,6 +263,41 @@ namespace g3
 
 
         /// <summary>
+        /// Apply the linear part of the transforms to a vector, with its length. False if a transform that is not a TransformSequence2 was
+        /// appended: its linear part is not known.
+        /// </summary>
+        internal bool TransformLinear(ref Vector2d v)
+        {
+            foreach (XForm op in Operations) {
+                switch (op.type) {
+                    case XFormType.Translation:
+                        break;
+
+                    case XFormType.Rotation:
+                    case XFormType.RotateAroundPoint:
+                        v = op.Rotation * v;
+                        break;
+
+                    case XFormType.Scale:
+                    case XFormType.ScaleAroundPoint:
+                        v *= op.Scale;
+                        break;
+
+                    case XFormType.NestedITransform2:
+                        if (!(op.xform is TransformSequence2 nested) || nested.TransformLinear(ref v) == false)
+                            return false;
+                        break;
+
+                    default:
+                        throw new NotImplementedException("TransformSequence.TransformLinear: unhandled type!");
+                }
+            }
+            return true;
+        }
+
+
+
+        /// <summary>
         /// Apply transforms to normalized vector
         /// </summary>
         public Vector2d TransformN(Vector2d n)
@@ -243,7 +346,9 @@ namespace g3
 
 
         /// <summary>
-        /// Apply transforms to scalar dimension
+        /// Apply transforms to scalar dimension, eg a length or radius. Only for scales that are the same in x and y (the x scale is used;
+        /// the Transform() of the curves handles other scales). It keeps its sign: a negative scale (a mirror image or
+        /// a half turn) changes points and directions, not the size.
         /// </summary>
         public double TransformScalar(double s)
         {
@@ -261,12 +366,12 @@ namespace g3
 
                     case XFormType.Scale:
                         Util.gDevAssert(Operations[i].ScaleIsUniform);
-                        s *= Operations[i].Scale.x;
+                        s *= Math.Abs(Operations[i].Scale.x);
                         break;
 
                     case XFormType.ScaleAroundPoint:
                         Util.gDevAssert(Operations[i].ScaleIsUniform);
-                        s *= Operations[i].Scale.x;
+                        s *= Math.Abs(Operations[i].Scale.x);
                         break;
 
                     case XFormType.NestedITransform2:

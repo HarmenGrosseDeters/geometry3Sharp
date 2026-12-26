@@ -4,7 +4,7 @@ using System.Numerics;
 
 namespace g3
 {
-    // Stage 5 (4B-1) Commit 1 (docs/design/COPLANAR_REGION_CLIPPING.md, #1630):
+    // Stage 5 (4B-1) Commit 1 (docs/internal/design/COPLANAR_REGION_CLIPPING.md, #1630):
     // Standalone exact 2D helpers on a coplanar plane:
     //   1. CoplanarPlaneRef: one canonical 2D projection and orientation reference per exact plane
     //      (consistent even when triangles on the plane have opposite 3D normals).
@@ -725,7 +725,7 @@ namespace g3
 
         /// <summary>
         /// Theorem E1: Exact expected O(n log n) sufficient planar-embedding certificate for a set of
-        /// triangles on plane planeRef (docs/design/COPLANAR_REGION_CLIPPING.md).
+        /// triangles on plane planeRef (docs/internal/design/COPLANAR_REGION_CLIPPING.md).
         /// Checks conditions (0)-(4):
         ///   (0) No welded edge key shared by >= 3 triangles; 2-triangle edges have strictly opposite sides.
         ///   (1)-(2) Every vertex has pairwise-disjoint sorted open wedges (and no collinear ray overlap),

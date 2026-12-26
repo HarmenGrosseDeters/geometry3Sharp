@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -110,9 +110,11 @@ namespace g3
             for (int i = 0; i < values.Count; ++i)
                 writer.Write(values[i]);
         }
+        /// <summary>Restores values from the stream, replacing any existing elements in <paramref name="values"/>.</summary>
         public static void Restore(List<int> values, BinaryReader reader)
         {
-            int N = reader.ReadInt32();
+            int N = read_count(reader, sizeof(int));
+            values.Clear();
             for (int i = 0; i < N; ++i)
                 values.Add(reader.ReadInt32());
         }
@@ -124,9 +126,11 @@ namespace g3
             for (int i = 0; i < values.Count; ++i)
                 writer.Write(values[i]);
         }
+        /// <summary>Restores values from the stream, replacing any existing elements in <paramref name="values"/>.</summary>
         public static void Restore(List<float> values, BinaryReader reader)
         {
-            int N = reader.ReadInt32();
+            int N = read_count(reader, sizeof(float));
+            values.Clear();
             for (int i = 0; i < N; ++i)
                 values.Add(reader.ReadSingle());
         }
@@ -139,9 +143,11 @@ namespace g3
             for (int i = 0; i < values.Count; ++i)
                 writer.Write(values[i]);
         }
+        /// <summary>Restores values from the stream, replacing any existing elements in <paramref name="values"/>.</summary>
         public static void Restore(List<double> values, BinaryReader reader)
         {
-            int N = reader.ReadInt32();
+            int N = read_count(reader, sizeof(double));
+            values.Clear();
             for (int i = 0; i < N; ++i)
                 values.Add(reader.ReadDouble());
         }
@@ -157,10 +163,13 @@ namespace g3
                 writer.Write(curve[i].z);
             }
         }
+        /// <summary>Restores a curve from the stream, replacing any existing vertices in <paramref name="curve"/>.</summary>
         public static void Restore(DCurve3 curve, BinaryReader reader)
         {
-            curve.Closed = reader.ReadBoolean();
-            int count = reader.ReadInt32();
+            bool closed = reader.ReadBoolean();
+            int count = read_count(reader, 3 * sizeof(double));
+            curve.ClearVertices();
+            curve.Closed = closed;
             for ( int i = 0; i < count; ++i ) {
                 double x = reader.ReadDouble();
                 double y = reader.ReadDouble();
@@ -181,9 +190,11 @@ namespace g3
 			}
 		}
 
+		/// <summary>Restores a polyline from the stream, replacing any existing vertices in <paramref name="polyline"/>.</summary>
 		public static void Restore(PolyLine2d polyline, BinaryReader reader)
 		{
-			int count = reader.ReadInt32();
+			int count = read_count(reader, 2 * sizeof(double));
+			polyline.ClearVertices();
 			for (int i = 0; i < count; ++i) {
 				double x = reader.ReadDouble();
 				double y = reader.ReadDouble();
@@ -202,9 +213,11 @@ namespace g3
             }
         }
 
+        /// <summary>Restores a polygon from the stream, replacing any existing vertices in <paramref name="polygon"/>.</summary>
         public static void Restore(Polygon2d polygon, BinaryReader reader)
         {
-            int count = reader.ReadInt32();
+            int count = read_count(reader, 2 * sizeof(double));
+            polygon.ClearVertices();
             for ( int i = 0; i < count; ++i ) {
                 double x = reader.ReadDouble();
                 double y = reader.ReadDouble();
@@ -223,17 +236,19 @@ namespace g3
                 Store(polygon.Holes[i], writer);
         }
 
+        /// <summary>Restores a general polygon from the stream, replacing its outer polygon and any existing holes.</summary>
         public static void Restore(GeneralPolygon2d polygon, BinaryReader reader)
         {
             Polygon2d outer = new Polygon2d();
             Restore(outer, reader);
+            int hole_count = read_count(reader, sizeof(int));
             polygon.Outer = outer;
+            polygon.ClearHoles();
 
-            int hole_count = reader.ReadInt32();
             for ( int i = 0; i < hole_count; ++i ) {
                 Polygon2d holepoly = new Polygon2d();
                 Restore(holepoly, reader);
-                polygon.AddHole(holepoly, false);
+                polygon.AddHole(holepoly, false, false);
             }
         }
 
@@ -296,18 +311,61 @@ namespace g3
         }
 
 
-        public static void Store(ParametricCurveSequence2 sequence, BinaryWriter writer)
+        static void ensure_supported_curve(IParametricCurve2d curve)
+        {
+            if (curve is Segment2d || curve is Circle2d || curve is Arc2d)
+                return;
+            if (curve is ParametricCurveSequence2 seq) {
+                foreach (IParametricCurve2d c in seq.Curves)
+                    ensure_supported_curve(c);
+                return;
+            }
+            string typeName = (curve == null) ? "null" : curve.GetType().FullName;
+            throw new NotSupportedException("gSerialization.Store: unsupported IParametricCurve2d type " + typeName);
+        }
+
+        static void write_curve_sequence(ParametricCurveSequence2 sequence, BinaryWriter writer)
         {
             writer.Write(sequence.IsClosed);
             writer.Write((int)sequence.Count);
             foreach (IParametricCurve2d c in sequence.Curves)
-                Store(c, writer);
+                write_curve(c, writer);
         }
 
+        static void write_curve(IParametricCurve2d curve, BinaryWriter writer)
+        {
+            if (curve is Segment2d) {
+                writer.Write((int)1);
+                Store((Segment2d)curve, writer);
+            } else if (curve is Circle2d) {
+                writer.Write((int)2);
+                Store((Circle2d)curve, writer);
+            } else if (curve is Arc2d) {
+                writer.Write((int)3);
+                Store((Arc2d)curve, writer);
+            } else if (curve is ParametricCurveSequence2) {
+                writer.Write((int)100);
+                write_curve_sequence(curve as ParametricCurveSequence2, writer);
+            } else {
+                string typeName = (curve == null) ? "null" : curve.GetType().FullName;
+                throw new NotSupportedException("gSerialization.Store: unsupported IParametricCurve2d type " + typeName);
+            }
+        }
+
+
+        public static void Store(ParametricCurveSequence2 sequence, BinaryWriter writer)
+        {
+            ensure_supported_curve(sequence);
+            write_curve_sequence(sequence, writer);
+        }
+
+        /// <summary>Restores a curve sequence from the stream, replacing any existing curves in <paramref name="sequence"/>.</summary>
         public static void Restore(ref ParametricCurveSequence2 sequence, BinaryReader reader)
         {
-            sequence.IsClosed = reader.ReadBoolean();
-            int N = reader.ReadInt32();
+            bool isClosed = reader.ReadBoolean();
+            int N = read_count(reader, sizeof(int));
+            sequence.Clear();
+            sequence.IsClosed = isClosed;
             for ( int i = 0; i < N; ++i ) {
                 IParametricCurve2d c;
                 Restore(out c, reader);
@@ -319,19 +377,8 @@ namespace g3
 
         public static void Store(IParametricCurve2d curve, BinaryWriter writer)
         {
-            if (curve is Segment2d) {
-                writer.Write((int)1);
-                Store((Segment2d)curve, writer);
-            } else if (curve is Circle2d) {
-                writer.Write((int)2);
-                Store((Circle2d)curve, writer);
-            } else if (curve is Arc2d) {
-                writer.Write((int)3);
-                Store((Arc2d)curve, writer);
-            } else if ( curve is ParametricCurveSequence2 ) {
-                writer.Write((int)100);
-                Store(curve as ParametricCurveSequence2, writer);
-            }
+            ensure_supported_curve(curve);
+            write_curve(curve, writer);
         }
 
         public static void Restore(out IParametricCurve2d curve, BinaryReader reader)
@@ -362,19 +409,25 @@ namespace g3
 
         public static void Store(PlanarSolid2d solid, BinaryWriter writer)
         {
-            Store(solid.Outer, writer);
+            ensure_supported_curve(solid.Outer);
+            for ( int i = 0; i < solid.Holes.Count; ++i )
+                ensure_supported_curve(solid.Holes[i]);
+
+            write_curve(solid.Outer, writer);
             writer.Write(solid.Holes.Count);
             for ( int i = 0; i < solid.Holes.Count; ++i )
-                Store(solid.Holes[i], writer);
+                write_curve(solid.Holes[i], writer);
         }
 
+        /// <summary>Restores a planar solid from the stream, replacing its outer curve and any existing holes.</summary>
         public static void Restore(PlanarSolid2d solid, BinaryReader reader)
         {
             IParametricCurve2d outer;
             Restore(out outer, reader);
+            int hole_count = read_count(reader, sizeof(int));
             solid.SetOuter(outer, true); // !! currently CW/CCW is ignored!
+            solid.ClearHoles();
 
-            int hole_count = reader.ReadInt32();
             for ( int i = 0; i < hole_count; ++i ) {
                 IParametricCurve2d hole;
                 Restore(out hole, reader);
@@ -806,19 +859,19 @@ namespace g3
             SimpleStore s = new SimpleStore();
             using (FileStream stream = new FileStream(sPath, FileMode.Open)) {
                 using (BinaryReader r = new BinaryReader(stream)) {
-                    int nMeshes = r.ReadInt32();
+                    int nMeshes = gSerialization.read_count(r, 6 * sizeof(int));
                     for ( int k = 0; k < nMeshes; ++k ) {
                         DMesh3 m = new DMesh3(); gSerialization.Restore(m, r); s.Meshes.Add(m);
                     }
-                    int nPoints = r.ReadInt32();
+                    int nPoints = gSerialization.read_count(r, 3 * sizeof(double));
                     for (int k = 0; k < nPoints; ++k) {
                         Vector3d v = Vector3d.Zero; gSerialization.Restore(ref v, r); s.Points.Add(v);
                     }
-                    int nStrings = r.ReadInt32();
+                    int nStrings = gSerialization.read_count(r, sizeof(int));
                     for (int k = 0; k < nStrings; ++k) {
                         string str = null; gSerialization.Restore(ref str, r); s.Strings.Add(str);
                     }
-                    int nIntLists = r.ReadInt32();
+                    int nIntLists = gSerialization.read_count(r, sizeof(int));
                     for (int k = 0; k < nIntLists; ++k) {
                         List<int> l = new List<int>(); gSerialization.Restore(l, r); s.IntLists.Add(l);
                     }

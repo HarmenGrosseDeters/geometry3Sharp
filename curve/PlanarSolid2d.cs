@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
@@ -47,6 +47,10 @@ namespace g3
 
 		public ReadOnlyCollection<IParametricCurve2d> Holes {
 			get { return holes.AsReadOnly(); }
+		}
+
+		internal void ClearHoles() {
+			holes.Clear();
 		}
 
 

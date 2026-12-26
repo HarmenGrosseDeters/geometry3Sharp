@@ -929,11 +929,11 @@ namespace geometry3Sharp.Tests
         public void AFinerTryKeepsTheSmallestSizeInside()
         {
             // TargetEdgeLength below the clamp of the first try: with the clamp of the finer alpha the tets inside would be up to 125 times as many
-            DMesh3 m = Box(new Vector3d(1, 1, 0.1)); void set(MeshTetrahedralization t) { t.RelativeAlpha = 10; t.RelativeOffset = 100; t.TargetEdgeLength = 0.01; t.Improve = false; }
+            DMesh3 m = Box(new Vector3d(1, 0.3, 0.1)); void set(MeshTetrahedralization t) { t.RelativeAlpha = 10; t.RelativeOffset = 100; t.TargetEdgeLength = 0.01; t.Improve = false; }
             MeshTetrahedralization first = Run(m, 0, set), tm = Run(m, 0.05, set); Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status);
             Assert.True(tm.Counts["fidelity_retries"] > 0); Assert.True(tm.Result.Tets.Count < 6 * first.Result.Tets.Count, tm.Result.Tets.Count + " " + first.Result.Tets.Count);
             // and only the finer tries: the next Compute() starts afresh
-            tm.RelativeAlpha = 40; tm.MaxVolumeError = 0; tm.Compute(); AssertSameTets(Run(m, 0, t => { set(t); t.RelativeAlpha = 40; }).Result, tm.Result);
+            tm.RelativeAlpha = 20; tm.MaxVolumeError = 0; tm.Compute(); AssertSameTets(Run(m, 0, t => { set(t); t.RelativeAlpha = 20; }).Result, tm.Result);
         }
 
         [Fact]

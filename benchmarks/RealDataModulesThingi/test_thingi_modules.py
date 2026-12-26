@@ -116,5 +116,13 @@ class Summary(unittest.TestCase):
         self.assertIn("NotResolved", s)
         self.assertIn("| translation_err_over_diag | 2 |", s)
 
+class AbcWorkflow(unittest.TestCase):
+    def test_chunk_download_has_a_time_limit(self):
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows", "real-data-reduce-abc.yml")
+        with open(p) as f:
+            lines = [l.strip() for l in f if "/mnt/abc/chunk.7z \"$URL\"" in l]
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0], r"^timeout \d+ curl ")
+
 if __name__ == "__main__":
     unittest.main()

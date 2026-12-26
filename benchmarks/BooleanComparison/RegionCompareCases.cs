@@ -1,4 +1,4 @@
-// The corpus gate of E' stage 4 (docs/design/COPLANAR_REGION_CLIPPING.md, #1630): ExactMeshBoolean with and without RegionClipping on the procedural corpora,
+// The corpus gate of E' stage 4 (docs/internal/design/COPLANAR_REGION_CLIPPING.md, #1630): ExactMeshBoolean with and without RegionClipping on the procedural corpora,
 // one JSON row per operation on stdout (RegionClippingCompare.Row: no mesh anywhere). The Thingi10K cases are `certify thingi ... compare=region`,
 // driven by data/certify_thingi.py (run --command region-compare).
 //

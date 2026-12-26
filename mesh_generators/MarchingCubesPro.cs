@@ -48,9 +48,9 @@ namespace gs
         /// still round a crossing onto a corner); it never repairs a violation: Generate() then throws
         /// InvalidOperationException (a crossing on a grid corner, a collapsed triangle, or as a guard a rejected
         /// one) or ArgumentException (non-finite values), also from the parallel path (InvalidOperationException
-        /// preferred if several cells fail), and the partial mesh must not be used. MarchingCubesPro additionally
+        /// preferred if several cells fail), and the partial mesh must not be used. In this mode MarchingCubesPro additionally
         /// needs a finite positive CubeSize and at most 65535 cells per axis for Generate(), 65534 for
-        /// GenerateContinuation() (its 16-bit grid hash), whose seeds must lie in the grid (cell indices 0 to n), and
+        /// GenerateContinuation(), whose seeds must lie in the grid (cell indices 0 to n), and
         /// otherwise throws ArgumentException before any work. The mode alone certifies nothing about an arbitrary field: the conditional enclosure recipe and
         /// its further preconditions are in docs/design/CONSERVATIVE_MC_AUDIT.md.
         /// </summary>
@@ -100,9 +100,11 @@ namespace gs
             Mesh = new DMesh3();
 
             check_linear_edges_grid(65535);
+            check_bounded_grid();
             int nx = MathUtil.ToIntSaturating(Bounds.Width / CubeSize) + 1;
             int ny = MathUtil.ToIntSaturating(Bounds.Height / CubeSize) + 1;
             int nz = MathUtil.ToIntSaturating(Bounds.Depth / CubeSize) + 1;
+            check_grid_size(1);
             CellDimensions = new Vector3i(nx, ny, nz);
             GridBounds = new AxisAlignedBox3i(Vector3i.Zero, CellDimensions);
 
@@ -128,9 +130,11 @@ namespace gs
 
             // (the continuation also visits the cells of index nx, ny, nz: GridBounds.Contains is inclusive)
             check_linear_edges_grid(65534);
+            check_bounded_grid();
             int nx = MathUtil.ToIntSaturating(Bounds.Width / CubeSize) + 1;
             int ny = MathUtil.ToIntSaturating(Bounds.Height / CubeSize) + 1;
             int nz = MathUtil.ToIntSaturating(Bounds.Depth / CubeSize) + 1;
+            check_grid_size(2);
             CellDimensions = new Vector3i(nx, ny, nz);
             GridBounds = new AxisAlignedBox3i(Vector3i.Zero, CellDimensions);
             if (RootMode == RootfindingModes.LinearEdges)
@@ -162,13 +166,29 @@ namespace gs
 
 
 
+        // unbounded bounds (a half-space) have no cell count in int; name the cause, not an overflow further on
+        void check_bounded_grid()
+        {
+            if (Bounds.Width / CubeSize >= int.MaxValue || Bounds.Height / CubeSize >= int.MaxValue || Bounds.Depth / CubeSize >= int.MaxValue)
+                throw new ArgumentException("MarchingCubesPro: the bounds must be finite and each cell axis must fit in int");
+        }
+
+        // the grid of corner values holds n + extra values per axis in one array, n = (int)(w / h) + 1 cells (in long:
+        // n + 1 of a saturated n wraps)
+        void check_grid_size(int extra)
+        {
+            long ni = (long)MathUtil.ToIntSaturating(Bounds.Width / CubeSize) + 1 + extra;
+            long nj = (long)MathUtil.ToIntSaturating(Bounds.Height / CubeSize) + 1 + extra;
+            long nk = (long)MathUtil.ToIntSaturating(Bounds.Depth / CubeSize) + 1 + extra;
+            if (ni > 0 && nj > 0 && nk > 0 && (double)ni * nj * nk > SamplingGridSize.MaxArrayLength)
+                throw new ArgumentOutOfRangeException(nameof(CubeSize), $"MarchingCubesPro: the cell size is too small for the bounds ({ni} x {nj} x {nk} grid values)");
+        }
+
         /// <summary>
-        /// The corner and edge hashes keep 16 bits of each corner index (0 to 65535). Generate() visits the cells 0 to
-        /// n - 1 of an axis with n = (int)(w / h) + 1 cells, so corner indices up to n: at most 65535 cells.
-        /// GenerateContinuation() also visits the cell n (GridBounds.Contains is inclusive), corner indices up to
-        /// n + 1: at most 65534 cells. Beyond that two grid edges alias onto one vertex; LinearEdges refuses such a
-        /// grid, and a cube size that is not finite and positive, before any work (the legacy modes keep their
-        /// behaviour). (int)(w / h) + 1 &lt;= maxCells iff w / h &lt; maxCells (also false for NaN and infinity)
+        /// Generate() visits the cells 0 to n - 1 of an axis with n = (int)(w / h) + 1 cells, so corner indices up to n;
+        /// GenerateContinuation() also visits the cell n (GridBounds.Contains is inclusive), corner indices up to n + 1. LinearEdges keeps the limit of
+        /// corner index 65535 of its documented contract (the other modes have no limit per axis), and refuses a cube size that is
+        /// not finite and positive, before any work. (int)(w / h) + 1 &lt;= maxCells iff w / h &lt; maxCells (also false for NaN and infinity)
         /// </summary>
         void check_linear_edges_grid(int maxCells)
         {
@@ -177,14 +197,14 @@ namespace gs
             if (!(CubeSize > 0) || double.IsInfinity(CubeSize))
                 throw new ArgumentException("MarchingCubesPro LinearEdges: the cube size must be finite and positive");
             if (!(Bounds.Width / CubeSize < maxCells) || !(Bounds.Height / CubeSize < maxCells) || !(Bounds.Depth / CubeSize < maxCells))
-                throw new ArgumentException($"MarchingCubesPro LinearEdges: at most {maxCells} cells per axis (16-bit grid hash)");
+                throw new ArgumentException($"MarchingCubesPro LinearEdges: at most {maxCells} cells per axis");
         }
 
 
         /// <summary>
         /// LinearEdges: the continuation visits the cells of GridBounds (inclusive: indices 0 to n per axis) and the
-        /// seed cells, which cell_index does not clamp; a seed cell outside that range (eg a negative index) would
-        /// alias in the 16-bit hash. cell_index truncates (pos - min) / h toward zero, so its index lies in [0, n] iff
+        /// seed cells, which cell_index does not clamp; a seed cell outside that range (eg a negative index) could
+        /// alias in the hash. cell_index truncates (pos - min) / h toward zero, so its index lies in [0, n] iff
         /// -1 &lt; (pos - min) / h &lt; n + 1 (also false for NaN and infinity). The seeds are read once, before any work
         /// </summary>
         List<Vector3d> check_linear_edges_seeds(IEnumerable<Vector3d> seeds)
@@ -245,17 +265,17 @@ namespace gs
 
 
         //
-        // corner and edge hash functions, these pack the coordinate
-        // integers into 16-bits, so max of 65536 in any dimension.
+        // corner and edge hash functions: a corner is its number in the allocated grid, below the three bits of the edge
+        // direction, so two edges of a grid never share a key
         //
 
 
         long corner_hash(ref Vector3i idx) {
-            return ((long)idx.x&0xFFFF) | (((long)idx.y&0xFFFF) << 16) | (((long)idx.z&0xFFFF) << 32);
+            return corner_hash(idx.x, idx.y, idx.z);
         }
         long corner_hash(int x, int y, int z)
         {
-            return ((long)x & 0xFFFF) | (((long)y & 0xFFFF) << 16) | (((long)z & 0xFFFF) << 32);
+            return x + (long)corner_values_grid.ni * (y + (long)corner_values_grid.nj * z);
         }
 
         const long EDGE_X = 1L << 60;
@@ -413,7 +433,8 @@ namespace gs
         //
         // store corner values in pre-allocated grid that has
         // float.MaxValue as sentinel. 
-        // (note this is float grid, not double...)
+        // (note this is float grid, not double: it holds the values less IsoValue, so that what is rounded is the
+        // distance to the surface and not a large value both sides of it share, eg a pressure of 101325)
         //
 
         DenseGrid3f corner_values_grid;
@@ -422,7 +443,7 @@ namespace gs
 
         long corner_linear_key(ref Vector3i idx)
         {
-            return (long)idx.x + (long)corner_values_grid.ni * ((long)idx.y + (long)corner_values_grid.nj * (long)idx.z);
+            return corner_hash(idx.x, idx.y, idx.z);
         }
 
         void write_spilled_corner_value(ref Vector3i idx, double dval)
@@ -448,7 +469,7 @@ namespace gs
             if (val != float.MaxValue) {
                 if (float.IsNaN(val))
                     return read_spilled_corner_value(ref idx);
-                return val;
+                return IsoValue == 0 ? val : IsoValue + val;
             }
 
             Vector3d v = corner_pos(ref idx);
@@ -457,14 +478,16 @@ namespace gs
             // corner first sees the double and its neighbors the float, and with parallel slabs which one is first
             // depends on the thread schedule (edge vertices and the inside test of the corner differ between runs).
             // Spill to double only when float overflows, underflows/is subnormal, is NaN, or collides with float.MaxValue.
-            float fval = (float)dval;
+            // (IsoValue + fval is on the side of IsoValue that dval is on: a difference of a few units in the last place of
+            // IsoValue is exact in float, a larger one is not lost in the sum)
+            float fval = (float)(dval - IsoValue);
             if (float.IsNaN(fval) || float.IsInfinity(fval) || fval == float.MaxValue
-                || (dval != 0.0 && Math.Abs(fval) < FloatMinNormal)) {
+                || (dval != IsoValue && Math.Abs(fval) < FloatMinNormal)) {
                 write_spilled_corner_value(ref idx, dval);
                 return dval;
             }
             corner_values_grid[idx] = fval;
-            return fval;
+            return IsoValue == 0 ? fval : IsoValue + fval;
         }
         void initialize_cell_values_grid(GridCell cell, bool shift)
         {

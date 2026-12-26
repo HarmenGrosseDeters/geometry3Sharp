@@ -36,7 +36,7 @@ namespace g3
             /// the initial inverse Hessian is L^-1, so a step without history is the plain local/global step. When above 0 it replaces the Anderson acceleration (<see cref="AccelerationDepth"/>
             /// is ignored). A candidate that does not lower the energy is retried with halved steps (<see cref="QuasiNewtonHalvings"/>), then the history is cleared and the plain step is
             /// taken, so the energy never increases. 1 to 32; 5 is the measured value. On a frozen set of 56 slow-tail motions (32 Thingi10K models, selected because the default iteration was still more than 1 % above the best energy after 200 iterations) it reached 1e-4 of the best energy in a median 2.2x less time (95 % CI by model 1.9 to 2.6; the default did not reach it within 2000 iterations on 27 of 56, so the ratio is a lower bound); the cost per iteration is about equal (1.04x). On easy motions the result is equal and the time was up to 1.22x at the 90th percentile in an earlier test. Thingi10K only; nothing measured for drag or warm start.
-            /// It judges the energy; the converged pose of soft motions can still differ (docs/design/ARAP_DEFORMATION.md).
+            /// It judges the energy; the converged pose of soft motions can still differ (docs/internal/design/ARAP_DEFORMATION.md).
             /// </summary>
             public int QuasiNewtonHistory = 0;
             /// <summary>Number of times the step of <see cref="QuasiNewtonHistory"/> is halved when its candidate does not lower the energy, 0 to 16. Default 4; checked only when <see cref="QuasiNewtonHistory"/> is above 0. One iteration costs up to <c>QuasiNewtonHalvings + 2</c> local steps (the candidates, then the plain fallback); <see cref="ResultInfo.QuasiNewtonLocalSteps"/> counts them, <see cref="Settings.MaxIterations"/> does not.</summary>
@@ -99,7 +99,7 @@ namespace g3
         /// Success means that a stopping rule was met, not that a (local) minimum of the energy was reached: either the motion
         /// tolerance (<see cref="Settings.RelativeTolerance"/>) or, when <see cref="StoppedOnEnergy"/> is true, the weaker energy rule
         /// (<see cref="Settings.EnergyTolerance"/>). A large twist can stop on a plateau where the iteration would still lower the
-        /// energy and move the surface by several edge lengths (docs/design/ARAP_DEFORMATION.md).
+        /// energy and move the surface by several edge lengths (docs/internal/design/ARAP_DEFORMATION.md).
         /// All other failure statuses carry no output mesh. <see cref="Status.StoppedAtContact"/> carries the last verified clean mesh (or null when the input already self-intersects).
         /// </summary>
         public class ResultInfo
@@ -109,7 +109,7 @@ namespace g3
             public int Iterations;
             /// <summary>Maximum normalized vertex motion in the last iteration. This is a stopping heuristic, not a linear-system or energy-stationarity residual.</summary>
             public double Residual;
-            /// <summary>Energy of the returned mesh divided by twice the weighted sum of squared rest edge lengths (dimensionless, equal for all similarities); 0 for a rigid motion. Both are evaluated in the coordinates of each connected component normalized by its own extent, so a mesh of components of different size weights them equally, not by area. NaN when no iteration ran (all vertices are handles).</summary>
+            /// <summary>Energy of the returned mesh divided by twice the weighted sum of squared rest edge lengths (dimensionless, equal for all similarities); 0 for a rigid motion. Both are evaluated in the coordinates of each connected component normalized by its own extent, so a mesh of components of different size weights them equally, not by area. A component whose vertices are all handles is not solved and not counted, however its handles deform it; NaN when that holds for all of them (no iteration ran).</summary>
             public double Energy = double.NaN;
             public bool Converged { get { return Status == Status.Success; } }
             /// <summary>True when <see cref="Status"/> is <c>Success</c> because the energy stopped falling (<see cref="Settings.EnergyTolerance"/>) while the motion tolerance was not yet met: a solve with <c>EnergyTolerance = 0</c> would have continued. False for every other status.</summary>
@@ -118,7 +118,7 @@ namespace g3
             public SelfIntersectionStatus SelfIntersections = SelfIntersectionStatus.NotChecked;
             /// <summary>Fraction of the requested handle displacement that <see cref="Mesh"/> realizes: 1 unless <see cref="Settings.BacktrackToClean"/> or <see cref="ComputePath"/>/<see cref="SolvePath"/> stopped earlier (0: the returned mesh is a copy of the input). <see cref="Status"/> belongs to the solve of that fraction: <c>Success</c> with a fraction below 1 means converged at the scaled handles, not at the requested ones, so check this field as well as <see cref="Converged"/>.</summary>
             public double HandleFraction = 1.0;
-            /// <summary>Number of candidate steps of <see cref="Settings.QuasiNewtonHistory"/> that were evaluated (one local step each, halvings included); 0 when it is off.</summary>
+            /// <summary>Number of candidate steps of <see cref="Settings.QuasiNewtonHistory"/> that were evaluated (one local step each, halvings included); 0 when it is off. After a path this and the next two counters belong to the solve of <see cref="Mesh"/>, like <see cref="Iterations"/>.</summary>
             public int QuasiNewtonLocalSteps;
             /// <summary>Number of iterations in which no quasi-Newton candidate lowered the energy and the plain step was taken after the history was cleared; 0 when it is off.</summary>
             public int QuasiNewtonFallbacks;
@@ -264,6 +264,7 @@ namespace g3
             internal int[] Free; internal int Count;
             internal SparseCholesky Chol;
             internal double RestEnergy;
+            internal double[] EnergyScale;      // per vertex, see ReportedEnergy; null with a single solved component
             internal bool AllHandles;
             internal int[][] ComponentVertices;
             internal int[][] ComponentHandles;
@@ -376,6 +377,7 @@ namespace g3
             // Normalize each connected component separately: an unrelated distant or large
             // component must not erase the detail of a small component.
             var origins = new Vector3d[n]; var scales = new double[n]; var activeComponent = new bool[n];
+            var energyScale = new double[n]; int solvedComponents = 0;
             var visited = new bool[n]; var queue = new Queue<int>();
             for (int root = 0; root < n; ++root) {
                 if (visited[root]) continue;
@@ -400,7 +402,13 @@ namespace g3
                     scale = Math.Max(scale, Math.Max(Math.Abs(delta.x), Math.Max(Math.Abs(delta.y), Math.Abs(delta.z))));
                 }
                 if (scale == 0) scale = 1;
+                // The scale depends on the orientation of the component (a cube on its edge is sqrt 2 larger), its Euclidean extent
+                // does not: the reported energy of several components is weighted by the latter.
+                double extent = 0;
+                foreach (int v in component) extent = Math.Max(extent, ((rest[v] - origin) / scale).Length);
+                ++solvedComponents;
                 foreach (int v in component) {
+                    energyScale[v] = extent > 0 ? 1 / (extent * extent) : 1;
                     origins[v] = origin; scales[v] = scale; activeComponent[v] = hasFree;
                     rest[v] = (rest[v] - origin) / scale;
                     positions[v] = rest[v];
@@ -487,11 +495,16 @@ namespace g3
             if (!chol.Factorize()) { result.Status = Status.LinearSolveFailed; return result; }
             // Energy normalizer: twice the sum of w |q|^2 over the rest edges, so the reported energy is dimensionless
             // and the same for every similarity of the input.
+            // With one solved component the factor of its extent cancels.
+            if (solvedComponents < 2) energyScale = null;
             double restEnergy = 0;
-            foreach (var edge in edges) restEnergy += 2 * edge.Weight * (rest[edge.A] - rest[edge.B]).LengthSquared;
+            foreach (var edge in edges) {
+                double w = energyScale == null ? edge.Weight : edge.Weight * energyScale[edge.A];
+                restEnergy += 2 * w * (rest[edge.A] - rest[edge.B]).LengthSquared;
+            }
             result.Rest = rest; result.Origins = origins; result.Scales = scales; result.FixedVertex = fixedVertex;
             result.ActiveComponent = activeComponent; result.Edges = edges; result.Neighbors = neighbors;
-            result.Free = free; result.Count = count; result.Chol = chol; result.RestEnergy = restEnergy;
+            result.Free = free; result.Count = count; result.Chol = chol; result.RestEnergy = restEnergy; result.EnergyScale = energyScale;
             result.ComponentVertices = compVertices.ToArray(); result.ComponentHandles = compHandles.ToArray();
             result.Status = Status.Success;
             return result;
@@ -726,6 +739,9 @@ namespace g3
                             Iterations = best.Iterations,
                             Residual = best.Residual,
                             Energy = best.Energy,
+                            QuasiNewtonLocalSteps = best.QuasiNewtonLocalSteps,
+                            QuasiNewtonFallbacks = best.QuasiNewtonFallbacks,
+                            QuasiNewtonSkippedPairs = best.QuasiNewtonSkippedPairs,
                             SelfIntersections = blockReason,
                             HandleFraction = bestFrac,
                             FirstContactTime = finalToi
@@ -740,6 +756,9 @@ namespace g3
                     Iterations = lastOk != null ? lastOk.Iterations : 0,
                     Residual = lastOk != null ? lastOk.Residual : 0.0,
                     Energy = lastOk != null ? lastOk.Energy : 0.0,
+                    QuasiNewtonLocalSteps = lastOk != null ? lastOk.QuasiNewtonLocalSteps : 0,
+                    QuasiNewtonFallbacks = lastOk != null ? lastOk.QuasiNewtonFallbacks : 0,
+                    QuasiNewtonSkippedPairs = lastOk != null ? lastOk.QuasiNewtonSkippedPairs : 0,
                     SelfIntersections = blockReason,
                     HandleFraction = currentFrac,
                     FirstContactTime = stoppedToi
@@ -770,7 +789,7 @@ namespace g3
             }
             var rest = prep.Rest; var origins = prep.Origins; var scales = prep.Scales; var fixedVertex = prep.FixedVertex;
             var activeComponent = prep.ActiveComponent; var edges = prep.Edges; var neighbors = prep.Neighbors;
-            var free = prep.Free; int count = prep.Count; var chol = prep.Chol; double restEnergy = prep.RestEnergy;
+            var free = prep.Free; int count = prep.Count; var chol = prep.Chol; double restEnergy = prep.RestEnergy; var energyScale = prep.EnergyScale;
             var positions = new Vector3d[n];
             for (int i = 0; i < n; ++i) positions[i] = activeComponent[i] ? rest[i] : Vector3d.Zero;
             foreach (var h in handles) {
@@ -874,6 +893,18 @@ namespace g3
                 return true;
             }
 
+            // ResultInfo.Energy of the current positions and rotations. The solve minimizes and compares the unweighted sum energyNow.
+            double ReportedEnergy(double energy)
+            {
+                if (energyScale == null) return energy / restEnergy;
+                double sum = 0;
+                foreach (var edge in edges) {
+                    Vector3d pab = positions[edge.A] - positions[edge.B], qab = rest[edge.A] - rest[edge.B];
+                    sum += energyScale[edge.A] * edge.Weight * ((pab - rotations[edge.A] * qab).LengthSquared + (pab - rotations[edge.B] * qab).LengthSquared);
+                }
+                return sum / restEnergy;
+            }
+
             // Global step for the current rotations: the free coordinates of the minimizer, in three blocks of `count`.
             void GlobalStep(double[] target)
             {
@@ -946,7 +977,7 @@ namespace g3
                     motion = Math.Max(motion, StableLength(step));
                     residual[3 * k] = step.x; residual[3 * k + 1] = step.y; residual[3 * k + 2] = step.z;
                 }
-                result.Iterations = iter + 1; result.Residual = motion; result.Energy = energyNow / restEnergy;
+                result.Iterations = iter + 1; result.Residual = motion; result.Energy = ReportedEnergy(energyNow);
                 if (!MathUtil.IsFinite(motion)) { result.Status = Status.NonFiniteResult; return result; }
                 if (motion <= Options.RelativeTolerance) {
                     result.Mesh = MakeMesh(ids, positions, origins, scales, handles);
@@ -1042,7 +1073,7 @@ namespace g3
                 }
             }
             // A finite last iterate is useful to the caller even when the iteration budget is exhausted.
-            result.Energy = energyNow / restEnergy;
+            result.Energy = ReportedEnergy(energyNow);
             result.Mesh = MakeMesh(ids, positions, origins, scales, handles);
             result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.MaxIterations;
             return result;

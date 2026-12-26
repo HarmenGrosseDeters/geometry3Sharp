@@ -307,7 +307,7 @@ namespace g3
                 return false;
             }
 
-            var pre = track_boolean(new ExactMeshBoolean(workToolMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+            var pre = track_boolean(new ExactMeshBoolean(workToolMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 SafeRounding = false,
                 AllowOpenMeshes = false,
                 Orientation = ExactMeshBoolean.OrientationModes.Refuse,
@@ -335,7 +335,7 @@ namespace g3
 
             bool outside01 = pre.WindingOutsideZeroOneOfInput != null && pre.WindingOutsideZeroOneOfInput[0];
             if (outside01) {
-                var resolve = track_boolean(new ExactMeshBoolean(workToolMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                var resolve = track_boolean(new ExactMeshBoolean(workToolMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                     SimplifyFlatRegions = SimplifyFlatRegions,
@@ -662,7 +662,7 @@ namespace g3
                 fail(SweepStatus.Cancelled, "cancelled");
                 return null;
             }
-            var op = track_boolean(new ExactMeshBoolean(meshA, meshB, ExactMeshBoolean.Operations.Union) {
+            var op = track_boolean(new ExactMeshBoolean(meshA, meshB, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 AddedVertices = meshA == netCycle ? netAdded : null,
                 TriangleWeights = meshA == netCycle ? netWeights : null,
                 SafeRounding = SafeRounding,

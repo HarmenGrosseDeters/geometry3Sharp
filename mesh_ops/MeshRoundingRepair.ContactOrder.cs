@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace g3
 {
-    // Crossed contacts (#3379, docs/design/SAFE_ROUNDING.md section 9.3). Where the exact solid touches itself along an edge, the edge is in the mesh
+    // Crossed contacts (#3379, docs/internal/design/SAFE_ROUNDING.md section 9.3). Where the exact solid touches itself along an edge, the edge is in the mesh
     // twice or more, at equal positions, and around it inside and outside alternate. The rounding, or an edit of the repair, can turn two nearly
     // coplanar triangles there past each other: the two sheets then cross in the edge itself. No two triangles meet beyond what they share, so the
     // pair test cannot see it; the order around the edge can.
@@ -130,9 +130,19 @@ namespace g3
 
         // do inside and outside not alternate around e, with the vertices at the position from at the position to (exact)? Triangles in one
         // half-plane count together: sheets that lie on each other cross nowhere
-        bool is_crossed(ContactEdge e, Vector3d from, Vector3d to)
+        bool is_crossed(ContactEdge e, Vector3d from, Vector3d to) { return is_crossed(e, from, to, null); }
+
+        // (places, where given instead of from and to: the new positions by the old ones)
+        bool is_crossed(ContactEdge e, Vector3d from, Vector3d to, Dictionary<Vector3d, Vector3d> places)
         {
-            Vector3d a = e.A == from ? to : e.A, b = e.B == from ? to : e.B;
+            Vector3d a, b;
+            if (places == null) {
+                a = e.A == from ? to : e.A;
+                b = e.B == from ? to : e.B;
+            } else {
+                if (places.TryGetValue(e.A, out a) == false) a = e.A;
+                if (places.TryGetValue(e.B, out b) == false) b = e.B;
+            }
             int n = e.Tris.Count;
             var far = new Vector3d[n];
             var direction = new int[n];
@@ -141,8 +151,13 @@ namespace g3
                 int v;
                 around(e, e.Tris[i], out v, out direction[i]);
                 far[i] = Mesh.GetVertex(v);
-                if (key(far[i]) == from)
-                    far[i] = to;
+                Vector3d q;
+                if (places == null) {
+                    if (key(far[i]) == from)
+                        far[i] = to;
+                } else if (places.TryGetValue(key(far[i]), out q)) {
+                    far[i] = q;
+                }
                 order.Add(i);
             }
             // (part 0: the half-plane of the first triangle, 1: the half turn after it, 2: opposite, 3: the half turn back)

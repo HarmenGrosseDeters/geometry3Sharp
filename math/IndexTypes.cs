@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 
 namespace g3
 {
@@ -38,13 +39,15 @@ namespace g3
         }
 
 
+        /// <summary> the squared length; wrong from 2^31 on (components of about 23,000 to 46,000), where it does not fit an int </summary>
         public int LengthSquared
         {
             get { return a * a + b * b + c * c; }
         }
+        /// <summary> the length, rounded down (above 2^26, about 6.7e7, it can be one more) </summary>
         public int Length
         {
-            get { return MathUtil.ToIntSaturating(Math.Sqrt(LengthSquared)); }
+            get { return MathUtil.ToIntSaturating(Math.Sqrt((double)a * a + (double)b * b + (double)c * c)); }
         }
 
 
@@ -147,7 +150,7 @@ namespace g3
 
 
         public override string ToString() {
-            return string.Format("[{0},{1},{2}]", a, b, c);
+            return string.Format(CultureInfo.InvariantCulture, "[{0},{1},{2}]", a, b, c);
         }
 
     }
@@ -190,13 +193,15 @@ namespace g3
         }
 
 
+        /// <summary> the squared length; wrong from 2^31 on (components of about 23,000 to 46,000), where it does not fit an int </summary>
         public int LengthSquared
         {
             get { return a * a + b * b; }
         }
+        /// <summary> the length, rounded down (above 2^26, about 6.7e7, it can be one more) </summary>
         public int Length
         {
-            get { return MathUtil.ToIntSaturating(Math.Sqrt(LengthSquared)); }
+            get { return MathUtil.ToIntSaturating(Math.Sqrt((double)a * a + (double)b * b)); }
         }
 
 
@@ -296,7 +301,7 @@ namespace g3
 
 
         public override string ToString() {
-            return string.Format("[{0},{1}]", a, b);
+            return string.Format(CultureInfo.InvariantCulture, "[{0},{1}]", a, b);
         }
 
     }
@@ -309,7 +314,7 @@ namespace g3
 
 
 
-    public struct Index4i
+    public struct Index4i : IComparable<Index4i>, IEquatable<Index4i>
     {
         public int a;
         public int b;
@@ -337,13 +342,15 @@ namespace g3
         }
 
 
+        /// <summary> the squared length; wrong from 2^31 on (components of about 23,000 to 46,000), where it does not fit an int </summary>
         public int LengthSquared
         {
             get { return a * a + b * b + c * c + d*d; }
         }
+        /// <summary> the length, rounded down (above 2^26, about 6.7e7, it can be one more) </summary>
         public int Length
         {
-            get { return MathUtil.ToIntSaturating(Math.Sqrt(LengthSquared)); }
+            get { return MathUtil.ToIntSaturating(Math.Sqrt((double)a * a + (double)b * b + (double)c * c + (double)d * d)); }
         }
 
 
@@ -468,7 +475,7 @@ namespace g3
 
 
         public override string ToString() {
-            return string.Format("[{0},{1},{2},{3}]", a, b, c, d);
+            return string.Format(CultureInfo.InvariantCulture, "[{0},{1},{2},{3}]", a, b, c, d);
         }
 
     }
