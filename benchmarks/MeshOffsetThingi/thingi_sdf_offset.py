@@ -262,6 +262,14 @@ def print_lfs_summary(rs):
                 print(f"| {mode} | {frac} | {cname} | `{key}` | {dstr} | {len(pv)} | {len(nv)} | {pm:.3f} [{p25:.3f}, {p75:.3f}] | {nm:.3f} [{n25:.3f}, {n75:.3f}] | {tail:.3f} | {auc:.3f} | {v} |")
 
 def main():
+    # measurement branch only (#3201): the cases run with master and with the large-cell prototype in turn
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "MeshOffsetLargeCells"))
+    import ab
+    if len(sys.argv) > 4 and sys.argv[1] == "run":
+        t = int(sys.argv[sys.argv.index("--timeout") + 1]) if "--timeout" in sys.argv else 300
+        return ab.run(base.load_cases(sys.argv[2]), lambda k: base.mesh_path(sys.argv[3], k), sys.argv[4], t)
+    if len(sys.argv) > 1 and sys.argv[1] == "summary":
+        return ab.summary(sys.argv[2:])
     if len(sys.argv) > 1 and sys.argv[1] == "summary":
         a = sys.argv[2:]
         i = a.index("--mitered") if "--mitered" in a else len(a)
