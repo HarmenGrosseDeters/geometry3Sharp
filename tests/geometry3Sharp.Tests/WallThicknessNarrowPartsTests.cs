@@ -61,8 +61,11 @@ namespace geometry3Sharp.Tests
 
         // the thickest ball that touches p (outward normal n) from inside and holds no point of the solid's surface. Exact for walls along the axes: they are cut into
         // triangles, and on a triangle the point that limits the ball is searched on a fine grid that shrinks around the best one
-        static double TrueBall(DMesh3 mesh, Vector3d p, Vector3d n)
+        static double TrueBall(DMesh3 mesh, Vector3d p, Vector3d n) => TrueBall(mesh, p, n, out _);
+
+        static double TrueBall(DMesh3 mesh, Vector3d p, Vector3d n, out Vector3d contact)
         {
+            contact = p;
             double best = double.MaxValue;
             foreach (int tid in mesh.TriangleIndices()) {
                 Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
@@ -78,7 +81,7 @@ namespace geometry3Sharp.Tests
                             if (r < br) { br = r; bu = u; bv = v; }
                         }
                     u0 = bu; v0 = bv;
-                    best = Math.Min(best, br);
+                    if (br < best) { best = br; contact = a + u0 * ((1 - v0) * (b - a) + v0 * (c - a)); }
                 }
             }
             return best;
@@ -196,6 +199,60 @@ namespace geometry3Sharp.Tests
             slit.ReverseOrientation();
             MeshEditor.Append(mesh, slit);
             return mesh;
+        }
+
+        [Fact]
+        public void InscribedSphere_WithASeparationAngleOf90_MeetsSlitsBesideThePoint()
+        {
+            // (there the cone is a plane through the ball's centre; its crossings with the slit's edges were rounding)
+            Vector3d p = new Vector3d(20, 20, 20);
+            var r = new Random(90);
+            int met = 0;
+            for (int k = 0; k < 60; ++k) {
+                DMesh3 mesh = Slit(20.5 + 2 * r.NextDouble(), 28 + 8 * r.NextDouble(), 2 + 6 * r.NextDouble(), 8 + 6 * r.NextDouble(), 0.8 * r.NextDouble(), 0.05 + 2 * r.NextDouble());
+                double t = TrueBall(mesh, p, Vector3d.AxisZ, out Vector3d contact);
+                if (contact.z > 9.99)          // (not below the centre of the first ball)
+                    continue;
+                met++;
+                foreach (double tilt in new[] { 0, 17, 40 }) {
+                    Matrix3d turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, tilt);
+                    DMesh3 turned = new DMesh3(mesh);
+                    MeshTransforms.PerVertexTransform(turned, (v) => turn * v);
+                    double got = new MeshWallThickness(turned) { Method = MeshWallThickness.Methods.InscribedSphere, SeparationAngle = 90 }.ThicknessAt(turn * p, turn * Vector3d.AxisZ);
+                    Assert.True(Math.Abs(got - t) < 1e-3 * t, $"case {k}, tilt {tilt}: {got}, true {t}");
+                }
+            }
+            Assert.InRange(met, 10, 60);
+        }
+
+        [Fact]
+        public void InscribedSphere_OfVerySmallRibs_ScalesBitForBit()
+        {
+            // (edges of some 1e-17: a unit normal with a fixed lower limit is zero there)
+            var r = new Random(56);
+            for (int k = 0; k < 40; ++k) {
+                DMesh3 mesh = Rib(k == 0 ? 9.341 : 1 + 9 * r.NextDouble(), k == 0 ? 1.082 : 0.5 + 3 * r.NextDouble(), 10);
+                var w = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere, ComputeVertices = false };
+                DMesh3 small = new DMesh3(mesh);
+                double s = Math.Pow(2, -56);
+                foreach (int vid in small.VertexIndices())
+                    small.SetVertex(vid, s * small.GetVertex(vid));
+                var ws = new MeshWallThickness(small) { Method = MeshWallThickness.Methods.InscribedSphere, ComputeVertices = false };
+                Assert.True(w.Compute() && ws.Compute());
+                Assert.Equal(w.TriangleThickness.Select(t => t * s), ws.TriangleThickness);
+            }
+        }
+
+        [Theory]
+        [InlineData(2, 3, 13)]
+        [InlineData(2, 5, 15)]
+        [InlineData(2, 7, 2)]
+        [InlineData(2, 20, 2)]
+        public void InscribedSphere_OnAPin_HasTheDocumentedLimit(double width, double height, double expected)
+        {
+            DMesh3 mesh = Cells(new[] { 0, 20, 20 + width, 50 }, new[] { 0, 20, 20 + width, 50 }, new[] { 0, 10, 10 + height }, (x, y, z) => z < 10 || (x > 20 && x < 20 + width && y > 20 && y < 20 + width));
+            var w = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere };
+            Assert.InRange(w.ThicknessAt(new Vector3d(20 + width / 2, 20 + width / 2, 10 + height), Vector3d.AxisZ), expected * (1 - 1e-5), expected * (1 + 1e-5));
         }
 
         [Fact]

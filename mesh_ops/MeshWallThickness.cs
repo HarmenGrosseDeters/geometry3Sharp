@@ -29,9 +29,9 @@ namespace gs
     ///     close to p, while an opposite wall or a crease is seen at a large angle. Independent of the
     ///     vertex density (large triangles are fine). Creases that fold by less than SeparationAngle count
     ///     as smooth. The angle is judged from the current ball, so a feature that the first ball (the inward ray's) sees as a whole within SeparationAngle
-    ///     of p is taken for such a fold too, and what is left around it is parallel to the surface at p: a rib or groove lower than some 0.07 of the whole
-    ///     thickness, and a boss or pin of any height whose top is that narrow (2 x 2 x 3 on a plate of 10: 13, not 2), keep the thickness of the solid below. The thickness in the sense of a gauge ("does a ball of diameter t fit"), never larger
-    ///     than Ray. A ball tangent at a polyhedral vertex is not defined at creases (it cuts both faces),
+    ///     of p is taken for such a fold too: a rib or groove lower than some 0.07 of the whole thickness keeps the thickness of the solid below, and so does
+    ///     a boss or pin whose sides end within that angle (2 x 2 on a plate of 10: 3 and 5 high it has 13 and 15, from 7 high on it has 2).
+    ///     The thickness in the sense of a gauge ("does a ball of diameter t fit"), never larger than Ray. A ball tangent at a polyhedral vertex is not defined at creases (it cuts both faces),
     ///     so vertex values are the area weighted mean of the values of the vertex's triangles.
     /// The rays use the watertight ray-triangle test of Woop, Benthin and Wald, "Watertight ray/triangle
     /// intersection" (JCGT 2013): a ray through a shared edge or vertex hits at least one of the triangles,
@@ -616,7 +616,7 @@ namespace gs
                     }
                 });
             }
-            Vector3d normal = tri.Normal, foot = (tri.V0 - c).Dot(normal) * normal, axis = n - n.Dot(normal) * normal;
+            Vector3d normal = MeshAnalysisNormals.Unit((tri.V1 - tri.V0).Cross(tri.V2 - tri.V0)), foot = (tri.V0 - c).Dot(normal) * normal, axis = n - n.Dot(normal) * normal;
             // (parallel to the surface at p the conic is a circle around the ray from p: each of its points is as near, and the ray would have met a triangle that holds all of it)
             if (axis.Length > 1e-9)
                 cone_crossings(foot, axis, n, cosSep, (t) => {
@@ -637,6 +637,11 @@ namespace gs
         static void cone_crossings(Vector3d a, Vector3d e, Vector3d n, double cosSep, Action<double> found)
         {
             double an = a.Dot(n), en = e.Dot(n), k = cosSep * cosSep;
+            if (Math.Abs(cosSep) < 1e-12) {         // (at 90 degrees the cone is a plane, and the two solutions are one)
+                if (en != 0)
+                    found(-an / en);
+                return;
+            }
             double qa = en * en - k * e.LengthSquared, qb = an * en - k * a.Dot(e), qc = an * an - k * a.LengthSquared;
             double disc = qb * qb - qa * qc;
             if (!(disc >= 0))
