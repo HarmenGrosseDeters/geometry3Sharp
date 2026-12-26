@@ -274,6 +274,22 @@ namespace geometry3Sharp.Tests
             Assert.InRange(MeshMeasurements.VolumeArea(p.Result, p.Result.TriangleIndices(), p.Result.GetVertex).x, 32.999, 33.001);
         }
 
+        // a lid with a vertex on one of its edges, closed by a triangle without area
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void ALidWithATriangleWithoutArea_IsNotLostUnsaid(bool bothSides)
+        {
+            DMesh3 m = Minus(Box(0, 0, 0, 4, 4, 2), Box(1, 1, .5, 3, 3, 3));
+            foreach (bool turned in bothSides ? new[] { false, true } : new[] { false }) {
+                int a = m.MaxVertexID;
+                foreach (Vector3d p in new[] { new Vector3d(1, 1, 2), new Vector3d(3, 1, 2), new Vector3d(3, 3, 2), new Vector3d(1, 3, 2), new Vector3d(2, 2, 2) })
+                    m.AppendVertex(p);
+                foreach (Index3i t in new[] { new Index3i(0, 1, 2), new Index3i(0, 2, 4), new Index3i(0, 4, 3), new Index3i(4, 2, 3) })
+                    m.AppendTriangle(a + t.a, a + (turned ? t.c : t.b), a + (turned ? t.b : t.c));
+            }
+            AssertNotLostUnsaid(m, 6.0 / 27);
+        }
+
         // the size of the space is the same in every frame (bit for bit when scaled by a power of two) and in every run, with the loops one after the other as well
         [Fact]
         public void TheSpaceBehindALid_IsTheSameInEveryFrame_AndRun()
