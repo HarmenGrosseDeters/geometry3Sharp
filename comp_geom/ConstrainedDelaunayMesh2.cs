@@ -531,11 +531,11 @@ namespace g3
                 sax = null; say = null; sdx = null; sdy = null; sl2 = null;
                 smark = null; slock = null;
                 gridX = 0; gridY = 0; gridCellX = 0; gridCellY = 0;
-                nearOff = null; nearLen = null; nearPool = null; nearStamp = null;
+                nearOff = null; nearLen = null; nearPool = null; nearStamp = null; nearDirections = null;
                 nearPoolLen = 0;
                 WorkMergeInserts = 0; WorkPrefilterSteps = 0;
                 WorkGridBuilds = 0; WorkCoverCalls = 0; WorkCoverCandidates = 0; WorkGridHashes = 0; WorkGridTwoPassDense = 0;
-                WorkCoverSkipped = 0; WorkCoverFallbacks = 0; WorkNearBuilt = 0; WorkNearEntries = 0; WorkNearDedupChecks = 0;
+                WorkCoverSkipped = 0; WorkCoverFallbacks = 0; WorkNearBuilt = 0; WorkNearEntries = 0; WorkNearDedupChecks = 0; WorkNearChecks = 0;
                 WorkIntersectionCalls = 0; WorkIntersectionFallbacks = 0;
             }
 

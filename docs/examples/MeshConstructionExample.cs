@@ -29,5 +29,20 @@ namespace g3.Examples
             // axis-aligned box from (-1,-1,-1) to (1,1,1), 4 x 4 quads per face, closed (shared corner vertices)
             return new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, Vector3d.One), EdgeVertices = 5 }.Generate().MakeDMesh();
         }
+
+        /// <summary>
+        /// Closed cylinder along +Y from y = 0 to y = Height using CappedCylinderGenerator
+        /// (radius and height fields are float; default NoSharedVertices = false gives a closed welded mesh).
+        /// </summary>
+        public static DMesh3 Cylinder()
+        {
+            return new CappedCylinderGenerator() {
+                BaseRadius = 1.5f,
+                TopRadius = 1.5f,
+                Height = 3.0f,
+                Slices = 32,
+                NoSharedVertices = false
+            }.Generate().MakeDMesh();
+        }
     }
 }

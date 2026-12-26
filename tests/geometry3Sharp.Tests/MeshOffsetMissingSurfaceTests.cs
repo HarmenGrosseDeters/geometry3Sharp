@@ -442,6 +442,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheFinerAndCoarserRuns_CarryTheCheck()
         {
+            using var loose = new CentreBoundsOnly();     // (the case needs triangles that this bound does not certify)
             DMesh3 m = BlockWithPlate(0.2);
             // outward (round edges), the tolerance below the bound of the first grid: the finer run certifies and replaces it
             MeshOffset plain = Run(m, Ad, true, false);
@@ -612,6 +613,17 @@ namespace geometry3Sharp.Tests
             var (more, next) = add(4, 5, new Vector3i(22, 32, 20));
             Assert.True(more);
             Assert.Contains(new Vector3i(22, 60, 20), next);
+        }
+
+        // a round that gets on (each time another number of triangles) is repeated: at the finest factor, after which nothing else needs the rest of the work limit, more often
+        [Theory]
+        [InlineData(2, 3)] [InlineData(4, 3)] [InlineData(8, 8)]
+        public void RejectedCells_AtTheFinestFactor_AreRepeatedMoreOften(int F, int repeats)
+        {
+            var cells = new MeshOffset.RejectedCells(new Vector3i(1000, 1000, 1000));
+            int count = 0;
+            while (cells.Add(new List<Vector3i> { new Vector3i(10, 10 * count + 10, 10) }, F, 100 - count, 0.5)) ++count;
+            Assert.Equal(repeats, count);
         }
 
         [Fact]
@@ -1139,6 +1151,7 @@ namespace geometry3Sharp.Tests
         {
             const double S = 0.625;
             DMesh3 m = Box(0, 0, 0, S, S, S);
+            using var old = new BallsOnly();      // (asked for whole patches, the check needs far fewer: MeshOffsetWholePatchTests)
             MeshOffset o = Run(m, -Ad, true, false, set: x => x.BandTolerance = 1e-4 * Ad);
             Assert.False(o.SurfaceComplete);
             Assert.False(o.BandCertified);
@@ -1520,6 +1533,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheRepairOfAPart_KeepsTheUncertifiedTrianglesElsewhere()
         {
+            using var loose = new CentreBoundsOnly();     // (the case needs triangles that this bound does not certify)
             // with one split only, some triangles at the inner edges are not certified, those of a thick arm on the far side too: they stay counted after a repair of a part
             var u = new ExactMeshBoolean(BlockWithSmallPlate("plate"), Box(-1.5, 0.9, 0.7, 1, 2.2, 2.1), ExactMeshBoolean.Operations.Union);
             Assert.True(u.Compute());
