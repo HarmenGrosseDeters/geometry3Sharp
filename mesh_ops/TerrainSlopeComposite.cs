@@ -1465,12 +1465,48 @@ namespace gs
                     bool onBoundary = slope ? O.EdgeFaces[oe.Key].b == -1 : O.BoundaryKind(SlopeTerrainOverlay.eedge(oe.Key)) != 0;
                     if (onBoundary == false) continue;
                     int sp = O.Sign[oe.P], sq = O.Sign[oe.Q];
+                    if (slope == false && step_part(oe, f, tri, (a, b) => constraints.Add(new Index2i(idx(a), idx(b))))) continue;
                     if (sp < 0 && sq < 0) constraints.Add(new Index2i(idx(V(oe.P)), idx(V(oe.Q))));
                     else if (sp < 0) constraints.Add(new Index2i(idx(V(oe.P)), idx(C(oe.Key))));
                     else if (sq < 0) constraints.Add(new Index2i(idx(C(oe.Key)), idx(V(oe.Q))));
                 }
             }
             return inp;
+        }
+
+        bool same_step(Node a, Node b)
+        {
+            if (a.Catch || b.Catch || SlopeTerrainOverlay.vkind(a.Key) != 2 || SlopeTerrainOverlay.vkind(b.Key) != 2) return false;
+            int o;
+            return SlopeTerrainOverlay.vsecond(a.Key) == SlopeTerrainOverlay.vsecond(b.Key)
+                && O.StepTwin.TryGetValue(SlopeTerrainOverlay.vfirst(a.Key), out o) && o == SlopeTerrainOverlay.vfirst(b.Key);
+        }
+
+        // the edge oe of the slope is one side of a step whose other side is in the region too: the terrain ends only where one of the two
+        // slopes is below it. Added once, from the side with the lower edge id; false if it is no such edge
+        bool step_part(SlopeTerrainOverlay.OEdge oe, SlopeTerrainOverlay.Face f, int tb, Action<Node, Node> add)
+        {
+            int e = SlopeTerrainOverlay.eedge(oe.Key), o;
+            if (O.StepTwin.TryGetValue(e, out o) == false) return false;
+            var g = O.StepNeighbour(o, tb);
+            if (g == null || g.Region == false) return false;
+            SlopeTerrainOverlay.OEdge ox = default(SlopeTerrainOverlay.OEdge);
+            foreach (var x in g.Edges) if (SlopeTerrainOverlay.ekind(x.Key) == 0 && SlopeTerrainOverlay.eedge(x.Key) == o) ox = x;
+            int sp = O.Sign[oe.P], sq = O.Sign[oe.Q], tq = O.Sign[ox.P], tp = O.Sign[ox.Q];       // (the other side runs from Q to P)
+            if ((sp > 0 && sq > 0) || (tp > 0 && tq > 0)) return false;
+            if (e > o) return true;
+            Node P = V(oe.P), Q = V(oe.Q), P2 = V(ox.Q), Q2 = V(ox.P), c = C(oe.Key), c2 = C(ox.Key);
+            bool all = sp < 0 && sq < 0, all2 = tp < 0 && tq < 0;
+            if (all && all2) return true;
+            if (all) { if (tp < 0) add(c2, Q); else add(P, c2); return true; }
+            if (all2) { if (sp < 0) add(c, Q2); else add(P2, c); return true; }
+            if ((sp < 0) == (tp < 0)) { add(c, c2); return true; }
+            // (from both ends: apart, or over each other)
+            Vector2d a = O.VertexXY(oe.P), d = O.VertexXY(oe.Q) - a;
+            double s1 = (catchAt[oe.Key].xy - a).Dot(d), s2 = (catchAt[ox.Key].xy - a).Dot(d);
+            if (sp < 0) { if (s1 <= s2) { add(P, c); add(c2, Q2); } else { add(P, c2); add(c, Q2); } }
+            else { if (s2 <= s1) { add(P2, c2); add(c, Q); } else { add(P2, c); add(c2, Q); } }
+            return true;
         }
 
         // the moved catch points of a failed partial triangle keep their own positions in the next build
@@ -1677,7 +1713,11 @@ namespace gs
             });
             var raw = new List<KeyValuePair<Node, bool>>();
             if (runs.Count == 0 || runs[0][0].Key.Key != c0) raw.Add(new KeyValuePair<Node, bool>(V(c0), false));
-            foreach (var run in runs) raw.AddRange(run);
+            foreach (var run in runs) {
+                // (the slope steps here, and both sides are in the region: no end of it)
+                if (raw.Count >= 2 && raw[raw.Count - 2].Value && run[0].Value && same_step(raw[raw.Count - 1].Key, run[0].Key)) raw.RemoveAt(raw.Count - 1);
+                raw.AddRange(run);
+            }
             if (raw[raw.Count - 1].Key.Key != c1 || raw[raw.Count - 1].Key.Catch) raw.Add(new KeyValuePair<Node, bool>(V(c1), false));
             // (the flag of the last node is the gap after it, so false at the end)
             for (int i = 0; i < raw.Count; ++i) {
