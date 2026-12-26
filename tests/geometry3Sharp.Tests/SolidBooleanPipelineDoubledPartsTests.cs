@@ -598,7 +598,9 @@ namespace geometry3Sharp.Tests
                 AssertSolid(p, 26 + 1, 0);
                 SolidBooleanDoubledInput d = Assert.Single(p.Report.DoubledInputs);
                 Assert.Equal((0, true, false), (d.Parts, d.UnclearSides, d.ReadOneSide));
-                Assert.Equal(mode == Modes.ReadOneSide, p.Report.RepairVolumeNotConfirmed);
+                // (in every mode: the lid is left out and can be worth the whole pocket, 1 of 27)
+                Assert.True(p.Report.RepairVolumeNotConfirmed);
+                Assert.InRange(p.Report.LeftOutVolumeShare, 0.99 / 27, 1.01 / 27);
                 Assert.Empty(p.Report.Route);
             }
             Assert.True(new SolidBooleanPipeline(file, Tool(), Ops.Union) { DoubledPartsMode = Modes.Refuse }.Diagnose());

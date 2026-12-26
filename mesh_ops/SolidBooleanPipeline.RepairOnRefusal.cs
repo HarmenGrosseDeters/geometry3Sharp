@@ -106,6 +106,9 @@ namespace gs
         // a run refused a result only because a tiny part of an input was lost (RepairOnRefusalRefuseNotConfirmed)
         bool dustRefused;
 
+        // markRepaired: a shell that the repair took for solid may be a hollow space that was meant
+        bool mayFillHollow;
+
         // does the reading of the inputs mark the result: a side or a part that is a guess
         bool readingNotConfirmed(List<SolidBooleanInputRepair> repairs)
         {
@@ -144,10 +147,14 @@ namespace gs
                     why.Add("the copy of input " + r.Index + " lacks loose sheets");
             if (readingNotConfirmed(repairs))
                 why.Add("a part of an input can be read in two ways");
+            if (mayFillHollow)
+                why.Add("a shell inside an input with parts that are inside-out was taken for solid and may be a hollow space");
             if (Report.InputsWithFilledHollows.Count > 0)
                 why.Add("copies of the solid fill a hollow space of input " + string.Join(", ", Report.InputsWithFilledHollows));
             if (Report.LeftOutVolumeShare > RepairOnRefusalMaxResultError)
                 why.Add(Report.LeftOutParts.Count + " part(s) of the inputs are left out that could enclose up to " + (100 * Report.LeftOutVolumeShare).ToString("G2", CultureInfo.InvariantCulture) + " % of the solid");
+            else if (InputRepair == InputRepairModes.ThickenOpenSheet && Report.LeftOutParts.Count > 0)
+                why.Add("it lacks " + Report.LeftOutParts.Count + " open sheet(s) that ThickenOpenSheet asks to thicken");
             return why.Count > 0 ? string.Join(", ", why) : "it cannot be compared with them well enough";
         }
 
@@ -509,7 +516,7 @@ namespace gs
         {
             // (where an input has positive and negative winding numbers, a shell that the repair takes for solid may be a hollow that was meant, eg
             // one stored more often than the solid around it, and the check below reads the inputs as the repair does, so it cannot see that)
-            bool filled = repairs.Exists(r => r.UnclearShellsFilled > 0 && hasBothSigns(given[r.Index]));
+            bool filled = mayFillHollow = repairs.Exists(r => r.UnclearShellsFilled > 0 && hasBothSigns(given[r.Index]));
             // (a cutting surface has no solid that a point can be in: there the volumes of the repaired copies decide, also where one is NaN)
             for (int i = 0; i < given.Count; ++i)
                 sheets |= statedSheet(i);

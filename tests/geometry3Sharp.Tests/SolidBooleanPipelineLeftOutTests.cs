@@ -586,5 +586,125 @@ namespace geometry3Sharp.Tests
             }
             return a;
         }
+
+        // a caller who asks for thick sheets does not get a solid without them as a sound result: a fin stored twice on a body, which ThickenOpenSheet refuses
+        [Theory]
+        [InlineData(SolidBooleanPipeline.InputRepairModes.Refuse, false)]
+        [InlineData(SolidBooleanPipeline.InputRepairModes.ThickenOpenSheet, true)]
+        public void ASheetThatShouldBeThickened_IsNotLeftOutUnsaid(SolidBooleanPipeline.InputRepairModes repair, bool refused)
+        {
+            DMesh3 m = Box(0, 0, 0, 2, 2, 2);
+            for (int k = 0; k < 2; ++k) {
+                int a = m.AppendVertex(new Vector3d(0, 2, 2)), b = m.AppendVertex(new Vector3d(2, 2, 2)), c = m.AppendVertex(new Vector3d(2, 2, 3)), d = m.AppendVertex(new Vector3d(0, 2, 3));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            foreach (bool strict in new[] { true, false }) {
+                var p = new SolidBooleanPipeline(m, Box(10, 0, 0, 11, 1, 1), Ops.Union) { InputRepair = repair, RepairOnRefusalRefuseNotConfirmed = strict };
+                Assert.Equal(!(refused && strict), p.Compute());
+                if (refused && strict) {
+                    Assert.True(p.Report.RepairResultRefused);
+                    Assert.Contains("lacks 1 open sheet(s) that ThickenOpenSheet asks to thicken", string.Join(" ", p.Report.Route.Select(x => x.Change)));
+                    continue;
+                }
+                Assert.Equal(9, Invariance.Volume(p.Result), 9);
+                Assert.Equal(4, Assert.Single(p.Report.LeftOutParts).Triangles);
+                Assert.Equal(refused, p.Report.RepairVolumeNotConfirmed);
+            }
+        }
+
+        // turned by an angle that fits no axis: the corners of a flat sheet are then not quite in one plane, and the repair closes it with a second copy of itself, the other way round
+        static DMesh3 Oblique(DMesh3 m)
+        {
+            var q = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37);
+            m = new DMesh3(m);
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, q * m.GetVertex(v));
+            return m;
+        }
+        static DMesh3 Square(double x0, double x1, double z, bool otherDiagonal = false)
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(x0, x0, z)), b = m.AppendVertex(new Vector3d(x1, x0, z)), c = m.AppendVertex(new Vector3d(x1, x1, z)), d = m.AppendVertex(new Vector3d(x0, x1, z));
+            m.AppendTriangle(a, b, otherDiagonal ? d : c);
+            m.AppendTriangle(otherDiagonal ? b : a, c, d);
+            return m;
+        }
+
+        [Theory]
+        [InlineData(0.0, 0.002, 0)] [InlineData(0.1, 0.002, 0)] [InlineData(0.0, 0.02, 0)] [InlineData(1.0, 0.02, 0)]
+        [InlineData(0.0, 0.02, 1)] [InlineData(0.1, 0.002, 1)]
+        [InlineData(0.0, 0.002, 2)] [InlineData(0.1, 0.02, 2)] [InlineData(1.0, 0.02, 2)]
+        public void ALidThatTheRepairClosesWithItsOwnCopy_IsLeftOutAllTheSame(double wider, double above, int stored)
+        {
+            // (stored: once, twice the same way round, twice with other triangles)
+            DMesh3 body = Join(Minus(LidBlock(0, 0, 0, 4, 4, 2), LidBlock(1, 1, .5, 3, 3, 3)), Square(1 - wider, 3 + wider, 2 + above));
+            if (stored > 0)
+                body = Join(body, Square(1 - wider, 3 + wider, 2 + above, stored == 2));
+            DMesh3 far = Oblique(LidBlock(10, 0, 0, 11, 1, 1));
+            body = Oblique(body);
+
+            // the pit is worth 6, the solid 26 + 1
+            var strict = new SolidBooleanPipeline(body, far, Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = false, RepairOnRefusalRefuseNotConfirmed = true };
+            Assert.False(strict.Compute());
+            var marked = new SolidBooleanPipeline(body, far, Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = false, RepairOnRefusalRefuseNotConfirmed = false };
+            Assert.True(marked.Compute(), marked.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(marked.Result));
+            Assert.NotEmpty(marked.Report.LeftOutParts);
+            Assert.True(marked.Report.RepairVolumeNotConfirmed);
+            Assert.InRange(marked.Report.LeftOutVolumeShare, 0.15, 0.4);
+        }
+
+        [Theory]
+        [InlineData(ExactMeshBoolean.OrientationModes.Refuse, false)] [InlineData(ExactMeshBoolean.OrientationModes.Refuse, true)]
+        [InlineData(ExactMeshBoolean.OrientationModes.ByNesting, false)] [InlineData(ExactMeshBoolean.OrientationModes.ByNesting, true)]
+        public void AnObliqueFlatSheetStoredTwice_IsNamed_AndWorthNothing(ExactMeshBoolean.OrientationModes orientation, bool otherDiagonal)
+        {
+            DMesh3 sheet = Oblique(Join(Square(-1, 2, 0), Square(-1, 2, 0, otherDiagonal)));
+            MeshTransforms.Translate(sheet, 6, 1, 0);
+            DMesh3 body = Join(LidBlock(-.5, -.6, -.7, 1.5, 1.4, 1.3), sheet), other = LidBlock(-1, -1, -1, 1, 1, 1);
+            var p = new SolidBooleanPipeline(body, other, Ops.Union) { Orientation = orientation, RepairOnRefusal = true, RepairOnRefusalNewSurface = false, RepairOnRefusalRefuseNotConfirmed = true };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+            Assert.Equal(4, p.Report.LeftOutParts.Sum(x => x.Triangles));
+        }
+
+        [Fact]
+        public void ALidStoredTwiceWithOtherTriangles_IsMarked_WithByNesting()
+        {
+            DMesh3 body = Oblique(Join(Minus(LidBlock(0, 0, 0, 4, 4, 2), LidBlock(1, 1, .5, 3, 3, 3)), Square(1, 3, 2.02), Square(1, 3, 2.02, true)));
+            var p = new SolidBooleanPipeline(body, Oblique(LidBlock(10, 0, 0, 11, 1, 1)), Ops.Union) { Orientation = ExactMeshBoolean.OrientationModes.ByNesting };
+            Assert.True(p.Compute(), p.Error);
+            Assert.NotEmpty(p.Report.LeftOutParts);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a flat lid over the pit (6 of 26): how it is stored, how high it lies and how far it reaches over the rim. It never vanishes without a mark, whether the repair sews it to the solid as a fold, closes it
+        // with its own copy or the boolean cancels it
+        [Theory]
+        [InlineData(ExactMeshBoolean.OrientationModes.Refuse)]
+        [InlineData(ExactMeshBoolean.OrientationModes.AreaMajority)]
+        [InlineData(ExactMeshBoolean.OrientationModes.ByNesting)]
+        public void NoLidOverAPit_IsLostUnsaid(ExactMeshBoolean.OrientationModes orientation)
+        {
+            DMesh3 pit = Minus(LidBlock(0, 0, 0, 4, 4, 2), LidBlock(1, 1, .5, 3, 3, 3)), far = LidBlock(10, 0, 0, 11, 1, 1);
+            int answered = 0;
+            foreach (bool oblique in new[] { false, true })
+                foreach (double above in new[] { 0, 0.002, 0.02, -0.02 })
+                    foreach (double wider in above < 0 ? new[] { 0.0 } : new[] { 0, 0.1, 1 })
+                        foreach (string stored in new[] { "once", "both sides", "twice", "twice, other triangles" }) {
+                            DMesh3 lid = Square(1 - wider, 3 + wider, 2 + above);
+                            DMesh3 m = Join(pit, stored == "both sides" ? BothSides(lid) : lid);
+                            if (stored.StartsWith("twice"))
+                                m = Join(m, Square(1 - wider, 3 + wider, 2 + above, stored != "twice"));
+                            var p = new SolidBooleanPipeline(oblique ? Oblique(m) : m, oblique ? Oblique(far) : far, Ops.Union) { Orientation = orientation };
+                            if (p.Compute() == false)
+                                continue;
+                            ++answered;
+                            Assert.True(p.Report.RepairVolumeNotConfirmed && p.Report.LeftOutParts.Count > 0, "oblique " + oblique + ", above " + above + ", wider " + wider + ", stored " + stored);
+                        }
+            Assert.True(answered > 15, answered.ToString());
+        }
     }
 }
