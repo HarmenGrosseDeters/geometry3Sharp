@@ -442,6 +442,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheFinerAndCoarserRuns_CarryTheCheck()
         {
+            using var loose = new CentreBoundsOnly();     // (the case needs triangles that this bound does not certify)
             DMesh3 m = BlockWithPlate(0.2);
             // outward (round edges), the tolerance below the bound of the first grid: the finer run certifies and replaces it
             MeshOffset plain = Run(m, Ad, true, false);
@@ -1520,6 +1521,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheRepairOfAPart_KeepsTheUncertifiedTrianglesElsewhere()
         {
+            using var loose = new CentreBoundsOnly();     // (the case needs triangles that this bound does not certify)
             // with one split only, some triangles at the inner edges are not certified, those of a thick arm on the far side too: they stay counted after a repair of a part
             var u = new ExactMeshBoolean(BlockWithSmallPlate("plate"), Box(-1.5, 0.9, 0.7, 1, 2.2, 2.1), ExactMeshBoolean.Operations.Union);
             Assert.True(u.Compute());
