@@ -323,7 +323,7 @@ For a hole in a flat face, or a missing flat lid, set `SmoothedHoleFill.EnableLa
 
 `SmoothedHoleFill.KeepSurroundings` (on by default) keeps every triangle and vertex around the hole.
 
-- Where no sound fill inside the hole is possible (without folds, intersections and triangles of area 0), two rings of triangles around the hole are remeshed. `SurroundingsRemeshed` is then true, and corners and edges next to the hole can be cut off.
+- Where no sound fill inside the hole is possible (without folds, intersections and triangles of area 0), two rings of triangles around the hole are remeshed. `SurroundingsRemeshed` is then true, and corners and edges next to the hole can be cut off. The rim of another opening in these rings does not change.
 - With `ConstrainToHoleInterior` such a hole is refused.
 - Where no fill inside the hole is possible (eg the hole touches another body) and the one that remeshes the surroundings loses more than a quarter of the part's volume (or of the cube of the hole's diameter, and `VolumeGuard`), `Apply()` is false and the mesh is as before; `VolumeChange` tells the loss.
 - `KeepSurroundings = false` always remeshes the surroundings, limited by `VolumeGuard`. On 17 holes of 10 real models this moved the old surface by up to 13 % of the hole's diameter, and the fill was farther from the removed surface on all 17. Neither way was smoother in general (the old one on 8 of 17).
