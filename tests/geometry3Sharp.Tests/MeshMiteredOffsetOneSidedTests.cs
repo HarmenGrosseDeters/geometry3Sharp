@@ -73,6 +73,47 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
         }
 
+        // the strips that still keep a slit (walls split along crossing diagonals) are a Success and marked (#3930)
+        [Theory]
+        [InlineData(10, 1.5, true)]
+        [InlineData(7, 0.0, true)]
+        [InlineData(16, 1.5, false)]
+        [InlineData(24, -1.0, false)]
+        public void SlitToSheet_SaysWhetherASlitIsLeft(int segments, double pull, bool slit)
+        {
+            DMesh3 m = Moebius(segments, pull);
+            MeshMiteredOffset o = Offset(m, D);
+            Assert.Equal(slit, o.SlitToSheet);
+            foreach (Similarity sim in Similarity.All()) {
+                if (!sim.IsExact) continue;
+                Assert.Equal(slit, Offset(Invariance.Transformed(m, sim), sim.ApplyLength(D)).SlitToSheet);
+            }
+        }
+
+        // the mark is that of the last run: cleared for a sheet that can be oriented, for another mode and after a refusal
+        [Fact]
+        public void SlitToSheet_IsFalseForOtherSheetsAndModes()
+        {
+            MeshMiteredOffset o = Offset(Moebius(10, 1.5), D);
+            Assert.True(o.SlitToSheet);
+
+            var roof = new DMesh3(false, false, false, false);
+            foreach (Vector3d v in new[] { new Vector3d(-2, -1, 0), new Vector3d(0, -1, 1), new Vector3d(2, -1, 0), new Vector3d(-2, 1, 0), new Vector3d(0, 1, 1), new Vector3d(2, 1, 0) })
+                roof.AppendVertex(v);
+            roof.AppendTriangle(0, 1, 4); roof.AppendTriangle(0, 4, 3);
+            roof.AppendTriangle(1, 5, 2); roof.AppendTriangle(1, 4, 5);         // (wound the other way: still a sheet that can be oriented)
+            o.Mesh = roof;
+            Assert.True(o.Compute(), o.ToString());
+            Assert.False(o.SlitToSheet);
+
+            o.Mesh = Moebius(10, 1.5);
+            Assert.True(o.Compute());
+            Assert.True(o.SlitToSheet);
+            o.Mode = MeshMiteredOffset.OffsetModes.Outward;
+            Assert.False(o.Compute());
+            Assert.False(o.SlitToSheet);
+        }
+
         [Fact]
         public void MoebiusStrip_Pow2Frames_BitIdentical_AndRunsRepeat()
         {
