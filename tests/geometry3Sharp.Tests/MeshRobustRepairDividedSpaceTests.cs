@@ -318,5 +318,61 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Compute(), p.Error);
             Assert.Equal(0, p.Report.DividedSpaceVolumeShare);
         }
+
+        // the faces over the notch lie a hair above it, so nothing is joined to its walls
+        [Theory]
+        [InlineData(false, 1e-5)] [InlineData(false, 1e-4)] [InlineData(true, 1e-4)]
+        public void ANotchBelowAGap_IsMarked(bool edge, double gap)
+        {
+            DMesh3 m = Notch(edge, 1, false);
+            double away = gap * m.CachedBounds.DiagonalLength, empty = 48 - (edge ? Edge : Corner);
+            var moved = new HashSet<int>();
+            foreach (int t in m.TriangleIndices())
+                if (t >= WithNotch(edge).TriangleCount)
+                    foreach (int v in m.GetTriangle(t).array)
+                        if (moved.Add(v))
+                            m.SetVertex(v, m.GetVertex(v) + away * m.GetTriNormal(t));
+            foreach (Similarity s in Similarity.All()) {
+                MeshRobustRepair r = Repaired(Invariance.Transformed(m, s));
+                double filled = (Volume(r.Mesh) / (s.Scale * s.Scale * s.Scale) - empty) / (48 - empty);
+                Assert.True(filled > 0.05 && filled < 0.95, s.Name + " " + filled + ": the test shows nothing any more");
+                Assert.True((r.ResultLosses & Divided) != 0, s.Name);
+            }
+        }
+
+        // the other body covers the whole notch: the result is the same whether the notch is solid or empty
+        [Fact]
+        public void ACutThatIsNotInTheResult_IsNoReasonToRefuse()
+        {
+            DMesh3 m = Notch(false, 1, true);
+            foreach (Similarity s in Similarity.All()) {
+                SolidBooleanPipeline union(DMesh3 other) => new SolidBooleanPipeline(Invariance.Transformed(m, s), Invariance.Transformed(other, s), Ops.Union) {
+                    RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = true, RobustRepairSetupForTests = r => r.SolidifyResolution = Resolution };
+                SolidBooleanPipeline beside = union(Box(10, 0, 0, 11, 1, 1)), over = union(Box(2.3, 2.3, 1.3, 6, 6, 6));
+                Assert.False(beside.Compute(), s.Name);
+                Assert.Contains("walls around a space on all sides", string.Join(" ", beside.Report.Route.Select(x => x.Change)));
+                Assert.True(over.Compute(), s.Name + " " + over.Error);
+                Assert.Equal(0, over.Report.DividedSpaceVolumeShare);
+                double scale = s.Scale * s.Scale * s.Scale, want = 48 + 3.7 * 3.7 * 4.7 - 1.7 * 1.7 * 1.7;
+                Assert.InRange(Volume(over.Result) / scale, want - 0.05, want + 0.05);
+            }
+        }
+
+        // the hollow of a thin shell has a hole, so its free edges are near to the outer wall
+        [Fact]
+        public void AHoleInTheInnerWallOfAThinShell_IsNotMarked()
+        {
+            DMesh3 ball(double radius) => new Sphere3Generator_NormalizedCube { EdgeVertices = 16, Radius = radius }.Generate().MakeDMesh();
+            DMesh3 inner = new DMesh3(ball(0.99), true, false, false), m = new DMesh3(ball(1), true, false, false);
+            foreach (int t in new List<int>(inner.TriangleIndices()))
+                if (inner.GetTriCentroid(t).Normalized.Dot(new Vector3d(1, 0.4, 0.2).Normalized) > 0.95)
+                    inner.RemoveTriangle(t);
+            inner.ReverseOrientation();
+            MeshEditor.Append(m, inner);
+            var r = new MeshRobustRepair(new DMesh3(m));
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.InRange(Volume(r.Mesh), 0.11, 0.14);
+            Assert.True((r.ResultLosses & Divided) == 0, r.DividedSpaceShare + " " + r.ResultLosses);
+        }
     }
 }

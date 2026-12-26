@@ -44,6 +44,7 @@ namespace gs
         const double Closed = 0.5;                      // (of the points on a piece, as many are closed off at least)
         const double AtEdge = 0.02;                     // (how near to a free edge the rim has to be, as a share of the size: a grid or a wrap ends some cells beside it)
         const double OpenRim = 0.5;                     // (with more than this share of its rim there it closes an opening)
+        const double SeamGap = 2e-4;                    // (a wall that ends this near to another one is joined to it: a lid a hair above its notch. More takes the two sides of a thin wall for one)
         const double LeastVolume = 1e-3;                // (pieces that cannot divide this share of the solid are not asked)
 
         /// <summary> a piece of new surface that divides a closed space of the file. Volume: the smaller part, so much is wrong whether the space is solid or empty </summary>
@@ -51,6 +52,8 @@ namespace gs
         {
             public AxisAlignedBox3d Box;
             public double Volume;
+            /// <summary> points spread evenly on the piece </summary>
+            public List<Vector3d> Points;
         }
 
         /// <summary> null if cancelled. solid: the volume of the result </summary>
@@ -104,14 +107,14 @@ namespace gs
                 if (free.Holds(result, piece))
                     continue;
                 solidTree = solidTree ?? new DMeshAABBTree3(result, true);
-                double volume = Divided(file, solidTree, size, piece, areas[i], Math.Max(LeastSamples, (int)(Samples * areas[i] / all)), each);
+                double volume = Divided(file, solidTree, size, piece, areas[i], Math.Max(LeastSamples, (int)(Samples * areas[i] / all)), each, out List<Vector3d> points);
                 if (cancel())
                     return null;
                 if (volume > 0) {
                     AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
                     foreach (int t in piece)
                         box.Contain(result.GetTriBounds(t));
-                    cuts.Add(new Cut { Box = box, Volume = volume });
+                    cuts.Add(new Cut { Box = box, Volume = volume, Points = points });
                 }
             }
             return cuts;
@@ -121,8 +124,9 @@ namespace gs
 
         // The smaller part of the space on both sides of a piece, 0 where it is not closed. From below: only what is seen from the piece along one direction, up to the next surface of the file or of the
         // result, so nothing counts twice where the piece is bent
-        static double Divided(DMeshAABBTree3 file, DMeshAABBTree3 solid, double size, int[] piece, double total, int count, Action<int, Action<int>> each)
+        static double Divided(DMeshAABBTree3 file, DMeshAABBTree3 solid, double size, int[] piece, double total, int count, Action<int, Action<int>> each, out List<Vector3d> points)
         {
+            points = new List<Vector3d>();
             DMesh3 result = solid.Mesh;
             Vector3d mean = Vector3d.Zero;
             foreach (int t in piece)
@@ -146,6 +150,7 @@ namespace gs
                         y = 1 - y;
                     }
                     at.Add((a + x * ab + y * ac, result.GetTriNormal(t)));
+                    points.Add(at[at.Count - 1].p);
                 }
             }
             if (at.Count == 0)
@@ -216,7 +221,7 @@ namespace gs
                 grid = new PointHashGrid3d<int>(near, -1);
                 foreach (int e in given.BoundaryEdgeIndices()) {
                     Vector3d a = given.GetEdgePoint(e, 0), b = given.GetEdgePoint(e, 1);
-                    if (GoesOn(given, file, given.GetEdgeT(e).a, a, b, 1e-6 * size + 1e-15 * a.Length))
+                    if (GoesOn(given, file, given.GetEdgeT(e).a, a, b, 1e-6 * size + 1e-15 * a.Length, SeamGap * size))
                         continue;
                     int n = 1 + (int)(a.Distance(b) / (0.5 * near));
                     for (int i = 0; i < n; ++i) {
@@ -227,16 +232,20 @@ namespace gs
                 }
             }
 
-            static bool GoesOn(DMesh3 given, DMeshAABBTree3 file, int own, Vector3d a, Vector3d b, double gap)
+            // gap: another triangle this near touches the edge. seam: so near one that goes another way closes it too (a lid a hair above its notch)
+            static bool GoesOn(DMesh3 given, DMeshAABBTree3 file, int own, Vector3d a, Vector3d b, double gap, double seam)
             {
                 Vector3d m = 0.5 * (a + b), into = Into(given, own, a, b);
                 bool found = false;
-                var at = new AxisAlignedBox3d(m, gap);
+                var at = new AxisAlignedBox3d(m, seam);
                 file.DoTraversal(new DMeshAABBTree3.TreeTraversal {
                     NextBoxDF = (box, depth) => found == false && box.Intersects(at),
                     NextTriangleF = t => {
-                        if (found == false && t != own && MeshQueries.TriDistanceSqr(given, t, m) <= gap * gap)
-                            found = Into(given, t, a, b).Dot(into) < 0.999;
+                        if (found || t == own)
+                            return;
+                        double d2 = MeshQueries.TriDistanceSqr(given, t, m);
+                        if (d2 <= seam * seam)
+                            found = Into(given, t, a, b).Dot(into) < (d2 <= gap * gap ? 0.999 : 0.5);
                     }
                 });
                 return found;

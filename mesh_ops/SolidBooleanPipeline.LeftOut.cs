@@ -34,6 +34,8 @@ namespace gs
                 public double Volume;
                 /// <summary> the pieces it is made of, each worth at most its Volume (null: not known) </summary>
                 public List<Reach> Layers;
+                /// <summary> Divided: points on the cut </summary>
+                public List<Vector3d> Cut;
             }
 
             public readonly List<SolidBooleanLeftOutPart> Parts = new List<SolidBooleanLeftOutPart>();
@@ -93,7 +95,7 @@ namespace gs
                     if (cuts == null)
                         return null;
                     foreach (MeshRobustRepairDividedSpace.Cut c in cuts)
-                        d.Divided.Add(new Reach { Box = c.Box, Volume = c.Volume });
+                        d.Divided.Add(new Reach { Box = c.Box, Volume = c.Volume, Cut = c.Points });
                 }
                 return d;
             }
@@ -564,7 +566,12 @@ namespace gs
             };
             Report.LeftOutVolumeShare += share(d.LeftOut);
             Report.ClosedOpeningVolumeShare += share(d.Openings);
-            Report.DividedSpaceVolumeShare += share(d.Divided);
+            // (a cut that is not on the result has the same on both sides there: the other inputs cover the space, or cut it off)
+            if (d.Divided.Count > 0 && Result != null && Result.TriangleCount > 0) {
+                var surface = new DMeshAABBTree3(Result, true);
+                double near = CopyDifference.LostDistance * MeshRepairMetrics.TriangleBounds(given[i]).DiagonalLength;
+                Report.DividedSpaceVolumeShare += share(d.Divided.FindAll(c => c.Cut.Exists(q => surface.FindNearestTriangle(q, near) != DMesh3.InvalidID)));
+            }
             Report.RepairVolumeNotConfirmed |= Report.LeftOutVolumeShare > RepairOnRefusalMaxResultError || Report.DividedSpaceVolumeShare > RepairOnRefusalMaxResultError;
             Report.ClosedOpeningNotConfirmed |= Report.ClosedOpeningVolumeShare > RepairOnRefusalMaxResultError;
         }
