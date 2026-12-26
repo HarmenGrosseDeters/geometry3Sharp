@@ -46,5 +46,29 @@ namespace geometry3Sharp.Tests
                 }
             } finally { MeshOffsetAdaptivePrototype.PlanBatch = batchBefore; }
         }
+
+        // Triangles below the area floor go away in place, also where the surface cuts only a corner of a large cell, so that the vertex of the cell has nowhere to go but inwards (#3201)
+        [Fact]
+        public void Needles_AreRemovedInPlace()
+        {
+            int found = 0;
+            double before = MeshOffsetAdaptivePrototype.AreaFloorFactor;
+            MeshOffsetAdaptivePrototype.AreaFloorFactor = 1e4;
+            try {
+                for (int k = 0; k < 12; ++k) {
+                    DMesh3 m = new TrivialBox3Generator { NoSharedVertices = false, Box = new Box3d(Vector3d.Zero, new Vector3d(3, 2, 0.3)) }.Generate().MakeDMesh();
+                    MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 20 + 5 * k));
+                    var o = new MeshOffsetAdaptivePrototype(m, 0.2) { RelativeCellSize = 0.25 };
+                    Assert.True(o.Compute());
+                    if (o.NeedlesFound == 0) continue;
+                    ++found;
+                    Assert.True(o.NeedlesRemoved, k + ": " + o.NeedlesFound + " needles stay");
+                    Assert.Equal(1, o.Attempts);
+                    Assert.True(o.BandCertified && o.SurfaceComplete);
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
+                }
+            } finally { MeshOffsetAdaptivePrototype.AreaFloorFactor = before; }
+            Assert.True(found >= 3, found + " cases with needles");
+        }
     }
 }

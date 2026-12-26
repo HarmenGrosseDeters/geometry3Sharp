@@ -278,19 +278,24 @@ namespace gs
             if (nc == 0) return null;
             if (metaList.Capacity < nc * 2 + 16) metaList.Capacity = nc * 2 + 16;
 
-            // Lazily built only when FindFaceEdgeCrossing is needed (transition or ambiguous faces)
-            Dictionary<OctreeEdgeKey, int> edgeIndexMap = null;
-            Dictionary<OctreeEdgeKey, int> GetEdgeIndexMap()
-            {
-                if (edgeIndexMap == null) {
-                    edgeIndexMap = new Dictionary<OctreeEdgeKey, int>(nc);
+            // The crossing of an edge, only needed for the vertices of faces: made at the first question, which can come from any thread. In parts by the key, one per thread
+            const int IndexParts = 8;
+            var edgeIndex = new Lazy<Dictionary<OctreeEdgeKey, int>[]>(() => {
+                var parts = new Dictionary<OctreeEdgeKey, int>[IndexParts];
+                Action<int> fill = (part) => {
+                    var map = new Dictionary<OctreeEdgeKey, int>(nc / IndexParts + 16);
                     for (int i = 0; i < nc; ++i) {
                         OctreeEdge e = crossings[i];
-                        edgeIndexMap[new OctreeEdgeKey(e.Fx, e.Fy, e.Fz, e.Axis, e.Level)] = i;
+                        if (IndexPart(e.Fx, e.Fy, e.Fz) == part) map[new OctreeEdgeKey(e.Fx, e.Fy, e.Fz, e.Axis, e.Level)] = i;
                     }
-                }
-                return edgeIndexMap;
-            }
+                    parts[part] = map;
+                };
+                if (UseParallel && nc >= 4096) gParallel.ForIndex(IndexParts, fill);
+                else for (int part = 0; part < IndexParts; ++part) fill(part);
+                return parts;
+            });
+            int IndexPart(int fx, int fy, int fz) => (fx + 3 * fy + 5 * fz) & (IndexParts - 1);
+            bool FindCrossing(int fx, int fy, int fz, int axis, int level, out int ci) => edgeIndex.Value[IndexPart(fx, fy, fz)].TryGetValue(new OctreeEdgeKey(fx, fy, fz, axis, level), out ci);
 
             // 3. Parallel Hermite evaluation (Slab-Bracketed on SlabLeaf edges, exact regula falsi on Fine edges)
             Vector3d[] hPoints = new Vector3d[nc];
@@ -480,13 +485,13 @@ namespace gs
 
             // 7. Polygon Emission: Ju-Udeshi transition fans & Wang envelope quads
             double areaFloor = UseAreaFloor
-                ? MeshOffset.AreaFloorFor(Math.Pow(octree.Nx * h, 2) + Math.Pow(octree.Ny * h, 2) + Math.Pow(octree.Nz * h, 2))
+                ? MeshOffset.AreaFloorFor(Math.Pow(octree.Nx * h, 2) + Math.Pow(octree.Ny * h, 2) + Math.Pow(octree.Nz * h, 2)) * AreaFloorFactor
                 : 0.0;
 
             var faceVertices = new Dictionary<FaceVertexKey, int>();
             var faceVertexIds = new HashSet<int>();
             var coveredTriangles = new DualContouring.TriangleMarks();
-            var transitionVertices = new HashSet<int>();
+            var transitionVertices = new DualContouring.TriangleMarks();      // (a set of vertex ids)
 
             int AppendAuxVertex(Vector3d p, OctreeLeaf ownerLeaf)
             {
@@ -569,14 +574,13 @@ namespace gs
                 int ax = diff.x != 0 ? 0 : diff.y != 0 ? 1 : 2;
                 Vector3i st = diff[ax] > 0 ? c0 : c1;
                 int len = Math.Abs(diff[ax]);
-                var emap = GetEdgeIndexMap();
-                if (emap.TryGetValue(new OctreeEdgeKey(st.x, st.y, st.z, ax, faceLevel), out foundCi)) return true;
+                if (FindCrossing(st.x, st.y, st.z, ax, faceLevel, out foundCi)) return true;
                 if (faceLevel > 0) {
                     int subLv = faceLevel - 1;
                     int step = 1 << subLv;
                     for (int off = 0; off < len; off += step) {
                         Vector3i s = st; s[ax] += off;
-                        if (emap.TryGetValue(new OctreeEdgeKey(s.x, s.y, s.z, ax, subLv), out foundCi)) return true;
+                        if (FindCrossing(s.x, s.y, s.z, ax, subLv, out foundCi)) return true;
                     }
                 }
                 foundCi = -1;
@@ -707,13 +711,14 @@ namespace gs
                 return normal >= 0;
             }
 
-            int GetFaceVertex(OctreeEdge e, OctreeLeaf A, OctreeLeaf B, int vA, int vB, out int fNormal, out double fPlaneCoord, out bool aIsNeg)
+            // what the face between two cells around an edge needs, without a change to the mesh; place: also where its vertex goes
+            FacePlan PlanFace(OctreeEdge e, OctreeLeaf A, OctreeLeaf B, int vA, int vB, bool place)
             {
-                fNormal = -1; fPlaneCoord = 0; aIsNeg = true;
-                if (!SharedFace(A, B, e, out Vector3i fmin, out int normal, out int flevel, out aIsNeg))
-                    return -2;
-                fNormal = normal;
-                fPlaneCoord = octree.Origin[normal] + h * fmin[normal];
+                var plan = new FacePlan { Made = true, Kind = -2, Normal = -1, AIsNeg = true };
+                if (!SharedFace(A, B, e, out Vector3i fmin, out int normal, out int flevel, out plan.AIsNeg))
+                    return plan;
+                plan.Normal = (sbyte)normal;
+                plan.Plane = octree.Origin[normal] + h * fmin[normal];
                 int fsize = 1 << flevel;
                 int a1 = (normal + 1) % 3, a2 = (normal + 2) % 3;
                 Vector3i d1 = Vector3i.Zero; d1[a1] = fsize;
@@ -727,7 +732,7 @@ namespace gs
 
                 bool singleA = vertexPatches[vA] == 1, singleB = vertexPatches[vB] == 1;
                 bool dual = (A.Level == B.Level) && (!ambiguous || !(singleA && singleB));
-                if (dual) return -1;
+                if (dual) { plan.Kind = -1; return plan; }
 
                 int seg = 0;
                 if (ambiguous) {
@@ -740,21 +745,32 @@ namespace gs
                         if (OnSegment(es, corner[i], corner[j]) && OnSegment(ee, corner[i], corner[j]))
                             seg = inside[i] ? i : inside[j] ? j : -1;
                     }
-                    if (seg < 0) return -2;
+                    if (seg < 0) return plan;
                 }
 
-                var fKey = new FaceVertexKey(fmin.x, fmin.y, fmin.z, normal, flevel, seg);
-                if (faceVertices.TryGetValue(fKey, out int existing)) return existing;
+                plan.Kind = 0;
+                plan.Key = new FaceVertexKey(fmin.x, fmin.y, fmin.z, normal, flevel, seg);
+                if (!place) return plan;
 
                 OctreeLeaf slabRef = null;
                 if (A.Level > 0 && B.Level > 0) slabRef = A.SlabDelta <= B.SlabDelta ? A : B;
                 else if (A.Level > 0) slabRef = A;
                 else if (B.Level > 0) slabRef = B;
+                plan.Placed = PlaceFaceVertex(corner, inside, normal, flevel, ambiguous, seg, mesh.GetVertex(vA), mesh.GetVertex(vB), slabRef, out plan.P);
+                return plan;
+            }
 
-                int vid = PlaceFaceVertex(corner, inside, normal, flevel, ambiguous, seg, mesh.GetVertex(vA), mesh.GetVertex(vB), slabRef, out Vector3d fp)
-                    ? AppendAuxVertex(fp, A) : -2;
+            // the vertex of the face, -1 if it needs none, -2 if it can have none. known: the face as worked out ahead, or not Made
+            int GetFaceVertex(FacePlan known, OctreeEdge e, OctreeLeaf A, OctreeLeaf B, int vA, int vB, out int fNormal, out double fPlaneCoord, out bool aIsNeg)
+            {
+                FacePlan f = known.Made ? known : PlanFace(e, A, B, vA, vB, false);
+                fNormal = f.Normal; fPlaneCoord = f.Plane; aIsNeg = f.AIsNeg;
+                if (f.Kind < 0) return f.Kind;
+                if (faceVertices.TryGetValue(f.Key, out int existing)) return existing;
+                if (!known.Made) f = PlanFace(e, A, B, vA, vB, true);
+                int vid = f.Placed ? AppendAuxVertex(f.P, A) : -2;
                 if (vid >= 0) faceVertexIds.Add(vid);
-                faceVertices[fKey] = vid;
+                faceVertices[f.Key] = vid;
                 return vid;
             }
 
@@ -764,21 +780,36 @@ namespace gs
             var cycleVerts = new List<int>(8);
             var cycleMeta = new List<TriCertMeta>(8);
 
-            // Most polygons are quads of four cells of one size without a face vertex. They depend only on the vertices of the cells, which do not move here, so they are worked out
-            // ahead on several threads, a batch at a time. The triangles are appended in the order of the crossings as before: the same mesh
-            QuadPlan PlanQuad(OctreeEdge e, OctreeLeaf[] cells, int[] ids, Vector3d[] corners)
+            QuadPlan[] plans = UseParallel && nc >= PlanLeast ? new QuadPlan[Math.Min(nc, PlanBatch)] : null;
+            FacePlan[] facePlans = plans != null ? new FacePlan[4 * plans.Length] : null;
+            // What is done with a crossing depends only on the vertices of its cells, which do not move here: it is worked out ahead on several threads, a batch at a time. Quads of four
+            // cells of one size without a face vertex get their split, the others (fans) the vertices of their faces. The mesh is built in the order of the crossings as before
+            QuadPlan PlanQuad(OctreeEdge e, OctreeLeaf[] cells, int[] ids, int[] around, Vector3d[] corners, int slot)
             {
                 var plan = new QuadPlan();
                 cells[0] = e.Q0; cells[1] = e.Q1; cells[2] = e.Q2; cells[3] = e.Q3;
                 byte level = cells[0].Level;
+                bool fan = false;
+                int n = 0;
                 for (int q = 0; q < 4; ++q) {
-                    if (cells[q].Level != level || ReferenceEquals(cells[q], cells[(q + 1) % 4])) return plan;
-                    ids[q] = level == 0 ? cells[q].FineEdgeVertex[EdgeLocalIndex(e.Axis, q)] : cells[q].SingleVertexId;
+                    if (cells[q].Level != level) fan = true;
+                    ids[q] = cells[q].Level == 0 ? cells[q].FineEdgeVertex[EdgeLocalIndex(e.Axis, q)] : cells[q].SingleVertexId;
                     if (ids[q] < 0) return plan;
+                    if (n == 0 || !ReferenceEquals(cells[around[n - 1]], cells[q])) around[n++] = q;
                 }
-                if (level == 0)
-                    for (int q = 0; q < 4; ++q)
-                        if (vertexPatches[ids[q]] == 1 && vertexPatches[ids[(q + 1) % 4]] == 1 && SameLevelFaceAmbiguous(e, cells[q], cells[(q + 1) % 4])) return plan;
+                if (n > 1 && ReferenceEquals(cells[around[n - 1]], cells[around[0]])) --n;
+                if (!fan && n < 4) return plan;
+                if (!fan && level == 0)
+                    for (int q = 0; q < 4 && !fan; ++q)
+                        fan = vertexPatches[ids[q]] == 1 && vertexPatches[ids[(q + 1) % 4]] == 1 && SameLevelFaceAmbiguous(e, cells[q], cells[(q + 1) % 4]);
+                if (fan) {
+                    for (int i = 0; i < n && n > 1; ++i) {
+                        int qa = around[i], qb = around[(i + 1) % n];
+                        facePlans[4 * slot + i] = PlanFace(e, cells[qa], cells[qb], ids[qa], ids[qb], true);
+                    }
+                    plan.Faces = n > 1;
+                    return plan;
+                }
                 plan.Made = true;
                 plan.Poly = new Index4i(ids[0], ids[1], ids[2], ids[3]);
                 plan.Envelope = ComputeEnvelopeCase(mesh, e, octree, ids, cells, vertexPatches, corners, out plan.Forced);
@@ -787,17 +818,17 @@ namespace gs
                     plan.Split = (sbyte)((e.StartInside ? PreferFirstDiagonal(ids[0], ids[1], ids[2], ids[3]) : PreferFirstDiagonal(ids[0], ids[3], ids[2], ids[1])) ? 1 : 0);
                 return plan;
             }
-            QuadPlan[] plans = UseParallel && nc >= PlanLeast ? new QuadPlan[Math.Min(nc, PlanBatch)] : null;
             Vector3d[] quadCorners = new Vector3d[4];
 
             for (int ci = 0; ci < nc; ++ci) {
                 OctreeEdge e = crossings[ci];
                 if (plans != null && ci % PlanBatch == 0) {
                     int first = ci, count = Math.Min(nc - ci, PlanBatch);
+                    if (octree.MaxLevel > 0) { var made = edgeIndex.Value; }      // (before the threads start, else all wait for one)
                     gParallel.ForIndex((count + PlanPart - 1) / PlanPart, (part) => {
-                        var cells = new OctreeLeaf[4]; var ids = new int[4]; var corners = new Vector3d[4];
+                        var cells = new OctreeLeaf[4]; var ids = new int[4]; var around = new int[4]; var corners = new Vector3d[4];
                         for (int i = part * PlanPart; i < Math.Min(count, (part + 1) * PlanPart); ++i)
-                            plans[i] = PlanQuad(crossings[first + i], cells, ids, corners);
+                            plans[i] = PlanQuad(crossings[first + i], cells, ids, around, corners, i);
                     });
                 }
                 QuadPlan plan = plans != null ? plans[ci % PlanBatch] : default(QuadPlan);
@@ -852,7 +883,7 @@ namespace gs
                         if (anyDiffLevel) { transitionVertices.Add(va); transitionVertices.Add(vb); }
                         if (vertexPatches[va] != 1 || !StrictlyInLeaf(mesh, octree, va, la)) fanCovered = false;
                         cycleVerts.Add(va);
-                        int fv = GetFaceVertex(e, la, lb, va, vb, out int fn, out double fcoord, out bool aIsNeg);
+                        int fv = GetFaceVertex(plan.Faces ? facePlans[4 * (ci % PlanBatch) + i] : default(FacePlan), e, la, lb, va, vb, out int fn, out double fcoord, out bool aIsNeg);
                         if (fv >= 0) {
                             anyFace = true;
                             cycleMeta.Add(new TriCertMeta { LeafCount = 1, L0 = la });
@@ -1154,9 +1185,13 @@ namespace gs
         }
 
         const int PlanPart = 512;                       // polygons handed to a thread at once
-        internal static int PlanBatch = 1 << 16;
+        internal static int PlanBatch = 1 << 14;
         internal static int PlanLeast = 4096;           // with fewer crossings the polygons are worked out one by one (changed by tests only)
-        struct QuadPlan { public bool Made; public Index4i Poly; public int Envelope, Forced; public sbyte Split; }
+        // Made: a quad, all of it known; Faces: a fan whose faces are known
+        struct QuadPlan { public bool Made, Faces; public Index4i Poly; public int Envelope, Forced; public sbyte Split; }
+
+        // Kind 0: a vertex in the face, at P if Placed; -1: none needed; -2: none possible
+        struct FacePlan { public bool Made, Placed, AIsNeg; public sbyte Kind, Normal; public FaceVertexKey Key; public double Plane; public Vector3d P; }
 
         const int EnvNone = -2, EnvAny = -1, EnvEdgeVertex = 4;
 
@@ -1234,7 +1269,7 @@ namespace gs
         // Exact self-intersection resolution (parallel movedTree solver matching DualContouring.SelfIntersections.cs)
         bool ResolveMeshSelfIntersections(
             DMesh3 mesh, AdaptiveOctree octree, double h, double qefMargin,
-            DualContouring.TriangleMarks coveredTriangles, HashSet<int> transitionVertices,
+            DualContouring.TriangleMarks coveredTriangles, DualContouring.TriangleMarks transitionVertices,
             List<Vector3d> vertexMass, List<Vector3d> vertexPlane,
             List<OctreeLeaf> vertexLeaf, List<Vector3d> vertexLast, List<int> vertexPatches, double areaFloor)
         {
@@ -1259,12 +1294,13 @@ namespace gs
 
         /// <summary> (measurements) false: a triangle below the area floor always starts the computation anew </summary>
         internal static bool MoveNeedles = true;
+        internal static double AreaFloorFactor = 1;      // (tests) needles are rare on small grids: a larger limit finds more
         internal int NeedlesFound;
         internal bool NeedlesRemoved;
 
         bool ResolveRounds(
             DMesh3 mesh, AdaptiveOctree octree, double h, double qefMargin,
-            DualContouring.TriangleMarks coveredTriangles, HashSet<int> transitionVertices,
+            DualContouring.TriangleMarks coveredTriangles, DualContouring.TriangleMarks transitionVertices,
             List<Vector3d> vertexMass, List<Vector3d> vertexPlane,
             List<OctreeLeaf> vertexLeaf, List<Vector3d> vertexLast, List<int> vertexPatches, double areaFloor, List<int> thin, Dictionary<int, Vector3d> before)
         {
@@ -1363,11 +1399,13 @@ namespace gs
                 if (UseParallel && cand.Length >= 32) gParallel.ForIndex(cand.Length, checkCand);
                 else for (int k = 0; k < cand.Length; ++k) checkCand(k);
 
+                var thinCorners = new HashSet<int>();
                 if (thin != null)
                     foreach (int t in thin) {
                         Index3i it = mesh.GetTriangle(t);
-                        moving.Add(it.a); moving.Add(it.b); moving.Add(it.c);
+                        thinCorners.Add(it.a); thinCorners.Add(it.b); thinCorners.Add(it.c);
                     }
+                moving.UnionWith(thinCorners);
                 if (moving.Count == 0) {
                     WriteMoved();
                     return true;
@@ -1387,6 +1425,14 @@ namespace gs
                     Vector3d tgt = (n < 4) ? Vector3d.Lerp(p, FallbackPos(v), 0.5)
                                  : (n < 6) ? FallbackPos(v)
                                            : vertexLast[v];
+                    // where the surface cuts only a corner of a cell, all places it could go to are in that corner: a needle then goes away only if the vertex moves into its cell. A
+                    // little is enough, and the proof of the distance does not count on the slab of that cell any more
+                    if (thinCorners.Contains(v) && vertexPatches[v] > 0 && (n >= 2 || tgt.Distance(p) < 0.001 * h)) {
+                        OctreeLeaf leaf = vertexLeaf[v];
+                        Vector3d inward = octree.CellCenter(leaf.Level, leaf.I, leaf.J, leaf.L) - p;
+                        tgt = p + Math.Min(0.5, 0.01 * h * (1 << Math.Min(n, 4)) / inward.Length) * inward;
+                        leaf.SlabValidForCert = false;
+                    }
                     targets.Add(new KeyValuePair<int, Vector3d>(v, tgt));
                 }
                 for (int ti = 0; ti < targets.Count; ++ti)
