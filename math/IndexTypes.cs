@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 
 namespace g3
 {
@@ -149,7 +150,7 @@ namespace g3
 
 
         public override string ToString() {
-            return string.Format("[{0},{1},{2}]", a, b, c);
+            return string.Format(CultureInfo.InvariantCulture, "[{0},{1},{2}]", a, b, c);
         }
 
     }
@@ -300,7 +301,7 @@ namespace g3
 
 
         public override string ToString() {
-            return string.Format("[{0},{1}]", a, b);
+            return string.Format(CultureInfo.InvariantCulture, "[{0},{1}]", a, b);
         }
 
     }
@@ -313,7 +314,7 @@ namespace g3
 
 
 
-    public struct Index4i
+    public struct Index4i : IComparable<Index4i>, IEquatable<Index4i>
     {
         public int a;
         public int b;
@@ -474,7 +475,7 @@ namespace g3
 
 
         public override string ToString() {
-            return string.Format("[{0},{1},{2},{3}]", a, b, c, d);
+            return string.Format(CultureInfo.InvariantCulture, "[{0},{1},{2},{3}]", a, b, c, d);
         }
 
     }

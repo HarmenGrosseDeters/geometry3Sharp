@@ -18,7 +18,8 @@ namespace g3
         {
             this.Origin = origin;
             this.Direction = direction;
-            if (bIsNormalized == false && Direction.IsNormalized == false)
+            // (IsNormalized allows 1e-8, an error of 5e-6 at distance 1000. A direction that was normalized before keeps its bits)
+            if (bIsNormalized == false && !(Math.Abs(Direction.LengthSquared - 1) < 1e-14))
                 Direction.Normalize();
         }
 

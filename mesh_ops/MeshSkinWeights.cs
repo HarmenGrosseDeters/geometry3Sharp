@@ -53,7 +53,8 @@ namespace g3
         /// <summary>
         /// One number per bone, or null for all 0. Group 0 (the trunk) can share a vertex with any bone; no vertex follows two other groups, however close
         /// they lie: what they would share goes to group 0 where that pulls too (the crotch), else to the stronger one (feet that touch). A
-        /// separate piece of the mesh follows, besides group 0, only the groups whose bones run through its inside (a hand resting on a robe does not pull it).
+        /// separate piece of the mesh follows, besides group 0, only the groups whose bones run through its inside (a hand resting on a robe does not pull it); where only group 0 does, also the bones that start in it (a jacket follows the thighs, a vest the upper arms).
+        /// If the upper arm is split into several bones, one of them can run through the vest, which then follows the whole arm.
         /// </summary>
         public IReadOnlyList<int> BoneGroups;
 
@@ -118,10 +119,9 @@ namespace g3
             }
             groupCount = names.Count;
 
-            DMesh3 body = ClosedMesh != null ? new DMesh3(ClosedMesh, true) : Solid();
+            DMesh3 body = ClosedMesh != null ? WindingContouring.OrientedCopy(Used(ClosedMesh)) : Solid();     // (the inside is where the normals do not point: each part of the given mesh turned by itself)
             if (Cancelled) return Status.Cancelled;
             if (body == null || body.TriangleCount == 0 || !body.IsClosed()) return Status.NoClosedSurface;
-            if (ClosedMesh != null && SignedVolume(body) < 0) body.ReverseOrientation(); // the inside is where the normals do not point
             var tree = new DMeshAABBTree3(body, true);
             double[][] heat;
             Status status = Heat(body, tree, out heat);
@@ -144,15 +144,12 @@ namespace g3
             return MeshRepairMetrics.TriangleBounds(Mesh).MaxDim > 0;
         }
 
-        static double SignedVolume(DMesh3 mesh)
+        /// <summary>A copy without the vertices that no triangle uses: they are no part of the surface, but would be warmed and would count for its size.</summary>
+        static DMesh3 Used(DMesh3 mesh)
         {
-            Vector3d center = mesh.CachedBounds.Center;
-            double sum = 0;
-            foreach (int t in mesh.TriangleIndices()) {
-                var x = mesh.GetTriangle(t);
-                sum += (mesh.GetVertex(x.a) - center).Dot((mesh.GetVertex(x.b) - center).Cross(mesh.GetVertex(x.c) - center));
-            }
-            return sum / 6;
+            var copy = new DMesh3(mesh);
+            MeshEditor.RemoveUnusedVertices(copy);
+            return new DMesh3(copy, true);
         }
 
         DMesh3 Solid()
@@ -287,11 +284,12 @@ namespace g3
             return result;
         }
 
-        /// <summary>Parts that see no bone (buttons, a badge) follow rigidly the place where they come nearest to a part that has weights, the smallest gap first.</summary>
+        /// <summary>Parts that see no bone (buttons, a badge) follow rigidly the place where they come nearest to a part that has weights, the smallest gap first.
+        /// The gap is measured from their vertices.</summary>
         static void Hang(DMesh3 body, List<int[]> cold, List<int[]> warm, double[][] weights)
         {
             if (cold.Count == 0) return;
-            var gap = new double[cold.Count]; var from = new int[cold.Count]; var done = new bool[cold.Count];
+            var gap = new double[cold.Count]; var from = new Index3i[cold.Count]; var place = new Vector3d[cold.Count]; var done = new bool[cold.Count];
             for (int c = 0; c < gap.Length; c++) gap[c] = double.MaxValue;
             Action<int[]> offer = (int[] triangles) => {
                 var part = new DSubmesh3(body, triangles);
@@ -303,7 +301,9 @@ namespace g3
                         int t = tree.FindNearestTriangle(body.GetVertex(v), out d, gap[c]);
                         if (t == DMesh3.InvalidID || Math.Sqrt(d) >= gap[c]) continue;
                         gap[c] = Math.Sqrt(d);
-                        from[c] = part.MapVertexToBaseMesh(part.SubMesh.GetTriangle(t).a);
+                        var x = part.SubMesh.GetTriangle(t);
+                        from[c] = new Index3i(part.MapVertexToBaseMesh(x.a), part.MapVertexToBaseMesh(x.b), part.MapVertexToBaseMesh(x.c));
+                        place[c] = MeshQueries.TriangleDistance(part.SubMesh, t, body.GetVertex(v)).TriangleBaryCoords;
                     }
                 });
             };
@@ -313,16 +313,19 @@ namespace g3
                 for (int i = 0; i < cold.Count; i++) if (!done[i] && (c < 0 || gap[i] < gap[c])) c = i;
                 done[c] = true;
                 var triangles = new HashSet<int>();
+                for (int b = 0; b < weights.Length; b++) {
+                    double w = place[c].x * weights[b][from[c].a] + place[c].y * weights[b][from[c].b] + place[c].z * weights[b][from[c].c];
+                    foreach (int v in cold[c]) weights[b][v] = w;
+                }
                 foreach (int v in cold[c]) {
-                    for (int b = 0; b < weights.Length; b++) weights[b][v] = weights[b][from[c]];
                     foreach (int t in body.VtxTrianglesItr(v)) triangles.Add(t);
                 }
                 if (step + 1 < cold.Count) offer(triangles.OrderBy(t => t).ToArray());
             }
         }
 
-        /// <summary>The groups whose bones run through the inside of the piece each vertex belongs to; null for a vertex whose piece has none.</summary>
-        bool[][] GroupsInside()
+        /// <summary>The bones that the piece each vertex belongs to may follow: those of the groups that run through its inside or, if no limb does, that start in it; null for a vertex whose piece has none.</summary>
+        bool[][] BonesInside()
         {
             var result = new bool[Mesh.MaxVertexID][];
             if (groupCount < 2) return result;
@@ -346,23 +349,54 @@ namespace g3
             var inside = new Dictionary<int, bool[]>();
             foreach (var piece in pieces) {
                 var tree = new DMeshAABBTree3(new DSubmesh3(Mesh, piece.Value).SubMesh, true);
-                var box = tree.Bounds;
-                var found = new bool[groupCount];
-                for (int b = 0; b < Bones.Count; b++)
-                    for (int k = 1; k < 8 && group[b] > 0 && !found[group[b]]; k++) {
-                        var p = Vector3d.Lerp(Bones[b].P0, Bones[b].P1, k / 8.0);
-                        if (box.Contains(p) && tree.FastWindingNumber(p) > 0.5) found[group[b]] = true;
-                    }
-                if (found.Any(x => x)) { found[0] = true; inside[piece.Key] = found; }
+                var found = new bool[groupCount]; var reached = new bool[Bones.Count];
+                for (int b = 0; b < Bones.Count; b++) found[group[b]] = found[group[b]] || RunsThrough(Bones[b], tree, out reached[b]);
+                if (!found.Any(x => x) && !reached.Any(x => x)) continue;
+                // a jacket or high trousers: only the trunk runs through them, but they also follow the bones that start in them (the upper arm, not the hand)
+                bool trunkOnly = !found.Skip(1).Any(x => x);
+                inside[piece.Key] = group.Select((g, b) => g == 0 || found[g] || (trunkOnly && reached[b])).ToArray();
             }
             foreach (int v in Mesh.VertexIndices()) inside.TryGetValue(find(v), out result[v]);
             return result;
         }
 
+        /// <summary>
+        /// Is a good part of the bone inside this piece, or does it pass through it from one side to the other, however short the piece is (a cuff)? A bone that
+        /// ends inside the piece must fill a quarter of its length along the bone (the leg's in short trousers does, the arm's in the trunk does not); a shorter
+        /// one only reaches into it.
+        /// </summary>
+        static bool RunsThrough(Segment3d bone, DMeshAABBTree3 piece, out bool reaches)
+        {
+            reaches = false;
+            var box = piece.Bounds;
+            // the winding number is negative in a piece that is inside out
+            Func<double, bool> inside = (double at) => { var p = Vector3d.Lerp(bone.P0, bone.P1, at); return box.Contains(p) && Math.Abs(piece.FastWindingNumber(p)) > 0.5; };
+            for (int k = 1; k < 8; k++) if (inside(k / 8.0)) return true;
+            bool endsInside = inside(0) || inside(1);
+
+            var ray = new Ray3d(bone.P0, bone.Direction);
+            var part = new IntrLine3AxisAlignedBox3(new Line3d(bone.P0, bone.Direction), box);
+            if (!part.Find()) return false;
+            // in between two places where it cuts the surface, or, in an open tube, where it comes into its box and leaves it
+            double length = bone.Length;
+            var cuts = new List<double> { MathUtil.Clamp(part.LineParam0 / length, 0, 1), MathUtil.Clamp(part.LineParam1 / length, 0, 1) };
+            var hits = new List<int>();
+            piece.FindAllHitTriangles(ray, hits, length);
+            foreach (int t in hits) cuts.Add(MeshQueries.TriangleIntersection(piece.Mesh, t, ray).RayParameter / length);
+            cuts.Sort();
+            double within = 0;
+            for (int i = 1; i < cuts.Count; i++) if (inside(0.5 * (cuts[i - 1] + cuts[i]))) within += cuts[i] - cuts[i - 1];
+            if (!endsInside) return within > 0;
+            var along = Interval1d.Empty;
+            foreach (var p in piece.Mesh.Vertices()) along.Contain((p - bone.P0).Dot(bone.Direction));
+            reaches = within * length > 0.01 * along.Length;      // not a bone that ends on the surface
+            return within * length >= 0.25 * along.Length;
+        }
+
         Status Carry(DMesh3 body, DMeshAABBTree3 tree, double[][] weights)
         {
             int n = Mesh.MaxVertexID, m = Bones.Count;
-            var pieceGroups = GroupsInside();
+            var pieceBones = BonesInside();
             if (Cancelled) return Status.Cancelled;
             var index = new int[n * BonesPerVertex]; var weight = new double[n * BonesPerVertex];
             for (int i = 0; i < index.Length; i++) index[i] = -1;
@@ -381,9 +415,9 @@ namespace g3
                 bool any = false;
                 for (int b = 0; b < m; b++) any |= allowed[b] = AllowedBones == null || AllowedBones(v, b);
                 if (!any) { System.Threading.Interlocked.Exchange(ref bad, 1); return; }
-                if (pieceGroups[v] != null) {
+                if (pieceBones[v] != null) {
                     var both = new bool[m];
-                    for (int b = 0; b < m; b++) both[b] = allowed[b] && pieceGroups[v][group[b]];
+                    for (int b = 0; b < m; b++) both[b] = allowed[b] && pieceBones[v][b];
                     if (both.Any(x => x)) allowed = both;
                 }
                 // a bone that warms no point lies outside the body, or behind others everywhere: it takes over only where nothing else is allowed

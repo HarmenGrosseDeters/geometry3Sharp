@@ -66,8 +66,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ValidationStatus.IncorrectLoopOrientation, MeshValidation.IsBoundaryLoop(mesh, twoV));
 
             // 3. Empty loop rejected by both (was Ok on master; kills dropping N < 3 in IsBoundaryLoop);
-            //    1-vertex loop on vertex 0 keeps master's VerticesNotConnectedByEdge, while 1-vertex on a
-            //    higher-id vertex (where FindEdge(v, v) finds an incident edge) returns NearDenegerateInputGeometry in IsEdgeLoop.
+            //    1-vertex loop: VerticesNotConnectedByEdge for every vertex (FindEdge(v, v) finds no edge).
             var empty = new EdgeLoop(mesh, Array.Empty<int>(), Array.Empty<int>(), false);
             Assert.Equal(ValidationStatus.NearDenegerateInputGeometry, MeshValidation.IsEdgeLoop(mesh, empty));
             Assert.Equal(ValidationStatus.NearDenegerateInputGeometry, MeshValidation.IsBoundaryLoop(mesh, empty));
@@ -78,8 +77,8 @@ namespace geometry3Sharp.Tests
 
             int hiV = bdry.Vertices.Max();
             var singleHi = new EdgeLoop(mesh, new[] { hiV }, Array.Empty<int>(), false);
-            Assert.Equal(ValidationStatus.NearDenegerateInputGeometry, MeshValidation.IsEdgeLoop(mesh, singleHi));
-            Assert.NotEqual(ValidationStatus.Ok, MeshValidation.IsBoundaryLoop(mesh, singleHi));
+            Assert.Equal(ValidationStatus.VerticesNotConnectedByEdge, MeshValidation.IsEdgeLoop(mesh, singleHi));
+            Assert.Equal(ValidationStatus.VerticesNotConnectedByEdge, MeshValidation.IsBoundaryLoop(mesh, singleHi));
 
             // 4. Existing error statuses still returned for valid-length simple loops.
             var reversed = new EdgeLoop(mesh, Enumerable.Reverse(bdry.Vertices).ToArray(), Enumerable.Reverse(bdry.Edges).ToArray(), false);
