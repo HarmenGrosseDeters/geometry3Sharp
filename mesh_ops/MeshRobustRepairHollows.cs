@@ -54,11 +54,28 @@ namespace gs
             /// <summary> the boxes of the shells that Thin counts; null if there are none </summary>
             public List<AxisAlignedBox3d> ThinBoxes;
 
+            /// <summary> the shells that Unclear counts, with points to look up in the file as given; null if there are none </summary>
+            public List<ShellPoints> UnclearPoints;
+
             /// <summary> does Thin count a shell with this box? </summary>
             public bool HasThin(AxisAlignedBox3d bounds)
             {
                 double near = 1e-6 * MeshRobustRepairLostParts.diagonal(bounds);
                 return ThinBoxes != null && ThinBoxes.Exists(b => b.Min.Distance(bounds.Min) <= near && b.Max.Distance(bounds.Max) <= near);
+            }
+        }
+
+        /// <summary> a filled shell that runs the same way as the solid around it: its box, and points that it encloses </summary>
+        public sealed class ShellPoints
+        {
+            public AxisAlignedBox3d Box;
+            public readonly List<Vector3d> Inside = new List<Vector3d>();
+
+            public void Scale(double s)
+            {
+                Box = new AxisAlignedBox3d(s * Box.Min, s * Box.Max);
+                for (int i = 0; i < Inside.Count; ++i)
+                    Inside[i] *= s;
             }
         }
 
@@ -91,7 +108,10 @@ namespace gs
                     ++counts.Thin;
                     (counts.ThinBoxes ?? (counts.ThinBoxes = new List<AxisAlignedBox3d>())).Add(shell.Box);
                 }
-                if (shell.Kind == Kinds.SameFilled) ++counts.Unclear;
+                if (shell.Kind == Kinds.SameFilled) {
+                    ++counts.Unclear;
+                    (counts.UnclearPoints ?? (counts.UnclearPoints = new List<ShellPoints>())).Add(shell.Probe);
+                }
             }
             return counts;
         }
@@ -107,6 +127,7 @@ namespace gs
             public AxisAlignedBox3d Box;
             public Kinds Kind;
             public bool Outward;        // at the points of a hollow space: does the shell by itself run outward?
+            public ShellPoints Probe;   // SameFilled: where to ask what the file as given has there
             public bool Thin;           // a filled hollow space: nowhere thicker than MaxThin of the body of the result around it
         }
 
@@ -132,6 +153,7 @@ namespace gs
                 var own = new DMeshAABBTree3(new DSubmesh3(reading, shells[k].Triangles).SubMesh, true);
                 AxisAlignedBox3d box = shells[k].Box;
                 var rnd = new Random(1 + 7919 * k);
+                var probe = new ShellPoints { Box = box };
                 int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0, solidAsGiven = 0;
                 // (the file as given has a say against a hollow space only where it has another side of the wall. Asked when first needed: most walls never do)
                 int otherSide = -1;
@@ -160,6 +182,7 @@ namespace gs
                         if (w > 0) ++hollowOutward;
                     } else if (w * rest > 0 || (twiceAsGiven && twoSides() == false)) {
                         ++same;
+                        probe.Inside.Add(p);
                         if (4 * outside <= Points && solid(p)) ++sameFilled;
                     } else if (asGiven > 0.75 && twoSides()) {
                         // (the weld has turned a part, joined two sides that both run inward, or kept the inward one of two sides only)
@@ -172,14 +195,17 @@ namespace gs
                 // (a gap much thinner than its box: random points miss it. Not where they lie in a solid of the file as given)
                 if (hollow < MinPoints && same < MinPoints && outside < MinPoints && solidAsGiven < MinPoints) {
                     hollow = hollowFilled = hollowOutward = same = sameFilled = outside = 0;
+                    probe.Inside.Clear();
                     foreach (Vector3d p in halfway(own))
                         look(p);
                 }
                 shells[k].Outward = 2 * hollowOutward > hollow;
                 if (hollow >= MinPoints && 4 * outside <= hollow && solidAsGiven <= hollow)
                     shells[k].Kind = 2 * hollowFilled > hollow ? Kinds.HollowFilled : Kinds.HollowKept;
-                else if (same >= MinPoints && 4 * outside <= same && 2 * sameFilled > same)
+                else if (same >= MinPoints && 4 * outside <= same && 2 * sameFilled > same) {
                     shells[k].Kind = Kinds.SameFilled;
+                    shells[k].Probe = probe;
+                }
                 else if (outside >= MinPoints && hollow + same < outside)
                     shells[k].Kind = Kinds.Apart;
             };
