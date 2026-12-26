@@ -111,6 +111,54 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Limit_IsCompleteUpToIt_AndExceededAboveIt()
+        {
+            DMesh3 m = Crossing();
+            int all = ByArrangement(m);
+            bool before = gParallel.SerialOnThisThread;
+            gParallel.SerialOnThisThread = true;        // (several threads can go further above the limit)
+            try {
+                Assert.Equal(all, MeshRepairMetrics.SelfIntersectionsByPosition(m, all));
+                Assert.Equal(all, MeshRepairMetrics.SelfIntersectionsByPosition(m, all - 1));
+                Assert.Equal(6, MeshRepairMetrics.SelfIntersectionsByPosition(m, 5));
+            } finally { gParallel.SerialOnThisThread = before; }
+        }
+
+        [Fact]
+        public void HubsWithUnweldedCorners_AndIdsWithGaps_EqualTheArrangement()
+        {
+            // a fan of 90 triangles around one vertex, each with a rim of its own (neighbours touch at an edge, by position only), and one crossing triangle
+            const int n = 90;
+            var m = new DMesh3();
+            for (int k = 0; k < 50; ++k) m.AppendVertex(new Vector3d(100 + k, 0, 0));
+            int hub = m.AppendVertex(new Vector3d(0, 0, 1));
+            Func<int, int> rim = i => m.AppendVertex(new Vector3d(Math.Cos(2 * Math.PI * (i % n) / n), Math.Sin(2 * Math.PI * (i % n) / n), 0));
+            for (int i = 0; i < n; ++i) m.AppendTriangle(hub, rim(i), rim(i + 1));
+            for (int k = 0; k < 50; ++k) m.RemoveVertex(k);
+            Assert.True(m.MaxVertexID > m.VertexCount);
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersectionsByPosition(m));
+            Assert.Equal(1, MeshRepairMetrics.LastJoinHubs);
+            Assert.True(MeshRepairMetrics.SelfIntersections(m) >= n);
+            m.AppendTriangle(m.AppendVertex(new Vector3d(-2, -2, 0.5)), m.AppendVertex(new Vector3d(2, -2, 0.5)), m.AppendVertex(new Vector3d(0, 3, 0.5)));
+            int pairs = ByArrangement(m);
+            Assert.True(pairs >= n);
+            Assert.Equal(pairs, MeshRepairMetrics.SelfIntersectionsByPosition(m));
+        }
+
+        [Fact]
+        public void PositionsOneRoundingStepApart_AreTwo()
+        {
+            // two triangles that meet at a corner, and the same with that corner of one of them moved into the other by one step
+            foreach (double x in new[] { 0.5, BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(0.5) - 1) }) {
+                var m = new DMesh3();
+                m.AppendTriangle(m.AppendVertex(new Vector3d(0, 0, 0)), m.AppendVertex(new Vector3d(0.5, 0.5, 0)), m.AppendVertex(new Vector3d(0, 1, 0)));
+                m.AppendTriangle(m.AppendVertex(new Vector3d(x, 0.5, 0)), m.AppendVertex(new Vector3d(2, 0.5, 1)), m.AppendVertex(new Vector3d(2, 0.5, -1)));
+                Assert.Equal(x == 0.5 ? 0 : 1, MeshRepairMetrics.SelfIntersectionsByPosition(m));
+                Assert.Equal(x == 0.5 ? 0 : 1, ByArrangement(m));
+            }
+        }
+
+        [Fact]
         public void AllSimilarities_SameCount_ParallelEqualsSerial()
         {
             DMesh3 crossing = Unwelded(Crossing()), twice = Join(Sphere(5, Vector3d.Zero), Sphere(5, Vector3d.Zero));

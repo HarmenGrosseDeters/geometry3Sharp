@@ -130,8 +130,8 @@ namespace gs
 
         /// <summary>
         /// SelfIntersectionsAtMost(mesh, limit) with the vertices at one position taken as one vertex, so that the triangles of an unwelded
-        /// mesh touch at their common edges and corners without counting: ExactMeshArrangement.SelfIntersectingPairs of the mesh, without
-        /// its intersection points. -1 if cancelled
+        /// mesh touch at their common edges and corners without counting: ExactMeshArrangement.SelfIntersectingPairs of the mesh (finite
+        /// coordinates), without its intersection points. -1 if cancelled
         /// </summary>
         internal static int SelfIntersectionsByPosition(DMesh3 mesh, int limit = int.MaxValue, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
         {
