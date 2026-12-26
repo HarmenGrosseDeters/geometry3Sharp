@@ -288,12 +288,8 @@ namespace gs
                     for (int j = 1; j < 3; ++j)
                         if (length_squared(te[j]) > length_squared(longest))
                             longest = te[j];
-                    Index2i et = Mesh.GetEdgeT(longest);
-                    if (try_flip(longest, true, crossings)) {
+                    if (try_flip(longest, true, crossings))
                         nFixed++;
-                        flatOnes.Add(et.a);
-                        flatOnes.Add(et.b);
-                    }
                 }
                 FixedDegenerate += nFixed;
                 if (nFixed == 0)

@@ -206,6 +206,33 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // two flat triangles in a row: the flip of one lets the other one go
+        static DMesh3 TwoRounds() => CubeWithPatch(new double[,] {
+                { -19.829222902, -24.939725336, 141.128872511 }, { 19.257868683, -5.245353634, 40.614065171 }, { 34.301452749, 2.334487289, 1.928583778 },
+                { 39.551596061, 4.979817746, -11.572475575 }, { 39.551596061, 4.979817746, -11.572475575 }, { 11.398828932, 28.220673576, 70.386621945 },
+                { 4.069718257, 15.744120467, 86.989571965 }, { -15.772778275, -18.034324523, 131.93963382 }
+            },
+                "4,8,15 6,7,14 7,4,15 3,0,4 5,12,11 6,13,12 6,14,13 8,14,15 2,7,6 8,11,12 4,5,8 8,10,11 0,5,4 8,12,13 5,6,12 8,9,10 " +
+                "5,11,10 2,3,7 3,4,7 5,10,9 5,9,8 0,3,2 7,15,14 1,2,6 0,1,5 1,6,5 8,13,14 0,2,1 ");
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void FlatTrianglesInARow_AllGo(string similarity)
+        {
+            Similarity s = Similarity.ByName(similarity);
+            DMesh3 m = Invariance.Transformed(TwoRounds(), s);
+            var cleanup = new MeshPostRepairCleanup(m);
+            cleanup.Apply();
+            Assert.True(cleanup.RefusedVolumeCollapses > 0);
+            Assert.Equal(0, WithoutArea(m, s.Scale));
+            ResultChecks.AssertClean(m);
+            if (s.IsExact) {
+                DMesh3 plain = TwoRounds();
+                new MeshPostRepairCleanup(plain).Apply();
+                Assert.True(Invariance.MappedBack(m, s).IsSameMesh(plain, true));
+            }
+        }
+
         // splits the nearest triangle of the top of the box into three at p
         static void PokeTop(DMesh3 m, Vector3d p)
         {
