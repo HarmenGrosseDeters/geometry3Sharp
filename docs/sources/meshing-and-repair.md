@@ -698,3 +698,15 @@ Implemented from published papers only; **no external code read or ported**. Reu
 |---|---|
 | Centre lines from level curves of the surface distance from each end | F. Lazarus, A. Verroust, *Level set diagrams of polyhedral objects*, Solid Modeling 1999 (idea; no code) |
 | Body segment lengths as shares of the height | R. Drillis, R. Contini, *Body segment parameters*, 1966 |
+
+## Subdivision surfaces (`CatmullClarkSubdivision`, `LoopSubdivision`)
+
+Implemented strictly from published academic papers; no third-party or GPL code was read or ported.
+
+| Part | Source |
+|---|---|
+| Catmull-Clark face, edge, and vertex subdivision stencils on arbitrary polygon meshes | E. Catmull, J. Clark, *Recursively generated B-spline surfaces on arbitrary topological meshes*, Computer-Aided Design 10(6):350–355, 1978 |
+| Loop triangle subdivision stencils and smooth vertex weight $\beta(n)$ | C. Loop, *Smooth Subdivision Surfaces Based on Triangles*, M.S. thesis, University of Utah, 1987 |
+| Exact Catmull-Clark limit-surface positions and subdominant Fourier tangent masks | M. Halstead, M. Kass, T. DeRose, *Efficient, fair interpolation using Catmull-Clark surfaces*, SIGGRAPH 1993, pp. 35–44 |
+| Semi-sharp creases (per-level sharpness decay, linear blending between smooth and sharp rules, dart and corner classification) | T. DeRose, M. Kass, T. Truong, *Subdivision surfaces in character animation*, SIGGRAPH 1998, pp. 85–94 |
+| Boundary and crease limit-tangent masks for smooth normals at extraordinary boundary vertices | H. Biermann, A. Levin, D. Zorin, *Piecewise smooth subdivision surfaces with normal control*, SIGGRAPH 2000, pp. 113–120 |

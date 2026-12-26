@@ -12,6 +12,7 @@ This guide covers isotropic triangle remeshing (`Remesher`, `RemesherPro`), cert
 | Certified remeshing (homeomorphic, two-sided distance bound) | `g3.CertifiedRemesher` | New mesh | [CertifiedRemeshExample.cs](../examples/CertifiedRemeshExample.cs) |
 | QEM simplification & certified deviation | `g3.Reducer`, `gs.PartitionedReducer`, `gs.MeshEnvelope` | In-place (`PartitionedReducer`: new mesh) | [SimplificationExample.cs](../examples/SimplificationExample.cs) |
 | Quad-dominant & pure-quad remeshing | `gs.QuadRemesher`, `g3.DPolyMesh`, `g3.PolyMeshIO` | New `DPolyMesh` | [QuadRemeshExample.cs](../examples/QuadRemeshExample.cs) |
+| Subdivision surfaces (Catmull-Clark, Loop) | `gs.CatmullClarkSubdivision`, `gs.LoopSubdivision`, `gs.SubdivisionBoundaryMode` | New mesh | [SubdivisionExample.cs](../examples/SubdivisionExample.cs) |
 | Surface smoothing | `g3.MeshIterativeSmooth`, `g3.LaplacianMeshSmoother` | In-place | [SmoothingExample.cs](../examples/SmoothingExample.cs) |
 | Handle-based deformation | `g3.ArapMeshDeformer`, `g3.BiharmonicMeshDeformer`, `g3.LaplacianMeshDeformer` | New (`ArapMeshDeformer`, `BiharmonicMeshDeformer`: `Compute(...).Mesh`) / in-place (`LaplacianMeshDeformer.SolveAndUpdateMesh`) | [DeformationExample.cs](../examples/DeformationExample.cs) |
 | Skin weights for given bones, bending by them | `g3.MeshSkinWeights` | New (`BoneIndex`, `Weight`; `Deform`: new mesh) | [SkinWeightsExample.cs](../examples/SkinWeightsExample.cs) |
@@ -267,6 +268,20 @@ bool inside = envelope.Status == EnvelopeStatus.Ready
 - **Known limit and fallback (#2338, #2339):** The extraction links the lattice points of the position field (Jakob et al. 2015) without an embedded-graph guarantee, so on a coarse closed input that needs the refined retry, another valid tie-break of the same flat faces can decide between closed and open. Where a closed input's result still does not close up, a fallback fills its holes: each hole (the loop of a dropped face) is split into faces of at most `MaxFaceSides` sides, a folded hole is merged with a neighbouring face first, and a face that `DPolyMesh.ToDMesh3` cannot triangulate is split.
 - **Fallback checks:** The fallback's result is used only if it is closed as polygons and as triangles, manifold, of the input's Euler characteristic and component count, every new face faces the input surface, its area is at most 1.1 of the input's and it covers at least `MinOpenCoverage`; otherwise the result is `NoFaces` with the reason. It does not split holes above 48 sides or fill more than 64 holes, and does not run after a successful `PureQuads` repair. A result that closes without the fallback is never changed. On the sweep of #2353 it closes 77 of 292 refused runs.
 - **Saving quad meshes:** Use `PolyMeshIO` to write `.obj` (4-vertex `f` lines) or `.ply` (ASCII/binary). Triangle-only formats (STL, OFF, 3MF, glTF) cannot store quads.
+
+---
+
+## Subdivision Surfaces (`CatmullClarkSubdivision`, `LoopSubdivision`)
+
+- **Namespace & classes:** `gs.CatmullClarkSubdivision` (`DPolyMesh`), `gs.LoopSubdivision` (`DMesh3`), `gs.SubdivisionStatus`, `gs.SubdivisionBoundaryMode`.
+- **Input / mutability:** The input mesh is never modified. `Result` is a new mesh (`DPolyMesh` for Catmull-Clark, compact `DMesh3` for Loop). Calling `Compute()` repeatedly on one instance resets outputs and reproduces identical results.
+- **Boundary modes:** `Smooth` (default) uses cubic B-spline edge/vertex rules along boundaries. `PinCorners` keeps valence-2 boundary corners fixed. `PinAll` fixes all boundary vertices across levels and limit projection.
+- **Semi-sharp creases:** Call `SetCrease(v0, v1, sharpness)` (or `SetCreaseEdge(eid, sharpness)` on Loop) to apply DeRose-Kass-Truong (1998) creases. Sharpness `0` removes the crease, finite values decay by `1` per level, and `double.PositiveInfinity` marks a hard crease.
+- **Limit surface & normals:** Set `ProjectToLimitSurface = true` for exact Halstead (1993) / Loop limit positions (general n-gons included at `Levels = 0`). `CatmullClarkSubdivision.ComputeLimitNormals = true` fills `LimitNormals` using analytic eigenbasis tangents (`Vector3d.Zero` if degenerate).
+- **Attributes & topology:** Catmull-Clark preserves `FaceGroups` and outputs pure quads for `Levels >= 1`. Loop with `PreserveAttributes = true` (default) interpolates vertex UVs and colors, propagates `TriangleGroups`, and writes analytic limit normals when the input has vertex normals.
+- **Determinism & limits:** Both classes use `CoreMath.Cos` and `CoreMath.Sin` (no platform `libm`), deterministic canonical rings, and parallel loops that match serial runs bit for bit. Inputs with non-manifold edges, inconsistent winding, or bowtie vertices return `NonManifoldEdge`.
+- **Guards:** `MaxOutputFaces` (`2,000,000`) and `MaxOutputTriangles` (`4,000,000`) are checked before allocating each level (`FaceLimitExceeded`). `Cancellation` stops cleanly with `Cancelled`.
+- **Example:** [SubdivisionExample.cs](../examples/SubdivisionExample.cs)
 
 ---
 
