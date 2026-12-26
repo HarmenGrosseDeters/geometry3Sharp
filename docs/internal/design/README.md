@@ -28,6 +28,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [MITERED_OFFSET_ALGORITHM.md](../../algorithms/MITERED_OFFSET_ALGORITHM.md) | High-level algorithm document of `MeshMiteredOffset`: phases P0-P6 with contracts, invariants, failure modes linked to issues, pseudocode naming the real functions, decisions and dropped ideas (no library code) |
 | [MITERED_BLADE_JOINS.md](MITERED_BLADE_JOINS.md) | Mitered offset at blades (edges with a miter longer than the limit): bevel direction, corners cut instead of dropped, proof that no cut opens a gap (#2062) |
 | [MITERED_COVERED_CUT_LINES.md](MITERED_COVERED_CUT_LINES.md) | Mitered offset memory class (#2363, #1806): leave out the parts of the cut lines that other offset polyhedra cover, also in their outer planes; proof, what the code does, cost, tests |
+| [MESH_EDGE_BEVEL.md](MESH_EDGE_BEVEL.md) | Stage 0 design & geometric oracle for `MeshEdgeBevel` (Tier L): chamfer/fillet profiles, `SourceMap.FindTransitionEdges`, valence 1–n corners, clamping, `NotCleanReason` gate, and 10 planned hand mutants |
 | [EXACT_LIMB_SIGNS.md](EXACT_LIMB_SIGNS.md) | Exact sign stages on stack limbs |
 | [EXACT_VOLUME_SIGN.md](EXACT_VOLUME_SIGN.md) | Exact sign of signed mesh volume for zero-volume sheet removal |
 | [PAIR_SEARCH.md](PAIR_SEARCH.md) | Candidate triangle pair search in the exact arrangement |
