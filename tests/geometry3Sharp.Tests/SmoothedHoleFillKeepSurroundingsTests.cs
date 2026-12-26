@@ -101,7 +101,8 @@ namespace geometry3Sharp.Tests
             Assert.True(f.ConstrainedFallbackUsed && !f.SurroundingsRemeshed);
         }
 
-        // the guard's only remedy is the inner fill, which was declined already: a loss above the guard is refused (#4081), a smaller one kept
+        // the guard's only remedy is the inner fill, which was declined already. The other fill loses more than a quarter of this small part: with a
+        // guard below that loss it is refused (#4081), with the default guard kept
         [Fact]
         public void AfterADeclinedInnerFill_TheGuardDoesNotTryItAgain()
         {
@@ -116,6 +117,7 @@ namespace geometry3Sharp.Tests
             KeepsAll(SmoothedHoleFillUnevenHoleTests.UnevenBox(178, out _), m);
             f = Fill(m, loop);
             Assert.True(f.Apply() && f.SurroundingsRemeshed);
+            Assert.True(Volume(m) < 0.75 * Volume(SmoothedHoleFillUnevenHoleTests.UnevenBox(178, out _)));
             Assert.InRange(f.VolumeChange, -f.VolumeGuard, -1e-6);
             Assert.Equal(inside.AttemptCount + 1, f.AttemptCount);
         }

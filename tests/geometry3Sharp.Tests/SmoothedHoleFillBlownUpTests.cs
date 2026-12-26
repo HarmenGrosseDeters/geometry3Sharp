@@ -76,6 +76,7 @@ namespace geometry3Sharp.Tests
             Assert.True(f.FillTriangles.Length > 10000);
             Assert.True(m.IsClosed());
             Assert.True(f.FillTriangles.Max(t => m.GetTriCentroid(t).z) > 3);
+            Assert.True(f.FillTriangles.Sum(t => m.GetTriArea(t)) > 15 * Math.PI);        // (15 times the area of the hole)
         }
 
         // (22 s to 60 s before, all seven attempts)
@@ -176,6 +177,41 @@ namespace geometry3Sharp.Tests
             Assert.False(f.Apply());
             Assert.Equal("", f.RestoreIncomplete ? "not put back" : "");
             AssertSameMesh(before, m);
+        }
+
+        // more than one round of smoothing: none follows on a fill that blew up
+        [Fact]
+        public void MoreRounds_EndToo()
+        {
+            DMesh3 m = Horn(2, true);
+            SmoothedHoleFill f = Fill(m);
+            f.SmoothSolveIterations = 3;
+            Assert.True(f.Apply());
+            Assert.Equal(2, f.AttemptCount);
+            Assert.True(f.MostTriangles < 10000, $"{f.MostTriangles}");
+        }
+
+        // many triangles alone are no reason to stop: the area needs them
+        [Fact]
+        public void ManyTriangles_ThatTheAreaNeeds_AreMade()
+        {
+            DMesh3 m = Prism(4, Math.Sqrt(0.5), 1, 0.05);
+            var f = new SmoothedHoleFill(m, new MeshBoundaryLoops(m)[0]) { TargetEdgeLength = 0.02, KeepSurroundings = false, FallBackToConstrained = false };
+            f.Apply();
+            Assert.True(f.MostTriangles > 1000, $"{f.MostTriangles}");      // (more than 10,000 in the first remeshing; the smoothing then shrinks the part)
+        }
+
+        // a fill with an offset is meant to leave the surface
+        [Fact]
+        public void WithAnOffset_NothingEndsEarly()
+        {
+            DMesh3 m = Horn(8, false);
+            SmoothedHoleFill f = Fill(m);
+            f.ConstrainToHoleInterior = true;
+            f.OffsetDistance = 0.1;
+            f.OffsetDirection = Vector3d.AxisZ;
+            f.Apply();
+            Assert.True(f.MostTriangles > 10000, $"{f.MostTriangles}");
         }
 
         // a caller who sets up the remeshing, eg with shorter edges, gets what they ask for
