@@ -42,7 +42,7 @@ public static class RepairPipeline
     public const string EmptyMesh = "no triangles";
 
     /// <summary>the arm of the measurement</summary>
-    const bool KeepExactDefault = true;
+    const bool KeepExactDefault = false;
 
     public static LoadResult LoadMesh(string path)
     {
