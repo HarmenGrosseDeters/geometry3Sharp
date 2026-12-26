@@ -57,8 +57,25 @@ namespace gs
             phase("larger-grid");
             if (CancelF() || tooLarge) return null;
             // a cell next to a changed one gets another vertex; the triangles at those are made again, from a part wide enough to be right there
-            HashSet<Vector3i> replaced = Widened(grid.Changed, 1), contoured = Widened(replaced, 3);
+            HashSet<Vector3i> replaced = Widened(grid.Changed, 1);
             grid.Changed = null;
+            for (int attempt = 0; attempt < MaxWider; ++attempt) {
+                bool wider;
+                Stage stage = JoinedStage(first, replaced, mesh, tree, d, h, tauSlab, origin, out known, changed, phase, out wider);
+                if (stage != null || !wider || CancelF()) return stage;
+            }
+            return null;
+        }
+        const int MaxWider = 3;
+
+        // the triangles of first with a vertex in the blocks replaced by those of a new contour there. wider: the two did not fit at the seam, and the blocks there are now among them
+        Stage JoinedStage(Stage first, HashSet<Vector3i> replaced, DMesh3 mesh, SlabAABBTree tree, double d, double h, double tauSlab, Vector3d origin, out double[] known, HashSet<Vector3i> changed,
+            Action<string> phase, out bool wider)
+        {
+            known = null; wider = false;
+            AdaptiveOctree grid = first.Grid;
+            double ad = Math.Abs(d);
+            HashSet<Vector3i> contoured = Widened(replaced, 3);
             var stage = new Stage { Grid = grid, Signs = first.Signs, Fields = first.Fields };
             List<TriCertMeta> meta;
             DMesh3 part = ContourOctree(mesh, tree, grid, d, ad, h, tauSlab, first.Signs, first.Fields, out meta, out NonManifoldTriangles, out SelfIntersectionFree, contoured);
@@ -111,7 +128,18 @@ namespace gs
             stage.Mesh = joined;
             known = stays.ToArray();
             phase("larger-join");
-            if (!joined.IsClosed() || joined.VertexIndices().Any(v => joined.IsBowtieVertex(v))) return null;
+            var open = new HashSet<Vector3i>();
+            foreach (int v in joined.VertexIndices()) {
+                if (!joined.IsBoundaryVertex(v) && !joined.IsBowtieVertex(v)) continue;
+                Vector3d p = joined.GetVertex(v);
+                open.Add(new Vector3i(At(p.x, origin.x, size), At(p.y, origin.y, size), At(p.z, origin.z, size)));
+            }
+            if (open.Count > 0) {
+                int before = replaced.Count;
+                replaced.UnionWith(Widened(open, 1));
+                wider = replaced.Count > before;
+                return null;
+            }
             // (each of the two crosses nothing in itself, but near the seam they need not be the same)
             HashSet<Vector3i> near2 = Widened(replaced, 1);
             var zone = new DMesh3(MeshComponents.None);

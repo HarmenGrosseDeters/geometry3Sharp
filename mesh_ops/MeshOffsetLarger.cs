@@ -48,6 +48,7 @@ namespace gs
             DMesh3 result = stage.Mesh; double dev = stage.Deviation; int unc = stage.Uncertified; Cover cover = stage.Cover, first = cover;
             NonManifoldTriangles = 0; SelfIntersectionFree = true; UsedSparseGrid = true; missingRefineCells = 0; missingWork = new_missing_work();
             largerPath = true;
+            var later = new List<ThinPatch>();
             try {
                 if (check && RepairsMissing && !suppressRefine && !suppressMissing && cover.Bound > near) {
                     maker.KeepSmall(cover.Missing.Concat(cover.Open).Select(y => cell_at(y, origin, h)), SmallRings);
@@ -70,9 +71,14 @@ namespace gs
                     var around = new HashSet<Vector3i>();
                     foreach (Vector3i c in changed)
                         for (int l = -reach; l <= reach; ++l) for (int j = -reach; j <= reach; ++j) for (int i = -reach; i <= reach; ++i) around.Add(new Vector3i(c.x + i, c.y + j, c.z + l));
-                    cover = cover_offset(mesh, tree, stage.Mesh, d, h, near, UseParallel, CancelF, (y) => around.Contains(cell_at(y, origin, h)));
-                    phase("missing-again");
-                    if (CancelF()) return false;
+                    // (most of what is missing is brought back by the first round, which checks it then: so what changed here is checked after that round, with it)
+                    bool paid = false;
+                    Func<DMesh3, Func<Vector3d, bool>, Cover> owed = (now, done) => {
+                        paid = true;
+                        Cover c = cover_offset(mesh, tree, now, d, h, near, UseParallel, CancelF, (y) => around.Contains(cell_at(y, origin, h)) && (done == null || !done(y)));
+                        later.AddRange(c.Thin);
+                        return c;
+                    };
                     result = stage.Mesh; dev = stage.Deviation; unc = stage.Uncertified;
                     double cap = ad + 2 * h;
                     Func<Vector3i, double> value = values_on_demand(tree, d, cap, origin, h, nx, ny, nz);
@@ -81,12 +87,16 @@ namespace gs
                         Contour = (part) => contour(h, value, 1, part) };
                     List<Vector3i> region = null;
                     trianglesOfOneSize = stage.TrianglesOfOneSize();      // (the work limit counts as on a grid of one cell size)
-                    repair_missing(null, local, value, origin, h, contour, tree, mesh, d, h, tol, near, ref result, ref cover, ref region, ref dev, ref unc);
+                    repair_missing(null, local, value, origin, h, contour, tree, mesh, d, h, tol, near, ref result, ref cover, ref region, ref dev, ref unc, owed);
+                    if (!paid && CancelF()) return false;
                     if (RefineRejectReason == "seam") { LargerReason = "join"; return false; }
                     if (CancelF()) RefineRejectReason = Cut;
                     phase("refinemissing");
                 }
             } finally { largerPath = false; trianglesOfOneSize = 0; }
+            // (thin parts that the first mesh had and the changed one has not)
+            var named = new HashSet<Vector3d>(first.Thin.Select(t => t.At));
+            first.Thin.AddRange(later.Where(t => named.Add(t.At)));
             if (check) set_cover(cover, first.Thin, result, h, wayBack, tol, sInv);
             wayBackBroke = false;
             way_back(result, dev, unc, wayBack, tol, refPt, sInv, recentred, phase);

@@ -127,6 +127,13 @@ namespace gs
             public long Patches, ThinPatches;
             public int CappedBlocks;            // searched after MaxCoverPatches were used
             public List<ThinPatch> Thin = new List<ThinPatch>();        // points of parts thinner than MissingMinDepth that are not in this result
+            // the cover of other places of the same result
+            public void Add(Cover o)
+            {
+                Missing.AddRange(o.Missing); Open.AddRange(o.Open); Thin.AddRange(o.Thin);
+                Largest = Math.Max(Largest, o.Largest); Bound = Math.Max(Bound, o.Bound);
+                Patches += o.Patches; ThinPatches += o.ThinPatches; CappedBlocks += o.CappedBlocks;
+            }
             // a lower bound, or (the farthest part still missing) about the same with fewer patches left
             public bool BetterThan(Cover o, double h)
             {

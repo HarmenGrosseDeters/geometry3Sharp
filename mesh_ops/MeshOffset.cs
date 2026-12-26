@@ -945,8 +945,9 @@ namespace gs
 
         // the rounds with finer cells around what the check found missing, and the tips after them
         void repair_missing(DualContouring dc, LocalBase local, Func<Vector3i, double> nodeValue, Vector3d origin, double hGrid, Func<double, Func<Vector3i, double>, int, List<Vector3i>, DualContouring> contour,
-            DMeshAABBTree3 tree, DMesh3 mesh, double d, double h, double tol, double near, ref DMesh3 result, ref Cover cover, ref List<Vector3i> region, ref double dev, ref int unc)
+            DMeshAABBTree3 tree, DMesh3 mesh, double d, double h, double tol, double near, ref DMesh3 result, ref Cover cover, ref List<Vector3i> region, ref double dev, ref int unc, Func<DMesh3, Func<Vector3d, bool>, Cover> owed = null)
         {
+            // owed: cover is that of the result before a change; this checks what changed, but for the places given. A round that is kept has checked those, else all of it is checked here
             var badCells = new List<Vector3i>();
             var again = new RejectedCells(cell_at(mesh.CachedBounds.Max + Math.Abs(d) * Vector3d.One, origin, hGrid));
             MissingRound last = null;        // (the round before)
@@ -958,14 +959,20 @@ namespace gs
                 DMesh3 refined = refine_missing(dc, local, nodeValue, origin, hGrid, tree, mesh, result, cover.Missing.Concat(cover.Open).ToList(), badCells, d, tol, F, ref region2, ref dev2, ref unc2, ref free2, out nearby, round, last);
                 last = round;
                 if (refined == null) {
+                    if (owed != null) { cover = owed(result, null); owed = null; }
                     if (at_limit(RefineRejectReason)) break;
                     // (a few triangles, mostly at the border of the finer cells, are not certified: the same round once more with their cells among the finer ones)
                     if (RefineRejectReason == "bound not lower" && again.Add(badCells, F, rejectedUnc, rejectedDev)) F /= 2;
                     continue;
                 }
                 Cover left = cover_again(mesh, tree, refined, d, h, near, nearby);
+                if (owed != null) left.Add(owed(refined, nearby));
                 if (CancelF()) break;
-                if (!left.BetterThan(cover, h)) { RefineRejectReason = "not less missing"; continue; }
+                if (!left.BetterThan(cover, h)) {
+                    if (owed != null) { cover = owed(result, null); owed = null; }
+                    RefineRejectReason = "not less missing"; continue;
+                }
+                owed = null;
                 result = refined; cover = left; region = region2; dev = dev2; unc = unc2;
                 SelfIntersectionFree = free2; MissingRefineFactor = F; RefineRejectReason = ""; if (F == FinestRound) finest = round;
             }
