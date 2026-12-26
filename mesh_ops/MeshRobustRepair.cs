@@ -1219,6 +1219,7 @@ namespace gs
             } finally {
                 ResolvesAsked = resolves.Asked;
                 ResolvesKept = resolves.Hits;
+                RoundingsKept = resolves.RoundingHits;
                 AsGivenRepeats = resolves.RepeatedResults;
                 WallsAsked = resolves.WallsAsked;
                 WallsKept = resolves.WallHits;
@@ -1354,6 +1355,8 @@ namespace gs
         /// <summary> (tests, benchmarks) exact resolves the last Apply() asked for, and how many of them it had already computed </summary>
         internal int ResolvesAsked { get; private set; }
         internal int ResolvesKept { get; private set; }
+        /// <summary> (tests) the roundings of a separated result that the last Apply() asked for and had run already </summary>
+        internal int RoundingsKept { get; private set; }
         /// <summary> output, for the tests: walls and bodies of hollow spaces to be closed in the last Apply(), and those that had been closed before </summary>
         internal int WallsAsked { get; private set; }
         internal int WallsKept { get; private set; }
@@ -5040,7 +5043,10 @@ namespace gs
                             PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
                             CleanUntouchedVertexF = cleanUntouched
                         };
-                        rounding.Apply();
+                        if (resolves == null)
+                            rounding.Apply();
+                        else
+                            rounding = resolves.Round(rounding, cleanUntouched == null ? null : separated);
                         if (rounding.UsedLocalNonExactScan)
                             ApplyCacheSeparatedLocalScans++;
                         SeparatedRounding = rounding;

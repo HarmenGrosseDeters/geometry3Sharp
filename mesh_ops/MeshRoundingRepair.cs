@@ -1806,8 +1806,9 @@ namespace g3
         readonly HashSet<int> witnessSet = new HashSet<int>();
         readonly List<int> witnessNear = new List<int>();
         readonly HashSet<int> witnessNearSet = new HashSet<int>();
-        readonly HashSet<long> witnessTested = new HashSet<long>(g3.EdgeKeyComparer.Instance);
-        readonly List<Index2i> blockers = new List<Index2i>(BlockersKept);
+        readonly KeySet witnessTested = new KeySet();
+        readonly List<Index2i> blockers = new List<Index2i>(BlockersKept), blockersBefore = new List<Index2i>(BlockersKept);
+        readonly KeySet blockersNow = new KeySet();
         bool useBlockers = true;
 
         // the range of the added triangle being tested, for its hub tHub (-1: none computed yet; reset per added triangle)

@@ -228,6 +228,21 @@ namespace geometry3Sharp.Tests
             Assert.True(r.ResolvesKept > 0 && r.AsGivenRepeats > 0, r.ResolvesKept + " " + r.AsGivenRepeats);
         }
 
+        // turned, so that boxes that touch are a rounding apart: the result is separated at its contacts and rounded once more, and that is asked for again by the next attempt
+        [Theory]
+        [InlineData(4)]
+        [InlineData(55)]
+        [InlineData(57)]
+        public void ARoundingOfASeparatedResult_IsNotRunAgain(int seed)
+        {
+            DMesh3 input = Scene(seed);
+            MeshTransforms.Rotate(input, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37));
+            MeshRobustRepair r = AssertTheSame(input, "seed " + seed);
+            Assert.True(r.RoundingsKept > 0);
+            // (one that changes the mesh, and one that leaves it)
+            Assert.Equal(seed != 57, r.ExactRoundingEdits.Any(e => e.b > 0));
+        }
+
         [Fact]
         public void TwiceOnOneInstance_AsTwoInstances()
         {
