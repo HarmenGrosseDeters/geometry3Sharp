@@ -264,5 +264,24 @@ namespace geometry3Sharp.Tests
             Assert.ThrowsAny<Exception>(() => octree.BuildOnGrid(origin, 0.2, 4));
             Assert.Empty(octree.SurfaceCells);
         }
+
+        [Fact]
+        public void TheSameGrid_AfterAChangeOfTheAccuracyOfOneOfTwoTrees_HasNewValues()
+        {
+            DMesh3 open = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 8 }.Generate().MakeDMesh();
+            for (int tid = 0; tid < 100; ++tid)
+                open.RemoveTriangle(tid);
+            foreach (int changed in new[] { 0, 1 }) {
+                var meshes = changed == 0 ? new[] { open, Cube(5) } : new[] { Cube(5), open };
+                var octree = new WindingNumberOctree(meshes, meshes.Select(m => new DMeshAABBTree3(m, true) { FWNBeta = 0.5 }).ToArray(), w => Math.Max(w[0], w[1]));
+                Vector3d origin = -1.5 * Vector3d.One;
+                octree.BuildOnGrid(origin, 0.2, 4);
+                double before = octree.NodeValue(new Vector3i(3, 3, 3));
+                octree.Spatials[changed].FWNBeta = 8;
+                octree.BuildOnGrid(origin, 0.2, 4);
+                Assert.NotEqual(before, octree.NodeValue(new Vector3i(3, 3, 3)));
+                AssertAsNew(octree, origin, 0.2, 4);
+            }
+        }
     }
 }
