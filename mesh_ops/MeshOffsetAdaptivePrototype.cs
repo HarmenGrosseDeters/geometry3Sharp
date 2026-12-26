@@ -249,7 +249,32 @@ namespace gs
                 for (int k = 0; k <= maxLevel; ++k) ByLevel[k] = new Dictionary<long, OctreeLeaf>(EdgeKeyComparer.Instance);
             }
 
-            public void AddLeaf(OctreeLeaf leaf) => ByLevel[leaf.Level][OctreeKey.Pack3(leaf.I, leaf.J, leaf.L)] = leaf;
+            public List<OctreeLeaf> Added;      // (where it is set) the leaves added since
+            public void AddLeaf(OctreeLeaf leaf)
+            {
+                ByLevel[leaf.Level][OctreeKey.Pack3(leaf.I, leaf.J, leaf.L)] = leaf;
+                if (Added != null) Added.Add(leaf);
+            }
+
+            // the leaves that can touch a finer one only since Added was started: the added leaves, and the leaves one level up around them
+            public List<OctreeLeaf>[] AddedAndAround()
+            {
+                var lists = new List<OctreeLeaf>[MaxLevel + 1];
+                var seen = new HashSet<OctreeLeaf>();
+                for (int k = 0; k <= MaxLevel; ++k) lists[k] = new List<OctreeLeaf>();
+                foreach (OctreeLeaf leaf in Added) {
+                    int k = leaf.Level;
+                    if (!ByLevel[k].TryGetValue(OctreeKey.Pack3(leaf.I, leaf.J, leaf.L), out OctreeLeaf now) || !ReferenceEquals(now, leaf)) continue;
+                    if (seen.Add(leaf)) lists[k].Add(leaf);
+                    if (k == MaxLevel) continue;
+                    for (int dl = -1; dl <= 1; ++dl) for (int dj = -1; dj <= 1; ++dj) for (int di = -1; di <= 1; ++di) {
+                        int i = leaf.I + di, j = leaf.J + dj, l = leaf.L + dl;
+                        if (i < 0 || j < 0 || l < 0) continue;
+                        if (ByLevel[k + 1].TryGetValue(OctreeKey.Pack3(i >> 1, j >> 1, l >> 1), out OctreeLeaf above) && seen.Add(above)) lists[k + 1].Add(above);
+                    }
+                }
+                return lists;
+            }
             public void RemoveLeaf(OctreeLeaf leaf) => ByLevel[leaf.Level].Remove(OctreeKey.Pack3(leaf.I, leaf.J, leaf.L));
 
             public bool ContainsLeaf(OctreeLeaf leaf)
@@ -1346,22 +1371,26 @@ namespace gs
             if (!anyLeaf) { nothingKept = true; return octree; }
 
             // Cached exact node sign evaluation helper for splits and transition consistency
+            // the sign at a node from the slab of a leaf, else from the distance (reads only)
+            NodeSign SlabCornerSign(OctreeLeaf slab, int fx, int fy, int fz)
+            {
+                Vector3d p = octree.NodePos(fx, fy, fz);
+                double sv = slab.PlaneN.Dot(p) - slab.PlaneAlpha;
+                if (sv > slab.SlabDelta) return new NodeSign { Sign = -1 };
+                if (sv < -slab.SlabDelta) return new NodeSign { Sign = 1 };
+                double dsq;
+                int tt = tree.FindNearestTriangle(p, out dsq, cap);
+                double fval = d - sideWant * ((tt == DMesh3.InvalidID) ? cap : Math.Min(Math.Sqrt(dsq), cap));
+                return new NodeSign { Sign = fval > 0 ? (sbyte)1 : (sbyte)-1, Measured = true, Field = fval };
+            }
             sbyte EvalSlabCornerSign(OctreeLeaf slab, int fx, int fy, int fz)
             {
                 long nk = OctreeKey.Pack3(fx, fy, fz);
                 if (nodeSigns.TryGetValue(nk, out sbyte cached)) return cached;
-                Vector3d p = octree.NodePos(fx, fy, fz);
-                double sv = slab.PlaneN.Dot(p) - slab.PlaneAlpha;
-                if (sv > slab.SlabDelta) { nodeSigns[nk] = -1; return -1; }
-                if (sv < -slab.SlabDelta) { nodeSigns[nk] = 1; return 1; }
-                double dsq;
-                int tt = tree.FindNearestTriangle(p, out dsq, cap);
-                double uu = (tt == DMesh3.InvalidID) ? cap : Math.Min(Math.Sqrt(dsq), cap);
-                double fval = d - sideWant * uu;
-                sbyte sgn = fval > 0 ? (sbyte)1 : (sbyte)-1;
-                nodeSigns[nk] = sgn;
-                nodeFields[nk] = fval;
-                return sgn;
+                NodeSign ns = SlabCornerSign(slab, fx, fy, fz);
+                nodeSigns[nk] = ns.Sign;
+                if (ns.Measured) nodeFields[nk] = ns.Field;
+                return ns.Sign;
             }
 
             // Step 1b: 2:1 Balancing + iterative 1-level refinement of non-single-patch children
@@ -1432,24 +1461,47 @@ namespace gs
             // Ensure every subdivided coarse edge and face of every SlabLeaf matches the fine sign topology.
             var badTransition = new List<OctreeLeaf>();
             var tmpChildren = new List<OctreeLeaf>(8);
+            octree.Added = null;
+            const int CheckPart = 256;
             while (!CancelF()) {
                 badTransition.Clear();
+                // after the first round only what was added, and what is around it, can have changed
+                List<OctreeLeaf>[] changed = octree.Added != null ? octree.AddedAndAround() : null;
+                octree.Added = new List<OctreeLeaf>();
                 for (int k = 1; k <= kStop; ++k) {
                     if (octree.ByLevel[k].Count == 0 || octree.ByLevel[k - 1].Count == 0) continue;
                     int span = 1 << k;
                     int half = span >> 1;
-                    var lvList = new List<OctreeLeaf>(octree.ByLevel[k].Values);
-                    var touchesFiner = new bool[lvList.Count];
-                    Action<int> checkTouch = (idx) => {
-                        OctreeLeaf lf = lvList[idx];
-                        if (lf.Kind != LeafKind.Empty && TouchesFinerLevel(octree, lf, span, half))
-                            touchesFiner[idx] = true;
+                    List<OctreeLeaf> lvList = changed != null ? changed[k] : new List<OctreeLeaf>(octree.ByLevel[k].Values);
+                    // the signs that are not known yet are kept per part and written afterwards in the order of the cells: the same as one cell after the other
+                    int parts = (lvList.Count + CheckPart - 1) / CheckPart;
+                    var bad = new List<OctreeLeaf>[parts];
+                    var signs = new Dictionary<long, NodeSign>[parts];
+                    Action<int> checkPart = (part) => {
+                        var found = new Dictionary<long, NodeSign>(EdgeKeyComparer.Instance);
+                        Func<OctreeLeaf, int, int, int, sbyte> sign = (leaf, fx, fy, fz) => {
+                            long nk = OctreeKey.Pack3(fx, fy, fz);
+                            if (nodeSigns.TryGetValue(nk, out sbyte cached)) return cached;
+                            if (!found.TryGetValue(nk, out NodeSign ns)) found[nk] = ns = SlabCornerSign(leaf, fx, fy, fz);
+                            return ns.Sign;
+                        };
+                        for (int idx = part * CheckPart; idx < Math.Min(lvList.Count, (part + 1) * CheckPart); ++idx) {
+                            OctreeLeaf lf = lvList[idx];
+                            if (lf.Kind == LeafKind.Empty || !TouchesFinerLevel(octree, lf, span, half) || !HasTransitionInconsistency(octree, lf, span, half, sign)) continue;
+                            (bad[part] ?? (bad[part] = new List<OctreeLeaf>())).Add(lf);
+                        }
+                        if (found.Count > 0) signs[part] = found;
                     };
-                    if (UseParallel && lvList.Count >= 64) gParallel.ForIndex(lvList.Count, checkTouch);
-                    else for (int idx = 0; idx < lvList.Count; ++idx) checkTouch(idx);
-                    for (int idx = 0; idx < lvList.Count; ++idx) {
-                        if (touchesFiner[idx] && HasTransitionInconsistency(octree, lvList[idx], span, half, EvalSlabCornerSign))
-                            badTransition.Add(lvList[idx]);
+                    if (UseParallel && parts > 1) gParallel.ForIndex(parts, checkPart);
+                    else for (int part = 0; part < parts; ++part) checkPart(part);
+                    for (int part = 0; part < parts; ++part) {
+                        if (bad[part] != null) badTransition.AddRange(bad[part]);
+                        if (signs[part] == null) continue;
+                        foreach (var kv in signs[part]) {
+                            if (nodeSigns.ContainsKey(kv.Key)) continue;
+                            nodeSigns[kv.Key] = kv.Value.Sign;
+                            if (kv.Value.Measured) nodeFields[kv.Key] = kv.Value.Field;
+                        }
                     }
                 }
                 if (badTransition.Count == 0) break;
@@ -1476,6 +1528,7 @@ namespace gs
                     if (tooLarge) return octree;
                 }
             }
+            octree.Added = null;
             PhaseMilliseconds["o_trans"] = oSw.ElapsedMilliseconds;
 
             return octree;
@@ -1496,6 +1549,8 @@ namespace gs
             }
             if (anyRef) octree.Balance2To1(splitOne);
         }
+
+        struct NodeSign { public sbyte Sign; public bool Measured; public double Field; }
 
         static bool TouchesFinerLevel(AdaptiveOctree octree, OctreeLeaf leaf, int span, int half)
         {
