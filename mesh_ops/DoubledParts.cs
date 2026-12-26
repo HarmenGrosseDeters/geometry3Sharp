@@ -615,7 +615,8 @@ namespace gs
                     continue;
                 any = true;
                 // (inside the part. Where the copies cancel, the other side is the same)
-                if (Math.Abs(given.At(Beside(groups[i].Corners, points, -part.Turn[k] * face[i]))) <= 0.5)
+                Index3i t = groups[i].Corners;
+                if (Math.Abs(given.At(given.NotBeyond((points[t.a] + points[t.b] + points[t.c]) / 3, Beside(t, points, -part.Turn[k] * face[i])))) <= 0.5)
                     return true;
             }
             return any == false;

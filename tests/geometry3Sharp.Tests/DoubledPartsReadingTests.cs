@@ -541,5 +541,41 @@ namespace geometry3Sharp.Tests
             Assert.Equal(plain, both);
             Assert.Equal(SolidFracture.ImpactSeeds(Second, new Vector3d(4, 0, 0), 3, 20, 3), SolidFracture.ImpactSeeds(BothSides(Second), new Vector3d(4, 0, 0), 3, 20, 3));
         }
+
+        // two pyramids on one square with the corners r away from its middle, without small side faces
+        static DMesh3 DoublePyramid(double r, double z, double height)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < 4; ++i)
+                m.AppendVertex(new Vector3d(i % 2 == 0 ? (1 - i) * r : 0, i % 2 == 1 ? (2 - i) * r : 0, z));
+            int top = m.AppendVertex(new Vector3d(0, 0, z + height)), bottom = m.AppendVertex(new Vector3d(0, 0, z - height));
+            for (int i = 0; i < 4; ++i) {
+                m.AppendTriangle(i, (i + 1) % 4, top);
+                m.AppendTriangle((i + 1) % 4, i, bottom);
+            }
+            return m;
+        }
+
+        /// <summary>
+        /// a solid that is stored with both sides, thinner than the step from its triangles to the points at which the file is asked for it, between two plates: the points lay in the plates, and the
+        /// solid counted as one that is there anyway (#3930)
+        /// </summary>
+        [Theory]
+        [InlineData(1e-2)]
+        [InlineData(2e-4)]
+        [InlineData(1e-6)]
+        public void AThinDoubledSolid_CloseToOthers_IsRead(double thickness)
+        {
+            double t = thickness;
+            DMesh3 plates = Join(Box(-15, -15, -10, 15, 15, 0), Box(-15, -15, 3 * t, 15, 15, 10)), sheet = DoublePyramid(10, 1.5 * t, t / 2), probe = Box(-12, -12, 0.5 * t, 12, 12, 2.5 * t);
+            foreach (Similarity f in new[] { Similarity.Identity, Similarity.Pow2Small, Similarity.Pow2Large, Similarity.Rotated }) {
+                DMesh3 file = Invariance.Transformed(Join(plates, BothSides(sheet)), f);
+                var o = new ExactMeshBoolean(file, Invariance.Transformed(probe, f), ExactMeshBoolean.Operations.Intersection);
+                Assert.True(o.Compute(), f.Name);
+                Assert.Single(o.DoubledInputs);
+                double volume = 200.0 / 3 * t * f.Scale * f.Scale * f.Scale;
+                Assert.InRange(Invariance.Volume(o.Result) / volume, 1 - 1e-6, 1 + 1e-6);
+            }
+        }
     }
 }
