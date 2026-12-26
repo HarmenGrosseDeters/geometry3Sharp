@@ -43,6 +43,12 @@ namespace TetEnvelopeMesher
                 // (the library compares no more than 64 parts)
                 if (topology == TetMeshFidelity.TopologyResult.NotComparable) { if (!touches) topology = got.Holes == want.Holes ? TetMeshFidelity.TopologyResult.Same : TetMeshFidelity.TopologyResult.Different; }
             }
+            // slits without width between crossing bodies count as holes of the exact union (112530: 43, and 27 to 31 if its surface moves by 0.01 %), so holes are wrong only outside the range of such counts
+            if (topology == TetMeshFidelity.TopologyResult.Different && union != null && Count(border, size).Parts == Count(union, size).Parts) {
+                int least = Count(union, size).Holes, most = least, got = Count(border, size).Holes;
+                foreach (double by in new[] { 1e-5, -1e-5, 1e-4, -1e-4 }) if (Union(Moved(solid, by * size), null) is DMesh3 moved) { int h = Count(moved, size).Holes; least = Math.Min(least, h); most = Math.Max(most, h); }
+                if (most > least) counts += $" ({least} to {most} if its surface moves by 0.01 %)"; if (got >= least && got <= most) topology = TetMeshFidelity.TopologyResult.NotComparable;
+            }
             if (topology == TetMeshFidelity.TopologyResult.Different) fails.Add("topology different");
             double error; string how; var exact = new TetMeshFidelity(); sw.Restart();
             if (closed && exact.MeasureVolumesExactly(result, solid, () => sw.Elapsed.TotalSeconds > 60) && !double.IsNaN(exact.VolumeError)) { error = exact.VolumeError; how = "exact"; }
@@ -58,6 +64,11 @@ namespace TetEnvelopeMesher
             return $"{(solved ? "SOLVED" : "NOT SOLVED")} input {kind}; tets {result.Tets.Count}, volume error {100 * error:F2} % {how}, topology {topology}, {counts}, angles: worst {worst:F2}, 1st percentile {p1:F2}, median {q.MinDihedral.Median:F1}, input at most {100 * lost:F2} % from the border, border {100 * added:F2} % from the input{(fails.Count > 0 ? "; " + string.Join(", ", fails) : "")}";
         }
         static DMesh3 Welded(DMesh3 given) { var m = new DMesh3(given, true); new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply(); return new DMesh3(m, true); }
+        static DMesh3 Moved(DMesh3 m, double by)
+        {
+            var r = new DMesh3(m, true); foreach (int v in m.VertexIndices()) { Vector3d n = Vector3d.Zero; foreach (int t in m.VtxTrianglesItr(v)) n += m.GetTriArea(t) * m.GetTriNormal(t); if (n.Length > 0) r.SetVertex(v, m.GetVertex(v) + by * n.Normalized); }
+            return r;
+        }
         static bool Closed(DMesh3 m) => !m.EdgeIndices().Any(e => m.IsBoundaryEdge(e));
         internal static bool IsClosed(DMesh3 given) => Closed(Welded(given));
         internal static TetMeshFidelity.TopologyResult TopologyAgainst(DMesh3 union, TetMesh3 result)
@@ -140,12 +151,12 @@ namespace TetEnvelopeMesher
             return most;
         }
 
-        /// <summary> arm: envelope, default, tolerance (SurfaceTolerance 0.001), finished (the same with FinishSurfaceTolerance), or a file of doubles and ints written from another program's result </summary>
+        /// <summary> arm: envelope, envelope-before, default, tolerance (SurfaceTolerance 0.001), finished (the same with FinishSurfaceTolerance), or a file of doubles and ints written from another program's result </summary>
         public static TetMesh3 Run(string arm, DMesh3 mesh, out string note)
         {
             note = "";
-            if (arm == "envelope") {
-                var steps = new List<string>(); var m = new EnvelopeMesher { Log = l => { if (l.StartsWith("  ") && !l.StartsWith("   ") || l.Contains(" s  ")) steps.Add(l.Trim()); } }; TetMesh3 r = m.Compute(mesh);
+            if (arm == "envelope" || arm == "envelope-before") {       // (before: without the two cures of the simplification, #2964 8081116887)
+                var steps = new List<string>(); var m = new EnvelopeMesher { Uncrossed = arm == "envelope", CheckFirstStage = arm == "envelope", Log = l => { if (l.StartsWith("  ") && !l.StartsWith("   ") || l.Contains(" s  ")) steps.Add(l.Trim()); } }; TetMesh3 r = m.Compute(mesh);
                 note = $"tolerance {m.UsedTolerance}, rounds {m.Rounds}, never inserted {m.NeverInserted}, bits {Program.Hash(r)} | steps: {string.Join("; ", steps)}"; if (m.Refused != null) note = $"refused: {m.Refused} | {note}"; return m.Refused == null ? r : null;
             }
             if (arm == "default" || arm == "tolerance" || arm == "finished") {

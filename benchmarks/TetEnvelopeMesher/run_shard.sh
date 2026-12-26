@@ -1,5 +1,5 @@
 #!/bin/bash
-# One shard of the run on fresh models (#2964). Usage: run_shard.sh <known | pilot | full | trace> <shard> <shards> <TetEnvelopeMesher dll> <out file>
+# One shard of the run on fresh models (#2964). Usage: run_shard.sh <known | cures | pilot | full | trace> <shard> <shards> <TetEnvelopeMesher dll> <out file>
 # known: the 20 models of gate 3 and of the review of PR 4016 (the method was changed after them, so they are no fresh test); pilot: the first 5 ids of fresh100.txt; full: the other 95.
 # Always with the canary 218730 in shard 0. One process at a time, all arms of a model on the same machine.
 # A model is fetched at run time and deleted after use. 900 s for the method and the judge together; the line "computed" tells which of them was cut off.
@@ -12,7 +12,9 @@ if [ "$MODE" = trace ]; then
   curl -fsSL --retry 4 -m 600 -o "$DIR/83852.stl" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/83852.stl"
   timeout 600 dotnet "$DLL" mesh "$DIR/83852.stl" -v -bits | cut -c1-300 | tee -a "$OUT"; rm -rf "$DIR"; exit 0
 fi
-case "$MODE" in xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
+# cures: the known models and the five that the cures are for (registration 8081116887), with and without them
+CURED="112530 331745 325076 325084 226679"
+case "$MODE" in cures) IDS="$KNOWN $CURED";; xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
 [ "$SHARD" = 0 ] && IDS="$IDS 218730"
 k=0
 for id in $IDS; do
@@ -25,7 +27,8 @@ for id in $IDS; do
     [ "$rc" -eq 0 ] || echo "$id | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | tee -a "$OUT"
     rm -f "$f"; continue
   fi
-  for arm in envelope finished tolerance default; do
+  ARMS="envelope finished tolerance default"; [ "$MODE" = cures ] && ARMS="envelope envelope-before"
+  for arm in $ARMS; do
     timeout 900 dotnet "$DLL" judge $arm "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}
     [ "$rc" -eq 0 ] || echo "$id | $arm | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | tee -a "$OUT"
   done

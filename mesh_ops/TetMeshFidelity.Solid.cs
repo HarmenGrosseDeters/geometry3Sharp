@@ -114,7 +114,7 @@ namespace gs
         }
 
         // the least and the most through holes of the solid if every vertex of the input moves along its normal, outward or inward, by 0.001 or 0.01 % of the diagonal. false: cancelled
-        static bool holes_if_moved(DMesh3 input, double size, int as_given, Func<bool> cancel, out int least, out int most)
+        internal static bool holes_if_moved(DMesh3 input, double size, int as_given, Func<bool> cancel, out int least, out int most)
         {
             least = most = as_given; DMesh3 closed = welded(input);
             foreach (double by in new[] { 0.1 * ThinPart, -0.1 * ThinPart, ThinPart, -ThinPart }) {

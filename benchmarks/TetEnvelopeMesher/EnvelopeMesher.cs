@@ -85,19 +85,60 @@ namespace TetEnvelopeMesher
             diagonal = input.GetBounds().DiagonalLength; eps = tolerance * diagonal;
             S = input;
             if (Simplify) {
-                var s = new DMesh3(input, true); double rest = 0.8;
-                // a large input in two stages: first by quadrics, which are not certified but cost little (1772294: 0.28 envelopes of 0.2 asked for), then the rest with the certificate
-                if (input.TriangleCount > 20000) {
-                    new Reducer(s) { EdgeFlipTolerance = -1, AreaWeightedQuadrics = false, PreventSelfIntersections = true }.ReduceToMaxQuadricError(0.04 * eps * eps);
-                    s = new DMesh3(s, true); rest = 0.6; step($"first stage: {s.TriangleCount} triangles");
-                }
-                new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = rest * eps, MaxDeviationTwoSided = true, PreventSelfIntersections = true }.ReduceToTriangleCount(4);
-                s = new DMesh3(s, true);
+                // where parts of the input cross or lie on each other, hardly any collapse passes the check for new crossings, and the fine strips that stay cut each other's tets again and again (226679: 12,616
+                // triangles with it, 714 without). The insertion does not mind crossings; what counts is that the solid keeps its parts and holes
+                DMesh3 s = null;
+                if (Uncrossed && MeshRepairMetrics.HasSelfIntersections(input)) { s = simplified(false); if (!same_solid(s)) { s = null; step("simplified with new crossings: another solid, not used"); } else step($"simplified with new crossings: {s.TriangleCount} triangles, the same solid"); }
+                s = s ?? simplified(true);
                 if (shells_and_euler(s) == shells_and_euler(input)) S = s; else Log("  simplified surface dropped: other parts or holes");
             }
             Plain = new DMesh3(S, true); halve_long_edges(EdgeLength * diagonal);
             Inserted = new DMesh3(S, true);
             foreach (int v in Inserted.VertexIndices()) Inserted.SetVertex(v, scaled(Inserted.GetVertex(v), exponent));
+        }
+        internal bool Uncrossed = true, CheckFirstStage = true;       // (to measure what they do)
+        DMesh3 simplified(bool noNewCrossings)
+        {
+            var s = new DMesh3(input, true); double rest = 0.8;
+            // a large input in two stages: first by quadrics, which cost little, then the rest with the certificate
+            if (input.TriangleCount > 20000) { DMesh3 first = first_stage(noNewCrossings, out string how); step("first stage: " + how); if (first != null) { s = first; rest = 0.6; } }
+            new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = rest * eps, MaxDeviationTwoSided = true, PreventSelfIntersections = noNewCrossings }.ReduceToTriangleCount(4);
+            return new DMesh3(s, true);
+        }
+        // the parts, through holes and hollow spaces of the input's solid. false if either has none (an open input)
+        bool same_solid(DMesh3 s)
+        {
+            TetMeshFidelity.SolidOf(input, null, out DMesh3 a, out _); TetMeshFidelity.SolidOf(s, null, out DMesh3 b, out _); if (a == null || b == null) return false;
+            TetMeshFidelity.Shells x = TetMeshFidelity.count_shells(a, diagonal), y = TetMeshFidelity.count_shells(b, diagonal); if (x.Parts != y.Parts || x.Hollows != y.Hollows) return false;
+            if (x.Holes == y.Holes) return true;
+            TetMeshFidelity.holes_if_moved(input, diagonal, x.Holes, null, out int least, out int most); return y.Holes >= least && y.Holes <= most;
+        }
+        // quadrics have no certificate: at the rims of thin walls the surface moved by 8.7 envelopes (331745). Where the two surfaces are more than 0.2 envelopes apart the input's vertices are fixed and the
+        // stage runs again. null: places are left after three more runs
+        DMesh3 first_stage(bool noNewCrossings, out string how)
+        {
+            var fixedAt = new HashSet<int>(); double most = 0;
+            for (int run = 0; run < 4; ++run) {
+                var s = new DMesh3(input, true); var r = new Reducer(s) { EdgeFlipTolerance = -1, AreaWeightedQuadrics = false, PreventSelfIntersections = noNewCrossings };
+                if (fixedAt.Count > 0) { var c = new MeshConstraints(); foreach (int v in fixedAt) c.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned); r.SetExternalConstraints(c); }
+                r.ReduceToMaxQuadricError(0.04 * eps * eps); s = new DMesh3(s, true);
+                how = $"{s.TriangleCount} triangles, vertices fixed {fixedAt.Count}"; if (!CheckFirstStage) return s;
+                var far = new HashSet<int>(); most = Math.Max(far_triangles(input, s, far, false), far_triangles(s, input, far, true)); how += $", at most {most / eps:F2} envelopes away"; if (far.Count == 0) return s;
+                foreach (int t in far) { Index3i i = input.GetTriangle(t); for (int k = 0; k < 3; ++k) { fixedAt.Add(i[k]); foreach (int v in input.VtxVerticesItr(i[k])) fixedAt.Add(v); } }
+            }
+            how = $"left out, still {most / eps:F2} envelopes away with {fixedAt.Count} vertices fixed"; return null;
+        }
+        // the triangles of from (or those of to next to them) where from is more than 0.2 envelopes from to, at its corners, the middles of its edges and its own middle; the largest distance
+        double far_triangles(DMesh3 from, DMesh3 to, HashSet<int> far, bool ofTo)
+        {
+            var tree = new DMeshAABBTree3(to, true); int[] all = from.TriangleIndices().ToArray(); var most = new double[all.Length]; var at = new int[all.Length];
+            System.Threading.Tasks.Parallel.For(0, all.Length, x => {
+                Vector3d a = Vector3d.Zero, b = a, c = a; from.GetTriVertices(all[x], ref a, ref b, ref c);
+                foreach (Vector3d p in new[] { a, b, c, (a + b) / 2, (b + c) / 2, (c + a) / 2, (a + b + c) / 3 }) { int t = tree.FindNearestTriangle(p, out double d2); if (d2 > most[x]) { most[x] = d2; at[x] = t; } }
+            });
+            double largest = 0;
+            for (int x = 0; x < all.Length; ++x) { largest = Math.Max(largest, most[x]); if (most[x] > 0.04 * eps * eps) far.Add(ofTo ? at[x] : all[x]); }
+            return Math.Sqrt(largest);
         }
         // the planes of long triangles side by side cut each other's tets again and again (91340: 5,806 triangles gave 6.8 million tets). With points on their edges the Delaunay mesh
         // already nearly holds them and every triangle cuts only what is next to it. The longest edge first; new edges are never longer than the longest
@@ -290,9 +331,8 @@ namespace TetEnvelopeMesher
             // (exact for a closed input, as the library does for its own tolerance option; more and more samples took a minute on 83852)
             double off = f.VolumeError; var exact = new TetMeshFidelity(); if (solid.IsClosed() && exact.MeasureVolumesExactly(r, solid, null) && !double.IsNaN(exact.VolumeError)) off = exact.VolumeError; else if (f.VolumeInDoubt(0.05)) { f.SampleVolume(r, solid, shared, 4); off = f.VolumeError; }
             if (!(off <= 0.05)) why.Add($"volume {100 * off:F1} % off");
-            // (parts that cross have no topology to compare, their exact union has)
-            var topology = f.Topology; if (topology == TetMeshFidelity.TopologyResult.NotComparable && solid.IsClosed() && Judge.Union(solid, null) is DMesh3 union) topology = Judge.TopologyAgainst(union, r);
-            if (topology == TetMeshFidelity.TopologyResult.Different) why.Add("other parts or through holes than the input");
+            // (parts that cross have no topology to compare, their exact solid has)
+            f.CompareSolid(r, solid, false, shared, null); if (f.SolidTopology == TetMeshFidelity.TopologyResult.Different) why.Add("other parts or through holes than the input: " + f.ShapeNote); else if (f.ShapeNote != null) step("parts and through holes not certain: " + f.ShapeNote);
             shapeRefused = why.Count > flat; return why.Count == 0 ? null : string.Join("; ", why);
         }
 
