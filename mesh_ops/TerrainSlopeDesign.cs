@@ -598,6 +598,9 @@ namespace gs
                 if (LocalFrame == false && Message.Contains("LocalFrame") == false && CoordinateRatio < CoordinateRatioNote && ((Status == Statuses.Success && Attempts > 1) || failed))
                     Message = (Message.Length > 0 ? Message + "; " : "") + FormattableString.Invariant(
                         $"the coordinates are large against the design (extent / ulp {CoordinateRatio:G3}, below 1e10): {(failed ? "the result could not be certified at this resolution" : Attempts + " attempts were needed")}; LocalFrame = true computes in a local frame near the toes (TERRAIN.md 5.8.1)");
+                // (the composite's build failed at rounding: finer coordinates can avoid it, as for the bowtie vertices of invalid_output)
+                else if (Status == Statuses.CompositeFailed && LocalFrame == false && runOfAuto == false && Message.Contains("LocalFrame") == false)
+                    Message += LocalFrameHint;
             }
             IsComplete = Status == Statuses.Success;
             StatusKind = kind_of(Status, undercutThroughDesign);
@@ -658,8 +661,10 @@ namespace gs
             if (count == 0)
                 return null;
             return FormattableString.Invariant($"{name} is not a valid mesh: {count} bowtie vertex(es), the first at {at}") +
-                (LocalFrame ? "" : "; LocalFrame = true computes in a local frame near the toes and can avoid this (TERRAIN.md 5.8.1)");
+                (LocalFrame ? "" : LocalFrameHint);
         }
+
+        const string LocalFrameHint = "; LocalFrame = true computes in a local frame near the toes and can avoid this (TERRAIN.md 5.8.1)";
 
         // whether a bowtie vertex of Replacement is still one when the terrain triangles that are not replaced are joined to it
         Func<int, bool> bowtie_in_terrain()
