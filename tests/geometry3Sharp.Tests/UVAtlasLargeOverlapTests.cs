@@ -5,7 +5,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> #4205: where SLIM could not help an overlapping chart, the large rest split off it is not retried at once </summary>
+    /// <summary> #4205: after three failed SLIM retries on a line of splits, a large rest of an overlapping chart waits until it has halved </summary>
     public class UVAtlasLargeOverlapTests
     {
         // a flat ribbon of 1,600 coarse triangles winding 40 times over itself: SLIM cannot pull its turns apart
