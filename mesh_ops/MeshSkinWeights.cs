@@ -54,7 +54,7 @@ namespace g3
         /// One number per bone, or null for all 0. Group 0 (the trunk) can share a vertex with any bone; no vertex follows two other groups, however close
         /// they lie: what they would share goes to group 0 where that pulls too (the crotch), else to the stronger one (feet that touch). A
         /// separate piece of the mesh follows, besides group 0, only the groups whose bones run through its inside (a hand resting on a robe does not pull it); where only group 0 does, also the bones that start in it (a jacket follows the thighs, a vest the upper arms).
-        /// If the upper arm is split into several bones, one of them runs through the vest, which then follows the whole arm.
+        /// If the upper arm is split into several bones, one of them can run through the vest, which then follows the whole arm.
         /// </summary>
         public IReadOnlyList<int> BoneGroups;
 

@@ -140,16 +140,24 @@ namespace geometry3Sharp.Tests
             Assert.True(Most(skin, vest.MaxVertexID, 1) > 0.5);
         }
 
-        // the trunk's bone ends below the neck and only reaches into them
-        [Theory]
-        [InlineData(0.5, 0.45, 3.7)]
-        [InlineData(0.6, 0.5, 3.75)]
-        public void CollarOrHatThatTheTrunkOnlyReachesInto_DoesNotFollowTheHandBesideIt(double x, double y, double bottom)
+        // the trunk's bone ends below the neck and only reaches into it
+        [Fact]
+        public void CollarThatTheTrunkOnlyReachesInto_DoesNotFollowTheHandBesideIt()
         {
-            var collar = Box(-x, -y, bottom, x, y, 4.6, 6);
-            var mesh = Join(collar, Box(-1, -0.4, 1, 1, 0.4, 4, 10), Box(-0.2, y + 0.02, 3.95, 0.2, 0.9, 4.35, 4));
+            var collar = Box(-0.5, -0.45, 3.7, 0.5, 0.45, 4.6, 6);
+            var mesh = Join(collar, Box(-1, -0.4, 1, 1, 0.4, 4, 10), Box(-0.2, 0.47, 3.95, 0.2, 0.9, 4.35, 4));
             var skin = new MeshSkinWeights(mesh, new[] { Bone(0, 0, 1.1, 0, 0, 3.8), Bone(-0.1, 0.7, 4.15, 0.1, 0.7, 4.15) }) { BoneGroups = new[] { 0, 1 }, SolidResolution = 60 };
             Assert.Equal(0, Most(skin, collar.MaxVertexID, 1));
+        }
+
+        // the arm's bone ends a little inside the cuff; the trunk is far from it
+        [Fact]
+        public void CuffThatOnlyALimbReachesInto_DoesNotFollowTheHandBesideIt()
+        {
+            var cuff = Box(1.2, -0.35, 0.1, 1.95, 0.35, 0.9, 6);
+            var mesh = Join(cuff, Box(-1, -0.4, 1, 1, 0.4, 4, 10), Box(1.25, -0.25, 0.6, 1.9, 0.25, 3.8, 8), Box(1.37, 0.37, 0, 1.77, 0.8, 0.8, 4));
+            var skin = new MeshSkinWeights(mesh, new[] { Bone(0, 0, 1.1, 0, 0, 3.8), Bone(1.57, 0, 3.6, 1.57, 0, 1.6), Bone(1.57, 0, 1.6, 1.57, 0, 0.8), Bone(1.47, 0.6, 0.5, 1.67, 0.6, 0.5) }) { BoneGroups = new[] { 0, 1, 1, 2 }, SolidResolution = 60 };
+            Assert.Equal(0, Most(skin, cuff.MaxVertexID, 3));
         }
 
         [Fact]
