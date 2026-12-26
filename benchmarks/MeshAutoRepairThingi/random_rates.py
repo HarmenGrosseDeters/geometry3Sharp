@@ -15,6 +15,7 @@ import argparse
 import csv
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -41,6 +42,10 @@ def plan(out, source, first, count, shard=0, shards=1, ids=()):
     path = os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS[source])
     with open(path, newline="", encoding="utf-8") as f:
         rows = [{"idx": i, "source": source, "id": r["file_id"], "path": r["path"]} for i, r in enumerate(csv.DictReader(f))]
+    if source == "web" and first >= 5500:       # (probe on fresh files: the end of the other random list, positions no earlier run used, without files of the first list)
+        known = {r["id"] for r in rows}
+        with open(os.path.join(ra.REPO_ROOT, "benchmarks", "RealDataModulesThingi", "objaverse_all_shards.csv"), newline="", encoding="utf-8") as f:
+            rows = [{"idx": i, "source": source, "id": r["uid"], "path": f"glbs/{r['shard']}/{r['uid']}.glb", "known": r["uid"] in known} for i, r in enumerate(csv.DictReader(f))]
     if ids:
         by_id = {r["id"]: r for r in rows}
         unknown = [i for i in ids if i not in by_id]
@@ -51,6 +56,16 @@ def plan(out, source, first, count, shard=0, shards=1, ids=()):
         if first < 0 or count < 1 or first + count > len(rows):
             sys.exit(f"{LISTS[source]} has {len(rows)} files: first {first} and count {count} do not fit")
         rows = rows[first:first + count]
+    probe = os.path.join(os.path.dirname(os.path.abspath(__file__)), "probe_ids.json")
+    if count > 100 and first >= 5500:      # (probe on fresh files: every file as now, and those that the grid step ends once more with the new limit)
+        rows = [dict(r, modes=["rim50"], fresh=True) for r in rows if not r.get("known")]
+    elif os.path.exists(probe) and count > 100:     # (probe, #4098: only these files of the slice)
+        want = json.load(open(probe))[source]
+        rows = [r for r in rows if r["id"] in want["fine"] or r["id"] in want["grid"]]
+        for r in rows:
+            r["modes"] = (["robust"] if r["id"] in want["fine"] else []) + (["rim50", "rim75", "rim90"] if r["id"] in want["grid"] else [])
+    if count == 170 and not ids:        # (probe, PR 4224: the 170 results of the grid step of both samples, with and without the coarse try)
+        rows = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pair_files.json")))
     rows = rows[shard::shards]
     with open(out, "w") as w:
         for r in rows:
@@ -94,13 +109,31 @@ def classify_robust(drv, j):
 def classify(mode, drv, j, **kw):
     # (the count of crossings stops at a limit: where only one of the two meshes reaches it, the comparison is still certain)
     if isinstance(j, dict) and isinstance(j.get("in_si_capped"), bool) and isinstance(j.get("out_si_capped"), bool):
-        if mode == "robust":
+        if mode == "robust" or mode.startswith("rim"):
             j = dict(j, out_si_capped=False)        # (any crossing in the result is a fault)
         elif j["in_si_capped"] != j["out_si_capped"]:
             j = dict(j, in_si_capped=False, out_si_capped=False)
-    if any(kw.values()) or not isinstance(drv, dict) or not isinstance(j, dict) or mode != "robust":
+    if any(kw.values()) or not isinstance(drv, dict) or not isinstance(j, dict) or mode != "robust" and not mode.startswith("rim"):
         return ra.classify_autorepair_verdict(drv, j, **kw)
     return classify_robust(drv, j)
+
+
+def fine_tool():
+    here = os.path.dirname(os.path.abspath(__file__))
+    exe = os.path.join(here, "bin", "Release", "fine_lost")
+    if not os.path.exists(exe):
+        subprocess.run(["g++", "-O2", "-std=c++17", "-pthread", "-o", exe, os.path.join(here, "fine_lost.cpp")], check=True)
+        with tempfile.TemporaryDirectory() as td:       # (planted: a pin of 0.2 % of the diagonal on a box is missing in the result)
+            v, t = ra._make_box_verts_tris(0, 0, 0, 1, 1, 1)
+            both = ra._merge_meshes(v, t, *ra._make_box_verts_tris(.5, .5, .99, .504, .504, 1.02))
+            a, b = os.path.join(td, "a"), os.path.join(td, "b")
+            ra.write_g3ar(a, *both)
+            ra.write_g3ar(b, v, t)
+            lost, same = (json.loads(subprocess.run([exe, a, x], check=True, capture_output=True, text=True).stdout) for x in (b, a))
+            if lost["fine_clusters"] != 1 or same["fine_clusters"] != 0:
+                sys.exit("CANARY FAILED: fine_lost")
+            print("fine canary ok", flush=True)
+    return exe
 
 
 def repair_and_judge(in_g3ar, mode, td):
@@ -108,6 +141,15 @@ def repair_and_judge(in_g3ar, mode, td):
     out = os.path.join(td, f"out_{mode}.g3ar")
     if os.path.exists(out):
         os.remove(out)
+    if mode in ("try0", "try3"):        # (probe: only whether the two results are the same bytes, and the time)
+        drv, wall, late, crashed, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "repair", in_g3ar, mode, out], 400)
+        row = {"mode": mode, "verdict": "timeout" if late else "crash" if crashed or not drv else "ran", "ms": round(drv["elapsed_ms"] if isinstance(drv, dict) and drv.get("elapsed_ms") else wall)}
+        if isinstance(drv, dict):
+            row.update({k: drv.get(k) for k in ("apply_ok", "path", "marks", "reason", "filled_share", "input_wrap", "phases") if drv.get(k) is not None})
+        if os.path.exists(out):
+            import hashlib
+            row["sha"] = hashlib.sha256(open(out, "rb").read()).hexdigest()
+        return row
     drv, wall, late, crashed, err = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "repair", in_g3ar, mode, out], REPAIR_TIMEOUT_S)
     j, failed, judge_ms = None, False, 0.0
     if not late and not crashed:
@@ -123,11 +165,14 @@ def repair_and_judge(in_g3ar, mode, td):
     row = {"mode": mode, "verdict": verdict, "detail": detail, "ms": round(drv["elapsed_ms"] if isinstance(drv, dict) and ra._is_finite_number(drv.get("elapsed_ms")) else wall),
            "judge_ms": round(judge_ms)}
     if isinstance(drv, dict):
-        row.update({k: drv.get(k) for k in ("path", "marks", "reason") if drv.get(k) is not None})
+        row.update({k: drv.get(k) for k in ("path", "marks", "reason", "filled_share", "unclear", "input_wrap") if drv.get(k) is not None})
         if crashed:
             row["error"] = str(drv.get("exception") or drv.get("crash")).split(":")[0]     # (the type only: a message could quote the file)
     if isinstance(j, dict):
         row.update({k: v for k, v in j.items() if not k.endswith("signed_volume") or mode == "robust"})
+    if isinstance(j, dict) and (mode == "robust" or mode.startswith("rim")):
+        fj, _, fl, fc, _ = ra._run_subprocess_json([fine_tool(), in_g3ar, out], JUDGE_TIMEOUT_S)
+        row.update(fj if fj and not fl and not fc else {"fine_failed": True})
     return row
 
 
@@ -178,11 +223,14 @@ def run(cases, out, data, modes):
                 emit(w, {**head, "mode": "load", "verdict": state})
                 continue
             measured = False
-            for m in modes:
+            todo_modes = list(c.get("modes") or modes)
+            for m in todo_modes:
                 row = repair_and_judge(src, m, td)
+                if c.get("fresh") and m == "rim50" and row.get("path") == "Solidify":
+                    todo_modes.append("rim75")
                 measured = measured or bool(row.get("vis_samples"))
                 emit(w, {**head, "tris": load["tris"], **row})
-            if not measured:        # (no result to judge: the file is measured against itself, so that it is not missing among the solids)
+            if not measured and "try0" not in todo_modes:        # (no result to judge: the file is measured against itself, so that it is not missing among the solids)
                 j, ms, late, crashed, _ = ra._run_subprocess_json([ra.JUDGE_BIN, src, src], JUDGE_TIMEOUT_S)
                 emit(w, {**head, "tris": load["tris"], "mode": "input", "verdict": "measured" if j and not late and not crashed else "not_measured", "ms": round(ms), **(j if j and not late and not crashed else {})})
     return 0

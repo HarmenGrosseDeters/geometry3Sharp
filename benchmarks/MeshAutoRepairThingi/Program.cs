@@ -18,7 +18,7 @@ static class Program
 {
     static readonly HashSet<string> ValidModes = new HashSet<string>
     {
-        "default", "cleanup", "cleanup_liepa", "robust"
+        "default", "cleanup", "cleanup_liepa", "robust", "try0", "try3"
     };
 
     static readonly HashSet<string> ValidTransforms = new HashSet<string>
@@ -131,16 +131,24 @@ static class Program
 
         bool applyOk = false;
         string exceptionStr = null;
-        string path = null, marks = null, reason = null;   // (robust only)
+        string path = null, marks = null, reason = null, inputWrap = null, phases = ""; double filled = double.NaN; int unclear = 0;   // (robust only)
         double effRepairTol = 0.0;
         double effMinEdge = 0.0;
         bool outIsClosed = false;
 
         var sw = Stopwatch.StartNew();
         try {
-            if (modeName == "robust") {
+            if (modeName == "robust" || modeName.StartsWith("try")) {
                 var robust = new MeshRobustRepair(mesh);   // (library defaults)
+                if (modeName == "try0")
+                    typeof(MeshRobustRepair).GetField("SurfaceWrapTry", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(robust, 0.0);
                 applyOk = robust.Apply();
+                filled = robust.FilledSpaceShare;
+                unclear = robust.UnclearShellsFilled;
+                inputWrap = Sanitize(robust.InputWrapReason);
+                foreach (var ph in robust.PhaseMilliseconds)
+                    if (ph.Key.StartsWith("surface.") || ph.Key == "filled_space")
+                        phases += ph.Key + "=" + ph.Value + " ";
                 mesh = robust.Mesh;
                 path = robust.ResultPath.ToString();
                 marks = robust.ResultLosses.ToString();
@@ -188,6 +196,10 @@ static class Program
             ("eff_min_edge", FmtDouble(effMinEdge)),
             ("path", JsonStr(path)),
             ("marks", JsonStr(marks)),
+            ("filled_share", double.IsNaN(filled) ? "null" : FmtDouble(filled)),
+            ("unclear", unclear.ToString(CultureInfo.InvariantCulture)),
+            ("input_wrap", JsonStr(inputWrap)),
+            ("phases", JsonStr(phases)),
             ("reason", JsonStr(reason)),
             ("exception", exceptionStr == null ? "null" : JsonStr(exceptionStr))
         }));
