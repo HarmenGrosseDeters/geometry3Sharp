@@ -15,25 +15,54 @@ namespace geometry3Sharp.Tests
         [InlineData(100, 0.01, 0.01)]
         [InlineData(-1000, 1, 0.001)]
         [InlineData(0.01, 100, 0.01)]
+        [InlineData(-1000, 1e-5, 1e-5)]
         public void GltfNormalsFollowAStronglyAnisotropicNodeScale(double sx, double sy, double sz)
         {
-            var data = new MemoryStream();
-            var writer = new BinaryWriter(data);
-            foreach (float f in new float[] { 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0 })
-                writer.Write(f);
-            string json = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0,\"scale\":["
-                + FormattableString.Invariant($"{sx},{sy},{sz}")
-                + "]}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1}}]}],\"accessors\":["
-                + "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
-                + "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36}],"
-                + "\"buffers\":[{\"byteLength\":72,\"uri\":\"data:application/octet-stream;base64," + Convert.ToBase64String(data.ToArray()) + "\"}]}";
-            DMesh3 mesh = Read(new MemoryStream(Encoding.UTF8.GetBytes(json)), "gltf");
+            AssertNormalFollowsTheFace(ReadTriangle(FormattableString.Invariant($"\"scale\":[{sx},{sy},{sz}]")));
+        }
 
+        // the columns of a flattened node lie in one plane: its determinant is rounding noise, and the normals must follow the
+        // triangles all the same
+        [Fact]
+        public void GltfNormalsFollowTheTrianglesOfAFlattenedNode()
+        {
+            var random = new Random(4228);
+            int checkedFaces = 0;
+            for (int k = 0; k < 200; ++k) {
+                var a = new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
+                var b = new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
+                Vector3d c = (random.NextDouble() - 0.5) * a + (random.NextDouble() - 0.5) * b;
+                DMesh3 mesh = ReadTriangle(FormattableString.Invariant(
+                    $"\"matrix\":[{a.x:R},{a.y:R},{a.z:R},0,{b.x:R},{b.y:R},{b.z:R},0,{c.x:R},{c.y:R},{c.z:R},0,0,0,0,1]"));
+                if (mesh.GetTriArea(0) > 1e-3) {
+                    AssertNormalFollowsTheFace(mesh);
+                    checkedFaces++;
+                }
+            }
+            Assert.True(checkedFaces > 100);
+        }
+
+        static void AssertNormalFollowsTheFace(DMesh3 mesh)
+        {
             Index3i t = mesh.GetTriangle(0);
             Vector3d a = mesh.GetVertex(t.a);
             Vector3d face = (mesh.GetVertex(t.b) - a).Cross(mesh.GetVertex(t.c) - a).Normalized;
             Vector3d normal = mesh.GetVertexNormal(t.a);
             Assert.True(face.Dot(normal) > 0.99, "normal " + normal + " of face " + face);
+        }
+
+        static DMesh3 ReadTriangle(string transform)
+        {
+            var data = new MemoryStream();
+            var writer = new BinaryWriter(data);
+            foreach (float f in new float[] { 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0 })
+                writer.Write(f);
+            string json = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0," + transform
+                + "}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1}}]}],\"accessors\":["
+                + "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+                + "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36}],"
+                + "\"buffers\":[{\"byteLength\":72,\"uri\":\"data:application/octet-stream;base64," + Convert.ToBase64String(data.ToArray()) + "\"}]}";
+            return Read(new MemoryStream(Encoding.UTF8.GetBytes(json)), "gltf");
         }
 
         static DMesh3 Read(Stream stream, string extension)
@@ -75,6 +104,69 @@ namespace geometry3Sharp.Tests
             Assert.Equal(triangles, attributes.Length);
             foreach (int tid in mesh.TriangleIndices())
                 Assert.Equal(10 + (mesh.GetTriCentroid(tid).x > 2 ? 1 : 0), attributes[tid]);
+        }
+
+        // two triangles with a crack of 1e-8, so that the weld by tolerance wins, and far away a closed part smaller than the
+        // tolerance, which that weld collapses and the reader puts back: every triangle keeps its attribute
+        [Fact]
+        public void StlTriangleAttributesStayWithARestoredPart()
+        {
+            var corners = new List<Vector3f[]> {
+                new[] { new Vector3f(0, 0, 0), new Vector3f(1, 0, 0), new Vector3f(0, 1, 0) },
+                new[] { new Vector3f(1, 1e-8f, 0), new Vector3f(1, 1, 0), new Vector3f(1e-8f, 1, 0) },
+            };
+            const float h = 2e-7f;
+            Vector3f o = new Vector3f(0, 0, 0.01f), x = o + new Vector3f(h, 0, 0), y = o + new Vector3f(0, h, 0), z = o + new Vector3f(0, 0, h);
+            foreach (Vector3f[] t in new[] { new[] { o, y, x }, new[] { o, x, z }, new[] { o, z, y }, new[] { x, y, z } })
+                corners.Add(new[] { t[0], t[1], t[2] });
+            var data = new MemoryStream();
+            var writer = new BinaryWriter(data);
+            writer.Write(new byte[80]);
+            writer.Write(corners.Count);
+            for (int k = 0; k < corners.Count; ++k) {
+                writer.Write(0f); writer.Write(0f); writer.Write(1f);
+                foreach (Vector3f v in corners[k]) {
+                    writer.Write(v.x); writer.Write(v.y); writer.Write(v.z);
+                }
+                writer.Write((short)(10 + k));
+            }
+            data.Position = 0;
+            var reader = new STLReader { RebuildStrategy = STLReader.Strategy.AutoBestResult, WantPerTriAttribs = true };
+            var builder = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, reader.Read(new BinaryReader(data), ReadOptions.Defaults, builder).code);
+
+            DMesh3 mesh = builder.Meshes[0];
+            var attributes = (DVector<short>)builder.Metadata[0][STLReader.PerTriAttribMetadataName];
+            Assert.Equal(corners.Count, mesh.TriangleCount);
+            Assert.Equal(corners.Count, attributes.Length);
+            foreach (int tid in mesh.TriangleIndices()) {
+                Vector3d centroid = mesh.GetTriCentroid(tid);
+                Vector3f[] source = corners[attributes[tid] - 10];
+                Assert.True(centroid.Distance(((Vector3d)source[0] + (Vector3d)source[1] + (Vector3d)source[2]) / 3) < 2e-8, "triangle " + tid);
+            }
+        }
+
+        [Fact]
+        public void ObjUnusedForeignMaterialChangesNothing()
+        {
+            string mtl = Path.GetTempFileName();
+            try {
+                var write = new WriteMesh(Triangle(false)) {
+                    Materials = new List<GenericMaterial> { new OBJMaterial { name = "used" }, new OtherMaterial { name = "unused" } },
+                    TriToMaterialMap = new ConstantIndexMap(0)
+                };
+                WriteOptions options = WriteOptions.Defaults;
+                options.bWriteMaterials = true;
+                options.MaterialFilePath = mtl;
+                IOWriteResult result = new OBJWriter { OpenStreamF = (p) => File.Create(p), CloseStreamF = (s) => s.Dispose() }
+                    .Write(new StringWriter(), new List<WriteMesh> { write }, options);
+
+                Assert.Equal(IOCode.Ok, result.code);
+                Assert.DoesNotContain("default material", result.message);
+                Assert.DoesNotContain("newmtl default", File.ReadAllText(mtl));
+            } finally {
+                File.Delete(mtl);
+            }
         }
 
         static DMesh3 Triangle(bool attributes)
