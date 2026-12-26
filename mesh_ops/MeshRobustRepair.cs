@@ -1857,8 +1857,8 @@ namespace gs
             }
             bool split = PassThroughCleanParts && passThroughOff == false && RepairF == null && Mesh.TriangleCount > 0
                 && MeshRobustRepairPassThrough.Split(Mesh, MaxFarParts, CheckSelfIntersections, out passed, out rest, out passedBoxes);
-            // (every part is clean, but ConfigureRepair asks for a change: as for one part)
-            if (split && ConfigureRepair != null && rest.TriangleCount == 0)
+            // (every part is clean, one with a hollow too, whose two boxes meet, but ConfigureRepair asks for a change: as for one part)
+            if (split && ConfigureRepair != null && (rest.TriangleCount == 0 || not_clean_reason(rest, CheckSelfIntersections) == ""))
                 split = false;
             end_phase("pre_pass_through");
             if (split)

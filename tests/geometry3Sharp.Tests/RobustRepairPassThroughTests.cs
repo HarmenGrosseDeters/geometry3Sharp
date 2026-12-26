@@ -476,5 +476,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.PassedThroughTriangles);
             Assert.True(r.Mesh.TriangleCount > 0);
         }
+
+        // a part with a hollow is clean too, although its two boxes meet: the parts beside it are not left out
+        [Fact]
+        public void CleanPartBesideAHollowOne_ConfigureRepair_RunsTheRepairOnAll()
+        {
+            DMesh3 hollow = Sphere(8, 0.2), box = BoxWithSplitEdge(1e-3);
+            hollow.ReverseOrientation();
+            DMesh3 given = Union(box, Union(Sphere(8, 0.5), hollow));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(given));
+            var r = new MeshRobustRepair(new DMesh3(given)) { ConfigureRepair = rep => rep.MinEdgeLengthTol = 0.01 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(0, r.PassedThroughTriangles);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            Assert.Equal(3, MeshRepairMetrics.ComponentBoxes(r.Mesh, out _).Count);
+            Assert.True(r.Mesh.EdgeIndices().All(e => r.Mesh.GetEdgePoint(e, 0).Distance(r.Mesh.GetEdgePoint(e, 1)) > 0.01));
+            Assert.InRange(Invariance.Volume(r.Mesh), 0.99 * Invariance.Volume(given), 1.01 * Invariance.Volume(given));
+        }
     }
 }
