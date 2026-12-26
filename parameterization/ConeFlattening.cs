@@ -26,8 +26,8 @@ namespace g3
     /// slivers do not attract cones.
     ///
     /// On a cube, the eight corners become cones and the faces are unfolded without distortion. The result is
-    /// conformal and flip-free in practice, but not guaranteed to be globally injective (check with UVOverlap;
-    /// the parts can overlap for long, winding seams).
+    /// conformal, but not guaranteed free of flipped triangles (status FlippedTriangles, the result keeps the
+    /// map) nor globally injective (check with UVOverlap; the parts can overlap for long, winding seams).
     /// </summary>
     public class ConeFlattening
     {

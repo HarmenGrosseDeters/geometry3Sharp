@@ -41,7 +41,7 @@ namespace g3.Examples
 
             // a layout of its own: BFF on the disc, and the exact overlap test
             flat = new BoundaryFirstFlattening(mesh).Compute();
-            overlap = flat.Succeeded ? UVOverlap.Compute(mesh, flat.UV) : null;
+            overlap = flat.UV != null ? UVOverlap.Compute(mesh, flat.UV) : null;   // a folded map too: the test shows the fold
             return mesh;
         }
     }
