@@ -151,7 +151,7 @@ namespace g3
         // the boxes per triangle that a run of queries may find before its thin triangles ask with their axes: a fan with a round rim finds fewer,
         // and the axes would only cost time there (#4050)
         internal const int BoxesPerTriangle = 8;
-        // and the least number of triangles of the run's group: in a smaller one the boxes find few pairs in all
+        // and the least number of triangles of the run's group: a smaller one finds at most as many boxes per triangle of the mesh as it has triangles
         internal const int LeastFan = 128;
 
         /// <summary>

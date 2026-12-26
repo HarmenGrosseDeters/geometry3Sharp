@@ -94,4 +94,4 @@ Measured (a bar with k corners per long side, turned by 30 degrees, 4 cores; res
 | 2,000 | 3.6 s to 0.7 s | 5.4 s to 0.8 s | |
 | 4,000 | 12.7 s to 1.3 s | 21 s to 1.3 s | 1.2 s to 0.2 s |
 
-Limits: thin fins in two directions (250 fins, 98,500 triangles) still take 1.1 s per check instead of 1.8 s, as one frame fits one direction. Tests: `StraightRimFanTests`, `StraightRimFanSamePairsTests`.
+Limits: thin fins in two directions (250 fins, 98,500 triangles) still take 1.1 s per check instead of 1.8 s, as one frame fits one direction. A long thin face split into many fans (100 triangles each) stays quadratic, as before: 0.2 s per check with 2,000 corners per side, 0.7 s with 4,000. Tests: `StraightRimFanTests`, `StraightRimFanSamePairsTests`.
