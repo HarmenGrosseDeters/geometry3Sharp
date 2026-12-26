@@ -42,7 +42,9 @@ namespace g3
         /// the strip's length), this keeps every reached vertex; on curved ones only those the straight distance reaches. Next to slivers a window's value can lie below the straight distance, within its error
         /// bound xi (measured: 0.4 % on a MarchingCubes torus, #1850); with up to 64 sources such a value is raised to the straight distance to the nearest one (#3320). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
     /// <para><b>Paths.</b> <see cref="TracePath(int)"/> returns the shortest path from the nearest source to a vertex (or, with a barycentric point, to a point in a triangle) as a polyline on the
-    /// surface, by backtracing through the unfolded origin images (GEODESICS_PROOFS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).</para>
+    /// surface, by backtracing through the unfolded origin images (GEODESICS_PROOFS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).
+    /// Two cases are longer: next to triangles narrower than about 1e-5 of the extent a path can be up to 1e-6 of the extent longer than the distance (rare; a larger difference is TraceFailed), and a path to a point of a triangle within
+    /// about 1e-8 of the extent of a vertex can run through that vertex and be up to about 2e-9 of the extent longer. <see cref="PolyhedralGeodesicPath.Length"/> is always the length of the points.</para>
     /// <para>Memory: a window is an 80-byte struct; a run holds at most about 136 bytes x (MaxWindows + 2 x the largest vertex
     /// valence) plus about 105 bytes per vertex (see the design note; 16 of them the overshoot bound of #2228 and the fans of #3492; 32 of them are the record of how a vertex's distance arose, for <see cref="TracePath(int)"/>)
     /// plus transient storage for precomputed side frames (80 bytes per edge) and the edge-side window index
