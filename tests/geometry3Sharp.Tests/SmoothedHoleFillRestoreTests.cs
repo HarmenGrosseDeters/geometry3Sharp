@@ -177,6 +177,7 @@ namespace geometry3Sharp.Tests
                 var before = new DMesh3(m);
                 var fill = new SmoothedHoleFill(m, loop) { KeepSurroundings = false, ConstrainToHoleInterior = false, TargetEdgeLength = 0.25, VolumeGuard = 0 };   // the failing path of the unconstrained fill (the guard changes which fills fail)
                 bool ok = fill.Apply();
+                Assert.Equal(loop != loops[loops.Count - 1], ok);
                 Assert.NotNull(fill.FillTriangles);
                 Assert.NotNull(fill.FillVertices);
                 if (!ok) {

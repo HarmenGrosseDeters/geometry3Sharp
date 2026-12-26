@@ -808,7 +808,8 @@ namespace g3
             return ReinsertSubmesh(sub, ref new_tris, out SubToNewV, eDuplicateBehavior, null);
         }
 
-        // keptVertices: vertices of Mesh that lost all their triangles with the region and are used again where the submesh has them at the same place
+        // keptVertices: vertices of Mesh at its openings, which the removal of the region left in the mesh (also those without a triangle now); they are
+        // used again where the submesh has them at the same place
         internal bool ReinsertSubmesh(DSubmesh3 sub, ref int[] new_tris, out IndexMap SubToNewV,
             DuplicateTriBehavior eDuplicateBehavior, HashSet<int> keptVertices)
         {
