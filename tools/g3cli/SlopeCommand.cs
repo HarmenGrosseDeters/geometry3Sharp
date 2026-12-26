@@ -452,6 +452,10 @@ namespace g3cli
                     o["terrain_left_at_toe"] = new JsonArray(d.TerrainLeftAtToe.Select(p => (JsonNode)new JsonArray(p.x, p.y, p.z)).ToArray());
                     warnings.Add("terrain_left_at_toe: terrain next to the toe is beyond the slope and was not worked (no edge beyond the slope joins it to the toe): there is a step steeper than specified");
                 }
+                if (d.SlopesAcrossToes.Count > 0) {
+                    o["slopes_across_toes"] = new JsonArray(d.SlopesAcrossToes.Select(p => (JsonNode)new JsonArray(p.a, p.b)).ToArray());
+                    warnings.Add("slopes_across_toes: the slope of one toe runs across another open toe onto its design side (pairs of toe indices); an open toe does not say how far its design side goes, so check the result there");
+                }
                 o["target_height_lines"] = d.TargetHeightLines.Count;
                 if (composite == "replacement") o["replaced_terrain_triangles"] = d.ReplacedTerrainTriangles.Count;
                 o["max_slope_ratio"] = MeshReport.Num(d.MaxSlopeRatio);
