@@ -3357,6 +3357,16 @@ namespace gs
             return welded == null ? null : WindingContouring.OrientedCopy(welded);
         }
 
+        // OrientedReference(input), and per triangle id of the result the id of the triangle of input it comes from (null with a null result)
+        internal static DMesh3 OrientedReference(DMesh3 input, out int[] triangleIds)
+        {
+            var ids = new List<int>();
+            DMesh3 welded = WeldedOriented(input, null, false, false, out _, ids);
+            triangleIds = welded == null ? null : ids.ToArray();
+            // (welded has no unused triangle ids, so its oriented, compacted copy keeps them)
+            return welded == null ? null : WindingContouring.OrientedCopy(welded);
+        }
+
         DMesh3 oriented_reading(DMesh3 input)
         {
             DMesh3 welded = welded_reading(input, null, false, out _);
@@ -3366,7 +3376,8 @@ namespace gs
         // the welded, per component consistently oriented mesh of OrientedReference (before the nesting and the global orientation), null for a welded,
         // consistently oriented input
         // touching: three or more triangles meet at an edge after the weld. repeats: triangles were stored twice; then open components that are inside out are turned too
-        static DMesh3 WeldedOriented(DMesh3 input, Func<bool> cancelF, bool full, bool repeats, out bool touching)
+        // triangleIds (not with full): gets per triangle id of the result the id of the input's triangle
+        static DMesh3 WeldedOriented(DMesh3 input, Func<bool> cancelF, bool full, bool repeats, out bool touching, List<int> triangleIds = null)
         {
             touching = false;
             if (input.TriangleCount == 0)
@@ -3456,13 +3467,15 @@ namespace gs
             foreach (int tid in input.TriangleIndices()) {
                 Index3i t = input.GetTriangle(tid);
                 t = new Index3i(rep[t.a], rep[t.b], rep[t.c]);
-                if (t.a != t.b && t.b != t.c && t.a != t.c)
+                if (t.a != t.b && t.b != t.c && t.a != t.c) {
                     tris.Add(t);
+                    if (triangleIds != null) triangleIds.Add(tid);
+                }
             }
             DMesh3 m = welded_copy(input, rep, tris, null);
             touching = m == null;
             if (touching && full == false)
-                m = welded_copy(input, rep, tris, null, true);
+                m = welded_copy(input, rep, tris, null, true, triangleIds);
             else if (touching) {
                 // an edge of three or more triangles (eg solids that touch along a face or an edge): how many each edge has decides which of them share it.
                 // (a copy of an earlier triangle, eg a rounding apart before the weld, adds nothing)
@@ -3489,25 +3502,31 @@ namespace gs
         // the mesh of tris, triangles of representatives (rep) of the input's vertices, for WeldedOriented. Without edgeCount: null if an edge would get
         // three triangles (leaveOut: such a triangle is left out). With it (the triangles per edge) every triangle is kept: at an edge of three or more only two that agree in orientation share
         // it, and a triangle that cannot be attached keeps corners of its own. Left out, the solid would have a hole there
-        static DMesh3 welded_copy(DMesh3 input, int[] rep, List<Index3i> tris, Dictionary<Index2i, int> edgeCount, bool leaveOut = false)
+        // ids (one per triangle of tris): the ids of those left out are removed
+        static DMesh3 welded_copy(DMesh3 input, int[] rep, List<Index3i> tris, Dictionary<Index2i, int> edgeCount, bool leaveOut = false, List<int> ids = null)
         {
             var m = new DMesh3(false, false, false);
             var newId = new int[input.MaxVertexID];
             foreach (int vid in input.VertexIndices())
                 if (rep[vid] == vid)
                     newId[vid] = m.AppendVertex(input.GetVertex(vid));
-            foreach (Index3i t in tris) {
+            int kept = 0;
+            for (int i = 0; i < tris.Count; ++i) {
+                Index3i t = tris[i];
                 int a = newId[t.a], b = newId[t.b], c = newId[t.c];
                 bool attach = edgeCount == null
                     || (may_share(m, a, b) && may_share(m, b, c) && may_share(m, c, a));
-                if (attach && m.AppendTriangle(a, b, c) >= 0)
+                if (attach && m.AppendTriangle(a, b, c) >= 0) {
+                    if (ids != null) ids[kept++] = ids[i];
                     continue;
+                }
                 if (leaveOut)
                     continue;
                 if (edgeCount == null)
                     return null;
                 m.AppendTriangle(m.AppendVertex(m.GetVertex(a)), m.AppendVertex(m.GetVertex(b)), m.AppendVertex(m.GetVertex(c)));
             }
+            if (ids != null) ids.RemoveRange(kept, ids.Count - kept);
             return m;
         }
 

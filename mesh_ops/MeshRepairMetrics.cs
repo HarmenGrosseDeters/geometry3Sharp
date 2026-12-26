@@ -804,7 +804,14 @@ namespace gs
         /// </summary>
         internal static DMesh3 OrientedForVolume(DMesh3 input)
         {
-            return input.TriangleCount > 0 && InconsistentlyOrientedEdges(input) > 0 ? MeshRobustRepair.OrientedReference(input) : null;
+            return OrientedForVolume(input, out _);
+        }
+
+        /// <summary> OrientedForVolume(input), and per triangle id of the result the id of the triangle of input it comes from (null with a null result) </summary>
+        internal static DMesh3 OrientedForVolume(DMesh3 input, out int[] triangleIds)
+        {
+            triangleIds = null;
+            return input.TriangleCount > 0 && InconsistentlyOrientedEdges(input) > 0 ? MeshRobustRepair.OrientedReference(input, out triangleIds) : null;
         }
 
         // VolumeIoU of an input whose oriented copy is given (original: the input itself, for the closed parts). Without a solid

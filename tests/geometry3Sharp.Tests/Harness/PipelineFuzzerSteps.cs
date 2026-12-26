@@ -217,7 +217,11 @@ namespace geometry3Sharp.Tests
         public override FuzzStepResult Run(DMesh3 m, Random rng)
         {
             MeshPrincipalCurvature pc = MeshPrincipalCurvature.Compute(m, rng.Next(3));
-            if (IsClosedMesh(m) && !m.VertexIndices().Any(v => pc.Valid[v])) return FuzzStepResult.Fail("no valid vertex on a closed mesh");
+            // (#4215: a boolean can leave a body of 1e-7, which a tiny frame at map coordinates rounds to two triangles back to back: no normal, no curvature.
+            // Only a mesh far larger than the spacing of its coordinates must have a valid vertex)
+            AxisAlignedBox3d box = m.GetBounds();
+            bool body = Extent(m) > 1e4 * MathUtil.Epsilon * Math.Max(box.Min.MaxAbs, box.Max.MaxAbs);
+            if (body && IsClosedMesh(m) && !m.VertexIndices().Any(v => pc.Valid[v])) return FuzzStepResult.Fail("no valid vertex on a closed mesh");
             foreach (int v in m.VertexIndices()) {
                 if (!pc.Valid[v]) continue;
                 if (double.IsNaN(pc.K1[v]) || double.IsNaN(pc.K2[v]) || double.IsInfinity(pc.K1[v]) || double.IsInfinity(pc.K2[v])) return FuzzStepResult.Fail("vertex " + v + ": non-finite curvature");

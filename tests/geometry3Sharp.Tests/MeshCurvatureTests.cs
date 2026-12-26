@@ -49,6 +49,121 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        // a wavy sheet of n x n quads and its reverse, joined at the rim only (zero thickness): the normals of the two sides cancel at the rim
+        internal static DMesh3 DoubledSheet(int n, double width, out List<int> rim)
+        {
+            var m = new DMesh3();
+            var id = new int[2, n + 1, n + 1];
+            rim = new List<int>();
+            for (int side = 0; side < 2; ++side)
+                for (int j = 0; j <= n; ++j)
+                    for (int i = 0; i <= n; ++i) {
+                        bool onRim = i == 0 || j == 0 || i == n || j == n;
+                        if (side == 1 && onRim) {
+                            id[1, i, j] = id[0, i, j];
+                            continue;
+                        }
+                        id[side, i, j] = m.AppendVertex(new Vector3d(i / (double)n, width * j / n, 0.1 * width * Math.Sin(5.0 * i / n)));
+                        if (onRim)
+                            rim.Add(id[side, i, j]);
+                    }
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    // (at a corner of the sheet the diagonal starts there: across it, the two sides would share an edge that is not on the rim)
+                    bool other = (i == 0 && j == 0) || (i == n - 1 && j == n - 1);
+                    int a = id[0, i, j], b = id[0, i + 1, j], c = id[0, i + 1, j + 1], d = id[0, i, j + 1];
+                    int a1 = id[1, i, j], b1 = id[1, i + 1, j], c1 = id[1, i + 1, j + 1], d1 = id[1, i, j + 1];
+                    if (other) {
+                        m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d);
+                        m.AppendTriangle(b1, a1, c1); m.AppendTriangle(c1, a1, d1);
+                    } else {
+                        m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d);
+                        m.AppendTriangle(b1, a1, d1); m.AppendTriangle(c1, b1, d1);
+                    }
+                }
+            return m;
+        }
+
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(1e-3)]      // thin triangles: their normals carry more rounding
+        [InlineData(1e-6)]
+        public void NormalsThatCancel_AreNotValid(double width)
+        {
+            // what the rounding leaves of the cancelled normals (about 1e-16) was taken as a direction: the rim was Valid, with noise as its mean curvature
+            DMesh3 sheet = DoubledSheet(6, width, out List<int> rim);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(sheet, s);
+                MeshCurvature c = MeshCurvature.Compute(m);
+                MeshPrincipalCurvature pc = MeshPrincipalCurvature.Compute(m);
+                Assert.Equal(24, rim.Count);
+                foreach (int v in rim) {
+                    Assert.False(c.Valid[v], s.Name);
+                    Assert.Equal(0, c.Mean[v]);
+                    Assert.False(pc.Valid[v], s.Name);
+                    Assert.Equal(Vector3d.Zero, pc.Normal[v]);
+                    Assert.Equal(0, pc.K1[v]);
+                    Assert.Equal(0, pc.K2[v]);
+                }
+                // the vertices inside each side are not touched (at map coordinates the narrowest sheet has no width left)
+                if (width < 1e-3 && c.DegenerateTriangles > 0)
+                    continue;
+                Assert.Equal(50, c.ValidVertices);
+                Assert.Equal(50, m.VertexIndices().Count(v => pc.Normal[v].Length > 0.99));
+            }
+        }
+
+        [Fact]
+        public void NormalsOfRandomFansAndTheirReverses_Cancel()
+        {
+            // fans of 1 to 4 triangles of every shape (thin and obtuse ones too, with the long edge at any place) and the same triangles reversed,
+            // stored from another corner on: what is left of the sum is rounding, at most the bound that counts as cancelled
+            var random = new Random(3930);
+            Func<double, Vector3d> any = size => size * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
+            for (int i = 0; i < 20000; ++i) {
+                Vector3d at = any(random.Next(2) == 0 ? 0 : 1e3), sum = Vector3d.Zero;
+                double error = 0;
+                for (int k = random.Next(1, 5); k > 0; --k) {
+                    double height = Math.Pow(10, -8 * random.NextDouble());
+                    Vector3d along = any(1);
+                    var p = new[] { at, at + along, at + 2 * random.NextDouble() * along + any(height) };
+                    int turn = random.Next(3);
+                    foreach (int[] t in new[] { new[] { 0, 1, 2 }, new[] { turn, (turn + 2) % 3, (turn + 1) % 3 } }) {
+                        Vector3d cross = (p[t[1]] - p[t[0]]).Cross(p[t[2]] - p[t[0]]);
+                        double longest = Math.Max(p[0].DistanceSquared(p[1]), Math.Max(p[1].DistanceSquared(p[2]), p[2].DistanceSquared(p[0])));
+                        double angle = Math.Atan2((p[1] - p[0]).Cross(p[2] - p[0]).Length, (p[1] - p[0]).Dot(p[2] - p[0]));
+                        sum += angle * cross.Normalized;
+                        error += angle * MeshAnalysisNormals.UnitNormalError(longest, cross.Length);
+                    }
+                }
+                Assert.Equal(Vector3d.Zero, MeshAnalysisNormals.CancelledUnit(sum, error));
+            }
+        }
+
+        [Theory]
+        [InlineData(1e-3)]
+        [InlineData(1e-6)]
+        [InlineData(1e-9)]
+        [InlineData(3e-14)]     // (above the bound, but not by much)
+        public void NormalsOfAThinLens_DoNotCancel(double height)
+        {
+            // the two sides of a lens this thin leave a sum of about its height, above the rounding: a direction as before
+            foreach (Similarity s in Similarity.All()) {
+                if (height < 1e-9 && s.IsExact == false)
+                    continue;       // (the frame itself rounds the lens flat)
+                var m = new DMesh3();
+                for (int i = 0; i < 6; ++i)
+                    m.AppendVertex(s.Apply(new Vector3d(Math.Cos(i * Math.PI / 3), Math.Sin(i * Math.PI / 3), 0)));
+                int top = m.AppendVertex(s.Apply(new Vector3d(0, 0, height))), bottom = m.AppendVertex(s.Apply(new Vector3d(0, 0, -2 * height)));
+                for (int i = 0; i < 6; ++i) {
+                    m.AppendTriangle(i, (i + 1) % 6, top);
+                    m.AppendTriangle((i + 1) % 6, i, bottom);
+                }
+                Assert.Equal(8, MeshCurvature.Compute(m).ValidVertices);
+                Assert.All(MeshPrincipalCurvature.Compute(m).Normal, n => Assert.Equal(1, n.Length, 12));
+            }
+        }
+
         // open cylinder of radius r and height h, nu vertices per ring, nv strips; every other ring rotated by half a
         // step (antiprism bands, so the triangulation is not aligned with the principal directions)
         internal static DMesh3 Cylinder(double r, double h, int nu, int nv)
