@@ -17,6 +17,7 @@ namespace gs
     internal static class MeshRobustRepairFilledOpenings
     {
         internal const double MinWidth = 0.015, MaxDepth = 0.02, MinClearance = 0.0075, NewSurface = 0.002, PatchEdge = 0.005, SamePoint = 1e-6, MinRays = 0.05;
+        static readonly double RimShare = double.Parse(System.Environment.GetEnvironmentVariable("G3RIM") ?? "0.5", System.Globalization.CultureInfo.InvariantCulture);     // (probe)
         internal const int Samples = 5000, Directions = 64, MaxAddedTriangles = 600000;
 
         // the share (0 to 1) of the input's area that counts. NaN if cancelled. cell: of the grid that made the result (0: none), which ends its new surface up to a cell away from an open edge
@@ -252,7 +253,7 @@ namespace gs
                             }
                         }
                     }
-                    closesHole.Add(rim > 0 && 2 * atEdges >= rim);
+                    closesHole.Add(rim > 0 && atEdges >= RimShare * rim);
                 }
             }
 
