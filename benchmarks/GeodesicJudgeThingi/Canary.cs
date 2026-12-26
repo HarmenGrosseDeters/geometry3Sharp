@@ -28,6 +28,7 @@ static class Canary
         Console.WriteLine($"canary: 40 folded sheets against the closed formula: judge off by at most {worstJudge:E1} of the extent, library beyond its stated error by at most {Math.Max(0, worstLibrary):E1}");
         good &= worstJudge < 1e-14 && worstLibrary < 1e-14;       // (the corners are rounded: the folds keep the lengths to a few 1e-16)
 
+        good &= Touching();
         good &= Planted("no fault", null, null);
         // (a path states the distance of its end too, and a source is judged by the distance)
         good &= Planted("a distance too long", new Checker.Spoil { Distances = g => { int v = Farthest(g); g.Distance[v] += 1.5 * g.MaxErrorBound + 1e-13; } }, "distance off", "path with a distance off");
@@ -40,6 +41,34 @@ static class Canary
         good &= Planted("a path with a length that is no number", new Checker.Spoil { Path = p => Set(p, nameof(p.Length), double.NaN) }, "path with a wrong Length");
         good &= Planted("a path with a position that is no number", new Checker.Spoil { Path = p => { SurfacePathPoint q = p.Points[0]; q.Position.y = double.NaN; p.Points[0] = q; } }, "path with a position off");
         return good;
+    }
+
+    // two folded sheets that share one vertex, a random one of each: the only way from one to the other leads through it. The source is on the first sheet, on the second or on that vertex
+    static bool Touching()
+    {
+        bool good = true; double worstJudge = 0, worstLibrary = 0;
+        for (int seed = 0; seed < 40; ++seed) {
+            var r = new Random(seed); (DMesh3 m, Vector2d[] flat, _, _) = FoldedSheet(seed); (DMesh3 other, Vector2d[] flat2, _, _) = FoldedSheet(seed + 500);
+            int n = flat.Length, on = r.Next(n), at = r.Next(n); var id = new int[n];
+            Vector3d shift = m.GetVertex(on) - other.GetVertex(at);
+            for (int v = 0; v < n; ++v) id[v] = v == at ? on : m.AppendVertex(other.GetVertex(v) + shift);
+            foreach (int t in other.TriangleIndices()) { Index3i i = other.GetTriangle(t); m.AppendTriangle(id[i.a], id[i.b], id[i.c]); }
+            int source = r.Next(n); bool second = seed % 3 == 0; if (seed % 5 == 0) source = second ? at : on;
+            double[] right = new double[m.MaxVertexID]; Vector2d from = second ? flat2[source] : flat[source];
+            for (int v = 0; v < n; ++v) {       // (the shared vertex gets the same value twice)
+                right[v] = second ? (from - flat2[at]).Length + (flat[on] - flat[v]).Length : (from - flat[v]).Length;
+                right[id[v]] = second ? (from - flat2[v]).Length : (from - flat[on]).Length + (flat2[at] - flat2[v]).Length;
+            }
+            int s = second ? id[source] : source; (double[] xyz, int[] tri) = Arrays(m);
+            var g = new PolyhedralGeodesicDistance(m); g.Compute(new[] { s });
+            Checker.Truth truth = Checker.Judge(xyz, tri, new[] { s }, new int[0], new double[0], long.MaxValue);
+            if (g.Status != PolyhedralGeodesicStatus.Ok || truth.State.Any(x => x != 0)) { Console.WriteLine($"canary: touching sheets {seed}: {g.Status}, not judged {truth.State.Count(x => x != 0)}"); good = false; continue; }
+            for (int v = 0; v < right.Length; ++v) {
+                worstJudge = Math.Max(worstJudge, Math.Abs(truth.Excess(right[v], v)) / truth.Extent); worstLibrary = Math.Max(worstLibrary, (Math.Abs(g.Distance[v] - right[v]) - g.MaxErrorBound) / truth.Extent);
+            }
+        }
+        Console.WriteLine($"canary: 40 pairs of sheets that touch at a vertex: judge off by at most {worstJudge:E1} of the extent, library beyond its stated error by at most {Math.Max(0, worstLibrary):E1}");
+        return good && worstJudge < 1e-14 && worstLibrary < 1e-14;
     }
 
     // expected null: nothing may be reported; else at least one report that starts so, and no other kind than this and those that follow from it
@@ -91,10 +120,12 @@ static class Canary
                 else { m.AppendTriangle(a, b, a + 1); m.AppendTriangle(b, b + 1, a + 1); }
             }
         detoured = m;
-        double[] xyz = m.VertexIndices().SelectMany(v => { Vector3d p = m.GetVertex(v); return new[] { p.x, p.y, p.z }; }).ToArray();
-        int[] tri = m.TriangleIndices().SelectMany(t => { Index3i k = m.GetTriangle(t); return new[] { k.a, k.b, k.c }; }).ToArray();
+        (double[] xyz, int[] tri) = Arrays(m);
         return (m, flat, xyz, tri);
     }
+
+    static (double[] xyz, int[] tri) Arrays(DMesh3 m) =>
+        (m.VertexIndices().SelectMany(v => { Vector3d p = m.GetVertex(v); return new[] { p.x, p.y, p.z }; }).ToArray(), m.TriangleIndices().SelectMany(t => { Index3i k = m.GetTriangle(t); return new[] { k.a, k.b, k.c }; }).ToArray());
 
     static double[] Steps(Random r, int count)
     {

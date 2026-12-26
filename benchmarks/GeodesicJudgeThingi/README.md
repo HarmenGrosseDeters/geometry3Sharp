@@ -25,7 +25,7 @@ default settings and random sources (1, 1 and 3 of them), each with paths to 40 
 Every status except `Ok` and `PartiallyReached` is a refusal and is counted, as is `TraceFailed`. The judge stops at `windows`; what lies nearer than the place where it stopped is still judged, and
 the output says how much that is.
 
-**Known results first:** 40 folded sheets with a closed formula check library and judge. Then planted faults have to be reported (distance too long, too short or missing, wrong
+**Known results first:** 40 folded sheets with a closed formula check library and judge, then 40 pairs of sheets that touch at one vertex (a path may run through it). Then planted faults have to be reported (distance too long, too short or missing, wrong
 source, wrong triangle, detour, numbers of a path that are not a number), or the program prints `CANARY FAIL` and stops.
 
 ## Result (2026-12-26)
