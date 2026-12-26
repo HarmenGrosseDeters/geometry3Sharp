@@ -169,6 +169,25 @@ namespace gs
             };
         }
 
+        /// <summary>
+        /// SelfIntersectionsAtMost(mesh, limit) with the vertices at one position taken as one vertex, so that the triangles of an unwelded
+        /// mesh touch at their common edges and corners without counting: ExactMeshArrangement.SelfIntersectingPairs of the mesh (finite
+        /// coordinates), without its intersection points. -1 if cancelled
+        /// </summary>
+        internal static int SelfIntersectionsByPosition(DMesh3 mesh, int limit = int.MaxValue, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
+        {
+            // (a pair that meets beyond its common positions meets beyond its common vertices too, so the positions are needed for those only)
+            var at = new Lazy<int[]>(() => byPosition(mesh));
+            Func<int, int, bool> meets = (ta, tb) => {
+                Index3i ia = mesh.GetTriangle(ta), ib = mesh.GetTriangle(tb);
+                Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
+                return Remesher.pair_intersects(ia, ref A, ib, ref B)
+                    && Remesher.pair_intersects(mapped(ia, at.Value), ref A, mapped(ib, at.Value), ref B);
+            };
+            int count = self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1, meets, cancel).Count;
+            return cancel.IsCancellationRequested ? -1 : count;
+        }
+
         // for each vertex the lowest ID of the vertices at its position (+0.0 makes -0.0 and 0.0 one key)
         // also: only of those that share their position in that mesh too
         static int[] byPosition(DMesh3 mesh, DMesh3 also = null)
