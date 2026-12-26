@@ -53,8 +53,9 @@ namespace gs
                 partTrees.Add(tree(part, box.Center));
             var rays = directions();
             bool wrapCloses = crossings && wrap.IsClosed() && MeshRepairMetrics.InconsistentlyOrientedEdges(wrap) == 0;
-            // (closer to a crossing than this the winding number decides on which side a place lies: the parameter of a hit is off by up to 2^-23 of the distance to the triangle and itself)
-            double close = CloseToCrossing * (box.DiagonalLength + wrap.CachedBounds.DiagonalLength);
+            // (closer to a crossing than this the winding number decides on which side a place lies: the parameter of a hit is off by up to 2^-23 of the distance to the triangle and itself,
+            // and far from the origin by the rounding of the coordinates)
+            double close = CloseToCrossing * (box.DiagonalLength + wrap.CachedBounds.DiagonalLength) + 1e-15 * (box.Min.MaxAbs + box.Max.MaxAbs);
             int n = grid;
             // The crossings of a line with the wrap tell most places that it holds. The others are asked first, their winding number decides. Most wraps leave nothing out: then one place
             // with solid is enough, and the places that the wrap holds are asked only where something is missing.

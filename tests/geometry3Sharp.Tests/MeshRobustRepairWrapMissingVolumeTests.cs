@@ -190,6 +190,24 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary> a side of the wrap lies in the plane of the only line along an axis: the line meets the edges of the two end faces, in and out, and runs on the surface between them </summary>
+        [Fact]
+        public void ALineInASideOfTheWrap_IsReadByTheWindingNumber()
+        {
+            DMesh3 given = Box(0.5 * Vector3d.One, 0.5, 1);
+            for (int axis = 0; axis < 3; ++axis)
+                foreach (bool upper in new[] { false, true }) {
+                    DMesh3 wrap = Box(0.5 * Vector3d.One, 0.6, 1);
+                    foreach (int v in wrap.VertexIndices()) {
+                        Vector3d p = wrap.GetVertex(v);
+                        if (p[(axis + 1) % 3] > 0.5 == upper)
+                            p[(axis + 1) % 3] = 0.4142;
+                        wrap.SetVertex(v, p);
+                    }
+                    SameShare(given, wrap, 1);
+                }
+        }
+
         /// <summary> no crossings are used where the wrap is open or its triangles do not agree in orientation </summary>
         [Fact]
         public void AWrapThatIsNoSolid_IsReadByTheWindingNumber()
