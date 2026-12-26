@@ -510,9 +510,10 @@ namespace geometry3Sharp.Tests
         [Theory, InlineData(1), InlineData(2), InlineData(3)]
         public void TheBoundaryStaysInTheEnvelope(int seed)
         {
-            DMesh3 m = Bumpy(seed); const double d = 0.002; TetMeshImprover imp = Improver(m, d, i => { });
+            // (the envelope at half of the limit of the way: at the limit itself only the rounding of the distance refused a move, #3898)
+            DMesh3 m = Bumpy(seed); const double d = 0.002; TetMeshImprover imp = Improver(m, d, i => { i.EnvelopeDistance = d / 2; });
             Assert.True(imp.Counts["boundary_moves"] > 0 && imp.Counts["boundary_refused_input"] > 0); TetMesh3 r = imp.Result();
-            Assert.Null(TetMeshQuality.NotValidReason(r)); Assert.InRange(Farthest(r.ToSurfaceMesh(), m), 0, d * (1 + 1e-9));
+            Assert.Null(TetMeshQuality.NotValidReason(r)); Assert.InRange(Farthest(r.ToSurfaceMesh(), m), 0, d / 2 * (1 + 1e-9));
         }
 
         [Fact]

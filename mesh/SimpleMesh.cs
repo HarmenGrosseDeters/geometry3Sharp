@@ -602,7 +602,7 @@ namespace g3
         // do material assignment to mesh
         public void AssignMaterial(int materialID, int meshID)
         {
-            if (meshID >= MaterialAssignment.Count || materialID >= Materials.Count)
+            if (meshID < 0 || meshID >= MaterialAssignment.Count || materialID < -1 || materialID >= Materials.Count)
                 throw new ArgumentOutOfRangeException("[SimpleMeshBuilder::AssignMaterial] meshID or materialID are out-of-range");
             MaterialAssignment[meshID] = materialID;
         }

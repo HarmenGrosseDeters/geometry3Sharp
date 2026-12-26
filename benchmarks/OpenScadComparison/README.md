@@ -31,9 +31,24 @@ dotnet benchmarks/OpenScadComparison/bin/Release/net10.0/OpenScadComparison.dll 
 dotnet benchmarks/OpenScadComparison/bin/Release/net10.0/OpenScadComparison.dll --selftest
 
 # Full black-box comparison against OpenSCAD (requires OpenSCAD 2025+/2026.11-RC1 with Manifold backend)
+# Pilot of 5 models (one per stratum):
 python3 benchmarks/OpenScadComparison/run_comparison.py \
   --openscad /path/to/openscad \
   --manifest benchmarks/OpenScadComparison/manifest_50.csv \
+  --ids scad_27,scad_31,scad_13,scad_10,scad_38 \
   --fn 32 --timeout 120 \
+  --out-jsonl pilot.jsonl --out-md pilot.md
+
+# All 50 models (resumable incremental JSONL; resolves pinned repo includes via OPENSCADPATH):
+python3 benchmarks/OpenScadComparison/run_comparison.py \
+  --openscad /path/to/openscad \
+  --manifest benchmarks/OpenScadComparison/manifest_50.csv \
+  --fn 32 --timeout 120 --resume \
   --out-jsonl results.jsonl --out-md results.md
 ```
+
+On GitHub Actions, run `.github/workflows/openscad-comparison.yml` manually (`workflow_dispatch`, guarded by `tools/dispatch_guard.py`; pilot first, then all 50 with `full_reason`). OpenSCAD 2026.11-RC1 runs as a SHA256-pinned black-box AppImage on `ubuntu-latest`.
+
+Note: per-model leaf primitive exports share one `--timeout` budget (stopping at the first failed leaf), so a model with many leaves can end with `leaf_export_timeout`.
+
+Unit tests: `python3 -m unittest discover -s benchmarks/OpenScadComparison -p 'test_run_comparison.py' -v`.

@@ -46,7 +46,7 @@ namespace g3
         }
 
         /// <summary>
-        /// Count all input mesh face normals
+        /// Count all input mesh face normals. Triangles without a normal (of zero area) are not counted.
         /// </summary>
         public void CountFaceNormals(DMesh3 mesh, bool bWeightByArea = true)
         {
@@ -54,9 +54,12 @@ namespace g3
                 if (bWeightByArea) {
                     Vector3d n, c; double area;
                     mesh.GetTriInfo(tid, out n, out area, out c);
-                    Count(n, area, true);
+                    if (n != Vector3d.Zero)
+                        Count(n, area, true);
                 } else {
-                    Count(mesh.GetTriNormal(tid), 1.0, true);
+                    Vector3d n = mesh.GetTriNormal(tid);
+                    if (n != Vector3d.Zero)
+                        Count(n, 1.0, true);
                 }
             }
         }

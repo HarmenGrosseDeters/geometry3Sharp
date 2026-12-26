@@ -1,6 +1,6 @@
 # Plan: EMBER lever 2 — skip self-pairs of certified operands in chained booleans
 
-- **Board row:** OPEN_TOPICS.md §4 "Parked or on hold by owner decision", row "Boolean: EMBER lever 2 (skip self-pairs in chains)"
+- **Board row:** [old board](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/4d423f74f/docs/internal/OPEN_TOPICS.md) §4 "Parked or on hold by owner decision", row "Boolean: EMBER lever 2 (skip self-pairs in chains)"
 - **Kind:** parked (owner 2026-11-16; trigger: a concrete caller that chains booleans and needs ~10-15 % more speed; the boolean speed stop of 2026-11-16 was lifted completely by the owner on 2026-11-29)
 - **Tier:** L (touches `mesh_ops/ExactMeshArrangement.cs` / `ExactMeshBoolean.cs`: exact-code review + mutation gate)
 - **Plan status:** draft, 2026-11-20 (Berlin); updated 2026-11-22 (Berlin): step 1 (the upper bound before any API code) is measured for T6-like steps and seam inputs, not on ABC chains at 12 threads ([EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md) sections 5 and 8a; measurement only). Still parked under the boolean speed stop (owner 2026-11-16).

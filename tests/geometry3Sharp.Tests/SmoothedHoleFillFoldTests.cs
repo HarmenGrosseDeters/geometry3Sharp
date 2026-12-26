@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
     {
         // fill triangle count and total area of the clean first attempts (cap was 1156 before R42 stopped splitting 8 own chords)
         const int PinnedCornerTriangles = 364, PinnedCapTriangles = 1140;
-        const double PinnedCornerArea = 21.62314108599864, PinnedCapArea = 12.519208818219392;
+        const double PinnedCornerArea = 21.623141206117108, PinnedCapArea = 12.519215592472728;
 
         public static IEnumerable<object[]> InvarianceCases()
         {

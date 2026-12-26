@@ -25,7 +25,7 @@ namespace g3
         // sides, misses it. That is the test of StepBoxesMeet with a box that holds the other primitive, and all its roundings
         // are monotone: such a primitive meets none of the others in StepBoxesMeet, nor in the closed boxes at t = 0, so the
         // search would find its pairs and leave them out (docs/internal/design/CCD.md 10.17).
-        MovingParts moving_parts(DMesh3 m, Vector3d[] end, bool vertices, AxisAlignedBox3d? other, double half, bool parallel)
+        MovingParts moving_parts(DMesh3 m, Vector3d[] end, Vector3d delta, bool vertices, AxisAlignedBox3d? other, double half, bool parallel)
         {
             var p = new MovingParts { Mesh = m };
             if (other == null) {
@@ -33,22 +33,22 @@ namespace g3
                 p.TriangleIds = ids(m.TriangleIndices());
                 if (vertices) p.VertexIds = ids(m.VertexIndices());
             } else
-                near_ids(p, end, vertices, other.Value, half);
+                near_ids(p, end, delta, vertices, other.Value, half);
             p.EdgeVertices = new Index2i[p.EdgeIds.Length];
             p.TriangleVertices = new Index3i[p.TriangleIds.Length];
             p.Edges = moving_tree(p.EdgeIds.Length, parallel, (i, b, o) => {
                 Index2i e = p.EdgeVertices[i] = m.GetEdgeV(p.EdgeIds[i]);
                 put(b, o, box(0, m.GetVertex(e.a), m.GetVertex(e.b), Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, 2));
-                put(b, o + 6, box(0, end[e.a], end[e.b], Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, 2));
+                put(b, o + 6, box(0, end_pos(m, end, delta, e.a), end_pos(m, end, delta, e.b), Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, 2));
             });
             p.Triangles = moving_tree(p.TriangleIds.Length, parallel, (i, b, o) => {
                 Index3i t = p.TriangleVertices[i] = m.GetTriangle(p.TriangleIds[i]);
                 put(b, o, box(0, m.GetVertex(t.a), m.GetVertex(t.b), m.GetVertex(t.c), Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, 3));
-                put(b, o + 6, box(0, end[t.a], end[t.b], end[t.c], Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, 3));
+                put(b, o + 6, box(0, end_pos(m, end, delta, t.a), end_pos(m, end, delta, t.b), end_pos(m, end, delta, t.c), Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, 3));
             });
             if (vertices) {
                 p.Vertices = moving_tree(p.VertexIds.Length, parallel, (i, b, o) => {
-                    Vector3d s = m.GetVertex(p.VertexIds[i]), e = end[p.VertexIds[i]];
+                    Vector3d s = m.GetVertex(p.VertexIds[i]), e = end_pos(m, end, delta, p.VertexIds[i]);
                     put(b, o, new AxisAlignedBox3d(s, s));
                     put(b, o + 6, new AxisAlignedBox3d(e, e));
                 });
@@ -57,7 +57,7 @@ namespace g3
         }
 
         // the ids of the vertices, edges and triangles of p.Mesh whose step boxes meet the box other (moving_parts)
-        static void near_ids(MovingParts p, Vector3d[] end, bool vertices, AxisAlignedBox3d other, double half)
+        static void near_ids(MovingParts p, Vector3d[] end, Vector3d delta, bool vertices, AxisAlignedBox3d other, double half)
         {
             DMesh3 m = p.Mesh;
             if (half > 0)
@@ -72,7 +72,7 @@ namespace g3
             for (int vid = 0; vid < sides.Length; ++vid) {
                 if (m.IsVertex(vid) == false)
                     continue;
-                Vector3d s = m.GetVertex(vid), e = end[vid];
+                Vector3d s = m.GetVertex(vid), e = end_pos(m, end, delta, vid);
                 int k = side(s.x, e.x, other.Min.x, other.Max.x, half) | side(s.y, e.y, other.Min.y, other.Max.y, half) << 2 | side(s.z, e.z, other.Min.z, other.Max.z, half) << 4;
                 sides[vid] = (byte)k;
                 if (k == 0 && vertices)
@@ -121,16 +121,18 @@ namespace g3
         }
 
         // The bounds of the start and end positions of m's vertices; false if one is not finite or
-        // outside the solver's range (a NaN box would drop its pairs silently)
-        static bool step_bounds(DMesh3 m, Vector3d[] end, out AxisAlignedBox3d bounds)
+        // outside the solver's range (a NaN box would drop its pairs silently) or cancelled
+        bool step_bounds(DMesh3 m, Vector3d[] end, Vector3d delta, out AxisAlignedBox3d bounds)
         {
             Vector3d lo = new Vector3d(double.PositiveInfinity), hi = new Vector3d(double.NegativeInfinity);
             bounds = AxisAlignedBox3d.Empty;
             double r = CcdSolver.InputRange;
             for (int vid = 0, n = m.MaxVertexID; vid < n; ++vid) {
+                if (CancelF != null && (vid & 255) == 0 && is_cancelled())
+                    return false;
                 if (m.IsVertex(vid) == false)
                     continue;
-                Vector3d p = m.GetVertex(vid), q = end[vid];
+                Vector3d p = m.GetVertex(vid), q = end_pos(m, end, delta, vid);
                 if ((Math.Abs(p.x) <= r && Math.Abs(p.y) <= r && Math.Abs(p.z) <= r
                      && Math.Abs(q.x) <= r && Math.Abs(q.y) <= r && Math.Abs(q.z) <= r) == false)
                     return false;
@@ -163,7 +165,7 @@ namespace g3
         {
             var list = new List<SweepContact>();
             edges_through_triangles(a, b, true, parallel, list);
-            if (self == false)
+            if (self == false && !cancelled)
                 edges_through_triangles(b, a, false, parallel, list);
             list.Sort(compare);
             return list;
@@ -174,20 +176,30 @@ namespace g3
             int jobs;
             Action<int, Action<int, int>> run = e.Edges.StartOverlaps(t.Triangles, StartJobs, out jobs);
             var found = new List<SweepContact>[jobs];
-            Action<int> job = k => run(k, (i, j) => {
-                int x = e.Edges.Primitive(i), y = t.Triangles.Primitive(j);
-                if (passes_through(e.Mesh, e.EdgeVertices[x], t.Mesh, t.TriangleVertices[y]) == false)
+            Action<int> job = k => {
+                if (is_cancelled())
                     return;
-                if (found[k] == null) found[k] = new List<SweepContact>();
-                found[k].Add(new SweepContact {
-                    Kind = SweepContactKind.EdgeTriangle, First = e.EdgeIds[x], Second = t.TriangleIds[y], FirstOfMeshA = ofA,
-                    Result = new CcdResult { Status = CcdStatus.Collision }, ExactTime = ExactCertification ? ExactCcdTime.Zero : ExactCcdTime.NoContact
+                run(k, (i, j) => {
+                    if (cancelled) return;
+                    int x = e.Edges.Primitive(i), y = t.Triangles.Primitive(j);
+                    if (passes_through(e.Mesh, e.EdgeVertices[x], t.Mesh, t.TriangleVertices[y]) == false)
+                        return;
+                    if (found[k] == null) found[k] = new List<SweepContact>();
+                    found[k].Add(new SweepContact {
+                        Kind = SweepContactKind.EdgeTriangle, First = e.EdgeIds[x], Second = t.TriangleIds[y], FirstOfMeshA = ofA,
+                        Result = new CcdResult { Status = CcdStatus.Collision }, ExactTime = ExactCertification ? ExactCcdTime.Zero : ExactCcdTime.NoContact
+                    });
                 });
-            });
+            };
             if (parallel && jobs > 1)
                 gParallel.ForRange(jobs, job);
             else
-                for (int k = 0; k < jobs; ++k) job(k);
+                for (int k = 0; k < jobs; ++k) {
+                    if (cancelled) break;
+                    job(k);
+                }
+            if (cancelled)
+                return;
             foreach (List<SweepContact> f in found)
                 if (f != null) list.AddRange(f);
         }
@@ -224,7 +236,7 @@ namespace g3
         // the other's solid, so one of its vertices decides, by the exact winding number.
         void parts_in_solid(DMesh3 parts, DMesh3 solid, bool ofA, List<SweepContact> list)
         {
-            if (parts.TriangleCount == 0 || solid.TriangleCount == 0)
+            if (parts.TriangleCount == 0 || solid.TriangleCount == 0 || is_cancelled())
                 return;
             var components = new MeshConnectedComponents(parts);
             components.FindConnectedT();
@@ -233,6 +245,8 @@ namespace g3
             foreach (int tid in solid.TriangleIndices())
                 bounds.Contain(solid.GetTriBounds(tid));
             foreach (MeshConnectedComponents.Component c in components) {
+                if (is_cancelled())
+                    return;
                 int vid = int.MaxValue;
                 foreach (int tid in c.Indices) {
                     Index3i t = parts.GetTriangle(tid);
@@ -312,8 +326,10 @@ namespace g3
                 double bound = atStart.Count > 0 ? 0 : double.PositiveInfinity;
                 var results = new List<TimedResult>();
                 List<NodePair> rest = search_serially(ref bound, results);
-                search_jobs(split_jobs(rest), ref bound, results, parallel);
-                reduce(atStart, results);
+                if (!cancelled)
+                    search_jobs(split_jobs(rest), ref bound, results, parallel);
+                if (!cancelled)
+                    reduce(atStart, results);
             } finally {
                 searchFirst = searchSecond = null;
                 searchFirstParts = searchSecondParts = null;
@@ -443,6 +459,8 @@ namespace g3
             var w = new SearchWorker { Solver = new CcdSolver() };
             long boxes = 0;
             for (int n = 0; n < SerialNodePairs && boxes < SerialBoxes && queue.Count > 0; ++n) {
+                if (CancelF != null && (n & 15) == 0 && is_cancelled())
+                    return queue;
                 NodePair p = pop(queue);
                 if (p.Time > bound) {
                     queue.Clear();
@@ -452,6 +470,8 @@ namespace g3
                     w.Found.Clear();
                     leaf_pairs(ref p, bound, w);
                     foreach (TimedPair t in w.Found) {
+                        if (CancelF != null && is_cancelled())
+                            return queue;
                         TimedResult r = solve_timed(t, w.Solver, bound);
                         boxes += r.Result.Iterations;
                         keep(ref r, results, ref bound);
@@ -510,6 +530,8 @@ namespace g3
         {
             var jobs = new List<NodePair>();
             for (int k = 0; k < queue.Count; ++k) {     // (grows)
+                if (CancelF != null && (k & 63) == 0 && is_cancelled())
+                    return jobs;
                 NodePair p = queue[k];
                 if (is_leaf_pair(ref p) || searchFirst[p.Search].Size(p.A) + searchSecond[p.Search].Size(p.B) <= JobPrimitives) {
                     p.Depth = 0;
@@ -532,6 +554,8 @@ namespace g3
         {
             var pairs = new List<TimedPair>();
             for (int g0 = 0, g1; g0 < jobs.Count && jobs[g0].Time <= bound; g0 = g1) {
+                if (is_cancelled())
+                    return;
                 long possible = 0;
                 for (g1 = g0; g1 < jobs.Count && (g1 == g0 || possible < GroupPairs); ++g1)
                     possible += (long)searchFirst[jobs[g1].Search].Size(jobs[g1].A) * searchSecond[jobs[g1].Search].Size(jobs[g1].B);
@@ -541,12 +565,19 @@ namespace g3
                 int first = g0;
                 long c0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 Action<int, SearchWorker> job = (k, w) => {
+                    if (is_cancelled())
+                        return;
                     w.Found.Clear();
                     w.Candidates = 0;
                     w.Stack.Clear();
                     if (jobs[first + k].Time <= b)
                         w.Stack.Add(jobs[first + k]);
+                    int steps = 0;
                     while (w.Stack.Count > 0) {
+                        if (CancelF != null && (++steps & 63) == 0 && is_cancelled())
+                            return;
+                        if (cancelled)
+                            return;
                         NodePair p = w.Stack[w.Stack.Count - 1], c;
                         w.Stack.RemoveAt(w.Stack.Count - 1);
                         if (is_leaf_pair(ref p)) {
@@ -565,17 +596,26 @@ namespace g3
                     gParallel.ForRange(found.Length, () => new SearchWorker { Solver = new CcdSolver() }, job);
                 else {
                     var w = new SearchWorker { Solver = new CcdSolver() };
-                    for (int k = 0; k < found.Length; ++k) job(k, w);
+                    for (int k = 0; k < found.Length; ++k) {
+                        if (cancelled) break;
+                        job(k, w);
+                    }
                 }
+                if (cancelled)
+                    return;
                 CandidateSeconds += (System.Diagnostics.Stopwatch.GetTimestamp() - c0) / (double)System.Diagnostics.Stopwatch.Frequency;
                 for (int k = 0; k < found.Length; ++k) {
                     CandidatePairCount += candidates[k];
                     if (found[k] != null) pairs.AddRange(found[k]);
                 }
-                if (pairs.Count >= SolvePairs || g1 == jobs.Count)
+                if (pairs.Count >= SolvePairs || g1 == jobs.Count) {
                     solve_all(pairs, ref bound, results, parallel);
+                    if (cancelled)
+                        return;
+                }
             }
-            solve_all(pairs, ref bound, results, parallel);
+            if (!cancelled)
+                solve_all(pairs, ref bound, results, parallel);
         }
 
         // in chunks that grow from a few pairs to AbandonChunk, each with the bound of the results before it
@@ -583,11 +623,17 @@ namespace g3
         {
             int size = Math.Max(1, Math.Min(AbandonChunk, 256));
             for (int c0 = 0, c1; c0 < pairs.Count; c0 = c1, size = Math.Min(Math.Max(1, AbandonChunk), 2 * size)) {
+                if (is_cancelled())
+                    return;
                 c1 = (int)Math.Min(pairs.Count, (long)c0 + size);
                 var res = new TimedResult[c1 - c0];
                 double b = bound;
                 int first = c0;
                 Action<int, CcdSolver> solve = (k, solver) => {
+                    if (CancelF != null && (k & 15) == 0 && is_cancelled())
+                        return;
+                    if (cancelled)
+                        return;
                     if (pairs[first + k].Time <= b)
                         res[k] = solve_timed(pairs[first + k], solver, b);
                     else
@@ -597,8 +643,13 @@ namespace g3
                     gParallel.ForRange(res.Length, () => new CcdSolver(), solve);
                 else {
                     var solver = new CcdSolver();
-                    for (int k = 0; k < res.Length; ++k) solve(k, solver);
+                    for (int k = 0; k < res.Length; ++k) {
+                        if (cancelled) break;
+                        solve(k, solver);
+                    }
                 }
+                if (cancelled)
+                    return;
                 for (int k = 0; k < res.Length; ++k)
                     keep(ref res[k], results, ref bound);
             }
@@ -615,7 +666,7 @@ namespace g3
             ExactCcdTime exact = overlap && ExactCertification ? ExactCcdTime.Zero : ExactCcdTime.NoContact;
             foreach (TimedResult r in results) {
                 if (r.Result.Status == CcdStatus.InvalidInput) {
-                    Status = MeshSweepStatus.InvalidInput;
+                    fail_invalid("a primitive pair failed solver input validation");
                     return;
                 }
                 if (r.Result.Status == CcdStatus.Collision) {

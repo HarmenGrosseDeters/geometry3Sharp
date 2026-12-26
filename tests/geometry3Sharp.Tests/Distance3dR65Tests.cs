@@ -306,6 +306,12 @@ namespace geometry3Sharp.Tests
             (double sqrDist, double s0, double s1, Vector3d p0, Vector3d p1) expected,
             double sqrDist, double s0, double s1, Vector3d p0, Vector3d p1, string label)
         {
+            if (Math.Max(expected.s0 * expected.s0, expected.s1 * expected.s1) > CancelFactor * expected.sqrDist) {
+                // the squared parameters cancel too (#3916): the distance is that of the points, the same up to master's rounding
+                Assert.True(Math.Abs(sqrDist - expected.sqrDist) < 1e-9 * expected.sqrDist && p0.Distance(expected.p0) < 1e-11 && p1.Distance(expected.p1) < 1e-11, $"{label}: {sqrDist:R}, master {expected.sqrDist:R}");
+                Assert.True(Math.Abs(sqrDist - (p0 - p1).LengthSquared) < 1e-12 * sqrDist, $"{label}: {sqrDist:R} is not the distance of the points");
+                return;
+            }
             Assert.True(Bits(expected.sqrDist) == Bits(sqrDist), $"{label}: sqrDist {sqrDist:R} != master {expected.sqrDist:R}");
             Assert.True(Bits(expected.s0) == Bits(s0), $"{label}: s0 {s0:R} != master {expected.s0:R}");
             Assert.True(Bits(expected.s1) == Bits(s1), $"{label}: s1 {s1:R} != master {expected.s1:R}");
