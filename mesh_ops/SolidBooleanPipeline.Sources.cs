@@ -245,27 +245,35 @@ namespace gs
                         candidates.Add(new TriangleProvenance { MeshIndex = input, SourceTriangle = t });
                     TriangleProvenance best;
                     double distance;
-                    if (!ExactMeshBoolean.best_source(Inputs, candidates, c, bound, out best, out distance)) {
-                        // (a repair renumbers the triangles it keeps: the ones with exactly these corners, before any search)
-                        candidates.Clear();
+                    bool on = ExactMeshBoolean.best_source(Inputs, candidates, c, bound, out best, out distance);
+                    // (a repair renumbers the triangles it keeps. The same id may then be another triangle, or a reversed copy
+                    // of a face that the input also has the right way round)
+                    if (!on || turned(best, c)) {
+                        int sameId = candidates.Count;
                         sameCorners(input, c, candidates);
-                        if (!ExactMeshBoolean.best_source(Inputs, candidates, c, bound, out best, out distance)) {
-                            candidates.Clear();
+                        // (no triangle has exactly these corners: search for the ones that hold them)
+                        if (candidates.Count == sameId) {
                             ++Searches;
                             near(input, c, candidates);
-                            if (!ExactMeshBoolean.best_source(Inputs, candidates, c, bound, out best, out distance))
-                                best = TriangleProvenance.None;
                         }
+                        if (!ExactMeshBoolean.best_source(Inputs, candidates, c, bound, out best, out distance))
+                            best = TriangleProvenance.None;
                     }
                     if (best.IsValid) {
-                        Vector3d a = Vector3d.Zero, b = Vector3d.Zero, d = Vector3d.Zero;
-                        given.GetTriVertices(best.SourceTriangle, ref a, ref b, ref d);
                         found = best;
-                        found.Reversed = ExactMeshBoolean.scaled_cross(c[1] - c[0], c[2] - c[0]).Dot(ExactMeshBoolean.scaled_cross(b - a, d - a)) < 0;
+                        found.Reversed = turned(best, c);
                     }
                 }
                 matched[key] = found;
                 return found;
+            }
+
+            // whether the input triangle faces the other way than the corners
+            bool turned(TriangleProvenance p, Vector3d[] c)
+            {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, d = Vector3d.Zero;
+                Inputs[p.MeshIndex].GetTriVertices(p.SourceTriangle, ref a, ref b, ref d);
+                return ExactMeshBoolean.scaled_cross(c[1] - c[0], c[2] - c[0]).Dot(ExactMeshBoolean.scaled_cross(b - a, d - a)) < 0;
             }
 
             // the triangles of an input with these corner positions, in any order

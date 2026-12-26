@@ -163,6 +163,7 @@ namespace geometry3Sharp.Tests
             Assert.NotNull(p.Sources);
             p.Inputs = new List<DMesh3> { open, Sphere(new Vector3d(1, 0, 0), 1) };
             p.InputRepair = SolidBooleanPipeline.InputRepairModes.Refuse;
+            p.RepairOnRefusal = false;
             Assert.False(p.Compute());
             Assert.Null(p.Sources);
             p.Inputs = Spheres().ToList();
@@ -335,16 +336,26 @@ namespace geometry3Sharp.Tests
         }
 
         // moved: the repair also moves every vertex by less than the map's tolerance, so no corner position is kept.
-        // spare: the input has one face twice, the other way round, under a lower id
+        // spare: the input has one face twice, the other way round: 1 under a lower id than the face, 2 under the id that the
+        // repair gives to the face
         [Theory]
-        [InlineData(false, false)]
-        [InlineData(true, false)]
-        [InlineData(false, true)]
-        public void RepairThatRenumbersTriangles_NamesTheCallersIds(bool moved, bool spare)
+        [InlineData(false, 0)]
+        [InlineData(true, 0)]
+        [InlineData(false, 1)]
+        [InlineData(false, 2)]
+        [InlineData(true, 2)]
+        public void RepairThatRenumbersTriangles_NamesTheCallersIds(bool moved, int spare)
         {
             DMesh3 whole = Box(0, 0, 0, 2, 2, 2), open = new DMesh3(whole);
             open.RemoveTriangle(3);
-            if (spare) {
+            if (spare == 2) {
+                // (face 0 is the repair's triangle 11, the id after the 11 that are left)
+                open = new DMesh3(open, true);
+                Index3i f = whole.GetTriangle(0);
+                Assert.Equal(11, open.AppendTriangle(open.AppendVertex(open.GetVertex(f.a)), open.AppendVertex(open.GetVertex(f.c)),
+                    open.AppendVertex(open.GetVertex(f.b))));
+            }
+            if (spare == 1) {
                 var twice = new DMesh3();
                 Index3i f = open.GetTriangle(0);
                 int a = twice.AppendVertex(open.GetVertex(f.a)), b = twice.AppendVertex(open.GetVertex(f.b)), c = twice.AppendVertex(open.GetVertex(f.c));
@@ -384,6 +395,43 @@ namespace geometry3Sharp.Tests
                 Assert.InRange(p.SourceSearchesForTests, 1, int.MaxValue);
             else
                 Assert.InRange(p.SourceSearchesForTests, 0, unknown);
+        }
+
+        [Fact]
+        public void RepairedLargeInputBesideASmallFirstOne_KeepsItsNames()
+        {
+            // (the tolerance comes from the largest coordinate of all inputs: the repair moves the far box by less than that,
+            // but by far more than the near one's coordinates would allow)
+            DMesh3 whole = Box(1000, 0, 0, 1002, 2, 2), open = new DMesh3(whole);
+            open.RemoveTriangle(3);
+            var moved = new DMesh3(whole);
+            MeshTransforms.Translate(moved, new Vector3d(Math.Pow(2, -40), Math.Pow(2, -40), Math.Pow(2, -40)));
+            SolidBooleanPipeline p = Check(new[] { Box(0, 0, 0, 1, 1, 1), open }, x => {
+                x.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
+                x.SkipAutoRepairForTests = true;
+                x.RobustRepairSetupForTests = r => { r.PassThroughCleanParts = false; r.MinVolumeIoU = 0; r.RepairF = m => new DMesh3(moved); };
+            }, slivers: true);
+            Assert.Single(p.Report.RepairedInputs);
+            Assert.InRange(Count(p, SourceKind.Unknown), 1, 2);
+        }
+
+        [Fact]
+        public void ThinInputLeftOut_TheOtherInputsKeepTheirNumbers()
+        {
+            DMesh3[] inputs = { Box(5, 0, 0, 7, 2, 1e-4), Box(0, 0, 0, 2, 2, 2), Box(1, 1, 1, 3, 3, 3) };
+            SolidBooleanPipeline p = Check(inputs, x => { x.MinThickness = 0.01; x.ThinInputs = SolidBooleanPipeline.ThinInputModes.TreatAsEmpty; });
+            Assert.Single(p.Report.ThinInputs);
+            Assert.Equal(p.Result.TriangleCount, Count(p, SourceKind.On));
+            Assert.Equal(new[] { 1, 2 }, p.Result.TriangleIndices().Select(t => p.Sources.Source(t, 0).MeshIndex).Distinct().OrderBy(i => i));
+        }
+
+        // thin layers that the strict boolean refuses only for their thinness: the pipeline keeps the rounded mesh
+        [Fact]
+        public void ResultKeptForItsThinPartsOnly_HasItsMap()
+        {
+            SolidBooleanPipeline p = Check(SolidBooleanPipelineThinSolidTests.Layers().ToArray(), slivers: true);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
+            Assert.InRange(Count(p, SourceKind.Unknown), 0, p.Result.TriangleCount / 10);
         }
 
         [Fact]
