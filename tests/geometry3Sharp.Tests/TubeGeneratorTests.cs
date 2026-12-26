@@ -168,17 +168,45 @@ namespace geometry3Sharp.Tests
                     Assert.InRange(gen.vertices[i * 8 + j].Distance(path[i]), 1 - 1e-6, 1 + 1e-6);
         }
 
-        // the widening is at most 2, and a corner between short segments is widened only as far as they reach
+        // the widening is at most MiterLimit, and a corner between short segments is widened only as far as they reach
         [Theory]
-        [InlineData(100, 2.7, 2.0)]
-        [InlineData(0.5, 2.0, 1.04)]
-        public void Widening_IsLimited(double leg, double turn, double largest)
+        [InlineData(100, 2.7, 2.0, 2.0)]
+        [InlineData(100, 2.7, 6.0, 4.566)]
+        [InlineData(100, 1.5707963, 1.2, 1.2)]
+        [InlineData(0.5, 2.0, 2.0, 1.04)]
+        [InlineData(1.3, 1.5707963, 2.0, 1.2)]
+        public void Widening_IsLimited(double leg, double turn, double limit, double largest)
         {
             var path = new List<Vector3d> { Vector3d.Zero, new Vector3d(leg, 0, 0), new Vector3d(leg * (1 + Math.Cos(turn)), leg * Math.Sin(turn), 0) };
-            var gen = new TubeGenerator { Vertices = path, Polygon = Polygon2d.MakeCircle(1, 16), NoSharedVertices = false };
+            var gen = new TubeGenerator { Vertices = path, Polygon = Polygon2d.MakeCircle(1, 16), MiterLimit = limit, NoSharedVertices = false };
             gen.Generate();
             double widest = Enumerable.Range(0, 16).Max(j => gen.vertices[16 + j].Distance(path[1]));
-            Assert.InRange(widest, 1 - 1e-5, largest + 1e-5);
+            // (a corner of long legs is widened to the limit; with 16 points the tip can fall between two of them)
+            Assert.InRange(widest, (leg > 10) ? 0.98 * largest : 1 - 1e-5, largest + 1e-3);
+        }
+
+        // how far a corner is widened counts from the farthest profile point, not from the first
+        [Fact]
+        public void Widening_IsLimitedByTheFarthestProfilePoint()
+        {
+            var path = Path(0,0,0, 1.3,0,0, 1.3,1.3,0);
+            var profile = new Polygon2d(new[] { new Vector2d(0.1, 0), new Vector2d(0, 1), new Vector2d(-1, 0), new Vector2d(0, -1) });
+            var gen = new TubeGenerator { Vertices = path, Polygon = profile, NoSharedVertices = false };
+            gen.Generate();
+            Assert.InRange(Enumerable.Range(0, 4).Max(j => gen.vertices[4 + j].Distance(path[1])), 1, 1.2);
+        }
+
+        // where one segment is shorter than the profile the ring leans towards the other; widened, it stays in its plane
+        [Fact]
+        public void WidenedRing_StaysAcrossItsDirection()
+        {
+            var path = Path(0,0,0, 100,0,0, 100,0.9,0);
+            var gen = new TubeGenerator { Vertices = path, Polygon = Polygon2d.MakeCircle(1, 16), NoSharedVertices = false };
+            gen.Generate();
+            TubeGenerator.Ring ring = gen.make_rings(1.0)[1];
+            Assert.True(ring.Widen > 1.05);
+            for (int j = 0; j < 16; ++j)
+                Assert.InRange((gen.vertices[16 + j] - path[1]).Dot(ring.Direction), -1e-5, 1e-5);
         }
 
         // a path that all but turns back keeps the whole section where the difference of its neighbors does
@@ -223,6 +251,71 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a mitre reaches further from the path than the profile: a leg that passes the outside of a corner 2.2 radii
+        // away is crossed by the widened tube, not by one with MiterLimit 1
+        [Fact]
+        public void MiterLimit_One_KeepsTheTubeWithinTheRadiusOfThePath()
+        {
+            double tip = 2.2 / Math.Sqrt(2);
+            var path = Path(0,0,0, 10,0,0, 10,10,0, 25,10,8, 10 + tip,-tip,8, 10 + tip,-tip,-8);
+            Func<double, TubeGenerator> make = limit => {
+                var g = new TubeGenerator { Vertices = path, Polygon = Polygon2d.MakeCircle(1, 32), MiterLimit = limit, NoSharedVertices = false };
+                g.Generate();
+                return g;
+            };
+            TubeGenerator narrow = make(1), wide = make(2);
+            for (int j = 0; j < 32; ++j)
+                Assert.InRange(narrow.vertices[32 + j].Distance(path[1]), 1 - 1e-5, 1 + 1e-5);
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(narrow.MakeDMesh()));
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(wide.MakeDMesh()));
+        }
+
+        [Theory]
+        [InlineData(0.999)]
+        [InlineData(double.NaN)]
+        public void MiterLimit_BelowOne_IsRefused(double limit)
+        {
+            var gen = new TubeGenerator { Vertices = Path(0,0,0, 1,0,0), MiterLimit = limit };
+            Assert.Throws<ArgumentOutOfRangeException>(() => gen.Generate());
+        }
+
+        // where corners fall back, the rings still do not depend on where a loop starts, which way it runs, or whether
+        // the first point is repeated at the end
+        [Fact]
+        public void RingsOfAFoldedLoop_DoNotDependOnItsStart()
+        {
+            var random = new Random(11);
+            for (int k = 0; k < 300; ++k) {
+                var path = new List<Vector3d>();
+                int n = 4 + random.Next(6);
+                for (int i = 0; i < n; ++i)
+                    path.Add(4 * new Vector3d(random.NextDouble(), random.NextDouble(), random.NextDouble()));
+                TubeGenerator.Ring[] rings = Loop(path);
+                var withCopy = new List<Vector3d>(path) { path[0] };
+                TubeGenerator.Ring[] copied = Loop(withCopy);
+                int shift = 1 + random.Next(n - 1);
+                TubeGenerator.Ring[] shifted = Loop(path.Skip(shift).Concat(path.Take(shift)).ToList());
+                TubeGenerator.Ring[] reversed = Loop(Enumerable.Reverse(path).ToList());
+                for (int i = 0; i <= n; ++i)
+                    AssertSameRing(rings[i % n], copied[i], 1);
+                for (int i = 0; i < n; ++i) {
+                    AssertSameRing(rings[(i + shift) % n], shifted[i], 1);
+                    AssertSameRing(rings[n - 1 - i], reversed[i], -1);
+                }
+            }
+        }
+
+        static TubeGenerator.Ring[] Loop(List<Vector3d> path)
+        {
+            return new TubeGenerator { Vertices = path, ClosedLoop = true }.make_rings(1.0);
+        }
+
+        static void AssertSameRing(TubeGenerator.Ring expected, TubeGenerator.Ring ring, double sign)
+        {
+            Assert.InRange((expected.Direction - sign * ring.Direction).Length, 0, 1e-9);
+            Assert.InRange(ring.Widen - expected.Widen, -1e-9, 1e-9);
+        }
+
         static List<Vector3d> Path(params double[] xyz)
         {
             var path = new List<Vector3d>();
@@ -231,11 +324,11 @@ namespace geometry3Sharp.Tests
             return path;
         }
 
-        // two corners of 90 degrees in different planes, 1.05 radii apart: the widened rings would cross, the unwidened do not
+        // two corners of 90 degrees in different planes, 1.12 radii apart: the widened rings would cross, the unwidened do not
         [Fact]
         public void ShortSegmentBetweenTwoCorners_IsNotFolded()
         {
-            var path = Path(0,0,0, 10,0,0, 10,1.05,0, 10,1.05,10);
+            var path = Path(0,0,0, 10,0,0, 10,1.12,0, 10,1.12,10);
             var gen = new TubeGenerator { Vertices = path, Polygon = Polygon2d.MakeCircle(1, 16), NoSharedVertices = false };
             gen.Generate();
             // both corners keep the halfway ring without the widening

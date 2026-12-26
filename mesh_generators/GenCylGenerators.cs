@@ -10,9 +10,12 @@ namespace g3
     /// Supports closed and open paths, and capping open paths.
     /// The ring at a path point is halfway between the two segments that meet there, widened into a mitre joint, so
     /// that both segments keep the radius of the profile (a segment shorter than the profile counts in proportion to
-    /// its length, and repeated points are passed over). The widening is at most 2 and at most what the shorter segment
-    /// can take; where the ring would still fold a segment over or press it flat, it is left unwidened or lies across
-    /// the difference of the two neighbors.
+    /// its length, and repeated points are passed over). The widening is at most MiterLimit (2 by default) and at most
+    /// what the shorter segment can take; where the ring would still fold a segment over or press it flat, it is left
+    /// unwidened or lies across the difference of the two neighbors.
+    /// A mitre reaches further from the path than the profile does: up to MiterLimit times as far at a sharp corner
+    /// (1.41 times at 90 degrees). Another part of the path that passes the outside of such a corner can therefore
+    /// cross the tube although it is more than a diameter away from the path.
     /// Triangles face outward for either direction of the profile. Clockwise = true turns those of a
     /// counter-clockwise profile inward (reverse a clockwise profile for that).
     /// However caps are triangulated using a fan around a center vertex (which you
@@ -39,6 +42,13 @@ namespace g3
         public Vector2d CapCenter = Vector2d.Zero;
 
         public bool ClosedLoop = false;
+
+        /// <summary>
+        /// The largest factor by which a ring is widened at a corner, at least 1. At a sharp corner the tube reaches
+        /// up to this many profile radii from the path. 1 does not widen: the tube stays within the profile radius of the
+        /// path, and its segments narrow towards sharp corners.
+        /// </summary>
+        public double MiterLimit = 2.0;
 
         // [TODO] Frame3d ??
         public Frame3f Frame = Frame3f.Identity;
@@ -89,6 +99,8 @@ namespace g3
             int NV = Vertices.Count;
             if (NV < 2)
                 throw new ArgumentOutOfRangeException(nameof(Vertices), "TubeGenerator: a path needs at least two points");
+            if (!(MiterLimit >= 1))
+                throw new ArgumentOutOfRangeException(nameof(MiterLimit), "TubeGenerator: the miter limit is at least 1");
             int Slices = Polygon.VertexCount;
             int nRings = (ClosedLoop && NoSharedVertices) ? NV + 1 : NV;
             int nRingSize = (NoSharedVertices) ? Slices + 1 : Slices;
@@ -249,7 +261,7 @@ namespace g3
             public double Widen;
         }
 
-        // Each corner gets the mitre ring (halfway between the segments, widened by 1 / cos(half the turn), at most 2)
+        // Each corner gets the mitre ring (halfway between the segments, widened by 1 / cos(half the turn), limited)
         // unless that would fold a segment over, ie the two rings at its ends would cross within it. Such a corner
         // first loses the widening and then, if the segment still folds, takes the ring across the difference of its
         // neighbors. A segment that folds in the result therefore has that last kind of ring at both ends.
@@ -270,18 +282,31 @@ namespace g3
 
             var level = new int[NV];
             var rings = new Ring[NV];
-            var todo = new Queue<int>();        // starts of the segments to look at
             for (int i = 0; i < NV; ++i) {
                 if (first[i] != i)
                     continue;
                 level[i] = Mitre;
                 rings[i] = ring_at(i, Mitre, before, after, size);
-                if (after[i] >= 0)
-                    todo.Enqueue(i);
+            }
+
+            // Folded segments, shortest first: an order that is the same wherever the path starts and whichever way it
+            // runs, so that the rings do not depend on that.
+            var todo = new SortedSet<(double length, double x, double y, double z, int start)>();
+            void look_at(int a)
+            {
+                Vector3d p = Vertices[a], q = Vertices[after[a]];
+                if (folds(q - p, rings[a], rings[first[after[a]]], size))
+                    todo.Add(((q - p).LengthSquared, p.x + q.x, p.y + q.y, p.z + q.z, a));
+            }
+            for (int i = 0; i < NV; ++i) {
+                if (first[i] == i && after[i] >= 0)
+                    look_at(i);
             }
 
             while (todo.Count > 0) {
-                int a = todo.Dequeue(), b = first[after[a]];
+                var next = todo.Min;
+                todo.Remove(next);
+                int a = next.start, b = first[after[a]];
                 int top = Math.Max(level[a], level[b]);
                 if (top == Plain || folds(Vertices[after[a]] - Vertices[a], rings[a], rings[b], size) == false)
                     continue;
@@ -290,12 +315,13 @@ namespace g3
                         continue;
                     level[i] = top - 1;
                     rings[i] = ring_at(i, level[i], before, after, size);
+                    // the segments that end here are looked at again
                     if (after[i] >= 0)
-                        todo.Enqueue(i);
+                        look_at(i);
                     if (before[i] >= 0)
-                        todo.Enqueue(first[before[i]]);
+                        look_at(first[before[i]]);
                 }
-                todo.Enqueue(a);
+                look_at(a);
             }
 
             for (int i = 0; i < NV; ++i)
@@ -328,7 +354,7 @@ namespace g3
                 return ring;
             // a mitre reaches radius * tan(half the turn) along its segments: at most half of the shorter one
             double reach = 0.5 * Math.Min(inLength, outLength) / size;
-            ring.Widen = Math.Min(Math.Min(2, Math.Sqrt(1 + reach * reach)), 1 / cos);
+            ring.Widen = Math.Min(Math.Min(MiterLimit, Math.Sqrt(1 + reach * reach)), 1 / cos);
             ring.Bend = bend;
             return ring;
         }
