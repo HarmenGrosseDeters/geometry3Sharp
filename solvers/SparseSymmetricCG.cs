@@ -22,10 +22,22 @@ namespace g3
         public int MaxIterations = 1024;
         public int Iterations;
 
+        // SolvePreconditioned() stops where it needs more steps than this rule allows, and returns false with StoppedByEstimate (null: no rule)
+        internal CGStepEstimate StepEstimate;
+        internal bool StoppedByEstimate;
+
         // internal
         double[] R, P, AP, Z;
 
 
+
+
+        // an initial guess of another length than B is a mistake (a shorter one gave a truncated solution)
+        void check_guess(int size)
+        {
+            if (X != null && UseXAsInitialGuess && X.Length != size)
+                throw new ArgumentException("SparseSymmetricCG: the initial guess X has " + X.Length + " values, B has " + size);
+        }
 
 
         public bool Solve()
@@ -38,8 +50,9 @@ namespace g3
             P = new double[size];
             AP = new double[size];
 
+            check_guess(size);
             if ( X == null || UseXAsInitialGuess == false ) {
-                if ( X == null )
+                if ( X == null || X.Length != size )
                     X = new double[size];
                 Array.Clear(X, 0, X.Length);
                 Array.Copy(B, R, B.Length);
@@ -106,7 +119,8 @@ namespace g3
 
             //System.Console.WriteLine("{0} iterations", iter);
             Iterations = iter;
-            return iter < MaxIterations;
+            // (tested here too: the last step allowed may have converged)
+            return MathUtil.IsFinite(rho1) && Math.Sqrt(rho1) <= MathUtil.ZeroTolerance * root1;
         }
 
 
@@ -134,6 +148,7 @@ namespace g3
         public bool SolvePreconditioned()
         {
             Iterations = 0;
+            StoppedByEstimate = false;
             int n = B.Length;
 
             R = new double[n];
@@ -141,8 +156,9 @@ namespace g3
             AP = new double[n];
             Z = new double[n];
 
+            check_guess(n);
             if (X == null || UseXAsInitialGuess == false) {
-                if (X == null)
+                if (X == null || X.Length != n)
                     X = new double[n];
                 Array.Clear(X, 0, X.Length);
                 Array.Copy(B, R, B.Length);
@@ -170,20 +186,26 @@ namespace g3
             Array.Copy(Z, P, n);
 
             double RdotZ_k = BufferUtil.Dot(R, Z);
+            double RdotR = BufferUtil.Dot(R, R);
 
-            int iter = 0;
-            while (iter++ < MaxIterations) {
+            for (int iter = 0; ; ++iter) {
+                Iterations = iter;
 
                 // a non-finite value never recovers and never passes the test below (eg non-finite input)
-                if (MathUtil.IsFinite(RdotZ_k) == false) {
-                    Iterations = iter;
+                if (MathUtil.IsFinite(RdotZ_k) == false || MathUtil.IsFinite(RdotR) == false)
                     return false;
-                }
 
-                // convergence test
-                double root0 = Math.Sqrt(RdotZ_k);
-                if (root0 <= MathUtil.ZeroTolerance * root1) {
-                    break;
+                // convergence test: the residual as in Solve() (R*Z would depend on the scale of A, it is about |R|^2 / |A|),
+                // and the change Z that the preconditioner still asks for. |B| is dominated by rows with large weights (eg soft
+                // constraints), then the residual alone accepts wrong values in all other rows.
+                if (Math.Sqrt(RdotR) <= MathUtil.ZeroTolerance * root1
+                    && BufferUtil.Dot(Z, Z) <= MathUtil.ZeroTolerance * MathUtil.ZeroTolerance * BufferUtil.Dot(X, X))
+                    return true;
+                if (iter >= MaxIterations)
+                    return false;
+                if (StepEstimate != null && StepEstimate.TooManyLeft(iter, RdotR, norm, Z, X)) {
+                    StoppedByEstimate = true;
+                    return false;
                 }
 
                 MultiplyF(P, AP);
@@ -193,29 +215,21 @@ namespace g3
                     // x_k+1 = x_k + alpha_k * p_k
                     () => { BufferUtil.MultiplyAdd(X, alpha_k, P); },
                     // r_k+1 = r_k - alpha_k * A * p_k
-                    () => { BufferUtil.MultiplyAdd(R, -alpha_k, AP); }
+                    () => { RdotR = BufferUtil.MultiplyAdd_GetSqrSum(R, -alpha_k, AP); }
                 );
 
                 // z_k+1 = M_inverse * r_k+1
                 PreconditionMultiplyF(R, Z);
 
                 // beta_k = (z_k+1 * r_k+1) / (z_k * r_k)
-                double beta_k = BufferUtil.Dot(Z, R) / RdotZ_k;
+                double RdotZ_next = BufferUtil.Dot(R, Z);
+                double beta_k = RdotZ_next / RdotZ_k;
 
-                gParallel.Evaluate(
-                    // p_k+1 = z_k+1 + beta_k * p_k
-                    () => {
-                        for (int i = 0; i < n; ++i)
-                            P[i] = Z[i] + beta_k * P[i];
-                    },
-                    () => { RdotZ_k = BufferUtil.Dot(R, Z); }
-                );
+                // p_k+1 = z_k+1 + beta_k * p_k
+                for (int i = 0; i < n; ++i)
+                    P[i] = Z[i] + beta_k * P[i];
+                RdotZ_k = RdotZ_next;
             }
-
-
-            //System.Console.WriteLine("{0} iterations", iter);
-            Iterations = iter;
-            return iter < MaxIterations;
         }
 
 
@@ -261,8 +275,29 @@ namespace g3
         public int MaxIterations = 1024;
         public int Iterations;
 
+        // one rule per right-hand side, as in SparseSymmetricCG (null: no rule); one that needs too many steps stops them all
+        internal CGStepEstimate[] StepEstimates;
+        internal bool StoppedByEstimate;
+
         // internal
         double[][] R, P, W, AP, Z;
+
+
+        bool guess_fits(int rows, int size)
+        {
+            if (X.Length != rows)
+                return false;
+            for (int j = 0; j < rows; ++j)
+                if (X[j] == null || X[j].Length != size)
+                    return false;
+            return true;
+        }
+
+        void check_guess(int rows, int size)
+        {
+            if (X != null && UseXAsInitialGuess && guess_fits(rows, size) == false)
+                throw new ArgumentException("SparseSymmetricCGMultipleRHS: the initial guess X must have " + rows + " rows of " + size + " values, as B");
+        }
 
 
         /// <summary>
@@ -283,8 +318,9 @@ namespace g3
             P = BufferUtil.AllocNxM(NRHS, size);
             W = BufferUtil.AllocNxM(NRHS, size);
 
+            check_guess(NRHS, size);
             if (X == null || UseXAsInitialGuess == false) {
-                if (X == null)
+                if (X == null || guess_fits(NRHS, size) == false)
                     X = BufferUtil.AllocNxM(NRHS, size);
                 for (int j = 0; j < NRHS; ++j) {
                     Array.Clear(X[j], 0, size);
@@ -397,7 +433,11 @@ namespace g3
 
             //System.Console.WriteLine("{0} iterations", iter);
             Iterations = iter;
-            return iter < MaxIterations;
+            // (tested here too: the last step allowed may have converged)
+            for (int j = 0; j < NRHS; ++j)
+                if (converged[j] == false && !(MathUtil.IsFinite(rho1[j]) && Math.Sqrt(rho1[j]) <= ConvergeTolerance * root1[j]))
+                    return false;
+            return true;
         }
 
 
@@ -412,6 +452,7 @@ namespace g3
         public bool SolvePreconditioned()
         {
             Iterations = 0;
+            StoppedByEstimate = false;
             if (B == null || MultiplyF == null || PreconditionMultiplyF == null)
                 throw new Exception("SparseSymmetricCGMultipleRHS.SolvePreconditioned(): Must set B and MultiplyF and PreconditionMultiplyF!");
             int NRHS = B.Length;
@@ -424,8 +465,9 @@ namespace g3
             AP = BufferUtil.AllocNxM(NRHS, n);
             Z = BufferUtil.AllocNxM(NRHS, n);
 
+            check_guess(NRHS, n);
             if (X == null || UseXAsInitialGuess == false) {
-                if (X == null)
+                if (X == null || guess_fits(NRHS, n) == false)
                     X = BufferUtil.AllocNxM(NRHS, n);
                 for (int j = 0; j < NRHS; ++j) {
                     Array.Clear(X[j], 0, n);
@@ -463,56 +505,54 @@ namespace g3
             for (int j = 0; j < NRHS; ++j)
                 Array.Copy(Z[j], P[j], n);
 
-            // compute initial R*Z
+            // compute initial R*Z and R*R
             double[] RdotZ_k = new double[NRHS];
-            for (int j = 0; j < NRHS; ++j)
+            double[] RdotR = new double[NRHS];
+            for (int j = 0; j < NRHS; ++j) {
                 RdotZ_k[j] = BufferUtil.Dot(R[j], Z[j]);
+                RdotR[j] = BufferUtil.Dot(R[j], R[j]);
+            }
 
             double[] alpha_k = new double[NRHS];
-            double[] beta_k = new double[NRHS];
             bool[] converged = new bool[NRHS];
             Interval1i rhs = Interval1i.Range(NRHS);
 
-            int iter = 0;
-            while (iter++ < MaxIterations) {
+            for (int iter = 0; ; ++iter) {
+                Iterations = iter;
 
-                // convergence test
+                // convergence test, see SparseSymmetricCG.SolvePreconditioned()
                 bool done = true;
                 for (int j = 0; j < NRHS; ++j) {
-                    if (converged[j] == false) {
-                        // a non-finite value never recovers: the whole solve fails, stop here
-                        if (MathUtil.IsFinite(RdotZ_k[j]) == false) {
-                            Iterations = iter;
-                            return false;
-                        }
-                        double root0 = Math.Sqrt(RdotZ_k[j]);
-                        if (root0 <= ConvergeTolerance * root1[j])
-                            converged[j] = true;
-                    }
+                    if (converged[j])
+                        continue;
+                    // a non-finite value never recovers: the whole solve fails, stop here
+                    if (MathUtil.IsFinite(RdotZ_k[j]) == false || MathUtil.IsFinite(RdotR[j]) == false)
+                        return false;
+                    converged[j] = Math.Sqrt(RdotR[j]) <= ConvergeTolerance * root1[j]
+                        && BufferUtil.Dot(Z[j], Z[j]) <= ConvergeTolerance * ConvergeTolerance * BufferUtil.Dot(X[j], X[j]);
                     if (converged[j] == false)
                         done = false;
                 }
                 if (done)
-                    break;
+                    return true;
+                if (iter >= MaxIterations)
+                    return false;
+                for (int j = 0; j < NRHS && StepEstimates != null; ++j) {
+                    if (converged[j] == false && StepEstimates[j] != null && StepEstimates[j].TooManyLeft(iter, RdotR[j], norm[j], Z[j], X[j])) {
+                        StoppedByEstimate = true;
+                        return false;
+                    }
+                }
 
                 MultiplyF(P, AP);
 
-                gParallel.ForEach(rhs, (j) => {
-                    if ( converged[j] == false )
-                        alpha_k[j] = RdotZ_k[j] / BufferUtil.Dot(P[j], AP[j]);
-                });
-
                 // x_k+1 = x_k + alpha_k * p_k
-                gParallel.ForEach(rhs, (j) => {
-                    if (converged[j] == false) {
-                        BufferUtil.MultiplyAdd(X[j], alpha_k[j], P[j]);
-                    }
-                });
-
                 // r_k+1 = r_k - alpha_k * A * p_k
                 gParallel.ForEach(rhs, (j) => {
                     if (converged[j] == false) {
-                        BufferUtil.MultiplyAdd(R[j], -alpha_k[j], AP[j]);
+                        alpha_k[j] = RdotZ_k[j] / BufferUtil.Dot(P[j], AP[j]);
+                        BufferUtil.MultiplyAdd(X[j], alpha_k[j], P[j]);
+                        RdotR[j] = BufferUtil.MultiplyAdd_GetSqrSum(R[j], -alpha_k[j], AP[j]);
                     }
                 });
 
@@ -520,32 +560,17 @@ namespace g3
                 PreconditionMultiplyF(R, Z);
 
                 // beta_k = (z_k+1 * r_k+1) / (z_k * r_k)
-                gParallel.ForEach(rhs, (j) => {
-                    if (converged[j] == false)
-                        beta_k[j] = BufferUtil.Dot(Z[j], R[j]) / RdotZ_k[j];
-                });
-
-                // can do these in parallel but improvement is minimal
-
                 // p_k+1 = z_k+1 + beta_k * p_k
                 gParallel.ForEach(rhs, (j) => {
                     if (converged[j] == false) {
+                        double RdotZ_next = BufferUtil.Dot(R[j], Z[j]);
+                        double beta = RdotZ_next / RdotZ_k[j];
                         for (int i = 0; i < n; ++i)
-                            P[j][i] = Z[j][i] + beta_k[j] * P[j][i];
-                    }
-                });
-
-                gParallel.ForEach(rhs, (j) => {
-                    if (converged[j] == false) {
-                        RdotZ_k[j] = BufferUtil.Dot(R[j], Z[j]);
+                            P[j][i] = Z[j][i] + beta * P[j][i];
+                        RdotZ_k[j] = RdotZ_next;
                     }
                 });
             }
-
-
-            //System.Console.WriteLine("{0} iterations", iter);
-            Iterations = iter;
-            return iter < MaxIterations;
         }
 
 

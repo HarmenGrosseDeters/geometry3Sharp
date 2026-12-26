@@ -114,10 +114,22 @@ namespace g3
         }
 
 
+        // twice the atan2 of the difference and the sum of the vectors brought to one length (Kahan), in double: acos of the
+        // float dot product lost angles up to about 3e-4 to the rounding next to 1. A zero vector gives a right angle
+        double angle_radians(Vector4f v2)
+        {
+            double a0 = x, a1 = y, a2 = z, a3 = w, b0 = v2.x, b1 = v2.y, b2 = v2.z, b3 = v2.w;
+            double la = Math.Sqrt(a0 * a0 + a1 * a1 + a2 * a2 + a3 * a3), lb = Math.Sqrt(b0 * b0 + b1 * b1 + b2 * b2 + b3 * b3);
+            if (la == 0 || lb == 0)
+                return Math.PI / 2;
+            double d0 = a0 * lb - b0 * la, d1 = a1 * lb - b1 * la, d2 = a2 * lb - b2 * la, d3 = a3 * lb - b3 * la;
+            double s0 = a0 * lb + b0 * la, s1 = a1 * lb + b1 * la, s2 = a2 * lb + b2 * la, s3 = a3 * lb + b3 * la;
+            return 2 * Math.Atan2(Math.Sqrt(d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3), Math.Sqrt(s0 * s0 + s1 * s1 + s2 * s2 + s3 * s3));
+        }
+
         public float AngleD(Vector4f v2)
         {
-            float fDot = MathUtil.Clamp(Dot(v2), -1, 1);
-            return (float)Math.Acos(fDot) * MathUtil.Rad2Degf;
+            return (float)(angle_radians(v2) * MathUtil.Rad2Deg);
         }
         public static float AngleD(Vector4f v1, Vector4f v2)
         {
@@ -125,8 +137,7 @@ namespace g3
         }
         public float AngleR(Vector4f v2)
         {
-            float fDot = MathUtil.Clamp(Dot(v2), -1, 1);
-            return (float)Math.Acos(fDot);
+            return (float)(angle_radians(v2));
         }
         public static float AngleR(Vector4f v1, Vector4f v2)
         {
@@ -231,15 +242,12 @@ namespace g3
         }
         public int CompareTo(Vector4f other)
         {
-            if (x != other.x)
-                return x < other.x ? -1 : 1;
-            else if (y != other.y)
-                return y < other.y ? -1 : 1;
-            else if (z != other.z)
-                return z < other.z ? -1 : 1;
-            else if (w != other.w)
-                return w < other.w ? -1 : 1;
-            return 0;
+            // as float.CompareTo per component, so that NaN has a place in the order
+            int order = x.CompareTo(other.x);
+            if (order == 0) order = y.CompareTo(other.y);
+            if (order == 0) order = z.CompareTo(other.z);
+            if (order == 0) order = w.CompareTo(other.w);
+            return Math.Sign(order);
         }
         public bool Equals(Vector4f other)
         {

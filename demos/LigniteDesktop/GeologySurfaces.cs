@@ -1641,8 +1641,9 @@ namespace LigniteDesktop
                 int iy = Math.Clamp((int)Math.Floor(wy), 0, store.TilesY * DgmTileStore.TileSize - 1);
                 ushort raw = store.RawCell(ix, iy);
                 if ((raw & 1u) == 0u) return false;
-                if (store.Original == null) return true;
-                ushort origRaw = store.Original.RawCell(ix, iy);
+                DgmTileStore shown = store.ShownBase ?? store.Original;   // a start's planums and trenches are not cuts
+                if (shown == null) return true;
+                ushort origRaw = shown.RawCell(ix, iy);
                 double dz = ((raw >> 1) - (origRaw >> 1)) / 32767.0 * (store.ZMax - store.ZMin);
                 return dz < -0.05;
             }
@@ -1797,7 +1798,7 @@ namespace LigniteDesktop
         }
 
         /// <summary>
-        /// Generates a deterministic procedural RGBA8 rock-grain and curved bucket-wheel striation detail map.
+        /// Generates a deterministic procedural RGBA8 rock-grain detail map. It draws no lines: on the cut faces, whose charts lie in any direction, bedding or tooth grooves showed as wavy ripples.
         /// RGB stores neutral albedo modulation centred around 224/255; alpha stores subtle micro-roughness/cavity.
         /// </summary>
         public static byte[] GenerateCutFaceTextureRgba(int size = 512)
@@ -1835,16 +1836,12 @@ namespace LigniteDesktop
                     double n2 = SmoothNoise(u * 48.0, v * 48.0, 48);
                     double n3 = SmoothNoise(u * 96.0, v * 96.0, 96);
                     double grain = 0.50 * n1 + 0.32 * n2 + 0.18 * n3;
-
-                    // Subtle horizontal mineral bedding + gently curved bucket-wheel tooth rib grooves
-                    double bedding = Math.Sin(2.0 * Math.PI * (v * 18.0 + (n1 - 0.5) * 0.45));
-                    double wheelGroove = Math.Sin(2.0 * Math.PI * (v * 34.0 + Math.Sin(2.0 * Math.PI * u * 2.0) * 0.65));
-                    double mod = 0.88 + 0.16 * (grain - 0.5) + 0.055 * bedding + 0.045 * wheelGroove;
+                    double mod = 0.88 + 0.16 * (grain - 0.5);
 
                     double r = Math.Clamp(mod * 1.01, 0.62, 1.12);
                     double g = Math.Clamp(mod * 0.99, 0.60, 1.10);
                     double b = Math.Clamp(mod * 0.96, 0.58, 1.08);
-                    double cav = Math.Clamp(0.5 + 0.35 * wheelGroove + 0.25 * (grain - 0.5), 0.0, 1.0);
+                    double cav = Math.Clamp(0.5 + 0.25 * (grain - 0.5), 0.0, 1.0);
 
                     int o = (y * size + x) * 4;
                     pixels[o + 0] = (byte)Math.Clamp((int)Math.Round(r * 226.0), 0, 255);

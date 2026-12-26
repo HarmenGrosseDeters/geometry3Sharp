@@ -38,6 +38,7 @@ Need to preserve original triangles?
 - **Volume guard:** Interior needle collapses and degenerate-triangle flips share a per-component volume budget of `0.5 * area * sqrt(DegenerateAreaFactor) * diagonal` across an `Apply()` (Lindstrom–Turk tetrahedral fan / flip tetrahedron sum), protecting thin plates from flattening and curved needle strips from chaining far chords. Refused needle collapses stay in the output (`RefusedVolumeCollapses`).
 - **Limits:** Degenerate components thinner than the degenerate length can still lose their volume; a thin fin or small curved feature welded into a larger component is budgeted against the whole component's area. Non-finite reference diagonals disable the volume guard.
 - **Hollow spaces:** `Apply()` orients every component outward, so the inner wall of a hollow body becomes a second solid and the space counts as filled in a boolean. `SolidBooleanPipeline.InputRepair` turns such walls back; a direct caller has to.
+- **Failed steps:** `Errors` holds the exceptions of single steps that the repair went on from. `UnsmoothedFillCount` counts the fills of `HoleFillModes.Smoothed` whose smoothing failed. Both are empty or 0 as a rule.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs)
 
 ```csharp
@@ -72,7 +73,8 @@ if (robust.Apply()) {
 
 ### Progressive Fallback Ladder
 
-1. **Clean pass-through (`PassThroughCleanParts`, default `true`):** Clean isolated closed components (up to 64, non-touching boxes) pass through untouched (`PassedThroughTriangles`). An input that is clean as a whole (including cavities) returns immediately (`ResultPath = PassThrough`, leaving `RepairVolumeIoU` and `PhaseMilliseconds` empty) unless `ConfigureRepair` is set (e.g., to enforce a custom `MinEdgeLengthTol`). Where all that is left beside the clean parts is loose triangles that enclose nothing, the clean parts are the result, and `LooseTrianglesLeftOut` counts the triangles.
+1. **Clean pass-through (`PassThroughCleanParts`, default `true`):** Clean isolated closed components (up to 64, non-touching boxes) pass through untouched (`PassedThroughTriangles`). An input that is clean as a whole (including cavities) returns immediately (`ResultPath = PassThrough`, leaving `RepairVolumeIoU` and `PhaseMilliseconds` empty) unless `ConfigureRepair` is set (e.g., to enforce a custom `MinEdgeLengthTol`): then every part is repaired. Clean parts beside a broken one pass through either way. Where all that is left beside the clean parts is loose triangles that enclose nothing, the clean parts are the result, and `LooseTrianglesLeftOut` counts the triangles.
+   - With such a tolerance set, look at `ResultPath`: only `Repair` has applied it.
 2. **Topology-preserving repair:** Runs `MeshAutoRepair` + `MeshPostRepairCleanup`. Accepted if clean and within `MinVolumeIoU`.
 3. **Exact self-intersection resolve (`UsedExactResolve`):** Runs `ExactMeshBoolean.Resolve` with `SafeRounding` (`RoundingMaxDisplacement`, `RoundingUlpFactor`, `RoundingAbsoluteTolerance`, `RoundingMaxPairTests`, `StrictRounding`). Separates touching vertices if needed (`SeparateFraction`).
 4. **Winding-number solidification (`UsedSolidify`):** Rebuilds the solid via `MeshWindingNumberSolidify` when exact resolve cannot produce a clean result or loses volume (`UsedInput` reverts to the input, using its oriented welded copy for soups/flipped meshes). Post-processing reduces the contour via localized self-intersection replay (unchecked Pass 1, then replaying from the contour with `PreventSelfIntersections` only around Pass-1 SI neighborhoods, falling back to a full checked pass if needed).
@@ -178,6 +180,7 @@ When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by defa
   - Cluster boxes are padded by 1e-3 of their diagonals, so a rotation can merge or split clusters near that padding. When the attempt stops, `ClusterCount` is 0. With clusters, `ResultPath` is the most demanding stage over them and `UsedSolidify` / `UsedAlphaWrap` / `UsedExactResolve` / `UsedInput` are set if any cluster used them, while `Solidify`, `AlphaWrap`, `SolidifyReason` and `WrapReason` stay those of the whole attempt: `Solidify.Result` is then not the result.
 - **Certified empty-rest volume cover:** `MeshRepairMetrics` builds an outward-rounded solid-angle empty-rest certificate (`VolumeEmptyRestCertificate`, [VOLUME_EMPTY_REST_CERTIFICATE.md](../internal/design/VOLUME_EMPTY_REST_CERTIFICATE.md)): winding-closed components keep their exact triangle AABB (`r = 0`), while open components receive outward-rounded solid-angle halos (tightened by Stokes boundary-cap cones when smaller than surface area) keeping `|w(p)| <= 0.40 < 0.50` outside the cover.
   - Sparse scenes above 64 components sample the certified cover directly via `O(log C)` component-box CDF sampling (or certified `SampleStrata` with exact zero rest weight when boxes overlap heavily), enabling early stops on sparse scenes while keeping `SampleStrata` ([VOLUME_CHECK_SAMPLING.md](../internal/design/VOLUME_CHECK_SAMPLING.md) §6) as fallback when the cover fills most of the scene box.
+- **Lost and added volume in one run:** with `ResultVolumeSamples` above 0 (100,000: to about 0.001), a successful `Apply()` returns `MeasuredVolumeIoU`, `ResultVolumeMissing` and `ResultVolumeExtra`: the figures of `MeshRepairMetrics.VolumeIoU` for input and result, from the search trees the repair has built already. `ResultVolumeIoU` stops as soon as the result is clearly close to the input, so it says less. Off by default; it changes no result.
 - **Closed-component volume reference:** If the oriented copy still has no solid but the input contains non-zero-volume closed components, `MeshRepairMetrics.VolumeIoU` / `VolumeIoUAtLeast` and `RepairVolumeIoU` / `ResultVolumeIoU` report `1 - missingShare` on those closed components (excluding cavities enclosed by open shells with `|winding| > 0.5`; `MeshFidelityMetrics` leaves IoU `NaN` and reports `VolumeMissing`).
 - **Distance of the result to the input (`MeshFidelityMetrics`):** The certified Hausdorff distance result -> input is no tight fidelity bound. It includes the hole caps over open inputs (a closed result must cap them), the fills of `CutOrientationSeams` (an input with orientation seams is cut open and the cut sides are filled) and the fixes of degenerate triangles in `MeshPostRepairCleanup` (a needle flip or collapse can span the needle's neighbourhood). The exact resolve adds no surface far from the input.
 - **Measured distance on closed inputs (Thingi10K, 3103 models):** median `5.6e-6` of the diagonal, above `1e-3` on 38 models (21 of them Solidify, approximate by design), maximum `1.4e-2` (`888456`); the 16 ExactResolve ones above `1e-3` keep a volume IoU of at least `0.992` where it is measured.
@@ -274,6 +277,15 @@ About a quarter of web models are no solids but surfaces without thickness: stag
 - **What stays as it is:** a repair that ends clean and unmarked stays bit for bit, unless it filled a large space. So does the outcome where the wrap is not clean, or where the parts lie far apart (the largest part is under about 7 % of the scene's diagonal). A cancelled repair is not wrapped. After a wrap, `ResultVolumeIoU` is NaN.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairSurfaces`).
 
+### Refusing surfaces without thickness (`RefuseOpenSurfaces`)
+
+For callers that need the solid of a real body, `RefuseOpenSurfaces = true` (off by default) refuses a file of surfaces instead of making a solid of it. Cracks and missing patches are repaired as without it.
+
+- **Before the repair:** a file that is not closed, and of whose visible surface less than `MinSolidShare` (0.5) bounds a solid, is refused with `OpenSurfaceInput`; the mesh is not repaired. A box without its lid passes at 0.5, and a higher share refuses it.
+- **After the repair:** a result that lacks open surfaces of the file or holds them as plates (`OpenSurface` or `ThickenedSurface` in `ResultLosses`, more than 1 % of the area), or has a part without thickness, is refused with `OpenSurfaceLost`; the result stays in `Mesh`. One small sheet beside a solid is enough.
+- **No wraps of the file:** `WrapInput` is taken as `None`, and `MarkLostSurface` as on.
+- **Not seen:** open surfaces below 1 % of the area that the repair drops, and a closed file (it is not asked for its share): a box of height 0 beside solids can come back as a flat fin on one and is accepted.
+
 ---
 
 ## Hole Filling
@@ -306,12 +318,22 @@ Bulk use: the check of `MinimalHoleFill` scans the mesh once per hole, `O(M)` pe
 
 `SmoothedHoleFill` (it adds vertices) stays the closest to a removed curved surface: median deviation 0.39 % of the diagonal against 0.68 % for `LiepaHoleFill` and 0.66 % for `MinimalHoleFill`. Choose `LiepaHoleFill` when the loop vertices must stay the only vertices.
 
+For a hole in a flat face, or a missing flat lid, set `SmoothedHoleFill.EnableLaplacianSmooth = false`: the fill then stays in the plane of the rim and still gets triangles of `TargetEdgeLength`. The smoothing can bend a fill out of a flat face. On 929 holes cut into flat faces of 118 real models, 199 fills were more than 5 % of the hole's diameter off, and 2 without smoothing.
+
+- The setting is for holes that you know to be flat. Where the rim is flat but the missing part was not (a cut-off cap or dome), the smooth fill came closer more often: without smoothing 46 of 227 such fills got worse and 19 better.
+- `MinimalHoleFill` is the choice for a flat hole that needs no new vertices.
+
 `SmoothedHoleFill.KeepSurroundings` (on by default) keeps every triangle and vertex around the hole.
 
 - Where no sound fill inside the hole is possible (without folds, intersections and triangles of area 0), two rings of triangles around the hole are remeshed. `SurroundingsRemeshed` is then true, and corners and edges next to the hole can be cut off.
 - With `ConstrainToHoleInterior` such a hole is refused.
+- Where no fill inside the hole is possible (eg the hole touches another body) and the one that remeshes the surroundings loses more than a quarter of the part's volume (or of the cube of the hole's diameter, and `VolumeGuard`), `Apply()` is false and the mesh is as before; `VolumeChange` tells the loss.
 - `KeepSurroundings = false` always remeshes the surroundings, limited by `VolumeGuard`. On 17 holes of 10 real models this moved the old surface by up to 13 % of the hole's diameter, and the fill was farther from the removed surface on all 17. Neither way was smoother in general (the old one on 8 of 17).
 - With `OffsetDistance` the surroundings are always remeshed.
+- `SmoothingFailed` is true if the fill was made without its smoothing, because the solve failed (a vertex near the hole that is not finite, for example). `AutoHoleFill` passes it on.
+- A hole of three vertices gets its one triangle, also with `OffsetDistance`. In every mode, `Apply()` returns false and leaves the hole open where that triangle cuts the mesh or has no area.
+- Where the slopes around the hole would make the smooth surface swell far beyond the hole (more than 10 times its area and into the mesh, or more than 50 times, and more than 10,000 triangles), the fill is the bare `LiepaHoleFill` triangulation where that one is sound.
+- After a smooth fill of 5,000 triangles or more that is not sound, only clearly longer edges are tried (as with a `TargetEdgeLength` far below the edges of the rim), then the bare triangulation; after a smaller one all other edge lengths. Above 500 vertices the bare triangulation is one in the plane of the loop, for a loop that is flat to 1 % of its extent.
 
 `SmoothedHoleFill.RefineAndFair` (opt-in, for a fill inside the hole) replaces a remeshed inner fill by the `LiepaHoleFill` triangulation, refined to the edge length of the loop and faired to continue the mesh tangentially. If that is not possible, or the inner fill has no new vertices, the fill is the same as without it, bit for bit (the next hole filled in the same mesh can then differ, because free ids are reused in another order); `RefinedAndFaired` tells which one was made. `TargetEdgeLength` does not act on it.
 

@@ -19,18 +19,16 @@ namespace g3
 
         readonly DMesh3 mesh;
         readonly List<int[]> closed;
-        readonly List<AxisAlignedBox3d> boxes;
         readonly Func<int, List<Vector3d>> samplesOf;
         readonly List<int>[] inside;                   // per component, those whose boxes lie in its box (ascending)
         readonly int[][] votes;
 
         /// <param name="containers"> per component, the components whose boxes contain its box </param>
         /// <param name="samplesOf"> the points of a component; the same list for each call </param>
-        public NestingVotes(DMesh3 mesh, List<int[]> closed, List<AxisAlignedBox3d> boxes, List<int>[] containers, Func<int, List<Vector3d>> samplesOf)
+        public NestingVotes(DMesh3 mesh, List<int[]> closed, List<int>[] containers, Func<int, List<Vector3d>> samplesOf)
         {
             this.mesh = mesh;
             this.closed = closed;
-            this.boxes = boxes;
             this.samplesOf = samplesOf;
             inside = new List<int>[closed.Count];
             votes = new int[closed.Count][];
@@ -62,8 +60,6 @@ namespace g3
                     else
                         result[n] = Unknown;
                 }
-            if (is_finite(boxes[j].Min) == false || is_finite(boxes[j].Max) == false)
-                return all_unknown(result);
             // by z, so that a triangle finds the points at its height by bisection
             points.Sort((a, b) => a.p.z != b.p.z ? a.p.z.CompareTo(b.p.z) : a.part.CompareTo(b.part));
             var z = new double[points.Count];
@@ -84,6 +80,8 @@ namespace g3
                     if (agrees_with_neighbours(tris[t]) == false)
                         return;                        // (its entry stays null)
                     mesh.GetTriVertices(tris[t], ref v0, ref v1, ref v2);
+                    if (is_finite(v0) == false || is_finite(v1) == false || is_finite(v2) == false)
+                        return;                        // (the box of the part does not show every NaN)
                     double top = Math.Max(v0.z, Math.Max(v1.z, v2.z));
                     int k = first_at_least(z, Math.Min(v0.z, Math.Min(v1.z, v2.z)));
                     for (; k < z.Length && z[k] <= top; ++k) {

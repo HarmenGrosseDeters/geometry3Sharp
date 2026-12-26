@@ -146,7 +146,7 @@ namespace g3
 		}
 
 		public void Reverse() {
-			update_from_endpoints(P1,P0);
+			Direction = -Direction;      // (from the rounded ends again it moved: 0.15 % of an edge of 1e-6 in map coordinates)
 		}
 
         public IParametricCurve2d Clone() {
@@ -156,9 +156,18 @@ namespace g3
         public bool IsTransformable { get { return true; } }
         public void Transform(ITransform2 xform)
         {
+            var linear = new LinearTransform2(xform);
             Center = xform.TransformP(Center);
-            Direction = xform.TransformN(Direction);
-            Extent = xform.TransformScalar(Extent);
+            if (linear.IsSimilarity) {
+                Extent = linear.TransformLength(xform, Extent);
+                Direction = xform.TransformN(Direction);
+            } else {        // the length depends on the direction
+                Vector2d d = linear.Transform(Direction);
+                double length = d.Length;
+                Extent *= length;
+                if (length > 0)
+                    Direction = d / length;
+            }
         }
 
 
@@ -250,7 +259,8 @@ namespace g3
                 Interval1d extents = new Interval1d(-Extent, Extent);
                 if (extents.Overlaps(new Interval1d(tmin, tmax)))
                     return true;
-                return false;
+                // each segment is extended by the threshold, as for lines at an angle
+                return Math.Max(tmin - Extent, -Extent - tmax) <= 2 * intervalThresh;
             }
 
             // lines are parallel but not collinear

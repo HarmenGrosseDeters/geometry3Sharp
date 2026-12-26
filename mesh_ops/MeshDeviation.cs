@@ -247,7 +247,7 @@ namespace gs
             else if (Sign == Signs.WindingNumber)
                 refSpatial.FastWindingNumber(Vector3d.Zero);     // cache before parallel use
             else if (Sign == Signs.ExactWindingNumber) {
-                if (refSpatial.GetType() == typeof(DMeshAABBTree3) && !refSpatial.ForceLegacyWindingCache)
+                if (refSpatial.WindingNumberIsExactCache)
                     refSpatial.GetExactWindingCache().PrepareThresholdQueries();
                 else
                     refSpatial.WindingNumber(Vector3d.Zero);         // cache before parallel use
@@ -419,7 +419,7 @@ namespace gs
                 case Signs.WindingNumber:
                     return (Math.Abs(refSpatial.FastWindingNumber(p)) > 0.5) ? -d : d;
                 case Signs.ExactWindingNumber:
-                    bool insideExact = (refSpatial.GetType() == typeof(DMeshAABBTree3) && !refSpatial.ForceLegacyWindingCache)
+                    bool insideExact = (refSpatial.WindingNumberIsExactCache)
                         ? refSpatial.GetExactWindingCache().EvaluateAbsAbove(p, 0.5)
                         : Math.Abs(refSpatial.WindingNumber(p)) > 0.5;
                     return insideExact ? -d : d;

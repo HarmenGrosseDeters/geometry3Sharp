@@ -48,9 +48,30 @@ namespace g3
                 { IsReversed = this.IsReversed, start_angle = this.start_angle };
         }
 
+        /// <summary> The same curve as an ellipse, which can take every transform. </summary>
+        public Ellipse2d ToEllipse()
+        {
+            return new Ellipse2d(Center, Vector2d.AxisX, Vector2d.AxisY, Radius, Radius)
+                { IsReversed = this.IsReversed, start_angle = this.start_angle };
+        }
+
+        /// <summary> False if the transform turns the curve into an ellipse. (A point stays a point.) </summary>
+        internal bool CanTransform(ITransform2 xform)
+        {
+            return Radius == 0 || new LinearTransform2(xform).IsSimilarity;
+        }
+
         public bool IsTransformable { get { return true; } }
+
+        /// <summary>
+        /// Throws InvalidOperationException, and changes nothing, if the transform turns the circle into an ellipse (a scale that differs in
+        /// x and y). For such transforms use ToEllipse(), or CurveUtils2.TransformCurve().
+        /// </summary>
         public void Transform(ITransform2 xform)
         {
+            if (CanTransform(xform) == false)
+                throw new InvalidOperationException("Circle2d.Transform: the transform turns the circle into an ellipse, use ToEllipse() or CurveUtils2.TransformCurve()");
+
             // a mirroring transform reverses the orientation of the circle (as in Arc2d.Transform)
             Vector2d ax = xform.TransformP(Center + Vector2d.AxisX) - xform.TransformP(Center);
             Vector2d ay = xform.TransformP(Center + Vector2d.AxisY) - xform.TransformP(Center);
@@ -63,7 +84,7 @@ namespace g3
             start_angle = Math.Atan2(start.y, start.x);
 
             Center = xform.TransformP(Center);
-            Radius = xform.TransformScalar(Radius);
+            Radius = new LinearTransform2(xform).TransformLength(xform, Radius);
         }
 
 
@@ -115,7 +136,7 @@ namespace g3
 		}
 
 		public Vector2d SampleArcLength(double a) {
-			double t = a / ArcLength;
+			double t = ArcLength > 0 ? a / ArcLength : 0;      // (a circle of radius 0 is its centre)
 			double theta = start_angle + ((IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI);
 			double c = Math.Cos(theta), s = Math.Sin(theta);
 			return new Vector2d(Center.x + Radius*c, Center.y + Radius*s);

@@ -28,9 +28,11 @@ namespace g3
             while (lockTaken == false)
                 spinlock.Enter(ref lockTaken);
 
-            List.Add(value);
-
-            spinlock.Exit();
+            try {
+                List.Add(value);
+            } finally {
+                spinlock.Exit();
+            }
         }
 
 
@@ -40,9 +42,11 @@ namespace g3
             while (lockTaken == false)
                 spinlock.Enter(ref lockTaken);
 
-            opF(List);
-
-            spinlock.Exit();
+            try {
+                opF(List);
+            } finally {
+                spinlock.Exit();
+            }
         }
 
 

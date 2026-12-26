@@ -179,15 +179,18 @@ namespace g3
             while (threadsafe == true && lockTaken == false)
                 spinlock.Enter(ref lockTaken);
 
-            List<T> values;
-            if (Hash.TryGetValue(idx, out values)) {
-                values.Add(value);
-            } else {
-                Hash[idx] = new List<T>() { value };
+            // (an exception, eg from T.Equals, must not leave the lock taken)
+            try {
+                List<T> values;
+                if (Hash.TryGetValue(idx, out values)) {
+                    values.Add(value);
+                } else {
+                    Hash[idx] = new List<T>() { value };
+                }
+            } finally {
+                if (lockTaken)
+                    spinlock.Exit();
             }
-
-            if (lockTaken)
-                spinlock.Exit();
         }
 
 
@@ -197,14 +200,17 @@ namespace g3
             while (threadsafe == true && lockTaken == false)
                 spinlock.Enter(ref lockTaken);
 
-            List<T> values;
+            // (an exception, eg from T.Equals, must not leave the lock taken)
             bool result = false;
-            if (Hash.TryGetValue(idx, out values)) {
-                result = values.Remove(value);
+            try {
+                List<T> values;
+                if (Hash.TryGetValue(idx, out values)) {
+                    result = values.Remove(value);
+                }
+            } finally {
+                if (lockTaken)
+                    spinlock.Exit();
             }
-
-            if (lockTaken)
-                spinlock.Exit();
             return result;
         }
 

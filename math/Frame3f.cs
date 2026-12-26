@@ -427,7 +427,7 @@ namespace g3
         /// <summary>
         /// Compute intersection of ray with plane passing through frame origin, normal
         /// to the specified axis. 
-        /// If the ray is parallel to the plane, no intersection can be found, and
+        /// If the ray is parallel to the plane or points away from it, there is no intersection, and
         /// we return Vector3f.Invalid
         /// </summary>
         public Vector3f RayPlaneIntersection(Vector3f ray_origin, Vector3f ray_direction, int nAxisAsNormal)
@@ -435,9 +435,12 @@ namespace g3
             Vector3f N = GetAxis(nAxisAsNormal);
             float d = -Vector3f.Dot(Origin, N);
             float div = Vector3f.Dot(ray_direction, N);
-            if (MathUtil.EpsilonEqual(div, 0, MathUtil.ZeroTolerancef))
+            // relative to the direction where that is shorter than 1, else a short one counts as parallel
+            if (Math.Abs(div) <= MathUtil.ZeroTolerancef * Math.Min(1, ((Vector3d)ray_direction).Length))
                 return Vector3f.Invalid;
             float t = -(Vector3f.Dot(ray_origin, N) + d) / div;
+            if (t < 0)
+                return Vector3f.Invalid;        // the plane is behind the ray
             return ray_origin + t * ray_direction;
         }
 
@@ -454,9 +457,12 @@ namespace g3
 
 
 
+        /// <summary>
+        /// Compares the origins and the rotations; the quaternions q and -q are the same rotation.
+        /// </summary>
         public bool EpsilonEqual(Frame3f f2, float epsilon) {
             return origin.EpsilonEqual(f2.origin, epsilon) &&
-                rotation.EpsilonEqual(f2.rotation, epsilon);
+                (rotation.EpsilonEqual(f2.rotation, epsilon) || rotation.EpsilonEqual(new Quaternionf(-f2.rotation.x, -f2.rotation.y, -f2.rotation.z, -f2.rotation.w), epsilon));
         }
 
 

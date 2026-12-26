@@ -405,7 +405,8 @@ namespace gs
         DMesh3 contour_adaptive(double cellSize, bool detectHidden)
         {
             SelfIntersectionFree = false;
-            hiddenWidths.Clear();
+            clear_certificate();
+            hiddenLayers.Clear();
             WindingNumberOctree octree = build_octree(cellSize);
             if (octree == null)
                 return null;
@@ -492,6 +493,16 @@ namespace gs
             return dc.Mesh;
         }
 
+        // (at the start of every contour: one that is cancelled or does not ask for the certificate has none, not that of the contour before)
+        void clear_certificate()
+        {
+            CertificateBlocksTried = CertificateBlocksCertified = CertificateBlockCells = 0;
+            CertificateBlocksGrown = CertificateGrownCells = CertificateClustersTakenIn = CertificateBlocksTakenIn = 0;
+            CertificateBlockLeft = new int[5];
+            UncertifiedCells = new List<ContouringUncertifiedCell>();
+            CertificateStatus = ContouringCertificateStatus.NotComputed;
+        }
+
         // The topology certificate of the contour of dc (docs/internal/design/CONTOURING_TOPOLOGY.md, section 7): the level set L of
         // the input's exact winding number at 1/2 (a clean input only: its components across which it steps 0 -> 1),
         // the exact tests of Theorem 3 on every cell L or the contour touches (ContouringTopologyCertificate), and the
@@ -500,10 +511,7 @@ namespace gs
         // keeps every cell, face and edge in place (Theorem 1b).
         void certify(DualContouring dc)
         {
-            CertificateBlocksTried = CertificateBlocksCertified = CertificateBlockCells = 0;
-            CertificateBlocksGrown = CertificateGrownCells = CertificateClustersTakenIn = CertificateBlocksTakenIn = 0;
-            CertificateBlockLeft = new int[5];
-            UncertifiedCells = new List<ContouringUncertifiedCell>();
+            clear_certificate();
             CertificateStatus = ContouringCertificateStatus.NotSupported;
             if (Meshes.Length != 1 || !(Iso > 0 && Iso < 1))
                 return;
@@ -849,15 +857,16 @@ namespace gs
             double minFixable = double.MaxValue;
             HiddenSamples = new List<KeyValuePair<Vector3d, double>>();
             foreach (DualContouring.HiddenEdge he in dc.HiddenEdges) {
-                double width;
-                if (hiddenWidths.TryGetValue(new EdgePoints(he.A, he.B), out width) == false)
+                KeyValuePair<Vector3d, double> layer;
+                if (hiddenLayers.TryGetValue(new EdgePoints(he.A, he.B), out layer) == false)
                     continue;
+                double width = layer.Value;
                 if (width >= MinFixableWidth) {
                     fixableList.Add(he);
                     minFixable = Math.Min(minFixable, width);
                 }
                 if (HiddenSamples.Count < 10000)
-                    HiddenSamples.Add(new KeyValuePair<Vector3d, double>(0.5 * (he.A + he.B), width));
+                    HiddenSamples.Add(layer);
             }
             FixableEdges = fixableList.Count;
             MinFixableFound = minFixable;
@@ -981,6 +990,7 @@ namespace gs
         {
             MinFixableWidth = cellSize / Math.Pow(2, maxLevels);
             SelfIntersectionFree = false;
+            clear_certificate();
             GapEdgesPerLevel.Clear();
             PhaseMilliseconds.Clear();
             RefinedCells = 0; RefineFactor = 1; NonManifoldRefinements = 0;
@@ -1093,7 +1103,7 @@ namespace gs
             coarseGapEdges = 0;
             coarseFixableEdges = 0;
             coarseMinFixableFound = double.MaxValue;
-            hiddenWidths.Clear();
+            hiddenLayers.Clear();
             double coarse = cellSize;
             WindingNumberOctree octree = build_octree(coarse);
             if (octree == null)
@@ -1199,17 +1209,13 @@ namespace gs
                     GapEdgesPerLevel[GapEdgesPerLevel.Count - 1] = dc.HiddenGapEdges + dc.HiddenWallEdges;
             }
             dc.Generate();
+            int refined = region.Count;      // (of the contour in dc: a round given up below has grown the region, not the contour)
             // polygons left out for non-manifold edges: refine around them (one level more if nothing is
             // refined yet, else grow the refined region) and contour again
             for (int round = 0; round < MaxNonManifoldRounds && dc.NonManifoldCells.Count > 0 && CancelF() == false; ++round) {
-                bool newLevel = false;
-                if (log2F == 0) {
-                    if (used >= maxLevels || octree.MaxDepth + 1 > WindingNumberOctree.MaxSupportedDepth)
-                        break;
-                    log2F = 1;
-                    used++;
-                    newLevel = true;
-                }
+                bool newLevel = log2F == 0;
+                if (newLevel && (used >= maxLevels || octree.MaxDepth + 1 > WindingNumberOctree.MaxSupportedDepth))
+                    break;
                 int before = region.Count;
                 foreach (Vector3i c in dc.NonManifoldCells)
                     add_to_region(region, octree, c);
@@ -1221,6 +1227,8 @@ namespace gs
                 if (!KeepLocalAboveMaxFraction && !keptAfterGrow && inRegion > MaxLocalFraction * octree.SurfaceCells.Count)
                     break;
                 stats.FinalRegionSurfaceCells = inRegion;
+                if (newLevel) log2F = 1;
+                refined = region.Count;
                 int F = 1 << log2F;
                 timer.Restart();
                 if (newLevel) {
@@ -1251,7 +1259,7 @@ namespace gs
                 WindingEvaluations += fo.WindingEvaluations;
                 WindingNodes += fo.NodeCount;
             }
-            RefinedCells = region.Count;
+            RefinedCells = refined;
             RefineFactor = 1 << log2F;
             cellSize = coarse / RefineFactor;
             DMesh3 result = finish(dc);
@@ -1337,7 +1345,8 @@ namespace gs
             public override bool Equals(object o) { return o is EdgePoints && Equals((EdgePoints)o); }
             public override int GetHashCode() { unchecked { return A.GetHashCode() * 31 + B.GetHashCode(); } }
         }
-        System.Collections.Concurrent.ConcurrentDictionary<EdgePoints, double> hiddenWidths = new System.Collections.Concurrent.ConcurrentDictionary<EdgePoints, double>();
+        // (the middle of the gap or wall on the edge, and its width)
+        System.Collections.Concurrent.ConcurrentDictionary<EdgePoints, KeyValuePair<Vector3d, double>> hiddenLayers = new System.Collections.Concurrent.ConcurrentDictionary<EdgePoints, KeyValuePair<Vector3d, double>>();
 
 
         // field gradient fallback for dual contouring where no Hermite data is found
@@ -1493,7 +1502,7 @@ namespace gs
                     continue;
                 // width perpendicular to the surfaces (the edge can cross them obliquely)
                 double width = (hits[i + 1].T - hits[i].T) * 0.5 * (Math.Abs(dir.Dot(n0)) + Math.Abs(dir.Dot(n1)));
-                hiddenWidths[new EdgePoints(a, b)] = width;
+                hiddenLayers[new EdgePoints(a, b)] = new KeyValuePair<Vector3d, double>(m, width);
                 return true;
             }
             return false;

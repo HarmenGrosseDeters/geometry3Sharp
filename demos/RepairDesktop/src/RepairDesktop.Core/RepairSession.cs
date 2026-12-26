@@ -158,6 +158,7 @@ public static class RepairSession
                 MeasureAddedSurface = true,
                 MeasureFilledSpace = true,
                 MeasureResultVolumeIoU = options.MeasureVolumeIoU,
+                ResultVolumeSamples = options.MeasureVolumeIoU ? Math.Max(1000, options.VolumeSamples) : 0,
                 MeasureLostArea = options.MeasureLostArea,
                 CancelF = cancelF
             };
@@ -205,7 +206,14 @@ public static class RepairSession
             double volIoU = double.NaN;
             double volMissing = double.NaN;
             double volExtra = double.NaN;
-            if (hasResult && options.MeasureVolumeIoU && input.TriangleCount > 0)
+            if (hasResult && options.MeasureVolumeIoU && applied && double.IsFinite(repair.MeasuredVolumeIoU))
+            {
+                // (the repair has measured it with the search trees it had built: seconds saved on models of millions of triangles)
+                volIoU = repair.MeasuredVolumeIoU;
+                volMissing = repair.ResultVolumeMissing;
+                volExtra = repair.ResultVolumeExtra;
+            }
+            else if (hasResult && options.MeasureVolumeIoU && input.TriangleCount > 0)
             {
                 progress?.Report(new ProgressUpdate("Measuring lost & added volume...", sw.Elapsed.TotalSeconds));
                 cancellationToken.ThrowIfCancellationRequested();
@@ -251,11 +259,15 @@ public static class RepairSession
                 ? new Dictionary<string, long>(repair.PhaseMilliseconds)
                 : new Dictionary<string, long>();
 
+            int lostOpenPieces = LeftoverPieces.CountLostOpenPieces(input, volume.LostTriangleIds);
+            int flatTriangles = hasResult ? LeftoverPieces.CountFlatTriangles(result!) : 0;
+
             (VerdictKind verdict, string headline, List<string> marks) = EvaluateVerdict(
                 options, applied, hasResult, oracleClean, oracleReason,
                 after, repair.ResultLosses, repair.HollowSpacesFilled, repair.ThinHollowSpacesFilled,
                 filledSpaces, volume, refusal, printable,
-                repair.UnclearShellsFilled, repair.ComponentsFlippedByNesting, repair.ResultPath, repair.LooseTrianglesLeftOut);
+                repair.UnclearShellsFilled, repair.ComponentsFlippedByNesting, repair.ResultPath, repair.LooseTrianglesLeftOut, repair.ThinComponentsRemoved,
+                lostOpenPieces, flatTriangles);
 
             sw.Stop();
             progress?.Report(new ProgressUpdate($"Done: {verdict}", sw.Elapsed.TotalSeconds, headline));
@@ -288,6 +300,9 @@ public static class RepairSession
             {
                 UnclearShellsFilled = repair.UnclearShellsFilled,
                 LooseTrianglesLeftOut = repair.LooseTrianglesLeftOut,
+                ThinPiecesLeftOut = repair.ThinComponentsRemoved,
+                OpenPiecesMissing = lostOpenPieces,
+                FlatTrianglesInResult = flatTriangles,
                 SourcePath = sourcePath
             };
         }
@@ -333,7 +348,10 @@ public static class RepairSession
         int unclearShellsFilled = 0,
         int componentsFlippedByNesting = 0,
         MeshRobustRepair.ResultPaths resultPath = MeshRobustRepair.ResultPaths.None,
-        int looseTrianglesLeftOut = 0)
+        int looseTrianglesLeftOut = 0,
+        int thinPiecesLeftOut = 0,
+        int openPiecesMissing = 0,
+        int flatTrianglesInResult = 0)
     {
         var marks = new List<string>();
 
@@ -400,6 +418,15 @@ public static class RepairSession
 
         if (looseTrianglesLeftOut > 0)
             marks.Add($"Loose triangles of the file left out of the result: {looseTrianglesLeftOut}");
+
+        if (thinPiecesLeftOut > 0)
+            marks.Add($"Pieces without thickness (loose sheets) left out of the result: {thinPiecesLeftOut}");
+
+        if (openPiecesMissing > 0)
+            marks.Add($"Open pieces of the file missing from the result: {openPiecesMissing}");
+
+        if (flatTrianglesInResult > 0)
+            marks.Add($"Places without thickness in the result (cannot be printed): {flatTrianglesInResult} triangles");
 
         if (unclearShellsFilled > 0)
             marks.Add($"Unclear inner shells filled as solid: {unclearShellsFilled}");

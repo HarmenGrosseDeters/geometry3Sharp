@@ -1,6 +1,6 @@
 # Plan: boolean speed work (#1064 levers, normal-cone certificate, ABC chain step 3 lead)
 
-- **Board row:** OPEN_TOPICS.md §4 "Parked or on hold by owner decision", row "Boolean: all speed work (#1064 levers, normal-cone certificate, ABC chain step 3 lead)"
+- **Board row:** [old board](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/4d423f74f/docs/internal/OPEN_TOPICS.md) §4 "Parked or on hold by owner decision", row "Boolean: all speed work (#1064 levers, normal-cone certificate, ABC chain step 3 lead)"
 - **Kind:** parked (the 2026-11-16 boolean speed stop was lifted completely by the owner on 2026-11-29; no lead is scheduled, the next step is an upper-bound probe of one lead)
 - **Tier:** L (touches `mesh_ops/ExactMesh*` / exact predicates / error bounds: bounds review + incremental mutation gate)
 - **Plan status:** draft, 2026-11-20 (Berlin); updated 2026-11-22 (Berlin): a study of the levers under the full guarantees is done ([EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md): ranked list, measurement only, nothing scheduled); of this plan's leads it bounds lead 2 and leaves leads 1 and 3 unmeasured (section 8a). Levers 3x and 1a were stopped by the owner on 2026-11-22 (measured −2 % / 0 %, PR `#1323`). Still parked; new levers need the owner's go.

@@ -83,7 +83,7 @@ namespace geometry3Sharp.Tests
         public void BothLobesOfAPartThatCrossesItself_AreKept()
         {
             DMesh3 input = FigureEight();
-            var on = new MeshRobustRepair(new DMesh3(input)) { ResolveOpenInputs = true };
+            var on = new MeshRobustRepair(new DMesh3(input)) { ResolveOpenInputs = true, ResultVolumeSamples = 5000 };
             for (int run = 0; run < 2; ++run) {
                 on.Mesh = new DMesh3(input);
                 Assert.True(on.Apply());
@@ -97,6 +97,7 @@ namespace geometry3Sharp.Tests
                 Assert.InRange(box.Min.x, -2.0001, -1.99);
                 Assert.InRange(box.Max.x, 1.99, 2.0001);
                 Assert.InRange(on.RepairVolumeIoU, 0.99, 1);
+                Assert.False(double.IsNaN(on.MeasuredVolumeIoU));     // (of this attempt's result too)
             }
 
             var off = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 48 };

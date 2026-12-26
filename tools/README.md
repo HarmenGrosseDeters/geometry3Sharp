@@ -14,6 +14,7 @@ This directory contains the user-facing CLI/MCP server, build-time Roslyn analyz
 | [DeterminismHarness/](DeterminismHarness/README.md) | Cross-runtime (`net48` vs `net10.0`) bit-for-bit determinism harness and probes | [DeterminismHarness/README.md](DeterminismHarness/README.md) |
 | [DeterminismReach/](DeterminismReach/README.md) | Static reachability of the sources of cross-runtime differences (libm, SIMD, hash order, ...) from the public operations, read from the compiled library | [DeterminismReach/README.md](DeterminismReach/README.md) |
 | [MeshFuzzPilot/](MeshFuzzPilot/README.md) | Coverage-guided fuzzing harness (SharpFuzz + libFuzzer) for mesh operations and findings log | [MeshFuzzPilot/README.md](MeshFuzzPilot/README.md) |
+| [PolygonStatisticsJudge/](PolygonStatisticsJudge/judge.py) | Exact checker of `TerrainPolygonStatistics` in Python fractions, another method than the library; `test_judge.py` plants errors it must reject | docstring of [judge.py](PolygonStatisticsJudge/judge.py) |
 | [QuadJudge/](QuadJudge/QuadJudge.cs) | Judge of quad remeshing results against their input: folds (safe on thin walls), certified two-sided distance, topology, face count (`quad-reference.yml`) | class comment of [QuadJudge.cs](QuadJudge/QuadJudge.cs) |
 | [ReaderFuzzPilot/](ReaderFuzzPilot/README.md) | Coverage-guided fuzzing harness for all mesh and geometry file readers | [ReaderFuzzPilot/README.md](ReaderFuzzPilot/README.md) |
 | [Z3Pilot/](Z3Pilot/README.md) | SMT verification pilot scripts using Z3 for predicate, rounding-drift, and separating-axis proofs | [Z3Pilot/README.md](Z3Pilot/README.md) |
@@ -28,10 +29,11 @@ This directory contains the user-facing CLI/MCP server, build-time Roslyn analyz
 
 ## CI & QA Scripts (`tools/*.py`)
 
-Each script has matching unit tests (`tools/test_*.py`) run in CI (`test_local_bench.py` is run by hand).
+Each script has matching unit tests (`tools/test_*.py`) run in CI (`test_local_bench.py` and `test_real_sample.py` are run by hand).
 
 | Script | Purpose |
 |---|---|
+| `real_sample.py` | Seeded sample of USGS 3DEP elevation windows and Thingi10K meshes, fetched outside the repository; used by `real-data-run.yml` |
 | `local_bench.py` | Runs a real-data measurement on your own Linux / WSL machine with the workflow's scripts | [LOCAL_BENCH.md](LOCAL_BENCH.md) |
 | `ci_scope.py` | Determines from changed files whether a PR must run library suites, `g3cli`, or Windows benchmark checks |
 | `gate_check.py` / `gate_files.txt` | The list of gate/rule files; `review_triggers.py` names checklist class 13 for a diff that changes one (QA.md 2.8a) |

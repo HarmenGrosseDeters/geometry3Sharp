@@ -255,9 +255,12 @@ namespace geometry3Sharp.Tests
                 .Select(f => Path.GetRelativePath(root, f).Replace(Path.DirectorySeparatorChar, '/')).ToList();
             exact.AddRange(new[] { "math/AdaptivePredicates.cs", "math/FixedPoint3.cs", "mesh_ops/ExactTriangulation2.cs",
                 "mesh_ops/ExactPlanarSimplify.cs", "intersection/ExactTriangleIntersection.cs", "mesh_ops/PolyhedralEnvelope.cs",
-                "mesh_ops/PolyhedralCutCellMesher.cs", "mesh_ops/PolyhedralMesh3.cs", "mesh_ops/ToleranceBandBoolean.cs",
+                "mesh_ops/PolyhedralCutCellMesher.cs", "mesh_ops/PolyhedralCutCellMesher.Finalize.cs", "mesh_ops/PolyhedralCutCellMesher.Loops.cs", "mesh_ops/PolyhedralCutCellMesher.Setup.cs", "mesh_ops/PolyhedralCutCellMesher.Slicing.cs", "mesh_ops/PolyhedralMesh3.cs", "mesh_ops/ToleranceBandBoolean.cs",
                 "mesh_ops/ExactRestrictedVoronoi.cs", "mesh_ops/RestrictedDelaunayRefinement.cs",
-                "comp_geom/ConvexHull3.cs", "comp_geom/ConvexHull3.ExactGrid.cs", "mesh_ops/HexMeshQuality.cs",
+                "comp_geom/ConvexHull3.cs", "comp_geom/ConvexHull3.ExactGrid.cs", "comp_geom/ConvexHull3.Input.cs", "comp_geom/ConvexHull3.Kernel.cs",
+                "comp_geom/ConvexHull3.Measures.cs", "comp_geom/ConvexHull3.Quickhull.cs",
+                "comp_geom/StraightSkeleton2d.cs", "comp_geom/StraightSkeleton2d.Input.cs", "comp_geom/StraightSkeleton2d.Output.cs", "comp_geom/StraightSkeleton2d.SplitEvents.cs", "comp_geom/StraightSkeleton2d.Wavefront.cs", "comp_geom/StraightSkeleton2dKernel.cs", "comp_geom/StraightSkeleton2dKernel.CutHits.cs", "comp_geom/StraightSkeleton2dKernel.Events.cs", "comp_geom/StraightSkeleton2dKernel.Radicals.cs",
+                "mesh_ops/HexMeshQuality.cs",
                 "mesh_ops/MeshConvexDecomposition.Cut.cs" });
             Assert.True(exact.Count >= 9);
             Assert.Contains("math/Generated/IndirectPredicates.cs", exact);
@@ -266,7 +269,7 @@ namespace geometry3Sharp.Tests
                 foreach (string id in Rules)
                     Assert.True(Severity(set, root, f, id) == ReportDiagnostic.Error, f + " " + id);
             }
-            foreach (string f in new[] { "math/MathUtil.cs", "mesh/DMesh3.cs", "core/gParallel.cs", "mesh_ops/MeshRoundingRepair.cs",
+            foreach (string f in new[] { "math/MathUtil.cs", "mesh/DMesh3.cs", "core/gParallel.cs", "mesh_ops/MeshRoundingRepair.cs", "mesh_ops/MeshRoundingRepair.Edits.cs", "mesh_ops/MeshRoundingRepair.Effort.cs", "mesh_ops/MeshRoundingRepair.Evaluation.cs", "mesh_ops/MeshRoundingRepair.Partners.cs", "mesh_ops/MeshRoundingRepair.Searches.cs", "mesh_ops/MeshRoundingRepair.SpatialIndex.cs",
                                          "core/ExactCodeAllowList.cs" })
                 foreach (string id in Rules)
                     Assert.True(Severity(set, root, f, id) == ReportDiagnostic.Suppress, f + " " + id);
@@ -286,7 +289,7 @@ namespace geometry3Sharp.Tests
                                          "mesh_ops/TerrainSlope.cs", "mesh_ops/TerrainSlopeDesign.cs", "mesh_ops/TerrainSlopeMap.cs", "mesh_ops/TerrainSlopeComposite.cs",
                                          "mesh_ops/TerrainSlopeOverlay.cs", "mesh_ops/TerrainSlopeLocalFrame.cs", "mesh_ops/TerrainSlopeCatchLineBound.cs",
                                          // the quad pipeline (#1713)
-                                         "mesh_ops/CrossField.cs", "mesh_ops/PositionField.cs", "mesh_ops/QuadRemesher.cs", "mesh_ops/IntegrableFrames.cs", "mesh_ops/MeshPrincipalCurvature.cs" }) {
+                                         "mesh_ops/CrossField.cs", "mesh_ops/PositionField.cs", "mesh_ops/QuadRemesher.cs", "mesh_ops/QuadRemesher.Extraction.cs", "mesh_ops/QuadRemesher.Retries.cs", "mesh_ops/QuadRemesher.SurfaceRepair.cs", "mesh_ops/IntegrableFrames.cs", "mesh_ops/MeshPrincipalCurvature.cs" }) {
                 Assert.True(File.Exists(Path.Combine(root, f)), f);
                 Assert.True(Severity(set, root, f, ExactCodeApiAnalyzer.LibmId) == ReportDiagnostic.Error, f);
             }

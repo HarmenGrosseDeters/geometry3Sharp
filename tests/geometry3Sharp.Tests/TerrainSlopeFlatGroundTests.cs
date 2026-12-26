@@ -252,14 +252,33 @@ namespace geometry3Sharp.Tests
                     Assert.True(p.x < 28 && p.x >= 26 && p.z > ToeZ + 1, p.ToString());
                     // (the furthest place of the whole part, not of the face at the toe: the top of the wall)
                     Assert.Equal(96.0, p.z, 1e-6);
+                    Assert.Equal("terrain next to the toe is beyond the slope and was left as it is at 1 place (TerrainLeftAtToe): there is a step steeper than specified", d.Message);
                 } else {
                     Assert.True(cut > 12, $"cut {cut:R}");
                     Assert.Empty(d.TerrainLeftAtToe);
+                    Assert.DoesNotContain("TerrainLeftAtToe", d.Message);
                 }
+                string message = d.Message;
                 var again = new List<Vector3d>(d.TerrainLeftAtToe);
                 Assert.True(d.Compute());
                 Assert.Equal(again, d.TerrainLeftAtToe);
+                Assert.Equal(message, d.Message);
             }
+        }
+
+        // a toe that starts at the foot of one wall and ends under another one too high for the terrain's size (no daylight): the message says both, each once
+        [Theory]
+        [InlineData(TerrainSlopeDesign.Directions.Cut)]
+        [InlineData(TerrainSlopeDesign.Directions.Auto)]
+        public void WallLeftAtTheToeStart_SaidOnceWithoutDaylight(TerrainSlopeDesign.Directions direction)
+        {
+            var terrain = Grid(41, 0, 0, (i, j) => i < 10 || i > 24 ? ToeZ + 60 : ToeZ - 1e-3);
+            var d = Design(terrain, new[] { new Vector3d(10, 10, ToeZ), new Vector3d(20, 12, ToeZ), new Vector3d(30, 10, ToeZ) }, SlopeToe.Sides.Left, direction, Similarity.Identity);
+            d.Compute();
+            Assert.Equal(TerrainSlopeDesign.Statuses.NoDaylight, d.Status);
+            Assert.NotEmpty(d.TerrainLeftAtToe);
+            Assert.Equal(d.Message.IndexOf("TerrainLeftAtToe", StringComparison.Ordinal), d.Message.LastIndexOf("TerrainLeftAtToe", StringComparison.Ordinal));
+            Assert.True(d.Message.IndexOf("; terrain next to the toe", StringComparison.Ordinal) > 0, d.Message);
         }
 
         // a floor at the toe's height with one block on it: the second run cuts what a toe a little below the floor cuts,

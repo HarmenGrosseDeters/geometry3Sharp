@@ -21,7 +21,11 @@ namespace g3
     /// Usage: construct, AddFillLoop(s), SetPlane, Fill() (or construct from a MeshPlaneCut, which sets loops
     /// and plane). The loop vertices must lie in the plane (within about 1e-6 times the larger side of the loops' bounds in the plane, the merge tolerance), otherwise
     /// the fill cannot be merged and cracks remain. The fill is appended to the mesh in place, as a new
-    /// triangle group, even when Fill() returns false.
+    /// triangle group, even when Fill() returns false, except in one case: the mesh would not take every fill triangle
+    /// (it would be the third at an edge, also with other diagonals). Then the mesh is left as it was.
+    ///
+    /// The sign of PlaneNormal does not matter: the fill of each outer loop is oriented like the triangles at its
+    /// rim. Fill() returns false if the rims of that fill disagree, eg a hole loop that runs like its outer loop.
     /// </summary>
     public class PlanarHoleFiller
     {
@@ -48,7 +52,7 @@ namespace g3
         /*
          * Error feedback
          */
-        /// <summary> true if some fill boundary vertices could not be merged with the hole loops </summary>
+        /// <summary> true if some fill boundary vertices could not be merged with the hole loops, or a hole loop was dropped </summary>
         public bool OutputHasCracks = false;
         /// <summary> number of polygons that do not bound the fill edge for edge, eg because they cross themselves </summary>
         public int FailedInsertions = 0;
@@ -56,7 +60,7 @@ namespace g3
         public int FailedMerges = 0;
         /// <summary>
         /// number of hole loops that are not cut out of the fill, so that the fill covers area it should not: they cross or
-        /// touch another hole of their outer loop (SolidRegionInfo.DroppedHoles), or they were filled as pieces of their own
+        /// touch another hole of their outer loop or lie in it (SolidRegionInfo.DroppedHoles), or they were filled as pieces of their own
         /// over area of another piece (HolesAsSolids, without the loops that only touch a piece from outside). Fill() returns
         /// false then. Not counted: hole loops that cross each other outside every outer loop
         /// </summary>
@@ -125,6 +129,7 @@ namespace g3
         /// </summary>
         public bool Fill()
         {
+            OutputHasCracks = false;
             compute_polygons();
 
             // translate/scale fill loops to unit box. This will improve
@@ -161,6 +166,8 @@ namespace g3
             PlanarComplex.SolidRegionInfo solids =
                 complex.FindSolidRegions(PlanarComplex.FindSolidsOptions.SortPolygons);
             DroppedHoleLoops = solids.DroppedHoles.Count;
+            if (DroppedHoleLoops > 0)
+                OutputHasCracks = true;      // a dropped loop belongs to no fill and stays open
             foreach (PlanarComplex.Element hole in solids.HolesAsSolids) {
                 Polygon2d p = Loops[ElemToLoopMap[hole]].poly;
                 for (int i = 0; i < solids.Polygons.Count; ++i) {
@@ -174,6 +181,9 @@ namespace g3
             // fill each 2d solid
             List<Index2i> failed_inserts = new List<Index2i>();
             List<Index2i> failed_merges = new List<Index2i>();
+            // appended after all are built, so that nothing is appended if one does not fit
+            var fills = new List<(DMesh3 mesh, IndexMap merge)>();
+            bool rimsDisagree = false;
             for ( int fi = 0; fi < solids.Polygons.Count; ++fi ) {
                 var gpoly = solids.Polygons[fi];
                 PlanarComplex.GeneralSolid gsolid = solids.PolygonsSources[fi];
@@ -242,10 +252,9 @@ namespace g3
                     }
                 }
 
-                // append this fill to input mesh
-                MeshEditor editor = new MeshEditor(Mesh);
-                int[] mapV;
-                editor.AppendMesh(FillMesh, mergeMapV, out mapV, Mesh.AllocateTriangleGroup());
+                rimsDisagree |= (orient_like_rim(FillMesh, mergeMapV) == false);
+                flip_taken_diagonals(FillMesh, mergeMapV);
+                fills.Add((FillMesh, mergeMapV));
 
                 // [TODO] should verify that we actually merged all the loops. If there are bad_indices
                 // we could fill them
@@ -253,7 +262,15 @@ namespace g3
 
             FailedInsertions = failed_inserts.Count;
             FailedMerges = failed_merges.Count;
-            if (failed_inserts.Count > 0 || failed_merges.Count > 0 || DroppedHoleLoops > 0)
+            if (all_triangles_fit(fills) == false)
+                return false;
+
+            // append the fills to the input mesh
+            MeshEditor editor = new MeshEditor(Mesh);
+            foreach (var fill in fills)
+                editor.AppendMesh(fill.mesh, fill.merge, out _, Mesh.AllocateTriangleGroup());
+
+            if (failed_inserts.Count > 0 || failed_merges.Count > 0 || DroppedHoleLoops > 0 || rimsDisagree)
                 return false;
 
             return true;
@@ -261,6 +278,86 @@ namespace g3
 
 
 
+
+        // Turns the fill if it runs like the rim triangles (two neighbours run their shared edge in opposite
+        // directions). False if some rim edges say turn and others do not.
+        bool orient_like_rim(DMesh3 fill, IndexMap merge)
+        {
+            int like = 0, against = 0;
+            foreach (int eid in fill.BoundaryEdgeIndices()) {
+                Index2i e = fill.GetOrientedBoundaryEdgeV(eid);
+                if (merge.Contains(e.a) == false || merge.Contains(e.b) == false)
+                    continue;
+                int rim = Mesh.FindEdge(merge[e.a], merge[e.b]);
+                if (rim == DMesh3.InvalidID || Mesh.IsBoundaryEdge(rim) == false)
+                    continue;
+                if (Mesh.GetOrientedBoundaryEdgeV(rim).a == merge[e.a])
+                    like++;
+                else
+                    against++;
+            }
+            if (like > 0 && against == 0)
+                fill.ReverseOrientation();
+            return like == 0 || against == 0;
+        }
+
+        // an inner edge of the fill that the mesh already has would get a third triangle: take the other diagonal of
+        // its two triangles, if the mesh does not have that one and neither triangle turns over
+        void flip_taken_diagonals(DMesh3 fill, IndexMap merge)
+        {
+            foreach (int eid in new List<int>(fill.EdgeIndices())) {
+                Index2i e = fill.GetEdgeV(eid);
+                if (fill.IsBoundaryEdge(eid) || mesh_has_edge(merge, e.a, e.b) == false)
+                    continue;
+                Index2i tris = fill.GetEdgeT(eid), other = fill.GetEdgeOpposingV(eid);
+                if (other.a == other.b || mesh_has_edge(merge, other.a, other.b))
+                    continue;
+                Vector3d normal = area_normal(fill, tris.a) + area_normal(fill, tris.b);
+                if (fill.FlipEdge(eid, out _) != MeshResult.Ok)
+                    continue;
+                if (area_normal(fill, tris.a).Dot(normal) <= 0 || area_normal(fill, tris.b).Dot(normal) <= 0)
+                    fill.FlipEdge(eid, out _);
+            }
+        }
+
+        bool mesh_has_edge(IndexMap merge, int a, int b)
+        {
+            return merge.Contains(a) && merge.Contains(b) && Mesh.FindEdge(merge[a], merge[b]) != DMesh3.InvalidID;
+        }
+
+        static Vector3d area_normal(DMesh3 mesh, int tid)
+        {
+            Index3i t = mesh.GetTriangle(tid);
+            Vector3d a = mesh.GetVertex(t.a);
+            return (mesh.GetVertex(t.b) - a).Cross(mesh.GetVertex(t.c) - a);
+        }
+
+        // false if AppendMesh would leave a triangle out because one of its edges already has two
+        bool all_triangles_fit(List<(DMesh3 mesh, IndexMap merge)> fills)
+        {
+            var added = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+            foreach (var fill in fills) {
+                foreach (int tid in fill.mesh.TriangleIndices()) {
+                    Index3i t = fill.mesh.GetTriangle(tid);
+                    for (int k = 0; k < 3; ++k) {
+                        int a = t[k], b = t[(k + 1) % 3];
+                        // (an edge with a new vertex gets only fill triangles)
+                        if (fill.merge.Contains(a) == false || fill.merge.Contains(b) == false)
+                            continue;
+                        a = fill.merge[a];
+                        b = fill.merge[b];
+                        long key = ((long)Math.Min(a, b) << 32) | (uint)Math.Max(a, b);
+                        added.TryGetValue(key, out int count);
+                        added[key] = ++count;
+                        int eid = Mesh.FindEdge(a, b);
+                        int present = (eid == DMesh3.InvalidID) ? 0 : (Mesh.IsBoundaryEdge(eid) ? 1 : 2);
+                        if (present + count > 2)
+                            return false;
+                    }
+                }
+            }
+            return true;
+        }
 
         // (in the unit box of Fill())
         const double OnRing = 1e-9;
