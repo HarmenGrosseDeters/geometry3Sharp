@@ -70,7 +70,8 @@ namespace geometry3Sharp.Tests
             var f = new SmoothedHoleFill(m, hole) { TargetEdgeLength = 0.25 * size };
             if (way != "default") f.KeepSurroundings = false;
             if (way == "no guard") { f.VolumeGuard = 0; f.FallBackToConstrained = false; }
-            if (way == "offset") { f.OffsetDistance = 0.1 * size; f.OffsetDirection = Vector3d.AxisZ; }
+            if (way.StartsWith("offset")) { f.OffsetDistance = 0.1 * size; f.OffsetDirection = Vector3d.AxisZ; }
+            if (way == "offset, small triangles") { f.OffsetDistance = 0.3 * size; f.TargetEdgeLength = 0.15 * size; }
             return f;
         }
 
@@ -107,7 +108,7 @@ namespace geometry3Sharp.Tests
         public void InEveryFrame(string frame)
         {
             Similarity s = Similarity.ByName(frame);
-            foreach (string way in new[] { "remeshed", "offset" }) {
+            foreach (string way in new[] { "remeshed", "offset", "offset, small triangles" }) {
                 EdgeLoop hole;
                 DMesh3 m = Part(0, false, out hole), t = Invariance.Transformed(m, s);
                 var holeT = new EdgeLoop(t, (int[])hole.Vertices.Clone(), hole.Vertices.Select((v, i) => t.FindEdge(v, hole.Vertices[(i + 1) % 12])).ToArray(), false);
@@ -244,6 +245,34 @@ namespace geometry3Sharp.Tests
             Assert.True(f.Apply() && f.SurroundingsRemeshed);
             Assert.True(m.IsClosed());
             Assert.DoesNotContain(m.VertexIndices(), v => m.GetVtxEdgeCount(v) == 0);
+        }
+
+        // where the remeshed surroundings give no sound fill, an offset fill is made inside the hole like any other
+        [Theory]
+        [InlineData(0, true)]
+        [InlineData(1, true)]
+        [InlineData(0, false)]
+        [InlineData(1, false)]
+        public void AnOffsetFill_FallsBackToTheInsideOfTheHole(int rings, bool smooth)
+        {
+            EdgeLoop hole;
+            DMesh3 m = Part(rings, false, out hole), before = new DMesh3(m);
+            // (without the fallback on a mesh of its own: a second attempt on the same mesh gets other free ids, so another fill)
+            DMesh3 n = Part(rings, false, out EdgeLoop holeN);
+            SmoothedHoleFill f = Fill(m, hole, "offset, small triangles"), none = Fill(n, holeN, "offset, small triangles");
+            none.FallBackToConstrained = false;
+            foreach (SmoothedHoleFill x in new[] { f, none })
+                if (smooth == false) { x.EnableLaplacianSmooth = false; x.OffsetDistance = rings == 0 ? 0.3 : 0.5; }
+            Assert.False(none.Apply());
+            Assert.Equal(Print(before), Print(n));
+            Assert.True(f.Apply());
+            Assert.True(f.ConstrainedFallbackUsed && f.SurroundingsRemeshed == false);
+            Assert.Equal(before.TriangleCount + f.FillTriangles.Length, m.TriangleCount);
+            Assert.All(before.TriangleIndices(), t => Assert.Equal(before.GetTriangle(t), m.GetTriangle(t)));
+            Assert.All(before.VertexIndices(), v => Assert.Equal(before.GetVertex(v), m.GetVertex(v)));
+            if (smooth == false) Assert.True(f.FillVertices.Max(v => m.GetVertex(v).z) > 1.05);
+            Assert.True(new SimpleHoleFiller(m, new MeshBoundaryLoops(m).Loops.Single()).Fill());
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(m)), MeshRobustRepair.NotCleanReason(m));
         }
 
         // the edge lengths of the further attempts come from the loop's vertices: its edges can have new ids
