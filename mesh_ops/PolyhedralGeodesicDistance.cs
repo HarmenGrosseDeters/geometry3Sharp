@@ -72,7 +72,7 @@ namespace g3
         public double MaxErrorBound { get; private set; } = double.NaN;
         /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, every vertex unless Status is Ok, PartiallyReached or WindowLimit, and at WindowLimit every vertex where the keep test of GEODESICS_PROOFS.md A.11 fails </summary>
         public double[] Distance { get; private set; }
-        /// <summary> per vertex id: the source that realises Distance (the lowest id at an exact tie), -1 where Distance is NaN </summary>
+        /// <summary> per vertex id: the source that realises Distance (the lowest id at an exact tie), -1 where Distance is NaN. Its own distance is at most Distance + <see cref="MaxErrorBound"/>, so of sources that are equally near within twice that bound any can be named </summary>
         public int[] NearestSource { get; private set; }
         /// <summary> the windows created by the last Compute </summary>
         public long Windows { get; private set; }
@@ -139,6 +139,7 @@ namespace g3
         double[] cov;
         // upper[v]: the smallest d + xi of all candidates, an upper bound of the true distance (#3346)
         double[] upper;
+        int[] upperRoot;     // (the source of that candidate)
         // sent[v]: the cov[v] that v's last emission carried (#3346)
         double[] sent;
         double[] vx, vy, vz;
@@ -245,7 +246,7 @@ namespace g3
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); elen[e] = Len(ev.a, ev.b); }
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); bool vanished = elen[e] == 0 && (vx[ev.a] != vx[ev.b] || vy[ev.a] != vy[ev.b] || vz[ev.a] != vz[ev.b]); if (vanished || (elen[e] > 0 && elen[e] < DisparityLimit)) return PolyhedralGeodesicStatus.DegenerateTriangles; }     // edge lengths more than 2^200 apart
             vrec = new VRec[n];
-            dist = new double[n]; xiV = new double[n]; cov = new double[n]; fan = new double[n]; upper = new double[n]; sent = new double[n]; StartReserve(n); xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
+            dist = new double[n]; xiV = new double[n]; cov = new double[n]; fan = new double[n]; upper = new double[n]; upperRoot = new int[n]; sent = new double[n]; StartReserve(n); xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
             for (int v = 0; v < n; ++v) { dist[v] = emitted[v] = upper[v] = double.PositiveInfinity; root[v] = -1; vpos[v] = -1; }
             var oracle = new ExactMeshGeodesicDistance(Mesh);
             flat = new bool[n];
@@ -400,7 +401,7 @@ namespace g3
 
         // no path is shorter than the straight line to the nearest source: a window's value next to slivers can be, by its error (#3320). A
         // value more than 64 cEps below that line is raised to it (smaller shortfalls are rounding and keep their bits); where the line is beyond
-        // MaxDistance, so is the vertex. Up to ChordSourceLimit sources, as the chord rule. NearestSource stays the source the value came from
+        // MaxDistance, so is the vertex. Up to ChordSourceLimit sources, as the chord rule. NearestSource stays the source of the path that bounds the error (LimitByPaths)
         void Report(int v)
         {
             double d = dist[v];
@@ -587,7 +588,7 @@ namespace g3
         {
             double offered = d; if (PlantedError != null) d += PlantedError[v] * extent;
             // (by R d + xi is an upper bound of the true distance, whichever candidate stays: the smallest one bounds the error at the end, A.16)
-            upper[v] = Math.Min(upper[v], d + xi);
+            if (d + xi < upper[v]) { upper[v] = d + xi; upperRoot[v] = rootSource; }
             // (A.11: X must bound the xi of whichever candidate covers v, accepted or not; a candidate can cover only if d - xi <= d(v) <= dist + xiV, by R;
             // the factor keeps a covering candidate within the rounding of the two sums)
             if (cover > xiSeen && MayCover(d, cover, dist[v], xiV[v])) xiSeen = cover;
