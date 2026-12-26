@@ -114,7 +114,45 @@ namespace gs
             }
             int[] atAfter = byPosition(after);
             var atBefore = new Lazy<int[]>(() => byPosition(before));     // (only for a pair that intersects after the snap: rare)
-            Func<int, int, bool> isNew = (ta, tb) => {
+            Func<int, int, bool> isNew = new_pair_rule(before, after, moved, atAfter, atBefore);
+            return self_intersection_pairs(after, 1, isNew, cancel).Count > 0;
+        }
+
+        // the triangle pairs of after that intersect where the same pair of before (the same triangles, other vertex positions) does
+        // not, with the pair rule of HasNewSelfIntersections. A triangle that is degenerate after and was not before is paired with
+        // itself: the self-join skips degenerate triangles
+        internal static List<Index2i> NewSelfIntersectionPairs(DMesh3 before, DMesh3 after)
+        {
+            var moved = new bool[after.MaxVertexID];
+            bool any = false;
+            foreach (int v in after.VertexIndices()) {
+                Vector3d p = before.GetVertex(v), q = after.GetVertex(v);
+                moved[v] = p.x != q.x || p.y != q.y || p.z != q.z;
+                any |= moved[v];
+            }
+            var found = new List<Index2i>();
+            if (!any)
+                return found;
+            foreach (int t in after.TriangleIndices()) {
+                Index3i it = after.GetTriangle(t);
+                if (!moved[it.a] && !moved[it.b] && !moved[it.c])
+                    continue;
+                Triangle3d A = triangle(after, t);
+                if (!ExactTriangleIntersection.IsDegenerate(ref A))
+                    continue;
+                A = triangle(before, t);
+                if (!ExactTriangleIntersection.IsDegenerate(ref A))
+                    found.Add(new Index2i(t, t));
+            }
+            int[] atAfter = byPosition(after);
+            var atBefore = new Lazy<int[]>(() => byPosition(before));
+            found.AddRange(self_intersection_pairs(after, int.MaxValue, new_pair_rule(before, after, moved, atAfter, atBefore)));
+            return found;
+        }
+
+        static Func<int, int, bool> new_pair_rule(DMesh3 before, DMesh3 after, bool[] moved, int[] atAfter, Lazy<int[]> atBefore)
+        {
+            return (ta, tb) => {
                 Index3i ia = after.GetTriangle(ta), ib = after.GetTriangle(tb);
                 if (!moved[ia.a] && !moved[ia.b] && !moved[ia.c] && !moved[ib.a] && !moved[ib.b] && !moved[ib.c])
                     return false;
@@ -125,7 +163,6 @@ namespace gs
                 return ExactTriangleIntersection.IsDegenerate(ref A) || ExactTriangleIntersection.IsDegenerate(ref B)
                     || !Remesher.pair_intersects(mapped(ia, atBefore.Value), ref A, mapped(ib, atBefore.Value), ref B);
             };
-            return self_intersection_pairs(after, 1, isNew, cancel).Count > 0;
         }
 
         // for each vertex the lowest ID of the vertices at its position (+0.0 makes -0.0 and 0.0 one key)

@@ -143,7 +143,10 @@ namespace gs
         /// at the 1 % worst angle, against 13.18 with free corners alone.
         /// </summary>
         public bool MergeCreases = false;
-        /// <summary> the Remesher's constraints (optional): constrained edges are the creases, Fixed vertices keep their position </summary>
+        /// <summary>
+        /// the Remesher's constraints (optional): constrained edges are the creases, Fixed vertices keep their position.
+        /// The EdgeRefineFlags are not read: a constrained edge may be split or collapsed along the crease
+        /// </summary>
         public MeshConstraints Constraints = null;
         public bool PreventSelfIntersections = true;
         public bool EnableFlips = true, EnableCollapses = true, EnableSplits = true, EnableRelocation = true;

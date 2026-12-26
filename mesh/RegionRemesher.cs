@@ -68,6 +68,13 @@ namespace g3
         }
 
 
+        // the border to the rest of BaseMesh is fixed again, after a helper that constrains the whole submesh
+        internal void RestoreRegionBorder()
+        {
+            MeshConstraintUtil.FixSubmeshBoundaryEdges(Constraints, Region);
+        }
+
+
         /// <summary>
         /// list of sub-region triangles. This is either the input regionTris,
         /// or the submesh triangles after they are re-inserted.
