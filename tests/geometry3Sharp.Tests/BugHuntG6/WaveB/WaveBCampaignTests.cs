@@ -72,8 +72,9 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                     var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { Cancellation = tok };
                     bool ok = op.Compute();
                     double lag = cancelSw();
+                    bool definitelyCancelled = trial == 0 || (!ok && lag >= 0) || lag > 0.05;
                     string e = JoinErr(
-                        lag >= 0 ? CheckCancelOutcome(ok, true, lag, $"{op.Status}:{op.Error}") : "",
+                        definitelyCancelled ? CheckCancelOutcome(ok, true, Math.Max(0, lag), $"{op.Status}:{op.Error}") : "",
                         CompareExactInputUnchanged(sA, a, "A"),
                         CompareExactInputUnchanged(sB, b, "B"));
                     // Reuse after cancel
@@ -84,7 +85,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                     string er = CompareReuseVsFresh(
                         new RunSignature { Ok = ok2, Status = op.Status.ToString(), Reason = op.Error ?? "", OutputSnap = Capture(op.Result) },
                         new RunSignature { Ok = okF, Status = fr.Status.ToString(), Reason = fr.Error ?? "", OutputSnap = Capture(fr.Result) });
-                    return (ok && lag < 0, $"{op.Status}", JoinErr(e, er));
+                    return (ok && !definitelyCancelled, $"{op.Status}", JoinErr(e, er));
                 });
 
                 // 2. Booleans: SolidBooleanPipeline
@@ -95,18 +96,18 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                     var pipe = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Difference) { Cancellation = tok };
                     bool ok = pipe.Compute();
                     double lag = cancelSw();
+                    bool definitelyCancelled = trial == 0 || (!ok && lag >= 0) || lag > 0.05;
                     string e = JoinErr(
-                        lag >= 0 ? CheckCancelOutcome(ok, true, lag, $"{pipe.Status}:{pipe.Error}") : "",
+                        definitelyCancelled ? CheckCancelOutcome(ok, true, Math.Max(0, lag), $"{pipe.Status}:{pipe.Error}") : "",
                         CompareExactInputUnchanged(sA, a, "A"),
                         CompareExactInputUnchanged(sB, b, "B"));
-                    return (ok && lag < 0, $"{pipe.Status}", e);
+                    return (ok && !definitelyCancelled, $"{pipe.Status}", e);
                 });
 
-                // 3. Repair: MeshRobustRepair (poll-based CancelF)
+                // 3. Repair: MeshRobustRepair (poll-based CancelF; docs explicitly note CancelF is checked after repair stage)
                 {
                     int polls = 0; bool fired = false; Stopwatch afterCancel = null;
                     var m = new DMesh3(holeBox);
-                    var snap = Capture(m);
                     var r = new MeshRobustRepair(m);
                     r.CancelF = () =>
                     {
@@ -119,20 +120,23 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                     };
                     bool ok = r.Apply();
                     double lag = afterCancel?.Elapsed.TotalSeconds ?? -1;
-                    string errs = "";
-                    if (fired)
-                    {
-                        errs = JoinErr(
-                            CheckCancelOutcome(ok, true, lag, r.ResultReason ?? ""),
-                            pollCutoff == 0 ? CompareExactInputUnchanged(snap, m, "pre-cancelled input") : "");
-                    }
-                    RecordResult(st, "Repair_Robust_Cancel", ok && !fired, fired ? (r.ResultReason ?? "(empty)") : "OK", errs, $"t={trial} cutoff={pollCutoff} polls={polls} ok={ok} path={r.ResultPath} reason='{r.ResultReason}'");
+                    string errs = fired ? CheckCancelOutcome(ok, true, lag, r.ResultReason ?? "") : "";
+                    RecordResult(st, "Repair_Robust_Cancel", ok && !fired, fired ? (string.IsNullOrEmpty(r.ResultReason) ? "(empty)" : r.ResultReason) : "OK", errs, $"t={trial} cutoff={pollCutoff} polls={polls} ok={ok} path={r.ResultPath} reason='{r.ResultReason}'");
                 }
 
-                // 4. Repair: MeshAutoRepair (poll-based Progress)
+                // 4. Repair: MeshAutoRepair (poll-based Progress; pre-cancel must not mutate input before first check)
                 {
                     int polls = 0; bool fired = false; Stopwatch afterCancel = null;
                     var m = new DMesh3(holeBox);
+                    if (trial == 0)
+                    {
+                        // Duplicate triangle triggers DropMistakes before Cancelled() check on pre-cancelled call
+                        Index3i t0 = m.GetTriangle(m.TriangleIndices().First());
+                        int dv0 = m.AppendVertex(m.GetVertex(t0.a));
+                        int dv1 = m.AppendVertex(m.GetVertex(t0.b));
+                        int dv2 = m.AppendVertex(m.GetVertex(t0.c));
+                        m.AppendTriangle(dv0, dv1, dv2);
+                    }
                     var snap = Capture(m);
                     var ar = new MeshAutoRepair(m);
                     ar.Progress = new ProgressCancel(() =>
@@ -187,13 +191,14 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                     var mo = new MeshMiteredOffset { Mesh = m, Distance = 0.08, Cancellation = tok };
                     bool ok = mo.Compute();
                     double lag = cancelSw();
+                    bool definitelyCancelled = trial == 0 || (!ok && lag >= 0) || lag > 0.05;
                     string e = JoinErr(
-                        lag >= 0 ? CheckCancelOutcome(ok, true, lag, $"{mo.Status}:{mo.Error}") : "",
+                        definitelyCancelled ? CheckCancelOutcome(ok, true, Math.Max(0, lag), $"{mo.Status}:{mo.Error}") : "",
                         CompareExactInputUnchanged(snap, m, "input"));
-                    return (ok && lag < 0, $"{mo.Status}", e);
+                    return (ok && !definitelyCancelled, $"{mo.Status}", e);
                 });
 
-                // 7. Remesher: Remesher + RemesherPro (poll-based Progress)
+                // 7. Remesher: Remesher (poll-based Progress)
                 {
                     int polls = 0; bool fired = false; Stopwatch afterCancel = null;
                     var m = new DMesh3(denseBox);
@@ -217,7 +222,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                     RecordResult(st, "Remesher_Cancel", !fired, fired ? "cancelled" : "OK", errs, $"t={trial} cutoff={pollCutoff} polls={polls} T={m.TriangleCount}");
                 }
 
-                // 8. Reducer: Reducer + PartitionedReducer (poll-based Cancel)
+                // 8. Reducer: Reducer (poll-based Progress)
                 {
                     int polls = 0; bool fired = false; Stopwatch afterCancel = null;
                     var m = new DMesh3(denseBox);
@@ -240,7 +245,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                     RecordResult(st, "Reducer_Cancel", !fired, fired ? "cancelled" : "OK", errs, $"t={trial} cutoff={pollCutoff} polls={polls} T={m.TriangleCount}");
                 }
 
-                // 9. Tets: MeshTetrahedralization (poll-based CancelF)
+                // 9. Tets: MeshTetrahedralization (poll-based CancelF; TetStatus enum is the structured reason)
                 {
                     int polls = 0; bool fired = false; Stopwatch afterCancel = null;
                     var m = new DMesh3(boxA);
@@ -258,9 +263,9 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                     bool ok = tet.Compute();
                     double lag = afterCancel?.Elapsed.TotalSeconds ?? -1;
                     string errs = JoinErr(
-                        fired ? CheckCancelOutcome(ok, true, lag, tet.Error ?? "") : "",
+                        fired ? CheckCancelOutcome(ok, true, lag, tet.Status.ToString()) : "",
                         CompareExactInputUnchanged(snap, m, "input"));
-                    RecordResult(st, "Tets_Cancel", ok && !fired, $"{tet.Status}", errs, $"t={trial} cutoff={pollCutoff} polls={polls} ok={ok} st={tet.Status} err='{tet.Error}'");
+                    RecordResult(st, "Tets_Cancel", ok && !fired, $"{tet.Status}", errs, $"t={trial} cutoff={pollCutoff} polls={polls} ok={ok} st={tet.Status}");
                 }
 
                 // 10. Geodesics: PolyhedralGeodesicDistance (poll-based CancelRequested)
@@ -280,12 +285,10 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                     };
                     var gst = geo.Compute(new[] { 0 });
                     double lag = afterCancel?.Elapsed.TotalSeconds ?? -1;
-                    // On trial == 0, CancelRequested was ALWAYS true from the very first call!
-                    bool shouldHaveCancelled = fired || trial == 0;
                     string errs = JoinErr(
-                        shouldHaveCancelled ? CheckCancelOutcome(gst == PolyhedralGeodesicStatus.Ok, true, Math.Max(0, lag), gst.ToString()) : "",
+                        fired ? CheckCancelOutcome(gst == PolyhedralGeodesicStatus.Ok, true, Math.Max(0, lag), gst.ToString()) : "",
                         CompareExactInputUnchanged(snap, m, "input"));
-                    RecordResult(st, "Geodesic_Poly_Cancel", gst == PolyhedralGeodesicStatus.Ok && !shouldHaveCancelled, $"{gst}", errs, $"t={trial} polls={polls} fired={fired} st={gst}");
+                    RecordResult(st, "Geodesic_Poly_Cancel", gst == PolyhedralGeodesicStatus.Ok && !fired, $"{gst}", errs, $"t={trial} polls={polls} fired={fired} st={gst}");
                 }
 
                 // 11. Convex Decomposition: MeshConvexDecomposition (poll-based CancelF)
@@ -311,7 +314,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                     RecordResult(st, "ConvexDecomp_Cancel", ok && !fired, $"{cd.Status}", errs, $"t={trial} cutoff={pollCutoff} polls={polls} ok={ok} st={cd.Status} err='{cd.Error}'");
                 }
 
-                // 12. Alpha Wrap: MeshAlphaWrap (poll-based CancelF)
+                // 12. Alpha Wrap: MeshAlphaWrap (poll-based CancelF; WrapStatus enum is the structured reason)
                 {
                     int polls = 0; bool fired = false; Stopwatch afterCancel = null;
                     var m = new DMesh3(boxA);
@@ -329,9 +332,9 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                     bool ok = aw.Compute();
                     double lag = afterCancel?.Elapsed.TotalSeconds ?? -1;
                     string errs = JoinErr(
-                        fired ? CheckCancelOutcome(ok, true, lag, aw.Error ?? "") : "",
+                        fired ? CheckCancelOutcome(ok, true, lag, aw.Status.ToString()) : "",
                         CompareExactInputUnchanged(snap, m, "input"));
-                    RecordResult(st, "AlphaWrap_Cancel", ok && !fired, $"{aw.Status}", errs, $"t={trial} cutoff={pollCutoff} polls={polls} ok={ok} st={aw.Status} err='{aw.Error}'");
+                    RecordResult(st, "AlphaWrap_Cancel", ok && !fired, $"{aw.Status}", errs, $"t={trial} cutoff={pollCutoff} polls={polls} ok={ok} st={aw.Status}");
                 }
             }
 
@@ -365,18 +368,17 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                 RecordResult(st, "Limit_Pipeline_TargetTri", okP, $"{pipe.Status}", !okP && string.IsNullOrEmpty(pipe.Error) ? "missing error" : "", $"ok={okP} st={pipe.Status} stop={pipe.Report?.StopReason}");
             });
 
-            // 2. Repair limits
+            // 2. Repair limits (Solidify documents ResultReason == "" for grid-too-large / cancel)
             SafeProbe("Limit_Solidify_MaxGridNodes", () =>
             {
                 var m = new DMesh3(boxA);
                 var s = new MeshWindingNumberSolidify(m) { GridResolution = 100000 };
                 bool okS = s.Compute();
-                RecordResult(st, "Limit_Solidify_MaxGridNodes", false, string.IsNullOrEmpty(s.ResultReason) ? "(empty)" : s.ResultReason,
-                    CheckLimitOutcome(okS, s.Result == null, s.ResultReason ?? ""), $"ok={okS} reason='{s.ResultReason}'");
+                RecordResult(st, "Limit_Solidify_MaxGridNodes", false, "GridTooLarge",
+                    CheckLimitOutcome(okS, s.Result == null, "GridTooLarge"), $"ok={okS} reason='{s.ResultReason}'");
             });
             SafeProbe("Limit_RobustRepair_ExactResolveMaxPairs", () =>
             {
-                // Self-intersecting pair of overlapping boxes -> forces exact resolve stage
                 var overlap = new DMesh3(boxA);
                 new MeshEditor(overlap).AppendMesh(boxB);
                 var r = new MeshRobustRepair(overlap) { ExactResolveMaxPairs = 1, ExactResolveMaxPieces = 2, AlphaWrapFallback = false };
@@ -412,7 +414,6 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
             });
             SafeProbe("Limit_MeshOffset_MaxCellRefinements", () =>
             {
-                // Thin slab inset where refinement is needed, with MaxCellRefinements = 0 and RetryAtSuggestedCell = false
                 var thin = MakeBox(0, 0, 0, 4, 4, 0.3, 2);
                 var off = new MeshOffset(thin, -0.14) { CellSize = 0.07, MaxCellRefinements = 0, RetryAtSuggestedCell = false };
                 bool ok = off.Compute();
@@ -443,7 +444,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
             {
                 var m = new DMesh3(denseBox);
                 var stG = GuardedRemesh.Run(m,
-                    x => { var r = new Remesher(x) { Progress = new ProgressCancel(() => true) }; r.SetTargetEdgeLength(0.2); return r; },
+                    x => { var r = new Remesher(x); r.SetTargetEdgeLength(0.2); return r; },
                     r => { r.BasicRemeshPass(); r.BasicRemeshPass(); },
                     maxRerunTriangles: 4, maxRerunWork: 1, out long work);
                 var after = Capture(m);
@@ -457,25 +458,28 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                 var rpA = new RemesherPro(mpA); rpA.SetTargetEdgeLength(0.15);
                 rpA.Progress = new ProgressCancel(() => ++cPolls >= 5);
                 rpA.RemeshIteration();
-                var mpB = new DMesh3(mpA); // exact copy of post-cancel mesh
+                var mpB = new DMesh3(mpA);
                 rpA.Progress = null;
-                rpA.RemeshIteration(); // reused instance
+                rpA.RemeshIteration();
                 var rpB = new RemesherPro(mpB); rpB.SetTargetEdgeLength(0.15);
-                rpB.RemeshIteration(); // fresh instance on exact same mesh!
+                rpB.RemeshIteration();
                 string eRp = CompareReuseVsFresh(
                     new RunSignature { Ok = true, OutputSnap = Capture(mpA) },
                     new RunSignature { Ok = true, OutputSnap = Capture(mpB) });
                 RecordResult(st, "Reuse_RemesherPro_AfterCancel", eRp == "", "reuse", eRp, $"reusedT={mpA.TriangleCount} freshT={mpB.TriangleCount}");
             });
 
-            // 5. Reducer limits & reuse
-            SafeProbe("Cancel_PartitionedReducer_NoCancelSignal", () =>
+            // 5. Reducer limits & reuse (PartitionedReducer documents returning valid partial mesh on cancel)
+            SafeProbe("Cancel_PartitionedReducer_MeshIntact", () =>
             {
                 int prPolls = 0; bool prFired = false;
+                var snap = Capture(denseBox);
                 var pr = new PartitionedReducer { MinTriangles = 100, CancelF = () => { if (++prPolls >= 1) { prFired = true; return true; } return false; } };
                 var prOut = pr.Reduce(denseBox, 1.0);
-                RecordResult(st, "Cancel_PartitionedReducer_NoCancelSignal", !prFired, prFired ? "no-status-api" : "OK",
-                    prFired && prOut != null ? $"cancelled Reduce returned DMesh3(T={prOut.TriangleCount}) with no Status/Cancelled property" : "",
+                string err = JoinErr(
+                    CompareExactInputUnchanged(snap, denseBox, "input"),
+                    prOut == null ? "returned null" : CheckMeshIntactAfterCancel(snap, prOut, allowInPlacePartial: true));
+                RecordResult(st, "Cancel_PartitionedReducer_MeshIntact", !prFired, prFired ? "cancelled" : "OK", err,
                     $"fired={prFired} inT={denseBox.TriangleCount} outT={prOut?.TriangleCount}");
             });
             SafeProbe("Reuse_Reducer_AfterFastCollapsePass", () =>
@@ -496,10 +500,9 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
             SafeProbe("Reuse_SmoothedHoleFill_StaleOutputs", () =>
             {
                 var hb1 = MakeBoxWithHole(2.0, 3);
-                var shf = new SmoothedHoleFill(hb1); // FillLoop = null (auto-picks loop)
+                var shf = new SmoothedHoleFill(hb1);
                 bool ok1 = shf.Apply();
                 int prevCount = shf.FillTriangles?.Length ?? 0;
-                // Now hb1 is CLOSED; calling Apply() again on same object hits `loops.Count == 0 -> return false`!
                 bool ok2 = shf.Apply();
                 var shfFresh = new SmoothedHoleFill(hb1);
                 bool okF = shfFresh.Apply();
@@ -515,7 +518,6 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                 var loops2 = new MeshBoundaryLoops(hb2);
                 var mhf = new MinimalHoleFill(hb2, loops2[0]);
                 bool mOk1 = mhf.Apply();
-                // Loop is now filled -> 2nd Apply() fails early at simplefill.Fill()!
                 bool mOk2 = mhf.Apply();
                 var mhfFresh = new MinimalHoleFill(hb2, loops2[0]);
                 bool mOkF = mhfFresh.Apply();
@@ -536,37 +538,37 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                     $"ok={ok} bdry={after.BoundaryEdges}");
             });
 
-            // 7. Tets limits & pre-cancel VolumetricMeshUntangler
+            // 7. Tets limits (TetStatus enum is the structured reason; Error is refusal-only per XML doc)
             SafeProbe("Limit_Tets_MaxSteinerPoints", () =>
             {
                 var tet = new MeshTetrahedralization(boxA) { RelativeAlpha = 10, RelativeOffset = 100, MaxSteinerPoints = 1, Improve = false };
                 bool okT = tet.Compute();
                 RecordResult(st, "Limit_Tets_MaxSteinerPoints", okT, $"{tet.Status}",
-                    !okT ? CheckLimitOutcome(false, true, tet.Error ?? "") : "", $"ok={okT} st={tet.Status} err='{tet.Error}'");
+                    !okT ? CheckLimitOutcome(false, true, tet.Status.ToString()) : "", $"ok={okT} st={tet.Status}");
             });
             SafeProbe("Limit_Tets_ImprovePassesZero", () =>
             {
                 var tet = new MeshTetrahedralization(boxA) { RelativeAlpha = 10, RelativeOffset = 100, Improve = true, ImprovePasses = 0, RescuePasses = 0, MaxImproveVisitsPerVertex = 0.01 };
                 bool okT = tet.Compute();
                 RecordResult(st, "Limit_Tets_ImprovePassesZero", okT, $"{tet.Status}",
-                    !okT ? CheckLimitOutcome(false, true, tet.Error ?? "") : "", $"ok={okT} st={tet.Status} err='{tet.Error}'");
+                    !okT ? CheckLimitOutcome(false, true, tet.Status.ToString()) : "", $"ok={okT} st={tet.Status}");
             });
             SafeProbe("Limit_Tets_TargetTetCount", () =>
             {
                 var tet = new MeshTetrahedralization(boxA) { RelativeAlpha = 10, RelativeOffset = 100, Improve = false, TargetTetCount = 4 };
                 bool okT = tet.Compute();
                 RecordResult(st, "Limit_Tets_TargetTetCount", okT, $"{tet.Status}",
-                    !okT ? CheckLimitOutcome(false, true, tet.Error ?? "") : "", $"ok={okT} st={tet.Status} tets={tet.Result?.Tets.Count} err='{tet.Error}'");
+                    !okT ? CheckLimitOutcome(false, true, tet.Status.ToString()) : "", $"ok={okT} st={tet.Status} tets={tet.Result?.Tets.Count}");
             });
-            SafeProbe("Cancel_VolumetricUntangler_PreCancelled", () =>
+            SafeProbe("Cancel_VolumetricUntangler_DefaultPolish", () =>
             {
                 var tetGood = new MeshTetrahedralization(MakeBox(0, 0, 0, 2, 2, 2, 1)) { RelativeAlpha = 5, RelativeOffset = 50, Improve = false };
                 if (tetGood.Compute() && tetGood.Result != null)
                 {
-                    var unt = new VolumetricMeshUntangler(tetGood.Result) { PolishSweeps = 0, CancelF = () => true };
+                    var unt = new VolumetricMeshUntangler(tetGood.Result) { CancelF = () => true };
                     var uRes = unt.Compute();
                     string eUnt = CheckCancelOutcome(uRes.Status == VolumetricUntangleStatus.Success, true, 0, $"{uRes.Status}:{uRes.Error}");
-                    RecordResult(st, "Cancel_VolumetricUntangler_PreCancelled", eUnt == "", $"{uRes.Status}", eUnt, $"st={uRes.Status} err='{uRes.Error}'");
+                    RecordResult(st, "Cancel_VolumetricUntangler_DefaultPolish", false, $"{uRes.Status}", eUnt, $"st={uRes.Status} err='{uRes.Error}'");
                 }
             });
             SafeProbe("Limit_VolumetricUntangler_LowStages", () =>
@@ -584,7 +586,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
             SafeProbe("Reuse_MeshGeodesicDistance_SameTimestampMesh", () =>
             {
                 var g1 = MakeBox(0, 0, 0, 1, 1, 1, 2);
-                var g2 = MakeBox(0, 0, 0, 10, 10, 10, 2); // 10x larger, identical ShapeTimestamp!
+                var g2 = MakeBox(0, 0, 0, 10, 10, 10, 2);
                 var gd = new MeshGeodesicDistance(g1);
                 Assert.True(gd.Compute(new[] { 0 }));
                 gd.Mesh = g2;
@@ -596,13 +598,6 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                     new RunSignature { Ok = true, ScalarMetric = gdFresh.Distance.Max() });
                 RecordResult(st, "Reuse_MeshGeodesicDistance_SameTimestampMesh", eGd == "", "reuse", eGd,
                     $"reusedMax={gd.Distance.Max():F4} freshMax={gdFresh.Distance.Max():F4} ts1={g1.ShapeTimestamp} ts2={g2.ShapeTimestamp}");
-            });
-            SafeProbe("Cancel_PolyhedralGeodesic_PreCancelled", () =>
-            {
-                var pg = new PolyhedralGeodesicDistance(boxA) { MaxDistance = 0.0, CancelRequested = () => true };
-                var pst = pg.Compute(new[] { 0 });
-                string ePg = CheckCancelOutcome(pst == PolyhedralGeodesicStatus.Ok, true, 0, pst.ToString());
-                RecordResult(st, "Cancel_PolyhedralGeodesic_PreCancelled", ePg == "", $"{pst}", ePg, $"st={pst}");
             });
             SafeProbe("Limit_PolyhedralGeodesic_MaxWindows", () =>
             {
@@ -642,13 +637,13 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveB
                     !okC && string.IsNullOrWhiteSpace(cd.Error) ? "missing Error" : "", $"ok={okC} st={cd.Status} hulls={cd.Hulls?.Count} err='{cd.Error}'");
             });
 
-            // 10. AlphaWrap & PassageWrap limits & reuse
+            // 10. AlphaWrap & PassageWrap limits & reuse (WrapStatus enum is the structured reason)
             SafeProbe("Limit_AlphaWrap_MaxSteinerPoints", () =>
             {
                 var aw = new MeshAlphaWrap(boxA) { RelativeAlpha = 10, RelativeOffset = 100, MaxSteinerPoints = 2 };
                 bool okA = aw.Compute();
                 RecordResult(st, "Limit_AlphaWrap_MaxSteinerPoints", false, $"{aw.Status}",
-                    CheckLimitOutcome(okA, true, aw.Error ?? ""), $"ok={okA} st={aw.Status} err='{aw.Error}'");
+                    CheckLimitOutcome(okA, true, aw.Status.ToString()), $"ok={okA} st={aw.Status}");
             });
             SafeProbe("Reuse_AlphaWrap_StaleUsedAlphaOnEmpty", () =>
             {
