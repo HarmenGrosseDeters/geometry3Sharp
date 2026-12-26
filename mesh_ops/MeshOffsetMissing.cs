@@ -32,7 +32,7 @@ namespace gs
         /// Limit on the work of RefineMissingSurface, in contoured cells: the finer cells that hold a part of the surface, over all rounds, and a share of the result's size for each
         /// round. A round that would exceed it is not contoured: the result is that of the rounds before, with what is still missing reported (SurfaceComplete) and RefineRejectReason
         /// "work limit". The default takes about 10 s on a 4-core machine at the default BandTolerance. A tighter one makes the certificate and the check of
-        /// each cell far more costly: their work is counted beside the cells and has a limit of about the same time, so the repair takes at most about twice as long, and at a tight
+        /// each cell far more costly: their work is counted beside the cells and has a limit of its own, so the repair takes up to about five times as long, and at a tight
         /// tolerance it may stop with fewer rounds (raise the limit for more). It counts work, not time, so the same input gives the same result everywhere.
         /// It counts from 0 again for each grid that Compute() tries (another grid shift far from the origin, FallbackToFinerCell, AllowCoarserCell). 0 or less: no limit
         /// </summary>
@@ -40,9 +40,10 @@ namespace gs
         long missingRefineCells;      // spent, of the grid in work
         internal long MissingRefineCells { get { return missingRefineCells; } }
         // The time of a round is that of its cells at a usual tolerance. A tight one makes the certificate ask thousands of distances for each cell and the check split its patches further, so
-        // the repair counts these too, beside the cells: as many distances, and patches, as take about as long as a cell. This count may get as high as that of the cells
-        // (at the default tolerance it gets to about a twentieth of it), so the repair takes at most about twice the time the limit on the cells allows
-        internal const int DistancesPerCell = 128, DistancesPerPatch = 4;
+        // the repair counts these too, beside the cells, as distances. 128 distances, or 32 patches, take about as long as a cell; the limit is four times that for each cell the repair may contour:
+        // ten real models at a tenth of a cell used up to 3.4 of the 4 before the limit on the cells or on the finest cell stopped them, and those that became complete up to 1.8 (#3894). A plain box
+        // at a hundredth of a cell would use 22. So the repair takes up to about five times the time the limit on the cells allows
+        internal const int DistancesPerCell = 512, DistancesPerPatch = 4;
         internal BandWork missingWork;         // what is left of it, in distances (null: no limit)
         internal long MissingWorkLeft { get { return missingWork != null ? missingWork.Left : long.MaxValue; } }
         internal long MissingWorkForTests = -1;      // (tests) from 0 on: this much, whatever the limit on the cells is

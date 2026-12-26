@@ -20,6 +20,7 @@ namespace geometry3Sharp.Tests
         static MeshOffset Run(DMesh3 m, double cells, long limit, bool parallel = true, double scale = 1)
         {
             var o = new MeshOffset(m, scale * Distance) { BandTolerance = scale * cells * Cell, MaxMissingRefineCells = limit, UseParallel = parallel };
+            if (limit > 0 && limit < 100000) o.MissingWorkForTests = 128 * limit;      // (a quarter of what the limit gives, so that small boxes get there)
             Assert.True(o.Compute(), o.ResultStatus.ToString());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
             return o;
@@ -47,6 +48,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, o.MissingWorkLeft);
             Assert.Equal((plain.BandDeviation, plain.MissingBound, plain.MissingPoints), (o.BandDeviation, o.MissingBound, o.MissingPoints));
             Assert.Equal("", Invariance.Difference(plain.Result, o.Result));
+            // the limit on the cells gives 512 distances for each
+            var usual = new MeshOffset(m, Distance) { MaxMissingRefineCells = 1000 };
+            Assert.True(usual.Compute());
+            Assert.Equal((0L, 512000L), (usual.MissingRefineCells, usual.MissingWorkLeft));
             // no limit: nothing is counted
             MeshOffset none = Run(m, 0.5, 0), most = Run(m, Cells, long.MaxValue);
             Assert.Equal((long.MaxValue, long.MaxValue), (none.MissingWorkLeft, most.MissingWorkLeft));
@@ -257,6 +262,13 @@ namespace geometry3Sharp.Tests
             Assert.True(cut.CappedBlocks > 0, $"{free.Patches}");
             Assert.True(over < 0);
             Assert.True(cut.Bound >= free.Largest && cut.Missing.Count > 0);
+            // a patch counts as four distances, so a quarter as many patches are left
+            long left = 2 * free.Patches;
+            var (part, _) = run(left);
+            Func<long, MeshOffset.Cover> most = (patches) => MeshOffset.cover_offset(m, tree, beside, D, H, 0.5 * H, true, () => false, mostPatches: patches);
+            MeshOffset.Cover quarter = most(left / 4), all = most(left);
+            Assert.True(quarter.Patches < all.Patches, $"{quarter.Patches} {all.Patches}");
+            Assert.Equal((quarter.Patches, quarter.CappedBlocks, quarter.Bound), (part.Patches, part.CappedBlocks, part.Bound));
         }
     }
 }
