@@ -56,6 +56,28 @@ namespace geometry3Sharp.Tests
             Assert.True(isDel, $"FlipToDelaunay returned silently after {flips} flips with IsDelaunay()=false (minCotanSum={minCotan:G6})!");
         }
 
+        // with a tolerance below the rounding, the flips on points of one circle go round and round until the limit: that must not take F^2 flips
+        [Fact]
+        public void FlipToDelaunay_ToleranceZero_StopsAfterALinearNumberOfFlips()
+        {
+            const int K = 137, N = 40;
+            var mesh = new DMesh3();
+            for (int i = 0; i < K; ++i) mesh.AppendVertex(new Vector3d(Math.Cos(i * 2 * Math.PI / K), Math.Sin(i * 2 * Math.PI / K), 0));
+            for (int i = 1; i < K - 1; ++i) mesh.AppendTriangle(0, i, i + 1);
+            var ground = new List<int>();
+            for (int i = 0; i <= N; ++i)
+                for (int j = 0; j <= N; ++j) ground.Add(mesh.AppendVertex(new Vector3d(5 + i, j, 0)));
+            for (int i = 0; i < N; ++i)
+                for (int j = 0; j < N; ++j) {
+                    int p = i * (N + 1) + j, q = p + N + 1;
+                    mesh.AppendTriangle(ground[p], ground[q], ground[q + 1]);
+                    mesh.AppendTriangle(ground[p], ground[q + 1], ground[p + 1]);
+                }
+            var intr = new IntrinsicTriangulation(mesh, 0.0);
+            Assert.InRange(intr.FlipToDelaunay(0), 0, 300 * mesh.TriangleCount + 1000);
+            Assert.True(intr.IsDelaunay(1e-10));
+        }
+
         // edges of a prism after many flips cross the input more often than a plain walk allows
         [Fact]
         public void TraceEdgeReachesTheHeadOfALongEdge()

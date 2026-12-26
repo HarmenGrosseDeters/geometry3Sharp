@@ -470,8 +470,9 @@ namespace gs
                 if (queued.Add(rep)) queue.Enqueue(rep);
             }
             int flips = 0;
-            // a guard against cycling by rounding only: a sheared strip needs about F^2 / 8 flips (#3930)
-            long maxFlips = 100L * 3 * F + 1000 + Math.Min((long)F * F, 1000000000);
+            // a guard against cycling by rounding only: a sheared strip needs about F^2 / 8 flips (#3930). With a tolerance below the rounding
+            // of the cotangents, points on one circle do cycle, and only this limit ends it: there it stays linear in F
+            long maxFlips = 100L * 3 * F + 1000 + (tolerance >= 1e-12 ? Math.Min((long)F * F, 1000000000) : 0);
             while (queue.Count > 0 && flips < maxFlips) {
                 int h = queue.Dequeue();
                 queued.Remove(h);
