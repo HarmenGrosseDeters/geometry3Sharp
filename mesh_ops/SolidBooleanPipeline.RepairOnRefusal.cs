@@ -457,9 +457,28 @@ namespace gs
 
         internal Action BeforeResultCheckForTests;
 
+        // whether the winding number of the mesh as given is negative in front of one of its triangles: what the boolean refuses as
+        // InsideOutInput, asked also of an open mesh and where another defect was refused first. (The winding number falls along a
+        // normal, so the side behind a triangle needs no look: where it is negative, the front is, or an opposite triangle's front.)
+        static bool hasNegativeSide(DMesh3 mesh)
+        {
+            var winding = new ResultCheck.WindingNumber(mesh);
+            double step = 1e-5 * MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
+            int found = 0;
+            gParallel.ForEach(mesh.TriangleIndices(), t => {
+                if (System.Threading.Volatile.Read(ref found) == 0
+                    && winding.At(mesh.GetTriCentroid(t) + step * mesh.GetTriNormal(t)) < -0.75)
+                    System.Threading.Interlocked.Exchange(ref found, 1);
+            });
+            return found != 0;
+        }
+
         // sets Report.RepairVolumeNotConfirmed (returned) and RepairResultError of a result with repaired copies
         bool markRepaired(List<DMesh3> given, List<SolidBooleanInputRepair> repairs, bool sheets)
         {
+            // (where an input has a negative winding number, a shell that the repair takes for solid may be a hollow that was meant, eg
+            // one stored more often than the solid around it, and the check below reads the inputs as the repair does, so it cannot see that)
+            bool filled = repairs.Exists(r => r.UnclearShellsFilled > 0 && hasNegativeSide(given[r.Index]));
             // (a cutting surface has no solid that a point can be in: there the volumes of the repaired copies decide, also where one is NaN)
             for (int i = 0; i < given.Count; ++i)
                 sheets |= statedSheet(i);
@@ -476,7 +495,7 @@ namespace gs
                 reportDifference(given, r.Index, r.Difference, r);
             // (an input that encloses nothing, VolumeIoU NaN, has no solid that the result could be compared with)
             // (a tool closed although it may be a cutting surface, ClosedSurface, is open by more than that too)
-            return Report.RepairVolumeNotConfirmed |= differs || Report.RepairLostParts > 0 || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU) && r.OpenPartsLost == 0);
+            return Report.RepairVolumeNotConfirmed |= differs || filled || Report.RepairLostParts > 0 || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU) && r.OpenPartsLost == 0);
         }
 
         // the route with the copies in place of the inputs. destroyed: it gave an empty result that is not taken (as in the other retries: the first run had a boolean
