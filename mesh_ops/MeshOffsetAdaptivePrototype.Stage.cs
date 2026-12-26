@@ -17,6 +17,10 @@ namespace gs
             public MeshOffset.Cover Cover; public DMesh3 BadMesh; public List<TriCertMeta> Meta;
         }
 
+        // the cells of the grid by those of a grid of one size; above MaxCellShare the larger cells save less than they cost
+        internal string JoinReason = "";
+        internal double CellShare, MaxCellShare = double.MaxValue;
+
         // null: not on this grid (or cancelled)
         internal Stage ContourStage(DMesh3 mesh, SlabAABBTree tree, double d, double h, Vector3d origin, int nx, int ny, int nz, double tol, double near, Action<string> phase)
         {
@@ -30,6 +34,10 @@ namespace gs
             phase("larger-grid");
             if (CancelF() || tooLarge) return null;
             var stage = new Stage { Grid = grid, Signs = signs, Fields = fields };
+            long leaves = 0;
+            for (int k = 0; k <= grid.MaxLevel; ++k) leaves += grid.ByLevel[k].Count;
+            CellShare = 2.0 * leaves / Math.Max(1, stage.TrianglesOfOneSize());
+            if (CellShare > MaxCellShare) return null;
             List<TriCertMeta> meta;
             stage.Mesh = ContourOctree(mesh, tree, grid, d, ad, h, tauSlab, signs, fields, out meta, out NonManifoldTriangles, out SelfIntersectionFree);
             phase("larger-contour");
@@ -56,7 +64,7 @@ namespace gs
             List<TriCertMeta> meta;
             DMesh3 part = ContourOctree(mesh, tree, grid, d, ad, h, tauSlab, first.Signs, first.Fields, out meta, out NonManifoldTriangles, out SelfIntersectionFree, contoured);
             phase("larger-contour");
-            if (CancelF() || part == null || NonManifoldTriangles > 0 || !SelfIntersectionFree) return null;
+            if (CancelF() || part == null || NonManifoldTriangles > 0 || !SelfIntersectionFree) { JoinReason = "part nm " + NonManifoldTriangles + " free " + SelfIntersectionFree; return null; }
 
             double size = h * (1 << BlockLevel);
             Func<Vector3d, bool> inside = (p) => replaced.Contains(new Vector3i((int)Math.Floor((p.x - origin.x) / size), (int)Math.Floor((p.y - origin.y) / size), (int)Math.Floor((p.z - origin.z) / size)));
@@ -97,13 +105,14 @@ namespace gs
                     Vector3d p = part.GetVertex(v[k]);
                     if (ids[v[k]] < 0) ids[v[k]] = seam.TryGetValue(p, out o) && map[o] >= 0 ? map[o] : joined.AppendVertex(p);
                 }
-                if (joined.AppendTriangle(ids[v.a], ids[v.b], ids[v.c]) < 0) return null;
+                if (joined.AppendTriangle(ids[v.a], ids[v.b], ids[v.c]) < 0) { JoinReason = "append"; return null; }
                 stays.Add(-1);
                 stage.Meta.Add(t < meta.Count ? meta[t] : default(TriCertMeta));
             }
             stage.Mesh = joined;
             known = stays.ToArray();
             phase("larger-join");
+            JoinReason = "open edges " + joined.BoundaryEdgeIndices().Count() + " bowties " + joined.VertexIndices().Count(v => joined.IsBowtieVertex(v));
             return joined.IsClosed() && !joined.VertexIndices().Any(v => joined.IsBowtieVertex(v)) ? stage : null;
         }
         static int At(double x, double from, double h) { return (int)Math.Floor((x - from) / h); }

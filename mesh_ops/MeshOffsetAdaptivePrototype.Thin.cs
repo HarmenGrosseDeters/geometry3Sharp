@@ -41,6 +41,11 @@ namespace gs
                 List<int> l;
                 foreach (Vector3i c in Cells(mesh.GetTriBounds(t))) if (at.TryGetValue(c, out l)) l.Add(t);
             }
+            public bool Watched(int t)
+            {
+                foreach (Vector3i c in Cells(mesh.GetTriBounds(t))) if (at.ContainsKey(c)) return true;
+                return false;
+            }
             // false: a part of the box is not watched
             public bool Find(AxisAlignedBox3d b, HashSet<int> found)
             {
@@ -78,7 +83,11 @@ namespace gs
                 for (int k = 0; k < 3; ++k) foreach (int n in mesh.VtxTrianglesItr(v[k])) box.Contain(mesh.GetTriBounds(n));
                 near.Watch(box);
             }
-            foreach (int t in mesh.TriangleIndices()) near.Add(t);
+            var beside = new bool[mesh.MaxTriangleID];
+            Action<int> watched = (t) => { beside[t] = mesh.IsTriangle(t) && near.Watched(t); };      // (reads only)
+            if (UseParallel && beside.Length > 1000) gParallel.ForIndex(beside.Length, watched);
+            else for (int t = 0; t < beside.Length; ++t) watched(t);
+            for (int t = 0; t < beside.Length; ++t) if (beside[t]) near.Add(t);
 
             var queue = new Queue<int>(thin);
             var options = new List<KeyValuePair<double, Index2i>>();
@@ -169,6 +178,15 @@ namespace gs
             var found = new HashSet<int>();
             if (!near.Find(box, found)) return false;
             foreach (int t in mesh.VtxTrianglesItr(gone)) found.Add(t);
+            // (the others crossed nothing before: only what touches a changed triangle can cross now)
+            var turned = new List<AxisAlignedBox3d>();
+            foreach (int t in mesh.VtxTrianglesItr(gone)) {
+                Index3i v = mesh.GetTriangle(t);
+                if (v.a == keep || v.b == keep || v.c == keep) continue;
+                AxisAlignedBox3d b = AxisAlignedBox3d.Empty;
+                for (int k = 0; k < 3; ++k) b.Contain(mesh.GetVertex(v[k] == gone ? keep : v[k]));
+                turned.Add(b);
+            }
             var part = new DMesh3();
             var map = new Dictionary<int, int>();
             foreach (int t in found.OrderBy(t => t)) {
@@ -178,7 +196,9 @@ namespace gs
                 if (v.a == v.b || v.b == v.c || v.c == v.a) continue;
                 if (!moved) {
                     AxisAlignedBox3d b = mesh.GetTriBounds(t);
-                    if (b.Min.x > box.Max.x || box.Min.x > b.Max.x || b.Min.y > box.Max.y || box.Min.y > b.Max.y || b.Min.z > box.Max.z || box.Min.z > b.Max.z) continue;
+                    bool touches = false;
+                    for (int i = 0; i < turned.Count && !touches; ++i) touches = turned[i].IntersectsOrTouches(b);
+                    if (!touches) continue;
                 }
                 for (int k = 0; k < 3; ++k) {
                     int id;

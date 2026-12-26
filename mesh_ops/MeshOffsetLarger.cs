@@ -15,6 +15,7 @@ namespace gs
         /// <summary> the result comes from the grid with larger cells </summary>
         public bool UsedLargerCells { get; private set; }
         internal string LargerReason = "";      // why not
+        internal double MaxLargerShare = 0.7;
         internal string LargerTimes = ""; internal int LargerWholeAgain;
         bool largerPath;
         const int SmallRings = 10;              // cells around a missing place that stay small: the refined ones grow by a few, and the join needs LocalContoured more
@@ -33,10 +34,11 @@ namespace gs
                 wayBack = Math.Sqrt(3) * Pow2(Exponent(m) - 52);
             }
             double near = Math.Max(0.5 * tol, tol - wayBack);
-            var maker = new MeshOffsetAdaptivePrototype(mesh, d) { UseParallel = UseParallel, CancelF = CancelF, MaxStoredNodes = MaxStoredNodes, MaxBandSplitDepth = MaxBandSplitDepth };
+            var maker = new MeshOffsetAdaptivePrototype(mesh, d) { UseParallel = UseParallel, CancelF = CancelF, MaxStoredNodes = MaxStoredNodes, MaxBandSplitDepth = MaxBandSplitDepth, MaxCellShare = MaxLargerShare };
             var stage = maker.ContourStage(mesh, tree, d, h, origin, nx, ny, nz, tol, near, phase);
             LargerTimes = string.Join(" ", maker.PhaseMilliseconds.Select(k => k.Key + " " + k.Value));
-            if (stage == null) { LargerReason = "contour"; return false; }
+            LargerTimes += " share " + maker.CellShare.ToString("F2");
+            if (stage == null) { LargerReason = maker.CellShare > MaxLargerShare ? "too few larger cells" : "contour"; return false; }
             if (!maker.CertifyStage(stage, mesh, tree, d, tol, near, phase)) return false;
             if (RefineUncertified && !suppressRefine && stage.Uncertified > 0) { LargerReason = "uncertified"; return false; }      // (its repair needs the grid of one size)
             bool check = CheckMissingSurface;
@@ -54,7 +56,7 @@ namespace gs
                     stage = maker.SmallerStage(before, mesh, tree, d, h, near, origin, out known, changed, phase);
                     if (CancelF()) return false;
                     if (stage == null) {      // (the whole again)
-                        ++LargerWholeAgain;
+                        ++LargerWholeAgain; LargerTimes += " again: " + maker.JoinReason;
                         stage = maker.ContourStage(mesh, tree, d, h, origin, nx, ny, nz, tol, near, phase);
                         if (stage == null) { LargerReason = "contour with small cells"; return false; }
                         known = known_deviations(before, stage.Mesh, origin, h, changed);
@@ -67,7 +69,7 @@ namespace gs
                     foreach (Vector3i c in changed)
                         for (int l = -reach; l <= reach; ++l) for (int j = -reach; j <= reach; ++j) for (int i = -reach; i <= reach; ++i) around.Add(new Vector3i(c.x + i, c.y + j, c.z + l));
                     cover = cover_offset(mesh, tree, stage.Mesh, d, h, near, UseParallel, CancelF, (y) => around.Contains(cell_at(y, origin, h)));
-                    phase("missing");
+                    phase("missing-again");
                     if (CancelF()) return false;
                     result = stage.Mesh; dev = stage.Deviation; unc = stage.Uncertified;
                     double cap = ad + 2 * h;
