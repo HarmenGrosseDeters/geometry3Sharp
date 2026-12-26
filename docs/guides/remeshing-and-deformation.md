@@ -425,6 +425,20 @@ To cut a solid into pieces that fit together, or that are joined again later, cu
 
 ---
 
+## 3D Parametric Splines and Rail Sweeps
+
+- **Namespace & classes:** `g3.NURBSCurve3`, `g3.CatmullRomCurve3` (`CatmullRomParameterization`), `g3.RailSweepGenerator` (`RailFrameMode`, `RailSweepStatus`, `RailSweepResult`, `RailFrame`).
+- **3D NURBS (`NURBSCurve3`):** Arbitrary degree >= 1, positive weights, explicit knots, clamped open uniform (`CreateOpenUniform`), C^(p-1) periodic closed loops (`CreatePeriodicClosed`), exact rational circular arcs and circles (`CreateCircularArc`, `CreateCircle`), Boehm knot insertion (`InsertKnot`), adaptive chord/angle tessellation (`SampleAdaptive`), and closest-point projection (`ClosestParameter`).
+- **Scale & precision:** Evaluation uses relative shifted and power-of-two scaled homogeneous 4D coordinates (Cox-de Boor / Piegl & Tiller). Positions, derivatives up to third order, tangents, curvature, and torsion remain finite and accurate far from the origin and across extreme scales (e.g. `2^-540`, `2^540`, `1e8`). Read-only evaluation is thread-safe.
+- **3D Catmull-Rom (`CatmullRomCurve3`):** Supports `Uniform`, `Centripetal` (default, cusp-free), and `Chordal` knot spacing over open curves and closed loops (including 2-point loops). Uses Barry-Goldman pyramidal evaluation in local relative edge deltas with exponent tracking (no absolute phantom-point synthesis), avoiding overflow at `1e308` and chord ratios of `1e-160:1e160`.
+- **Rail sweeps (`RailSweepGenerator`):** Sweeps any `GeneralPolygon2d` (non-convex outer ring and optional holes) or `Polygon2d` along a `PolyLine3d`, `NURBSCurve3`, `CatmullRomCurve3`, or `IReadOnlyList<Vector3d>` rail. Default framing uses double-reflection Rotation Minimizing Frames (Wang et al. 2008) with zero 180-degree Frenet flips through inflection points.
+- **Modes & laws:** Supports `RotationMinimizing`, `FixedUpVector`, and `GuideCurve` modes, smooth closed-loop twist closure (`CloseLoopTwist`), and arc-length callbacks `TwistRadiansF`, `ScaleF`, and `Scale2DF` (non-positive or non-finite scales return `InvalidInput`).
+- **Caps, groups & cleanliness:** Open rails receive watertight locked-boundary end caps via `ConstrainedDelaunayMesh2` with exact 1-to-1 wall-to-cap vertex matching and no Steiner points. Face groups are `WallGroupId = 1`, `HoleWallGroupId = 2`, `StartCapGroupId = 3`, and `EndCapGroupId = 4`. Normalized `[0, 1]` UVs avoid `float` overflow.
+- **Limits & verification:** Setting `SmoothNormals = false` omits vertex normals rather than splitting seams, preserving watertight topology. `VerifyClean = true` checks `MeshRobustRepair.NotCleanReason` and reports `RailSweepStatus.NotClean` on defects (such as a tight self-intersecting sweep). Supports `ProgressCancel` and clean instance reuse.
+- **Example:** [RailSweepExample.cs](../examples/RailSweepExample.cs)
+
+---
+
 ## End-to-End Showcase
 
 - [Showcase B: Lightweight Bracket with Gyroid Infill & Certified LOD](showcases/lightweight-part.md) combines parametric `ExactMesh` CSG, inward `MeshMiteredOffset` shell construction, Gyroid `TpmsLattice` infill, `MeshTetrahedralization`, crease-preserving `QuadRemesher` (`PolyMeshIO` OBJ/PLY), and `Reducer` decimation certified with `MeshHausdorffDistance` and `MeshEnvelope`.

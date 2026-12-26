@@ -2496,5 +2496,31 @@ namespace geometry3Sharp.Tests
             Assert.False(raised.LinesAgree);
             Assert.All(raised.LineHeightGap, g => Assert.True(g > 0.8));
         }
+
+        [Fact]
+        public void RailSweepExample_HollowChannelAndClosedLoopAreClean()
+        {
+            RailSweepResult hollow = RailSweepExample.SweepHollowChannel();
+            Assert.Equal(RailSweepStatus.Success, hollow.Status);
+            Assert.NotNull(hollow.Mesh);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(hollow.Mesh));
+            Assert.True(Invariance.Volume(hollow.Mesh) > 0.0);
+            for (int i = 1; i < hollow.Frames.Count; ++i)
+                Assert.True(hollow.Frames[i - 1].Normal.Dot(hollow.Frames[i].Normal) > 0.9);
+            var groups = new HashSet<int>();
+            foreach (int tid in hollow.Mesh.TriangleIndices())
+                groups.Add(hollow.Mesh.GetTriangleGroup(tid));
+            Assert.Contains(RailSweepGenerator.WallGroupId, groups);
+            Assert.Contains(RailSweepGenerator.HoleWallGroupId, groups);
+            Assert.Contains(RailSweepGenerator.StartCapGroupId, groups);
+            Assert.Contains(RailSweepGenerator.EndCapGroupId, groups);
+
+            RailSweepResult loop = RailSweepExample.SweepClosedNurbsLoop();
+            Assert.Equal(RailSweepStatus.Success, loop.Status);
+            Assert.NotNull(loop.Mesh);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(loop.Mesh));
+            Assert.True(Invariance.Volume(loop.Mesh) > 0.0);
+            Assert.True(loop.Frames[loop.Frames.Count - 1].Normal.Dot(loop.Frames[0].Normal) > 0.9);
+        }
     }
 }
