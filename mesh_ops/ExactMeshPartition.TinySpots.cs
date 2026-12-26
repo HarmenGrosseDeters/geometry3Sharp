@@ -673,7 +673,7 @@ namespace g3
                 oldSize = size;
                 oldKeys = SheetKeys.Count;
                 oldShells = new List<Index2i>();
-                foreach (int t in inc) add_shells(t, false, oldShells);
+                foreach (int t in inc) add_shells(t, oldShells);
                 collect_near(inc);
                 return SpotDefectWeight * count(inc, int.MaxValue) + pinches(around, int.MaxValue);
             }
@@ -698,10 +698,10 @@ namespace g3
             bool loses_shell(List<int> left)
             {
                 var now = new List<Index2i>();
-                foreach (int t in left) add_shells(t, true, now);
+                foreach (int t in left) add_shells(t, now);
                 if (has_all(now, oldShells)) return false;
                 for (int t = 0; t < oldSize; ++t)
-                    if (!dead[t] && stepTris.BinarySearch(t) < 0) add_shells(t, true, now);
+                    if (!dead[t] && stepTris.BinarySearch(t) < 0) add_shells(t, now);
                 return !has_all(now, oldShells);
             }
 
@@ -711,11 +711,11 @@ namespace g3
                 return true;
             }
 
-            void add_shells(int t, bool sure, List<Index2i> found)
+            void add_shells(int t, List<Index2i> found)
             {
                 Index2i key = SheetKeys[Sheets[t]];
-                Fans.AddShellsOf(key.a, Tris[t], sure, found);
-                Fans.AddShellsOf(key.b, Tris[t], sure, found);
+                Fans.AddShellOf(key.a, Tris[t], found);
+                Fans.AddShellOf(key.b, Tris[t], found);
             }
 
             void commit(List<int> left)

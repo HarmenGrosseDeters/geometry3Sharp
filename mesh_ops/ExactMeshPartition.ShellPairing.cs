@@ -220,10 +220,10 @@ namespace g3
             }
 
             /// <summary>
-            /// Adds the shells of the exact complex, as (material, number), that a rounded triangle of the material can come from: all of its vertices do.
-            /// sure: only if there is one such shell.
+            /// Adds the shell of the exact complex, as (material, number), that a rounded triangle of the material comes from: all of its vertices do. Nothing
+            /// if there is more than one such shell.
             /// </summary>
-            internal void AddShellsOf(int material, Index3i rounded, bool sure, List<Index2i> found)
+            internal void AddShellOf(int material, Index3i rounded, List<Index2i> found)
             {
                 Dictionary<int, List<int>> shells = shells_at(material);
                 List<int> common = null;
@@ -243,11 +243,9 @@ namespace g3
                     foreach (int s in common) if (at.Contains(s)) both.Add(s);
                     common = both;
                 }
-                if (common == null || (sure && common.Count > 1)) return;
-                foreach (int s in common) {
-                    var shell = new Index2i(material, s);
-                    if (!found.Contains(shell)) found.Add(shell);
-                }
+                if (common == null || common.Count != 1) return;
+                var shell = new Index2i(material, common[0]);
+                if (!found.Contains(shell)) found.Add(shell);
             }
 
             // the surviving vertex of each merged one (built per call: the coupled state's array changes in place between audits)

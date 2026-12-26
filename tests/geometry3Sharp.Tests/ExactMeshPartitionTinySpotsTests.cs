@@ -221,6 +221,22 @@ namespace geometry3Sharp.Tests
             Assert.False(Draw(c.Spots(), out left));
             Assert.Equal(8, left);
 
+            // a small cell of material 1 between two larger materials that go on elsewhere
+            c = SmallOne(0.5 * Bound);
+            c.Add(-2, -2, -2); c.Add(-1, -2, -2); c.Add(-2, -1, -2); c.Add(-2, -2, -1);
+            c.Tris.RemoveRange(0, 4); c.Sheets.RemoveRange(0, 4);
+            c.Tetrahedron(8, 9, 10, 11, 3);
+            c.Wall(0, 2, 1, 1, 2); c.Wall(0, 1, 3, 1, 2); c.Wall(0, 3, 2, 1, 3); c.Wall(1, 2, 3, 1, 3);
+            var between = new Complex();
+            between.Pos.AddRange(c.Pos);
+            between.Tetrahedron(0, 1, 2, 3, 1, 4);
+            foreach (int m in new[] { 2, 3 }) {
+                int[] strip = { 0, 1, 2, 3, 4 * m - 4, 4 * m - 3, 4 * m - 2, 4 * m - 1 };
+                for (int i = 0; i < 6; ++i) between.Wall(strip[i + i % 2], strip[i + 1 - i % 2], strip[i + 2], m, 0);
+            }
+            Assert.False(Draw(c.Spots(between), out left));
+            Assert.Equal(12, left);
+
             // it touches another one of the material at the corner 1, where the rounding merged a vertex of the other one (8) into it
             c = SmallOne(0.5 * Bound);
             c.Add(0.6 * Bound, 0, 0); c.Add(1, 0, 0); c.Add(1, -1, 0); c.Add(1, 0, -1);
@@ -606,6 +622,37 @@ namespace geometry3Sharp.Tests
             Assert.False(fans.FromOneFan(1, 2, new[] { 3 }, new[] { 7 }));
             fans.Merged[2] = new List<int> { 0 };
             Assert.True(fans.FromOneFan(1, 2, new[] { 3 }, new[] { 7 }));
+        }
+
+        [Fact]
+        public void TheExactShellOfARoundedTriangle()
+        {
+            // two tetrahedra of material 1 that touch at the vertex 0, and one of material 2 on the side 1, 2, 3 of the first
+            var c = new Complex();
+            c.Add(0, 0, 0); c.Add(1, 0, 0); c.Add(0, 1, 0); c.Add(0, 0, 1); c.Add(-1, 0, 0); c.Add(0, -1, 0); c.Add(0, 0, -1); c.Add(1, 1, 1); c.Add(5, 5, 5);
+            c.Tetrahedron(0, 4, 5, 6, 1);
+            c.Wall(0, 2, 1, 1, 0); c.Wall(0, 1, 3, 1, 0); c.Wall(0, 3, 2, 1, 0); c.Wall(1, 2, 3, 1, 2);
+            c.Wall(7, 1, 2, 2, 0); c.Wall(7, 2, 3, 2, 0); c.Wall(7, 3, 1, 2, 0);
+            var fans = new ExactMeshPartition.ExactComplexFans(c.Pos.Select(Exact).ToArray(), c.Tris, c.Sheets, c.Keys);
+            List<Index2i> Of(int material, int a, int b, int d) { var found = new List<Index2i>(); fans.AddShellOf(material, new Index3i(a, b, d), found); return found; }
+            Index2i one = Assert.Single(Of(1, 0, 4, 5)), other = Assert.Single(Of(1, 0, 1, 2));
+            Assert.NotEqual(one, other);
+            Assert.Equal((1, 1), (one.a, other.a));
+            Assert.Equal(2, Assert.Single(Of(2, 1, 2, 3)).a);
+            // vertices of both; a vertex that the rounding made (8) says nothing; none at all
+            Assert.Empty(Of(1, 1, 4, 5));
+            Assert.Equal(other, Assert.Single(Of(1, 0, 1, 8)));
+            Assert.Empty(Of(1, 0, 8, 8));
+            Assert.Empty(Of(1, 8, 8, 8));
+            Assert.Empty(Of(2, 4, 5, 6));
+            // 4 and 5 merged into 1 and 2: a triangle of these and 0 can come from both
+            fans.Merged = new List<int>[9];
+            fans.Merged[1] = new List<int> { 4 };
+            Assert.Equal(other, Assert.Single(Of(1, 0, 1, 2)));
+            Assert.Equal(one, Assert.Single(Of(1, 0, 1, 5)));
+            fans.Merged[2] = new List<int> { 5 };
+            Assert.Empty(Of(1, 0, 1, 2));
+            Assert.Equal(other, Assert.Single(Of(1, 1, 2, 3)));
         }
 
         static ExactMeshPartition Run(int[] boxes, bool without = false, bool fail = false)
