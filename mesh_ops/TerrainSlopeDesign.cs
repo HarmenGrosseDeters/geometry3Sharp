@@ -1457,7 +1457,9 @@ namespace gs
         // (#3818: where the terrain is within the lowering λ of the cut or the fill surface, the cut and the fill region
         // are narrower than the rounding, and with Direction Auto they overlap (S_fill > S_cut by 2λ along the toe): the exact
         // check refuses the slivers, or the composite cannot be built (Direction Auto: mixed_failed). Only after a refusal the attempts run again with
-        // the terrain within ToeBand of the slope counted as no work. Every design that passed before: unchanged)
+        // the terrain within ToeBand of the slope counted as no work, and if that is refused too with a band wider than λ: at map coordinates with
+        // LocalFrame λ is above ToeBand (the measured rounding, the offsets of points on a straight stretch), so that ground at the toe's height
+        // still lies outside the band. Every design that passed before: unchanged)
         Statuses rerun_with_toe_band(Statuses st, List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
         {
             if (useToeBand || toe_band_may_help(st) == false) return st;
@@ -1465,10 +1467,15 @@ namespace gs
             var results = keep_results();
             double refused = lastRefusedBound;
             useToeBand = true;
-            FanTolerance = 0;
-            Message = ""; ProblemTriangles = new List<int>(); AttemptProblemAltitudes = new List<List<double>>();
-            Statuses again = attempts_modes(pieces, toePts, H, fill);
-            if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
+            try {
+                for (int wide = 0; wide < 2; ++wide) {
+                    wideToeBand = wide == 1;
+                    FanTolerance = 0;
+                    Message = ""; ProblemTriangles = new List<int>(); AttemptProblemAltitudes = new List<List<double>>();
+                    Statuses again = attempts_modes(pieces, toePts, H, fill);
+                    if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
+                }
+            } finally { wideToeBand = false; }
             // (the failure, its results and its diagnostics are those of the run without the band)
             useToeBand = false;
             UsedToeBand = 0;

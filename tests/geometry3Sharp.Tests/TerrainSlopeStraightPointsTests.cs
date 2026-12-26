@@ -379,10 +379,13 @@ namespace geometry3Sharp.Tests
                 DMesh3 surface = d.SlopeSurface;
                 double volume = d.Volume;
                 Assert.True(volume > 0);
+                Func<string> diagnostics = () => FormattableString.Invariant($"{d.UsedSlopeMargin:R} {d.UsedToeLowering:R} {d.UsedMinFeatureSize:R} {d.MaxSlopeRatio:R} {d.MergedPositions} {d.MaxMergeDistance:R} {d.NeedleFlips} {string.Join(",", d.ProblemTriangles)} | {string.Join(" ", d.AttemptProblemAltitudes.Select(l => string.Join(",", l)))}");
+                string ofTheFirst = diagnostics();
                 builds = 0; stops = true;
                 Assert.False(d.Compute());
                 Assert.Equal(BuildsOfTheFirst + 1, builds);
                 Assert.True(d.Status == TerrainSlopeDesign.Statuses.CompositeFailed, d.Status + " " + d.Message);
+                Assert.Equal(ofTheFirst, diagnostics());
                 Assert.Equal(volume, d.Volume);
                 Assert.Equal("", Invariance.Difference(surface, d.SlopeSurface));
             } finally { SlopeComposite.ThrowOnBuildForTests = null; }
@@ -411,6 +414,58 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(attempts, d.Attempts);
                 Assert.Equal("", Invariance.Difference(first, d.Composite));
             }
+        }
+
+        // a toe that runs partly on level ground at its own height, cut and fill together: the point inside it refuses no direction
+        [Theory]
+        [InlineData(0.5, false)]
+        [InlineData(1.5, false)]
+        [InlineData(0.5, true)]
+        public void OnePoint_PartlyLevelGroundAtToeHeight_CutAndFill(double ratio, bool facing)
+        {
+            const int N = 24;
+            var refused = new List<string>();
+            for (int k = 0; k < 24; ++k) {
+                var place = Turned(15 * k + 0.65, 5712000);
+                var ground = new DMesh3();
+                for (int x = 0; x <= N; ++x)
+                    for (int y = 0; y <= N; ++y)
+                        ground.AppendVertex(place(new Vector3d(x, y, 100 + (facing ? 0.25 * Math.Max(0, x - 12) * (1 + 0.2 * ((x * 7 + y * 3) % 3)) : x < 9 ? 0 : x < 15 ? -0.5 : 0.5))));
+                for (int x = 0; x < N; ++x)
+                    for (int y = 0; y < N; ++y) {
+                        int p = x * (N + 1) + y, q = p + N + 1;
+                        ground.AppendTriangle(p, q, q + 1);
+                        ground.AppendTriangle(p, q + 1, p + 1);
+                    }
+                var d = new TerrainSlopeDesign() { Terrain = ground, Tolerance = 0.01, BuildComposite = true, LocalFrame = true, Direction = TerrainSlopeDesign.Directions.Auto };
+                d.Toes.Add(SlopeToe.Constant(new List<Vector3d>() { place(new Vector3d(5, 6, 100)), place(new Vector3d(12, 6, 100)), place(new Vector3d(19, 6, 100)) },
+                    false, SlopeToe.Sides.Right, SlopeSpec.Ratio(ratio)));
+                if (facing)
+                    d.Toes.Add(SlopeToe.Constant(new List<Vector3d>() { place(new Vector3d(5, 19, 100)), place(new Vector3d(12, 19, 100)), place(new Vector3d(19, 19, 100)) },
+                        false, SlopeToe.Sides.Left, SlopeSpec.Ratio(ratio)));
+                if (d.Compute() == false) { refused.Add($"{15 * k}: {d.Status} {d.Message}"); continue; }
+                Assert.True(d.CutVolume > 0.1 && (facing || d.FillVolume > 0.1), $"{15 * k}: {d.CutVolume} {d.FillVolume}");
+            }
+            Assert.True(refused.Count == 0, string.Join("\n", refused));
+        }
+
+        // a second run that builds leaves nothing of the refusal before it, and one that is refused leaves the first run's problem triangles and numbers
+        [Fact]
+        public void SecondRun_TheDiagnosticsAreOfTheRunThatCounts()
+        {
+            var d = FacingPads(Turned(12.65, 300), true, true, 2);
+            int builds = 0, last = int.MaxValue;
+            d.AfterSimplify = map => { if (++builds == last) throw new InvalidOperationException("thrown by the test"); };
+            Built(d, "the second run builds");
+            Assert.Empty(d.ProblemTriangles);
+            Assert.Empty(d.AttemptProblemAltitudes);
+
+            last = builds; builds = 0;       // (the build that passed is of the second run)
+            Assert.False(d.Compute());
+            Assert.Equal(last, builds);
+            Assert.Equal(TerrainSlopeDesign.Statuses.SlopeViolation, d.Status);
+            Assert.NotEmpty(d.ProblemTriangles);
+            Assert.NotEmpty(d.AttemptProblemAltitudes);
         }
 
         [Fact]
