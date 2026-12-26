@@ -223,6 +223,7 @@ namespace g3
             bool bCanCollapse = can_collapse_constraints(edgeID, a, b, c, d, t0, t1, out collapse_to);
 			if (bCanCollapse == false)
 				return ProcessResult.Ignored_Constrained;
+            int checkedGone = collapse_to == a ? b : a;
 
             // if we have a boundary, we want to collapse to boundary
             if (PreserveBoundaryShape && HaveBoundary) {
@@ -287,13 +288,16 @@ namespace g3
                 // (a twin edge was validated for the collapse onto b only)
                 if (twinEdge >= 0)
                     return ProcessResult.Ignored_CannotCollapse;
-                // the constraint check above assumed that a goes: the edges of the vertex that goes now must be unconstrained
-                if (constraints != null && forceKeep == a) {
-                    if (c != DMesh3.InvalidID && constraints.GetEdgeConstraint(mesh.FindEdgeFromTri(b, c, t0)).IsUnconstrained == false)
-                        return ProcessResult.Ignored_Constrained;
-                    if (d != DMesh3.InvalidID && constraints.GetEdgeConstraint(mesh.FindEdgeFromTri(b, d, t1)).IsUnconstrained == false)
-                        return ProcessResult.Ignored_Constrained;
-                }
+            }
+
+            // the constraint check assumed which vertex goes (a, unless it chose to keep a). The boundary, a bowtie or forceKeep
+            // may have chosen the other one since: its two other edges must be unconstrained too
+            int gone = collapse_to == a ? b : a;
+            if (constraints != null && gone != checkedGone) {
+                if (c != DMesh3.InvalidID && constraints.GetEdgeConstraint(mesh.FindEdgeFromTri(gone, c, t0)).IsUnconstrained == false)
+                    return ProcessResult.Ignored_Constrained;
+                if (d != DMesh3.InvalidID && constraints.GetEdgeConstraint(mesh.FindEdgeFromTri(gone, d, t1)).IsUnconstrained == false)
+                    return ProcessResult.Ignored_Constrained;
             }
 
             int iKeep = b, iCollapse = a;
@@ -609,7 +613,31 @@ skip_to_end:
                 mesh.SetVertex(vID, projected);
             };
 
+            if (!PreventSelfIntersections) {
+                gParallel.ForEachSmall<int>(project_vertices(), project);
+                return;
+            }
+            // the projection moves vertices without the check of a collapse: move all, then take back the moved vertices of every
+            // pair of triangles that intersects now and did not before, until there is none
+            var before = new DMesh3(mesh);
             gParallel.ForEachSmall<int>(project_vertices(), project);
+            while (true) {
+                bool reverted = false;
+                foreach (Index2i pair in gs.MeshRepairMetrics.NewSelfIntersectionPairs(before, mesh)) {
+                    for (int side = 0; side < 2; ++side) {
+                        Index3i tri = mesh.GetTriangle(side == 0 ? pair.a : pair.b);
+                        for (int k = 0; k < 3; ++k) {
+                            Vector3d old = before.GetVertex(tri[k]), now = mesh.GetVertex(tri[k]);
+                            if (old.x != now.x || old.y != now.y || old.z != now.z) {
+                                mesh.SetVertex(tri[k], old);
+                                reverted = true;
+                            }
+                        }
+                    }
+                }
+                if (!reverted)
+                    break;
+            }
         }
 	}
 }
