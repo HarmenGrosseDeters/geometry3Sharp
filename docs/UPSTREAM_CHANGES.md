@@ -100,6 +100,8 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
+| `DMesh3.FindEdge(v, v)`, `NTMesh3.FindEdge(v, v)` | Returned some edge of `v`, so `EdgeSpan.FromVertices` and `EdgeLoop` accepted a repeated vertex | `InvalidID` |
+| `EdgeSpan.CheckValidity` of one vertex | Valid also after the vertex was removed | Invalid then |
 | `MeshVertexSelection.FloodFill` | Stopped at vertices that were selected before | Goes through them; only the filter stops it |
 | `MeshFaceSelection.FindNeighbourTris` | Listed a triangle up to 3 times | Lists each once |
 | `MeshFaceSelection` bowtie search (`RemoveBowties`, `LocalOptimize`) | Missed vertices where closed fans of selected triangles meet | Finds them |
@@ -388,6 +390,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
+| `Segment2d.Intersects` with `intervalThresh`, segments on one line | Ignored the threshold: a gap of 0.0005 was no hit with a threshold of 0.001, but was at an angle | Each segment is extended by the threshold, as at an angle and as in `IntrSegment2Segment2` |
 | `Matrix3d.Inverse`, `Matrix3f.Inverse` of a singular matrix | A determinant that is only rounding error gave entries of about `1e17` | Throws where the determinant is only rounding error: of its terms, or of entries that are sums as in `I - n n^T`; a matrix with a large shift or a large column stays invertible |
 | `Matrix3d.Multiply(ref v, ref vOut)`, also `Matrix3f`, with one vector for both | Read values it had already overwritten: a quarter turn of (1, 2, 3) gave (-2, -2, 3) | The product, (-2, 1, 3) |
 | `Frame3f.EpsilonEqual` | Two frames with the same axes were different if one quaternion is the negative of the other, eg after a full turn | Equal |
