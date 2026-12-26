@@ -38,7 +38,8 @@ namespace gs
 
         // after initial coarse hole fill, (optionally) offset fill patch in this direction/distance. The steps after it undo most of the offset: on a flat
         // face, distances of 0.05 and 0.5 times the hole's side end at about the same height, near 0 (#4191). To keep the offset, set
-        // EnableLaplacianSmooth = false and SmoothAlpha = 0
+        // EnableLaplacianSmooth = false and SmoothAlpha = 0, and a TargetEdgeLength of at most about a quarter of the hole's width: with longer edges
+        // a part of the offset is still lost, or all of it, and Apply() returns true
         // (no effect on a hole of three vertices, which gets its one triangle: remeshing and moving so small a fill takes volume from the solid around it)
         public Vector3d OffsetDirection = Vector3d.Zero;
         public double OffsetDistance = 0.0;
