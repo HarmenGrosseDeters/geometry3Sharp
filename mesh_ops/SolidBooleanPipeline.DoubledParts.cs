@@ -182,8 +182,11 @@ namespace gs
                 if (read != null)
                     Inputs = read;
                 done = refuse ? refuseDoubled(found, total) : computeRouteAsRead(total);
-                if (done)
+                if (done) {
                     reportOtherDifferences(Inputs);
+                    if (lookForFilledHollows)
+                        findFilledHollows();
+                }
             } finally {
                 Inputs = given;
             }
