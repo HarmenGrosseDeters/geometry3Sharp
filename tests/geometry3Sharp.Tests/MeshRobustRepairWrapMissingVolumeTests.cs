@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// RefuseWrapMissingVolume (#3494): an alpha wrap that passed openings wider than alpha covers both sides of the surface, and the solid is gone. A closed body beside it hides
+    /// RefuseWrapMissingVolume and the mark Losses.EnclosedSpace (#3494): an alpha wrap that passed openings wider than alpha covers both sides of the surface, and the solid is gone. A closed body beside it hides
     /// that from the thin-shell check. Small scenes with a coarse alpha; the solidify is made to fail, so that the wrap runs.
     /// </summary>
     public class MeshRobustRepairWrapMissingVolumeTests
@@ -64,13 +64,15 @@ namespace geometry3Sharp.Tests
         static double Winding(DMesh3 m, Vector3d p) { return new DMeshAABBTree3(m, true).WindingNumber(p); }
 
         [Fact]
-        public void ASkinBesideASolid_IsRefused_AndSuccessWithoutTheOption()
+        public void ASkinBesideASolid_IsRefused_AndMarkedWithoutTheOption()
         {
             DMesh3 m = Scene(2);
             MeshRobustRepair off = Repair(m, false, Alpha);
             Assert.True(off.Apply());
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, off.ResultPath);
-            Assert.True(double.IsNaN(off.WrapMissingVolumeShare));
+            Assert.Equal("", off.ResultReason);
+            Assert.Equal(MeshRobustRepair.Losses.EnclosedSpace, off.ResultLosses & MeshRobustRepair.Losses.EnclosedSpace);
+            Assert.InRange(off.WrapMissingVolumeShare, 0.75, 0.9);
             Assert.InRange(Winding(off.Mesh, new Vector3d(0.2, 0.1, -0.1)), -0.01, 0.01);       // (the solid of the open box is gone)
 
             MeshRobustRepair on = Repair(m, true, Alpha);
@@ -98,7 +100,69 @@ namespace geometry3Sharp.Tests
             Assert.True(on.Apply());
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
             Assert.Equal(0, on.WrapMissingVolumeShare);
+            Assert.Equal(0, off.WrapMissingVolumeShare);
+            Assert.Equal(MeshRobustRepair.Losses.None, (on.ResultLosses | off.ResultLosses) & MeshRobustRepair.Losses.EnclosedSpace);
             Assert.Equal(Coordinates(off.Mesh), Coordinates(on.Mesh));
+        }
+
+        /// <summary> the mark changes neither the mesh nor the success; it goes with MarkLostSurface; an instance used again starts without it; and it is the same in every frame </summary>
+        [Fact]
+        public void TheMarkForEnclosedSpace_OnlyDescribesTheResult()
+        {
+            DMesh3 m = Scene(2);
+            MeshRobustRepair marked = Repair(m, false, Alpha), unmarked = Repair(m, false, Alpha);
+            unmarked.MarkLostSurface = false;
+            Assert.True(unmarked.Apply());
+            Assert.Equal(MeshRobustRepair.Losses.None, unmarked.ResultLosses);
+            Assert.True(double.IsNaN(unmarked.WrapMissingVolumeShare));
+            double share = double.NaN;
+            for (int run = 0; run < 2; ++run) {
+                marked.Mesh = new DMesh3(m);
+                Assert.True(marked.Apply());
+                Assert.True(marked.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+                Assert.Equal(Coordinates(unmarked.Mesh), Coordinates(marked.Mesh));
+                if (run == 1)
+                    Assert.Equal(share, marked.WrapMissingVolumeShare);
+                share = marked.WrapMissingVolumeShare;
+            }
+            marked.Mesh = Box(Vector3d.Zero, 0.5, 2);
+            Assert.True(marked.Apply());
+            Assert.Equal(MeshRobustRepair.Losses.None, marked.ResultLosses);
+            Assert.True(double.IsNaN(marked.WrapMissingVolumeShare));
+        }
+
+        [Theory]        // (split for the time: a wrap per frame)
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void TheMarkForEnclosedSpace_DoesNotDependOnTheFrame(int part)
+        {
+            DMesh3 m = Scene(2);
+            MeshRobustRepair first = Repair(m, false, Alpha);
+            Assert.True(first.Apply());
+            foreach (Similarity s in Similarity.All().Where((_, i) => i % 4 == part)) {
+                MeshRobustRepair r = Repair(Invariance.Transformed(m, s), false, Alpha);
+                Assert.True(r.Apply());
+                Assert.True(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+                if (s.IsExact)
+                    Assert.Equal(first.WrapMissingVolumeShare, r.WrapMissingVolumeShare);
+                else
+                    Assert.InRange(r.WrapMissingVolumeShare, 0.7, 0.9);
+            }
+        }
+
+        /// <summary> cancelled during the marks, the result is complete: a success without the mark </summary>
+        [Fact]
+        public void CancelledAtTheLastCall_IsASuccessWithoutTheMark()
+        {
+            MeshRobustRepair r = Repair(Scene(2), false, Alpha);
+            bool measured = false;
+            r.CancelF = () => measured |= r.PhaseMilliseconds.ContainsKey("thickened_surface");
+            Assert.True(r.Apply());
+            Assert.True(measured);
+            Assert.True(double.IsNaN(r.WrapMissingVolumeShare));
+            Assert.False(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
         }
 
         /// <summary> the gaps between the plates are wider than alpha, but not wider than twice alpha: the second wrap keeps the solid </summary>

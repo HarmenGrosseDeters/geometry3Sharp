@@ -225,6 +225,27 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void LossWarning_NamesEnclosedSpaceThatIsEmpty()
+        {
+            // a box of side 1 with an opening in its top, and a closed box beside it: a wrap with a small alpha goes in and leaves a skin of the first
+            DMesh3 a = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, 0.5 * Vector3d.One), EdgeVertices = 11, NoSharedVertices = false }.Generate().MakeDMesh();
+            foreach (int t in a.TriangleIndices().ToArray()) {
+                Vector3d c = a.GetTriCentroid(t);
+                if (c.z > 0.49 && Math.Abs(c.x) < 0.1 && Math.Abs(c.y) < 0.1)
+                    a.RemoveTriangle(t);
+            }
+            new MeshEditor(a).AppendMesh(new GridBox3Generator() { Box = new Box3d(new Vector3d(1, 0, 0), 0.3 * Vector3d.One), EdgeVertices = 5, NoSharedVertices = false }.Generate().MakeDMesh());
+            var repair = new MeshRobustRepair(a) { RepairF = x => new DMesh3(x), ExactResolve = false, SolidifyResolution = 1, NoClusterRepair = true, WrapRelativeAlpha = 40, WrapRelativeOffset = 400 };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            var o = new JsonObject();
+            Commands.AddLosses(o, repair);
+            Assert.Contains("enclosed_space", o["result_losses"].AsArray().Select(S));
+            Assert.InRange(repair.WrapMissingVolumeShare, 0.7, 0.9);
+            string percent = (100 * repair.WrapMissingVolumeShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Contains("space that the input's surface encloses is empty in the result: " + percent + " % ", Commands.LossWarning(repair));
+        }
+
+        [Fact]
         public void LossWarning_CountsLostBodies()
         {
             // a hollow cube, and in its hollow a plate far thinner than a cell that crosses itself (a vertex of its top pushed through its bottom): it cannot be put back
