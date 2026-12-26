@@ -28,13 +28,13 @@ namespace gs
         public string ShapeNote { get; private set; }
 
         /// <summary>
-        /// the largest distance between the surfaces themselves, not only at their vertices as SurfaceDistance: an upper bound, at most 0.01 % of the input's diagonal too large. For a closed input both ways, between
+        /// the largest distance between the surfaces themselves, not only at their vertices as SurfaceDistance: an upper bound, at most 0.05 % of the input's diagonal too large. For a closed input both ways, between
         /// the boundary of the tets and the surface of its solid; for an open one from the input to the tets only, as the tets also close its openings. Faces inside the input do not count, nor do those in
         /// slits narrower than 0.01 % of the diagonal (judged at up to 15 points of a triangle, which is cut up to a 16th of its size where only a part of it counts); a single sheet inside an open input can count.
         /// NaN until MeasureWholeDistance ran (MeshTetrahedralization.MeasureDistance)
         /// </summary>
         public double WholeSurfaceDistance { get; private set; } = double.NaN;
-        const double WholeDistanceGap = 1e-4; internal const int WholeDistanceSubdivisions = 2000000, ExposedCuts = 4; const double PointsApart = 3e-3;
+        const double WholeDistanceGap = 1e-4; internal const int WholeDistanceSubdivisions = 2000000, ExposedCuts = 4; const double PointsApart = 3e-3, NearDistance = 5e-4;
 
         /// <summary> sets WholeSurfaceDistance </summary>
         /// <param name="result"> the tets </param>
@@ -66,8 +66,9 @@ namespace gs
             MeshHausdorffDistance way;
             if (closed) { if ((way = measure(boundary, surface, own)) == null) return false; known = way.UpperBound; }
             if ((way = measure(surface, boundary, tets)) == null) return false;
-            // the pieces are asked one by one only where the farthest point does not count
-            if (way.UpperBound > known) {
+            // the pieces are asked one by one only where the farthest point does not count, and makes a difference to the distance at the vertices
+            if (way.UpperBound <= SurfaceDistance + NearDistance * size) known = Math.Max(known, way.UpperBound);
+            else if (way.UpperBound > known) {
                 bool parity = surface.IsClosed(); double gap = ThinPart * size;
                 if (counts(way.WorstPoint, surface, parity, own, gap)) known = way.UpperBound;
                 else {
@@ -89,42 +90,60 @@ namespace gs
             return fits(p + m + n, closed, own, 0.5 * gap) || fits(p + m - n, closed, own, 0.5 * gap);
         }
         struct Piece { public Vector3d a, b, c, n; public double distance, most; public int order; }
+        const int PiecesAtOnce = 256;
         // the pieces of the surface with a point farther than known from the tets, without those inside the solid or in slits narrower than gap: a piece (a triangle, cut into four up to ExposedCuts times where only a
         // part of it is exposed) is left out if no ball of the diameter gap fits outside the solid at any of its points asked (apart from each other), on either side. least: raised to the distance of the farthest one that counts. null: cancelled
-        static DMesh3 exposed_farther_than(ref double least, DMesh3 surface, bool closed, DMeshAABBTree3 own, DMeshAABBTree3 tets, double gap, double apart, Func<bool> cancel)
+        internal static DMesh3 exposed_farther_than(ref double least, DMesh3 surface, bool closed, DMeshAABBTree3 own, DMeshAABBTree3 tets, double gap, double apart, Func<bool> cancel)
         {
-            double radius = 0.5 * gap, known = least; var result = new DMesh3(); var pieces = new List<Piece>(); var next = new List<Piece>();
+            double radius = 0.5 * gap, known = least; var result = new DMesh3(); var pieces = new List<Piece>(surface.TriangleCount);
             double distance(Vector3d p) { return tets.FindNearestTriangle(p, out double d2) != DMesh3.InvalidID ? Math.Sqrt(d2) : double.PositiveInfinity; }
-            void add(List<Piece> to, Vector3d a, Vector3d b, Vector3d c, Vector3d n)
+            // the pieces that may be farther than known, the farthest first: once a point that counts is found, only pieces that can be farther are asked
+            List<Piece> measured(List<Piece> all)
             {
-                Vector3d m = (a + b + c) / 3; double d = distance(m), most = d + Math.Max(m.Distance(a), Math.Max(m.Distance(b), m.Distance(c)));
-                if (most > known) to.Add(new Piece() { a = a, b = b, c = c, n = n, distance = d, most = most, order = to.Count });
+                Piece[] x = all.ToArray(); double limit = known;
+                gParallel.ForEach(Interval1i.Range(x.Length), k => {
+                    Vector3d m = (x[k].a + x[k].b + x[k].c) / 3; x[k].order = k; x[k].distance = distance(m);
+                    x[k].most = x[k].distance + Math.Max(m.Distance(x[k].a), Math.Max(m.Distance(x[k].b), m.Distance(x[k].c)));
+                });
+                var some = new List<Piece>(); foreach (Piece y in x) if (y.most > limit) some.Add(y);
+                some.Sort((y, z) => y.distance != z.distance ? z.distance.CompareTo(y.distance) : y.order.CompareTo(z.order)); return some;
+            }
+            // how many of the points asked count: 0 none (or the piece is not farther than limit), 1 some, 2 all; the first of them found is farther away
+            int ask(Piece x, double limit, bool cut, out double farther)
+            {
+                farther = 0; if (x.most <= limit) return 0;
+                // (a closer bound from the middles of its four quarters, each half as large, is cheaper than asking whether it counts)
+                Vector3d m = (x.a + x.b + x.c) / 3; if (Math.Max(x.distance, Math.Max(distance(0.5 * (m + x.a)), Math.Max(distance(0.5 * (m + x.b)), distance(0.5 * (m + x.c))))) + 0.5 * (x.most - x.distance) <= limit) return 0;
+                int N = (int)Math.Ceiling(Math.Min(4, Math.Max(1, (x.most - x.distance) / apart))), shown = 0, points = 0, all = (N + 1) * (N + 2) / 2 + 1;
+                for (int i = 0; i < all && (shown == 0 || shown == points && cut); ++i) {
+                    Vector3d p = m; if (i > 0) { int u = 0, v = i - 1; while (v > N - u) { v -= N - u + 1; ++u; } p = 0.1 * m + 0.9 * (u * x.a + v * x.b + (N - u - v) * x.c) / N; }
+                    ++points; if (x.n != Vector3d.Zero && !fits(p + x.n, closed, own, radius) && !fits(p - x.n, closed, own, radius)) continue;
+                    if (shown++ == 0) farther = i == 0 ? x.distance : distance(p);
+                }
+                return shown == 0 ? 0 : shown == points && points == all || !cut ? 2 : 1;
             }
             Vector3d v0 = Vector3d.Zero, v1 = v0, v2 = v0;
             foreach (int t in surface.TriangleIndices()) {
                 surface.GetTriVertices(t, ref v0, ref v1, ref v2); Vector3d n = (v1 - v0).Cross(v2 - v0); double l = n.Length;
-                add(pieces, v0, v1, v2, l > 0 ? n * (radius / l) : Vector3d.Zero);
+                pieces.Add(new Piece() { a = v0, b = v1, c = v2, n = l > 0 ? n * (radius / l) : Vector3d.Zero });
             }
             for (int cuts = ExposedCuts; pieces.Count > 0; --cuts) {
-                // the farthest first: once a point that counts is found, only pieces that can be farther are asked
-                pieces.Sort((x, y) => x.distance != y.distance ? y.distance.CompareTo(x.distance) : x.order.CompareTo(y.order));
-                foreach (Piece x in pieces) {
-                    if (x.most <= known) continue;
+                pieces = measured(pieces); var next = new List<Piece>(); var counts = new int[PiecesAtOnce]; var farther = new double[PiecesAtOnce];
+                // (a fixed number at once, with the limit known before them: the result does not depend on the number of threads)
+                for (int from = 0; from < pieces.Count; from += PiecesAtOnce) {
                     if (cancel != null && cancel()) return null;
-                    // (a closer bound from the middles of its four quarters, each half as large, is cheaper than asking whether it counts)
-                    Vector3d m = (x.a + x.b + x.c) / 3; if (Math.Max(x.distance, Math.Max(distance(0.5 * (m + x.a)), Math.Max(distance(0.5 * (m + x.b)), distance(0.5 * (m + x.c))))) + 0.5 * (x.most - x.distance) <= known) continue;
-                    int N = (int)Math.Ceiling(Math.Min(4, Math.Max(1, (x.most - x.distance) / apart))), shown = 0, points = 0, all = (N + 1) * (N + 2) / 2 + 1;
-                    for (int i = 0; i < all && (shown == 0 || shown == points && cuts > 0); ++i) {
-                        Vector3d p = m; if (i > 0) { int u = 0, v = i - 1; while (v > N - u) { v -= N - u + 1; ++u; } p = 0.1 * m + 0.9 * (u * x.a + v * x.b + (N - u - v) * x.c) / N; }
-                        ++points; if (x.n != Vector3d.Zero && !fits(p + x.n, closed, own, radius) && !fits(p - x.n, closed, own, radius)) continue;
-                        if (shown++ == 0) known = Math.Max(known, i == 0 ? x.distance : distance(p));
+                    double limit = known; int count = Math.Min(PiecesAtOnce, pieces.Count - from), first = from; bool cut = cuts > 0; List<Piece> now = pieces;
+                    gParallel.ForEach(Interval1i.Range(count), k => counts[k] = ask(now[first + k], limit, cut, out farther[k]));
+                    for (int k = 0; k < count; ++k) {
+                        Piece x = now[first + k]; known = Math.Max(known, farther[k]);
+                        if (counts[k] == 2) result.AppendTriangle(result.AppendVertex(x.a), result.AppendVertex(x.b), result.AppendVertex(x.c));
+                        if (counts[k] != 1) continue;
+                        Vector3d ab = 0.5 * (x.a + x.b), bc = 0.5 * (x.b + x.c), ca = 0.5 * (x.c + x.a);
+                        next.Add(new Piece() { a = ab, b = bc, c = ca, n = x.n }); next.Add(new Piece() { a = x.a, b = ab, c = ca, n = x.n });
+                        next.Add(new Piece() { a = ab, b = x.b, c = bc, n = x.n }); next.Add(new Piece() { a = ca, b = bc, c = x.c, n = x.n });
                     }
-                    if (shown == 0) continue;
-                    if (shown == points && points == all || cuts == 0) { result.AppendTriangle(result.AppendVertex(x.a), result.AppendVertex(x.b), result.AppendVertex(x.c)); continue; }
-                    Vector3d ab = 0.5 * (x.a + x.b), bc = 0.5 * (x.b + x.c), ca = 0.5 * (x.c + x.a);
-                    add(next, ab, bc, ca, x.n); add(next, x.a, ab, ca, x.n); add(next, ab, x.b, bc, x.n); add(next, ca, bc, x.c, x.n);
                 }
-                (pieces, next) = (next, pieces); next.Clear();
+                pieces = next;
             }
             least = known; return result;
         }
@@ -210,14 +229,11 @@ namespace gs
         {
             solid = null; why = null; DMesh3 closed = welded(input);
             if (!closed.IsClosed()) { why = "the input is open"; return true; }
-            var both = new DMesh3();
-            for (int side = 0; side < 2; ++side) {
-                var turned = new DMesh3(closed, true); if (side == 1) turned.ReverseOrientation();
-                if (!ResolveCancellable(turned, cancel, out DMesh3 part)) return false;
-                if (part == null) { why = "the crossing faces of the input could not be resolved"; return true; }
-                if (part.TriangleCount > 0) MeshEditor.Append(both, part);
-            }
-            if (both.TriangleCount == 0) why = "the input encloses nothing";
+            var op = new ExactMeshBoolean(closed, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true, WindingPredicate = w => w[0] != 0 };
+            if (!ComputeCancellable(op, cancel, out bool done)) return false;
+            DMesh3 both = done ? op.Result : null;
+            if (both == null) why = "the crossing faces of the input could not be resolved";
+            else if (both.TriangleCount == 0) why = "the input encloses nothing";
             else if (!both.IsClosed()) why = "the solid of the input is not closed";
             else solid = both;
             return true;
