@@ -15,8 +15,9 @@ namespace g3
         // Complex triangle id; no sheet has the same material on both sides, so neither adds a triangle twice)
         /// <summary>
         /// #2205: pairs the half-edges of one material's triangles as ExtractMaterial does (opposite runs at a valence-2 edge, the exact
-        /// radial order at a non-manifold edge), joins paired triangles in <paramref name="triParent"/> (when given), and returns the
-        /// union-find over the triangle corners (3 t + slot) joined across each paired edge: the classes at a vertex are its fans.
+        /// radial order at a non-manifold edge), but in one pass: where the sheets around an edge do not alternate (they went past each other in
+        /// the rounding) some stay without a partner, which ExtractMaterial joins to give a closed mesh. Joins paired triangles in
+        /// <paramref name="triParent"/> (when given), and returns the union-find over the triangle corners (3 t + slot) joined across each paired edge: the classes at a vertex are its fans.
         /// </summary>
         static int[] pair_material_edges(Vector3d[] pos, List<Index3i> matTris, int[] triParent)
         {
@@ -284,7 +285,7 @@ namespace g3
         /// - unclean: the other cavities when the floating-point nesting test of NotCleanReason
         ///   (MeshPostRepairCleanup.FindInvertedComponents: interior samples and winding numbers) cannot see them nested, as one thinner
         ///   than the ulp of its coordinates ("inside-out components"). The test runs once per material, on all its shells, separated where
-        ///   they touch each other or themselves (build_manifold, as ExtractMaterial; it nests a touching cavity, also a sub-ulp one), so no
+        ///   they touch each other or themselves (build_manifold, as ExtractMaterial but in one pass; it nests a touching cavity, also a sub-ulp one), so no
         ///   tolerance of its own enters. It answers for the material, not per shell: when it
         ///   fires, every non-touching cavity is returned, and also when the separated copy is not closed (refused rather than called clean).
         /// Both lists are in ascending shell order.
@@ -326,7 +327,8 @@ namespace g3
             for (int k = 0; k < shells.Count; ++k)
                 foreach (Index3i t in shells[k])
                     tris.Add(new Index3i(shell_corner(corners, map, pos, t.a), shell_corner(corners, map, pos, t.b), shell_corner(corners, map, pos, t.c)));
-            DMesh3 mesh = build_manifold(corners, tris);
+            // (one pass: sheets that do not alternate around an edge went past each other in the rounding. The copy then stays open and is reported)
+            DMesh3 mesh = build_manifold(corners, tris, onePass: true);
             bool fires = !mesh.IsClosed() || (gs.MeshRobustRepair.FindDefects(mesh, false) & gs.MeshRobustRepair.Defects.InsideOutComponents) != 0;
             if (!fires)
                 return;
