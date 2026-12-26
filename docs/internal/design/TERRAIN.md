@@ -1112,7 +1112,8 @@ cannot be built is tried once more with such a node kept on a terrain edge that 
   (`LocalFrame` puts the origin on the middle of a straight toe). After 64 such steps it goes on in ulps of the scale.
 - **One height per place.** Crossings that the nudge moves to one XY took their heights along different terrain edges,
   a few ulps apart: two vertices and a hairline crack (up to 4e-12 m) in a composite with `Success`. They take the height
-  of the first, and that of the terrain vertex where they are on it.
+  of the first, and that of the terrain vertex where they are on it. With Direction Auto and several toes a rare
+  crack at a catch point is left (5 of 3,100 designs of the review of #4110, at most 5e-9 m).
 
 ### 5.6 Special cases and input validation
 
