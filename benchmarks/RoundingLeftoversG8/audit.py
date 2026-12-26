@@ -98,8 +98,8 @@ def rims(T, V, I=None):
     One triangle with two corners at one exact point has the edge twice and counts once"""
     c = defaultdict(int); d = defaultdict(set); at = {}
     if I:
-        for t in T:
-            for k in range(3): e = tuple(sorted((I[t[k]], I[t[(k+1) % 3]]))); d[e].add(t); at[e] = tuple(sorted((V[t[k]], V[t[(k+1) % 3]])))
+        for i, t in enumerate(T):
+            for k in range(3): e = tuple(sorted((I[t[k]], I[t[(k+1) % 3]]))); d[e].add(i); at[e] = tuple(sorted((V[t[k]], V[t[(k+1) % 3]])))
     for t in T:
         for k in range(3): c[tuple(sorted((V[t[k]], V[t[(k+1) % 3]])))] += 1
     return np.array(sorted({e for e, n in c.items() if n != 2 and e[0] != e[1]} | {at[e] for e, n in d.items() if len(n) != 2})).reshape(-1, 2, 3)
@@ -185,7 +185,7 @@ def main(p):
         keep = [t for t in back if not any(t is x for x in lost)]
         w2, l2 = surface_dist(keep, A, lim); w3, l3 = surface_dist(gone, A, 2*lim)
         far = w1 > lim*1.000001 or w2 > lim*1.000001 or w3 > 2*lim*1.000001; msg = f'distance to the unrepaired result {w1/lim:.3g} and back {w2/lim:.3g} limits (parts not settled {l1}+{l2}), {len(lost)} triangles lost by the library before the cure, library result to cure {w3/lim:.3g}'
-    rw, rn = rim_dist(rims(T, V), rims(bT, bV, bI)); opened = rw > 2*lim; msg += f' | {rn} new rim or branch edges, at most {rw/lim:.3g} limits from an old one'
+    rw, rn = rim_dist(rims(T, V), rims(bT, bV, bI)); opened = rw > 2*lim; msg += f' | {len(bT)-len({tuple(sorted(t)) for t in bT})} doubled triangles before | {rn} new rim or branch edges, at most {rw/lim:.3g} limits from an old one'
     back, ow = turned(T, V, I, bT, bV); ow0 = one_way(bT, bI); P0, P1 = parts(bT, bI), parts(T, I); C0, C1 = rim(bT, bI), rim(T, I)
     shape = back == 0 and ow <= ow0 and P1 <= P0 and (C0[0] > 0 or C1[2] == C0[2]); msg += f' | turned {back}, edges used twice in one direction {ow0} -> {ow}, parts {P0} -> {P1}'
     print(p.split('/')[-1][:-4], f'T {len(bT)}->{len(T)} changed {len(changed)} pairs {pairs} | crossing {bad} small {small} false contacts {false} torn seams {torn} | rim/branch edges, Euler of the glued surface {rim(bT, bI)} -> {rim(T, I)} | {msg}', 'PASS' if bad+small+false+torn == 0 and not far and not opened and shape else 'FAIL', flush=True)
