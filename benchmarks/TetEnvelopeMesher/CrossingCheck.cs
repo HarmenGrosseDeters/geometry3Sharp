@@ -18,6 +18,11 @@ namespace TetEnvelopeMesher
                 TetMeshFidelity f = t.Fidelity; var shared = new TetInputStructures(); sw.Restart(); f.CompareSolid(t.Result, mesh, false, shared, null); double c = sw.Elapsed.TotalSeconds; sw.Restart(); f.MeasureWholeDistance(t.Result, mesh, false, shared, null); double w = sw.Elapsed.TotalSeconds;
                 Console.WriteLine($"{id} | {arm} | {s:F2} s | check {c:F2} s | {f.Topology} | {f.SolidTopology} | {f.ShapeNote} | input {f.InputShape} | tets {f.ResultShape} | reported distance {100 * f.SurfaceDistance / size:F2} % | whole {100 * f.WholeSurfaceDistance / size:F3} % in {w:F2} s | {Judge.Line(t.Result, mesh, out _)}");
                 { string h = Program.Hash(t.Result); sw.Restart(); MeshTetrahedralization on = make(true); on.Compute(); Console.WriteLine($"{id} | same tets with the check: {Program.Hash(on.Result) == h && on.Status == t.Status} | {sw.Elapsed.TotalSeconds:F2} s | {arm} | {on.Fidelity.SolidTopology == f.SolidTopology && on.Fidelity.WholeSurfaceDistance == f.WholeSurfaceDistance}"); }
+                if (f.SolidTopology == TetMeshFidelity.TopologyResult.Different) {
+                    // what refusing such a result would give: finer wraps are tried, then InputNotFollowed
+                    sw.Restart(); MeshTetrahedralization strict = make(true); strict.RequireSameSolid = true; bool passed = strict.Compute(); double r = sw.Elapsed.TotalSeconds;
+                    Console.WriteLine($"{id} | with RequireSameSolid | {arm} | {r:F2} s | {strict.Status} | {strict.Fidelity?.SolidTopology} | {(passed ? Judge.Line(strict.Result, mesh, out _) : strict.Error)}");
+                }
                 if (f.InputShape == null || arm != "default") continue;
                 // another algorithm for what is there at a given size: the counts of finer wraps (shells inside are not wrapped)
                 if (Environment.GetEnvironmentVariable("CROSSING_WRAPS") == null) continue;
