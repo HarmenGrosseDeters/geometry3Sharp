@@ -16,7 +16,7 @@ namespace g3
 
         /// <summary>
         /// the distances of the last Compute come from the second attempt (<see cref="SecondAttempt"/>). Each is the length of a path on the surface, rounded up, so never below the true distance, and at most <see cref="MaxErrorBound"/>
-        /// above it: here that is a proven bound. <see cref="TracePath(int)"/> is not available then (NotComputed)
+        /// above it: here that is a proven bound. <see cref="TracePath(int)"/> gives that path
         /// </summary>
         public bool Proven { get; private set; }
 
@@ -34,6 +34,7 @@ namespace g3
         internal Action<PolyhedralGeodesicCheck> BeforeCheck { get; set; }      // (for the tests: changes the candidate)
         internal long SecondWork { get; private set; }
 
+        PolyhedralGeodesicCheck proof;                                          // of a proven result: holds its paths
         internal bool FirstRunReplaced { get; private set; }                    // (for the tests: a finished run contradicted the proven bounds)
         internal double[] FirstValues => dist;                                  // (for the tests: per vertex, in the unit scale)
         bool checking;
@@ -41,7 +42,6 @@ namespace g3
         // A finished run on a mesh with a triangle height of at most NarrowHeight of the extent can be far too long with a small bound (#3424): it is compared with the proven
         // distances. Where every one of its values agrees with them within the bounds of both it stays as it is; also where nothing contradicts it but not every distance could be
         // proven. Where a bound contradicts it and there is no proven answer in its place, the mesh is refused
-        internal bool SecondOnlyChecks;                                         // (for callers that need the paths: a refused run stays refused, a finished one is still checked)
 
         PolyhedralGeodesicStatus CheckFirst()
         {
@@ -62,7 +62,26 @@ namespace g3
             return true;
         }
 
-        PolyhedralGeodesicStatus TrySecond(PolyhedralGeodesicStatus status)
+        // Around a thin tongue one more lap makes a path longer by less than the first run can tell in double precision, so it keeps the windows of every lap, thousands on one edge, and compares each
+        // new one with all of them (#3930). The second attempt divides the edges into intervals without overlap, in 106 bits, and drops the laps. So a run that has made many comparisons
+        // and many per window pauses for it; without a proof it goes on, and asks again after eight times as many. The work allowed takes about as long as ten times the comparisons so far
+        internal long PauseVisits { get; set; } = 2000000;
+        internal int PauseVisitsPerWindow { get; set; } = 50;
+        internal long PauseWorkPerVisit { get; set; } = 2;
+        internal int Pauses { get; private set; }                               // (for the tests)
+        long nextPause;
+
+        // whether the second attempt has ended the run
+        bool PauseForSecond(out PolyhedralGeodesicStatus status)
+        {
+            status = PolyhedralGeodesicStatus.NotComputed;
+            if (WindowVisits < PauseVisitsPerWindow * Windows) { nextPause = WindowVisits + WindowVisits / 4 + 1; return false; }
+            nextPause = 8 * WindowVisits + 1; ++Pauses;
+            status = TrySecond(status, PauseWorkPerVisit * WindowVisits);
+            return status != PolyhedralGeodesicStatus.NotComputed;
+        }
+
+        PolyhedralGeodesicStatus TrySecond(PolyhedralGeodesicStatus status, long most = long.MaxValue)
         {
             if (kind == null || flat == null) return status;                    // ended before the vertices were classified
             int n = Mesh.MaxVertexID;
@@ -75,6 +94,7 @@ namespace g3
             var frame = new PolyhedralGeodesicFrame(Mesh, vx, vy, vz, turns, sources, touching);
             long limit = Math.Min(SecondWorkMost, Math.Max(SecondWorkLeast, SecondWorkPerVertex * Mesh.VertexCount));
             if (MaxWindows > 0 && WorkFollowsMaxWindows) limit = Math.Min(limit, MaxWindows > limit / 32 ? limit : 32 * MaxWindows);
+            limit = Math.Min(limit, most);
             var mmp = new PolyhedralGeodesicMmp(frame);
             bool ran = mmp.Run(sources, limit, cancel);
             SecondWork = mmp.Work;
@@ -122,7 +142,7 @@ namespace g3
             ClearResults();
             foreach (int v in Mesh.VertexIndices())
                 if (frame.InPart[v] && check.Upper[v] <= maxDistU) { Distance[v] = result[v]; NearestSource[v] = check.Source[v]; }
-            MaxErrorBound = bound; Proven = true; vrec = null;                  // (no records of how the distances arose: TracePath says NotComputed)
+            MaxErrorBound = bound; Proven = true; proof = check; vrec = null;
             return true;
         }
 

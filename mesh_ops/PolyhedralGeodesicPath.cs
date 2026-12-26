@@ -17,7 +17,7 @@ namespace g3
         Unreached,
         /// <summary> the unfolding of the path did not end at a source (the walk left the mesh at a boundary, or ran out of its step budget), or ended at one with a path
         /// whose length is not the distance. <b>Points is not a path</b>: it holds the points the walk found, in target-to-source order; only Distance and Source are
-        /// meaningful. Rare on ordinary meshes; next to triangles narrower than about 1e-5 of the extent a few percent of the targets end here </summary>
+        /// meaningful. Rare on ordinary meshes; next to triangles narrower than about 1e-5 of the extent a few percent of the targets end here (hardly any where the run is Proven) </summary>
         TraceFailed
     }
 
@@ -77,6 +77,7 @@ namespace g3
             if (!(Distance[targetVertex] < double.PositiveInfinity)) { res.Status = PolyhedralGeodesicPathStatus.Unreached; return res; }
             res.Distance = Distance[targetVertex]; res.Source = NearestSource[targetVertex];
             var pts = new List<SurfacePathPoint> { VertexPoint(targetVertex) }; var fcs = new List<int>();
+            if (Proven) { var way = new List<PolyhedralGeodesicCheck.Step>(); return Finish(res, pts, fcs, proof.PathFrom(targetVertex, way) && AddSteps(way, pts, fcs)); }
             int steps = 0;
             bool ok = Walk(targetVertex, pts, fcs, ref steps);
             return Finish(res, pts, fcs, ok);
@@ -102,6 +103,7 @@ namespace g3
             Vector3d pa = Mesh.GetVertex(tri.a) - frameOrigin, pb = Mesh.GetVertex(tri.b) - frameOrigin, pc = Mesh.GetVertex(tri.c) - frameOrigin;
             double wsum = Math.Max(b0, 0) + Math.Max(b1, 0) + Math.Max(b2, 0);   // normalised: a sum within 1e-9 of 1 is accepted
             Vector3d p = (Math.Max(b0, 0) * pa + Math.Max(b1, 0) * pb + Math.Max(b2, 0) * pc) / wsum;
+            if (Proven) return ProvenPath(res, triangle, p);
             // candidates: the corners (straight segment inside the triangle) and the windows on the three edge sides that enter the triangle
             double best = double.PositiveInfinity; int bestCorner = -1, bestE = -1, bestSide = -1, bestOrigin = -1; double bestSx = 0, bestSy = 0, bestPx = 0, bestPy = 0;
             for (int k = 0; k < 3; ++k) {
@@ -151,7 +153,29 @@ namespace g3
             return Finish(res, pts, fcs, ok);
         }
 
-        bool CanTrace() => (Status == PolyhedralGeodesicStatus.Ok || Status == PolyhedralGeodesicStatus.PartiallyReached) && vrec != null && Distance != null;
+        bool CanTrace() => (Status == PolyhedralGeodesicStatus.Ok || Status == PolyhedralGeodesicStatus.PartiallyReached) && (Proven ? proof != null : vrec != null) && Distance != null;
+
+        // the path that bounds a distance of the second attempt from above: its points as the proof found them, next to needles too
+        bool AddSteps(List<PolyhedralGeodesicCheck.Step> way, List<SurfacePathPoint> pts, List<int> fcs)
+        {
+            foreach (PolyhedralGeodesicCheck.Step s in way) {
+                int along = pts[pts.Count - 1].Edge;
+                if (s.Triangle >= 0) fcs.Add(s.Triangle); else { Index2i et = Mesh.GetEdgeT(along); fcs.Add(et.a >= 0 ? et.a : et.b); }
+                pts.Add(s.Vertex >= 0 ? VertexPoint(s.Vertex) : EdgePoint(s.Edge, s.At / proof.L[s.Edge] * elen[s.Edge]));
+            }
+            return true;
+        }
+
+        // p: the point, from frameOrigin. Its distance is the length of the path, rounded up, as at a vertex
+        PolyhedralGeodesicPath ProvenPath(PolyhedralGeodesicPath res, int triangle, Vector3d p)
+        {
+            var way = new List<PolyhedralGeodesicCheck.Step>(); Vector3d q = Down(p); bool rounded = false;
+            bool ok = proof.PathFrom(triangle, q.x, q.y, q.z, way, out double length, out double least);
+            if (!(length <= maxDistU && length < double.PositiveInfinity)) { res.Status = PolyhedralGeodesicPathStatus.Unreached; return res; }
+            res.Distance = UpOutward(length, ref rounded); if (way.Count > 0) res.Source = way[way.Count - 1].Vertex;
+            var pts = new List<SurfacePathPoint> { new SurfacePathPoint { Position = p + frameOrigin, Vertex = -1, Edge = -1, T = 0, Face = triangle } }; var fcs = new List<int>();
+            return Finish(res, pts, fcs, ok && length - least <= ProvenTolerance * extent && AddSteps(way, pts, fcs));
+        }
 
         PolyhedralGeodesicPath Finish(PolyhedralGeodesicPath res, List<SurfacePathPoint> pts, List<int> fcs, bool ok)
         {

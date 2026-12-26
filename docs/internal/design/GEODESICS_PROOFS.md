@@ -1448,3 +1448,25 @@ at p of every fan, as from a source. Each value is the length of a path and each
 - *Upper bound:* a path from triangle to triangle by points on edges, and at a vertex to any triangle there.
 
 **Tested** against closed formulas (`PolyhedralGeodesicTouchingTests`: chains of folded sheets, a way out through one point and back through another, cones tip to tip, boxes at a corner), with the second attempt alone too.
+
+## A.20 A pause for the second attempt, and its paths (#3930)
+
+**Why runs were slow.** Around a tongue of length L and circumference c, a path with k more laps is longer by about (k c)^2 / 2L. For c = 1e-6 L and a stated error of 1e-8 L that is less than the error for more than a hundred laps, for c = 1e-7 L for more than a thousand, so its keep test cannot
+drop their windows. They pile up on the same edges, and each new window is compared with all others on its edge: more than 5,000 comparisons per window on a real model, where 10 to 33 are usual. The second attempt (A.13) divides each
+edge into intervals without overlap, in 106 bits, so a lap that is longer loses its interval at once.
+
+**The pause.** When a run has made 2,000,000 comparisons and more than 50 per window, it pauses, and the second attempt gets two units of work for each comparison so far. With a proof the run ends there, `Proven`. Without one it goes on where it
+was: the second attempt only reads the first run's vertex classes and writes nothing it uses, so the result has the same bits as without the pause. The next pause comes after eight times as many comparisons. The answer of a pause is accepted by the
+test of A.13 alone, so nothing new has to be proven. Runs that reach neither limit are unchanged.
+
+**The paths.** The upper bound of A.13 is the length of a path from the vertex to one that got its path earlier. `TracePath` walks it again: the vertices keep the order in which they got their paths, and the walk from v ends at the first vertex with an
+earlier place. The order falls strictly, so the chain ends at a source. The walk is the same function with the same input as in the check, so it finds the same points, and the sum of the lengths is the number the check rounded up.
+
+*A point p in a triangle.* The walk starts at p instead of a vertex. A straight segment to a corner plus that corner's path is a path too and is taken where it is shorter. `Distance` is the length rounded up, so never below the true distance. The
+candidate's value at p has no lower bound of its own; a path longer than it by more than 1e-6 of the extent is reported as `TraceFailed`.
+
+**Paths that came back.** The walk goes to the point y of the surrounding edges with the smallest f(y) + |p - y|. An interval on an edge of triangle t whose paths come out of t has values that are reached through t, that is past p. Close to that edge such a
+value plus |p - y| is as small as the right one, within the walk's tolerance of 1e-13, and the walk crossed the edge, came back and lost up to 4e-7 of the extent. Those intervals are left out now, except at a vertex, where the way its value came
+does not matter. Before, the stated bound contained the loss; now the bounds there are of the size of rounding.
+
+**Tested** (`PolyhedralGeodesicPauseTests`): tongues with known distances and paths to vertices and points in triangles; a pause at the first window of every run; pauses without a proof; frames of `Similarity.All()`.
