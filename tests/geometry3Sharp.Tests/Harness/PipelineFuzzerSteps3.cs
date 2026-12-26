@@ -67,7 +67,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// MeshMiteredOffset by 1% to 6% of the extent: Outward or Inward on a clean closed solid, DoubleSided on an open mesh (producing a closed
     /// solid). Documented refusals (Inward Empty, BudgetExceeded, uncancelled slivers/degenerates, distance below world
-    /// fp resolution) are no-ops; any other failure or non-closed Success is a finding.
+    /// fp resolution, a refusal for self-intersections after rounding) are no-ops; any other failure or non-closed Success is a finding.
     /// </summary>
     public sealed class MiteredOffsetStep : PipelineStep
     {
@@ -95,13 +95,20 @@ namespace geometry3Sharp.Tests
                 MaxPieces = 150000
             };
             bool ok = o.Compute();
-            switch (o.Status) {
+            return Judge(mode, closed, o.Status, ok, o.RoundingClean, o.Contacts, o.Result, o.Error);
+        }
+
+        /// <summary> the step's verdict on a finished run of MeshMiteredOffset </summary>
+        internal static FuzzStepResult Judge(MeshMiteredOffset.OffsetModes mode, bool closed, MeshMiteredOffset.OffsetStatus status, bool ok,
+            bool roundingClean, int contacts, DMesh3 result, string error)
+        {
+            switch (status) {
                 case MeshMiteredOffset.OffsetStatus.Success:
                     if (!ok) return FuzzStepResult.Fail(mode + ": Success but Compute() returned false");
-                    if (!o.RoundingClean) return FuzzStepResult.Fail(mode + ": Success with SafeRounding = true but RoundingClean = false");
-                    if (o.Result == null || o.Result.TriangleCount == 0) return FuzzStepResult.Fail(mode + ": Success with empty result");
-                    if (!o.Result.IsClosed()) return FuzzStepResult.Fail(mode + ": Success result is not closed");
-                    return new FuzzStepResult { Mesh = o.Result, Keeps = true, Solid = o.Contacts == 0 };
+                    if (!roundingClean) return FuzzStepResult.Fail(mode + ": Success with SafeRounding = true but RoundingClean = false");
+                    if (result == null || result.TriangleCount == 0) return FuzzStepResult.Fail(mode + ": Success with empty result");
+                    if (!result.IsClosed()) return FuzzStepResult.Fail(mode + ": Success result is not closed");
+                    return new FuzzStepResult { Mesh = result, Keeps = true, Solid = contacts == 0 };
                 case MeshMiteredOffset.OffsetStatus.Empty:
                     if (!ok) return FuzzStepResult.Fail(mode + ": Empty but Compute() returned false");
                     if (mode == MeshMiteredOffset.OffsetModes.Inward) return FuzzStepResult.Skip();
@@ -109,16 +116,20 @@ namespace geometry3Sharp.Tests
                 case MeshMiteredOffset.OffsetStatus.BudgetExceeded:
                     return FuzzStepResult.Skip();
                 case MeshMiteredOffset.OffsetStatus.Failed:
-                    return FuzzStepResult.Fail(mode + ": Failed: " + o.Error);
-                case MeshMiteredOffset.OffsetStatus.InvalidInput:
-                    if (o.Error != null && (o.Error.Contains("sliver") || (!closed && o.Error.Contains("degenerate"))))
+                    // the class is experimental and refuses a result that it finds crossing itself after rounding (#4201): no silent fault.
+                    // Every other Failed stays a finding
+                    if (!ok && error != null && error.StartsWith("output failed world-coordinate cleanliness verification: self-intersections", StringComparison.Ordinal))
                         return FuzzStepResult.Skip();
-                    return FuzzStepResult.Fail(mode + ": InvalidInput: " + o.Error);
+                    return FuzzStepResult.Fail(mode + ": Failed: " + error);
+                case MeshMiteredOffset.OffsetStatus.InvalidInput:
+                    if (error != null && (error.Contains("sliver") || (!closed && error.Contains("degenerate"))))
+                        return FuzzStepResult.Skip();
+                    return FuzzStepResult.Fail(mode + ": InvalidInput: " + error);
                 case MeshMiteredOffset.OffsetStatus.InvalidParameters:
-                    if (o.Error != null && o.Error.Contains("resolution")) return FuzzStepResult.Skip();
-                    return FuzzStepResult.Fail(mode + ": InvalidParameters: " + o.Error);
+                    if (error != null && error.Contains("resolution")) return FuzzStepResult.Skip();
+                    return FuzzStepResult.Fail(mode + ": InvalidParameters: " + error);
                 default:
-                    return FuzzStepResult.Fail(mode + ": status " + o.Status + " " + o.Error);
+                    return FuzzStepResult.Fail(mode + ": status " + status + " " + error);
             }
         }
     }

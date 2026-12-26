@@ -124,7 +124,11 @@ namespace geometry3Sharp.Tests
                 IOWriteResult w = StandardMeshWriter.WriteMesh(f, m, WriteOptions.Defaults);
                 if (w.code != IOCode.Ok) return FuzzStepResult.Fail("write " + ext + ": " + w.code + " " + w.message);
                 var builder = new DMesh3Builder();
-                IOReadResult r = StandardMeshReader.ReadFile(f, ReadOptions.Defaults, builder);
+                // STL: weld identical points only, which is what TriangleLoss describes. The default may take a tolerant weld for a mesh that
+                // is unclean before the step (far from the origin, long chain seed 1051528) and drop more, with a warning (#4106)
+                var ropt = new ReadOptions();
+                ropt.CustomFlags.Integers[STLReader.StrategyFlag] = (int)STLReader.Strategy.IdenticalVertexWeld;
+                IOReadResult r = StandardMeshReader.ReadFile(f, ext == "stl" ? ropt : ReadOptions.Defaults, builder);
                 if (r.code != IOCode.Ok) return FuzzStepResult.Fail("read " + ext + ": " + r.code + " " + r.message);
                 if (builder.Meshes.Count != 1) return FuzzStepResult.Fail(ext + ": " + builder.Meshes.Count + " meshes read");
                 back = builder.Meshes[0];
