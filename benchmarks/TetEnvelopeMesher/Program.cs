@@ -36,7 +36,7 @@ namespace TetEnvelopeMesher
             foreach (string name in names) {
                 Surf surf = Shapes.Get(name) ?? IndependentChecker.ReadStl(name);
                 DMesh3 mesh = Shapes.Get(name) != null ? ToDMesh(surf) : StandardMeshReader.ReadMesh(name);
-                var m = new EnvelopeMesher { Improve = args[0] != "insertion", Tolerance = tolerance, KeepThin = !args.Contains("-nothin") }; if (verbose) m.Log = Console.WriteLine; m.Diagnose = args.Contains("-d"); m.Bits = args.Contains("-bits");
+                var m = new EnvelopeMesher { Improve = args[0] != "insertion", Tolerance = tolerance, KeepThin = !args.Contains("-nothin") }; if (verbose) m.Log = Console.WriteLine; m.Diagnose = args.Contains("-d"); m.NearOnly = args.Contains("-near"); m.GrowAtOnce = args.Contains("-grow"); m.CountFlat = args.Contains("-flat"); m.Bits = args.Contains("-bits");
                 var sw = Stopwatch.StartNew(); TetMesh3 r = m.Compute(mesh); double s = sw.Elapsed.TotalSeconds;
                 if (verbose) Console.WriteLine("  mesh check: " + (m.CheckMesh() ?? "ok"));
                 CheckReport rep = IndependentChecker.Check(surf, ToTets(r)); string hash = Hash(r);

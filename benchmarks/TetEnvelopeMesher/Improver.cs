@@ -16,7 +16,7 @@ namespace TetEnvelopeMesher
     {
         readonly TetComplex M; readonly DMeshAABBTree3 inputTree; readonly TriangleDeviationBounds bounds;
         internal bool GrowAtOnce = true;       // (to measure what it does)
-        public double Eps, Length, TargetEnergy = 7; public int MaxRounds = 80, MaxTets = int.MaxValue / 3;
+        public bool Diagnose; public double Eps, Length, TargetEnergy = 7; public int MaxRounds = 80, MaxTets = int.MaxValue / 3;
         public double OutsideWeight = 0.1, KeepBelow = 6;      // a collapse may raise the energy of its surroundings up to KeepBelow
         public Action<string> Log = _ => { }; public bool Bits;
         public long Splits, Collapses, Swaps, FaceSwaps, Moves, EnvelopeAsked, EnvelopeRefused; public int Rounds;
@@ -106,10 +106,13 @@ namespace TetEnvelopeMesher
             return n == star.Count;
         }
         bool within(int a, int b, int c) => within(M.P[a], M.P[b], M.P[c]);
+        TriangleDeviationBounds.QueryCache near_points;       // (the corners are the same in most questions; the answers are too)
         bool within(in Vector3d a, in Vector3d b, in Vector3d c)
         {
             EnvelopeAsked++;
-            if (bounds.IsWithin(inputTree, a, b, c, Eps)) return true;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); if (near_points == null || near_points.Results.Count > 4000000) near_points = new TriangleDeviationBounds.QueryCache(inputTree, Eps);
+            bool fits = bounds.IsWithin(inputTree, a, b, c, Eps, 10, near_points); ticks[4] += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+            if (fits) return true;
             EnvelopeRefused++; return false;
         }
 
@@ -309,7 +312,7 @@ namespace TetEnvelopeMesher
             if (step.Length > limit) step *= limit / step.Length;
             for (double s = 1; s > 0.1; s *= 0.5) {
                 Vector3d x = p + s * step;
-                if (border) { int near = inputTree.FindNearestTriangle(x); x = MeshQueries.TriangleDistance(inputTree.Mesh, near, x).TriangleClosest; }
+                if (border) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); int near = inputTree.FindNearestTriangle(x); ticks[5] += System.Diagnostics.Stopwatch.GetTimestamp() - t0; x = MeshQueries.TriangleDistance(inputTree.Mesh, near, x).TriangleClosest; }
                 if (x == p) return false;
                 double after = 0, sum = 0; bool ok = true;
                 foreach (int t in M.VT[v].Span) {
@@ -392,7 +395,7 @@ namespace TetEnvelopeMesher
         bool is_edge(int p, int q) { if (M.VT[p].N > M.VT[q].N) (p, q) = (q, p); foreach (int t in M.VT[p].Span) if (M.Has(t, q)) return true; return false; }
 
         // late rounds work only near the bad tets: the rest of a large mesh is good already, and every round over it costs as much as the first (147729: 40 of 50 rounds for less than 200 of 500,000 tets)
-        public double NearOnlyBelow = 0; const int NearRings = 3;       // (the share of bad tets; 0: never)
+        public double NearOnlyBelow = 0; const int NearRings = 3;       // (the share of bad tets; 0: never. With a target energy of 10 the flat tets still fall in those rounds, 509314: 1,413 to 236 on the whole mesh, to 1,011 near the bad ones; with 7 they count as bad themselves)
         bool nearOnly; bool[] close = new bool[0];
         bool near(int v) => !nearOnly || v >= close.Length || close[v];       // (vertices made since then are near)
         bool near(int p, int q) => near(p) || near(q);
@@ -488,6 +491,24 @@ namespace TetEnvelopeMesher
             return total;
         }
 
+        static double least_angle(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
+        {
+            Vector3d[] p = { a, b, c, d }, n = new Vector3d[4]; double least = 180;
+            for (int i = 0; i < 4; ++i) { Vector3d q = p[(i + 1) % 4]; n[i] = (p[(i + 2) % 4] - q).Cross(p[(i + 3) % 4] - q).Normalized; if (n[i].Dot(p[i] - q) < 0) n[i] = -n[i]; }
+            for (int i = 0; i < 4; ++i) for (int j = 0; j < i; ++j) least = Math.Min(least, 180 - Vector3d.AngleD(n[i], n[j]));
+            return least;
+        }
+        // the inside tets with a dihedral angle below 15 degrees, for the log
+        int flat()
+        {
+            int n = 0;
+            for (int t = 0; t < M.NT; ++t) if (M.Alive(t) && M.Label[t] == 1 && least_angle(M.P[M.V[4 * t]], M.P[M.V[4 * t + 1]], M.P[M.V[4 * t + 2]], M.P[M.V[4 * t + 3]]) < 15) n++;
+            return n;
+        }
+        // where the time of the rounds goes, for the log: split, collapse, swap, smooth, and in all of them the envelope and the search for the nearest input triangle
+        readonly long[] ticks = new long[6];
+        void timed(int what, Action pass) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); pass(); ticks[what] += System.Diagnostics.Stopwatch.GetTimestamp() - t0; }
+        public string Times() { string s(int i) => (ticks[i] / (double)System.Diagnostics.Stopwatch.Frequency).ToString("F1"); return $"split {s(0)}, collapse {s(1)}, swap {s(2)}, smooth {s(3)} s; of these envelope {s(4)}, nearest {s(5)} s"; }
         void trace(string pass) { if (Bits) Log($"      {pass}: bits {M.Bits()}, asked {EnvelopeAsked}, refused {EnvelopeRefused}, at rims {(Guard == null ? 0 : Guard.Refused)}"); }
         public void Run()
         {
@@ -495,9 +516,9 @@ namespace TetEnvelopeMesher
             double last = worst(out int bad, out int inside); Log($"    start: {M.Count} tets, {inside} inside, worst energy {last:G4}, {bad} above {TargetEnergy}");
             int lastBad = bad, still = 0, atStart = M.Count; double leastWorst = last; int leastBad = bad;
             for (Rounds = 1; Rounds <= MaxRounds; ++Rounds) {
-                split_pass(); trace("split"); collapse_pass(); trace("collapse"); swap_pass(); trace("swap"); round++; smooth_pass(); round++;
+                timed(0, split_pass); trace("split"); timed(1, collapse_pass); trace("collapse"); timed(2, swap_pass); trace("swap"); round++; timed(3, smooth_pass); round++;
                 double w = worst(out bad, out inside);
-                Log($"    round {Rounds}: {M.Count} tets, {inside} inside, worst energy {w:G4}, {bad} above {TargetEnergy}; splits {Splits}, collapses {Collapses}, swaps {Swaps} {FaceSwaps}, moves {Moves}, envelope refused {EnvelopeRefused} of {EnvelopeAsked}{(Bits ? " | bits " + M.Bits() : "")}");
+                Log($"    round {Rounds}: {M.Count} tets, {inside} inside, worst energy {w:G4}, {bad} above {TargetEnergy}; splits {Splits}, collapses {Collapses}, swaps {Swaps} {FaceSwaps}, moves {Moves}, envelope refused {EnvelopeRefused} of {EnvelopeAsked}{(Diagnose ? $", flat {flat()}" : "")}{(Bits ? " | bits " + M.Bits() : "")}");
                 if (w < TargetEnergy) break;
                 if (M.Count > Math.Max(MaxTets, 3 * atStart)) throw new EnvelopeMesher.TooManyTets("they were improved");
                 find_near(bad); bool stuck = w > 0.9 * last && bad > 0.9 * lastBad; if (stuck || GrowAtOnce) set_sizes(stuck);
@@ -527,7 +548,7 @@ namespace TetEnvelopeMesher
         {
             for (int v = 0; v < M.NV; ++v) size[v] = 1;
             for (int k = 0; k < 3; ++k) { long n = Collapses; round += 2; for (int v = 0; v < M.NV; ++v) changed[v] = round; collapse_pass(); swap_pass(); round++; smooth_pass(); round++; if (Collapses - n < 0.02 * M.NV) break; }
-            Log($"    coarsened: {M.Count} tets, worst energy {worst(out int bad, out int inside):G4}, {inside} inside, {bad} above {TargetEnergy}");
+            Log($"    coarsened: {M.Count} tets, worst energy {worst(out int bad, out int inside):G4}, {inside} inside, {bad} above {TargetEnergy}{(Diagnose ? $", flat {flat()}" : "")}");
         }
         /// <summary>
         /// Bad tets that stay bad have all corners on the border: gaps and tunnels narrower than the envelope, mostly from parts that cross. The border cannot change its topology by
