@@ -16,15 +16,17 @@
     4. `MeshOffset.cs` (`Distance` scaled by `0.75` internally with `BandCertified=true`): vol `2.2199 -> 1.86382`, caught (`offset surface signed distance error=0.04024 > tol=0.0165`, `offset ray occupancy mismatches=14/365`).
     5. `ExactMeshMinkowskiSum.cs` (`MeshB` scaled by `0.8` internally): vol `2.197 -> 1.90662`, caught (`Brunn-Minkowski violated`, `support mismatch`, `vertex sums outside result=82/128`).
 
-## Per-Topic Summary (Pass 1 — Base 10 Thingi10K + Defect Suite; Deep Adversarial Pass Running)
+## Per-Topic Summary (Pass 1 + Deep Adversarial Pass & Blind Doubting)
 
-| Topic | Total | Right | Marked | Refused | Timed out | Silently Wrong (Pass 1 Triage) | Status |
-|---|---:|---:|---:|---:|---:|---:|---|
-| 1. Exact booleans | 134 | 122 | 6 | 6 | 0 | 0 | Pass 1 triaged; adversarial hunter running |
-| 2. MeshRobustRepair -> boolean -> plane cut | 21 | 19 | 2 | 0 | 0 | 0 | Pass 1 triaged; adversarial hunter running |
-| 3. Plane cuts with caps -> boolean halves | 75 | 62 | 4 | 9 | 0 | 0 | Pass 1 triaged; adversarial hunter running |
-| 4. MeshOffset out/in -> boolean with original | 52 | 37 | 1 | 14 | 0 | 0 | Pass 1 triaged; adversarial hunter running |
-| 5. Convex decomposition, winding numbers, Minkowski | 75 | 61 | 0 | 12 | 2 | 0 | Pass 1 triaged; adversarial hunter running |
+| Topic | Total (Pass 1) | Right | Marked | Refused | Timed out | Adversarial Candidates | Blind-Doubter Confirmed | Status |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 1. Exact booleans | 134 | 122 | 6 | 6 | 0 | 2 | pending | Adversarial done; blind doubter running |
+| 2. MeshRobustRepair -> boolean -> plane cut | 21 | 19 | 2 | 0 | 0 | 3 | pending | Adversarial done; blind doubter running |
+| 3. Plane cuts with caps -> boolean halves | 75 | 62 | 4 | 9 | 0 | 5 (all 1 cause) | 0 (5 disproved) | Adversarial + blind doubting done |
+| 4. MeshOffset out/in -> boolean with original | 52 | 37 | 1 | 14 | 0 | 2 | pending | Adversarial done; blind doubter running |
+| 5. Convex decomposition, winding numbers, Minkowski | 75 | 61 | 0 | 12 | 2 | pending | pending | Adversarial hunter running |
+
+Note on Topic 3 blind doubting: all 5 adversarial candidates (far-from-origin `1e8`, feature `1.78e-7..3e-7`, 6–20 ULPs) shared a single documented cause (`MeshPlaneCut` `zeroTol = 16 * eps * maxAbs`) and were disproved under issue `#3930` (Rule 1 `coord <= 1e7`/`size >= 1e-6`, Rule 2 `change_per_ulp <= 20x < 100x`, and Rule 3 explicit doc disclaimers in `MeshPlaneCut.cs`, `SolidPlaneCut.cs`, and `remeshing-and-deformation.md`). None were committed.
 
 Note on Pass 1 triage: all raw Pass 1 checker flags were individually investigated before moving to the deep adversarial pass:
 - Crossing flags on `SolidBooleanPipeline`, `SolidPlaneCut` Step-2 union, and `MeshConvexDecomposition` were checker `eps/sin(theta)` / sliver-normal false positives (subsequently fixed in `IndependentChecker.cs` and re-verified `20/20` on `validate20`) or pre-existing input fold in `MakeNeedleTrianglesBox` (fixed in `CoreMeshGenerator.cs`).
