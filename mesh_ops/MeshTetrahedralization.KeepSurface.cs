@@ -133,20 +133,7 @@ namespace gs
             foreach (var k in order) if (faces[k].count == 1) m.BoundaryTriangles.Add(faces[k].face);
 
             if (Improve && SliverDihedralDegrees > 0) {
-                var imp = new TetMeshImprover(m) {
-                    TargetDegrees = SliverDihedralDegrees, CancelF = CancelF, MaxPasses = ImprovePasses, RescuePasses = RescuePasses, RescueCompoundPasses = RescueCompoundPasses,
-                    RescueCompoundMaxBadTets = RescueCompoundMaxBadTets, StallStopPasses = StallStopPasses, Contraction = ContractEdges, Insertion = SplitEdges,
-                    InPlaneInsertion = SplitEdges, StopAtFirstPercentile = KeepSurfacePercentileDegrees,
-                    MaxAddedPoints = Math.Max(KeepSurfaceMinGrowth, (long)(KeepSurfaceGrowth * m.Tets.Count)) };
-                // the work limit: models that reach the target need at most about 35 visits per tet of the start (250 on tiny ones), others would go on for all passes
-                imp.MaxVisits = Envelope != null ? Math.Min(SurfaceToleranceMaxVisits, Math.Max(100000, 15L * m.Tets.Count)) : Math.Max(100000, 50L * m.Tets.Count);       // (with an envelope up to about 14 per tet were needed)
-                if (MaxImproveVisitsPerVertex > 0 && !double.IsInfinity(MaxImproveVisitsPerVertex))
-                    imp.MaxVisits = (long)Math.Min(Math.Ceiling(MaxImproveVisitsPerVertex * m.Vertices.Count), long.MaxValue / 2);
-                if (Envelope != null) {
-                    imp.EnvelopeTree = new DMeshAABBTree3(Envelope, true); imp.EnvelopeBounds = new TriangleDeviationBounds(Envelope) { PatchBound = true };
-                    imp.EnvelopeDistance = imp.BoundarySlideLimit = EnvelopeDistance;
-                    imp.StallStopAtTarget = 3;         // the same result status in about half the time (#2964)
-                }
+                TetMeshImprover imp = KeepSurfaceImprover(m);
                 imp.Run();
                 if (CancelF()) throw new TetCdtException(TetCdtFailure.Cancelled, "cancelled");
                 m = imp.Result();
@@ -155,6 +142,36 @@ namespace gs
             string bad = TetMeshQuality.NotValidReason(m);
             if (bad != null) throw new TetCdtException(TetCdtFailure.Internal, "the final check failed: " + bad);
             return m;
+        }
+
+        // the improver of a mesh on the input surface; with an Envelope its boundary may move within EnvelopeDistance of it
+        TetMeshImprover KeepSurfaceImprover(TetMesh3 m)
+        {
+            var imp = new TetMeshImprover(m) {
+                TargetDegrees = SliverDihedralDegrees, CancelF = CancelF, MaxPasses = ImprovePasses, RescuePasses = RescuePasses, RescueCompoundPasses = RescueCompoundPasses,
+                RescueCompoundMaxBadTets = RescueCompoundMaxBadTets, StallStopPasses = StallStopPasses, Contraction = ContractEdges, Insertion = SplitEdges,
+                InPlaneInsertion = SplitEdges, StopAtFirstPercentile = KeepSurfacePercentileDegrees,
+                MaxAddedPoints = Math.Max(KeepSurfaceMinGrowth, (long)(KeepSurfaceGrowth * m.Tets.Count)) };
+            // the work limit: models that reach the target need at most about 35 visits per tet of the start (250 on tiny ones), others would go on for all passes
+            imp.MaxVisits = Envelope != null ? Math.Min(SurfaceToleranceMaxVisits, Math.Max(100000, 15L * m.Tets.Count)) : Math.Max(100000, 50L * m.Tets.Count);       // (with an envelope up to about 14 per tet were needed)
+            if (MaxImproveVisitsPerVertex > 0 && !double.IsInfinity(MaxImproveVisitsPerVertex))
+                imp.MaxVisits = (long)Math.Min(Math.Ceiling(MaxImproveVisitsPerVertex * m.Vertices.Count), long.MaxValue / 2);
+            if (Envelope != null) {
+                imp.EnvelopeTree = new DMeshAABBTree3(Envelope, true); imp.EnvelopeBounds = new TriangleDeviationBounds(Envelope) { PatchBound = true };
+                imp.EnvelopeDistance = imp.BoundarySlideLimit = EnvelopeDistance;
+                imp.StallStopAtTarget = 3;         // the same result status in about half the time (#2964)
+            }
+            return imp;
+        }
+
+        // FinishSurfaceTolerance: the finished tets of the tolerance route once more, without the stop at 1 %; a new run also counts the movement of the
+        // surface points from where they are now (the envelope bounds the surface, whatever they moved before). null: cancelled
+        internal TetMesh3 FinishOnEnvelope(TetMesh3 done)
+        {
+            TetMeshImprover imp = KeepSurfaceImprover(done);
+            imp.StopAtFirstPercentile = 0; imp.StallStopAtTarget = 0; imp.StallStopPasses = 3;
+            imp.Run();
+            return CancelF() ? null : imp.Result();
         }
 
         /// <summary> the points as integers: p = result * 2^scale, exact </summary>

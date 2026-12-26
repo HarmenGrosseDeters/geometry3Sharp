@@ -17,23 +17,22 @@ namespace geometry3Sharp.Tests
     public class LoopOrderRestoredTests
     {
         // "Type.Member" of every static of the library that can be assigned, from the assembly, so a new switch is covered; with its
-        // value on this thread as text, which for a switch that no test has left set is its default
-        static Dictionary<string, string> Switches()
-        {
-            // (on a new thread: the thread-static switches have their defaults there, whatever ran on this one)
-            Dictionary<string, string> found = null;
-            var thread = new System.Threading.Thread(() => found = SwitchesHere());
-            thread.Start();
-            thread.Join();
-            return found;
-        }
+        // default as text. Read from a copy of the library of its own: in the one the tests use, a test that runs at the same time
+        // may have a process-wide switch set (MeshOffsetNearbyTests does, and this guard then took that value for the default)
+        static readonly Lazy<Dictionary<string, string>> Defaults = new Lazy<Dictionary<string, string>>(() => {
+            var copy = new System.Runtime.Loader.AssemblyLoadContext("switch defaults", isCollectible: true);
+            try { return SwitchesOf(copy.LoadFromAssemblyPath(typeof(g3.DMesh3).Assembly.Location)); }
+            finally { copy.Unload(); }
+        });
 
-        static Dictionary<string, string> SwitchesHere()
+        static Dictionary<string, string> Switches() => Defaults.Value;
+
+        static Dictionary<string, string> SwitchesOf(Assembly library)
         {
             const BindingFlags all = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
             var names = new Dictionary<string, string>();
             string Text(Func<object> get) { try { return (Convert.ToString(get(), System.Globalization.CultureInfo.InvariantCulture) ?? "").ToLowerInvariant(); } catch (Exception) { return ""; } }
-            foreach (Type type in typeof(g3.DMesh3).Assembly.GetTypes()) {
+            foreach (Type type in library.GetTypes()) {
                 if (type.Name.Contains('<')) continue;
                 string owner = type.Name.Split('`')[0];
                 foreach (FieldInfo f in type.GetFields(all))
@@ -98,6 +97,16 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(seen > 300, "the scan found " + seen);
             Assert.True(left.Count == 0, left.Count + " writes leave a switch set:\n" + string.Join("\n", left));
+        }
+
+        [Fact]
+        public void TheDefaultsAreNotThoseOfTheRunningTests()
+        {
+            bool was = g3.MeshIOUtil.ForceExactDecimal;
+            try {
+                g3.MeshIOUtil.ForceExactDecimal = true;         // (the same output either way, so tests that run now are not disturbed)
+                Assert.Equal("false", Switches()["MeshIOUtil.ForceExactDecimal"]);
+            } finally { g3.MeshIOUtil.ForceExactDecimal = was; }
         }
 
         [Theory]
