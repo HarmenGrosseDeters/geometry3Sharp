@@ -992,25 +992,9 @@ namespace gs
                 tol = (BandTolerance > 0) ? BandTolerance * s : 0.5 * h;
                 near = Math.Max(0.5 * tol, tol - wayBack);
                 double tauSlab = Math.Min(near, Math.Min(0.5 * h, 0.25 * ad));
-                double splitDiv = Math.Pow(2.0, Math.Min(MaxBandSplitDepth, 30));
 
-                // Dynamic kStop: guarantees every accepted SlabLeaf triangle passes unmodified CertifyBand(MaxBandSplitDepth)
-                int kStop = Math.Max(0, Math.Min(MaxCoarseLevel, 6));
-                double[] maxDeltaBByLevel = new double[kStop + 1];
-                int effectiveKStop = 0;
-                for (int lv = 1; lv <= kStop; ++lv) {
-                    double defaultCap = lv >= 4 ? 0.20 * tauSlab : (lv == 3 ? 0.27 * tauSlab : (lv == 2 ? 0.375 * tauSlab : 0.43 * tauSlab));
-                    double rMax = 1.75 * (h * (1L << lv)) / splitDiv;
-                    double certCap = 0.48 * (near - rMax);
-                    double capLv = Math.Min(defaultCap, certCap);
-                    if (capLv >= 0.08 * tauSlab) {
-                        maxDeltaBByLevel[lv] = capLv;
-                        effectiveKStop = lv;
-                    } else {
-                        maxDeltaBByLevel[lv] = 0;
-                    }
-                }
-                kStop = effectiveKStop;
+                int kStop = MaxCoarseLevel;
+                double[] maxDeltaBByLevel = SlabDeltas(h, near, tauSlab, ref kStop);
 
                 AxisAlignedBox3d box = new AxisAlignedBox3d(s * box0.Min - refPt, s * box0.Max - refPt);
                 double margin = Math.Max(d, 0) + 2.0 * h;
@@ -1127,6 +1111,29 @@ namespace gs
             }
 
             return WayBack(result, dev, unc, wayBack, tol, refPt, sInv, recentred, phase);
+        }
+
+        double[] SlabDeltas(double h, double near, double tauSlab, ref int kStop)
+        {
+            // Dynamic kStop: guarantees every accepted SlabLeaf triangle passes unmodified CertifyBand(MaxBandSplitDepth)
+            double splitDiv = Math.Pow(2.0, Math.Min(MaxBandSplitDepth, 30));
+            kStop = Math.Max(0, Math.Min(kStop, 6));
+            double[] maxDeltaBByLevel = new double[kStop + 1];
+            int effectiveKStop = 0;
+            for (int lv = 1; lv <= kStop; ++lv) {
+                double defaultCap = lv >= 4 ? 0.20 * tauSlab : (lv == 3 ? 0.27 * tauSlab : (lv == 2 ? 0.375 * tauSlab : 0.43 * tauSlab));
+                double rMax = 1.75 * (h * (1L << lv)) / splitDiv;
+                double certCap = 0.48 * (near - rMax);
+                double capLv = Math.Min(defaultCap, certCap);
+                if (capLv >= 0.08 * tauSlab) {
+                    maxDeltaBByLevel[lv] = capLv;
+                    effectiveKStop = lv;
+                } else {
+                    maxDeltaBByLevel[lv] = 0;
+                }
+            }
+            kStop = effectiveKStop;
+            return maxDeltaBByLevel;
         }
 
         void SetCover(MeshOffset.Cover cover, DMesh3 result, double h, double wayBack, double tol, double sInv)
@@ -2173,7 +2180,7 @@ namespace gs
 
         double CertifyAdaptiveBand(
             DMesh3 mesh, SlabAABBTree tree, DMesh3 result, List<TriCertMeta> triMeta,
-            double d, double tol, double near, out int uncertified, out DMesh3 bad)
+            double d, double tol, double near, out int uncertified, out DMesh3 bad, double[] perTriangle = null, List<int> badTriangles = null)
         {
             bad = null;
             int nTris = result.MaxTriangleID;
@@ -2207,12 +2214,14 @@ namespace gs
             long slabCnt = 0, fineCnt = 0;
             DMesh3 unexempt = null;
             var vertRemap = new Dictionary<int, int>();
+            var unexemptAs = new List<int>();
 
             for (int tid = 0; tid < nTris; ++tid) {
                 if (!result.IsTriangle(tid)) continue;
                 if (!needsFineCert[tid]) {
                     slabCnt++;
                     if (slabDevs[tid] > maxSlabDev) maxSlabDev = slabDevs[tid];
+                    if (perTriangle != null) perTriangle[tid] = slabDevs[tid];
                     continue;
                 }
                 fineCnt++;
@@ -2229,7 +2238,7 @@ namespace gs
                 int a = MapVert(result, unexempt, vertRemap, tv.a);
                 int b = MapVert(result, unexempt, vertRemap, tv.b);
                 int c = MapVert(result, unexempt, vertRemap, tv.c);
-                unexempt.AppendTriangle(a, b, c);
+                unexempt.AppendTriangle(a, b, c); unexemptAs.Add(tid);
             }
 
             SlabCertifiedTriangles = slabCnt;
@@ -2240,9 +2249,12 @@ namespace gs
                 return maxSlabDev;
             }
             var badTids = new List<int>();
+            double[] fineDevs = perTriangle != null ? new double[unexempt.MaxTriangleID] : null;
             double fineDev = MeshOffset.band_deviation(
                 mesh, tree, unexempt, d, tol, Math.Min(12, MaxBandSplitDepth + MoreDepthForBigCells), UseParallel,
-                out uncertified, badTids, 0, CancelF, limitFor: result.TriangleCount);
+                out uncertified, badTids, 0, CancelF, fineDevs, limitFor: result.TriangleCount);
+            for (int i = 0; fineDevs != null && i < unexemptAs.Count; ++i) perTriangle[unexemptAs[i]] = fineDevs[i];
+            if (badTriangles != null) foreach (int tid in badTids) badTriangles.Add(unexemptAs[tid]);
             if (uncertified > 0) {
                 bad = new DMesh3(MeshComponents.None);
                 if (badTids.Count == uncertified)      // (else: not known which, and bad stays empty)

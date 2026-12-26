@@ -20,6 +20,7 @@ namespace gs
             public MissingRound Previous;    // the coarse contour is that of an earlier round at the same factor: only what the new cells change is contoured, with the finer cells of both
             public readonly List<Vector3i> Misfit = new List<Vector3i>();      // the cells where the part did not fit to that round
             public List<Vector3i> Cells;
+            public bool OnlyPart;            // the grid has larger cells elsewhere (LargerCells): as for Finest there is no contour of the whole to fall back to
             public Func<List<Vector3i>, DualContouring> Contour;
         }
 
@@ -75,7 +76,7 @@ namespace gs
                         ring[k] = r; next.Add(o);
                     }
                 front = next;
-                if (b.Finest) { if (ring.Count > MaxStoredNodes) { RefineRejectReason = "node limit"; return null; } }      // (there is no other way)
+                if (b.Finest || b.OnlyPart) { if (ring.Count > MaxStoredNodes) { RefineRejectReason = "node limit"; return null; } }      // (there is no other way)
                 else if (ring.Count > 20L * b.Cells.Count + 100000) return null;      // (far more than the surface has: no gain)
             }
             Func<Vector3d, int, bool> within = (v, r) => {
@@ -91,7 +92,7 @@ namespace gs
                 allCells = allCells.FindAll(c => contoured(c));
                 fineCells = fineCells.FindAll(c => contoured(new Vector3i(c.x / F, c.y / F, c.z / F)));
                 if (fineCells.Count > all * 3L / 4) return null;      // (most of them: no gain)
-            } else if (!b.Finest && part.Count > b.Cells.Count / 2) return null;      // (most of the surface: no gain)
+            } else if (!b.Finest && !b.OnlyPart && part.Count > b.Cells.Count / 2) return null;      // (most of the surface: no gain)
             DualContouring dc = b.Contour(part);
             dc.SearchWithinF = contoured;
             dc.SetRefinement(F, allCells, fineCells, fine);
@@ -122,7 +123,7 @@ namespace gs
             var freshMap = new int[fresh.MaxVertexID];
             for (int v = 0; v < freshMap.Length; ++v) freshMap[v] = -1;
             Dictionary<Vector3i, List<int>> seamNear = null;
-            if (FirstMeshF != null) {
+            if (FirstMeshF != null || largerPath) {
                 seamNear = new Dictionary<Vector3i, List<int>>();
                 foreach (var kv in seam) {
                     Vector3i c = cell_at(kv.Key, origin, h);
