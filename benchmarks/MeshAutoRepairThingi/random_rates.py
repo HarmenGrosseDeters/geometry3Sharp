@@ -25,7 +25,8 @@ import run_autorepair as ra
 
 LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv"}
 BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"}
-MODES = ["robust", "volume"]      # (probe, #3494: volume = RefuseWrapMissingVolume on, only where the first reached a wrap)
+MODES = ["robust"] + ra.MODES
+PROBE = ["robust", "volume"]      # (#3494: volume = RefuseWrapMissingVolume on, only where the first reached a wrap)
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
 JUDGE_TIMEOUT_S = 300.0
 MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep
@@ -190,11 +191,12 @@ def run(cases, out, data, modes):
         emit(w, {"id": CANARY, "source": "canary", **row, **prov})
         if not canary_ok(row):
             sys.exit("CANARY FAILED: the run is invalid")
-        write_plates(src)
-        off, on = (repair_and_judge(src, m, td) for m in MODES)
-        print("plates", json.dumps(off), json.dumps(on), flush=True)
-        if off.get("path") != "AlphaWrap" or off["verdict"] == "refused" or on["verdict"] != "refused" or not max(x or 0 for x in on["shares"]) > 0.5:
-            sys.exit("CANARY FAILED: the plates")
+        if "volume" in modes:
+            write_plates(src)
+            off, on = (repair_and_judge(src, m, td) for m in PROBE)
+            print("plates", json.dumps(off), json.dumps(on), flush=True)
+            if off.get("path") != "AlphaWrap" or off["verdict"] == "refused" or on["verdict"] != "refused" or not max(x or 0 for x in on["shares"]) > 0.5:
+                sys.exit("CANARY FAILED: the plates")
         for c in todo:
             head = {"id": c["id"], "idx": c["idx"], "source": c["source"]}
             f = os.path.join(data, os.path.basename(c["path"]))
@@ -210,11 +212,12 @@ def run(cases, out, data, modes):
                 emit(w, {**head, "mode": "load", "verdict": state})
                 continue
             measured = False
-            todo_modes = ["robust"]
-            for m in todo_modes:
+            wraps = 1       # (also where the first run gave no answer in time)
+            for m in modes:
+                if m == "volume" and not wraps:
+                    continue
                 row = repair_and_judge(src, m, td)
-                if m == "robust" and row.get("wraps", 1):      # (also where the first run gave no answer in time)
-                    todo_modes.append("volume")
+                wraps = row.get("wraps", 1)
                 measured = measured or bool(row.get("vis_samples"))
                 emit(w, {**head, "tris": load["tris"], **row})
             if not measured:        # (no result to judge: the file is measured against itself, so that it is not missing among the solids)
@@ -321,7 +324,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--source", choices=sorted(LISTS), required=True); p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
-    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default=",".join(MODES))
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default=",".join(PROBE))
     p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0)
     p.add_argument("--shards", type=int, default=0); p.add_argument("--without", default="", help="ids to leave out, separated by commas")
     a = ap.parse_args(argv)
@@ -330,7 +333,7 @@ def main(argv=None):
         return 0
     if a.cmd == "run":
         modes = a.modes.split(",")
-        if any(m not in MODES for m in modes):
+        if any(m not in MODES + PROBE for m in modes):
             sys.exit(f"modes are {MODES}")
         return run(a.cases, a.rows, a.data, modes)
     return summary(a.rows, a.planned, a.shards, {i for i in a.without.replace(" ", "").split(",") if i})
